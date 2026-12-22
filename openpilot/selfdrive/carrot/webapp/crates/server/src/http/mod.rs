@@ -1,6 +1,7 @@
 mod access;
 mod backup;
 mod camera;
+mod dashcam;
 mod drive;
 mod job_routes;
 mod models;
@@ -14,6 +15,7 @@ mod update;
 mod vision;
 use crate::camera::Camera;
 pub use crate::camera::ReportTarget;
+pub use crate::dashcam::Dashcam;
 use crate::jobs::JobStore;
 #[cfg(unix)]
 pub use crate::settings::network::NetworkSource;
@@ -24,6 +26,7 @@ use access::Policy;
 use backup::*;
 pub use camera::CAMERA_TEST;
 use camera::*;
+use dashcam::*;
 pub use drive::DriveRelay;
 use drive::*;
 use job_routes::*;
@@ -78,6 +81,7 @@ async fn capabilities(
     Extension(jobs): Extension<JobStore>,
     Extension(drive): Extension<Option<DriveRelay>>,
     Extension(camera): Extension<Option<Camera>>,
+    Extension(logs): Extension<Option<Dashcam>>,
     Extension(navi): Extension<Option<NaviHub>>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
@@ -94,6 +98,13 @@ async fn capabilities(
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
+                DASHCAM_ROUTES | DASHCAM_SEGMENTS => logs.is_some(),
+                DASHCAM_RECENT => logs.as_ref().is_some_and(|source| {
+                    source.recent_enabled(*name == stringify!(mark_dashcam_recent))
+                }),
+                DASHCAM_THUMBNAIL | DASHCAM_PREVIEW => {
+                    logs.as_ref().is_some_and(Dashcam::media_enabled)
+                }
                 CAMERA_TEST | CAMERA_REPORT => camera.is_some(),
                 CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
@@ -234,6 +245,12 @@ routes!(
     post CAMERA_TEST => control_camera_test: Maintenance,
     post CAMERA_REPORT => create_camera_report: Maintenance,
     post CAMERA_SEND => send_camera_report: Maintenance,
+    get DASHCAM_ROUTES => read_dashcam_routes: Read,
+    get DASHCAM_SEGMENTS => read_dashcam_segments: Read,
+    get DASHCAM_RECENT => read_dashcam_recent: Read,
+    patch DASHCAM_RECENT => mark_dashcam_recent: Maintenance,
+    get DASHCAM_THUMBNAIL => dashcam_thumbnail: Read,
+    get DASHCAM_PREVIEW => dashcam_preview: Read,
     patch RECORDING => request_recording: Maintenance,
     get SOUND_CONFIG => read_sound_config: Read,
     get SOUND_ASSET => read_sound_asset: Read,
@@ -339,6 +356,7 @@ pub struct HostSources {
     pub drive: Option<DriveRelay>,
     /// Optional host-owned Vision report destination.
     pub reports: Option<ReportTarget>,
+    pub dashcam: Option<Dashcam>,
     pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
     pub models: Option<carrot_platform::models::ModelFiles>,
@@ -409,6 +427,7 @@ pub fn router_with_maintenance(
                 vision: sources.vision,
                 drive: sources.drive,
                 reports: sources.reports,
+                dashcam: sources.dashcam,
                 navi: sources.navi,
             },
         ),
@@ -421,6 +440,7 @@ struct VideoSources {
     vision: Option<VisionRelay>,
     drive: Option<DriveRelay>,
     reports: Option<ReportTarget>,
+    dashcam: Option<Dashcam>,
     navi: Option<NaviHub>,
 }
 
@@ -450,6 +470,7 @@ fn assemble(
         .layer(Extension(source))
         .layer(Extension(video.drive))
         .layer(Extension(camera))
+        .layer(Extension(video.dashcam))
         .layer(Extension(video.navi))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))

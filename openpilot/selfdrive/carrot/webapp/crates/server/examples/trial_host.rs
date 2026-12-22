@@ -5,7 +5,7 @@ async fn main() -> std::io::Result<()> {
     use carrot_protocol::jobs::JobKind;
     use carrot_web::{
         http::{
-            Access, DriveRelay, HostSources, ReportTarget, SettingsRoot, VisionRelay,
+            Access, Dashcam, DriveRelay, HostSources, ReportTarget, SettingsRoot, VisionRelay,
             router_with_maintenance,
         },
         jobs::{JobStore, Submission},
@@ -75,7 +75,16 @@ async fn main() -> std::io::Result<()> {
             .parse::<u16>()
             .ok()
     };
+    let dashcam = root.join("realdata").is_dir().then(|| {
+        let catalog = Dashcam::new(root.join("realdata")).with_recent(root.join("data"), full);
+        #[cfg(target_os = "linux")]
+        if full && let Ok(path) = std::fs::read_to_string(root.join("ffmpeg")) {
+            return catalog.with_ffmpeg(path.trim().into());
+        }
+        catalog
+    });
     let sources = HostSources {
+        dashcam,
         vision,
         drive: port("camera-port").map(DriveRelay::loopback),
         reports: port("report-port").map(ReportTarget::loopback),

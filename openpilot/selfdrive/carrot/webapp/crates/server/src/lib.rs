@@ -1,4 +1,5 @@
 mod camera;
+mod dashcam;
 pub mod http;
 pub mod jobs;
 mod settings;

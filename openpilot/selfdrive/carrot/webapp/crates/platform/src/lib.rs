@@ -7,6 +7,7 @@ mod car_capnp {
     include!(concat!(env!("OUT_DIR"), "/car_capnp.rs"));
 }
 
+pub mod dashcam;
 pub mod models;
 pub mod navigation;
 mod params;

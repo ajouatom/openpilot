@@ -154,6 +154,14 @@ export function IconTerminal(props: IconProps) {
   );
 }
 
+export function IconBookmark(props: IconProps) {
+  return (
+    <svg {...strokeProps(props.class)}>
+      <path d="M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4Z" />
+    </svg>
+  );
+}
+
 export function IconCheck(props: IconProps) {
   return (
     <svg {...strokeProps(props.class)}>

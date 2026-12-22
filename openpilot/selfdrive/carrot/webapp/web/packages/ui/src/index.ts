@@ -44,6 +44,7 @@ export {
   IconBell,
   IconCamera,
   IconCar,
+  IconBookmark,
   IconCheck,
   IconChevronDown,
   IconChevronLeft,

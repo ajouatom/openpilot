@@ -27,6 +27,7 @@ pub enum StateFile {
     BeforeRestore,
     Intro,
     Git,
+    DashcamRead,
 }
 
 impl StateFile {
@@ -40,6 +41,7 @@ impl StateFile {
             Self::BeforeRestore => ("params_before_restore.json", 256 * 1024),
             Self::Intro => ("intro.json", 64 * 1024),
             Self::Git => ("git.json", 512 * 1024),
+            Self::DashcamRead => ("dashcam_read_state.json", 4096),
         }
     }
 }

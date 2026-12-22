@@ -1,6 +1,7 @@
 //! Browser-facing wire types. No device, HTTP framework or storage dependencies.
 pub mod backup;
 pub mod camera;
+pub mod dashcam;
 pub mod destination;
 pub mod drive;
 pub mod intro;

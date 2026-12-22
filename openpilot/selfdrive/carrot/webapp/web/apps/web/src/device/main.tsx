@@ -15,6 +15,7 @@ import { NotificationButton, Shell } from '@/shared/ui/shell';
 import { createLayout } from './drive/layout';
 import { DestinationView } from './destination';
 import { DriveView } from './drive/DriveView';
+import { LogsView } from './logs/LogsView';
 import { toolsLabels } from './drive/tools-labels';
 import { createRecording } from './recording';
 import { createPlayback } from './sound';
@@ -129,7 +130,15 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     if (params.get('filter') === 'screen') return;
     return params.has('video') || params.get('filter') === 'dashcam' ? 'replay' : 'upload';
   });
-  const playback = () => preferences.supported() && preferenceArea() === 'replay';
+  const dashcam = createMemo(() => {
+    if (route().path !== '/logs') return;
+    const params = new URLSearchParams(route().href.split('?')[1]);
+    if (params.has('video') || params.get('filter') === 'screen') return;
+    const features = settings.capabilities();
+    if (features && supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments'))
+      return features;
+  });
+  const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
@@ -249,7 +258,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         }
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <div class={driving() ? 'device-drive' : 'cw-page'}>
-          <Show when={!driving()}>
+          <Show when={!driving() && !dashcam()}>
             <Show when={currentSettings()} fallback={
               <Show when={parent()} fallback={
                 <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
@@ -260,12 +269,16 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
               origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
+          <Show keyed when={dashcam()}>{features =>
+            <LogsView title={title()} locale={locale()} features={features} source={preferences} parent={parent()}
+              sort={new URLSearchParams(route().href.split('?')[1]).get('sort')} />
+          }</Show>
           <Show when={driving()}>
             <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences}
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || destination() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+            hideConnected={driving() || !!dashcam() || destination() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
@@ -300,11 +313,11 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>
           <Show when={system()} fallback={<>
-            <Show when={!driving() && !models() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
+            <Show when={!driving() && !dashcam() && !models() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
             <Show when={playback()}>
               <PlaybackPreferences source={preferences} locale={locale()} drive={false} />
             </Show>
-            <Show when={preferenceArea() === 'upload' && settings.capabilities()}>{features =>
+            <Show when={!dashcam() && preferenceArea() === 'upload' && settings.capabilities()}>{features =>
               <UploadPreference locale={locale()} features={features()} />
             }</Show>
           </>}>

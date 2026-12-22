@@ -1,0 +1,194 @@
+@layer cw.patterns {
+  .device-logs {
+    container: device-logs / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-logs__actions {
+    display: flex;
+    gap: var(--cw-space-1);
+  }
+
+  .device-logs__status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+    padding: var(--cw-logs-card-padding);
+    color: var(--cw-fg-muted);
+  }
+
+  .device-logs .logs-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-logs .logs-card__media {
+    position: relative;
+    border: none;
+  }
+
+  /* The disclosure covers both the image and the caption. */
+  .device-logs .logs-card__info {
+    position: static;
+    flex: 1;
+    min-width: 0;
+    padding-block: var(--cw-space-2);
+  }
+
+  .device-logs .logs-card__info .logs-card__title {
+    display: grid;
+    gap: var(--cw-space-1);
+    margin: 0;
+    font-weight: var(--cw-text-weight-medium);
+  }
+
+  .device-logs .logs-card__duration {
+    display: block;
+  }
+
+  .device-logs .logs-card__toggle {
+    display: inline-flex;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .device-logs .logs-card__media:hover .logs-card__info {
+      background: var(--cw-bg-hover);
+    }
+  }
+
+  .device-logs .logs-card--dashcam .logs-preview-wrap {
+    flex: none;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+    max-height: calc(var(--cw-size-touch) * 5);
+  }
+
+  .device-logs__frame,
+  .device-logs__frame .logs-frame {
+    position: absolute;
+    inset: 0;
+  }
+
+  .device-logs__frame {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+
+  .device-logs__frame [data-no-thumb] {
+    display: grid;
+    color: var(--cw-stage-fg-muted);
+  }
+
+  .device-logs__frame [data-no-thumb] .cw-icon {
+    position: static;
+  }
+
+  .device-logs [data-expanded="false"] .logs-card__body {
+    display: none;
+  }
+
+  .device-logs [data-expanded="false"] .logs-card__media {
+    flex-direction: row;
+  }
+
+  .device-logs [data-expanded="false"] .logs-preview-wrap {
+    width: min(28%, var(--cw-size-thumb-lg-width));
+    max-height: none;
+    aspect-ratio: auto;
+  }
+
+  .device-logs [data-expanded="false"] .logs-card__info {
+    border: none;
+  }
+
+  .device-logs .logs-card__selection {
+    display: flex;
+    position: static;
+    flex-wrap: wrap;
+    gap: var(--cw-space-1);
+  }
+
+  .device-logs .logs-card__selection .cw-btn {
+    width: auto;
+    min-height: var(--cw-size-touch);
+    padding-inline: var(--cw-space-2);
+  }
+
+  .device-logs .logs-segment-list {
+    block-size: calc(3 * (var(--_row-height) + var(--cw-border-width-thin)));
+    max-block-size: max(var(--_row-height), 45dvh);
+  }
+
+  @container device-logs (width < 32rem) {
+    .device-logs .logs-card__toggle > span {
+      display: none;
+    }
+
+    .device-logs .logs-card__info {
+      gap: 0;
+      padding-inline: var(--cw-space-2) var(--cw-space-1);
+    }
+
+    .device-logs .logs-card__title .cw-section-title {
+      font-size: var(--cw-text-size-sm);
+    }
+  }
+
+  @container device-logs (width < 23rem) {
+    .device-logs .logs-segment-tile__copy {
+      display: grid;
+      min-width: 0;
+      padding-inline-end: 0;
+    }
+
+    .device-logs .logs-segment-tile__main {
+      gap: var(--cw-space-2);
+    }
+
+    .device-logs .logs-card__selection .cw-icon {
+      display: none;
+    }
+  }
+
+  @container device-logs (width >= 45rem) {
+    .device-logs .logs-card[data-expanded="true"] {
+      grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    }
+
+    .device-logs [data-expanded="true"] .logs-card__media {
+      border-inline-end: var(--cw-border-width-thin) solid var(--cw-logs-card-border);
+    }
+
+    .device-logs [data-expanded="true"] .logs-preview-wrap {
+      flex: 1 1 auto;
+      aspect-ratio: auto;
+      min-height: calc(var(--cw-size-touch) * 3);
+      max-height: none;
+    }
+
+    .device-logs [data-expanded="true"] .logs-card__info {
+      flex: none;
+    }
+
+    .device-logs [data-expanded="true"] .logs-card__toggle > span {
+      display: none;
+    }
+
+    .device-logs .logs-card__segments {
+      border: none;
+    }
+
+    .device-logs .logs-segment-list {
+      max-block-size: none;
+    }
+  }
+}

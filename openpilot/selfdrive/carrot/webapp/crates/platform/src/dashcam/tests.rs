@@ -1,0 +1,184 @@
+use super::*;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::symlink;
+use std::time::{Duration, UNIX_EPOCH};
+
+const OLD: &str = "2024-07-03--12-31-01";
+const A: &str = "0000000f--fffffffffe";
+const B: &str = "00000010--0000000000";
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("carrot-dashcam-{:016x}", getrandom::u64().unwrap()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn add(&self, route: &str, index: u32) -> PathBuf {
+        let dir = self.0.join(format!("{route}--{index}"));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn record(dir: &Path, name: &str, end: u64) {
+    let path = dir.join(name);
+    fs::write(&path, name).unwrap();
+    File::open(path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(end))
+        .unwrap();
+}
+
+#[test]
+fn numeric_order_and_page_seed_preserve_short_duration() {
+    let root = Fixture::new();
+    record(&root.add(OLD, 0), "rlog.bz2", 5000);
+    record(&root.add(A, 1), "rlog.zst", 4000);
+    record(&root.add(B, 2), "fcamera.hevc", 990);
+    record(&root.add(B, 9), "qcamera.ts", 1000);
+    let tail = root.add(B, 10);
+    record(&tail, "rlog", 1100);
+    record(&tail, "qcamera.mp4", 1030);
+    record(&tail, "qcamera.ts", 1014);
+
+    let mut catalog = Catalog::new(root.0.clone());
+    let page = catalog.routes(0, 2).unwrap();
+    assert_eq!(page.total, 3);
+    let newest = &page.items[0];
+    assert_eq!(newest.route, B);
+    assert_eq!(newest.count, 3);
+    assert_eq!((newest.start, newest.end), (930, 1014));
+    assert!(newest.video);
+    assert_eq!(newest.cover, format!("{B}--10"));
+    assert_eq!(page.items[1].route, A);
+    let next = catalog.routes(2, 2).unwrap();
+    assert_eq!(next.revision, page.revision);
+    assert_eq!(next.items[0].route, OLD);
+    let asc = catalog.segments(B, 0, 3, false).unwrap();
+    assert_eq!(
+        asc.items.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [2, 9, 10]
+    );
+    assert_eq!(asc.items[1].start, 940); // Index gap.
+    for (offset, descending) in [(2, false), (0, true)] {
+        let segment = catalog.segments(B, offset, 1, descending).unwrap();
+        assert_eq!(segment.revision, asc.revision);
+        let last = &segment.items[0];
+        assert_eq!((last.index, last.start, last.end), (10, 1000, 1014));
+    }
+    let desc = catalog.segments(B, 0, usize::MAX, true).unwrap();
+    assert_eq!(
+        desc.items.iter().map(|s| s.index).collect::<Vec<_>>(),
+        [10, 9, 2]
+    );
+    assert!(
+        catalog
+            .segments(B, usize::MAX, 2, true)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+#[test]
+fn completion_is_live_across_routes_and_deletion() {
+    let root = Fixture::new();
+    root.add(A, 0);
+    record(&root.add(A, 1), "rlog.bz2", 800);
+    let incomplete = root.add(A, 2);
+    fs::write(incomplete.join("rlog"), []).unwrap();
+    let newest = root.add(B, 0);
+    record(&newest, "qcamera.ts", 900);
+    record(&newest, "rlog.zst", 901);
+    symlink("missing", newest.join("writer.lock")).unwrap();
+    let mut catalog = Catalog::new(root.0.clone());
+    let page = catalog.routes(0, 10).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].count, 2);
+    assert_eq!((page.items[0].start, page.items[0].end), (740, 800));
+    let untimed = &catalog.segments(A, 0, 1, false).unwrap().items[0];
+    assert_eq!((untimed.start, untimed.end), (0, 0));
+    let name = format!("{B}--0");
+    assert!(!catalog.contains(&name).unwrap());
+    assert_eq!(catalog.video(&name).unwrap_err(), Error::Missing);
+    assert_eq!(catalog.segments(B, 0, 1, true).unwrap_err(), Error::Missing);
+    record(&incomplete, "rlog", 860);
+    let finished = catalog.routes(0, 10).unwrap();
+    assert_eq!(finished.items[0].count, 3);
+    assert_ne!(finished.revision, page.revision);
+    let trip = catalog.segments(A, 0, 1, false).unwrap();
+    fs::remove_file(newest.join("writer.lock")).unwrap();
+    assert_eq!(
+        catalog.segments(A, 1, 1, false).unwrap().revision,
+        trip.revision
+    );
+    assert!(catalog.contains(&name).unwrap());
+    let visible = catalog.routes(0, 10).unwrap();
+    assert_eq!(visible.total, 2);
+    assert_ne!(visible.revision, finished.revision);
+    // A new recording directory must not invalidate paging before it becomes visible.
+    root.add(B, 1);
+    assert_eq!(catalog.routes(0, 10).unwrap().revision, visible.revision);
+    fs::remove_dir_all(newest).unwrap();
+    assert!(!catalog.contains(&name).unwrap());
+    assert_eq!(catalog.routes(0, 10).unwrap().total, 1);
+}
+
+#[test]
+fn only_visible_unlocked_regular_files_can_be_opened() {
+    let root = Fixture::new();
+    let dir = root.add(A, 0);
+    let name = format!("{A}--0");
+    record(&dir, "qcamera.ts", 850);
+    let mp4 = dir.join("qcamera.mp4");
+    record(&dir, "qcamera.mp4", 870);
+    record(&root.add(A, 1), "rlog", 900);
+    symlink(&dir, root.0.join(format!("{A}--2"))).unwrap();
+    let hidden = root.add(B, 0);
+    symlink(&mp4, hidden.join("rlog")).unwrap();
+    root.add("not-a-route", 1);
+    let mut catalog = Catalog::new(root.0.clone());
+    let routes = catalog.routes(0, 10).unwrap();
+    assert_eq!(routes.total, 1);
+    assert_eq!(routes.items[0].count, 2);
+    assert_eq!(routes.items[0].cover, name);
+    record(&dir, "qcamera.ts", 1100);
+    let copied = catalog.routes(0, 1).unwrap();
+    assert_eq!(copied.items[0].end, 1100);
+    for invalid in [
+        "../logs--0",
+        "bad--1",
+        "00000001--123456789a--+1",
+        &format!("{name}/.."),
+    ] {
+        assert!(!valid_segment(invalid));
+        assert_eq!(catalog.contains(invalid), Err(Error::Invalid));
+        assert_eq!(catalog.video(invalid).unwrap_err(), Error::Invalid);
+    }
+    assert!(!catalog.contains(&format!("{A}--2")).unwrap());
+    let mut video = catalog.video(&name).unwrap();
+    assert!(video.mp4);
+    fs::remove_file(&mp4).unwrap();
+    symlink("qcamera.ts", &mp4).unwrap();
+    let mut bytes = String::new();
+    video.file.read_to_string(&mut bytes).unwrap();
+    assert_eq!(bytes, "qcamera.mp4");
+    assert!(!catalog.video(&name).unwrap().mp4);
+    fs::write(dir.join("other.lock"), []).unwrap();
+    assert_eq!(catalog.video(&name).unwrap_err(), Error::Missing);
+    assert!(!catalog.segments(A, 0, 1, false).unwrap().items[0].video);
+    fs::remove_file(dir.join("other.lock")).unwrap();
+    fs::write(dir.join("qcamera.ts"), []).unwrap();
+    assert_eq!(catalog.video(&name).unwrap_err(), Error::Missing);
+}
