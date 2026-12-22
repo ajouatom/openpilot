@@ -1,6 +1,6 @@
 {
-  "abi": 2,
-  "header_sha256": "07565cb0b9e9f041ad7b2c6e0f40bfb5c7faa44a7159de97c124e81aef441216",
+  "abi": 3,
+  "header_sha256": "25ec983796d6cbc267e4084b3c22f02412008a94954488f0c92f7e8f3c0d53b5",
   "services_sha256": "26dad294f3735b1cf8b9edc64aac77dde817236490a47ffda2be4cd6ab48ae3a",
   "schemas": {
     "openpilot/cereal/log.capnp": {

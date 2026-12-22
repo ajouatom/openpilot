@@ -1,0 +1,162 @@
+{
+  "agnos-tici": {
+    "version": "19.8-carrot-bt1",
+    "system_sha256": "375c5d22335770ac08750660bb5b29a3331c550d6a9875b35f36b88af792ea44",
+    "interpreter": "/lib/ld-linux-aarch64.so.1",
+    "libraries": {
+      "ld-linux-aarch64.so.1": {
+        "sha256": "390027e5f45f236bd1838bc54bf464c5ff01d260ab9f8b415ea8276641bce505",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.34",
+          "GLIBC_2.35"
+        ]
+      },
+      "libc.so.6": {
+        "sha256": "0f1905dc27dbc6715875c70527bc8da846a10084c9c483e9d8ff76dce8d69d0e",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.18",
+          "GLIBC_2.22",
+          "GLIBC_2.23",
+          "GLIBC_2.24",
+          "GLIBC_2.25",
+          "GLIBC_2.26",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.29",
+          "GLIBC_2.30",
+          "GLIBC_2.31",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.35",
+          "GLIBC_2.36",
+          "GLIBC_2.38",
+          "GLIBC_2.39",
+          "GLIBC_ABI_DT_RELR"
+        ]
+      },
+      "libgcc_s.so.1": {
+        "sha256": "f2d3ad2bf0b61f6bc944cc37d7b6ab7f88d2582b41ff989ca164803f56cc5f20",
+        "versions": [
+          "GCC_13.0.0",
+          "GLIBC_2.0",
+          "GCC_3.0",
+          "GCC_3.3",
+          "GCC_3.3.1",
+          "GCC_3.4",
+          "GCC_3.4.2",
+          "GCC_3.4.4",
+          "GCC_4.0.0",
+          "GCC_4.2.0",
+          "GCC_4.3.0",
+          "GCC_4.5.0",
+          "GCC_4.7.0",
+          "GCC_7.0.0",
+          "GCC_11.0",
+          "GCC_14.0",
+          "GCC_14.0.0"
+        ]
+      },
+      "libm.so.6": {
+        "sha256": "5e0391562de36de323fb9cb0f2c1b6bd6d034c840b1dac018499f5fe4ded1b4a",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.18",
+          "GLIBC_2.23",
+          "GLIBC_2.24",
+          "GLIBC_2.25",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.29",
+          "GLIBC_2.31",
+          "GLIBC_2.32",
+          "GLIBC_2.35",
+          "GLIBC_2.38",
+          "GLIBC_2.39"
+        ]
+      }
+    }
+  },
+  "agnos": {
+    "version": "20.8-carrot-bt1",
+    "system_sha256": "39d2657fed4594647b1a13dfbb65af9f57cd7c6a77065e901211ea34144e334f",
+    "interpreter": "/lib/ld-linux-aarch64.so.1",
+    "libraries": {
+      "ld-linux-aarch64.so.1": {
+        "sha256": "acdf33063ca493829e874f3f458e6f4f7d5fbb7ced05837a10a09d246a277455",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.34",
+          "GLIBC_2.35"
+        ]
+      },
+      "libc.so.6": {
+        "sha256": "6eed7e5389a9d692988c624d153b1b963a3d4a8759985b0d6db215c7514f7c4e",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.18",
+          "GLIBC_2.22",
+          "GLIBC_2.23",
+          "GLIBC_2.24",
+          "GLIBC_2.25",
+          "GLIBC_2.26",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.29",
+          "GLIBC_2.30",
+          "GLIBC_2.31",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.35",
+          "GLIBC_2.36",
+          "GLIBC_2.38",
+          "GLIBC_2.39",
+          "GLIBC_ABI_DT_RELR"
+        ]
+      },
+      "libgcc_s.so.1": {
+        "sha256": "4b1fc3679b4d1a1881b53e8f86c68c204f36964719676f9caf367b44da547926",
+        "versions": [
+          "GCC_13.0.0",
+          "GLIBC_2.0",
+          "GCC_3.0",
+          "GCC_3.3",
+          "GCC_3.3.1",
+          "GCC_3.4",
+          "GCC_3.4.2",
+          "GCC_3.4.4",
+          "GCC_4.0.0",
+          "GCC_4.2.0",
+          "GCC_4.3.0",
+          "GCC_4.5.0",
+          "GCC_4.7.0",
+          "GCC_7.0.0",
+          "GCC_11.0",
+          "GCC_14.0",
+          "GCC_14.0.0"
+        ]
+      },
+      "libm.so.6": {
+        "sha256": "5324b340093a58cb069cc81fca712b2c4adf8e18925b2839c507338f46a3df47",
+        "versions": [
+          "GLIBC_2.17",
+          "GLIBC_2.18",
+          "GLIBC_2.23",
+          "GLIBC_2.24",
+          "GLIBC_2.25",
+          "GLIBC_2.27",
+          "GLIBC_2.28",
+          "GLIBC_2.29",
+          "GLIBC_2.31",
+          "GLIBC_2.32",
+          "GLIBC_2.35",
+          "GLIBC_2.38",
+          "GLIBC_2.39"
+        ]
+      }
+    }
+  }
+}

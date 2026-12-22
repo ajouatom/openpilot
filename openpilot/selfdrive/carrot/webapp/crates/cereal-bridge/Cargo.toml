@@ -6,14 +6,14 @@ publish.workspace = true
 
 [features]
 default = ["native"]
-native = ["dep:cc"]
+native = ["dep:cc", "dep:serde_json"]
 
 [[example]]
 name = "spike"
 required-features = ["native"]
 
-[[example]]
-name = "collector"
+[[bin]]
+name = "carrot-collector"
 required-features = ["native"]
 
 [[example]]
@@ -23,6 +23,7 @@ required-features = ["native"]
 [dependencies]
 capnp.workspace = true
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

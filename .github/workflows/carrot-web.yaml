@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/carrot-web.yaml'
       - 'launch_chffrplus.sh'
+      - 'launch_env.sh'
+      - 'openpilot/system/hardware/tici/agnos.json'
+      - 'openpilot/system/hardware/tici/agnos-tici.json'
+      - 'openpilot/selfdrive/ui/translations/languages.json'
       - 'scripts/carrot_web_watchdog.sh'
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
       - 'openpilot/system/tests/test_launch_order.py'
@@ -48,7 +52,7 @@ jobs:
           - arch: aarch64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: openpilot/selfdrive/carrot/webapp
@@ -116,6 +120,67 @@ jobs:
           path: ${{ runner.temp }}/carrot-web.tar.gz
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - name: Build and exercise the isolated native candidate
+        env:
+          CARROT_WEB_BUILD_ID: ${{ github.sha }}-${{ matrix.arch }}-candidate
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          bash deploy/build-native.sh --candidate
+          export CARROT_WEB_NATIVE_DIR="$PWD/out/native"
+          source "$CARROT_WEB_NATIVE_DIR/venv/bin/activate"
+          cargo clippy --locked -p carrot-web --features candidate --bin carrot-web -- -D warnings
+          cargo build --locked --release -p cereal-bridge --bin carrot-collector
+          cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
+          node deploy/preflight.mjs --candidate
+          export CARROT_WEB_TEST_PACKAGE="$RUNNER_TEMP/carrot-web-candidate-${{ matrix.arch }}"
+          node --test integration-tests/candidate-package.test.mjs
+          bash integration-tests/candidate.sh "$CARROT_WEB_TEST_PACKAGE"
+          tar -C "$CARROT_WEB_TEST_PACKAGE" -czf "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: carrot-web-candidate-${{ env.CARROT_WEB_BUILD_ID }}
+          path: ${{ runner.temp }}/carrot-web-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # No source checkout or build commands in the signing job.
+  attest:
+    needs: [prebuild, cereal-bridge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: carrot-web-candidate-${{ github.sha }}-${{ matrix.arch }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: provenance
+        with:
+          subject-path: carrot-web-${{ matrix.arch }}.tar.gz
+          create-storage-record: false
+      - name: Verify the signed archive against the triggering commit and workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          gh attestation verify "carrot-web-${{ matrix.arch }}.tar.gz" --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/carrot-web.yaml" --deny-self-hosted-runners
+          cp "$BUNDLE" "carrot-web-${{ matrix.arch }}.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: carrot-web-proof-${{ github.sha }}-${{ matrix.arch }}
+          path: carrot-web-${{ matrix.arch }}.sigstore.json
+          if-no-files-found: error
           retention-days: 7
 
   cereal-bridge:

@@ -1,4 +1,4 @@
-//! Isolated PC receiver. Only this child touches msgq and its signal policy.
+//! Isolated Linux receiver. Only this child touches msgq and its signal policy.
 //! The trial supervisor closes stdin to release all subscriptions.
 use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, ReadError, Service, Subscription};
 use std::{
@@ -60,6 +60,7 @@ fn collect(reader: &mut Subscription, latest: &mut Latest) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    cereal_bridge::prepare_collector()?;
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
     output.set_nonblocking(true)?;

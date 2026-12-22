@@ -2,11 +2,20 @@
 #include "attached.hpp"
 
 #include <memory>
+#include <signal.h>
 
 #include "cereal/gen/cpp/log.capnp.h"
 #include "cereal/services.h"
 #include "common/timing.h"
 #include "msgq/msgq.h"
+
+int cw_prepare_collector(void) {
+  // Notifications can outlive a reader slot. Ignore them for the child's lifetime.
+  struct sigaction action {};
+  action.sa_handler = SIG_IGN;
+  sigemptyset(&action.sa_mask);
+  return sigaction(SIGUSR2, &action, nullptr);
+}
 
 // The existing SubMaster decodes before handing out a reader. Use its msgq
 // backend directly to retain the wire bytes and apply bounded decoding in Rust.

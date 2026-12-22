@@ -11,6 +11,8 @@ path = "src/bin/export-openapi.rs"
 required-features = ["openapi"]
 
 [features]
+# Linux comparison mode launches the separately linked native collector.
+candidate = []
 openapi = ["dep:utoipa", "carrot-protocol/openapi"]
 
 [dependencies]

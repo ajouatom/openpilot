@@ -27,6 +27,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<(u16, Option<PathBu
     Ok((port.unwrap_or(0), settings))
 }
 
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+mod candidate;
 #[cfg(target_os = "linux")]
 mod startup;
 #[cfg(target_os = "linux")]
@@ -61,6 +63,14 @@ async fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
         let mut args = args.peekable();
+        #[cfg(feature = "candidate")]
+        if args.next_if(|arg| arg == "candidate").is_some() {
+            let (port, settings) = options(args).map_err(io::Error::other)?;
+            if port != 0 {
+                return Err(io::Error::other("candidate requires port 0"));
+            }
+            return candidate::run(settings, shutdown()?).await;
+        }
         let supervise = args.next_if(|arg| arg == "supervise").is_some();
         (args, supervise)
     };

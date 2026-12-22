@@ -6,6 +6,7 @@ use crate::{DecodeError, MAX_FRAME_BYTES, Sample, Service, decode, log_capnp};
 use capnp::traits::HasTypeId;
 
 unsafe extern "C" {
+    fn cw_prepare_collector() -> i32;
     fn cw_open(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_attach(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_read(
@@ -17,6 +18,15 @@ unsafe extern "C" {
         alive: *mut bool,
     ) -> i32;
     fn cw_close(handle: *mut c_void);
+}
+
+/// Set the signal policy only in the dedicated, single-threaded receiver at startup.
+pub fn prepare_collector() -> std::io::Result<()> {
+    // SAFETY: no borrowed data or callback crosses the ABI boundary.
+    if unsafe { cw_prepare_collector() } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,7 +86,7 @@ impl Subscription {
         })
     }
 
-    /// Join an existing publisher in a private cw-test- namespace on Linux x86_64.
+    /// Join an existing publisher in a private cw-test- namespace on Linux.
     /// The isolated collector must handle or ignore SIGUSR2 for its whole lifetime.
     /// Only frames published after attachment are delivered, in queue order.
     pub fn attach(service: Service) -> Result<Self, ReadError> {

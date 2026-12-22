@@ -28,7 +28,7 @@ mod navi;
 pub use calibration::{Calibration, parse_calibration};
 pub use decode::{DecodeError, Sample, Service, Value, decode};
 #[cfg(feature = "native")]
-pub use native::{Poll, ReadError, Subscription};
+pub use native::{Poll, ReadError, Subscription, prepare_collector};
 #[cfg(feature = "native")]
 pub use navi::{NaviMetadata, NaviService, NaviSubscription};
 

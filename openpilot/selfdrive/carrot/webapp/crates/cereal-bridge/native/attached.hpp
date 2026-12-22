@@ -65,14 +65,16 @@ public:
   }
 
   bool attach(const char *name, size_t queue_size) {
-#if !defined(__linux__) || !defined(__x86_64__)
+#if !defined(__linux__) || !(defined(__x86_64__) || defined(__aarch64__))
     return false;
 #else
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    static_assert(sizeof(msgq_header_t) == (3 + 3 * NUM_READERS) * sizeof(uint64_t));
     const auto path = test_directory();
     struct sigaction action {};
     // A late notification can arrive even after close. Leave process-wide
     // signal policy to the collector, never replace or restore a handler here.
-    if (path.empty() || access("/TICI", F_OK) == 0 || strchr(name, '/') ||
+    if (path.empty() || strchr(name, '/') ||
         sigaction(SIGUSR2, nullptr, &action) != 0 || action.sa_handler == SIG_DFL) return false;
     const int dir = open(path.c_str(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) return false;

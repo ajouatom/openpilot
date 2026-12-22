@@ -54,10 +54,10 @@ if [[ ${1:-} == --with-browser ]]; then
   rm -f -- "$queue"/{carState,controlsState,deviceState}
   build_writer publisher
   build_writer navi_publisher
-  cargo build --locked -p cereal-bridge --example collector --example navi_collector
+  cargo build --locked -p cereal-bridge --bin carrot-collector --example navi_collector
   # Build the server separately. Its dependency only includes the Rust decoder.
   cargo build --locked -p carrot-web --example stream_host
   examples="${CARGO_TARGET_DIR:-target}/debug/examples"
-  timeout 100s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/collector" "$examples/stream_host" \
+  timeout 100s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/../carrot-collector" "$examples/stream_host" \
     "$work/navi_publisher" "$examples/navi_collector"
 fi

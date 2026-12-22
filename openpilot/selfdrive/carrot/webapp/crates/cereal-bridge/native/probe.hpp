@@ -13,6 +13,7 @@ namespace cw {
 // Even a subscriber creates shared memory and consumes a reader slot. Only
 // accept the private directory created for a PC test, never the live namespace.
 inline std::string test_directory() {
+  if (access("/TICI", F_OK) == 0 || access("/AGNOS", F_OK) == 0) return {};
   const char *prefix = std::getenv("OPENPILOT_PREFIX");
   if (!prefix) return {};
   const std::string_view value(prefix);
