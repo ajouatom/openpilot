@@ -106,11 +106,20 @@ impl Updates {
         queue: &Arc<Mutex<()>>,
         task: impl FnOnce(&Self) -> Result<T, ErrorCode> + Send + 'static,
     ) -> Result<T, ErrorCode> {
-        let guard = queue.clone().lock_owned().await;
-        let service = self.clone();
+        self.clone().run_owned(queue.clone(), task).await
+    }
+
+    async fn run_owned<T: Send + 'static>(
+        self,
+        queue: Arc<Mutex<()>>,
+        task: impl FnOnce(&Self) -> Result<T, ErrorCode> + Send + 'static,
+    ) -> Result<T, ErrorCode> {
+        let guard = queue.lock_owned().await;
         tokio::task::spawn_blocking(move || {
-            // A disconnected HTTP client must not release an active Git operation.
+            // Keep the operation alive on disconnect. Release its ledger handle
+            // before the next operation (including reconciliation) can start.
             let _guard = guard;
+            let service = self;
             task(&service)
         })
         .await

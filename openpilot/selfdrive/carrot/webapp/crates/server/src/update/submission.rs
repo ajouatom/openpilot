@@ -66,6 +66,10 @@ impl Updates {
             let (submitted, repository) = match service.admit(id, &request) {
                 Ok(value) if value.0.created || completion.is_some() => value,
                 other => {
+                    // A rejected or duplicate request has no worker. The receiver
+                    // can immediately close the host and reopen the job ledger.
+                    drop(service);
+                    drop(admission);
                     let _ = reply.send(other.map(|(submitted, _)| submitted.job));
                     return;
                 }
@@ -73,7 +77,8 @@ impl Updates {
             let job = submitted.job;
             let job_id = job.job_id.clone();
             tokio::spawn(async move {
-                let work = service.run(&service.operation, move |updates| {
+                let queue = service.operation.clone();
+                let work = service.run_owned(queue, move |updates| {
                     if submitted.created {
                         updates.execute(job_id, &request, repository, None)
                     } else {
