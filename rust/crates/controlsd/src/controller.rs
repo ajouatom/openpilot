@@ -386,12 +386,13 @@ impl Controls {
             (aim, Some(tau))
         } else if meb {
             (input.model.desired_curvature, None)
-        } else if requested {
-            (self.curvature, None)
         } else if !model_current {
             // Do not amplify a stale request or learn lane geometry from it.
             (input.model.desired_curvature, Some(LANELESS_SMOOTH_S))
         } else {
+            // Also while lane mode is wanted but its plan is missing or
+            // unsolved. Holding the measured curvature there would drive on
+            // with the present wheel angle, past the bend ahead.
             let model = &input.model;
             let atc = input.carrot.turn_type.as_str();
             let atc_idle = matches!(atc, "" | "none" | "straight") || atc.ends_with(" prepare");
@@ -464,7 +465,7 @@ impl Controls {
             (None, Some(tau)) => smooth(aim, self.desired, tau),
             (None, None) => aim,
         };
-        if !lateral || requested || meb || !model_current || steering.is_some() {
+        if !lateral || self.lane_lines || meb || !model_current || steering.is_some() {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
