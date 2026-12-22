@@ -12,6 +12,7 @@
   --ic-info: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M22%2012A10%2010%200%201%201%202%2012a10%2010%200%201%201%2020%200M11%2011h1v6m-1.5%200h3M12%207v.5%22/%3E%3C/svg%3E");
   --ic-bt: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M6%206l12%2012-6%204V2l6%204L6%2018%22/%3E%3C/svg%3E");
   --ic-chat: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M21.5%2011.5a9.5%208.5%200%200%201-9.5%208.5q-2.5%200-4.4-.9L3%2021l.9-5A9.5%208.5%200%201%201%2021.5%2011.5ZM8%2010h8M8%2014h5%22/%3E%3C/svg%3E");
+  --ic-shift: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M5%204v16M12%204v16M19%204v8M5%2012h14%22/%3E%3C/svg%3E");
   --ic-obd: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M2%206h20l-2%2012H4ZM6%2010h.1m3.9%200h.1m3.9%200h.1m3.9%200h.1M8%2014h.1m3.9%200h.1m3.9%200h.1%22/%3E%3C/svg%3E");
   --ic-star: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M12%202l3.04%206.31L22%209.34l-5%204.91L18.15%2021%2012%2017.79%205.85%2021%207%2014.25%202%209.34l6.96-1.03Z%22/%3E%3C/svg%3E");
   --ic-next: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20stroke=%22black%22%20stroke-width=%221.65%22%20stroke-linejoin=%22round%22%20stroke-linecap=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M9%205l7%207-7%207%22/%3E%3C/svg%3E");
@@ -47,6 +48,7 @@
 #btnToolsBluetooth { --glyph: var(--ic-bt); }
 #btnToolsAssistant { --glyph: var(--ic-chat); }
 #btnToolsObdDiag { --glyph: var(--ic-obd); }
+#btnToolsVirtualShift { --glyph: var(--ic-shift); }
 #btnGitPull { --glyph: var(--ic-download); }
 #btnGitSync { --glyph: var(--ic-sync); }
 #btnGitReset { --glyph: var(--ic-undo); }
@@ -270,7 +272,7 @@ body .app-dialog__title {font-size:20px;font-weight:650;letter-spacing:-.02em}
 #pageTools {background:var(--md-surface)}
 #pageTools .tools-group__chevron {border-color:#8a8d94}
 #pageTools .tools-primary-actions .btn {overflow-wrap:anywhere}
-#pageTools #btnToolsObdDiag {font-size:12px;letter-spacing:-.02em;}
+#pageTools :is(#btnToolsObdDiag,#btnToolsVirtualShift) {font-size:12px;letter-spacing:-.02em;}
 #toolsPrimaryActions #btnToolsAssistant {font-size:12px}
 #pageTools .tools-group__bodyInner > :is(.btn,.smallBtn) {font-weight:470}
 #pageTools .tools-meta__status[role=button]::after {

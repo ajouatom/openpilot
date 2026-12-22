@@ -19,6 +19,7 @@ openpilot-params = { path = "../params" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-bluetooth = { path = "../bluetooth" }
+openpilot-manager-catalog = { path = "../manager-catalog" }
 capnp = "=0.27.2"
 dbus = { version = "=0.9.12", features = ["stdfd"] }
 rustix = { version = "1", features = ["event", "time"] }
@@ -26,3 +27,6 @@ serde_json = "1"
 signal-hook = "0.3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "net"] }
+
+[dev-dependencies]
+tempfile = "3"

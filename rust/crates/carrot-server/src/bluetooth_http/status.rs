@@ -57,6 +57,11 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         ("radioEnabled", Value::Bool(service.radio_enabled().await?)),
         ("obd", Value::object([("address", Value::text(&obd))])),
     ]);
+    let car = super::virtual_shift::car(service.params.as_ref());
+    if !car.is_empty() {
+        let car = Value::object([("address", Value::text(&car))]);
+        set(&mut result, "car", car)?;
+    }
     if let Some(b1) = &service.b1 {
         let enrolled: serde_json::Value = std::fs::read(crate::b1::ENROLLMENT)
             .ok()

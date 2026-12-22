@@ -151,6 +151,17 @@ In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device:
 - It connects only while driving. With the ignition off it releases the dongle so the phone app can connect again.
 - Values are logged as `obdData` and only displayed. They are never used for vehicle control.
 
+<a id="virtual-shift"></a>
+### Virtual gear shift (testing)
+
+**Tools → Virtual gear shift (testing)** switches the mode on and chooses the engine sound and where it plays. How it shifts and slows is described in [Understanding Settings](settings.md#virtual-shift).
+
+- `Engine sound`: one of six, or `No sound`. `▶ Listen` plays a test run of about 11 seconds and does not change the choice. It works only while stationary with cruise off and stops when the car moves.
+- `comma speaker`: plays while the engine mode is on. It is always quieter than the alerts and off while an alert sounds.
+- `Car speaker`: first choose the car under `Connect the car`. On the car screen open Bluetooth and add a new device, scan here and press `Use as car speaker` for your car. When the car and the page show the same number, confirm on both, then switch the car audio to Bluetooth.
+- While the car is being looked for (at most 2 minutes) and while the car speaker is in use, the OBD2 dongle rests. It connects again by itself afterwards. Phone music may stop.
+- `Not used` clears the chosen car, brings the sound back to the comma speaker and keeps the pairing. `Delete` removes the pairing as well.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.

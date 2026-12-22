@@ -13,6 +13,7 @@ use std::{
     collections::HashMap,
     future::Future,
     os::fd::OwnedFd,
+    path::Path,
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -36,6 +37,8 @@ const RADIO_ON: [&[&str]; 3] = [
     &["touch", ENABLED],
     &["systemctl", "start", "carrot-bluetooth-radio"],
 ];
+/// `btmgmt` steps: the controller takes the change only while it is off.
+const BREDR_ON: [(&str, &str); 3] = [("power", "off"), ("bredr", "on"), ("power", "on")];
 const RADIO_OFF: [&[&str]; 3] = [
     &["rm", "-f", ENABLED],
     &["systemctl", "stop", "carrot-bluetooth-radio"],
@@ -56,11 +59,23 @@ pub struct Output {
 /// Runs `sudo -n args` for at most the given seconds; the flag, when given, aborts the wait once it is set.
 pub type Sudo = Box<dyn FnMut(&[&str], f64, Option<&AtomicBool>) -> Result<Output, Error>>;
 
+/// The same for a `BleLink` runner and the plain `sudo`.
+type Run<'a> = &'a mut dyn FnMut(&[&str], f64, Option<&AtomicBool>) -> Result<Output, Error>;
+
 /// Opens the RFCOMM stream of the classic dongle with this MAC; the flag aborts the channel lookup.
 pub type Rfcomm = Box<dyn FnMut(&str, &AtomicBool) -> Result<OwnedFd, Error>>;
 
 fn sudo(args: &[&str], timeout: f64, stop: Option<&AtomicBool>) -> Result<Output, Error> {
-    let mut command = Command::new("sudo");
+    elevated(Path::new("sudo"), args, timeout, stop)
+}
+
+fn elevated(
+    program: &Path,
+    args: &[&str],
+    timeout: f64,
+    stop: Option<&AtomicBool>,
+) -> Result<Output, Error> {
+    let mut command = Command::new(program);
     command.arg("-n").args(args);
     run(command, &format!("sudo {}", args.join(" ")), timeout, stop)
 }
@@ -103,6 +118,56 @@ fn run(
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
+}
+
+fn start_radio(run: Run<'_>, stop: &AtomicBool) -> Result<(), Error> {
+    for command in RADIO_ON {
+        // idempotent; also restarts the radio service if it died
+        let done = run(command, 20.0, Some(stop))?;
+        if done.code != 0 {
+            let why: String = done.stderr.trim().chars().take(60).collect();
+            return Err(Error::Link(format!("radio: {why}")));
+        }
+    }
+    Ok(())
+}
+
+/// The controller's settings in `btmgmt info` output; empty when it reports none.
+fn current_settings(info: &str) -> Vec<&str> {
+    let current = info.lines().find(|line| line.contains("current settings"));
+    current
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, settings)| settings.split_whitespace().collect())
+        .unwrap_or_default()
+}
+
+/// The radio on with BR/EDR, for what talks to a car (car_audio, the web page's search). A resting obdd gives BR/EDR
+/// back itself (rest.rs), so that is waited for; an obdd that was killed cannot, so after `patience` it is switched on
+/// from here, which drops every link of the radio. `sudo` is the program that runs the commands.
+pub fn classic_radio(sudo: &Path, patience: Duration, stop: &AtomicBool) -> Result<(), Error> {
+    let run: Run<'_> = &mut |args, timeout, stop| elevated(sudo, args, timeout, stop);
+    start_radio(run, stop)?;
+    classic_on(run, patience, stop)
+}
+
+fn classic_on(run: Run<'_>, patience: Duration, stop: &AtomicBool) -> Result<(), Error> {
+    let end = Instant::now() + patience;
+    loop {
+        let info = run(&["btmgmt", "--index", "0", "info"], 10.0, Some(stop))?.stdout;
+        let settings = current_settings(&info);
+        let ready = ["powered", "br/edr"].iter().all(|on| settings.contains(on));
+        if settings.is_empty() || ready {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    for (what, value) in BREDR_ON {
+        run(&["btmgmt", "--index", "0", what, value], 3.0, None)?;
+    }
+    Ok(())
 }
 
 /// The RFCOMM channel of the dongle's SPP record in `sdptool search` output; 1, the channel ELM327 clones use,
@@ -433,7 +498,7 @@ impl BleLink {
 
     fn bredr_back(&mut self) -> Result<(), Error> {
         if let Some(index) = self.bredr_index.clone() {
-            for (what, value) in [("power", "off"), ("bredr", "on"), ("power", "on")] {
+            for (what, value) in BREDR_ON {
                 (self.runner)(&["btmgmt", "--index", &index, what, value], 3.0, None)?;
             }
             self.bredr_index = None;
@@ -450,11 +515,7 @@ impl BleLink {
         let info = self
             .sudo(&["btmgmt", "--index", &index, "info"], 10.0)?
             .stdout;
-        let current = info.lines().find(|line| line.contains("current settings"));
-        let settings: Vec<&str> = current
-            .and_then(|line| line.split_once(':'))
-            .map(|(_, settings)| settings.split_whitespace().collect())
-            .unwrap_or_default();
+        let settings = current_settings(&info);
         let bredr = settings.contains(&"br/edr");
         if bredr {
             self.sudo(&["btmgmt", "--index", &index, "power", "off"], 10.0)?;
@@ -570,14 +631,7 @@ impl Link for BleLink {
         }
         status("radio");
         self.radio_changed |= self.sudo(&["test", "-f", ENABLED], 10.0)?.code != 0;
-        for command in RADIO_ON {
-            // idempotent; also restarts the radio service if it died
-            let done = self.sudo(command, 20.0)?;
-            if done.code != 0 {
-                let why: String = done.stderr.trim().chars().take(60).collect();
-                return Err(Error::Link(format!("radio: {why}")));
-            }
-        }
+        start_radio(&mut self.runner, &self.stop)?;
         let adapter = self.adapter()?;
         let objects = self.objects()?;
         if classic(&objects, &self.mac)? {
@@ -822,6 +876,47 @@ mod tests {
         assert_eq!(calls.borrow()[1..], back);
         link.restore();
         assert_eq!(calls.borrow().len(), 4); // once
+    }
+
+    #[test]
+    fn a_car_gets_bredr_back_from_obdd_or_after_a_while_from_here() {
+        type Seen = Vec<Vec<String>>;
+        /// What `btmgmt` was asked while its `info` said these settings in turn (the last one stays).
+        fn asked(answers: &[&str], patience: u64) -> Seen {
+            let (mut seen, mut turn) = (Seen::new(), 0);
+            let mut run = |args: &[&str], _: f64, _: Option<&AtomicBool>| {
+                seen.push(args.iter().map(|arg| (*arg).to_owned()).collect());
+                let settings = answers[turn.min(answers.len() - 1)];
+                turn += 1;
+                Ok(Output {
+                    code: 0,
+                    stdout: settings.to_owned(),
+                    stderr: String::new(),
+                })
+            };
+            let stop = AtomicBool::new(false);
+            classic_on(&mut run, Duration::from_millis(patience), &stop).unwrap();
+            seen
+        }
+        let info = ["btmgmt", "--index", "0", "info"]
+            .map(String::from)
+            .to_vec();
+        let (on, off) = (
+            "hci0:\n\tcurrent settings: powered br/edr le\n",
+            "hci0:\n\tcurrent settings: powered le\n",
+        );
+        assert_eq!(asked(&[on], 0), std::slice::from_ref(&info)); // the usual case: nothing to change
+        assert_eq!(asked(&[""], 60_000), std::slice::from_ref(&info)); // no controller: BlueZ will say so
+        let half = "hci0:\n\tcurrent settings: br/edr le\n"; // before obdd's last "power on"
+        let thrice = [info.clone(), info.clone(), info.clone()];
+        assert_eq!(asked(&[off, half, on], 60_000), thrice);
+        let back = [
+            info,
+            btmgmt("power", "off"),
+            btmgmt("bredr", "on"),
+            btmgmt("power", "on"),
+        ];
+        assert_eq!(asked(&[off], 0), back); // obdd is gone
     }
 
     #[test]

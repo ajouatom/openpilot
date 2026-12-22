@@ -1,4 +1,5 @@
 import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS, gestureOptions } from "./bluetooth_mapping.js";
+import { AUDIO_SINK, carDevices } from "./bluetooth_car.js";
 
 const WORDS = {
   ko: {
@@ -7,6 +8,12 @@ const WORDS = {
     remoteHow: "블루투스 리모컨: ‘블루투스 리모컨으로 사용’을 누르면 페어링 후 리모컨 설정이 열립니다.",
     obdUse: "OBD2 동글로 사용", obdPinUse: "OBD2 동글로 사용 (PIN 페어링)", obdTag: "OBD2 동글", obdNone: "OBD2 동글: 선택 안 됨", obdOff: "사용 안 함", remoteUse: "블루투스 리모컨으로 사용", remoteSettings: "리모컨 설정",
     forgetConfirm: "이 장치의 저장된 연결 정보(페어링, 리모컨 매핑, OBD2 동글 지정)를 지웁니다. 장치는 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.", obdHint: "ELM327 추정 (FFF0)",
+    carTitle: "차 블루투스 연결", carHowTitle: "차 연결 순서",
+    carSteps: "차 화면에서 블루투스 ‘새 기기 추가’를 켭니다.\n여기서 ‘장치 검색 (30초)’을 누릅니다.\n내 차를 찾아 ‘차 스피커로 사용’을 누릅니다.\n차와 여기에 같은 번호가 나오면 양쪽에서 확인하고, 차 오디오를 블루투스로 바꿉니다.",
+    carSearch: "차를 찾는 동안 OBD 동글이 쉽니다.", carPreparing: "블루투스 준비 중…",
+    carCaution: "차 스피커를 쓰는 동안 OBD 동글은 쉬고, 폰 음악은 끊길 수 있음.",
+    carUse: "차 스피커로 사용", carTag: "차 스피커", carNone: "차 스피커: 선택 안 됨", carHint: "오디오 장치",
+    carForgetConfirm: "이 차의 저장된 연결 정보(페어링, 차 스피커 지정)를 지웁니다. 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.",
     fwCurrent: "펌웨어 최신", fwUpdating: "펌웨어 업데이트 중", fwVerify: "업데이트 확인 대기",
     b1Register: "B1 자동 연결 등록", b1Forget: "B1 자동 연결 해제",
     blinkerLeft: "왼쪽 방향지시등 켜기", blinkerRight: "오른쪽 방향지시등 켜기",
@@ -49,6 +56,12 @@ const WORDS = {
     remoteHow: "Bluetooth remote: press ‘Use as Bluetooth remote’; after pairing, the remote settings open.",
     obdUse: "Use as OBD2 dongle", obdPinUse: "Use as OBD2 dongle (PIN pairing)", obdTag: "OBD2 dongle", obdNone: "OBD2 dongle: none selected", obdOff: "Not used", remoteUse: "Use as Bluetooth remote", remoteSettings: "Remote settings",
     forgetConfirm: "Delete this device's saved connection (pairing, remote mapping, OBD2 dongle choice)? It shows up again when you scan, and you can choose it again.", obdHint: "likely ELM327 (FFF0)",
+    carTitle: "Connect the car", carHowTitle: "Connecting the car",
+    carSteps: "On the car screen, open Bluetooth and choose ‘Add new device’.\nPress ‘Scan devices (30s)’ here.\nFind your car and press ‘Use as car speaker’.\nWhen the car and this page show the same number, confirm on both, then switch the car audio to Bluetooth.",
+    carSearch: "The OBD dongle rests while the car is being looked for.", carPreparing: "Preparing Bluetooth…",
+    carCaution: "While the car speaker is in use the OBD dongle rests, and phone music may stop.",
+    carUse: "Use as car speaker", carTag: "Car speaker", carNone: "Car speaker: none selected", carHint: "audio device",
+    carForgetConfirm: "Delete this car's saved connection (pairing, car speaker choice)? It shows up again when you scan, and you can choose it again.",
     fwCurrent: "Firmware current", fwUpdating: "Updating firmware", fwVerify: "Awaiting firmware verification",
     b1Register: "Register B1 auto-connect", b1Forget: "Remove B1 auto-connect",
     blinkerLeft: "Turn on left indicator", blinkerRight: "Turn on right indicator",
@@ -91,6 +104,12 @@ const WORDS = {
     remoteHow: "蓝牙遥控器：点击“用作蓝牙遥控器”，配对完成后会打开遥控器设置。",
     obdUse: "用作 OBD2 适配器", obdPinUse: "用作 OBD2 适配器 (PIN 配对)", obdTag: "OBD2 适配器", obdNone: "OBD2 适配器: 未选择", obdOff: "不使用", remoteUse: "用作蓝牙遥控器", remoteSettings: "遥控器设置",
     forgetConfirm: "删除该设备保存的连接信息（配对、遥控映射、OBD2 适配器选择）？重新扫描后仍会显示，可以重新选择。", obdHint: "疑似 ELM327 (FFF0)",
+    carTitle: "连接车载蓝牙", carHowTitle: "车辆连接步骤",
+    carSteps: "在车机屏幕的蓝牙中选择“添加新设备”。\n在这里点击“扫描设备 (30秒)”。\n找到您的车并点击“用作车载扬声器”。\n车机与此处显示相同数字时，两边都确认，然后将车内音频切换为蓝牙。",
+    carSearch: "查找车辆期间 OBD 适配器会暂停。", carPreparing: "正在准备蓝牙…",
+    carCaution: "使用车载扬声器期间 OBD 适配器会暂停，手机音乐可能中断。",
+    carUse: "用作车载扬声器", carTag: "车载扬声器", carNone: "车载扬声器: 未选择", carHint: "音频设备",
+    carForgetConfirm: "删除这辆车保存的连接信息（配对、车载扬声器选择）？重新扫描后仍会显示，可以重新选择。",
     fwCurrent: "固件已是最新", fwUpdating: "正在更新固件", fwVerify: "等待验证固件",
     b1Register: "注册 B1 自动连接", b1Forget: "取消 B1 自动连接",
     blinkerLeft: "开启左转向灯", blinkerRight: "开启右转向灯",
@@ -132,7 +151,7 @@ const OBD_SERVICE = "0000fff0-0000-1000-8000-00805f9b34fb";  // ELM327 BLE GATT 
 const SPP_SERVICE = "00001101-0000-1000-8000-00805f9b34fb";  // classic serial port: a paired PIN dongle (obdd link.rs SPP_UUID)
 const DEFAULTS = { up: "accelCruise", down: "decelCruise", left: "laneLeft", right: "laneRight", center: "paddleDecel", "1": "gapAdjustCruise", "2": "none" };
 const ACTIONS = REMOTE_ACTIONS;
-let dialog, state, selected, draft, timer, devicesSignature, busy = false, promptId, dirty = false, openAfterPair = null, obdAfterPair = null;
+let dialog, state, selected, draft, timer, devicesSignature, busy = false, promptId, dirty = false, openAfterPair = null, pickAfterPair = null, carMode = false, preparing = false;
 const t = (key) => WORDS[typeof LANG !== "undefined" && (LANG === "ko" || LANG === "zh") ? LANG : "en"][key] || key;
 const actionLabel = (action) => t(action === "cancel" ? "cancelCruise" : action);
 const buttonLabel = (base) => {
@@ -152,11 +171,11 @@ let seenEvents = new Set();
 const element = (tag, text, className) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (className) e.className = className; return e; };
 const part = (id) => dialog.querySelector(`[data-bt="${id}"]`);
 const region = (id, tag = "div") => { const e = element(tag); e.dataset.bt = id; return e; };
-function howTo() {  // in-app steps: OBD2 dongle, then the one-line remote hint
+function howTo(use, ...after) {  // in-app steps: the OBD2 dongle with the one-line remote hint, or the car
   const box = element("div"), list = element("ol");
-  for (const line of t("obdSteps").split("\n")) list.append(element("li", line));
-  const title = element("p"); title.append(element("strong", t("obdHowTitle")));
-  box.append(title, list, element("p", t("remoteHow")));
+  for (const line of t(`${use}Steps`).split("\n")) list.append(element("li", line));
+  const title = element("p"); title.append(element("strong", t(`${use}HowTitle`)));
+  box.append(title, list, ...after.map((line) => element("p", t(line))));
   return box;
 }
 // appConfirm shows the page-level #appDialog, but this showModal() <dialog> sits in the top layer and would cover it
@@ -172,13 +191,20 @@ function button(label, action, mutation = true) {
   if (mutation) e.dataset.mutation = "true";
   e.onclick = mutation ? () => run(action) : action; return e;
 }
-async function api(operation, data) {
-  const response = await fetch(`/api/bluetooth${operation ? `/${operation}` : ""}`, operation ? {
+async function api(operation, data, base = "/api/bluetooth") {
+  const response = await fetch(`${base}${operation ? `/${operation}` : ""}`, operation ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}),
   } : { cache: "no-store" });
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
+// A BLE dongle keeps the radio's BR/EDR off, and a car has nothing else: the OBD daemon rests until searchEnd, the pick or
+// two minutes. The server answers once the radio is ready.
+async function searchCar() {
+  preparing = true;
+  try { await api("search", {}, "/api/virtual-shift"); } finally { preparing = false; }
+}
+const searchEnd = () => api("search-end", {}, "/api/virtual-shift").catch(() => {});
 async function run(action) {
   if (busy) return;
   busy = true; lock(); part("error").textContent = "";
@@ -244,22 +270,41 @@ function renderMappings() {
   lock();
 }
 function renderDevices() {
-  const devices = [...state.devices].sort((a, b) => Number(b.paired) - Number(a.paired) || a.address.localeCompare(b.address));
-  const signature = JSON.stringify(devices.map(({ address, name, paired, connected, battery, uuids }) => ({ address, name, paired, connected, battery, uuids, enrolled: state.b1?.address, obd: state.obd?.address,
+  const devices = carMode ? carDevices(state.devices)
+    : [...state.devices].sort((a, b) => Number(b.paired) - Number(a.paired) || a.address.localeCompare(b.address));
+  const signature = JSON.stringify(devices.map(({ address, name, paired, connected, battery, uuids }) => ({ address, name, paired, connected, battery, uuids, enrolled: state.b1?.address, obd: state.obd?.address, car: state.car?.address,
     enabled: state.config.devices[address]?.enabled, grabbed: state.runtime.grabbed?.includes(address) })));
   if (signature === devicesSignature) return;
   devicesSignature = signature;
   const list = part("devices"); list.replaceChildren();
-  if (!state.devices.length) list.append(element("p", t("empty")));
+  if (!devices.length) list.append(element("p", t("empty")));
   for (const device of devices) {
     const card = element("div", null, "bt-device"), name = element("strong", device.name || device.address);
-    const isObd = state.obd?.address === device.address;
+    const isObd = state.obd?.address === device.address, isCar = state.car?.address === device.address;
     const meta = [device.address, device.connected ? t("connected") : device.paired ? t("paired") : "", device.battery != null ? `${t("battery")} ${device.battery}%` : "",
-      isObd ? t("obdTag") : device.uuids?.includes(OBD_SERVICE) ? t("obdHint") : ""].filter(Boolean);
+      isCar ? t("carTag") : carMode && device.uuids?.includes(AUDIO_SINK) ? t("carHint") : "",
+      carMode ? "" : isObd ? t("obdTag") : device.uuids?.includes(OBD_SERVICE) ? t("obdHint") : ""].filter(Boolean);
     card.append(name, element("div", meta.join(" · ")));
     if (state.config.devices[device.address]) card.append(element("div", `${t(state.config.devices[device.address].enabled ? "mappingOn" : "mappingOff")}${state.runtime.grabbed?.includes(device.address) ? ` · ${t("receiving")}` : ""}`));
     const actions = element("div", null, "bt-actions");
-    if (device.name === "Carrot-B1" && device.uuids?.includes("db340a90-804c-4ead-af37-8a0e6af754a1")) {
+    // Delete = forget the saved connection, like a saved Wi-Fi network: pairing, remote mapping, the OBD2 and the car pick.
+    // The device is not hidden; a new scan lists it again.
+    const forget = button("forget", async () => {
+      if (!await confirmHere(t(isCar ? "carForgetConfirm" : "forgetConfirm"), device.name || device.address)) return;
+      await api("forget", { address: device.address });
+      if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
+    });
+    if (carMode) {  // car_audio connects only to the picked MAC (CarAudioAddress), and only a paired car takes sound
+      if (isCar) actions.append(button("obdOff", () => api("car-forget")));
+      else actions.append(button("carUse", async () => {
+        if (device.paired) { await api("car-select", { address: device.address }); return; }
+        openAfterPair = null;
+        await searchCar();
+        await api("pair", { address: device.address });
+        pickAfterPair = { address: device.address, operation: "car-select" };
+      }));
+      if (device.paired) actions.append(forget);
+    } else if (device.name === "Carrot-B1" && device.uuids?.includes("db340a90-804c-4ead-af37-8a0e6af754a1")) {
       if (state.b1?.address !== device.address) actions.append(button("b1Register", async () => {
         await api("b1-register", { address: device.address });
       }));
@@ -267,20 +312,13 @@ function renderDevices() {
       // One device, one use: a Bluetooth remote (BlueZ pairing, then the input mapping) or the OBD2 dongle
       // (obdd connects only to the picked MAC, ObdBleAddress; BLE GATT needs no pairing, a classic PIN dongle is paired
       // here first and then picked: obdd link.rs open_classic).
-      // Delete = forget the saved connection, like a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick.
-      // The device is not hidden; a new scan lists it again.
-      const forget = button("forget", async () => {
-        if (!await confirmHere(t("forgetConfirm"), device.name || device.address)) return;
-        await api("forget", { address: device.address });
-        if (selected === device.address) { selected = draft = null; dirty = false; renderEditor(); }
-      });
-      const pinUse = () => button("obdPinUse", async () => { openAfterPair = null; await api("pair", { address: device.address }); obdAfterPair = device.address; });
+      const pinUse = () => button("obdPinUse", async () => { openAfterPair = null; await api("pair", { address: device.address }); pickAfterPair = { address: device.address, operation: "obd-select" }; });
       if (isObd) {  // obdd reconnects to a picked dongle by itself: "Not used" (or Delete) clears the pick
         if (!device.paired) actions.append(pinUse());  // picked with the plain button by mistake
         actions.append(button("obdOff", () => api("obd-forget")), forget);
       }
       else if (!device.paired) {
-        actions.append(button("remoteUse", async () => { obdAfterPair = null; await api("pair", { address: device.address }); openAfterPair = device.address; }),
+        actions.append(button("remoteUse", async () => { pickAfterPair = null; await api("pair", { address: device.address }); openAfterPair = device.address; }),
           button("obdUse", () => api("obd-select", { address: device.address })), pinUse());
       } else {
         actions.append(button(device.connected ? "disconnect" : "connect", () => api(device.connected ? "disconnect" : "connect", { address: device.address })),
@@ -308,22 +346,25 @@ function renderPrompt() {
 async function refresh() {
   if (!dialog?.open) return;
   state = await api();
-  part("status").textContent = !state.runtime.stationary ? t("blocked") : state.available ? (state.adapters.some(a => a.discovering) ? t("scanning") : t("ready")) : t("unavailable");
+  part("status").textContent = preparing ? t("carPreparing") : !state.runtime.stationary ? t("blocked") : state.available ? (state.adapters.some(a => a.discovering) ? t("scanning") : t("ready")) : t("unavailable");
   part("radio").textContent = t(state.radioEnabled ? "off" : "on");
-  part("service").textContent = [state.error, !state.runtime.alive && t("noService"), ...Object.values(state.runtime.errors || {}), state.pair?.error].filter(Boolean).join(" · ");
+  part("service").textContent = [state.error, !state.runtime.alive && t("noService"), ...Object.values(state.runtime.errors || {}),
+    // a paired car has nothing to connect to until car_audio offers its sound: not a failed pairing
+    !(carMode && state.pair?.state === "paired") && state.pair?.error].filter(Boolean).join(" · ");
   const firmwareLabel = { current: "fwCurrent", updating: "fwUpdating", "waiting for reboot": "fwVerify", "waiting for build identity": "fwVerify" }[state.b1?.firmware];
-  part("b1Status").textContent = state.b1?.address ? ["Carrot-B1", state.b1.address, b1StateLabel(state.b1.state), firmwareLabel && t(firmwareLabel)].filter(Boolean).join(" · ") : "";
-  part("b1Forget").hidden = !state.b1?.address;
-  const obd = state.devices.find(d => d.address === state.obd?.address);
-  part("obdStatus").textContent = state.obd?.address ? `${t("obdTag")}: ${[obd?.name, state.obd.address].filter(Boolean).join(" · ")}` : t("obdNone");
+  part("b1Status").textContent = state.b1?.address && !carMode ? ["Carrot-B1", state.b1.address, b1StateLabel(state.b1.state), firmwareLabel && t(firmwareLabel)].filter(Boolean).join(" · ") : "";
+  part("b1Forget").hidden = !state.b1?.address || carMode;
+  const use = carMode ? "car" : "obd", picked = state[use]?.address;
+  const pickedName = state.devices.find(d => d.address === picked)?.name;
+  part("pickStatus").textContent = picked ? `${t(`${use}Tag`)}: ${[pickedName, picked].filter(Boolean).join(" · ")}` : t(`${use}None`);
   renderDevices(); renderPrompt();
   const paired = openAfterPair && state.devices.find(d => d.address === openAfterPair && d.paired);
   if (paired && !dirty) { openAfterPair = null; selectDevice(paired); }  // "Use as Bluetooth remote": pairing done -> remote settings
-  // PIN pairing done -> OBD2 pick. Wait for the Pair reply (pair.state 'paired'), not the device's Paired flag: BlueZ
+  // PIN or car pairing done -> the pick. Wait for the Pair reply (pair.state 'paired'), not the device's Paired flag: BlueZ
   // sets Paired before its SDP browse fills UUIDs, and obdd needs the serial port UUID to pick RFCOMM.
-  const pin = obdAfterPair && state.pair?.address === obdAfterPair ? state.pair.state : null;
-  if (pin === "cancelled" || pin === "error") obdAfterPair = null;  // never pick it later on a remote pairing
-  else if (pin === "paired") { const mac = obdAfterPair; obdAfterPair = null; await api("obd-select", { address: mac }); }
+  const pairing = pickAfterPair && state.pair?.address === pickAfterPair.address ? state.pair.state : null;
+  if (pairing === "cancelled" || pairing === "error") pickAfterPair = null;  // never pick it later on a remote pairing
+  else if (pairing === "paired") { const { address, operation } = pickAfterPair; pickAfterPair = null; await api(operation, { address }); }
   const learning = state.runtime.learning;
   if (draft) {
     part("capture").textContent = (state.runtime.grabbed || []).includes(selected) ? t("grabbed") : t("inactive");
@@ -340,18 +381,21 @@ async function refresh() {
   }
   lock();
 }
-function open() {
+function open(forCar) {  // forCar: only what connecting the car speaker needs (Tools > virtual gear shift)
   if (dialog?.open) return;
-  dialog?.remove(); state = selected = draft = promptId = devicesSignature = openAfterPair = obdAfterPair = null; dirty = false; seenEvents = new Set();
-  dialog = element("dialog", null, "carrot-bt-dialog"); dialog.setAttribute("aria-label", t("title"));
-  const header = element("div", null, "bt-actions"); header.append(element("h2", t("title")), button("close", () => dialog.close(), false));
+  carMode = forCar;
+  const title = carMode ? "carTitle" : "title";
+  const steps = carMode ? [howTo("car", "carSearch", "carCaution")] : [element("p", t("help")), element("p", t("multi")), howTo("obd", "remoteHow")];
+  dialog?.remove(); state = selected = draft = promptId = devicesSignature = openAfterPair = pickAfterPair = null; dirty = false; seenEvents = new Set();
+  dialog = element("dialog", null, "carrot-bt-dialog"); dialog.setAttribute("aria-label", t(title));
+  const header = element("div", null, "bt-actions"); header.append(element("h2", t(title)), button("close", () => dialog.close(), false));
   const actions = element("div", null, "bt-actions"), radio = button("on", () => api("radio", { enabled: !state.radioEnabled })); radio.dataset.bt = "radio";
   const b1Forget = button("b1Forget", () => api("b1-forget"));
   b1Forget.dataset.bt = "b1Forget"; b1Forget.hidden = true;
-  actions.append(b1Forget, radio, button("scan", () => api("scan")), button("cancel", () => api("cancel")));
-  dialog.append(header, element("p", t("help")), element("p", t("multi")), howTo(), region("status"), region("service"), region("b1Status"), region("obdStatus"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
+  actions.append(b1Forget, radio, button("scan", async () => { if (carMode) await searchCar(); await api("scan"); }), button("cancel", () => api("cancel")));
+  dialog.append(header, ...steps, region("status"), region("service"), region("b1Status"), region("pickStatus"), region("error"), actions, region("prompt"), region("devices"), region("editor"));
   part("error").setAttribute("role", "alert"); part("status").setAttribute("role", "status");
-  dialog.addEventListener("close", () => { clearTimeout(timer); /* Test expiry is explicit; closing never silently re-enables commands. */ });
+  dialog.addEventListener("close", () => { clearTimeout(timer); if (forCar) searchEnd(); /* Test expiry is explicit; closing never silently re-enables commands. */ });
   document.body.append(dialog); dialog.showModal(); lock();
   let pollFailed = false;
   const poll = async () => {
@@ -361,12 +405,13 @@ function open() {
   }; poll();
 }
 globalThis.CarrotBluetooth = {
+  openCar: () => open(true),
   init() {
     const syncButton = () => {
       const button = document.getElementById("btnToolsBluetooth");
       if (button) {
         button.textContent = t("title");
-        button.onclick = open;
+        button.onclick = () => open(false);
       }
     };
     syncButton();

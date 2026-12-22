@@ -116,7 +116,7 @@ pub struct Snapshot {
 
 /// The world outside the state machine: params, clock and the cereal socket on the device, fakes in tests.
 pub trait Host {
-    /// ObdBleDongle. The manager stops us too; this also covers a manual run.
+    /// ObdBleDongle, and no rest (rest.rs). The manager stops us too when the param is off.
     fn enabled(&mut self) -> bool;
     /// Monotonic seconds.
     fn clock(&mut self) -> f64;
@@ -275,6 +275,8 @@ impl<L: Link, H: Host> Obdd<L, H> {
                 self.shutdown();
                 self.core.state = "off".into();
             }
+            // answer web requests with "not connected" instead of letting them time out
+            let _not_connected = self.serve();
             self.core.publish(false);
             self.core.host.sleep(1.0);
             return;
@@ -739,6 +741,24 @@ mod tests {
         d.step();
         assert_eq!(d.link.restored, 1); // once
         assert!(last(&d).state == "off" && !last(&d).connected); // published within a second
+    }
+
+    #[test]
+    fn after_a_rest_it_connects_again_by_itself() {
+        // The car speaker or the car search takes the radio for a while (rest.rs), then the same drive goes on.
+        let mut d = make(r0924(), Some(Profile::Ev));
+        run_until(&mut d, 1000.0 + 3.0);
+        assert_eq!((d.link.opened, d.core.state.as_str()), (1, "polling"));
+        d.core.host.on = false;
+        let rest = now(&d) + 30.0;
+        run_until(&mut d, rest);
+        assert_eq!((d.link.opened, d.link.closed, d.link.restored), (1, 1, 1));
+        d.core.host.on = true;
+        d.step(); // at once: a rest is not a link error, no backoff
+        assert!(d.core.state == "polling" && d.core.elm.is_some() && d.link.opened == 2);
+        let resumed = now(&d) + 3.0;
+        run_until(&mut d, resumed);
+        assert!(last(&d).connected && !last(&d).values.numbers.is_empty());
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod elm327;
 pub mod link;
 pub mod obdd;
 pub mod queue;
+pub mod rest;
 pub mod wire;
 
 #[cfg(test)]
