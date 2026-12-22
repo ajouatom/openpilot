@@ -31,6 +31,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<(u16, Option<PathBu
 mod candidate;
 #[cfg(target_os = "linux")]
 mod startup;
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+mod trial;
 #[cfg(target_os = "linux")]
 mod watchdog;
 
@@ -63,6 +65,10 @@ async fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
         let mut args = args.peekable();
+        #[cfg(feature = "candidate")]
+        if args.next_if(|arg| arg == "trial").is_some() {
+            return trial::run(args).await;
+        }
         #[cfg(feature = "candidate")]
         if args.next_if(|arg| arg == "candidate").is_some() {
             let (port, settings) = options(args).map_err(io::Error::other)?;

@@ -12,7 +12,7 @@ fn path(key: &str) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other(format!("missing {key}")))
 }
 
-async fn terminate(child: &mut Child) -> io::Result<()> {
+pub(super) async fn terminate(child: &mut Child) -> io::Result<()> {
     // This child has not been reaped. Never signal a PID read from disk.
     if let Some(pid) = child.id().and_then(|id| Pid::from_raw(id as i32)) {
         let _ = kill_process(pid, Signal::TERM);

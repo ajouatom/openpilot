@@ -14,6 +14,7 @@ on:
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'openpilot/selfdrive/carrot/web/index.html'
       - 'openpilot/selfdrive/carrot_settings.json'
       - 'openpilot/selfdrive/modeld/model_library.py'
       - 'openpilot/selfdrive/modeld/model_catalog/**'
@@ -131,12 +132,18 @@ jobs:
           export CARROT_WEB_NATIVE_DIR="$PWD/out/native"
           source "$CARROT_WEB_NATIVE_DIR/venv/bin/activate"
           cargo clippy --locked -p carrot-web --features candidate --bin carrot-web -- -D warnings
+          cargo test --locked -p carrot-web --features candidate --bin carrot-web
           cargo build --locked --release -p cereal-bridge --bin carrot-collector
           cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
           node deploy/preflight.mjs --candidate
           export CARROT_WEB_TEST_PACKAGE="$RUNNER_TEMP/carrot-web-candidate-${{ matrix.arch }}"
           node --test integration-tests/candidate-package.test.mjs
           bash integration-tests/candidate.sh "$CARROT_WEB_TEST_PACKAGE"
+          # A second executable from this checkout for rollback tests only.
+          export CARROT_WEB_BUILD_ID="${{ github.sha }}-${{ matrix.arch }}-baseline"
+          cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
+          node deploy/preflight.mjs --baseline
+          bash integration-tests/boot.sh "$CARROT_WEB_TEST_PACKAGE"
           tar -C "$CARROT_WEB_TEST_PACKAGE" -czf "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}.tar.gz" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -7,7 +7,7 @@ use carrot_web::{
 };
 use std::{
     env, fs, io,
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -20,9 +20,9 @@ use tokio::{
     time::timeout,
 };
 
-const SOCKET: &str = "capture.sock";
+pub(super) const SOCKET: &str = "capture.sock";
 
-fn fixture() -> io::Result<PathBuf> {
+pub(super) fn fixture() -> io::Result<PathBuf> {
     let root = env::current_dir()?;
     let meta = root.metadata()?;
     let prefix = env::var("OPENPILOT_PREFIX").map_err(io::Error::other)?;
@@ -33,6 +33,7 @@ fn fixture() -> io::Result<PathBuf> {
         || meta.mode() & 0o077 != 0
         || env::var("SIMULATION").as_deref() != Ok("1")
         || Path::new("/TICI").try_exists()?
+        || Path::new("/AGNOS").try_exists()?
     {
         return Err(io::Error::other("expected a private simulation fixture"));
     }
@@ -64,6 +65,19 @@ pub(super) async fn run(
     settings: Option<PathBuf>,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    if matches!(listener.local_addr()?.port(), 6999 | 7000) {
+        return Err(io::Error::other("reserved service port"));
+    }
+    serve(listener, settings, false, stop).await
+}
+
+pub(super) async fn serve(
+    listener: TcpListener,
+    settings: Option<PathBuf>,
+    brightness: bool,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
     let root = fixture()?;
     if let Some(path) = settings {
         carrot_web::load_catalog(&path)?;
@@ -71,11 +85,12 @@ pub(super) async fn run(
     let jobs = JobStore::read_only(&root.join("jobs"))
         .map_err(|_| io::Error::other("cannot read job ledger"))?;
     let params = SettingsRoot::read_only(root.join("params"), "d".into());
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let addr = listener.local_addr()?;
-    if matches!(addr.port(), 6999 | 7000) {
-        return Err(io::Error::other("reserved service port"));
-    }
+    let params = if brightness {
+        params.with_brightness()
+    } else {
+        params
+    };
+    let addr: SocketAddr = listener.local_addr()?;
     let socket = UnixDatagram::bind(SOCKET)?;
     let connected = connect().await;
     // A connected datagram peer no longer needs the name. Never unlink before bind.

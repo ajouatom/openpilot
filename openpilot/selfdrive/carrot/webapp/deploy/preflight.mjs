@@ -8,18 +8,20 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { stageStatic } from './static.mjs';
 
-const candidate = process.argv[2] === '--candidate';
+const baseline = process.argv[2] === '--baseline';
+const candidate = baseline || process.argv[2] === '--candidate';
 const release = join(process.env.CARGO_TARGET_DIR ?? 'target', 'release');
 const binary = (!candidate && process.argv[2]) || join(release, 'carrot-web');
 const arch = elf(binary);
-const label = candidate ? 'carrot-web-candidate' : 'carrot-web';
+const suffix = baseline ? '-baseline' : candidate ? '-candidate' : '';
+const label = 'carrot-web' + suffix;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const commit = git('rev-parse', 'HEAD');
 const buildId = process.env.CARROT_WEB_BUILD_ID ?? 'local';
 if (process.env.GITHUB_ACTIONS) {
   assert.equal(commit, process.env.GITHUB_SHA);
-  assert.equal(buildId, `${commit}-${arch}${candidate ? '-candidate' : ''}`);
+  assert.equal(buildId, `${commit}-${arch}${suffix}`);
 }
 
 const tokens = 'web/packages/tokens/dist';
