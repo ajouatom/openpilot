@@ -25,7 +25,7 @@ pub mod views;
 use crate::{
     alerts::AlertManager,
     car_specific::CarSpecificEvents,
-    cutin::Tracker,
+    cutin::{Gate, Tracker},
     events::Events,
     helpers::{ExcessiveActuationCheck, Pose, PoseCalibrator},
     state::StateMachine,
@@ -102,6 +102,8 @@ pub struct Controller {
     pub(crate) dm_lockout_set: bool,
     #[serde(skip)]
     pub(crate) cutin_tracker: Tracker,
+    #[serde(skip)]
+    pub(crate) cutin_gate: Gate,
     pub(crate) dm_uncertain_alerted: bool,
     pub(crate) dm_disabled_previous: bool,
     pub(crate) update_reboot_alerted: bool,

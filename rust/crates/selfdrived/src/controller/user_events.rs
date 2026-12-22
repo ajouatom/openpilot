@@ -1,13 +1,14 @@
 use super::{effects::Effects, views::Views, Controller, Error};
 use crate::{
     car_specific::{CarControl, CarInputs, CarState},
-    cutin::{self, Candidate},
+    cutin::{self, Candidate, Raw},
 };
 use openpilot_cereal::{
     car_capnp::car_state,
-    log_capnp::{self, onroad_event::EventName as E},
+    log_capnp::{self, onroad_event::EventName as E, LaneChangeDirection, LaneChangeState},
 };
 use openpilot_messaging::state::State;
+use openpilot_radard::path::Path;
 
 impl Controller {
     pub fn update_events(
@@ -135,12 +136,43 @@ impl Controller {
         } else {
             effects.monotonic()
         };
+        let views = Views { state };
+        // The gate also observes while disabled: its history must be ready.
+        let tracks = state.topic("liveTracks")?;
+        if tracks.updated {
+            let time_s = tracks.log_mono_time as f64 * 1e-9;
+            let points = views.tracks()?.get_points()?;
+            self.cutin_gate.observe(
+                time_s,
+                points.iter().filter(|p| p.get_measured()).map(|p| {
+                    let raw = Raw {
+                        time_s,
+                        d_rel: f64::from(p.get_d_rel()),
+                        y_rel: f64::from(p.get_y_rel()),
+                        v_rel: f64::from(p.get_v_rel()),
+                    };
+                    (p.get_track_id(), raw)
+                }),
+            );
+        }
+        if state.topic("modelV2")?.updated {
+            let meta = views.model()?.get_meta()?;
+            let direction = meta.get_lane_change_direction()?;
+            if matches!(
+                meta.get_lane_change_state()?,
+                LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing
+            ) && direction != LaneChangeDirection::None
+            {
+                self.cutin_gate
+                    .lane_change(now, direction == LaneChangeDirection::Left);
+            }
+        }
         if !enabled {
             // joongyu01 selfdrived.py: the per-track memory survives disabled frames.
             self.cutin_tracker.update(&[], false, Some(now));
             return Ok(());
         }
-        let radar = (Views { state }).radar()?;
+        let radar = views.radar()?;
         let candidate = |lead: log_capnp::radar_state::lead_data::Reader<'_>| Candidate {
             track_id: lead.get_radar_track_id(),
             d_rel: f64::from(lead.get_d_rel()),
@@ -151,7 +183,25 @@ impl Controller {
         let lead_two = radar.get_lead_two()?;
         let promoted = lead_two.get_status().then(|| candidate(lead_two));
         let candidates = radar.get_leads_cut_in()?;
-        let matched = cutin::promoted_iter(candidates.iter().map(candidate), promoted);
+        let mut matched = cutin::promoted_iter(candidates.iter().map(candidate), promoted);
+        if !matched.is_empty() {
+            let position = views.model()?.get_position()?;
+            let (x, y) = (position.get_x()?, position.get_y()?);
+            let d_path = |raw: &Raw| {
+                let path: Vec<_> = x
+                    .iter()
+                    .zip(y.iter())
+                    .map(|(x, y)| [f64::from(x), f64::from(y)])
+                    .collect();
+                let path = Path::new(&path).ok()?;
+                Some(path.project(raw.d_rel, raw.y_rel).d_path)
+            };
+            // One that already rang stays known, so it cannot ring twice when
+            // its closing speed crosses the limit again.
+            matched.retain(|candidate| {
+                self.cutin_tracker.seen(candidate) || self.cutin_gate.rings(candidate, now, d_path)
+            });
+        }
         if self.cutin_tracker.update(&matched, true, Some(now)) {
             self.events.add(E::RadarCutin, false);
         }

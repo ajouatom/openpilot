@@ -390,3 +390,76 @@ fn impact_imu_runtime_gate_rejects_invalid_pose_replay_and_stale_sensors() {
         );
     }
 }
+
+/// The published lead moves away at 0.5 m/s; `raw_v` and the path are what the
+/// gate must read instead.
+fn cut_in_rings(raw_v: f64, raw_d: f64, lane_change: log_capnp::LaneChangeState) -> bool {
+    let (mut c, mut p, _) = fixture();
+    c.enabled = true;
+    let names = ["radarState", "liveTracks", "modelV2"];
+    let mut state = State::new(&names, Options::default()).unwrap();
+    let mut car = capnp::message::Builder::new_default();
+    let mut car = car.init_root::<car_state::Builder>();
+    car.set_v_ego(20.);
+    let mut rang = false;
+    for frame in 0..8 {
+        p.now = 1. + 0.05 * f64::from(frame);
+        let packet = |fill: &dyn Fn(log_capnp::event::Builder)| {
+            let mut m = capnp::message::Builder::new_default();
+            let mut e = m.init_root::<log_capnp::event::Builder>();
+            e.set_valid(true);
+            e.set_log_mono_time((p.now * 1e9) as u64);
+            fill(e);
+            capnp::serialize::write_message_to_words(&m)
+        };
+        let radar = packet(&|e| {
+            let mut radar = e.init_radar_state();
+            let lead = |mut lead: log_capnp::radar_state::lead_data::Builder| {
+                lead.set_status(true);
+                lead.set_radar_track_id(4875);
+                lead.set_d_rel(12.);
+                lead.set_y_rel(2.4);
+                lead.set_v_rel(0.5);
+            };
+            lead(radar.reborrow().init_lead_two());
+            lead(radar.init_leads_cut_in(1).get(0));
+        });
+        let tracks = packet(&|e| {
+            let mut point = e.init_live_tracks().init_points(1).get(0);
+            point.set_track_id(4875);
+            point.set_measured(true);
+            point.set_d_rel(raw_d as f32);
+            point.set_y_rel(2.4);
+            point.set_v_rel(raw_v as f32);
+        });
+        let model = packet(&|e| {
+            let mut model = e.init_model_v2();
+            let mut position = model.reborrow().init_position();
+            position.set_x(&[0., 100.][..]).unwrap();
+            // The path runs 0.8 m left of my axis: 1.6 m to the car.
+            position.set_y(&[-0.8, -0.8][..]).unwrap();
+            let mut meta = model.init_meta();
+            meta.set_lane_change_state(lane_change);
+            meta.set_lane_change_direction(log_capnp::LaneChangeDirection::Left);
+        });
+        state.update(p.now, &[model, tracks, radar]).unwrap();
+        c.events.clear();
+        c.cutin_events(car.reborrow().into_reader(), &state, &mut p)
+            .unwrap();
+        let now = c.events.names().contains(&E::RadarCutin);
+        assert!(!(rang && now), "rang twice");
+        rang |= now;
+    }
+    rang
+}
+
+#[test]
+fn cut_in_alert_reads_raw_tracks_path_and_my_lane_change() {
+    use log_capnp::LaneChangeState as L;
+    assert!(cut_in_rings(-2., 12., L::Off));
+    assert!(!cut_in_rings(0., 12., L::Off));
+    assert!(cut_in_rings(0., 9., L::Off));
+    assert!(!cut_in_rings(-2., 12., L::LaneChangeStarting));
+    // Waiting for a gap is not a lane change yet.
+    assert!(cut_in_rings(-2., 12., L::PreLaneChange));
+}
