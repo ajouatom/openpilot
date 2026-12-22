@@ -276,7 +276,9 @@ export async function checkIntro(page, base, checkAccessibility) {
     await step('legal');
     await next();
     await step('review');
-    assert.deepEqual(await page.locator('.intro-summary dd').allInnerTexts(), ['ShowCustomBrightness']);
+    assert.deepEqual(await page.locator('.intro-summary dt').allInnerTexts(), ['ShowCustomBrightness']);
+    assert.match(await page.locator('.intro-summary dd').innerText(), /37 → .*42/);
+    await shot('restore-review');
     const restore = () => ({
       kind: 'restore', backup: { payload, keys: ['ShowCustomBrightness'], expected_revision: trial.backupRevision },
     });

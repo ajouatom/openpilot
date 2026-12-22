@@ -4,6 +4,8 @@ import type { IntroContext } from '@carrot/device-entry';
 import { LOCALES } from '@/shared/i18n/messages';
 import { OptionCard } from '@/features/intro/presentation';
 import { createVehicleIndex, normalize } from '../../../web/src/shared/lib/vehicle-search';
+import { changeDescription, changeTitles } from '../../../web/src/device/backup/presentation';
+import { labels as backupCopy } from '../../../web/src/device/backup/labels';
 import type { Copy } from './labels';
 import type { IntroFlow } from './flow';
 import type { IntroPreset } from '@carrot/protocol';
@@ -168,7 +170,15 @@ export function Review(props: Props) {
   const flow = props.flow;
   const rows = createMemo(() => {
     const backup = flow.backup();
-    if (backup) return [[props.t.backup, backup.keys.join(', ') || props.t.unchanged]];
+    if (backup) {
+      if (!backup.changes.length) return [[props.t.backup, props.t.unchanged]];
+      const titles = changeTitles(backup.changes, props.ctx.locale);
+      const t = backupCopy[props.ctx.locale];
+      return backup.changes.map(row => [
+        titles.get(row.key) ?? row.key,
+        changeDescription(row, t),
+      ]);
+    }
     const preset = flow.preset();
     const rows = [[props.t['review.labelCar'], flow.vehicle()?.name]];
     if (flow.vehicle()?.hkg) rows.push([props.t['review.labelHda'], props.t[flow.hda() ? 'hda.hda2' : 'hda.hda1']]);

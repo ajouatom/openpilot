@@ -20,6 +20,13 @@
     display: none;
   }
 
+  .intro-summary__label {
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   @media (max-width: 519px) {
     .intro-summary__row {
       flex-direction: column;

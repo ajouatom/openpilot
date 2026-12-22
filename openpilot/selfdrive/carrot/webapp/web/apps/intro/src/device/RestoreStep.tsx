@@ -1,10 +1,12 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
-import { supportsFeature, type BackupRestore, type Capabilities } from '@carrot/protocol';
+import { supportsFeature, type Capabilities } from '@carrot/protocol';
+import type { RestoreDraft } from './flow';
 import type { DeviceLocale } from '@carrot/device-entry';
 import { Button, Checkbox, IconCheck, Spinner } from '@carrot/ui';
 import { IconUpload } from '@/shared/ui/icons';
 import { labels, setupLabels } from '../../../web/src/device/backup/labels';
 import { compare, previewFailure, type Preview } from '../../../web/src/device/backup/source';
+import { changeDescription } from '../../../web/src/device/backup/presentation';
 import { itemTitle } from '../../../web/src/device/settings/queries';
 import { DisclosureRow } from '../../../web/src/shared/ui/disclosure-row';
 import { copy } from './labels';
@@ -15,8 +17,8 @@ type RestoreProps = {
   preview: boolean;
   features: Capabilities | undefined;
   disabled?: boolean;
-  selection: BackupRestore | null;
-  onChange: (value: BackupRestore | null) => void;
+  selection: RestoreDraft | null;
+  onChange: (value: RestoreDraft | null) => void;
 };
 
 // Android chooses an image-only picker if any accepted MIME is an image.
@@ -62,7 +64,9 @@ function Comparison(props: RestoreProps & { snapshot: Preview }) {
 
   function confirm() {
     if (!ready() || !data.revision) return;
-    props.onChange({ payload, keys: all.filter(key => checked().has(key)), expected_revision: data.revision });
+    const changes = data.changes.filter(row => checked().has(row.key));
+    const request = { payload, keys: changes.map(row => row.key), expected_revision: data.revision };
+    props.onChange({ request, changes });
   }
 
   return (
@@ -93,7 +97,7 @@ function Comparison(props: RestoreProps & { snapshot: Preview }) {
             return (
               <li class="intro-list__item" data-backup="change">
                 <Checkbox disabled={!selectable()} label={title() === row.key ? row.key : title() + ' · ' + row.key}
-                  description={t().current + ' ' + (row.current || t().empty) + ' → ' + t().backup + ' ' + (row.value || t().empty)}
+                  description={changeDescription(row, t())}
                   checked={checked().has(row.key)} onChange={value => toggle(row.key, value)} />
               </li>
             );
@@ -211,7 +215,7 @@ export function RestoreStep(props: RestoreProps) {
             <p class="intro-label">{intro().backup}</p>
             <Show when={file()}>{input => <bdi class="intro-restored__file">{input().name}</bdi>}</Show>
             <p class="intro-restored__count">
-              {selection().keys.length ? extra().confirmed.replace('{n}', String(selection().keys.length)) : intro().unchanged}
+              {selection().changes.length ? extra().confirmed.replace('{n}', String(selection().changes.length)) : intro().unchanged}
             </p>
           </div>
         </div>
@@ -221,7 +225,7 @@ export function RestoreStep(props: RestoreProps) {
           </span>
           <span data-backup="recompare">
             <Button size="sm" disabled={props.disabled || !supported()}
-              onClick={() => void inspect(selection().payload)}>{extra().retry}</Button>
+              onClick={() => void inspect(selection().request.payload)}>{extra().retry}</Button>
           </span>
         </div>
       </>}</Show>

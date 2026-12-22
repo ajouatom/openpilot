@@ -1,11 +1,12 @@
 import { createMemo, createSignal, onSettled } from 'solid-js';
 import type { IntroContext } from '@carrot/device-entry';
-import type { BackupRestore, IntroPreset, IntroSetup, IntroState, VehicleOption } from '@carrot/protocol';
+import type { BackupChange, BackupRestore, IntroPreset, IntroSetup, IntroState, VehicleOption } from '@carrot/protocol';
 import { vehicleMaker } from '../../../../catalog/maker';
 import { canApplyIntro, readIntro } from '@carrot/device-entry/intro';
 import { applyIntro } from './client';
 
 export type Step = 'welcome' | 'car' | 'hda' | 'control' | 'restore' | 'legal' | 'review' | 'skip' | 'done';
+export type RestoreDraft = { request: BackupRestore; changes: BackupChange[] };
 type Choice = { name: string; platform: string; version: string; hkg: boolean };
 type Receipt = Awaited<ReturnType<typeof applyIntro>>;
 
@@ -24,7 +25,7 @@ export function createFlow(ctx: IntroContext) {
   const [maker, setMaker] = createSignal('');
   const [hda, setHda] = createSignal<boolean>();
   const [preset, setPreset] = createSignal<IntroPreset>();
-  const [backup, setBackup] = createSignal<BackupRestore | null>(null);
+  const [backup, setBackup] = createSignal<RestoreDraft | null>(null);
   const [recompare, setRecompare] = createSignal(false);
   const [accepted, accept] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -66,7 +67,7 @@ export function createFlow(ctx: IntroContext) {
 
   function draft(): IntroSetup | undefined {
     const restore = backup();
-    if (restore) return recompare() ? undefined : { kind: 'restore', backup: restore };
+    if (restore) return recompare() ? undefined : { kind: 'restore', backup: restore.request };
     const car = currentVehicle();
     const control = preset();
     if (!car || !control || (car.hkg && hda() === undefined)) return;
@@ -234,7 +235,7 @@ export function createFlow(ctx: IntroContext) {
     vehicle, currentVehicle, chooseVehicle, query, setQuery, maker, setMaker, hda, preset, backup, recompare,
     setHda: (value: boolean) => { accept(false); setHda(value); },
     setPreset: (value: IntroPreset) => { accept(false); setPreset(value); },
-    setBackup: (value: BackupRestore | null) => { accept(false); setRecompare(false); setBackup(value); },
+    setBackup: (value: RestoreDraft | null) => { accept(false); setRecompare(false); setBackup(value); },
     retry, next, back, canAdvance, submit,
     restore: () => { if (!backup()) reset(); route('restore'); },
     skip: () => route('skip'),
