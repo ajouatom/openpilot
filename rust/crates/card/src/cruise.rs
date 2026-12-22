@@ -340,17 +340,17 @@ impl CruiseCarrot {
             self.s.cluster_limit_hold_m = self.s.cluster_limit_hold_m.min(0.1);
         }
         let limits = &mut self.s.stock_limits;
-        if self.s.road_limit_live && !matches!(class, 2 | 3) && limits.ramp.is_none() {
-            // An alert hands over to the car's sign and back. That the two
-            // disagree lowers nothing, unless the sign has moved meanwhile.
+        let app = self.s.road_limit_live && self.s.n_road_limit_speed > 0.;
+        if app && !matches!(class, 2 | 3) && limits.ramp.is_none() {
+            // An alert, or a road the app knows no limit for, hands over to the
+            // car's sign and back. That the two disagree lowers nothing, unless
+            // the sign has moved meanwhile.
             if let Some((app, sign)) = limits.app {
                 if self.s.n_road_limit_speed_last == sign {
                     self.s.n_road_limit_speed_last = app;
                 }
             }
-            if self.s.n_road_limit_speed > 0. {
-                limits.app = Some((self.s.n_road_limit_speed, 0.));
-            }
+            limits.app = Some((self.s.n_road_limit_speed, 0.));
             limits.reset_source();
             return;
         }

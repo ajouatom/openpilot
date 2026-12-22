@@ -1,5 +1,5 @@
-//! Turn guidance and the route line that the navigation app stops resending
-//! while the car stands still.
+//! Turn guidance, the route line and the road limit that the navigation app
+//! stops resending while the car stands still.
 //!
 //! CarrotNaviV2 (TMAP) resends the current and next turn and the route only
 //! when they change. At a red light nothing changes, so after its 10 s lease
@@ -66,16 +66,19 @@ impl GuidanceHold {
         self.odometer = odometer.filter(|o| o.is_finite() && *o >= 0.);
     }
 
-    /// Whether what was received at `receipt` is still valid by distance.
+    /// Whether guidance received at `receipt` is still valid by distance.
     /// Call it for every receipt on every selection, fresh or not, so the
     /// odometer is taken when it arrives.
     pub fn holds(&mut self, now: f64, receipt: Option<f64>) -> bool {
+        receipt.is_some_and(|t| (0. ..HOLD_MAX_S).contains(&(now - t))) && self.near(receipt)
+    }
+
+    /// The same without a time limit, for the road limit: it stays the road's
+    /// however long the car stands on it.
+    pub fn near(&mut self, receipt: Option<f64>) -> bool {
         let (Some(receipt), Some(odometer)) = (receipt, self.odometer) else {
             return false;
         };
-        if !(0. ..HOLD_MAX_S).contains(&(now - receipt)) {
-            return false;
-        }
         let key = receipt.to_bits();
         let at = match self.seen.iter().find(|(k, _)| *k == key) {
             Some(&(_, at)) => at,

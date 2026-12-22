@@ -320,9 +320,8 @@ mod tests {
         assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 80.);
         cs.set_vehicle_navi_link_class(3);
         c.s.cluster_limit_kph = 40.;
-        c.s.v_ego_kph_set = 90.;
         c.update_set_limit(cs.reborrow_as_reader(), 7.1, true);
-        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 0.);
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 80.);
         assert_eq!(c.auto_speed_up(set).value, set.value);
         // No saved speed is restored if the driver changed SET in the fork.
         cs.set_vehicle_navi_link_class(1);
@@ -353,6 +352,7 @@ mod tests {
                 ("AutoRoadSpeedOnEngage", "1"),
                 ("CruiseSpeedUnit", "10"),
                 ("CruiseSpeedUnitBasic", "1"),
+                ("CruiseButtonLongDelay", "40"),
             ]
             .iter()
             .chain(settings)
@@ -431,10 +431,14 @@ mod tests {
             });
         }
 
-        /// A press with the cruise off, which engages on the next frame.
+        /// A press with the cruise off, which engages a few frames later.
         fn engage(&mut self, button: Button, road: Road, kph: f32) -> [f64; 3] {
             self.enabled = false;
             self.press(button, road, kph);
+            self.run(0.05, road, |cs| {
+                cs.set_v_ego(kph / 3.6);
+                cs.set_v_ego_cluster(kph / 3.6);
+            });
             self.enabled = true;
             self.run(0.5, road, |_| ())
         }
@@ -492,7 +496,13 @@ mod tests {
 
     #[test]
     fn back_on_a_motorway_the_drivers_set_is_untouched() {
-        let mut d = Drive::new(100., &[("AutoSpeedUptoRoadSpeedLimit", "100")]);
+        let mut d = Drive::new(
+            100.,
+            &[
+                ("AutoSpeedUptoRoadSpeedLimit", "100"),
+                ("AutoRoadSpeedOnEngage", "0"),
+            ],
+        );
         d.run(5., (3, 50., 50.), |_| ());
         assert_eq!(d.run(1.5, NO_SIGN, |_| ()), [100., 80.5, 80.5]);
         assert_eq!(d.run(5., MOTORWAY, |_| ()), [100.; 3]);
@@ -561,58 +571,42 @@ mod tests {
         assert_eq!(d.run(3., (2, 0., 60.), camera), [100., 84.4, 84.4]);
         assert_eq!(d.run(5., NO_SIGN, |_| ()), [84.4; 3]);
         // The next motorway's sign does not lift a ramp of 30, also when link
-        // and sign are both gone for a moment. SET- keeps to the 30 as well.
+        // and sign are both gone for a moment. RES+ keeps to the 30 as well.
         let mut d = Drive::new(100., &[]);
         d.run(5., (2, 30., 0.), |_| ());
         d.run(0.1, (2, 0., 0.), camera);
         assert_eq!(d.run(8., (2, 0., 70.), camera), [100., 72.7, 72.7]);
-        for (kph, set) in [(25., 30.), (60., 60.)] {
-            assert_eq!(d.engage(Button::DecelCruise, (2, 0., 70.), kph)[0], set);
-        }
+        assert_eq!(d.engage(Button::AccelCruise, (2, 0., 70.), 25.)[0], 30.);
     }
 
     #[test]
     fn a_stop_after_the_sign_went_blank_still_engages_at_its_limit() {
         let mut d = Drive::new(60., &[]);
         for class in [0, 5] {
-            d.run(5., (class, 0., 50.), |_| ());
+            d.run(5., (class, 0., 60.), |_| ());
             d.run(1., (class, 0., 0.), |cs| cs.set_v_ego(0.));
-            assert_eq!(d.engage(Button::DecelCruise, (class, 0., 0.), 0.)[0], 50.);
+            assert_eq!(d.engage(Button::AccelCruise, (class, 0., 0.), 0.)[0], 60.);
         }
-        // At the light at the end of a ramp SET- starts at the ramp's limit,
-        // also when its sign is blank. While merging it takes the current speed.
+        // At the light at the end of a ramp as well.
         d.run(1., (2, 40., 0.), |_| ());
-        assert_eq!(d.engage(Button::DecelCruise, (2, 40., 0.), 0.)[0], 40.);
-        assert_eq!(d.engage(Button::DecelCruise, RAMP, 70.)[0], 70.);
-        // Behind a ramp or a motorway, and in a rest area, the last sign says
-        // nothing.
+        assert_eq!(d.engage(Button::AccelCruise, (2, 40., 0.), 0.)[0], 40.);
+        // Behind a ramp or a motorway the last sign says nothing.
         for road in [RAMP, MOTORWAY] {
             d.run(5., road, |_| ());
             d.run(0.1, (0, 0., road.2), |_| ()); // the cluster is a little late
             d.run(1., NO_SIGN, |_| ());
-            assert_eq!(d.engage(Button::DecelCruise, NO_SIGN, 0.)[0], 5.);
+            assert_eq!(d.engage(Button::AccelCruise, NO_SIGN, 0.)[0], 50.);
         }
-        // The last metres before a junction carry its limit, the first ones
-        // behind it its sign. Neither may brake the car.
+        // A motorway's own one is known while a camera hides it, and a rest area
+        // can still show it.
         d.run(5., MOTORWAY, |_| ());
-        for road in [(1, 50., 50.), (1, 100., 50.)] {
-            assert_eq!(d.engage(Button::DecelCruise, road, 100.)[0], 100.);
-        }
-        // Its own limit does, also while a camera hides it.
-        d.run(5., MOTORWAY, |_| ());
-        assert_eq!(d.engage(Button::DecelCruise, MOTORWAY, 110.)[0], 100.);
-        d.run(1., (1, 0., 100.), camera);
         d.enabled = false;
         d.run(0.01, (1, 0., 100.), |cs| {
             camera(cs);
-            cs.set_v_ego_cluster(110. / 3.6);
-            press_and_release(cs, Button::DecelCruise);
+            press_and_release(cs, Button::AccelCruise);
         });
         assert_eq!(d.c.s.v_cruise_kph.value, 100.);
-        for sign in [0., 100.] {
-            let mut d = Drive::new(100., &[]);
-            assert_eq!(d.engage(Button::DecelCruise, (4, 0., sign), 0.)[0], 5.);
-        }
+        assert_eq!(d.engage(Button::AccelCruise, (4, 0., 100.), 0.)[0], 30.);
     }
 
     #[test]
@@ -628,7 +622,7 @@ mod tests {
             assert_eq!(d.run(5., RAMP, |_| ()), [70., 58.3, 58.3]);
         }
         // A press that was refused leaves the ramp's target to RES+.
-        let mut d = Drive::new(100., &[]);
+        let mut d = Drive::new(100., &[("AutoRoadSpeedOnEngage", "0")]);
         d.run(5., RAMP, |_| ());
         d.enabled = false;
         d.press(Button::DecelCruise, RAMP, 20.);
@@ -654,7 +648,7 @@ mod tests {
 
     #[test]
     fn braking_at_the_end_of_the_ramp_keeps_its_target_for_the_next_engage() {
-        let mut d = Drive::new(100., &[]);
+        let mut d = Drive::new(100., &[("AutoRoadSpeedOnEngage", "0")]);
         d.run(5., RAMP, |_| ());
         d.enabled = false;
         // No cap with the cruise off: AutoCruiseControl would switch it on.
@@ -662,7 +656,7 @@ mod tests {
         d.run(30., NO_SIGN, |_| ());
         assert_eq!(d.engage(Button::AccelCruise, NO_SIGN, 30.), [76.6; 3]);
         // The same after a ramp driven by hand.
-        let mut d = Drive::new(100., &[]);
+        let mut d = Drive::new(100., &[("AutoRoadSpeedOnEngage", "0")]);
         d.enabled = false;
         for road in [MOTORWAY, RAMP, NO_SIGN] {
             d.run(5., road, |_| ());
@@ -729,6 +723,153 @@ mod tests {
         d.run(5., RAMP, |_| ());
         d.engage(Button::DecelCruise, RAMP, 0.);
         assert_eq!(d.run(1., RAMP, |cs| cs.set_v_ego(0.))[0], 44.);
+    }
+
+    /// AutoRoadSpeedOnEngage as the owner wants it: up (RES+) engages at the
+    /// road's limit, or at what is usual on this kind of road when nobody
+    /// knows it; down (SET-) engages at the current speed.
+    #[test]
+    fn up_engages_at_the_roads_speed_and_down_at_the_current_one() {
+        for (road, app, set) in [
+            (MOTORWAY, (0, 0), 100.),
+            ((1, 0., 80.), (0, 0), 80.),
+            ((0, 0., 30.), (0, 0), 30.),
+            ((5, 0., 60.), (0, 0), 60.),
+            (RAMP, (0, 0), 40.),
+            ((3, 60., 60.), (0, 0), 60.),
+            // An app knows the limit, or it does not and the car decides.
+            (NO_SIGN, (80, 1), 80.),
+            ((0, 0., 30.), (0, 1), 30.),
+            (MOTORWAY, (0, 1), 100.),
+            // Nobody knows it: the kind of road.
+            (NO_SIGN, (0, 0), 50.),
+            (NO_SIGN, (0, 1), 50.),
+            ((5, 0., 0.), (0, 0), 50.),
+            ((4, 0., 0.), (0, 0), 30.),
+            ((3, 0., 0.), (0, 0), 50.),
+            ((2, 0., 0.), (0, 0), 40.),
+            ((1, 0., 0.), (0, 0), 100.),
+            ((4, 50., 50.), (0, 0), 50.), // known by the map
+            // Not even that: the speed last used.
+            ((255, 0., 0.), (0, 0), 76.),
+        ] {
+            let mut d = Drive::new(76., &[]);
+            (d.enabled, d.app) = (false, app);
+            d.run(6., road, |_| ());
+            for kph in [0., 35., 120.] {
+                let [up, ..] = d.engage(Button::AccelCruise, road, kph);
+                // Merging: a ramp's limit must not brake a faster car.
+                let set = if matches!(road.0, 2 | 3) {
+                    f64::from(kph).max(set)
+                } else {
+                    set
+                };
+                assert_eq!(up, set, "{road:?} {app:?} {kph}");
+            }
+            for kph in [0., 35., 120.] {
+                let [down, ..] = d.engage(Button::DecelCruise, road, kph);
+                assert_eq!(down, f64::from(kph).max(5.), "{road:?} {app:?} {kph}");
+            }
+        }
+        // A new road counts at once, by the map while its sign is blank or late.
+        for (before, road, set) in [
+            (RAMP, MOTORWAY, 100.),
+            (RAMP, (1, 100., 0.), 100.),
+            ((3, 50., 50.), (1, 100., 50.), 100.),
+            ((3, 50., 50.), (1, 80., 80.), 80.),
+            (MOTORWAY, (1, 0., 80.), 80.), // a camera hides the map limit
+        ] {
+            let mut d = Drive::new(100., &[]);
+            d.run(5., (0, 0., 50.), |_| ());
+            d.run(5., before, |_| ());
+            d.run(0.5, road, |_| ());
+            let [result, ..] = d.engage(Button::AccelCruise, road, 80.);
+            assert_eq!(result, set, "{before:?} {road:?}");
+        }
+        // A lever held down is no step from the old SET.
+        for (button, option, set) in [
+            (Button::AccelCruise, "1", 50.),
+            (Button::DecelCruise, "1", 45.),
+            (Button::AccelCruise, "0", 110.),
+            (Button::DecelCruise, "0", 90.),
+        ] {
+            let mut d = Drive::new(100., &[("AutoRoadSpeedOnEngage", option)]);
+            d.enabled = false;
+            d.run(6., NO_SIGN, |_| ());
+            for (seconds, pressed) in [(0.01, Some(true)), (0.5, None), (0.01, Some(false))] {
+                d.run(seconds, NO_SIGN, |cs| {
+                    cs.set_v_ego(12.5);
+                    cs.set_v_ego_cluster(12.5);
+                    if let Some(pressed) = pressed {
+                        let mut event = cs.reborrow().init_button_events(1).get(0);
+                        event.set_type(button);
+                        event.set_pressed(pressed);
+                    }
+                });
+            }
+            d.enabled = true;
+            let [result, ..] = d.run(0.5, NO_SIGN, |_| ());
+            assert_eq!(result, set, "{button:?} {option}");
+        }
+        // The ramp caps that SET as always, and the motorway behind frees it.
+        let mut d = Drive::new(100., &[]);
+        d.run(5., RAMP, |_| ());
+        assert_eq!(d.engage(Button::AccelCruise, RAMP, 90.), [90., 70.5, 70.5]);
+        assert_eq!(d.run(5., MOTORWAY, |_| ()), [90.; 3]);
+        // Just behind a ramp the new road counts, and the ramp lowers nothing.
+        let mut d = Drive::new(100., &[]);
+        d.run(5., RAMP, |_| ());
+        d.run(0.5, NO_SIGN, |_| ());
+        assert_eq!(d.engage(Button::AccelCruise, NO_SIGN, 20.), [50.; 3]);
+        assert_eq!(d.run(5., NO_SIGN, |_| ()), [50.; 3]);
+        // While engaged both stay steps.
+        d.run(5., MOTORWAY, |_| ());
+        for (button, set) in [(Button::DecelCruise, 49.), (Button::AccelCruise, 50.)] {
+            d.press(button, MOTORWAY, 80.);
+            assert_eq!(d.c.s.v_cruise_kph.value, set);
+        }
+    }
+
+    /// Engaging with the foot still on the gas: AutoGasSyncSpeed pulled SET up
+    /// to the car's speed 10 ms later.
+    #[test]
+    fn up_engages_at_the_roads_speed_with_the_gas_still_pressed() {
+        let road = (0, 0., 50.);
+        let gas = |cs: &mut car_state::Builder<'_>| cs.set_gas_pressed(true);
+        let mut d = Drive::new(100., &[("AutoGasSyncSpeed", "1")]);
+        d.enabled = false;
+        d.run(6., road, gas);
+        d.run(0.01, road, |cs| {
+            gas(cs);
+            press_and_release(cs, Button::AccelCruise);
+        });
+        d.enabled = true;
+        assert_eq!(d.run(3., road, gas)[0], 50.);
+        assert_eq!(d.run(1., road, |_| ())[0], 50.);
+        // The next time the pedal takes SET along again.
+        assert_eq!(d.run(1., road, gas)[0], 72.);
+    }
+
+    /// An app that knows no limit leaves the road to the car, and neither
+    /// handing over nor coming back lowers SET.
+    #[test]
+    fn an_app_without_a_limit_leaves_set_to_the_cars_own_limits() {
+        let mut d = Drive::new(100., &[]);
+        for (app, road, set) in [
+            (100, MOTORWAY, 100.),
+            (0, MOTORWAY, 100.),
+            (0, (1, 80., 80.), 92.2),
+            (100, (1, 80., 80.), 92.2),
+        ] {
+            d.app = (app, 1);
+            assert_eq!(d.run(5., road, |_| ())[0], set, "{app} {road:?}");
+        }
+        // Also when the sign says something else than the app.
+        let mut d = Drive::new(70., &[]);
+        for app in [60, 0, 60] {
+            d.app = (app, 1);
+            assert_eq!(d.run(5., (0, 0., 100.), |_| ())[0], 66.1, "{app}");
+        }
     }
 
     /// joongyu01 test_model_speed_up_raises_only_to_a_live_limit (tester route

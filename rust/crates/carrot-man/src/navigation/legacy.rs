@@ -142,7 +142,6 @@ pub fn parse_legacy(data: &Value, now: f64) -> Option<LegacyFields> {
             secondary_safety: safety(true),
             speed_present: true,
             speed_received_mono_s: Some(now),
-            road_limit_received_mono_s: Some(now),
             road_category: category,
             // carrot_serv `_i(roadcate, 8)`: a null roadcate is no road class for ATC.
             road_category_valid: data.get("roadcate").is_some_and(|v| !v.is_null()),
@@ -214,15 +213,13 @@ impl NavigationRuntime {
             (fields.raw_road_limit - 20.) / 10.
         } else if fields.raw_road_limit == 120. {
             115.
-        } else if fields.raw_road_limit <= 0. {
-            30.
         } else {
-            fields.raw_road_limit
+            fields.raw_road_limit.max(0.)
         };
         let state = self
             .legacy_road_limits
             .entry(session.into())
-            .or_insert((30., None, 0));
+            .or_insert((0., None, 0));
         if road == state.0 {
             *state = (road, Some(road), 0);
         } else {
@@ -237,7 +234,10 @@ impl NavigationRuntime {
                 (state.0, Some(road), count)
             };
         }
-        fields.control.road_limit_kph = Some(state.0);
+        // 0: the app knows no limit here, or has not settled on one yet.
+        let limit = (state.0 > 0.).then_some(state.0);
+        fields.control.road_limit_kph = limit;
+        fields.control.road_limit_received_mono_s = limit.map(|_| now);
         if let Some(previous) = self.legacy_controls.get(session) {
             if !previous.route_points.is_empty() {
                 if !fields.control.route_present {
@@ -355,5 +355,34 @@ impl NavigationRuntime {
             .insert(session.into(), snapshot.control.clone());
         self.legacy_snapshot = Some(snapshot);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::NavigationRuntime, parse_legacy};
+
+    /// 0 used to read 30, and so did the first packets of a connection. RES+
+    /// would engage at it on a motorway.
+    #[test]
+    fn a_road_without_a_limit_is_unknown_and_not_30() {
+        let mut nav = NavigationRuntime::default();
+        let mut now = 10.;
+        for (raw, packets, limit) in [
+            (520, 5, None), // a limit counts from the sixth packet on
+            (520, 1, Some(50.)),
+            (0, 5, Some(50.)),
+            (0, 1, None),
+            (100, 6, Some(100.)),
+        ] {
+            for _ in 0..packets {
+                now += 0.2;
+                let data = serde_json::json!({"nRoadLimitSpeed": raw});
+                assert!(nav.accept_legacy(parse_legacy(&data, now).unwrap(), "s", now));
+            }
+            let view = nav.select(now, None).unwrap();
+            let control = view.selection.snapshot.unwrap().control;
+            assert_eq!(control.road_limit_kph, limit, "{raw} {packets}");
+        }
     }
 }

@@ -33,12 +33,14 @@ impl SourceStore {
             let current_held = held(c.current.received_mono_s);
             let next_held = held(c.next.received_mono_s);
             let route_held = held(c.route_received_mono_s);
+            let road_held = self.guidance_hold.near(c.road_limit_received_mono_s);
             let current = c.current.present && (fresh(c.current.received_mono_s) || current_held);
             let next = c.next.present && (fresh(c.next.received_mono_s) || next_held);
             let safety = selection.safety_age_s.is_some_and(|a| a < lease);
             let secondary = selection.secondary_safety_age_s.is_some_and(|a| a < lease);
             let speed = c.speed_present && fresh(c.speed_received_mono_s);
-            let road = c.road_limit_kph.is_some() && fresh(c.road_limit_received_mono_s);
+            let road =
+                c.road_limit_kph.is_some() && (fresh(c.road_limit_received_mono_s) || road_held);
             let category = c.road_category.is_some() && fresh(c.road_category_received_mono_s);
             let route = c.route_present && (fresh(c.route_received_mono_s) || route_held);
             let status = c.status_present && fresh(c.status_received_mono_s);

@@ -80,8 +80,7 @@ pub(super) struct CruiseState {
     /// carrot keeps the last limit (boot 30) after its source goes quiet.
     #[serde(skip)]
     pub road_limit_live: bool,
-    /// `AutoRoadSpeedOnEngage`: a RES+ / SET- engage starts at the road
-    /// speed limit.
+    /// `AutoRoadSpeedOnEngage`: a RES+ engage starts at the road's speed.
     #[serde(skip)]
     pub auto_road_speed_on_engage: bool,
     /// The last road-limit sign the cluster showed (km/h, 0 none) and the
@@ -133,6 +132,10 @@ pub(super) struct CruiseState {
     pub auto_gas_tok_speed: f64,
     #[serde(rename = "autoGasSyncSpeed")]
     pub auto_gas_sync_speed: i32,
+    /// RES+ engaged at the road's speed with the gas down: AutoGasSyncSpeed
+    /// waits until the pedal has been released.
+    #[serde(skip)]
+    pub gas_sync_hold: bool,
     #[serde(rename = "applyModelSpeed")]
     pub apply_model_speed: f64,
     #[serde(rename = "autoSpeedUptoRoadSpeedLimit")]
@@ -239,6 +242,7 @@ impl CruiseState {
             use_lane_line_speed_apply: f64::from(lane_speed),
             auto_gas_tok_speed: 0.,
             auto_gas_sync_speed: 0,
+            gas_sync_hold: false,
             apply_model_speed: 0.,
             auto_speed_upto_road_speed_limit: 0.,
             auto_road_speed_adjust: 0.,
