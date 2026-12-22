@@ -23,6 +23,8 @@ use serde::Serialize;
 /// Within this distance of an explicit turn, a waiting ATC request belongs to
 /// the turn classifier.
 const TURN_FIRST_M: f64 = 40.;
+/// desireLog during a lane change: did the model's lines show the car cross?
+const CROSSED: &str = "CROSSED=";
 
 #[derive(Serialize)]
 pub struct DesireHelper {
@@ -98,6 +100,10 @@ pub struct DesireHelper {
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
     crossing: LaneCrossing,
+    /// `crossing` for desireLog: it also watches laneChangeFinishing and never
+    /// decides anything.
+    #[serde(skip)]
+    logged_crossing: LaneCrossing,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -235,6 +241,7 @@ impl Default for DesireHelper {
             lever_wait: LeverRequestWait::default(),
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
+            logged_crossing: LaneCrossing::default(),
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -1657,6 +1664,22 @@ impl DesireHelper {
         // preLaneChange is excluded: indicate only actual lane changes.
         let turning = matches!(self.desire, 1 | 2);
         let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        // laneChangeFinishing only means the model's lane-change probability
+        // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
+        // without the lines ever moving over. Say in desireLog whether they
+        // did. The last laneChangeFinishing frame holds the verdict.
+        if let Some(at) = self.desire_log.find(CROSSED) {
+            self.desire_log.truncate(at);
+        }
+        if changing {
+            let left = self.lane_change_direction == 1;
+            let since = self.logged_crossing.update(&input.model.lane_lines, left);
+            self.desire_log.push_str(CROSSED);
+            self.desire_log
+                .push_str(if since >= 0. { "True" } else { "False" });
+        } else {
+            self.logged_crossing = LaneCrossing::default();
+        }
         // Record the initiator once: a matching route or releasing the driver's
         // lever during a manual change must not make it an ATC announcement
         // (carrot 1aebc9dc4).
@@ -2551,6 +2574,33 @@ mod atc_tests {
         d.open_right_lane(0, 11);
         assert_eq!(d.step(15), State::PreLaneChange);
         assert!(d.helper.right.lane_available_trigger);
+    }
+
+    #[test]
+    fn desire_log_tells_a_finished_change_that_crossed_from_one_that_did_not() {
+        // The line is crossed while Starting, while Finishing, or never.
+        for (when, verdict) in [(0, "True"), (1, "True"), (2, "False")] {
+            let mut d = Drive::started_right();
+            assert_eq!(d.helper.desire_log, "right:ALC=False, CROSSED=False");
+            if when == 0 {
+                d.cross_right();
+            }
+            while d.helper.lane_change_state == State::Starting {
+                d.step_without_probability();
+            }
+            assert_eq!(d.helper.lane_change_state, State::Finishing);
+            if when == 1 {
+                d.cross_right();
+                assert!(d.helper.crossing.since < 0., "control is as before");
+            }
+            let mut last = String::new();
+            while d.helper.lane_change_state == State::Finishing {
+                last.clone_from(&d.helper.desire_log);
+                d.step_without_probability();
+            }
+            assert_eq!(last, format!("right:ALC=False, CROSSED={verdict}"));
+            assert!(!d.helper.desire_log.contains("CROSSED"));
+        }
     }
 
     /// carrot-wip 44540dd5e: the lane that opened for the previous change and
