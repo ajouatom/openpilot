@@ -11,12 +11,22 @@
     position: absolute;
     z-index: var(--cw-z-sticky);
     inset-block-start: var(--cw-drive-empty-state-inset);
-    inset-inline-end: var(--cw-drive-empty-state-inset);
-    max-width: calc(100% - 2 * var(--cw-drive-empty-state-inset));
+    inset-inline-end: calc(var(--cw-drive-empty-state-inset) + var(--_stop-space, 0px));
+    max-width: calc(100% - 2 * var(--cw-drive-empty-state-inset) - var(--_stop-space, 0px));
     padding: var(--cw-space-2);
     border-radius: var(--cw-radius-md);
     color: var(--cw-drive-workspace-surface-fg);
     background: var(--cw-drive-workspace-pane-card-bg);
+  }
+
+  /* Keep the live camera stop button reachable while a request is pending. */
+  .device-drive__feedback {
+    --_stop-space: calc(var(--cw-size-touch) + var(--cw-space-2));
+    overflow-wrap: anywhere;
+  }
+
+  .device-drive__feedback :lang(ko) {
+    word-break: keep-all;
   }
 
   .drive-pane.device-pane {

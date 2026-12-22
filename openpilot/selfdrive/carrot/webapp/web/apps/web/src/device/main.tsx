@@ -15,13 +15,17 @@ import { NotificationButton, Shell } from '@/shared/ui/shell';
 import { createLayout } from './drive/layout';
 import { DestinationView } from './destination';
 import { DriveView } from './drive/DriveView';
+import { toolsLabels } from './drive/tools-labels';
+import { createRecording } from './recording';
+import { createPlayback } from './sound';
 import { createDeviceStream } from './stream';
 import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
 import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
 import { currentMenu, gitToolsPath, labels, mapboxHref, navigationDisplayPath, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
-import { Spinner } from '@carrot/ui';
+import { supportsFeature } from '@carrot/protocol';
+import { IconRecord, Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
 import { MenuList, MenuSearch } from './MenuList';
 import { StockView } from './stock/StockView';
@@ -130,7 +134,16 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const updates = createUpdateSource(settings.capabilities);
-  const stream = createDeviceStream(settings.capabilities, system, driving);
+  const soundEnabled = () => Boolean(preferences.data()?.web_sound_enabled);
+  const stream = createDeviceStream(settings.capabilities, system, driving, soundEnabled);
+  const recording = createRecording(settings.capabilities, stream);
+  const sound = createPlayback({
+    stream, enabled: soundEnabled,
+    supported: () => supportsFeature(settings.capabilities(), 'read_sound_config')
+      && supportsFeature(settings.capabilities(), 'read_sound_asset')
+      && supportsFeature(settings.capabilities(), 'stream'),
+    volume: () => Number(preferences.data()?.web_sound_volume ?? 0),
+  });
   const systemSource = createSystemSource(
     createMemo(() => system() || update() ? settings.capabilities() : undefined), stream,
   );
@@ -219,6 +232,14 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Languages locale={locale()} source={preferences} selected={selectedLocale()} choose={changeLocale} />
         ) : undefined}
         systemCount={updates.count()} systemCountLabel={pendingLabel()}
+        status={
+          <Show when={recording.active()}>
+            <span class="app-rec" role="status" aria-label={toolsLabels[locale()].active}>
+              <IconRecord class="cw-icon cw-icon--sm" />
+              <span class="app-rec__text">{toolsLabels[locale()].rec}</span>
+            </span>
+          </Show>
+        }
         notifications={
           <Show when={inbox.supported()}>
             <span class="app-topbar__notifications">
@@ -240,7 +261,8 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
           <Show when={driving()}>
-            <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences} layout={layout} stream={stream} />
+            <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences}
+              layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={driving() || destination() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()

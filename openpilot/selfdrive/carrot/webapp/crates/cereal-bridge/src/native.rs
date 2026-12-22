@@ -70,6 +70,9 @@ impl Service {
             Self::DeviceState => c"deviceState",
             Self::RoadCameraState => c"roadCameraState",
             Self::LiveCalibration => c"liveCalibration",
+            Self::UiDebug => c"uiDebug",
+            Self::SelfdriveState => c"selfdriveState",
+            Self::CarrotMan => c"carrotMan",
         }
     }
 }

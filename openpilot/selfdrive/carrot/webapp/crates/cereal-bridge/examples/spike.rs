@@ -29,6 +29,7 @@ fn cases() -> [(Service, &'static str, Value); 3] {
                 steering_angle_deg: Some(0.0),
                 gear_shifter: None,
                 cruise_speed_mps: None,
+                main_cruise: vec![],
             },
         ),
         (

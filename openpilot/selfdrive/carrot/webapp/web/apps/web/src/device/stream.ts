@@ -2,33 +2,37 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { connectStream, supportsFeature, type Capabilities, type StreamState, type StreamTopic } from '@carrot/protocol';
 
 export type DeviceStream = () => StreamState | null | undefined;
-type Subscription = { build: string; jobs: boolean; device: boolean; drive: boolean; frames: boolean };
+type Subscription = { build: string; topics: StreamTopic[] };
 
 /** One owner for the tab. Only a new build or a change of topics needs a new socket. */
-export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean, driving: () => boolean): DeviceStream {
+export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean,
+  driving: () => boolean, soundEnabled: () => boolean): DeviceStream {
   const subscription = createMemo<Subscription | undefined>(previous => {
     const caps = features();
     if (!caps || !supportsFeature(caps, 'stream') || typeof WebSocket === 'undefined') return;
-    const jobs = supportsFeature(caps, 'list_jobs');
-    const device = supportsFeature(caps, 'system_status') && system();
-    const drive = driving();
-    const frames = drive && supportsFeature(caps, 'create_drive_stream');
-    if (!jobs && !device && !drive) return;
+    const topics: StreamTopic[] = [];
+    if (supportsFeature(caps, 'list_jobs')) topics.push('jobs');
+    if (supportsFeature(caps, 'system_status') && system()) topics.push('deviceState');
+    if (driving()) {
+      topics.push('carState', 'controlsState');
+      if (supportsFeature(caps, 'create_drive_stream')) topics.push('roadCameraState', 'liveCalibration');
+    }
+    // Recorder state belongs to the shell. Audio is opt-in, including outside Drive.
+    if (supportsFeature(caps, 'request_recording')) topics.push('uiDebug');
+    if (supportsFeature(caps, 'read_sound_config') && supportsFeature(caps, 'read_sound_asset') && soundEnabled())
+      topics.push('selfdriveState', 'carrotMan');
+    if (!topics.length) return;
     const build = caps.server_build_id;
-    if (previous?.build === build && previous.jobs === jobs && previous.device === device
-      && previous.drive === drive && previous.frames === frames) return previous;
-    return { build, jobs, device, drive, frames };
+    if (previous?.build === build && previous.topics.length === topics.length
+      && topics.every((topic, i) => previous.topics[i] === topic)) return previous;
+    return { build, topics };
   });
   const [latest, setLatest] = createSignal<{ source: Subscription; state: StreamState | null }>();
 
   createEffect(subscription, source => {
     setLatest(undefined);
     if (!source) return;
-    const topics: StreamTopic[] = [];
-    if (source.jobs) topics.push('jobs');
-    if (source.device) topics.push('deviceState');
-    if (source.drive) topics.push('carState', 'controlsState');
-    if (source.frames) topics.push('roadCameraState', 'liveCalibration');
+    const { topics } = source;
     let pending = true;
     const stop = connectStream(state => {
       // A hello is not a snapshot. Once connected, a gap clears every consumer.

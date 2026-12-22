@@ -5,7 +5,8 @@ import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.
 
 export type StreamTopic = StateTopic | 'jobs';
 const allTopics: readonly StreamTopic[] = [
-  'carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration', 'jobs',
+  'carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
+  'uiDebug', 'selfdriveState', 'carrotMan', 'jobs',
 ];
 const maxBytes = 32 * 1024;
 const silenceMs = 45_000; // Three missed 15 s heartbeats.
@@ -44,6 +45,13 @@ function reading(topic: string, p: unknown, sourceNs: string): boolean {
         && (p.cruiseSpeedMps == null || (typeof p.cruiseSpeedMps === 'number'
           && Number.isFinite(p.cruiseSpeedMps) && p.cruiseSpeedMps >= 0));
     case 'controlsState': return sensor(p.curvature);
+    case 'uiDebug': return typeof p.recording === 'boolean';
+    case 'selfdriveState':
+      return count(p.alert) && p.alert <= 0xffff && typeof p.enabled === 'boolean'
+        && count(p.promptSequence) && p.promptSequence <= 0xffff_ffff;
+    case 'carrotMan':
+      return typeof p.countdown === 'number' && Number.isInteger(p.countdown)
+        && p.countdown >= -0x8000_0000 && p.countdown <= 0x7fff_ffff;
     case 'roadCameraState':
       return count(p.frameId) && p.frameId <= 0xffff_ffff
         && frameTime(p.timestampSof) && frameTime(p.timestampEof)

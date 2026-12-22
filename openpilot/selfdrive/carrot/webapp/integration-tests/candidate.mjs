@@ -118,7 +118,7 @@ async function exercise(send, command) {
   try {
     const [line] = await once(output, 'line', { signal: AbortSignal.timeout(timeout) });
     assert.match(line, /^listening http:\/\/127\.0\.0\.1:\d+$/);
-    assert.equal(await send('slots'), '1 1 1 1 1');
+    assert.equal(await send('slots'), '1 1 1 1 1 1 1 1');
     await verify(line.slice('listening '.length), send, command);
   } finally {
     output.close();
@@ -129,7 +129,7 @@ async function exercise(send, command) {
     }
   }
   assert.equal(host.exitCode, 0);
-  assert.equal(await send('slots'), '0 0 0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0 0 0 0');
   assert.deepEqual(snapshot(), before);
 }
 
@@ -144,12 +144,12 @@ try {
   assert.equal(await send(), 'ready');
   rejected({ ...env, SIMULATION: undefined });
   // A failure on the last endpoint must unwind earlier subscriptions without creating a queue.
-  const last = join(queue, 'liveCalibration');
+  const last = join(queue, 'carrotMan');
   renameSync(last, last + '.held');
   rejected(env);
   assert.equal(existsSync(last), false);
   renameSync(last + '.held', last);
-  assert.equal(await send('slots'), '0 0 0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0 0 0 0');
   await exercise(send, 'live');
   await exercise(send, 'zero');
 } finally {

@@ -92,6 +92,55 @@ async fn upgrade_requires_origin_and_known_topics_and_never_invents_readings() {
 }
 
 #[tokio::test]
+async fn drive_tool_subscription_exposes_only_recording_and_sound_fields() {
+    let topics = [
+        StateTopic::UiDebug,
+        StateTopic::SelfdriveState,
+        StateTopic::CarrotMan,
+    ];
+    let source = Telemetry::new(&topics);
+    for value in [
+        Reading::UiDebug { recording: false },
+        Reading::SelfdriveState {
+            alert: 5,
+            enabled: true,
+            prompt_sequence: 3,
+        },
+        Reading::CarrotMan { countdown: 0 },
+    ] {
+        assert!(source.publish(1, 1, true, value));
+    }
+    let addr = start(source.clone(), JobStore::memory()).await;
+    let (mut client, hello, snapshot) =
+        join(addr, "?topics=uiDebug,selfdriveState,carrotMan").await;
+    assert_eq!(
+        hello["supported_features"],
+        json!(["jobs", "uiDebug", "selfdriveState", "carrotMan"])
+    );
+    let states = &snapshot["states"];
+    assert_eq!(states[0]["payload"], json!({"recording": false}));
+    assert_eq!(
+        states[1]["payload"],
+        json!({"alert": 5, "enabled": true, "promptSequence": 3})
+    );
+    assert_eq!(states[2]["payload"], json!({"countdown": 0}));
+    assert!(source.publish(2, 2, false, Reading::UiDebug { recording: true }));
+    assert!(source.publish(
+        1_000_000_002,
+        2_000_000_002,
+        true,
+        Reading::CarrotMan { countdown: 4 }
+    ));
+    let update = read(&mut client, "state").await;
+    let states = &update["states"];
+    assert_eq!(states[0]["valid"], false);
+    assert!(states[0]["payload"].is_null());
+    assert_eq!(states[1]["ttl_ms"], 5000);
+    assert_eq!(states[2]["stale"], true);
+    assert!(states[2]["payload"].is_null());
+}
+
+#[tokio::test]
 async fn frame_subscription_keeps_nanoseconds_and_reports_calibration_status() {
     let source = Telemetry::new(&[
         StateTopic::CarState,

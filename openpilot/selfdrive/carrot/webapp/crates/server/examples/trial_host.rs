@@ -44,6 +44,8 @@ async fn main() -> std::io::Result<()> {
             .with_intro()
             .with_stock()
             .with_mapbox()
+            .with_sound(root.join("assets"), false)
+            .with_recording()
             .with_vehicle(),
         _ => return Err(io::Error::other("expected seed, read, brightness or full")),
     };

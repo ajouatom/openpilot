@@ -1,9 +1,11 @@
-import { Show } from 'solid-js';
+import { Show, onCleanup } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { WebPreferences } from '@carrot/protocol';
 import { Button, NumberField, SelectField, Spinner, Switch } from '@carrot/ui';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { PreferenceRow } from '@/shared/ui/preference-row';
+import { toolsLabels } from '../drive/tools-labels';
+import type { createPlayback } from '../sound';
 import { preferenceLabels } from './labels';
 import type { PreferencesSource } from '@carrot/device-entry';
 
@@ -73,9 +75,20 @@ export function Languages(props: Context & { selected?: Locale; choose: (next?: 
   );
 }
 
-export function PlaybackPreferences(props: Context & { drive: boolean }) {
+type PlaybackOptions = { drive: false; sound?: never } | { drive: true; sound: ReturnType<typeof createPlayback> };
+
+export function PlaybackPreferences(props: Context & PlaybackOptions) {
   const t = () => preferenceLabels[props.locale];
+  const tools = () => toolsLabels[props.locale];
   const { save } = props.source;
+  const { sound } = props;
+  if (sound) onCleanup(sound.stopSample);
+  async function changeSound(enabled: boolean) {
+    // Unlock during the gesture. Playback still follows the saved preference.
+    if (enabled) sound?.unlock();
+    const saved = await save('web_sound_enabled', enabled);
+    if (!saved && enabled && !props.source.data()?.web_sound_enabled) sound?.stopSample();
+  }
   return (
     <Show when={props.drive} fallback={
       <Group source={props.source} locale={props.locale} title={t().replay}
@@ -108,8 +121,7 @@ export function PlaybackPreferences(props: Context & { drive: boolean }) {
               }} />
           </PreferenceRow>
           <PreferenceRow label={t().sound}>
-            <Switch label={t().sound} checked={data().web_sound_enabled} disabled={disabled()}
-              onChange={value => void save('web_sound_enabled', value)} />
+            <Switch label={t().sound} checked={data().web_sound_enabled} disabled={disabled()} onChange={changeSound} />
           </PreferenceRow>
           <PreferenceRow label={t().volume}>
             <NumberField size="sm" label={t().volume} unit="%" min={0} max={100} step={1}
@@ -118,6 +130,21 @@ export function PlaybackPreferences(props: Context & { drive: boolean }) {
               cancelLabel={t().cancel} applyLabel={t().apply} closeLabel={t().close}
               onChange={value => void save('web_sound_volume', (value / 100).toFixed(2))} />
           </PreferenceRow>
+          {sound && (
+            <li class="system-row">
+              <span class="system-row__copy cw-supporting-text" role="status" data-playback={sound.status()}>
+                {tools()[sound.status()]}
+              </span>
+              <div class="app-prefs-group__actions">
+                <Show when={data().web_sound_enabled && (sound.status() === 'blocked' || sound.status() === 'failed')}>
+                  <Button size="sm" onClick={sound.unlock}>{tools().resume}</Button>
+                </Show>
+                <Show when={sound.status() !== 'unsupported'}>
+                  <Button size="sm" onClick={sound.sample}>{tools().sample}</Button>
+                </Show>
+              </div>
+            </li>
+          )}
         </>}
       </Group>
     </Show>

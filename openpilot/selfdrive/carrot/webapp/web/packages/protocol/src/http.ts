@@ -161,6 +161,7 @@ type BinaryRoute = {
 }[keyof paths];
 const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };
 const downloads = {
+  '/api/v1/drive/sound/{asset}': { mime: 'audio/wav', signature: [82, 73, 70, 70], maxBytes: 1024 * 1024 },
   '/api/v1/device/guide/{page}': { ...png, maxBytes: 4 * 1024 * 1024 },
   '/api/v1/navigation/map.png': { ...png, maxBytes: 1024 * 1024 },
 } satisfies {

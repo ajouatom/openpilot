@@ -9,10 +9,15 @@ use capnp::traits::IntoInternalStructReader;
 use serde::{Deserialize, Serialize};
 
 use crate::MAX_FRAME_BYTES;
+use crate::car_capnp::car_control::h_u_d_control::AudibleAlert;
 use crate::car_capnp::car_state;
-use crate::car_capnp::car_state::{GearShifter, cruise_state};
+use crate::car_capnp::car_state::{GearShifter, button_event, cruise_state};
+use crate::custom_capnp::carrot_man;
 use crate::log_capnp::live_calibration_data::Status;
-use crate::log_capnp::{controls_state, device_state, event, frame_data, live_calibration_data};
+use crate::log_capnp::{
+    controls_state, device_state, event, frame_data, live_calibration_data, selfdrive_state,
+    u_i_debug,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
@@ -21,6 +26,9 @@ pub enum Service {
     DeviceState,
     RoadCameraState,
     LiveCalibration,
+    UiDebug,
+    SelfdriveState,
+    CarrotMan,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -31,7 +39,7 @@ pub struct Sample {
     pub value: Value,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Value {
     // Accepted from older collectors. New captures use Car.
@@ -42,6 +50,20 @@ pub enum Value {
         steering_angle_deg: Option<f32>,
         gear_shifter: Option<String>,
         cruise_speed_mps: Option<f32>,
+        // Consumed in queue order before coalescing. Never leave the collector.
+        #[serde(skip)]
+        main_cruise: Vec<bool>,
+    },
+    UiDebug {
+        recording: bool,
+    },
+    SelfdriveState {
+        alert: u16,
+        enabled: bool,
+        prompt_sequence: u32,
+    },
+    CarrotMan {
+        countdown: i32,
     },
     Curvature(f32),
     Device {
@@ -78,8 +100,8 @@ impl From<capnp::Error> for DecodeError {
     }
 }
 
-// Cap'n Proto defaults absent scalars to zero. For byte-aligned numeric
-// fields, derive the required data length from the generated schema.
+// Cap'n Proto defaults absent scalars to zero. Derive the required data
+// length from the generated schema, including bit-packed flags.
 fn scalar_end<T: Introspect, S: Introspect>(name: &str) -> Option<usize> {
     let TypeVariant::Struct(schema) = T::introspect().which() else {
         return None;
@@ -93,7 +115,12 @@ fn scalar_end<T: Introspect, S: Introspect>(name: &str) -> Option<usize> {
     let Slot(slot) = field.get_proto().which().ok()? else {
         return None;
     };
-    Some((slot.get_offset() as usize + 1) * size_of::<S>())
+    let offset = slot.get_offset() as usize;
+    Some(if S::introspect() == bool::introspect() {
+        offset / 8 + 1
+    } else {
+        (offset + 1) * size_of::<S>()
+    })
 }
 
 impl Service {
@@ -103,6 +130,9 @@ impl Service {
         static FREE_SPACE: OnceLock<Option<usize>> = OnceLock::new();
         static CAMERA: OnceLock<Option<usize>> = OnceLock::new();
         static STATUS: OnceLock<Option<usize>> = OnceLock::new();
+        static RECORDING: OnceLock<Option<usize>> = OnceLock::new();
+        static ALERT: OnceLock<Option<usize>> = OnceLock::new();
+        static COUNTDOWN: OnceLock<Option<usize>> = OnceLock::new();
         match self {
             Self::CarState => SPEED.get_or_init(|| scalar_end::<car_state::Owned, f32>("vEgo")),
             Self::ControlsState => {
@@ -119,6 +149,18 @@ impl Service {
             }),
             Self::LiveCalibration => STATUS
                 .get_or_init(|| scalar_end::<live_calibration_data::Owned, Status>("calStatus")),
+            Self::UiDebug => {
+                RECORDING.get_or_init(|| scalar_end::<u_i_debug::Owned, bool>("recording"))
+            }
+            Self::SelfdriveState => ALERT.get_or_init(|| {
+                Some(
+                    scalar_end::<selfdrive_state::Owned, AudibleAlert>("alertSound")?
+                        .max(scalar_end::<selfdrive_state::Owned, bool>("enabled")?),
+                )
+            }),
+            Self::CarrotMan => {
+                COUNTDOWN.get_or_init(|| scalar_end::<carrot_man::Owned, i32>("leftSec"))
+            }
         }
         .ok_or(DecodeError::SchemaMismatch)
     }
@@ -194,12 +236,22 @@ fn car_value(car: car_state::Reader<'_>) -> Result<Value, DecodeError> {
     } else {
         None
     };
+    let events = car.get_button_events()?;
+    if events.len() > 32 {
+        return Err(DecodeError::TooLarge);
+    }
+    let main_cruise = events
+        .iter()
+        .filter(|event| event.get_type() == Ok(button_event::Type::MainCruise))
+        .map(|event| event.get_pressed())
+        .collect();
     Ok(Value::Car {
         v_ego,
         a_ego,
         steering_angle_deg,
         gear_shifter,
         cruise_speed_mps,
+        main_cruise,
     })
 }
 
@@ -309,6 +361,31 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
         (Service::LiveCalibration, event::LiveCalibration(calibration)) => {
             calibration_value(calibration?)?
         }
+        (Service::UiDebug, event::UiDebug(ui)) => {
+            let ui = ui?;
+            service.check_data(ui)?;
+            Value::UiDebug {
+                recording: ui.get_recording(),
+            }
+        }
+        (Service::SelfdriveState, event::SelfdriveState(state)) => {
+            let state = state?;
+            service.check_data(state)?;
+            Value::SelfdriveState {
+                alert: state
+                    .get_alert_sound()
+                    .map_err(|_| DecodeError::SchemaMismatch)? as u16,
+                enabled: state.get_enabled(),
+                prompt_sequence: 0,
+            }
+        }
+        (Service::CarrotMan, event::CarrotMan(carrot)) => {
+            let carrot = carrot?;
+            service.check_data(carrot)?;
+            Value::CarrotMan {
+                countdown: carrot.get_left_sec(),
+            }
+        }
         _ => return Err(DecodeError::WrongService),
     };
     Ok(Sample {
@@ -349,6 +426,13 @@ mod tests {
                 calibration.set_cal_status(Status::Calibrated);
                 calibration.set_rpy_calib(&[value, 0., -0.03][..]).unwrap();
             }
+            Service::UiDebug => root.init_ui_debug().set_recording(value != 0.),
+            Service::SelfdriveState => {
+                let mut state = root.init_selfdrive_state();
+                state.set_alert_sound(AudibleAlert::WarningImmediate);
+                state.set_enabled(value != 0.);
+            }
+            Service::CarrotMan => root.init_carrot_man().set_left_sec(value as i32),
         }
         write_message_to_words(&message)
     }
@@ -406,9 +490,53 @@ mod tests {
                     steering_angle_deg: enabled.then_some(15.5),
                     gear_shifter: Some("drive".into()),
                     cruise_speed_mps: expected_speed,
+                    main_cruise: vec![],
                 }
             );
         }
+    }
+
+    #[test]
+    fn main_cruise_edges_stay_ordered_and_private() {
+        let read = |count| {
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(TIME);
+            let mut events = root.init_car_state().init_button_events(count);
+            for i in [0, 2, 3] {
+                let mut event = events.reborrow().get(i);
+                event.set_type(button_event::Type::MainCruise);
+                event.set_pressed(i != 2);
+            }
+            decode(Service::CarState, &write_message_to_words(&message))
+        };
+        let sample = read(4).unwrap();
+        let Value::Car { main_cruise, .. } = &sample.value else {
+            panic!()
+        };
+        assert_eq!(main_cruise, &[true, false, true]);
+        let json = serde_json::to_value(sample).unwrap();
+        assert!(json["value"]["Car"].get("main_cruise").is_none());
+        assert_eq!(read(33), Err(DecodeError::TooLarge));
+    }
+
+    #[test]
+    fn missing_drive_tool_fields_cannot_report_idle() {
+        for service in [
+            Service::UiDebug,
+            Service::SelfdriveState,
+            Service::CarrotMan,
+        ] {
+            let mut bytes = frame(service, 1., true);
+            bytes[PAYLOAD..PAYLOAD + 8].fill(0);
+            assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
+        }
+        let service = Service::SelfdriveState;
+        let mut bytes = frame(service, 1., true);
+        let start = PAYLOAD + event::Builder::STRUCT_SIZE.pointers as usize * 8;
+        let end = start + scalar_end::<selfdrive_state::Owned, AudibleAlert>("alertSound").unwrap();
+        bytes[end - 2..end].fill(0xff);
+        assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
     }
 
     #[test]
@@ -423,8 +551,20 @@ mod tests {
                     steering_angle_deg: Some(0.0),
                     gear_shifter: None,
                     cruise_speed_mps: None,
+                    main_cruise: vec![],
                 },
             ),
+            (Service::UiDebug, 1., Value::UiDebug { recording: true }),
+            (
+                Service::SelfdriveState,
+                1.,
+                Value::SelfdriveState {
+                    alert: 5,
+                    enabled: true,
+                    prompt_sequence: 0,
+                },
+            ),
+            (Service::CarrotMan, -1., Value::CarrotMan { countdown: -1 }),
             (Service::ControlsState, -0.125, Value::Curvature(-0.125)),
             (Service::DeviceState, 34.5, basic_device(34.5, Some(0))),
             (
@@ -561,6 +701,7 @@ mod tests {
                     steering_angle_deg: None,
                     gear_shifter: None,
                     cruise_speed_mps: None,
+                    main_cruise: vec![],
                 },
             ),
             (Service::ControlsState, Value::Curvature(2.0)),
@@ -621,6 +762,12 @@ mod tests {
     #[test]
     fn single_bit_mutations_never_panic_or_escape_measurement_bounds() {
         for (service, mut bytes) in [
+            (Service::UiDebug, frame(Service::UiDebug, 1., true)),
+            (
+                Service::SelfdriveState,
+                frame(Service::SelfdriveState, 1., true),
+            ),
+            (Service::CarrotMan, frame(Service::CarrotMan, 7., true)),
             (Service::CarState, frame(Service::CarState, 12.5, true)),
             (
                 Service::ControlsState,
@@ -650,7 +797,9 @@ mod tests {
                         steering_angle_deg,
                         gear_shifter,
                         cruise_speed_mps,
+                        main_cruise,
                     } => {
+                        assert!(main_cruise.len() <= 32);
                         assert!(v_ego.is_finite());
                         assert!(a_ego.is_none_or(f32::is_finite));
                         assert!(steering_angle_deg.is_none_or(f32::is_finite));
@@ -680,6 +829,15 @@ mod tests {
                     Value::LiveCalibration { rpy_calib, .. } => {
                         assert!(rpy_calib.into_iter().all(f32::is_finite));
                     }
+                    Value::SelfdriveState {
+                        alert,
+                        prompt_sequence,
+                        ..
+                    } => {
+                        assert!(AudibleAlert::try_from(alert).is_ok());
+                        assert_eq!(prompt_sequence, 0);
+                    }
+                    Value::UiDebug { .. } | Value::CarrotMan { .. } => {}
                 }
             }
         }

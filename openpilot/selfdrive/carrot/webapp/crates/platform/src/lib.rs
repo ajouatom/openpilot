@@ -10,6 +10,7 @@ mod car_capnp {
 pub mod models;
 pub mod navigation;
 mod params;
+pub mod sound;
 pub use params::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, VehicleSelection};
 mod state;
 mod system;

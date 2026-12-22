@@ -9,7 +9,8 @@
 #include "../crates/cereal-bridge/native/probe.hpp"
 
 int main() {
-  constexpr std::array names{"carState", "controlsState", "deviceState", "roadCameraState", "liveCalibration"};
+  constexpr std::array names{"carState", "controlsState", "deviceState", "roadCameraState",
+                             "liveCalibration", "uiDebug", "selfdriveState", "carrotMan"};
   std::array<msgq_queue_t, names.size()> queues{};
   for (auto name : names) {
     if (!cw::fresh_endpoint(name)) return 1;
@@ -75,7 +76,7 @@ int main() {
         camera.setFrameId(stopped ? 0 : 42);
         camera.setTimestampSof(stamp - 20'000'000ULL);
         camera.setTimestampEof(stamp - 10'000'000ULL);
-      } else {
+      } else if (i == 4) {
         auto calibration = event.initLiveCalibration();
         using Status = cereal::LiveCalibrationData::Status;
         calibration.setCalStatus(command == "uncalibrated" ? Status::UNCALIBRATED : Status::CALIBRATED);
@@ -83,6 +84,15 @@ int main() {
         rpy.set(0, stopped ? 0.0f : 0.01f);
         rpy.set(1, stopped ? 0.0f : -0.02f);
         rpy.set(2, stopped ? 0.0f : 0.03f);
+      } else if (i == 5) {
+        event.initUiDebug().setRecording(!stopped);
+      } else if (i == 6) {
+        auto state = event.initSelfdriveState();
+        using Alert = cereal::CarControl::HUDControl::AudibleAlert;
+        state.setEnabled(!stopped);
+        state.setAlertSound(stopped ? Alert::NONE : Alert::PROMPT);
+      } else {
+        event.initCarrotMan().setLeftSec(stopped ? 0 : 4);
       }
       auto bytes = message.toBytes();
       msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};

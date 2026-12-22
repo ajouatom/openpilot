@@ -1,4 +1,4 @@
-//! Signaling only. The browser and the road-camera service exchange media directly.
+//! Drive controls and signaling. The browser and the road-camera service exchange media directly.
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -30,4 +30,18 @@ pub struct DriveStreamAnswer {
     #[serde(rename = "type")]
     pub kind: DriveStreamAnswerType,
     pub attempt_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RecordingRequest {
+    pub enabled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecordingReceipt {
+    /// Value read back from ScreenRecord. Actual recording is reported by uiDebug.
+    pub requested: bool,
 }

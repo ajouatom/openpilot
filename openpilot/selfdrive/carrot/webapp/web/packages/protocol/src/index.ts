@@ -2,6 +2,9 @@ import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
 export { apiJson, guidePageBlob, navigationPreview, HttpError } from './http.ts';
+export { readSoundAsset, readSoundConfig, requestRecording } from './drive.ts';
+export type SoundConfig = components['schemas']['SoundConfig'];
+export type SoundClip = components['schemas']['SoundClip'];
 export { readJobs } from './jobs.ts';
 export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';

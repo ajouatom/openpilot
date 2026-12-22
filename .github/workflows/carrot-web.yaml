@@ -19,6 +19,7 @@ on:
       - 'openpilot/selfdrive/modeld/model_library.py'
       - 'openpilot/selfdrive/modeld/model_catalog/**'
       - 'openpilot/selfdrive/assets/training/**'
+      - 'openpilot/selfdrive/assets/sounds*/**'
       - 'openpilot/selfdrive/assets/icons_mici/carrot_wheel_*.png'
       - 'openpilot/selfdrive/assets/icons_mici/settings/network/wifi_strength_full.png'
       - 'openpilot/selfdrive/assets/images/speed_bg.png'

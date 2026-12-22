@@ -233,6 +233,112 @@
         }
       }
     },
+    "/api/v1/drive/recording": {
+      "patch": {
+        "tags": [],
+        "operationId": "request_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Requested value saved. Wait for uiDebug to confirm recording.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drive/sound": {
+      "get": {
+        "tags": [],
+        "operationId": "read_sound_config",
+        "responses": {
+          "200": {
+            "description": "Device levels and browser playback manifest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoundConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drive/sound/{asset}": {
+      "get": {
+        "tags": [],
+        "operationId": "read_sound_asset",
+        "parameters": [
+          {
+            "name": "asset",
+            "in": "path",
+            "description": "Asset id from the playback manifest",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One WAV clip up to 1 MiB",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/drive/stream": {
       "post": {
         "tags": [],
@@ -1406,7 +1512,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, jobs. Omit for all.",
+            "description": "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, jobs. Omit for all.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3930,6 +4036,56 @@
                 "minItems": 3
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "recording"
+            ],
+            "properties": {
+              "recording": {
+                "type": "boolean",
+                "description": "Actual onroad GUI recording state, independent of command acceptance."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "alert",
+              "enabled",
+              "promptSequence"
+            ],
+            "properties": {
+              "alert": {
+                "type": "integer",
+                "format": "int32",
+                "description": "CarControl.HUDControl.AudibleAlert ordinal.",
+                "minimum": 0
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "promptSequence": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Collector-local count of MAIN long presses. Baseline on subscription.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "countdown"
+            ],
+            "properties": {
+              "countdown": {
+                "type": "integer",
+                "format": "int32",
+                "description": "CarrotMan.leftSec, including the idle sentinel."
+              }
+            }
           }
         ],
         "description": "Only the fields used by the web client. Missing sensors are null, never a placeholder zero."
@@ -3941,6 +4097,30 @@
           "park",
           "disengaged"
         ]
+      },
+      "RecordingReceipt": {
+        "type": "object",
+        "required": [
+          "requested"
+        ],
+        "properties": {
+          "requested": {
+            "type": "boolean",
+            "description": "Value read back from ScreenRecord. Actual recording is reported by uiDebug."
+          }
+        }
+      },
+      "RecordingRequest": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "SaveBaseline": {
         "type": "object",
@@ -4528,6 +4708,58 @@
           }
         }
       },
+      "SoundClip": {
+        "type": "object",
+        "required": [
+          "alert",
+          "asset",
+          "once",
+          "engage_volume"
+        ],
+        "properties": {
+          "alert": {
+            "type": "integer",
+            "format": "int32",
+            "description": "AudibleAlert wire id.",
+            "minimum": 0
+          },
+          "asset": {
+            "type": "string",
+            "description": "Single path segment identifying the voice pack and WAV file."
+          },
+          "engage_volume": {
+            "type": "boolean"
+          },
+          "once": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SoundConfig": {
+        "type": "object",
+        "required": [
+          "volume",
+          "engage_volume",
+          "clips"
+        ],
+        "properties": {
+          "clips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoundClip"
+            }
+          },
+          "engage_volume": {
+            "type": "number",
+            "format": "double"
+          },
+          "volume": {
+            "type": "number",
+            "format": "double",
+            "description": "Device levels for display. Browser playback has its own gain."
+          }
+        }
+      },
       "StateSample": {
         "type": "object",
         "required": [
@@ -4589,7 +4821,10 @@
           "deviceState",
           "obdData",
           "roadCameraState",
-          "liveCalibration"
+          "liveCalibration",
+          "uiDebug",
+          "selfdriveState",
+          "carrotMan"
         ]
       },
       "StockControl": {

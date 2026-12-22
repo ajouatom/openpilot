@@ -12,6 +12,10 @@ mod popular;
 pub(super) use popular::*;
 mod profiles;
 pub(super) use profiles::*;
+mod recording;
+pub(super) use recording::*;
+mod sound;
+pub(super) use sound::*;
 mod stock;
 mod vehicle;
 pub(super) use stock::*;
@@ -54,6 +58,7 @@ enum Writer {
     Vehicle,
     Mapbox,
     Destination,
+    Recording,
     History,
 }
 
@@ -65,6 +70,7 @@ pub struct SettingsRoot {
     prefix: String,
     writers: BTreeSet<Writer>,
     navigation: Option<PathBuf>,
+    sound: Option<(PathBuf, bool)>,
 }
 
 impl SettingsRoot {
@@ -74,7 +80,19 @@ impl SettingsRoot {
             prefix,
             writers: BTreeSet::new(),
             navigation: None,
+            sound: None,
         }
+    }
+
+    /// The host selects the asset tree and hardware variant at startup.
+    pub fn with_sound(mut self, assets: PathBuf, tizi: bool) -> Self {
+        self.sound = Some((assets, tizi));
+        self
+    }
+
+    pub fn with_recording(mut self) -> Self {
+        self.writers.insert(Writer::Recording);
+        self
     }
 
     /// Attach the map producer's shared directory and its temporary Params.
@@ -198,6 +216,10 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            RECORDING => self.writer(Writer::Recording).is_some(),
+            SOUND_CONFIG | SOUND_ASSET => {
+                cfg!(unix) && self.root.as_ref().is_some_and(|root| root.sound.is_some())
+            }
             INTRO_STATE => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
             INTRO_COMPLETE => self.writer(Writer::Intro).is_some(),
             DESTINATION if operation == stringify!(read_destination) => {

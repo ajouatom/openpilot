@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal } from 'solid-js';
-import { Button, Dialog, IconLayout, IconNavigation, IconSound, IconSoundOff, registerDismissLayer } from '@carrot/ui';
+import { Button, Dialog, IconLayout, IconNavigation, IconRecord, IconSound, IconSoundOff, Spinner, registerDismissLayer } from '@carrot/ui';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { PreferencesSource } from '@carrot/device-entry';
 import { orientationForSize } from '@/entities/web-settings/layout';
@@ -10,8 +10,11 @@ import { DriveDock } from '@/widgets/drive-workspace/tools';
 import { DestinationView } from '../destination';
 import { PlaybackPreferences } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
+import type { Recording } from '../recording';
+import type { createPlayback } from '../sound';
 import type { DeviceStream } from '../stream';
 import { driveLabels } from './labels';
+import { toolsLabels } from './tools-labels';
 import type { createLayout } from './layout';
 import { createRoad } from './road';
 import { createNavi } from './navi/session';
@@ -25,12 +28,18 @@ export function DriveView(props: {
   source: PreferencesSource;
   layout: ReturnType<typeof createLayout>;
   stream: DeviceStream;
+  recording: Recording;
+  sound: ReturnType<typeof createPlayback>;
   features?: Capabilities;
 }) {
-  const { source, layout } = props;
+  const { source, layout, recording } = props;
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
   const prefs = () => preferenceLabels[props.locale];
+  const tools = () => toolsLabels[props.locale];
+  const recordLabel = () => recording.active() ? tools().recording : tools().record;
+  const recordAction = () => recording.active() === undefined ? tools().unavailable
+    : recording.active() ? tools().stop : tools().start;
   const [orientation, setOrientation] = createSignal(orientationForSize(window.innerWidth, window.innerHeight));
   const canWatch = () => supportsFeature(props.features, 'create_drive_stream');
   const canNavigate = () => supportsFeature(props.features, 'navi_state') && supportsFeature(props.features, 'navi_media');
@@ -69,12 +78,28 @@ export function DriveView(props: {
             road={canWatch() ? road : undefined} navi={canNavigate() ? navi : undefined}
             display={source.data()?.vision_display_mode} />
         }>
-        <Show when={!panel() && failed()}>
-          <div class="device-drive__feedback" role="alert">
-            {status()} <Button size="sm" onClick={source.refresh}>{prefs().retry}</Button>
+        <Show when={!panel() && (failed() || recording.message())}>
+          <div class="device-drive__feedback">
+            <Show when={failed()}>
+              <div class="app-prefs-group__actions" role="alert">
+                {status()} <Button size="sm" onClick={source.refresh}>{prefs().retry}</Button>
+              </div>
+            </Show>
+            <Show when={recording.message()}>{message =>
+              <div class="app-prefs-group__actions" data-recording={message()}>
+                <span role="status">{tools()[message()]}</span>
+                <Show when={recording.canWithdraw()}>
+                  <Button size="sm" onClick={recording.withdraw}>{tools().stop}</Button>
+                </Show>
+                <Show when={!recording.pending()}>
+                  <Button size="sm" onClick={recording.dismiss}>{prefs().close}</Button>
+                </Show>
+              </div>
+            }</Show>
           </div>
         </Show>
-        <DriveDock label={t().driveWorkspaceTools} expandLabel={t().driveDockExpand}>
+        <DriveDock label={t().driveWorkspaceTools} expandLabel={t().driveDockExpand}
+          status={<Show when={recording.active()}><IconRecord class="drive-dock-handle__icon drive-dock-handle__icon--record" /></Show>}>
           {run => <>
             <Button variant="secondary" size="sm" class="drive-dock__btn drive-dock__btn--layout"
               aria-haspopup="dialog" aria-label={t().driveLayout} onClick={() => run(() => setPanel('layout'))}>
@@ -95,6 +120,16 @@ export function DriveView(props: {
                 <span class="drive-dock__text">{t().driveSound}</span>
               </Button>
             </Show>
+            <Show when={recording.supported()}>
+              <Button variant="secondary" size="sm" class="drive-dock__btn drive-dock__btn--record"
+                aria-label={recording.active() === undefined ? tools().unavailable : recordLabel()} title={recordAction()} pressed={recording.active()}
+                disabled={recording.pending()} onClick={() => run(recording.toggle)}>
+                <Show when={recording.pending()} fallback={<IconRecord class="cw-icon cw-icon--sm" />}>
+                  <Spinner size="sm" />
+                </Show>
+                <span class="drive-dock__text">{recordLabel()}</span>
+              </Button>
+            </Show>
           </>}
         </DriveDock>
       </DriveSurface>
@@ -110,7 +145,7 @@ export function DriveView(props: {
       </Show>
       <Show when={panel() === 'sound'}>
         <Dialog open title={prefs().drive} closeLabel={prefs().close} onClose={close}>
-          <PlaybackPreferences source={source} locale={props.locale} drive />
+          <PlaybackPreferences source={source} locale={props.locale} drive sound={props.sound} />
         </Dialog>
       </Show>
     </div>

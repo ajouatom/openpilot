@@ -69,7 +69,7 @@ try {
   const { read: send } = launch(publisher, [], queueEnv);
   assert.equal(await send(), 'ready');
   let detach = await attach();
-  assert.equal(await send('slots'), '1 1 1 1 1');
+  assert.equal(await send('slots'), '1 1 1 1 1 1 1 1');
 
   browser = await chromium.launch({
     channel: 'chrome', executablePath: process.env.CARROT_TEST_CHROME,
@@ -88,16 +88,21 @@ try {
   const field = (name, text) => page.locator('[data-field="' + name + '"]').getByText(text, { exact: true }).waitFor();
   await field('state', t.unavailable);
   // Observe all topics from a second client without changing the app's own subscription.
-  await page.evaluate(() => new Promise((resolve, reject) => {
-    const stream = new WebSocket('/api/v1/stream?topics=carState,controlsState,deviceState,roadCameraState,liveCalibration');
+  const nativeTopics = ['carState', 'controlsState', 'deviceState', 'roadCameraState', 'liveCalibration',
+    'uiDebug', 'selfdriveState', 'carrotMan'];
+  const features = await page.evaluate(names => new Promise((resolve, reject) => {
+    const stream = new WebSocket('/api/v1/stream?topics=' + names.join(','));
+    let supported;
     window.samples = [];
     stream.onerror = () => reject(Error('stream connection failed'));
     stream.onmessage = ({ data }) => {
       const frame = JSON.parse(data);
-      if (frame.kind === 'snapshot') resolve();
+      if (frame.kind === 'hello') supported = frame.supported_features;
+      if (frame.kind === 'snapshot') resolve(supported);
       if (frame.states) window.samples.push(...frame.states);
     };
-  }));
+  }), nativeTopics);
+  assert.deepEqual(features, ['jobs', ...nativeTopics]);
   await send('truncated');
   await send('future');
   await send('old');
@@ -122,6 +127,9 @@ try {
   assert.equal(BigInt(frame.timestampEof) - BigInt(frame.timestampSof), 10_000_000n);
   assert.deepEqual(live.find(s => s.topic === 'liveCalibration')?.payload,
     { calibrated: true, rpyCalib: [0.01, -0.02, 0.03] });
+  assert.deepEqual(live.find(s => s.topic === 'uiDebug')?.payload, { recording: true });
+  assert.deepEqual(live.find(s => s.topic === 'selfdriveState')?.payload, { alert: 6, enabled: true, promptSequence: 0 });
+  assert.deepEqual(live.find(s => s.topic === 'carrotMan')?.payload, { countdown: 4 });
   assert.ok(frames.every(s => BigInt(s.source_monotonic_time) <= BigInt(stamp)));
   assert.ok(frames.every(s => s.valid && !s.stale || s.payload === null));
   const runtime = async () => (await (await page.request.get(base + '/api/v1/system/status')).json()).runtime;
@@ -131,14 +139,20 @@ try {
     && s.topic === 'liveCalibration' && s.payload?.calibrated === false), uncalibrated);
   const killed = await detach(true);
   assert.equal(await send('reap ' + killed), 'reclaimed');
-  assert.equal(await send('slots'), '0 0 0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0 0 0 0');
   await field('state', t.stale);
   await field('cpu_temp_c', t.missing);
   assert.equal((await runtime()).state, 'stale');
 
   detach = await attach();
-  assert.equal(await send('slots'), '1 1 1 1 1');
-  await send('zero');
+  assert.equal(await send('slots'), '1 1 1 1 1 1 1 1');
+  const zero = await send('zero');
+  await page.waitForFunction(stamp => {
+    const payload = topic => window.samples.find(s => s.source_monotonic_time === stamp && s.topic === topic)?.payload;
+    const state = payload('selfdriveState');
+    return payload('uiDebug')?.recording === false && state?.enabled === false && state.alert === 0
+      && state.promptSequence === 0 && payload('carrotMan')?.countdown === 0;
+  }, zero);
   await field('memory_usage_percent', '0%');
   assert.equal((await runtime()).memory_usage_percent, 0);
   const closed = socket.waitForEvent('close', { timeout: 5000 });
@@ -176,13 +190,13 @@ try {
   const left = active.waitForEvent('close');
   await page.locator('nav a[href="/logs"]:visible').click();
   await Promise.all([left, jobs]);
-  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState,roadCameraState,liveCalibration', 'jobs,carState,controlsState,roadCameraState,liveCalibration', 'jobs']);
+  assert.deepEqual(topics, ['jobs,deviceState', nativeTopics.join(','), 'jobs,carState,controlsState,roadCameraState,liveCalibration', 'jobs']);
   await page.goto(base + '/system?panel=info');
   await field('memory_usage_percent', '0%');
   await page.close();
   await road.verify(browser, base, publishing);
   await detach();
-  assert.equal(await send('slots'), '0 0 0 0 0');
+  assert.equal(await send('slots'), '0 0 0 0 0 0 0 0');
   writeFileSync(join(cwd, 'data/state/web_settings.json'), JSON.stringify({
     carrot_navi_horizontal_mode: 'split', carrot_navi_vertical_mode: 'split',
   }));
@@ -195,7 +209,7 @@ try {
   await detachNavi();
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
-  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 5 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 8 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
 } finally {
   road.close();
   await browser?.close();

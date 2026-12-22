@@ -12,6 +12,9 @@ pub enum StateTopic {
     ObdData,
     RoadCameraState,
     LiveCalibration,
+    UiDebug,
+    SelfdriveState,
+    CarrotMan,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +79,22 @@ pub enum Reading {
         #[cfg_attr(feature = "openapi", schema(min_items = 3, max_items = 3))]
         rpy_calib: [f32; 3],
     },
+    UiDebug {
+        /// Actual onroad GUI recording state, independent of command acceptance.
+        recording: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    SelfdriveState {
+        /// CarControl.HUDControl.AudibleAlert ordinal.
+        alert: u16,
+        enabled: bool,
+        /// Collector-local count of MAIN long presses. Baseline on subscription.
+        prompt_sequence: u32,
+    },
+    CarrotMan {
+        /// CarrotMan.leftSec, including the idle sentinel.
+        countdown: i32,
+    },
 }
 
 impl Reading {
@@ -98,6 +117,9 @@ impl Reading {
             Self::Obd { .. } => StateTopic::ObdData,
             Self::RoadCamera { .. } => StateTopic::RoadCameraState,
             Self::LiveCalibration { .. } => StateTopic::LiveCalibration,
+            Self::UiDebug { .. } => StateTopic::UiDebug,
+            Self::SelfdriveState { .. } => StateTopic::SelfdriveState,
+            Self::CarrotMan { .. } => StateTopic::CarrotMan,
         }
     }
 }

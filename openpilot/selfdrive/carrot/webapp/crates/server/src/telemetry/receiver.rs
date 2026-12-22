@@ -11,7 +11,10 @@ impl Telemetry {
     pub fn from_collector(
         socket: UnixDatagram,
     ) -> (Self, impl Future<Output = std::io::Result<()>>) {
-        use StateTopic::{CarState, ControlsState, DeviceState, LiveCalibration, RoadCameraState};
+        use StateTopic::{
+            CarState, CarrotMan, ControlsState, DeviceState, LiveCalibration, RoadCameraState,
+            SelfdriveState, UiDebug,
+        };
         let stream = Self {
             boot_ns: Some(|| {
                 let now = clock_gettime(ClockId::Boottime);
@@ -23,6 +26,9 @@ impl Telemetry {
                 DeviceState,
                 RoadCameraState,
                 LiveCalibration,
+                UiDebug,
+                SelfdriveState,
+                CarrotMan,
             ])
         };
         (stream.clone(), stream.receive(socket))
@@ -58,6 +64,7 @@ impl Telemetry {
                 steering_angle_deg,
                 gear_shifter,
                 cruise_speed_mps,
+                ..
             } => Reading::Car {
                 v_ego: Some(v_ego),
                 a_ego,
@@ -68,6 +75,17 @@ impl Telemetry {
             Value::Curvature(value) => Reading::Controls {
                 curvature: Some(value),
             },
+            Value::UiDebug { recording } => Reading::UiDebug { recording },
+            Value::SelfdriveState {
+                alert,
+                enabled,
+                prompt_sequence,
+            } => Reading::SelfdriveState {
+                alert,
+                enabled,
+                prompt_sequence,
+            },
+            Value::CarrotMan { countdown } => Reading::CarrotMan { countdown },
             Value::RoadCamera {
                 frame_id,
                 timestamp_sof,

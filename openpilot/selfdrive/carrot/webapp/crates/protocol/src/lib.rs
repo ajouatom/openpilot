@@ -10,6 +10,7 @@ pub mod popular;
 pub mod preferences;
 pub mod profiles;
 pub mod settings;
+pub mod sound;
 pub mod stock;
 pub mod stream;
 pub mod system;

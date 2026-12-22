@@ -84,6 +84,54 @@ export interface paths {
         patch: operations["select_vehicle"];
         trace?: never;
     };
+    "/api/v1/drive/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["request_recording"];
+        trace?: never;
+    };
+    "/api/v1/drive/sound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_sound_config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drive/sound/{asset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_sound_asset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drive/stream": {
         parameters: {
             query?: never;
@@ -1298,9 +1346,37 @@ export interface components {
             calibrated: boolean;
             /** @description Roll, pitch and yaw in radians. */
             rpyCalib: number[];
+        } | {
+            /** @description Actual onroad GUI recording state, independent of command acceptance. */
+            recording: boolean;
+        } | {
+            /**
+             * Format: int32
+             * @description CarControl.HUDControl.AudibleAlert ordinal.
+             */
+            alert: number;
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Collector-local count of MAIN long presses. Baseline on subscription.
+             */
+            promptSequence: number;
+        } | {
+            /**
+             * Format: int32
+             * @description CarrotMan.leftSec, including the idle sentinel.
+             */
+            countdown: number;
         };
         /** @enum {string} */
         RebootMode: "off" | "park" | "disengaged";
+        RecordingReceipt: {
+            /** @description Value read back from ScreenRecord. Actual recording is reported by uiDebug. */
+            requested: boolean;
+        };
+        RecordingRequest: {
+            enabled: boolean;
+        };
         SaveBaseline: {
             expected_revision: string;
         };
@@ -1435,6 +1511,27 @@ export interface components {
             name: string;
         };
         SettingValue: number | string;
+        SoundClip: {
+            /**
+             * Format: int32
+             * @description AudibleAlert wire id.
+             */
+            alert: number;
+            /** @description Single path segment identifying the voice pack and WAV file. */
+            asset: string;
+            engage_volume: boolean;
+            once: boolean;
+        };
+        SoundConfig: {
+            clips: components["schemas"]["SoundClip"][];
+            /** Format: double */
+            engage_volume: number;
+            /**
+             * Format: double
+             * @description Device levels for display. Browser playback has its own gain.
+             */
+            volume: number;
+        };
         StateSample: {
             /** Format: int64 */
             age_ms: number;
@@ -1450,7 +1547,7 @@ export interface components {
             valid: boolean;
         };
         /** @enum {string} */
-        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration";
+        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan";
         StockControl: {
             confirm: boolean;
             key: string;
@@ -1877,6 +1974,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VehicleSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    request_recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingRequest"];
+            };
+        };
+        responses: {
+            /** @description Requested value saved. Wait for uiDebug to confirm recording. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingReceipt"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_sound_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device levels and browser playback manifest */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoundConfig"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_sound_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id from the playback manifest */
+                asset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One WAV clip up to 1 MiB */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": Blob;
                 };
             };
             /** @description Request failed */
@@ -2946,7 +3137,7 @@ export interface operations {
     stream: {
         parameters: {
             query?: {
-                /** @description Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, jobs. Omit for all. */
+                /** @description Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, jobs. Omit for all. */
                 topics?: string;
             };
             header?: never;

@@ -12,6 +12,7 @@ mod destination;
 mod mapbox;
 mod navi;
 mod popular;
+mod recording;
 mod stock_info;
 pub use stock_info::TrainingGuide;
 mod stock;

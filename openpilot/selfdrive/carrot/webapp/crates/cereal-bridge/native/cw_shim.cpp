@@ -30,11 +30,15 @@ struct cw_subscription {
 static cw_subscription *subscribe(const char *name, uint64_t event_type, bool existing) try {
   if (!name || event_type != capnp::typeId<cereal::Event>()) return nullptr;
   const auto found = services.find(name);
-  if (found == services.end() || found->second.frequency <= 0) return nullptr;
+  if (found == services.end()) return nullptr;
+  const std::string_view service(name);
+  // Both sources are declared at 0 Hz. Never divide by their nominal rate.
+  const bool irregular = service == "uiDebug" || service == "carrotMan";
+  if (!irregular && found->second.frequency <= 0) return nullptr;
   auto sub = std::make_unique<cw_subscription>();
   if (existing) {
-    const std::string_view service(name);
-    if (service != "carState" && service != "controlsState" && service != "deviceState" &&
+    if (!irregular && service != "selfdriveState" &&
+        service != "carState" && service != "controlsState" && service != "deviceState" &&
         service != "roadCameraState" && service != "liveCalibration" &&
         service != "carrotNavi" && service != "carrotNaviMedia") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
@@ -45,7 +49,7 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
     sub->queue.read_conflate = true;
   }
   // Match the ten-period liveness window used by socketmaster.
-  sub->stale_ns = static_cast<uint64_t>(10e9 / found->second.frequency);
+  sub->stale_ns = irregular ? 1'000'000'000ULL : static_cast<uint64_t>(10e9 / found->second.frequency);
   return sub.release();
 } catch (...) {
   return nullptr;

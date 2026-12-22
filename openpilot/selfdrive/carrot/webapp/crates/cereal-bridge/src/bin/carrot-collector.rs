@@ -1,40 +1,119 @@
 //! Isolated Linux receiver. Only this child touches msgq and its signal policy.
 //! The trial supervisor closes stdin to release all subscriptions.
-use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, ReadError, Service, Subscription};
+use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, ReadError, Service, Subscription, Value};
 use std::{
     io::{self, Read},
     os::unix::net::UnixDatagram,
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+// Keep quiet sources fresh without forwarding every draw and control cycle.
+const REFRESH: Duration = Duration::from_millis(250);
+
 #[derive(Default)]
-struct Latest(Option<Capture>);
+struct MainPrompt {
+    last_car_ns: u64,
+    pressed_ns: Option<u64>,
+    triggered: bool,
+    sequence: u32,
+}
+
+impl MainPrompt {
+    // Mirrors CruiseMainOpenpilotToggle. Consume every edge before coalescing
+    // carState, and attach the counter only to a real selfdriveState update.
+    fn observe(&mut self, capture: &mut Capture) {
+        const FRESH_NS: u64 = 100_000_000;
+        const HOLD_NS: u64 = 2_000_000_000;
+        let stamp = capture.sample.log_mono_time;
+        let fresh = capture.sample.valid && capture.received_ns - stamp < FRESH_NS;
+        match &mut capture.sample.value {
+            Value::Car { main_cruise, .. } => {
+                if !fresh || stamp.saturating_sub(self.last_car_ns) >= FRESH_NS {
+                    self.pressed_ns = None;
+                }
+                self.last_car_ns = stamp;
+                if fresh {
+                    for &pressed in main_cruise.iter() {
+                        if !pressed {
+                            self.pressed_ns = None;
+                        } else if self.pressed_ns.is_none() {
+                            self.pressed_ns = Some(stamp);
+                            self.triggered = false;
+                        }
+                    }
+                }
+            }
+            Value::SelfdriveState {
+                enabled,
+                prompt_sequence,
+                ..
+            } => {
+                if !fresh || capture.received_ns.saturating_sub(self.last_car_ns) >= FRESH_NS {
+                    self.pressed_ns = None;
+                }
+                if !*enabled
+                    && !self.triggered
+                    && self
+                        .pressed_ns
+                        .is_some_and(|start| stamp.saturating_sub(start) >= HOLD_NS)
+                {
+                    self.triggered = true;
+                    self.sequence = self.sequence.wrapping_add(1);
+                }
+                *prompt_sequence = self.sequence;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
+struct Latest {
+    source_ns: u64,
+    pending: Option<Capture>,
+    last_sent: Option<(Instant, bool, Value)>,
+}
 
 impl Latest {
-    fn offer(&mut self, next: Capture) {
+    fn offer(&mut self, mut next: Capture, prompt: &mut MainPrompt) {
         let stamp = next.sample.log_mono_time;
-        if stamp != 0
-            && stamp <= next.received_ns
-            && self
-                .0
-                .as_ref()
-                .is_none_or(|old| old.sample.log_mono_time < stamp)
-        {
-            self.0 = Some(next);
+        if stamp <= self.source_ns || stamp > next.received_ns {
+            return;
         }
+        self.source_ns = stamp;
+        prompt.observe(&mut next);
+        self.pending = Some(next);
     }
 
     fn flush(&mut self, output: &UnixDatagram) -> io::Result<()> {
-        let Some(next) = &self.0 else { return Ok(()) };
+        let Some(next) = &self.pending else {
+            return Ok(());
+        };
+        let sample = &next.sample;
+        if let Some((sent, valid, value)) = &self.last_sent
+            && sent.elapsed() < REFRESH
+            && *valid == sample.valid
+            && (!sample.valid || *value == sample.value)
+        {
+            return Ok(());
+        }
         let bytes = serde_json::to_vec(next)?;
         if bytes.len() > MAX_CAPTURE_BYTES {
             return Err(io::Error::other("oversized projection"));
         }
         // Retain only the most recent unsent sample with its original timestamps.
         match output.send(&bytes) {
-            Ok(_) => self.0 = None,
+            Ok(_) => {
+                if matches!(
+                    sample.value,
+                    Value::UiDebug { .. } | Value::SelfdriveState { .. } | Value::CarrotMan { .. }
+                ) {
+                    self.last_sent = Some((Instant::now(), sample.valid, sample.value.clone()));
+                }
+                self.pending = None;
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e),
         }
@@ -42,19 +121,32 @@ impl Latest {
     }
 }
 
-fn collect(reader: &mut Subscription, latest: &mut Latest) -> io::Result<()> {
+fn collect(
+    service: Service,
+    reader: &mut Subscription,
+    latest: &mut Latest,
+    prompt: &mut MainPrompt,
+) -> io::Result<()> {
     // Bound work per service even if another publisher continually fills its queue.
     for _ in 0..32 {
         let poll = match reader.poll(Duration::ZERO) {
             Ok(poll) => poll,
-            Err(ReadError::Decode(_)) => continue,
+            Err(ReadError::Decode(_)) => {
+                if matches!(service, Service::CarState | Service::SelfdriveState) {
+                    prompt.pressed_ns = None;
+                }
+                continue;
+            }
             Err(error) => return Err(io::Error::other(format!("queue: {error:?}"))),
         };
         let Some(sample) = poll.update else { break };
-        latest.offer(Capture {
-            received_ns: poll.received_ns,
-            sample,
-        });
+        latest.offer(
+            Capture {
+                received_ns: poll.received_ns,
+                sample,
+            },
+            prompt,
+        );
     }
     Ok(())
 }
@@ -70,9 +162,12 @@ fn main() -> io::Result<()> {
         Service::DeviceState,
         Service::RoadCameraState,
         Service::LiveCalibration,
+        Service::UiDebug,
+        Service::SelfdriveState,
+        Service::CarrotMan,
     ]
     .into_iter()
-    .map(|service| Subscription::attach(service).map(|reader| (reader, Latest::default())))
+    .map(|service| Subscription::attach(service).map(|reader| (service, reader, Latest::default())))
     .collect::<Result<Vec<_>, _>>()
     .map_err(|e| io::Error::other(format!("attach: {e:?}")))?;
 
@@ -82,9 +177,10 @@ fn main() -> io::Result<()> {
         let _ = stop.send(());
     });
     println!("ready");
+    let mut prompt = MainPrompt::default();
     while shutdown.recv_timeout(Duration::from_millis(5)) == Err(mpsc::RecvTimeoutError::Timeout) {
-        for (reader, latest) in &mut readers {
-            collect(reader, latest)?;
+        for (service, reader, latest) in &mut readers {
+            collect(*service, reader, latest, &mut prompt)?;
             latest.flush(&output)?;
         }
     }
@@ -92,8 +188,106 @@ fn main() -> io::Result<()> {
 }
 
 #[test]
+fn main_prompt_requires_a_continuous_hold_and_disengagement() {
+    let mut prompt = MainPrompt::default();
+    let mut step = |ms, edges, valid, enabled| {
+        let ns = ms * 1_000_000u64;
+        let capture = |value| Capture {
+            received_ns: ns,
+            sample: cereal_bridge::Sample {
+                log_mono_time: ns,
+                valid,
+                value,
+            },
+        };
+        prompt.observe(&mut capture(Value::Car {
+            v_ego: 0.,
+            a_ego: None,
+            steering_angle_deg: None,
+            gear_shifter: None,
+            cruise_speed_mps: None,
+            main_cruise: edges,
+        }));
+        let mut state = capture(Value::SelfdriveState {
+            alert: 0,
+            enabled,
+            prompt_sequence: 0,
+        });
+        prompt.observe(&mut state);
+        let Value::SelfdriveState {
+            prompt_sequence, ..
+        } = state.sample.value
+        else {
+            panic!()
+        };
+        prompt_sequence
+    };
+    for i in 1..=45 {
+        let edges = if i == 1 || i == 5 { vec![true] } else { vec![] };
+        assert_eq!(step(i * 50, edges, true, i >= 41), 0);
+    }
+    assert_eq!(step(2300, vec![], true, false), 1);
+    assert_eq!(step(2350, vec![], true, false), 1);
+    assert_eq!(step(2400, vec![false, true], true, false), 1);
+    // A gap, invalid frame, or release must cancel the hold.
+    for ms in (2600..=8900).step_by(50) {
+        let edges = match ms {
+            4700 | 6800 => vec![true],
+            7800 => vec![false],
+            _ => vec![],
+        };
+        assert_eq!(step(ms, edges, ms != 5700, false), 1);
+    }
+    for ms in (8950..=10950).step_by(50) {
+        let edges = if ms == 8950 { vec![true] } else { vec![] };
+        assert_eq!(
+            step(ms, edges, true, false),
+            if ms == 10950 { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn quiet_updates_refresh_periodically_but_changes_and_invalidations_send_immediately() {
+    let (tx, rx) = UnixDatagram::pair().unwrap();
+    rx.set_nonblocking(true).unwrap();
+    let mut latest = Latest::default();
+    let mut prompt = MainPrompt::default();
+    let offer = |latest: &mut Latest, prompt: &mut MainPrompt, time, recording, valid| {
+        latest.offer(
+            Capture {
+                received_ns: time,
+                sample: cereal_bridge::Sample {
+                    log_mono_time: time,
+                    valid,
+                    value: Value::UiDebug { recording },
+                },
+            },
+            prompt,
+        );
+        latest.flush(&tx).unwrap();
+    };
+    let read = || {
+        let mut bytes = [0; MAX_CAPTURE_BYTES];
+        rx.recv(&mut bytes)
+            .map(|n| serde_json::from_slice::<Capture>(&bytes[..n]).unwrap())
+    };
+    offer(&mut latest, &mut prompt, 1, false, true);
+    assert_eq!(read().unwrap().received_ns, 1);
+    offer(&mut latest, &mut prompt, 2, false, true);
+    assert_eq!(read().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    latest.last_sent.as_mut().unwrap().0 -= REFRESH;
+    latest.flush(&tx).unwrap();
+    assert_eq!(read().unwrap().received_ns, 2);
+    offer(&mut latest, &mut prompt, 3, true, true);
+    assert_eq!(read().unwrap().received_ns, 3);
+    offer(&mut latest, &mut prompt, 4, true, false);
+    assert!(!read().unwrap().sample.valid);
+}
+
+#[test]
 fn a_full_socket_keeps_the_final_invalidation() {
-    use cereal_bridge::{Sample, Value};
+    use cereal_bridge::Sample;
     let (tx, rx) = UnixDatagram::pair().unwrap();
     tx.set_nonblocking(true).unwrap();
     let mut latest = Latest::default();
@@ -105,12 +299,13 @@ fn a_full_socket_keeps_the_final_invalidation() {
             value: Value::SpeedMps(0.0),
         },
     };
-    latest.offer(sample(1, true));
+    let mut prompt = MainPrompt::default();
+    latest.offer(sample(1, true), &mut prompt);
     while tx.send(&[0]).is_ok() {}
     latest.flush(&tx).unwrap();
-    assert!(latest.0.is_some());
-    latest.offer(sample(3, false));
-    latest.offer(sample(2, true));
+    assert!(latest.pending.is_some());
+    latest.offer(sample(3, false), &mut prompt);
+    latest.offer(sample(2, true), &mut prompt);
     latest.flush(&tx).unwrap();
     rx.set_nonblocking(true).unwrap();
     while rx.recv(&mut [0]).is_ok() {}
@@ -118,5 +313,5 @@ fn a_full_socket_keeps_the_final_invalidation() {
     let mut bytes = [0; MAX_CAPTURE_BYTES];
     let len = rx.recv(&mut bytes).unwrap();
     let last: Capture = serde_json::from_slice(&bytes[..len]).unwrap();
-    assert!(!last.sample.valid && last.received_ns == 4 && latest.0.is_none());
+    assert!(!last.sample.valid && last.received_ns == 4 && latest.pending.is_none());
 }

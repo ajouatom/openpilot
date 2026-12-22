@@ -6,7 +6,8 @@ import { jobKinds, jobStatuses } from '../src/schema.ts';
 
 const hello = {
   kind: 'hello', protocol_version: protocolVersion, stream_epoch: 'A', server_build_id: 'test',
-  supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration', 'jobs', 'future'],
+  supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
+    'uiDebug', 'selfdriveState', 'carrotMan', 'jobs', 'future'],
 };
 const car = {
   topic: 'carState', valid: true, stale: false, payload: { vEgo: 12.5 },
@@ -30,6 +31,23 @@ const camera = {
 const calibration = {
   ...car, topic: 'liveCalibration', ttl_ms: 2500, payload: { calibrated: false, rpyCalib: [0, -0.02, 0.03] },
 };
+
+test('recording and alert samples require typed fields and expire independently', () => {
+  const read = (...states) => reduceStream(pending, { ...snapshot, states }, 0);
+  const ui = { ...car, topic: 'uiDebug', payload: { recording: false } };
+  const sound = { ...car, topic: 'selfdriveState', ttl_ms: 5000, payload: { enabled: false, alert: 0, promptSequence: 0 } };
+  const countdown = { ...car, topic: 'carrotMan', payload: { countdown: -1 } };
+  const stream = read(ui, sound, countdown);
+  assert.equal(stream.states.uiDebug.payload.recording, false);
+  const expired = expireStream(stream, 30);
+  assert.equal(expired.states.uiDebug.payload, null);
+  assert.equal(expired.states.carrotMan.payload, null);
+  assert.deepEqual(expired.states.selfdriveState.payload, sound.payload);
+  for (const [entry, bad] of [[ui, { recording: 1 }], [sound, { alert: -1 }],
+    [sound, { promptSequence: 2 ** 32 }], [countdown, { countdown: 0.5 }]]) {
+    assert.equal(read({ ...entry, payload: { ...entry.payload, ...bad } }), null);
+  }
+});
 
 test('camera and calibration preserve exact timestamps, status and independent expiry', () => {
   const read = (...states) => reduceStream(pending, { ...snapshot, states }, 0);

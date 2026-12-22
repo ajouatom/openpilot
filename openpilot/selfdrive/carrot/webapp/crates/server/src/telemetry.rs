@@ -138,12 +138,16 @@ impl Telemetry {
                     }
                 };
                 let age_ms = age.as_millis() as u64;
-                // Ten source periods per cereal service. OBD has its own 5s window.
+                // Ten periods for periodic sensors. UI and CarrotMan have no
+                // declared rate. Keep the web sound selfdrive timeout at 5s.
                 let ttl_ms = match topic {
                     StateTopic::CarState | StateTopic::ControlsState => 100,
                     StateTopic::RoadCameraState => 500,
                     StateTopic::LiveCalibration => 2500,
-                    StateTopic::DeviceState | StateTopic::ObdData => 5000,
+                    StateTopic::UiDebug | StateTopic::CarrotMan => 1000,
+                    StateTopic::DeviceState | StateTopic::ObdData | StateTopic::SelfdriveState => {
+                        5000
+                    }
                 };
                 Some((topic, entry, age_ms, ttl_ms))
             })
