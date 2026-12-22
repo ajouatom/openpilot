@@ -198,6 +198,7 @@ jobs:
           openpilot/selfdrive/carrot/tests/test_vehicle_speed_camera_control.py
           openpilot/selfdrive/carrot/tests/test_cluster_live.py
           openpilot/selfdrive/ui/tests/test_carrot_hud_renderer.py
+          openpilot/selfdrive/ui/tests/test_parallax_blinker.py
           opendbc_repo/opendbc/car/hyundai/tests/test_ev4_navi.py
           opendbc_repo/opendbc/car/hyundai/tests/test_ev4_rx_dbc.py
           opendbc_repo/opendbc/car/hyundai/tests/test_navi_lane_fields.py
