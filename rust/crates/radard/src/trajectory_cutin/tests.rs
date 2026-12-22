@@ -11,6 +11,9 @@ pub(super) struct Entrant {
     pub yv_rel: f64,
     /// Lateral speed of the positions, when it is not the measured `yv_rel`.
     pub drift: Option<f64>,
+    pub yaw_rate: f64,
+    /// Lateral position of the front radar return paired with this car.
+    pub front_y: Option<f64>,
     pub steering_angle_deg: f64,
     pub primary: Option<f64>,
     /// Frame spacing; camera timestamps run slightly short of 50 ms.
@@ -26,9 +29,26 @@ impl Entrant {
             v_rel: -2.6,
             yv_rel: -0.9,
             drift: None,
+            yaw_rate: 0.,
+            front_y: None,
             steering_angle_deg: 0.,
             primary: None,
             period_s: 0.05,
+        }
+    }
+    /// Route 6b 1031.7 s: my left turn moves the path toward the car on the
+    /// right, whose own yaw-compensated inward speed is `inward`.
+    pub fn beside_my_turn(yaw_rate: f64, inward: f64) -> Self {
+        Self {
+            v_ego: 7.4,
+            d_rel: 7.,
+            y_rel: -2.9,
+            v_rel: -0.6,
+            yv_rel: inward - yaw_rate * 7.,
+            drift: Some(0.35),
+            yaw_rate,
+            front_y: Some(-2.1),
+            ..Self::merge()
         }
     }
     pub fn point(&self, time_s: f64) -> Point {
@@ -64,6 +84,19 @@ impl Entrant {
         for frame in 0..(seconds * 20.) as u32 {
             let time_s = f64::from(frame) * self.period_s;
             let points = [self.point(time_s)];
+            let matches: Matches = self
+                .front_y
+                .map(|y_rel| {
+                    let front = Point {
+                        track_id: TrackId(49),
+                        source: "frontRadar".into(),
+                        y_rel,
+                        ..points[0].clone()
+                    };
+                    (points[0].identity(), front)
+                })
+                .into_iter()
+                .collect();
             let estimates = detector
                 .update(Frame {
                     time_s,
@@ -71,11 +104,11 @@ impl Entrant {
                     points: &points,
                     path: &path,
                     model: &model,
-                    yaw_rate: 0.,
+                    yaw_rate: self.yaw_rate,
                     steering_angle_deg: self.steering_angle_deg,
                     vision_required_front: true,
                     primary: primary.as_ref(),
-                    matches: None,
+                    matches: Some(&matches),
                 })
                 .unwrap();
             result.push((time_s, estimates[0].clone()));
@@ -231,4 +264,22 @@ fn early_entry_ends_shortly_after_its_condition() {
     .run(1.);
     let last = run.iter().rev().find(|(_, e)| e.early_entry).unwrap().0;
     assert!((0.45..=0.55).contains(&last), "{last}");
+}
+
+#[test]
+fn a_car_beside_my_turn_is_confirmed_but_does_not_control() {
+    // The same positions without my yaw do control.
+    let straight = Entrant::beside_my_turn(0., 0.1).run(1.);
+    assert!(first(&straight, |e| e.control_eligible).is_some());
+    let turning = Entrant::beside_my_turn(0.08, 0.1).run(1.);
+    assert!(first(&turning, |e| e.confirmed_cutin).is_some());
+    assert_eq!(first(&turning, |e| e.control_eligible), None);
+}
+
+#[test]
+fn a_car_really_moving_over_during_my_turn_controls_at_once() {
+    let entering = Entrant::beside_my_turn(0.08, 0.5).run(1.);
+    let control = first(&entering, |e| e.control_eligible);
+    assert!(control.is_some());
+    assert_eq!(control, first(&entering, |e| e.confirmed_cutin));
 }

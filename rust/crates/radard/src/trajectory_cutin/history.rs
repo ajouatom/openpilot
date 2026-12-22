@@ -16,6 +16,8 @@ pub struct Observation {
     pub yaw_rate_rad_s: f64,
     pub global_path_s: f64,
     pub d_path: f64,
+    /// `support::reported_inward` of this sample.
+    pub reported_inward: f64,
 }
 
 #[derive(Clone, Serialize)]

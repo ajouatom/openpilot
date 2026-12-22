@@ -8,7 +8,7 @@ use super::{
     Estimate, Frame,
 };
 use crate::{
-    math::{maximum, minimum},
+    math::{maximum, median, minimum},
     model::VisionLead,
     path::Projection,
     point::{Point, TrackId},
@@ -653,8 +653,27 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         || point.d_rel <= 15.
         || closing_time <= CONTROL_MAX_CLOSING_TIME_S
         || strong_consistent;
+    // While the car turns, its own yaw moves every neighbour across the model
+    // path, so dPath progress alone does not show an entry: route 6b 1031.7 s
+    // (left turn) braked to -1.8 m/s2 for a car that kept its lane 2.5 m away.
+    // Then control also needs a second witness or a yaw-compensated inward
+    // speed. Tracking, confirmation and the pre-deceleration risk are untouched.
+    let steady_inward = median(
+        &recent
+            .iter()
+            .map(|value| value.reported_inward)
+            .collect::<Vec<_>>(),
+    );
+    let entering = !point.corner()
+        || recent_abs_yaw_max < CORNER_CURVE_ALIAS_MIN_ABS_YAW_RATE_RAD_S
+        || current_overlap
+        || vision_supported
+        || paired_inward_supported
+        || radar_pair_entry
+        || steady_inward >= TURNING_MIN_STEADY_INWARD_MPS;
     let control = confirmed
         && relevant
+        && entering
         && (!point.corner()
             || point.d_rel <= 8.
             || vision_supported

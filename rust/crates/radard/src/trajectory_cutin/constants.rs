@@ -50,6 +50,8 @@ pub const CUTIN_HOLD_S: f64 = 0.55;
 /// 65 km/h merge of route 6b 875.8 s (17 m, 6.75 s away) waited 0.56 s; 7 to
 /// 10 s give the same result on the replayed 27 h.
 pub const CONTROL_MAX_CLOSING_TIME_S: f64 = 8.0;
+/// Median over 0.5 s. A flat 0.2 s wait instead delays 28 of 96 real entries.
+pub const TURNING_MIN_STEADY_INWARD_MPS: f64 = 0.30;
 pub const RISK_CONFIRMATION_S: f64 = 0.15;
 pub const RISK_HOLD_S: f64 = 0.25;
 // Early entry (`policy::early_entry`): the raw corner return alone, for a car
