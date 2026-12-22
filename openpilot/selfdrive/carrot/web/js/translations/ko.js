@@ -76,7 +76,7 @@ window.CarrotTranslations.register("ko", {
     model_library_no_noo: "NOO 미지원",
     model_library_shared: "N16 Nav, K-model Nav와 Springbock NOO v8은 내비 경로를 사용합니다. v8은 Jetson 전용이며 eGPU에서는 기본 Springbock이 실행됩니다.",
     model_library_px_changes: "학습 방식 변경",
-    model_library_px_summary: "수동 운전과 운전자 개입 사례를 모아 학습 데이터를 다시 구성하고 주행 보조가 작동한 구간은 제외했습니다. 조향과 가감속 예측이 달라질 수 있습니다.",
+    model_library_px_summary: "V4.2.10의 학습 방식을 유지하면서 최근 주행과 운전자 개입 사례를 추가로 학습했습니다. 조향과 가감속 예측이 달라질 수 있습니다.",
     model_library_px_watch: "주의 · 고속도로에서 차로 중앙을 벗어날 수 있습니다. 보행자를 보고 정지할 것으로 기대하지 마세요.",
     model_library_v8_warning: "⚠ 주의", model_library_v8_confirm: "Jetson 전용 실험 모델입니다. 조향·가감속이 달라질 수 있으며 도로 주행 성능은 검증되지 않았습니다. 주차 중에만 변경하세요.",
     model_library_remove: "미사용 파일 삭제·목록 숨김",
