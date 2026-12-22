@@ -7,6 +7,34 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+pub const MAX_TMUX_BYTES: usize = 256 * 1024;
+
+/// Publish the already masked preview in the device media directory. Only a
+/// regular log may be replaced. Re-open the final name before acknowledging it.
+pub fn save_tmux(root: &Path, content: &[u8]) -> Result<(), TransferError> {
+    const NAME: &str = "tmux.log";
+    let limit = MAX_TMUX_BYTES as u64;
+    let input = Transfer::incoming(content, content.len() as u64, limit)?;
+    let directory = Directory::open(root).map_err(TransferError::Source)?;
+    let replace = match directory.open_regular(NAME) {
+        Ok(_) => true,
+        Err(ReadError::MissingFile) => false,
+        Err(error) => return Err(TransferError::Source(error)),
+    };
+    let mut staged = Staged::new(&directory, NAME)?;
+    input.copy_to(&mut staged.file, |_| true)?;
+    staged.file.sync_all()?;
+    if !staged.publish(replace)? {
+        return Err(TransferError::Changed);
+    }
+    let mut saved = Vec::with_capacity(content.len());
+    Transfer::open(root, NAME, limit)?.copy_to(&mut saved, |_| true)?;
+    if saved != content {
+        return Err(TransferError::Changed);
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferError {
     Source(ReadError),

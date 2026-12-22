@@ -85,6 +85,55 @@ fn active(cache: &Directory) -> Option<Manifest> {
     (meta.len() == model.size).then_some(model)
 }
 
+fn precompiled(cache: &Directory, model: &Manifest) -> Result<Directory, ReadError> {
+    cache
+        .child(Path::new("precompiled"))?
+        .child(Path::new(&model.sha256))
+}
+
+struct SavedFailure {
+    installed: Value,
+    raw: Vec<u8>,
+    failure: Value,
+}
+
+fn saved_failure(
+    directory: &Directory,
+    model: &Manifest,
+    limit: u64,
+) -> Result<SavedFailure, ReadError> {
+    let installed: Value = json(directory, "installed.json", limit)?;
+    let pickle = installed["pickle"]["sha256"]
+        .as_str()
+        .filter(|s| valid_sha(s))
+        .ok_or(ReadError::Malformed)?;
+    // Only legacy ONNX directories can differ from their pickle hash.
+    let source = if model.filename.ends_with(".pkl") {
+        if pickle != model.sha256 {
+            return Err(ReadError::MissingFile);
+        }
+        "model_sha256"
+    } else {
+        "onnx_sha256"
+    };
+    if installed
+        .get(source)
+        .is_some_and(|v| v != model.sha256.as_str())
+    {
+        return Err(ReadError::MissingFile);
+    }
+    let raw = directory.read("last_failure.json", limit)?;
+    let failure: Value = serde_json::from_slice(&raw).map_err(|_| ReadError::Malformed)?;
+    if failure["pickle_sha256"] != pickle {
+        return Err(ReadError::MissingFile);
+    }
+    Ok(SavedFailure {
+        installed,
+        raw,
+        failure,
+    })
+}
+
 struct Retry {
     directory: Directory,
     bytes: Vec<u8>,
@@ -104,6 +153,34 @@ impl Retry {
 }
 
 impl ModelFiles {
+    /// Match saved_failure in egpu_worker_progress.py across boots, regardless
+    /// of the pending selection, delivery status or current rejection marker.
+    /// Callers must redact free text and worker details before exporting.
+    pub fn egpu_report(&self) -> Result<Value, ReadError> {
+        let cache = Directory::open(&self.models)?;
+        let model = active(&cache).ok_or(ReadError::MissingFile)?;
+        let directory = precompiled(&cache, &model)?;
+        let mut failure = saved_failure(&directory, &model, 32 * 1024)?.failure;
+        if !failure["error"].is_string() || active(&cache).as_ref() != Some(&model) {
+            return Err(ReadError::MissingFile);
+        }
+        let fields = failure.as_object_mut().ok_or(ReadError::Malformed)?;
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "time"
+                    | "phase"
+                    | "rejected"
+                    | "classification"
+                    | "pickle_sha256"
+                    | "error"
+                    | "boot_id"
+                    | "worker"
+            )
+        });
+        Ok(json!({"model_id": model.model_id, "sha256": model.sha256, "failure": failure}))
+    }
+
     pub fn egpu(&self) -> Result<GpuStatus, ReadError> {
         match Directory::open(&self.models) {
             Ok(dir) => self.gpu_snapshot(&dir).map(|(status, _)| status),
@@ -197,33 +274,16 @@ impl ModelFiles {
         status: &mut GpuStatus,
     ) -> Option<Retry> {
         let sha = &model.sha256;
-        let directory = cache
-            .child(Path::new("precompiled"))
-            .ok()?
-            .child(Path::new(sha))
-            .ok()?;
+        let directory = precompiled(cache, model).ok()?;
         let marker = directory.read("rejected", LIMIT);
         status.blocked = !matches!(marker, Err(ReadError::MissingFile));
-        let installed: Value = json(&directory, "installed.json", LIMIT).ok()?;
+        let SavedFailure {
+            installed,
+            raw,
+            failure,
+        } = saved_failure(&directory, model, LIMIT).ok()?;
         let pickle = installed["pickle"]["sha256"].as_str()?;
-        // Only legacy ONNX directories can differ from their pickle hash.
-        let source = if model.filename.ends_with(".pkl") {
-            "model_sha256"
-        } else {
-            "onnx_sha256"
-        };
-        if !valid_sha(pickle)
-            || (model.filename.ends_with(".pkl") && pickle != sha)
-            || installed.get(source).is_some_and(|v| v != sha.as_str())
-        {
-            return None;
-        }
-        let raw = directory.read("last_failure.json", LIMIT).ok()?;
-        let failure: Value = serde_json::from_slice(&raw).ok()?;
         let boot = self.boot_id().ok();
-        if failure["pickle_sha256"] != pickle {
-            return None;
-        }
         let rejected = status.blocked
             && marker.as_deref().ok() == Some(pickle.as_bytes())
             && failure["rejected"] == true;

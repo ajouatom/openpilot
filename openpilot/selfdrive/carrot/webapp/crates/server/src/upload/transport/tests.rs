@@ -58,6 +58,42 @@ fn static_authorization_never_requests_an_automatic_session() {
 }
 
 #[test]
+fn tmux_uses_managed_auth_and_requires_a_matching_single_file_receipt() {
+    let mut client = Client::new(
+        "https://vault.invalid/prefix",
+        Some("fixture"),
+        json!({"deviceId":"web-fixture"}),
+    )
+    .unwrap();
+    client.agent = Agent::config_builder()
+        .middleware(|request: Request<SendBody>, _: MiddlewareNext| {
+            assert_eq!(request.method(), "POST");
+            assert_eq!(request.uri().path(), "/prefix/api/v1/tmux/upload");
+            assert!(request.headers()[header::AUTHORIZATION].is_sensitive());
+            Ok(Response::new(
+                Body::builder().data(r#"{"ok":true,"size":5,"files":1}"#),
+            ))
+        })
+        .build()
+        .into();
+    client.send_tmux(b"test\n").unwrap();
+
+    for (status, data) in [
+        (202, r#"{"ok":true,"size":5,"files":1}"#),
+        (200, r#"{"ok":true}"#),
+        (200, r#"{"ok":false,"size":5,"files":1}"#),
+        (200, r#"{"ok":true,"size":4,"files":1}"#),
+        (200, r#"{"ok":true,"size":5,"files":2}"#),
+    ] {
+        let response = Response::builder()
+            .status(status)
+            .body(Body::builder().data(data))
+            .unwrap();
+        assert_eq!(tmux_receipt(response, 5), Err(Error::Receipt));
+    }
+}
+
+#[test]
 fn receipt_requires_bounded_typed_json_and_successful_status() {
     for data in [
         "not-json",

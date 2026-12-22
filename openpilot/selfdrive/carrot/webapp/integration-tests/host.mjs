@@ -14,6 +14,7 @@ import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
+import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
 import { verifyObd } from './obd.mjs';
 import { verifyRecordings } from './recordings.mjs';
@@ -242,6 +243,8 @@ try {
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   const dashcamDir = mkdtempSync(join(dir, 'dashcam-'));
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
+  const diagDir = mkdtempSync(join(dir, 'diagnostics-'));
+  await verifyDiagnostics(prepareHost(diagDir), (mode, run) => withHost(mode, run, { directory: diagDir }));
   const sshDir = mkdtempSync(join(dir, 'ssh-'));
   await verifySshKeys(prepareHost(sshDir), (mode, run) => withHost(mode, run, { directory: sshDir }));
   const obdDir = mkdtempSync(join(dir, 'obd-'));
@@ -270,7 +273,7 @@ try {
     // Keep one host and ledger, but give each browser suite its own process deadline.
     await browser(url, 'settings');
     await browser(url, 'check');
-    await verifyModels(root, api);
+    await verifyModels(root, api, url);
     assert.deepEqual(snapshot(checkout), before);
     const checked = await api('system/update');
     assert.equal(checked.pending_count, 1);

@@ -1,0 +1,56 @@
+@layer cw.patterns {
+  .device-diagnostics,
+  .device-diagnostics .app-prefs-group {
+    min-inline-size: 0;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .device-diagnostics .app-prefs-group__actions {
+    gap: var(--cw-space-2);
+  }
+
+  .device-diagnostics .diag-command-head {
+    justify-content: space-between;
+  }
+
+  .device-diagnostics .cw-btn {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  .device-diagnostics :is(p, h2, dl, dd, pre) {
+    margin: 0;
+  }
+
+  .device-diagnostics pre {
+    max-block-size: min(40dvh, calc(var(--cw-size-touch) * 6));
+    overflow: auto;
+    white-space: pre-wrap;
+    user-select: text;
+    padding: var(--cw-space-3);
+    border: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-radius: var(--cw-radius-md);
+    font-family: var(--cw-text-family-mono);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .device-diagnostics dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--cw-space-2);
+  }
+
+  .device-diagnostics dt {
+    color: var(--cw-fg-muted);
+  }
+
+  .device-diagnostics dd {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .device-diagnostics [role="alert"] {
+    color: var(--cw-status-danger-fg);
+  }
+}

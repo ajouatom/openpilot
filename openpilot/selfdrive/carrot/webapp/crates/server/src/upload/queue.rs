@@ -72,6 +72,38 @@ impl Queue {
         }
     }
 
+    /// A reviewed tmux capture is already in memory. Share the notification
+    /// ledger but never persist console text, a destination or a transport session.
+    pub(super) fn diagnostic(
+        &self,
+        request_id: u64,
+        ticket: &str,
+        send: impl FnOnce() -> bool,
+    ) -> Result<(), ErrorCode> {
+        let digest = Sha256::digest(ticket);
+        let key = u64::from_be_bytes(*digest.first_chunk().expect("SHA-256 prefix"));
+        let submitted = self
+            .jobs
+            .submit(Submission {
+                request_id,
+                key,
+                kind: JobKind::Diagnostics,
+                total: 1,
+                cancelable: false,
+            })
+            .map_err(code)?;
+        if !submitted.created {
+            return Err(ErrorCode::Conflict);
+        }
+        let id = &submitted.job.job_id;
+        if !send() {
+            self.jobs.interrupt(id).map_err(code)?;
+            return Err(ErrorCode::Unavailable);
+        }
+        self.jobs.finish(id, 1, 0).map_err(code)?;
+        Ok(())
+    }
+
     pub(super) fn submit(
         &self,
         request_id: u64,

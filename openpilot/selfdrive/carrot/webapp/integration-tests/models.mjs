@@ -9,7 +9,11 @@ const bytes = Buffer.from('temporary model');
 const digest = sha(bytes);
 const boot = 'fixture-boot';
 const runtime = sha('temporary runtime');
-const failure = JSON.stringify({ pickle_sha256: digest, boot_id: 'earlier', phase: 'load', rejected: true }) + '\n';
+const failure = JSON.stringify({
+  pickle_sha256: digest, boot_id: 'earlier-boot-fixture', phase: 'load', rejected: true,
+  error: 'load failed token=fixture-private-value',
+  worker: { stage: 'load_model', token: 'fixture-worker-value' },
+}) + '\n';
 
 export function prepareModels(root) {
   const source = new URL('../../../modeld/model_catalog/', import.meta.url);
@@ -40,7 +44,7 @@ export function prepareModels(root) {
   }
 }
 
-export async function verifyModels(root, api) {
+export async function verifyModels(root, api, url) {
   const path = 'system/models';
   const retry = path + '/retry';
   const { gpu, external } = await api(path);
@@ -52,6 +56,25 @@ export async function verifyModels(root, api) {
   assert.equal(next.external.current, external.current);
   assert.equal(next.external.pending, choice.id);
   assert.equal(next.gpu.retry_key, null);
+  // The download still belongs to the active payload, even after changing the next boot.
+  const download = await fetch(url + '/api/v1/diagnostics/egpu', {
+    redirect: 'error', signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-type'), /^application\/json\b/);
+  assert.match(download.headers.get('content-disposition'), /^attachment; filename="?egpu-diagnostics\.json"?$/);
+  assert.match(download.headers.get('cache-control'), /\bno-store\b/);
+  const exported = await download.text();
+  assert.doesNotMatch(exported, /fixture-private-value|fixture-worker-value|earlier-boot-fixture/);
+  const report = JSON.parse(exported);
+  const { active } = JSON.parse(readFileSync(join(root, 'models/state.json')));
+  assert.equal(report.model_id, active.model_id);
+  assert.equal(report.sha256, digest);
+  assert.equal(report.failure.pickle_sha256, digest);
+  assert.equal(report.failure.phase, 'load');
+  assert.equal(report.failure.rejected, true);
+  assert.equal(report.failure.worker.stage, 'load_model');
+  assert.match(report.failure.error, /load failed/);
   assert.equal((await api(retry, 'POST', { key }, 409)).code, 'CONFLICT');
   await api(path, 'PATCH', { kind: 'external', id: external.pending, expected: choice.id });
   const saved = await api(retry, 'POST', { key });

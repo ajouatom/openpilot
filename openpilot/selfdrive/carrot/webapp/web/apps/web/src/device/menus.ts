@@ -9,6 +9,7 @@ export { gitToolsPath };
 
 const ko = {
   ...koShell,
+  consoleReport: '시스템 콘솔·진단 보고서', tmuxLog: 'tmux 캡처·전송', clockSync: '시간 동기화',
   vision: 'ONNX 진단', mapbox: 'Mapbox 키', sshKeys: 'SSH 키 관리', sshLookup: 'GitHub 공개키',
   setupFirst: '초기 설정', searchMenus: '메뉴와 설정 검색', update: '업데이트', git: '고급 Git',
   models: '모델·eGPU', backup: '백업·복원', diagnostics: '진단·연결', danger: '전원·초기화',
@@ -20,6 +21,7 @@ const ko = {
 type Labels = Record<keyof typeof ko, string>;
 const en: Labels = {
   ...enShell,
+  consoleReport: 'System console and diagnostic report', tmuxLog: 'Capture and send tmux logs', clockSync: 'Time sync',
   vision: 'ONNX diagnostics', mapbox: 'Mapbox keys', sshKeys: 'Manage SSH keys', sshLookup: 'GitHub public keys',
   setupFirst: 'Initial setup', searchMenus: 'Search menus and settings', update: 'Updates', git: 'Advanced Git',
   models: 'Models and eGPU', backup: 'Backup and restore', diagnostics: 'Diagnostics and connections',
@@ -31,6 +33,7 @@ const en: Labels = {
 };
 const zh: Labels = {
   ...zhShell,
+  consoleReport: '系统控制台与诊断报告', tmuxLog: '捕获并发送 tmux 日志', clockSync: '时间同步',
   vision: 'ONNX 诊断', mapbox: 'Mapbox 密钥', sshKeys: '管理 SSH 密钥', sshLookup: 'GitHub 公钥',
   setupFirst: '初始设置', searchMenus: '搜索菜单和设置', update: '更新', git: '高级 Git',
   models: '模型和 eGPU', backup: '备份和还原', diagnostics: '诊断与连接', danger: '电源和重置',
@@ -55,6 +58,15 @@ export const visionPath = '/xiaoge/';
 export const sshKeysHref = '/system/diagnostics?focus=ssh-keys';
 export const mapboxHref = '/system/diagnostics?focus=mapbox-token';
 export const navigationDisplayPath = '/system/navigation';
+const diagnosticFocus = {
+  'system-console': 'consoleReport', 'tmux-capture': 'tmuxLog', 'time-sync': 'clockSync',
+} as const;
+export function diagnosticTool(route: DeviceRoute) {
+  if (route.path !== '/system/diagnostics') return;
+  const focus = new URLSearchParams(route.href.split('?')[1]).get('focus');
+  if (focus === 'tmux-send') return focus;
+  if (focus && Object.hasOwn(diagnosticFocus, focus)) return focus as keyof typeof diagnosticFocus;
+}
 const systemNavi = '/navigation?from=system';
 
 const children = (parent: string, links: Record<string, keyof Labels>): Menu[] =>
@@ -83,6 +95,9 @@ const menus: readonly Menu[] = [
   { href: visionPath, labelKey: 'vision', parent: '/system/models' },
   { href: gitToolsPath, labelKey: 'git', parent: '/system/update' },
   ...children('/system/diagnostics', { '/bluetooth': 'bluetooth', '/obd': 'obd', '/assistant': 'assistant' }),
+  ...Object.entries(diagnosticFocus).map(([focus, labelKey]) => ({
+    href: '/system/diagnostics?focus=' + focus, labelKey, parent: '/system/diagnostics',
+  })),
 ];
 
 // These destinations already have a launcher or a tab in their parent screen.
@@ -101,7 +116,8 @@ export const isMenuTarget = (href: string) => destinations.has(href);
 export const rememberedMenus = new Set<string>(primaryMenus.filter(item => item.href !== '/terminal').map(item => item.href));
 
 export function currentMenu(route: DeviceRoute): Menu {
-  const direct = byHref.get(route.href);
+  const direct = byHref.get(diagnosticTool(route) === 'tmux-send'
+    ? '/system/diagnostics?focus=tmux-capture' : route.href);
   if (direct) return direct;
   if (route.path.startsWith('/logs/trips/')) return { ...route, labelKey: 'trip', parent: '/logs' };
   if (route.path === '/logs') {

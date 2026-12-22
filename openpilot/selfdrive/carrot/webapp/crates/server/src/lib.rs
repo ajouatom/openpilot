@@ -1,7 +1,11 @@
 #[cfg(target_os = "linux")]
 mod bluetooth;
 mod camera;
+#[cfg(unix)]
+mod cli;
 mod dashcam;
+#[cfg(unix)]
+mod diagnostics;
 pub mod http;
 pub mod jobs;
 #[cfg(target_os = "linux")]

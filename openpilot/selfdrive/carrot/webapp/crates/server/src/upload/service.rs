@@ -4,7 +4,7 @@ use super::{
     transport::Client,
 };
 use crate::{dashcam::Dashcam, jobs::JobStore};
-use carrot_platform::{Params, dashcam::UploadPlan};
+use carrot_platform::{Params, dashcam::UploadPlan, transfer::MAX_TMUX_BYTES};
 use carrot_protocol::{ErrorCode, jobs::Job, upload::*};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -45,7 +45,10 @@ impl UploadConfig {
         }
     }
 
-    pub(super) fn client(&self, address: &str, meta: Value) -> Result<Client, ErrorCode> {
+    fn check_address(&self, address: &str) -> Result<(), ErrorCode> {
+        if address.is_empty() {
+            return Err(ErrorCode::InvalidRequest);
+        }
         if self.local {
             let uri = address
                 .parse::<axum::http::Uri>()
@@ -57,6 +60,11 @@ impl UploadConfig {
                 return Err(ErrorCode::Forbidden);
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn client(&self, address: &str, meta: Value) -> Result<Client, ErrorCode> {
+        self.check_address(address)?;
         Client::new(address, self.token.as_deref(), meta).map_err(|_| ErrorCode::Unavailable)
     }
 
@@ -111,6 +119,41 @@ impl Uploads {
     pub(crate) fn read(&self) -> Result<UploadTarget, ErrorCode> {
         Ok(self.target()?.info)
     }
+
+    /// Display only the origin. The revision also binds the private base path.
+    pub(crate) fn tmux_target(&self) -> Result<(String, String), ErrorCode> {
+        let target = self.target()?;
+        self.config.check_address(&target.address)?;
+        Ok((target.info.origin, target.info.revision))
+    }
+
+    pub(crate) fn send_tmux(
+        &self,
+        request_id: u64,
+        ticket: &str,
+        expected_revision: &str,
+        content: &[u8],
+    ) -> Result<(), ErrorCode> {
+        if content.is_empty() || content.len() > MAX_TMUX_BYTES {
+            return Err(ErrorCode::InvalidRequest);
+        }
+        let target = self.target()?;
+        if target.info.revision != expected_revision {
+            return Err(ErrorCode::Conflict);
+        }
+        // The receiver requires a deviceId. Never attach dashcam metadata or
+        // a stable device identifier to the masked diagnostic preview.
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|_| ErrorCode::Unavailable)?;
+        let meta = json!({
+            "deviceId": format!("web-{:032x}", u128::from_be_bytes(nonce)),
+            "tmux_why": "tmux_send"
+        });
+        let client = self.config.client(&target.address, meta)?;
+        self.queue
+            .diagnostic(request_id, ticket, || client.send_tmux(content).is_ok())
+    }
+
     pub(crate) fn save(&self, input: UploadChange) -> Result<UploadTarget, ErrorCode> {
         Ok(Target::save(
             &self.root,

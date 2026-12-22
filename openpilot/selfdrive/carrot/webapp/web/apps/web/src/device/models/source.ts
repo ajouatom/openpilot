@@ -70,6 +70,7 @@ export function createModelSource(features: () => Capabilities | undefined, gpuP
   const [busy, setBusy] = createSignal(false);
   const [preview, setPreview] = createSignal<Change>();
   const canSelect = () => supportsFeature(features(), 'select_model');
+  const canReport = () => supportsFeature(features(), 'egpu_report');
   const canRetry = () => supportsFeature(features(), 'retry_model');
   let read: AbortController | undefined;
   let visit: AbortController | undefined;
@@ -173,7 +174,7 @@ export function createModelSource(features: () => Capabilities | undefined, gpuP
   }
 
   return {
-    snapshot, status, result, busy, preview, canSelect, canRetry, ask, confirm,
+    snapshot, status, result, busy, preview, canSelect, canRetry, canReport, ask, confirm,
     cancel() { setPreview(undefined); schedule(); },
     reload() {
       setResult(undefined);

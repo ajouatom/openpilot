@@ -1,3 +1,4 @@
+import { downloadText } from '../download';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import type { Capabilities } from '@carrot/protocol';
 import { Button, Dialog, IconButton, IconDownload, IconReset, IconSend, Spinner } from '@carrot/ui';
@@ -34,17 +35,10 @@ export function CameraDialog(props: {
     const text = preview();
     if (!text) return;
     setDownloadError(false);
-    const file = document.createElement('a');
     try {
-      file.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      file.download = 'carrot-vision.json';
-      document.body.append(file);
-      file.click();
+      downloadText('carrot-vision.json', text, 'application/json');
     } catch {
       setDownloadError(true);
-    } finally {
-      file.remove();
-      if (file.href) window.setTimeout(URL.revokeObjectURL, 1000, file.href);
     }
   }
 

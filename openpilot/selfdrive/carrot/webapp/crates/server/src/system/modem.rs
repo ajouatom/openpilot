@@ -1,5 +1,5 @@
 //! Only Tici uses ModemManager. Other devices publish a local PPP snapshot.
-use crate::settings::network::read_cli;
+use crate::cli::read_cli;
 use carrot_platform::{ReadError, SystemFiles};
 use carrot_protocol::system::SystemSnapshot;
 use serde_json::Value;

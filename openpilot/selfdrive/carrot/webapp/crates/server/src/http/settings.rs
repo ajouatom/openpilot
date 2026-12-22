@@ -179,6 +179,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) system: Option<crate::system::SystemSource>,
     #[cfg(unix)]
+    pub(super) diagnostics: Option<Arc<super::Diagnostics>>,
+    #[cfg(unix)]
     pub(super) models: Option<Arc<carrot_platform::models::ModelFiles>>,
     #[cfg(unix)]
     pub(super) write_models: bool,
@@ -213,6 +215,8 @@ impl SettingsSource {
             network: None,
             #[cfg(unix)]
             system: None,
+            #[cfg(unix)]
+            diagnostics: None,
             #[cfg(unix)]
             models: None,
             #[cfg(unix)]
@@ -280,9 +284,26 @@ impl SettingsSource {
             }
             STOCK
             | super::SYSTEM_STATUS
+            | super::DIAGNOSTIC_REPORT
             | super::BACKUP
             | super::BACKUP_QR
             | super::BACKUP_PREVIEW => cfg!(unix) && self.root.is_some(),
+            #[cfg(unix)]
+            super::EGPU_REPORT => self.models.is_some(),
+            #[cfg(unix)]
+            super::TMUX_SEND => self.diagnostics.is_some() && self.uploads.is_some(),
+            #[cfg(unix)]
+            super::DIAGNOSTIC_CONSOLE
+            | super::TMUX_CAPTURE
+            | super::TMUX_SAVE
+            | super::DEVICE_CLOCK => self.diagnostics.is_some(),
+            #[cfg(not(unix))]
+            super::EGPU_REPORT
+            | super::TMUX_SEND
+            | super::DIAGNOSTIC_CONSOLE
+            | super::TMUX_CAPTURE
+            | super::TMUX_SAVE
+            | super::DEVICE_CLOCK => false,
             #[cfg(unix)]
             super::MODELS | super::MODEL_RETRY => {
                 self.models.is_some() && (operation == stringify!(get_models) || self.write_models)

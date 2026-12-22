@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/models/labels.ts';
 
@@ -9,7 +10,9 @@ function choice(id, name, extra) {
 export async function checkModels(page, base, checkAccessibility) {
   const url = base + '/system/models';
   const api = base + '/api/v1/system/models';
-  const endpoint = url => url.href === api || url.href === api + '/retry';
+  const diagnostics = base + '/api/v1/diagnostics/egpu';
+  const report = { model_id: 'springbock', sha256: 'f'.repeat(64), failure: { phase: 'load', error: 'failed to load' } };
+  const endpoint = url => url.href === diagnostics || url.href === api || url.href === api + '/retry';
   const capabilities = base + '/api/v1/capabilities';
   const key = 'ab'.repeat(32);
   const gpu = {
@@ -33,11 +36,15 @@ export async function checkModels(page, base, checkAccessibility) {
     assert.equal(request.method(), 'GET');
     assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
     const data = await (await route.fetch()).json();
-    data.supported_features.push('get_models', 'select_model', 'retry_model');
+    data.supported_features.push('get_models', 'select_model', 'retry_model', 'egpu_report');
     return route.fulfill({ json: data });
   };
   const respond = route => {
     const request = route.request();
+    if (request.url() === diagnostics) {
+      assert.equal(request.method(), 'GET');
+      return gpu.failure_phase ? route.fulfill({ json: report }) : route.fulfill({ status: 404 });
+    }
     if (request.url() === api + '/retry') {
       assert.equal(request.method(), 'POST');
       writes.push(request.postDataJSON());
@@ -81,10 +88,17 @@ export async function checkModels(page, base, checkAccessibility) {
     await panel.locator('a[href="/system/models?panel=gpu"]').click();
     await page.waitForURL(url + '?panel=gpu');
     assert.equal(await panel.getByRole('progressbar').getAttribute('aria-valuenow'), '25');
+    const download = panel.getByRole('button', { name: t.report });
+    await download.click();
+    await panel.getByText(t.noReport).waitFor();
     await shot('models-gpu');
     Object.assign(gpu, { phase: 'error', loading: false, blocked: true, retry_key: key, failure_phase: 'boot_validation',
       downloaded_bytes: null, total_bytes: null });
     await panel.locator('[data-action=refresh] button').click();
+    await panel.locator('[data-action=retry-model] button').waitFor();
+    const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+    assert.equal(file.suggestedFilename(), 'egpu-diagnostics.json');
+    assert.deepEqual(JSON.parse(await readFile(await file.path(), 'utf8')), report);
     await panel.locator('[data-action=retry-model] button').click();
     await confirm.click();
     await panel.getByText(t.retrySaved).waitFor();

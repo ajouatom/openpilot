@@ -4,6 +4,7 @@ pub mod bluetooth;
 pub mod camera;
 pub mod dashcam;
 pub mod destination;
+pub mod diagnostics;
 pub mod drive;
 pub mod intro;
 pub mod jobs;

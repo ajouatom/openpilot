@@ -80,11 +80,11 @@ struct Receipt {
     size: Option<u64>,
 }
 
-fn receipt(mut response: Response<Body>) -> Result<Receipt, Error> {
+fn response_bytes(mut response: Response<Body>) -> Result<Vec<u8>, Error> {
     if !response.status().is_success() {
         return Err(Error::Transport);
     }
-    let bytes = response
+    response
         .body_mut()
         .with_config()
         .limit(16 * 1024)
@@ -92,12 +92,34 @@ fn receipt(mut response: Response<Body>) -> Result<Receipt, Error> {
         .map_err(|err| match err {
             ureq::Error::BodyExceedsLimit(_) => Error::Receipt,
             _ => Error::Transport,
-        })?;
+        })
+}
+
+fn receipt(response: Response<Body>) -> Result<Receipt, Error> {
+    let bytes = response_bytes(response)?;
     let ack: Receipt = serde_json::from_slice(&bytes).map_err(|_| Error::Receipt)?;
     if !ack.ok {
         return Err(Error::Receipt);
     }
     Ok(ack)
+}
+
+fn tmux_receipt(response: Response<Body>, expected: usize) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct TmuxReceipt {
+        ok: bool,
+        files: usize,
+        size: usize,
+    }
+    if response.status() != 200 {
+        return Err(Error::Receipt);
+    }
+    let bytes = response_bytes(response)?;
+    let ack: TmuxReceipt = serde_json::from_slice(&bytes).map_err(|_| Error::Receipt)?;
+    if !ack.ok || ack.files != 1 || ack.size != expected {
+        return Err(Error::Receipt);
+    }
+    Ok(())
 }
 
 pub(super) struct Client {
@@ -206,6 +228,38 @@ impl Client {
             self.auth = Some(self.session("dashcam")?);
         }
         Ok(())
+    }
+
+    pub(super) fn send_tmux(self, content: &[u8]) -> Result<(), Error> {
+        let auth = match &self.auth {
+            Some(auth) => auth.clone(),
+            None => self.session("tmux")?,
+        };
+        // The receiver counts all multipart fields in its size receipt.
+        // Keep the reason in the session and send only the previewed file.
+        let nonce = getrandom::u64().map_err(|_| Error::Source)?;
+        let boundary = format!("tmux-{nonce:016x}");
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"tmux.log\"\r\n\
+             Content-Type: text/plain\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let response = self
+            .agent
+            .post(format!("{}/tmux/upload", self.api))
+            .config()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .header(header::AUTHORIZATION, auth)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .send(body)
+            .map_err(|_| Error::Transport)?;
+        tmux_receipt(response, content.len())
     }
 
     pub(super) fn send(

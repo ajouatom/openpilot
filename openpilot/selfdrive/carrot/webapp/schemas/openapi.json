@@ -297,6 +297,288 @@
         }
       }
     },
+    "/api/v1/diagnostics/clock": {
+      "get": {
+        "tags": [],
+        "operationId": "read_clock",
+        "responses": {
+          "200": {
+            "description": "Read device clock and drift threshold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "operationId": "sync_clock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Readback after timezone and clock sync, including any failed step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClockStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/console": {
+      "post": {
+        "tags": [],
+        "operationId": "run_diagnostic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosticRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Output of a fixed read-only command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticDocument"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/egpu": {
+      "get": {
+        "tags": [],
+        "operationId": "egpu_report",
+        "responses": {
+          "200": {
+            "description": "Redacted failure report for the installed eGPU model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No matching failure",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/report": {
+      "get": {
+        "tags": [],
+        "operationId": "diagnostic_report",
+        "responses": {
+          "200": {
+            "description": "Allowlisted health summary without identifiers or console contents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticDocument"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/tmux": {
+      "post": {
+        "tags": [],
+        "operationId": "capture_tmux",
+        "responses": {
+          "200": {
+            "description": "Masked capture for explicit review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TmuxPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/tmux/save": {
+      "post": {
+        "tags": [],
+        "operationId": "save_tmux",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TmuxConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified local tmux.log write",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TmuxReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/tmux/send": {
+      "post": {
+        "tags": [],
+        "operationId": "send_tmux",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TmuxConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Server confirmed the reviewed tmux.log length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TmuxReceipt"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Delivery could not be confirmed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/drive/diagnostics": {
       "get": {
         "tags": [],
@@ -4652,6 +4934,58 @@
           }
         }
       },
+      "ClockRequest": {
+        "type": "object",
+        "required": [
+          "epoch_ms",
+          "timezone"
+        ],
+        "properties": {
+          "epoch_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClockStatus": {
+        "type": "object",
+        "required": [
+          "epoch_ms",
+          "threshold_sec",
+          "timezone_changed",
+          "time_changed",
+          "failed_step"
+        ],
+        "properties": {
+          "epoch_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "failed_step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threshold_sec": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "time_changed": {
+            "type": "boolean"
+          },
+          "timezone_changed": {
+            "type": "boolean"
+          }
+        }
+      },
       "Comparison": {
         "type": "string",
         "enum": [
@@ -5028,6 +5362,38 @@
             "type": "string"
           }
         }
+      },
+      "DiagnosticCommand": {
+        "type": "string",
+        "enum": [
+          "git_status",
+          "uptime",
+          "disk",
+          "memory"
+        ]
+      },
+      "DiagnosticDocument": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "DiagnosticRequest": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "$ref": "#/components/schemas/DiagnosticCommand"
+          }
+        },
+        "additionalProperties": false
       },
       "DiagnosticState": {
         "type": "string",
@@ -8365,6 +8731,57 @@
               "null"
             ],
             "format": "float"
+          }
+        }
+      },
+      "TmuxConfirmation": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TmuxPreview": {
+        "type": "object",
+        "required": [
+          "content",
+          "ticket",
+          "target"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public origin only. A capture can still be saved without an upload destination."
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "TmuxReceipt": {
+        "type": "object",
+        "required": [
+          "bytes",
+          "sent"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sent": {
+            "type": "boolean"
           }
         }
       },

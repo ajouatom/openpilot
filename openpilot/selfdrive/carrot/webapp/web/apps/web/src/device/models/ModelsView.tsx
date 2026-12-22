@@ -1,4 +1,6 @@
-import { createUniqueId, For, Show } from 'solid-js';
+import { createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js';
+import { apiJson, HttpError } from '@carrot/protocol';
+import { downloadText } from '../download';
 import type { Capabilities, GpuStatus, ModelChoice, ModelGroup, ModelSnapshot } from '@carrot/protocol';
 import { Button, Dialog, IconButton, IconCheck, IconReset, ProgressBar, Skeleton } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
@@ -67,6 +69,33 @@ function LibraryGroup(props: PanelProps & { kind: Kind }) {
   );
 }
 
+function GpuReport(props: { t: Labels }) {
+  const [status, setStatus] = createSignal<'busy' | 'noReport' | 'reportFailed'>();
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  async function download() {
+    if (status() === 'busy') return;
+    setStatus('busy');
+    try {
+      const report = await apiJson('get', '/api/v1/diagnostics/egpu', { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!report || typeof report !== 'object' || !('failure' in report)) throw new HttpError('invalid');
+      downloadText('egpu-diagnostics.json', JSON.stringify(report, null, 2), 'application/json');
+      setStatus(undefined);
+    } catch (error) {
+      if (!controller.signal.aborted) setStatus(error instanceof HttpError && error.status === 404 ? 'noReport' : 'reportFailed');
+    }
+  }
+  return <>
+    <div class="app-prefs-group__actions">
+      <Button size="sm" disabled={status() === 'busy'} onClick={() => void download()}>{props.t.report}</Button>
+    </div>
+    <Show when={status() && status() !== 'busy'}>
+      <p role="status" class="cw-supporting-text">{status() === 'noReport' ? props.t.noReport : props.t.reportFailed}</p>
+    </Show>
+  </>;
+}
+
 function GpuPanel(props: { source: Source; t: Labels; gpu: GpuStatus }) {
   const flag = (value?: boolean | null) => value == null ? props.t.unknown : value ? props.t.yes : props.t.no;
   const phase = (value?: string | null) => value && Object.hasOwn(props.t.phases, value)
@@ -98,6 +127,7 @@ function GpuPanel(props: { source: Source; t: Labels; gpu: GpuStatus }) {
         <ProgressBar ariaLabel={props.t.download} value={progress()?.percent ?? 0} />
       </Show>
       <Show when={props.gpu.blocked}><p>{props.t.blocked}</p></Show>
+      <Show when={props.source.canReport()}><GpuReport t={props.t} /></Show>
       <Show when={props.gpu.retry_pending}><p role="status">{props.t.queued}</p></Show>
       <Show when={props.gpu.blocked && !props.gpu.retry_pending}>
         <Show when={props.source.canRetry() && retryKey(props.gpu)}

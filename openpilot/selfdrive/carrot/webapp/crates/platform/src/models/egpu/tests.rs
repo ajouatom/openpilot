@@ -53,6 +53,63 @@ fn fixture(check: impl FnOnce(&ModelFiles, &Path, &str)) {
 }
 
 #[test]
+fn report_keeps_matching_evidence_across_boot_and_delivery_changes() {
+    fixture(|files, dir, sha| {
+        let path = dir.join("last_failure.json");
+        let failure = json!({
+            "pickle_sha256": sha, "phase": "load", "error": "load failed",
+            "boot_id": "old", "worker": {"stage": "load_model"}, "rejected": false
+        });
+        let mut saved = failure.clone();
+        saved["unrelated"] = json!("not part of report");
+        let original = saved.to_string() + "\n";
+        fs::write(&path, &original).unwrap();
+        fs::remove_file(dir.join("rejected")).unwrap();
+        fs::write(files.root.join(BOOT), "two").unwrap();
+        fs::write(
+            files.models.join("status.json"),
+            json!({"schema_version":1,"state":"downloading","sha256":"b".repeat(64)}).to_string(),
+        )
+        .unwrap();
+        let restarted = ModelFiles::new(&files.root, &files.models, &files.catalog);
+        assert_eq!(
+            restarted.egpu_report().unwrap(),
+            json!({"model_id":"test","sha256":sha,"failure":failure})
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert!(!dir.join(REQUEST).exists() && !files.models.join(".library.lock").exists());
+    });
+}
+
+#[test]
+fn report_rejects_stale_incomplete_or_unbounded_evidence() {
+    fixture(|files, dir, sha| {
+        let path = dir.join("last_failure.json");
+        for failure in [
+            json!({"pickle_sha256":"b".repeat(64),"error":"old"}),
+            json!({"pickle_sha256":sha,"error":false}),
+        ] {
+            fs::write(&path, failure.to_string()).unwrap();
+            assert_eq!(files.egpu_report(), Err(ReadError::MissingFile));
+        }
+        fs::write(&path, vec![b' '; 32769]).unwrap();
+        assert_eq!(files.egpu_report(), Err(ReadError::TooLarge));
+        let good = json!({"pickle_sha256":sha,"error":"failed"});
+        fs::write(&path, good.to_string()).unwrap();
+        let stale = json!({"pickle":{"sha256":sha},"model_sha256":"b".repeat(64)});
+        fs::write(dir.join("installed.json"), stale.to_string()).unwrap();
+        assert_eq!(files.egpu_report(), Err(ReadError::MissingFile));
+        fs::write(
+            dir.join("installed.json"),
+            json!({"pickle":{"sha256":sha}}).to_string(),
+        )
+        .unwrap();
+        fs::remove_file(files.models.join(PAYLOAD)).unwrap();
+        assert_eq!(files.egpu_report(), Err(ReadError::MissingFile));
+    });
+}
+
+#[test]
 fn retry_targets_the_pending_payload_even_when_the_selection_changes() {
     fixture(|files, dir, _| {
         let key = files.egpu().unwrap().retry_key.unwrap();

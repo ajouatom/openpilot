@@ -226,6 +226,16 @@ test('localized stock search, info and navigation resolve to the intended menu',
     assert.equal(route.href, href);
     assert.equal(parentMenu(currentMenu(route)).href, '/system');
   }
+  for (const [focus, words] of [
+    ['system-console', ['진단 보고서', 'System console', '诊断报告']],
+    ['tmux-capture', ['tmux 캡처', 'tmux logs', 'tmux 日志']],
+    ['time-sync', ['시간 동기화', 'Time sync', '时间同步']],
+  ]) {
+    const href = '/system/diagnostics?focus=' + focus;
+    for (const word of words) assert.ok(searchMenus(word).some(item => item.href === href));
+    assert.equal(parentMenu(currentMenu(open(href).initial)).href, '/system/diagnostics');
+  }
+  assert.equal(currentMenu(open('/system/diagnostics?focus=tmux-send').initial).href, '/system/diagnostics?focus=tmux-capture');
   const ssh = '/system/diagnostics?focus=ssh-keys';
   for (const query of ['SSH 키 관리', 'SSH keys', '管理 SSH 密钥', 'GitHub']) {
     assert.ok(searchMenus(query).some(item => item.href === ssh));

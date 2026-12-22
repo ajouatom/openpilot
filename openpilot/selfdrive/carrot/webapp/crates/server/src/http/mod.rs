@@ -3,6 +3,10 @@ mod backup;
 mod bluetooth;
 mod camera;
 mod dashcam;
+mod diagnostics;
+#[cfg(unix)]
+pub use crate::diagnostics::Diagnostics;
+use diagnostics::*;
 mod drive;
 #[cfg(unix)]
 mod file_range;
@@ -333,6 +337,14 @@ routes!(
     get INTRO_STATE => intro_state: Read,
     post INTRO_COMPLETE => complete_intro: Maintenance,
     get SYSTEM_STATUS => system_status: Read,
+    get DIAGNOSTIC_REPORT => diagnostic_report: Read,
+    get EGPU_REPORT => egpu_report: Read,
+    post DIAGNOSTIC_CONSOLE => run_diagnostic: Maintenance,
+    post TMUX_CAPTURE => capture_tmux: Maintenance,
+    post TMUX_SAVE => save_tmux: Maintenance,
+    post TMUX_SEND => send_tmux: Maintenance,
+    get DEVICE_CLOCK => read_clock: Read,
+    post DEVICE_CLOCK => sync_clock: Maintenance,
     get BACKUP => download_backup: Read,
     get BACKUP_QR => get_backup_qr: Read,
     post BACKUP_PREVIEW => preview_backup: Maintenance,
@@ -433,6 +445,7 @@ pub struct HostSources {
     pub uploads: Option<UploadConfig>,
     pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
+    pub diagnostics: Option<Diagnostics>,
     pub models: Option<carrot_platform::models::ModelFiles>,
     pub write_models: bool,
     /// Without the shared lock path, the checkout is read-only.
@@ -477,6 +490,7 @@ pub fn router_with_maintenance(
         source.obd = sources.obd;
     }
     source.system = sources.system;
+    source.diagnostics = sources.diagnostics.map(std::sync::Arc::new);
     source.models = sources.models.map(std::sync::Arc::new);
     source.write_models = sources.write_models;
     source.write_update_policy = sources.write_update_policy;

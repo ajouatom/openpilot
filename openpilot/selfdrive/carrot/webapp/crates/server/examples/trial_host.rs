@@ -99,6 +99,8 @@ async fn main() -> std::io::Result<()> {
         .any(|path| path.is_dir())
         .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
     let sources = HostSources {
+        diagnostics: (full && root.join("diagnostics").is_dir())
+            .then(|| carrot_web::http::Diagnostics::trial(root.join("diagnostics"))),
         #[cfg(target_os = "linux")]
         obd: root
             .join("obd_diag")

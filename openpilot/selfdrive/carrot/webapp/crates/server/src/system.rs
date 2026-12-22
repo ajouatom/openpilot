@@ -83,6 +83,56 @@ pub(crate) fn snapshot(
     data
 }
 
+/// Build the support summary at the source. It never reads the modem, network,
+/// hardware identifiers, settings, console or tmux history.
+pub(crate) fn report(
+    params: &Params,
+    host: Option<&SystemSource>,
+    telemetry: &Telemetry,
+) -> Result<carrot_protocol::diagnostics::DiagnosticDocument, carrot_protocol::ErrorCode> {
+    let mut lines = Vec::new();
+    for (field, key) in [
+        ("version", "Version"),
+        ("branch", "GitBranch"),
+        ("commit", "GitCommit"),
+    ] {
+        if let Ok(Some(value)) = params.system_text(key) {
+            let text = if key == "GitCommit" && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                value.chars().take(9).collect()
+            } else {
+                crate::diagnostics::masked(&value)
+            };
+            lines.push(format!("{field}: {text}"));
+        }
+    }
+    let mut runtime = SystemRuntime::default();
+    if let Some(SystemSource(host)) = host {
+        if let Ok(Some(model)) = host.files.boot_model() {
+            lines.push(format!("model: {}", crate::diagnostics::masked(&model)));
+        }
+        runtime.uptime_seconds = host.files.uptime_seconds().ok();
+    }
+    diagnostics(telemetry, &mut runtime, &mut None);
+    if let Some(seconds) = runtime.uptime_seconds {
+        lines.push(format!("uptime_s: {seconds}"));
+    }
+    if let Some(temp) = runtime.cpu_temp_c {
+        lines.push(format!("cpu_temp_c: {temp:.1}"));
+    }
+    if let Some(percent) = runtime.memory_usage_percent {
+        lines.push(format!("memory_used_pct: {percent}"));
+    }
+    if let Some(percent) = runtime.free_space_percent {
+        lines.push(format!("disk_free_pct: {percent:.1}"));
+    }
+    if lines.is_empty() {
+        return Err(carrot_protocol::ErrorCode::Unavailable);
+    }
+    Ok(carrot_protocol::diagnostics::DiagnosticDocument {
+        content: lines.join("\n"),
+    })
+}
+
 fn diagnostics(
     telemetry: &Telemetry,
     runtime: &mut SystemRuntime,
