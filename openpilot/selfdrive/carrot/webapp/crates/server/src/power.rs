@@ -105,6 +105,15 @@ impl Power {
         }
     }
 
+    /// Automatic install already holds the checkout and policy locks.
+    pub(crate) fn request_automatic(&self, params: &Params) -> Result<(), ErrorCode> {
+        let _slot = self.pending.try_lock().map_err(|_| Conflict)?;
+        let plan = power::preview(params, &self.data, Kind::Reboot).map_err(power_error)?;
+        plan.apply()
+            .map(|_| ())
+            .map_err(|failure| power_error(failure.error))
+    }
+
     fn plan<'a>(
         &self,
         action: Action,

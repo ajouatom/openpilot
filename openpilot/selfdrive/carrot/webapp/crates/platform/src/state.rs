@@ -28,6 +28,7 @@ pub enum StateFile {
     Intro,
     Git,
     DashcamRead,
+    PopularBoot,
 }
 
 impl StateFile {
@@ -42,6 +43,7 @@ impl StateFile {
             Self::Intro => ("intro.json", 64 * 1024),
             Self::Git => ("git.json", 512 * 1024),
             Self::DashcamRead => ("dashcam_read_state.json", 4096),
+            Self::PopularBoot => ("popular-boot", 32),
         }
     }
 }

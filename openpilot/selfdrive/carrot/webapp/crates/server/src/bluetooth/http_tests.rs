@@ -25,8 +25,8 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    fn app(&self, bus: &str, writable: bool) -> Router {
-        let source = Bluetooth(Arc::new(Host {
+    fn source(&self, bus: &str, writable: bool) -> Bluetooth {
+        Bluetooth(Arc::new(Host {
             bluez: Bluez::isolated(bus.to_owned()),
             storage: Arc::new(Storage::new(
                 self.0.join("bluetooth.json"),
@@ -35,7 +35,13 @@ impl Fixture {
             radio: Radio::isolated(),
             writable,
             changes: Mutex::new(()),
-        }));
+            monitor: Mutex::new(()),
+            b1: Mutex::default(),
+        }))
+    }
+
+    fn app(&self, source: Bluetooth) -> Router {
+        let writable = source.writable();
         router_with_sources(
             Access::new("127.0.0.1:31337".parse().unwrap()),
             JobStore::memory(),
@@ -90,10 +96,10 @@ async fn paired_configuration_reaches_the_daemon_files_without_sending_input() {
     };
     let root = Fixture(std::env::temp_dir().join(format!("cw-bt-{}", getrandom::u64().unwrap())));
     fs::create_dir_all(root.0.join("d")).unwrap();
-    let reader = root.app(&address, false);
+    let reader = root.app(root.source(&address, false));
     assert_eq!(request(&reader, Value::Null, 200).await["available"], true);
     request(&reader, json!({"action":"scan"}), 503).await;
-    let app = root.app(&address, true);
+    let app = root.app(root.source(&address, true));
     request(&app, json!({"action":"connect","address":"invalid"}), 400).await;
     request(
         &app,
@@ -161,4 +167,104 @@ async fn paired_configuration_reaches_the_daemon_files_without_sending_input() {
             Some("learn.json" | "cancelled.json")
         ));
     }
+}
+
+#[tokio::test]
+async fn board_selection_observes_the_owner_and_shutdown_releases_discovery() {
+    let Some((bus, address)) = bus().await else {
+        return;
+    };
+    let root = Fixture(std::env::temp_dir().join(format!("cw-b1-{}", getrandom::u64().unwrap())));
+    fs::create_dir_all(root.0.join("runtime")).unwrap();
+    let source = root.source(&address, true);
+    let app = root.app(source.clone());
+    let register = json!({"action":"b1_register", "address": ADDRESS});
+    let forget = json!({"action":"b1_forget", "address": ADDRESS});
+    request(&app, register.clone(), 503).await;
+    let (shutdown, stop) = watch::channel(false);
+    let worker = source.clone();
+    let monitor = tokio::spawn(async move { worker.monitor(stop).await });
+    wait(&app, |s| s["b1"]["state"] == "idle").await;
+    tokio::time::timeout(Duration::from_secs(1), source.monitor(shutdown.subscribe()))
+        .await
+        .unwrap();
+    request(&app, json!({"action":"scan"}), 200).await;
+    for (name, service) in [(true, false), (false, true)] {
+        bus.advertise(name, service).await;
+        request(&app, register.clone(), 400).await;
+    }
+    bus.advertise(true, true).await;
+    request(&app, register.clone(), 409).await;
+    assert!(!root.0.join("b1-discovery.json").exists());
+    let report = |name: &str, value: Value| {
+        let temp = root.0.join("tmp");
+        fs::write(&temp, value.to_string()).unwrap();
+        fs::rename(&temp, root.0.join(name)).unwrap();
+    };
+    let parked = || {
+        report(
+            "runtime/status.json",
+            json!({"stationary":true, "time":super::storage::now()}),
+        )
+    };
+    parked();
+    let selected = request(&app, register.clone(), 200).await;
+    assert_eq!(selected["devices"][0]["b1"], true);
+    assert_eq!(selected["devices"][0]["paired"], false);
+    assert_eq!(selected["b1"]["selected"], ADDRESS);
+    assert_eq!(selected["b1"]["state"], "pending");
+    assert!(selected["b1"]["address"].is_null());
+    report(
+        "b1-monitor.json",
+        json!({"address":ADDRESS, "key":"ab".repeat(32)}),
+    );
+    report(
+        "b1-update.json",
+        json!({"mac": ADDRESS, "status":"current"}),
+    );
+    report(
+        "carrot-b1-link.json",
+        json!({"time":super::storage::now(), "state":"ready", "private":"not for HTTP"}),
+    );
+    let linked = wait(&app, |s| s["b1"]["state"] == "ready").await;
+    assert_eq!(
+        linked["b1"],
+        json!({"address": ADDRESS, "selected": ADDRESS, "state":"ready", "firmware":"current"})
+    );
+    parked();
+    assert_eq!(request(&app, register, 200).await["b1"]["address"], ADDRESS);
+    report(
+        "carrot-b1-link.json",
+        json!({"time":super::storage::now()-3., "state":"ready"}),
+    );
+    wait(&app, |s| s["b1"]["state"] == "offline").await;
+    let ota = fs::File::open(root.0.join("runtime/b1-ota.lock")).unwrap();
+    ota.try_lock().unwrap();
+    parked();
+    request(&app, forget.clone(), 409).await;
+    assert!(root.0.join("b1-monitor.json").exists());
+    drop(ota);
+    parked();
+    request(
+        &app,
+        json!({"action":"b1_forget", "address":"02:ff:ff:ff:ff:ff"}),
+        409,
+    )
+    .await;
+    assert!(root.0.join("b1-monitor.json").exists());
+    assert_eq!(request(&app, forget, 200).await["b1"]["state"], "disabled");
+    assert!(!root.0.join("b1-monitor.json").exists());
+    assert!(root.0.join("b1-update.json").exists());
+    shutdown.send(true).unwrap();
+    monitor.await.unwrap();
+    let peer = Bluez::isolated(address);
+    assert!(!peer.snapshot().await.unwrap().discovering);
+    assert!(source.0.b1.lock().await.is_none());
+    let (shutdown, stop) = watch::channel(false);
+    let worker = source.clone();
+    let monitor = tokio::spawn(async move { worker.monitor(stop).await });
+    wait(&app, |s| s["b1"]["state"] == "disabled").await;
+    drop(shutdown);
+    monitor.await.unwrap();
+    assert!(source.0.b1.lock().await.is_none());
 }

@@ -6,6 +6,8 @@ mod cli;
 mod dashcam;
 #[cfg(unix)]
 mod diagnostics;
+#[cfg(unix)]
+mod heartbeat;
 pub mod http;
 pub mod jobs;
 #[cfg(target_os = "linux")]

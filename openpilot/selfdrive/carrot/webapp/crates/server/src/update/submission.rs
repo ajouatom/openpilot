@@ -1,5 +1,5 @@
 //! One admission and completion path for the synchronous API, queued jobs and scheduler.
-use super::{Updates, git, now};
+use super::{Updates, automatic::AutoPolicy, git, now};
 use crate::jobs::{JobError, Submission, Submitted};
 use carrot_platform::StateFiles;
 use carrot_protocol::{
@@ -8,7 +8,6 @@ use carrot_protocol::{
     update::{GitAction, GitChange, GitOutcome, GitRecord, GitResult},
 };
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use tokio::sync::oneshot;
 
 type Completion = oneshot::Sender<Result<GitResult, ErrorCode>>;
@@ -143,8 +142,12 @@ impl Updates {
     pub(super) fn apply_automatic(
         &self,
         request: &GitChange,
+        ready: &dyn Fn() -> bool,
     ) -> Result<(GitResult, [u8; 32]), ErrorCode> {
-        let policy = self.data.as_deref().ok_or(ErrorCode::Unavailable)?;
+        let policy = AutoPolicy {
+            root: self.data.as_deref().ok_or(ErrorCode::Unavailable)?,
+            ready,
+        };
         let (submitted, repository) = self.admit(0, request)?;
         if !submitted.created {
             return Err(ErrorCode::Conflict);
@@ -158,7 +161,7 @@ impl Updates {
         job_id: String,
         request: &GitChange,
         repository: [u8; 32],
-        auto_policy: Option<&Path>,
+        auto_policy: Option<AutoPolicy<'_>>,
     ) -> Result<GitResult, ErrorCode> {
         let lock = self.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
         *self.checked.lock().map_err(|_| ErrorCode::Unavailable)? = None;

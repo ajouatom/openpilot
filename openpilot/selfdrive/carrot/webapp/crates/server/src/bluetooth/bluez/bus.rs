@@ -8,6 +8,7 @@ use zbus::{Connection, Message, fdo::ManagedObjects, names::OwnedUniqueName};
 
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
+const B1_SERVICE: &str = "db340a90-804c-4ead-af37-8a0e6af754a1";
 const MANAGER: &str = "org.bluez.AgentManager1";
 pub(super) const AGENT: &str = "/org/carrot/BluetoothAgent";
 
@@ -252,6 +253,13 @@ pub(super) fn radio(objects: &ManagedObjects) -> RadioState {
         if !super::super::valid_address(&address) {
             continue;
         }
+        // User-provided aliases are fine for display, never for registration.
+        let b1 = text(props, "Name") == Some("Carrot-B1")
+            && props
+                .get("UUIDs")
+                .and_then(|values| values.try_clone().ok())
+                .and_then(|values| Vec::<String>::try_from(values).ok())
+                .is_some_and(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(B1_SERVICE)));
         let name = text(props, "Name")
             .filter(|s| !s.is_empty())
             .or_else(|| text(props, "Alias"));
@@ -263,6 +271,7 @@ pub(super) fn radio(objects: &ManagedObjects) -> RadioState {
         state.devices.push(RemoteDevice {
             address,
             name: name.unwrap_or_default().chars().take(248).collect(),
+            b1: b1.then_some(true),
             paired: flag(props, "Paired"),
             connected: flag(props, "Connected"),
             battery,

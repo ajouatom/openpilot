@@ -341,6 +341,14 @@ pub(super) fn read_bounded_frame(
 }
 
 pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
+    decode_capture(service, bytes, false)
+}
+
+pub(super) fn decode_capture(
+    service: Service,
+    bytes: &[u8],
+    require_started: bool,
+) -> Result<Sample, DecodeError> {
     let message = read_frame(bytes)?;
     let root = message.get_root::<event::Reader>()?;
     let log_mono_time = root.get_log_mono_time();
@@ -348,13 +356,24 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
         return Err(DecodeError::Malformed);
     }
     root.total_size()?;
+    let mut valid = root.get_valid();
     let payload = root.which().map_err(|_| DecodeError::SchemaMismatch)?;
     let value = match (service, payload) {
         (Service::CarState, event::CarState(car)) => car_value(car?)?,
         (Service::ControlsState, event::ControlsState(controls)) => {
             Value::Curvature(measurement(controls?, service, |c| c.get_curvature())?)
         }
-        (Service::DeviceState, event::DeviceState(device)) => device_value(device?)?,
+        (Service::DeviceState, event::DeviceState(device)) => {
+            let device = device?;
+            if require_started {
+                // A legacy payload can have free space but no started bit.
+                // Invalidate immediately rather than projecting offroad.
+                let end = scalar_end::<device_state::Owned, bool>("started")
+                    .ok_or(DecodeError::SchemaMismatch)?;
+                valid &= get_struct_data_section(device).len() >= end;
+            }
+            device_value(device)?
+        }
         (Service::RoadCameraState, event::RoadCameraState(camera)) => {
             camera_value(camera?, log_mono_time)?
         }
@@ -390,7 +409,7 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
     };
     Ok(Sample {
         log_mono_time,
-        valid: root.get_valid(),
+        valid,
         value,
     })
 }
@@ -712,6 +731,9 @@ mod tests {
             bytes[PAYLOAD + 6..PAYLOAD + 8].fill(0); // No nested pointers.
             bytes[PAYLOAD + 4..PAYLOAD + 6].copy_from_slice(&words.to_le_bytes());
             assert_eq!(decode(service, &bytes).unwrap().value, expected);
+            if service == Service::DeviceState {
+                assert!(!decode_capture(service, &bytes, true).unwrap().valid);
+            }
             bytes[PAYLOAD + 4..PAYLOAD + 6].copy_from_slice(&(words - 1).to_le_bytes());
             assert_eq!(decode(service, &bytes), Err(DecodeError::SchemaMismatch));
         }

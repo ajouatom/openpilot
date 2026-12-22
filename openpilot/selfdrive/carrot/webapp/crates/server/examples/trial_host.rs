@@ -98,7 +98,16 @@ async fn main() -> std::io::Result<()> {
         .iter()
         .any(|path| path.is_dir())
         .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
+    let enabled = full && root.join("lifecycle").is_dir();
     let sources = HostSources {
+        heartbeat: port("heartbeat-port").filter(|_| enabled).map(|port| {
+            carrot_web::http::Heartbeat::new(
+                format!("http://127.0.0.1:{port}/heartbeat"),
+                "fixture".into(),
+                7000,
+            )
+            .unwrap()
+        }),
         power: (full && root.join("power").is_dir()).then(|| {
             let present = root.join("power/gpu-present");
             carrot_web::http::Power::new(
@@ -139,7 +148,7 @@ async fn main() -> std::io::Result<()> {
         guide: Some(carrot_platform::TrainingGuide::open(&root.join("training")).unwrap()),
         repository: Some(root.join("checkout")),
         repository_lock: full.then(|| root.join("git.lock")),
-        check_remote: full,
+        check_remote: full && !enabled,
         write_update_policy: full,
         write_preferences: full,
         ..Default::default()
@@ -154,9 +163,21 @@ async fn main() -> std::io::Result<()> {
         Default::default(),
         sources,
     );
-    assert_eq!(scheduler.is_some(), full);
+    if !enabled {
+        println!("http://{addr}");
+        return axum::serve(listener, app).await;
+    }
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate())?;
+    let running = scheduler.start(&root.join("lifecycle/owner.lock"))?;
     println!("http://{addr}");
-    axum::serve(listener, app).await
+    let result = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            term.recv().await;
+        })
+        .await;
+    running.shutdown().await?;
+    result
 }
 
 #[cfg(not(unix))]

@@ -16,8 +16,11 @@ async fn main() -> std::io::Result<()> {
     let port = std::env::args().nth(1).expect("WebRTC fixture port");
     let root = std::env::current_dir()?;
     let params = carrot_platform::Params::open(&root.join("params"), "d").unwrap();
+    let (stop, signal) = tokio::sync::watch::channel(false);
     let (navi, collect_navi) =
-        NaviHub::from_collector(tokio::net::UnixListener::bind("navi.sock")?, params);
+        NaviHub::supervised(tokio::net::UnixListener::bind("navi.sock")?, params, signal);
+    tokio::pin!(collect_navi);
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let app = router_with_sources(
         Access::new(addr),
         JobStore::memory(),
@@ -31,11 +34,15 @@ async fn main() -> std::io::Result<()> {
         },
     );
     println!("http://{addr}");
-    tokio::select! {
+    let result = tokio::select! {
         result = receive => result,
-        result = collect_navi => result,
+        result = &mut collect_navi => return result,
         result = axum::serve(listener, app) => result,
-    }
+        _ = term.recv() => Ok(()),
+    };
+    stop.send_replace(true);
+    collect_navi.await?;
+    result
 }
 
 #[cfg(not(target_os = "linux"))]

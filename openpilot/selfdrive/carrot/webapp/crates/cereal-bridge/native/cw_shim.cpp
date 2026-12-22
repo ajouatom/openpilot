@@ -39,7 +39,7 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
   if (existing) {
     if (!irregular && service != "selfdriveState" &&
         service != "carState" && service != "controlsState" && service != "deviceState" &&
-        service != "roadCameraState" && service != "liveCalibration" &&
+        service != "roadCameraState" && service != "liveCalibration" && service != "managerState" &&
         service != "carrotNavi" && service != "carrotNaviMedia") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
     if (!sub->attached->attach(name, found->second.queue_size)) return nullptr;

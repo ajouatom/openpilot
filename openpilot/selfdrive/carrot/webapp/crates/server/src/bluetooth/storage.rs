@@ -1,4 +1,5 @@
 //! Shared files for the Python HID daemon. Only the daemon writes command journals.
+mod b1;
 use super::{Failure, address, valid_address};
 use carrot_platform::{
     ReadError, lock_exclusive,
@@ -27,7 +28,7 @@ pub(super) struct Storage {
     runtime: PathBuf,
 }
 
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     // Python time.monotonic(), excluding time spent suspended.
     let t = clock_gettime(ClockId::Monotonic);
     t.tv_sec as f64 + t.tv_nsec as f64 / 1e9

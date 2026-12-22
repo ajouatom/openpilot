@@ -9,11 +9,13 @@ mod tests;
 
 use bluez::Bluez;
 use carrot_platform::{Params, WriteError};
-use carrot_protocol::bluetooth::{BluetoothChange, BluetoothStatus, PairPrompt, RemoteDevice};
+use carrot_protocol::bluetooth::{
+    B1Status, BluetoothChange, BluetoothStatus, PairPrompt, RemoteDevice,
+};
 use radio::Radio;
 use std::sync::Arc;
 use storage::Storage;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -61,6 +63,8 @@ struct Host {
     storage: Arc<Storage>,
     writable: bool,
     changes: Mutex<()>,
+    monitor: Mutex<()>,
+    b1: Mutex<Option<B1Status>>,
 }
 
 impl Bluetooth {
@@ -75,11 +79,34 @@ impl Bluetooth {
             )),
             writable,
             changes: Mutex::new(()),
+            monitor: Mutex::new(()),
+            b1: Mutex::default(),
         }))
     }
 
     pub(crate) fn writable(&self) -> bool {
         self.0.writable
+    }
+
+    /// Observe the board owner's files without touching the radio or issuing GATT commands.
+    pub(crate) async fn monitor(&self, mut shutdown: watch::Receiver<bool>) {
+        let host = &self.0;
+        let Ok(_owner) = host.monitor.try_lock() else {
+            return;
+        };
+        while !*shutdown.borrow() {
+            {
+                let mut snapshot = host.b1.lock().await;
+                *snapshot = host.files(Storage::b1_status).await.ok();
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => (),
+                changed = shutdown.changed() => if changed.is_err() { break; }
+            }
+        }
+        let _guard = host.changes.lock().await;
+        host.b1.lock().await.take();
+        host.bluez.close().await;
     }
 
     pub(crate) async fn status(
@@ -122,6 +149,7 @@ impl Host {
 
     async fn status(&self, dongles: Option<Arc<Params>>) -> Result<BluetoothStatus, Failure> {
         let mut status = self.radio_status().await?;
+        status.b1 = self.b1.lock().await.clone();
         if let Some(params) = dongles {
             status.obd_address = self.files(move |_| Ok(params.obd_address().ok())).await?;
         }
@@ -145,6 +173,7 @@ impl Host {
         }
         Ok(BluetoothStatus {
             enabled,
+            b1: None,
             obd_address: None,
             available: state.powered,
             discovering: state.discovering,
@@ -167,6 +196,32 @@ impl Host {
         if !device.paired || (connected && !device.connected) {
             return Err(Failure::Conflict);
         }
+        Ok(())
+    }
+
+    async fn select_b1(&self, mac: String, register: bool) -> Result<(), Failure> {
+        if self.b1.lock().await.is_none() {
+            return Err(Failure::Unavailable);
+        }
+        if register {
+            if !self.radio.enabled().await? {
+                return Err(Failure::Unavailable);
+            }
+            let state = self.bluez.snapshot().await?;
+            let mut matches = state.devices.iter().filter(|device| device.address == mac);
+            let device = matches.next().ok_or(Failure::Missing)?;
+            if matches.next().is_some() || !state.powered || state.pairing.is_some() {
+                return Err(Failure::Conflict);
+            }
+            if device.b1 != Some(true) {
+                return Err(Failure::Invalid);
+            }
+        }
+        let mut snapshot = self.b1.lock().await;
+        *snapshot = Some(
+            self.files(move |files| files.select_b1(&mac, register))
+                .await?,
+        );
         Ok(())
     }
 
@@ -206,6 +261,8 @@ impl Host {
                     .await
             }
             Scan {} => self.bluez.scan().await,
+            B1Register { address: raw } => self.select_b1(address(&raw)?, true).await,
+            B1Forget { address: raw } => self.select_b1(address(&raw)?, false).await,
             Pair { address: raw } => self.bluez.action(&address(&raw)?, "pair").await,
             Cancel { address: raw } => self.bluez.action(&address(&raw)?, "cancel").await,
             Answer { id, value } => self.bluez.answer(&id, &value).await,

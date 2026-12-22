@@ -2,18 +2,21 @@ use super::*;
 use crate::{
     http::{HostSources, PopularConfig, SettingsRoot, router_with_sources},
     jobs::JobStore,
+    settings::popular::Service,
 };
 use axum::{
     Json,
     extract::RawQuery,
     routing::{get, post},
 };
-use carrot_platform::BRIGHTNESS_KEY as LIGHT;
+use carrot_platform::{BRIGHTNESS_KEY as LIGHT, Params};
+use carrot_protocol::popular::PopularUpload;
 use serde_json::json;
 use std::{
     fs,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 const READ: &str = "/api/v1/settings/popular";
@@ -76,7 +79,16 @@ async fn snapshot(
 struct Fixture {
     app: Router,
     root: PathBuf,
+    base: String,
     upstream: Arc<Mutex<Upstream>>,
+}
+
+fn config(base: &str, upload: bool) -> PopularConfig {
+    PopularConfig {
+        popular_url: format!("{base}/popular"),
+        snapshot_url: upload.then(|| format!("{base}/snapshot")),
+        access_headers: None,
+    }
 }
 
 impl Fixture {
@@ -109,19 +121,20 @@ impl Fixture {
             SettingsRoot::read_only(root.clone(), "d".into()),
             Default::default(),
             HostSources {
-                popular: Some(PopularConfig {
-                    popular_url: format!("{base}/popular"),
-                    snapshot_url: upload.then(|| format!("{base}/snapshot")),
-                    access_headers: None,
-                }),
+                popular: Some(config(&base, upload)),
                 ..Default::default()
             },
         );
         Self {
             app,
             root,
+            base,
             upstream,
         }
+    }
+
+    fn service(&self, upload: bool) -> Service {
+        Service::new(config(&self.base, upload)).with_startup(self.root.clone(), self.root.clone())
     }
 
     async fn read(&self) -> Value {
@@ -131,6 +144,84 @@ impl Fixture {
     async fn refresh(&self) -> Value {
         send(&self.app, request(Method::POST, REFRESH), StatusCode::OK).await
     }
+}
+
+#[tokio::test]
+async fn startup_retries_readiness_and_download_without_replaying_a_post() {
+    let f = Fixture::new(true).await;
+    tokio::task::spawn_blocking(move || {
+        let params = Params::open(&f.root, "d").unwrap();
+        let mut service = f.service(true);
+        let boot = f.root.join("proc/sys/kernel/random/boot_id");
+        let marker = f.root.join("state/popular-boot");
+        fs::remove_file(f.root.join("d/CarSelected3")).unwrap();
+        assert!(!service.startup(&params));
+        assert!(f.upstream.lock().unwrap().queries.is_empty());
+        fs::write(f.root.join("d/CarSelected3"), "KIA EV6").unwrap();
+        fs::remove_file(f.root.join("d/DongleId")).unwrap();
+        assert!(!service.startup(&params));
+        fs::write(f.root.join("d/DongleId"), DEVICE).unwrap();
+        assert!(!service.startup(&params)); // No boot identity yet.
+        assert!(!marker.exists());
+        {
+            let mut upstream = f.upstream.lock().unwrap();
+            assert!(upstream.snapshots.is_empty());
+            assert_eq!(upstream.queries.len(), 1);
+            upstream.offline = true;
+            upstream.reject_upload = true;
+        }
+        fs::create_dir_all(boot.parent().unwrap()).unwrap();
+        fs::write(&boot, "boot-a").unwrap();
+        let concurrent = Instant::now();
+        assert!(!service.startup(&params));
+        let overlapping = service.load(&params, true, concurrent).unwrap();
+        assert!(matches!(overlapping.upload, PopularUpload::Failed));
+        assert_eq!(fs::read(&marker).unwrap().len(), 32);
+        f.upstream.lock().unwrap().offline = false;
+        assert!(service.startup(&params));
+        assert!(service.startup(&params));
+        let ordinary = service.load(&params, false, Instant::now()).unwrap();
+        assert!(matches!(ordinary.upload, PopularUpload::NotRequested));
+        assert_eq!(f.upstream.lock().unwrap().queries.len(), 3);
+        assert!(f.service(true).startup(&params));
+        assert_eq!(f.upstream.lock().unwrap().snapshots.len(), 1);
+
+        fs::write(boot, "boot-b").unwrap();
+        f.upstream.lock().unwrap().reject_upload = false;
+        let mut next = f.service(true);
+        assert!(next.startup(&params));
+        assert_eq!(f.upstream.lock().unwrap().snapshots.len(), 2);
+        let manual = next.load(&params, true, Instant::now()).unwrap();
+        assert!(matches!(manual.upload, PopularUpload::Uploaded));
+        assert_eq!(f.upstream.lock().unwrap().snapshots.len(), 3);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn startup_requires_opt_in_and_shares_the_first_manual_refresh() {
+    let f = Fixture::new(true).await;
+    tokio::task::spawn_blocking(move || {
+        let params = Params::open(&f.root, "d").unwrap();
+        let boot = f.root.join("proc/sys/kernel/random/boot_id");
+        fs::create_dir_all(boot.parent().unwrap()).unwrap();
+        fs::write(boot, "boot-a").unwrap();
+        assert!(Service::new(config(&f.base, true)).startup(&params));
+        assert!(f.upstream.lock().unwrap().queries.is_empty());
+        assert!(f.service(false).startup(&params));
+        assert!(!f.root.join("state").exists());
+        assert!(f.upstream.lock().unwrap().snapshots.is_empty());
+        let mut service = f.service(true);
+        let manual = service.load(&params, true, Instant::now()).unwrap();
+        assert!(matches!(manual.upload, PopularUpload::Uploaded));
+        assert!(service.startup(&params));
+        assert_eq!(f.upstream.lock().unwrap().queries.len(), 2);
+        assert!(f.service(true).startup(&params));
+        assert_eq!(f.upstream.lock().unwrap().snapshots.len(), 1);
+    })
+    .await
+    .unwrap();
 }
 
 impl Drop for Fixture {

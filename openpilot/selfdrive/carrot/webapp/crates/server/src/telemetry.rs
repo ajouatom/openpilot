@@ -10,10 +10,14 @@ use tokio::time::Instant;
 
 #[cfg(target_os = "linux")]
 mod receiver;
+#[cfg(unix)]
+mod signals;
 
 #[derive(Clone, Default)]
 pub struct Telemetry {
     slots: Arc<Mutex<BTreeMap<StateTopic, Option<Entry>>>>,
+    #[cfg(target_os = "linux")]
+    manager: Arc<Mutex<signals::Manager>>,
     // Local cereal timestamps share CLOCK_BOOTTIME, including suspended time.
     // Independent hosts can instead supply relative timestamps via publish().
     boot_ns: Option<fn() -> u64>,
@@ -27,6 +31,18 @@ struct Entry {
     reading: Reading,
 }
 
+impl Entry {
+    fn age(&self, now: Instant, boot_ns: Option<u64>) -> Duration {
+        match boot_ns {
+            Some(ns) => Duration::from_nanos(ns.saturating_sub(self.source_ns)),
+            None => {
+                Duration::from_nanos(self.received_ns - self.source_ns)
+                    + now.duration_since(self.arrived)
+            }
+        }
+    }
+}
+
 // Source stamps, not packet counts. Coalescing is independent of delivery sequence.
 #[derive(Default)]
 pub(crate) struct View(Vec<(StateTopic, u64, bool)>);
@@ -35,6 +51,8 @@ impl Telemetry {
     pub fn new(topics: &[StateTopic]) -> Self {
         Self {
             slots: Arc::new(Mutex::new(topics.iter().map(|t| (*t, None)).collect())),
+            #[cfg(target_os = "linux")]
+            manager: Arc::default(),
             boot_ns: None,
         }
     }
@@ -130,13 +148,7 @@ impl Telemetry {
         let entries = || {
             topics.iter().filter_map(|&topic| {
                 let entry = slots.get(&topic)?.as_ref()?;
-                let age = match boot_ns {
-                    Some(ns) => Duration::from_nanos(ns.saturating_sub(entry.source_ns)),
-                    None => {
-                        Duration::from_nanos(entry.received_ns - entry.source_ns)
-                            + now.duration_since(entry.arrived)
-                    }
-                };
+                let age = entry.age(now, boot_ns);
                 let age_ms = age.as_millis() as u64;
                 // Ten periods for periodic sensors. UI and CarrotMan have no
                 // declared rate. Keep the web sound selfdrive timeout at 5s.

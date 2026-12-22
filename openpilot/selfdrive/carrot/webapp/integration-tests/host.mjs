@@ -14,6 +14,7 @@ import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
+import { verifyLifecycle } from './lifecycle.mjs';
 import { verifyPower } from './power.mjs';
 import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
@@ -100,7 +101,7 @@ async function browser(url, phase) {
   assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
 }
 
-async function withHost(mode, run, { directory = dir, relay = false } = {}) {
+async function withHost(mode, run, { directory = dir, relay = false, graceful = false } = {}) {
   const vision = relay ? await startVision() : undefined;
   const host = spawn(join(directory, 'trial_host'), vision ? [mode, String(vision.port)] : [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(host, 'close');
@@ -125,7 +126,8 @@ async function withHost(mode, run, { directory = dir, relay = false } = {}) {
     vision?.close();
     output.close();
     host.kill();
-    await closed;
+    const [code] = await closed;
+    if (mode === 'full' && graceful) assert.equal(code, 0);
   }
 }
 
@@ -244,6 +246,8 @@ try {
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   const dashcamDir = mkdtempSync(join(dir, 'dashcam-'));
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
+  const lifecycleDir = mkdtempSync(join(dir, 'lifecycle-'));
+  await verifyLifecycle(prepareHost(lifecycleDir), (mode, run) => withHost(mode, run, { directory: lifecycleDir, graceful: true }));
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
   const diagDir = mkdtempSync(join(dir, 'diagnostics-'));

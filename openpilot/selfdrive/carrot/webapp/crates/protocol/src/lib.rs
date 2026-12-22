@@ -8,6 +8,7 @@ pub mod diagnostics;
 pub mod drive;
 pub mod intro;
 pub mod jobs;
+pub mod lifecycle;
 pub mod mapbox;
 pub mod models;
 pub mod obd;

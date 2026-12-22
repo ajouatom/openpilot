@@ -1,7 +1,8 @@
-//! The launcher owns boot-selection.json. Only the two next-boot preferences
-//! may be changed here, under the same flock as big_model_catalog.py.
+//! The launcher owns boot-selection.json. Serialize next-boot preferences and
+//! offroad cache maintenance with the same flock as big_model_catalog.py.
 mod catalog;
 pub mod egpu;
+mod retire;
 
 use self::catalog::{Entry, MAX_MODEL_SIZE, Manifest, valid_id, valid_sha};
 use crate::{Directory, READ, ReadError, lock_exclusive, transfer::Staged};
@@ -104,16 +105,21 @@ fn pending(
         .to_owned())
 }
 
-fn lock_at(dir: &Directory) -> Result<File, ReadError> {
+fn lock_file(dir: &Directory, name: &str) -> Result<File, ReadError> {
     let file = File::from(openat(
         &dir.0,
-        ".library.lock",
+        name,
         READ | OFlags::CREATE,
         Mode::RUSR | Mode::WUSR,
     )?);
     if !file.metadata()?.is_file() {
         return Err(ReadError::InvalidPath);
     }
+    Ok(file)
+}
+
+fn lock_at(dir: &Directory) -> Result<File, ReadError> {
+    let file = lock_file(dir, ".library.lock")?;
     lock_exclusive(&file, Duration::from_millis(500))?;
     Ok(file)
 }
@@ -132,8 +138,11 @@ impl ModelFiles {
     }
 
     pub(super) fn boot_id(&self) -> Result<String, ReadError> {
-        let bytes =
-            Directory::open(&self.root.join("proc/sys/kernel/random"))?.read("boot_id", 128)?;
+        let mut dir = Directory::open(&self.root)?;
+        for component in ["proc", "sys", "kernel", "random"] {
+            dir = dir.child(Path::new(component))?;
+        }
+        let bytes = dir.read("boot_id", 128)?;
         let id = std::str::from_utf8(&bytes)
             .map_err(|_| ReadError::Malformed)?
             .trim();

@@ -228,7 +228,7 @@ async fn policy_storage_is_independent_of_checkout_and_web_preferences() {
                 ..Default::default()
             },
         );
-        assert!(scheduler.is_none());
+        assert!(scheduler.automatic.is_none());
         let caps = send(&app, request(Method::GET, CAPABILITIES), StatusCode::OK).await;
         let features = caps["supported_features"].as_array().unwrap();
         assert!(features.contains(&json!("update_policy")));

@@ -47,6 +47,7 @@ export type PowerPreview = components['schemas']['PowerPreview'];
 export type PowerReceipt = components['schemas']['PowerReceipt'];
 export type DiagnosticCommand = components['schemas']['DiagnosticCommand'];
 export type DiagnosticRequest = components['schemas']['DiagnosticRequest'];
+export type HeartbeatStatus = components['schemas']['HeartbeatStatus'];
 export type DiagnosticDocument = components['schemas']['DiagnosticDocument'];
 export type TmuxPreview = components['schemas']['TmuxPreview'];
 export type TmuxConfirmation = components['schemas']['TmuxConfirmation'];

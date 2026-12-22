@@ -87,6 +87,8 @@ struct Device {
     paired: AtomicBool,
     trusted: bool,
     connected: bool,
+    board: bool,
+    service: bool,
 }
 
 #[zbus::interface(name = "org.bluez.Device1")]
@@ -99,6 +101,20 @@ impl Device {
     #[zbus(property)]
     fn alias(&self) -> &str {
         "Test keyboard"
+    }
+
+    #[zbus(property)]
+    fn name(&self) -> &str {
+        if self.board { "Carrot-B1" } else { "" }
+    }
+
+    #[zbus(property, name = "UUIDs")]
+    fn uuids(&self) -> Vec<String> {
+        if self.service {
+            vec!["db340a90-804c-4ead-af37-8a0e6af754a1".into()]
+        } else {
+            vec![]
+        }
     }
 
     #[zbus(property)]
@@ -148,6 +164,20 @@ impl Device {
 pub(super) struct Bus {
     service: Connection,
     _daemon: Daemon,
+}
+
+impl Bus {
+    pub(super) async fn advertise(&self, board: bool, service: bool) {
+        let device = self
+            .service
+            .object_server()
+            .interface::<_, Device>(DEVICE)
+            .await
+            .unwrap();
+        let mut device = device.get_mut().await;
+        device.board = board;
+        device.service = service;
+    }
 }
 
 struct Daemon(Child);

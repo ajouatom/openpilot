@@ -26,12 +26,28 @@ pub struct RemoteConfig {
 pub struct RemoteDevice {
     pub address: String,
     pub name: String,
+    /// Only advertised for devices with the Carrot-B1 name and GATT service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b1: Option<bool>,
     pub paired: bool,
     pub connected: bool,
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub battery: Option<u8>,
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub config: Option<RemoteConfig>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct B1Status {
+    /// Proven enrollment, distinct from a pending discovery selection.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub address: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub selected: Option<String>,
+    pub state: String,
+    /// Last receipt for the enrolled MAC, not a live version check.
+    pub firmware: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,6 +67,8 @@ pub struct BluetoothStatus {
     pub available: bool,
     pub discovering: bool,
     pub devices: Vec<RemoteDevice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b1: Option<B1Status>,
     /// Present only when the host supports selecting an OBD dongle. Empty means none selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obd_address: Option<String>,
@@ -74,6 +92,12 @@ pub enum BluetoothChange {
         enabled: bool,
     },
     Scan {},
+    B1Register {
+        address: String,
+    },
+    B1Forget {
+        address: String,
+    },
     Dongle {
         previous: String,
         address: String,

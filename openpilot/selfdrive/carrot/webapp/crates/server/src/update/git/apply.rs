@@ -5,6 +5,7 @@ mod remote;
 use prepare::Prepared;
 
 use super::Git;
+use crate::update::automatic::AutoPolicy;
 use carrot_protocol::update::{GitAction, GitChange, GitOutcome, GitResult};
 use rustix::fs::{Mode, OFlags, open};
 use std::{
@@ -78,7 +79,7 @@ pub(in crate::update) fn apply(
     lock_path: &Path,
     request: &GitChange,
     repository: [u8; 32],
-    auto_policy: Option<&Path>,
+    auto_policy: Option<AutoPolicy<'_>>,
 ) -> GitResult {
     let mut result = GitResult::new(GitOutcome::Unknown);
     let git = Git {
@@ -230,7 +231,7 @@ impl Checkout<'_> {
         &self,
         request: &GitChange,
         prepared: Option<&Prepared>,
-        auto_policy: Option<&Path>,
+        auto_policy: Option<AutoPolicy<'_>>,
     ) -> Checked<Option<String>> {
         let (head, branch) = self.position()?;
         let target = request.target.as_str();

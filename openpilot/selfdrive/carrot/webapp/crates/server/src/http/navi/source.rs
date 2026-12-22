@@ -8,7 +8,11 @@ use super::{
 use carrot_platform::Params;
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Value, json};
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -20,19 +24,104 @@ impl NaviHub {
         listener: UnixListener,
         params: Params,
     ) -> (Self, impl Future<Output = io::Result<()>>) {
+        let (keep_alive, stop) = watch::channel(false);
+        let (hub, run) = Self::supervised(listener, params, stop);
+        (hub, async move {
+            let _keep_alive = keep_alive;
+            run.await
+        })
+    }
+
+    /// Signal true or drop the last sender, then await the runner to drain
+    /// Params writes and disconnect the collector and any active viewer.
+    pub fn supervised(
+        listener: UnixListener,
+        params: Params,
+        mut stop: watch::Receiver<bool>,
+    ) -> (Self, impl Future<Output = io::Result<()>>) {
         let (hub, mut demand) = NaviHub::new();
         let service = hub.clone();
         let params = Arc::new(params);
         let run = async move {
             loop {
-                let (stream, _) = listener.accept().await?;
-                let _ = process(&service, stream, &mut demand, params.clone()).await;
-                service.source(false, false);
-                let root = params.clone();
-                let _ = tokio::task::spawn_blocking(move || root.set_navi_hud_profile(false)).await;
+                let (stream, _) = tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|v| *v) => return Ok(()),
+                    result = listener.accept() => result?,
+                };
+                let profile = Arc::new(Mutex::new(Profile {
+                    params: params.clone(),
+                    active: None,
+                    closed: false,
+                }));
+                let connection = Connection(&service);
+                tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|v| *v) => {},
+                    _ = process(&service, stream, &mut demand, &profile) => {},
+                }
+                drop(connection);
+                // A cancelled spawn_blocking handle cannot cancel its write.
+                // Serialize cleanup after it, and reject jobs still in the queue.
+                tokio::task::spawn_blocking(move || {
+                    let mut profile = profile.lock().expect("navigation profile");
+                    profile.closed = true;
+                    profile.clear()
+                })
+                .await??;
             }
         };
         (hub, run)
+    }
+}
+
+struct Connection<'a>(&'a NaviHub);
+
+impl Drop for Connection<'_> {
+    fn drop(&mut self) {
+        self.0.source(false, false);
+    }
+}
+
+// Only blocking workers hold this mutex. Never hold a watch borrow during I/O.
+struct Profile {
+    params: Arc<Params>,
+    active: Option<bool>,
+    closed: bool,
+}
+
+impl Profile {
+    fn set(&mut self, active: bool) -> io::Result<()> {
+        if self.active.is_none() {
+            self.active = Some(
+                self.params
+                    .setting_int("CarrotNaviHudMapProfile")
+                    .is_ok_and(|v| v != 0),
+            );
+        }
+        if self.active != Some(active) {
+            // A failed directory sync can occur after the rename.
+            self.active = Some(true);
+            self.params
+                .set_navi_hud_profile(active)
+                .map_err(|_| io::Error::other("navigation profile"))?;
+            self.active = Some(active);
+        }
+        Ok(())
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        if self.active == Some(true) {
+            self.set(false)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        // Fallback for caller cancellation, including a write still in flight.
+        let _ = self.clear();
     }
 }
 
@@ -40,35 +129,38 @@ async fn process(
     hub: &NaviHub,
     stream: UnixStream,
     demand: &mut watch::Receiver<Demand>,
-    params: Arc<Params>,
+    profile: &Arc<Mutex<Profile>>,
 ) -> io::Result<()> {
     let (mut read, mut write) = stream.into_split();
     let view = demand.clone();
     let (requests, mut bootstrap) = watch::channel(());
     let controls = async {
-        let mut profile = None;
         let mut current = 0;
         let mut attached = false;
         let mut last_media = None;
         let mut request = false;
         loop {
             let target = *demand.borrow_and_update();
-            let root = params.clone();
-            let (allowed, active) = tokio::task::spawn_blocking(move || {
-                let allowed = root.navi_stream_allowed();
-                let active = target.profile && allowed;
-                if profile != Some(active) {
-                    root.set_navi_hud_profile(active)
-                        .map_err(|_| io::Error::other("navigation profile"))?;
+            let worker = profile.clone();
+            let latest = view.clone();
+            let allowed = tokio::task::spawn_blocking(move || {
+                let mut profile = worker.lock().expect("navigation profile");
+                if profile.closed || *latest.borrow() != target {
+                    return Ok(None);
                 }
-                if allowed && request && target.media.is_some() {
-                    let _ = root.request_navi_bootstrap();
+                let allowed = profile.params.navi_stream_allowed();
+                profile.set(target.profile && allowed)?;
+                if allowed && request && target.media.is_some() && *latest.borrow() == target {
+                    let _ = profile.params.request_navi_bootstrap();
                 }
-                Ok::<_, io::Error>((allowed, active))
+                Ok::<_, io::Error>(Some(allowed))
             })
             .await??;
+            let Some(allowed) = allowed else { continue };
             hub.source(true, allowed);
-            profile = Some(active);
+            if *view.borrow() != target {
+                continue;
+            }
             let next = if !allowed || !target.state {
                 0
             } else if target.media.is_some() {

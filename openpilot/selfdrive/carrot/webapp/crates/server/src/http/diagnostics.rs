@@ -8,12 +8,14 @@ use axum::{
 use carrot_protocol::{
     ApiError,
     diagnostics::{ClockStatus, DiagnosticDocument, TmuxPreview, TmuxReceipt},
+    lifecycle::HeartbeatStatus,
 };
 use carrot_protocol::{
     ErrorCode,
     diagnostics::{ClockRequest, DiagnosticRequest, TmuxConfirmation},
 };
 
+pub(super) const HEARTBEAT_STATUS: &str = "/api/v1/system/heartbeat";
 pub(super) const DIAGNOSTIC_REPORT: &str = "/api/v1/diagnostics/report";
 pub(super) const EGPU_REPORT: &str = "/api/v1/diagnostics/egpu";
 pub(super) const DIAGNOSTIC_CONSOLE: &str = "/api/v1/diagnostics/console";
@@ -32,6 +34,27 @@ impl SettingsSource {
 #[cfg(not(unix))]
 fn unsupported(id: RequestId, _: impl Sized) -> Response {
     failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = HEARTBEAT_STATUS, responses(
+    (status = 200, description = "Last registration result and Unix time in seconds", body = HeartbeatStatus),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn heartbeat_status(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    return respond(
+        id,
+        source
+            .heartbeat
+            .as_ref()
+            .map(|service| service.status())
+            .ok_or(ErrorCode::Unavailable),
+    );
+    #[cfg(not(unix))]
+    unsupported(id, source)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DIAGNOSTIC_REPORT, responses(

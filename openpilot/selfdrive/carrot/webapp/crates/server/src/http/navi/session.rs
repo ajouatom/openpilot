@@ -406,6 +406,9 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    mod lifecycle;
+
     fn state(id: &str, takeover: bool) -> Client {
         Client::parse(
             Some(&format!("client_id={id}&takeover={takeover}")),

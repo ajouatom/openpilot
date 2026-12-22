@@ -10,7 +10,10 @@ export function Dongle(props: { locale: Locale; bt: Bluetooth; t: Labels; disabl
   const current = () => props.bt.status()?.obd_address ?? '';
   const title = () => labels[props.locale].dongle;
   const options = createMemo(() => {
-    const devices = (props.bt.status()?.devices ?? []).map(({ address, name }) => ({
+    const status = props.bt.status();
+    const devices = (status?.devices ?? []).filter(device =>
+      !device.b1 && device.address !== status?.b1?.address && device.address !== status?.b1?.selected
+    ).map(({ address, name }) => ({
       value: address, label: name && name !== address ? name + ' · ' + address : address,
     }));
     // A saved dongle can be out of range or the radio may be off.

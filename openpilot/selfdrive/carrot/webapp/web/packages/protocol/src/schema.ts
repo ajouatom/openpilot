@@ -1246,6 +1246,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["heartbeat_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/models": {
         parameters: {
             query?: never;
@@ -1518,6 +1534,14 @@ export interface components {
             history_failed?: boolean;
             incomplete: boolean;
         };
+        B1Status: {
+            /** @description Proven enrollment, distinct from a pending discovery selection. */
+            address: string | null;
+            /** @description Last receipt for the enrolled MAC, not a live version check. */
+            firmware: string;
+            selected: string | null;
+            state: string;
+        };
         BackupChange: {
             current: string;
             key: string;
@@ -1555,6 +1579,14 @@ export interface components {
         } | {
             /** @enum {string} */
             action: "scan";
+        } | {
+            /** @enum {string} */
+            action: "b1_register";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "b1_forget";
+            address: string;
         } | {
             /** @enum {string} */
             action: "dongle";
@@ -1598,6 +1630,7 @@ export interface components {
         };
         BluetoothStatus: {
             available: boolean;
+            b1?: components["schemas"]["B1Status"] | null;
             button: string | null;
             devices: components["schemas"]["RemoteDevice"][];
             discovering: boolean;
@@ -1902,6 +1935,12 @@ export interface components {
         };
         Health: {
             server_build_id: string;
+        };
+        /** @description Last completed registration. Both fields are null before the first attempt. */
+        HeartbeatStatus: {
+            /** Format: int64 */
+            checked_at: number | null;
+            ok: boolean | null;
         };
         HistoryPage: {
             commits: components["schemas"]["GitCommit"][];
@@ -2310,6 +2349,8 @@ export interface components {
         };
         RemoteDevice: {
             address: string;
+            /** @description Only advertised for devices with the Carrot-B1 name and GATT service. */
+            b1?: boolean | null;
             /** Format: int32 */
             battery: number | null;
             config: components["schemas"]["RemoteConfig"] | null;
@@ -5803,6 +5844,35 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    heartbeat_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Last registration result and Unix time in seconds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeartbeatStatus"];
                 };
             };
             /** @description Request failed */

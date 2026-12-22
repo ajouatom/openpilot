@@ -2,6 +2,16 @@ import { remoteCopy } from '@/shared/lib/bluetooth-copy';
 import type { Locale } from '@/shared/lib/shell-copy';
 
 const ko = {
+  remoteCount: '리모컨 {count}대 연결',
+  b1: 'Carrot-B1', b1Select: 'B1 선택', b1Forget: 'B1 등록 해제',
+  b1Confirm: '이 기기의 자동 연결을 해제할까요? 다시 등록하려면 기기를 검색하세요.',
+  b1Replace: '다른 B1을 선택하려면 먼저 기존 등록을 해제하세요.',
+  b1State: {
+    idle: '대기 중', disabled: '자동 연결 꺼짐', pending: '등록 대기', offline: '연결 대기',
+    auth: '인증 중', ready: 'CAN 연결됨', waiting: 'CAN 연결됨', missing: 'CAN 연결 대기',
+    sending: '송신 중', driver_override: '레버 우선', error: 'CAN 오류', updating: '업데이트 중',
+  },
+  b1Firmware: { waiting: '펌웨어 기록 없음', attempt: '펌웨어 전송 시도', current: '마지막 확인 시 최신 펌웨어', uploaded: '펌웨어 전송 완료' },
   unsupported: '이 기기에서는 블루투스를 지원하지 않습니다.', unavailable: '블루투스 어댑터를 찾지 못했습니다.',
   readOnly: '블루투스 상태만 확인할 수 있습니다.', loading: '상태 확인 중', refresh: '새로고침',
   error: '블루투스 상태를 확인하지 못했습니다.', changeError: '요청 결과를 확인하지 못했습니다. 상태를 새로고침하세요.',
@@ -20,6 +30,16 @@ const ko = {
 };
 
 const en: typeof ko = {
+  remoteCount: 'Connected remotes: {count}',
+  b1: 'Carrot-B1', b1Select: 'Select B1', b1Forget: 'Forget B1',
+  b1Confirm: 'Turn off auto-connect for this device? Scan again to register it later.',
+  b1Replace: 'Forget the current B1 before selecting another.',
+  b1State: {
+    idle: 'Idle', disabled: 'Auto-connect off', pending: 'Registration pending', offline: 'Waiting for connection',
+    auth: 'Authenticating', ready: 'CAN connected', waiting: 'CAN connected', missing: 'Waiting for CAN',
+    sending: 'Transmitting', driver_override: 'Stalk override', error: 'CAN error', updating: 'Updating',
+  },
+  b1Firmware: { waiting: 'No firmware record', attempt: 'Firmware transfer attempted', current: 'Firmware up to date at last check', uploaded: 'Firmware transferred' },
   unsupported: 'Bluetooth is not supported on this device.', unavailable: 'Bluetooth adapter not found.',
   readOnly: 'Bluetooth status is read-only.', loading: 'Checking status', refresh: 'Refresh',
   error: 'Could not read Bluetooth status.', changeError: 'Could not confirm the change. Refresh to check the current status.',
@@ -38,6 +58,16 @@ const en: typeof ko = {
 };
 
 const zh: typeof ko = {
+  remoteCount: '已连接 {count} 个遥控器',
+  b1: 'Carrot-B1', b1Select: '选择 B1', b1Forget: '移除 B1',
+  b1Confirm: '要关闭此设备的自动连接吗？以后可重新搜索并注册。',
+  b1Replace: '请先移除当前 B1，再选择其他设备。',
+  b1State: {
+    idle: '待机', disabled: '自动连接已关闭', pending: '等待注册', offline: '等待连接',
+    auth: '正在验证', ready: 'CAN 已连接', waiting: 'CAN 已连接', missing: '等待 CAN 连接',
+    sending: '正在发送', driver_override: '拨杆优先', error: 'CAN 错误', updating: '正在更新',
+  },
+  b1Firmware: { waiting: '无固件记录', attempt: '已尝试传输固件', current: '上次检查时固件为最新版本', uploaded: '固件已传输' },
   unsupported: '此设备不支持蓝牙。', unavailable: '未找到蓝牙适配器。',
   readOnly: '只能查看蓝牙状态。', loading: '正在检查状态', refresh: '刷新',
   error: '无法读取蓝牙状态。', changeError: '无法确认更改结果。请刷新以查看当前状态。',

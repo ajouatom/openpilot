@@ -1,6 +1,5 @@
-use super::{Checked, Checkout, GitAction, GitChange, GitOutcome, Prepared};
+use super::{AutoPolicy, Checked, Checkout, GitAction, GitChange, GitOutcome, Prepared};
 use crate::update::git::REFS;
-use std::path::Path;
 
 #[derive(PartialEq)]
 pub(super) struct Branch {
@@ -9,11 +8,12 @@ pub(super) struct Branch {
     tracking: String,
 }
 
-fn check_policy(auto_policy: Option<&Path>) -> Checked<()> {
-    if let Some(path) = auto_policy
-        && !crate::update::policy(path, None)
+fn check_policy(auto_policy: Option<AutoPolicy<'_>>) -> Checked<()> {
+    if let Some(policy) = auto_policy
+        && (!crate::update::policy(policy.root, None)
             .map_err(|_| GitOutcome::Failed)?
             .auto_update_git_pull
+            || !(policy.ready)())
     {
         return Err(GitOutcome::Conflict);
     }
@@ -49,7 +49,7 @@ impl Checkout<'_> {
         request: &GitChange,
         name: &str,
         prepared: &Prepared,
-        auto_policy: Option<&Path>,
+        auto_policy: Option<AutoPolicy<'_>>,
     ) -> Checked<String> {
         let (remote, branch) = name.split_once('/').ok_or(GitOutcome::Conflict)?;
         let current = request.branch.as_deref().ok_or(GitOutcome::Conflict)?;

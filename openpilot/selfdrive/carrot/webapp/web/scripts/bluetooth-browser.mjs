@@ -171,6 +171,41 @@ export async function checkBluetooth(page, base, checkAccessibility) {
     await change(forget.locator('.cw-btn--danger'), { action: 'forget', address }, { devices: [] });
     await forget.waitFor({ state: 'hidden' });
     await remote.waitFor({ state: 'detached' });
+
+    // A matching name alone must never enable B1 registration.
+    const board = { ...nearby, address: '02:11:22:33:44:66', name: 'Carrot-B1', b1: true };
+    const idle = { address: null, selected: null, state: 'idle', firmware: 'waiting' };
+    const candidate = panel.locator('[data-device="' + board.address + '"]');
+    const monitor = panel.locator('[data-bt=b1]');
+    await change(scan, { action: 'scan' }, { b1: idle, devices: [board, { ...nearby, name: board.name }] });
+    await candidate.locator('.bt-b1-select').waitFor();
+    assert.equal(await candidate.locator('.bt-pair').count(), 0);
+    assert.equal(await remote.locator('.bt-b1-select').count(), 0);
+    assert.equal(await panel.locator('.bt-b1-select').count(), 1);
+    const pending = { ...idle, selected: board.address, state: 'pending' };
+    await change(candidate.locator('.bt-b1-select'), { action: 'b1_register', address: board.address },
+      { b1: pending, devices: [] }, 'Enter');
+    await monitor.getByText(board.address, { exact: false }).waitFor();
+    const summary = monitor.getByRole('status');
+    const pendingText = await summary.innerText();
+    assert.ok(pendingText.trim());
+    if (width === 320) {
+      // Enrollment can complete after the POST while discovery is already over.
+      status.b1 = { ...pending, address: board.address, state: 'ready', firmware: 'current' };
+      await summary.filter({ hasText: 'CAN' }).waitFor();
+      assert.notEqual(await summary.innerText(), pendingText);
+      await inspect('bluetooth-b1', panel);
+      await change(radio, { action: 'radio', enabled: false },
+        { enabled: false, available: false, b1: { ...status.b1, state: 'offline' } });
+      await panel.locator('[data-bt=off]').waitFor();
+      assert.ok(!(await summary.innerText()).includes('CAN'));
+    }
+    await monitor.getByRole('button').click();
+    await forget.getByText(board.address).waitFor();
+    await change(forget.locator('.cw-btn--danger'), { action: 'b1_forget', address: board.address },
+      { b1: { ...idle, state: 'disabled' } });
+    await forget.waitFor({ state: 'hidden' });
+    await monitor.waitFor({ state: 'detached' });
     assert.deepEqual(writes, expected);
   } finally {
     await page.unroute(api, respond);

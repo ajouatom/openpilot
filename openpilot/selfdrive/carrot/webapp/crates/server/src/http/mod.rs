@@ -5,10 +5,16 @@ mod camera;
 mod dashcam;
 mod diagnostics;
 #[cfg(unix)]
+mod maintenance;
+#[cfg(unix)]
 pub use crate::diagnostics::Diagnostics;
+#[cfg(unix)]
+pub use crate::heartbeat::Heartbeat;
 #[cfg(unix)]
 pub use crate::power::Power;
 use diagnostics::*;
+#[cfg(unix)]
+pub use maintenance::{Maintenance, Running};
 mod drive;
 #[cfg(unix)]
 mod file_range;
@@ -338,6 +344,7 @@ routes!(
     get SETTINGS => settings_snapshot: Read,
     get INTRO_STATE => intro_state: Read,
     post INTRO_COMPLETE => complete_intro: Maintenance,
+    get HEARTBEAT_STATUS => heartbeat_status: Read,
     get SYSTEM_STATUS => system_status: Read,
     get DIAGNOSTIC_REPORT => diagnostic_report: Read,
     get EGPU_REPORT => egpu_report: Read,
@@ -428,6 +435,9 @@ pub struct HostSources {
     /// Allow comparison with the configured upstream.
     pub check_remote: bool,
     pub popular: Option<PopularConfig>,
+    /// Boot identity root. Without it popular values are only collected on demand.
+    pub popular_boot_root: Option<std::path::PathBuf>,
+    pub heartbeat: Option<Heartbeat>,
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
@@ -483,10 +493,16 @@ pub fn router_with_maintenance(
     params: SettingsRoot,
     telemetry: crate::telemetry::Telemetry,
     sources: HostSources,
-) -> (Router, Option<AutomaticUpdates>) {
+) -> (Router, Maintenance) {
     let mut source = SettingsSource::new(Some(params), data_root.clone());
+    source.heartbeat = sources.heartbeat.map(std::sync::Arc::new);
+    let startup = sources.popular_boot_root.zip(data_root.clone());
+    let popular_startup = startup.is_some();
     source.popular = sources.popular.map(|config| {
-        let service = crate::settings::popular::Service::new(config);
+        let mut service = crate::settings::popular::Service::new(config);
+        if let Some((system, data)) = startup {
+            service = service.with_startup(system, data);
+        }
         std::sync::Arc::new(tokio::sync::Mutex::new(service))
     });
     source.network = sources.network;
@@ -521,6 +537,12 @@ pub fn router_with_maintenance(
         .zip(data_root.clone())
         .filter(|_| sources.write_preferences && jobs.writable())
         .map(|(config, root)| Uploads::new(config, root, jobs.clone(), sources.dashcam.clone()));
+    let maintenance = Maintenance {
+        source: source.clone(),
+        telemetry: telemetry.clone(),
+        automatic,
+        popular_startup,
+    };
     (
         assemble(
             access,
@@ -545,7 +567,7 @@ pub fn router_with_maintenance(
                 navi: sources.navi,
             },
         ),
-        automatic,
+        maintenance,
     )
 }
 

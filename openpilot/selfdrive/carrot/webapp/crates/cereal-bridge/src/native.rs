@@ -2,7 +2,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::ptr::NonNull;
 use std::time::Duration;
 
-use crate::{DecodeError, MAX_FRAME_BYTES, Sample, Service, decode, log_capnp};
+use crate::{DecodeError, MAX_FRAME_BYTES, Sample, Service, decode::decode_capture, log_capnp};
 use capnp::traits::HasTypeId;
 
 unsafe extern "C" {
@@ -100,10 +100,23 @@ impl Subscription {
     }
 
     pub fn poll(&mut self, timeout: Duration) -> Result<Poll, ReadError> {
+        self.poll_capture(timeout, false)
+    }
+
+    /// In update mode a missing deviceState.started must invalidate offroad.
+    pub fn poll_for_updates(&mut self, timeout: Duration) -> Result<Poll, ReadError> {
+        self.poll_capture(timeout, true)
+    }
+
+    fn poll_capture(
+        &mut self,
+        timeout: Duration,
+        require_started: bool,
+    ) -> Result<Poll, ReadError> {
         let frame = self.queue.read(timeout)?;
         let update = frame
             .bytes
-            .map(|bytes| decode(self.service, bytes))
+            .map(|bytes| decode_capture(self.service, bytes, require_started))
             .transpose()
             .map_err(ReadError::Decode)?;
         Ok(Poll {

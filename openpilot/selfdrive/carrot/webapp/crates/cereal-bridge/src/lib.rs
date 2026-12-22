@@ -20,6 +20,8 @@ pub const MAX_NAVI_IMAGE_BYTES: usize = 1024 * 1024;
 mod calibration;
 mod decode;
 #[cfg(feature = "native")]
+mod manager;
+#[cfg(feature = "native")]
 #[allow(unsafe_code)]
 mod native;
 #[cfg(feature = "native")]
@@ -27,6 +29,8 @@ mod navi;
 
 pub use calibration::{Calibration, parse_calibration};
 pub use decode::{DecodeError, Sample, Service, Value, decode};
+#[cfg(feature = "native")]
+pub use manager::ManagerSubscription;
 #[cfg(feature = "native")]
 pub use native::{Poll, ReadError, Subscription, prepare_collector};
 #[cfg(feature = "native")]
@@ -39,6 +43,19 @@ pub use navi::{NaviMetadata, NaviService, NaviSubscription};
 pub struct Capture {
     pub received_ns: u64,
     pub sample: Sample,
+}
+
+/// Private collector datagram. Never a stream topic, and never includes
+/// process names, PIDs or the manager's checkout state.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ManagerCapture {
+    ManagerState {
+        log_mono_time: u64,
+        received_ns: u64,
+        valid: bool,
+    },
+    ManagerLost,
 }
 
 // At most 32 CPU readings and a short device name, even after JSON expansion.

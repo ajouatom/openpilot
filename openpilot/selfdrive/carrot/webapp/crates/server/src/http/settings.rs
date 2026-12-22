@@ -181,6 +181,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) system: Option<crate::system::SystemSource>,
     #[cfg(unix)]
+    pub(super) heartbeat: Option<Arc<super::Heartbeat>>,
+    #[cfg(unix)]
     pub(super) diagnostics: Option<Arc<super::Diagnostics>>,
     #[cfg(unix)]
     pub(super) power: Option<Arc<super::Power>>,
@@ -219,6 +221,8 @@ impl SettingsSource {
             network: None,
             #[cfg(unix)]
             system: None,
+            #[cfg(unix)]
+            heartbeat: None,
             #[cfg(unix)]
             diagnostics: None,
             #[cfg(unix)]
@@ -299,6 +303,8 @@ impl SettingsSource {
             | super::BACKUP_QR
             | super::BACKUP_PREVIEW => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
+            super::HEARTBEAT_STATUS => self.heartbeat.is_some(),
+            #[cfg(unix)]
             super::EGPU_REPORT => self.models.is_some(),
             #[cfg(unix)]
             super::TMUX_SEND => self.diagnostics.is_some() && self.uploads.is_some(),
@@ -308,7 +314,8 @@ impl SettingsSource {
             | super::TMUX_SAVE
             | super::DEVICE_CLOCK => self.diagnostics.is_some(),
             #[cfg(not(unix))]
-            super::EGPU_REPORT
+            super::HEARTBEAT_STATUS
+            | super::EGPU_REPORT
             | super::TMUX_SEND
             | super::DIAGNOSTIC_CONSOLE
             | super::TMUX_CAPTURE

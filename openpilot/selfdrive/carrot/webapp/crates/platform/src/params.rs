@@ -224,6 +224,23 @@ impl Params {
         )
     }
 
+    /// Read the registration name without opening any SSH key material.
+    pub fn github_username(&self) -> Result<Option<String>, ReadError> {
+        let bytes = match self.value("GithubUsername", MAX_SETTING_TEXT) {
+            Err(ReadError::MissingKey) => return Ok(None),
+            other => other?,
+        };
+        let name = std::str::from_utf8(&bytes)
+            .map_err(|_| ReadError::Malformed)?
+            .trim();
+        if name.is_empty() {
+            return Ok(None);
+        }
+        Self::valid_github_username(name)
+            .then(|| Some(name.to_owned()))
+            .ok_or(ReadError::Malformed)
+    }
+
     pub fn is_metric(&self) -> Result<bool, ReadError> {
         match self.value("IsMetric", 32)?.as_slice() {
             b"0" => Ok(false),

@@ -3578,6 +3578,34 @@
         }
       }
     },
+    "/api/v1/system/heartbeat": {
+      "get": {
+        "tags": [],
+        "operationId": "heartbeat_status",
+        "responses": {
+          "200": {
+            "description": "Last registration result and Unix time in seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeartbeatStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/models": {
       "get": {
         "tags": [],
@@ -4351,6 +4379,37 @@
           }
         }
       },
+      "B1Status": {
+        "type": "object",
+        "required": [
+          "address",
+          "selected",
+          "state",
+          "firmware"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Proven enrollment, distinct from a pending discovery selection."
+          },
+          "firmware": {
+            "type": "string",
+            "description": "Last receipt for the enrolled MAC, not a live version check."
+          },
+          "selected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "BackupChange": {
         "type": "object",
         "required": [
@@ -4517,6 +4576,42 @@
                 "enum": [
                   "scan"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "b1_register"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "b1_forget"
+                ]
+              },
+              "address": {
+                "type": "string"
               }
             }
           },
@@ -4716,6 +4811,16 @@
         "properties": {
           "available": {
             "type": "boolean"
+          },
+          "b1": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/B1Status"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "button": {
             "type": [
@@ -5889,6 +5994,30 @@
         "properties": {
           "server_build_id": {
             "type": "string"
+          }
+        }
+      },
+      "HeartbeatStatus": {
+        "type": "object",
+        "description": "Last completed registration. Both fields are null before the first attempt.",
+        "required": [
+          "ok",
+          "checked_at"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -7395,6 +7524,13 @@
         "properties": {
           "address": {
             "type": "string"
+          },
+          "b1": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only advertised for devices with the Carrot-B1 name and GATT service."
           },
           "battery": {
             "type": [

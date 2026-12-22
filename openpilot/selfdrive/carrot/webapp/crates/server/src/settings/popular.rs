@@ -1,11 +1,13 @@
-//! One fleet response covers every setting for one vehicle. Only explicit
-//! refresh can submit a snapshot, and only when the host enabled collection.
+//! One fleet response covers every setting for one vehicle. Only manual
+//! refresh and an explicitly enabled startup can submit snapshots.
 mod context;
 mod distribution;
 
-use carrot_platform::{Params, VehicleContext};
+use carrot_platform::{Params, ReadError, StateFile, StateFiles, SystemFiles, VehicleContext};
 use carrot_protocol::{ErrorCode, popular::*};
 use context::Context;
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RECHECK: Duration = Duration::from_secs(60);
@@ -22,14 +24,60 @@ struct Cached {
     car: String,
     vehicle: VehicleContext,
     checked: Instant,
-    manual: bool,
+    refreshed: bool,
     data: PopularValues,
+}
+
+impl Cached {
+    fn covers(&self, trigger: Trigger) -> bool {
+        match trigger {
+            Trigger::Read => self.checked.elapsed() < RECHECK,
+            Trigger::Manual(requested) => self.refreshed && self.checked >= requested,
+            Trigger::Startup => false,
+        }
+    }
+}
+
+struct Startup {
+    system_root: PathBuf,
+    data_root: PathBuf,
+    pending: bool,
+}
+
+impl Startup {
+    // Persist intent before POST. A lost response cannot distinguish rejection
+    // from acceptance. The state lock must be gone before either HTTP request.
+    fn claim(&mut self) -> Result<bool, ReadError> {
+        if !self.pending {
+            return Ok(false);
+        }
+        let digest = Sha256::digest(SystemFiles::boot_id(&self.system_root)?);
+        let files = StateFiles::open(&self.data_root)?;
+        let previous = files.read(StateFile::PopularBoot)?;
+        if previous.as_ref().is_some_and(|v| v.len() != digest.len()) {
+            return Err(ReadError::Malformed);
+        }
+        let first = previous.as_deref() != Some(&digest[..]);
+        if first {
+            files.write(StateFile::PopularBoot, &digest)?;
+        }
+        self.pending = false;
+        Ok(first)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Trigger {
+    Read,
+    Manual(Instant),
+    Startup,
 }
 
 pub(crate) struct Service {
     config: PopularConfig,
     agent: ureq::Agent,
     cached: Option<Cached>,
+    startup: Option<Startup>,
 }
 
 impl Service {
@@ -45,7 +93,33 @@ impl Service {
             config,
             agent,
             cached: None,
+            startup: None,
         }
+    }
+
+    pub(crate) fn with_startup(mut self, system_root: PathBuf, data_root: PathBuf) -> Self {
+        self.startup = Some(Startup {
+            system_root,
+            data_root,
+            pending: self.config.snapshot_url.is_some(),
+        });
+        self
+    }
+
+    /// False asks the host for another bounded attempt. Once a snapshot has
+    /// been attempted, retries can only replenish the shared download cache.
+    pub(crate) fn startup(&mut self, params: &Params) -> bool {
+        if self.startup.is_none() {
+            return true;
+        }
+        let ready = self
+            .refresh(params, Trigger::Startup)
+            .is_ok_and(|v| matches!(v.status, PopularStatus::Ready));
+        if ready && self.startup.as_ref().is_none_or(|s| !s.pending) {
+            self.startup = None;
+            return true;
+        }
+        false
     }
 
     fn headers<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
@@ -127,6 +201,15 @@ impl Service {
         manual: bool,
         requested: Instant,
     ) -> Result<PopularValues, ErrorCode> {
+        let trigger = if manual {
+            Trigger::Manual(requested)
+        } else {
+            Trigger::Read
+        };
+        self.refresh(params, trigger)
+    }
+
+    fn refresh(&mut self, params: &Params, trigger: Trigger) -> Result<PopularValues, ErrorCode> {
         let Some(car) = params.popular_car() else {
             self.cached = None;
             return Ok(self.empty(PopularStatus::NoVehicle));
@@ -135,25 +218,47 @@ impl Service {
         if let Some(entry) = &self.cached {
             if entry.car != car || entry.vehicle != vehicle {
                 self.cached = None;
-            } else if (!manual && entry.checked.elapsed() < RECHECK)
-                || (manual && entry.manual && entry.checked >= requested)
-            {
+            } else if entry.covers(trigger) {
                 let mut data = entry.data.clone();
-                if !manual {
+                if matches!(trigger, Trigger::Read) {
                     data.upload = self.idle();
                 }
                 return Ok(data);
             }
         }
 
-        let collect = manual && self.config.snapshot_url.is_some();
+        let manual = matches!(trigger, Trigger::Manual(_));
+        let startup = matches!(trigger, Trigger::Startup);
+        let collect = (manual && self.config.snapshot_url.is_some())
+            || (startup && self.startup.as_ref().is_some_and(|s| s.pending));
         let ctx = context::read(params, collect).ok_or(ErrorCode::Unavailable)?;
         let matches =
             || params.popular_car().as_ref() == Some(&car) && params.vehicle_context() == vehicle;
         if ctx.car != car || !matches() {
             return Err(ErrorCode::Conflict);
         }
-        let upload = if let Some(url) = self.config.snapshot_url.as_deref().filter(|_| manual) {
+        let mut submit = manual;
+        if ctx.upload.is_some()
+            && let Some(boot) = &mut self.startup
+        {
+            // A manual refresh that wins the race also counts for this boot.
+            // The user's explicit request remains available on read-only hosts.
+            submit |= boot.claim().unwrap_or(false);
+            if manual {
+                boot.pending = false;
+            }
+        }
+        if startup
+            && !submit
+            && let Some(entry) = &self.cached
+            && matches!(entry.data.status, PopularStatus::Ready)
+        {
+            return Ok(entry.data.clone());
+        }
+        let upload = if let Some(url) = self.config.snapshot_url.as_deref().filter(|_| submit) {
+            if !matches() {
+                return Err(ErrorCode::Conflict);
+            }
             if self.send(url, &ctx) == Some(true) {
                 PopularUpload::Uploaded
             } else {
@@ -183,7 +288,7 @@ impl Service {
             car,
             vehicle,
             checked: Instant::now(),
-            manual,
+            refreshed: submit || (startup && self.config.snapshot_url.is_none()),
             data: data.clone(),
         });
         Ok(data)

@@ -51,7 +51,7 @@ impl Telemetry {
             sample,
         }) = serde_json::from_slice(data)
         else {
-            return false;
+            return serde_json::from_slice(data).is_ok_and(|capture| self.observe_manager(capture));
         };
         if sample.log_mono_time == 0 {
             return false;
@@ -125,6 +125,72 @@ mod tests {
     use super::*;
     use cereal_bridge::Sample;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    #[tokio::test]
+    async fn manager_is_private_and_gaps_reset_even_without_scheduler_polls() {
+        use cereal_bridge::ManagerCapture;
+        static NOW: AtomicU64 = AtomicU64::new(0);
+        let (mut stream, _receiver) = Telemetry::from_collector(UnixDatagram::unbound().unwrap());
+        stream.boot_ns = Some(|| NOW.load(Relaxed));
+        let scheduler = stream.clone();
+        let topics = stream.topics();
+        let offer = |source_ms: u64, now_ms: u64, valid| {
+            NOW.store(now_ms * 1_000_000, Relaxed);
+            stream.ingest(
+                &serde_json::to_vec(&ManagerCapture::ManagerState {
+                    log_mono_time: source_ms * 1_000_000,
+                    received_ns: now_ms * 1_000_000,
+                    valid,
+                })
+                .unwrap(),
+            )
+        };
+        let heartbeat = |ms| assert!(offer(ms, ms, true));
+        assert!(!scheduler.manager_ready());
+        for ms in (1000..=10_000).step_by(1000) {
+            heartbeat(ms);
+        }
+        assert!(!offer(10_000, 11_000, true));
+        assert!(!scheduler.manager_ready());
+        heartbeat(11_000);
+        assert!(scheduler.manager_ready());
+        assert_eq!(stream.topics(), topics);
+        assert!(
+            stream
+                .snapshot(&topics, &mut Default::default(), true)
+                .unwrap()
+                .is_empty()
+        );
+
+        NOW.store(13_500_000_000, Relaxed);
+        assert!(!scheduler.manager_ready());
+        assert!(!offer(11_000, 13_500, true));
+        heartbeat(13_500);
+        assert!(!scheduler.manager_ready());
+        // A second gap occurs entirely inside one remote operation.
+        for ms in (17_000..=26_000).step_by(1000) {
+            heartbeat(ms);
+        }
+        assert!(!scheduler.manager_ready());
+        heartbeat(27_000);
+        assert!(scheduler.manager_ready());
+        assert!(offer(27_500, 27_500, false));
+        assert!(!scheduler.manager_ready());
+        assert!(!offer(27_500, 28_000, true));
+        for ms in (28_000..=38_000).step_by(1000) {
+            heartbeat(ms);
+        }
+        assert!(scheduler.manager_ready());
+        assert!(stream.ingest(&serde_json::to_vec(&ManagerCapture::ManagerLost).unwrap()));
+        assert!(!scheduler.manager_ready());
+        assert!(!offer(38_000, 38_100, true));
+        assert!(!offer(39_000, 38_100, true));
+        // Delayed backlog cannot count toward the 10s of live observations.
+        for ms in (39_000..=49_000).step_by(1000) {
+            assert!(offer(ms, 49_000, true));
+        }
+        assert!(!scheduler.manager_ready());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn frame_capture_honors_event_validity_and_separate_source_periods() {

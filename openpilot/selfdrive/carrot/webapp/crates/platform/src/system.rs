@@ -78,14 +78,20 @@ impl SystemFiles {
         Ok(seconds.as_secs())
     }
 
+    pub fn boot_id(root: &Path) -> Result<String, ReadError> {
+        let mut dir = Directory::open(root)?;
+        for child in ["proc", "sys", "kernel", "random"] {
+            dir = dir.child(Path::new(child))?;
+        }
+        Ok(text(&dir.read("boot_id", 128)?)?.to_owned())
+    }
+
     /// boot-selection.json is frozen at launch. Pending preferences can differ.
     pub fn boot_model(&self) -> Result<Option<String>, ReadError> {
         let selection = Directory::open(&self.models)?.read("boot-selection.json", 64 * 1024)?;
         let selection: BootSelection =
             serde_json::from_slice(&selection).map_err(|_| ReadError::Malformed)?;
-        let boot =
-            Directory::open(&self.root.join("proc/sys/kernel/random"))?.read("boot_id", 128)?;
-        if selection.boot != text(&boot)? {
+        if selection.boot != Self::boot_id(&self.root)? {
             return Ok(None);
         }
         let catalog = Directory::open(&self.catalog)?.read("catalog.json", 512 * 1024)?;

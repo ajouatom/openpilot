@@ -10,7 +10,10 @@ function valid(data: BluetoothStatus) {
     && typeof data.discovering === 'boolean' && Array.isArray(data.devices)
     && data.devices.every(device => device && typeof device.address === 'string' && !!device.address
       && typeof device.name === 'string' && typeof device.paired === 'boolean' && typeof device.connected === 'boolean'
+      && (device.b1 === undefined || typeof device.b1 === 'boolean')
       && (!device.config || (device.config.gestures && device.config.mapping)))
+    && (data.b1 === undefined || (data.b1 && typeof data.b1.state === 'string' && typeof data.b1.firmware === 'string'
+      && [data.b1.selected, data.b1.address].every(value => value === null || (typeof value === 'string' && !!value))))
     && (!data.prompt || (data.pairing && data.prompt.id && ['confirm', 'service', 'pin', 'passkey', 'display'].includes(data.prompt.kind)));
 }
 
@@ -51,7 +54,7 @@ export function createBluetooth(features: () => Capabilities) {
       if (ownPair !== data.pairing) ownPair = undefined;
       setStatus(data);
       setError(undefined);
-      if (!document.hidden && (data.pairing || data.discovering || data.learning)) {
+      if (!document.hidden && (data.pairing || data.discovering || data.learning || data.b1?.address || data.b1?.selected)) {
         timer = window.setTimeout(refresh, data.learning || data.pairing ? 700 : 1500);
       }
       return data;

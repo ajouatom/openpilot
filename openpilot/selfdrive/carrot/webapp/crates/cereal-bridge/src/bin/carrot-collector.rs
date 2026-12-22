@@ -1,6 +1,9 @@
 //! Isolated Linux receiver. Only this child touches msgq and its signal policy.
 //! The trial supervisor closes stdin to release all subscriptions.
-use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, ReadError, Service, Subscription, Value};
+use cereal_bridge::{
+    Capture, MAX_CAPTURE_BYTES, ManagerCapture, ManagerSubscription, ReadError, Service,
+    Subscription, Value,
+};
 use std::{
     io::{self, Read},
     os::unix::net::UnixDatagram,
@@ -74,6 +77,7 @@ struct Latest {
     source_ns: u64,
     pending: Option<Capture>,
     last_sent: Option<(Instant, bool, Value)>,
+    refresh: Option<Duration>,
 }
 
 impl Latest {
@@ -93,7 +97,7 @@ impl Latest {
         };
         let sample = &next.sample;
         if let Some((sent, valid, value)) = &self.last_sent
-            && sent.elapsed() < REFRESH
+            && sent.elapsed() < self.refresh.unwrap_or(REFRESH)
             && *valid == sample.valid
             && (!sample.valid || *value == sample.value)
         {
@@ -121,15 +125,48 @@ impl Latest {
     }
 }
 
+// A manager invalidation must not coalesce into the next valid heartbeat
+// under backpressure. Keep one unsent datagram and leave the rest queued.
+struct Manager {
+    reader: ManagerSubscription,
+    pending: Option<ManagerCapture>,
+}
+
+impl Manager {
+    fn collect(&mut self, output: &UnixDatagram) -> io::Result<()> {
+        if self.pending.is_none() {
+            self.pending = match self.reader.poll() {
+                Ok(capture) => capture,
+                Err(ReadError::Decode(_)) => Some(ManagerCapture::ManagerLost),
+                Err(error) => return Err(io::Error::other(format!("manager queue: {error:?}"))),
+            };
+        }
+        if let Some(capture) = &self.pending {
+            match output.send(&serde_json::to_vec(capture)?) {
+                Ok(_) => self.pending = None,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
 fn collect(
     service: Service,
     reader: &mut Subscription,
     latest: &mut Latest,
     prompt: &mut MainPrompt,
+    updates: bool,
 ) -> io::Result<()> {
     // Bound work per service even if another publisher continually fills its queue.
     for _ in 0..32 {
-        let poll = match reader.poll(Duration::ZERO) {
+        let result = if updates {
+            reader.poll_for_updates(Duration::ZERO)
+        } else {
+            reader.poll(Duration::ZERO)
+        };
+        let poll = match result {
             Ok(poll) => poll,
             Err(ReadError::Decode(_)) => {
                 if matches!(service, Service::CarState | Service::SelfdriveState) {
@@ -156,6 +193,16 @@ fn main() -> io::Result<()> {
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
     output.set_nonblocking(true)?;
+    // Neither the benchmark nor the deployed candidate opts in.
+    let mut manager = if std::env::args_os().skip(1).eq(["--manager-state"]) {
+        Some(Manager {
+            reader: ManagerSubscription::attach()
+                .map_err(|error| io::Error::other(format!("manager attach: {error:?}")))?,
+            pending: None,
+        })
+    } else {
+        None
+    };
     let mut readers = [
         Service::CarState,
         Service::ControlsState,
@@ -167,7 +214,15 @@ fn main() -> io::Result<()> {
         Service::CarrotMan,
     ]
     .into_iter()
-    .map(|service| Subscription::attach(service).map(|reader| (service, reader, Latest::default())))
+    .map(|service| {
+        // Ten periods at 100 Hz is shorter than the UI's quiet refresh.
+        let latest = Latest {
+            refresh: (manager.is_some() && service == Service::SelfdriveState)
+                .then_some(Duration::from_millis(50)),
+            ..Latest::default()
+        };
+        Subscription::attach(service).map(|reader| (service, reader, latest))
+    })
     .collect::<Result<Vec<_>, _>>()
     .map_err(|e| io::Error::other(format!("attach: {e:?}")))?;
 
@@ -179,8 +234,11 @@ fn main() -> io::Result<()> {
     println!("ready");
     let mut prompt = MainPrompt::default();
     while shutdown.recv_timeout(Duration::from_millis(5)) == Err(mpsc::RecvTimeoutError::Timeout) {
+        if let Some(manager) = &mut manager {
+            manager.collect(&output)?;
+        }
         for (service, reader, latest) in &mut readers {
-            collect(*service, reader, latest, &mut prompt)?;
+            collect(*service, reader, latest, &mut prompt, manager.is_some())?;
             latest.flush(&output)?;
         }
     }
