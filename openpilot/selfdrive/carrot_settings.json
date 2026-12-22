@@ -489,6 +489,7 @@
                 "CruiseCoastingPercent",
                 "CarrotCruiseMode",
                 "ParallaxLaneAssist",
+                "CarrotResearchMode",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
               ]
@@ -1277,6 +1278,24 @@
       "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "크루즈",
+      "name": "CarrotResearchMode",
+      "title": "조향 연구 참여 (Jetson)",
+      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작하세요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교합니다. 차량 제어와 자동 전송은 없습니다. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있습니다. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지합니다.",
+      "egroup": "CRUISE",
+      "etitle": "Steering research (Jetson)",
+      "edescr": "Off by default. Requires comma four, Jetson Springbock NOO v8, Carrot Cruise mode 1–3 and logging enabled. Enable in Carrot Web on the same network and restart both devices. Compares predictions from visual features during manual steering at 3.6–36 km/h. No control commands or automatic upload. Download summaries offroad via Tools → Settings. Switching off stops collection and keeps up to eight summaries.",
+      "cgroup": "巡航设置",
+      "ctitle": "参与转向研究（Jetson）",
+      "cdescr": "默认关闭。需 comma four、Jetson Springbock NOO v8、巡航模式 1–3 和允许日志记录。在同一网络的 Carrot Web 开启后重启两台设备。仅在手动转向 3.6–36 km/h 时通过视觉特征比较预测。不控制车辆，不自动上传。熄火后可在工具 → Settings 下载摘要。关闭后停止收集，保留最近最多八份摘要。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "medium"
     },
     {
       "group": "크루즈",

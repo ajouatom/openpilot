@@ -362,3 +362,57 @@ def test_v8_map_exact_usb_roundtrip():
   for bad in (empty + b'x', packed[:-65536], packed[:-1], packed + b'0'):
     with pytest.raises(ValueError):
       px.expand_noo(bad, spec)
+
+
+def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
+  from pathlib import Path
+  from openpilot.common import jetson_model as jet
+  from update_host import validate_manifest, verify_signature
+
+  real_file, read = Path.is_file, Path.read_text
+  monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or real_file(path))
+  device = '/sys/firmware/devicetree/base/model'
+  state = {'CarrotCruiseMode': 3, 'CarrotResearchMode': False, 'DisableLogging': False, 'device': 'mici'}
+  monkeypatch.setattr(Path, 'read_text', lambda path, *a, **kw: 'comma ' + state['device'] + '\x00'
+                      if path.as_posix() == device else read(path, *a, **kw))
+  params = SimpleNamespace(get_bool=state.__getitem__, get_int=state.__getitem__)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', SimpleNamespace(Params=lambda: params))
+  C.select('springbock-noo-v8')
+  normal = C.signed_parallax(noo=True)
+  assert not C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  state['CarrotResearchMode'] = True
+  assert C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  for key, bad in [('DisableLogging', True), ('CarrotCruiseMode', 0), ('device', 'tici')]:
+    old, state[key] = state[key], bad
+    assert not C.study_requested()
+    state[key] = old
+  trial = C.signed_parallax(noo=True, study=True)
+  if trial is None:
+    # The first source commit precedes publication of its matching signed manifest.
+    trial = dict(normal, source_commit='0' * 40)
+    original = C.signed_parallax
+    monkeypatch.setattr(C, 'signed_parallax', lambda *, noo=False, study=False: trial if noo and study else original(noo=noo))
+  else:
+    validate_manifest(trial)
+    verify_signature(trial)
+  assert trial['model'] == normal['model'] and trial['source_commit'] != normal['source_commit']
+  monkeypatch.setattr(C, 'boot_id', lambda: 'opt-in')
+  C.freeze_boot()
+  assert jet.selected_release(store / 'host_release.json', required=True) == trial
+  assert C.study_active()
+  state['CarrotResearchMode'] = False
+  assert not C.study_requested()
+  C.freeze_boot()
+  assert C.parallax_profile() == trial
+  monkeypatch.setattr(C, 'boot_id', lambda: 'opt-out')
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
+  state['CarrotResearchMode'] = True
+  C.select('springbock')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'regular')
+  C.freeze_boot()
+  assert C.parallax_profile() == C.signed_parallax() and not C.study_active()

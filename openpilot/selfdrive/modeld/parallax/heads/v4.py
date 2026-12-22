@@ -87,8 +87,11 @@ class PastTable:
 
 @lru_cache(maxsize=1)
 def weights():
-  payload = WEIGHTS.read_bytes()
-  if hashlib.sha256(payload).hexdigest() != json.loads(MANIFEST.read_text())["sha256"]:
+  return checked_weights(WEIGHTS.read_bytes(), json.loads(MANIFEST.read_text())["sha256"])
+
+
+def checked_weights(payload, digest):
+  if hashlib.sha256(payload).hexdigest() != digest:
     raise ValueError("Parallax V4 weights failed SHA-256 verification")
   with np.load(io.BytesIO(payload), allow_pickle=False) as z:
     p = dict(z)
@@ -105,8 +108,9 @@ class V4Head(Head):
   """heads.head.Head with V4's weights: the glimpse count, request width and look count come from the weight shapes."""
   name = NAME
 
-  def __init__(self):
-    p = {k: v for k, v in weights().items() if not k.startswith("ctx.")}
+  def __init__(self, *, parameters=None):
+    w = weights() if parameters is None else parameters
+    p = {k: v for k, v in w.items() if not k.startswith("ctx.")}
     self.n = 1
     self.scale = p["scale"]
     self.params = p
@@ -124,9 +128,9 @@ class V4Head(Head):
     self.lamp_hist = p["signal.embed.weight"].shape[2] - 5
     # the car's own motion as an input: ctx.motion_mask [4, 40] keeps (1) or removes (0, the training mean) each motion column, as the
     # head was trained (none = every column); a head without motion inputs predicts its motion from vision instead
-    self.motion_mask = weights()["ctx.motion_mask"][0] if "ctx.motion_mask" in weights() else None
+    self.motion_mask = w["ctx.motion_mask"][0] if "ctx.motion_mask" in w else None
     self.looks = p["look.weight"].shape[1] // 36
-    self.past_table = PastTable({**weights(), **p}) if self.past and "ctx.past_proj" in weights() else None
+    self.past_table = PastTable({**w, **p}) if self.past and "ctx.past_proj" in w else None
     # side view: present when the weights file carries side_* weights. A slot without tokens (no wide camera, or a strip frame not
     # encoded in time) has its side cells masked, as in training, so without the wide camera the head runs without side cells.
     self.side = Encoder({k: v[0] for k, v in p.items() if k.startswith("side_enc.")}) if "side_cell.weight" in p else None

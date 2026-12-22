@@ -62,6 +62,7 @@ class DisplayTelemetry:
   def __init__(self, original):
     self.original = original
     self.blinker = None
+    self.study = None
     self.health = health_worker() if Path('/etc/nv_tegra_release').is_file() else None
 
   def read(self):
@@ -72,6 +73,7 @@ class DisplayTelemetry:
     except (OSError, ValueError, KeyError, TypeError):
       pass
     return {**self.original.read(), 'carrot_hud_connected': connected,
+            **({'study426': self.study} if self.study is not None else {}),
             **({'carrot_blinker': self.blinker.telemetry()} if self.blinker is not None and self.blinker.worker is not None else {}),
             **({'carrot_health': self.health.read()} if self.health else {})}
 
