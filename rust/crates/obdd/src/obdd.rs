@@ -281,7 +281,12 @@ impl<L: Link, H: Host> Obdd<L, H> {
         }
         let now = self.core.host.clock();
         if self.core.elm.is_some() {
-            if let Err(error) = self.poll() {
+            if self.link.repicked() {
+                // "Not used" or another dongle on the web page: let this one go at once, the phone app can have it.
+                // The next step opens the new pick, or reports that there is none.
+                self.release();
+                self.core.failures = 0;
+            } else if let Err(error) = self.poll() {
                 self.fail(&error);
             }
             return;
@@ -328,6 +333,9 @@ impl<L: Link, H: Host> Obdd<L, H> {
             let now = self.core.host.clock();
             if now < self.core.due.get(&(ecu, did)).copied().unwrap_or(0.0) {
                 continue;
+            }
+            if self.link.repicked() {
+                return Ok(()); // step() lets the dongle go
             }
             self.core.due.insert((ecu, did), now + period);
             self.read(ecu, did)?;
@@ -683,6 +691,41 @@ mod tests {
         run_until(&mut d, 1000.0 + 60.0);
         assert!(last(&d).values.tires.is_empty());
         assert!(last(&d).tires_mono_time > 0); // last good read time is kept
+    }
+
+    #[test]
+    fn a_dongle_no_longer_picked_is_let_go_at_once() {
+        for fail_open in [0, 1] {
+            // 0: another dongle was picked. 1: "Not used", so open() finds nothing picked.
+            let mut d = make(r0924(), Some(Profile::Ev));
+            run_until(&mut d, 1000.0 + 3.0);
+            let sent = d.link.sent.len();
+            assert!(sent > 0 && d.link.closed == 0);
+            d.link.repicked = true;
+            d.link.fail_open = fail_open;
+            let at = now(&d);
+            d.step();
+            assert!(d.link.closed == 1 && d.core.elm.is_none() && d.link.sent.len() == sent);
+            assert_eq!(now(&d), at);
+            d.step();
+            assert!(d.link.opened == 2 && !d.link.repicked);
+            if fail_open == 0 {
+                assert_eq!(d.core.state, "polling"); // no backoff in between
+            } else {
+                assert!(d.core.state.starts_with("error:") && !last(&d).connected);
+                assert!(now(&d) < d.core.next_try && d.link.sent.len() == sent);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pick_changed_during_a_pass_stops_the_pass() {
+        let mut d = make(r0924(), Some(Profile::Ev));
+        d.step(); // connected
+        let sent = d.link.sent.len();
+        d.link.repicked = true;
+        assert_eq!(d.poll(), Ok(()));
+        assert_eq!(d.link.sent.len(), sent); // nothing more is asked
     }
 
     #[test]
