@@ -6,7 +6,10 @@
 use super::{bad, obd, Failure, Service, Value};
 use crate::Error;
 use openpilot_bluetooth::{bluez::Device, Address};
-use openpilot_engine_sound::PRESETS;
+use openpilot_engine_sound::{
+    gears::{Gears, AVANTE_N},
+    PRESETS,
+};
 use openpilot_obdd::{link::classic_radio, rest};
 use openpilot_params::Params;
 use serde_json::json;
@@ -17,6 +20,8 @@ const ENABLED: &str = "VirtualShiftTest";
 const SOUND: &str = "VirtualShiftSound";
 const OUTPUT: &str = "VirtualShiftOutput";
 const PREVIEW: &str = "EngineSoundPreview";
+const RANGE: &str = "VirtualShiftRange";
+const GEARS: &str = "VirtualShiftGears";
 const CAR: &str = "CarAudioAddress";
 /// car_audio writes its status once a second.
 const AUDIO_STALE_S: f64 = 5.;
@@ -29,6 +34,8 @@ pub(super) fn operation(path: &str) -> Option<&str> {
         "/enable",
         "/sound",
         "/output",
+        "/range",
+        "/gears",
         "/preview",
         "/stop",
         "/search",
@@ -152,7 +159,15 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         .iter()
         .map(|sound| json!({"id": sound.id, "ko": sound.ko, "en": sound.en, "zh": sound.zh}))
         .collect();
+    // As card reads them (`virtual_shift`): what makes no gearbox is the Avante N.
+    let gears = params.and_then(|params| params.get(GEARS).ok().flatten());
+    let gears = gears.and_then(|text| Gears::parse(std::str::from_utf8(&text).ok()?));
+    let Gears { ratios, finals } = gears.unwrap_or(AVANTE_N);
+    let range = params.and_then(|params| params.get(RANGE).ok().flatten());
+    let range = range.and_then(|text| std::str::from_utf8(&text).ok()?.trim().parse::<u8>().ok());
     super::value(&json!({
+        "range": range.map_or(1, |range| range.min(2)),
+        "gears": {"ratios": ratios, "finals": finals, "standard": gears.is_none()},
         "enabled": params.is_some_and(|params| params.get_bool(ENABLED).unwrap_or(false)),
         "sound": number(SOUND),
         // Without a car the comma plays, whatever a restored backup says.
@@ -183,6 +198,16 @@ fn number(body: &Value, name: &str, allowed: impl Fn(u8) -> bool) -> Result<Stri
         .ok_or_else(|| bad(&format!("invalid {name}")))
 }
 
+/// The request's ratios and final drives, as the param holds them. "" is the Avante N.
+fn gears(body: &Value) -> Result<String, Failure> {
+    let value = body.get("gears");
+    matches!(value, Value::Text(_))
+        .then(|| value.string().ok())
+        .flatten()
+        .filter(|text| text.is_empty() || Gears::parse(text).is_some())
+        .ok_or_else(|| bad("invalid gears"))
+}
+
 pub(super) async fn change(
     service: &Service,
     operation: &str,
@@ -211,6 +236,8 @@ pub(super) async fn change(
             }
             (OUTPUT, output)
         }
+        "/range" => (RANGE, number(body, "range", |range| range <= 2)?),
+        "/gears" => (GEARS, gears(body)?),
         "/preview" => (PREVIEW, number(body, "sound", known)?),
         _ => (PREVIEW, "0".to_owned()),
     };
@@ -342,6 +369,15 @@ mod tests {
         for (operation, body, key, value) in [
             ("sound", r#"{"sound": 3}"#, SOUND, "3"),
             ("sound", r#"{"sound": 0}"#, SOUND, "0"),
+            ("range", r#"{"range": 2}"#, RANGE, "2"),
+            ("range", r#"{"range": 0}"#, RANGE, "0"),
+            (
+                "gears",
+                r#"{"gears": "3.6,2.1,1.4,1,0.8,0.6,0,0,3.9,3.9"}"#,
+                GEARS,
+                "3.6,2.1,1.4,1,0.8,0.6,0,0,3.9,3.9",
+            ),
+            ("gears", r#"{"gears": ""}"#, GEARS, ""),
             ("enable", r#"{"enabled": true}"#, ENABLED, "1"),
             ("enable", r#"{"enabled": false}"#, ENABLED, "0"),
             ("output", r#"{"output": 0}"#, OUTPUT, "0"),
@@ -350,6 +386,10 @@ mod tests {
             assert_eq!(page.stored(key), value, "{operation} {body}");
         }
         for (operation, body) in [
+            ("range", r#"{"range": 3}"#),
+            ("gears", r#"{"gears": "3.6,2.1"}"#),
+            ("gears", r#"{"gears": "1,2,3,4,5,6,7,8,3.9,3.9"}"#),
+            ("gears", "{}"),
             ("sound", r#"{"sound": 7}"#),
             ("sound", r#"{"sound": -1}"#),
             ("sound", r#"{"sound": "3"}"#),
@@ -474,6 +514,22 @@ mod tests {
         page.stationary(true);
         let status = page.get().await;
         assert_eq!(status["enabled"], false);
+        assert_eq!(status["range"], 1);
+        assert_eq!(status["gears"]["ratios"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            (&status["gears"]["ratios"][0], &status["gears"]["finals"][1]),
+            (&json!(3.714), &json!(2.714))
+        );
+        assert_eq!(status["gears"]["standard"], true);
+        let six = b"3.6,2.1,1.4,1,0.8,0.6,0,0,3.9,3.9";
+        page.params.put(GEARS, six).unwrap();
+        page.params.put(RANGE, b"2").unwrap();
+        let status = page.get().await;
+        assert_eq!(
+            (&status["range"], &status["gears"]["standard"]),
+            (&json!(2), &json!(false))
+        );
+        assert_eq!(status["gears"]["ratios"][7], 0.);
         assert_eq!(status["output"], 0);
         assert_eq!(status["stationary"], true);
         assert_eq!(status["sounds"].as_array().unwrap().len(), 6);

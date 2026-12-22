@@ -228,6 +228,8 @@ impl Hud {
         Ok((gear > 0).then(|| engine::Reading {
             gear,
             lever,
+            auto: car.get_virtual_shift_auto(),
+            range: car.get_virtual_shift_range(),
             rpm: car.get_virtual_rpm(),
             trial: car.get_virtual_shift_trial(),
             // Lane notices have a solid box of their own.

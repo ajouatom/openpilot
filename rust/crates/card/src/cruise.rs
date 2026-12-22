@@ -252,6 +252,9 @@ impl CruiseCarrot {
             speed = Number::int(self.s.v_ego_kph_set);
         }
         self.s.engine_mode = engine_mode;
+        if self.engine_cruise_returns(cs, cc.get_enabled())? {
+            speed = Number::int(self.s.v_ego_kph_set);
+        }
         if self.assistant_speed.active() {
             // A speed request must not enable lateral control.
             self.s._lat_enabled = previous_lat_enabled;

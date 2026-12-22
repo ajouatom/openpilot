@@ -344,6 +344,8 @@ struct CarState {
   virtualGear @158 :UInt8; # VirtualShiftTest: gear of the engine mode, 1-8. 0 = the mode is off.
   virtualRpm @159 :Float32; # Engine speed to show and to play. Starts to move 0.2 s after a shift, when the car answers, and is there 0.18 s later. 0 = off.
   virtualShiftTrial @160 :UInt8; # Trial of the last upshift with the gas down, for 2 s: 1 A, 2 B, 3 C. 0 = none.
+  virtualShiftAuto @161 :Bool; # D: the gearbox shifts by itself. False while the paddles shift.
+  virtualShiftRange @162 :UInt8; # VirtualShiftRange, the revs D uses: 0 eco, 1 normal, 2 sport.
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

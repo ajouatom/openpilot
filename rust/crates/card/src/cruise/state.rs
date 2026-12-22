@@ -59,6 +59,9 @@ pub(super) struct CruiseState {
     /// VirtualShiftTest: the engine mode was on in the last cycle.
     #[serde(skip)]
     pub engine_mode: bool,
+    /// The cruise was on in the last cycle; a brake ended it in the engine mode.
+    pub engine_cruise: bool,
+    pub engine_return: bool,
     pub carrot_cruise_active: bool,
     #[serde(skip)]
     pub parallax: super::parallax_auto::CarrotMode,
@@ -208,6 +211,8 @@ impl CruiseState {
             _paddle_resume_kph: 0.,
             _paddle_resume_cnt: 0,
             engine_mode: false,
+            engine_cruise: false,
+            engine_return: false,
             carrot_cruise_active: false,
             parallax: Default::default(),
             x_state: 0,

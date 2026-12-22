@@ -1,17 +1,21 @@
 //! Virtual gears on the regen paddles (`VirtualShiftTest`, 0 = off by default).
 //!
-//! Both paddles within 0.2 s switch the engine mode on, and off again. In it the
-//! paddles shift a virtual gear (carState.virtualGear and virtualRpm, for screen
-//! and sound) and are no longer PaddleMode's. While openpilot is engaged it drives
-//! as in Carrot cruise, with these differences:
+//! Both paddles held for half a second switch the engine mode on, in D, and off
+//! again. Both tapped change between D, where the gearbox shifts by itself
+//! (`Gearbox::automatic`, in the revs of `VirtualShiftRange`), and the paddles.
+//! One paddle shifts at once; out of D it only borrows the gearbox (`Who`). The
+//! gear and the revs go to carState (virtualGear, virtualRpm and so on) for the
+//! screen and the sound, and the paddles are no longer PaddleMode's. While
+//! openpilot is engaged it drives as in Carrot cruise, with these differences:
 //! - Foot off: it never pushes and slows at least as this engine would
 //!   (`HyundaiJerk::check_cruise`). Slowing more for a car or a light stays.
 //! - A shift is felt because of what a held paddle always did: ACCMode 0 while it
 //!   is down and 0.3 s on (`paddle_hold`). The car falls back to its own regen
-//!   and is caught again (four of four such gaps in routes 4d, 5f and 54). That
-//!   needs i-PEDAL; a refused shift keeps SCC on.
-//! - Gas down: three ways to make an upshift felt take turns (`Kind`), and SCC is
-//!   off at the redline.
+//!   and is caught again (four of four such gaps in routes 4d, 5f and 54, and the
+//!   first drive, 6e seg 8). That needs i-PEDAL; a refused shift keeps SCC on.
+//!   D makes the same gap by itself, for every upshift.
+//! - Gas down: three ways to make a paddle's upshift felt take turns (`Kind`), and
+//!   SCC is off at the redline.
 //!
 //! Without openpilot engaged there is only the screen and the sound. The mode is
 //! off at start-up and with the setting off. It goes on in any gear and stays on
@@ -19,20 +23,46 @@
 //! pedal revs the engine freely, which the car itself ignores there. A car
 //! without 0x1CF paddles behind a camera SCC never gets past `supported`.
 use super::{
-    config::CarConfig, flags as f, lead::Lead, parameters::setting_int, state::State,
-    state_fields::float32, virtual_engine as engine, Error,
+    config::CarConfig,
+    flags as f,
+    lead::Lead,
+    parameters::setting_int,
+    state::State,
+    state_fields::float32,
+    virtual_engine::{self as engine, Gearbox},
+    Error,
 };
 use openpilot_can::Packet;
 use openpilot_cereal::car_capnp::{
     car_control,
     car_state::{self, button_event::Type, GearShifter},
 };
+use openpilot_engine_sound::gears::Gears;
+use openpilot_params::Params;
 
-/// Cycles (10 ms) a paddle still counts as pressed after its bit is gone: held
-/// paddles were seen to read 0 for 0.1-0.2 s (11-03, `paddle_hold`).
-const BRIDGE: u8 = 20;
-/// Cycles between the two press edges of a both-paddle press.
+/// Cycles (10 ms) a paddle still counts as pressed after its bit is gone. Fast taps
+/// are only 0.06 to 0.13 s apart (12-16, 12-22), so a short press ends almost at
+/// once. A held one was seen to read 0 for 0.1-0.2 s (11-03, `paddle_hold`).
+const TAP_BRIDGE: u8 = 3;
+const HOLD_BRIDGE: u8 = 20;
+const HOLD: u16 = 30;
+/// Cycles between the press edges of two paddles that belong together. The owner's
+/// were at most 6 apart in 24 presses (12-22).
 const TOGETHER: u16 = 20;
+/// Both paddles held this long: the mode goes on or off. Taps were 5 to 34 long.
+const LONG: u16 = 50;
+/// A paddle in D has the gearbox for this long after the last shift.
+const LOAN: u16 = 1000;
+/// Below this (km/h) the car stands, and the gearbox takes over again.
+const STANDS: f64 = 1.;
+/// Cycles D waits from one shift to the next.
+const PAUSE: u16 = 50;
+/// Of the way to the pedal in one cycle, for D: it follows a push at once, and
+/// lifting the foot in 1.5 s, so that letting go does not shift up.
+const PUSHED: f64 = 0.2;
+const LIFTED: f64 = 0.007;
+/// The gap of D's upshift: a paddle tapped for 0.1 s and what follows it.
+const GAP: u8 = 40;
 /// The car answers a shift about 0.2 s after the press. Only then the revs start
 /// to move, and reach the new gear's within `MOVE`.
 const ANSWER: u8 = 20;
@@ -85,6 +115,7 @@ impl Wheel {
 
 struct Paddle {
     down: u8,
+    /// Cycles since the press edge.
     since: u16,
 }
 
@@ -97,18 +128,30 @@ impl Paddle {
     /// True on the press edge.
     fn update(&mut self, pressed: bool) -> bool {
         let edge = pressed && self.down == 0;
-        self.down = if pressed {
-            BRIDGE
-        } else {
-            self.down.saturating_sub(1)
-        };
         self.since = if edge {
             0
         } else {
             self.since.saturating_add(1)
         };
+        self.down = match pressed {
+            true if self.since > HOLD => HOLD_BRIDGE,
+            true => TAP_BRIDGE,
+            false => self.down.saturating_sub(1),
+        };
         edge
     }
+}
+
+/// Who shifts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    /// D.
+    Gearbox,
+    /// The driver, who touched a paddle in D: for so many more cycles, or until
+    /// the car stands.
+    Loan(u16),
+    /// The driver, until both paddles are tapped again.
+    Driver,
 }
 
 struct Sample {
@@ -116,29 +159,48 @@ struct Sample {
     right: bool,
     /// The mode is possible: the setting is on.
     on: bool,
+    /// P or N.
+    free: bool,
     kph: f64,
+    /// The pedal, 0 to 1. 0 with the foot off.
+    gas: f64,
+    /// `VirtualShiftRange`.
+    range: u8,
 }
 
-/// What the press edge of this cycle did.
+/// What happened in this cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
     None,
-    /// The mode went on or off.
+    /// Both paddles held: the mode went on or off.
     Both,
+    /// Both paddles tapped: from D to the paddles or back.
+    Tap,
     Up,
     Down,
+    /// The second paddle came: what the first one did is taken back.
+    Back,
     /// The engine cannot take this shift.
     Refused,
+    /// D shifted.
+    Climb,
+    Drop,
 }
 
-/// Paddles to mode and gear, one call a cycle.
+/// Paddles, speed and pedal to mode and gear, one call a cycle.
 struct Shifter {
     left: Paddle,
     right: Paddle,
     /// 0 = engine mode off.
     gear: u8,
-    /// Both paddles went down together and are not both up yet.
-    gesture: bool,
+    who: Who,
+    /// `gear` and `who` before the paddle that is down now.
+    before: (u8, Who),
+    /// Cycles for which both bits have been set; None once both paddles are up.
+    both: Option<u16>,
+    /// The pedal as D sees it, and cycles since the last shift.
+    pedal: f64,
+    rest: u16,
     /// Paddle events kept back until the other paddle can no longer follow.
     waiting: Vec<(bool, Type)>,
     waited: u16,
@@ -150,57 +212,133 @@ impl Shifter {
             left: Paddle::UP,
             right: Paddle::UP,
             gear: 0,
-            gesture: false,
+            who: Who::Gearbox,
+            before: (0, Who::Gearbox),
+            both: None,
+            pedal: 0.,
+            rest: 0,
             waiting: Vec::new(),
             waited: 0,
         }
     }
 
     fn idle(&self) -> bool {
-        self.gear == 0 && !self.gesture && self.waiting.is_empty()
+        self.gear == 0 && self.both.is_none() && self.waiting.is_empty()
     }
 
-    fn update(&mut self, sample: &Sample) -> Press {
+    fn update(&mut self, sample: &Sample, gearbox: &Gearbox) -> Press {
+        if self.left.down == 0 && self.right.down == 0 {
+            self.before = (self.gear, self.who);
+        }
         let left = self.left.update(sample.left);
         let right = self.right.update(sample.right);
-        let mut press = Press::None;
+        let down = [self.left.down > 0, self.right.down > 0];
         if !sample.on {
             self.gear = 0;
         }
-        if self.gesture {
-            self.gesture = self.left.down > 0 || self.right.down > 0;
-        } else if (left && self.right.since <= TOGETHER) || (right && self.left.since <= TOGETHER) {
-            self.gesture = true;
-            self.gear = if self.gear == 0 && sample.on {
-                engine::entry_gear(sample.kph)
-            } else {
-                0
-            };
-            press = Press::Both;
-        } else if self.gear > 0 && (left || right) {
+        let gear = self.gear;
+        let press = if let Some(cycles) = self.both {
+            self.gesture(cycles, down, sample, gearbox)
+        } else if left && down[1] || right && down[0] {
+            // One of the two is always a little early: its shift is taken back.
+            let early = if left { &self.right } else { &self.left };
+            if early.since <= TOGETHER && sample.on {
+                (self.gear, self.who) = self.before;
+            }
+            self.both = Some(1);
+            Press::Back
+        } else if gear > 0 && (left || right) {
+            if self.who != Who::Driver {
+                self.who = Who::Loan(LOAN);
+            }
             let next = if right {
-                engine::upshift(sample.kph, self.gear)
+                gearbox.upshift(sample.kph, gear)
             } else {
-                engine::downshift(sample.kph, self.gear)
+                gearbox.downshift(sample.kph, gear)
             };
-            press = match next {
+            self.gear = next.unwrap_or(gear);
+            match next {
                 None => Press::Refused,
                 Some(_) if right => Press::Up,
                 Some(_) => Press::Down,
-            };
-            self.gear = next.unwrap_or(self.gear);
-        }
-        if engine::lugs(sample.kph, self.gear) {
+            }
+        } else {
+            self.automatic(sample, gearbox)
+        };
+        if gearbox.lugs(sample.kph, self.gear) {
             self.gear -= 1;
         }
+        self.rest = if self.gear == gear {
+            self.rest.saturating_add(1)
+        } else {
+            0
+        };
         press
+    }
+
+    /// Both paddles are down, or were a moment ago.
+    fn gesture(
+        &mut self,
+        cycles: u16,
+        down: [bool; 2],
+        sample: &Sample,
+        gearbox: &Gearbox,
+    ) -> Press {
+        if down == [false; 2] {
+            self.both = None;
+            if cycles >= LONG || self.gear == 0 {
+                return Press::None;
+            }
+            self.who = match self.who {
+                Who::Gearbox => Who::Driver,
+                Who::Loan(_) | Who::Driver => Who::Gearbox,
+            };
+            return Press::Tap;
+        }
+        // Only while both bits are set: a bridged tap must not become a long press.
+        // On to one more than `LONG`, for one switch a press.
+        let held = (cycles + u16::from(sample.left && sample.right)).min(LONG + 1);
+        self.both = Some(held);
+        if held != LONG || held == cycles {
+            return Press::None;
+        }
+        self.who = Who::Gearbox;
+        self.gear = if self.gear == 0 && sample.on {
+            gearbox.entry_gear(sample.kph)
+        } else {
+            0
+        };
+        Press::Both
+    }
+
+    /// No paddle: D shifts, and takes a borrowed gearbox back.
+    fn automatic(&mut self, sample: &Sample, gearbox: &Gearbox) -> Press {
+        let change = sample.gas - self.pedal;
+        self.pedal += change * if change > 0. { PUSHED } else { LIFTED };
+        if let Who::Loan(cycles) = self.who {
+            self.who = match cycles.saturating_sub(1) {
+                0 => Who::Gearbox,
+                _ if sample.kph < STANDS => Who::Gearbox,
+                cycles => Who::Loan(cycles),
+            };
+        }
+        if self.gear == 0 || self.who != Who::Gearbox || sample.free || self.rest < PAUSE {
+            return Press::None;
+        }
+        let (gear, foot) = (self.gear, sample.gas > 0.);
+        self.gear = gearbox.automatic(sample.kph, gear, self.pedal, foot, sample.range);
+        match self.gear.cmp(&gear) {
+            std::cmp::Ordering::Greater => Press::Climb,
+            std::cmp::Ordering::Less => Press::Drop,
+            std::cmp::Ordering::Equal => Press::None,
+        }
     }
 
     /// The paddle events that still reach PaddleMode: none in the engine mode or
     /// of a both-paddle press, else each one 0.2 s later. Without the wait the
     /// first paddle of the pair would already stop or switch off the cruise.
     fn pass(&mut self, events: Vec<(bool, Type)>) -> Vec<(bool, Type)> {
-        if self.gear > 0 || self.gesture {
+        if self.gear > 0 || self.both.is_some() {
             self.waiting.clear();
             return Vec::new();
         }
@@ -217,9 +355,12 @@ impl Shifter {
     }
 }
 
-/// An upshift with the gas down: SCC then only says "override" and the pedal
-/// drives. Which of these can be felt, and gives the power back, is what the
+/// A paddle's upshift with the gas down: SCC then only says "override" and the
+/// pedal drives. Which of these can be felt, and gives the power back, is what the
 /// first drives have to show. They take turns, from A at every start of the mode.
+/// In the first three (6e seg 8, 12-22) A cut 2.0 to 0.6 m/s2 and had 113 of 122 Nm
+/// back after 1.5 s, B cut 1.4 to 1.1, C 0.9 to -0.3 with 40 of 87 Nm back. D only
+/// makes A, which asks the car for nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     /// The held-paddle gap, then override again.
@@ -254,6 +395,8 @@ const TRIAL_CYCLES: u16 = 200;
 
 struct Trial {
     kind: Kind,
+    /// D made this shift. It is measured for the log; the letter is not shown.
+    gearbox: bool,
     /// Cycles since the press, and cycles with a request.
     cycles: u16,
     asked: u16,
@@ -362,8 +505,9 @@ impl Trial {
 
     fn report(&self) -> String {
         format!(
-            "trial={:?} {} accel={:+.2} low={:+.2} later={:+.2} torque={}/{}/{} asked={} end={}",
+            "trial={:?}{} {} accel={:+.2} low={:+.2} later={:+.2} torque={}/{}/{} asked={} end={}",
             self.kind,
+            if self.gearbox { " D" } else { "" },
             self.note,
             self.accel,
             self.low.0,
@@ -391,9 +535,13 @@ pub struct VirtualShift {
     on: bool,
     refresh: u8,
     shifter: Shifter,
+    gearbox: Gearbox,
+    range: u8,
     wheel: Wheel,
     /// The held-paddle gap applies to the press at hand.
     gap: bool,
+    /// The gap is D's own: no paddle is down.
+    own_gap: bool,
     /// The revs shown in the last cycle, how far they are still away from those of
     /// the gear, and for how many cycles.
     rpm: f64,
@@ -406,7 +554,7 @@ pub struct VirtualShift {
     redline: bool,
     next: Kind,
     trial: Option<Trial>,
-    logged: u8,
+    logged: (u8, bool),
 }
 
 impl VirtualShift {
@@ -419,6 +567,8 @@ impl VirtualShift {
             on: false,
             refresh: 0,
             shifter: Shifter::new(),
+            gearbox: Gearbox::default(),
+            range: 1,
             wheel: Wheel {
                 bus: config.bus.ecan,
                 counter: None,
@@ -427,6 +577,7 @@ impl VirtualShift {
                 torque: 0,
             },
             gap: true,
+            own_gap: false,
             rpm: 0.,
             away: (0., 0),
             free: false,
@@ -435,7 +586,7 @@ impl VirtualShift {
             redline: false,
             next: Kind::A,
             trial: None,
-            logged: 0,
+            logged: (0, false),
         }
     }
 
@@ -453,7 +604,7 @@ impl VirtualShift {
     /// Deceleration (m/s2, positive) openpilot adds with the foot off.
     pub fn engine_brake(&self) -> Option<f64> {
         self.active()
-            .then(|| engine::brake(self.kph, self.shifter.gear))
+            .then(|| self.gearbox.brake(self.kph, self.shifter.gear))
     }
 
     pub fn observe(&mut self, packets: &[Packet]) {
@@ -474,7 +625,7 @@ impl VirtualShift {
             let revs = self.rpm.max(engine::IDLE);
             return revs + ((engine::free_rpm(gas) - revs) * 0.1).clamp(-FALL, RISE);
         }
-        let target = engine::rpm(self.kph, gear, gas);
+        let target = self.gearbox.rpm(self.kph, gear, gas);
         if before == 0 {
             self.away = (0., 0);
         } else if gear != before || engages {
@@ -486,7 +637,7 @@ impl VirtualShift {
     }
 
     fn orders(&mut self, i: &Situation<'_>) -> Orders {
-        let revs = engine::wheel_rpm(self.kph, self.shifter.gear);
+        let revs = self.gearbox.wheel_rpm(self.kph, self.shifter.gear);
         self.engaged = i.engaged;
         self.redline = self.active()
             && i.engaged
@@ -509,6 +660,13 @@ fn shown_kph(cs: car_state::Reader<'_>) -> f64 {
     f64::from(cs.get_v_ego()) * 3.6 / if ratio > 0.5 { ratio } else { 1. }
 }
 
+/// `VirtualShiftGears`; without one, or with a wrong one, the Avante N's.
+fn gearbox(settings: &Params) -> Result<Gearbox, Error> {
+    let text = settings.get("VirtualShiftGears")?.unwrap_or_default();
+    let gears = std::str::from_utf8(&text).ok().and_then(Gears::parse);
+    Ok(gears.as_ref().map(Gearbox::new).unwrap_or_default())
+}
+
 fn log(state: &mut State, message: &str) {
     state.inputs.diagnostics.logs.push(crate::core::VehicleLog {
         level: crate::query::DiagnosticLevel::Info,
@@ -526,10 +684,21 @@ pub fn update(
     if !state.virtual_shift.supported {
         return Ok(events);
     }
-    if state.virtual_shift.refresh == 0 {
-        state.virtual_shift.on = setting_int(&state.settings, "VirtualShiftTest")? > 0;
-    }
     let shift = &mut state.virtual_shift;
+    if shift.refresh == 0 {
+        shift.on = setting_int(&state.settings, "VirtualShiftTest")? > 0;
+        if shift.on {
+            shift.gearbox = gearbox(&state.settings)?;
+        }
+    }
+    // Five times a second: the gap button changes it (`carrot_command`).
+    if shift.on && shift.refresh % 20 == 0 {
+        let text = state.settings.get("VirtualShiftRange")?.unwrap_or_default();
+        let range = std::str::from_utf8(&text)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        shift.range = range.map_or(1, |range: u8| range.min(2));
+    }
     shift.refresh = (shift.refresh + 1) % 100;
     if !shift.on && shift.shifter.idle() {
         // Exactly as without this module, apart from the paddles' memory.
@@ -543,36 +712,58 @@ pub fn update(
     let free = matches!(lever, GearShifter::Park | GearShifter::Neutral);
     shift.kph = kph;
     let before = shift.shifter.gear;
-    let press = shift.shifter.update(&Sample {
+    let foot = cs.get_gas_pressed();
+    let sample = Sample {
         left: shift.wheel.left,
         right: shift.wheel.right,
         on: shift.on,
+        free,
         kph,
-    });
+        gas: if foot { gas } else { 0. },
+        range: shift.range,
+    };
+    let press = shift.shifter.update(&sample, &shift.gearbox);
     let gear = shift.shifter.gear;
-    shift.rpm = shift.revs(before, press != Press::None, free, gas);
+    let auto = gear > 0 && shift.shifter.who == Who::Gearbox;
+    let felt = matches!(press, Press::Up | Press::Down | Press::Climb);
+    shift.rpm = shift.revs(before, felt, free, gas);
     let rpm = shift.rpm;
     // Each press decides for itself. One that is not the driver's (`Wheel`) shifts
     // nothing and opens the gap as it always did.
     shift.gap |= state.paddle_hold == 0;
+    shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
+    if shift.own_gap && !foot {
+        // Off the pedal the cruise may have to brake at once.
+        state.paddle_hold = 0;
+    }
     let mut report = None;
     match press {
         Press::None => {}
         Press::Refused => shift.gap = false,
+        Press::Back => {
+            // Its trial was none, and that way still has its turn.
+            if let Some(trial) = shift.trial.take_if(|trial| trial.cycles <= TOGETHER) {
+                shift.next = trial.kind;
+            }
+        }
         Press::Both => {
             shift.gap = true;
             shift.next = Kind::A;
             report = shift.trial.take();
         }
-        Press::Up | Press::Down => {
+        Press::Tap | Press::Drop => report = shift.trial.take(),
+        Press::Up | Press::Down | Press::Climb => {
             shift.gap = true;
             report = shift.trial.take();
-            if press == Press::Up && shift.engaged && cs.get_gas_pressed() {
+            let climb = press == Press::Climb;
+            if (climb || press == Press::Up) && shift.engaged && foot {
+                let kind = if climb { Kind::A } else { shift.next };
                 let accel = f64::from(cs.get_a_ego());
                 let torque = shift.wheel.torque;
-                shift.gap = shift.next != Kind::C;
+                shift.gap = kind != Kind::C;
                 shift.trial = Some(Trial {
-                    kind: shift.next,
+                    kind,
+                    gearbox: climb,
                     cycles: 0,
                     asked: 0,
                     end: None,
@@ -583,7 +774,13 @@ pub fn update(
                     later: (accel, torque),
                     torque,
                 });
-                shift.next = shift.next.next();
+                if climb {
+                    // With the foot down SCC only overrides: no braking is lost.
+                    state.paddle_hold = state.paddle_hold.max(GAP);
+                    shift.own_gap = true;
+                } else {
+                    shift.next = kind.next();
+                }
             }
         }
     }
@@ -595,19 +792,24 @@ pub fn update(
     {
         report = shift.trial.take();
     }
-    let letter = shift.trial.as_ref().map_or(0, |trial| trial.letter() as u8);
+    let letter = match &shift.trial {
+        Some(trial) if !trial.gearbox => trial.letter() as u8,
+        _ => 0,
+    };
     let (paddles, mut events): (Vec<_>, Vec<_>) = events
         .into_iter()
         .partition(|(_, kind)| matches!(kind, Type::PaddleLeft | Type::PaddleRight));
     events.extend(shift.shifter.pass(paddles));
-    let changed = gear != shift.logged;
-    shift.logged = gear;
-    let engaged = shift.engaged;
+    let changed = (gear, auto) != shift.logged;
+    shift.logged = (gear, auto);
+    let (engaged, range) = (shift.engaged, shift.range);
     if changed {
         let gas = gas * 100.;
         log(
             state,
-            &format!("gear={gear} rpm={rpm:.0} kph={kph:.1} gas={gas:.0} engaged={engaged}"),
+            &format!(
+                "gear={gear} rpm={rpm:.0} kph={kph:.1} gas={gas:.0} engaged={engaged} auto={auto} range={range}"
+            ),
         );
     }
     if let Some(trial) = report {
@@ -616,6 +818,8 @@ pub fn update(
     ret.set_virtual_gear(gear);
     ret.set_virtual_rpm(float32(rpm)?);
     ret.set_virtual_shift_trial(letter);
+    ret.set_virtual_shift_auto(auto);
+    ret.set_virtual_shift_range(range);
     Ok(events)
 }
 

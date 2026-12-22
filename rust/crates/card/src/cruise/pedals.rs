@@ -20,6 +20,9 @@ impl CancelTimer {
     }
 }
 
+/// The engine mode's cruise comes back from this speed on (km/h, as shown).
+const ENGINE_RETURN_KPH: f64 = 20.;
+
 impl CruiseCarrot {
     pub(super) fn control(
         &mut self,
@@ -63,6 +66,40 @@ impl CruiseCarrot {
             self.add_log(reason);
         }
     }
+    /// In the engine mode (`VirtualShiftTest`) a shift is felt only with the cruise
+    /// on, so one that a brake ended comes back by itself once the car rolls again
+    /// in D. There it cannot speed the car up: above 10 km/h the mode never pushes
+    /// (`HyundaiJerk::check_cruise`). Cancel, an error, or a cruise that was never on
+    /// in the mode: it stays off. True in the cycle that asks for it.
+    pub(super) fn engine_cruise_returns(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        enabled: bool,
+    ) -> Result<bool, Error> {
+        let ended = std::mem::replace(&mut self.s.engine_cruise, enabled) && !enabled;
+        if !self.s.engine_mode || enabled || self.s._cruise_cancel_state {
+            self.s.engine_return = false;
+        } else if ended {
+            self.s.engine_return = self.s._brake_pressed_count > -30;
+        }
+        let rolls = self.s.v_ego_kph_set >= ENGINE_RETURN_KPH
+            && !cs.get_brake_pressed()
+            && !cs.get_parking_brake()
+            && cs.get_gear_shifter()? == car_state::GearShifter::Drive;
+        // Twice a second: engaging needs a rising edge.
+        let asks = self.s.engine_return && rolls && self.s.frame.is_multiple_of(50);
+        if asks {
+            self.control(
+                1,
+                CancelTimer::Bypass,
+                "Cruise on (virtual gears)",
+                false,
+                true,
+            );
+        }
+        Ok(asks)
+    }
+
     pub(super) fn prepare_brake_gas(&mut self, cs: car_state::Reader<'_>) -> Result<(), Error> {
         if cs.get_gas_pressed() {
             let start = self.s._gas_pressed_count <= 0;
@@ -674,6 +711,69 @@ pub(super) mod tests {
                     .unwrap();
                 assert_eq!(c.s.v_cruise_kph.value, expected, "{kph} {index}");
             }
+        }
+    }
+
+    #[test]
+    fn the_engine_modes_cruise_comes_back_after_a_brake_and_only_then() {
+        use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
+        use openpilot_messaging::state::State;
+
+        for (case, expected) in [
+            ("brake", true),
+            ("cancel", false),
+            ("error", false),
+            ("never on", false),
+            ("mode off", false),
+            ("slow", false),
+            ("neutral", false),
+            ("still braking", false),
+        ] {
+            let mut c = cruise();
+            c.s._cruise_available = true;
+            c.s.cruise_state_available_last = true;
+            c.s.v_cruise_kph = Number::float(100.);
+            let mut sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.reborrow().init_cruise_state().set_available(true);
+            let mut asked = 0;
+            for index in 0..400 {
+                // On for 1 s, a brake of 1 s that ends it 0.05 s later, then rolling.
+                let on = index < 105 && case != "never on";
+                let braking = (100..200).contains(&index) || case == "still braking" && index > 99;
+                let kph = if case == "slow" { 15. } else { 50. };
+                cs.set_v_ego(kph / 3.6);
+                cs.set_v_ego_cluster(kph / 3.6);
+                cs.set_virtual_gear(u8::from(case != "mode off") * 3);
+                cs.set_brake_pressed(braking && case != "error");
+                cs.set_gear_shifter(if case == "neutral" && index > 99 {
+                    car_state::GearShifter::Neutral
+                } else {
+                    car_state::GearShifter::Drive
+                });
+                let now = 10. + f64::from(index) * 0.01;
+                let mut control = capnp::message::Builder::new_default();
+                let mut event = control.init_root::<event::Builder<'_>>();
+                event.set_valid(true);
+                let mut cc = event.init_car_control();
+                cc.set_enabled(on);
+                cc.set_long_active(on);
+                sm.update(now, &[capnp::serialize::write_message_to_words(&control)])
+                    .unwrap();
+                c.s._cruise_cancel_state = case == "cancel" && index > 150;
+                c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                    .unwrap();
+                if c.s._activate_cruise > 0 {
+                    assert!(index >= 200, "{case} {index}: not under the brake");
+                    assert_eq!(c.s.v_cruise_kph.value, 50., "at the present speed");
+                    asked += 1;
+                }
+            }
+            assert_eq!(asked > 0, expected, "{case}");
+            // A request a cycle, twice a second, until the cruise is on.
+            assert!(!expected || asked == 4, "{asked}");
         }
     }
 

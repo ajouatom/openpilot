@@ -634,6 +634,12 @@ impl CruiseCarrot {
                     speed = button_speed;
                     self.s._v_cruise_kph_at_brake = Number::int(0.);
                 }
+                Button::GapAdjustCruise if self.s.engine_mode => {
+                    // The virtual gears are on: held, the button changes the revs
+                    // that their D uses, and leaves carrot's driving mode alone.
+                    let value = (self.int("VirtualShiftRange")? + 1).rem_euclid(3);
+                    self.put("VirtualShiftRange", value.to_string());
+                }
                 Button::GapAdjustCruise => {
                     let value = self.int("MyDrivingMode")?.rem_euclid(4) + 1;
                     self.put("MyDrivingMode", value.to_string());
@@ -942,6 +948,42 @@ mod tests {
                 )],
                 "{long} {requested} {pcm_gap} {current}"
             );
+        }
+    }
+
+    #[test]
+    fn the_held_gap_button_changes_the_mode_that_is_in_use() {
+        for (engine_mode, key, values) in [
+            (false, "MyDrivingMode", ["3", "4", "1"]),
+            (true, "VirtualShiftRange", ["1", "2", "0"]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            params.put(key, values[0].as_bytes()).unwrap();
+            let mut c = super::CruiseCarrot {
+                params,
+                openpilot_longitudinal: true,
+                ..super::super::pedals::tests::cruise()
+            };
+            c.s.engine_mode = engine_mode;
+            for next in &values[1..] {
+                for (cycle, pressed) in (0..200).map(|cycle| (cycle, cycle < 150)) {
+                    let mut message = capnp::message::Builder::new_default();
+                    let mut cs = message.init_root::<super::car_state::Builder<'_>>();
+                    if cycle == 0 || cycle == 150 {
+                        let mut event = cs.reborrow().init_button_events(1).get(0);
+                        event.set_type(Button::GapAdjustCruise);
+                        event.set_pressed(pressed);
+                    }
+                    let cs = message
+                        .get_root_as_reader::<super::car_state::Reader<'_>>()
+                        .unwrap();
+                    c.update_buttons(cs, true, Number::int(80.), 1.).unwrap();
+                }
+                let written = c.take_param_writes();
+                assert_eq!(written, [(key.to_owned(), next.as_bytes().to_vec())]);
+                c.params.put(key, next.as_bytes()).unwrap();
+            }
         }
     }
 }

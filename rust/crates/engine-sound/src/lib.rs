@@ -5,6 +5,7 @@
 //! its exhaust bank. What tells a V8 from a four is only which bank gets which
 //! pulse, how long the pipes are and how much the muffler lets through (`Spec`).
 mod demo;
+pub mod gears;
 mod spec;
 #[cfg(test)]
 mod tests;

@@ -2368,6 +2368,7 @@ dependencies = [
  "openpilot-cereal",
  "openpilot-control-policy",
  "openpilot-desire",
+ "openpilot-engine-sound",
  "openpilot-logging",
  "openpilot-managed-entry",
  "openpilot-messaging",

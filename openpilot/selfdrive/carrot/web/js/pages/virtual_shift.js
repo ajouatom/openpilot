@@ -4,30 +4,39 @@
   const WORDS = {
     ko: {
       title: "가상 변속 모드(시험중)", close: "닫기", enable: "켜기",
-      how: "양쪽 패들을 동시에 누르면 시작, 한 번 더 누르면 끝. P·N단에서 페달을 밟으면 공회전 RPM이 올라감.",
+      how: "양쪽 패들을 0.5초 누르면 켜지고, 다시 0.5초 누르면 꺼짐. 켜지면 D(자동)로 시작. 양쪽을 짧게 누르면 자동과 수동이 바뀜. P·N단에서는 페달로 공회전 RPM이 오름.",
       caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 계기판에 패들 경고가 뜰 수 있음.",
       sound: "엔진 소리", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
+      range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,100~4,500", "일반 1,300~6,000", "스포츠 2,200~6,600"],
+      gears: "기어비", gear: (n) => `${n}단`, finals: ["종감속 1·2·5·6단", "종감속 3·4·7·8단"], gearsHow: "없는 단은 0. 종감속이 하나인 차는 두 칸에 같은 값.", save: "저장", standard: "아반떼 N 값으로",
+      gearsBad: "저장 안 됨. 위 단으로 갈수록 기어비×종감속이 작아져야 하고, 2단 이상이어야 합니다.",
       car: "차 블루투스", carNone: "연결할 차를 고르지 않음", connected: "연결됨", connecting: "연결 중", offline: "연결 안 됨",
       errors: { radio: "블루투스를 켜지 못함", unpaired: "페어링이 지워짐. 다시 연결하세요", silent: "차가 응답하지 않음", refused: "차가 연결을 거절함", format: "차가 받는 소리 형식이 없음", lost: "차가 연결을 끊음", paused: "차가 소리를 멈춤. 차 오디오를 블루투스로 바꾸세요", off: "블루투스가 꺼져 있음", gone: "블루투스가 다시 시작됨" },
       connect: "차 블루투스 연결", unuse: "사용 안 함", refused: "정차하고 크루즈를 해제한 뒤 다시 누르세요.",
     },
     en: {
       title: "Virtual gear shift (testing)", close: "Close", enable: "On",
-      how: "Press both paddles together to start and once more to end. In P and N the pedal revs the engine.",
+      how: "Hold both paddles for 0.5 s to start, and again to end. It starts in D (automatic). Tap both to change between automatic and manual. In P and N the pedal revs the engine.",
       caution: "Test feature. The car jolts for a moment on a shift, and the cluster may show a paddle warning.",
       sound: "Engine sound", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
+      range: "Rev range", rangeHow: "The revs that D uses. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,100-4,500", "Normal 1,300-6,000", "Sport 2,200-6,600"],
+      gears: "Gear ratios", gear: (n) => `Gear ${n}`, finals: ["Final drive 1·2·5·6", "Final drive 3·4·7·8"], gearsHow: "0 for gears the car does not have. With one final drive, enter it twice.", save: "Save", standard: "Back to Avante N",
+      gearsBad: "Not saved. Ratio times final drive must get smaller with every gear, and there must be at least 2 gears.",
       car: "Car Bluetooth", carNone: "No car selected", connected: "Connected", connecting: "Connecting", offline: "Not connected",
       errors: { radio: "Bluetooth did not start", unpaired: "Not paired any more. Connect the car again", silent: "The car does not answer", refused: "The car refused the connection", format: "The car takes none of the sound formats", lost: "The car ended the connection", paused: "The car stopped the sound. Switch the car audio to Bluetooth", off: "Bluetooth is off", gone: "Bluetooth was restarted" },
       connect: "Connect the car", unuse: "Not used", refused: "Stop, switch cruise off and press again.",
     },
     zh: {
       title: "虚拟换挡模式(测试中)", close: "关闭", enable: "开启",
-      how: "同时按下左右拨片开始，再按一次结束。在 P、N 挡踩加速踏板可提高怠速转速。",
+      how: "同时按住左右拨片 0.5 秒开启，再按住 0.5 秒关闭。开启后为 D(自动)。短按左右拨片可切换自动与手动。在 P、N 挡踩踏板可提高怠速转速。",
       caution: "测试功能。换挡时车辆会瞬间顿挫，仪表可能出现拨片警告。",
       sound: "发动机声音", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
+      range: "转速范围", rangeHow: "D 使用的转速。模式中长按车距按钮也可切换。", ranges: ["经济 1,100~4,500", "普通 1,300~6,000", "运动 2,200~6,600"],
+      gears: "齿比", gear: (n) => `${n} 挡`, finals: ["主减速比 1·2·5·6 挡", "主减速比 3·4·7·8 挡"], gearsHow: "没有的挡位填 0。只有一个主减速比时两格填相同数值。", save: "保存", standard: "恢复 Avante N",
+      gearsBad: "未保存。齿比×主减速比必须逐挡减小，且至少有 2 个挡位。",
       car: "车载蓝牙", carNone: "未选择车辆", connected: "已连接", connecting: "连接中", offline: "未连接",
       errors: { radio: "蓝牙未能启动", unpaired: "配对已失效，请重新连接车辆", silent: "车辆没有响应", refused: "车辆拒绝了连接", format: "车辆不支持可用的音频格式", lost: "车辆断开了连接", paused: "车辆停止了播放，请将车内音频切换为蓝牙", off: "蓝牙已关闭", gone: "蓝牙已重新启动" },
       connect: "连接车载蓝牙", unuse: "不使用", refused: "请停车并退出巡航后重试。",
@@ -39,7 +48,7 @@
   const part = (id) => dialog.querySelector(`[data-shift="${id}"]`);
   const region = (id, tag, cls) => { const e = el(tag, null, cls); e.dataset.shift = id; return e; };
   const btn = (label, onclick) => { const b = el("button", label, "btn"); b.type = "button"; b.onclick = onclick; return b; };
-  let dialog, timer, state = null, busy = false;
+  let dialog, timer, state = null, busy = false, edited = false;
 
   async function api(path, payload) {
     const response = await fetch(path, payload ? {
@@ -88,6 +97,26 @@
     change("output", { output });
   }
 
+  const gearFields = () => Array.from({ length: 10 }, (_, index) => part(`gear${index}`));
+  // What is typed stays until it is saved or taken back.
+  function saveGears(text) {
+    run(async () => {
+      try { await api("/api/virtual-shift/gears", { gears: text }); }
+      catch (error) { throw error.message.includes("invalid gears") ? new Error(t("gearsBad")) : error; }
+      edited = false;
+    });
+  }
+
+  function gearTable() {
+    const table = el("div", null, "shift-gears");
+    for (let index = 0; index < 10; index += 1) {
+      const cell = el("label", null, index < 8 ? "" : "shift-final"), field = region(`gear${index}`, "input");
+      Object.assign(field, { type: "number", min: "0", step: "0.001", inputMode: "decimal", oninput: () => { edited = true; } });
+      cell.append(el("span", index < 8 ? t("gear")(index + 1) : t("finals")[index - 8]), field); table.append(cell);
+    }
+    return table;
+  }
+
   function carLine({ address, name, state: link, error }) {
     if (!address) return t("carNone");
     const words = { connected: "connected", playing: "connected", connecting: "connecting" };
@@ -100,6 +129,8 @@
     part("enable").checked = state.enabled;
     for (const input of dialog.querySelectorAll('input[name="shift-sound"]')) input.checked = Number(input.value) === state.sound;
     for (const input of dialog.querySelectorAll('input[name="shift-output"]')) input.checked = Number(input.value) === state.output;
+    for (const input of dialog.querySelectorAll('input[name="shift-range"]')) input.checked = Number(input.value) === state.range;
+    if (!edited) [...state.gears.ratios, ...state.gears.finals].forEach((value, index) => { gearFields()[index].value = String(value); });
     for (const listen of dialog.querySelectorAll("[data-listen]")) {
       const playing = Number(listen.dataset.listen) === state.preview;
       listen.textContent = t(playing ? "stop" : "listen");
@@ -119,7 +150,7 @@
 
   function open() {
     if (dialog?.open) return;
-    dialog?.remove(); state = null; busy = false;
+    dialog?.remove(); state = null; busy = edited = false;
     dialog = el("dialog", null, "carrot-shift-dialog");
     dialog.setAttribute("aria-label", t("title"));
     const head = el("div", null, "shift-row");
@@ -133,11 +164,17 @@
     sounds.setAttribute("role", "radiogroup"); sounds.setAttribute("aria-label", t("sound"));
     outputs.setAttribute("role", "radiogroup"); outputs.setAttribute("aria-label", t("output"));
     outputs.append(choice("output", 0, t("comma"), () => pickOutput(0)), choice("output", 1, t("carSpeaker"), () => pickOutput(1)));
+    const ranges = el("div"); ranges.setAttribute("role", "radiogroup"); ranges.setAttribute("aria-label", t("range"));
+    ranges.append(...t("ranges").map((label, range) => choice("range", range, label, () => change("range", { range }))));
+    const gearRow = el("div", null, "shift-row"), save = btn(t("save"), () => saveGears(gearFields().map((field) => field.value || "0").join(",")));
+    const standard = btn(t("standard"), () => saveGears("")); save.dataset.shift = "save"; standard.dataset.shift = "standard";
+    gearRow.append(save, standard);
     const car = region("car", "p"); car.setAttribute("role", "status");
     const connect = btn(t("connect"), () => CarrotBluetooth.openCar()); connect.dataset.shift = "connect";
     const unuse = btn(t("unuse"), () => run(() => api("/api/bluetooth/car-forget", {}))); unuse.dataset.shift = "unuse"; unuse.hidden = true;
     carRow.append(connect, unuse);
     dialog.append(head, error, toggle, el("p", t("how"), "shift-note"), el("p", t("caution"), "shift-note shift-caution"),
+      el("h3", t("range")), ranges, el("p", t("rangeHow"), "shift-note"), el("h3", t("gears")), gearTable(), el("p", t("gearsHow"), "shift-note"), gearRow,
       el("h3", t("sound")), sounds, parked, el("h3", t("output")), outputs, el("h3", t("car")), car, carRow);
     dialog.addEventListener("close", () => clearTimeout(timer));
     document.body.append(dialog); dialog.showModal();

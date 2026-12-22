@@ -45,6 +45,11 @@ pub(super) struct Reading {
     pub gear: u8,
     /// P, R or N. Empty in D.
     pub lever: &'static str,
+    /// The gearbox shifts by itself: D1, D2 and so on. Else the paddles' gear and
+    /// the ones next to it.
+    pub auto: bool,
+    /// Revs that D uses: 0 eco, 1 normal, 2 sport.
+    pub range: u8,
     pub rpm: f32,
     /// Trial of the last upshift with the gas down: 1 A, 2 B, 3 C, 0 none.
     pub trial: u8,
@@ -72,12 +77,19 @@ const GEAR: Sheet = Sheet {
     glyphs: "12345678",
     advance: &[63.8, 81.6, 85.5, 88.2, 84.1, 86.1, 77.1, 86.5],
 };
-/// The lever when it is not in D, as large as the gear.
+/// The lever, as large as the gear.
 const LEVER: Sheet = Sheet {
-    origin: [550., 156.],
+    origin: [0., 198.],
     cell: [122., 106.],
-    glyphs: "PRN",
-    advance: &[83.4, 84.6, 93.2],
+    glyphs: "PRND",
+    advance: &[83.4, 84.6, 93.2, 93.4],
+};
+/// e is "ECO", n "NORMAL" and s "SPORT".
+const RANGE: Sheet = Sheet {
+    origin: [488., 198.],
+    cell: [118., 24.],
+    glyphs: "ens",
+    advance: &[51.9, 107.0, 82.8],
 };
 /// The gears next to it and the letter of the trial.
 const NEXT: Sheet = Sheet {
@@ -114,11 +126,15 @@ struct Glyph {
 }
 
 impl Sheet {
+    fn width(&self, text: &str) -> f32 {
+        let found = text.chars().filter_map(|glyph| self.glyphs.find(glyph));
+        found.map(|index| self.advance[index]).sum()
+    }
+
     /// Where the glyphs of `text` go, centred on `x`, `y`.
     fn lay(&self, text: &str, [x, y]: [f32; 2], scale: f32) -> Vec<Glyph> {
         let found = || text.chars().filter_map(|glyph| self.glyphs.find(glyph));
-        let width: f32 = found().map(|index| self.advance[index]).sum();
-        let mut left = x - width * scale * 0.5;
+        let mut left = x - self.width(text) * scale * 0.5;
         let [cell, height] = self.cell;
         found()
             .map(|index| {
@@ -162,6 +178,13 @@ fn light(revs: f32, near: u8, flash: bool) -> (u32, bool) {
     } else {
         (color(150, 176, 160, 150), false)
     }
+}
+
+/// x of the letter and of the number of "D3".
+fn d_gear(gear: u8) -> [f32; 2] {
+    let (letter, number) = (LEVER.width("D"), GEAR.width(&gear.to_string()));
+    let left = 372. - (letter + number) * 0.5;
+    [left + letter * 0.5, left + letter + number * 0.5]
 }
 
 pub(super) struct Engine {
@@ -238,8 +261,20 @@ impl Engine {
             1.,
             UNIT_INK,
         )?;
-        if reading.lever.is_empty() {
-            let gear = reading.gear;
+        let (word, ink) = match reading.range {
+            0 => ("e", GREEN),
+            1 => ("n", SOFT),
+            _ => ("s", ORANGE),
+        };
+        text(&RANGE, word, [196., 222.], 1., fade(ink))?;
+        let gear = reading.gear;
+        if !reading.lever.is_empty() {
+            text(&LEVER, reading.lever, [388., 172.], 1., fade(WHITE))?;
+        } else if reading.auto {
+            let [letter, number] = d_gear(gear);
+            text(&LEVER, "D", [letter, 172.], 1., fade(WHITE))?;
+            text(&GEAR, &gear.to_string(), [number, 172.], 1., fade(WHITE))?;
+        } else {
             // Gear 0 and 9 are in no sheet: nothing is drawn beside 1 and 8.
             for (gear, x) in [
                 (gear.saturating_sub(1), 322.),
@@ -248,8 +283,6 @@ impl Engine {
                 text(&NEXT, &gear.to_string(), [x, 190.], 1., fade(SOFT))?;
             }
             text(&GEAR, &gear.to_string(), [388., 172.], 1., fade(WHITE))?;
-        } else {
-            text(&LEVER, reading.lever, [388., 172.], 1., fade(WHITE))?;
         }
         let trial = ["", "A", "B", "C"].get(usize::from(reading.trial));
         text(&NEXT, trial.unwrap_or(&""), [322., 138.], 0.7, fade(YELLOW))
@@ -381,7 +414,7 @@ mod tests {
             "/../../../openpilot/selfdrive/assets/icons_mici/onroad/engine_digits.png"
         ));
         let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as f32;
-        for sheet in [&GEAR, &LEVER, &NEXT, &DIGITS, &SCALE, &UNIT] {
+        for sheet in [&GEAR, &LEVER, &RANGE, &NEXT, &DIGITS, &SCALE, &UNIT] {
             assert_eq!(sheet.glyphs.len(), sheet.advance.len());
             let count = sheet.advance.len() as f32;
             assert!(sheet.origin[0] + sheet.cell[0] * count <= side(16));
@@ -396,6 +429,14 @@ mod tests {
             let reach = (40.5 * 0.5 + 50. * LEAN * 0.5) * scale;
             assert!(first - reach >= 0. && last + reach <= SPEED, "{text} fits");
             assert!((first + last - 114.).abs() < 12., "{text} is centred");
+        }
+        // "D1" to "D8" between the speed and the OBD column, clear of the range.
+        for gear in 1..=8 {
+            let [letter, number] = d_gear(gear);
+            let (d, n) = (LEVER.width("D"), GEAR.width(&gear.to_string()));
+            assert!(letter - d * 0.5 >= 196. + RANGE.width("n") * 0.5);
+            assert!(number + n * 0.5 <= 488., "{gear}");
+            assert!((number - letter - (d + n) * 0.5).abs() < 0.01);
         }
         // One glyph sits exactly around the point; unknown ones are left out.
         let place = &GEAR.lay("3", [388., 172.], 1.)[0].place;

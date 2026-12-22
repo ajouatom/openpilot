@@ -3,10 +3,13 @@ use openpilot_can::Frame;
 
 mod whole_car;
 
-/// Paddles and speed for a number of cycles.
+/// Paddles, speed and pedal for a number of cycles.
 struct Drive {
     shifter: Shifter,
+    gearbox: Gearbox,
     kph: f64,
+    gas: f64,
+    range: u8,
     on: bool,
 }
 
@@ -14,69 +17,131 @@ impl Drive {
     fn at(kph: f64) -> Self {
         Self {
             shifter: Shifter::new(),
+            gearbox: Gearbox::default(),
             kph,
+            gas: 0.,
+            range: 1,
             on: true,
         }
     }
 
-    /// Holds the paddles and returns what the press edges did.
+    /// The mode on, in D.
+    fn auto(kph: f64) -> Self {
+        let mut car = Self::at(kph);
+        assert_eq!(car.hold(true, true, 60), [Press::Back, Press::Both]);
+        assert_eq!(car.hold(false, false, 40), []);
+        assert_eq!(car.shifter.who, Who::Gearbox);
+        car
+    }
+
+    /// The mode on, with the paddles.
+    fn manual(kph: f64) -> Self {
+        let mut car = Self::auto(kph);
+        assert_eq!(car.tap(true, true), [Press::Back, Press::Tap]);
+        car
+    }
+
+    /// Holds the paddles and returns what happened.
     fn hold(&mut self, left: bool, right: bool, cycles: u32) -> Vec<Press> {
+        let sample = Sample {
+            left,
+            right,
+            on: self.on,
+            free: false,
+            kph: self.kph,
+            gas: self.gas,
+            range: self.range,
+        };
         (0..cycles)
-            .map(|_| {
-                self.shifter.update(&Sample {
-                    left,
-                    right,
-                    on: self.on,
-                    kph: self.kph,
-                })
-            })
+            .map(|_| self.shifter.update(&sample, &self.gearbox))
             .filter(|press| *press != Press::None)
             .collect()
     }
 
+    /// Down for 0.1 s, and 0.4 s more.
     fn tap(&mut self, left: bool, right: bool) -> Vec<Press> {
-        let out = self.hold(left, right, 8);
-        assert_eq!(self.hold(false, false, 40), []);
+        let mut out = self.hold(left, right, 10);
+        out.extend(self.hold(false, false, 40));
         out
+    }
+
+    fn state(&self) -> (u8, Who) {
+        (self.shifter.gear, self.shifter.who)
     }
 }
 
 #[test]
-fn both_paddles_within_200_ms_switch_the_mode_on_and_off() {
-    for (gap, on) in [(0, true), (1, true), (20, true), (21, false), (60, false)] {
-        for left_first in [true, false] {
+fn both_paddles_held_for_half_a_second_switch_the_mode_on_and_off() {
+    for (cycles, on) in [
+        (10, false),
+        (34, false),
+        (49, false),
+        (50, true),
+        (300, true),
+    ] {
+        let mut car = Drive::at(60.);
+        let seen = car.hold(true, true, cycles);
+        assert_eq!(seen.contains(&Press::Both), on, "{cycles} cycles");
+        assert_eq!(car.hold(false, false, 40), []);
+        assert_eq!(car.shifter.gear, if on { 4 } else { 0 }, "{cycles} cycles");
+    }
+    // It counts from the second one, whichever that is.
+    for early in [1, 6, 20, 45] {
+        for left in [true, false] {
             let mut car = Drive::at(60.);
-            if gap == 0 {
-                car.hold(true, true, 5);
-            } else {
-                // The first paddle may be up again before the second goes down.
-                let held = gap.min(8);
-                car.hold(left_first, !left_first, held);
-                car.hold(false, false, gap - held);
-                car.hold(!left_first, left_first, 5);
-            }
-            assert_eq!(car.shifter.gear, if on { 4 } else { 0 }, "{gap} cycles");
+            assert_eq!(car.hold(left, !left, early), []);
+            assert_eq!(car.hold(true, true, 49), [Press::Back]);
+            assert_eq!(car.hold(true, true, 1), [Press::Both]);
+            assert_eq!(car.state(), (4, Who::Gearbox));
         }
     }
-    let mut car = Drive::at(60.);
-    for gear in [4, 0, 4] {
-        assert_eq!(car.tap(true, true), [Press::Both]);
-        assert_eq!(car.shifter.gear, gear);
+    let mut car = Drive::manual(60.);
+    for gear in [0, 4, 0] {
+        assert_eq!(car.hold(true, true, 60), [Press::Back, Press::Both]);
+        assert_eq!(car.hold(false, false, 40), []);
+        assert_eq!(car.state(), (gear, Who::Gearbox), "it always starts in D");
     }
 }
 
 #[test]
 fn one_long_or_interrupted_press_is_one_gesture() {
     let mut car = Drive::at(60.);
-    assert_eq!(car.hold(true, true, 300), [Press::Both]);
+    assert_eq!(car.hold(true, true, 60), [Press::Back, Press::Both]);
     // Held paddles drop out for up to 0.2 s.
     for _ in 0..5 {
         assert_eq!(car.hold(false, false, 19), []);
-        assert_eq!(car.hold(true, true, 3), []);
+        assert_eq!(car.hold(true, true, 60), []);
     }
     // Letting go one after the other is not a shift either.
     assert_eq!(car.hold(true, false, 50), []);
-    assert_eq!(car.shifter.gear, 4);
+    assert_eq!(car.hold(false, false, 50), []);
+    assert_eq!(car.state(), (4, Who::Gearbox));
+}
+
+#[test]
+fn tapping_both_changes_between_d_and_the_paddles() {
+    let mut car = Drive::auto(60.);
+    for who in [Who::Driver, Who::Gearbox, Who::Driver] {
+        assert_eq!(car.tap(true, true), [Press::Back, Press::Tap]);
+        assert_eq!(car.state(), (4, who));
+    }
+    // One paddle is always a little early, and its shift is taken back.
+    for early in 1..=20 {
+        for left in [true, false] {
+            let mut car = Drive::manual(60.);
+            let shift = if left { Press::Down } else { Press::Up };
+            assert_eq!(car.hold(left, !left, early), [shift]);
+            assert_eq!(car.hold(true, true, 8), [Press::Back]);
+            assert_eq!(car.shifter.gear, 4);
+            assert_eq!(car.hold(!left, left, 3), []);
+            assert_eq!(car.hold(false, false, 40), [Press::Tap]);
+            assert_eq!(car.state(), (4, Who::Gearbox), "{early}");
+        }
+    }
+    // Without the mode there is nothing to change.
+    let mut car = Drive::at(60.);
+    assert_eq!(car.tap(true, true), [Press::Back]);
+    assert_eq!(car.shifter.gear, 0);
 }
 
 #[test]
@@ -92,10 +157,9 @@ fn a_single_press_right_after_start_up_is_not_a_gesture() {
 fn it_needs_the_setting_and_never_comes_back_by_itself() {
     let mut car = Drive::at(60.);
     car.on = false;
-    car.tap(true, true);
+    car.hold(true, true, 60);
     assert_eq!(car.shifter.gear, 0);
-    let mut car = Drive::at(0.);
-    car.tap(true, true);
+    let mut car = Drive::auto(0.);
     assert_eq!(car.shifter.gear, 1, "at a standstill too");
     car.on = false;
     car.hold(false, false, 1);
@@ -107,8 +171,7 @@ fn it_needs_the_setting_and_never_comes_back_by_itself() {
 
 #[test]
 fn the_paddles_shift_once_a_press_and_refused_shifts_change_nothing() {
-    let mut car = Drive::at(60.);
-    car.tap(true, true);
+    let mut car = Drive::manual(60.);
     assert_eq!(car.hold(false, true, 100), [Press::Up], "however long");
     car.hold(false, false, 40);
     assert_eq!(car.shifter.gear, 5);
@@ -121,13 +184,27 @@ fn the_paddles_shift_once_a_press_and_refused_shifts_change_nothing() {
         assert_eq!(car.tap(false, true), [Press::Up]);
     }
     assert_eq!(car.tap(false, true), [Press::Refused], "949 rpm in eighth");
+    assert_eq!(car.state(), (7, Who::Driver));
+}
+
+/// The owner's four on 12-22 at 22:52: 0.10 to 0.12 s down, 0.06 to 0.12 s up.
+#[test]
+fn fast_taps_count_one_by_one() {
+    let mut car = Drive::manual(110.);
+    for _ in 0..4 {
+        car.tap(true, false);
+    }
+    assert_eq!(car.shifter.gear, 3);
+    for (down, up) in [(12, 12), (10, 10), (10, 6), (12, 40)] {
+        assert_eq!(car.hold(false, true, down), [Press::Up]);
+        assert_eq!(car.hold(false, false, up), []);
+    }
     assert_eq!(car.shifter.gear, 7);
 }
 
 #[test]
-fn it_shifts_down_with_the_speed_and_never_up() {
-    let mut car = Drive::at(100.);
-    car.tap(true, true);
+fn it_shifts_down_with_the_speed_and_the_paddles_gears_never_go_up() {
+    let mut car = Drive::manual(100.);
     for (kph, gear) in [
         (100., 7),
         (51., 7),
@@ -140,6 +217,112 @@ fn it_shifts_down_with_the_speed_and_never_up() {
         car.kph = kph;
         assert_eq!(car.hold(false, false, 40), []);
         assert_eq!(car.shifter.gear, gear, "{kph}");
+    }
+}
+
+/// Speeds at which D shifts up while the car gains 1.7 km/h a second.
+fn climbs(range: u8, gas: f64) -> Vec<f64> {
+    let mut car = Drive::auto(0.);
+    (car.range, car.gas) = (range, gas);
+    let mut out = Vec::new();
+    for step in 0..1500 {
+        car.kph = f64::from(step) * 0.1;
+        for press in car.hold(false, false, 6) {
+            assert_eq!(press, Press::Climb, "{} km/h", car.kph);
+            out.push(car.kph.round());
+        }
+    }
+    out
+}
+
+#[test]
+fn d_shifts_up_with_the_speed_the_pedal_and_the_range() {
+    // 15% of the pedal, as in traffic: at 2388, 3075 and 4325 rpm.
+    assert_eq!(climbs(0, 0.15), [20., 33., 49., 65., 81., 98., 120.]);
+    assert_eq!(climbs(1, 0.15), [26., 43., 62., 84., 105., 126.]);
+    assert_eq!(climbs(2, 0.15), [37., 60., 88., 118., 147.]);
+    // Floored: 4500, 6000 and 6600 rpm.
+    assert_eq!(climbs(0, 0.9), [38., 63., 91., 123.]);
+    assert_eq!(climbs(1, 0.9), [51., 84., 122.]);
+    assert_eq!(climbs(2, 0.9), [56., 92., 134.]);
+}
+
+#[test]
+fn a_push_of_the_pedal_shifts_down_and_letting_go_does_not_shift_up() {
+    let mut car = Drive::auto(60.);
+    car.gas = 0.1;
+    car.hold(false, false, 200);
+    assert_eq!(car.shifter.gear, 4);
+    car.gas = 1.;
+    assert_eq!(car.hold(false, false, 60), [Press::Drop, Press::Drop]);
+    assert_eq!(car.shifter.gear, 2, "4308 rpm");
+    // Off the pedal the engine brakes in this gear until it turns too slowly.
+    car.gas = 0.;
+    assert_eq!(car.hold(false, false, 1000), []);
+    car.kph = 20.;
+    assert_eq!(car.hold(false, false, 1), []);
+    car.kph = 18.;
+    assert_eq!(car.hold(false, false, 60), [Press::Drop], "1292 rpm");
+    // Downhill it does shift up at the redline.
+    car.kph = 57.;
+    assert_eq!(car.hold(false, false, 60), [Press::Climb]);
+    // And with a light foot, step by step.
+    car.kph = 60.;
+    car.gas = 0.1;
+    assert_eq!(car.hold(false, false, 150), [Press::Climb, Press::Climb]);
+    assert_eq!(car.shifter.gear, 4);
+}
+
+#[test]
+fn a_paddle_in_d_borrows_the_gearbox() {
+    let mut car = Drive::auto(60.);
+    assert_eq!(car.tap(false, true), [Press::Up]);
+    car.gas = 1.;
+    assert_eq!(car.hold(false, false, 900), [], "no kick-down");
+    assert_eq!(car.tap(false, true), [Press::Up]);
+    assert_eq!(car.hold(false, false, 940), []);
+    assert_eq!(car.shifter.gear, 6);
+    assert_eq!(car.hold(false, false, 60)[0], Press::Drop, "10 s later");
+    assert_eq!(car.shifter.who, Who::Gearbox);
+    // Standing it is D at once.
+    let mut car = Drive::auto(60.);
+    car.tap(true, false);
+    assert_ne!(car.shifter.who, Who::Gearbox);
+    car.kph = 0.;
+    car.hold(false, false, 1);
+    assert_eq!(car.shifter.who, Who::Gearbox);
+    // The paddles keep it there if both were tapped.
+    let mut car = Drive::manual(60.);
+    car.hold(false, false, 3000);
+    car.kph = 0.;
+    car.hold(false, false, 100);
+    assert_eq!(car.state(), (1, Who::Driver));
+}
+
+#[test]
+fn no_gearbox_makes_d_hunt() {
+    for text in [
+        "3.714,2.261,2.174,1.621,0.927,0.767,0.878,0.698,3.8,2.714",
+        "3.6,2.1,1.4,1.0,0.8,0.6,0,0,3.9,3.9",
+        "3.0,1.0,0,0,0,0,0,0,3.5,3.5",
+        "2.0,1.9,1.8,1.7,1.6,1.5,1.4,1.3,4.0,4.0",
+    ] {
+        let gearbox = Gearbox::new(&Gears::parse(text).unwrap());
+        for case in 0..3 * 11 * 500 {
+            let (range, pedal, kph) = (case % 3, case / 3 % 11, case / 33);
+            let (pedal, kph) = (f64::from(pedal) * 0.1, f64::from(kph) * 0.5);
+            let step = |gear| {
+                let gear = gearbox.automatic(kph, gear, pedal, true, range as u8);
+                gear - u8::from(gearbox.lugs(kph, gear))
+            };
+            for gear in 1..=text.split(',').take(8).filter(|r| *r != "0").count() as u8 {
+                let (first, then) = (step(gear), step(step(gear)));
+                assert!(
+                    first == gear || first > gear && then >= first || first < gear && then <= first,
+                    "{text}: {kph} km/h, pedal {pedal}, range {range}: {gear} {first} {then}"
+                );
+            }
+        }
     }
 }
 
@@ -178,16 +361,18 @@ fn paddle_mode_sees_single_presses_later_and_the_engine_mode_never() {
     let held = passed(&[(10, false, true), (100, false, false)], 200);
     assert_eq!(held[0], (30, true, Type::PaddleRight));
     assert_eq!(held[1], (120, false, Type::PaddleRight));
-    // The pair, in any order, and every press in the mode: nothing.
+    // The pair, in any order, tapped or held, and every press in the mode: nothing.
     for first in [(10, true, false), (10, false, true)] {
-        let presses = [
+        let tapped = [first, (25, true, true), (32, false, false)];
+        assert_eq!(passed(&tapped, 200), []);
+        let held = [
             first,
             (25, true, true),
-            (32, false, false),
-            (80, false, true),
-            (90, false, false),
+            (80, false, false),
+            (120, false, true),
+            (130, false, false),
         ];
-        assert_eq!(passed(&presses, 200), []);
+        assert_eq!(passed(&held, 200), []);
     }
 }
 
@@ -253,6 +438,7 @@ fn the_torque_in_the_log_line_is_the_cars_estimate() {
 fn trial(kind: Kind) -> Trial {
     Trial {
         kind,
+        gearbox: false,
         cycles: 0,
         asked: 0,
         end: None,

@@ -27,6 +27,7 @@ openpilot-blink = { path = "../blink" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-control-policy = { path = "../control-policy", default-features = false }
 openpilot-desire = { path = "../desire", default-features = false }
+openpilot-engine-sound = { path = "../engine-sound" }
 openpilot-params = { path = "../params" }
 openpilot-monitoring = { path = "../monitoring" }
 openpilot-messaging = { path = "../messaging", default-features = false }
