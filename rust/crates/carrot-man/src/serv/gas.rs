@@ -5,32 +5,46 @@ use super::{CarState, CarrotServ};
 const BUMP_RESUME_MAX_KPH: f64 = 60.;
 
 impl CarrotServ {
-    /// carrot_serv `_apply_navigation_speed_overrides`: the gas floor, then a
-    /// floor kept after the pedal is released may not hide a bump behind a
-    /// turn target. Old navigation alerts can survive on fast roads, so the
-    /// bump comes back only at local-road speeds off the highway.
+    /// carrot_serv `_apply_navigation_speed_overrides`: the gas floor, then
+    /// what a floor kept after the pedal is released may not hide.
+    /// - A bump behind a turn target. Old navigation alerts can survive on
+    ///   fast roads, so the bump comes back only at local-road speeds off the
+    ///   highway.
+    /// - Any other source of `candidates`: the driver overrode one alone.
+    ///   Before, a tap over a bump at 50 km/h also hid a camera or a curve at
+    ///   40 until the bump was gone.
+    ///
+    /// While the pedal is held the floor wins over all of them: the driver is
+    /// setting the speed.
     pub fn navigation_overrides(
         &mut self,
         car: &CarState,
-        desired: f64,
-        source: &str,
+        (desired, overridden): (f64, &str),
         road_changed: bool,
         now: f64,
         bump_target: (f64, &str),
+        candidates: &[(f64, &str)],
     ) -> (f64, String) {
-        let (speed, source) = self.gas_floor(car, desired, source, road_changed, now);
+        let (speed, source) = self.gas_floor(car, desired, overridden, road_changed, now);
         let highway = car.navi_motorway
             || car.vehicle_navi_controlled_access_road
             || car.vehicle_navi_curve_road_allowed;
-        if source == "gas"
-            && !car.gas_pressed
-            && bump_target.0 < speed
-            && car.v_ego * 3.6 <= BUMP_RESUME_MAX_KPH
-            && !highway
-        {
-            return (bump_target.0, bump_target.1.into());
+        if source != "gas" || car.gas_pressed {
+            return (speed, source);
         }
-        (speed, source)
+        let bump = (car.v_ego * 3.6 <= BUMP_RESUME_MAX_KPH && !highway).then_some(bump_target);
+        // The rule above alone decides on bumps, whichever map reports them.
+        let others = candidates
+            .iter()
+            .copied()
+            .filter(|(_, name)| *name != overridden && !matches!(*name, "bump" | "hda_bump"));
+        let mut kept = (speed, "gas");
+        for candidate in bump.into_iter().chain(others) {
+            if candidate.0 < kept.0 {
+                kept = candidate;
+            }
+        }
+        (kept.0, kept.1.into())
     }
 
     pub fn gas_floor(
@@ -169,7 +183,98 @@ mod tests {
         source: &str,
         bump: (f64, &str),
     ) -> (f64, String) {
-        s.navigation_overrides(c, desired, source, false, 0., bump)
+        s.navigation_overrides(
+            c,
+            (desired, source),
+            false,
+            0.,
+            bump,
+            &[(desired, source), bump],
+        )
+    }
+
+    /// One tick over `candidates`, the slowest first.
+    fn tick(s: &mut CarrotServ, c: &CarState, candidates: &[(f64, &str)]) -> (f64, String) {
+        let (desired, source) = candidates[0];
+        s.navigation_overrides(
+            c,
+            (desired, source),
+            false,
+            0.,
+            (250., "hda_bump"),
+            candidates,
+        )
+    }
+
+    #[test]
+    fn a_floor_hides_only_the_source_it_was_pressed_over() {
+        for (source, other) in [
+            ("hda_bump", "hda"),
+            ("hda_bump", "cam"),
+            ("bump", "section"),
+            ("atc", "police"),
+            ("vturn", "hda_ramp"),
+            ("hda_ramp", "vturn"),
+            ("road", "school"),
+            ("atc", "atc2"),
+            ("vturn", "route"),
+        ] {
+            let mut s = serv(1);
+            let mut c = car(50., false);
+            let both = [(30., source), (40., other), (f64::INFINITY, "route")];
+            assert_eq!(tick(&mut s, &c, &both), (30., source.into()));
+            c.gas_pressed = true;
+            // The driver's speed, whatever else is active.
+            assert_eq!(tick(&mut s, &c, &both), (50., "gas".into()), "{source}");
+            c.gas_pressed = false;
+            assert_eq!(tick(&mut s, &c, &both), (40., other.into()), "{source}");
+            // It ends, rises over the floor or is alone: the floor is back.
+            assert_eq!(
+                tick(&mut s, &c, &[(30., source), (60., other)]),
+                (50., "gas".into())
+            );
+            assert_eq!(tick(&mut s, &c, &both[..1]), (50., "gas".into()));
+        }
+    }
+
+    #[test]
+    fn of_several_others_the_slowest_counts_and_bumps_keep_their_own_rule() {
+        let mut s = serv(1);
+        let mut c = car(70., false);
+        let all = [
+            (30., "atc"),
+            (60., "vturn"),
+            (35., "hda_bump"),
+            (55., "hda"),
+        ];
+        tick(&mut s, &c, &all);
+        c.gas_pressed = true;
+        assert_eq!(tick(&mut s, &c, &all), (70., "gas".into()));
+        c.gas_pressed = false;
+        // Above 60 km/h a bump stays hidden (BUMP_RESUME_MAX_KPH).
+        assert_eq!(tick(&mut s, &c, &all), (55., "hda".into()));
+        c.v_ego = 50. / 3.6;
+        let bump = (35., "hda_bump");
+        assert_eq!(
+            s.navigation_overrides(&c, (30., "atc"), false, 0., bump, &all),
+            (35., "hda_bump".into())
+        );
+    }
+
+    #[test]
+    fn enforced_cameras_and_the_route_are_as_before() {
+        for source in ["cam", "section", "police", "hda", "school"] {
+            let mut s = serv(1);
+            let mut c = car(80., false);
+            let two = [(50., source), (60., "road")];
+            tick(&mut s, &c, &two);
+            c.gas_pressed = true;
+            assert_eq!(tick(&mut s, &c, &two), (50., source.into()));
+        }
+        let mut s = serv(1);
+        let two = [(50., "route"), (60., "road")];
+        assert_eq!(tick(&mut s, &car(80., true), &two), (80., "gas".into()));
+        assert_eq!(tick(&mut s, &car(80., false), &two), (50., "route".into()));
     }
 
     /// test_route_gas_override_releases_before_next_turn_target

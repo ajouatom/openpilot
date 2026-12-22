@@ -416,12 +416,20 @@ impl CarrotServ {
             (route_cap, "route"),
         ];
         let (desired, source) = candidates
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|(speed, _)| speed.is_finite())
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((250., "none"));
         let (desired_speed, source) = if let Some(car) = car {
-            self.navigation_overrides(car, desired, source, road_changed, input.now, bump_target)
+            self.navigation_overrides(
+                car,
+                (desired, source),
+                road_changed,
+                input.now,
+                bump_target,
+                &candidates,
+            )
         } else {
             (desired, source.into())
         };
@@ -978,6 +986,27 @@ mod camera_target_tests {
         car.vehicle_navi_curve_speed = 45.;
         let (speed, source) = tick(&mut s, &car);
         assert_eq!((speed.round(), source.as_str()), (45., "hda_ramp"));
+    }
+
+    #[test]
+    fn a_gas_tap_over_a_bump_leaves_the_camera_behind_it() {
+        let mut s = serv(0., false);
+        let mut car = CarState {
+            can_valid: true,
+            v_ego: 23.,
+            v_cruise_cluster: 100.,
+            speed_bump_distance: 10.,
+            speed_limit: 50.,
+            speed_limit_distance: 10.,
+            ..CarState::default()
+        };
+        assert_eq!(tick(&mut s, &car), (30., "hda_bump".into()));
+        car.gas_pressed = true;
+        assert_eq!(tick(&mut s, &car).1, "gas");
+        car.gas_pressed = false;
+        assert_eq!(tick(&mut s, &car), (50., "hda".into()));
+        car.speed_limit_distance = 0.;
+        assert_eq!(tick(&mut s, &car).1, "gas");
     }
 
     /// carrot_serv.update_navi: camera and section targets go through the
