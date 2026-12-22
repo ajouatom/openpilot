@@ -2865,6 +2865,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-engine-sound"
+version = "0.1.0"
+
+[[package]]
 name = "openpilot-feedbackd"
 version = "0.1.0"
 dependencies = [
