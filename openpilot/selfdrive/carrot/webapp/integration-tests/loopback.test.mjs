@@ -69,7 +69,8 @@ async function exercise(cwd, port, signal) {
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
       'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
-      'vehicle_selection', 'select_vehicle', 'system_status', 'update_status', 'check_update',
+      'vehicle_selection', 'select_vehicle', 'system_status', 'get_models', 'select_model', 'retry_model',
+      'update_status', 'check_update',
       'commit_history', 'apply_update', 'submit_update', 'update_policy', 'save_update_policy'];
     for (const name of detached) assert.ok(operations.includes(name));
     assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
@@ -119,6 +120,8 @@ async function exercise(cwd, port, signal) {
       ['/api/v1/web-settings/upload', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'POST', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/system/models', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/system/models/retry', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/update', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/update/check', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/update/jobs', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
