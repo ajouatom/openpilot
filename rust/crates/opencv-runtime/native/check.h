@@ -18,6 +18,12 @@ inline cv::Mat borrowed_image(rust::Slice<const std::uint8_t> data, Layout layou
   return cv::Mat(static_cast<int>(layout.size.height), static_cast<int>(layout.size.width),
     CV_MAKETYPE(CV_8U, layout.channels), const_cast<std::uint8_t*>(data.data()));
 }
+// The caller owns this exclusive output for the duration of one synchronous call.
+inline cv::Mat output_image(rust::Slice<std::uint8_t> dst, Dimensions size, std::uint8_t channels) {
+  if (dst.size() != checked_size(size, channels)) throw std::invalid_argument("output image length mismatch");
+  return cv::Mat(static_cast<int>(size.height), static_cast<int>(size.width),
+                 CV_MAKETYPE(CV_8U, channels), dst.data());
+}
 inline rust::Vec<std::uint8_t> owned_bytes(const cv::Mat& value) {
   if (value.depth() != CV_8U) throw std::runtime_error("OpenCV returned a non-byte image");
   const cv::Mat contiguous = value.isContinuous() ? value : value.clone();

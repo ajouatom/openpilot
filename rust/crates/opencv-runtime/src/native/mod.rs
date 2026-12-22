@@ -5,14 +5,14 @@ mod image;
 mod net;
 mod primitives;
 pub use image::{
-    apply_mask, bgr_to_gray, bounding_rect, nv12_planes_to_rgb, nv12_to_rgb, polygon_mask,
-    resize_linear,
+    apply_mask, bgr_to_gray, bounding_rect, nv12_planes_to_rgb, nv12_planes_to_rgb_into,
+    nv12_to_rgb, polygon_mask, resize_linear,
 };
 pub use net::{DnnNet, DnnReport, DnnTarget};
 pub use primitives::{
-    connected_components, distance_transform, external_contours, match_template,
-    match_template_ccorr, morphology_open, morphology_tophat, rgb_to_gray, rgb_to_hsv, Component,
-    Components, Contour,
+    component_stats, connected_components, dark_contours, distance_transform, external_contours,
+    match_template, match_template_ccorr, morphology_open, morphology_tophat, rgb_to_gray,
+    rgb_to_gray_into, rgb_to_hsv, rgb_to_hsv_into, Component, Components, Contour,
 };
 
 static THREADS: OnceLock<(u32, Result<(), String>)> = OnceLock::new();

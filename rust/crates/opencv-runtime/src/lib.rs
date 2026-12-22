@@ -14,8 +14,9 @@ mod bridge;
 mod native;
 #[cfg(feature = "native-skip-miri")]
 pub use native::{
-    apply_mask, bgr_to_gray, bounding_rect, connected_components, distance_transform,
-    external_contours, initialize, match_template, match_template_ccorr, morphology_open,
-    morphology_tophat, nv12_planes_to_rgb, nv12_to_rgb, polygon_mask, resize_linear, rgb_to_gray,
-    rgb_to_hsv, Component, Components, Contour, DnnNet, DnnReport, DnnTarget,
+    apply_mask, bgr_to_gray, bounding_rect, component_stats, connected_components, dark_contours,
+    distance_transform, external_contours, initialize, match_template, match_template_ccorr,
+    morphology_open, morphology_tophat, nv12_planes_to_rgb, nv12_planes_to_rgb_into, nv12_to_rgb,
+    polygon_mask, resize_linear, rgb_to_gray, rgb_to_gray_into, rgb_to_hsv, rgb_to_hsv_into,
+    Component, Components, Contour, DnnNet, DnnReport, DnnTarget,
 };

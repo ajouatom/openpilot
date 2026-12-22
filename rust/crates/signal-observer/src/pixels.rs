@@ -87,11 +87,23 @@ pub(crate) fn histogram_dark(pixels: &[u8]) -> Result<bool, cv::Error> {
     if pixels.is_empty() {
         return Err(cv::Error::Contract("dark-scene sample is empty"));
     }
+    // Fast exact rank test. Only an interpolation straddling 45 can
+    // require the grey values on both sides of the boundary.
+    let rank = 0.7 * (pixels.len() - 1) as f64;
+    let below: usize = pixels
+        .chunks(65536)
+        .map(|chunk| chunk.iter().map(|&p| u32::from(p <= 45)).sum::<u32>() as usize)
+        .sum();
+    if below > rank.ceil() as usize {
+        return Ok(true);
+    }
+    if below <= rank.floor() as usize {
+        return Ok(false);
+    }
     let mut histogram = [0_usize; 256];
     for &p in pixels {
         histogram[p as usize] += 1;
     }
-    let rank = 0.7 * (pixels.len() - 1) as f64;
     let mut cumulative = 0;
     let mut lower = 0;
     let mut upper = 0;
@@ -270,4 +282,28 @@ pub fn illuminated_green(rgb: &Rgb, b: [i32; 4]) -> Result<bool, cv::Error> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn percentile_boundary_includes_ties_and_interpolation() {
+        for n in 1..=101 {
+            for right in [45, 46, 52, 255] {
+                for left in [0, 44, 45] {
+                    let rank = 0.7 * (n - 1) as f64;
+                    let cut = rank.floor() as usize;
+                    for count in [cut, cut + 1, (cut + 2).min(n)] {
+                        let mut pixels = vec![right; n];
+                        pixels[..count].fill(left);
+                        let lo = f64::from(pixels[cut]);
+                        let hi = f64::from(pixels[rank.ceil() as usize]);
+                        let want = lo + (hi - lo) * (rank - rank.floor()) <= 45.;
+                        assert_eq!(histogram_dark(&pixels).unwrap(), want);
+                    }
+                }
+            }
+        }
+    }
 }

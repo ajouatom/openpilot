@@ -112,6 +112,7 @@ fn run_classical_selected(
     let mut tracker = Process::default();
     let mut paused = false;
     let mut camera_bytes = Vec::new();
+    let mut road_pixels = None;
     let mut brake_observer = crate::lead_brake::runtime::Runtime::default();
     let mut identity = session();
     let mut client = VisionClient::new("camerad", VisionStream::Road, true)?;
@@ -210,15 +211,8 @@ fn run_classical_selected(
             )));
             continue;
         }
-        let mut bytes = vec![0; meta.len];
-        frame.copy_into(&mut bytes)?;
-        let rgb = worker::copy_nv12_rgb(
-            &bytes,
-            meta.width.try_into()?,
-            meta.height.try_into()?,
-            meta.stride,
-            meta.uv_offset,
-        )?;
+        camera_bytes.resize(meta.len, 0);
+        frame.copy_into(&mut camera_bytes)?;
         if frame.descriptor()?.buffer_frame_id != u64::from(meta.frame_id) {
             tracker = Process::default();
             identity = session();
@@ -229,7 +223,29 @@ fn run_classical_selected(
             thread::sleep(Duration::from_millis(50));
             continue;
         }
-        let result = tracker.process(&rgb, meta.timestamp_eof as f64 / 1e9, true)?;
+        let stamp = meta.timestamp_eof as f64 / 1e9;
+        let full;
+        let road;
+        let result = if (meta.width, meta.height) == (1344, 760) {
+            let pixels = road_pixels.get_or_insert_with(crate::process::RoadPixels::default);
+            full = None;
+            let result =
+                tracker.process_road(pixels, &camera_bytes, meta.stride, meta.uv_offset, stamp)?;
+            road = Some(pixels);
+            result
+        } else {
+            let rgb = worker::copy_nv12_rgb(
+                &camera_bytes,
+                meta.width.try_into()?,
+                meta.height.try_into()?,
+                meta.stride,
+                meta.uv_offset,
+            )?;
+            let result = tracker.process(&rgb, stamp, true)?;
+            full = Some(rgb);
+            road = None;
+            result
+        };
         let result_now = monotonic_ns();
         let fresh = worker::result_fresh(meta.timestamp_eof, result_now);
         let recorded_monotonic_ns = monotonic_ns();
@@ -245,12 +261,24 @@ fn run_classical_selected(
             fs::rename(temp, config.directory.join("tracking_latest.json"))?;
             last_file = now();
         }
-        brake_observer.update(
+        brake_observer.update_crop(
             crate::lead_brake::runtime::Frame {
                 mode_enabled: mode().enabled(),
-                rgb: &rgb,
+                rgb: |bounds| -> Result<_, Error> {
+                    if let Some(pixels) = road {
+                        return Ok(pixels.brake_crop(
+                            &camera_bytes,
+                            meta.stride,
+                            meta.uv_offset,
+                            bounds,
+                        )?);
+                    }
+                    full.as_ref()
+                        .and_then(|rgb| rgb.crop(bounds))
+                        .ok_or_else(|| "invalid brake crop".into())
+                },
                 frame_id: meta.frame_id,
-                stamp: meta.timestamp_eof as f64 / 1e9,
+                stamp,
                 session: &identity,
                 work_start,
             },

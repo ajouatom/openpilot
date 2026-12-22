@@ -29,6 +29,11 @@ public:
   std::vector<std::int32_t> report_shape;
   std::vector<std::string> report_names;
 };
+void nv12_planes_rgb_into(rust::Slice<const std::uint8_t>, Dimensions, std::size_t, std::size_t, rust::Slice<std::uint8_t>);
+void rgb_gray_into(rust::Slice<const std::uint8_t>, Dimensions, rust::Slice<std::uint8_t>);
+void rgb_hsv_into(rust::Slice<const std::uint8_t>, Dimensions, rust::Slice<std::uint8_t>);
+rust::Vec<Contour> dark_contours(rust::Slice<const std::uint8_t>, Dimensions, Dimensions, rust::Slice<const std::uint8_t>);
+rust::Vec<Component> component_stats(rust::Slice<const std::uint8_t>, Dimensions);
 void set_threads(std::int32_t count);
 rust::Vec<std::uint8_t> resize(rust::Slice<const std::uint8_t>, Layout, Dimensions);
 rust::Vec<std::uint8_t> bgr_gray(rust::Slice<const std::uint8_t>, Dimensions);

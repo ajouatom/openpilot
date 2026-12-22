@@ -39,23 +39,7 @@ pub fn nv12_planes_to_rgb(
     stride: usize,
     uv_offset: usize,
 ) -> Result<Image, Error> {
-    dimensions.nv12_len()?;
-    let y_end = stride
-        .checked_mul(dimensions.height() as usize)
-        .ok_or(Error::Contract("NV12 plane extent overflow"))?;
-    let end = stride
-        .checked_mul(dimensions.height() as usize / 2)
-        .and_then(|n| uv_offset.checked_add(n))
-        .ok_or(Error::Contract("NV12 plane extent overflow"))?;
-    if stride < dimensions.width() as usize
-        || !stride.is_multiple_of(2)
-        || uv_offset < y_end
-        || input.len() < end
-    {
-        return Err(Error::Contract(
-            "NV12 padded planes differ from checked extent",
-        ));
-    }
+    validate_planes(input, dimensions, stride, uv_offset)?;
     ready()?;
     let data = ffi::nv12_planes_rgb(input, size(dimensions), stride, uv_offset)
         .map_err(|error| native_error("cvtColorTwoPlane NV12", error))?;
@@ -108,4 +92,46 @@ pub fn apply_mask(input: ImageView<'_>, mask: ImageView<'_>) -> Result<Image, Er
     let data = ffi::mask_image(input.data(), mask.data(), layout(input.layout()))
         .map_err(|error| native_error("bitwise_and", error))?;
     Image::from_parts(input.layout(), data)
+}
+
+fn validate_planes(
+    input: &[u8],
+    dimensions: Dimensions,
+    stride: usize,
+    uv_offset: usize,
+) -> Result<(), Error> {
+    dimensions.nv12_len()?;
+    let y_end = stride
+        .checked_mul(dimensions.height() as usize)
+        .ok_or(Error::Contract("NV12 plane extent overflow"))?;
+    let end = stride
+        .checked_mul(dimensions.height() as usize / 2)
+        .and_then(|n| uv_offset.checked_add(n))
+        .ok_or(Error::Contract("NV12 plane extent overflow"))?;
+    if stride < dimensions.width() as usize
+        || !stride.is_multiple_of(2)
+        || uv_offset < y_end
+        || input.len() < end
+    {
+        return Err(Error::Contract(
+            "NV12 padded planes differ from checked extent",
+        ));
+    }
+    Ok(())
+}
+
+pub fn nv12_planes_to_rgb_into(
+    input: &[u8],
+    dimensions: Dimensions,
+    stride: usize,
+    uv_offset: usize,
+    dst: &mut [u8],
+) -> Result<(), Error> {
+    validate_planes(input, dimensions, stride, uv_offset)?;
+    if dst.len() != ImageLayout::new(dimensions, Format::Rgb)?.len() {
+        return Err(Error::Contract("NV12 RGB destination extent mismatch"));
+    }
+    ready()?;
+    ffi::nv12_planes_rgb_into(input, size(dimensions), stride, uv_offset, dst)
+        .map_err(|e| native_error("cvtColorTwoPlane NV12", e))
 }

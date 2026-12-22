@@ -32,7 +32,8 @@ rust::Vec<std::uint8_t> nv12_rgb(rust::Slice<const std::uint8_t> data, Dimension
   cv::cvtColor(input, result, cv::COLOR_YUV2RGB_NV12);
   return owned_bytes(result);
 }
-rust::Vec<std::uint8_t> nv12_planes_rgb(rust::Slice<const std::uint8_t> data, Dimensions size, std::size_t stride, std::size_t uv_offset) {
+static void convert_planes(rust::Slice<const std::uint8_t> data, Dimensions size, std::size_t stride,
+                           std::size_t uv_offset, cv::Mat& result) {
   checked_size(size, 1);
   const auto maximum = std::numeric_limits<std::size_t>::max();
   if (size.width % 2 || size.height % 2 || stride < size.width || stride % 2
@@ -44,8 +45,16 @@ rust::Vec<std::uint8_t> nv12_planes_rgb(rust::Slice<const std::uint8_t> data, Di
     const_cast<std::uint8_t*>(data.data()), stride);
   const cv::Mat uv(static_cast<int>(size.height / 2), static_cast<int>(size.width / 2), CV_8UC2,
     const_cast<std::uint8_t*>(data.data()) + uv_offset, stride);
-  cv::Mat result;
   cv::cvtColorTwoPlane(y, uv, result, cv::COLOR_YUV2RGB_NV12);
+}
+void nv12_planes_rgb_into(rust::Slice<const std::uint8_t> data, Dimensions size, std::size_t stride,
+                          std::size_t uv_offset, rust::Slice<std::uint8_t> dst) {
+  auto result = output_image(dst, size, 3);
+  convert_planes(data, size, stride, uv_offset, result);
+}
+rust::Vec<std::uint8_t> nv12_planes_rgb(rust::Slice<const std::uint8_t> data, Dimensions size, std::size_t stride, std::size_t uv_offset) {
+  cv::Mat result;
+  convert_planes(data, size, stride, uv_offset, result);
   return owned_bytes(result);
 }
 rust::Vec<std::uint8_t> mask_polygon(rust::Slice<const Point> points, Dimensions size) {
