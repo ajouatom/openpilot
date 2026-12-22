@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web';
 import type { SettingsSnapshot } from '@carrot/protocol';
 import { IconChevronRight, IconStarFilled } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
+import type { Restoration } from '../navigation';
 import { copy } from './labels';
 import { favoritesHref, settingsPage } from './queries';
 import './settings-layout.css';
@@ -27,7 +28,7 @@ function reveal(pane: HTMLElement, target: HTMLElement) {
 
 export function SettingsLayout(props: {
   snapshot: SettingsSnapshot; locale: Locale; href: string; compact: boolean;
-  title: string; group?: string; open: boolean; header: JSX.Element; children: JSX.Element;
+  restore?: Restoration; title: string; group?: string; open: boolean; header: JSX.Element; children: JSX.Element;
 }) {
   const index = createMemo(() => settingsPage(props.snapshot, '/settings', props.locale).sections);
   const drill = () => props.compact && props.open;
@@ -35,15 +36,42 @@ export function SettingsLayout(props: {
   let nav!: HTMLElement;
   let detail!: HTMLElement;
   let previous = '';
+  let wasCompact = props.compact;
+  // Compact layouts scroll the pane, so window.scrollY alone cannot restore the list.
+  const positions = new Map<string, { scroll: number; source?: string; compact: boolean }>();
+  onSettled(() => {
+    const remember = (event: MouseEvent) => {
+      const anchor = event.target instanceof Element && event.target.closest('a[href]');
+      if (!anchor || (props.compact && !props.open) || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      positions.set(props.href, {
+        scroll: detail.scrollTop,
+        source: anchor.closest<HTMLElement>('[data-setting]')?.dataset.setting, compact: props.compact,
+      });
+    };
+    document.addEventListener('click', remember, true);
+    return () => document.removeEventListener('click', remember, true);
+  });
   createEffect(
     () => ({ href: props.href, compact: props.compact, group: props.group, locale: props.locale }),
     ({ href, compact }) => {
       const from = previous;
+      const resized = wasCompact !== compact;
       previous = href;
+      wasCompact = compact;
       const frame = requestAnimationFrame(() => {
         const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
         if (!compact && active) reveal(nav, active);
-        if (!from || from === href) return;
+        if (!from || from === href) {
+          if (resized && !detail.inert && detail.contains(document.activeElement)) {
+            document.activeElement?.scrollIntoView({ block: 'center', behavior: 'instant' });
+          }
+          return;
+        }
+        const restore = props.restore;
+        const position = restore && positions.get(href);
+        if (compact && position?.compact) detail.scrollTop = position.scroll;
+        // The shell restores search and notification focus, even if a matching row is visible.
+        if (restore?.search || restore?.notification !== undefined) return;
         if (compact && !props.open) {
           const link = nav.querySelector<HTMLElement>(`a[href="${CSS.escape(from.split('&')[0])}"]`);
           if (link) {
@@ -53,10 +81,14 @@ export function SettingsLayout(props: {
           return;
         }
         // On return from an item, restore its list row, including a nested child.
-        const row = detail.querySelector<HTMLElement>(`.app-sheet-option[href="${CSS.escape(from)}"]`);
+        const source = position?.source && detail.querySelector('[data-setting="' + CSS.escape(position.source) + '"]');
+        const selector = 'a[href="' + CSS.escape(from) + '"]';
+        const row = (source || detail).querySelector<HTMLElement>(selector);
         if (row) {
+          const sameLayout = position?.compact === compact;
+          if (sameLayout && !compact && restore) window.scrollTo(0, restore.scroll);
           row.focus({ preventScroll: true });
-          row.scrollIntoView({ block: 'nearest' });
+          row.scrollIntoView({ block: sameLayout ? 'nearest' : 'center', behavior: 'instant' });
           return;
         }
         if (compact) detail.scrollTop = 0;

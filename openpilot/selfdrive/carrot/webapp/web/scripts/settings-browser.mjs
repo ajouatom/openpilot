@@ -6,6 +6,7 @@ const speed = 'AutoTurnControlSpeedTurn';
 export function settingsTrial(brightness) {
   const values = {
     UseWideCamera: 0, CruiseGapLevels: 2, SpeedTFFactor: 10, SoundLanguageSetting: 'auto', DriverMonitoringMode: 0, [speed]: 80,
+    AutoTurnControl: 1, AutoTurnControlRightLaneChange: 150, AutoTurnControlTurnEnd: 3, AutoTurnMapChange: 0,
   };
   const units = { [speed]: 0 };
   let revision = 0;

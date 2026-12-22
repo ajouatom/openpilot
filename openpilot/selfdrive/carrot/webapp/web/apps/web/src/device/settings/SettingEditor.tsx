@@ -4,7 +4,7 @@ import { Button, Dialog } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copy } from './labels';
 import { popularCopy } from './popularLabels';
-import { zeroLabel } from './queries';
+import { settingValue, zeroLabel } from './queries';
 import { validValue, ValueField, type Value } from './ValueField';
 
 type Result = 'saved' | 'conflict' | 'failed' | 'unknown' | 'historyFailed';
@@ -20,35 +20,62 @@ export function editableSetting(snapshot: SettingsSnapshot, name?: string) {
 }
 
 export function SettingEditor(props: {
-  name: string; version: string; snapshot: SettingsSnapshot; title: string; description: string;
+  name: string; version: string; snapshot: SettingsSnapshot; title: string; description: string; inline?: boolean;
   suggestion?: { name: string; version: string; value: Value };
   locale: Locale; busy: boolean; save: SaveSetting; saveUnit: SaveUnit;
 }) {
   const t = () => copy[props.locale];
-  // SettingsView keys this component by name. A save refresh replaces the
-  // version-bound draft, but must not discard its verification result.
+  const label = () => props.inline ? props.title : t().draft;
+  const [draft, setDraft] = createSignal<{ version: string; value: Value }>();
+  const dirty = () => draft()?.version === props.version;
   const [status, setStatus] = createSignal<Result | 'saving' | 'unitFailed' | 'invalid' | 'invalidValue' | 'selected'>();
   const pending = () => props.busy || status() === 'saving';
+  // A refresh for a different row should only invalidate drafts whose device version changed.
+  createEffect(() => props.version, version => {
+    const previous = draft();
+    if (!previous || previous.version === version) return;
+    setDraft(undefined);
+    if (status() !== 'saving') setStatus('conflict');
+  });
+  let section: HTMLElement | undefined;
+  const restoreFocus = () => {
+    if (!props.inline) return;
+    requestAnimationFrame(() => {
+      // A save may finish after the user has already moved to another control.
+      if (!section?.isConnected || document.activeElement !== document.body) return;
+      section.querySelector<HTMLButtonElement>(
+        '[role="switch"], [role="combobox"], [aria-pressed="true"], .cw-number-field__value',
+      )?.focus({ preventScroll: true });
+    });
+  };
   const feedback = () => {
     const key = status();
     if (key === 'selected') return popularCopy[props.locale].selected;
     return key ? t()[key] : '';
   };
   return (
-    <section class="app-prefs-group">
+    <section ref={section} class={props.inline ? 'app-prefs-group device-settings__inline' : 'app-prefs-group'}
+      data-dirty={props.inline && dirty() ? 'true' : undefined}>
       <Show keyed when={props.version}>{version => {
         const name = props.name;
         const current = props.snapshot.values[name];
         const item = props.snapshot.items[name];
-        const [draft, setDraft] = createSignal(current);
+        const value = () => dirty() ? draft()!.value : current;
+        const format = (v: Value) => settingValue(props.snapshot, name, props.locale, v);
         const [confirm, setConfirm] = createSignal(false);
-        const disabled = () => pending() || draft() === current || props.version !== version;
+        const disabled = () => pending() || !dirty() || props.version !== version;
         const change = (value: Value, suggested = false) => {
-          if (pending()) return;
+          if (pending() || props.version !== version) return;
           const valid = validValue(item, name, value);
-          setDraft(valid ? value : current);
+          setDraft(valid && value !== current ? { version, value } : undefined);
           if (valid) setStatus(suggested && value !== current ? 'selected' : undefined);
           else setStatus(typeof value === 'number' && !Number.isSafeInteger(value) ? 'invalid' : 'invalidValue');
+        };
+        const cancel = () => {
+          if (disabled()) return;
+          setDraft(undefined);
+          setStatus(undefined);
+          restoreFocus();
         };
         createEffect(() => props.suggestion, suggestion => {
           if (suggestion?.name === name && suggestion.version === version) change(suggestion.value, true);
@@ -62,25 +89,39 @@ export function SettingEditor(props: {
         };
         const submit = async () => {
           if (disabled()) return;
-          if (name === 'DriverMonitoringMode' && draft() === 1 && !confirm()) {
+          if (name === 'DriverMonitoringMode' && value() === 1 && !confirm()) {
             setConfirm(true);
             return;
           }
           setConfirm(false);
           setStatus('saving');
-          const result = await props.save(name, draft(), version);
-          if (result !== 'failed') setDraft(current);
+          const result = await props.save(name, value(), version);
+          if (result !== 'failed') setDraft(undefined);
           setStatus(result);
+          restoreFocus();
         };
         return (
           <>
-            <div class="app-prefs-group__actions device-settings__editor" role="group" aria-label={t().draft}>
-              <ValueField detail name={name} label={t().draft} snapshot={props.snapshot} locale={props.locale}
-                value={draft()} original={current} disabled={pending()} change={change}
+            <div class="app-prefs-group__actions device-settings__editor" role="group" aria-label={label()}>
+              <ValueField detail inline={props.inline} name={name} label={label()} snapshot={props.snapshot} locale={props.locale}
+                value={value()} original={current} disabled={pending()} change={change}
                 onMultiplierChange={props.snapshot.unit_indices ? multiplier : undefined} />
-              <Button variant="primary" size="sm" disabled={disabled()} onClick={submit}>{t().save}</Button>
+              <Show when={!props.inline}>
+                <Button variant="primary" size="sm" disabled={disabled()} onClick={submit}>{t().save}</Button>
+              </Show>
             </div>
-            <Show when={draft() === 0 && zeroLabel(item, name, props.locale)}>{label =>
+            <Show when={props.inline && dirty()}>
+              <div class="device-settings__commit" role="group" aria-label={props.title}>
+                <p class="cw-supporting-text device-settings__draft">
+                  <span class="cw-visually-hidden">{t().current} </span>{format(current)}
+                  <span aria-hidden="true"> → </span>
+                  <span class="cw-visually-hidden"> {t().draft} </span><strong>{format(value())}</strong>
+                </p>
+                <Button variant="ghost" size="sm" disabled={disabled()} onClick={cancel}>{t().cancel}</Button>
+                <Button variant="primary" size="sm" disabled={disabled()} onClick={submit}>{t().save}</Button>
+              </div>
+            </Show>
+            <Show when={!props.inline && value() === 0 && zeroLabel(item, name, props.locale)}>{label =>
               <p class="cw-supporting-text">{label()}</p>
             }</Show>
             <Show when={confirm()}>
@@ -97,7 +138,9 @@ export function SettingEditor(props: {
           </>
         );
       }}</Show>
-      <p class={status() ? 'cw-supporting-text' : 'cw-visually-hidden'} role="status">{feedback()}</p>
+      <Show when={!props.inline || status()}>
+        <p class={status() ? 'cw-supporting-text' : 'cw-visually-hidden'} role="status">{feedback()}</p>
+      </Show>
     </section>
   );
 }

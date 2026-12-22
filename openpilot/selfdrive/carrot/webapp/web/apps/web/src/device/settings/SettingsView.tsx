@@ -1,8 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import type { Capabilities, SettingsSnapshot } from '@carrot/protocol';
 import { Button, Dialog, IconChevronDown, IconButton, IconInfo, IconStar, IconStarFilled } from '@carrot/ui';
-import { auditHref, profilesHref } from '../navigation';
-import { LinkList } from '../LinkList';
+import { auditHref, profilesHref, type Restoration } from '../navigation';
+import { SettingRows } from './SettingRows';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { SettingFacts } from '@/shared/ui/setting-detail';
 import { DetailHeader } from '@/shared/ui/detail-header';
@@ -18,6 +18,7 @@ import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting; saveUnit: SaveUnit;
+  restore?: Restoration;
   origin?: { href: string; title: string };
   features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closePanel: () => void;
 }) {
@@ -47,7 +48,7 @@ export function SettingsView(props: {
   return (
     <>
       <SettingsLayout snapshot={props.snapshot} locale={props.locale} href={href()} compact={compact()}
-        group={route().group} title={page().title} open={!!route().back} header={
+        group={route().group} restore={props.restore} title={page().title} open={!!route().back} header={
           <header class="cw-page-head">
             <div class="device-settings__title">
               <div class="cw-page-head__main">
@@ -105,16 +106,10 @@ export function SettingsView(props: {
                 ? value => setSuggestion({ name: detail().name, version: editor()!.version, value }) : undefined} />
           </>
         }</Show>
-        <For each={page().back ? page().sections : []}>{section =>
-          <section class="app-prefs-group">
-            <Show when={section.title}>
-              <Show when={compact() || page().detail} fallback={<h3 class="cw-section-label">{section.title}</h3>}>
-                <h2 class="cw-section-label">{section.title}</h2>
-              </Show>
-            </Show>
-            <LinkList entries={section.rows} compact />
-          </section>
-        }</For>
+        <Show keyed when={page().back && (page().detail?.name ?? page().group ?? href())}>
+          <SettingRows sections={page().sections} nested={!compact() && !page().detail}
+            snapshot={props.snapshot} locale={props.locale} save={props.save} saveUnit={props.saveUnit} tools={props.tools} />
+        </Show>
         <Show when={page().back && !page().detail && !page().sections.length}>
           <p class="app-sheet-empty">{page().empty ?? t().empty}</p>
         </Show>

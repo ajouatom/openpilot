@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
 import { checkNavigation } from './navigation-browser.mjs';
 import { settingsTrial, checkSettingEditors } from './settings-browser.mjs';
+import { checkSettingRows } from './settings-rows-browser.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
@@ -116,8 +117,10 @@ try {
           return route.fulfill({ json: audit });
         }
         if (pathname === '/api/v1/settings/favorites' && request.method() === 'PATCH') {
-          assert.deepEqual(request.postDataJSON(), { name: brightness.name, favorite: !favorites.length });
-          favorites = favorites.length ? [] : [brightness.name];
+          const { name, favorite } = request.postDataJSON();
+          assert.ok(Object.hasOwn(settings.versions, name));
+          assert.deepEqual(request.postDataJSON(), { name, favorite: !favorites.includes(name) });
+          favorites = favorite ? [...favorites, name] : favorites.filter(id => id !== name);
           return route.fulfill({ json: { favorites } });
         }
       }
@@ -422,6 +425,8 @@ try {
     await page.goto(base + '/settings');
     await checkProfiles(page, profiles, labels, checkAccessibility);
     await checkSettingEditors(page, base, settings, labels, checkAccessibility);
+    await checkSettingRows(page, base, settings, labels, checkAccessibility);
+    assert.deepEqual(favorites, []);
     await checkStock(page, base, stock, checkAccessibility);
     await checkVision(page, base, checkAccessibility);
     await checkModels(page, base, checkAccessibility);

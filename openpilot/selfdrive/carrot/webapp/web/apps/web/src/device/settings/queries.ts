@@ -7,7 +7,8 @@ export { favoritesHref };
 
 type Item = SettingsSnapshot['items'][string];
 type Link = { title: string; href: string };
-type Row = Link & { detail: string };
+type SettingLink = Link & { name: string };
+type Row = Link & { detail: string; name?: string; children?: SettingLink[] };
 type Page = {
   title: string;
   back?: Link;
@@ -93,7 +94,7 @@ function selection(snapshot: SettingsSnapshot, href: string, locale: Locale) {
   const requested = params.get('item');
   // Unstarring an item must not discard an in-progress edit.
   const name = requested && (favorites ? snapshot.favorites && catalogLinks(snapshot).has(requested)
-    : group?.sections.some(s => s.items.includes(requested)) && snapshot.items[requested]) ? requested : undefined;
+    : group?.sections.some(s => s.items.includes(requested)) && Object.hasOwn(snapshot.items, requested)) ? requested : undefined;
   const unavailable = (path !== '/settings' && !category) || (params.has('group') && !group && !favorites)
     || (favorites && !snapshot.favorites) || (!!requested && !name);
   const title = name ? itemTitle(snapshot.items[name], name, locale)
@@ -114,6 +115,20 @@ export function visibleSettingsCount(snapshot: SettingsSnapshot) {
   return Object.values(snapshot.items).filter(item => visible(item)).length;
 }
 
+// The catalog owns the hierarchy. Favorites changes the destination, never the available children.
+function childLinks(snapshot: SettingsSnapshot, links: Map<string, string>, locale: Locale, favorites = false) {
+  const children = new Map<string, SettingLink[]>();
+  for (const [name, href] of links) {
+    const item = snapshot.items[name];
+    const parent = item.detail_parent;
+    if (!parent || parent === name || item.search_only || !links.has(parent)) continue;
+    const rows = children.get(parent) ?? [];
+    rows.push({ name, title: itemTitle(item, name, locale), href: favorites ? itemHref(favoritesHref, name) : href });
+    children.set(parent, rows);
+  }
+  return children;
+}
+
 export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: Locale, wide = false): Page {
   const { category, group, favorites, name, title, unavailable } = selection(snapshot, href, locale);
   const root = { title: copy[locale].settings, href: '/settings' };
@@ -132,22 +147,25 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
   }
   const key = lang(locale);
   const base = category && group ? groupHref(category.id, group.id) : favoritesHref;
-  const row = (id: string) => ({
-    title: itemTitle(snapshot.items[id], id, locale), href: itemHref(base, id),
+  const links = catalogLinks(snapshot);
+  const children = childLinks(snapshot, links, locale, favorites);
+  const row = (id: string, href: string): Row => ({
+    name: id, title: itemTitle(snapshot.items[id], id, locale), href, children: children.get(id),
     detail: settingValue(snapshot, id, locale, snapshot.values[id]),
   });
+  const localRow = (id: string) => row(id, itemHref(base, id));
   if (!name) {
     if (group) {
       const sections = group.sections.map(s => ({
-        title: s.labels?.[key] || '', rows: s.items.filter(id => visible(snapshot.items[id])).map(row),
+        title: s.labels?.[key] || '', rows: s.items.filter(id => links.has(id) && visible(snapshot.items[id])).map(localRow),
       }));
       return { title, group: base, count: group.count, back: root, sections: sections.filter(s => s.rows.length) };
     }
-    const known = !category && snapshot.favorites && catalogLinks(snapshot);
-    const ids = known ? [...new Set(snapshot.favorites)].filter(id => known.has(id)) : [];
+    const known = !category && snapshot.favorites;
+    const ids = known ? [...new Set(known)].filter(id => links.has(id) && !snapshot.items[id].search_only) : [];
     if (favorites) {
       return {
-        title, group: base, count: ids.length, back: root, sections: ids.length ? [{ title: '', rows: ids.map(row) }] : [],
+        title, group: base, count: ids.length, back: root, sections: ids.length ? [{ title: '', rows: ids.map(localRow) }] : [],
         empty: snapshot.can_customize ? copy[locale].emptyFavorites : undefined,
       };
     }
@@ -162,13 +180,14 @@ export function settingsPage(snapshot: SettingsSnapshot, href: string, locale: L
   }
 
   const item = snapshot.items[name];
-  const ids = group?.sections.flatMap(s => s.items) ?? [];
   const parent = item.detail_parent;
-  const back = !group ? folder : parent && ids.includes(parent) && snapshot.items[parent]
-    ? row(parent) : { title: group.labels[key] || group.id, href: base };
-  const children = ids.filter(id => visible(snapshot.items[id], name)).map(row);
+  const parentHref = parent && links.get(parent);
+  const back = !group ? folder : parent && parent !== name && parentHref && !snapshot.items[parent].search_only
+    ? { title: itemTitle(snapshot.items[parent], parent, locale), href: parentHref }
+    : { title: group.labels[key] || group.id, href: base };
+  const rows = children.get(name)?.map(link => row(link.name, link.href)) ?? [];
   return {
-    title, group: base, back, sections: children.length ? [{ title: copy[locale].children, rows: children }] : [],
+    title, group: base, back, sections: rows.length ? [{ title: copy[locale].children, rows }] : [],
     detail: {
       name, description: item.description[key], current: settingValue(snapshot, name, locale, snapshot.values[name]),
       default: settingValue(snapshot, name, locale, item.default),
@@ -186,22 +205,27 @@ export function searchSettings(snapshot: SettingsSnapshot, query: string, locale
   const key = lang(locale);
   const direct: Row[] = [];
   const related: Row[] = [];
+  const links = catalogLinks(snapshot);
+  const children = childLinks(snapshot, links, locale);
+  const seen = new Set<string>();
   for (const category of snapshot.categories) {
     for (const group of category.groups) {
       const base = groupHref(category.id, group.id);
       for (const section of group.sections) {
         for (const name of section.items) {
           const item = snapshot.items[name];
-          if (!item) continue;
+          if (seen.has(name) || !links.has(name)) continue;
           const title = itemTitle(item, name, locale);
           const parent = item.detail_parent;
-          const parentTitle = parent && snapshot.items[parent] && itemTitle(snapshot.items[parent], parent, locale);
+          const parentTitle = parent && links.has(parent) && !snapshot.items[parent].search_only
+            && itemTitle(snapshot.items[parent], parent, locale);
           const detail = [category.labels[key], group.labels[key], section.labels?.[key], parentTitle].filter(Boolean).join(' · ');
           const primary = normalize(name + ' ' + title);
           const secondary = normalize([detail, parent, item.description[key]].join(' '));
           if (!terms.every(term => primary.includes(term) || secondary.includes(term))) continue;
           const hits = terms.every(term => primary.includes(term)) ? direct : related;
-          hits.push({ title, detail, href: itemHref(base, name) });
+          seen.add(name);
+          hits.push({ name, title, detail, href: itemHref(base, name), children: children.get(name) });
         }
       }
     }

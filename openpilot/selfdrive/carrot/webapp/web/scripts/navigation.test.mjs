@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDeviceNavigation } from '../apps/web/src/device/navigation.ts';
-import { settingsPage } from '../apps/web/src/device/settings/queries.ts';
+import { favoritesHref, searchSettings, settingsPage } from '../apps/web/src/device/settings/queries.ts';
 import { currentMenu, parentMenu, searchMenus, topMenu } from '../apps/web/src/device/menus.ts';
 import { deviceGroups, stockEn, stockKo, stockZh } from '../apps/web/src/shared/lib/stock-copy/index.ts';
 
@@ -233,6 +233,48 @@ test('localized stock search, info and navigation resolve to the intended menu',
   assert.equal(topMenu(system.initial).href, '/system');
   assert.equal(system.saved[key], '/system');
   assert.equal(parentMenu(currentMenu(open('/navigation').initial)).href, '/drive');
+});
+
+test('group, favorites and search use the same catalog children and preserve their return destinations', () => {
+  const item = (en, detail_parent, search_only = false) => ({
+    title: { en }, description: { en: '' }, default: 0, detail_parent, search_only,
+  });
+  const group = (id, items) => ({ id, labels: { en: id }, count: 1, sections: [{ items }] });
+  const snapshot = {
+    categories: [{ id: 'A', labels: { en: 'Category' }, groups: [
+      group('main', ['Parent', 'Hidden', 'Secret']),
+      group('more', ['Child', 'Child', 'Other']),
+    ] }],
+    items: {
+      Parent: item('Turn control'), Child: item('Lane change', 'Parent'), Other: item('Other'),
+      Secret: item('Search only', 'Parent', true), Unlisted: item('Unlisted', 'Parent'),
+    },
+    favorites: ['Parent', 'Parent', 'Hidden', 'Child', 'Unlisted', 'Secret'], values: { Child: 3 },
+  };
+  const page = href => settingsPage(snapshot, href, 'en');
+  const rows = href => page(href).sections.flatMap(section => section.rows);
+  const main = '/settings/A?group=main';
+  const more = '/settings/A?group=more';
+  const search = query => searchSettings(snapshot, query, 'en');
+  assert.equal(rows('/settings')[0].name, undefined);
+  assert.deepEqual(rows(favoritesHref).map(row => row.name), ['Parent', 'Child']);
+  for (const base of [main, favoritesHref]) {
+    const parent = rows(base)[0];
+    assert.equal(parent.href, base + '&item=Parent');
+    const href = (base === main ? more : base) + '&item=Child';
+    assert.deepEqual(parent.children, [{ name: 'Child', title: 'Lane change', href }]);
+    assert.deepEqual(rows(parent.href).map(row => [row.name, row.href, row.detail]), [['Child', href, '3']]);
+    assert.equal(page(href).back.href, base === main ? parent.href : favoritesHref);
+    assert.equal(page(parent.href).back.href, base);
+    assert.ok(page(base + '&item=Hidden').unavailable);
+  }
+  assert.deepEqual(search('Lane change').map(row => row.href), [more + '&item=Child']);
+  assert.deepEqual(search('Turn control')[0].children, rows(main)[0].children);
+  assert.equal(page(search('Search only')[0].href).detail.name, 'Secret');
+  assert.ok(page(main + '&item=Child').unavailable);
+  assert.ok(page(favoritesHref + '&item=Unlisted').unavailable);
+  snapshot.favorites = [];
+  assert.equal(page(favoritesHref + '&item=Child').detail.name, 'Child');
 });
 
 test('missing settings destinations expose a return instead of silently previewing another group', () => {

@@ -9,6 +9,7 @@ import { labels as updateLabels } from '../apps/web/src/device/update/labels.ts'
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 import { visionConfigFixture, visionStatusFixture } from '../packages/protocol/test/vision-fixture.mjs';
 import { exercisePreferences } from './preferences-browser.mjs';
+import { checkInlineSettings } from './host-settings-browser.mjs';
 import { labels as models } from '../apps/web/src/device/models/labels.ts';
 import { labels as backupLabels } from '../apps/web/src/device/backup/labels.ts';
 
@@ -228,8 +229,9 @@ async function settings(first, second, api) {
   await button(first, labels.increase).click();
   await button(second, labels.decrease).click();
 
-  async function save(page, value, status, feedback) {
-    const submit = button(page, labels.save);
+  async function save(page, value, status, current = 42, row) {
+    const scope = row ?? page.locator('main');
+    const submit = button(scope, labels.save);
     const [write, read] = await Promise.all([
       page.waitForResponse('/api/v1/settings/value'),
       page.waitForResponse('/api/v1/settings/snapshot'),
@@ -241,17 +243,20 @@ async function settings(first, second, api) {
     assert.equal(patch.value, value);
     assert.equal(read.status(), 200);
     const refreshed = await read.json();
-    assert.equal(refreshed.values[name], 42);
+    assert.equal(refreshed.values[name], current);
     assert.deepEqual(refreshed.favorites, [name]);
-    await page.locator('main .app-prefs-group [role=status]').filter({ hasText: feedback }).waitFor();
-    assert.equal(await page.locator('main dd').first().innerText(), '42%');
-    assert.equal(await page.locator('main .cw-number-field__readout').innerText(), '42');
-    assert.ok(await submit.isDisabled());
+    await scope.locator('[role=status]').filter({ hasText: status === 200 ? labels.saved : labels.conflict }).waitFor();
+    assert.equal(await scope.locator('.cw-number-field__readout').innerText(), String(current));
+    if (row) await submit.waitFor({ state: 'hidden' });
+    else {
+      assert.equal(await scope.locator('dd').first().innerText(), current + '%');
+      assert.ok(await submit.isDisabled());
+    }
     return { before: patch.expected_version, after: refreshed.versions[name] };
   }
-  const winner = await save(first, 42, 200, labels.saved);
+  const winner = await save(first, 42, 200);
   assert.notEqual(winner.before, winner.after);
-  assert.deepEqual(await save(second, 32, 409, labels.conflict), winner);
+  assert.deepEqual(await save(second, 32, 409), winner);
 
   const profile = (await api('settings/profiles')).profiles.find(row => row.name === '출발 전');
   assert.ok(profile);
@@ -264,6 +269,7 @@ async function settings(first, second, api) {
   assert.deepEqual(audit.history.map(({ name, source, prev, next }) => [name, source, prev, next]), [
     [name, 'web_ui', 37, 42], [name, 'restore', 42, 37], [name, 'restore', 37, 42],
   ]);
+  await checkInlineSettings(first, second, api, save, name, labels);
 
   const metric = (await api('device/settings')).controls.find(item => item.key === 'IsMetric');
   assert.equal(metric.value, '1');

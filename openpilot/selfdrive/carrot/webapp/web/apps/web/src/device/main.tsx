@@ -13,7 +13,7 @@ import { createDeviceStream } from './stream';
 import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
-import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute } from './navigation';
+import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
 import { currentMenu, gitToolsPath, labels, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
 import { Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
@@ -47,11 +47,13 @@ function DeviceApp() {
     }
     nav.navigate(href, false, false, id);
   }
+  const [settingsRestore, setSettingsRestore] = createSignal<Restoration>();
   let focusLayout: ResizeObserver | undefined;
   const nav = createDeviceNavigation(createLayerHistory(), (next, restore) => {
     focusLayout?.disconnect();
     setQuery(undefined);
     const settingsStep = next.page === 'settings' && route().page === 'settings';
+    setSettingsRestore(settingsStep ? restore : undefined);
     const stockGroup = next.path === '/system/device' && route().path === next.path;
     const infoStep = next.path === '/system' && route().path === next.path;
     setRoute(next);
@@ -223,7 +225,7 @@ function DeviceApp() {
             }</Show>
           }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
-            origin={origin()} closePanel={nav.closePanel} />}</Show>
+            origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={!!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />

@@ -29,10 +29,14 @@ export function validValue(item: Item, name: string, value: Value) {
     || (value >= min && value <= max && (value === 0 || nonzero_min == null || value >= nonzero_min));
 }
 
+export function isSettingSwitch(item: Item) {
+  return !choices(item) && (item.control === 'toggle' || (item.min === 0 && item.max === 1));
+}
+
 export function ValueField(props: {
   name: string; label: string; snapshot: SettingsSnapshot; locale: Locale; disabled: boolean;
   value: Value; original: Value; change: (value: Value) => void;
-  detail?: boolean; onMultiplierChange?: (index: number) => void;
+  detail?: boolean; inline?: boolean; onMultiplierChange?: (index: number) => void;
 }) {
   const item = props.snapshot.items[props.name];
   const { min, max, nonzero_min } = item;
@@ -63,7 +67,7 @@ export function ValueField(props: {
       </Show>
     );
   }
-  if (item.control === 'toggle' || (min === 0 && max === 1)) {
+  if (isSettingSwitch(item)) {
     return <Switch label={props.label} checked={props.value === 1} disabled={props.disabled}
       onChange={checked => props.change(checked ? 1 : 0)} />;
   }
@@ -83,6 +87,7 @@ export function ValueField(props: {
   };
   const noUnit = () => units().sentinel(Number(props.value))
     || (props.value === 0 && zeroLabel(item, props.name, props.locale));
+  const action = (label: string) => props.inline ? props.label + ' · ' + label : label;
   return (
     <>
       <NumberField label={props.label} size="sm" disabled={props.disabled} onChange={change}
@@ -90,8 +95,8 @@ export function ValueField(props: {
         step={units().converted ? units().step : step} unit={noUnit() ? undefined : units().unit}
         multipliers={props.onMultiplierChange ? props.snapshot.unit_cycle ?? undefined : undefined}
         multiplierIndex={props.onMultiplierChange ? props.snapshot.unit_indices?.[props.name] ?? 0 : undefined}
-        multiplierLabel={t().multiplier} onMultiplierChange={props.onMultiplierChange}
-        decreaseLabel={t().decrease} increaseLabel={t().increase} invalidLabel={t().invalid}
+        multiplierLabel={action(t().multiplier)} onMultiplierChange={props.onMultiplierChange}
+        decreaseLabel={action(t().decrease)} increaseLabel={action(t().increase)} invalidLabel={t().invalid}
         cancelLabel={t().cancel} applyLabel={t().apply} closeLabel={t().close} />
       <Show when={invalid()}><p role="alert">{t().invalid}</p></Show>
     </>

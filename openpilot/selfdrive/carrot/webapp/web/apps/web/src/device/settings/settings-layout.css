@@ -31,6 +31,54 @@
     flex-grow: 1;
   }
 
+  /* Put draft actions on a separate grid line. The control stays under the pointer. */
+  .device-settings .setting-row__control:has(.device-settings__inline),
+  .device-settings__inline {
+    display: contents;
+  }
+
+  .device-settings__inline .device-settings__editor,
+  .device-settings .setting-row__control {
+    justify-self: end;
+    max-inline-size: 48cqi;
+    min-width: 0;
+    justify-content: end;
+    overflow-wrap: anywhere;
+  }
+
+  .device-settings__commit,
+  .device-settings__inline > [role='status'],
+  .device-settings .setting-row__control > [role='alert'] {
+    grid-column: 1 / -1;
+    justify-self: end;
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+
+  .device-settings__commit {
+    display: flex;
+    align-items: center;
+    justify-content: end;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+  }
+
+  .device-settings__draft {
+    margin-inline-end: var(--cw-space-1);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .device-settings__draft strong {
+    color: var(--cw-fg-default);
+  }
+
+  @container (max-width: 520px) {
+    .device-settings__inline .device-settings__editor,
+    .device-settings .setting-row__control {
+      max-inline-size: 100%;
+    }
+  }
+
   .device-settings .cw-drill-pane--detail,
   .device-settings__nav,
   .device-settings__category {
