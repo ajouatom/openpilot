@@ -379,7 +379,7 @@ impl CarrotServ {
             })
             .map_or((250., "road"), |c| {
                 let reason = if matches!(c.vehicle_navi_link_class, 2 | 3) {
-                    "hda_ramp"
+                    "hda_link"
                 } else {
                     "road"
                 };
@@ -425,6 +425,9 @@ impl CarrotServ {
         } else {
             (desired, source.into())
         };
+        // Shown like the ramp's curves, but on its own in the gas floor: a tap
+        // on the ramp's limit must not cancel the curve that follows.
+        let source = source.replace("hda_link", "hda_ramp");
         if car.is_some() {
             debug_text.push_str(&format!("route={route_speed:.1}"));
         }
@@ -897,12 +900,20 @@ mod camera_tests {
 mod camera_target_tests {
     use crate::serv::{settings::Settings, CarState, CarrotServ, GpsInput, TickInput};
 
-    fn desired(gps_speed_ratio: f64, section_avg_control: bool, car: &CarState) -> (f64, String) {
+    fn serv(gps_speed_ratio: f64, section_avg_control: bool) -> CarrotServ {
         let mut settings: Settings = serde_json::from_value(serde_json::json!({"bump_speed":30.,"bump_time":2.,"bump_end_distance":0.,"control_end":6.,"rear_hold_distance":0.,"control_mode":2,"vehicle_can_control":1,"school_control":false,"camera_control_mode":1,"safety_factor":1.,"deceleration":1.,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":0.,"is_metric":true,"road_limit_offset":0.,"curve_factor":0.,"language":"en"})).unwrap();
         assert_eq!(settings.gps_speed_ratio, 0.);
         settings.gps_speed_ratio = gps_speed_ratio;
         settings.section_avg_control = section_avg_control;
-        let decision = CarrotServ::new(settings).tick(TickInput {
+        CarrotServ::new(settings)
+    }
+
+    fn desired(gps_speed_ratio: f64, section_avg_control: bool, car: &CarState) -> (f64, String) {
+        tick(&mut serv(gps_speed_ratio, section_avg_control), car)
+    }
+
+    fn tick(serv: &mut CarrotServ, car: &CarState) -> (f64, String) {
+        let decision = serv.tick(TickInput {
             now: 1.,
             car: Some(car.clone()),
             selfdrive_alive: true,
@@ -940,6 +951,33 @@ mod camera_target_tests {
         car.vehicle_navi_temporary_target = 76.6;
         car.can_valid = false;
         assert!(desired(0., false, &car).0 >= car.v_cruise_cluster);
+    }
+
+    #[test]
+    fn a_gas_tap_on_the_ramp_limit_leaves_the_ramp_curve_active() {
+        let mut s = serv(0., false);
+        s.settings.vehicle_ramp_curve_control = true;
+        s.settings.vehicle_curve_speed_factor = 1.;
+        let mut car = CarState {
+            can_valid: true,
+            v_ego: 23.,
+            v_cruise_cluster: 100.,
+            vehicle_navi_temporary_target: 76.6,
+            vehicle_navi_link_class: 2,
+            ..CarState::default()
+        };
+        assert_eq!(tick(&mut s, &car), (76.6, "hda_ramp".into()));
+        for gas in [true, false] {
+            car.gas_pressed = gas;
+            assert_eq!(tick(&mut s, &car).1, "gas");
+        }
+        car.vehicle_navi_curve_road_allowed = true;
+        car.vehicle_navi_curve_route_active = true;
+        car.vehicle_navi_curve_is_ramp = true;
+        car.vehicle_navi_curve_curvature = 0.02;
+        car.vehicle_navi_curve_speed = 45.;
+        let (speed, source) = tick(&mut s, &car);
+        assert_eq!((speed.round(), source.as_str()), (45., "hda_ramp"));
     }
 
     /// carrot_serv.update_navi: camera and section targets go through the

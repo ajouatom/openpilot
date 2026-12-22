@@ -88,6 +88,9 @@ pub(super) struct CruiseState {
     pub cluster_limit_kph: f64,
     #[serde(skip)]
     pub cluster_limit_hold_m: f64,
+    /// Last time on a motorway, a ramp or in a rest area.
+    #[serde(skip)]
+    pub other_road_time: f64,
     /// bc8ab1bf6 `_speed_up_limit`: the live road limit, else the cluster
     /// sign (0 unknown); it caps the model speed-up.
     #[serde(skip)]
@@ -209,6 +212,7 @@ impl CruiseState {
             auto_road_speed_on_engage: false,
             cluster_limit_kph: 0.,
             cluster_limit_hold_m: 0.,
+            other_road_time: f64::NEG_INFINITY,
             speed_up_limit: 0.,
             last_engaged_kph: Number::int(0.),
             paddle_highway: false,

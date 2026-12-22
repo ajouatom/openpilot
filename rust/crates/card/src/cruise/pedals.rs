@@ -453,11 +453,12 @@ impl CruiseCarrot {
             };
             // carrot capped with `nRoadLimitSpeed * 1.1` unconditionally; with no
             // road limit (0) a negative ApplyModelSpeed set the cruise speed to 0,
-            // i.e. the minimum. Without a limit only the model speed applies.
+            // i.e. the minimum. Without a limit only the model speed applies; on a
+            // ramp or while the sign is blank, the last limit is still known.
             let apply = if cap > 0. {
                 model.min(cap * 1.1)
             } else if self.s.apply_model_speed < 0. {
-                model
+                model.min(self.s.stock_limits.last_limit() * 1.1)
             } else {
                 0.
             };
