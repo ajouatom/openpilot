@@ -161,8 +161,28 @@ export function apiJson(method: Method, route: keyof paths, options: RequestOpti
   });
 }
 
+const fileRoute = '/api/v1/logs/segments/{segment}/sources/{kind}';
+type FilePath = paths[typeof fileRoute]['get']['parameters']['path'];
+type DashcamFile = components['schemas']['DashcamFile'];
+
+export function dashcamFileUrl(segment: string, kind: FilePath['kind']) {
+  return endpoint(fileRoute, { segment, kind }).href;
+}
+
+/** Stream into a consumer within the request lifetime, never buffer an entire log in apiBlob. */
+export function readDashcamFile<T>(segment: string, file: DashcamFile, consume: (stream: ReadableStream<Uint8Array>) => Promise<T>) {
+  return request('get', fileRoute, { path: { segment, kind: file.kind }, timeoutMs: 90_000 }, async (response, mime) => {
+    const expected = file.format === 'mpegts' ? 'video/mp2t' : file.format === 'mp4' ? 'video/mp4'
+      : file.format === 'hevc' ? 'video/h265' : 'application/octet-stream';
+    if (!response.body || mime !== expected || response.headers.get('content-length') !== String(file.size))
+      throw new HttpError('invalid', response.status);
+    return consume(response.body);
+  });
+}
+
 type BinaryRoute = {
-  [P in keyof paths]: paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
+  [P in keyof paths]: paths[P]['get'] extends { responses: { 206: unknown } } ? never :
+    paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
 }[keyof paths];
 const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };
 const downloads = {

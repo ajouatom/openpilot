@@ -31,6 +31,8 @@ brotli-decompressor = "5"
 carrot-platform = { path = "../platform" }
 cereal-bridge = { path = "../cereal-bridge", default-features = false }
 flate2 = "1"
+futures-util = "0.3"
+tokio = { workspace = true, features = ["fs", "io-util"] }
 httpdate = "1"
 sha2 = "0.10"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }

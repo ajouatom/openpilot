@@ -91,6 +91,8 @@ type Selection = { revision: string; all: boolean; ids: Set<string> };
 
 export function createLogCatalog(features: Capabilities, initialSort?: string | null) {
   const supported = supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments');
+  const canPlay = supportsFeature(features, 'read_dashcam_sources') && supportsFeature(features, 'read_dashcam_file');
+  const [player, setPlayer] = createSignal<DashcamSegment>();
   const canRead = supportsFeature(features, 'read_dashcam_recent');
   const canMark = canRead && supportsFeature(features, 'mark_dashcam_recent');
   const [expanded, setExpanded] = createSignal<DashcamRoute>();
@@ -105,8 +107,8 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
 
   function collapse() {
     segments.clear();
-    setExpanded(undefined);
     // Retain checks for unchanged trips. selection() validates the segment revision on reopen.
+    setExpanded(undefined);
   }
 
   function loadRoutes(restart = false) {
@@ -214,6 +216,7 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
   onCleanup(() => recentRequest?.abort());
 
   return {
+    canPlay, player, play: (item: DashcamSegment) => setPlayer(item), closePlayer: () => setPlayer(undefined),
     supported, canMark, expanded, toggleRoute, order, setOrder, refresh,
     routes: routes.items, routeTotal: routes.total, loadingRoutes: routes.loading, routeError: routes.failed,
     hasMoreRoutes: routes.more, loadRoutes: () => loadRoutes(),

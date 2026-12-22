@@ -1054,6 +1054,166 @@
         }
       }
     },
+    "/api/v1/logs/segments/{segment}/sources": {
+      "get": {
+        "tags": [],
+        "operationId": "read_dashcam_sources",
+        "parameters": [
+          {
+            "name": "segment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available video and log inputs for one finished segment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashcamSources"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/segments/{segment}/sources/{kind}": {
+      "get": {
+        "tags": [],
+        "operationId": "read_dashcam_file",
+        "parameters": [
+          {
+            "name": "segment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DashcamKind"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Complete recording file",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/h265": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Single byte range",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/h265": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Unsatisfiable byte range",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs/thumbnail/{segment}": {
       "get": {
         "tags": [],
@@ -3137,6 +3297,53 @@
           "unavailable"
         ]
       },
+      "DashcamFile": {
+        "type": "object",
+        "required": [
+          "kind",
+          "format",
+          "name",
+          "size"
+        ],
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/DashcamFormat"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DashcamKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DashcamFormat": {
+        "type": "string",
+        "enum": [
+          "mp4",
+          "mpegts",
+          "hevc",
+          "raw",
+          "zstd",
+          "bzip2"
+        ]
+      },
+      "DashcamKind": {
+        "type": "string",
+        "enum": [
+          "video",
+          "rlog",
+          "qlog",
+          "front",
+          "wide",
+          "driver"
+        ]
+      },
       "DashcamRecent": {
         "type": "object",
         "required": [
@@ -3263,6 +3470,31 @@
           "total": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "DashcamSources": {
+        "type": "object",
+        "required": [
+          "segment",
+          "index",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DashcamFile"
+            },
+            "description": "Only nonempty files available in this segment. A video need not have a log."
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "segment": {
+            "type": "string"
           }
         }
       },

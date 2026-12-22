@@ -66,6 +66,7 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
         "static/intro.html",
         "static/licenses/Pretendard-OFL.txt",
         "static/licenses/backup.txt",
+        "static/licenses/replay.txt",
     ];
     let mut count = 0;
     // Walk only stageStatic's directories, in parent-first order. Never open

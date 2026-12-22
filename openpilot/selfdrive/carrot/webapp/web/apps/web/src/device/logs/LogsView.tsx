@@ -7,6 +7,7 @@ import { preferenceLabels } from '../preferences/labels';
 import { Button, Checkbox, Dialog, IconSettings, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
 import { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { SegmentPlayer } from './replay/SegmentPlayer';
 import { createLogCatalog, type LogCatalog } from './catalog';
 import { createFrames, Frame, frameEvents, type Frames } from './Frame';
 import { labels, type Labels } from './labels';
@@ -68,23 +69,31 @@ function SegmentRow(props: View & { item: DashcamSegment }) {
   const frame = frameEvents();
   const clock = formatClock(item.start);
   const number = () => props.t.segment(item.index + 1);
+  const playable = item.video && catalog.canPlay;
   const recent = () => catalog.recent() === item.segment;
   const detail = () => [clock && number(), duration(item), !item.video && props.t.noVideo, recent() && props.t.recent]
     .filter(Boolean).join(' · ');
+  const content = () => <>
+    <span class="logs-segment-tile__thumb">
+      <Frame frames={props.frames} segment={item.segment} video={item.video} active={frame.active()} play={playable} />
+    </span>
+    <span class="logs-segment-tile__copy">
+      <strong class="cw-section-label logs-segment-tile__title">{clock || number()}</strong>
+      <span class="logs-segment-tile__meta" title={item.segment}>{detail()}</span>
+    </span>
+  </>;
   return (
     <li class="logs-segment-tile" data-segment={item.segment} data-selected={String(catalog.selected(item))}
       data-recent={recent() ? 'true' : undefined} {...frame.events}>
       <Checkbox checked={catalog.selected(item)} onChange={() => catalog.toggleSegment(item)}
         ariaLabel={[number(), clock].filter(Boolean).join(' · ')} />
-      <span class="logs-segment-tile__main">
-        <span class="logs-segment-tile__thumb">
-          <Frame frames={props.frames} segment={item.segment} video={item.video} active={frame.active()} />
-        </span>
-        <span class="logs-segment-tile__copy">
-          <strong class="cw-section-label logs-segment-tile__title">{clock || number()}</strong>
-          <span class="logs-segment-tile__meta" title={item.segment}>{detail()}</span>
-        </span>
-      </span>
+      <Show when={playable} fallback={<span class="logs-segment-tile__main">{content()}</span>}>
+        <button class="logs-segment-tile__main" type="button" aria-haspopup="dialog"
+          onClick={() => catalog.play(item)}>
+          <span class="cw-visually-hidden">{props.t.play} </span>
+          {content()}
+        </button>
+      </Show>
       <Show when={catalog.canMark}>
         <span class="logs-segment-tile__menu" data-mark={item.segment}>
           <IconButton size="sm" label={props.t.mark + ' · ' + number()} pressed={recent()}
@@ -234,6 +243,9 @@ export function LogsView(props: {
         </header>
       }>{parent =>
         <DetailHeader title={props.title} backLabel={parent().title} back={parent().href}>{actions()}</DetailHeader>
+      }</Show>
+      <Show keyed when={catalog.player()}>{item =>
+        <SegmentPlayer item={item} t={t()} close={catalog.closePlayer} />
       }</Show>
       <Show when={options()}>
         <Dialog open title={t().options} closeLabel={preferenceLabels[props.locale].close} onClose={() => setOptions(false)}>

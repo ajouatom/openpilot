@@ -1,2 +1,2 @@
 // Formatting shared by the demo and device without importing sample media or stores.
-export { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from './format';
+export { formatClock, formatDashcamTimeRange, formatLocalDateTime, formatScreenDuration, routeTitle } from './format';

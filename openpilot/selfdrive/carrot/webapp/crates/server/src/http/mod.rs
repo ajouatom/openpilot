@@ -3,6 +3,8 @@ mod backup;
 mod camera;
 mod dashcam;
 mod drive;
+#[cfg(unix)]
+mod file_range;
 mod job_routes;
 mod models;
 mod navi;
@@ -98,7 +100,9 @@ async fn capabilities(
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
-                DASHCAM_ROUTES | DASHCAM_SEGMENTS => logs.is_some(),
+                DASHCAM_ROUTES | DASHCAM_SEGMENTS | DASHCAM_SOURCES | DASHCAM_FILE => {
+                    logs.is_some()
+                }
                 DASHCAM_RECENT => logs.as_ref().is_some_and(|source| {
                     source.recent_enabled(*name == stringify!(mark_dashcam_recent))
                 }),
@@ -119,10 +123,10 @@ async fn capabilities(
 #[derive(Clone, Copy)]
 struct RequestId(u64);
 
-/// All parameterized routes have one segment. Keep extraction failures in ApiError.
-struct ApiPath(RequestId, String);
+/// Keep path decoding and extraction failures in ApiError for every parameter shape.
+struct ApiPath<T = String>(RequestId, T);
 
-impl<S: Send + Sync> FromRequestParts<S> for ApiPath {
+impl<S: Send + Sync, T: serde::de::DeserializeOwned + Send> FromRequestParts<S> for ApiPath<T> {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
@@ -135,7 +139,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiPath {
                 .first_chunk::<2>()
                 .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
         });
-        if valid && let Ok(Path(value)) = Path::<String>::from_request_parts(parts, state).await {
+        if valid && let Ok(Path(value)) = Path::<T>::from_request_parts(parts, state).await {
             return Ok(Self(id, value));
         }
         Err(failure(
@@ -247,6 +251,8 @@ routes!(
     post CAMERA_SEND => send_camera_report: Maintenance,
     get DASHCAM_ROUTES => read_dashcam_routes: Read,
     get DASHCAM_SEGMENTS => read_dashcam_segments: Read,
+    get DASHCAM_SOURCES => read_dashcam_sources: Read,
+    get DASHCAM_FILE => read_dashcam_file: Read,
     get DASHCAM_RECENT => read_dashcam_recent: Read,
     patch DASHCAM_RECENT => mark_dashcam_recent: Maintenance,
     get DASHCAM_THUMBNAIL => dashcam_thumbnail: Read,

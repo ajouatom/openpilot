@@ -1,12 +1,14 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { apiJson, dashcamFrameUrl, guidePageBlob, navigationPreview, HttpError } from './http.ts';
+export { apiJson, dashcamFrameUrl, dashcamFileUrl, readDashcamFile, guidePageBlob, navigationPreview, HttpError } from './http.ts';
 export { readSoundAsset, readSoundConfig, requestRecording } from './drive.ts';
 export type DashcamRoute = components['schemas']['DashcamRoute'];
 export type DashcamSegment = components['schemas']['DashcamSegment'];
 export type DashcamRoutes = components['schemas']['DashcamRoutes'];
 export type DashcamSegments = components['schemas']['DashcamSegments'];
+export type DashcamSources = components['schemas']['DashcamSources'];
+export type DashcamFile = components['schemas']['DashcamFile'];
 export type DashcamRecent = components['schemas']['DashcamRecent'];
 export type CameraStatus = components['schemas']['CameraStatus'];
 export type CameraMetrics = components['schemas']['CameraMetrics'];

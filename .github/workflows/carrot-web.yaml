@@ -104,11 +104,12 @@ jobs:
           /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_launch_order.py
       - name: Exercise demo and device entry points in Chrome
         if: matrix.arch == 'x86_64'
-        run: node web/scripts/browser.mjs
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          node web/scripts/browser.mjs
       - name: Exercise integrated stores and two-tab conflicts
         if: matrix.arch == 'x86_64'
         run: |
-          sudo apt-get install -y --no-install-recommends ffmpeg
           cargo build --locked -p carrot-web --example trial_host
           node integration-tests/host.mjs target/debug/examples/trial_host
       - name: Package preflight files

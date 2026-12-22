@@ -1,6 +1,6 @@
 //! Cache only the names in realdata. Finalizing a recording doesn't touch
 //! realdata itself, so each view locates the newest completed segment afresh.
-use super::{Catalog, Directory, Error, RLOGS, locked, source};
+use super::{Catalog, Directory, Error, SourceKind, locked, source_time};
 use rustix::fs::{AtFlags, Dir, FileType, statat};
 use std::collections::BTreeMap;
 use std::fs::Metadata;
@@ -48,6 +48,10 @@ fn parse(name: &str) -> Result<(&str, Option<u32>, u32), Error> {
         creation_key(route)?,
         index.parse().map_err(|_| Error::Invalid)?,
     ))
+}
+
+pub fn segment_index(segment: &str) -> Result<u32, Error> {
+    parse(segment).map(|(_, _, index)| index)
 }
 
 pub fn valid_segment(segment: &str) -> bool {
@@ -169,7 +173,11 @@ impl Catalog {
         while let Some((group, rest)) = groups.split_last() {
             if let Some(last) = group.names.iter().rposition(|name| {
                 root.child(Path::new(&name.segment)).is_ok_and(|dir| {
-                    RLOGS.iter().any(|name| source(&dir, name).is_some()) && !locked(&dir)
+                    SourceKind::Rlog
+                        .names()
+                        .iter()
+                        .any(|name| source_time(&dir, name).is_some())
+                        && !locked(&dir)
                 })
             }) {
                 last_count = last + 1;

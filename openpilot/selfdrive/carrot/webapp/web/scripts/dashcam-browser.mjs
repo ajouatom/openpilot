@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { playbackFixture } from './recording-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
 const routes = Array.from({ length: 150 }, (_, i) => {
@@ -22,12 +23,13 @@ export async function checkDashcam(page, base) {
   const features = async route => {
     const data = await (await route.fetch()).json();
     data.supported_features = ['capabilities', 'read_dashcam_routes', 'read_dashcam_segments',
-      'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview'];
+      'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file'];
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
   const preview = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
   const writes = [], pages = [];
+  const playback = playbackFixture(page, id(0));
   let recent = { segment: id(2) };
   let mode = 'ready';
   const respond = route => {
@@ -40,6 +42,7 @@ export async function checkDashcam(page, base) {
       return route.fulfill({ json: recent });
     }
     assert.equal(req.method(), 'GET');
+    if (path.startsWith('segments/')) return playback.respond(route, path);
     if (path === 'recent') return route.fulfill({ json: recent });
     if (path === 'thumbnail/' + id(1)) return route.fulfill({ status: 404 });
     if (path.startsWith('thumbnail/')) return route.fulfill({ contentType: 'image/jpeg', body: poster });
@@ -95,6 +98,7 @@ export async function checkDashcam(page, base) {
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, 'dashcam-' + width + '.png'), animations: 'disabled',
     });
+    if (width === 320 || width === 1280) await playback.test(tile(0));
     if (width !== 320) return;
 
     const list = card.locator('.logs-segment-list');

@@ -24,6 +24,19 @@ export default defineConfig(({ mode }) => {
       },
       bundleGuard(mode),
     ],
+    worker: {
+      plugins: () => [{
+        name: 'seek-bzip-metadata',
+        enforce: 'pre',
+        load(id) {
+          // The decoder imports its package manifest for these two fields.
+          // Exclude unrelated repository links and contributor contact details.
+          if (!id.endsWith('/seek-bzip/package.json')) return;
+          const { version, license } = JSON.parse(readFileSync(id, 'utf8'));
+          return JSON.stringify({ version, license });
+        },
+      }],
+    },
     server: device ? {} : {
       fs: { allow: [here('../../'), here('../../../../../assets/')] },
     },

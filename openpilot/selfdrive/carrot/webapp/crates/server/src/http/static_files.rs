@@ -132,7 +132,11 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
         }
     }
     if plain_directory(&root.join("licenses")) {
-        for license in ["licenses/Pretendard-OFL.txt", "licenses/backup.txt"] {
+        for license in [
+            "licenses/Pretendard-OFL.txt",
+            "licenses/backup.txt",
+            "licenses/replay.txt",
+        ] {
             let bytes = snapshot(root, license, &mut remaining)?;
             app = app.route(
                 &format!("/{license}"),

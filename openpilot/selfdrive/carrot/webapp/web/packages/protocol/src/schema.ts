@@ -376,6 +376,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/segments/{segment}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_dashcam_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs/segments/{segment}/sources/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_dashcam_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs/thumbnail/{segment}": {
         parameters: {
             query?: never;
@@ -1119,6 +1151,17 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        DashcamFile: {
+            format: components["schemas"]["DashcamFormat"];
+            kind: components["schemas"]["DashcamKind"];
+            name: string;
+            /** Format: int64 */
+            size: number;
+        };
+        /** @enum {string} */
+        DashcamFormat: "mp4" | "mpegts" | "hevc" | "raw" | "zstd" | "bzip2";
+        /** @enum {string} */
+        DashcamKind: "video" | "rlog" | "qlog" | "front" | "wide" | "driver";
         DashcamRecent: {
             /** @description Empty when no segment is marked. */
             segment: string;
@@ -1153,6 +1196,13 @@ export interface components {
             items: components["schemas"]["DashcamSegment"][];
             revision: string;
             total: number;
+        };
+        DashcamSources: {
+            /** @description Only nonempty files available in this segment. A video need not have a log. */
+            files: components["schemas"]["DashcamFile"][];
+            /** Format: int32 */
+            index: number;
+            segment: string;
         };
         Destination: {
             /** Format: double */
@@ -2897,6 +2947,95 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DashcamSegments"];
                 };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_dashcam_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available video and log inputs for one finished segment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashcamSources"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_dashcam_file: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string | null;
+            };
+            path: {
+                kind: components["schemas"]["DashcamKind"];
+                segment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete recording file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": Blob;
+                    "video/h265": Blob;
+                    "video/mp2t": Blob;
+                    "video/mp4": Blob;
+                };
+            };
+            /** @description Single byte range */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": Blob;
+                    "video/h265": Blob;
+                    "video/mp2t": Blob;
+                    "video/mp4": Blob;
+                };
+            };
+            /** @description Unsatisfiable byte range */
+            416: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request failed */
             default: {

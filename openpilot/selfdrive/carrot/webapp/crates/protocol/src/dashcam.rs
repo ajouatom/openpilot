@@ -46,3 +46,45 @@ pub struct DashcamRecent {
     /// Empty when no segment is marked.
     pub segment: String,
 }
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum DashcamKind {
+    Video,
+    Rlog,
+    Qlog,
+    Front,
+    Wide,
+    Driver,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum DashcamFormat {
+    Mp4,
+    Mpegts,
+    Hevc,
+    Raw,
+    Zstd,
+    Bzip2,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DashcamFile {
+    pub kind: DashcamKind,
+    pub format: DashcamFormat,
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DashcamSources {
+    pub segment: String,
+    pub index: u32,
+    /// Only nonempty files available in this segment. A video need not have a log.
+    pub files: Vec<DashcamFile>,
+}

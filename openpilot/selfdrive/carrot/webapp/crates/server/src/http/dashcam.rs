@@ -2,7 +2,7 @@ use super::{ApiPath, Dashcam, RequestId, failure, invalid_json};
 use axum::{
     Extension, Json,
     extract::{RawQuery, rejection::JsonRejection},
-    http::StatusCode,
+    http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
 #[cfg(target_os = "linux")]
@@ -10,12 +10,17 @@ use axum::{http::header, response::IntoResponse};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
-    dashcam::{DashcamRoutes, DashcamSegments},
+    dashcam::{DashcamRoutes, DashcamSegments, DashcamSources},
 };
-use carrot_protocol::{ErrorCode, dashcam::DashcamRecent};
+use carrot_protocol::{
+    ErrorCode,
+    dashcam::{DashcamKind, DashcamRecent},
+};
 
 pub(super) const DASHCAM_ROUTES: &str = "/api/v1/logs/routes";
 pub(super) const DASHCAM_SEGMENTS: &str = "/api/v1/logs/routes/{route}/segments";
+pub(super) const DASHCAM_SOURCES: &str = "/api/v1/logs/segments/{segment}/sources";
+pub(super) const DASHCAM_FILE: &str = "/api/v1/logs/segments/{segment}/sources/{kind}";
 pub(super) const DASHCAM_RECENT: &str = "/api/v1/logs/recent";
 pub(super) const DASHCAM_THUMBNAIL: &str = "/api/v1/logs/thumbnail/{segment}";
 pub(super) const DASHCAM_PREVIEW: &str = "/api/v1/logs/preview/{segment}";
@@ -161,7 +166,7 @@ pub(super) async fn mark_dashcam_recent(
 #[cfg(any(feature = "openapi", target_os = "linux"))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "openapi", schema(value_type = String, format = Binary))]
-struct Image(axum::body::Bytes);
+struct Binary(axum::body::Bytes);
 
 async fn image(ApiPath(id, segment): ApiPath, source: Option<Dashcam>, preview: bool) -> Response {
     let Some(source) = source else {
@@ -170,8 +175,8 @@ async fn image(ApiPath(id, segment): ApiPath, source: Option<Dashcam>, preview: 
     #[cfg(target_os = "linux")]
     {
         let mime = if preview { "image/gif" } else { "image/jpeg" };
-        match source.image(segment, preview).await.map(Image) {
-            Ok(Image(bytes)) => (
+        match source.image(segment, preview).await.map(Binary) {
+            Ok(Binary(bytes)) => (
                 [
                     (header::CONTENT_TYPE, mime),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
@@ -191,7 +196,7 @@ async fn image(ApiPath(id, segment): ApiPath, source: Option<Dashcam>, preview: 
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_THUMBNAIL,
     params(("segment" = String, Path)), responses(
-    (status = 200, description = "JPEG frame, up to 512 KiB", body = inline(Image), content_type = "image/jpeg"),
+    (status = 200, description = "JPEG frame, up to 512 KiB", body = inline(Binary), content_type = "image/jpeg"),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn dashcam_thumbnail(
@@ -203,7 +208,7 @@ pub(super) async fn dashcam_thumbnail(
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_PREVIEW,
     params(("segment" = String, Path)), responses(
-    (status = 200, description = "Animated preview, up to 2 MiB", body = inline(Image), content_type = "image/gif"),
+    (status = 200, description = "Animated preview, up to 2 MiB", body = inline(Binary), content_type = "image/gif"),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn dashcam_preview(
@@ -211,4 +216,59 @@ pub(super) async fn dashcam_preview(
     Extension(source): Extension<Option<Dashcam>>,
 ) -> Response {
     image(path, source, true).await
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_SOURCES,
+    params(("segment" = String, Path)), responses(
+    (status = 200, description = "Available video and log inputs for one finished segment", body = DashcamSources),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn read_dashcam_sources(
+    ApiPath(id, segment): ApiPath,
+    Extension(source): Extension<Option<Dashcam>>,
+) -> Response {
+    let Some(source) = source else {
+        return unavailable(id);
+    };
+    #[cfg(unix)]
+    return super::settings::respond(id, source.sources(segment).await);
+    #[cfg(not(unix))]
+    {
+        let _ = (source, segment);
+        unavailable(id)
+    }
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_FILE,
+    params(("segment" = String, Path), ("kind" = DashcamKind, Path), ("Range" = Option<String>, Header)),
+    responses(
+    (status = 200, description = "Complete recording file", content((inline(Binary) = "application/octet-stream"),(inline(Binary) = "video/mp4"),(inline(Binary) = "video/mp2t"),(inline(Binary) = "video/h265"))),
+    (status = 206, description = "Single byte range", content((inline(Binary) = "application/octet-stream"),(inline(Binary) = "video/mp4"),(inline(Binary) = "video/mp2t"),(inline(Binary) = "video/h265")), headers(("Content-Range" = String))),
+    (status = 416, description = "Unsatisfiable byte range", headers(("Content-Range" = String))),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn read_dashcam_file(
+    ApiPath(id, (segment, kind)): ApiPath<(String, DashcamKind)>,
+    Extension(source): Extension<Option<Dashcam>>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let Some(source) = source else {
+        return unavailable(id);
+    };
+    #[cfg(unix)]
+    {
+        let (file, mime) = match source.file(segment, kind).await {
+            Ok(pair) => pair,
+            Err(code) => return super::settings::request_error(id, code),
+        };
+        super::file_range::serve(file, mime, &method, &headers)
+            .await
+            .unwrap_or_else(|_| unavailable(id))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (source, segment, kind, method, headers);
+        unavailable(id)
+    }
 }

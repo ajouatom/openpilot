@@ -1,6 +1,8 @@
 //! The host supplies the recording tree independently of the writable web state.
 #[cfg(target_os = "linux")]
 mod media;
+#[cfg(unix)]
+mod sources;
 
 use std::path::PathBuf;
 #[cfg(unix)]

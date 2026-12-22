@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import { dashcamFrameUrl, supportsFeature, type Capabilities } from '@carrot/protocol';
-import { IconCamera } from '@carrot/ui';
+import { IconCamera, IconPlay } from '@carrot/ui';
 
 // Native lazy loading can still queue a whole page of expensive frame extractions.
 // One observer covers both the document and the clipped segment list.
@@ -49,7 +49,7 @@ export function frameEvents() {
   };
 }
 
-export function Frame(props: { frames: Frames; segment: string; video: boolean; active: boolean }) {
+export function Frame(props: { frames: Frames; segment: string; video: boolean; active: boolean; play?: boolean }) {
   let target: HTMLSpanElement | undefined;
   let stop: (() => void) | undefined;
   const [seen, setSeen] = createSignal(false);
@@ -77,7 +77,11 @@ export function Frame(props: { frames: Frames; segment: string; video: boolean; 
   return (
     <span ref={target} class="device-logs__frame" aria-hidden="true">
       <Show when={props.video && props.frames.thumbnail && !failed()} fallback={
-        <span data-no-thumb={props.segment}><IconCamera class="cw-icon" /></span>
+        <span data-no-thumb={props.segment}>
+          <Show when={props.play} fallback={<IconCamera class="cw-icon" />}>
+            <IconPlay class="cw-icon" />
+          </Show>
+        </span>
       }>
         <Show when={seen()}>
           <img class="logs-frame" data-thumb={props.segment} alt="" loading="lazy" decoding="async"
@@ -88,6 +92,7 @@ export function Frame(props: { frames: Frames; segment: string; video: boolean; 
         <img class="logs-frame" data-preview={props.segment} alt="" decoding="async"
           src={dashcamFrameUrl(props.segment, 'preview')} onError={() => setPreviewFailed(true)} />
       </Show>
+      <Show when={props.play && props.frames.thumbnail && !failed()}><IconPlay class="cw-icon" /></Show>
     </span>
   );
 }

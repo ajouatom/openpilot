@@ -20,8 +20,11 @@
     "@carrot/ui": "workspace:*",
     "@solidjs/router": "catalog:",
     "@solidjs/web": "catalog:",
+    "fzstd": "catalog:",
     "jsqr": "catalog:",
+    "mux.js": "catalog:",
     "qrcode-generator": "catalog:",
+    "seek-bzip": "catalog:",
     "solid-js": "catalog:"
   },
   "devDependencies": {

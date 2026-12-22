@@ -1,5 +1,5 @@
 use super::*;
-use std::fs;
+use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::time::{Duration, UNIX_EPOCH};
@@ -112,6 +112,7 @@ fn completion_is_live_across_routes_and_deletion() {
     let name = format!("{B}--0");
     assert!(!catalog.contains(&name).unwrap());
     assert_eq!(catalog.video(&name).unwrap_err(), Error::Missing);
+    assert_eq!(catalog.sources(&name).unwrap_err(), Error::Missing);
     assert_eq!(catalog.segments(B, 0, 1, true).unwrap_err(), Error::Missing);
     record(&incomplete, "rlog", 860);
     let finished = catalog.routes(0, 10).unwrap();
@@ -165,6 +166,7 @@ fn only_visible_unlocked_regular_files_can_be_opened() {
         assert!(!valid_segment(invalid));
         assert_eq!(catalog.contains(invalid), Err(Error::Invalid));
         assert_eq!(catalog.video(invalid).unwrap_err(), Error::Invalid);
+        assert_eq!(catalog.sources(invalid).unwrap_err(), Error::Invalid);
     }
     assert!(!catalog.contains(&format!("{A}--2")).unwrap());
     let mut video = catalog.video(&name).unwrap();
@@ -181,4 +183,75 @@ fn only_visible_unlocked_regular_files_can_be_opened() {
     fs::remove_file(dir.join("other.lock")).unwrap();
     fs::write(dir.join("qcamera.ts"), []).unwrap();
     assert_eq!(catalog.video(&name).unwrap_err(), Error::Missing);
+}
+
+#[test]
+fn sources_choose_one_pinned_recording_per_kind() {
+    use SourceKind::{Driver, Front, Qlog, Rlog, Video, Wide};
+    let root = Fixture::new();
+    let dir = root.add(A, 0);
+    let segment = format!("{A}--0");
+    for name in [
+        "qcamera.ts",
+        "qcamera.mp4",
+        "rlog",
+        "rlog.bz2",
+        "rlog.zst",
+        "qlog",
+        "qlog.bz2",
+        "fcamera.hevc",
+        "fcamera.ts",
+        "ecamera.ts",
+        "ecamera.mp4",
+        "dcamera.hevc",
+    ] {
+        record(&dir, name, 800);
+    }
+    let mut catalog = Catalog::new(root.0.clone());
+    let sources = catalog.sources(&segment).unwrap();
+    let expected = [
+        (Video, "qcamera.mp4"),
+        (Rlog, "rlog.zst"),
+        (Qlog, "qlog.bz2"),
+        (Front, "fcamera.hevc"),
+        (Wide, "ecamera.ts"),
+        (Driver, "dcamera.hevc"),
+    ];
+    assert_eq!(sources.len(), expected.len());
+    for ((kind, mut source), (expected_kind, name)) in sources.into_iter().zip(expected) {
+        assert_eq!((kind, source.name), (expected_kind, name));
+        assert_eq!(source.size, name.len() as u64);
+        assert_eq!(catalog.source(&segment, kind).unwrap().name, name);
+        fs::remove_file(dir.join(name)).unwrap();
+        let mut bytes = String::new();
+        source.file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, name);
+    }
+    assert_eq!(catalog.source(&segment, Qlog).unwrap().name, "qlog");
+}
+
+#[test]
+fn partial_exports_skip_unsafe_files_and_reject_any_writer_marker() {
+    use SourceKind::{Driver, Qlog};
+    let root = Fixture::new();
+    let dir = root.add(A, 0);
+    let segment = format!("{A}--0");
+    record(&root.add(A, 1), "rlog", 900);
+    record(&dir, "dcamera.mp4", 800);
+    symlink("dcamera.mp4", dir.join("dcamera.hevc")).unwrap();
+    fs::create_dir(dir.join("qlog.zst")).unwrap();
+    fs::write(dir.join("qlog.bz2"), []).unwrap();
+    let mut catalog = Catalog::new(root.0.clone());
+    assert!(catalog.sources(&segment).unwrap().is_empty());
+    assert_eq!(
+        catalog.source(&segment, Driver).unwrap_err(),
+        Error::Missing
+    );
+    record(&dir, "qlog", 800);
+    let sources = catalog.sources(&segment).unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!((sources[0].0, sources[0].1.name), (Qlog, "qlog"));
+    symlink("missing", dir.join("writer.lock")).unwrap();
+    assert_eq!(catalog.source(&segment, Qlog).unwrap_err(), Error::Missing);
+    assert_eq!(catalog.sources(&segment).unwrap_err(), Error::Missing);
 }

@@ -11,6 +11,9 @@ const ko = {
   routeError: '주행 목록을 불러오지 못했습니다.', segmentError: '구간을 불러오지 못했습니다.',
   recentError: '최근 구간을 확인하지 못했습니다.', noVideo: '영상 없음',
   show: '구간 보기', hide: '구간 접기', selectAll: '전체 선택', deselectAll: '전체 해제',
+  play: '구간 재생', videoError: '영상을 재생할 수 없습니다.', close: '닫기', info: '구간 정보',
+  logError: '구간 기록을 읽을 수 없습니다.', records: (n: number) => '기록 ' + n + '건',
+  frame: (n: number) => '프레임 ' + n,
   mark: '최근 구간으로 표시', recent: '최근 구간', asc: '오래된 순', desc: '최신순',
   sort: (order: string) => `${order}으로 정렬`,
 };
@@ -27,6 +30,9 @@ const en: Labels = {
   routeError: 'Could not load drives.', segmentError: 'Could not load segments.',
   recentError: 'Could not confirm the last viewed segment.', noVideo: 'No video',
   show: 'Show segments', hide: 'Hide segments', selectAll: 'Select all', deselectAll: 'Deselect all',
+  play: 'Play segment', videoError: 'Could not play this video.', close: 'Close', info: 'Segment details',
+  logError: 'Could not read the segment log.', records: n => n === 1 ? '1 record' : n + ' records',
+  frame: n => 'Frame ' + n,
   mark: 'Mark as last viewed', recent: 'Last viewed', asc: 'Oldest first', desc: 'Newest first',
   sort: order => `Sort segments, ${order.toLowerCase()}`,
 };
@@ -40,6 +46,8 @@ const zh: Labels = {
   routeError: '无法加载行程列表。', segmentError: '无法加载片段。',
   recentError: '无法确认上次查看的片段。', noVideo: '无视频',
   show: '查看片段', hide: '收起片段', selectAll: '全选', deselectAll: '取消全选',
+  play: '播放片段', videoError: '无法播放此视频。', close: '关闭', info: '片段信息',
+  logError: '无法读取片段日志。', records: n => n + ' 条记录', frame: n => '帧 ' + n,
   mark: '标为上次查看', recent: '上次查看', asc: '最早优先', desc: '最新优先',
   sort: order => `按${order}排序`,
 };

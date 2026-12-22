@@ -1,26 +1,18 @@
 //! Read-only logger catalog. Only validated single components are opened
-//! relative to pinned directories, including when returning video handles.
+//! relative to pinned directories, including when returning recording handles.
 mod index;
+mod sources;
 #[cfg(test)]
 mod tests;
 
 use crate::Directory;
-pub use index::valid_segment;
 use index::{Index, Name};
+pub use index::{segment_index, valid_segment};
 use rustix::fs::{AtFlags, Dir, FileType, statat};
-use std::fs::File;
+pub use sources::{Source, SourceKind, Video};
 use std::path::{Path, PathBuf};
 
 const SEGMENT_SECONDS: u64 = 60;
-const RLOGS: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
-const CAMERAS: [&str; 6] = [
-    "fcamera.hevc",
-    "fcamera.ts",
-    "fcamera.mp4",
-    "ecamera.hevc",
-    "ecamera.ts",
-    "ecamera.mp4",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -53,12 +45,6 @@ pub struct Segment {
     pub start: u64,
     pub end: u64,
     pub video: bool,
-}
-
-#[derive(Debug)]
-pub struct Video {
-    pub file: File,
-    pub mp4: bool,
 }
 
 pub struct Catalog {
@@ -154,19 +140,6 @@ impl Catalog {
             Err(error) => Err(error),
         }
     }
-
-    pub fn video(&mut self, segment: &str) -> Result<Video, Error> {
-        let dir = self.segment(segment)?;
-        for (name, mp4) in [("qcamera.mp4", true), ("qcamera.ts", false)] {
-            if let Ok((file, metadata)) = dir.open_regular(name)
-                && metadata.len() > 0
-                && !locked(&dir)
-            {
-                return Ok(Video { file, mp4 });
-            }
-        }
-        Err(Error::Missing)
-    }
 }
 
 // Any marker counts, even a dangling symlink. Fail closed on scan errors.
@@ -181,7 +154,7 @@ fn locked(dir: &Directory) -> bool {
 }
 
 // A nonempty source can still lack a usable timestamp.
-fn source(dir: &Directory, name: &str) -> Option<u64> {
+fn source_time(dir: &Directory, name: &str) -> Option<u64> {
     let stat = statat(&dir.0, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
     (FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile && stat.st_size > 0)
         .then(|| stat.st_mtime.try_into().unwrap_or(0))
@@ -200,7 +173,7 @@ fn inspect(root: &Directory, name: &Name) -> Info {
     let mut info = Info::default();
     // Prefer logger output for time, independently of the browser container.
     for name in ["qcamera.ts", "qcamera.mp4"] {
-        if let Some(end) = source(&dir, name) {
+        if let Some(end) = source_time(&dir, name) {
             info.video = !locked(&dir);
             if end > 0 {
                 info.end = end;
@@ -208,10 +181,10 @@ fn inspect(root: &Directory, name: &Name) -> Info {
             }
         }
     }
-    info.end = RLOGS
+    info.end = [SourceKind::Rlog, SourceKind::Front, SourceKind::Wide]
         .into_iter()
-        .chain(CAMERAS)
-        .filter_map(|name| source(&dir, name))
+        .flat_map(SourceKind::names)
+        .filter_map(|name| source_time(&dir, name))
         .find(|&end| end > 0)
         .unwrap_or(0);
     info
