@@ -391,14 +391,9 @@ def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
     assert not C.study_requested()
     state[key] = old
   trial = C.signed_parallax(noo=True, study=True)
-  if trial is None:
-    # The first source commit precedes publication of its matching signed manifest.
-    trial = dict(normal, source_commit='0' * 40)
-    original = C.signed_parallax
-    monkeypatch.setattr(C, 'signed_parallax', lambda *, noo=False, study=False: trial if noo and study else original(noo=noo))
-  else:
-    validate_manifest(trial)
-    verify_signature(trial)
+  assert trial is not None
+  validate_manifest(trial)
+  verify_signature(trial)
   assert trial['model'] == normal['model'] and trial['source_commit'] != normal['source_commit']
   monkeypatch.setattr(C, 'boot_id', lambda: 'opt-in')
   C.freeze_boot()
@@ -416,3 +411,10 @@ def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
   monkeypatch.setattr(C, 'boot_id', lambda: 'regular')
   C.freeze_boot()
   assert C.parallax_profile() == C.signed_parallax() and not C.study_active()
+
+  C.select('springbock-noo-v8')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'no-study-manifest')
+  reader = C.read_json
+  monkeypatch.setattr(C, 'read_json', lambda path: {} if path.name == 'noo-study-release.json' else reader(path))
+  C.freeze_boot()
+  assert C.parallax_profile() == normal and not C.study_active()
