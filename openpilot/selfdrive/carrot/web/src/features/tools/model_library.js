@@ -11,11 +11,18 @@ const EN = {
   current: "eGPU this boot", next: "Model", saved: "Saved. eGPU: reboot to apply. Jetlink host: switches while parked.",
   host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
   app_pick_failed: "download or preparation failed; choose it again to retry",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App runs standard Springbock instead. eGPU does not support either Springbock model yet.",
+  no_egpu: "no eGPU support",
+  px_changes: "Changes from V4.2.5",
+  px_summary: "Training included 116 additional driver takeovers, mostly on highways. Steering and speed predictions may change. The model reads forward and side camera features together. Parallax steering can use highway lane centering assistance.",
+  px_watch: "Watch for · The model may drift on highways and does not reliably stop for pedestrians.",
+  v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model. Steering and acceleration may change. Road performance is unverified. Select only while parked.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
   orin_trial: "trial", orin_pending: "waiting for reconnect",
 
 };
+const V8_ID = "springbock-noo-v8";
+const PARALLAX_NAME = "Springbock + Parallax V4.2.6";
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
@@ -27,10 +34,10 @@ const ORIN_CHOICES = [
 ];
 const CINQUE_V2 = "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec";
 
-async function action(kind, model, host = null) {
+async function action(kind, model, host = null, egpu = false) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
-    renderLibrary(response.library, true, host);
+    renderLibrary(response.library, true, host, egpu);
     if (typeof showAppToast === "function") showAppToast(t(kind === "internal" ? "internal_saved" : "saved"));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
@@ -39,9 +46,16 @@ async function action(kind, model, host = null) {
     return false;
   }
 }
+// NOO v8 and Springbock with Parallax run the same graph on a Jetson; this
+// boot's model tells them apart.
+function sharesV8Graph(library, sha) {
+  return library?.effective !== V8_ID
+    && library?.models?.some(model => model.id === V8_ID && model.jetson_sha256 === sha);
+}
 export function hostModelName(library, host) {
   const sha = String(host?.sha256 || "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(sha)) return "";
+  if (sharesV8Graph(library, sha)) return PARALLAX_NAME;
   return ORIN_CHOICES.find(([, , hash]) => hash === sha)?.[1]
     || library?.models?.find(model => model.jetson_sha256 === sha)?.name
     || (sha === CINQUE_V2 ? "Cinque v2" : sha.slice(0, 12));
@@ -51,7 +65,7 @@ function hostModel(library, host) {
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
   const known = library.models.find(model => model.jetson_sha256 === sha);
-  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
+  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo && !sharesV8Graph(library, sha);
   return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
 }
 function progressText(preparation) {
@@ -81,7 +95,7 @@ function internalLastLine(internal) {
   if (last.selected !== internal.selected) return `${running} · ${internalModelName(internal, internal.selected)} ${t("internal_pending")}`;
   return running;
 }
-export function renderLibrary(library, force = false, host = null) {
+export function renderLibrary(library, force = false, host = null, egpu = false) {
   if (!library?.models) return;
   const root = document.getElementById("externalModelLibrary");
   if (!root) return;
@@ -108,7 +122,7 @@ export function renderLibrary(library, force = false, host = null) {
     root.append(summary, button);
     document.getElementById("btnCloseModelLibrary").addEventListener("click", () => dialog.close());
   }
-  root.querySelector("strong").textContent = selected?.name || library.selected;
+  root.querySelector("strong").textContent = (library.selected === V8_ID ? `${t("v8_warning")} · ` : "") + (selected?.name || library.selected);
   const card = document.getElementById("egpuModelCard");
   const internal = library.internal_model;
   const internalName = internalModelName(internal, internal?.selected);
@@ -125,7 +139,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, library.app_pick, library.orin_model, internal,
-    host?.sha256, host?.state, host?.severity, host?.preparation, t("title")]);
+    host?.sha256, host?.state, host?.severity, host?.preparation, egpu, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   editor.replaceChildren();
@@ -145,9 +159,9 @@ export function renderLibrary(library, force = false, host = null) {
     internalSelect.addEventListener("change", async () => {
       internalSelect.disabled = true;
       editor.dataset.busy = "1";
-      const saved = await action("internal", internalSelect.value);
+      const saved = await action("internal", internalSelect.value, null, egpu);
       delete editor.dataset.busy;
-      if (!saved) renderLibrary(library, true, host);
+      if (!saved) renderLibrary(library, true, host, egpu);
       internalSelect.disabled = false;
     });
     editor.append(internalLabel);
@@ -163,18 +177,26 @@ export function renderLibrary(library, force = false, host = null) {
   const select = document.createElement("select");
   select.setAttribute("aria-label", t("next"));
   for (const model of library.models) {
-    const option = text("option", `${model.name} · ${t(model.noo ? "noo" : "no_noo")}`);
+    const option = text("option", [model.id === V8_ID && t("v8_warning"), model.name, t(model.noo ? "noo" : "no_noo"),
+      model.host_only && t("no_egpu")].filter(Boolean).join(" · "));
+    // An eGPU without a Jetlink host cannot run this model at all.
+    if (model.host_only && egpu && !host && model.id !== library.selected) option.disabled = true;
     option.value = model.id;
     select.append(option);
   }
   select.value = library.selected;
   label.append(select);
   select.addEventListener("change", async () => {
+    if (select.value === V8_ID && library.selected !== V8_ID
+        && !window.confirm(`${t("v8_warning")}\n\n${t("v8_confirm")}`)) {
+      select.value = library.selected;
+      return;
+    }
     select.disabled = true;
     editor.dataset.busy = "1";
-    const saved = await action("select", select.value);
+    const saved = await action("select", select.value, null, egpu);
     delete editor.dataset.busy;
-    if (!saved) renderLibrary(library, true, host);
+    if (!saved) renderLibrary(library, true, host, egpu);
     select.disabled = false;
   });
   editor.append(label);
@@ -192,9 +214,9 @@ export function renderLibrary(library, force = false, host = null) {
     orin.addEventListener("change", async () => {
       orin.disabled = true;
       editor.dataset.busy = "1";
-      const saved = await action("orin", orin.value, host);
+      const saved = await action("orin", orin.value, host, egpu);
       delete editor.dataset.busy;
-      if (!saved) renderLibrary(library, true, host);
+      if (!saved) renderLibrary(library, true, host, egpu);
       orin.disabled = false;
     });
     orinLabel.append(orin);
@@ -210,5 +232,15 @@ export function renderLibrary(library, force = false, host = null) {
   const picked = library.models.find(m => m.id === library.app_pick?.model);
   if (picked && !orinChoice?.[2]) editor.append(text("p", `${t("app_pick")}: ${picked.name}${library.app_pick.failed ? ` · ${t("app_pick_failed")}` : ""}`));
   editor.append(text("p", t("shared")));
+  if ([library.selected, library.effective].some(id => id === V8_ID || id === "springbock")) {
+    const details = document.createElement("details");
+    details.append(text("summary", `Jetson Parallax V4.2.6 · 86e19be05b04 · ${t("px_changes")}`), text("p", t("px_summary")));
+    editor.append(details, text("p", t("px_watch")));
+  }
+  if (library.selected === V8_ID || library.effective === V8_ID) {
+    const warning = text("p", `${t("v8_warning")} · ${t("v8_confirm")}`);
+    warning.setAttribute("role", "note");
+    editor.append(warning);
+  }
   if (library.reboot_required) editor.append(text("p", t("saved")));
 }
