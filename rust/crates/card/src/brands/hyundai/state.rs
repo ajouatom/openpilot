@@ -91,6 +91,8 @@ pub struct State {
     /// carState.naviMotorway (`motorway`): frames in a row with a fresh
     /// stock HDA LinkClass 1.
     pub motorway_frames: u32,
+    /// VirtualShiftTest: engine mode and virtual gear on the paddles.
+    pub virtual_shift: super::virtual_shift::VirtualShift,
     pub avh_latched: bool,
     pub avh_grace: u32,
     pub scc_hold: bool,
@@ -160,6 +162,7 @@ impl State {
                 && config.flags & f::CAMERA_SCC != 0
                 && config.longitudinal,
         );
+        let virtual_shift = super::virtual_shift::VirtualShift::new(&config);
         Ok(Self {
             config,
             settings,
@@ -206,6 +209,7 @@ impl State {
             lane_hold_settings: [false; 2],
             lane_hold_refresh: 0,
             motorway_frames: 0,
+            virtual_shift,
             avh_latched: false,
             avh_grace: 0,
             scc_hold: false,
@@ -216,6 +220,11 @@ impl State {
             time_zone: None,
             zone: None,
         })
+    }
+
+    /// The held-paddle gap: SCC goes out with ACCMode 0 (`paddle_hold`).
+    pub fn paddle_gap(&self) -> bool {
+        self.paddle_hold > 0 && self.virtual_shift.gap()
     }
 
     pub fn commit(&mut self, reader: car_state::Reader<'_>) -> Result<(), Error> {
@@ -231,6 +240,7 @@ impl State {
         self.inputs.update(packets)?;
         if self.config.flags & f::CANFD != 0 {
             self.bvm_stock.observe(packets, self.config.bus.ecan);
+            self.virtual_shift.observe(packets);
         }
         self.monitor
             .update(&mut self.inputs, &self.config, &self.settings, now)?;

@@ -33,12 +33,13 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     update_cluster(state, ret.reborrow(), now)?;
 
     let events = super::fd_buttons::events(state, previous_main, now)?;
+    let events = super::virtual_shift::update(state, ret.reborrow(), events)?;
     // joongyu01 carstate.py paddlePause: under a held paddle (+0.3 s bridge)
     // the camera SCC message goes out with ACCMode 0 and the car brakes on
     // regen, so our accel is not applied; controlsd runs LoC off meanwhile.
     // Moving only: at a standstill LoC is in stopping and must keep the
     // stop-lead filter and StopReq it has there.
-    let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_hold > 0;
+    let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_gap();
     let standstill = ret.reborrow_as_reader().get_standstill();
     ret.set_paddle_pause(paddle_gate && !standstill);
     let accel_rising = events

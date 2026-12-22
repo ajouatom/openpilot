@@ -56,6 +56,9 @@ pub struct CruiseInput {
     pub target_accel: f64,
     pub accel: f64,
     pub measured_accel: f64,
+    /// VirtualShiftTest: `decel` is the virtual engine's. It bites faster than
+    /// Carrot cruise, and never starts from the push of a foot just lifted.
+    pub engine_brake: bool,
 }
 
 impl HyundaiJerk {
@@ -138,7 +141,12 @@ impl HyundaiJerk {
                 }
             } else {
                 self.carrot_cruise = 2;
-                self.carrot_accel = i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01);
+                let (last, step) = if i.engine_brake {
+                    (self.carrot_accel.min(0.), 0.03)
+                } else {
+                    (self.carrot_accel, 0.01)
+                };
+                self.carrot_accel = i.accel.min(-decel * 0.01).max(last - step);
             }
         }
         if self.carrot_cruise == 0 {
@@ -188,6 +196,7 @@ mod tests {
                 target_accel: 0.,
                 accel: 0.3,
                 measured_accel: 0.1,
+                engine_brake: false,
             });
             assert_eq!(jerk.carrot_cruise, expected);
         }

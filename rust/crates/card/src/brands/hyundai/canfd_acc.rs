@@ -27,6 +27,9 @@ pub struct AccInput {
     pub signal_stop_object: bool,
     #[serde(default)]
     pub has_lead: bool,
+    /// VirtualShiftTest: ACCMode 1 with this aReq while the driver is on the gas.
+    #[serde(default)]
+    pub pedal_request: Option<f64>,
 }
 
 pub struct SccState<'a> {
@@ -219,6 +222,26 @@ pub fn camera_acc(
             data.insert("HUD_LEAD_INFO".into(), 2.);
         }
         controller.stop_object_active = apply_signal_stop_object(&mut data, state, input)?;
+    }
+    // Gone in the very frame in which the driver brakes or lifts his foot.
+    if let Some(accel) = input.pedal_request.filter(|accel| {
+        accel.is_finite()
+            && control_enabled
+            && state.gas
+            && !state.brake
+            && state.drive
+            && state.can_valid
+            && !state.can_timeout
+    }) {
+        set(
+            &mut data,
+            &[
+                ("ACCMode", 1.),
+                ("StopReq", 0.),
+                ("aReqRaw", accel),
+                ("aReqValue", accel),
+            ],
+        );
     }
     let value = get(&data, "aReqValue")?;
     Ok((

@@ -45,6 +45,8 @@ pub struct Controller {
     pub lkas_active: bool,
     pub lane_check: i32,
     pub steering_template_ready: bool,
+    /// VirtualShiftTest: this cycle's exceptions for the cruise message.
+    pub virtual_shift: super::virtual_shift::Orders,
     /// Comma Pedal command source on configured cars (carrot `PedalInterceptor`).
     pub pedal: Option<super::pedal::Interceptor>,
 }
@@ -84,6 +86,7 @@ impl Controller {
             lkas_active: false,
             lane_check: 0,
             steering_template_ready: false,
+            virtual_shift: super::virtual_shift::Orders::default(),
         })
     }
 
@@ -125,13 +128,29 @@ impl Controller {
         {
             self.jerk.jerk_u = self.jerk.jerk_u.max(depart_jerk);
         }
+        // The engine mode is Carrot cruise with the virtual engine's braking. It
+        // holds against a Parallax command too, which could push.
+        let engine_brake = state.virtual_shift.engine_brake();
         self.jerk.check_cruise(CruiseInput {
-            decel: super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,
-            atc_decel: super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
+            decel: match engine_brake {
+                Some(decel) => decel * 100.,
+                None => super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,
+            },
+            atc_decel: match engine_brake {
+                Some(_) => -1.,
+                None => super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
+            },
+            engine_brake: engine_brake.is_some(),
             atc_distance: f64::from(hud.get_atc_distance()),
-            carrot_cruise: i32::from(cs.get_carrot_cruise()),
+            carrot_cruise: if engine_brake.is_some() {
+                1
+            } else {
+                i32::from(cs.get_carrot_cruise())
+            },
             override_active: cc.get_cruise_control()?.get_override(),
-            parallax: cc.get_long_active() && actuator.get_parallax_active(),
+            parallax: engine_brake.is_none()
+                && cc.get_long_active()
+                && actuator.get_parallax_active(),
             soft_hold: state.soft_hold != 0,
             stopping: command.stopping,
             speed: f64::from(cs.get_v_ego()),
@@ -227,6 +246,17 @@ impl Controller {
                 ))
             })
             .collect::<Result<_, Error>>()?;
+        let seconds = input.monotonic_ns as f64 * 1e-9;
+        let radar = input.subscribers.is_some_and(|subscribers| {
+            subscribers
+                .topic("radarState")
+                .is_ok_and(|topic| topic.fresh(seconds, 0.2))
+        });
+        self.virtual_shift = super::virtual_shift::orders(
+            state,
+            cc,
+            Some(model.leads.as_slice()).filter(|_| radar),
+        )?;
         let mut can = Vec::new();
         if self.frame.is_multiple_of(100)
             && state.config.flags & f::CAMERA_SCC == 0

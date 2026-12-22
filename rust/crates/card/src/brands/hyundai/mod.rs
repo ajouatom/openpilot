@@ -127,3 +127,5 @@ mod parameter_diagnostics;
 mod python_set;
 
 pub mod vehicle_gps;
+mod virtual_engine;
+pub mod virtual_shift;
