@@ -44,8 +44,7 @@ impl DrivingMode {
     pub fn lead_response(self, requested: i32) -> i32 {
         let ceiling = match self {
             Self::Eco => 2,
-            Self::Safe => 3,
-            Self::Normal | Self::High => 5,
+            Self::Safe | Self::Normal | Self::High => 5,
         };
         requested.clamp(0, ceiling)
     }

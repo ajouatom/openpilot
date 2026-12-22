@@ -192,6 +192,7 @@ impl LongitudinalPlanner {
         self.mpc.acceleration_limits(turn_limits[0], turn_limits[1]);
         self.mpc
             .current_state(self.desired_speed.value(), self.desired_acceleration)?;
+        let rolling_relief = self.rolling_relief(input, carrot, reset, cutin, turn_limits[1]);
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
@@ -216,6 +217,7 @@ impl LongitudinalPlanner {
                     && !input.force_deceleration
                     && !self.should_stop,
                 tesla_stop_distance,
+                rolling_relief,
             },
             mono_clock,
         )?;

@@ -1,4 +1,4 @@
-use super::{trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, Weights, TIMES};
+use super::{gaps, trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, Weights, TIMES};
 use crate::{
     lead_close_brake,
     lead_response::{self, ResponseInput},
@@ -129,7 +129,7 @@ impl LongitudinalMpc {
                 1.0
             },
         })?;
-        let comfort_reliefs = self.gaps(
+        let (comfort_reliefs, queue_trial) = self.gaps(
             &input,
             mode,
             following,
@@ -171,10 +171,7 @@ impl LongitudinalMpc {
                 lead_close_brake::ramp_extra(self.close_extra, close_request, self.dt);
         }
         let mut warning = self.run(clock)?;
-        if comfort_reliefs.iter().flatten().any(|v| *v != 0.)
-            && self.solution_status == 0
-            && self.comfort_states.iter().any(|state| state.relief > 0.)
-        {
+        if comfort_reliefs.iter().flatten().any(|v| *v != 0.) && self.solution_status == 0 {
             let reserve_ok = [lead0, lead1].iter().enumerate().all(|(index, lead)| {
                 if !comfort_reliefs.iter().any(|row| row[index] != 0.) {
                     return true;
@@ -186,6 +183,9 @@ impl LongitudinalMpc {
                         - self.parameters[i][5]
                             * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                 });
+                if queue_trial {
+                    return gaps::queue_reserve(&gaps, &danger, stop);
+                }
                 crate::braking_gap::has_reserve(&self.speed, &gaps, &danger, &TIMES, stop)
             });
             if !reserve_ok {

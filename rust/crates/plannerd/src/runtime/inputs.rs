@@ -130,6 +130,13 @@ impl Decoded {
                     "controlsState",
                     "modelV2",
                 ])?,
+            queue_radar_ok: views.radar()?.get_leads_cut_in()?.is_empty()
+                && views
+                    .0
+                    .topic("radarState")?
+                    .log_mono_time
+                    .abs_diff(views.0.topic("carState")?.log_mono_time)
+                    <= 150_000_000,
             boot_ns: boot_ns(),
         })
     }
