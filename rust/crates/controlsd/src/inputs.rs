@@ -60,6 +60,12 @@ pub struct Model {
     pub lane_change: bool,
     /// laneChangeStarting (JetlinkLaneChangeBoost).
     pub lane_change_starting: bool,
+    /// laneChangeStarting or laneChangeFinishing (Parallax steering yields).
+    pub lane_changing: bool,
+    /// `meta.desire`: -1 turnLeft, 1 turnRight, 0 any other.
+    pub turn: i8,
+    /// `meta.desire` is none.
+    pub no_desire: bool,
     pub lane_left: bool,
     pub lane_right: bool,
     /// meta.assistantLaneSignalId / Route (carrot voice_indicator).

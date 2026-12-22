@@ -85,6 +85,68 @@ pub fn candidate(
     Ok(usable.then_some(request))
 }
 
+/// carrot-wip `controls/lib/parallax_steering.py` (b90ea9e312): when an
+/// admitted Parallax request may steer. It yields to the driver's hands, a
+/// lane change and the unwinding after a turn; the longitudinal channel is
+/// not affected.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Steering {
+    pub active: bool,
+    turn: f64,
+    exit_until: f64,
+    hold_until: f64,
+}
+impl Steering {
+    pub fn select(&mut self, input: &Inputs, request: Option<Parallax>, lateral: bool) -> bool {
+        let (now, model) = (input.now, &input.model);
+        self.active = false;
+        if !lateral {
+            *self = Self::default();
+            return false;
+        }
+        // Observed even while the request is refused: a turn desire can end
+        // several seconds before the wheel unwinds.
+        let turning = model.turn != 0;
+        if turning {
+            self.turn = f64::from(model.turn);
+            self.exit_until = now + 6.;
+        }
+        if input.car.steering_pressed || model.lane_changing {
+            // Bridge short gaps in steeringPressed and the end of a lane change.
+            self.hold_until = self.hold_until.max(now + 0.75);
+        }
+        let Some(request) = request.filter(Parallax::steers) else {
+            return false;
+        };
+        // Positive curvature turns right. A renewed request into the old turn
+        // is refused once the normal path is straight or points the other way.
+        if !turning
+            && now < self.exit_until
+            && self.turn * model.desired_curvature <= 0.
+            && self.turn * request.curvature > 0.003
+        {
+            self.hold_until = self.hold_until.max(self.exit_until);
+        }
+        self.active = now >= self.hold_until;
+        self.active
+    }
+
+    /// The curvature to aim at: small highway corrections through a 100 ms
+    /// filter, faded out before bends; a large new request and every other
+    /// case go straight through.
+    pub fn target(input: &Inputs, raw: f64, previous: f64, dt: f64) -> f64 {
+        let (cs, model) = (&input.car, &input.model);
+        if cs.speed <= 20. || cs.blinker || model.lane_change || !model.no_desire {
+            return raw;
+        }
+        let accel = raw.abs().max(previous.abs()) * cs.speed * cs.speed;
+        let weight = 1f64
+            .min((cs.speed - 20.) / 2.)
+            .min((0.8 - accel).max(0.) / 0.4);
+        raw + weight * (-dt / 0.1).exp() * (previous - raw)
+    }
+}
+
 /// `longitudinal_targets`: acceleration, speed and stop. Parallax can only
 /// ask for less than the plan; the plan's stronger braking always stays.
 pub fn targets(request: Option<Parallax>, input: &Inputs) -> (f64, f64, bool) {
@@ -223,5 +285,50 @@ mod tests {
             change(&mut changed);
             assert!(auto(&changed).is_none());
         }
+    }
+
+    #[test]
+    fn parallax_steering_yields_to_the_driver_and_after_a_turn() {
+        let mut input = request();
+        let parallax = input.model.parallax;
+        let mut steering = Steering::default();
+        assert!(steering.select(&input, parallax, true));
+        assert!(!steering.select(&input, parallax, false));
+        // The driver's hands, then 0.75 s more.
+        input.car.steering_pressed = true;
+        assert!(!steering.select(&input, parallax, true));
+        input.car.steering_pressed = false;
+        input.now += 0.7;
+        assert!(!steering.select(&input, parallax, true));
+        input.now += 0.1;
+        assert!(steering.select(&input, parallax, true));
+        // A right turn ends; the path is straight again and Parallax still
+        // asks for the right: held until 6 s after the turn.
+        input.model.turn = 1;
+        assert!(steering.select(&input, parallax, true));
+        let turn_end = input.now;
+        input.model.turn = 0;
+        input.now += 1.;
+        assert!(!steering.select(&input, parallax, true));
+        input.now = turn_end + 6.;
+        assert!(steering.select(&input, parallax, true));
+        // A request the model does not steer with is never selected.
+        assert!(!steering.select(&input, None, true));
+    }
+
+    #[test]
+    fn small_highway_corrections_are_smoothed_and_bends_are_not() {
+        let mut input = request();
+        input.model.no_desire = true;
+        input.car.speed = 30.;
+        let smoothed = Steering::target(&input, 0.0002, 0., 0.01);
+        assert!(smoothed > 0. && smoothed < 0.0002 * 0.2);
+        // 0.002 1/m at 30 m/s is 1.8 m/s2: a bend, straight through.
+        assert_eq!(Steering::target(&input, 0.002, 0., 0.01), 0.002);
+        input.car.blinker = true;
+        assert_eq!(Steering::target(&input, 0.0002, 0., 0.01), 0.0002);
+        input.car.blinker = false;
+        input.car.speed = 15.;
+        assert_eq!(Steering::target(&input, 0.0002, 0., 0.01), 0.0002);
     }
 }
