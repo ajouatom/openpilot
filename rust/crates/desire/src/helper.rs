@@ -23,6 +23,8 @@ use serde::Serialize;
 /// Within this distance of an explicit turn, a waiting ATC request belongs to
 /// the turn classifier.
 const TURN_FIRST_M: f64 = 40.;
+/// desireLog during a lane change: did the model's lines show the car cross?
+const CROSSED: &str = "CROSSED=";
 
 #[derive(Serialize)]
 pub struct DesireHelper {
@@ -98,6 +100,10 @@ pub struct DesireHelper {
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
     crossing: LaneCrossing,
+    /// `crossing` for desireLog: it also watches laneChangeFinishing and never
+    /// decides anything.
+    #[serde(skip)]
+    logged_crossing: LaneCrossing,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -235,6 +241,7 @@ impl Default for DesireHelper {
             lever_wait: LeverRequestWait::default(),
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
+            logged_crossing: LaneCrossing::default(),
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -1240,7 +1247,23 @@ impl DesireHelper {
             } else {
                 (None, false)
             };
-            match lever_type {
+            let atc_turn_here = self.atc_type
+                == if blinker == 1 {
+                    "turn left"
+                } else {
+                    "turn right"
+                };
+            // The navigation turn to this side is already asked of the model.
+            // A lever to the same side agrees with it; read as a lane change it
+            // dropped the turn request 21 m before the corner (route 59
+            // 2206.8, 12-20). Farther away, or before the turn is asked, the
+            // lever still changes lanes first.
+            let agrees = atc_enabled
+                && atc_turn_here
+                && self.maneuver_type == Maneuver::Turn
+                && input.navigation.x_dist_to_turn <= TURN_FIRST_M
+                && car.v_ego <= self.config.latched_turn;
+            match lever_type.filter(|_| !agrees || forced_turn) {
                 Some(LeverChoice::Turn) => new_type = Maneuver::Turn,
                 Some(LeverChoice::LaneChange) => new_type = Maneuver::LaneChange,
                 None => {}
@@ -1263,12 +1286,7 @@ impl DesireHelper {
                     && self.carrot_lane_change_count == 0
                     && self.tesla.app_direction == 0
                     && self.lane_change_state == State::PreLaneChange
-                    && self.atc_type
-                        == if blinker == 1 {
-                            "turn left"
-                        } else {
-                            "turn right"
-                        }
+                    && atc_turn_here
                     && (0. ..=TURN_FIRST_M).contains(&input.navigation.x_dist_to_turn)
             });
             if let Some(side) = pending_turn.filter(|_| new_type == Maneuver::Turn) {
@@ -1646,6 +1664,22 @@ impl DesireHelper {
         // preLaneChange is excluded: indicate only actual lane changes.
         let turning = matches!(self.desire, 1 | 2);
         let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        // laneChangeFinishing only means the model's lane-change probability
+        // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
+        // without the lines ever moving over. Say in desireLog whether they
+        // did. The last laneChangeFinishing frame holds the verdict.
+        if let Some(at) = self.desire_log.find(CROSSED) {
+            self.desire_log.truncate(at);
+        }
+        if changing {
+            let left = self.lane_change_direction == 1;
+            let since = self.logged_crossing.update(&input.model.lane_lines, left);
+            self.desire_log.push_str(CROSSED);
+            self.desire_log
+                .push_str(if since >= 0. { "True" } else { "False" });
+        } else {
+            self.logged_crossing = LaneCrossing::default();
+        }
         // Record the initiator once: a matching route or releasing the driver's
         // lever during a manual change must not make it an ATC announcement
         // (carrot 1aebc9dc4).
@@ -1882,6 +1916,79 @@ mod lever_turn_tests {
                 drive.states
             });
             assert_eq!(with, without, "{take:?}");
+        }
+    }
+
+    /// 20 km/h, "turn right" from navigation in 15 m, no lane on the right.
+    fn nav_turn() -> Input {
+        let mut input = road();
+        input.navigation.atc_type = "turn right".into();
+        input.navigation.x_dist_to_turn = 15.;
+        input
+    }
+
+    fn with_lever(mut input: Input, side: u8, position: u8) -> Input {
+        input.car.blinker_lever = position;
+        input.car.left_blinker = side == 1;
+        input.car.right_blinker = side == 2;
+        input.car.turn_signal_driver_direction = side;
+        input
+    }
+
+    #[test]
+    fn a_lever_toward_the_running_navigation_turn_keeps_it() {
+        for on in [false, true] {
+            let mut drive = Drive::new(on);
+            drive.run(&nav_turn(), 5);
+            assert_eq!(drive.helper.desire, 2);
+            // A latch passes the one-touch detent; past the turn point too.
+            let mut past = with_lever(nav_turn(), 2, 2);
+            past.navigation.x_dist_to_turn = -20.;
+            for (input, frames) in [
+                (with_lever(nav_turn(), 2, 1), 3),
+                (with_lever(nav_turn(), 2, 2), 40),
+                (past, 20),
+                (nav_turn(), 5),
+            ] {
+                for _ in 0..frames {
+                    drive.step(&input);
+                    assert_eq!(drive.helper.desire, 2);
+                    assert!(!drive.helper.lever_turn);
+                }
+            }
+            // The turn phase is over: the lever left on is a lane change again.
+            drive.step(&latched());
+            assert_eq!(drive.helper.desire, 0);
+            assert_eq!(drive.helper.maneuver_type, Maneuver::LaneChange);
+        }
+    }
+
+    #[test]
+    fn other_levers_near_a_navigation_turn_act_as_before() {
+        // The opposite side cancels the turn, and it does not come back.
+        let mut drive = Drive::new(true);
+        drive.run(&nav_turn(), 5);
+        drive.step(&with_lever(nav_turn(), 1, 2));
+        assert_eq!(drive.helper.desire, 0);
+        drive.run(&nav_turn(), 5);
+        assert_eq!(drive.helper.desire, 0);
+        // Still 41 m away, above BlinkerLatchedTurn, or before the turn is
+        // asked of the model: the driver changes lanes.
+        for case in 0..3 {
+            let mut drive = Drive::new(true);
+            let mut input = nav_turn();
+            if case < 2 {
+                drive.run(&input, 5);
+                assert_eq!(drive.helper.desire, 2);
+            }
+            match case {
+                0 => input.navigation.x_dist_to_turn = 41.,
+                1 => input.car.v_ego = 51. / 3.6,
+                _ => {}
+            }
+            drive.run(&with_lever(input, 2, 2), 5);
+            assert_ne!(drive.helper.desire, 2, "case {case}");
+            assert_eq!(drive.helper.maneuver_type, Maneuver::LaneChange);
         }
     }
 
@@ -2467,6 +2574,33 @@ mod atc_tests {
         d.open_right_lane(0, 11);
         assert_eq!(d.step(15), State::PreLaneChange);
         assert!(d.helper.right.lane_available_trigger);
+    }
+
+    #[test]
+    fn desire_log_tells_a_finished_change_that_crossed_from_one_that_did_not() {
+        // The line is crossed while Starting, while Finishing, or never.
+        for (when, verdict) in [(0, "True"), (1, "True"), (2, "False")] {
+            let mut d = Drive::started_right();
+            assert_eq!(d.helper.desire_log, "right:ALC=False, CROSSED=False");
+            if when == 0 {
+                d.cross_right();
+            }
+            while d.helper.lane_change_state == State::Starting {
+                d.step_without_probability();
+            }
+            assert_eq!(d.helper.lane_change_state, State::Finishing);
+            if when == 1 {
+                d.cross_right();
+                assert!(d.helper.crossing.since < 0., "control is as before");
+            }
+            let mut last = String::new();
+            while d.helper.lane_change_state == State::Finishing {
+                last.clone_from(&d.helper.desire_log);
+                d.step_without_probability();
+            }
+            assert_eq!(last, format!("right:ALC=False, CROSSED={verdict}"));
+            assert!(!d.helper.desire_log.contains("CROSSED"));
+        }
     }
 
     /// carrot-wip 44540dd5e: the lane that opened for the previous change and

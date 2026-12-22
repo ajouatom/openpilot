@@ -287,6 +287,15 @@ impl Controller {
             command.torque
         })?);
         output.set_steering_angle_deg(float32(command.angle)?);
+        let camera_angle = f::ANGLE_CONTROL | f::CAMERA_SCC | f::CANFD;
+        if state.config.flags & camera_angle == camera_angle {
+            let stock = super::canfd_steering::stock_angle(
+                captures.get("lfa_alt"),
+                captures.get("adrv_0x161"),
+            )?;
+            output.set_steering_angle_sent_deg(float32(stock.unwrap_or(command.angle))?);
+            output.set_stock_steering_sent(stock.is_some());
+        }
         output.set_stop_object_active(
             self.stopping
                 .as_ref()

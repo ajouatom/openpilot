@@ -90,17 +90,34 @@ pub fn steering(writer: &mut CanWriter, input: &SteeringInput) -> Result<Vec<Fra
     Ok(frames)
 }
 
+/// The stock camera is braking or steering in an emergency: its own steering
+/// frames pass through untouched.
+fn stock_emergency(adrv_161: Option<&Values>) -> Result<bool, Error> {
+    adrv_161.map_or(Ok(false), |data| {
+        Ok([11., 12., 13., 14., 15., 21., 22., 23., 24., 25., 26.]
+            .contains(&get(data, "ALERTS_1")?))
+    })
+}
+
+/// The stock angle `camera_steering` leaves on the bus instead of ours, left
+/// positive like steeringAngleDeg. For the log only.
+pub fn stock_angle(
+    lfa_alt: Option<&Values>,
+    adrv_161: Option<&Values>,
+) -> Result<Option<f64>, Error> {
+    match lfa_alt {
+        Some(lfa) if stock_emergency(adrv_161)? => Ok(Some(-get(lfa, "LKAS_ANGLE_CMD")?)),
+        _ => Ok(None),
+    }
+}
+
 pub fn camera_steering(
     writer: &mut CanWriter,
     input: &SteeringInput,
     source: &SteeringMessages,
 ) -> Result<Vec<Frame>, Error> {
     let i = input;
-    let emergency = match &source.adrv_161 {
-        Some(data) => [11., 12., 13., 14., 15., 21., 22., 23., 24., 25., 26.]
-            .contains(&get(data, "ALERTS_1")?),
-        None => false,
-    };
+    let emergency = stock_emergency(source.adrv_161.as_ref())?;
     let mut frames = Vec::with_capacity(4);
     if let Some(original) = &source.mdps {
         let mut data = original.clone();
@@ -200,4 +217,52 @@ pub fn camera_steering(
         frames.push(writer.frame("LFA", i.bus.ecan, &data, None)?);
     }
     Ok(frames)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_can::dbc::Dbc;
+
+    #[test]
+    fn the_logged_angle_is_the_one_on_the_bus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let mut writer = CanWriter::from_dbc(std::sync::Arc::new(Dbc::load(&path).unwrap()));
+        let input = SteeringInput {
+            bus: CanBus::with_offset(0, true, 2),
+            flags: f::CAMERA_SCC | f::ANGLE_CONTROL,
+            frame: 50,
+            enabled: true,
+            lat_active: true,
+            cc_lat_active: true,
+            longitudinal: true,
+            torque: 0.,
+            angle: 12.,
+            max_torque: 200.,
+            angle_control: true,
+        };
+        // 21 and 11: stock emergency steering and braking. 1 only warns.
+        for (alert, sent) in [(0., 12.), (1., 12.), (21., -30.), (11., -30.)] {
+            let source = SteeringMessages {
+                lfa_alt: Some(values(&[
+                    ("COUNTER", 7.),
+                    ("LKAS_ANGLE_ACTIVE", 2.),
+                    ("LKAS_ANGLE_CMD", 30.),
+                    ("LKAS_ANGLE_MAX_TORQUE", 250.),
+                ])),
+                adrv_161: Some(values(&[("ALERTS_1", alert)])),
+                ..SteeringMessages::default()
+            };
+            let frames = camera_steering(&mut writer, &input, &source).unwrap();
+            assert_eq!((frames.len(), frames[0].address), (1, 0xcb));
+            // LKAS_ANGLE_CMD : 32|14@1-, factor -0.1, right positive.
+            let raw = i16::from_le_bytes([frames[0].data[4], frames[0].data[5]]) << 2 >> 2;
+            assert_eq!(f64::from(raw) * 0.1, sent);
+            let stock = stock_angle(source.lfa_alt.as_ref(), source.adrv_161.as_ref()).unwrap();
+            assert_eq!(stock, (sent < 0.).then_some(sent));
+            assert_eq!(stock.unwrap_or(input.angle), sent);
+        }
+        assert_eq!(stock_angle(None, None).unwrap(), None);
+    }
 }

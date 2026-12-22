@@ -568,6 +568,13 @@ struct CarControl {
     parallaxActive @12 :Bool; # this command already used the Carrot Cruise policy
     stopObjectActive @11 :Bool; # synthetic signal-stop object included in the generated SCC packet
 
+    # Log only, Hyundai CAN-FD camera SCC with angle control (carOutput, Rust).
+    # During stock emergency braking or steering card passes the camera's own
+    # steering command on, while steeringAngleDeg keeps ours: controlsd and
+    # selfdrived compare that one with the request.
+    steeringAngleSentDeg @13 :Float32; # the angle really put on the bus
+    stockSteeringSent @14 :Bool;       # it was the stock command
+
     enum LongControlState @0xe40f3a917d908282{
       off @0;
       pid @1;

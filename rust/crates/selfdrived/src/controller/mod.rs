@@ -82,6 +82,9 @@ pub struct Controller {
     pub(crate) radar_warning: crate::radar_only_warning::Warning,
     #[serde(skip)]
     steering_notice: steering_notice::Notice,
+    /// Ticks in a row the wheel stayed away from the sent angle.
+    #[serde(skip)]
+    steering_apart: u32,
     pub(crate) initialized: bool,
     pub(crate) enabled: bool,
     pub(crate) active: bool,
