@@ -1,9 +1,9 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
-    carrot::{TrafficState, XState},
+    carrot::XState,
     lead_obstacles, longitudinal_mpc, stop_go_assist,
     turn_accel::{self, TurnInput},
-    types::{MpcSource, PlannerMode},
+    types::{AccelLimiter, MpcSource, PlannerMode},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -184,6 +184,7 @@ impl LongitudinalPlanner {
         } else {
             None
         };
+        let curve_limit = turn_limits[1];
         turn_limits[0] = minimum(turn_limits[0], self.desired_acceleration + 0.05);
         turn_limits[1] =
             lead_obstacles::apply_predecel(turn_limits[1], self.desired_acceleration, cutin);
@@ -204,6 +205,7 @@ impl LongitudinalPlanner {
         self.mpc.acceleration_limits(turn_limits[0], turn_limits[1]);
         self.mpc
             .current_state(self.desired_speed.value(), self.desired_acceleration)?;
+        let planned_speed = self.desired_speed.value();
         let rolling_relief = self.rolling_relief(input, carrot, reset, cutin, turn_limits[1]);
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
@@ -233,6 +235,15 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         )?;
+        self.accel_limiter = if self.mpc.source == MpcSource::Cruise
+            && self.mpc.mode == PlannerMode::Acc
+            && !reset
+        {
+            let set_speed = carrot.cruise_speed;
+            lead_obstacles::accel_limiter(planned_speed, set_speed, limits[1], curve_limit, cutin)
+        } else {
+            AccelLimiter::None
+        };
         self.targets(input, carrot, reset, parameters)?;
         self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
@@ -313,7 +324,7 @@ impl LongitudinalPlanner {
                     && !input.carrot.radar.lead_two.status,
                 // Neither may it cross a red stop line (Tesla CAN or the NOO model).
                 signal_stop: matches!(carrot.x_state, XState::E2eStop | XState::E2eStopped)
-                    || carrot.traffic_state == TrafficState::Red
+                    || carrot.departure_red()
                     || self.stop_line_decision.as_ref().is_some_and(|d| d.active),
                 lead: &input.carrot.radar.lead_one,
                 v_ego: car.v_ego,

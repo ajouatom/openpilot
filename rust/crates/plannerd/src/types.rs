@@ -17,6 +17,15 @@ pub enum MpcSource {
     E2e,
 }
 
+/// Which acceleration cap decides while the MPC source is `Cruise` (log only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccelLimiter {
+    #[default]
+    None,
+    CutIn,
+    Curve,
+}
+
 impl MpcSource {
     pub const fn name(self) -> &'static str {
         match self {

@@ -1367,6 +1367,7 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   signalDetectionSuspended @64 :Bool; # fresh vNavi motorway/urban expressway classification
   signalObservationColor @65 :UInt8; # helper current evidence: 0 unknown, 1 red, 2 green, 3 mixed
   signalAssistAction @66 :UInt8; # actual helper action: 0 none, 1 departure veto, 2 preparation, 3 confirmed green transition
+  accelLimiter @67 :AccelLimiter; # log only: what capped the acceleration while longitudinalPlanSource is cruise
 
   solverExecutionTime @35 :Float32;
 
@@ -1400,6 +1401,11 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
     e2e @4;
   }
 
+  enum AccelLimiter {
+    none @0; # the set or commanded speed, or a source other than cruise
+    cutIn @1; # early braking for a cut-in risk (predecel_limit)
+    curve @2; # lateral acceleration budget (turn_accel)
+  }
 
   deprecated :group {
     vCruise @16 :Float32;

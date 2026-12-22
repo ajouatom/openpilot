@@ -119,6 +119,8 @@ pub struct LongitudinalPlanner {
     pub coasting_percent: i32,
     coasting_param_time: f64,
     pub coasting_target: f64,
+    /// Log only (`longitudinalPlan.accelLimiter`).
+    pub accel_limiter: crate::types::AccelLimiter,
     since_standstill: f64,
     queue_follow: crate::queue_follow::QueueFollow,
     gas: gas::GasOverride,
@@ -180,6 +182,7 @@ impl LongitudinalPlanner {
             coasting_percent: 0,
             coasting_param_time: 1.,
             coasting_target: 0.,
+            accel_limiter: Default::default(),
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
             queue_follow: crate::queue_follow::QueueFollow::default(),

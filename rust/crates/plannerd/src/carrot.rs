@@ -131,6 +131,9 @@ pub struct CarrotPlanner {
     pub mode: PlannerMode,
     pub signal_detection_suspended: bool,
     pub signal_observation_color: u8,
+    /// `signal_observation_color` comes from a current camera observation; 0 is
+    /// otherwise also "no observation".
+    pub signal_observed: bool,
     pub signal_green_active: bool,
     pub signal_lead_present: bool,
     pub start_decision: Option<crate::signal::start::Decision>,
@@ -205,6 +208,7 @@ impl CarrotPlanner {
             mode: PlannerMode::Acc,
             signal_detection_suspended: false,
             signal_observation_color: 0,
+            signal_observed: false,
             signal_green_active: false,
             signal_lead_present: false,
             start_decision: None,
@@ -452,6 +456,7 @@ mod signal_refresh_tests {
 #[cfg(test)]
 mod stop_release_tests {
     use super::*;
+    use openpilot_control_policy::math::maximum;
     struct Settings;
     impl Parameters for Settings {
         fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
@@ -634,6 +639,108 @@ mod stop_release_tests {
             assert_eq!(planner.cruise_speed > 0., allowed, "{scenario}");
             assert_eq!(planner.traffic_starting_count, 0);
         }
+        Ok(())
+    }
+
+    /// A stopped car behind a leaving lead while the model plans under 20 m.
+    #[test]
+    fn a_camera_without_red_overrules_the_model_red_at_a_departure() -> Result<(), Error> {
+        use crate::signal::transport::Context;
+        let track = |color: &str| serde_json::json!([{"box":[640,250,680,270],"raw":color}]);
+        // (last observation, detector on, its age, an earlier confirmed red, vetoed)
+        for (tracks, enabled, age, latched, vetoed) in [
+            (Some(track("red")), true, 0., false, true),
+            (Some(track("green")), true, 0., false, false),
+            (Some(track("unknown")), true, 0., false, false),
+            (Some(serde_json::json!([])), true, 0., false, false),
+            // The lead hides the red lamp the car stopped at.
+            (Some(serde_json::json!([])), true, 0., true, true),
+            (Some(track("unknown")), true, 0., true, true),
+            // No current observation: SignalAssistMode 0, stale, absent, malformed.
+            (Some(track("green")), false, 0., false, true),
+            (Some(track("green")), true, 1., false, true),
+            (None, true, 0., false, true),
+            (
+                Some(serde_json::json!([{"raw":"green"}])),
+                true,
+                0.,
+                false,
+                true,
+            ),
+        ] {
+            let name = format!("{tracks:?} {enabled} {age} {latched}");
+            let car = CarState::default();
+            let radar = Radar::default();
+            let model = Model::default();
+            let input = observation(&car, &model, &radar);
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            let mut read = |now: f64, tracks: Option<serde_json::Value>, age: f64| {
+                let read = StartRead {
+                    context: Context {
+                        now,
+                        selfdrive_enabled: true,
+                        enabled,
+                        valid: true,
+                        drive: true,
+                    },
+                    observation: tracks.map(|tracks| {
+                        serde_json::json!({"timestamp":now-age,"frame_id":(now*1000.) as i64,"session":"camera","tracks":tracks})
+                    }),
+                };
+                // The lead is ahead of the line: following, not held.
+                assert!(!planner.signal_start(&input, Some(&read), true));
+                planner.traffic_state = TrafficState::Red;
+                let red = planner.departure_red();
+                planner.traffic_state = TrafficState::Off;
+                assert!(!planner.departure_red());
+                red
+            };
+            if latched {
+                for i in 0..4 {
+                    read(9. + f64::from(i) * 0.2, Some(track("red")), 0.);
+                }
+            }
+            assert_eq!(read(10., tracks, age), vetoed, "{name}");
+        }
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        planner.traffic_state = TrafficState::Red;
+        assert!(planner.departure_red(), "no signal source at all");
+        Ok(())
+    }
+
+    /// The model red that no longer blocks the departure must not stop the car
+    /// again: with a lead ahead the state stays `Lead` and no stop line reaches
+    /// the MPC, from standstill through the 3 s, 3 m/s of the departure.
+    #[test]
+    fn a_model_red_does_not_stop_a_departure_behind_a_lead() -> Result<(), Error> {
+        let mut planner = CarrotPlanner::new(&mut Settings)?;
+        let mut short = Model::default();
+        short.position.x = vec![2.; 33];
+        short.position.y = vec![0.; 33];
+        short.velocity.x = vec![0.; 33];
+        let mut radar = Radar::default();
+        radar.lead_one.status = true;
+        radar.lead_one.radar = true;
+        let mut reds = 0;
+        for frame in 1_u32..=80 {
+            let since = maximum(0., f64::from(frame) * 0.05 - 1.);
+            radar.lead_one.d_rel = 4. + since;
+            let car = CarState {
+                v_ego: since,
+                standstill: since == 0.,
+                ..CarState::default()
+            };
+            let mut input = observation(&car, &short, &radar);
+            input.mode_checks = true;
+            input.model_ns = u64::from(frame) * 50_000_000;
+            input.radar_ns = input.model_ns;
+            step(&mut planner, &input)?;
+            reds += usize::from(planner.traffic_state == TrafficState::Red);
+            assert_eq!(planner.x_state, XState::Lead, "{frame}");
+            assert_eq!(planner.stop_distance, 1000., "{frame}");
+            assert!(planner.cruise_speed > 0., "{frame}");
+        }
+        assert!(reds > 20, "the model never read red");
         Ok(())
     }
 

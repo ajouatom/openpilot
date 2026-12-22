@@ -107,6 +107,21 @@ impl CarrotPlanner {
             self.stopping_count = 0;
         }
     }
+    /// The model's red vetoes StopGo's departure behind a leaving lead. At a
+    /// standstill that red only says that the planned path is short (1 km/h,
+    /// 20 m), so a camera that looks now and sees no red overrules it. Every
+    /// model red without a current observation still vetoes, and so does a
+    /// confirmed red that no green has released yet (`start_guard`): the lead
+    /// may hide the lamp. Camera red alone does not veto here, as before: it
+    /// can be the lamp of another lane. The stop states and the stop line have
+    /// their own veto.
+    pub(crate) fn departure_red(&self) -> bool {
+        self.traffic_state == TrafficState::Red
+            && (!self.signal_observed
+                || matches!(self.signal_observation_color, 1 | 3)
+                || self.start_guard.holding())
+    }
+
     pub(super) fn signal_start(
         &mut self,
         input: &Input<'_>,
@@ -114,6 +129,7 @@ impl CarrotPlanner {
         lead_follow: bool,
     ) -> bool {
         self.signal_observation_color = 0;
+        self.signal_observed = false;
         self.signal_green_active = false;
         let Some(s) = signals else {
             self.start_decision = None;
@@ -169,7 +185,9 @@ impl CarrotPlanner {
                 || input.traffic_lead()
                 || !self.stopping(),
         };
-        self.signal_observation_color = start::observation_color(&request);
+        let color = start::observed_color(&request);
+        self.signal_observed = color.is_some();
+        self.signal_observation_color = color.unwrap_or(0);
         let mut decision = self.start_guard.update_vehicle(
             &request,
             context.selfdrive_enabled
