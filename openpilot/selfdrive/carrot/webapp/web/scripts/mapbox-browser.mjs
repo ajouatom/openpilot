@@ -26,16 +26,23 @@ export async function verifyMaps(page, api) {
   await page.goto('/system');
   await page.locator('main a[href="/system/navigation"]').click();
   const pickers = page.locator('main [role=combobox]');
+  const catalog = await api('settings/snapshot');
   for (const [index, key, value] of [[0, 'ClusterNaviMapType', 1], [1, 'ClusterNaviMapTheme', 2]]) {
     const picker = pickers.nth(index);
     await picker.click();
     const saved = page.waitForResponse(r => r.url().endsWith('/settings/value') && r.request().method() === 'PATCH');
-    await page.getByRole('option').nth(value).click();
-    assert.ok((await saved).ok());
+    // A closing popover can still expose its options during the transition.
+    const label = catalog.items[key].options.ko[value];
+    const list = page.getByRole('listbox', { name: await picker.getAttribute('aria-label'), exact: true });
+    await list.and(page.locator('[data-open=true]')).getByRole('option', { name: label, exact: true }).click();
+    const response = await saved;
+    const body = response.request().postDataJSON();
+    assert.deepEqual([body.name, body.value], [key, value]);
+    assert.ok(response.ok());
     await page.getByText(copy.ko.saved, { exact: true }).waitFor();
     const current = await api('settings/snapshot');
     assert.equal(current.values[key], value);
-    await picker.getByText(current.items[key].options.ko[value], { exact: true }).waitFor();
+    await picker.getByText(label, { exact: true }).waitFor();
   }
   await inspect(page, 'navigation-display');
   await page.goBack();
