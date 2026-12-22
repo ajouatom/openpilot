@@ -1240,7 +1240,23 @@ impl DesireHelper {
             } else {
                 (None, false)
             };
-            match lever_type {
+            let atc_turn_here = self.atc_type
+                == if blinker == 1 {
+                    "turn left"
+                } else {
+                    "turn right"
+                };
+            // The navigation turn to this side is already asked of the model.
+            // A lever to the same side agrees with it; read as a lane change it
+            // dropped the turn request 21 m before the corner (route 59
+            // 2206.8, 12-20). Farther away, or before the turn is asked, the
+            // lever still changes lanes first.
+            let agrees = atc_enabled
+                && atc_turn_here
+                && self.maneuver_type == Maneuver::Turn
+                && input.navigation.x_dist_to_turn <= TURN_FIRST_M
+                && car.v_ego <= self.config.latched_turn;
+            match lever_type.filter(|_| !agrees || forced_turn) {
                 Some(LeverChoice::Turn) => new_type = Maneuver::Turn,
                 Some(LeverChoice::LaneChange) => new_type = Maneuver::LaneChange,
                 None => {}
@@ -1263,12 +1279,7 @@ impl DesireHelper {
                     && self.carrot_lane_change_count == 0
                     && self.tesla.app_direction == 0
                     && self.lane_change_state == State::PreLaneChange
-                    && self.atc_type
-                        == if blinker == 1 {
-                            "turn left"
-                        } else {
-                            "turn right"
-                        }
+                    && atc_turn_here
                     && (0. ..=TURN_FIRST_M).contains(&input.navigation.x_dist_to_turn)
             });
             if let Some(side) = pending_turn.filter(|_| new_type == Maneuver::Turn) {
@@ -1882,6 +1893,79 @@ mod lever_turn_tests {
                 drive.states
             });
             assert_eq!(with, without, "{take:?}");
+        }
+    }
+
+    /// 20 km/h, "turn right" from navigation in 15 m, no lane on the right.
+    fn nav_turn() -> Input {
+        let mut input = road();
+        input.navigation.atc_type = "turn right".into();
+        input.navigation.x_dist_to_turn = 15.;
+        input
+    }
+
+    fn with_lever(mut input: Input, side: u8, position: u8) -> Input {
+        input.car.blinker_lever = position;
+        input.car.left_blinker = side == 1;
+        input.car.right_blinker = side == 2;
+        input.car.turn_signal_driver_direction = side;
+        input
+    }
+
+    #[test]
+    fn a_lever_toward_the_running_navigation_turn_keeps_it() {
+        for on in [false, true] {
+            let mut drive = Drive::new(on);
+            drive.run(&nav_turn(), 5);
+            assert_eq!(drive.helper.desire, 2);
+            // A latch passes the one-touch detent; past the turn point too.
+            let mut past = with_lever(nav_turn(), 2, 2);
+            past.navigation.x_dist_to_turn = -20.;
+            for (input, frames) in [
+                (with_lever(nav_turn(), 2, 1), 3),
+                (with_lever(nav_turn(), 2, 2), 40),
+                (past, 20),
+                (nav_turn(), 5),
+            ] {
+                for _ in 0..frames {
+                    drive.step(&input);
+                    assert_eq!(drive.helper.desire, 2);
+                    assert!(!drive.helper.lever_turn);
+                }
+            }
+            // The turn phase is over: the lever left on is a lane change again.
+            drive.step(&latched());
+            assert_eq!(drive.helper.desire, 0);
+            assert_eq!(drive.helper.maneuver_type, Maneuver::LaneChange);
+        }
+    }
+
+    #[test]
+    fn other_levers_near_a_navigation_turn_act_as_before() {
+        // The opposite side cancels the turn, and it does not come back.
+        let mut drive = Drive::new(true);
+        drive.run(&nav_turn(), 5);
+        drive.step(&with_lever(nav_turn(), 1, 2));
+        assert_eq!(drive.helper.desire, 0);
+        drive.run(&nav_turn(), 5);
+        assert_eq!(drive.helper.desire, 0);
+        // Still 41 m away, above BlinkerLatchedTurn, or before the turn is
+        // asked of the model: the driver changes lanes.
+        for case in 0..3 {
+            let mut drive = Drive::new(true);
+            let mut input = nav_turn();
+            if case < 2 {
+                drive.run(&input, 5);
+                assert_eq!(drive.helper.desire, 2);
+            }
+            match case {
+                0 => input.navigation.x_dist_to_turn = 41.,
+                1 => input.car.v_ego = 51. / 3.6,
+                _ => {}
+            }
+            drive.run(&with_lever(input, 2, 2), 5);
+            assert_ne!(drive.helper.desire, 2, "case {case}");
+            assert_eq!(drive.helper.maneuver_type, Maneuver::LaneChange);
         }
     }
 
