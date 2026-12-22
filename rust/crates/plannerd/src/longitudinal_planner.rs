@@ -13,6 +13,7 @@ use openpilot_runtime_core::filters::FirstOrderFilter;
 use std::path::Path;
 
 mod coasting;
+mod gas;
 mod queue;
 mod target;
 mod update;
@@ -120,6 +121,7 @@ pub struct LongitudinalPlanner {
     pub coasting_target: f64,
     since_standstill: f64,
     queue_follow: crate::queue_follow::QueueFollow,
+    gas: gas::GasOverride,
     signal_constraints: crate::signal::longitudinal::Constraints,
     tesla_stop: Option<crate::tesla_traffic_stop::TeslaTrafficStop>,
     /// The stop-line decision the MPC and the stop hold follow: Tesla CAN, or
@@ -181,6 +183,7 @@ impl LongitudinalPlanner {
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
             queue_follow: crate::queue_follow::QueueFollow::default(),
+            gas: gas::GasOverride::default(),
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
         })
     }

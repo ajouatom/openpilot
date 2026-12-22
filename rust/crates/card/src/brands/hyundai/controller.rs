@@ -42,6 +42,8 @@ pub struct Controller {
     pub standstill_frame: Option<u32>,
     pub accel_last: f64,
     pub value_last: f64,
+    /// The last camera SCC packet left the car to the driver (`canfd_acc::released`).
+    pub scc_released: bool,
     pub lkas_active: bool,
     pub lane_check: i32,
     pub steering_template_ready: bool,
@@ -81,6 +83,7 @@ impl Controller {
             standstill_frame: None,
             accel_last: 0.,
             value_last: 0.,
+            scc_released: true,
             lkas_active: false,
             lane_check: 0,
             steering_template_ready: false,

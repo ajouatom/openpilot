@@ -60,6 +60,7 @@ fn input(v_rel: f64) -> AccInput {
         lead: [5.1, -0.1, v_rel, if v_rel > 0.3 { 1. } else { 2. }],
         signal_stop_object: false,
         has_lead: true,
+        engaging: false,
     }
 }
 fn signal(writer: &CanWriter, frame: &Frame, name: &str) -> f64 {
@@ -151,4 +152,136 @@ fn receding_lead_stop_state_follows_final_admission() {
         assert!((signal(&writer, &frame, "ACC_ObjDist") - 5.1).abs() < 0.051);
         assert!((signal(&writer, &frame, "ACC_ObjRelSpd") - 0.6).abs() <= 0.051);
     }
+}
+
+/// Moving at `kph`, slowing at `a_ego`.
+fn moving(original: &Values, kph: f64, a_ego: f64) -> SccState<'_> {
+    SccState {
+        v_ego: kph / 3.6,
+        v_ego_raw: kph / 3.6,
+        wheels: [kph / 3.6; 4],
+        a_ego,
+        ..state(original)
+    }
+}
+/// What the controller does with `value_last` and `scc_released`, packet by packet.
+fn drive(packets: &[(SccState<'_>, AccInput)]) -> Vec<f64> {
+    let mut writer = writer();
+    let mut stopping = CanfdStopping::default();
+    let (mut value_last, mut engaging) = (0., true);
+    packets
+        .iter()
+        .map(|(state, input)| {
+            let input = AccInput {
+                value_last,
+                engaging,
+                ..*input
+            };
+            let (frame, value) =
+                camera_acc(&mut writer, state, Some(&mut stopping), &input).unwrap();
+            (value_last, engaging) = (value, released(state, &input));
+            let sent = signal(&writer, &frame.unwrap(), "aReqValue");
+            assert!((sent - value).abs() < 0.0051);
+            value
+        })
+        .collect()
+}
+fn close(values: &[f64], expected: &[f64]) {
+    assert_eq!(values.len(), expected.len());
+    for (value, expected) in values.iter().zip(expected) {
+        assert!((value - expected).abs() < 1e-9, "{values:?}");
+    }
+}
+
+#[test]
+fn engaging_goes_on_from_the_braking_that_is_there() {
+    let original = stock(&writer());
+    let go = |accel| AccInput {
+        accel,
+        stopping: false,
+        ..input(0.)
+    };
+    let off = AccInput {
+        enabled: false,
+        ..go(0.)
+    };
+    let over = AccInput {
+        gas_override: true,
+        ..go(0.)
+    };
+    let at = |a_ego| moving(&original, 35., a_ego);
+    // Route 54 2:56, and the jerk limit from there on (jerk_l 1.0: 0.02 a packet).
+    close(
+        &drive(&[
+            (at(-1.73), off),
+            (at(-1.73), go(-1.46)),
+            (at(-1.7), go(-1.55)),
+        ]),
+        &[0., -1.46, -1.48],
+    );
+    // Braking less than the request: from the measured value, jerk limited.
+    close(
+        &drive(&[(at(-0.8), over), (at(-0.8), go(-1.5)), (at(-0.8), go(-1.5))]),
+        &[0., -0.82, -0.84],
+    );
+    // Speeding up, no braking asked for, or no measurement: from 0 as before.
+    close(&drive(&[(at(1.), over), (at(1.), go(-1.))]), &[0., -0.02]);
+    close(&drive(&[(at(-1.), off), (at(-1.), go(0.5))]), &[0., 0.02]);
+    close(
+        &drive(&[(at(-1.), off), (at(f64::NAN), go(-1.))]),
+        &[0., 0.],
+    );
+    // Only the edge: a packet in between keeps the plain jerk limit.
+    close(
+        &drive(&[(at(0.), off), (at(0.), go(0.)), (at(-2.), go(-1.))]),
+        &[0., 0., -0.02],
+    );
+}
+
+#[test]
+fn a_released_packet_sends_zero_and_the_next_one_is_an_engagement() {
+    let original = stock(&writer());
+    let go = AccInput {
+        accel: -1.,
+        stopping: false,
+        ..input(0.)
+    };
+    let changes: [fn(&mut SccState<'_>, &mut AccInput); 7] = [
+        |_, i| i.enabled = false,
+        |_, i| i.gas_override = true,
+        |s, _| s.gas = true,
+        |s, _| s.brake = true,
+        |s, _| s.paddle = 1,
+        |s, _| s.available = false,
+        |s, _| s.brake_hold = true,
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let (mut state, mut input) = (moving(&original, 50., -3.), go);
+        change(&mut state, &mut input);
+        assert!(released(&state, &input), "{index}");
+        let next = || (moving(&original, 50., -3.), go);
+        close(&drive(&[next(), (state, input), next()]), &[-1., 0., -1.]);
+    }
+    assert!(!released(&moving(&original, 50., -3.), &go));
+}
+
+#[test]
+fn an_engagement_into_a_stop_request_keeps_the_braking_too() {
+    let original = stock(&writer());
+    let stop = AccInput {
+        accel: -1.2,
+        ..input(0.)
+    };
+    let off = AccInput {
+        enabled: false,
+        ..stop
+    };
+    let at = || moving(&original, 10., -1.5);
+    close(&drive(&[(at(), off), (at(), stop)]), &[0., -1.2]);
+    // Standing still the stop sequence sends 0, whatever aEgo says.
+    let still = || SccState {
+        a_ego: -0.4,
+        ..state(&original)
+    };
+    close(&drive(&[(still(), off), (still(), stop)]), &[0., 0.]);
 }

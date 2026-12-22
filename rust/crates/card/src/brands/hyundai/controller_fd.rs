@@ -293,6 +293,7 @@ pub fn messages(
                 lead: lead::scc_fields(&model.leads, (&model.x, &model.y), Some(lateral))?,
                 signal_stop_object: cc.get_hud_control()?.get_signal_stop_object(),
                 has_lead: model.leads.iter().any(|lead| lead.status),
+                engaging: c.scc_released,
             };
             if camera {
                 // Restart hand-over (stock_adopt): send nothing, so panda
@@ -301,6 +302,7 @@ pub fn messages(
                     let (frame, value) =
                         canfd_acc::camera_acc(&mut c.writer, &scc, c.stopping.as_mut(), &i)?;
                     c.value_last = value;
+                    c.scc_released = frame.is_none() || canfd_acc::released(&scc, &i);
                     if let Some(frame) = frame {
                         result.push(frame);
                     }
