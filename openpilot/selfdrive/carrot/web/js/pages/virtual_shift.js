@@ -4,7 +4,7 @@
   const WORDS = {
     ko: {
       title: "가상 변속 모드(시험중)", close: "닫기", enable: "켜기",
-      how: "D단에서 양쪽 패들을 동시에 누르면 시작, 한 번 더 누르면 끝.",
+      how: "양쪽 패들을 동시에 누르면 시작, 한 번 더 누르면 끝. P·N단에서 페달을 밟으면 공회전 RPM이 올라감.",
       caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 계기판에 패들 경고가 뜰 수 있음.",
       sound: "엔진 소리", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
@@ -14,7 +14,7 @@
     },
     en: {
       title: "Virtual gear shift (testing)", close: "Close", enable: "On",
-      how: "In D, press both paddles together to start and once more to end.",
+      how: "Press both paddles together to start and once more to end. In P and N the pedal revs the engine.",
       caution: "Test feature. The car jolts for a moment on a shift, and the cluster may show a paddle warning.",
       sound: "Engine sound", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
@@ -24,7 +24,7 @@
     },
     zh: {
       title: "虚拟换挡模式(测试中)", close: "关闭", enable: "开启",
-      how: "在 D 挡同时按下左右拨片开始，再按一次结束。",
+      how: "同时按下左右拨片开始，再按一次结束。在 P、N 挡踩加速踏板可提高怠速转速。",
       caution: "测试功能。换挡时车辆会瞬间顿挫，仪表可能出现拨片警告。",
       sound: "发动机声音", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
