@@ -11,6 +11,54 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 pub const PATH: &str = "/dev/shm/carrot_lead_brake_lights.json";
 const TOPICS: [&str; 4] = ["radarState", "modelV2", "carState", "liveCalibration"];
+const ROAD: [&str; 2] = ["carState", "longitudinalPlan"];
+const SHARED: [&str; 5] = [TOPICS[0], TOPICS[1], TOPICS[2], TOPICS[3], ROAD[1]];
+
+#[derive(Clone, Copy)]
+struct RoadSample {
+    valid: bool,
+    stamp: f64,
+    flag: bool,
+}
+impl RoadSample {
+    fn asserted(self, now: f64, max_age: f64) -> bool {
+        self.valid && self.flag && self.stamp > 0. && (0.0..=max_age).contains(&(now - self.stamp))
+    }
+}
+
+fn mainline_at(now: f64, car: Option<RoadSample>, plan: Option<RoadSample>) -> bool {
+    // On a JC the planner can report suspension while probing for signals.
+    car.is_some_and(|x| x.asserted(now, 0.10)) && plan.is_some_and(|x| x.asserted(now, 0.25))
+}
+
+fn on_mainline(state: &openpilot_messaging::state::State, current: f64) -> Result<bool, Error> {
+    let car = state.topic("carState")?;
+    let plan = state.topic("longitudinalPlan")?;
+    if !car.seen || !plan.seen {
+        return Ok(false);
+    }
+    let event::CarState(cs) = car.event()?.which()? else {
+        return Ok(false);
+    };
+    let event::LongitudinalPlan(lp) = plan.event()?.which()? else {
+        return Ok(false);
+    };
+    let cs = cs?;
+    Ok(mainline_at(
+        current,
+        Some(RoadSample {
+            valid: car.fresh(current, 0.10) && cs.get_can_valid() && !cs.get_can_timeout(),
+            stamp: car.log_mono_time as f64 * 1e-9,
+            flag: cs.get_navi_motorway(),
+        }),
+        Some(RoadSample {
+            valid: plan.fresh(current, 0.25),
+            stamp: plan.log_mono_time as f64 * 1e-9,
+            flag: lp?.get_signal_detection_suspended(),
+        }),
+    ))
+}
+
 #[derive(Default)]
 pub struct Runtime {
     output: Option<std::path::PathBuf>,
@@ -19,6 +67,7 @@ pub struct Runtime {
     next_parameter: f64,
     budget: Budget,
     subscriber: Option<SubMaster>,
+    road: bool,
     detector: Detector,
     session: String,
     next_log: f64,
@@ -27,44 +76,16 @@ pub struct Runtime {
 fn now() -> f64 {
     monotonic_ns() as f64 / 1e9
 }
-pub struct Frame<'a> {
+pub struct Frame<'a, T = &'a Rgb> {
     pub mode_enabled: bool,
-    pub rgb: &'a Rgb,
+    pub rgb: T,
     pub frame_id: u32,
     pub stamp: f64,
     pub session: &'a str,
     pub work_start: f64,
 }
 impl Runtime {
-    pub fn update(
-        &mut self,
-        frame: Frame<'_>,
-        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
-    ) {
-        if let Err(error) = self.update_inner(frame, event) {
-            let now = now();
-            self.detector.reset();
-            self.budget.overrun(now);
-            if now >= self.next_error {
-                let _ = event("leadBrakeLightsFailed", json!({"error":error.to_string()}));
-                self.next_error = now + 1.;
-            }
-        }
-    }
-    fn update_inner(
-        &mut self,
-        frame: Frame<'_>,
-        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let Frame {
-            mode_enabled,
-            rgb,
-            frame_id,
-            stamp,
-            session,
-            work_start,
-        } = frame;
-        let current = now();
+    fn refresh_enabled(&mut self, mode_enabled: bool, current: f64) {
         if mode_enabled && current >= self.next_parameter {
             self.enabled = (|| -> Result<bool, Error> {
                 if self.params.is_none() {
@@ -79,12 +100,94 @@ impl Runtime {
             .unwrap_or(false);
             self.next_parameter = current + 0.5;
         }
+    }
+
+    // Classical C4 only. The road subscription survives LeadBrakeLights=0.
+    pub fn mainline(&mut self) -> bool {
+        let before = self.enabled;
+        self.refresh_enabled(true, now());
+        if !self.road || before != self.enabled {
+            self.subscriber = None;
+            self.road = true;
+        }
+        let topics: &[&str] = if self.enabled { &SHARED } else { &ROAD };
+        let result = (|| -> Result<bool, Error> {
+            if self.subscriber.is_none() {
+                self.subscriber = Some(SubMaster::for_runtime(topics, Options::default())?);
+            }
+            let sub = self.subscriber.as_mut().ok_or("road subscriber absent")?;
+            sub.update(Duration::ZERO)?;
+            on_mainline(&sub.state, now())
+        })();
+        result.unwrap_or(false)
+    }
+
+    pub fn update(
+        &mut self,
+        frame: Frame<'_>,
+        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+    ) {
+        self.observe(
+            frame,
+            |detector, rgb, stamp, c| detector.process(rgb, stamp, c),
+            event,
+        );
+    }
+    pub fn update_crop<F>(
+        &mut self,
+        frame: Frame<'_, F>,
+        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+    ) where
+        F: FnOnce([i32; 4]) -> Result<Rgb, Error>,
+    {
+        self.observe(
+            frame,
+            |detector, crop, stamp, c| detector.process_with_crop(stamp, c, (1344, 760), crop),
+            event,
+        );
+    }
+    fn observe<T>(
+        &mut self,
+        frame: Frame<'_, T>,
+        inspect: impl FnOnce(&mut Detector, T, f64, &Context) -> Result<Value, Error>,
+        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+    ) {
+        if let Err(error) = self.update_inner(frame, inspect, event) {
+            let now = now();
+            self.detector.reset();
+            self.budget.overrun(now);
+            if now >= self.next_error {
+                let _ = event("leadBrakeLightsFailed", json!({"error":error.to_string()}));
+                self.next_error = now + 1.;
+            }
+        }
+    }
+    fn update_inner<T>(
+        &mut self,
+        frame: Frame<'_, T>,
+        inspect: impl FnOnce(&mut Detector, T, f64, &Context) -> Result<Value, Error>,
+        event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Frame {
+            mode_enabled,
+            rgb,
+            frame_id,
+            stamp,
+            session,
+            work_start,
+        } = frame;
+        let current = now();
+        if !self.road {
+            self.refresh_enabled(mode_enabled, current);
+        }
         let admission =
             self.budget
                 .admit(mode_enabled && self.enabled, session, current, work_start);
         match admission {
             Admission::Off => {
-                self.subscriber = None;
+                if !self.road {
+                    self.subscriber = None;
+                }
                 self.detector.reset();
                 self.session.clear();
                 return Ok(());
@@ -99,9 +202,11 @@ impl Runtime {
         let mut result = json!({"state":"unknown","reason":"signal_budget","box":null});
         if admission == Admission::Work {
             if self.subscriber.is_none() {
-                self.subscriber = Some(SubMaster::for_runtime(&TOPICS, Options::default())?);
+                let topics: &[&str] = if self.road { &SHARED } else { &TOPICS };
+                self.subscriber = Some(SubMaster::for_runtime(topics, Options::default())?);
             }
             let sub = self.subscriber.as_mut().ok_or("brake subscriber absent")?;
+            // Keep the brake read adjacent to inspection after a long signal pass.
             sub.update(Duration::ZERO)?;
             let fresh = TOPICS.iter().all(|name| {
                 sub.state.topic(name).is_ok_and(|t| {
@@ -113,7 +218,7 @@ impl Runtime {
             });
             if fresh {
                 result = match context(sub) {
-                    Ok(context) => self.detector.process(rgb, stamp, &context)?,
+                    Ok(context) => inspect(&mut self.detector, rgb, stamp, &context)?,
                     Err(_) => self.detector.unknown("invalid_context"),
                 };
             } else {
@@ -198,6 +303,41 @@ fn context(sub: &SubMaster) -> Result<Context, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn suspension_needs_fresh_plan_and_mainline_including_jc_exit() {
+        let yes = RoadSample {
+            valid: true,
+            stamp: 10.,
+            flag: true,
+        };
+        let no = RoadSample { flag: false, ..yes };
+        assert!(mainline_at(10.05, Some(yes), Some(yes)));
+        assert!(!mainline_at(10.05, Some(no), Some(yes))); // JC with planner continuity
+        assert!(!mainline_at(10.05, Some(no), Some(no))); // off ramp
+        assert!(!mainline_at(10.05, Some(yes), Some(no)));
+        for unavailable in [
+            None,
+            Some(RoadSample {
+                valid: false,
+                ..yes
+            }),
+            Some(RoadSample { stamp: 9.7, ..yes }),
+            Some(RoadSample { stamp: 10.2, ..yes }),
+        ] {
+            assert!(!mainline_at(10.05, unavailable, Some(yes)));
+            assert!(!mainline_at(10.05, Some(yes), unavailable));
+        }
+        assert!(!mainline_at(10.11, Some(yes), Some(yes)));
+        assert!(mainline_at(
+            10.11,
+            Some(RoadSample {
+                stamp: 10.10,
+                ..yes
+            }),
+            Some(yes)
+        ));
+    }
+
     #[test]
     fn off_never_creates_subscriptions_or_output_and_busy_never_decodes_images() {
         let dir = tempfile::tempdir().unwrap();

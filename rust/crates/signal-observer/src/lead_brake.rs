@@ -37,6 +37,19 @@ impl Detector {
         json!({"state":"unknown","reason":reason,"box":null})
     }
     pub fn process(&mut self, rgb: &Rgb, stamp: f64, c: &Context) -> Result<Value, Error> {
+        self.process_with_crop(stamp, c, (rgb.width, rgb.height), |bounds| {
+            rgb.crop(bounds).ok_or_else(|| "invalid brake crop".into())
+        })
+    }
+    // Project before touching the camera. Off, busy and invalid observations
+    // never pay for a full image, even if signal detection is suspended.
+    fn process_with_crop(
+        &mut self,
+        stamp: f64,
+        c: &Context,
+        size: (u32, u32),
+        crop: impl FnOnce([i32; 4]) -> Result<Rgb, Error>,
+    ) -> Result<Value, Error> {
         if ![stamp, c.distance, c.lateral, c.yaw, c.steer, c.speed]
             .iter()
             .all(|v| v.is_finite())
@@ -62,13 +75,12 @@ impl Detector {
             return Ok(self.unknown("vision_radar_mismatch"));
         }
         if !c.calibrated
-            || (rgb.width, rgb.height) != (1344, 760)
+            || size != (1344, 760)
             || !c.rpy.iter().all(|v| v.is_finite())
             || !(0.7..=2.2).contains(&c.height)
         {
             return Ok(self.unknown("uncalibrated"));
         }
-        rgb.view()?;
         let rotation = openpilot_calibrationd::orientation::rotation(c.rpy);
         let projection: [[f64; 3]; 3] = std::array::from_fn(|i| {
             std::array::from_fn(|j| match i {
@@ -113,7 +125,7 @@ impl Detector {
         {
             return Ok(self.unknown("crop_budget"));
         }
-        let patch = rgb.crop([x1, y1, x2, y2]).ok_or("invalid brake crop")?;
+        let patch = crop([x1, y1, x2, y2])?;
         let (w, h) = (patch.width as usize, patch.height as usize);
         let mut mask: Vec<u8> = patch
             .data
@@ -274,6 +286,34 @@ mod tests {
             height: 1.286,
             rpy: [0.; 3],
         }
+    }
+    #[test]
+    fn paused_uses_only_the_projected_brake_crop_at_ten_hz() {
+        let rgb = image(true);
+        let mut detector = Detector::default();
+        let mut budget = Budget::default();
+        let mut calls = 0;
+        for now in [1., 1.05, 1.101, 1.15, 1.202] {
+            if budget.admit(true, "paused", now, now) == Admission::Work {
+                let out = detector
+                    .process_with_crop(now, &context(), (1344, 760), |b| {
+                        calls += 1;
+                        assert!(b[1] > 0 && b[3] < 760);
+                        Ok(rgb.crop(b).unwrap())
+                    })
+                    .unwrap();
+                assert_eq!(
+                    out["state"],
+                    if calls < 3 { "unknown" } else { "candidate" }
+                );
+            }
+        }
+        assert_eq!(calls, 3);
+        let mut c = context();
+        c.lead = false;
+        detector
+            .process_with_crop(1.4, &c, (1344, 760), |_| panic!("absent lead read pixels"))
+            .unwrap();
     }
     #[test]
     fn central_lamp_needs_three_causal_frames_and_missing_is_unknown() {

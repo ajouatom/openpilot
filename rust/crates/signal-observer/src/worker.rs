@@ -84,6 +84,45 @@ pub fn copy_nv12_rgb(
         data: image.into_data(),
     })
 }
+/// Only the projected lead needs pixels while the C4 signal tracker is idle.
+/// NV12 shares chroma across two luma rows. Keep the full row width so the
+/// OpenCV tail and chroma alignment match conversion of the complete image.
+#[cfg(feature = "daemon")]
+pub(crate) fn brake_crop(
+    raw: &[u8],
+    stride: usize,
+    uv_offset: usize,
+    bounds: [i32; 4],
+) -> Result<Rgb, cv::Error> {
+    let [x1, y1, x2, y2] = bounds;
+    if x1 < 0 || y1 < 0 || x1 >= x2 || y1 >= y2 || x2 > 1344 || y2 > 760 {
+        return Err(cv::Error::Contract("invalid brake patch"));
+    }
+    let first = y1 as usize & !1;
+    let end = (y2 as usize).next_multiple_of(2);
+    let extent = stride
+        .checked_mul(760)
+        .ok_or(cv::Error::Contract("NV12 stride overflow"))?;
+    if uv_offset < extent || raw.len().saturating_sub(uv_offset) < stride * 380 || stride < 1344 {
+        return Err(cv::Error::Contract("truncated brake camera buffer"));
+    }
+    let size = cv::Dimensions::new(1344, (end - first) as u32)?;
+    let image = cv::nv12_planes_to_rgb(
+        &raw[first * stride..],
+        size,
+        stride,
+        uv_offset - first / 2 * stride,
+    )?;
+    let strip = Rgb {
+        width: 1344,
+        height: (end - first) as u32,
+        data: image.into_data(),
+    };
+    strip
+        .crop([x1, y1 - first as i32, x2, y2 - first as i32])
+        .ok_or(cv::Error::Contract("invalid brake patch"))
+}
+
 fn full_to_view(raw: &[u8], stride: usize, uv_offset: usize) -> Result<Rgb, cv::Error> {
     let (width, height) = FULL;
     if stride < width as usize
@@ -138,6 +177,24 @@ mod tests {
             "the patch stays 28 px wide"
         );
         assert!(copy_nv12_rgb(&raw, 1920, 1080, stride, uv_offset).is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "daemon")]
+    fn padded_brake_rows_match_full_rgb_at_odd_edges() {
+        cv::initialize(1).unwrap();
+        let stride = 1408;
+        let uv = stride * 768;
+        let raw: Vec<_> = (0..uv + stride * 380)
+            .map(|i| ((i * 47 + i / 63) % 256) as u8)
+            .collect();
+        let rgb = copy_nv12_rgb(&raw, 1344, 760, stride, uv).unwrap();
+        for b in [[1, 1, 21, 30], [631, 321, 704, 389], [1210, 749, 1344, 760]] {
+            assert_eq!(
+                brake_crop(&raw, stride, uv, b).unwrap().data,
+                rgb.crop(b).unwrap().data
+            );
+        }
     }
 
     #[test]
