@@ -132,10 +132,22 @@ impl LongitudinalPlanner {
         } else {
             ([-4., 2.5], [-4., 2.5])
         };
+        let gas = self.gas.update(
+            reset && input.enabled,
+            car,
+            &input.carrot.radar.lead_one,
+            carrot.lane_change_active,
+            input.carrot.radar_ns,
+        );
         let turn_blocked = turn_limits[1] < limits[1] - 0.05;
         if reset {
             self.set_speed_filter(speed);
             self.desired_acceleration = clip(car.a_ego, limits[0], limits[1]);
+            if gas.start_low {
+                // Before the MPC, so that its bounds, its last solution and the
+                // target of this cycle all follow.
+                self.desired_acceleration = minimum(self.desired_acceleration, 0.);
+            }
             self.mpc
                 .previous_acceleration
                 .fill(self.desired_acceleration);
@@ -222,6 +234,7 @@ impl LongitudinalPlanner {
             mono_clock,
         )?;
         self.targets(input, carrot, reset, parameters)?;
+        self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
         self.update_coasting(
             input,
