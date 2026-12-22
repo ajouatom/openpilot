@@ -2,19 +2,23 @@
 use super::{
     camera_overlay::CameraOverlayProjection, ClusterUiRenderer, Rect, Result, StrokeStyle,
 };
-use openpilot_ui_core::signal_display::project_box;
+use openpilot_ui_core::signal_display::{project_box, CameraFrame};
 
 impl ClusterUiRenderer {
     fn draw_brake_observation(
         &mut self,
         projection: &CameraOverlayProjection,
         brake: Option<&openpilot_ui_core::lead_brake::Observation>,
+        camera: Option<CameraFrame>,
     ) -> Result<()> {
         if let Some(observation) = brake {
             if let Some(bounds) = observation.bounds {
                 let video = projection.video_dest;
-                let [x, y, w, h] =
-                    project_box(bounds, [video.x, video.y, video.width, video.height]);
+                let [x, y, w, h] = project_box(
+                    bounds,
+                    [video.x, video.y, video.width, video.height],
+                    camera,
+                );
                 let color = if observation.candidate {
                     [255, 100, 40, 255]
                 } else {
@@ -61,7 +65,7 @@ impl ClusterUiRenderer {
                     .and_then(|p| p.get_bool("LeadBrakeLights").ok())
                     .unwrap_or(false)
         });
-        self.draw_brake_observation(projection, brake.as_ref())?;
+        self.draw_brake_observation(projection, brake.as_ref(), camera)?;
         let tracks = self
             .camera_resources
             .signal
@@ -78,8 +82,11 @@ impl ClusterUiRenderer {
         };
         let mut visible = 0;
         for track in &tracks {
-            let [x, y, w, h] =
-                project_box(track.bounds, [video.x, video.y, video.width, video.height]);
+            let [x, y, w, h] = project_box(
+                track.bounds,
+                [video.x, video.y, video.width, video.height],
+                camera,
+            );
             if x + w < dest.x
                 || y + h < dest.y
                 || x > dest.x + dest.width

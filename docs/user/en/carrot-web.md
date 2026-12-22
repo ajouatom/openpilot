@@ -139,6 +139,18 @@ notice for physical validation limits of each installation path.
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 
+### Bluetooth connections and the OBD2 dongle
+
+In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device: a Bluetooth remote or the OBD2 dongle.
+
+- Plug a Bluetooth ELM327 dongle into the OBD port and close the phone app. The dongle accepts one device at a time.
+- Turn on `Joongyu Lab > Device > OBD dongle (BLE) logging & tire display`.
+- Stationary with cruise off, scan and press `Use as OBD2 dongle`. A BLE dongle needs no pairing.
+  A dongle that asked your phone for a PIN uses `Use as OBD2 dongle (PIN pairing)`.
+- `Not used` clears the chosen dongle, releases it at once if connected, and keeps its pairing and remote mapping. `Delete` removes the pairing as well.
+- It connects only while driving. With the ignition off it releases the dongle so the phone app can connect again.
+- Values are logged as `obdData` and only displayed. They are never used for vehicle control.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.
@@ -187,10 +199,23 @@ Logs has `Dashcam` and `Screen Record` tabs.
 - View a card and time range for each drive.
 - Expand a card to see segments of about one minute each.
 - Select a segment to play its road video.
-- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `rlog`, or `qlog` download.
+- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `fcamera`, `ecamera`, `dcamera`, `rlog`, or `qlog` download. A file still being recorded cannot be downloaded.
 - `Drive Report` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings.
 - Check segments and use `Upload selected`, Select all, or range selection for a multi-segment upload.
 - The top-right Logs menu provides sorting and quick upload of the newest 2, 5, or 10 completed logs.
+
+#### Download dashcam range
+
+Download the originals of a Korean-time range as one TAR file. Open it from the Logs menu, a drive's menu or a segment's menu.
+
+1. Choose the start and end time and the files (`fcamera`, `ecamera`, `rlog`). Opening it with segments selected fills in the times.
+2. `Check files` shows the ranges really included, uncovered times, unavailable files and the total size.
+3. Press `Download TAR`.
+
+- Whole originals of about one minute that overlap the range are included. They can contain extra footage and location data, so check them before sending them to anyone.
+- Files still being recorded, or deleted during the download, are left out. `manifest.json` in the TAR lists what it really holds.
+- An interrupted download cannot be resumed and starts over. Split a large range.
+- `fcamera` and `ecamera` exist only for drives recorded with `Record RoadCam` at 1 (standard) or 2 (standard and wide).
 
 See [Sending Dashcam Logs for Analysis](dashcam-log-sharing.md) for the complete problem-selection and upload procedure.
 
@@ -239,7 +264,7 @@ If only video is missing, check whether another browser owns the stream, whether
 
 ### External driving model selection (`carrot-wip`)
 
-In Tools, choose N16 Nav, Flip Flop, Light speed or Light speed 2 under **External driving model**. The choice saves automatically.
+In Tools, choose N16 Nav, Flip Flop, Light speed, Light speed 2, Springbock or Springbock NOO v8 under **External driving model**. The choice saves automatically.
 The choice applies to both eGPU and Jetson. "Internal model" in the same dialog picks the model the comma itself runs: CD210 (default), Cheddar, POPv2, North Dakota or DTR6. POPv2 combines CD210's vision with a different comma policy (sunnypilot "Pop Model v2"). North Dakota is comma's April 2024 model, run as the 2024 openpilot ran it: 20 Hz history and steering from the model's own desired curvature (acceleration still follows the plan). It is two years older than the other models and has not been driven on this port yet. DTR6 is comma's "Down To Ride" model of August 2025 (sunnypilot "Down to Ride v6"), run with the 2025 openpilot's history (20 Hz, every fourth entry) and steering from the plan; not driven on this port yet either. It changes at the next ignition. While a model other than CD210 drives, a white badge (`CHEDDAR`, `POPV2`, `ND`, `DTR6`) shows at the top right of the driving view. If the chosen model cannot be loaded, the drive runs on CD210, a red badge (for example `POPV2 ERROR`) shows, and this dialog reports "Last drive ran: CD210 · POPv2 could not be loaded" with the reason. A model not installed on the device is shown as "not installed" and cannot be chosen.
 Saving does not switch a running model. With ignition off and internet available, reboot
 both comma and Jetson to download, verify, and apply the choice. A new Jetson model also
@@ -247,6 +272,23 @@ needs engine preparation. The eGPU downloads the official precompiled PKL withou
 recompiling the driving model itself. At ignition the drive starts at once on the internal model
 while the eGPU model loads in the background (yellow `eGPU` badge). Once it is ready, the eGPU
 takes over when the car is stopped or the driver steers, and openpilot is not in control (green badge).
+If an eGPU result takes longer than 0.15 seconds or the connection drops, the internal model drives right away.
+If a temporary problem ended the reloads for this drive, the eGPU model is loaded once more at the next ignition.
+After three loads that delayed the internal model, or when the model does not fit the connected GPU, it stays off until the comma reboots.
+
+Springbock and Springbock NOO v8 do not run on an eGPU yet (the list shows `no eGPU support`). With an eGPU
+and no Jetlink host they cannot be chosen; if one was already chosen, the comma drives on its internal model.
+A Jetlink App receives standard Springbock instead of NOO v8.
+
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
+cautions. Expand the version line to see what changed in V4.2.6. The model can drift on highways and may fail to stop
+for pedestrians. The version shown comes from the software installed on comma. With standard Springbock, save Carrot
+Cruise Mode 1, 2 or 3 and reboot to prepare Parallax.
+
+**⚠ Caution · Springbock NOO v8** is experimental. It requires a Jetson Orin Nano Super with Carrot boot updates,
+L4T 36.4.7 and TensorRT 10.3.0. Navigation inputs may change steering. Road performance is unverified. Cancel the
+warning to keep your previous choice. The internal model stays in use when the Jetson runtime or model does not match:
+park, switch off the ignition, connect to the internet and reboot both devices.
 
 A Jetlink App (Android tablet or phone) takes the choice at its next connection, without a reboot.
 The comma sends the choice while parked (ignition off) or with the ignition on in **P, stopped and not
@@ -256,7 +298,7 @@ link rejoins once within a second of choosing in P. During the upload and the Ap
 the comma drives on its internal model; while driving the App keeps the model it runs.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
-N16 supports these inputs; Flip Flop, Light speed and Light speed 2 do not. This label does not establish current
+N16 and, on Jetson, Springbock NOO v8 support these inputs; Flip Flop, Light speed, Light speed 2 and standard Springbock do not. This label does not establish current
 route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 

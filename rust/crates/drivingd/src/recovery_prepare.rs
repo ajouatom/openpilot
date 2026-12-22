@@ -3,7 +3,7 @@ use crate::{
     usb_model::{Controls, UsbModel},
     Error,
 };
-use openpilot_usbgpu::{client::Launch, worker_artifact};
+use openpilot_usbgpu::{client::Launch, model_delivery::failure, worker_artifact};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -14,6 +14,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// Marks a load failure that every other load of this model would repeat.
+pub const UNUSABLE: &str = "eGPU model unusable: ";
 
 #[derive(Clone)]
 pub struct Preparation {
@@ -69,10 +72,28 @@ impl Preparation {
     /// recovery only (egpu_recovery.py). Applying it at startup refused Light
     /// Speed 2 on the IONIQ 9 (comma four) on every drive.
     pub fn prepare(self, cancelled: Arc<AtomicBool>, startup: bool) -> Result<UsbModel, String> {
-        self.prepare_inner(cancelled, startup)
-            .map_err(|error| error.to_string())
+        let mut unusable = false;
+        self.prepare_inner(cancelled, startup, &mut unusable)
+            .map_err(|error| {
+                if unusable {
+                    format!("{UNUSABLE}{error}")
+                } else {
+                    error.to_string()
+                }
+            })
     }
-    fn prepare_inner(self, cancelled: Arc<AtomicBool>, startup: bool) -> Result<UsbModel, Error> {
+    pub fn runtime_sha256(&self) -> &str {
+        self.identity["runtime"]["sha256"]
+            .as_str()
+            .or_else(|| self.identity["runtime_archive_sha256"].as_str())
+            .unwrap_or("")
+    }
+    fn prepare_inner(
+        self,
+        cancelled: Arc<AtomicBool>,
+        startup: bool,
+        unusable: &mut bool,
+    ) -> Result<UsbModel, Error> {
         let identity: serde_json::Value = serde_json::from_slice(&fs::read(&self.identity_file)?)
             .map_err(openpilot_usbgpu::Error::from)?;
         if identity != self.identity
@@ -107,7 +128,11 @@ impl Preparation {
                 cancelled: Arc::clone(&cancelled),
             },
             &binding,
-        )?;
+        )
+        .inspect_err(|error| {
+            *unusable = matches!(error, Error::UsbGpu(error)
+                if failure::load_rejects(error, self.runtime_sha256()));
+        })?;
         let frames = vec![0; model.client.info.frame_size];
         let identity = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
         for index in 0..5 {

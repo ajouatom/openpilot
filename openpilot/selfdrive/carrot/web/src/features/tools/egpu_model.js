@@ -127,6 +127,7 @@ function modelDisplayName(status) {
   if (explicitName) return explicitName;
 
   const modelId = String(status?.model_id || "").toLowerCase();
+  if (modelId.includes("springbock")) return "Springbock";
   if (modelId.includes("light-speed-2")) return "Light speed 2";
   if (modelId.includes("light-speed")) return "Light speed";
   if (modelId.includes("flip-flop")) return "Flip Flop";
@@ -150,7 +151,7 @@ function modelDisplayTitle(status, fallbackTitle = t("title")) {
 
 function render(status = lastStatus) {
   renderStatus(status);
-  renderLibrary(status?.library, false, status?.jetlink);
+  renderLibrary(status?.library, false, status?.jetlink, !!status?.available);
 }
 
 function renderStatus(status) {

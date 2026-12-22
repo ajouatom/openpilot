@@ -274,11 +274,79 @@ pub(crate) fn background_scheduling() -> std::io::Result<()> {
     }
     Ok(())
 }
+/// Give a worker the calling thread's cores and, when that thread is
+/// realtime, its policy one priority lower: a spinning worker on the same core
+/// must not keep the frame thread from its deadline.
+pub(crate) fn follow_frame_thread(worker: u32) -> std::io::Result<()> {
+    // SAFETY: an integer query about the calling thread.
+    if unsafe { libc::sched_getscheduler(0) } != libc::SCHED_FIFO {
+        return Ok(());
+    }
+    // SAFETY: as in background_scheduling, all-zero is a valid sched_param.
+    let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
+    // SAFETY: the parameter points to initialized storage for this call.
+    if unsafe { libc::sched_getparam(0, &mut settings) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    settings.sched_priority = (settings.sched_priority - 1).max(1);
+    let cores = rustix::thread::sched_getaffinity(None)?;
+    for task in std::fs::read_dir(format!("/proc/{worker}/task"))? {
+        let Some(tid) = task?
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        rustix::thread::sched_setaffinity(rustix::thread::Pid::from_raw(tid), &cores)?;
+        // SAFETY: the parameter points to initialized storage for this call.
+        if unsafe { libc::sched_setscheduler(tid, libc::SCHED_FIFO, &settings) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, Health, Task};
+    use super::{follow_frame_thread, Candidate, Health, Task};
     use std::{sync::Arc, thread, time::Duration};
+
+    #[test]
+    fn a_handed_over_worker_runs_just_below_the_frame_thread() {
+        let mut worker = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(worker.id()).unwrap();
+        // SAFETY: integer queries about a live child.
+        let policy = || unsafe { libc::sched_getscheduler(pid) };
+        // Without a realtime frame thread (any PC) nothing changes.
+        follow_frame_thread(worker.id()).unwrap();
+        assert_eq!(policy(), libc::SCHED_OTHER);
+
+        // SAFETY: sched_param is plain integers; only this test's thread changes.
+        let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
+        settings.sched_priority = 10;
+        // SAFETY: the parameter points to initialized storage for this call.
+        if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &settings) } == 0 {
+            let mut core = rustix::thread::CpuSet::new();
+            core.set(rustix::thread::sched_getcpu());
+            rustix::thread::sched_setaffinity(None, &core).unwrap();
+            follow_frame_thread(worker.id()).unwrap();
+            assert_eq!(policy(), libc::SCHED_FIFO);
+            // SAFETY: the parameter points to initialized storage for this call.
+            assert_eq!(unsafe { libc::sched_getparam(pid, &mut settings) }, 0);
+            assert_eq!(settings.sched_priority, 9);
+            let cores =
+                rustix::thread::sched_getaffinity(rustix::thread::Pid::from_raw(pid)).unwrap();
+            assert_eq!(cores, core);
+        } else {
+            eprintln!("realtime scheduling not permitted here; not checked");
+        }
+        worker.kill().unwrap();
+        worker.wait().unwrap();
+    }
 
     struct Worker;
     impl Candidate for Worker {

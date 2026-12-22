@@ -223,3 +223,88 @@ test('USB selection updates immediately while the host still serves the old mode
   });
   assert.ok(lines().includes('Sent to Jetlink host: N16 KR v8'));
 });
+
+const V8 = { id: 'springbock-noo-v8', name: 'Springbock NOO v8 (Jetson)', noo: true, host_only: true, jetson_sha256: '7'.repeat(64) };
+const SPRINGBOCK = { id: 'springbock', name: 'Springbock', noo: false, host_only: true, jetson_sha256: '8'.repeat(64) };
+const models = [...data.models, SPRINGBOCK, V8];
+const modelSelect = editor => editor.children.findLast(e => e.tag === 'label').querySelector('select');
+
+test('warn before switching to v8, restore on cancel and mark the saved model', async t => {
+  const old = { document: globalThis.document, window: globalThis.window, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { root, editor } = setupDocument();
+  const library = { ...data, models };
+  const calls = [];
+  let accept = false;
+  globalThis.window = { confirm(message) {
+    assert.match(message, /Caution.*Experimental Jetson.*parked/s);
+    return accept;
+  } };
+  globalThis.postJson = async (_, body) => {
+    calls.push(body);
+    return { library: { ...library, selected: V8.id } };
+  };
+  renderLibrary(library);
+  const select = modelSelect(editor);
+  assert.match(select.children.at(-1).textContent, /⚠ Caution/);
+  assert.equal(editor.querySelector('details'), undefined);
+  select.value = V8.id;
+  await select.events.change();
+  assert.equal(select.value, data.selected);
+  assert.deepEqual(calls, []);
+  accept = true;
+  select.value = V8.id;
+  await select.events.change();
+  assert.deepEqual(calls, [{ action: 'select', model: V8.id }]);
+  assert.match(root.querySelector('strong').textContent, /⚠ Caution/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('Experimental Jetson')));
+  assertModelCard(editor);
+});
+
+function assertModelCard(editor) {
+  const card = editor.querySelector('details');
+  assert.match(card.querySelector('summary').textContent, /V4\.2\.6 · 86e19be05b04 · Changes from V4\.2\.5/);
+  assert.equal(card.children.length, 2);
+  assert.match(card.children[1].textContent, /116 additional driver takeovers/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
+}
+
+test('the Parallax card belongs to Springbock and clears after switching', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { root, editor } = setupDocument();
+  renderLibrary({ ...data, models, selected: 'springbock' });
+  assertModelCard(editor);
+  assert.equal(root.querySelector('details'), undefined);
+  assert.ok(!editor.children.some(e => e.textContent?.includes('Experimental Jetson')));
+  renderLibrary({ ...data, models });
+  assert.equal(editor.querySelector('details'), undefined);
+});
+
+test('an eGPU alone cannot choose a model it has no package for', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  const disabled = () => modelSelect(editor).children.filter(x => x.disabled).map(x => x.value);
+  const library = { ...data, models };
+  renderLibrary(library, true, null, true);
+  assert.deepEqual(disabled(), ['springbock', V8.id]);
+  assert.match(modelSelect(editor).children[2].textContent, /Springbock · NOO not supported · no eGPU support/);
+  renderLibrary(library, true, { sha256: null }, true);
+  assert.deepEqual(disabled(), []);
+  renderLibrary(library, true);
+  assert.deepEqual(disabled(), []);
+});
+
+test('the shared Parallax graph is named after this boot, not always NOO v8', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  const host = { sha256: V8.jetson_sha256, preparation: null };
+  const running = effective => {
+    renderLibrary({ ...data, models, effective, selected: effective }, true, host);
+    return editor.children.map(x => x.textContent || '').find(x => x.startsWith('Jetlink host running'));
+  };
+  assert.equal(running('springbock'), 'Jetlink host running: Springbock + Parallax V4.2.6 · NOO not supported');
+  assert.equal(running(V8.id), 'Jetlink host running: Springbock NOO v8 (Jetson) · NOO supported');
+});

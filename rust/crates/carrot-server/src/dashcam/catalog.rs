@@ -1,6 +1,4 @@
-pub use super::selectors::{
-    segment_file_summary, source_qlog, source_rlog, source_video, source_video_end_epoch,
-};
+pub use super::selectors::{segment_file_summary, source_qlog, source_rlog, source_video};
 use super::{paths, selectors, Failure};
 use crate::{Error, Value};
 use num_bigint::BigInt;
@@ -10,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+
+const SEGMENT_SECONDS: i64 = 60;
 
 pub struct Catalog {
     root: PathBuf,
@@ -140,12 +140,12 @@ impl Catalog {
         {
             return Ok(epoch);
         }
-        let epoch = source_video_end_epoch(
+        let (epoch, complete) = selectors::segment_source_time(
             &self
                 .root
                 .join(paths::value_path(&Value::Text(points.clone()))?),
         );
-        if epoch > 0 {
+        if complete {
             self.end_epochs
                 .lock()
                 .map_err(|_| Error::Source("dashcam epoch lock poisoned".into()))?
@@ -153,11 +153,12 @@ impl Catalog {
         }
         Ok(epoch)
     }
-    pub fn compute_segment_times(
+    /// (name, start, end) of every segment with a usable source time. `seed` is the segment before the first one.
+    pub(super) fn segment_times(
         &self,
         segments: &[Value],
         seed: &Value,
-    ) -> Result<Value, Failure> {
+    ) -> Result<Vec<(Vec<u32>, i64, i64)>, Failure> {
         let mut times = Vec::new();
         let mut previous_index: Option<BigInt> = None;
         let mut previous_end = 0;
@@ -176,50 +177,64 @@ impl Catalog {
                 previous_end = 0;
                 continue;
             }
+            // The next index can still follow a recording gap, and exports can carry equal times.
             let contiguous = previous_end > 0
-                && end >= previous_end
+                && (1..=SEGMENT_SECONDS).contains(&(end - previous_end))
                 && previous_index
                     .as_ref()
                     .is_some_and(|previous| index == previous + 1);
             let start = if contiguous {
                 previous_end
             } else {
-                end.saturating_sub(60)
-            }
-            .clamp(0, end);
+                (end - SEGMENT_SECONDS).max(0)
+            };
             let Value::Text(key) = name else {
                 return Err(Error::Source("unhashable segment name".into()).into());
             };
+            times.push((key.clone(), start, end));
+            previous_index = Some(index);
+            previous_end = end;
+        }
+        Ok(times)
+    }
+    pub fn compute_segment_times(
+        &self,
+        segments: &[Value],
+        seed: &Value,
+    ) -> Result<Value, Failure> {
+        let mut times = Vec::new();
+        for (key, start, end) in self.segment_times(segments, seed)? {
             crate::json_fields::insert(
                 &mut times,
-                key.clone(),
+                key,
                 Value::object([
                     ("startEpoch", Value::integer(start)),
                     ("endEpoch", Value::integer(end)),
                 ]),
             );
-            previous_index = Some(index);
-            previous_end = end;
         }
         Ok(Value::Object(times))
     }
+    /// The first and the last timed source.
     pub fn route_time_bounds(&self, segments: &[Value]) -> Result<(i64, i64), Failure> {
-        let Some(first) = segments.first() else {
-            return Ok((0, 0));
-        };
-        let first_end = self.end_epoch(first)?;
-        let last_end = if segments.last() == Some(first) {
-            first_end
-        } else {
-            self.end_epoch(&segments[segments.len() - 1])?
-        };
-        Ok((
+        let mut first_end = 0;
+        for name in segments {
+            first_end = self.end_epoch(name)?;
             if first_end > 0 {
-                first_end.saturating_sub(60).max(0)
-            } else {
-                0
-            },
-            last_end.max(0),
-        ))
+                break;
+            }
+        }
+        if first_end <= 0 {
+            return Ok((0, 0));
+        }
+        let mut last_end = first_end;
+        for name in segments.iter().rev() {
+            let end = self.end_epoch(name)?;
+            if end > 0 {
+                last_end = end;
+                break;
+            }
+        }
+        Ok(((first_end - SEGMENT_SECONDS).max(0), last_end))
     }
 }

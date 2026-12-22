@@ -16,6 +16,7 @@ mod path_sampling;
 pub mod points;
 pub mod projection;
 mod radar;
+mod scene;
 pub mod settings;
 mod tire;
 use crate::{context::Context, render_diagnostics::RenderDiagnostics, Error};

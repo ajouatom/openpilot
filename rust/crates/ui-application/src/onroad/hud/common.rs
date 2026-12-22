@@ -1,5 +1,7 @@
 use super::style::{self, Anchor, Text};
 use crate::{context::Context, onroad::model_renderer::math, paint::color, state::messages};
+use openpilot_messaging::state::State;
+use openpilot_ui_core::cruise_display;
 use openpilot_ui_framework::{draw::Draw, geometry::Rect, text::Font, text_layout, Error};
 
 pub const WHITE: u32 = color(255, 255, 255, 255);
@@ -65,25 +67,52 @@ pub fn gear(context: &Context) -> Result<String, crate::Error> {
     })
 }
 
-pub fn driving_mode(context: &Context) -> Result<(String, u32), crate::Error> {
-    let messages = context.messages.borrow();
-    let car = messages::car_state(&messages.state)?;
-    let (text, tint) = if car.get_brake_hold_active() {
+fn live(state: &State, name: &str) -> Result<bool, crate::Error> {
+    let topic = state.topic(name)?;
+    Ok(topic.valid && topic.alive)
+}
+
+/// The Carrot controller drives: `parallaxActive` of a live `carControl`.
+pub fn parallax_applied(state: &State) -> Result<bool, crate::Error> {
+    Ok(live(state, "carControl")?
+        && messages::car_control(state)?
+            .get_actuators()?
+            .get_parallax_active())
+}
+
+/// Gray while Carrot cruise waits, green while it drives.
+pub fn carrot_cruise_color(state: &State) -> Result<Option<u32>, crate::Error> {
+    let car = messages::car_state(state)?;
+    let status = live(state, "carState")?.then(|| cruise_display::Car {
+        hold: car.get_brake_hold_active() || car.get_soft_hold_active() != 0,
+        section: car.get_parallax_auto_state(),
+        carrot_cruise: car.get_carrot_cruise() != 0,
+    });
+    Ok(
+        cruise_display::carrot_cruise_color(status, parallax_applied(state)?)
+            .map(|[r, g, b, a]| color(r, g, b, a)),
+    )
+}
+
+pub fn driving_mode(state: &State) -> Result<(&'static str, u32), crate::Error> {
+    let car = messages::car_state(state)?;
+    Ok(if car.get_brake_hold_active() {
         ("brake hold", color(255, 0, 0, 230))
     } else if car.get_soft_hold_active() != 0 {
         ("soft hold", color(255, 165, 0, 230))
-    } else if car.get_carrot_cruise() != 0 {
-        ("carrot", GREEN)
+    } else if car.get_parallax_auto_state() == cruise_display::OFF || !live(state, "carState")? {
+        ("", 0)
+    } else if let Some(tint) = carrot_cruise_color(state)? {
+        ("Carrot", tint)
     } else {
-        match messages::longitudinal_plan(&messages.state)?.get_my_driving_mode() {
+        match messages::longitudinal_plan(state)?.get_my_driving_mode() {
             1 => ("eco", color(0, 255, 0, 200)),
             2 => ("safe", color(255, 165, 0, 200)),
             3 => ("norm", color(255, 255, 255, 200)),
             4 => ("high", color(255, 0, 0, 200)),
             _ => ("", color(255, 255, 255, 200)),
         }
-    };
-    Ok((context.tr(text), tint))
+    })
 }
 
 pub fn styled(
@@ -408,6 +437,131 @@ mod tests {
         assert!(!super::phone_mark("Android HOT", "loading", false));
         assert!(!super::phone_mark("Android ERROR", "error", false));
         assert!(!super::phone_mark("Android", "active", true));
+    }
+
+    /// `test_carrot_label_tracks_applied_control_and_hold_priority` and
+    /// `test_big_ui_carrot_text_color_and_fallback`.
+    #[test]
+    fn carrot_label_tracks_applied_control_and_hold_priority() {
+        use crate::paint::color;
+        use openpilot_messaging::state::{Mirror, Options, State};
+        struct Case {
+            section: u8,
+            cruise: i16,
+            applied: bool,
+            holds: (bool, i16),
+            car_live: (bool, bool),
+            control_live: (bool, bool),
+        }
+        let ready = Case {
+            section: 6,
+            cruise: 0,
+            applied: false,
+            holds: (false, 0),
+            car_live: (true, true),
+            control_live: (true, true),
+        };
+        let look = |case: &Case| {
+            use openpilot_cereal::log_capnp::event;
+            let encode = |build: &dyn Fn(event::Builder<'_>)| {
+                let mut message = capnp::message::Builder::new_default();
+                build(message.init_root());
+                capnp::serialize::write_message_to_words(&message)
+            };
+            let car = encode(&|event| {
+                let mut car = event.init_car_state();
+                car.set_parallax_auto_state(case.section);
+                car.set_carrot_cruise(case.cruise);
+                car.set_brake_hold_active(case.holds.0);
+                car.set_soft_hold_active(case.holds.1);
+            });
+            let control = encode(&|event| {
+                event
+                    .init_car_control()
+                    .init_actuators()
+                    .set_parallax_active(case.applied);
+            });
+            let plan = encode(&|event| event.init_longitudinal_plan().set_my_driving_mode(1));
+            let names = ["carState", "carControl", "longitudinalPlan"];
+            let mut state = State::new(&names, Options::default()).unwrap();
+            let entry = |index: usize, event, (valid, alive)| Mirror {
+                name: names[index],
+                event: Some(event),
+                valid,
+                alive,
+                receive_time: 1.,
+                log_mono_time: 1,
+            };
+            state
+                .mirror(&[
+                    entry(0, &car, case.car_live),
+                    entry(1, &control, case.control_live),
+                    entry(2, &plan, (true, true)),
+                ])
+                .unwrap();
+            (
+                super::driving_mode(&state).unwrap(),
+                super::carrot_cruise_color(&state).unwrap(),
+            )
+        };
+        let gray = color(180, 180, 180, 230);
+        let green = super::GREEN;
+        let eco = ("eco", color(0, 255, 0, 200));
+        let carrot = |tint| (("Carrot", tint), Some(tint));
+
+        assert_eq!(look(&ready), carrot(gray));
+        for section in [1, 3, 4, 5] {
+            let waiting = Case { section, ..ready };
+            assert_eq!(look(&waiting), carrot(gray));
+            let active = Case {
+                applied: true,
+                ..waiting
+            };
+            assert_eq!(look(&active), carrot(green));
+            for down in [(false, true), (true, false)] {
+                let control_live = down;
+                assert_eq!(
+                    look(&Case {
+                        control_live,
+                        ..active
+                    }),
+                    carrot(gray)
+                );
+                let car_live = down;
+                assert_eq!(look(&Case { car_live, ..active }), (("", 0), None));
+            }
+        }
+        // Mode 3 switched off: the C4 shows nothing, the C3 the driving mode.
+        let off = Case {
+            section: 2,
+            cruise: 1,
+            ..ready
+        };
+        assert_eq!(look(&off), (("", 0), None));
+        // Without Parallax, Carrot cruise alone is green.
+        let cruise = Case { section: 0, ..off };
+        assert_eq!(look(&cruise), carrot(green));
+        let brake = ("brake hold", color(255, 0, 0, 230));
+        let soft = ("soft hold", color(255, 165, 0, 230));
+        for section in [0, 2, 3, 6] {
+            for (holds, label) in [((true, 1), brake), ((false, 1), soft)] {
+                assert_eq!(
+                    look(&Case {
+                        section,
+                        holds,
+                        ..cruise
+                    }),
+                    (label, None)
+                );
+            }
+        }
+        assert_eq!(
+            look(&Case {
+                cruise: 0,
+                ..cruise
+            }),
+            (eco, None)
+        );
     }
 
     #[test]

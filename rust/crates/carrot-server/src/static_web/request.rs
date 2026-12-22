@@ -171,12 +171,16 @@ pub(super) fn condition(request: &FileRequest, etag: &str, modified: f64) -> Opt
 pub(super) fn byte_range(
     request: &FileRequest,
     size: u64,
+    etag: &str,
     modified: f64,
 ) -> Result<Option<(u64, u64)>, ()> {
-    if request
-        .date(header::IF_RANGE)
-        .is_some_and(|date| modified > timestamp(date))
-    {
+    // If-Range names another version of the file: the whole file, or the two halves would not fit together.
+    if request.header(header::IF_RANGE).is_some_and(|value| {
+        value != etag
+            && request
+                .date(header::IF_RANGE)
+                .is_none_or(|date| modified > timestamp(date))
+    }) {
         return Ok(None);
     }
     let Some(raw) = request.header(header::RANGE) else {
@@ -192,12 +196,7 @@ pub(super) fn byte_range(
         if end.is_empty() {
             return Err(());
         }
-        let suffix = number(end);
-        let offset = if suffix == 0 {
-            0
-        } else {
-            size.saturating_sub(suffix)
-        };
+        let offset = size.saturating_sub(number(end));
         if offset >= size {
             return Err(());
         }

@@ -36,6 +36,19 @@ fn integer_speed(value: f64, metric: bool) -> String {
         format!("{value:.0}")
     }
 }
+/// Text key and color; "Carrot" is shown untranslated in place of the mode.
+fn driving_mode_style(state: &ClusterUiState) -> Option<(&'static str, [u8; 4])> {
+    if let Some(color) = state.carrot_cruise_color {
+        return Some(("Carrot", color));
+    }
+    Some(match state.driving_mode? {
+        1 => ("driving_mode_eco", [0, 255, 0, 200]),
+        2 => ("driving_mode_safe", [255, 165, 0, 200]),
+        3 => ("driving_mode_normal", [255, 255, 255, 200]),
+        4 => ("driving_mode_sport", [255, 0, 0, 200]),
+        _ => return None,
+    })
+}
 fn stroke(width: i32, cache: bool) -> StrokeStyle {
     StrokeStyle {
         color: [5, 9, 12, 255],
@@ -50,7 +63,7 @@ impl ClusterUiRenderer {
     /// Returns font, texture, TPMS, and native drawing failures.
     pub fn draw_speed_block(&mut self, state: &ClusterUiState, tpms_offset: f64) -> Result<()> {
         self.draw_speed_base(state)?;
-        self.draw_driving_mode_indicator(state.driving_mode)?;
+        self.draw_driving_mode_indicator(state)?;
         self.draw_model_traffic_state(state.traffic_state)?;
         if let Some(gap) = state.cruise_gap {
             self.draw_text_with_stroke(
@@ -158,15 +171,11 @@ impl ClusterUiRenderer {
         )
     }
 
-    fn draw_driving_mode_indicator(&mut self, mode: Option<i64>) -> Result<()> {
-        let (key, color) = match mode {
-            Some(1) => ("driving_mode_eco", [0, 255, 0, 200]),
-            Some(2) => ("driving_mode_safe", [255, 165, 0, 200]),
-            Some(3) => ("driving_mode_normal", [255, 255, 255, 200]),
-            Some(4) => ("driving_mode_sport", [255, 0, 0, 200]),
-            _ => return Ok(()),
+    fn draw_driving_mode_indicator(&mut self, state: &ClusterUiState) -> Result<()> {
+        let Some((key, color)) = driving_mode_style(state) else {
+            return Ok(());
         };
-        let size = if self.language == "ko" {
+        let size = if self.language == "ko" && state.carrot_cruise_color.is_none() {
             SPEED_DRIVING_MODE_FONT_SIZE
         } else {
             22.0
@@ -364,5 +373,29 @@ impl ClusterUiRenderer {
         let text = limit.map_or_else(|| "--".into(), |limit| integer_speed(limit, self.is_metric));
         let size = if text.len() <= 2 { 42.0 } else { 36.0 };
         self.draw_text(&text, center.x, center.y, size, TEXT, Anchor::Center)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carrot_replaces_only_the_driving_mode_text() {
+        let mut state = ClusterUiState {
+            driving_mode: Some(2),
+            ..Default::default()
+        };
+        let safe = Some(("driving_mode_safe", [255, 165, 0, 200]));
+        assert_eq!(driving_mode_style(&state), safe);
+        for color in [[180, 180, 180, 230], [0, 255, 0, 230]] {
+            state.carrot_cruise_color = Some(color);
+            assert_eq!(driving_mode_style(&state), Some(("Carrot", color)));
+        }
+        for mode in [None, Some(0), Some(5)] {
+            state.driving_mode = mode;
+            state.carrot_cruise_color = None;
+            assert_eq!(driving_mode_style(&state), None);
+        }
     }
 }

@@ -1,6 +1,6 @@
-use super::{metadata, mime::DownloadMime, raw_files, Failure, Service};
+use super::{downloads, metadata, mime::DownloadMime, raw_files, Failure, Service};
 use crate::{
-    http::{Body, RequestBody},
+    http::Body,
     http_response::{json_response, text},
     Value,
 };
@@ -81,7 +81,7 @@ fn stripped(value: &str) -> String {
         .filter_map(|point| char::from_u32(*point))
         .collect()
 }
-fn failed(head: bool) -> Response<Body> {
+pub(super) fn failed(head: bool) -> Response<Body> {
     let mut result = text(
         StatusCode::INTERNAL_SERVER_ERROR,
         "500 Internal Server Error\n\nServer got itself in trouble",
@@ -118,8 +118,8 @@ fn rejected(status: u16, error: &str, head: bool, no_store: bool) -> Response<Bo
         no_store,
     )
 }
-async fn file(
-    request: Request<RequestBody>,
+async fn file<T>(
+    request: Request<T>,
     result: Result<(PathBuf, hyper::HeaderMap), Failure>,
 ) -> Response<Body> {
     let head = request.method() == Method::HEAD;
@@ -129,15 +129,20 @@ async fn file(
                 .await
                 .unwrap_or_else(|_| failed(head))
         }
-        Err(Failure::Http { status, message }) => text(
+        Err(error) => refused(error, head),
+    }
+}
+pub(super) fn refused(error: Failure, head: bool) -> Response<Body> {
+    match error {
+        Failure::Http { status, message } => text(
             StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             &message,
             head,
         ),
-        Err(Failure::InvalidRecent | Failure::Runtime(_)) => failed(head),
+        Failure::InvalidRecent | Failure::Runtime(_) => failed(head),
     }
 }
-pub async fn handle(request: Request<RequestBody>, files: Arc<MetadataFiles>) -> Response<Body> {
+pub async fn handle<T>(request: Request<T>, files: Arc<MetadataFiles>) -> Response<Body> {
     let head = request.method() == Method::HEAD;
     let Some(route) = route(request.uri().path()) else {
         return text(StatusCode::NOT_FOUND, "404: Not Found", head);
@@ -187,10 +192,21 @@ pub async fn handle(request: Request<RequestBody>, files: Arc<MetadataFiles>) ->
             file(request, result).await
         }
         Route::Download(raw, kind) => {
-            let segment = Value::text(&decoded(raw));
+            let segment = decoded(raw);
             let kind = stripped(&decoded(kind));
-            let result = raw_files::download(&files.service, &files.mime, &segment, &kind);
-            file(request, result).await
+            let opened = tokio::task::spawn_blocking(move || {
+                downloads::artifact(&files.service, &files.mime, &segment, &kind)
+            })
+            .await;
+            match opened {
+                Ok(Ok((file, headers))) => {
+                    crate::static_web::opened_response_with_headers(file, &request, headers)
+                        .await
+                        .unwrap_or_else(|_| failed(head))
+                }
+                Ok(Err(error)) => refused(error, head),
+                Err(_) => failed(head),
+            }
         }
     }
 }

@@ -51,7 +51,17 @@ pub fn ensure_default_app_pick(repository: &Path) {
     }
 }
 
+/// An App has no Parallax heads, so NOO v8 is plain Springbock there.
+fn app_key(key: &str) -> &str {
+    if key == "springbock-noo-v8" {
+        "springbock"
+    } else {
+        key
+    }
+}
+
 fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
+    let key = app_key(key);
     let catalog = library.catalog().map_err(|e| e.to_string())?;
     let spec = library.model_spec(key).map_err(|e| e.to_string())?;
     let spec = openpilot_jetlink::model_spec::ModelSpec::parse(
@@ -145,7 +155,7 @@ pub fn status(repository: &Path) -> serde_json::Value {
 }
 
 fn reply(code: StatusCode, value: serde_json::Value) -> Response<Body> {
-    let mut response = Response::new(Body::from(value.to_string()));
+    let mut response = Response::new(crate::http::full(value.to_string()));
     *response.status_mut() = code;
     response.headers_mut().insert(
         hyper::header::CONTENT_TYPE,
@@ -205,7 +215,7 @@ pub async fn handle(request: Request<RequestBody>, repository: &Path) -> Respons
         status["orin_model"] =
             serde_json::json!(openpilot_jetlink::jetson_pick::read(&jetlink_cache()).ok());
         if app_pick.is_ok() {
-            status["app_pick"] = serde_json::json!({"model": key});
+            status["app_pick"] = serde_json::json!({"model": app_key(key)});
         }
         Ok(serde_json::json!({"ok": true, "library": status, "app_pick_error": app_pick.err()}))
     })
@@ -239,4 +249,29 @@ pub fn start_maintenance(repository: &Path, params: Option<openpilot_params::Par
             library.reconcile_retired(&offroad);
             std::thread::sleep(std::time::Duration::from_secs(30));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ONNX an App downloads must be the one whose hash it checks: NOO v8
+    /// names the Jetson's Parallax graph, which is not beside the export.
+    #[test]
+    fn every_choice_gives_an_app_a_model_it_can_download() {
+        let library = Library::for_runtime(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+        let catalog = library.catalog().unwrap();
+        for key in library.available().unwrap().keys().map(|key| app_key(key)) {
+            let release = library
+                .directory
+                .join(catalog[key]["jetson_release"].as_str().unwrap());
+            let release: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(release).unwrap()).unwrap();
+            assert_eq!(release["model"]["url"], library.onnx_url(key).unwrap());
+            assert_eq!(
+                release["model"]["sha256"],
+                library.model_spec(key).unwrap()["sha256"]
+            );
+        }
+    }
 }

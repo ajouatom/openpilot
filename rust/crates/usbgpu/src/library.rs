@@ -14,6 +14,9 @@ use std::{
 };
 
 pub const DEFAULT: &str = "n16";
+const SPRINGBOCK: &str = "springbock";
+/// Springbock's host graph with the Jetson's Parallax and navigation heads.
+const NOO_V8: &str = "springbock-noo-v8";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -158,8 +161,60 @@ impl Library {
         )
     }
 
+    /// The signed Parallax release (NOO v8's when `noo`), only while it names
+    /// the pinned Parallax graph. The Jetson authenticates the whole manifest.
+    fn signed_parallax(&self, noo: bool) -> Option<Value> {
+        let release = read_json(&self.directory.join(if noo {
+            "noo-release.json"
+        } else {
+            "parallax-release.json"
+        }));
+        let spec = read_json(&self.directory.join("parallax.json"));
+        let model = release.get("model")?;
+        (release
+            .get("signature")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+            && !release.contains_key("delivery")
+            && spec
+                .get("sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|sha| !sha.is_empty() && model["sha256"] == sha)
+            && spec
+                .get("nbytes")
+                .and_then(Value::as_u64)
+                .is_some_and(|size| size > 0 && model["size"] == size))
+        .then_some(Value::Object(release))
+    }
+
+    fn local_parallax(&self) -> Option<Value> {
+        let local = read_json(&self.directory.join("parallax-local.json"));
+        (!local.is_empty()).then_some(Value::Object(local))
+    }
+
+    /// The Parallax release a Jetson runs this boot; None for every other
+    /// boot, and for a pin this version no longer ships until the next one.
+    pub fn parallax_profile(&self) -> Result<Option<Value>, Error> {
+        let profile = read_json(&self.storage.join("boot-selection.json")).remove("parallax");
+        let Some(profile) = profile.filter(|p| !p.is_null()) else {
+            return Ok(None);
+        };
+        let shipped = match self.effective_id()?.as_str() {
+            NOO_V8 => [self.signed_parallax(true), None],
+            SPRINGBOCK => [self.signed_parallax(false), self.local_parallax()],
+            _ => [None, None],
+        };
+        Ok(shipped.into_iter().flatten().find(|p| *p == profile))
+    }
+
+    /// This boot runs Springbock NOO v8 on a Jetson.
+    pub fn noo_v8(&self) -> Result<bool, Error> {
+        Ok(self.effective_id()? == NOO_V8 && self.parallax_profile()?.is_some())
+    }
+
     /// Accept the pending preference once per real boot, before any backend.
-    pub fn freeze_boot(&self) -> Result<String, Error> {
+    /// `parallax_requested`: a Carrot Cruise mode that needs Parallax is set.
+    pub fn freeze_boot(&self, parallax_requested: bool) -> Result<String, Error> {
         self.locked(|| {
             let path = self.storage.join("boot-selection.json");
             let value = read_json(&path);
@@ -173,10 +228,27 @@ impl Library {
                 }
             }
             let selected = self.preferred()?;
-            atomic_json(
-                &path,
-                &json!({"boot": self.boot_id(), "selected": selected}),
-            )?;
+            let mut value = json!({"boot": self.boot_id(), "selected": selected});
+            let profile = match selected.as_str() {
+                NOO_V8 => self.signed_parallax(true),
+                SPRINGBOCK => {
+                    // A locally provisioned Jetson never gets another profile.
+                    let local = read_json(&self.storage.join("parallax-jetson.json"));
+                    if !local.is_empty() {
+                        self.local_parallax()
+                            .filter(|p| p.as_object() == Some(&local))
+                    } else if parallax_requested {
+                        self.signed_parallax(false)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(profile) = profile {
+                value["parallax"] = profile;
+            }
+            atomic_json(&path, &value)?;
             Ok(selected)
         })
     }
@@ -231,6 +303,9 @@ impl Library {
 
     /// The model takes the navigation map and route inputs.
     pub fn noo(&self, key: &str) -> Result<bool, Error> {
+        if key == NOO_V8 {
+            return Ok(true); // The Jetson adds the navigation inputs itself.
+        }
         let inputs = &self.model_spec(key)?["input_shapes"];
         Ok(inputs["nav_map"] == json!([1, 1, 256, 256]) && inputs["navigation"] == json!([1, 47]))
     }
@@ -246,6 +321,10 @@ impl Library {
             if active.is_some() && entry["egpu"]["sha256"].as_str() == active {
                 protected.insert(key);
             }
+        }
+        // Never evict the base model or the shared Parallax engine through its pair.
+        if protected.contains(SPRINGBOCK) || protected.contains(NOO_V8) {
+            protected.extend([SPRINGBOCK.into(), NOO_V8.into()]);
         }
         Ok(protected)
     }
@@ -426,6 +505,8 @@ impl Library {
             let sha = spec["sha256"].clone();
             rows.push(json!({
                 "id": key, "name": entry["name"], "noo": self.noo(&key)?,
+                // No compiled eGPU package ships for this model yet.
+                "host_only": entry["host_only"] == true,
                 "protected": protected.contains(&key), "egpu_bytes": self.cached_bytes(&key)?,
                 "download_bytes": entry["egpu"]["size"], "jetson_sha256": sha,
                 "jetson_bytes": if host_fresh { host.get("models").and_then(|m| m.get(sha.as_str().unwrap_or_default())).cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -491,12 +572,12 @@ mod tests {
     fn selection_applies_on_the_next_boot_only() {
         let lib = library();
         assert_eq!(lib.effective_id().unwrap(), DEFAULT);
-        assert_eq!(lib.freeze_boot().unwrap(), DEFAULT);
+        assert_eq!(lib.freeze_boot(false).unwrap(), DEFAULT);
         lib.select("light-speed").unwrap();
         assert_eq!(lib.effective_id().unwrap(), DEFAULT, "frozen for this boot");
-        assert_eq!(lib.freeze_boot().unwrap(), DEFAULT);
+        assert_eq!(lib.freeze_boot(false).unwrap(), DEFAULT);
         fs::write(&lib.boot_id_path, "boot-b\n").unwrap();
-        assert_eq!(lib.freeze_boot().unwrap(), "light-speed");
+        assert_eq!(lib.freeze_boot(false).unwrap(), "light-speed");
         assert!(
             lib.select("md-v3").is_err(),
             "retired models cannot be selected"
@@ -505,6 +586,155 @@ mod tests {
         let status = lib.status(0.).unwrap();
         assert_eq!(status["effective"], "light-speed");
         assert_eq!(status["reboot_required"], false);
+    }
+
+    fn next_boot(lib: &Library, id: &str) {
+        fs::write(&lib.boot_id_path, id).unwrap();
+    }
+
+    fn release(lib: &Library, name: &str) -> Option<Value> {
+        Some(Value::Object(read_json(&lib.directory.join(name)))).filter(|v| v["model"].is_object())
+    }
+
+    #[test]
+    fn the_cruise_mode_picks_springbocks_parallax_release_once_per_boot() {
+        for requested in [false, true] {
+            let lib = library();
+            assert_eq!(lib.freeze_boot(requested).unwrap(), DEFAULT);
+            assert_eq!(lib.parallax_profile().unwrap(), None, "n16 never has one");
+            assert_eq!(
+                Value::Object(read_json(&lib.storage.join("boot-selection.json"))),
+                json!({"boot": "boot-a", "selected": DEFAULT})
+            );
+            lib.select(SPRINGBOCK).unwrap();
+            assert_eq!(lib.parallax_profile().unwrap(), None);
+            next_boot(&lib, "spring");
+            lib.freeze_boot(requested).unwrap();
+            // The setting is sampled once: a later change waits for a reboot.
+            lib.freeze_boot(!requested).unwrap();
+            let signed = release(&lib, "parallax-release.json");
+            assert!(signed.is_some());
+            let expected = if requested { signed.clone() } else { None };
+            assert_eq!(lib.parallax_profile().unwrap(), expected);
+            assert!(!lib.noo_v8().unwrap());
+            next_boot(&lib, "next");
+            assert_eq!(lib.parallax_profile().unwrap(), None, "another boot's file");
+            lib.freeze_boot(!requested).unwrap();
+            let expected = if requested { None } else { signed };
+            assert_eq!(lib.parallax_profile().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn an_old_parallax_pin_is_ignored_until_the_next_boot() {
+        let lib = library();
+        lib.select(SPRINGBOCK).unwrap();
+        let mut previous = release(&lib, "parallax-release.json").unwrap();
+        previous["source_commit"] = json!("5e07b2ef9b425cc998a0e767c5f6b3a29dc6a617");
+        atomic_json(
+            &lib.storage.join("boot-selection.json"),
+            &json!({"boot": "boot-a", "selected": SPRINGBOCK, "parallax": previous}),
+        )
+        .unwrap();
+        lib.freeze_boot(true).unwrap();
+        assert_eq!(lib.parallax_profile().unwrap(), None);
+        next_boot(&lib, "next");
+        lib.freeze_boot(true).unwrap();
+        assert_eq!(
+            lib.parallax_profile().unwrap(),
+            release(&lib, "parallax-release.json")
+        );
+    }
+
+    #[test]
+    fn noo_v8_is_its_own_boot_choice_and_rolls_back() {
+        let lib = library();
+        lib.select(SPRINGBOCK).unwrap();
+        lib.freeze_boot(true).unwrap();
+        lib.select(NOO_V8).unwrap();
+        let standard = release(&lib, "parallax-release.json");
+        assert_eq!(lib.parallax_profile().unwrap(), standard);
+        assert!(!lib.noo_v8().unwrap());
+        next_boot(&lib, "second");
+        // NOO v8 needs no cruise mode.
+        assert_eq!(lib.freeze_boot(false).unwrap(), NOO_V8);
+        let noo = release(&lib, "noo-release.json");
+        assert_eq!(lib.parallax_profile().unwrap(), noo);
+        assert_ne!(noo, standard);
+        assert!(lib.noo_v8().unwrap());
+        assert_eq!(lib.status(0.).unwrap()["effective_noo"], true);
+        lib.select(SPRINGBOCK).unwrap();
+        assert_eq!(lib.freeze_boot(true).unwrap(), NOO_V8);
+        next_boot(&lib, "third");
+        assert_eq!(lib.freeze_boot(true).unwrap(), SPRINGBOCK);
+        assert_eq!(lib.parallax_profile().unwrap(), standard);
+        assert!(!lib.noo_v8().unwrap());
+    }
+
+    #[test]
+    fn a_local_jetson_profile_is_used_only_when_it_is_the_reviewed_one() {
+        let lib = library();
+        let marker = lib.storage.join("parallax-jetson.json");
+        let mut local = release(&lib, "parallax-local.json").unwrap();
+        atomic_json(&marker, &local).unwrap();
+        lib.freeze_boot(true).unwrap();
+        assert_eq!(lib.parallax_profile().unwrap(), None, "never for n16");
+        lib.select(SPRINGBOCK).unwrap();
+        next_boot(&lib, "local");
+        lib.freeze_boot(false).unwrap();
+        assert_eq!(lib.parallax_profile().unwrap(), Some(local.clone()));
+        local["profile"] = json!("another");
+        atomic_json(&marker, &local).unwrap();
+        next_boot(&lib, "unknown");
+        lib.freeze_boot(true).unwrap();
+        assert_eq!(lib.parallax_profile().unwrap(), None);
+    }
+
+    #[test]
+    fn springbock_pair_is_protected_together() {
+        let lib = library();
+        lib.freeze_boot(false).unwrap();
+        assert_eq!(
+            lib.protected_ids().unwrap(),
+            BTreeSet::from([DEFAULT.to_owned()])
+        );
+        let pair = [SPRINGBOCK, NOO_V8];
+        for key in pair {
+            lib.select(key).unwrap();
+            let protected = lib.protected_ids().unwrap();
+            assert!(pair.iter().all(|k| protected.contains(*k)), "{key}");
+            for other in pair {
+                assert!(lib.remove_cache(other, &|| true).is_err(), "{key}/{other}");
+            }
+        }
+        assert!(!lib.storage.join("jetson-delete.json").exists());
+    }
+
+    #[test]
+    fn catalog_choices_name_the_release_built_for_their_graph() {
+        let lib = library();
+        let available = lib.available().unwrap();
+        assert_eq!(
+            available.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "flip-flop",
+                "light-speed",
+                "light-speed-2",
+                "n16",
+                SPRINGBOCK,
+                NOO_V8
+            ]
+        );
+        let catalog = lib.catalog().unwrap();
+        let noo: Vec<_> = catalog.keys().filter(|k| lib.noo(k).unwrap()).collect();
+        assert_eq!(noo, [DEFAULT, NOO_V8]);
+        for (key, entry) in &catalog {
+            let spec = lib.model_spec(key).unwrap();
+            let pin = release(&lib, entry["jetson_release"].as_str().unwrap()).unwrap();
+            assert_eq!(pin["model"]["sha256"], spec["sha256"], "{key}");
+            assert_eq!(pin["model"]["size"], spec["nbytes"], "{key}");
+            assert!(pin["signature"].is_string(), "{key}");
+        }
     }
 
     #[test]

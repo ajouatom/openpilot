@@ -13,6 +13,7 @@ use openpilot_runtime_core::filters::FirstOrderFilter;
 use std::path::Path;
 
 mod coasting;
+mod queue;
 mod target;
 mod update;
 
@@ -43,6 +44,8 @@ pub struct Input<'a> {
     /// `carControl.longActive` and all checks of carState, carControl,
     /// selfdriveState, controlsState and modelV2.
     pub long_active_checks: bool,
+    /// No `leadsCutIn`, and radarState within 150 ms of carState.
+    pub queue_radar_ok: bool,
     /// carState `logMonoTime`-domain now (boot time ns).
     pub boot_ns: u64,
 }
@@ -116,6 +119,7 @@ pub struct LongitudinalPlanner {
     coasting_param_time: f64,
     pub coasting_target: f64,
     since_standstill: f64,
+    queue_follow: crate::queue_follow::QueueFollow,
     signal_constraints: crate::signal::longitudinal::Constraints,
     tesla_stop: Option<crate::tesla_traffic_stop::TeslaTrafficStop>,
     /// The stop-line decision the MPC and the stop hold follow: Tesla CAN, or
@@ -176,6 +180,7 @@ impl LongitudinalPlanner {
             coasting_target: 0.,
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
+            queue_follow: crate::queue_follow::QueueFollow::default(),
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
         })
     }

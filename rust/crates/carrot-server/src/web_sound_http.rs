@@ -5,7 +5,6 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::{header, upgrade::OnUpgrade, Method, Request, Response, StatusCode};
 use openpilot_hardware_info::HardwareInfo;
 use tokio::sync::{mpsc, watch};
@@ -92,7 +91,7 @@ pub(crate) fn handle<T>(
     if sessions.sender.send(launch).is_err() {
         return failure(head);
     }
-    let mut response = Response::new(Full::new(Bytes::new()));
+    let mut response = Response::new(crate::http::full(Bytes::new()));
     *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     response.headers_mut().insert(
         header::UPGRADE,

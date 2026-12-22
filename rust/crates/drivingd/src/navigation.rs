@@ -41,6 +41,8 @@ pub struct NavigationInput {
     tracker: NavigationInputTracker,
     /// The map's route when the tracker last ran (carrot: navRoute's id).
     route: Option<u64>,
+    /// When the instruction behind the last maneuver command was received.
+    received_at: Option<f64>,
 }
 
 impl NavigationInput {
@@ -59,17 +61,26 @@ impl NavigationInput {
     pub fn mode(&self) -> i64 {
         self.mode
     }
+
+    /// When the instruction behind the last maneuver command was received;
+    /// None without one.
+    pub fn received_at(&self) -> Option<f64> {
+        self.received_at
+    }
 }
 
 impl NavigationInput {
     /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists;
     /// with `NavModelCommand` 2 the NOO vector `noo` gives it instead.
+    /// `commands`: the graph only knows maneuver commands, as carrot's do.
     pub fn update(
         &mut self,
         wanted: bool,
         speed: f64,
+        commands: bool,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
     ) -> Result<[f32; NAVIGATION_LEN], Error> {
+        self.received_at = None;
         if !wanted {
             self.subscriber = None;
             self.tracker.reset();
@@ -81,12 +92,13 @@ impl NavigationInput {
             let _ = std::fs::write(DEMAND_PATH, b"1");
             self.mode = self.read_mode();
         }
-        if self.mode == 2 {
+        let mode = if commands { 1 } else { self.mode };
+        if mode == 2 {
             self.subscriber = None;
             self.tracker.reset();
             return Ok(noo());
         }
-        if self.mode != 1 {
+        if mode != 1 {
             self.subscriber = None;
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
@@ -100,6 +112,8 @@ impl NavigationInput {
         };
         subscriber.update(Duration::ZERO)?;
         let topic = subscriber.state.topic("navInstructionCarrot")?;
+        // The update stamps a message later than the clock read above.
+        let now = now.max(topic.receive_time);
         let age = now - topic.receive_time;
         if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
             self.tracker.reset();
@@ -130,6 +144,7 @@ impl NavigationInput {
             })
             .collect();
         let traveled = speed.max(0.) * age;
+        self.received_at = Some(now - age);
         Ok(self.track(route, &maneuvers, traveled, now, speed, map_valid))
     }
 
@@ -163,6 +178,31 @@ mod tests {
         assert_eq!(command_mode(Some(b"1")), 1);
         assert_eq!(command_mode(Some(b" 2\n")), 2);
         assert_eq!(command_mode(Some(b"3")), 0);
+    }
+
+    #[test]
+    fn an_instruction_received_after_the_clock_was_read_still_counts() {
+        let names = ["navInstructionCarrot"];
+        let mut subscriber = SubMaster::detached(&names, SubscriberOptions::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder<'_>>();
+        event.set_valid(true);
+        let instruction = event.init_nav_instruction_carrot();
+        let mut maneuver = instruction.init_all_maneuvers(1).get(0);
+        maneuver.set_distance(80.);
+        maneuver.set_type("turn");
+        maneuver.set_modifier("right");
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        let received = crate::clock::monotonic() + 0.5;
+        subscriber.state.update(received, &[bytes]).unwrap();
+        let mut input = NavigationInput {
+            subscriber: Some(subscriber),
+            demand_at: f64::INFINITY,
+            mode: 1,
+            ..NavigationInput::default()
+        };
+        let command = input.update(true, 15., false, || unreachable!()).unwrap();
+        assert_ne!(command, [0.; NAVIGATION_LEN]);
     }
 
     /// carrot test_inputs.py test_route_replacement_cannot_inherit_previous_zero_turn

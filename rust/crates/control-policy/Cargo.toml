@@ -14,6 +14,9 @@ numerics = ["dep:libloading", "dep:sha2"]
 unsafe_code = "deny"
 
 [dependencies]
+capnp = "=0.27.2"
+openpilot-cereal = { path = "../cereal" }
+openpilot-messaging = { path = "../messaging", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

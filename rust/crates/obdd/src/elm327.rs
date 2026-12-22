@@ -31,6 +31,10 @@ pub trait Link {
     fn close(&mut self);
     /// Undo the global changes this process made, once, when the feature stops.
     fn restore(&mut self);
+    /// Whether the user has picked another dongle, or none, since open(): the connected one has to be let go.
+    fn repicked(&mut self) -> bool {
+        false
+    }
     /// The dongle's name and MAC for the web tool (live.json); empty when not known.
     fn dongle(&self) -> (String, String) {
         (String::new(), String::new())

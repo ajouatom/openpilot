@@ -25,7 +25,6 @@ impl ModelRenderer {
         c.speed = f64::from(input.car.get_v_ego());
         c.brake_hold = input.car.get_brake_hold_active();
         c.soft_hold = input.car.get_soft_hold_active();
-        c.cruise = input.car.get_carrot_cruise();
         c.long_active = input.selfdrive.get_enabled();
         c.x_state = input.longitudinal.get_x_state();
         c.traffic_state = input.longitudinal.get_traffic_state();
@@ -33,16 +32,7 @@ impl ModelRenderer {
         let idx = index(line, distance);
         let mut y = f64::from(line[idx].0[1]);
         let mut z = f64::from(line[idx].0[2]);
-        let vision = input.model.get_leads_v3()?;
-        c.vision_distance = if !vision.is_empty() && vision.get(0).get_prob() > 0.5 {
-            let xs = vision.get(0).get_x()?;
-            if xs.is_empty() {
-                return Err(Error::Contract("vision lead position missing"));
-            }
-            f64::from(xs.get(0)) - 1.52
-        } else {
-            0.
-        };
+        c.vision_distance = super::scene::vision_distance(input.model)?;
         c.lead_status = false;
         c.track_id = -1;
         c.radar_distance = 0.;

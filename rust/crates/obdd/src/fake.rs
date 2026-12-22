@@ -36,6 +36,7 @@ pub struct FakeLink {
     pub times: Vec<f64>,
     pub header: Option<u16>,
     pub dead: bool,
+    pub repicked: bool,
     pub opened: u32,
     pub closed: u32,
     pub restored: u32,
@@ -52,6 +53,7 @@ impl FakeLink {
             times: Vec::new(),
             header: None,
             dead: false,
+            repicked: false,
             opened: 0,
             closed: 0,
             restored: 0,
@@ -66,6 +68,7 @@ impl FakeLink {
 impl Link for FakeLink {
     fn open(&mut self, status: &mut dyn FnMut(&'static str)) -> Result<(), Error> {
         self.opened += 1;
+        self.repicked = false; // open() reads the pick
         status("radio");
         self.pass(1.5); // radio service start
         status("searching");
@@ -107,5 +110,9 @@ impl Link for FakeLink {
 
     fn restore(&mut self) {
         self.restored += 1;
+    }
+
+    fn repicked(&mut self) -> bool {
+        self.repicked
     }
 }

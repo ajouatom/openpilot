@@ -33,6 +33,28 @@ impl Image {
         self.layout.len
     }
 
+    /// The luma plane in place. Same terms as `address`.
+    pub fn luma(&self) -> crate::parallax::Luma<'_> {
+        let VisionMetadata {
+            width,
+            height,
+            stride,
+            len,
+            ..
+        } = self.layout;
+        // A layout that does not fit its mapping has no pixels to read.
+        let rows = if width <= stride && stride.saturating_mul(height) <= len {
+            height
+        } else {
+            0
+        };
+        // SAFETY: the mapping holds `len` bytes at `address` until this
+        // process ends, and `rows` keeps every read inside it.
+        unsafe {
+            crate::parallax::Luma::from_mapping(self.address as *const u8, stride, width, rows)
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.layout.len == 0
     }

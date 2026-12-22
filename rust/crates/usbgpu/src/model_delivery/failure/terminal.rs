@@ -1,9 +1,14 @@
 //! Source terminal exception grammar. Mentions earlier in a traceback never qualify.
-// Source 8864280c verifies identical latched +/-1 USB meanings for these two
-// isolated Tinygrad runtimes only. Unknown runtimes remain numerical failures.
-const VERIFIED_USB_RUNTIMES: [&str; 2] = [
+// egpu_usb_wait.py VERIFIED_USB_RUNTIMES (carrot 0a3c6f2e7): these isolated
+// Tinygrad runtimes latch the same USB error words. Unknown runtimes remain
+// numerical failures.
+const VERIFIED_USB_RUNTIMES: [&str; 5] = [
     "90970e01f2ba70d553294c0f9d5c6fe1678827f750705cab679a7b19b7bcb0b2",
     "c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac",
+    // Light Speed, Light Speed 2, Springbock.
+    "cb9bf2cfa14746485f75b1dd89d8b7ab65011c10c8fc6c4aea4d41b45a47dc51",
+    "96c6ecc92fe5085096cddb4a0683e10d5ed5c8693184af301cd5f21753acf2dd",
+    "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf",
 ];
 
 fn terminal(detail: &str) -> &str {
@@ -20,11 +25,28 @@ fn decimal(value: &str) -> bool {
 
 #[must_use]
 pub fn gpu_bootloader_timeout(detail: &str, phase: &str) -> bool {
+    initialization_timeout(
+        detail,
+        phase,
+        "TimeoutError: BL not ready. Timed out after ",
+    )
+}
+
+/// GPU TLB acknowledgement failure during initialization: not bad weights.
+#[must_use]
+pub fn gpu_mapping_timeout(detail: &str, phase: &str) -> bool {
+    // "mm" is the wait for the multimedia hub, before the same request.
+    ["", "mm "].into_iter().any(|hub| {
+        let prefix = format!("TimeoutError: {hub}flush_tlb timeout. Timed out after ");
+        initialization_timeout(detail, phase, &prefix)
+    })
+}
+
+fn initialization_timeout(detail: &str, phase: &str, prefix: &str) -> bool {
     if !matches!(phase, "load" | "boot_validation") {
         return false;
     }
-    let Some(tail) = terminal(detail).strip_prefix("TimeoutError: BL not ready. Timed out after ")
-    else {
+    let Some(tail) = terminal(detail).strip_prefix(prefix) else {
         return false;
     };
     let Some((ms, condition)) = tail.split_once(" ms, condition not met: ") else {
@@ -93,16 +115,79 @@ pub fn gpu_usb_link_failure(detail: &str, runtime_sha256: &str) -> bool {
     if !VERIFIED_USB_RUNTIMES.contains(&runtime_sha256) {
         return false;
     }
-    let Some((device, code)) = runtime_terminal(detail).split_once(" failed with ") else {
-        return false;
-    };
-    matches!(code, "-1" | "1")
-        && (device == "AMD" || device.strip_prefix("AMD:").is_some_and(decimal))
+    matches!(amd_error(detail), Some("-1" | "1"))
+}
+
+/// `AMD failed with <code>`, the latched USB error word.
+fn amd_error(detail: &str) -> Option<&str> {
+    let (device, code) = runtime_terminal(detail).split_once(" failed with ")?;
+    (device == "AMD" || device.strip_prefix("AMD:").is_some_and(decimal)).then_some(code)
+}
+
+/// A latched USB timeout (-7) or device hang needs a new boot, not another
+/// model: the rejection is lifted then, never by the live recovery loop.
+#[must_use]
+pub fn gpu_restart_failure(detail: &str, runtime_sha256: &str) -> bool {
+    VERIFIED_USB_RUNTIMES.contains(&runtime_sha256)
+        && (amd_error(detail) == Some("-7") || runtime_terminal(detail) == "Device hang detected")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::gpu_unreachable;
+    use super::*;
+
+    #[test]
+    fn short_usb_errors_of_every_verified_runtime_are_not_model_defects() {
+        // Every runtime the Python worker trusts is trusted here too.
+        let python = include_str!("../../../../../../openpilot/selfdrive/modeld/egpu_usb_wait.py");
+        let trusted: Vec<&str> = python
+            .lines()
+            .filter(|line| line.contains("RUNTIME_SHA = "))
+            .filter_map(|line| line.split('\'').nth(1))
+            .collect();
+        assert!(trusted.len() >= 4);
+        for runtime in trusted {
+            assert!(gpu_usb_link_failure(
+                "RuntimeError: AMD failed with -1",
+                runtime
+            ));
+            assert!(gpu_usb_link_failure("AMD:0 failed with 1", runtime));
+            assert!(!gpu_usb_link_failure("AMD failed with -7", runtime));
+            assert!(gpu_restart_failure(
+                "trace\nRuntimeError: AMD failed with -7",
+                runtime
+            ));
+            assert!(gpu_restart_failure("Device hang detected", runtime));
+            assert!(!gpu_restart_failure("AMD failed with -1", runtime));
+        }
+        assert!(!gpu_usb_link_failure("AMD failed with -1", "unknown"));
+        assert!(!gpu_restart_failure("Device hang detected", "unknown"));
+    }
+
+    #[test]
+    fn a_mapping_timeout_counts_only_while_the_gpu_starts() {
+        let detail = "Traceback\nTimeoutError: flush_tlb timeout. Timed out after 1000 ms, condition not met: 0 != 1\n";
+        assert!(gpu_mapping_timeout(detail, "load"));
+        assert!(gpu_mapping_timeout(detail, "boot_validation"));
+        assert!(!gpu_mapping_timeout(detail, "inference"));
+        assert!(!gpu_mapping_timeout("flush_tlb timeout", "load"));
+        assert!(!gpu_bootloader_timeout(detail, "load"));
+        // The Rust worker's own waits (amd_bus.rs), as it reports them.
+        for operation in ["flush_tlb timeout", "mm flush_tlb timeout"] {
+            let error = |last| crate::Error::Timeout {
+                operation: operation.into(),
+                milliseconds: 10000,
+                last,
+                expected: 1,
+            };
+            let detail = crate::worker::diagnostic(&error(Some(0)));
+            assert!(gpu_mapping_timeout(&detail, "load"), "{detail}");
+        }
+        assert!(!gpu_mapping_timeout(
+            "TimeoutError: other flush_tlb timeout. Timed out after 1 ms, condition not met: 0 != 1",
+            "load"
+        ));
+    }
 
     #[test]
     fn an_unreachable_gpu_is_not_a_model_defect() {

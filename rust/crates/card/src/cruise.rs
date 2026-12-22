@@ -2,8 +2,11 @@
 mod assistant_speed;
 mod buttons;
 mod integer;
+#[cfg(test)]
+mod lead_preview_tests;
 mod number;
 mod paddle;
+mod parallax_auto;
 mod pedals;
 mod road_limit;
 mod state;
@@ -18,6 +21,7 @@ use openpilot_cereal::{
     car_capnp::{car_params, car_state},
     log_capnp::event,
 };
+use openpilot_control_policy::lead_entry::{self, LeadEntry};
 use openpilot_desire::command::CommandReader;
 use openpilot_messaging::state::State;
 use openpilot_params::Params;
@@ -34,6 +38,9 @@ pub struct CruiseCarrot {
     assistant_speed: assistant_speed::AssistantSpeed,
     assistant_speed_valid: bool,
     long_active: bool,
+    /// Watches a closing lead while cruise is off.
+    lead_entry: Option<LeadEntry>,
+    lead_preview: bool,
     writes: Vec<(String, Vec<u8>)>,
     prints: Vec<String>,
 }
@@ -61,6 +68,9 @@ impl CruiseCarrot {
             assistant_speed: assistant_speed::AssistantSpeed::new(started),
             assistant_speed_valid: false,
             long_active: false,
+            lead_entry: (cp.get_openpilot_longitudinal_control() && !cp.get_pcm_cruise())
+                .then(LeadEntry::default),
+            lead_preview: false,
             writes: Vec::new(),
             prints: Vec::new(),
         })
@@ -102,7 +112,8 @@ impl CruiseCarrot {
             return Ok(());
         }
         let unit = if is_metric { 1. } else { 1.609344 };
-        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?) * unit;
+        // A mode, not a speed.
+        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?);
         self.s.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")?;
         self.s.auto_gas_tok_speed = f64::from(self.int("AutoGasTokSpeed")?) * unit;
         self.s.auto_gas_cancel_speed = f64::from(self.int("AutoGasCancelSpeed")?) * unit;
@@ -124,6 +135,7 @@ impl CruiseCarrot {
         self.s._cruise_button_mode = self.int("CruiseButtonMode")?;
         self.s._cancel_button_mode = self.int("CancelButtonMode")?;
         self.s._lfa_button_mode = self.int("LfaButtonMode")?;
+        self.update_carrot_mode()?;
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
         self.s.auto_road_speed_limit_offset = self.int("AutoRoadSpeedLimitOffset")?;
         self.s.auto_navi_speed_safety_factor = self.float("AutoNaviSpeedSafetyFactor")? * 0.01;
@@ -207,6 +219,25 @@ impl CruiseCarrot {
             self.s._paddle_decel_active = false;
             self.s._soft_hold_active = 0;
         }
+        self.lead_preview = match &mut self.lead_entry {
+            Some(entry) => {
+                let allowed = self.s.auto_cruise_control == 1.
+                    && !cc.get_enabled()
+                    && !cc.get_long_active()
+                    && cc.get_lat_active()
+                    && self.s.cruise_on_dist > 0.
+                    && !self.s._cruise_cancel_state
+                    && self.s._cancel_timer == 0
+                    && self.s.auto_cruise_control_cancel_timer == 0
+                    && self.s._soft_hold_active == 0
+                    && !self.s._paddle_decel_active
+                    && !self.s.carrot_cruise_active
+                    && lead_entry::current(control, now);
+                let sample = lead_entry::Sample::read(sm, cs, now).unwrap_or_default();
+                entry.update(&sample, allowed, false).is_some()
+            }
+            None => false,
+        };
         self.prepare_brake_gas(cs)?;
         if cc.get_enabled() {
             self.s._cruise_ready = false;
@@ -284,7 +315,7 @@ impl CruiseCarrot {
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);
-        Ok(())
+        self.update_parallax_state(cs, sm, now)
     }
     /// Keep the navigation planner's target independent of the remembered
     /// cruise setting. External road metadata still has priority on roads.
@@ -490,6 +521,7 @@ impl CruiseCarrot {
                 .ok_or(Error::Numeric)?,
         );
         cs.set_carrot_cruise(i16::from(self.s.carrot_cruise_active));
+        cs.set_parallax_auto_state(self.s.parallax.state);
         // joongyu01 card.py: the planner keeps its paddle-stop latch
         // (PaddleSignalPriority) only while card still owns the stop.
         cs.set_paddle_stop_active(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.);

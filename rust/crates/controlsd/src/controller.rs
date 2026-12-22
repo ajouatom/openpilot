@@ -1,16 +1,19 @@
 use crate::{
+    carrot_cruise,
     centering::{Centering, Sample},
     config::Config,
     inputs::{Inputs, Pose},
     interface::ControlInterface,
     lateral::{Lateral, Log},
     longitudinal::Longitudinal,
+    parallax_steering::{self, ParallaxSteering},
     parameters::Parameters,
     suspend::Suspend,
     Error,
 };
 use openpilot_control_policy::{
     drive::{self, Plan},
+    lead_entry::{LeadEntry, CRAWL_LIMIT},
     math::{interp, maximum, smooth},
     pid::{Gain, Gains, Multiplicative, Pid, Step},
     vehicle::VehicleModel,
@@ -52,6 +55,18 @@ fn geometry_ratio(input: &Inputs, lateral_ready: bool) -> f64 {
 // clears enabled with latActive and longActive (so cruise is cancelled too).
 fn enabled(input: &Inputs, reboot: bool) -> bool {
     input.selfdrive.enabled && !input.vehicle_fault && !reboot
+}
+
+// A moving pedal override can supply measurements, never a command.
+fn observe_lead(input: &Inputs, pcm_cruise: bool, on: [bool; 3], recent_gas: f64) -> bool {
+    let [enabled, lateral, longitudinal] = on;
+    let cs = &input.car;
+    let moving = cs.speed >= CRAWL_LIMIT;
+    (moving || (lateral && !pcm_cruise))
+        && (!enabled || longitudinal || (moving && (cs.gas || recent_gas > 0.9)))
+        && !cs.cruise_cancel
+        && input.entry.activate >= 0
+        && input.car_current
 }
 
 fn current_model(input: &Inputs) -> bool {
@@ -128,6 +143,8 @@ pub struct Command {
     pub curvature: f32,
     pub torque: f32,
     pub angle: f32,
+    /// `actuators.parallaxActive`: this accel already used Carrot Cruise.
+    pub parallax: bool,
     pub log: Log,
     pub errors: Vec<String>,
 }
@@ -136,6 +153,7 @@ pub struct Controls {
     pub interface: ControlInterface,
     pub vm: VehicleModel,
     pub longitudinal: Longitudinal,
+    pub lead_entry: Option<LeadEntry>,
     pub lateral: Lateral,
     pub suspend: Suspend,
     pub meb: Option<Pid>,
@@ -156,6 +174,7 @@ pub struct Controls {
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
+    pub parallax_steering: ParallaxSteering,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
@@ -197,11 +216,13 @@ impl Controls {
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
         let physical_hold = crate::physical_hold::HoldReader::new(&config);
+        let lead_entry = config.openpilot_long.then(LeadEntry::controller);
         Ok(Self {
             config,
             interface,
             vm,
             longitudinal,
+            lead_entry,
             lateral,
             suspend: Suspend::default(),
             meb,
@@ -216,6 +237,7 @@ impl Controls {
             centering: Centering::default(),
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
+            parallax_steering: ParallaxSteering::default(),
             turn_speed,
             calibration: [0.; 3],
             pose: None,
@@ -299,11 +321,38 @@ impl Controls {
             cs.speed,
             cs.cruise * (1. / 3.6),
         )?;
-        let [accel, target, jerk] =
-            self.longitudinal
-                .update(&self.config, params, loc_active, input, limits)?;
         let finite_target = input.model.desired_curvature.is_finite();
         let model_current = current_model(input);
+        let parallax =
+            carrot_cruise::candidate(input, loc_active, params)?.filter(|_| model_current);
+        // Observed on every frame, with or without a candidate.
+        let steers =
+            self.parallax_steering
+                .select(input.now, cs, &input.model, parallax.as_ref(), lateral);
+        let steering = parallax.filter(|_| steers).map(|action| action.curvature);
+        let entry = self.lead_entry.as_mut().and_then(|entry| {
+            let on = [enabled(input, impact_reboot), lateral, longitudinal];
+            let allowed = parallax.is_none()
+                && observe_lead(
+                    input,
+                    self.config.pcm_cruise,
+                    on,
+                    self.longitudinal.recent_gas,
+                );
+            entry.update(&input.entry, allowed, longitudinal)
+        });
+        let [accel, target, jerk] = self.longitudinal.update(
+            &self.config,
+            params,
+            loc_active,
+            input,
+            limits,
+            parallax.as_ref(),
+            entry,
+        )?;
+        let parallax_active = parallax.is_some_and(|action| {
+            !carrot_cruise::decel_only(&action) || self.longitudinal.parallax_trim > 0.
+        });
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
         let requested = lane.use_lane_lines
@@ -313,6 +362,8 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral || !finite_target {
             (self.curvature, None)
+        } else if let Some(raw) = steering {
+            (raw, None)
         } else if lane_ready && (meb || requested) {
             let (delay, tau) = lane_timing(
                 params.float("LatSmoothSec")?,
@@ -405,11 +456,12 @@ impl Controls {
             (target, Some(tau))
         };
         self.target = aim;
-        let new = match filter {
-            Some(tau) => smooth(aim, self.desired, tau),
-            None => aim,
+        let new = match (steering, filter) {
+            (Some(raw), _) => parallax_steering::target(cs, &input.model, raw, self.desired),
+            (None, Some(tau)) => smooth(aim, self.desired, tau),
+            (None, None) => aim,
         };
-        if !lateral || requested || meb || !model_current {
+        if !lateral || requested || meb || !model_current || steering.is_some() {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
@@ -468,6 +520,7 @@ impl Controls {
             curvature: curvature as f32,
             torque: torque as f32,
             angle: angle as f32,
+            parallax: parallax_active,
             log,
             errors: Vec::new(),
         };
@@ -497,6 +550,39 @@ mod tests {
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
         }
+    }
+
+    #[test]
+    fn a_lead_is_observed_only_while_off_active_or_under_the_gas_on_the_move() {
+        use super::observe_lead;
+
+        let mut input = Inputs {
+            car_current: true,
+            ..Inputs::default()
+        };
+        input.car.speed = 2.;
+        // [enabled, lateral, longitudinal]
+        let (off, lateral) = ([false; 3], [false, true, false]);
+        let (active, overridden) = ([true; 3], [true, true, false]);
+        assert!(!observe_lead(&input, false, off, 0.));
+        assert!(observe_lead(&input, false, lateral, 0.));
+        assert!(!observe_lead(&input, true, lateral, 0.));
+        assert!(observe_lead(&input, false, active, 0.));
+        assert!(!observe_lead(&input, false, overridden, 1.));
+        input.car.speed = 3.;
+        assert!(observe_lead(&input, true, off, 0.));
+        assert!(!observe_lead(&input, false, overridden, 0.9));
+        assert!(observe_lead(&input, false, overridden, 0.95));
+        input.car.gas = true;
+        assert!(observe_lead(&input, false, overridden, 0.));
+        input.car.cruise_cancel = true;
+        assert!(!observe_lead(&input, false, active, 0.));
+        input.car.cruise_cancel = false;
+        input.entry.activate = -1;
+        assert!(!observe_lead(&input, false, active, 0.));
+        input.entry.activate = 0;
+        input.car_current = false;
+        assert!(!observe_lead(&input, false, active, 0.));
     }
 
     #[test]

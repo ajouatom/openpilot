@@ -131,6 +131,7 @@ impl Controller {
             atc_distance: f64::from(hud.get_atc_distance()),
             carrot_cruise: i32::from(cs.get_carrot_cruise()),
             override_active: cc.get_cruise_control()?.get_override(),
+            parallax: cc.get_long_active() && actuator.get_parallax_active(),
             soft_hold: state.soft_hold != 0,
             stopping: command.stopping,
             speed: f64::from(cs.get_v_ego()),

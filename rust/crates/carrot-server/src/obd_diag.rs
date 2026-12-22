@@ -367,15 +367,14 @@ fn write_json(path: &Path, value: &Value) -> std::io::Result<()> {
     std::fs::rename(temporary, path)
 }
 
-/// Same-origin requests only (the original's guard), then a JSON object.
-async fn body_of(request: Request<RequestBody>) -> Result<Map<String, Value>, Failure> {
+/// Same-origin requests only.
+fn guard<T>(request: &Request<T>) -> Result<(), Failure> {
     let header = |name: &str| {
         request
             .headers()
             .get(name)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_owned()
+            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+            .unwrap_or_default()
     };
     let origin = header("origin");
     let foreign = !origin.is_empty()
@@ -383,6 +382,11 @@ async fn body_of(request: Request<RequestBody>) -> Result<Map<String, Value>, Fa
     if foreign || header("sec-fetch-site") == "cross-site" {
         return Err((StatusCode::FORBIDDEN, "same-origin requests only".into()));
     }
+    Ok(())
+}
+
+/// The request body, a JSON object.
+async fn body_of(request: Request<RequestBody>) -> Result<Map<String, Value>, Failure> {
     let mut body = request.into_body();
     let mut bytes = Vec::new();
     while let Some(frame) = body.frame().await {
@@ -433,7 +437,10 @@ pub async fn handle(request: Request<RequestBody>, service: &Service) -> Respons
             .insert(header::ALLOW, header::HeaderValue::from_static(methods));
         return response;
     }
-    let result = if path == LIVE {
+    let result = if let Err(failure) = guard(&request) {
+        Err(failure)
+    } else if path == LIVE {
+        // guarded too: the watch heartbeat changes which ECU the dongle polls
         Ok(service.live(watch_query(request.uri().query())))
     } else {
         match body_of(request).await {
@@ -499,6 +506,29 @@ mod tests {
             meta["quickIdent"] == json!(["F187", "F189", "F18B", "F190", "F191"])
                 && meta["mode01Ecu"] == "7E3"
         );
+    }
+
+    #[test]
+    fn only_the_device_s_own_page_may_ask() {
+        let asked = |headers: &[(&str, &str)]| {
+            let mut request = Request::get(LIVE).header("host", "192.168.0.5:7000");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            guard(&request.body(()).unwrap()).is_ok()
+        };
+        assert!(asked(&[])); // curl, or a same-origin GET without Origin
+        assert!(asked(&[("origin", "http://192.168.0.5:7000")]));
+        assert!(asked(&[("sec-fetch-site", "same-origin")]));
+        for other in [
+            "http://evil.example",
+            "http://192.168.0.5",
+            "null",
+            "\u{e9}",
+        ] {
+            assert!(!asked(&[("origin", other)]), "{other}");
+        }
+        assert!(!asked(&[("sec-fetch-site", "cross-site")]));
     }
 
     #[test]

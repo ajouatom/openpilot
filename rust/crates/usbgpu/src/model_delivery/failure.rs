@@ -3,8 +3,8 @@ mod retry;
 mod terminal;
 pub use retry::retry_rejection;
 pub use terminal::{
-    gpu_bootloader_timeout, gpu_transport_failure, gpu_unreachable, gpu_usb_link_failure,
-    gpu_worker_busy,
+    gpu_bootloader_timeout, gpu_mapping_timeout, gpu_restart_failure, gpu_transport_failure,
+    gpu_unreachable, gpu_usb_link_failure, gpu_worker_busy,
 };
 
 use crate::Error;
@@ -44,6 +44,25 @@ pub fn transient(detail: &str, kind: Kind) -> bool {
         || detail.contains("precompiled eGPU worker exited")
 }
 
+/// Whether a worker's failure speaks against the model, not the device.
+fn rejects(detail: &str, kind: Kind, phase: &str, runtime_sha256: &str) -> bool {
+    !(transient(detail, kind)
+        || gpu_bootloader_timeout(detail, phase)
+        || gpu_mapping_timeout(detail, phase)
+        || gpu_worker_busy(detail)
+        || gpu_transport_failure(detail)
+        || gpu_unreachable(detail)
+        || gpu_usb_link_failure(detail, runtime_sha256))
+}
+
+/// Whether loading the model again would only fail again.
+#[must_use]
+pub fn load_rejects(error: &Error, runtime_sha256: &str) -> bool {
+    let detail = crate::worker::diagnostic(error);
+    !matches!(error.worker_cause(), Error::Cancelled)
+        && rejects(&detail, kind(error), "load", runtime_sha256)
+}
+
 fn remove(path: &Path) -> Result<(), Error> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -68,19 +87,50 @@ pub fn record_error(
     phase: &str,
     wall_time: f64,
 ) -> Result<bool, Error> {
-    let kind = match error.worker_cause() {
-        Error::Io(value) if value.kind() == std::io::ErrorKind::TimedOut => Kind::Timeout,
-        Error::Io(value) if value.kind() == std::io::ErrorKind::BrokenPipe => Kind::BrokenPipe,
-        _ => Kind::Detail,
-    };
     record_with_worker(
         path,
         &crate::worker::diagnostic(error),
-        kind,
+        kind(error),
         phase,
         wall_time,
         error.worker_snapshot(),
     )
+}
+
+fn kind(error: &Error) -> Kind {
+    match error.worker_cause() {
+        Error::Io(value) if value.kind() == std::io::ErrorKind::TimedOut => Kind::Timeout,
+        Error::Io(value) if value.kind() == std::io::ErrorKind::BrokenPipe => Kind::BrokenPipe,
+        _ => Kind::Detail,
+    }
+}
+
+/// `record_error` for a failed inference, on the frame thread. A local model's
+/// record hashes the whole model, so that one is written in the background.
+/// The new thread inherits the frame thread's realtime priority and core:
+/// `background` must drop them first, or nothing is recorded.
+pub fn record_inference(
+    path: &Path,
+    error: &Error,
+    wall_time: f64,
+    background: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+) -> Result<(), Error> {
+    if !crate::local_artifact::is_local(path) {
+        return record_error(path, error, "inference", wall_time).map(drop);
+    }
+    let (path, kind) = (path.to_owned(), kind(error));
+    let detail = crate::worker::diagnostic(error);
+    std::thread::Builder::new()
+        .name("egpu-failure".into())
+        .spawn(move || {
+            let recorded = background()
+                .map_err(Error::from)
+                .and_then(|()| record(&path, &detail, kind, "inference", wall_time));
+            if let Err(error) = recorded {
+                eprintln!("could not persist eGPU failure: {error}");
+            }
+        })?;
+    Ok(())
 }
 
 pub fn record_with_worker(
@@ -103,18 +153,15 @@ pub fn record_with_worker(
     let digest = value["pickle"]["sha256"]
         .as_str()
         .ok_or(Error::Contract("installed model hash missing"))?;
-    let rejected = !(transient(detail, kind)
-        || gpu_bootloader_timeout(detail, phase)
-        || gpu_worker_busy(detail)
-        || gpu_transport_failure(detail)
-        || gpu_unreachable(detail)
-        || gpu_usb_link_failure(
-            detail,
-            value["runtime"]["sha256"]
-                .as_str()
-                .or_else(|| value["runtime_archive_sha256"].as_str())
-                .unwrap_or(""),
-        ));
+    let rejected = rejects(
+        detail,
+        kind,
+        phase,
+        value["runtime"]["sha256"]
+            .as_str()
+            .or_else(|| value["runtime_archive_sha256"].as_str())
+            .unwrap_or(""),
+    );
     let start = detail
         .char_indices()
         .rev()
@@ -184,4 +231,67 @@ pub fn worker_since(path: &Path, earliest: f64) -> Option<serde_json::Value> {
         .get("worker")
         .filter(|value| value.is_object())
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_failure_is_recorded_only_off_the_frame_threads_priority() {
+        use std::{sync::mpsc, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let model = root.path().join("big_driving_test_tinygrad.pkl");
+        let record = root
+            .path()
+            .join("big_driving_test_tinygrad.pkl.native_last_failure.json");
+        fs::write(&model, "model").unwrap();
+        let error = Error::Contract("non-finite model output");
+        let frame = std::thread::current().id();
+        for lowered in [false, true] {
+            let (send, done) = mpsc::channel();
+            record_inference(&model, &error, 1., move || {
+                assert_ne!(std::thread::current().id(), frame);
+                send.send(()).unwrap();
+                if lowered {
+                    Ok(())
+                } else {
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                }
+            })
+            .unwrap();
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+            for _ in 0..if lowered { 500 } else { 10 } {
+                if record.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(record.exists(), lowered);
+        }
+    }
+
+    #[test]
+    fn only_a_failure_of_the_model_itself_blocks_another_load() {
+        let worker = |text: &str| Error::Worker {
+            source: Box::new(Error::Protocol(text.into())),
+            progress: serde_json::Value::Null,
+        };
+        assert!(load_rejects(
+            &worker("trace\nValueError: precompiled GPU architecture mismatch"),
+            ""
+        ));
+        for text in [
+            "RuntimeError: PCIe link not up (LTSSM=0x00)",
+            "libusb_open: Resource busy",
+            "previous eGPU worker is still exiting",
+        ] {
+            assert!(!load_rejects(&worker(text), ""), "{text}");
+        }
+        assert!(!load_rejects(
+            &Error::Contract("precompiled eGPU worker exited"),
+            ""
+        ));
+        assert!(!load_rejects(&Error::Cancelled, ""));
+    }
 }

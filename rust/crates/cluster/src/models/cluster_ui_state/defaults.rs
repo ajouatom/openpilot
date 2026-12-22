@@ -150,6 +150,7 @@ impl Default for ClusterUiState {
             display_speed_kph: None,
             traffic_state: 0,
             driving_mode: None,
+            carrot_cruise_color: None,
             git_status: None,
             actual_fps: None,
             cluster_core_usage_text: None,

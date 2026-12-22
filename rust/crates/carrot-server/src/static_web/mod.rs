@@ -8,6 +8,7 @@ pub(crate) mod mime;
 mod request;
 
 use crate::{config::Config, http::Body, http_response::text, static_assets::Assets, Error, Value};
+pub(crate) use files::read_piece;
 use hyper::{header, Request, Response, StatusCode};
 use std::{path::Path, sync::Arc};
 
@@ -34,6 +35,22 @@ pub(crate) async fn file_response_with_headers<T>(
     preset: hyper::HeaderMap,
 ) -> Result<Response<Body>, Error> {
     let mut response = file_response(path, request).await?;
+    response.headers_mut().extend(preset);
+    Ok(response)
+}
+
+/// A file the caller has already opened and checked; `preset` holds its content type and other headers.
+pub(crate) async fn opened_response_with_headers<T>(
+    file: std::fs::File,
+    request: &Request<T>,
+    preset: hyper::HeaderMap,
+) -> Result<Response<Body>, Error> {
+    let request = request::FileRequest::from_request(request);
+    let mut response = tokio::task::spawn_blocking(move || {
+        files::opened_response(file, "application/octet-stream", &request)
+    })
+    .await
+    .map_err(|error| Error::Source(error.to_string()))??;
     response.headers_mut().extend(preset);
     Ok(response)
 }

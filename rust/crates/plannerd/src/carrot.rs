@@ -114,7 +114,7 @@ pub struct CarrotPlanner {
     pub desire_state: f64,
     pub desire_state_count: u64,
     traffic_state_carrot: i32,
-    carrot_stay_stop: bool,
+    pub(crate) carrot_stay_stop: bool,
     pub eco_target_speed: f64,
     pub active_carrot: i32,
     pub distance_to_turn: f64,

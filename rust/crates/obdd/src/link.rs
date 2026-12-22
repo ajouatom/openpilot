@@ -297,7 +297,7 @@ fn receive(fd: &OwnedFd) -> Result<Option<Vec<u8>>, Error> {
 /// One process-long link object: open()/close() per connection, restore() once when the feature stops.
 pub struct BleLink {
     /// ObdBleAddress: the dongle the user picked on the Carrot Web Bluetooth page, by MAC, never by name (ELM327
-    /// clones advertise many names). Re-read on every open() so a new pick applies on the next retry.
+    /// clones advertise many names). Re-read on every open() and while connected (repicked()).
     target: Box<dyn FnMut() -> String>,
     runner: Sudo,
     rfcomm: Rfcomm,
@@ -552,10 +552,16 @@ impl BleLink {
     }
 }
 
+impl BleLink {
+    fn picked(&mut self) -> String {
+        (self.target)().trim().to_uppercase()
+    }
+}
+
 impl Link for BleLink {
     /// Radio on, LE-only adapter, find the picked dongle, connect, acquire notify.
     fn open(&mut self, status: &mut dyn FnMut(&'static str)) -> Result<(), Error> {
-        self.mac = (self.target)().trim().to_uppercase();
+        self.mac = self.picked();
         if self.mac.is_empty() {
             // nothing picked yet: leave the radio alone, but hand back BR/EDR an earlier BLE pick switched off
             // (Delete, then pair a PIN dongle on the same drive: its scan and pairing need BR/EDR)
@@ -674,6 +680,10 @@ impl Link for BleLink {
         if let Err(error) = self.undo() {
             eprintln!("obdd: restore failed: {error}");
         }
+    }
+
+    fn repicked(&mut self) -> bool {
+        self.picked() != self.mac
     }
 
     /// Alias, and the MAC from the device path (dev_AA_BB_.. -> AA:BB:..) while connected over BLE.
@@ -869,6 +879,22 @@ mod tests {
         let opened = link.open(&mut |state| states.push(state));
         assert_eq!(opened, Err(Error::Link("no dongle selected".into())));
         assert!(calls.borrow().is_empty() && states.is_empty());
+    }
+
+    #[test]
+    fn a_changed_or_cleared_pick_is_seen_while_connected() {
+        let pick = Rc::new(RefCell::new("AA:BB:CC:DD:EE:FF".to_owned()));
+        let (mut link, _) = fake("", &Rc::new(RefCell::new("")));
+        link.mac = "AA:BB:CC:DD:EE:FF".into(); // connected
+        let target = Rc::clone(&pick);
+        link.target = Box::new(move || target.borrow().clone());
+        assert!(!link.repicked());
+        *pick.borrow_mut() = " aa:bb:cc:dd:ee:ff\n".into(); // the same dongle, written by hand
+        assert!(!link.repicked());
+        for other in ["", "11:22:33:44:55:66"] {
+            *pick.borrow_mut() = other.into(); // "Not used" or Delete; another dongle
+            assert!(link.repicked());
+        }
     }
 
     #[test]

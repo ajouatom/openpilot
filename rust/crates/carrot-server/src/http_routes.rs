@@ -108,6 +108,9 @@ pub(crate) async fn dispatch(
     if crate::dashcam::matches(request.uri().path()) {
         return Ok(crate::dashcam::handle(request, Arc::clone(&app.dashcam)).await);
     }
+    if crate::dashcam::download_matches(&path) {
+        return Ok(crate::dashcam::download_handle(request, Arc::clone(&app.dashcam)).await);
+    }
     if crate::dashcam::metadata_matches(request.uri().path()) {
         return Ok(
             crate::dashcam::metadata_handle(request, Arc::clone(&app.dashcam_metadata)).await,

@@ -11,7 +11,6 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::{header, Method, Request, Response, StatusCode};
 use std::{rc::Rc, sync::Arc};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -108,7 +107,7 @@ fn upgrade(request: &mut Request<RequestBody>) -> Upgrade {
             ))
         }
     };
-    let mut response = Response::new(Full::new(Bytes::new()));
+    let mut response = Response::new(crate::http::full(Bytes::new()));
     *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     response.headers_mut().insert(
         header::UPGRADE,

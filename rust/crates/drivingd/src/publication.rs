@@ -49,6 +49,8 @@ pub struct Output<'a> {
     pub simulation: bool,
     pub dropped: u32,
     pub raw_predictions: Option<&'a [u8]>,
+    /// Only while a Jetson Parallax graph is connected.
+    pub parallax: Option<&'a crate::parallax::Overlay>,
 }
 
 pub struct Messages {
@@ -68,7 +70,7 @@ impl Publication {
     ) -> Result<Messages, Error> {
         let (lat_action_t, long_action_t) = state.action_times();
         let velocity = f64::from(sources.car.get_v_ego());
-        let action = action::from_plan(
+        let mut action = action::from_plan(
             PlanActionInput {
                 plan: &output.prediction.plan,
                 direct_action: output.prediction.direct_action,
@@ -85,6 +87,10 @@ impl Publication {
                 v_ego_stopping: state.settings.v_ego_stopping,
             },
         );
+        let stock_curvature = action.desired_curvature as f32;
+        if let Some(base) = output.parallax.and_then(|overlay| overlay.base) {
+            action.desired_curvature = base;
+        }
         let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {
@@ -98,6 +104,12 @@ impl Publication {
             },
             &mut self.publish,
         )?;
+        if let Some(overlay) = output.parallax {
+            let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
+                return Err(Error::Contract("model output event"));
+            };
+            overlay.write(data?, stock_curvature)?;
+        }
         let event = model.get_root_as_reader::<event::Reader>()?;
         let event::ModelV2(data) = event.which()? else {
             return Err(Error::Contract("model output event"));

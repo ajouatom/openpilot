@@ -19,6 +19,7 @@ pub struct CarState {
     pub left_blindspot: bool,
     pub right_blindspot: bool,
     pub soft_hold_active: i32,
+    pub brake_hold_active: bool,
     pub carrot_cruise: i32,
     pub use_lane_line_speed: f64,
     pub v_cruise: f64,

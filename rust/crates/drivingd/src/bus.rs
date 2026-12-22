@@ -134,7 +134,7 @@ const STOP_LINE_MAX_M: f64 = 60.0;
 
 /// `[roll, pitch, yaw]` to the device-from-calibration rotation (as
 /// calibrationd's `orientation::rotation`).
-fn rotation([roll, pitch, yaw]: [f64; 3]) -> [[f64; 3]; 3] {
+pub(crate) fn rotation([roll, pitch, yaw]: [f64; 3]) -> [[f64; 3]; 3] {
     let (sx, cx) = roll.sin_cos();
     let (sy, cy) = pitch.sin_cos();
     let (sz, cz) = yaw.sin_cos();

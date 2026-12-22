@@ -10,7 +10,7 @@ use crate::{
     Value,
 };
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::BodyExt;
 use hyper::{header, Method, Request, Response, StatusCode};
 use std::{net::SocketAddr, sync::Arc};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -230,7 +230,7 @@ pub async fn handle(
     {
         return unavailable(head);
     }
-    let mut result = Response::new(Full::new(Bytes::new()));
+    let mut result = Response::new(crate::http::full(Bytes::new()));
     *result.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     result.headers_mut().insert(
         header::UPGRADE,

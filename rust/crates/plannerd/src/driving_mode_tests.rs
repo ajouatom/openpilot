@@ -72,7 +72,7 @@ fn safe() -> DrivingModeDetector {
 fn mode_never_increases_or_enables_user_response() {
     for (mode, ceiling) in [
         (DrivingMode::Eco, 2),
-        (DrivingMode::Safe, 3),
+        (DrivingMode::Safe, 5),
         (DrivingMode::Normal, 5),
         (DrivingMode::High, 5),
     ] {

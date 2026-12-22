@@ -5,6 +5,10 @@ use std::{collections::BTreeMap, fs, io::Read, path::Path};
 pub const DISPLAY_PATH: &str = "/dev/shm/carrot_signal_display.json";
 pub const STATUS_PATH: &str = "/dev/shm/carrot_signal_display_status.json";
 pub type CameraFrame = (u32, f64, usize, usize, bool);
+/// The road cameras signal-observer reads. Records and boxes always use the
+/// first size; see [`project_box`] for the comma 3 and 3X camera.
+const SIZE: (usize, usize) = (1344, 760);
+const C3_SIZE: (usize, usize) = (1928, 1208);
 
 /// Signal records from elsewhere instead of `DISPLAY_PATH` and Params: the
 /// phone HUD takes them from the comma's snapshots (`hud_signal.py`'s
@@ -58,7 +62,7 @@ fn valid(record: &Value, now: f64, camera: CameraFrame, hold: bool) -> bool {
         return false;
     };
     !wide
-        && (width, height) == (1344, 760)
+        && [SIZE, C3_SIZE].contains(&(width, height))
         && record["version"] == 1
         && record["stream"] == "road"
         && record["size"] == json!([1344, 760])
@@ -320,14 +324,21 @@ impl Reader {
     }
 }
 
-pub fn project_box(bounds: [f64; 4], video: [f64; 4]) -> [f64; 4] {
+/// Maps a box to `video`, the whole camera image on screen. signal-observer
+/// scales a 1928x1208 frame to 1344x842 and keeps the 760 rows from 41.
+pub fn project_box(bounds: [f64; 4], video: [f64; 4], camera: Option<CameraFrame>) -> [f64; 4] {
     let [x, y, w, h] = video;
     let [x1, y1, x2, y2] = bounds;
+    let (height, top) = if camera.is_some_and(|c| (c.2, c.3) == C3_SIZE) {
+        (842., 41.)
+    } else {
+        (760., 0.)
+    };
     [
         x + x1 * w / 1344.,
-        y + y1 * h / 760.,
+        y + (y1 + top) * h / height,
         (x2 - x1) * w / 1344.,
-        (y2 - y1) * h / 760.,
+        (y2 - y1) * h / height,
     ]
 }
 
@@ -522,8 +533,38 @@ mod tests {
             .update(&current, 10.36, Some((100, 10., 1344, 760, false)))
             .is_empty());
         assert_eq!(
-            project_box([0., 0., 1344., 760.], [12., 20., 672., 380.]),
+            project_box([0., 0., 1344., 760.], [12., 20., 672., 380.], None),
             [12., 20., 672., 380.]
+        );
+    }
+    #[test]
+    fn comma_3_road_camera_shows_the_same_record() {
+        let mut memory = Continuity::default();
+        let current = record(1, "red", 10., 100);
+        let camera = |width, height, wide| Some((100, 10., width, height, wide));
+        assert!(memory
+            .update(&current, 10.1, camera(1928, 1208, true))
+            .is_empty());
+        assert!(memory
+            .update(&current, 10.1, camera(1920, 1080, false))
+            .is_empty());
+        assert!(memory
+            .update(&current, 10.36, camera(1928, 1208, false))
+            .is_empty());
+        let c3 = camera(1928, 1208, false);
+        let tracks = memory.update(&current, 10.1, c3);
+        assert!(tracks.len() == 1 && tracks[0].confirmed);
+        // A lamp at the view centre is at the native image centre (964, 604).
+        let video = [0., 0., 1928., 1208.];
+        let [x, y, w, h] = project_box([632., 360., 712., 400.], video, c3);
+        assert!((x + w / 2. - 964.).abs() < 0.01);
+        assert!((y + h / 2. - 604.).abs() < 0.01);
+        // The native 1928/1344 scale applies to both axes.
+        assert!((w / 80. - 1928. / 1344.).abs() < 0.001);
+        assert!((h / 40. - 1928. / 1344.).abs() < 0.001);
+        assert_eq!(
+            StatusReader::default().read_record(10.1, true, &current),
+            (1, false, true)
         );
     }
     #[test]
