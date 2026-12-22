@@ -360,6 +360,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/routes/{route}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_dashcam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs/routes/{route}/download/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["preview_dashcam_download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs/routes/{route}/segments": {
         parameters: {
             query?: never;
@@ -1151,6 +1183,20 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        DashcamDownloadOption: {
+            /** Format: int64 */
+            bytes: number;
+            files: number;
+            kind: components["schemas"]["DashcamKind"];
+            /** @description Zero-based indices in catalog order. */
+            missing: number[];
+        };
+        DashcamDownloadPreview: {
+            options: components["schemas"]["DashcamDownloadOption"][];
+            selected: number;
+            /** @description Identifies the exact selection and its available files. */
+            stamp: string;
+        };
         DashcamFile: {
             format: components["schemas"]["DashcamFormat"];
             kind: components["schemas"]["DashcamKind"];
@@ -2910,6 +2956,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashcamRoutes"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    download_dashcam: {
+        parameters: {
+            query: {
+                /** @description Select all except ids when true */
+                all: boolean;
+                /** @description Comma-separated exact segment suffixes */
+                ids?: string;
+                /** @description Comma-separated file kinds from the preview */
+                kinds: string;
+                revision: string;
+                stamp: string;
+            };
+            header?: never;
+            path: {
+                route: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One original file or an uncompressed archive of selected files */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": Blob;
+                    "application/x-tar": Blob;
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    preview_dashcam_download: {
+        parameters: {
+            query: {
+                /** @description Select all except ids when true */
+                all: boolean;
+                /** @description Comma-separated exact segment suffixes */
+                ids?: string;
+                revision: string;
+            };
+            header?: never;
+            path: {
+                route: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available files and missing segments by kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashcamDownloadPreview"];
                 };
             };
             /** @description Request failed */

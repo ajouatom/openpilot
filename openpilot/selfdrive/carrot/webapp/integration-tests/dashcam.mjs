@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, truncateSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const route = '00000010--0000000001';
 const older = ['0000000f--ffffffffff', '2026-01-01--00-00-00', '2025-12-31--23-59-59'];
 const routes = 'logs/routes';
 const segments = routes + '/' + route + '/segments';
+const files = routes + '/' + route + '/download';
 const recent = 'logs/recent';
 const start = 1700000000;
 const first = route + '--0';
 const tail = route + '--103';
 const firstSources = 'logs/segments/' + first + '/sources';
 const tailSources = 'logs/segments/' + tail + '/sources';
-const sourceFeatures = ['read_dashcam_sources', 'read_dashcam_file'];
+const sourceFeatures = ['read_dashcam_sources', 'read_dashcam_file', 'preview_dashcam_download', 'download_dashcam'];
 const frontSize = 32 * 1024 * 1024;
 
 function recording(root, name, end, file = 'rlog.zst', data = 'fixture') {
@@ -26,6 +27,72 @@ function recording(root, name, end, file = 'rlog.zst', data = 'fixture') {
 
 function download(url, path, options = {}) {
   return fetch(url + '/api/v1/' + path, { signal: AbortSignal.timeout(15000), redirect: 'error', ...options });
+}
+
+async function attachment(url, path) {
+  const head = await download(url, path, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  const response = await download(url, path);
+  assert.equal(response.status, 200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const { headers } = response;
+  assert.equal(headers.get('content-length'), String(bytes.length));
+  for (const name of ['content-disposition', 'content-length', 'content-type'])
+    assert.equal(head.headers.get(name), headers.get(name));
+  return { bytes, headers };
+}
+
+async function verifyDownloads(root, api, url) {
+  const third = route + '--2';
+  const camera = Buffer.alloc(513, 0xa5); // Cross a tar block boundary.
+  recording(root, third, start + 180, 'fcamera.ts', camera);
+  recording(root, third, start + 180, 'qlog.bz2');
+  const before = readdirSync(root, { recursive: true }).sort();
+  const { revision } = await api(segments + '?limit=1');
+  const preview = files + '/preview?';
+  const selection = new URLSearchParams({ revision, all: false, ids: '0,2' });
+  const { selected, stamp, options } = await api(preview + selection);
+  assert.equal(selected, 2);
+  assert.ok(typeof stamp === 'string' && stamp.length > 0);
+  assert.deepEqual(options.sort((a, b) => a.kind.localeCompare(b.kind)), [
+    { kind: 'driver', files: 0, bytes: 0, missing: [0, 2] },
+    { kind: 'front', files: 1, bytes: camera.length, missing: [0] },
+    { kind: 'qlog', files: 1, bytes: 7, missing: [0] },
+    { kind: 'rlog', files: 2, bytes: 14, missing: [] },
+    { kind: 'video', files: 0, bytes: 0, missing: [0, 2] },
+    { kind: 'wide', files: 0, bytes: 0, missing: [0, 2] },
+  ]);
+  // Select across page boundaries, excluding the only completed front camera.
+  const rest = await api(preview + 'revision=' + revision + '&all=true&ids=2');
+  assert.equal(rest.selected, 102);
+  assert.equal(rest.options.find(option => option.kind === 'front').files, 0);
+
+  const path = kinds => files + '?' + selection + '&' + new URLSearchParams({ stamp, kinds });
+  const single = await attachment(url, path('front'));
+  assert.equal(single.headers.get('content-disposition'), 'attachment; filename="' + third + '--fcamera.ts"');
+  assert.deepEqual(single.bytes, camera);
+  const { bytes: archive, headers } = await attachment(url, path('front,rlog'));
+  assert.match(headers.get('content-disposition'), /^attachment; filename="[^/"]+\.tar"$/);
+  assert.equal(headers.get('content-type'), 'application/x-tar');
+  assert.equal(archive.toString('ascii', 257, 262), 'ustar');
+  const members = execFileSync('tar', ['-tf', '-'], { input: archive, encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(members.sort(), [first + '/rlog.zst', third + '/fcamera.ts', third + '/rlog.zst']);
+  for (const name of members) {
+    const bytes = execFileSync('tar', ['-xOf', '-', name], { input: archive });
+    assert.deepEqual(bytes, readFileSync(join(root, 'realdata', name)));
+  }
+  assert.deepEqual(readdirSync(root, { recursive: true }).sort(), before);
+
+  for (const ids of ['2,2', '02', '103'])
+    await api(preview + 'revision=' + revision + '&all=false&ids=' + ids, 'GET', undefined, 400);
+  for (const invalid of [preview + selection + '&ids=1', path('rlog,rlog'), path('fcamera.ts'), path('rlog') + '&kinds=front']) {
+    await api(invalid, 'GET', undefined, 400);
+  }
+  await api(path('wide'), 'GET', undefined, 404);
+  // Names and segment revision stay the same while a selected file changes.
+  recording(root, third, start + 180, 'fcamera.ts', 'changed');
+  await api(path('front,rlog'), 'GET', undefined, 409);
 }
 
 async function verifyTailSources(api, url) {
@@ -137,6 +204,7 @@ export async function verifyDashcam(root, host) {
     assert.equal(await log.text(), 'fixture');
     await api(firstSources + '/rlog.zst', 'GET', undefined, 400);
     await api(firstSources + '/video', 'GET', undefined, 404);
+    await verifyDownloads(root, api, url);
   });
   assert.equal(readFileSync(state, 'utf8'), saved);
   const media = prepareMedia(root);

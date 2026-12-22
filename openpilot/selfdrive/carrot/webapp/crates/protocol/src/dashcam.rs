@@ -47,7 +47,26 @@ pub struct DashcamRecent {
     pub segment: String,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DashcamDownloadPreview {
+    pub selected: usize,
+    /// Identifies the exact selection and its available files.
+    pub stamp: String,
+    pub options: Vec<DashcamDownloadOption>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DashcamDownloadOption {
+    pub kind: DashcamKind,
+    pub files: usize,
+    pub bytes: u64,
+    /// Zero-based indices in catalog order.
+    pub missing: Vec<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum DashcamKind {

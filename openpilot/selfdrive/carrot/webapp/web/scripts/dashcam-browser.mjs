@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { playbackFixture } from './recording-browser.mjs';
+import { checkDownloads, checkExcluded, servePreview } from './download-browser.mjs';
 import { checkTrip } from './trip-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
@@ -24,7 +25,8 @@ export async function checkDashcam(page, base) {
   const features = async route => {
     const data = await (await route.fetch()).json();
     data.supported_features = ['capabilities', 'read_dashcam_routes', 'read_dashcam_segments',
-      'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file'];
+      'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
+      'preview_dashcam_download', 'download_dashcam'];
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
@@ -43,6 +45,7 @@ export async function checkDashcam(page, base) {
       return route.fulfill({ json: recent });
     }
     assert.equal(req.method(), 'GET');
+    if (path === 'routes/' + trip.route + '/download/preview') return servePreview(route, segments, searchParams);
     if (path.startsWith('segments/')) return playback.respond(route, path);
     if (path === 'recent') return route.fulfill({ json: recent });
     if (path === 'thumbnail/' + id(1)) return route.fulfill({ status: 404 });
@@ -99,6 +102,7 @@ export async function checkDashcam(page, base) {
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, 'dashcam-' + width + '.png'), animations: 'disabled',
     });
+    await checkDownloads(page, card, check, trip.route);
     if (width === 320 || width === 1280) await checkTrip(page, api, card, segments);
     if (width === 320 || width === 844 || width === 1280) await playback.test(tile(0));
     if (width !== 320) return;
@@ -118,6 +122,7 @@ export async function checkDashcam(page, base) {
     assert.equal(await list.locator('[data-segment]').first().getAttribute('data-segment'), id(42));
     assert.ok(await check(42).isChecked(), 'select all includes unloaded segments after reverse sort');
     assert.deepEqual(pages.filter(([order]) => order), [['asc', 0], ['asc', 20], ['desc', 0]]);
+    await checkExcluded(page, card, check, trip.route);
     await logs.locator('[data-action=refresh] button').click();
     await card.locator('button.logs-card__toggle').click();
     await tile(42).waitFor();

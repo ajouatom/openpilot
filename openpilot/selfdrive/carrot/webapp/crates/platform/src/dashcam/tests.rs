@@ -4,6 +4,8 @@ use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod downloads;
+
 const OLD: &str = "2024-07-03--12-31-01";
 const A: &str = "0000000f--fffffffffe";
 const B: &str = "00000010--0000000000";

@@ -29,10 +29,31 @@ pub struct Progress {
     pub total: u64,
 }
 
+/// Keep preview and final verification on the same set of stat fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileIdentity(pub [u64; 7]);
+
+impl From<&Metadata> for FileIdentity {
+    fn from(metadata: &Metadata) -> Self {
+        Self([
+            metadata.dev(),
+            metadata.ino(),
+            metadata.len(),
+            metadata.mtime() as u64,
+            metadata.mtime_nsec() as u64,
+            metadata.ctime() as u64,
+            metadata.ctime_nsec() as u64,
+        ])
+    }
+}
+
+type DirectoryCheck = Box<dyn Fn(&Directory) -> bool + Send + Sync>;
+
 struct Origin {
     directory: Directory,
     name: String,
-    initial: Metadata,
+    initial: FileIdentity,
+    check: Option<DirectoryCheck>,
 }
 
 impl Origin {
@@ -41,14 +62,11 @@ impl Origin {
             .directory
             .open_regular(&self.name)
             .map_err(|_| TransferError::Changed)?;
-        let before = &self.initial;
-        if before.dev() != now.dev()
-            || before.ino() != now.ino()
-            || before.len() != now.len()
-            || before.mtime() != now.mtime()
-            || before.mtime_nsec() != now.mtime_nsec()
-            || before.ctime() != now.ctime()
-            || before.ctime_nsec() != now.ctime_nsec()
+        if self.initial != FileIdentity::from(&now)
+            || self
+                .check
+                .as_ref()
+                .is_some_and(|check| !check(&self.directory))
         {
             return Err(TransferError::Changed);
         }
@@ -85,8 +103,26 @@ impl Transfer<File> {
         transfer.origin = Some(Origin {
             directory,
             name: name.into(),
-            initial,
+            initial: FileIdentity::from(&initial),
+            check: None,
         });
+        Ok(transfer)
+    }
+
+    /// Require a previously previewed file and recheck its directory after copying.
+    pub(crate) fn open_snapshot(
+        directory: Directory,
+        name: &str,
+        size: u64,
+        expected: FileIdentity,
+        check: impl Fn(&Directory) -> bool + Send + Sync + 'static,
+    ) -> Result<Self, TransferError> {
+        let mut transfer = Self::open_at(directory, name, size)?;
+        let origin = transfer.origin.as_mut().expect("local file has an origin");
+        if expected != origin.initial || !check(&origin.directory) {
+            return Err(TransferError::Changed);
+        }
+        origin.check = Some(Box::new(check));
         Ok(transfer)
     }
 }

@@ -4,9 +4,11 @@ import type { PreferencesSource } from '@carrot/device-entry';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { PlaybackPreferences, UploadPreference } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
-import { Button, Checkbox, Dialog, IconSettings, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
+import { Button, Checkbox, Dialog, IconSettings, IconDownload, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
 import { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { DownloadDialog } from './download/DownloadDialog';
+import { downloadLabels } from './download/labels';
 import { TripDialog } from './trip/TripDialog';
 import { tripLabels } from './trip/labels';
 import { SegmentPlayer } from './replay/SegmentPlayer';
@@ -145,6 +147,12 @@ function Segments(props: View & { locale: Locale }) {
             <IconInsights class="cw-icon" />
           </IconButton>
         </Show>
+        <Show when={catalog.canDownload}>
+          <IconButton class="logs-selection__download" size="sm" label={downloadLabels[props.locale].title}
+            aria-haspopup="dialog" disabled={!catalog.selectedCount()} onClick={() => catalog.openDownload()}>
+            <IconDownload class="cw-icon" />
+          </IconButton>
+        </Show>
         <span data-order={catalog.order()}>
           <Button variant="ghost" size="sm" onClick={sort} title={props.t.sort(props.t[order()])}
             aria-label={props.t[catalog.order()] + ' · ' + props.t.sort(props.t[order()])}>
@@ -256,7 +264,11 @@ export function LogsView(props: {
         <TripDialog route={route} locale={props.locale} source={props.source} close={catalog.closeTrip} />
       }</Show>
       <Show keyed when={catalog.player()}>{item =>
-        <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer} />
+        <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer}
+          download={catalog.canDownload ? () => catalog.openDownload(item) : undefined} />
+      }</Show>
+      <Show keyed when={catalog.download()}>{selection =>
+        <DownloadDialog selection={selection} locale={props.locale} close={catalog.closeDownload} />
       }</Show>
       <Show when={options()}>
         <Dialog open title={t().options} closeLabel={preferenceLabels[props.locale].close} onClose={() => setOptions(false)}>

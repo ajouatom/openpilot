@@ -1,5 +1,5 @@
 use super::{Catalog, Directory, Error, locked};
-use std::fs::File;
+use std::fs::{File, Metadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceKind {
@@ -25,7 +25,7 @@ pub struct Video {
 }
 
 impl SourceKind {
-    const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Video,
         Self::Rlog,
         Self::Qlog,
@@ -45,11 +45,19 @@ impl SourceKind {
         }
     }
 
-    fn open(self, dir: &Directory) -> Option<Source> {
+    pub(super) fn recording(self, dir: &Directory) -> Option<(&'static str, File, Metadata)> {
         self.names().iter().find_map(|&name| {
             let (file, metadata) = dir.open_regular(name).ok()?;
-            let size = metadata.len();
-            (size > 0).then_some(Source { file, name, size })
+            (metadata.len() > 0).then_some((name, file, metadata))
+        })
+    }
+
+    fn open(self, dir: &Directory) -> Option<Source> {
+        let (name, file, metadata) = self.recording(dir)?;
+        Some(Source {
+            file,
+            name,
+            size: metadata.len(),
         })
     }
 }

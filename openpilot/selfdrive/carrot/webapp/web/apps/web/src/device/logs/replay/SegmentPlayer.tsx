@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import type { PreferencesSource } from '@carrot/device-entry';
 import type { DashcamSegment, DashcamSources } from '@carrot/protocol';
-import { ActionMenu, Button, Dialog, IconButton, IconCollapse, IconExpand, MediaControls, Spinner } from '@carrot/ui';
+import { downloadLabels } from '../download/labels';
+import { ActionMenu, Button, Dialog, IconButton, IconCollapse, IconDownload, IconExpand, MediaControls, Spinner } from '@carrot/ui';
 import {
   createPlaybackRate, createPlaybackVisibility, formatLocalDateTime, formatScreenDuration, replayClock,
 } from '@/entities/logs/presentation';
@@ -33,7 +34,7 @@ function createAnalysis(sources: () => DashcamSources | undefined) {
 }
 
 export function SegmentPlayer(props: {
-  item: DashcamSegment; startMs?: number; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
+  item: DashcamSegment; startMs?: number; download?: () => void; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
 }) {
   const request = new AbortController();
   const [logs, setLogs] = createSignal<DashcamSources>();
@@ -155,6 +156,14 @@ export function SegmentPlayer(props: {
             actions={<>
               <Button size="sm" variant="ghost" class="log-player__rate"
                 aria-label={props.t.speed + ' ' + rate.value() + '×'} onClick={rate.cycle}>{rate.value()}×</Button>
+              <Show when={props.download}>
+                <IconButton label={downloadLabels[props.locale].save} aria-haspopup="dialog" onClick={() => {
+                  video?.pause();
+                  props.download?.();
+                }}>
+                  <IconDownload class="cw-icon" />
+                </IconButton>
+              </Show>
               <IconButton label={expanded() ? props.t.collapse : props.t.expand} onClick={() => setExpanded(!expanded())}>
                 {expanded() ? <IconCollapse /> : <IconExpand />}
               </IconButton>

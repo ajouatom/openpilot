@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onSettled } from 'solid-js';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type DashcamRoute, type DashcamSegment } from '@carrot/protocol';
 
+import type { DownloadSelection } from './download/session';
 import { routeId, segmentId, segmentPage, validatePage, type Order, type Page } from './snapshot';
 
 type FetchPage<T> = (offset: number, limit: number, signal: AbortSignal) => Promise<Page<T>>;
@@ -69,6 +70,8 @@ type Selection = { revision: string; all: boolean; ids: Set<string> };
 export function createLogCatalog(features: Capabilities, initialSort?: string | null) {
   const supported = supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments');
   const canPlay = supportsFeature(features, 'read_dashcam_sources') && supportsFeature(features, 'read_dashcam_file');
+  const canDownload = supportsFeature(features, 'preview_dashcam_download') && supportsFeature(features, 'download_dashcam');
+  const [download, setDownload] = createSignal<DownloadSelection>();
   const [trip, setTrip] = createSignal<DashcamRoute>();
   const [player, setPlayer] = createSignal<DashcamSegment>();
   const canRead = supportsFeature(features, 'read_dashcam_recent');
@@ -138,6 +141,18 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
     return value?.all ? segments.total() - value.ids.size : value?.ids.size ?? 0;
   }
 
+  function openDownload(item?: DashcamSegment) {
+    const route = expanded()?.route;
+    const revision = segments.page()?.revision;
+    const value = selection();
+    if (!canDownload || !route || !revision || (item ? !segments.has(item.segment) : !selectedCount())) return;
+    const ids = item ? [item.segment] : Array.from(value?.ids ?? []);
+    setDownload({
+      route, revision, count: item ? 1 : selectedCount(), all: !item && !!value?.all,
+      ids: ids.map(name => name.slice(route.length + 2)),
+    });
+  }
+
   function allSelected(): boolean | 'mixed' {
     const count = selectedCount();
     return count === 0 ? false : count === segments.total() ? true : 'mixed';
@@ -192,6 +207,7 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
   onCleanup(() => recentRequest?.abort());
 
   return {
+    canDownload, download, openDownload, closeDownload: () => setDownload(undefined),
     trip, openTrip: () => setTrip(expanded()), closeTrip: () => setTrip(undefined),
     canPlay, player, play: (item: DashcamSegment) => setPlayer(item), closePlayer: () => setPlayer(undefined),
     supported, canMark, expanded, toggleRoute, order, setOrder, refresh,

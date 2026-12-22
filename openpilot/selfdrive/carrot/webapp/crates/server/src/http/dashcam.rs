@@ -1,3 +1,8 @@
+#[cfg(unix)]
+mod archive;
+#[cfg(unix)]
+mod download;
+
 use super::{ApiPath, Dashcam, RequestId, failure, invalid_json};
 use axum::{
     Extension, Json,
@@ -10,7 +15,7 @@ use axum::{http::header, response::IntoResponse};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
-    dashcam::{DashcamRoutes, DashcamSegments, DashcamSources},
+    dashcam::{DashcamDownloadPreview, DashcamRoutes, DashcamSegments, DashcamSources},
 };
 use carrot_protocol::{
     ErrorCode,
@@ -19,6 +24,8 @@ use carrot_protocol::{
 
 pub(super) const DASHCAM_ROUTES: &str = "/api/v1/logs/routes";
 pub(super) const DASHCAM_SEGMENTS: &str = "/api/v1/logs/routes/{route}/segments";
+pub(super) const DASHCAM_DOWNLOAD_PREVIEW: &str = "/api/v1/logs/routes/{route}/download/preview";
+pub(super) const DASHCAM_DOWNLOAD: &str = "/api/v1/logs/routes/{route}/download";
 pub(super) const DASHCAM_SOURCES: &str = "/api/v1/logs/segments/{segment}/sources";
 pub(super) const DASHCAM_FILE: &str = "/api/v1/logs/segments/{segment}/sources/{kind}";
 pub(super) const DASHCAM_RECENT: &str = "/api/v1/logs/recent";
@@ -216,6 +223,58 @@ pub(super) async fn dashcam_preview(
     Extension(source): Extension<Option<Dashcam>>,
 ) -> Response {
     image(path, source, true).await
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_DOWNLOAD_PREVIEW,
+    params(("route" = String, Path), ("revision" = String, Query),
+        ("all" = bool, Query, description = "Select all except ids when true"),
+        ("ids" = Option<String>, Query, description = "Comma-separated exact segment suffixes")), responses(
+    (status = 200, description = "Available files and missing segments by kind", body = DashcamDownloadPreview),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn preview_dashcam_download(
+    ApiPath(id, route): ApiPath,
+    Extension(source): Extension<Option<Dashcam>>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(source) = source else {
+        return unavailable(id);
+    };
+    #[cfg(unix)]
+    return super::settings::respond(id, download::preview(source, route, query).await);
+    #[cfg(not(unix))]
+    {
+        let _ = (source, route, query);
+        unavailable(id)
+    }
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_DOWNLOAD,
+    params(("route" = String, Path), ("revision" = String, Query),
+        ("all" = bool, Query, description = "Select all except ids when true"),
+        ("ids" = Option<String>, Query, description = "Comma-separated exact segment suffixes"),
+        ("stamp" = String, Query), ("kinds" = String, Query, description = "Comma-separated file kinds from the preview")), responses(
+    (status = 200, description = "One original file or an uncompressed archive of selected files", content((inline(Binary) = "application/octet-stream"),(inline(Binary) = "application/x-tar"))),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn download_dashcam(
+    ApiPath(id, route): ApiPath,
+    Extension(source): Extension<Option<Dashcam>>,
+    RawQuery(query): RawQuery,
+    method: Method,
+) -> Response {
+    let Some(source) = source else {
+        return unavailable(id);
+    };
+    #[cfg(unix)]
+    return download::attachment(source, route, query, method == Method::HEAD)
+        .await
+        .unwrap_or_else(|code| super::settings::request_error(id, code));
+    #[cfg(not(unix))]
+    {
+        let _ = (source, route, query, method);
+        unavailable(id)
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_SOURCES,

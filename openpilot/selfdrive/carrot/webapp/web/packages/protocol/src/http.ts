@@ -31,13 +31,15 @@ export class HttpError extends Error {
   }
 }
 
-function endpoint(route: keyof paths, params?: Record<string, string | number>) {
+function endpoint(route: keyof paths, params?: RequestOptions['path'], query?: RequestOptions['query']) {
   const path = route.replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = params?.[key];
     if (value == null || value === '' || value === '.' || value === '..') throw new HttpError('invalid');
     return encodeURIComponent(value);
   });
-  return new URL(path, location.origin);
+  const url = new URL(path, location.origin);
+  for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, String(value));
+  return url;
 }
 
 export function dashcamFrameUrl(segment: string, kind: 'thumbnail' | 'preview') {
@@ -109,8 +111,7 @@ type Decoder<T> = (response: Response, mime: string | undefined, signal: AbortSi
 
 async function request<T>(method: Method, route: keyof paths, options: RequestOptions,
   decode: Decoder<T>) {
-  const url = endpoint(route, options.path);
-  for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, String(value));
+  const url = endpoint(route, options.path, options.query);
   return exchange(method, url, options, async (response, mime, signal) => {
     await checkResponse(response, mime, options.expectedStatus ?? 200, signal);
     signal.throwIfAborted();
@@ -165,6 +166,14 @@ const fileRoute = '/api/v1/logs/segments/{segment}/sources/{kind}';
 type FilePath = paths[typeof fileRoute]['get']['parameters']['path'];
 type DashcamFile = components['schemas']['DashcamFile'];
 
+const downloadRoute = '/api/v1/logs/routes/{route}/download';
+type DownloadQuery = paths[typeof downloadRoute]['get']['parameters']['query'];
+
+/** Let the browser stream the attachment to disk, outside the JSON request lifetime. */
+export function dashcamDownloadUrl(route: string, query: DownloadQuery) {
+  return endpoint(downloadRoute, { route }, query).href;
+}
+
 export function dashcamFileUrl(segment: string, kind: FilePath['kind']) {
   return endpoint(fileRoute, { segment, kind }).href;
 }
@@ -181,7 +190,7 @@ export function readDashcamFile<T>(segment: string, file: DashcamFile, consume: 
 }
 
 type BinaryRoute = {
-  [P in keyof paths]: paths[P]['get'] extends { responses: { 206: unknown } } ? never :
+  [P in keyof paths]: P extends typeof fileRoute | typeof downloadRoute ? never :
     paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
 }[keyof paths];
 const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };

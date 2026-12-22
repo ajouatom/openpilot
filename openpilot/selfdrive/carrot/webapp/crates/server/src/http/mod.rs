@@ -100,9 +100,12 @@ async fn capabilities(
                     .is_some(),
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
-                DASHCAM_ROUTES | DASHCAM_SEGMENTS | DASHCAM_SOURCES | DASHCAM_FILE => {
-                    logs.is_some()
-                }
+                DASHCAM_ROUTES
+                | DASHCAM_SEGMENTS
+                | DASHCAM_SOURCES
+                | DASHCAM_FILE
+                | DASHCAM_DOWNLOAD_PREVIEW
+                | DASHCAM_DOWNLOAD => logs.is_some(),
                 DASHCAM_RECENT => logs.as_ref().is_some_and(|source| {
                     source.recent_enabled(*name == stringify!(mark_dashcam_recent))
                 }),
@@ -253,6 +256,8 @@ routes!(
     get DASHCAM_SEGMENTS => read_dashcam_segments: Read,
     get DASHCAM_SOURCES => read_dashcam_sources: Read,
     get DASHCAM_FILE => read_dashcam_file: Read,
+    get DASHCAM_DOWNLOAD_PREVIEW => preview_dashcam_download: Read,
+    get DASHCAM_DOWNLOAD => download_dashcam: Read,
     get DASHCAM_RECENT => read_dashcam_recent: Read,
     patch DASHCAM_RECENT => mark_dashcam_recent: Maintenance,
     get DASHCAM_THUMBNAIL => dashcam_thumbnail: Read,

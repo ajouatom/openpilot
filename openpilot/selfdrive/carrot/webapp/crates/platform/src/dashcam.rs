@@ -1,11 +1,13 @@
 //! Read-only logger catalog. Only validated single components are opened
 //! relative to pinned directories, including when returning recording handles.
+mod download;
 mod index;
 mod sources;
 #[cfg(test)]
 mod tests;
 
 use crate::Directory;
+pub use download::{DownloadFile, DownloadPlan};
 use index::{Index, Name};
 pub use index::{segment_index, valid_segment};
 use rustix::fs::{AtFlags, Dir, FileType, statat};
