@@ -628,8 +628,10 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
     } else {
         f64::INFINITY
     };
-    let relevant =
-        point.v_rel >= 0.5 || point.d_rel <= 15. || closing_time <= 5. || strong_consistent;
+    let relevant = point.v_rel >= 0.5
+        || point.d_rel <= 15.
+        || closing_time <= CONTROL_MAX_CLOSING_TIME_S
+        || strong_consistent;
     let control = confirmed
         && relevant
         && (!point.corner()

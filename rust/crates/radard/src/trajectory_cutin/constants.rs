@@ -46,6 +46,10 @@ pub const PAIRED_PARALLEL_MAX_REPORTED_INWARD_MPS: f64 = 0.2;
 pub const CUTIN_CONFIRMATION_S: f64 = 0.1;
 pub const CUTIN_CURRENT_OVERLAP_CONFIRMATION_S: f64 = 0.05;
 pub const CUTIN_HOLD_S: f64 = 0.55;
+/// Beyond 15 m an entrant controls once it is this close in time. At 5 s the
+/// 65 km/h merge of route 6b 875.8 s (17 m, 6.75 s away) waited 0.56 s; 7 to
+/// 10 s give the same result on the replayed 27 h.
+pub const CONTROL_MAX_CLOSING_TIME_S: f64 = 8.0;
 pub const RISK_CONFIRMATION_S: f64 = 0.15;
 pub const RISK_HOLD_S: f64 = 0.25;
 pub const MIN_INWARD_PROGRESS_M: f64 = 0.2;

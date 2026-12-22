@@ -2,6 +2,8 @@ pub mod constants;
 pub mod history;
 mod policy;
 mod support;
+#[cfg(test)]
+mod tests;
 mod update;
 
 use crate::{
