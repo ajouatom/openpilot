@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { playbackFixture } from './recording-browser.mjs';
 import { checkDownloads, checkExcluded, servePreview } from './download-browser.mjs';
+import { checkRecordings, recordingFeatures } from './recordings-browser.mjs';
 import { checkUploads } from './upload-browser.mjs';
 import { checkTrip } from './trip-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
@@ -25,7 +26,7 @@ export async function checkDashcam(page, base) {
   const api = base + '/api/v1/logs/';
   const features = async route => {
     const data = await (await route.fetch()).json();
-    data.supported_features = ['capabilities', 'read_dashcam_routes', 'read_dashcam_segments',
+    data.supported_features = ['capabilities', ...recordingFeatures, 'read_dashcam_routes', 'read_dashcam_segments',
       'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
       'preview_dashcam_download', 'download_dashcam',
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'];
@@ -77,7 +78,12 @@ export async function checkDashcam(page, base) {
     const tile = index => card.locator('[data-segment="' + id(index) + '"]');
     const check = index => tile(index).getByRole('checkbox');
     const marked = index => card.locator('[data-mark="' + id(index) + '"] button[aria-pressed=true]');
+    await checkRecordings(page, base);
     await page.goto(base + '/logs');
+    const heading = logs.locator('h1');
+    await heading.waitFor();
+    assert.ok(await heading.evaluate(el => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)) + 1),
+      'Logs title wraps when tools and the recording switcher are available');
     await card.locator('button.logs-card__toggle').press('Enter');
     await marked(2).waitFor();
     await check(0).press('Space');
@@ -126,7 +132,8 @@ export async function checkDashcam(page, base) {
     assert.ok(await check(42).isChecked(), 'select all includes unloaded segments after reverse sort');
     assert.deepEqual(pages.filter(([order]) => order), [['asc', 0], ['asc', 20], ['desc', 0]]);
     await checkExcluded(page, card, check, trip.route);
-    await logs.locator('[data-action=refresh] button').click();
+    await logs.locator('.logs-tools .cw-action-menu__trigger').click();
+    await page.getByRole('menuitem', { name: /^(주행 목록 새로고침|Refresh drives|刷新行程列表)$/ }).click();
     await card.locator('button.logs-card__toggle').click();
     await tile(42).waitFor();
     assert.ok(await check(42).isChecked(), 'refresh preserves checks for a trip with the same revision');

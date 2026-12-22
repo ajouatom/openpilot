@@ -3,15 +3,14 @@ mod archive;
 #[cfg(unix)]
 mod download;
 
-use super::{ApiPath, Dashcam, RequestId, failure, invalid_json};
+use super::{ApiPath, Dashcam, LogSources, RequestId, failure, invalid_json};
 use axum::{
     Extension, Json,
     extract::{RawQuery, rejection::JsonRejection},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
-#[cfg(target_os = "linux")]
-use axum::{http::header, response::IntoResponse};
+
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
@@ -32,13 +31,13 @@ pub(super) const DASHCAM_RECENT: &str = "/api/v1/logs/recent";
 pub(super) const DASHCAM_THUMBNAIL: &str = "/api/v1/logs/thumbnail/{segment}";
 pub(super) const DASHCAM_PREVIEW: &str = "/api/v1/logs/preview/{segment}";
 
-fn unavailable(id: RequestId) -> Response {
+pub(super) fn unavailable(id: RequestId) -> Response {
     failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
 }
 
 // Only ASCII integers and two literal sort orders. Do not silently reinterpret
 // a duplicate or malformed cursor as a request for the first page.
-fn page(query: Option<String>, segments: bool) -> Option<(usize, usize, bool)> {
+pub(super) fn page(query: Option<String>, segments: bool) -> Option<(usize, usize, bool)> {
     let (mut offset, mut limit, mut descending) = (None, None, None);
     for field in query
         .as_deref()
@@ -81,7 +80,9 @@ fn page(query: Option<String>, segments: bool) -> Option<(usize, usize, bool)> {
 )))]
 pub(super) async fn read_dashcam_routes(
     Extension(id): Extension<RequestId>,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let Some(source) = source else {
@@ -107,7 +108,9 @@ pub(super) async fn read_dashcam_routes(
 )))]
 pub(super) async fn read_dashcam_segments(
     ApiPath(id, route): ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let Some(source) = source else {
@@ -131,7 +134,9 @@ pub(super) async fn read_dashcam_segments(
 )))]
 pub(super) async fn read_dashcam_recent(
     Extension(id): Extension<RequestId>,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
 ) -> Response {
     let Some(source) = source else {
         return unavailable(id);
@@ -151,7 +156,9 @@ pub(super) async fn read_dashcam_recent(
 )))]
 pub(super) async fn mark_dashcam_recent(
     Extension(id): Extension<RequestId>,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     body: Result<Json<DashcamRecent>, JsonRejection>,
 ) -> Response {
     let Some(source) = source else {
@@ -173,24 +180,28 @@ pub(super) async fn mark_dashcam_recent(
 #[cfg(any(feature = "openapi", target_os = "linux"))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "openapi", schema(value_type = String, format = Binary))]
-struct Binary(axum::body::Bytes);
+pub(super) struct Binary(pub(super) axum::body::Bytes);
 
-async fn image(ApiPath(id, segment): ApiPath, source: Option<Dashcam>, preview: bool) -> Response {
-    let Some(source) = source else {
+async fn image(ApiPath(id, segment): ApiPath, logs: LogSources, preview: bool) -> Response {
+    let Some(source) = logs.dashcam.as_ref() else {
         return unavailable(id);
     };
     #[cfg(target_os = "linux")]
     {
-        let mime = if preview { "image/gif" } else { "image/jpeg" };
-        match source.image(segment, preview).await.map(Binary) {
-            Ok(Binary(bytes)) => (
-                [
-                    (header::CONTENT_TYPE, mime),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                ],
-                bytes,
-            )
-                .into_response(),
+        use crate::dashcam::media::Format;
+        if !logs.media_enabled() {
+            return unavailable(id);
+        }
+        match source.video(segment).await {
+            Ok(video) => {
+                logs.render(
+                    id,
+                    video.file,
+                    if video.mp4 { Format::Mov } else { Format::Ts },
+                    preview,
+                )
+                .await
+            }
             Err(code) => super::settings::request_error(id, code),
         }
     }
@@ -208,7 +219,7 @@ async fn image(ApiPath(id, segment): ApiPath, source: Option<Dashcam>, preview: 
 )))]
 pub(super) async fn dashcam_thumbnail(
     path: ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(source): Extension<LogSources>,
 ) -> Response {
     image(path, source, false).await
 }
@@ -220,7 +231,7 @@ pub(super) async fn dashcam_thumbnail(
 )))]
 pub(super) async fn dashcam_preview(
     path: ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(source): Extension<LogSources>,
 ) -> Response {
     image(path, source, true).await
 }
@@ -234,7 +245,9 @@ pub(super) async fn dashcam_preview(
 )))]
 pub(super) async fn preview_dashcam_download(
     ApiPath(id, route): ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let Some(source) = source else {
@@ -259,7 +272,9 @@ pub(super) async fn preview_dashcam_download(
 )))]
 pub(super) async fn download_dashcam(
     ApiPath(id, route): ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     RawQuery(query): RawQuery,
     method: Method,
 ) -> Response {
@@ -284,7 +299,9 @@ pub(super) async fn download_dashcam(
 )))]
 pub(super) async fn read_dashcam_sources(
     ApiPath(id, segment): ApiPath,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
 ) -> Response {
     let Some(source) = source else {
         return unavailable(id);
@@ -308,7 +325,9 @@ pub(super) async fn read_dashcam_sources(
 )))]
 pub(super) async fn read_dashcam_file(
     ApiPath(id, (segment, kind)): ApiPath<(String, DashcamKind)>,
-    Extension(source): Extension<Option<Dashcam>>,
+    Extension(LogSources {
+        dashcam: source, ..
+    }): Extension<LogSources>,
     method: Method,
     headers: HeaderMap,
 ) -> Response {

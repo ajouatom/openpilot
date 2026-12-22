@@ -65,6 +65,8 @@ async function exercise(cwd, port, signal) {
     // Standalone preflight has no device storage configured.
     const detached = ['read_dashcam_routes', 'read_dashcam_segments', 'read_dashcam_recent', 'mark_dashcam_recent',
       'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
+      'read_screen_recordings', 'read_screen_recording_info', 'screen_recording_thumbnail',
+      'play_screen_recording', 'download_screen_recording', 'delete_screen_recording',
       'preview_dashcam_download', 'download_dashcam',
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload',
       'read_upload_target', 'update_upload_target', 'test_upload_target',

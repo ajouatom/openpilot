@@ -1,6 +1,7 @@
 import type { Locale } from '@/shared/lib/shell-copy';
 
 const ko = {
+  tools: '로그 도구', filter: '기록 종류', refreshRecordings: '녹화 목록 새로고침', recordings: (n: number) => `녹화 ${n}개`,
   routes: (n: number) => `주행 ${n}건`,
   segments: (n: number) => `구간 ${n}개`,
   segment: (n: number) => `구간 ${n}`,
@@ -22,6 +23,7 @@ const ko = {
 export type Labels = typeof ko;
 
 const en: Labels = {
+  tools: 'Log tools', filter: 'Log type', refreshRecordings: 'Refresh screen recordings', recordings: (n: number) => `${n} recording${n === 1 ? "" : "s"}`,
   routes: n => n === 1 ? '1 drive' : `${n} drives`,
   segments: n => n === 1 ? '1 segment' : `${n} segments`,
   segment: n => `Segment ${n}`, selected: n => `${n} selected`,
@@ -40,6 +42,7 @@ const en: Labels = {
 };
 
 const zh: Labels = {
+  tools: '日志工具', filter: '记录类型', refreshRecordings: '刷新录制列表', recordings: (n: number) => `${n} 个录制视频`,
   routes: n => `${n} 次行程`, segments: n => `${n} 个片段`, segment: n => `片段 ${n}`,
   selected: n => `已选 ${n} 个`,
   options: '日志设置', refresh: '刷新行程列表', unsupported: '此设备不支持查看行车记录。',

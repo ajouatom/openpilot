@@ -1,6 +1,7 @@
 //! The host supplies the recording tree independently of the writable web state.
 #[cfg(target_os = "linux")]
-mod media;
+pub(crate) mod media;
+pub(crate) mod recordings;
 #[cfg(unix)]
 mod sources;
 
@@ -25,20 +26,11 @@ pub struct Dashcam {
     catalog: Arc<Mutex<Catalog>>,
     state: Option<PathBuf>,
     writable: bool,
-    #[cfg(target_os = "linux")]
-    media: Option<Arc<media::Media>>,
 }
 
 impl Dashcam {
     pub(crate) fn recent_enabled(&self, write: bool) -> bool {
         self.state.is_some() && (!write || self.writable)
-    }
-
-    pub(crate) fn media_enabled(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        return self.media.is_some();
-        #[cfg(not(target_os = "linux"))]
-        false
     }
 }
 
@@ -49,20 +41,12 @@ impl Dashcam {
             catalog: Arc::new(Mutex::new(Catalog::new(realdata))),
             state: None,
             writable: false,
-            #[cfg(target_os = "linux")]
-            media: None,
         }
     }
 
     pub fn with_recent(mut self, data_root: PathBuf, writable: bool) -> Self {
         self.state = Some(data_root);
         self.writable = writable;
-        self
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn with_ffmpeg(mut self, executable: PathBuf) -> Self {
-        self.media = Some(Arc::new(media::Media::new(executable)));
         self
     }
 
@@ -180,19 +164,10 @@ impl Dashcam {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) async fn image(
+    pub(crate) async fn video(
         &self,
         segment: String,
-        preview: bool,
-    ) -> Result<axum::body::Bytes, ErrorCode> {
-        let media = self.media.as_ref().ok_or(ErrorCode::Unavailable)?;
-        let video = self.lookup(move |catalog| catalog.video(&segment)).await?;
-        media
-            .render(video.file, video.mp4, preview)
-            .await
-            .map_err(|err| match err {
-                media::Error::Missing => ErrorCode::NotFound,
-                media::Error::Busy | media::Error::Unavailable => ErrorCode::Unavailable,
-            })
+    ) -> Result<carrot_platform::dashcam::Video, ErrorCode> {
+        self.lookup(move |catalog| catalog.video(&segment)).await
     }
 }

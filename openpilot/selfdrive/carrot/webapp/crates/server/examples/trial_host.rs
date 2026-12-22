@@ -75,15 +75,26 @@ async fn main() -> std::io::Result<()> {
             .parse::<u16>()
             .ok()
     };
-    let dashcam = root.join("realdata").is_dir().then(|| {
-        let catalog = Dashcam::new(root.join("realdata")).with_recent(root.join("data"), full);
-        #[cfg(target_os = "linux")]
-        if full && let Ok(path) = std::fs::read_to_string(root.join("ffmpeg")) {
-            return catalog.with_ffmpeg(path.trim().into());
-        }
-        catalog
-    });
+    let dashcam = root
+        .join("realdata")
+        .is_dir()
+        .then(|| Dashcam::new(root.join("realdata")).with_recent(root.join("data"), full));
+    let folders = vec![root.join("videos"), root.join("Movies")];
+    let recordings = folders
+        .iter()
+        .any(|path| path.is_dir())
+        .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
     let sources = HostSources {
+        #[cfg(target_os = "linux")]
+        ffmpeg: if full || recordings.is_some() {
+            std::fs::read_to_string(root.join("ffmpeg"))
+                .ok()
+                .map(|path| path.trim().into())
+        } else {
+            None
+        },
+        recordings,
+        delete_recordings: full,
         dashcam,
         uploads: full.then(|| carrot_web::http::UploadConfig::loopback(port("upload-notice-port"))),
         vision,

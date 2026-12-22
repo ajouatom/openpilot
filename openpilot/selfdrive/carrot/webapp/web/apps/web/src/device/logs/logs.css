@@ -23,9 +23,29 @@
     gap: var(--cw-space-1);
   }
 
+  .device-logs .cw-page-head__title {
+    overflow-wrap: normal;
+  }
+
   .device-logs__actions {
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: var(--cw-space-1);
+  }
+
+  @container device-logs (width < 30rem) {
+    .device-logs .cw-page-head,
+    .device-logs__actions {
+      gap: var(--cw-space-1);
+    }
+
+    .device-logs .cw-page-head__meta {
+      position: absolute;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
   .device-logs__status {

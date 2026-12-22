@@ -17,6 +17,28 @@ pub(crate) enum Error {
     Unavailable,
 }
 
+/// Force a known demuxer so a mislabeled playlist cannot open other files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Mov,
+    Ts,
+    Matroska,
+    Avi,
+    Hevc,
+}
+
+impl Format {
+    fn demuxer(self) -> &'static str {
+        match self {
+            Self::Mov => "mov",
+            Self::Ts => "mpegts",
+            Self::Matroska => "matroska",
+            Self::Avi => "avi",
+            Self::Hevc => "hevc",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     device: u64,
@@ -24,12 +46,12 @@ struct Key {
     size: u64,
     modified: (i64, i64),
     changed: (i64, i64),
-    mp4: bool,
+    format: Format,
     preview: bool,
 }
 
 impl Key {
-    fn read(file: &File, mp4: bool, preview: bool) -> Result<Self, Error> {
+    fn read(file: &File, format: Format, preview: bool) -> Result<Self, Error> {
         let meta = file.metadata().map_err(|_| Error::Unavailable)?;
         if !meta.is_file() || meta.len() == 0 || meta.nlink() == 0 {
             return Err(Error::Missing);
@@ -40,7 +62,7 @@ impl Key {
             size: meta.len(),
             modified: (meta.mtime(), meta.mtime_nsec()),
             changed: (meta.ctime(), meta.ctime_nsec()),
-            mp4,
+            format,
             preview,
         })
     }
@@ -87,10 +109,10 @@ impl Media {
     pub(crate) async fn render(
         &self,
         file: File,
-        mp4: bool,
+        format: Format,
         preview: bool,
     ) -> Result<Bytes, Error> {
-        let key = Key::read(&file, mp4, preview)?;
+        let key = Key::read(&file, format, preview)?;
         if let Some(bytes) = self.cached(key) {
             return Ok(bytes);
         }
@@ -102,7 +124,7 @@ impl Media {
             .map_err(|_| Error::Busy)?
             .map_err(|_| Error::Unavailable)?;
         drop(waiting);
-        if key != Key::read(&file, mp4, preview)? {
+        if key != Key::read(&file, format, preview)? {
             return Err(Error::Missing);
         }
         if let Some(bytes) = self.cached(key) {
@@ -123,7 +145,7 @@ impl Media {
         if bytes.is_empty() {
             return Err(Error::Unavailable);
         }
-        if key != Key::read(&file, mp4, preview)? {
+        if key != Key::read(&file, format, preview)? {
             return Err(Error::Missing);
         }
         self.remember(key, bytes.clone());
@@ -144,10 +166,9 @@ impl Media {
             .args(["-max_alloc", "67108864", "-max_pixels", "8388608"])
             .args(["-filter_threads", "1", "-threads", "1"])
             .args(["-protocol_whitelist", "file"]);
-        if key.mp4 {
-            command.args(["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"]);
-        } else {
-            command.args(["-f", "mpegts"]);
+        command.args(["-f", key.format.demuxer()]);
+        if key.format == Format::Mov {
+            command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
         }
         command
             .args(["-i", "/proc/self/fd/0", "-map", "0:v:0", "-ss", start])
@@ -212,7 +233,7 @@ mod tests {
     async fn cache_hits_bypass_load_but_other_formats_and_revisions_wait() {
         let media = Media::new(PathBuf::new());
         let file = File::open(std::env::current_exe().unwrap()).unwrap();
-        let key = Key::read(&file, true, false).unwrap();
+        let key = Key::read(&file, Format::Mov, false).unwrap();
         let bytes = Bytes::from_static(b"cached");
         media.remember(key, bytes.clone());
         let mut changed = key;
@@ -221,21 +242,28 @@ mod tests {
 
         let _occupied = media.workers.acquire_many(2).await.unwrap();
         assert_eq!(
-            media.render(file.try_clone().unwrap(), true, false).await,
+            media
+                .render(file.try_clone().unwrap(), Format::Mov, false)
+                .await,
             Ok(bytes)
         );
         assert_eq!(
-            media.render(file.try_clone().unwrap(), true, true).await,
+            media
+                .render(file.try_clone().unwrap(), Format::Mov, true)
+                .await,
             Err(Error::Busy)
         );
-        assert_eq!(media.render(file, false, false).await, Err(Error::Busy));
+        assert_eq!(
+            media.render(file, Format::Ts, false).await,
+            Err(Error::Busy)
+        );
     }
 
     #[test]
     fn full_previews_evict_older_results_by_byte_budget() {
         let media = Media::new(PathBuf::new());
         let file = File::open(std::env::current_exe().unwrap()).unwrap();
-        let first = Key::read(&file, false, true).unwrap();
+        let first = Key::read(&file, Format::Ts, true).unwrap();
         let bytes = Bytes::from(vec![0; GIF_LIMIT]);
         let mut key = first;
         for offset in 0..=CACHE_BYTES / GIF_LIMIT {

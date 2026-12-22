@@ -133,10 +133,12 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const dashcam = createMemo(() => {
     if (route().path !== '/logs') return;
     const params = new URLSearchParams(route().href.split('?')[1]);
-    if (params.has('video') || params.get('filter') === 'screen') return;
+    if (params.has('video')) return;
     const features = settings.capabilities();
-    if (features && supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments'))
-      return features;
+    if (!features) return;
+    if (supportsFeature(features, 'read_screen_recordings')) return features;
+    if (params.get('filter') !== 'screen' && supportsFeature(features, 'read_dashcam_routes')
+      && supportsFeature(features, 'read_dashcam_segments')) return features;
   });
   const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
@@ -270,7 +272,10 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
           <Show keyed when={dashcam()}>{features =>
-            <LogsView title={title()} locale={locale()} features={features} source={preferences} parent={parent()}
+            <LogsView title={t(topMenu(route()).labelKey)} locale={locale()} features={features} source={preferences}
+              parent={nav.fromNotification() ? origin() : undefined}
+              screen={new URLSearchParams(route().href.split('?')[1]).get('filter') === 'screen'}
+              switchTab={screen => nav.navigate(screen ? '/logs?filter=screen' : '/logs', true)}
               sort={new URLSearchParams(route().href.split('?')[1]).get('sort')} />
           }</Show>
           <Show when={driving()}>

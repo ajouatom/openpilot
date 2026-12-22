@@ -107,3 +107,40 @@ pub struct DashcamSources {
     /// Only nonempty files available in this segment. A video need not have a log.
     pub files: Vec<DashcamFile>,
 }
+
+/// The id names a particular revision of a file, not a path.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScreenRecording {
+    pub id: String,
+    pub name: String,
+    pub ext: String,
+    pub modified: u64,
+    pub size: u64,
+    /// The writer is active or hasn't finished the movie yet.
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScreenRecordings {
+    pub revision: String,
+    pub total: usize,
+    pub items: Vec<ScreenRecording>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScreenRecordingInfo {
+    pub recording: ScreenRecording,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+}

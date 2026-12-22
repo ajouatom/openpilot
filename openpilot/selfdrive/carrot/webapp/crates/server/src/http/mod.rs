@@ -9,6 +9,9 @@ mod job_routes;
 mod models;
 mod navi;
 mod preferences;
+mod recordings;
+use crate::dashcam::recordings::RecordingLibrary;
+use recordings::*;
 mod settings;
 mod static_files;
 mod stream;
@@ -88,7 +91,7 @@ async fn capabilities(
     Extension(jobs): Extension<JobStore>,
     Extension(drive): Extension<Option<DriveRelay>>,
     Extension(camera): Extension<Option<Camera>>,
-    Extension(logs): Extension<Option<Dashcam>>,
+    Extension(logs): Extension<LogSources>,
     Extension(navi): Extension<Option<NaviHub>>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
@@ -114,13 +117,21 @@ async fn capabilities(
                 | DASHCAM_SOURCES
                 | DASHCAM_FILE
                 | DASHCAM_DOWNLOAD_PREVIEW
-                | DASHCAM_DOWNLOAD => logs.is_some(),
-                DASHCAM_RECENT => logs.as_ref().is_some_and(|source| {
+                | DASHCAM_DOWNLOAD => logs.dashcam.is_some(),
+                DASHCAM_RECENT => logs.dashcam.as_ref().is_some_and(|source| {
                     source.recent_enabled(*name == stringify!(mark_dashcam_recent))
                 }),
                 DASHCAM_THUMBNAIL | DASHCAM_PREVIEW => {
-                    logs.as_ref().is_some_and(Dashcam::media_enabled)
+                    logs.dashcam.is_some() && logs.media_enabled()
                 }
+                RECORDINGS | RECORDING_INFO | RECORDING_VIDEO | RECORDING_DOWNLOAD => {
+                    logs.recordings.is_some()
+                }
+                RECORDING_THUMBNAIL => logs.recordings.is_some() && logs.media_enabled(),
+                RECORDING_DELETE => logs
+                    .recordings
+                    .as_ref()
+                    .is_some_and(|library| library.writable),
                 CAMERA_TEST | CAMERA_REPORT => camera.is_some(),
                 CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
@@ -280,6 +291,12 @@ routes!(
     patch DASHCAM_RECENT => mark_dashcam_recent: Maintenance,
     get DASHCAM_THUMBNAIL => dashcam_thumbnail: Read,
     get DASHCAM_PREVIEW => dashcam_preview: Read,
+    get RECORDINGS => read_screen_recordings: Read,
+    get RECORDING_INFO => read_screen_recording_info: Read,
+    get RECORDING_THUMBNAIL => screen_recording_thumbnail: Read,
+    get RECORDING_VIDEO => play_screen_recording: Read,
+    get RECORDING_DOWNLOAD => download_screen_recording: Read,
+    delete RECORDING_DELETE => delete_screen_recording: Maintenance,
     patch RECORDING => request_recording: Maintenance,
     get SOUND_CONFIG => read_sound_config: Read,
     get SOUND_ASSET => read_sound_asset: Read,
@@ -386,6 +403,10 @@ pub struct HostSources {
     /// Optional host-owned Vision report destination.
     pub reports: Option<ReportTarget>,
     pub dashcam: Option<Dashcam>,
+    pub recordings: Option<carrot_platform::dashcam::recordings::Recordings>,
+    pub delete_recordings: bool,
+    #[cfg(target_os = "linux")]
+    pub ffmpeg: Option<std::path::PathBuf>,
     /// Explicit host opt-in. A recording catalog alone cannot send data.
     pub uploads: Option<UploadConfig>,
     pub navi: Option<NaviHub>,
@@ -463,7 +484,16 @@ pub fn router_with_maintenance(
                 vision: sources.vision,
                 drive: sources.drive,
                 reports: sources.reports,
-                dashcam: sources.dashcam,
+                logs: LogSources {
+                    dashcam: sources.dashcam,
+                    recordings: sources
+                        .recordings
+                        .map(|catalog| RecordingLibrary::new(catalog, sources.delete_recordings)),
+                    #[cfg(target_os = "linux")]
+                    media: sources
+                        .ffmpeg
+                        .map(|path| std::sync::Arc::new(crate::dashcam::media::Media::new(path))),
+                },
                 navi: sources.navi,
             },
         ),
@@ -476,7 +506,7 @@ struct VideoSources {
     vision: Option<VisionRelay>,
     drive: Option<DriveRelay>,
     reports: Option<ReportTarget>,
-    dashcam: Option<Dashcam>,
+    logs: LogSources,
     navi: Option<NaviHub>,
 }
 
@@ -506,7 +536,7 @@ fn assemble(
         .layer(Extension(source))
         .layer(Extension(video.drive))
         .layer(Extension(camera))
-        .layer(Extension(video.dashcam))
+        .layer(Extension(video.logs))
         .layer(Extension(video.navi))
         .layer(Extension(Streams::new(telemetry)))
         .layer(Extension(jobs))

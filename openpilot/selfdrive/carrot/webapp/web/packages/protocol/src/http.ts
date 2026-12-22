@@ -42,6 +42,10 @@ function endpoint(route: keyof paths, params?: RequestOptions['path'], query?: R
   return url;
 }
 
+export function recordingUrl(id: string, kind: 'thumbnail' | 'video' | 'download') {
+  return endpoint(`/api/v1/logs/recordings/{id}/${kind}`, { id }).href;
+}
+
 export function dashcamFrameUrl(segment: string, kind: 'thumbnail' | 'preview') {
   const route = kind === 'preview' ? '/api/v1/logs/preview/{segment}' : '/api/v1/logs/thumbnail/{segment}';
   return endpoint(route, { segment }).href;
@@ -190,12 +194,14 @@ export function readDashcamFile<T>(segment: string, file: DashcamFile, consume: 
 }
 
 type BinaryRoute = {
-  [P in keyof paths]: P extends typeof fileRoute | typeof downloadRoute ? never :
+  [P in keyof paths]: P extends typeof fileRoute | typeof downloadRoute | `/api/v1/logs/recordings/{id}/${'video' | 'download'}` ? never :
     paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
 }[keyof paths];
 const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };
+const jpeg = { mime: 'image/jpeg' as const, signature: [255, 216, 255], maxBytes: 512 * 1024 };
 const downloads = {
-  '/api/v1/logs/thumbnail/{segment}': { mime: 'image/jpeg', signature: [255, 216, 255], maxBytes: 512 * 1024 },
+  '/api/v1/logs/thumbnail/{segment}': jpeg,
+  '/api/v1/logs/recordings/{id}/thumbnail': jpeg,
   '/api/v1/logs/preview/{segment}': { mime: 'image/gif', signature: [71, 73, 70, 56], maxBytes: 2 * 1024 * 1024 },
   '/api/v1/drive/sound/{asset}': { mime: 'audio/wav', signature: [82, 73, 70, 70], maxBytes: 1024 * 1024 },
   '/api/v1/device/guide/{page}': { ...png, maxBytes: 4 * 1024 * 1024 },

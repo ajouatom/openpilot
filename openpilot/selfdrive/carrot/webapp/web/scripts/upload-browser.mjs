@@ -110,7 +110,8 @@ export async function checkUploads(page, api, card, check, route) {
     await close();
     await check(2).press('Space');
 
-    await page.locator('button.device-logs__recent').click();
+    await page.locator('.logs-tools .cw-action-menu__trigger').click();
+    await page.getByRole('menuitem', { name: /^(최근 구간 전송|Send recent segments|发送最近的片段)$/ }).click();
     await summary.waitFor();
     assert.deepEqual(previews[2], { recent: 2, include_all: false });
     await dialog.locator('.log-send__recent').getByRole('button', { name: '5', exact: true }).click();

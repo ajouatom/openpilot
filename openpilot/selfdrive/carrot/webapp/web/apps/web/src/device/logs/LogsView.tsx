@@ -1,10 +1,10 @@
-import { createSignal, createUniqueId, For, onCleanup, onSettled, Show } from 'solid-js';
+import { createSignal, createUniqueId, For, createEffect, Show } from 'solid-js';
 import { supportsFeature, type Capabilities, type DashcamRoute, type DashcamSegment } from '@carrot/protocol';
 import type { PreferencesSource } from '@carrot/device-entry';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { PlaybackPreferences, UploadPreference } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
-import { Button, Checkbox, Dialog, IconSettings, IconDownload, IconSend, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
+import { ActionMenu, type ActionMenuItem, Button, Checkbox, Dialog, IconDownload, IconSend, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, SegmentedControl } from '@carrot/ui';
 import { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { UploadDialog } from './upload/UploadDialog';
@@ -14,6 +14,10 @@ import { downloadLabels } from './download/labels';
 import { TripDialog } from './trip/TripDialog';
 import { tripLabels } from './trip/labels';
 import { SegmentPlayer } from './replay/SegmentPlayer';
+import { labels as menus } from '../menus';
+import { PageStatus } from './PageStatus';
+import { createRecordingCatalog } from './recordings/catalog';
+import { Recordings } from './recordings/Recordings';
 import { createLogCatalog, type LogCatalog } from './catalog';
 import { createFrames, Frame, frameEvents, type Frames } from './Frame';
 import { labels, type Labels } from './labels';
@@ -24,50 +28,6 @@ type View = { catalog: LogCatalog; t: Labels; frames: Frames };
 
 function duration(item: DashcamRoute | DashcamSegment) {
   return item.start > 0 && item.end > item.start ? formatScreenDuration(item.end - item.start) : '';
-}
-
-function More(props: { label: string; load: () => void }) {
-  let anchor: HTMLDivElement | undefined;
-  let observer: IntersectionObserver | undefined;
-  onSettled(() => {
-    if (!anchor) return;
-    observer = new IntersectionObserver(entries => {
-      if (anchor?.isConnected && entries.some(entry => entry.isIntersecting)) props.load();
-    }, { rootMargin: '100px 0px' });
-    observer.observe(anchor);
-  });
-  onCleanup(() => observer?.disconnect());
-  return (
-    <div class="device-logs__status" ref={anchor}>
-      <Button size="sm" onClick={props.load}>{props.label}</Button>
-    </div>
-  );
-}
-
-function PageStatus(props: { t: Labels; kind: 'routes' | 'segments'; loading: boolean; failed: boolean;
-  empty: boolean; more: boolean; load: () => void }) {
-  const routes = props.kind === 'routes';
-  return (
-    <>
-      <Show when={props.loading}>
-        <div class="device-logs__status" role="status"><Spinner />{props.t.loading}</div>
-      </Show>
-      <Show when={!props.loading && props.failed}>
-        <div class="device-logs__status" data-error={props.kind}>
-          <span role="alert">{routes ? props.t.routeError : props.t.segmentError}</span>
-          <Button size="sm" onClick={props.load}>{props.t.retry}</Button>
-        </div>
-      </Show>
-      <Show when={!props.loading && !props.failed && props.empty}>
-        <div role="status" class="device-logs__status" data-empty={props.kind}>
-          {routes ? props.t.noRoutes : props.t.noSegments}
-        </div>
-      </Show>
-      <Show when={!props.loading && !props.failed && props.more}>
-        <More label={routes ? props.t.moreRoutes : props.t.moreSegments} load={props.load} />
-      </Show>
-    </>
-  );
 }
 
 function SegmentRow(props: View & { item: DashcamSegment }) {
@@ -174,7 +134,8 @@ function Segments(props: View & { locale: Locale }) {
         }</For>
         <Show when={catalog.loadingSegments() || catalog.segmentError() || catalog.hasMoreSegments() || !catalog.segmentTotal()}>
           <li>
-            <PageStatus kind="segments" t={props.t} loading={catalog.loadingSegments()} failed={catalog.segmentError()}
+            <PageStatus kind="segments" t={props.t} errorLabel={props.t.segmentError}
+              emptyLabel={props.t.noSegments} moreLabel={props.t.moreSegments} loading={catalog.loadingSegments()} failed={catalog.segmentError()}
               empty={!catalog.segmentTotal()} more={catalog.hasMoreSegments()} load={catalog.loadSegments} />
           </li>
         </Show>
@@ -233,29 +194,49 @@ function RouteCard(props: View & { item: DashcamRoute; locale: Locale }) {
 export function LogsView(props: {
   locale: Locale; features: Capabilities; title: string; source: PreferencesSource;
   parent?: { href: string; title: string }; sort: string | null;
+  screen: boolean; switchTab: (screen: boolean) => void;
 }) {
   const catalog = createLogCatalog(props.features, props.sort);
+  const recordings = createRecordingCatalog();
+  const hasRecordings = supportsFeature(props.features, 'read_screen_recordings');
+  const screen = () => hasRecordings && (!catalog.supported || props.screen);
+  const count = () => screen() ? recordings.total() : catalog.routeTotal();
+  const tabs = () => [
+    { value: 'dashcam', label: menus[props.locale].logsFilterDashcam },
+    { value: 'screen', label: menus[props.locale].logsFilterScreen },
+  ];
+  createEffect(screen, selected => {
+    if (selected) recordings.refresh();
+    else if (!catalog.routeTotal()) catalog.refresh();
+  });
   const frames = createFrames(props.features);
   const t = () => labels[props.locale];
   const [options, setOptions] = createSignal(false);
   const upload = supportsFeature(props.features, 'read_upload_preference');
+  const refreshing = () => screen() ? recordings.loading() : catalog.loadingRoutes() || catalog.markingRecent();
+  const refresh = () => screen() ? recordings.refresh() : catalog.refresh();
+  const commands = (): ActionMenuItem[] => {
+    const items: ActionMenuItem[] = [{ label: t().refresh, onSelect: refresh, disabled: refreshing() }];
+    if (catalog.canUpload) items.push({ label: uploadLabels[props.locale].recent, onSelect: catalog.sendRecent });
+    if (props.source.supported() || upload) items.push({ label: t().options, onSelect: () => setOptions(true) });
+    return items;
+  };
   const actions = () => (
     <div class="device-logs__actions">
-      <Show when={catalog.canUpload}>
-        <IconButton class="device-logs__recent" label={uploadLabels[props.locale].recent}
-          aria-haspopup="dialog" onClick={catalog.sendRecent}>
-          <IconSend class="cw-icon" />
-        </IconButton>
+      <Show when={!screen() && commands().length > 1} fallback={
+        <span data-action="refresh">
+          <IconButton label={screen() ? t().refreshRecordings : t().refresh} onClick={refresh} disabled={refreshing()}>
+            <IconReset class="cw-icon" />
+          </IconButton>
+        </span>
+      }>
+        <ActionMenu class="logs-tools" label={t().tools} menuLabel={t().tools} items={commands()} />
       </Show>
-      <span data-action="refresh">
-        <IconButton label={t().refresh} onClick={catalog.refresh} disabled={catalog.loadingRoutes() || catalog.markingRecent()}>
-          <IconReset class="cw-icon" />
-        </IconButton>
-      </span>
-      <Show when={props.source.supported() || upload}>
-        <IconButton label={t().options} aria-haspopup="dialog" onClick={() => setOptions(true)}>
-          <IconSettings class="cw-icon" />
-        </IconButton>
+      <Show when={catalog.supported && hasRecordings}>
+        <div data-filter="recordings">
+          <SegmentedControl ariaLabel={t().filter} options={tabs()} value={screen() ? 'screen' : 'dashcam'}
+            class="cw-page-head__control" size="sm" appearance="inset" onChange={value => props.switchTab(value === 'screen')} />
+        </div>
       </Show>
     </div>
   );
@@ -265,8 +246,8 @@ export function LogsView(props: {
         <header class="cw-page-head">
           <div class="cw-page-head__main">
             <h1 class="cw-page-head__title">{props.title}</h1>
-            <Show when={catalog.routeTotal() > 0}>
-              <span class="cw-page-head__meta">{t().routes(catalog.routeTotal())}</span>
+            <Show when={count() > 0}>
+              <span class="cw-page-head__meta">{screen() ? t().recordings(count()) : t().routes(count())}</span>
             </Show>
           </div>
           {actions()}
@@ -274,6 +255,23 @@ export function LogsView(props: {
       }>{parent =>
         <DetailHeader title={props.title} backLabel={parent().title} back={parent().href}>{actions()}</DetailHeader>
       }</Show>
+      <Show when={screen()} fallback={<DashcamList catalog={catalog} frames={frames} t={t()}
+        source={props.source} locale={props.locale} upload={upload} options={options()} closeOptions={() => setOptions(false)}
+        features={props.features} />}>
+        <Recordings catalog={recordings} features={props.features} locale={props.locale} />
+      </Show>
+    </div>
+  );
+}
+
+function DashcamList(props: View & {
+  locale: Locale; source: PreferencesSource; features: Capabilities;
+  upload: boolean; options: boolean; closeOptions: () => void;
+}) {
+  const { catalog, frames } = props;
+  const t = () => props.t;
+  return (
+    <>
       <Show keyed when={catalog.trip()}>{route =>
         <TripDialog route={route} locale={props.locale} source={props.source} close={catalog.closeTrip} />
       }</Show>
@@ -288,12 +286,12 @@ export function LogsView(props: {
       <Show keyed when={catalog.download()}>{selection =>
         <DownloadDialog selection={selection} locale={props.locale} close={catalog.closeDownload} />
       }</Show>
-      <Show when={options()}>
-        <Dialog open title={t().options} closeLabel={preferenceLabels[props.locale].close} onClose={() => setOptions(false)}>
+      <Show when={props.options}>
+        <Dialog open title={t().options} closeLabel={preferenceLabels[props.locale].close} onClose={props.closeOptions}>
           <Show when={props.source.supported()}>
             <PlaybackPreferences source={props.source} locale={props.locale} drive={false} />
           </Show>
-          <Show when={upload}><UploadPreference locale={props.locale} features={props.features} /></Show>
+          <Show when={props.upload}><UploadPreference locale={props.locale} features={props.features} /></Show>
         </Dialog>
       </Show>
       <Show when={catalog.supported} fallback={<p role="status">{t().unsupported}</p>}>
@@ -303,9 +301,10 @@ export function LogsView(props: {
             <RouteCard locale={props.locale} catalog={catalog} item={item} frames={frames} t={t()} />
           }</For>
         </ul>
-        <PageStatus kind="routes" t={t()} loading={catalog.loadingRoutes()} failed={catalog.routeError()}
+        <PageStatus kind="routes" t={t()} errorLabel={t().routeError}
+          emptyLabel={t().noRoutes} moreLabel={t().moreRoutes} loading={catalog.loadingRoutes()} failed={catalog.routeError()}
           empty={!catalog.routeTotal()} more={catalog.hasMoreRoutes()} load={catalog.loadRoutes} />
       </Show>
-    </div>
+    </>
   );
 }

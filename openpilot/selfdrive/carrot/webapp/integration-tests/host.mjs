@@ -14,6 +14,7 @@ import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
+import { verifyRecordings } from './recordings.mjs';
 import { verifyUpload } from './upload.mjs';
 import { verifyCamera } from './camera.mjs';
 import { verifyDriveTools } from './drive-tools.mjs';
@@ -239,6 +240,8 @@ try {
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   const dashcamDir = mkdtempSync(join(dir, 'dashcam-'));
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
+  const recordingsDir = mkdtempSync(join(dir, 'recordings-'));
+  await verifyRecordings(prepareHost(recordingsDir), (mode, run) => withHost(mode, run, { directory: recordingsDir }));
   const uploadDir = mkdtempSync(join(dir, 'upload-'));
   await verifyUpload(prepareHost(uploadDir), (mode, run) => withHost(mode, run, { directory: uploadDir }));
   const cameraDir = mkdtempSync(join(dir, 'camera-'));

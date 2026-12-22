@@ -2,6 +2,8 @@
 //! relative to pinned directories, including when returning recording handles.
 mod download;
 mod index;
+pub mod mp4;
+pub mod recordings;
 mod snapshot;
 mod sources;
 #[cfg(test)]

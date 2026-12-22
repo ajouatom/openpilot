@@ -9,18 +9,17 @@ import {
   type ActionMenuItem,
   Button,
   Checkbox,
-  Dialog,
   IconButton,
   IconInsights,
   IconChevronDown,
   IconCheck,
   IconClose,
   IconSend,
-  IconDisplay,
   IconDownload,
   IconPlay,
 } from '@carrot/ui';
 import { DriveRoad } from '@/widgets/drive-workspace';
+import { ScreenCard, FileInfoDialog } from '@/shared/ui/screen-card';
 import { ConfirmActionDialog } from '@/features/confirm-action';
 import {
   formatDashcamTimeRange,
@@ -42,14 +41,12 @@ import { LogSendDialog, transferMessage } from './LogSendDialog';
 import { LogDownloadDialog } from './LogDownloadDialog';
 import './logs-record-card.css';
 
-function LogFrame(props: { src?: string; kind: 'preview' | 'segment' | 'screen' }) {
+function LogFrame(props: { src?: string }) {
   const [failed, setFailed] = createSignal<string>();
   return (
     <Show
       when={props.src && props.src !== failed()}
-      fallback={props.kind === 'screen'
-        ? <IconDisplay class="cw-icon cw-icon--sm" />
-        : <DriveRoad />}
+      fallback={<DriveRoad />}
     >
       <img class="logs-frame" src={props.src} alt="" loading="lazy" decoding="async"
         onError={(event) => setFailed(event.currentTarget.getAttribute('src') ?? undefined)} />
@@ -71,32 +68,20 @@ export interface LogsScreenCardProps {
   record: LogScreenRecord;
 }
 
-function LogsFileKv(props: { info?: LogFileInfo }) {
-  const rows = () => [
-    [t('logsFileLength'), props.info ? formatScreenDuration(props.info.durationSeconds) : '—'],
+function fileRows(info?: LogFileInfo) {
+  return [
+    [t('logsFileLength'), info ? formatScreenDuration(info.durationSeconds) : '—'],
     [
       t('logsFileResolution'),
-      props.info ? `${props.info.width} × ${props.info.height}` : '—',
+      info ? `${info.width} × ${info.height}` : '—',
     ],
-    [t('logsFileFps'), props.info ? String(props.info.fps) : '—'],
-    [t('logsFileFrames'), props.info ? String(props.info.frameCount) : '—'],
-    [t('logsFileSize'), props.info ? formatLogBytes(props.info.sizeBytes) : '—'],
-    [t('logsFileCodec'), props.info?.codec ?? '—'],
-    [t('logsFileFormat'), props.info ? props.info.ext.toUpperCase() : '—'],
-    [t('logsFileRecorded'), props.info?.startLabel ?? '—'],
+    [t('logsFileFps'), info ? String(info.fps) : '—'],
+    [t('logsFileFrames'), info ? String(info.frameCount) : '—'],
+    [t('logsFileSize'), info ? formatLogBytes(info.sizeBytes) : '—'],
+    [t('logsFileCodec'), info?.codec ?? '—'],
+    [t('logsFileFormat'), info ? info.ext.toUpperCase() : '—'],
+    [t('logsFileRecorded'), info?.startLabel ?? '—'],
   ];
-  return (
-    <dl class="logs-kv">
-      <For each={rows()}>
-        {([label, value]) => (
-          <div class="logs-kv__row">
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        )}
-      </For>
-    </dl>
-  );
 }
 
 /**
@@ -281,7 +266,7 @@ export function LogsDashcamCard(props: LogsDashcamCardProps) {
               onClick={playPreview}
               aria-label={`${t('logsPreviewDashcam')} · ${titleText()} · ${t('logsSegmentPlay')}`}
             >
-              <LogFrame kind="preview" src={props.record.previewUrl ?? props.record.segments[0]?.thumbnailUrl} />
+              <LogFrame src={props.record.previewUrl ?? props.record.segments[0]?.thumbnailUrl} />
               <span class="logs-preview__play" aria-hidden="true">
                 <IconPlay class="cw-icon" />
               </span>
@@ -402,7 +387,7 @@ export function LogsDashcamCard(props: LogsDashcamCardProps) {
                       onClick={() => playSegment(segment)}
                     >
                       <span class="logs-segment-tile__thumb" aria-hidden="true">
-                        <LogFrame kind="segment" src={segment.thumbnailUrl} />
+                        <LogFrame src={segment.thumbnailUrl} />
                         <IconPlay class="cw-icon cw-icon--sm" />
                       </span>
                       <span class="logs-segment-tile__copy">
@@ -452,7 +437,6 @@ export function LogsDashcamCard(props: LogsDashcamCardProps) {
 
 /** Recording previews open the player. Secondary file actions stay in the menu. */
 export function LogsScreenCard(props: LogsScreenCardProps) {
-  const titleId = createUniqueId();
   const [deleteOpen, setDeleteOpen] = createSignal(false);
   const [infoOpen, setInfoOpen] = createSignal(false);
   const titleText = () => props.record.name;
@@ -483,75 +467,18 @@ export function LogsScreenCard(props: LogsScreenCardProps) {
   ];
 
   return (
-    <article ref={card} aria-labelledby={titleId} class="logs-card logs-card--screen" data-record={props.record.id}>
-      <div class="logs-screen-card__row">
-        <button
-          type="button"
-          class="logs-screen-card__thumb"
-          aria-label={[
-            t('logsPlayRecording', { name: titleText() }),
-            props.record.fileInfo && formatScreenDuration(props.record.fileInfo.durationSeconds),
-          ].filter(Boolean).join(' · ')}
-          aria-haspopup="dialog"
-          onClick={() => props.onPlay(props.record.id)}
-        >
-          <span class="logs-screen-card__image" aria-hidden="true">
-            <LogFrame kind="screen" src={props.record.thumbnailUrl} />
-            <span class="logs-screen-card__play"><IconPlay class="cw-icon" /></span>
-            <Show when={props.record.fileInfo}>
-              {(info) => <span class="logs-screen-card__duration">{formatScreenDuration(info().durationSeconds)}</span>}
-            </Show>
-          </span>
-        </button>
-        <div class="logs-card__meta">
-          <h2 id={titleId} class="cw-section-title logs-card__time">
-            {props.record.startLabel || titleText()}
-          </h2>
-          <p class="cw-supporting-text logs-card__details">
-            <Show when={props.record.startLabel}>
-              <span class="logs-card__title">{titleText()}</span>
-            </Show>
-            <span>{formatLogBytes(props.record.sizeBytes)} · {props.record.ext.toUpperCase()}</span>
-          </p>
-        </div>
-        <div class="logs-card__actions logs-screen-card__actions">
-          <a
-            class="cw-btn cw-btn--secondary cw-btn--sm logs-screen-card__download"
-            href={props.record.videoUrl}
-            download={titleText()}
-            title={t('logsDownload')}
-            aria-label={t('logsDownloadFile', { name: titleText() })}
-          >
-            <IconDownload class="cw-icon cw-icon--sm" />
-            <span>{t('logsDownload')}</span>
-          </a>
-          <ActionMenu
-            label={t('logsMoreActions')}
-            menuLabel={t('logsActionMenuLabel')}
-            class="logs-screen-card__menu"
-            items={screenMenuItems()}
-          />
-        </div>
-      </div>
-
-      <Dialog
-        open={infoOpen()}
-        title={t('logsFileInfoTitle')}
-        closeLabel={t('close')}
-        onClose={() => setInfoOpen(false)}
-        class="logs-file-dialog"
-        footer={
-          <Button variant="secondary" onClick={() => setInfoOpen(false)}>
-            {t('close')}
-          </Button>
-        }
-      >
-        <div class="logs-file-dialog__body">
-          <p class="logs-file-dialog__name">{titleText()}</p>
-          <LogsFileKv info={props.record.fileInfo} />
-        </div>
-      </Dialog>
-
+    <>
+      <ScreenCard cardRef={node => { card = node; }} id={props.record.id} name={titleText()}
+        thumbnail={props.record.thumbnailUrl} time={props.record.startLabel}
+        description={formatLogBytes(props.record.sizeBytes) + ' · ' + props.record.ext.toUpperCase()}
+        duration={props.record.fileInfo && formatScreenDuration(props.record.fileInfo.durationSeconds)}
+        play={{ label: t('logsPlayRecording', { name: titleText() }), open: () => props.onPlay(props.record.id) }}
+        download={{ url: props.record.videoUrl, label: t('logsDownloadFile', { name: titleText() }), title: t('logsDownload') }}
+        menuLabel={t('logsMoreActions')} menuTitle={t('logsActionMenuLabel')} items={screenMenuItems()} />
+      <Show when={infoOpen()}>
+        <FileInfoDialog title={t('logsFileInfoTitle')} closeLabel={t('close')} name={titleText()}
+          rows={fileRows(props.record.fileInfo)} onClose={() => setInfoOpen(false)} />
+      </Show>
       <ConfirmActionDialog
         open={deleteOpen()}
         title={t('logsDeleteTitle')}
@@ -561,6 +488,6 @@ export function LogsScreenCard(props: LogsScreenCardProps) {
         onConfirm={confirmDelete}
         onClose={() => setDeleteOpen(false)}
       />
-    </article>
+    </>
   );
 }
