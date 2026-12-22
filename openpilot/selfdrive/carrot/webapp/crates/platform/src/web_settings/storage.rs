@@ -1,6 +1,6 @@
 mod upload;
 
-use super::WebSettings;
+use super::{WebSettings, drive};
 use crate::state::{Fields, decode_object};
 use crate::{Directory, ReadError, StateFiles, WriteError};
 use serde_json::value::to_raw_value;
@@ -27,7 +27,7 @@ impl WebSettings {
             .and_then(|dir| dir.read(NAME, LIMIT))
         {
             Ok(bytes) => Ok(decode(&bytes)?.0),
-            Err(ReadError::MissingFile) => Ok(Self(Map::new())),
+            Err(ReadError::MissingFile) => Ok(Self::fresh()),
             Err(error) => Err(error),
         }
     }
@@ -42,7 +42,13 @@ impl WebSettings {
 
     pub fn update(data_root: &Path, patch: &Map<String, Value>) -> Result<Self, ReadError> {
         Self::validate_patch(patch)?;
-        Self::write_fields(data_root, patch, |current| current.preferences().map(drop))
+        Self::write_fields(data_root, patch, |current| {
+            // One pane may be omitted. Check its effective value under the
+            // same lock as the write, allowing both panes to swap atomically.
+            let mut merged = current.preferences()?;
+            merged.extend(patch.clone());
+            drive::validate_pairs(&merged)
+        })
     }
 
     pub fn patch_update_policy(
@@ -77,15 +83,12 @@ impl WebSettings {
                 (fields, true)
             }
             None => {
-                check(&Self(Map::new()))?;
-                // Existing files without these keys still imply split. Python
-                // needs explicit modes to recognize a new installation.
+                let fresh = Self::fresh();
+                check(&fresh)?;
+                // Python needs explicit modes to recognize a new installation.
                 let mut fields = Fields::new();
-                for key in ["carrot_navi_horizontal_mode", "carrot_navi_vertical_mode"] {
-                    fields.insert(
-                        key.into(),
-                        to_raw_value("area_1").map_err(|_| ReadError::Io)?,
-                    );
+                for (key, value) in fresh.0 {
+                    fields.insert(key, to_raw_value(&value).map_err(|_| ReadError::Io)?);
                 }
                 (fields, false)
             }

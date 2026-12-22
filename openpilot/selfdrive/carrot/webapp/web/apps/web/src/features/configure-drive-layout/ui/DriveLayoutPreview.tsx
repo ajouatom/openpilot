@@ -6,11 +6,13 @@ import {
   type DriveContentId,
   type DriveLayoutMode,
   type DriveOrientation,
-} from '@/entities/web-settings';
-import { t } from '@/shared/i18n';
+} from '@/entities/web-settings/layout';
+import type { DriveLayoutCopy } from '@/shared/lib/drive-copy';
 import { DRIVE_CONTENT_LABELS } from '../content-labels';
 
 export interface DriveLayoutPreviewProps {
+  copy: DriveLayoutCopy;
+  disabled?: boolean;
   orientation: DriveOrientation;
   mode: DriveLayoutMode;
   area1: DriveContentId;
@@ -27,7 +29,7 @@ export function DriveLayoutPreview(props: DriveLayoutPreviewProps) {
   const show2 = () => props.mode !== 'area_1';
   const { ratio, percent: percent1, dragging, pointerDown, keyDown } = createDriveDivider({
     orientation: () => props.orientation,
-    enabled: isSplit,
+    enabled: () => isSplit() && !props.disabled,
     track: () => stageRef,
     ratio: () => props.ratio,
     commit: value => props.onRatioChange(value),
@@ -48,21 +50,22 @@ export function DriveLayoutPreview(props: DriveLayoutPreviewProps) {
         data-hidden={!show1() ? 'true' : undefined}
       >
         <span class="drive-layout__pane-tag">
-          <span>{t('driveLayoutArea1')}</span>
+          <span>{props.copy.driveLayoutArea1}</span>
           <Show when={isSplit()}>
             <span class="drive-layout__pane-sep" aria-hidden="true">·</span>
             <span class="drive-layout__pane-pct">{percent1()}%</span>
           </Show>
         </span>
-        <strong class="drive-layout__pane-name">{t(DRIVE_CONTENT_LABELS[props.area1])}</strong>
+        <strong class="drive-layout__pane-name">{props.copy[DRIVE_CONTENT_LABELS[props.area1]]}</strong>
       </div>
 
       <Show when={isSplit()}>
         <div
           class="drive-layout__divider"
           role="slider"
-          tabindex={0}
-          aria-label={t('driveLayoutRatio')}
+          tabindex={props.disabled ? -1 : 0}
+          aria-disabled={props.disabled ? 'true' : undefined}
+          aria-label={props.copy.driveLayoutRatio}
           aria-orientation={props.orientation}
           aria-valuemin={RATIO_MIN * 100}
           aria-valuemax={RATIO_MAX * 100}
@@ -78,13 +81,13 @@ export function DriveLayoutPreview(props: DriveLayoutPreviewProps) {
         data-hidden={!show2() ? 'true' : undefined}
       >
         <span class="drive-layout__pane-tag">
-          <span>{t('driveLayoutArea2')}</span>
+          <span>{props.copy.driveLayoutArea2}</span>
           <Show when={isSplit()}>
             <span class="drive-layout__pane-sep" aria-hidden="true">·</span>
             <span class="drive-layout__pane-pct">{percent2()}%</span>
           </Show>
         </span>
-        <strong class="drive-layout__pane-name">{t(DRIVE_CONTENT_LABELS[props.area2])}</strong>
+        <strong class="drive-layout__pane-name">{props.copy[DRIVE_CONTENT_LABELS[props.area2]]}</strong>
       </div>
     </div>
   );

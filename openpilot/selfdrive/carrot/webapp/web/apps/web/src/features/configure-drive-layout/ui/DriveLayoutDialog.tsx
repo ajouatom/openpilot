@@ -1,4 +1,5 @@
 import { Show, createEffect, createMemo, createSignal } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import {
   Button,
   Dialog,
@@ -8,24 +9,29 @@ import {
 } from '@carrot/ui';
 import {
   isDefaultLayouts,
-  resetLayoutDefaults,
+  isDriveLayoutMode,
+  resetLayouts,
   setAreaContent,
-  setHudVisible,
-  setLayoutMode,
-  setLayoutRatio,
-  swapLayoutAreas,
-  webSettings,
   type DriveContentId,
-  type DriveLayoutMode,
+  type DriveLayoutSettings,
   type DriveOrientation,
-} from '@/entities/web-settings';
-import { t } from '@/shared/i18n';
+  type OrientationLayout,
+} from '@/entities/web-settings/layout';
+import { driveLayoutCopy } from '@/shared/lib/drive-copy';
+import { enShell, koShell, zhShell, type Locale } from '@/shared/lib/shell-copy';
 import { DriveAreaFields } from './DriveAreaFields';
 import { DriveLayoutPreview } from './DriveLayoutPreview';
 import { DriveLayoutSection } from './DriveLayoutSection';
 import './drive-layout.css';
 
+const shell = { ko: koShell, en: enShell, 'zh-Hans': zhShell };
+
 export interface DriveLayoutDialogProps {
+  locale: Locale;
+  settings: DriveLayoutSettings;
+  disabled?: boolean;
+  status?: JSX.Element;
+  onChange: (next: DriveLayoutSettings) => void;
   open: boolean;
   activeOrientation: DriveOrientation;
   onClose: () => void;
@@ -43,18 +49,18 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
     },
   );
 
-  const settings = () => webSettings();
-  const layout = createMemo(() => settings().layouts[editingOrientation()]);
+  const copy = () => driveLayoutCopy[props.locale];
+  const layout = createMemo(() => props.settings.layouts[editingOrientation()]);
 
   const orientationOptions = () => [
-    { value: 'horizontal', label: t('driveLayoutHorizontal') },
-    { value: 'vertical', label: t('driveLayoutVertical') },
+    { value: 'horizontal', label: copy().driveLayoutHorizontal },
+    { value: 'vertical', label: copy().driveLayoutVertical },
   ];
 
   const modeOptions = () => [
-    { value: 'split', label: t('driveLayoutModeSplit') },
-    { value: 'area_1', label: t('driveLayoutModeArea1') },
-    { value: 'area_2', label: t('driveLayoutModeArea2') },
+    { value: 'split', label: copy().driveLayoutModeSplit },
+    { value: 'area_1', label: copy().driveLayoutModeArea1 },
+    { value: 'area_2', label: copy().driveLayoutModeArea2 },
   ];
 
   const handleOrientation = (value: string) => {
@@ -81,18 +87,25 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
     buttons[next].click();
   };
 
+  const updateLayout = (next: OrientationLayout) => {
+    if (props.disabled || next === layout()) return;
+    props.onChange({
+      layouts: { ...props.settings.layouts, [editingOrientation()]: next },
+      hudVisible: props.settings.hudVisible,
+    });
+  };
+
   const handleMode = (value: string) => {
-    if (value === 'split' || value === 'area_1' || value === 'area_2') {
-      setLayoutMode(editingOrientation(), value as DriveLayoutMode);
-    }
+    if (isDriveLayoutMode(value) && layout().mode !== value) updateLayout({ ...layout(), mode: value });
   };
 
   const handleAreaSelect = (area: 'area1' | 'area2', content: DriveContentId) => {
-    setAreaContent(editingOrientation(), area, content);
+    updateLayout(setAreaContent(layout(), area, content));
   };
 
   const handleReset = () => {
-    resetLayoutDefaults();
+    if (props.disabled) return;
+    props.onChange(resetLayouts(props.settings));
     props.onReset?.();
   };
 
@@ -100,12 +113,12 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
     <Dialog
       open={props.open}
       title={
-        <Show when={t('driveLayoutTitle') !== t('driveLayout')} fallback={t('driveLayoutTitle')}>
-          <span class="drive-layout__title-full">{t('driveLayoutTitle')}</span>
-          <span class="drive-layout__title-short">{t('driveLayout')}</span>
+        <Show when={copy().driveLayoutTitle !== copy().driveLayout} fallback={copy().driveLayoutTitle}>
+          <span class="drive-layout__title-full">{copy().driveLayoutTitle}</span>
+          <span class="drive-layout__title-short">{copy().driveLayout}</span>
         </Show>
       }
-      closeLabel={t('close')}
+      closeLabel={shell[props.locale].close}
       onClose={props.onClose}
       class="drive-layout-dialog"
       wide
@@ -117,7 +130,7 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
             value={editingOrientation()}
             options={orientationOptions()}
             onChange={handleOrientation}
-            ariaLabel={t('driveLayoutOrientationLabel')}
+            ariaLabel={copy().driveLayoutOrientationLabel}
             size="sm"
           />
         </div>
@@ -128,62 +141,71 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
             variant="ghost"
             size="sm"
             class="drive-layout__reset"
-            disabled={isDefaultLayouts(settings())}
+            disabled={props.disabled || isDefaultLayouts(props.settings)}
             onClick={handleReset}
           >
             <IconReset class="cw-icon cw-icon--sm" />
-            {t('driveLayoutReset')}
+            {copy().driveLayoutReset}
           </Button>
           <span class="drive-layout__spacer" />
           <Button variant="primary" size="sm" onClick={() => props.onClose()}>
-            {t('driveLayoutDone')}
+            {copy().driveLayoutDone}
           </Button>
         </>
       }
     >
       <div class="drive-layout">
+        {props.status}
         <DriveLayoutSection>
           <DriveLayoutPreview
+            copy={copy()}
+            disabled={props.disabled}
             orientation={editingOrientation()}
             mode={layout().mode}
             area1={layout().area1}
             area2={layout().area2}
             ratio={layout().ratio}
-            onRatioChange={(ratio) => setLayoutRatio(editingOrientation(), ratio)}
+            onRatioChange={(ratio) => {
+              if (layout().ratio !== ratio) updateLayout({ ...layout(), ratio });
+            }}
           />
         </DriveLayoutSection>
 
-        <DriveLayoutSection title={t('driveLayoutMode')}>
+        <DriveLayoutSection title={copy().driveLayoutMode}>
           <SegmentedControl
             value={layout().mode}
+            disabled={props.disabled}
             options={modeOptions()}
             onChange={handleMode}
-            ariaLabel={t('driveLayoutMode')}
+            ariaLabel={copy().driveLayoutMode}
             size="sm"
           />
         </DriveLayoutSection>
 
         <DriveLayoutSection divided>
           <DriveAreaFields
+            copy={copy()}
+            disabled={props.disabled}
             area1={layout().area1}
             area2={layout().area2}
             mode={layout().mode}
             orientation={editingOrientation()}
             onSelect={handleAreaSelect}
-            onSwap={() => swapLayoutAreas(editingOrientation())}
+            onSwap={() => handleAreaSelect('area1', layout().area2)}
           />
         </DriveLayoutSection>
 
         <DriveLayoutSection divided>
           <div class="drive-layout__switch-row">
             <div class="drive-layout__copy">
-              <span class="drive-layout__label">{t('driveLayoutHud')}</span>
-              <p class="drive-layout__desc">{t('driveLayoutHudDesc')}</p>
+              <span class="drive-layout__label">{copy().driveLayoutHud}</span>
+              <p class="drive-layout__desc">{copy().driveLayoutHudDesc}</p>
             </div>
             <Switch
-              checked={settings().hudVisible}
-              onChange={setHudVisible}
-              label={t('driveLayoutHud')}
+              checked={props.settings.hudVisible}
+              disabled={props.disabled}
+              onChange={(hudVisible) => props.onChange({ layouts: props.settings.layouts, hudVisible })}
+              label={copy().driveLayoutHud}
             />
           </div>
         </DriveLayoutSection>

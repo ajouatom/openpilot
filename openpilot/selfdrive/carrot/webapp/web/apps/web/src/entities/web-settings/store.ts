@@ -16,6 +16,7 @@ import type {
   DisplayMode,
   DriveContentId,
   DriveLayoutMode,
+  DriveLayoutSettings,
   DriveOrientation,
   OrientationLayout,
   ReplayTab,
@@ -31,6 +32,10 @@ export { webSettings };
 function commit(next: WebSettingsState): void {
   setWebSettings(next);
   saveStoredWebSettings(next);
+}
+
+export function setDriveLayoutSettings({ layouts, hudVisible }: DriveLayoutSettings): void {
+  commit({ ...webSettings(), layouts, hudVisible });
 }
 
 function updateLayout(

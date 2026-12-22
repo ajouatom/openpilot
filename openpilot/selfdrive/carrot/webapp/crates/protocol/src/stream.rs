@@ -27,7 +27,15 @@ pub struct Tire {
 pub enum Reading {
     #[serde(rename_all = "camelCase")]
     Car {
+        /// Estimated speed in m/s.
         v_ego: Option<f32>,
+        /// Estimated acceleration in m/s².
+        a_ego: Option<f32>,
+        steering_angle_deg: Option<f32>,
+        /// Canonical CarState.GearShifter name, absent for unknown gears.
+        gear_shifter: Option<String>,
+        /// CruiseState.speed in m/s, only while cruise is enabled.
+        cruise_speed_mps: Option<f32>,
     },
     Controls {
         curvature: Option<f32>,
@@ -53,6 +61,17 @@ pub enum Reading {
 }
 
 impl Reading {
+    /// Older collectors only reported the speed.
+    pub fn speed_only(speed: f32) -> Self {
+        Self::Car {
+            v_ego: Some(speed),
+            a_ego: None,
+            steering_angle_deg: None,
+            gear_shifter: None,
+            cruise_speed_mps: None,
+        }
+    }
+
     pub fn topic(&self) -> StateTopic {
         match self {
             Self::Car { .. } => StateTopic::CarState,

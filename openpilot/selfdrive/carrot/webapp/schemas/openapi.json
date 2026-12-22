@@ -1938,6 +1938,23 @@
           "crop"
         ]
       },
+      "DriveContent": {
+        "type": "string",
+        "enum": [
+          "vision",
+          "navigation",
+          "drive_insights",
+          "mapbox"
+        ]
+      },
+      "DriveLayoutMode": {
+        "type": "string",
+        "enum": [
+          "area_1",
+          "area_2",
+          "split"
+        ]
+      },
       "ErrorCode": {
         "type": "string",
         "enum": [
@@ -2967,12 +2984,43 @@
           {
             "type": "object",
             "properties": {
-              "vEgo": {
+              "aEgo": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float",
+                "description": "Estimated acceleration in m/s²."
+              },
+              "cruiseSpeedMps": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float",
+                "description": "CruiseState.speed in m/s, only while cruise is enabled."
+              },
+              "gearShifter": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Canonical CarState.GearShifter name, absent for unknown gears."
+              },
+              "steeringAngleDeg": {
                 "type": [
                   "number",
                   "null"
                 ],
                 "format": "float"
+              },
+              "vEgo": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "float",
+                "description": "Estimated speed in m/s."
               }
             }
           },
@@ -4455,9 +4503,47 @@
           "web_sound_volume",
           "vision_display_mode",
           "replay_hud_visible",
-          "replay_insights_tab"
+          "replay_insights_tab",
+          "drive_hud_visible",
+          "carrot_navi_horizontal_mode",
+          "carrot_navi_horizontal_area_1",
+          "carrot_navi_horizontal_area_2",
+          "carrot_navi_split_ratio",
+          "carrot_navi_vertical_mode",
+          "carrot_navi_vertical_area_1",
+          "carrot_navi_vertical_area_2",
+          "carrot_navi_vertical_split_ratio"
         ],
         "properties": {
+          "carrot_navi_horizontal_area_1": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_horizontal_area_2": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_horizontal_mode": {
+            "$ref": "#/components/schemas/DriveLayoutMode"
+          },
+          "carrot_navi_split_ratio": {
+            "type": "string",
+            "description": "Decimal string from 0.30 through 0.70 in steps of 0.05."
+          },
+          "carrot_navi_vertical_area_1": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_vertical_area_2": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_vertical_mode": {
+            "$ref": "#/components/schemas/DriveLayoutMode"
+          },
+          "carrot_navi_vertical_split_ratio": {
+            "type": "string",
+            "description": "Decimal string from 0.30 through 0.70 in steps of 0.05."
+          },
+          "drive_hud_visible": {
+            "type": "boolean"
+          },
           "replay_hud_visible": {
             "type": "boolean"
           },
@@ -4483,6 +4569,33 @@
       "WebPreferencesPatch": {
         "type": "object",
         "properties": {
+          "carrot_navi_horizontal_area_1": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_horizontal_area_2": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_horizontal_mode": {
+            "$ref": "#/components/schemas/DriveLayoutMode"
+          },
+          "carrot_navi_split_ratio": {
+            "type": "string"
+          },
+          "carrot_navi_vertical_area_1": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_vertical_area_2": {
+            "$ref": "#/components/schemas/DriveContent"
+          },
+          "carrot_navi_vertical_mode": {
+            "$ref": "#/components/schemas/DriveLayoutMode"
+          },
+          "carrot_navi_vertical_split_ratio": {
+            "type": "string"
+          },
+          "drive_hud_visible": {
+            "type": "boolean"
+          },
           "replay_hud_visible": {
             "type": "boolean"
           },

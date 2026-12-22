@@ -7,7 +7,8 @@ const path = '/api/v1/web-settings' satisfies keyof paths;
 type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'loadError' | 'saveError';
 
 function valid(data: WebPreferences) {
-  return !!data && Object.keys(data).length === 6
+  // Additional preference groups are validated by the consuming feature.
+  return !!data && typeof data === 'object'
     && ['', 'ko', 'en', 'zh'].includes(data.web_language)
     && typeof data.web_sound_enabled === 'boolean'
     && typeof data.web_sound_volume === 'string' && /^(0\.\d{2}|1\.00)$/.test(data.web_sound_volume)
@@ -61,28 +62,36 @@ export function createPreferences(features: () => Capabilities | undefined) {
     };
   });
 
-  async function save<K extends keyof WebPreferences>(key: K, value: WebPreferences[K]): Promise<boolean> {
+  function save<K extends keyof WebPreferences>(key: K, value: WebPreferences[K]) {
+    return saveFields({ [key]: value });
+  }
+
+  // A swap or reset must reach the server as one patch. Compare every
+  // submitted field with the receipt before reporting success.
+  async function saveFields(body: WebPreferencesPatch): Promise<boolean> {
     const current = data();
-    if (writing || !writable() || !current || !valid({ ...current, [key]: value })) return false;
+    const fields = Object.keys(body) as (keyof WebPreferences)[];
+    if (!fields.length || writing || !writable() || !current || !valid({ ...current, ...body })) return false;
+    const matches = (result?: WebPreferences) => !!result && valid(result)
+      && fields.every(key => result[key] === body[key]);
     reading?.abort();
     reading = undefined;
     const request = writing = new AbortController();
-    setLastField(() => key);
+    setLastField(() => fields[0]);
     setStatus('saving');
-    const body: WebPreferencesPatch = { [key]: value };
     let result = await apiJson('patch', path, { body, signal: request.signal }).catch(() => undefined);
     if (writing !== request) return false;
     // A missing or inconsistent receipt permits a read, never a second PATCH.
-    if (!result || !valid(result) || result[key] !== value) result = await read(request.signal);
+    if (!matches(result)) result = await read(request.signal);
     if (writing !== request) return false;
     writing = undefined;
-    const confirmed = result?.[key] === value;
+    const confirmed = matches(result);
     setData(result);
     setStatus(confirmed ? 'saved' : 'saveError');
     return confirmed;
   }
 
-  return { supported, writable, data, status, lastField, refresh, save };
+  return { supported, writable, data, status, lastField, refresh, save, saveFields };
 }
 
 export type PreferencesSource = ReturnType<typeof createPreferences>;

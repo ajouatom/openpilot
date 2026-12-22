@@ -1,6 +1,5 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
-import { Button, IconAlert, IconButton, IconCollapse, IconExpand, Spinner } from '@carrot/ui';
-import { createDriveDivider } from '@/features/configure-drive-layout';
+import { Button, IconAlert, Spinner } from '@carrot/ui';
 import { activeDestination } from '@/entities/destinations';
 import {
   driveSnapshot,
@@ -15,10 +14,7 @@ import {
   type DriveSnapshot,
 } from '@/entities/drive-state';
 import {
-  RATIO_MAX,
-  RATIO_MIN,
-  orientationForSize,
-  type DriveAreaKey,
+  type OrientationLayout,
   setLayoutRatio,
   webSettings,
   type DisplayMode,
@@ -27,15 +23,13 @@ import {
 } from '@/entities/web-settings';
 import { t } from '@/shared/i18n';
 import { LoadingDelay } from '@/shared/ui/loading';
-import { createDriveFullscreen } from './drive-fullscreen';
-import { createVisionLobbyAmbient, type VisionLobbyAmbient } from './drive-ambient';
+import { DriveSurface } from './DriveSurface';
 import { DriveControlDock } from './DriveControlDock';
 import { DriveInsightsPane } from './DriveInsightsPane';
 import { DriveNaviPane, navigationPaneState } from './DriveNaviPane';
 import { DriveStage } from './DriveStage';
 import { DriveLiveBar, type DemoView } from './DriveLiveBar';
 import { DriveDemoStart } from './DriveEmptyState';
-import './drive-workspace.css';
 import './drive-live.css';
 
 export interface DriveWorkspaceProps {
@@ -120,17 +114,6 @@ const [routeStart, setRouteStart] = createSignal(0);
 let routeIdentity: string | undefined;
 
 export function DriveWorkspace(props: DriveWorkspaceProps) {
-  let workspaceRef: HTMLDivElement | undefined;
-  let slotsRef: HTMLDivElement | undefined;
-  let ambientCanvasRef: HTMLCanvasElement | undefined;
-  const [ambient, setAmbient] = createSignal<VisionLobbyAmbient | null>(null);
-
-  const [orientation, setOrientation] = createSignal<DriveOrientation>(
-    typeof window !== 'undefined'
-      ? orientationForSize(window.innerWidth, window.innerHeight)
-      : 'horizontal',
-  );
-
   const settings = () => webSettings();
   createEffect(
     () => demoActive(),
@@ -138,15 +121,15 @@ export function DriveWorkspace(props: DriveWorkspaceProps) {
       if (!active) setView('layout');
     },
   );
-  const fullscreen = createDriveFullscreen(orientation);
   // Previewing a single source never rewrites the user's saved layout.
-  const layout = createMemo(() => {
-    const saved = settings().layouts[orientation()];
+  const layouts = createMemo(() => {
+    const saved = settings().layouts;
     const content = view();
     if (!demoActive() || content === 'layout') return saved;
-    return content === 'mapbox'
-      ? { ...saved, mode: 'area_2' as const, area2: content }
-      : { ...saved, mode: 'area_1' as const, area1: content };
+    const preview = (layout: OrientationLayout): OrientationLayout => content === 'mapbox'
+      ? { ...layout, mode: 'area_2', area2: content }
+      : { ...layout, mode: 'area_1', area1: content };
+    return { horizontal: preview(saved.horizontal), vertical: preview(saved.vertical) };
   });
   createEffect(
     () => demoActive() ? activeDestination()?.id : undefined,
@@ -169,161 +152,56 @@ export function DriveWorkspace(props: DriveWorkspaceProps) {
       return () => window.clearInterval(timer);
     },
   );
-  const mode = () => layout().mode;
-  const visibleArea1 = () => mode() !== 'area_2';
-  const visibleArea2 = () => mode() !== 'area_1';
-  const hasVision = () => (visibleArea1() && layout().area1 === 'vision') || (visibleArea2() && layout().area2 === 'vision');
-  const isSplit = () => mode() === 'split';
-  const divider = createDriveDivider({
-    orientation, enabled: isSplit, track: () => slotsRef, ratio: () => layout().ratio,
-    commit: value => setLayoutRatio(orientation(), value),
-  });
-  const ratioPercent = divider.percent;
-  const slotVars = () => {
-    const ratio = divider.ratio();
-    return `--drive-grow-a:${ratio};--drive-grow-b:${1 - ratio};--drive-ratio-a:${ratio * 100}%;--drive-ratio-b:${(1 - ratio) * 100}%`;
-  };
+  onSettled(() => { void loadDriveState(); });
 
+  const hasPane = (layout: OrientationLayout, match: (content: DriveContentId) => boolean) =>
+    (layout.mode !== 'area_2' && match(layout.area1)) || (layout.mode !== 'area_1' && match(layout.area2));
   const waiting = (content: DriveContentId) => {
     if (content === 'vision') return visionPhase() !== 'live';
     if (content === 'drive_insights') return !driveSnapshot()?.insights;
     return navigationPaneState(content === 'mapbox', !!snapshotWithRoute()?.navigation) !== 'ready';
   };
-  const ambientActive = createMemo(() =>
-    driveStatus() !== 'ready' ||
-    (visibleArea1() && waiting(layout().area1)) ||
-    (visibleArea2() && waiting(layout().area2)),
-  );
-
-  onSettled(() => {
-    void loadDriveState();
-    const element = workspaceRef;
-    if (!element) return;
-    const apply = (width: number, height: number) => {
-      if (width <= 0 || height <= 0) return;
-      const next = fullscreen.resolveOrientation(width, height);
-      if (next !== orientation()) divider.cancel();
-      setOrientation(next);
-      props.onOrientationChange(next);
-    };
-    const rect = element.getBoundingClientRect();
-    apply(rect.width, rect.height);
-    let observer: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        apply(entry.contentRect.width, entry.contentRect.height);
-      });
-      observer.observe(element);
-    }
-    let lobby: VisionLobbyAmbient | null = null;
-    if (ambientCanvasRef) {
-      lobby = createVisionLobbyAmbient(element, ambientCanvasRef, ambientActive());
-      setAmbient(lobby);
-    }
-    return () => {
-      lobby?.destroy();
-      observer?.disconnect();
-    };
-  });
-
-  createEffect(
-    () => ({ lobby: ambient(), active: ambientActive() }),
-    (state) => {
-      state.lobby?.setActive(state.active);
-    },
-  );
-
-  function Pane(pane: { area: DriveAreaKey; snapshot: DriveSnapshot }) {
-    return (
-      <div class={'drive-workspace__slot drive-workspace__slot--' + pane.area} data-slot={pane.area}>
-        <DriveContent content={layout()[pane.area]} snapshot={pane.snapshot} onOpenDestination={props.onOpenDestination}
-          displayMode={settings().displayMode} hudVisible={settings().hudVisible} />
-      </div>
-    );
-  }
 
   return (
-    <div
-      class="drive-workspace"
-      ref={workspaceRef}
-      data-orientation={orientation()}
-      data-fullscreen={fullscreen.expanded() ? 'true' : undefined}
-      data-mode={mode()}
-      data-status={driveStatus()}
+    <DriveSurface
+      layouts={layouts()}
+      onRatio={setLayoutRatio}
+      onOrientationChange={props.onOrientationChange}
+      dividerLabel={t('driveDividerLabel')}
+      expandLabel={t('liveExpandDrive')}
+      restoreLabel={t('liveRestoreDrive')}
+      status={driveStatus()}
       data-demo={demoActive() ? visionPhase() : undefined}
-    >
-      <canvas ref={ambientCanvasRef} class="drive-ambient" data-active={ambientActive() ? 'true' : 'false'} aria-hidden="true" />
-      <Show when={driveStatus() === 'ready' && demoActive()}>
-        <DriveLiveBar view={view()} onView={setView} onStop={() => { setView('layout'); props.onStopDemo(); }} />
-      </Show>
-      <Show when={driveStatus() === 'ready' && !demoActive() && !hasVision()}>
-        <div class="live-drive-pane-start"><DriveDemoStart /></div>
-      </Show>
-
-      <Show
-        when={driveStatus() === 'ready' ? snapshotWithRoute() : null}
-        fallback={
-          <Show
-            when={driveStatus() === 'error'}
-            fallback={<LoadingDelay><DriveWorkspaceState tone="loading" /></LoadingDelay>}
-          >
-            <DriveWorkspaceState tone="error" onRetry={() => void reloadDriveState()} />
+      ambientActive={layout => driveStatus() !== 'ready' || hasPane(layout, waiting)}
+      fallback={
+        <Show
+          when={driveStatus() === 'error'}
+          fallback={<LoadingDelay><DriveWorkspaceState tone="loading" /></LoadingDelay>}
+        >
+          <DriveWorkspaceState tone="error" onRetry={() => void reloadDriveState()} />
+        </Show>
+      }
+      renderHeader={layout => (
+        <>
+          <Show when={demoActive()}>
+            <DriveLiveBar view={view()} onView={setView} onStop={() => { setView('layout'); props.onStopDemo(); }} />
           </Show>
-        }
-      >
-        {(snapshot) => (
-          <div
-            class={`drive-workspace__slots drive-workspace__slots--${orientation()}${isSplit() ? ' drive-workspace__slots--split' : ''}`}
-            ref={slotsRef}
-            onPointerDown={fullscreen.pointerDown}
-            onClick={fullscreen.tap}
-            style={slotVars()}
-            data-resizing={divider.dragging() ? 'true' : 'false'}
-            data-settling={divider.settling() ? 'true' : 'false'}
-          >
-            <Show when={visibleArea1()}>
-              <Pane area="area1" snapshot={snapshot()} />
-            </Show>
-
-            <Show when={isSplit()}>
-              <div
-                class={`drive-divider drive-divider--${orientation() === 'horizontal' ? 'vertical' : 'horizontal'}`}
-                role="separator"
-                tabindex="0"
-                aria-label={t('driveDividerLabel')}
-                aria-orientation={orientation() === 'horizontal' ? 'vertical' : 'horizontal'}
-                aria-valuemin={RATIO_MIN * 100}
-                aria-valuemax={RATIO_MAX * 100}
-                aria-valuenow={ratioPercent()}
-                aria-valuetext={`${ratioPercent()}%`}
-                data-dragging={divider.dragging() ? 'true' : 'false'}
-                onPointerDown={divider.pointerDown}
-                onKeyDown={divider.keyDown}
-              >
-                <span class="drive-divider__readout" aria-hidden="true">
-                  {ratioPercent()}%
-                </span>
-                <span class="drive-divider__handle" aria-hidden="true" />
-              </div>
-            </Show>
-
-            <Show when={visibleArea2()}>
-              <Pane area="area2" snapshot={snapshot()} />
-            </Show>
-          </div>
-        )}
-      </Show>
-
-      <Show when={driveStatus() === 'ready'}>
-        <IconButton class="drive-fullscreen-toggle" label={t(fullscreen.expanded() ? 'liveRestoreDrive' : 'liveExpandDrive')}
-          onClick={fullscreen.toggle}>
-          <Show when={fullscreen.expanded()} fallback={<IconExpand />}><IconCollapse /></Show>
-        </IconButton>
-        <DriveControlDock onOpenLayout={() => { setView('layout'); props.onOpenLayout(); }}
-          onOpenDestination={props.onOpenDestination} />
-      </Show>
-    </div>
+          <Show when={!demoActive() && !hasPane(layout(), content => content === 'vision')}>
+            <div class="live-drive-pane-start"><DriveDemoStart /></div>
+          </Show>
+        </>
+      )}
+      renderPane={content => (
+        <Show when={snapshotWithRoute()}>
+          {snapshot => (
+            <DriveContent content={content()} snapshot={snapshot()} onOpenDestination={props.onOpenDestination}
+              displayMode={settings().displayMode} hudVisible={settings().hudVisible} />
+          )}
+        </Show>
+      )}
+    >
+      <DriveControlDock onOpenLayout={() => { setView('layout'); props.onOpenLayout(); }}
+        onOpenDestination={props.onOpenDestination} />
+    </DriveSurface>
   );
 }

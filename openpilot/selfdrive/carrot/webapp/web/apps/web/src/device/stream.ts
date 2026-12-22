@@ -2,19 +2,20 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { connectStream, supportsFeature, type Capabilities, type StreamState, type StreamTopic } from '@carrot/protocol';
 
 export type DeviceStream = () => StreamState | null | undefined;
-type Subscription = { build: string; jobs: boolean; device: boolean };
+type Subscription = { build: string; jobs: boolean; device: boolean; drive: boolean };
 
 /** One owner for the tab. Only a new build or a change of topics needs a new socket. */
-export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean): DeviceStream {
+export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean, driving: () => boolean): DeviceStream {
   const subscription = createMemo<Subscription | undefined>(previous => {
     const caps = features();
     if (!caps || !supportsFeature(caps, 'stream') || typeof WebSocket === 'undefined') return;
     const jobs = supportsFeature(caps, 'list_jobs');
     const device = supportsFeature(caps, 'system_status') && system();
-    if (!jobs && !device) return;
+    const drive = driving();
+    if (!jobs && !device && !drive) return;
     const build = caps.server_build_id;
-    if (previous?.build === build && previous.jobs === jobs && previous.device === device) return previous;
-    return { build, jobs, device };
+    if (previous?.build === build && previous.jobs === jobs && previous.device === device && previous.drive === drive) return previous;
+    return { build, jobs, device, drive };
   });
   const [latest, setLatest] = createSignal<{ source: Subscription; state: StreamState | null }>();
 
@@ -24,9 +25,10 @@ export function createDeviceStream(features: () => Capabilities | undefined, sys
     const topics: StreamTopic[] = [];
     if (source.jobs) topics.push('jobs');
     if (source.device) topics.push('deviceState');
+    if (source.drive) topics.push('carState', 'controlsState');
     let pending = true;
     const stop = connectStream(state => {
-      // A hello is not a snapshot. Once connected, a gap clears both consumers.
+      // A hello is not a snapshot. Once connected, a gap clears every consumer.
       if (pending && state?.seq === null) return;
       pending = false;
       setLatest({ source, state: state?.seq === null ? null : state });

@@ -485,12 +485,17 @@ fn fresh_preferences_are_read_only_until_the_first_patch() {
         WebSettings::read_preferences(&root.0.join("missing")),
         Err(ReadError::MissingFile)
     );
-    let defaults = WebSettings::read_preferences(&root.0).unwrap();
+    let mut defaults = WebSettings::read_preferences(&root.0).unwrap();
     assert_eq!(
-        Value::Object(defaults),
+        Value::Object(defaults.clone()),
         json!({
             "web_language":"", "web_sound_enabled":false, "web_sound_volume":"1.00",
-            "vision_display_mode":"normal", "replay_hud_visible":false, "replay_insights_tab":"events"
+            "vision_display_mode":"normal", "replay_hud_visible":false, "replay_insights_tab":"events",
+            "drive_hud_visible":true,
+            "carrot_navi_horizontal_mode":"area_1", "carrot_navi_split_ratio":"0.70",
+            "carrot_navi_horizontal_area_1":"vision", "carrot_navi_horizontal_area_2":"navigation",
+            "carrot_navi_vertical_mode":"area_1", "carrot_navi_vertical_split_ratio":"0.50",
+            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation"
         })
     );
     assert!(!root.0.join("state").exists());
@@ -499,11 +504,9 @@ fn fresh_preferences_are_read_only_until_the_first_patch() {
         "vision_display_mode":"crop", "replay_hud_visible":true, "replay_insights_tab":"graphs"
     });
     let updated = WebSettings::update(&root.0, patch.as_object().unwrap()).unwrap();
-    assert_eq!(Value::Object(updated.preferences().unwrap()), patch);
-    assert_eq!(
-        Value::Object(WebSettings::read_preferences(&root.0).unwrap()),
-        patch
-    );
+    defaults.extend(patch.as_object().unwrap().clone());
+    assert_eq!(updated.preferences().unwrap(), defaults);
+    assert_eq!(WebSettings::read_preferences(&root.0).unwrap(), defaults);
     let file = root.0.join("state/web_settings.json");
     let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(saved["carrot_navi_horizontal_mode"], "area_1");
@@ -533,7 +536,12 @@ fn legacy_import_and_partial_update_keep_private_data_and_split_layout() {
         Value::Object(WebSettings::read_preferences(&root.0).unwrap()),
         json!({
             "web_language":"zh", "web_sound_enabled":true, "web_sound_volume":"0.50",
-            "vision_display_mode":"fit", "replay_hud_visible":true, "replay_insights_tab":"advanced"
+            "vision_display_mode":"fit", "replay_hud_visible":true, "replay_insights_tab":"advanced",
+            "drive_hud_visible":true,
+            "carrot_navi_horizontal_mode":"split", "carrot_navi_split_ratio":"0.70",
+            "carrot_navi_horizontal_area_1":"vision", "carrot_navi_horizontal_area_2":"navigation",
+            "carrot_navi_vertical_mode":"split", "carrot_navi_vertical_split_ratio":"0.50",
+            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation"
         })
     );
     let patch = json!({"web_sound_enabled":false});
@@ -557,6 +565,44 @@ fn legacy_import_and_partial_update_keep_private_data_and_split_layout() {
 }
 
 #[test]
+fn drive_layout_swaps_are_atomic_and_preserve_unrelated_raw_fields() {
+    let root = TempRoot::new();
+    let file = root.0.join("state/web_settings.json");
+    fs::create_dir(root.0.join("state")).unwrap();
+    fs::write(
+        &file,
+        r#"{"carrot_navi_vertical_split_ratio":"0.624","private":123.0000}"#,
+    )
+    .unwrap();
+    let update = |patch: Value| WebSettings::update(&root.0, patch.as_object().unwrap());
+    let swap = json!({
+        "carrot_navi_horizontal_mode": "split",
+        "carrot_navi_horizontal_area_1": "navigation",
+        "carrot_navi_horizontal_area_2": "vision",
+        "carrot_navi_split_ratio": "0.45",
+        "drive_hud_visible": false
+    });
+    update(swap.clone()).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains(r#""private":123.0000"#));
+    assert!(saved.contains(r#""carrot_navi_vertical_split_ratio":"0.624""#));
+    assert!(!saved.contains("carrot_navi_vertical_mode"));
+    let current = WebSettings::read_preferences(&root.0).unwrap();
+    for (key, value) in swap.as_object().unwrap() {
+        assert_eq!(current.get(key), Some(value));
+    }
+    assert_eq!(current["carrot_navi_vertical_split_ratio"], "0.60");
+    assert_eq!(current["carrot_navi_vertical_mode"], "split");
+    assert_eq!(current["replay_hud_visible"], false);
+    let collision = json!({"carrot_navi_horizontal_area_2":"navigation", "drive_hud_visible":true});
+    assert_eq!(update(collision).err(), Some(ReadError::InvalidPatch));
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    update(json!({"carrot_navi_horizontal_area_2":"drive_insights"})).unwrap();
+    update(json!({"carrot_navi_horizontal_area_2":"vision"})).unwrap();
+    assert_eq!(WebSettings::read_preferences(&root.0).unwrap(), current);
+}
+
+#[test]
 fn invalid_or_private_patch_never_changes_storage() {
     let root = TempRoot::new();
     for patch in [
@@ -571,6 +617,14 @@ fn invalid_or_private_patch_never_changes_storage() {
         json!({"vision_display_mode":"other"}),
         json!({"replay_hud_visible":"true"}),
         json!({"replay_insights_tab":"secret"}),
+        json!({"drive_hud_visible":"false"}),
+        json!({"mini_hud_enabled":true}),
+        json!({"carrot_navi_vertical_mode":"area_3"}),
+        json!({"carrot_navi_horizontal_area_1":"mapbox"}),
+        json!({"carrot_navi_vertical_area_1":"vision","carrot_navi_vertical_area_2":"vision"}),
+        json!({"carrot_navi_split_ratio":"0.71"}),
+        json!({"carrot_navi_split_ratio":"0.54"}),
+        json!({"carrot_navi_vertical_split_ratio":0.5}),
         json!({"web_language":"en","web_upload_url":"https://new.invalid"}),
         json!({"toss_upload_url":"https://old.invalid"}),
         json!({"auto_update_git_pull":true}),

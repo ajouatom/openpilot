@@ -20,7 +20,17 @@ fn resources() -> (usize, usize) {
 
 fn cases() -> [(Service, &'static str, Value); 3] {
     [
-        (Service::CarState, "carState", Value::SpeedMps(12.5)),
+        (
+            Service::CarState,
+            "carState",
+            Value::Car {
+                v_ego: 12.5,
+                a_ego: Some(0.0),
+                steering_angle_deg: Some(0.0),
+                gear_shifter: None,
+                cruise_speed_mps: None,
+            },
+        ),
         (
             Service::ControlsState,
             "controlsState",

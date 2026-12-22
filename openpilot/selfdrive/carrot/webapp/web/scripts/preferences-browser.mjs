@@ -22,6 +22,7 @@ export async function exercisePreferences(page, base, check) {
     await target.click();
     await target.and(page.locator('[aria-checked=true]:enabled')).waitFor();
   };
+  await page.locator('.drive-dock').getByRole('button', { name: t.sound, exact: true }).click();
   await enabled('normal');
   await select(t.display, t.crop);
   await enabled('crop');
@@ -31,6 +32,8 @@ export async function exercisePreferences(page, base, check) {
   await page.locator('dialog[open]').getByRole('button', { name: t.apply, exact: true }).click();
   await page.locator('main .cw-number-field__readout').filter({ hasText: '65' }).waitFor();
   await check?.('drive');
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   await page.locator('.app-theme-toggle').click();
   const dialog = page.locator('dialog[open]');
   await dialog.getByRole('combobox', { name: t.webLanguage }).waitFor();
@@ -125,8 +128,11 @@ export async function checkPreferences(page, base, checkAccessibility) {
     }
     readOnly = true;
     await page.goto(base + '/drive');
+    await page.locator('.drive-dock').getByRole('button', { name: preferenceLabels.ko.sound, exact: true }).click();
     await page.locator('main [data-value="crop"]:disabled').waitFor();
-    assert.ok(await page.locator('main [role=switch]').isDisabled());
+    assert.ok(await page.getByRole('switch', { name: preferenceLabels.ko.sound, exact: true }).isDisabled());
+    await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   } finally {
     await page.unroute(api, respond);
   }

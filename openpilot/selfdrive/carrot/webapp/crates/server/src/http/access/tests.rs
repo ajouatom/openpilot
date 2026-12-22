@@ -124,12 +124,18 @@ async fn local_preferences_read_and_patch_without_login() {
     );
     let fresh = send(&app, read(), StatusCode::OK).await;
     assert_eq!(fresh["web_language"], "");
+    assert_eq!(fresh["drive_hud_visible"], true);
+    assert_eq!(fresh["carrot_navi_vertical_mode"], "area_1");
     for invalid in [
         r#"{}"#,
         r#"{"web_language":null}"#,
         r#"{"web_sound_volume":"1.50"}"#,
         r#"{"web_language":"en","web_language":"zh"}"#,
         r#"{"web_language":"ko","web_upload_url":"hidden"}"#,
+        r#"{"drive_hud_visible":null}"#,
+        r#"{"carrot_navi_vertical_split_ratio":"0.52"}"#,
+        r#"{"carrot_navi_horizontal_area_1":"mapbox"}"#,
+        r#"{"carrot_navi_vertical_mode":"invalid"}"#,
     ] {
         send(&app, patch(invalid), StatusCode::BAD_REQUEST).await;
     }
@@ -147,12 +153,23 @@ async fn local_preferences_read_and_patch_without_login() {
     )
     .unwrap();
     let saved = send(&app, patch(valid), StatusCode::OK).await;
-    assert_eq!(saved.as_object().unwrap().len(), 6);
+    assert_eq!(saved.as_object().unwrap().len(), 15);
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["web_sound_volume"], "0.35");
     assert_eq!(saved["replay_hud_visible"], true);
+    assert_eq!(saved["carrot_navi_vertical_mode"], "split");
     assert!(!saved.to_string().contains("hidden"));
     assert_eq!(send(&app, read(), StatusCode::OK).await, saved);
+    let layout = r#"{"drive_hud_visible":false,"carrot_navi_vertical_area_1":"navigation",
+        "carrot_navi_vertical_area_2":"vision","carrot_navi_vertical_split_ratio":"0.35"}"#;
+    let updated = send(&app, patch(layout), StatusCode::OK).await;
+    assert_eq!(updated["drive_hud_visible"], false);
+    assert_eq!(updated["replay_hud_visible"], true);
+    assert_eq!(updated["carrot_navi_vertical_area_1"], "navigation");
+    assert_eq!(updated["carrot_navi_vertical_area_2"], "vision");
+    assert_eq!(updated["carrot_navi_vertical_split_ratio"], "0.35");
+    assert_eq!(updated["carrot_navi_split_ratio"], "0.70");
+    assert_eq!(send(&app, read(), StatusCode::OK).await, updated);
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -48,6 +48,28 @@ pub enum InsightsTab {
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum DriveLayoutMode {
+    #[serde(rename = "area_1")]
+    Area1,
+    #[serde(rename = "area_2")]
+    Area2,
+    #[serde(rename = "split")]
+    Split,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DriveContent {
+    Vision,
+    Navigation,
+    DriveInsights,
+    /// Available only in area 2.
+    Mapbox,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WebPreferences {
     pub web_language: WebLanguage,
@@ -57,6 +79,17 @@ pub struct WebPreferences {
     pub vision_display_mode: DisplayMode,
     pub replay_hud_visible: bool,
     pub replay_insights_tab: InsightsTab,
+    pub drive_hud_visible: bool,
+    pub carrot_navi_horizontal_mode: DriveLayoutMode,
+    pub carrot_navi_horizontal_area_1: DriveContent,
+    pub carrot_navi_horizontal_area_2: DriveContent,
+    /// Decimal string from 0.30 through 0.70 in steps of 0.05.
+    pub carrot_navi_split_ratio: String,
+    pub carrot_navi_vertical_mode: DriveLayoutMode,
+    pub carrot_navi_vertical_area_1: DriveContent,
+    pub carrot_navi_vertical_area_2: DriveContent,
+    /// Decimal string from 0.30 through 0.70 in steps of 0.05.
+    pub carrot_navi_vertical_split_ratio: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,4 +151,67 @@ pub struct WebPreferencesPatch {
     )]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub replay_insights_tab: Option<InsightsTab>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub drive_hud_visible: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_horizontal_mode: Option<DriveLayoutMode>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_horizontal_area_1: Option<DriveContent>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_horizontal_area_2: Option<DriveContent>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_split_ratio: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_vertical_mode: Option<DriveLayoutMode>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_vertical_area_1: Option<DriveContent>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_vertical_area_2: Option<DriveContent>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub carrot_navi_vertical_split_ratio: Option<String>,
 }

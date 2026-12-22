@@ -130,10 +130,35 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.equal(socket.isClosed(), false);
-  const jobs = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs'));
+  const drive = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs,carState,controlsState'));
   await page.locator('nav a[href="/drive"]:visible').click();
-  await Promise.all([closed, jobs]);
-  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState', 'jobs']);
+  const [, active] = await Promise.all([closed, drive]);
+  const speed = page.locator('[data-reading=speed]');
+  // Keep publishing until the browser observes the short-lived signals together.
+  async function observe(command, expected) {
+    let running = true;
+    const publish = (async () => {
+      while (running) {
+        await send(command);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    })();
+    try {
+      await page.waitForFunction(values => Object.entries(values).every(([key, value]) =>
+        (document.querySelector('[data-reading=' + key + ']')?.textContent ?? null) === value), expected);
+    } finally {
+      running = false;
+      await publish;
+    }
+  }
+  await observe('live', { speed: '45', gear: 'D', cruise: '72 km/h', steering: '15.5 °', acceleration: '-1.25 m/s²' });
+  await speed.waitFor({ state: 'hidden' });
+  await observe('zero', { speed: '0', gear: 'P', cruise: null });
+  const jobs = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs'));
+  const left = active.waitForEvent('close');
+  await page.locator('nav a[href="/logs"]:visible').click();
+  await Promise.all([left, jobs]);
+  assert.deepEqual(topics, ['jobs,deviceState', 'carState,controlsState,deviceState', 'jobs,carState,controlsState', 'jobs']);
   await page.goto(base + '/system?panel=info');
   await field('memory_usage_percent', '0%');
   await detach();

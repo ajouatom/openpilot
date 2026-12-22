@@ -19,11 +19,39 @@ fn policy_and_preferences_expose_disjoint_fields() {
         Value::Object(policy.clone()),
         json!({"auto_update_git_pull": true, "auto_update_reboot": "park"})
     );
-    assert_eq!(settings.preferences().unwrap().len(), 6);
+    let preferences = settings.preferences().unwrap();
+    assert!(!preferences.contains_key("private"));
+    assert!(policy.keys().all(|key| !preferences.contains_key(key)));
     assert_eq!(
         WebSettings::validate_patch(&policy),
         Err(ReadError::InvalidPatch)
     );
+}
+
+#[test]
+fn legacy_layout_normalizes_each_orientation_and_live_slot() {
+    let raw = json!({
+        "carrot_navi_horizontal_mode": " AREA_2 ",
+        "carrot_navi_horizontal_area_1": " Navigation ",
+        "carrot_navi_horizontal_area_2": "navigation",
+        "carrot_navi_split_ratio": "0.325",
+        "carrot_navi_vertical_mode": "bad",
+        "carrot_navi_vertical_area_1": "mapbox",
+        "carrot_navi_vertical_area_2": "mapbox",
+        "carrot_navi_vertical_split_ratio": 0.68,
+        "replay_hud_visible": false
+    });
+    let settings = WebSettings(raw.as_object().unwrap().clone());
+    let values = settings.preferences().unwrap();
+    assert_eq!(values["carrot_navi_horizontal_mode"], "area_2");
+    assert_eq!(values["carrot_navi_horizontal_area_1"], "navigation");
+    assert_eq!(values["carrot_navi_horizontal_area_2"], "vision");
+    assert_eq!(values["carrot_navi_split_ratio"], "0.30");
+    assert_eq!(values["carrot_navi_vertical_mode"], "area_1");
+    assert_eq!(values["carrot_navi_vertical_area_1"], "vision");
+    assert_eq!(values["carrot_navi_vertical_area_2"], "mapbox");
+    assert_eq!(values["carrot_navi_vertical_split_ratio"], "0.70");
+    assert_eq!(values["drive_hud_visible"], true);
 }
 
 #[test]

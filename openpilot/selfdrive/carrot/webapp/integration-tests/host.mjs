@@ -276,6 +276,9 @@ try {
     assert.deepEqual(await api('web-settings'), {
       web_language: 'ko', web_sound_enabled: true, web_sound_volume: '0.65',
       vision_display_mode: 'crop', replay_hud_visible: true, replay_insights_tab: 'graphs',
+      drive_hud_visible: true, carrot_navi_split_ratio: '0.70', carrot_navi_vertical_split_ratio: '0.50',
+      carrot_navi_horizontal_mode: 'split', carrot_navi_horizontal_area_1: 'vision', carrot_navi_horizontal_area_2: 'navigation',
+      carrot_navi_vertical_mode: 'split', carrot_navi_vertical_area_1: 'vision', carrot_navi_vertical_area_2: 'navigation',
     });
   });
   assert.deepEqual(snapshot(), saved);

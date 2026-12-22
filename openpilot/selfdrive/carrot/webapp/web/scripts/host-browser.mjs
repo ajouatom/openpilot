@@ -294,6 +294,24 @@ async function preferences(first, second, api) {
   // another tab's work, and a stale edit to that same field must conflict.
   const { head } = await api('system/update');
   assert.ok(head);
+  await first.goto(baseURL + '/drive');
+  await first.locator('.drive-divider:not([aria-disabled=true])').waitFor();
+  const orientation = await first.locator('.drive-workspace').getAttribute('data-orientation');
+  const group = 'carrot_navi_' + orientation;
+  const swap = async () => {
+    await first.locator('.drive-dock__btn--layout').click();
+    const button = first.locator('dialog[open] .drive-layout__swap');
+    await button.click();
+    await button.and(first.locator(':enabled')).waitFor();
+    await first.keyboard.press('Escape');
+    await first.locator('dialog[open]').waitFor({ state: 'hidden' });
+  };
+  await swap();
+  const saved = await api('web-settings');
+  assert.deepEqual([saved[group + '_area_1'], saved[group + '_area_2']], ['navigation', 'vision']);
+  await first.reload();
+  await first.locator('[data-slot=area1] .drive-empty-state__name').getByText('Carrot Navi').waitFor();
+  await swap();
   await exercisePreferences(first, baseURL);
   await first.getByRole('heading', { name: '어서 오세요.' }).waitFor();
   // A retry with no differences can finish setup without rewriting Params.
@@ -344,7 +362,7 @@ async function preferences(first, second, api) {
   assert.deepEqual(await api('web-settings/upload'), { stored: false });
   assert.deepEqual(await api('system/update/policy'), policy);
   assert.equal((await api('system/update')).head, head);
-  console.log('Host browser passed: six preferences, upload reset and policy merge/conflict');
+  console.log('Host browser passed: layout swap, playback preferences, upload reset and policy merge/conflict');
 }
 
 async function version(page, field, hash, name, number) {

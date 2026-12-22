@@ -143,7 +143,7 @@ async fn projected_samples_match_compact_fields_and_preserve_zero() {
 async fn latest_only_rejects_clock_regression_and_expires_without_another_packet() {
     let topics = [StateTopic::CarState, StateTopic::ControlsState];
     let source = Telemetry::new(&topics);
-    let car = |value| Reading::Car { v_ego: Some(value) };
+    let car = Reading::speed_only;
     for n in 1..=1000 {
         assert!(source.publish(n, n, true, car(n as f32)));
     }
@@ -226,7 +226,7 @@ async fn clients_share_latest_values_with_a_stalled_peer_and_bounded_slots() {
         // Leave the final peer unread. Other subscriptions still receive the latest value.
         for n in 1..=100 {
             let stamp = size as u64 * 100 + n;
-            source.publish(stamp, stamp, true, Reading::Car { v_ego: Some(12.5) });
+            source.publish(stamp, stamp, true, Reading::speed_only(12.5));
         }
         for client in clients.iter_mut().take(size.min(CLIENTS - 1)) {
             let frame = read(client, "state").await;

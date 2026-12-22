@@ -737,6 +737,10 @@ export interface components {
         /** @enum {string} */
         DisplayMode: "normal" | "fit" | "crop";
         /** @enum {string} */
+        DriveContent: "vision" | "navigation" | "drive_insights" | "mapbox";
+        /** @enum {string} */
+        DriveLayoutMode: "area_1" | "area_2" | "split";
+        /** @enum {string} */
         ErrorCode: "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "UNKNOWN_TOOL_ACTION" | "UNAVAILABLE" | "PARTIAL_FAILURE" | "CONFLICT" | "NOT_CANCELABLE";
         FavoritePatch: {
             favorite: boolean;
@@ -1007,7 +1011,24 @@ export interface components {
         };
         /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
         Reading: {
+            /**
+             * Format: float
+             * @description Estimated acceleration in m/s².
+             */
+            aEgo?: number | null;
+            /**
+             * Format: float
+             * @description CruiseState.speed in m/s, only while cruise is enabled.
+             */
+            cruiseSpeedMps?: number | null;
+            /** @description Canonical CarState.GearShifter name, absent for unknown gears. */
+            gearShifter?: string | null;
             /** Format: float */
+            steeringAngleDeg?: number | null;
+            /**
+             * Format: float
+             * @description Estimated speed in m/s.
+             */
             vEgo?: number | null;
         } | {
             /** Format: float */
@@ -1357,6 +1378,17 @@ export interface components {
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
         WebPreferences: {
+            carrot_navi_horizontal_area_1: components["schemas"]["DriveContent"];
+            carrot_navi_horizontal_area_2: components["schemas"]["DriveContent"];
+            carrot_navi_horizontal_mode: components["schemas"]["DriveLayoutMode"];
+            /** @description Decimal string from 0.30 through 0.70 in steps of 0.05. */
+            carrot_navi_split_ratio: string;
+            carrot_navi_vertical_area_1: components["schemas"]["DriveContent"];
+            carrot_navi_vertical_area_2: components["schemas"]["DriveContent"];
+            carrot_navi_vertical_mode: components["schemas"]["DriveLayoutMode"];
+            /** @description Decimal string from 0.30 through 0.70 in steps of 0.05. */
+            carrot_navi_vertical_split_ratio: string;
+            drive_hud_visible: boolean;
             replay_hud_visible: boolean;
             replay_insights_tab: components["schemas"]["InsightsTab"];
             vision_display_mode: components["schemas"]["DisplayMode"];
@@ -1366,6 +1398,15 @@ export interface components {
             web_sound_volume: string;
         };
         WebPreferencesPatch: {
+            carrot_navi_horizontal_area_1?: components["schemas"]["DriveContent"];
+            carrot_navi_horizontal_area_2?: components["schemas"]["DriveContent"];
+            carrot_navi_horizontal_mode?: components["schemas"]["DriveLayoutMode"];
+            carrot_navi_split_ratio?: string;
+            carrot_navi_vertical_area_1?: components["schemas"]["DriveContent"];
+            carrot_navi_vertical_area_2?: components["schemas"]["DriveContent"];
+            carrot_navi_vertical_mode?: components["schemas"]["DriveLayoutMode"];
+            carrot_navi_vertical_split_ratio?: string;
+            drive_hud_visible?: boolean;
             replay_hud_visible?: boolean;
             replay_insights_tab?: components["schemas"]["InsightsTab"];
             vision_display_mode?: components["schemas"]["DisplayMode"];

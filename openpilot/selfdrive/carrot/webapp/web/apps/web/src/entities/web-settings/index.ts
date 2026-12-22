@@ -28,6 +28,7 @@ export {
   resetLayoutDefaults,
   setAreaContent,
   setDisplayMode,
+  setDriveLayoutSettings,
   setHudVisible,
   setLayoutMode,
   setLayoutRatio,

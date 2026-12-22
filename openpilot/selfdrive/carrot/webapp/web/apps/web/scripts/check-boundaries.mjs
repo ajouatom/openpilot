@@ -42,6 +42,12 @@ function layerOf(specifier) {
   return layerRank.has(layer) ? { layer, slice, specifier } : null;
 }
 
+// The device entry may only share pure public exports, never demo stores.
+const presentationEntries = new Set([
+  '@/entities/web-settings/layout', '@/features/configure-drive-layout/presentation',
+  '@/widgets/drive-workspace/presentation', '@/widgets/drive-workspace/tools', '@/widgets/drive-workspace/insights',
+]);
+
 // 1) FSD import boundaries + explicit exports in app source.
 for (const file of appModules) {
   const text = modules.get(file);
@@ -67,11 +73,13 @@ for (const file of appModules) {
     // Shared library/UI items can have their own public index.
     const segments = specifier.slice(2).split('/');
     const sharedItem = target.layer === 'shared' && ['lib', 'ui'].includes(target.slice);
-    if ((segments.length !== 2 && !(sharedItem && segments.length === 3)) || segments.some((part) => !/^[\w-]+$/.test(part))) {
+    const presentation = presentationEntries.has(specifier);
+    if ((!presentation && segments.length !== 2 && !(sharedItem && segments.length === 3)) || segments.some((part) => !/^[\w-]+$/.test(part))) {
       errors.push(`${rel(file)}: deep import (${specifier}); import the slice index instead`);
       continue;
     }
-    if (target.layer !== 'app' && !existsSync(path.join(SRC, ...segments, 'index.ts'))) {
+    const entry = path.join(SRC, ...segments);
+    if (target.layer !== 'app' && !(presentation ? ['.ts', '.tsx'].some(ext => existsSync(entry + ext)) : existsSync(path.join(entry, 'index.ts')))) {
       errors.push(`${rel(file)}: ${specifier} has no slice index.ts public API`);
     }
     const currentRank = layerRank.get(fileLayer);

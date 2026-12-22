@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::MAX_FRAME_BYTES;
 use crate::car_capnp::car_state;
+use crate::car_capnp::car_state::{GearShifter, cruise_state};
 use crate::log_capnp::{controls_state, device_state, event};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +31,15 @@ pub struct Sample {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Value {
+    // Accepted from older collectors. New captures use Car.
     SpeedMps(f32),
+    Car {
+        v_ego: f32,
+        a_ego: Option<f32>,
+        steering_angle_deg: Option<f32>,
+        gear_shifter: Option<String>,
+        cruise_speed_mps: Option<f32>,
+    },
     Curvature(f32),
     Device {
         memory_usage_percent: Option<i8>,
@@ -106,6 +115,65 @@ fn measurement<'a, T: IntoInternalStructReader<'a> + Copy>(
     Ok(value)
 }
 
+// Preserve the wire spelling (including camelCase) of the pinned enum.
+fn enum_name(value: capnp::dynamic_value::Reader<'_>) -> Result<String, DecodeError> {
+    let capnp::dynamic_value::Reader::Enum(kind) = value else {
+        return Err(DecodeError::SchemaMismatch);
+    };
+    let name = kind
+        .get_enumerant()?
+        .ok_or(DecodeError::SchemaMismatch)?
+        .get_proto()
+        .get_name()?;
+    if name.len() > 32 {
+        return Err(DecodeError::TooLarge);
+    }
+    Ok(name
+        .to_str()
+        .map_err(|_| DecodeError::SchemaMismatch)?
+        .to_owned())
+}
+
+fn car_value(car: car_state::Reader<'_>) -> Result<Value, DecodeError> {
+    static ACCEL: OnceLock<Option<usize>> = OnceLock::new();
+    static STEERING: OnceLock<Option<usize>> = OnceLock::new();
+    static CRUISE: OnceLock<Option<usize>> = OnceLock::new();
+    let v_ego = measurement(car, Service::CarState, |c| c.get_v_ego())?;
+    let len = get_struct_data_section(car).len();
+    let a_ego = ACCEL
+        .get_or_init(|| scalar_end::<car_state::Owned, f32>("aEgo"))
+        .filter(|end| len >= *end)
+        .map(|_| car.get_a_ego())
+        .filter(|v| v.is_finite());
+    let steering_angle_deg = STEERING
+        .get_or_init(|| scalar_end::<car_state::Owned, f32>("steeringAngleDeg"))
+        .filter(|end| len >= *end && !car.get_vehicle_sensors_invalid())
+        .map(|_| car.get_steering_angle_deg())
+        .filter(|v| v.is_finite());
+    // The enum's default for an absent slot is Unknown.
+    let gear_shifter = match car.get_gear_shifter() {
+        Ok(GearShifter::Unknown) | Err(_) => None,
+        Ok(gear) => Some(enum_name(gear.into())?),
+    };
+    let cruise_speed_mps = if car.has_cruise_state() {
+        let cruise = car.get_cruise_state()?;
+        CRUISE
+            .get_or_init(|| scalar_end::<cruise_state::Owned, f32>("speed"))
+            .filter(|end| cruise.get_enabled() && get_struct_data_section(cruise).len() >= *end)
+            .map(|_| cruise.get_speed())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    } else {
+        None
+    };
+    Ok(Value::Car {
+        v_ego,
+        a_ego,
+        steering_angle_deg,
+        gear_shifter,
+        cruise_speed_mps,
+    })
+}
+
 fn device_value(device: device_state::Reader<'_>) -> Result<Value, DecodeError> {
     static MEMORY: OnceLock<Option<usize>> = OnceLock::new();
     let free = measurement(device, Service::DeviceState, |d| d.get_free_space_percent())?;
@@ -115,21 +183,12 @@ fn device_value(device: device_state::Reader<'_>) -> Result<Value, DecodeError> 
     let memory_usage_percent = (get_struct_data_section(device).len() >= memory_end)
         .then(|| device.get_memory_usage_percent())
         .filter(|v| (0..=100).contains(v));
-
-    // Preserve the wire spelling (including camelCase) of the pinned enum.
     let kind = device
         .get_device_type()
         .map_err(|_| DecodeError::SchemaMismatch)?;
-    let capnp::dynamic_value::Reader::Enum(kind) = kind.into() else {
-        return Err(DecodeError::SchemaMismatch);
-    };
-    let name = kind
-        .get_enumerant()?
-        .ok_or(DecodeError::SchemaMismatch)?
-        .get_proto()
-        .get_name()?;
+    let device_type = enum_name(kind.into())?;
     let temperatures = device.get_cpu_temp_c()?;
-    if temperatures.len() > 32 || name.len() > 32 {
+    if temperatures.len() > 32 {
         return Err(DecodeError::TooLarge);
     }
     Ok(Value::Device {
@@ -139,10 +198,7 @@ fn device_value(device: device_state::Reader<'_>) -> Result<Value, DecodeError> 
             .iter()
             .map(|v| v.is_finite().then_some(v))
             .collect(),
-        device_type: name
-            .to_str()
-            .map_err(|_| DecodeError::SchemaMismatch)?
-            .to_owned(),
+        device_type,
         started: device.get_started(),
     })
 }
@@ -173,9 +229,7 @@ pub fn decode(service: Service, bytes: &[u8]) -> Result<Sample, DecodeError> {
     root.total_size()?;
     let payload = root.which().map_err(|_| DecodeError::SchemaMismatch)?;
     let value = match (service, payload) {
-        (Service::CarState, event::CarState(car)) => {
-            Value::SpeedMps(measurement(car?, service, |c| c.get_v_ego())?)
-        }
+        (Service::CarState, event::CarState(car)) => car_value(car?)?,
         (Service::ControlsState, event::ControlsState(controls)) => {
             Value::Curvature(measurement(controls?, service, |c| c.get_curvature())?)
         }
@@ -237,9 +291,54 @@ mod tests {
     }
 
     #[test]
+    fn car_sensors_keep_units_and_drop_invalid_or_disabled_values_independently() {
+        for (enabled, speed, expected_speed) in [
+            (true, 20., Some(20.)),
+            (true, 0., Some(0.)),
+            (false, 20., None),
+            (true, f32::INFINITY, None),
+            (true, -1., None),
+        ] {
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(TIME);
+            let mut car = root.init_car_state();
+            car.set_v_ego(12.5);
+            car.set_a_ego(if enabled { -1.25 } else { f32::NAN });
+            car.set_steering_angle_deg(15.5);
+            car.set_vehicle_sensors_invalid(!enabled);
+            car.set_gear_shifter(GearShifter::Drive);
+            let mut cruise = car.init_cruise_state();
+            cruise.set_enabled(enabled);
+            cruise.set_speed(speed);
+            let bytes = write_message_to_words(&message);
+            assert_eq!(
+                decode(Service::CarState, &bytes).unwrap().value,
+                Value::Car {
+                    v_ego: 12.5,
+                    a_ego: enabled.then_some(-1.25),
+                    steering_angle_deg: enabled.then_some(15.5),
+                    gear_shifter: Some("drive".into()),
+                    cruise_speed_mps: expected_speed,
+                }
+            );
+        }
+    }
+
+    #[test]
     fn reads_each_service_and_preserves_validity() {
         for (service, value, expected) in [
-            (Service::CarState, 0.0, Value::SpeedMps(0.0)),
+            (
+                Service::CarState,
+                0.0,
+                Value::Car {
+                    v_ego: 0.0,
+                    a_ego: Some(0.0),
+                    steering_angle_deg: Some(0.0),
+                    gear_shifter: None,
+                    cruise_speed_mps: None,
+                },
+            ),
             (Service::ControlsState, -0.125, Value::Curvature(-0.125)),
             (Service::DeviceState, 34.5, basic_device(34.5, Some(0))),
         ] {
@@ -289,7 +388,16 @@ mod tests {
     #[test]
     fn accepts_older_layouts_only_when_the_measurement_fits() {
         for (service, expected) in [
-            (Service::CarState, Value::SpeedMps(2.0)),
+            (
+                Service::CarState,
+                Value::Car {
+                    v_ego: 2.0,
+                    a_ego: None,
+                    steering_angle_deg: None,
+                    gear_shifter: None,
+                    cruise_speed_mps: None,
+                },
+            ),
             (Service::ControlsState, Value::Curvature(2.0)),
             (Service::DeviceState, basic_device(2.0, None)),
         ] {
@@ -363,6 +471,19 @@ mod tests {
                 assert_ne!(sample.log_mono_time, 0);
                 match sample.value {
                     Value::SpeedMps(v) | Value::Curvature(v) => assert!(v.is_finite()),
+                    Value::Car {
+                        v_ego,
+                        a_ego,
+                        steering_angle_deg,
+                        gear_shifter,
+                        cruise_speed_mps,
+                    } => {
+                        assert!(v_ego.is_finite());
+                        assert!(a_ego.is_none_or(f32::is_finite));
+                        assert!(steering_angle_deg.is_none_or(f32::is_finite));
+                        assert!(gear_shifter.is_none_or(|name| name.len() <= 32));
+                        assert!(cruise_speed_mps.is_none_or(|v| v.is_finite() && v >= 0.0));
+                    }
                     Value::Device {
                         memory_usage_percent,
                         free_space_percent,

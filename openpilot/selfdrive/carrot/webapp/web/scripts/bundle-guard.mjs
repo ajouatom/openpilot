@@ -5,6 +5,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const deviceModules = /^(?:packages\/(?:device-entry|protocol)\/|apps\/(?:web|intro)\/src\/device\/)/;
 const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
+// The layout model and controlled view entry points are shared, not their demo adapters.
+const driveView = /^apps\/web\/src\/(?:entities\/web-settings\/(?:model|layout|types)\.ts|features\/configure-drive-layout\/(?:(?:presentation|content-labels|drive-divider)\.ts|ui\/(?:Drive(?:Layout(?:Dialog|Preview|Section)|AreaFields)\.tsx|drive-layout\.css))|widgets\/drive-workspace\/(?:(?:tools|presentation|drive-fullscreen|drive-ambient)\.ts|(?:DriveSurface|DriveDock|DriveBlank|insights)\.tsx|drive-(?:workspace|live)\.css)|pages\/drive\/drive-page\.css|shared\/lib\/(?:drive-copy|stage-controls)\/index\.ts)$/;
 const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header|device-info|disclosure-row|preference-row|setting-detail|setting-row|training-guide)\/|ui\/notification\/(?:index\.ts|NotificationRow\.tsx|notification-center\.css)$|ui\/update\/(?:index\.ts|GitDetails\.tsx|update\.css)$|lib\/stock-copy\/(?:index\.ts|languages\.json)$|(?:brand|theme|lib\/(?:shell-copy|notification-copy|transition|layer-history|setting-units|setting-controls|vehicle-search))\/index\.ts$))/;
 
 // Examine resolved modules, even if the compiler would discard their exports.
@@ -12,7 +14,7 @@ export function checkModule(mode, path) {
   if (mode === 'device') {
     // The setup wizard shares only the visual template, never the mock state or router.
     if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;
-    if (shared.test(path) || deviceModules.test(path) || presentation.test(path)) return;
+    if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.
     if (path === 'apps/web/src/shared/lib/backup-image/index.ts') return;
     // Only pure menu definitions may cross the two entry points. The demo router stays out.

@@ -13,6 +13,7 @@ const tabs = ['events', 'graphs', 'sensors', 'advanced'] as const;
 
 function Group(props: Context & {
   title?: string;
+  hideTitle?: boolean;
   fields: readonly (keyof WebPreferences)[];
   children: (data: () => WebPreferences, disabled: () => boolean) => JSX.Element;
 }) {
@@ -24,7 +25,7 @@ function Group(props: Context & {
   const failed = () => status() === 'loadError' || (status() === 'saveError' && local());
   return (
     <section class="app-prefs-group" aria-label={props.title}>
-      <Show when={props.title}><h2 class="cw-section-title">{props.title}</h2></Show>
+      <Show when={props.title && !props.hideTitle}><h2 class="cw-section-title">{props.title}</h2></Show>
       <Show when={source.data()}>{data =>
         props.title ? <ul class="system-list preference-list">{props.children(data, disabled)}</ul>
           : props.children(data, disabled)
@@ -95,7 +96,7 @@ export function PlaybackPreferences(props: Context & { drive: boolean }) {
         </>}
       </Group>
     }>
-      <Group source={props.source} locale={props.locale} title={t().drive}
+      <Group source={props.source} locale={props.locale} title={t().drive} hideTitle
         fields={['web_sound_enabled', 'web_sound_volume', 'vision_display_mode']}>
         {(data, disabled) => <>
           <PreferenceRow label={t().display}>

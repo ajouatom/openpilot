@@ -214,8 +214,14 @@
     inset: calc((var(--cw-space-1) - var(--cw-drive-layout-control-height)) / 2) 0;
   }
 
+  .drive-layout__stage .drive-layout__divider[aria-disabled='true'] {
+    cursor: default;
+    touch-action: auto;
+    opacity: var(--cw-state-disabled-opacity);
+  }
+
   @media (hover: hover) {
-    .drive-layout__divider:hover {
+    .drive-layout__divider:not([aria-disabled='true']):hover {
       background: var(--cw-accent-bg-default);
     }
   }

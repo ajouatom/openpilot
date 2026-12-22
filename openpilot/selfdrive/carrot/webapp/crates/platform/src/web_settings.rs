@@ -1,3 +1,4 @@
+mod drive;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -23,14 +24,20 @@ pub struct UploadUrl<'a> {
 }
 
 impl WebSettings {
-    /// Only the six preference fields can cross this API boundary. Missing
-    /// values use web_settings.py defaults. Refuse to hide a damaged value.
+    /// Return only public preferences. Normalize stored pane pairs together,
+    /// since the legacy catalog allows each content type only once.
     pub fn preferences(&self) -> Result<Map<String, Value>, ReadError> {
+        let mut values = self.preference_fields()?;
+        drive::resolve_duplicates(&mut values);
+        Ok(values)
+    }
+
+    fn preference_fields(&self) -> Result<Map<String, Value>, ReadError> {
         let language = match self.language() {
             Err(ReadError::MissingKey) => "",
             result => result?,
         };
-        Ok(Map::from_iter([
+        let mut values = Map::from_iter([
             ("web_language".into(), language.into()),
             (
                 "web_sound_enabled".into(),
@@ -54,7 +61,13 @@ impl WebSettings {
                 )?
                 .into(),
             ),
-        ]))
+            (
+                "drive_hud_visible".into(),
+                self.boolean_or("drive_hud_visible", true)?.into(),
+            ),
+        ]);
+        self.add_layout_fields(&mut values);
+        Ok(values)
     }
 
     /// This policy has its own capability and cannot be changed via preferences.
@@ -85,7 +98,7 @@ impl WebSettings {
     // be canonical, so coercion can never silently change a request.
     fn validate_patch(patch: &Map<String, Value>) -> Result<(), ReadError> {
         let normalized = Self(patch.clone())
-            .preferences()
+            .preference_fields()
             .map_err(|_| ReadError::InvalidPatch)?;
         if patch.is_empty()
             || patch
@@ -94,12 +107,16 @@ impl WebSettings {
         {
             return Err(ReadError::InvalidPatch);
         }
-        Ok(())
+        drive::validate_pairs(patch)
     }
 
     fn boolean(&self, key: &str) -> Result<bool, ReadError> {
+        self.boolean_or(key, false)
+    }
+
+    fn boolean_or(&self, key: &str, default: bool) -> Result<bool, ReadError> {
         match self.0.get(key) {
-            None => Ok(false),
+            None => Ok(default),
             Some(Value::Bool(value)) => Ok(*value),
             Some(Value::String(value)) => match value.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "yes" | "on" => Ok(true),

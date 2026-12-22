@@ -10,6 +10,8 @@ import { createLayerHistory } from '@/shared/lib/layer-history';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { setThemeMode, themeMode } from '@/shared/theme';
 import { NotificationButton, Shell } from '@/shared/ui/shell';
+import { createLayout } from './drive/layout';
+import { DriveView } from './drive/DriveView';
 import { createDeviceStream } from './stream';
 import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
@@ -111,16 +113,17 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   });
   const preferenceArea = createMemo(() => {
     const { path, href } = route();
-    if (path === '/drive') return 'drive';
     if (href === '/system/diagnostics?focus=upload') return 'upload';
     if (path !== '/logs') return;
     const params = new URLSearchParams(href.split('?')[1]);
     if (params.get('filter') === 'screen') return;
     return params.has('video') || params.get('filter') === 'dashcam' ? 'replay' : 'upload';
   });
-  const playback = () => preferences.supported() && (preferenceArea() === 'drive' || preferenceArea() === 'replay');
+  const playback = () => preferences.supported() && preferenceArea() === 'replay';
+  const driving = () => route().path === '/drive';
+  const layout = createLayout(preferences);
   const updates = createUpdateSource(settings.capabilities);
-  const stream = createDeviceStream(settings.capabilities, system);
+  const stream = createDeviceStream(settings.capabilities, system, driving);
   const systemSource = createSystemSource(
     createMemo(() => system() || update() ? settings.capabilities() : undefined), stream,
   );
@@ -202,7 +205,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
 
   return (
     <>
-      <Shell activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
+      <Shell workspace={driving()} activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
         emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
         languageControls={preferences.supported() ? () => (
@@ -217,18 +220,23 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           </Show>
         }
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
-        <div class="cw-page">
-          <Show when={currentSettings()} fallback={
-            <Show when={parent()} fallback={
-              <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
-            }>{parent =>
-              <DetailHeader title={title()} backLabel={parent().title} back={parent().href} />
-            }</Show>
-          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
-            features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
-            origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
+        <div class={driving() ? 'device-drive' : 'cw-page'}>
+          <Show when={!driving()}>
+            <Show when={currentSettings()} fallback={
+              <Show when={parent()} fallback={
+                <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
+              }>{parent =>
+                <DetailHeader title={title()} backLabel={parent().title} back={parent().href} />
+              }</Show>
+            }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
+              features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
+              origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
+          </Show>
+          <Show when={driving()}>
+            <DriveView title={title()} locale={locale()} source={preferences} layout={layout} stream={stream} />
+          </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={!!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()
+            hideConnected={driving() || !!currentSettings() || loading() || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
@@ -253,9 +261,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
           </Show>
           <Show when={system()} fallback={<>
-            <Show when={!models() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
+            <Show when={!driving() && !models() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
             <Show when={playback()}>
-              <PlaybackPreferences source={preferences} locale={locale()} drive={preferenceArea() === 'drive'} />
+              <PlaybackPreferences source={preferences} locale={locale()} drive={false} />
             </Show>
             <Show when={preferenceArea() === 'upload' && settings.capabilities()}>{features =>
               <UploadPreference locale={locale()} features={features()} />

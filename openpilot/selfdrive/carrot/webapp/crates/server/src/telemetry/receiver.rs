@@ -45,7 +45,20 @@ impl Telemetry {
             return false;
         }
         let reading = match sample.value {
-            Value::SpeedMps(speed) => Reading::Car { v_ego: Some(speed) },
+            Value::SpeedMps(speed) => Reading::speed_only(speed),
+            Value::Car {
+                v_ego,
+                a_ego,
+                steering_angle_deg,
+                gear_shifter,
+                cruise_speed_mps,
+            } => Reading::Car {
+                v_ego: Some(v_ego),
+                a_ego,
+                steering_angle_deg,
+                gear_shifter,
+                cruise_speed_mps,
+            },
             Value::Curvature(value) => Reading::Controls {
                 curvature: Some(value),
             },

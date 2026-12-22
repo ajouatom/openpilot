@@ -24,6 +24,24 @@ const event = {
 const pending = reduceStream(null, hello, 0);
 const live = reduceStream(pending, snapshot, 5);
 
+test('car projections preserve valid zeros, units and legacy speed-only frames', () => {
+  const read = payload => reduceStream(pending, { ...snapshot, states: [{ ...car, payload }] }, 5);
+  for (const payload of [
+    { vEgo: 0 },
+    { vEgo: 0, aEgo: 0, steeringAngleDeg: 0, gearShifter: 'park', cruiseSpeedMps: null },
+    { vEgo: 12.5, aEgo: -1.25, steeringAngleDeg: 15.5, gearShifter: 'drive', cruiseSpeedMps: 20 },
+    { vEgo: 0, aEgo: null, steeringAngleDeg: null, gearShifter: null, cruiseSpeedMps: 0 },
+  ]) {
+    const stream = read(payload);
+    assert.deepEqual(stream.states.carState.payload, payload);
+    assert.equal(expireStream(stream, 35).states.carState.payload, null);
+  }
+  for (const bad of [
+    { aEgo: '0' }, { steeringAngleDeg: Infinity }, { gearShifter: 'D' }, { gearShifter: 2 },
+    { cruiseSpeedMps: -1 }, { cruiseSpeedMps: Infinity }, { cruiseSpeedMps: '0' },
+  ]) assert.equal(read({ vEgo: 0, ...bad }), null);
+});
+
 test('Rust job examples cover every wire kind and status in snapshots and events', () => {
   const payload = JSON.parse(readFileSync(new URL('../../../../schemas/fixtures/jobs.json', import.meta.url)));
   assert.deepEqual(new Set(payload.jobs.map(job => job.kind)), new Set(jobKinds));

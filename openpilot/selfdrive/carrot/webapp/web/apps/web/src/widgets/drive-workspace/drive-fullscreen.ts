@@ -1,13 +1,24 @@
-import { createSignal, onSettled } from 'solid-js';
-import { orientationForSize, type DriveOrientation } from '@/entities/web-settings';
+import { createEffect, createSignal, onSettled } from 'solid-js';
+import { orientationForSize, type DriveOrientation } from '@/entities/web-settings/layout';
 
 const interactive = 'button, a, label, input, select, textarea, summary, [role="button"], [role="option"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]';
 const tapSlop = 8;
 
-export function createDriveFullscreen(orientation: () => DriveOrientation) {
-  const [expanded, setExpanded] = createSignal(false);
+interface FullscreenOptions {
+  fullscreen?: boolean;
+  onFullscreenChange?: (expanded: boolean) => void;
+}
+
+export function createDriveFullscreen(orientation: () => DriveOrientation, options: FullscreenOptions) {
+  const [localExpanded, setLocalExpanded] = createSignal(false);
+  const expanded = () => options.fullscreen ?? localExpanded();
+  function setExpanded(value: boolean) {
+    if (options.fullscreen === undefined) setLocalExpanded(value);
+    options.onFullscreenChange?.(value);
+  }
+
   let entry: { layout: DriveOrientation; viewport: DriveOrientation } | undefined;
-  let requested = false;
+  let requested: Promise<void> | undefined;
   let start: { x: number; y: number } | undefined;
   const viewport = () => orientationForSize(window.innerWidth, window.innerHeight);
 
@@ -23,14 +34,20 @@ export function createDriveFullscreen(orientation: () => DriveOrientation) {
   }
 
   function releaseNative() {
-    if (requested) exitNative();
-    requested = false;
+    const owned = requested;
+    requested = undefined;
+    if (owned) exitNative();
   }
 
-  function restore() {
+  // Back may dismiss the controlled view without a click or a native fullscreen event.
+  createEffect(expanded, (active) => {
+    if (active) return;
     entry = undefined;
-    setExpanded(false);
     releaseNative();
+  });
+
+  function restore() {
+    if (expanded()) setExpanded(false);
   }
 
   function toggle() {
@@ -38,17 +55,28 @@ export function createDriveFullscreen(orientation: () => DriveOrientation) {
     entry = { layout: orientation(), viewport: viewport() };
     setExpanded(true);
     if (document.fullscreenEnabled && !document.fullscreenElement) {
-      requested = true;
-      // Keep the entire drive view usable even in embeds without fullscreen permission.
-      void document.documentElement.requestFullscreen().then(() => {
+      // Keep the CSS view usable in embeds without native fullscreen permission.
+      const request = document.documentElement.requestFullscreen();
+      requested = request;
+      void request.then(() => {
         if (!requested) exitNative();
-      }).catch(() => { requested = false; });
+      }).catch(() => {
+        if (requested === request) requested = undefined;
+      });
     }
   }
 
   function pointerDown(event: PointerEvent) {
-    start = event.isPrimary && event.button === 0 && event.target instanceof Element &&
+    start = !event.defaultPrevented && event.isPrimary && event.button === 0 && event.target instanceof Element &&
       !event.target.closest(interactive) ? { x: event.clientX, y: event.clientY } : undefined;
+  }
+
+  function cancelTap() {
+    start = undefined;
+  }
+
+  function pointerMove(event: PointerEvent) {
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > tapSlop) cancelTap();
   }
 
   function tap(event: MouseEvent) {
@@ -77,5 +105,5 @@ export function createDriveFullscreen(orientation: () => DriveOrientation) {
     };
   });
 
-  return { expanded, toggle, tap, pointerDown, resolveOrientation };
+  return { expanded, toggle, tap, pointerDown, pointerMove, cancelTap, resolveOrientation };
 }

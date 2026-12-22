@@ -13,10 +13,13 @@ export interface OrientationLayout {
   ratio: number;
 }
 
-export interface WebSettingsState {
+export interface DriveLayoutSettings {
   layouts: Record<DriveOrientation, OrientationLayout>;
-  displayMode: DisplayMode;
   hudVisible: boolean;
+}
+
+export interface WebSettingsState extends DriveLayoutSettings {
+  displayMode: DisplayMode;
   soundEnabled: boolean;
   replayHudVisible: boolean;
   replayTab: ReplayTab;

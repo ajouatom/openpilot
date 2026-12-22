@@ -1,0 +1,82 @@
+import { Show, createMemo } from 'solid-js';
+import type { StateSample } from '@carrot/protocol';
+import type { DriveContentId } from '@/entities/web-settings/layout';
+import { driveLayoutCopy } from '@/shared/lib/drive-copy';
+import type { Locale } from '@/shared/lib/shell-copy';
+import { DriveBlank } from '@/widgets/drive-workspace/tools';
+import type { DeviceStream } from '../stream';
+import { Insights } from './Insights';
+import { driveLabels } from './labels';
+
+const gears: Record<string, string> = {
+  park: 'P', drive: 'D', neutral: 'N', reverse: 'R', sport: 'S', low: 'L', brake: 'B', eco: 'E', manumatic: 'M',
+};
+const kmh = (value?: number | null) => value == null ? undefined : Math.round(value * 3.6);
+
+function current(sample?: StateSample) {
+  if (sample?.valid && !sample.stale && sample.age_ms < sample.ttl_ms) return sample.payload;
+}
+
+function Stat(props: { name: string; label: string; value?: number | string | null; unit?: string }) {
+  return (
+    <Show when={props.value != null}>
+      <div class="drive-hud__stat">
+        <dt>{props.label}</dt>
+        <dd data-reading={props.name}>{props.value}{props.unit && ' ' + props.unit}</dd>
+      </div>
+    </Show>
+  );
+}
+
+export function Pane(props: { content: DriveContentId; locale: Locale; stream: DeviceStream; hud: boolean }) {
+  const t = () => driveLayoutCopy[props.locale];
+  const copy = () => driveLabels[props.locale];
+  const car = createMemo(() => {
+    const payload = current(props.stream()?.states.carState);
+    return payload && 'vEgo' in payload ? payload : undefined;
+  });
+  const curvature = createMemo(() => {
+    const payload = current(props.stream()?.states.controlsState);
+    return payload && 'curvature' in payload ? payload.curvature : undefined;
+  });
+  const speed = () => kmh(car()?.vEgo);
+  const gear = () => gears[car()?.gearShifter ?? ''];
+  const steering = () => car()?.steeringAngleDeg;
+  const acceleration = () => car()?.aEgo;
+  const cruise = () => kmh(car()?.cruiseSpeedMps);
+  const available = () => [speed(), gear(), steering(), acceleration(), cruise(), curvature()].some(value => value != null);
+  const format = createMemo(() => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 2 }).format);
+  const precise = createMemo(() => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 5 }).format);
+  const reading = (value?: number | null) => value == null ? undefined : format()(value);
+  const vision = () => props.content === 'vision';
+  const title = () => vision() ? t().driveContentVision
+    : props.content === 'mapbox' ? t().liveMapbox : t().driveContentNavigation;
+
+  return (
+    <Show when={props.content !== 'drive_insights'} fallback={
+      <Insights sample={props.stream()?.states.carState} locale={props.locale} />
+    }>
+      <section class="drive-pane drive-pane--empty device-pane" aria-label={title()}>
+        <DriveBlank variant="pane" name={title()} state={!vision() ? copy().noRoute
+          : props.stream() === null ? copy().disconnected : available() ? copy().noVideo : copy().waiting} />
+        <Show when={vision() && props.hud && available()}>
+          <section class="drive-hud__cluster" aria-label={t().driveHudLabel}>
+            <Show when={speed() != null}>
+              <div class="drive-hud__speed-row" aria-label={t().liveSpeed} role="group">
+                <span class="drive-hud__speed-value" data-reading="speed">{speed()}</span>
+                <span class="drive-hud__speed-unit">{t().driveSpeedUnit}</span>
+              </div>
+            </Show>
+            <dl class="drive-hud__stats">
+              <Stat name="gear" label={copy().gear} value={gear()} />
+              <Stat name="cruise" label={copy().cruise} value={cruise()} unit={t().driveSpeedUnit} />
+              <Stat name="steering" label={t().liveSteering} value={reading(steering())} unit="°" />
+              <Stat name="acceleration" label={t().liveAcceleration} value={reading(acceleration())} unit="m/s²" />
+              <Stat name="curvature" label={copy().curvature} value={curvature() == null ? undefined : precise()(curvature()!)} unit="m⁻¹" />
+            </dl>
+          </section>
+        </Show>
+      </section>
+    </Show>
+  );
+}

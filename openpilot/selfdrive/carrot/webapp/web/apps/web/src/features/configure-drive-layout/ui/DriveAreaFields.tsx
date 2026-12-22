@@ -1,15 +1,17 @@
-import { createEffect } from 'solid-js';
+import { createEffect, createMemo } from 'solid-js';
 import { Button, IconSwap, SelectField } from '@carrot/ui';
 import {
   DRIVE_CONTENT_IDS,
   type DriveContentId,
   type DriveLayoutMode,
   type DriveOrientation,
-} from '@/entities/web-settings';
-import { t } from '@/shared/i18n';
+} from '@/entities/web-settings/layout';
+import type { DriveLayoutCopy } from '@/shared/lib/drive-copy';
 import { DRIVE_CONTENT_LABELS } from '../content-labels';
 
 export interface DriveAreaFieldsProps {
+  copy: DriveLayoutCopy;
+  disabled?: boolean;
   area1: DriveContentId;
   area2: DriveContentId;
   mode: DriveLayoutMode;
@@ -28,9 +30,13 @@ export function DriveAreaFields(props: DriveAreaFieldsProps) {
   };
   createEffect(() => props.orientation, () => clearMotion);
 
-  const contentOptions = (primary: boolean) =>
-    DRIVE_CONTENT_IDS.filter((id) => primary ? id !== 'mapbox' : props.area2 !== 'mapbox' || id !== props.area1)
-      .map((id) => ({ value: id, label: t(DRIVE_CONTENT_LABELS[id]) }));
+  const contentOptions = createMemo(() =>
+    DRIVE_CONTENT_IDS.map((id) => ({ value: id, label: props.copy[DRIVE_CONTENT_LABELS[id]] })),
+  );
+  const area1Options = () => contentOptions().filter(({ value }) => value !== 'mapbox');
+  const area2Options = () => props.area2 === 'mapbox'
+    ? contentOptions().filter(({ value }) => value !== props.area1)
+    : contentOptions();
 
   const area1Cue = () => (props.orientation === 'horizontal' ? '←' : '↑');
   const area2Cue = () => (props.orientation === 'horizontal' ? '→' : '↓');
@@ -69,45 +75,47 @@ export function DriveAreaFields(props: DriveAreaFieldsProps) {
         data-inactive={area1Inactive() ? 'true' : undefined}
       >
         <span class="drive-layout__label">
-          <span>{t('driveLayoutArea1')}</span>
+          <span>{props.copy.driveLayoutArea1}</span>
           <span class="drive-layout__cue" aria-hidden="true">
             {area1Cue()}
           </span>
         </span>
         <SelectField
+          disabled={props.disabled}
           value={props.area1}
-          options={contentOptions(true)}
+          options={area1Options()}
           onChange={(value) => handleSelect('area1', value as DriveContentId)}
-          label={`${t('driveLayoutArea1')} · ${t('driveLayoutMode')}`}
+          label={`${props.copy.driveLayoutArea1} · ${props.copy.driveLayoutMode}`}
         />
       </label>
       <Button
         variant="secondary"
         size="sm"
         class="drive-layout__swap"
-        disabled={props.area2 === 'mapbox'}
-        aria-label={t('driveLayoutSwap')}
-        title={props.area2 === 'mapbox' ? t('liveSecondaryOnly') : t('driveLayoutSwap')}
+        disabled={props.disabled || props.area2 === 'mapbox'}
+        aria-label={props.copy.driveLayoutSwap}
+        title={props.area2 === 'mapbox' ? props.copy.liveSecondaryOnly : props.copy.driveLayoutSwap}
         onClick={handleSwap}
       >
         <IconSwap class="cw-icon cw-icon--sm drive-layout__swap-icon" />
-        <span class="drive-layout__swap-text">{t('driveLayoutSwap')}</span>
+        <span class="drive-layout__swap-text">{props.copy.driveLayoutSwap}</span>
       </Button>
       <label
         class="drive-layout__field drive-layout__field--2"
         data-inactive={area2Inactive() ? 'true' : undefined}
       >
         <span class="drive-layout__label">
-          <span>{t('driveLayoutArea2')}</span>
+          <span>{props.copy.driveLayoutArea2}</span>
           <span class="drive-layout__cue" aria-hidden="true">
             {area2Cue()}
           </span>
         </span>
         <SelectField
+          disabled={props.disabled}
           value={props.area2}
-          options={contentOptions(false)}
+          options={area2Options()}
           onChange={(value) => handleSelect('area2', value as DriveContentId)}
-          label={`${t('driveLayoutArea2')} · ${t('driveLayoutMode')}`}
+          label={`${props.copy.driveLayoutArea2} · ${props.copy.driveLayoutMode}`}
         />
       </label>
     </div>

@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
-import { RATIO_MAX, RATIO_MIN, normalizeRatio, stepRatio, type DriveOrientation } from '@/entities/web-settings';
+import { RATIO_MAX, RATIO_MIN, normalizeRatio, stepRatio, type DriveOrientation } from '@/entities/web-settings/layout';
 
 interface DividerOptions {
   orientation: () => DriveOrientation;

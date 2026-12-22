@@ -47,10 +47,20 @@ int main() {
       auto event = message.initEvent();
       event.setLogMonoTime(stamp);
       event.setValid(command != "invalid");
+      const bool stopped = command == "zero";
       if (i == 0) {
-        event.initCarState().setVEgo(12.5f);
+        auto car = event.initCarState();
+        car.setCanValid(event.getValid());
+        car.setVEgo(stopped ? 0.0f : 12.5f);
+        car.setAEgo(stopped ? 0.0f : -1.25f);
+        car.setSteeringAngleDeg(stopped ? 0.0f : 15.5f);
+        using Gear = cereal::CarState::GearShifter;
+        car.setGearShifter(stopped ? Gear::PARK : Gear::DRIVE);
+        auto cruise = car.initCruiseState();
+        cruise.setEnabled(!stopped);
+        cruise.setSpeed(20.0f);
       } else if (i == 1) {
-        event.initControlsState().setCurvature(-0.125f);
+        event.initControlsState().setCurvature(stopped ? 0.0f : -0.125f);
       } else {
         auto device = event.initDeviceState();
         device.setDeviceType(cereal::InitData::DeviceType::PC);

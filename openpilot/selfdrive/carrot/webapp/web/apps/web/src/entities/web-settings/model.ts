@@ -2,6 +2,7 @@ import type {
   DisplayMode,
   DriveContentId,
   DriveLayoutMode,
+  DriveLayoutSettings,
   DriveOrientation,
   OrientationLayout,
   ReplayTab,
@@ -139,7 +140,7 @@ export function isDefaultLayout(layout: OrientationLayout, fallback: Orientation
   );
 }
 
-export function isDefaultLayouts(state: WebSettingsState): boolean {
+export function isDefaultLayouts(state: DriveLayoutSettings): boolean {
   return (
     isDefaultLayout(state.layouts.horizontal, DEFAULT_LAYOUTS.horizontal) &&
     isDefaultLayout(state.layouts.vertical, DEFAULT_LAYOUTS.vertical) &&
@@ -147,7 +148,7 @@ export function isDefaultLayouts(state: WebSettingsState): boolean {
   );
 }
 
-export function resetLayouts(state: WebSettingsState): WebSettingsState {
+export function resetLayouts<T extends DriveLayoutSettings>(state: T): T {
   return {
     ...state,
     layouts: {

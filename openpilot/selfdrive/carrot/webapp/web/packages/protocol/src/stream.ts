@@ -26,11 +26,18 @@ function hello(frame: Record<string, unknown>): frame is Hello {
 }
 
 const sensor = (value: unknown) => value === null || Number.isFinite(value);
+const gears = new Set(['park', 'drive', 'neutral', 'reverse', 'sport', 'low', 'brake', 'eco', 'manumatic']);
 
 function reading(topic: string, p: unknown): boolean {
   if (!object(p)) return false;
   switch (topic) {
-    case 'carState': return sensor(p.vEgo);
+    case 'carState':
+      // Older hosts publish vEgo only. Unknown gears and unavailable sensors are null.
+      return sensor(p.vEgo) && (p.aEgo === undefined || sensor(p.aEgo))
+        && (p.steeringAngleDeg === undefined || sensor(p.steeringAngleDeg))
+        && (p.gearShifter == null || (typeof p.gearShifter === 'string' && gears.has(p.gearShifter)))
+        && (p.cruiseSpeedMps == null || (typeof p.cruiseSpeedMps === 'number'
+          && Number.isFinite(p.cruiseSpeedMps) && p.cruiseSpeedMps >= 0));
     case 'controlsState': return sensor(p.curvature);
     case 'deviceState':
       return sensor(p.memoryUsagePercent) && sensor(p.freeSpacePercent) && Array.isArray(p.cpuTempC)
