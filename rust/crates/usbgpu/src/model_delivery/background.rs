@@ -124,6 +124,13 @@ fn update(
         }
     }
     let model = fetch_manifest(&super::agent(15), config.manifest_url)?;
+    // Fail before an 800 MB download that could never be installed.
+    if model.precompiled_only() && !super::assets::shipped(&config.paths.assets, &model.sha256) {
+        return Err(super::Error::Invalid(
+            "this version has no eGPU package for the selected model".into(),
+        )
+        .into());
+    }
     let (path, changed) = ensure_fallible(
         &super::agent(30),
         &model,

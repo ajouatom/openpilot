@@ -30,6 +30,11 @@ impl Adapter {
         if let Some(section) = slices.get_mut("action") {
             section[1] = section[0] + 2;
         }
+        let mut output_count = spec.output_count()?;
+        if spec.sha256 == crate::parallax::MODEL_SHA {
+            slices.retain(|_, section| section[1] <= crate::parallax::PREFIX);
+            output_count = crate::parallax::REPLY;
+        }
         Ok(Self {
             hidden: if spec.stateful() {
                 None
@@ -46,7 +51,7 @@ impl Adapter {
             reset_next: true,
             plan: slices["plan"],
             slices,
-            output_count: spec.output_count()?,
+            output_count,
         })
     }
     pub fn reset(&mut self) {

@@ -52,7 +52,14 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => return Err(Error::Contract("unknown freeze argument").into()),
             }
         }
-        let selected = openpilot_usbgpu::library::Library::for_runtime(&root).freeze_boot()?;
+        // Carrot Cruise modes 1..3 use Parallax; read once, for this whole boot.
+        let parallax = openpilot_params::Params::for_runtime()
+            .and_then(|params| params.get("CarrotCruiseMode"))
+            .ok()
+            .flatten()
+            .is_some_and(|value| matches!(value.trim_ascii(), b"1" | b"2" | b"3"));
+        let selected =
+            openpilot_usbgpu::library::Library::for_runtime(&root).freeze_boot(parallax)?;
         emit(selected)?;
         return Ok(ExitCode::SUCCESS);
     }

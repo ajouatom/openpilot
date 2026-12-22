@@ -243,6 +243,9 @@ impl ModelSpec {
                 return Err(Error::Contract("action output"));
             }
         }
+        if self.sha256 == crate::parallax::MODEL_SHA {
+            crate::parallax::validate(self)?;
+        }
         let legacy: Self = serde_json::from_str(LEGACY_JSON)?;
         if self.sha256 == legacy.sha256 {
             let mut canonical = self.clone();

@@ -25,6 +25,28 @@ fn catalog(error: openpilot_usbgpu::library::Error) -> Error {
 /// installs it from its signed release.
 pub fn pick(library: &Library) -> Result<AppPick, Error> {
     let key = library.effective_id().map_err(catalog)?;
+    if let Some(profile) = library.parallax_profile().map_err(catalog)? {
+        let spec = ModelSpec::parse(&std::fs::read(library.directory.join("parallax.json"))?)?;
+        if profile["model"]["sha256"] != spec.sha256.as_str()
+            || profile["model"]["size"] != spec.nbytes
+        {
+            return Err(Error::Contract(
+                "Parallax profile and Jetson graph disagree",
+            ));
+        }
+        let name = if library.noo_v8().map_err(catalog)? {
+            "Springbock NOO v8 / Parallax V4.2.6"
+        } else {
+            "Springbock + Parallax V4.2.6"
+        };
+        return Ok(AppPick {
+            model: key,
+            name: name.into(),
+            url: String::new(),
+            at: 1.,
+            spec,
+        });
+    }
     let spec = library.model_spec(&key).map_err(catalog)?;
     let spec = ModelSpec::parse(&serde_json::to_vec(&spec)?)?;
     let name = library.catalog().map_err(catalog)?[&key]["name"]
@@ -40,10 +62,14 @@ pub fn pick(library: &Library) -> Result<AppPick, Error> {
     })
 }
 
-/// `selected_release`: the release named by this boot's catalog entry, only
-/// when it carries that model (`matching_release`: sha256 and size).
+/// `selected_release`: this boot's Parallax profile, or the release named by
+/// its catalog entry, only when it carries that model (`matching_release`:
+/// sha256 and size).
 pub fn selected_release(library: &Library) -> Option<Value> {
     let spec = pick(library).ok()?.spec;
+    if let Some(profile) = library.parallax_profile().ok()? {
+        return Some(profile);
+    }
     let entry = library.selected().ok()?;
     let path = library.directory.join(entry["jetson_release"].as_str()?);
     let manifest: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
@@ -126,6 +152,119 @@ mod tests {
         // Another boot's selection is not this boot's.
         std::fs::write(&library.boot_id_path, "next-boot\n").unwrap();
         assert_eq!(pick(&library).unwrap().model, "n16");
+    }
+
+    fn json(library: &Library, name: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(library.directory.join(name)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn without_a_profile_the_catalog_entry_alone_decides() {
+        let storage = tempfile::tempdir().unwrap();
+        let library = repository_library(storage.path());
+        for (key, entry) in library.catalog().unwrap() {
+            // Another model's Parallax package in the boot file changes nothing.
+            for parallax in [Value::Null, json(&library, "parallax-release.json")] {
+                if key == "springbock" && !parallax.is_null() {
+                    continue;
+                }
+                boot(&library, &key);
+                let path = library.storage.join("boot-selection.json");
+                let mut value: Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                value["parallax"] = parallax;
+                std::fs::write(&path, value.to_string()).unwrap();
+                let spec = json(&library, entry["jetson_spec"].as_str().unwrap());
+                assert_eq!(
+                    pick(&library).unwrap(),
+                    AppPick {
+                        model: key.clone(),
+                        name: entry["name"].as_str().unwrap().into(),
+                        url: String::new(),
+                        at: 1.,
+                        spec: ModelSpec::parse(spec.to_string().as_bytes()).unwrap(),
+                    }
+                );
+                assert_eq!(
+                    selected_release(&library),
+                    Some(json(&library, entry["jetson_release"].as_str().unwrap()))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_boot_profile_sends_the_parallax_graph_and_its_own_release() {
+        let storage = tempfile::tempdir().unwrap();
+        let library = repository_library(storage.path());
+        let graph = json(&library, "parallax.json");
+        for (key, release, name) in [
+            (
+                "springbock",
+                "parallax-release.json",
+                "Springbock + Parallax V4.2.6",
+            ),
+            (
+                "springbock",
+                "parallax-local.json",
+                "Springbock + Parallax V4.2.6",
+            ),
+            (
+                "springbock-noo-v8",
+                "noo-release.json",
+                "Springbock NOO v8 / Parallax V4.2.6",
+            ),
+        ] {
+            let release = json(&library, release);
+            std::fs::write(&library.boot_id_path, "this-boot\n").unwrap();
+            std::fs::write(
+                library.storage.join("boot-selection.json"),
+                serde_json::json!({"boot":"this-boot","selected":key,"parallax":release})
+                    .to_string(),
+            )
+            .unwrap();
+            let model = pick(&library).unwrap();
+            assert_eq!((model.model.as_str(), model.name.as_str()), (key, name));
+            assert_eq!(graph["sha256"], model.spec.sha256.as_str());
+            assert_eq!(graph["nbytes"], model.spec.nbytes);
+            assert_eq!(required_release(&library).unwrap(), release);
+            assert_eq!(library.noo_v8().unwrap(), key == "springbock-noo-v8");
+        }
+        // The next boot froze no profile: Springbock runs alone again.
+        boot(&library, "springbock");
+        assert_eq!(pick(&library).unwrap().name, "Springbock");
+        assert_eq!(
+            required_release(&library).unwrap(),
+            json(&library, "springbock-release.json")
+        );
+    }
+
+    #[test]
+    fn a_local_profile_for_another_graph_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let mut library = repository_library(storage.path());
+        for name in ["catalog.json", "parallax.json", "parallax-local.json"] {
+            std::fs::copy(library.directory.join(name), directory.path().join(name)).unwrap();
+        }
+        library.directory = directory.path().to_owned();
+        let mut local = json(&library, "parallax-local.json");
+        local["model"]["size"] = serde_json::json!(1);
+        std::fs::write(
+            directory.path().join("parallax-local.json"),
+            local.to_string(),
+        )
+        .unwrap();
+        std::fs::write(&library.boot_id_path, "this-boot").unwrap();
+        std::fs::write(
+            library.storage.join("boot-selection.json"),
+            serde_json::json!({"boot":"this-boot","selected":"springbock","parallax":local})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(pick(&library).is_err());
+        assert!(selected_release(&library).is_none());
+        assert!(required_release(&library).is_err());
     }
 
     #[test]

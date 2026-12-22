@@ -91,6 +91,8 @@ struct AppSelection {
     parked: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
     /// The model library whose boot selection a Jetson runs (`jetson_model`).
     catalog: openpilot_usbgpu::library::Library,
+    /// The Jetson Parallax package this boot runs, named in a v2 hello.
+    parallax: Option<crate::parallax::Profile>,
     /// Our engine request was given back to the App and must be made again
     /// before the next modeld session.
     released: bool,
@@ -140,6 +142,14 @@ impl<T: Transport> Client<T> {
                     && ((app.parked)() || crate::park::in_park())
             })
             .and_then(|app| crate::app_pick::current(&app.cache));
+        if let Some(profile) = self
+            .app
+            .as_ref()
+            .and_then(|app| app.parallax)
+            .filter(|_| self.transport.version() == wire::Version::V2)
+        {
+            hello["client"][profile.capability()] = json!(crate::parallax::SPEC_SHA);
+        }
         if let Some(pick) = &pick {
             // Inside `client`: the App reads the pick from the hello's client.
             hello["client"]["pick"] = pick.hello(crate::now_ns() as f64 / 1e9);
@@ -181,11 +191,13 @@ impl<T: Transport> Client<T> {
     }
     pub fn app(transport: T, cache: std::path::PathBuf) -> Self {
         let mut client = Self::new(transport);
+        let catalog = crate::jetson_model::library();
         client.app = Some(AppSelection {
             cache,
             connected: std::sync::Arc::new(|| true),
             parked: std::sync::Arc::new(parked),
-            catalog: crate::jetson_model::library(),
+            parallax: crate::parallax::boot_profile(&catalog),
+            catalog,
             released: false,
             pick_at: None,
         });
@@ -478,9 +490,10 @@ impl<T: Transport> Client<T> {
                 }
             }
         }
-        let session = crate::session_contract::SessionContract::parse(
+        let session = crate::session_contract::SessionContract::with_parallax(
             state["spec"].clone(),
             self.transport.version(),
+            self.session_contract().parallax,
         )?;
         if session.spec != spec {
             return Err(Error::Contract(
@@ -858,6 +871,18 @@ impl<T: Transport> Client<T> {
                 );
                 return Err(Error::Contract("Orin host lacks v2 stateful support"));
             }
+            if model.spec.sha256 == crate::parallax::MODEL_SHA
+                && !(self.transport.version() == wire::Version::V2
+                    && self
+                        .app
+                        .as_ref()
+                        .and_then(|app| app.parallax)
+                        .is_some_and(|profile| {
+                            hello[profile.capability()] == crate::parallax::SPEC_SHA
+                        }))
+            {
+                return Err(Error::Contract(crate::parallax::MISMATCH));
+            }
             // carrot's prepare_jetson: onroad only a resident engine is used; a
             // new model is prepared with the ignition off.
             let parked = std::sync::Arc::clone(&self.app.as_ref().ok_or(Error::Closed)?.parked);
@@ -920,6 +945,7 @@ impl<T: Transport> Client<T> {
             .as_ref()
             .ok_or(Error::Contract("App selection missing"))?;
         crate::selection::approved(&app.cache)?;
+        let app_profile = app.parallax;
         let selected = if let Some(pick) = &ours {
             pick.spec.sha256.clone()
         } else if follows_app {
@@ -1073,9 +1099,11 @@ impl<T: Transport> Client<T> {
             }
         }
         self.report("loading", "engine", None, Some(&state));
-        let session = crate::session_contract::SessionContract::parse(
+        let session = crate::session_contract::SessionContract::with_parallax(
             state["spec"].clone(),
             self.transport.version(),
+            // Only the Jetson's own pick was checked against the profile.
+            app_profile.filter(|_| orin.is_some()),
         )?;
         if self.transport.version() == wire::Version::V2
             && session.spec.stateful()
@@ -1155,7 +1183,9 @@ impl<T: Transport> Client<T> {
                 .take(200)
                 .collect(),
         );
-        let output_count = session.spec.output_count()?;
+        let output_count = session.output_count();
+        let warm_parallax = session.parallax == Some(crate::parallax::Profile::NooV8)
+            && crate::parallax::requested();
         let has_noo_aux = session.spec.output_slices.contains_key("noo_aux");
         let ready_sha = session.spec.sha256.clone();
         let packed = vec![0.; session.packed_count()];
@@ -1163,14 +1193,21 @@ impl<T: Transport> Client<T> {
         self.ready = true;
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
-        for frame in 0..10 {
-            self.infer_inner(
-                frame,
-                &warped,
-                &packed,
-                Deadline::after(Duration::from_secs(3))?,
-                true,
-            )?;
+        if warm_parallax {
+            crate::parallax::warm(|frame, packed, reset| {
+                let deadline = Deadline::after(Duration::from_secs(3))?;
+                self.infer_inner(frame, &warped, packed, deadline, reset)
+            })?;
+        } else {
+            for frame in 0..10 {
+                self.infer_inner(
+                    frame,
+                    &warped,
+                    &packed,
+                    Deadline::after(Duration::from_secs(3))?,
+                    true,
+                )?;
+            }
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
@@ -1328,15 +1365,25 @@ impl<T: Transport> Client<T> {
             }
             | if want_state { 2 } else { 0 }
             | if map.is_some() { NAV_MAP_FLAG } else { 0 };
-        let map_sent = map.is_some();
-        let image = map.as_deref().unwrap_or_default();
+        let parallax_map;
+        let mut image = map.as_deref().unwrap_or_default();
         // The v2 codec expects compact map pixels before the navigation vector.
-        let (controls, navigation) = if v2_map && map_sent {
+        let (controls, navigation) = if let Some(profile) = self.session_contract().parallax {
+            let (values, bytes) = crate::parallax::compact(packed, profile)?;
+            parallax_map = bytes;
+            image = &parallax_map;
+            (values, &packed[..0])
+        } else if v2_map && map.is_some() {
             packed.split_at(12)
         } else {
             (packed, &packed[..0])
         };
-        let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
+        let map_sent = !image.is_empty();
+        let size = 8
+            + warped.len()
+            + std::mem::size_of_val(controls)
+            + std::mem::size_of_val(navigation)
+            + image.len();
         let seq = self.send_with(8, size, deadline, |bytes| {
             bytes.extend(frame.to_le_bytes());
             bytes.extend(flags.to_le_bytes());
@@ -1362,7 +1409,7 @@ impl<T: Transport> Client<T> {
             }
         }
         let response = self.expect(9, seq, deadline)?;
-        let full = self.session_contract().spec.output_count()?;
+        let full = self.session_contract().output_count();
         let omitted_len = omitted.map_or(0, |[start, stop]| stop - start);
         let end = 20 + (full - omitted_len) * 4;
         if response.payload.len() < 20 {
@@ -2111,6 +2158,84 @@ mod tests {
         assert_eq!(payload.len(), navigation + 47 * 4);
         assert_eq!(&payload[image - 4..image], &2.0_f32.to_le_bytes());
         assert_eq!(&payload[navigation..navigation + 4], &3.0_f32.to_le_bytes());
+    }
+    /// A Springbock boot with the Jetson Parallax package of `profile`.
+    fn parallax_client(
+        storage: &std::path::Path,
+        cache: &std::path::Path,
+        profile: crate::parallax::Profile,
+        peer: &str,
+    ) -> Client<AppWire> {
+        use crate::parallax::{Profile, REPLY, SPEC_SHA};
+        let catalog = crate::jetson_model::repository_library(storage);
+        std::fs::write(&catalog.boot_id_path, "boot").unwrap();
+        catalog
+            .select(match profile {
+                Profile::Standard => "springbock",
+                Profile::NooV8 => "springbock-noo-v8",
+            })
+            .unwrap();
+        catalog.freeze_boot(true).unwrap();
+        let spec = crate::jetson_model::pick(&catalog).unwrap().spec;
+        let sha = &spec.sha256;
+        let mut hello = json!({
+            "protocol": 2, "backend": "trt", "device": "NVIDIA Orin",
+            "carrot_host": "jetson", "loaded": sha, "stateful_v2": true,
+        });
+        hello[peer] = json!(SPEC_SHA);
+        let mut replies: VecDeque<Message> = [
+            json_reply(2, 1, hello),
+            json_reply(4, 2, json!({"state":"ready","sha256":sha,"spec":spec})),
+        ]
+        .into();
+        for frame in 0..=10 {
+            replies.push_back(reply(3 + frame, frame, 0, &vec![0.; REPLY]));
+        }
+        let wire = AppWire {
+            version: wire::Version::V2,
+            replies,
+            sent: vec![],
+            closed: false,
+        };
+        let mut client = Client::app(wire, cache.to_owned());
+        let app = client.app.as_mut().unwrap();
+        app.parallax = crate::parallax::boot_profile(&catalog);
+        app.catalog = catalog;
+        client
+    }
+    #[test]
+    fn a_parallax_package_is_named_in_the_hello_and_sends_compact_frames() {
+        use crate::parallax::{Profile, MOTION, REPLY, SPEC_SHA};
+        for (profile, floats) in [(Profile::Standard, MOTION), (Profile::NooV8, MOTION + 52)] {
+            let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let name = profile.capability();
+            let mut client = parallax_client(storage.path(), cache.path(), profile, name);
+            client.connect().unwrap();
+            let sent = sent_packets(&client, wire::Version::V2);
+            assert_eq!(sent[0].1["client"][name], SPEC_SHA);
+            let packed = vec![0.; client.session_contract().packed_count()];
+            let deadline = Deadline::after(Duration::from_secs(1)).unwrap();
+            let warped = vec![0; contract::WARPED_BYTES];
+            let output = client.infer(10, &warped, &packed, deadline, true).unwrap();
+            assert_eq!(output.len(), REPLY);
+            let packet = client.transport.sent.last().unwrap();
+            let header = packet[..32].try_into().unwrap();
+            let header = Header::decode_version(header, wire::Version::V2).unwrap();
+            assert_eq!(
+                header.length as usize,
+                8 + contract::WARPED_BYTES + (12 + floats) * 4
+            );
+        }
+    }
+    #[test]
+    fn a_jetson_with_another_parallax_package_is_refused() {
+        use crate::parallax::{Profile, MISMATCH};
+        let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for peer in ["carrot_parallax_v425_bsd", Profile::NooV8.capability()] {
+            let mut client = parallax_client(storage.path(), cache.path(), Profile::Standard, peer);
+            assert!(matches!(client.connect(), Err(Error::Contract(MISMATCH))));
+            assert!(client.dead());
+        }
     }
     #[test]
     fn comma_pick_that_wins_is_requested_downloaded_and_uploaded() {

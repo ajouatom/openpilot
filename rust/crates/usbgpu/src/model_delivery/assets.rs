@@ -57,6 +57,16 @@ pub(super) fn regular(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     Ok(path)
 }
 
+/// This version carries the native package `validate` needs for the model.
+pub(super) fn shipped(root: &Path, digest: &str) -> bool {
+    root.join(format!("models/{digest}/manifest.json"))
+        .is_file()
+        || fs::read(root.join("manifest.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<PackageManifest>(&bytes).ok())
+            .is_some_and(|manifest| manifest.model_sha256 == digest)
+}
+
 /// Validate required companions and every declared packaged asset before readiness.
 ///
 /// # Errors
@@ -202,6 +212,10 @@ mod tests {
         for (key, entry) in library.available().unwrap() {
             let model: Manifest = serde_json::from_value(entry["egpu"].clone()).unwrap();
             let root = models.join(&model.sha256);
+            if entry["host_only"] == true {
+                assert!(!root.exists(), "{key}: package ships, drop host_only");
+                continue;
+            }
             let manifest: PackageManifest = serde_json::from_slice(
                 &fs::read(root.join("manifest.json")).unwrap_or_else(|e| panic!("{key}: {e}")),
             )

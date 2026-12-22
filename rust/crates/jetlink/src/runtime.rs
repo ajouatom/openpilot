@@ -2,7 +2,7 @@
 //! the frame thread.
 use crate::{
     adapter::Adapter,
-    contract,
+    contract, noo_readout, parallax,
     rpc::ProxyClient,
     transition::{ControlState, Decision, Outcome, Phase, Source, Transition},
     Deadline, Error,
@@ -20,6 +20,7 @@ use std::{
 struct Model {
     client: ProxyClient,
     adapter: Adapter,
+    readouts: noo_readout::Readouts,
 }
 enum Work {
     Connect(PathBuf),
@@ -27,6 +28,7 @@ enum Work {
         model: Box<Model>,
         warped: Vec<u8>,
         packed: Vec<f32>,
+        noo: Option<noo_readout::Frame>,
         frame: u32,
         source_sof: u64,
         deadline: Deadline,
@@ -75,6 +77,7 @@ enum Complete {
     Inferred {
         model: Box<Model>,
         output: Box<DrivingPrediction>,
+        parallax: Option<Box<parallax::Reply>>,
         frame: u32,
         stages: Stages,
     },
@@ -98,6 +101,8 @@ pub struct FrameInput {
     pub action: [f32; 2],
     /// N16 `navigation` (zeros without a route); ignored by other graphs.
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
+    /// Parallax values of this frame; ignored by other graphs.
+    pub parallax: parallax::Input,
 }
 /// How long modeld waits for the peer's answer to one frame: carrot's local
 /// client timeout (link.py `timeout=.15`). A frame slower than 50 ms is late,
@@ -183,6 +188,10 @@ pub struct Runtime {
     shadow_streak: u32,
     /// The connected graph takes N16 navigation inputs.
     navigation_model: bool,
+    /// The connected graph's Jetson Parallax package.
+    parallax_model: Option<parallax::Profile>,
+    /// The Parallax answer of the frame `finish` just returned.
+    parallax: Option<Box<parallax::Reply>>,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
     last_stages: Option<Stages>,
@@ -232,6 +241,8 @@ impl Runtime {
             probe_passed: false,
             shadow_streak: 0,
             navigation_model: false,
+            parallax_model: None,
+            parallax: None,
             speed: SpeedGate::default(),
             last_stages: None,
             frame: 0,
@@ -279,6 +290,7 @@ impl Runtime {
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
+        self.parallax = None;
         self.identity = None;
         self.abandoned = true;
         self.retry_at = Instant::now() + Duration::from_secs(5);
@@ -297,7 +309,8 @@ impl Runtime {
                 self.status.generation = crate::rpc::encode_generation(model.client.generation);
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
-                self.navigation_model = model.client.session.spec.navigation();
+                self.navigation_model = model.client.session.navigation();
+                self.parallax_model = model.client.session.parallax;
                 self.speed.clear();
                 match model.client.cancel_handle() {
                     Ok(handle) => self.cancel = Some(handle),
@@ -313,9 +326,11 @@ impl Runtime {
             Ok(Complete::Inferred {
                 model,
                 output,
+                parallax,
                 frame,
                 stages,
             }) => {
+                self.parallax = parallax;
                 let elapsed = stages.total();
                 self.last_stages = Some(stages);
                 // Collected for a frame sent while the internal model was
@@ -371,6 +386,14 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
+    /// The connected graph's Jetson Parallax package, if it is one.
+    pub fn parallax_model(&self) -> Option<parallax::Profile> {
+        self.parallax_model
+    }
+    /// The Parallax answer beside the output `finish` just returned.
+    pub fn take_parallax(&mut self) -> Option<Box<parallax::Reply>> {
+        self.parallax.take()
+    }
     pub fn selected_sha(&self) -> &str {
         &self.selected_sha
     }
@@ -385,6 +408,7 @@ impl Runtime {
             traffic,
             action,
             navigation,
+            parallax,
         } = input;
         self.started = Instant::now();
         self.last_stages = None;
@@ -400,6 +424,8 @@ impl Runtime {
                 Err(TryRecvError::Disconnected) => self.lost(Error::Closed),
             }
         }
+        // A shadow frame's answer was for an earlier camera frame.
+        self.parallax = None;
         if self.model.is_none()
             && !self.pending
             && !self.connecting
@@ -447,22 +473,33 @@ impl Runtime {
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
         let prepared = warp().and_then(|warped| {
-            let packed = model.adapter.prepare_session(
+            let profile = model.client.session.parallax;
+            let mut packed = model.adapter.prepare_session(
                 &warped,
                 desire,
                 traffic,
                 action,
                 &navigation,
-                model.client.session.packed_count(),
+                match profile {
+                    Some(_) => parallax::SCALARS,
+                    None => model.client.session.packed_count(),
+                },
             )?;
-            Ok((warped, packed))
+            let noo = match profile {
+                Some(profile) => {
+                    parallax::pack(&mut packed, profile, parallax, &navigation, crate::now_ns())?
+                }
+                None => None,
+            };
+            Ok((warped, packed, noo))
         });
         match prepared {
-            Ok((warped, packed)) => {
+            Ok((warped, packed, noo)) => {
                 match self.send(Work::Infer {
                     model,
                     warped,
                     packed,
+                    noo,
                     frame,
                     source_sof,
                     deadline: self.deadline,
@@ -525,6 +562,7 @@ impl Runtime {
                 if output.is_none() {
                     return native;
                 }
+                // `lost` below also drops the Parallax answer.
                 if self.status.frame != self.frame || crate::now_ns() > self.deadline.0 {
                     self.lost(Error::Deadline);
                     native
@@ -551,12 +589,17 @@ fn execute(work: Work) -> Result<Complete, Error> {
         Work::Connect(path) => {
             let client = ProxyClient::connect(&path)?;
             let adapter = Adapter::for_spec(&client.session.spec)?;
-            Ok(Complete::Connected(Box::new(Model { client, adapter })))
+            Ok(Complete::Connected(Box::new(Model {
+                client,
+                adapter,
+                readouts: noo_readout::Readouts::default(),
+            })))
         }
         Work::Infer {
             mut model,
             warped,
             packed,
+            noo,
             frame,
             source_sof,
             deadline,
@@ -573,10 +616,22 @@ fn execute(work: Work) -> Result<Complete, Error> {
                 model.adapter.reset_next(),
             )?;
             let replied = Instant::now();
+            let parallax = match model.client.session.parallax {
+                Some(profile) => {
+                    let corrections = if profile == parallax::Profile::NooV8 {
+                        model.readouts.predict(noo.as_ref(), &values)?
+                    } else {
+                        None
+                    };
+                    Some(Box::new(parallax::Reply::read(&values, corrections)?))
+                }
+                None => None,
+            };
             let output = Box::new(model.adapter.parse(&values, deadline)?);
             Ok(Complete::Inferred {
                 model,
                 output,
+                parallax,
                 frame,
                 stages: Stages {
                     warp: prepared.saturating_duration_since(started),

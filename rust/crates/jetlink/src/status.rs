@@ -178,6 +178,33 @@ pub fn update_badge(value: &Value) -> Badge {
         _ => Badge::new("Jetson 업데이트 확인 중", "loading"),
     }
 }
+/// The model library's name for a Jetson graph, as carrot's
+/// `contracts.model_name`. Asked every second, so each answer is kept: the
+/// catalog and the boot's Parallax package do not change while running.
+fn catalog_name(sha256: &str) -> Option<String> {
+    static NAMES: std::sync::Mutex<std::collections::BTreeMap<String, Option<String>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut names = NAMES.lock().ok()?;
+    if let Some(name) = names.get(sha256) {
+        return name.clone();
+    }
+    let library = crate::jetson_model::library();
+    let name = if sha256 == crate::parallax::MODEL_SHA {
+        crate::jetson_model::pick(&library)
+            .ok()
+            .filter(|pick| pick.spec.sha256 == sha256)
+            .map(|pick| pick.name)
+    } else {
+        library.available().ok().and_then(|models| {
+            models.iter().find_map(|(key, entry)| {
+                (library.model_spec(key).ok()?["sha256"] == sha256)
+                    .then(|| entry["name"].as_str().map(str::to_owned))?
+            })
+        })
+    };
+    names.insert(sha256.to_owned(), name.clone());
+    name
+}
 pub fn model_name(sha256: &str) -> String {
     if let Some(name) = crate::jetson_pick::model_name(sha256) {
         return name.into();
@@ -185,7 +212,9 @@ pub fn model_name(sha256: &str) -> String {
     match sha256 {
         "09d080f36965bb2a0790500452bd328aa03c484d0222aa79d1ad9f021a522aec" => "Cinque v2".into(),
         crate::contract::SHA256 => "Native Cinque v3".into(),
-        _ => format!("App model {}", sha256.chars().take(12).collect::<String>()),
+        _ => catalog_name(sha256).unwrap_or_else(|| {
+            format!("App model {}", sha256.chars().take(12).collect::<String>())
+        }),
     }
 }
 

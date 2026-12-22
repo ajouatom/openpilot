@@ -406,12 +406,18 @@ fn run() -> Result<(), EntryError> {
         }
     };
     let protocol_setting = env::var("JETLINK_PROTOCOL").unwrap_or_else(|_| "auto".into());
-    let mut protocol =
-        openpilot_jetlink::protocol_choice::ProtocolChoice::parse(if legacy_native {
-            "2"
-        } else {
-            &protocol_setting
-        })?;
+    let initial_protocol = || {
+        use openpilot_jetlink::{jetson_model, parallax, protocol_choice::ProtocolChoice};
+        if legacy_native {
+            return ProtocolChoice::parse("2");
+        }
+        let choice = ProtocolChoice::parse(&protocol_setting)?;
+        Ok(match parallax::boot_profile(&jetson_model::library()) {
+            Some(_) => choice.prefer_v2(),
+            None => choice,
+        })
+    };
+    let mut protocol = initial_protocol()?;
     let cache = env::var_os("JETLINK_MODEL_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data/jetlink"));
@@ -564,18 +570,12 @@ fn run() -> Result<(), EntryError> {
                 owner.disable(|| current.teardown())?;
                 link = None;
                 if !attached {
-                    protocol = openpilot_jetlink::protocol_choice::ProtocolChoice::parse(
-                        if legacy_native {
-                            "2"
-                        } else if matches!(
-                            transport_mode,
-                            TransportMode::Ios | TransportMode::Android
-                        ) {
-                            "3"
+                    protocol =
+                        if matches!(transport_mode, TransportMode::Ios | TransportMode::Android) {
+                            openpilot_jetlink::protocol_choice::ProtocolChoice::parse("3")?
                         } else {
-                            &protocol_setting
-                        },
-                    )?;
+                            initial_protocol()?
+                        };
                     effective_transport = transport_mode;
                     usb_probes = 0;
                     usb_mode = false;

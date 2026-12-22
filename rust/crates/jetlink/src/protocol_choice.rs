@@ -15,6 +15,14 @@ impl ProtocolChoice {
         };
         Ok(Self { version, automatic })
     }
+    /// The Parallax package and its boot updater speak v2 only. Starting there
+    /// saves a failed v3 HELLO and a USB re-enumeration.
+    pub fn prefer_v2(mut self) -> Self {
+        if self.automatic {
+            self.version = Version::V2;
+        }
+        self
+    }
     /// Call only after the failed HELLO's transport has been closed.
     pub fn handshake_failed(&mut self) {
         if self.automatic {
