@@ -100,6 +100,8 @@ impl NavigationInput {
         };
         subscriber.update(Duration::ZERO)?;
         let topic = subscriber.state.topic("navInstructionCarrot")?;
+        // The update stamps a message later than the clock read above.
+        let now = now.max(topic.receive_time);
         let age = now - topic.receive_time;
         if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
             self.tracker.reset();
@@ -163,6 +165,31 @@ mod tests {
         assert_eq!(command_mode(Some(b"1")), 1);
         assert_eq!(command_mode(Some(b" 2\n")), 2);
         assert_eq!(command_mode(Some(b"3")), 0);
+    }
+
+    #[test]
+    fn an_instruction_received_after_the_clock_was_read_still_counts() {
+        let names = ["navInstructionCarrot"];
+        let mut subscriber = SubMaster::detached(&names, SubscriberOptions::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder<'_>>();
+        event.set_valid(true);
+        let instruction = event.init_nav_instruction_carrot();
+        let mut maneuver = instruction.init_all_maneuvers(1).get(0);
+        maneuver.set_distance(80.);
+        maneuver.set_type("turn");
+        maneuver.set_modifier("right");
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        let received = crate::clock::monotonic() + 0.5;
+        subscriber.state.update(received, &[bytes]).unwrap();
+        let mut input = NavigationInput {
+            subscriber: Some(subscriber),
+            demand_at: f64::INFINITY,
+            mode: 1,
+            ..NavigationInput::default()
+        };
+        let command = input.update(true, 15., || unreachable!()).unwrap();
+        assert_ne!(command, [0.; NAVIGATION_LEN]);
     }
 
     /// carrot test_inputs.py test_route_replacement_cannot_inherit_previous_zero_turn
