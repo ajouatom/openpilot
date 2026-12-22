@@ -20,6 +20,10 @@ use crate::{
 };
 use serde::Serialize;
 
+/// Within this distance of an explicit turn, a waiting ATC request belongs to
+/// the turn classifier.
+const TURN_FIRST_M: f64 = 40.;
+
 #[derive(Serialize)]
 pub struct DesireHelper {
     pub frame: u64,
@@ -65,6 +69,10 @@ pub struct DesireHelper {
     atc_lamp_conflict: u8,
     #[serde(skip)]
     pub atc_dashed: DashedConfirm,
+    /// carrot b90ea9e31: the driver asked for the change now waiting in
+    /// preLaneChange, even if the tap has already ended.
+    #[serde(skip)]
+    waiting_driver_request: bool,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     /// A flash after a lamp dropout still belongs to the held lever.
@@ -216,6 +224,7 @@ impl Default for DesireHelper {
             atc_repeat_crossed: false,
             atc_lamp_conflict: 0,
             atc_dashed: DashedConfirm::default(),
+            waiting_driver_request: false,
             stalk_counts: None,
             last_lane_stalk: 0,
             queued_lane_change: 0,
@@ -1011,6 +1020,14 @@ impl DesireHelper {
         let confirmed_driver = lever != 0
             || physical_stalk_press != 0
             || (car.turn_signal_driver_valid && car.turn_signal_driver_direction == driver);
+        // A tap can end before the lamp does: the driver owns the whole wait,
+        // even with matching turn guidance.
+        if previous_state != State::PreLaneChange {
+            self.waiting_driver_request = false;
+        }
+        if driver_enabled && (confirmed_driver || self.bluetooth_lane_signal != 0) {
+            self.waiting_driver_request = true;
+        }
         if driver != self.atc_unverified_lamp || confirmed_driver {
             self.atc_unverified_lamp = 0;
         }
@@ -1055,6 +1072,12 @@ impl DesireHelper {
             car.right_blindspot || input.atc.right_rear_blocked
         };
         let line_stamp = car.lane_line_info_mono_time as f64 * 1e-9;
+        let target_front_clear = front_clear(
+            input.atc.radar_error,
+            input.objects[target]
+                .iter()
+                .chain(std::iter::once(&input.leads[target])),
+        );
         let inputs_clear = right_atc
             && self.lane_change_state == State::PreLaneChange
             && self.config.need_torque == 0
@@ -1080,12 +1103,7 @@ impl DesireHelper {
             })
             && !target_bsd
             && input.atc.rear_inputs_available
-            && front_clear(
-                input.atc.radar_error,
-                input.objects[target]
-                    .iter()
-                    .chain(std::iter::once(&input.leads[target])),
-            );
+            && target_front_clear;
         // Only known white/blue dashed lines qualify for the continuous retry:
         // Hyundai type 0 is an ordinary dashed line, type 5 DLM inner-dashed;
         // colour 0 is unknown.
@@ -1228,6 +1246,52 @@ impl DesireHelper {
                 None => {}
             }
             lever_decided_turn = lever_type == Some(LeverChoice::Turn);
+            // carrot b90ea9e31: at an explicit turn an opening passes the 2.5 m
+            // lane gate before the turn classifier's 4 m gate. The waiting ATC
+            // request is left to that classifier instead of starting a lane
+            // change. A crossing, a fork and the driver's request are untouched.
+            let neutral_lamp = self.kick_supported
+                && input.indicator.valid
+                && car.turn_signal_driver_valid
+                && car.turn_signal_driver_direction == 0
+                && !confirmed_driver;
+            let pending_turn = side.filter(|_| {
+                atc_enabled
+                    && !self.waiting_driver_request
+                    && (!driver_enabled || neutral_lamp)
+                    && remote.is_none()
+                    && self.carrot_lane_change_count == 0
+                    && self.tesla.app_direction == 0
+                    && self.lane_change_state == State::PreLaneChange
+                    && self.atc_type
+                        == if blinker == 1 {
+                            "turn left"
+                        } else {
+                            "turn right"
+                        }
+                    && (0. ..=TURN_FIRST_M).contains(&input.navigation.x_dist_to_turn)
+            });
+            if let Some(side) = pending_turn.filter(|_| new_type == Maneuver::Turn) {
+                let against = car.steering_pressed
+                    && if blinker == 1 {
+                        car.steering_torque < 0.
+                    } else {
+                        car.steering_torque > 0.
+                    };
+                let clear = input.indicator.atc_valid
+                    && car.can_valid
+                    && !earlier_exit
+                    && !target_bsd
+                    && !input.atc.blindspot_oem[target]
+                    && !side.side_object_detected
+                    && side.bsd_hold_counter == 0
+                    && !against
+                    && target_front_clear;
+                if !clear {
+                    new_type = Maneuver::LaneChange;
+                }
+            }
+            let pending_turn = pending_turn.is_some();
             if self.maneuver_type == Maneuver::LaneChange
                 && new_type == Maneuver::Turn
                 && !matches!(
@@ -1371,6 +1435,9 @@ impl DesireHelper {
                                     && start
                                     && !lever_undecided
                                     && signal_ready;
+                                if pending_turn && !torque {
+                                    can_start = false;
+                                }
                                 // Automatic ATC never starts beside the car's own
                                 // BSD or into an earlier exit. Right ATC across an
                                 // OEM-typed line needs the dashed confirmation on a
@@ -2585,6 +2652,137 @@ mod atc_tests {
             d.input.car.steering_torque = 0.;
             assert_eq!(d.step(10), State::Starting, "{cancel_first}");
             assert!(!d.helper.atc_lane_change);
+        }
+    }
+
+    /// `test_atc_dashed_lane.py` b90ea9e31: 31 m before a right turn the road
+    /// edge opens to 4.7 m (a lane fits, a turn does not) beside a dashed line.
+    fn before_right_turn() -> Drive {
+        let mut d = Drive::new();
+        d.input.indicator.valid = true;
+        d.input.navigation.atc_type = "turn right".into();
+        d.input.navigation.x_dist_to_turn = 31.;
+        d.input.car.v_ego = 16.8;
+        d.input.model.road_edges[1] = vec![4.7; N];
+        d.input.car.right_lane_line = 10;
+        d
+    }
+
+    #[test]
+    fn a_waiting_atc_turn_does_not_lock_into_a_lane_change() {
+        for block in ["none", "bsd", "front", "rear", "oem", "stale"] {
+            let mut d = before_right_turn();
+            assert_eq!(d.step(6), State::PreLaneChange, "{block}");
+            assert_eq!(d.helper.desire, 0, "{block}");
+            d.input.model.road_edges[1] = vec![6.2; N];
+            d.input.navigation.x_dist_to_turn = 18.;
+            match block {
+                "bsd" => d.input.car.right_blindspot = true,
+                "front" => d.input.objects[1].push(Lead {
+                    status: true,
+                    d_rel: 3.,
+                    v_rel: Some(-1.),
+                    ..Lead::default()
+                }),
+                "rear" => d.input.atc.right_rear_blocked = true,
+                "oem" => d.input.atc.blindspot_oem[1] = true,
+                "stale" => {
+                    d.input.indicator.valid = false;
+                    d.input.indicator.atc_valid = false;
+                }
+                _ => {}
+            }
+            if block == "none" {
+                assert_eq!(d.step(1), State::Off);
+                assert_eq!(d.helper.desire, 2);
+            } else {
+                assert_eq!(d.step(4), State::PreLaneChange, "{block}");
+                assert_eq!(d.helper.desire, 0, "{block}");
+            }
+        }
+    }
+
+    /// The checks above hold a turn only while the request waits in
+    /// preLaneChange, narrower than f86cd03's message says. As in the original,
+    /// once that wait ends the turn starts without them.
+    #[test]
+    fn a_turn_is_held_only_while_its_request_waits() {
+        let at_the_corner = || {
+            let mut d = before_right_turn();
+            assert_eq!(d.step(6), State::PreLaneChange);
+            d.input.model.road_edges[1] = vec![6.2; N];
+            d.input.navigation.x_dist_to_turn = 18.;
+            d
+        };
+        // Steering away ends the wait for one frame; then the turn starts.
+        let mut against = at_the_corner();
+        against.input.car.steering_pressed = true;
+        against.input.car.steering_torque = 500.;
+        assert_eq!(against.step(1), State::Off);
+        assert_eq!(against.helper.desire, 0);
+        assert_eq!(against.step(1), State::Off);
+        assert_eq!(against.helper.desire, 2);
+        // Below 30 km/h there is no lane change to wait for.
+        let mut slowing = at_the_corner();
+        slowing.input.car.right_blindspot = true;
+        assert_eq!(slowing.step(2), State::PreLaneChange);
+        slowing.input.car.v_ego = 8.;
+        assert_eq!(slowing.step(1), State::Off);
+        assert_eq!(slowing.helper.desire, 0);
+        slowing.step(1);
+        assert_eq!(slowing.helper.desire, 2);
+    }
+
+    #[test]
+    fn a_waiting_atc_turn_still_changes_lanes_past_40_m_or_on_the_drivers_torque() {
+        // The line turns dashed while the request waits.
+        let waiting = |distance: f64| {
+            let mut d = before_right_turn();
+            d.input.navigation.x_dist_to_turn = distance;
+            d.input.car.right_lane_line = 21;
+            assert_eq!(d.step(2), State::PreLaneChange);
+            d.input.car.right_lane_line = 10;
+            d
+        };
+        assert_eq!(waiting(40.1).step(6), State::Starting);
+        let mut near = waiting(40.);
+        assert_eq!(near.step(6), State::PreLaneChange);
+        near.input.car.steering_pressed = true;
+        near.input.car.steering_torque = -500.;
+        assert_eq!(near.step(1), State::Starting);
+        assert_eq!(near.helper.desire, 4);
+    }
+
+    #[test]
+    fn an_atc_turn_does_not_redirect_an_executing_fork() {
+        let mut d = Drive::new();
+        d.input.car.right_lane_line = 10;
+        assert_eq!(d.step(8), State::Starting);
+        d.input.navigation.atc_type = "turn right".into();
+        d.input.navigation.x_dist_to_turn = 20.;
+        assert_eq!(d.step(1), State::Starting);
+        assert_eq!(d.helper.desire, 4);
+    }
+
+    #[test]
+    fn a_turn_wait_tells_a_neutral_kick_lamp_from_a_driver_tap() {
+        for manual in [false, true] {
+            let mut d = before_right_turn();
+            d.helper.kick_supported = true;
+            d.input.car.turn_signal_driver_valid = true;
+            d.input.car.right_blinker = true;
+            d.input.car.turn_signal_driver_direction = if manual { 2 } else { 0 };
+            d.input.car.right_lane_line = 21;
+            d.input.navigation.x_dist_to_turn = 33.;
+            assert_eq!(d.step(1), State::PreLaneChange, "{manual}");
+            d.input.car.turn_signal_driver_direction = 0;
+            d.input.car.right_lane_line = 10;
+            let expected = if manual {
+                State::Starting
+            } else {
+                State::PreLaneChange
+            };
+            assert_eq!(d.step(5), expected, "{manual}");
         }
     }
 
