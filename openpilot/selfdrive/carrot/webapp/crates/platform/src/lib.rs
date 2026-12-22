@@ -9,7 +9,7 @@ mod car_capnp {
 
 pub mod models;
 mod params;
-pub use params::VehicleSelection;
+pub use params::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, VehicleSelection};
 mod state;
 mod system;
 pub mod transfer;

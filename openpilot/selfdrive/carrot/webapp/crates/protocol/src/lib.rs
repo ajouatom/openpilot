@@ -1,4 +1,5 @@
 //! Browser-facing wire types. No device, HTTP framework or storage dependencies.
+pub mod backup;
 pub mod jobs;
 pub mod models;
 pub mod popular;

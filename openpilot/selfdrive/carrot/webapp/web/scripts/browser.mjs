@@ -23,6 +23,7 @@ import { checkNotifications } from './notification-browser.mjs';
 import { checkPreferences } from './preferences-browser.mjs';
 import { checkVision } from './vision-browser.mjs';
 import { checkModels } from './models-browser.mjs';
+import { checkBackup } from './backup-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
 import { reduceStream } from '../packages/protocol/src/stream.ts';
 
@@ -430,6 +431,7 @@ try {
     await checkStock(page, base, stock, checkAccessibility);
     await checkVision(page, base, checkAccessibility);
     await checkModels(page, base, checkAccessibility);
+    await checkBackup(page, base, checkAccessibility);
     await checkVehicle(page, base, vehicle, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
@@ -457,7 +459,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, ONNX, models, update, preferences, notifications, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, ONNX, models, backup, update, preferences, notifications, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

@@ -824,6 +824,106 @@
         }
       }
     },
+    "/api/v1/system/backup": {
+      "get": {
+        "tags": [],
+        "operationId": "download_backup",
+        "responses": {
+          "200": {
+            "description": "Current settings as a JSON attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/preview": {
+      "post": {
+        "tags": [],
+        "operationId": "preview_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Compare a JSON or QR backup without writing any values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/qr": {
+      "get": {
+        "tags": [],
+        "operationId": "get_backup_qr",
+        "responses": {
+          "200": {
+            "description": "CQR4 backup for offline QR rendering",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupQr"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/models": {
       "get": {
         "tags": [],
@@ -1420,6 +1520,111 @@
           },
           "incomplete": {
             "type": "boolean"
+          }
+        }
+      },
+      "BackupChange": {
+        "type": "object",
+        "required": [
+          "key",
+          "current",
+          "value"
+        ],
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "BackupInput": {
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupLabel": {
+        "type": "object",
+        "required": [
+          "title",
+          "default",
+          "display_unit"
+        ],
+        "properties": {
+          "default": {
+            "$ref": "#/components/schemas/SettingValue"
+          },
+          "display_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "$ref": "#/components/schemas/SettingText"
+          }
+        }
+      },
+      "BackupPreview": {
+        "type": "object",
+        "required": [
+          "changes",
+          "same",
+          "skipped"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupChange"
+            }
+          },
+          "same": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BackupQr": {
+        "type": "object",
+        "required": [
+          "payload",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "payload": {
+            "type": "string"
           }
         }
       },

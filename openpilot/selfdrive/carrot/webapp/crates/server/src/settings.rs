@@ -2,6 +2,8 @@
 #[cfg(unix)]
 pub(crate) mod audit;
 #[cfg(unix)]
+pub(crate) mod backup;
+#[cfg(unix)]
 mod history;
 #[cfg(unix)]
 pub(crate) mod network;
@@ -99,13 +101,17 @@ impl Definition {
         spec
     }
 
+    fn title(&self) -> SettingText {
+        SettingText {
+            ko: self.title.clone(),
+            en: self.etitle.clone(),
+            zh: self.ctitle.clone(),
+        }
+    }
+
     fn item(&self, levels: u8) -> SettingItem {
         SettingItem {
-            title: SettingText {
-                ko: self.title.clone(),
-                en: self.etitle.clone(),
-                zh: self.ctitle.clone(),
-            },
+            title: self.title(),
             description: SettingText {
                 ko: self.descr.clone(),
                 en: self.edescr.clone(),

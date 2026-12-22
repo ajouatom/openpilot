@@ -1,9 +1,9 @@
+import { maxBackupSize } from '@/shared/lib/backup-image';
 import { digest } from './checksum';
 
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
-export const maxBackupSize = 1024 * 1024;
 
 function check(valid: unknown): asserts valid {
   if (!valid) throw new Error('backupInvalid');

@@ -129,13 +129,14 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
             );
         }
     }
-    const LICENSE: &str = "licenses/Pretendard-OFL.txt";
     if plain_directory(&root.join("licenses")) {
-        let bytes = snapshot(root, LICENSE, &mut remaining)?;
-        app = app.route(
-            &format!("/{LICENSE}"),
-            resource(access, bytes, "text/plain; charset=utf-8", REVALIDATE),
-        );
+        for license in ["licenses/Pretendard-OFL.txt", "licenses/backup.txt"] {
+            let bytes = snapshot(root, license, &mut remaining)?;
+            app = app.route(
+                &format!("/{license}"),
+                resource(access, bytes, "text/plain; charset=utf-8", REVALIDATE),
+            );
+        }
     }
     Some(app)
 }

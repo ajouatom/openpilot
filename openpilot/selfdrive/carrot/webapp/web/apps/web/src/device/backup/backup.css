@@ -1,0 +1,48 @@
+@layer cw.patterns {
+  .device-backup {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-system-stack-gap);
+    overflow-wrap: anywhere;
+  }
+
+  .device-backup .app-prefs-group,
+  .device-backup__qr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-backup .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .device-backup__qr img {
+    width: min(100%, 50dvh);
+    justify-self: center;
+    image-rendering: pixelated;
+  }
+
+  .device-backup table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .device-backup :is(th, td) {
+    padding: var(--cw-space-2);
+    border-bottom: var(--cw-border-width-thin) solid var(--cw-border-default);
+    text-align: start;
+    vertical-align: top;
+    white-space: pre-wrap;
+  }
+
+  .device-backup th {
+    font-weight: var(--cw-text-weight-semibold);
+  }
+
+  .device-backup th:first-child {
+    width: 42%;
+    padding-inline-start: 0;
+  }
+}

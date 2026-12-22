@@ -16,15 +16,7 @@ use store::{DEFAULT_ID, Store};
 type Values = BTreeMap<String, SettingValue>;
 
 fn eligible(name: &str, spec: &SettingSpec) -> bool {
-    !spec.search_only
-        && !matches!(
-            name,
-            "NNFF"
-                | "DriverMonitoringEnabled"
-                | "ModelVSignalDecel"
-                | "DriverMonitoringSessionDisabled"
-                | "JetsonLegacyUpdatePending"
-        )
+    !spec.search_only && name != "NNFF" && !carrot_platform::BACKUP_EXCLUDED.contains(&name)
 }
 
 fn legacy_value(raw: &Value, spec: &SettingSpec) -> Option<SettingValue> {

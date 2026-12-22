@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+mod backup;
 mod brightness;
 mod popular;
 mod stock_info;
@@ -13,6 +14,7 @@ pub use stock_info::TrainingGuide;
 mod profile;
 mod stock;
 mod vehicle;
+pub use backup::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind};
 pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
 pub use profile::ProfileWriter;
 pub use stock::StockControl;

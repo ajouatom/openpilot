@@ -8,6 +8,7 @@ import { deviceApps, inspectOutput } from '../web/scripts/outputs.mjs';
 export function stageStatic(out) {
   const assets = new Map([
     ['licenses/Pretendard-OFL.txt', fileURLToPath(new URL('../web/packages/brand/fonts/OFL.txt', import.meta.url))],
+    ['licenses/backup.txt', fileURLToPath(new URL('../web/apps/web/public/licenses/backup.txt', import.meta.url))],
   ]);
   for (const app of deviceApps) {
     for (const [name, path] of inspectOutput(app, 'device')) {

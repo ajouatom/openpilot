@@ -1,4 +1,6 @@
-export async function renderQr(text: string) {
+export const maxBackupSize = 1024 * 1024;
+
+async function drawQr(text: string) {
   const { default: qrcode } = await import('qrcode-generator');
   const qr = qrcode(0, 'L');
   qr.addData(text, 'Alphanumeric');
@@ -18,7 +20,17 @@ export async function renderQr(text: string) {
       if (qr.isDark(y,x)) ctx.fillRect((4+x)*scale,(4+y)*scale,scale,scale);
     }
   }
-  return canvas.toDataURL('image/png');
+  return canvas;
+}
+
+export async function renderQr(text: string) {
+  return (await drawQr(text)).toDataURL('image/png');
+}
+
+export async function renderQrBlob(text: string) {
+  const canvas = await drawQr(text);
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('backupImage')), 'image/png'));
 }
 
 export async function readQr(file: File) {

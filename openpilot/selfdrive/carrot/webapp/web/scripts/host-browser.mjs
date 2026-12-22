@@ -10,6 +10,7 @@ import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 import { visionConfigFixture, visionStatusFixture } from '../packages/protocol/test/vision-fixture.mjs';
 import { exercisePreferences } from './preferences-browser.mjs';
 import { labels as models } from '../apps/web/src/device/models/labels.ts';
+import { labels as backupLabels } from '../apps/web/src/device/backup/labels.ts';
 
 const [baseURL, phase = 'check'] = process.argv.slice(2);
 assert.match(baseURL, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -35,6 +36,7 @@ try {
   if (phase === 'check') {
     await guide(first);
     await vision(first);
+    await backup(first);
     await chooseModel(first, api);
     await settings(first, await context.newPage(), api);
     await checkUpdate(first, api);
@@ -46,6 +48,34 @@ try {
   console.log('Host browser passed: update ' + phase);
 } finally {
   await browser.close();
+}
+
+async function backup(page) {
+  await page.goto('/system/backup');
+  const field = name => page.locator('[data-backup="' + name + '"]');
+  const download = async link => {
+    const [file] = await Promise.all([page.waitForEvent('download'), link.click()]);
+    return { name: file.suggestedFilename(), buffer: await readFile(await file.path()) };
+  };
+  const json = await download(field('file'));
+  assert.equal(json.name, 'params_backup.json');
+  const values = JSON.parse(json.buffer);
+  assert.equal(values[name], '37');
+  await field('qr').locator('button').click();
+  const png = await download(field('png'));
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  await field('scan').setInputFiles({ ...png, mimeType: 'image/png' });
+  const summary = backupLabels.ko.summary.replace('{same}', String(Object.keys(values).length))
+    .replace('{changed}', '0').replace('{skipped}', '0');
+  await field('summary').filter({ hasText: summary }).waitFor();
+  await field('upload').setInputFiles({ ...json, mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...values, [name]: '42' })) });
+  await field('change').waitFor();
+  assert.equal(await field('change').locator('th').getAttribute('title'), name);
+  assert.match(await field('change').locator('th').innerText(), /[가-힣]/);
+  assert.deepEqual(await field('change').locator('td').allInnerTexts(), ['37', '42']);
+  console.log('Host browser passed: JSON, full QR image round trip and preview');
 }
 
 async function chooseModel(page, api) {

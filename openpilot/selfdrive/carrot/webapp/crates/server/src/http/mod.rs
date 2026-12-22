@@ -1,4 +1,5 @@
 mod access;
+mod backup;
 mod job_routes;
 mod models;
 mod preferences;
@@ -15,6 +16,7 @@ pub use crate::settings::network::NetworkSource;
 pub use crate::settings::popular::PopularConfig;
 pub use access::Access;
 use access::Policy;
+use backup::*;
 use job_routes::*;
 use models::*;
 use preferences::*;
@@ -192,6 +194,9 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if $path == BACKUP_PREVIEW {
+                    // Allow escaping a 1 MiB backup inside the JSON request.
+                    route.layer(DefaultBodyLimit::max(2 * 1024 * 1024))
                 } else { route }
             }))+
         }
@@ -204,6 +209,9 @@ routes!(
     get STREAM => stream: Stream,
     get SETTINGS => settings_snapshot: Read,
     get SYSTEM_STATUS => system_status: Read,
+    get BACKUP => download_backup: Read,
+    get BACKUP_QR => get_backup_qr: Read,
+    post BACKUP_PREVIEW => preview_backup: Maintenance,
     get MODELS => get_models: Read,
     patch MODELS => select_model: Maintenance,
     post MODEL_RETRY => retry_model: Maintenance,
@@ -361,6 +369,11 @@ fn assemble(
     vision: Option<VisionRelay>,
 ) -> Router {
     api(access.clone())
+        // Android WebFiles recognizes this exact, query-free attachment path.
+        .route(
+            ANDROID_BACKUP,
+            access.guard(Policy::Read, get(download_backup)),
+        )
         .layer(DefaultBodyLimit::max(4096))
         .merge(vision::routes(&access, vision))
         .merge(static_files::routes(&access))

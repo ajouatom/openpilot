@@ -38,7 +38,7 @@ export function catalogLinks(snapshot: SettingsSnapshot) {
   return links;
 }
 
-export function itemTitle(item: Item, name: string, locale: Locale) {
+export function itemTitle(item: Pick<Item, 'title' | 'default' | 'display_unit'>, name: string, locale: Locale) {
   const title = item.title[lang(locale)].trim() || name;
   // Some catalog titles still end in the raw default. Never present it as the device value.
   // Legacy sound titles can show a nominal volume even when the default is automatic.

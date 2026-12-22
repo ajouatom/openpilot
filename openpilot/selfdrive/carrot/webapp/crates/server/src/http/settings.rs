@@ -152,7 +152,11 @@ impl SettingsSource {
             STOCK if operation == stringify!(update_stock_setting) => {
                 self.writer(Writer::Stock).is_some()
             }
-            STOCK | super::SYSTEM_STATUS => cfg!(unix) && self.root.is_some(),
+            STOCK
+            | super::SYSTEM_STATUS
+            | super::BACKUP
+            | super::BACKUP_QR
+            | super::BACKUP_PREVIEW => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
             super::MODELS | super::MODEL_RETRY => {
                 self.models.is_some() && (operation == stringify!(get_models) || self.write_models)

@@ -24,8 +24,11 @@ tokio.workspace = true
 utoipa = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
+base64 = "0.22"
+brotli-decompressor = "5"
 carrot-platform = { path = "../platform" }
 cereal-bridge = { path = "../cereal-bridge", default-features = false }
+flate2 = "1"
 httpdate = "1"
 sha2 = "0.10"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }

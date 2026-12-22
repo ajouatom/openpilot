@@ -41,6 +41,8 @@ test('preflight package admission rehearsal', async t => {
     'car.capnp': '../../../../opendbc_repo/opendbc/car/car.capnp',
     'big_model_catalog.py': '../../../common/big_model_catalog.py',
     'model_library.py': '../../modeld/model_library.py',
+    'params_keys.h': '../../../common/params_keys.h',
+    'log.capnp': '../../../cereal/log.capnp',
     'carrot_settings.json': '../../carrot_settings.json',
   };
   const required = ['carrot-web', 'tokens.css', 'tokens.manifest.json', 'static/index.html', 'static/intro.html'];

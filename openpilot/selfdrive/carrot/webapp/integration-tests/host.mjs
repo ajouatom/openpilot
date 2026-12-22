@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { stageStatic } from '../deploy/static.mjs';
 import { startVision } from './vision.mjs';
 import { prepareModels, verifyModels } from './models.mjs';
+import { verifyBackup } from './backup.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -118,6 +119,7 @@ async function limited(mode) {
     assert.equal(unavailable.status, 503);
     assert.equal((await unavailable.json()).code, 'vision_unavailable');
     const features = new Set((await api('capabilities')).supported_features);
+    if (mode === 'read') await verifyBackup(api, url);
     assert.ok(features.has('get_models'));
     const models = await api('system/models');
     assert.equal(models.gpu.retry_key, null);
