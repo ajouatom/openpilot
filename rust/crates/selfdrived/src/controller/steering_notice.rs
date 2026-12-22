@@ -186,6 +186,10 @@ impl Notice {
             || selected.visual_alert != VisualAlert::None
             || selected.alert_status != AlertStatus::Normal
         {
+            // "Take Control" already says it: do not say it again afterwards.
+            if selected.alert_type.starts_with("steerSaturated/") {
+                self.detector.publish_prompt(self.now);
+            }
             self.detector.mute();
             return;
         }
@@ -337,6 +341,41 @@ mod tests {
             } else if !(13..=17).contains(&i) {
                 assert_eq!(r.get_alert_sound(), Ok(AudibleAlert::None));
             }
+        }
+    }
+
+    #[test]
+    fn a_take_control_alert_at_the_cap_also_answers_for_the_manual_prompt() {
+        let language = korean();
+        let mut msg = capnp::message::Builder::new_default();
+        for (kind, prompts) in [("steerSaturated/warning", 0), ("fcw/permanent", 1)] {
+            let other = Alert {
+                alert_type: kind.into(),
+                audible_alert: AudibleAlert::PromptRepeat,
+                ..Alert::default()
+            };
+            let mut n = Notice::default();
+            let mut heard = 0;
+            for i in 0..=60 {
+                n.now = 10. + f64::from(i) * 0.05;
+                n.detector.update(Sample {
+                    stamp: n.now,
+                    request: -220.,
+                    output: -175.,
+                    wheel: -160.,
+                    ..Sample::default()
+                });
+                let mut out = msg.init_root::<selfdrive_state::Builder<'_>>();
+                let selected = if (5..20).contains(&i) {
+                    &other
+                } else {
+                    &Alert::default()
+                };
+                n.publish(&mut out, selected, &language);
+                let sound = out.into_reader().get_alert_sound();
+                heard += i32::from(sound == Ok(AudibleAlert::Prompt) && i == 20);
+            }
+            assert_eq!(heard, prompts, "{kind}");
         }
     }
 

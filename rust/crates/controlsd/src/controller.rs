@@ -163,6 +163,8 @@ pub struct Controls {
     /// (`controlsState.desiredCurvatureTarget`, lagd's input).
     pub target: f64,
     pub safety_limited: bool,
+    /// `carOutput` steering angle of the previous cycle.
+    pub last_output_angle: f64,
     pub lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
     pub lateral_started: bool,
     pub lane_lines: bool,
@@ -230,6 +232,7 @@ impl Controls {
             desired: 0.,
             target: 0.,
             safety_limited: false,
+            last_output_angle: 0.,
             lateral_startup: Default::default(),
             lateral_started: false,
             lane_lines: false,
