@@ -1,3 +1,4 @@
+pub mod carrot_cruise;
 pub mod centering;
 pub mod config;
 pub mod controller;
@@ -11,6 +12,7 @@ pub mod lane_change_boost;
 pub mod lateral;
 mod lateral_torque;
 pub mod longitudinal;
+pub mod parallax_steering;
 pub mod parameters;
 pub mod physical_hold;
 pub mod pocket_hold;

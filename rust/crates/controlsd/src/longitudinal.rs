@@ -1,4 +1,10 @@
-use crate::{config::Config, inputs::Inputs, parameters::Parameters, Error};
+use crate::{
+    carrot_cruise::{brake_trim, decel_only, longitudinal_targets},
+    config::Config,
+    inputs::{Inputs, Parallax},
+    parameters::Parameters,
+    Error,
+};
 use openpilot_control_policy::{
     lead_entry::MAX_ENTRY_BRAKE,
     math::{clip, maximum, minimum},
@@ -17,6 +23,8 @@ pub struct Longitudinal {
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
+    /// Extra braking of a decel-only Parallax candidate.
+    pub parallax_trim: f64,
     pub stopping_accel: f64,
     /// Seconds left of the second after the driver released the gas.
     pub recent_gas: f64,
@@ -73,6 +81,7 @@ impl Longitudinal {
             pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
+            parallax_trim: 0.,
             stopping_accel: 0.,
             recent_gas: 0.,
             reads: 0,
@@ -92,10 +101,10 @@ impl Longitudinal {
     pub fn reset(&mut self) {
         self.pid.reset();
         self.correction = 0.;
+        self.parallax_trim = 0.;
     }
-    fn transition(&mut self, config: &Config, active: bool, input: &Inputs) {
+    fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
-        let stop = input.longitudinal.stop;
         let starting = !stop && !cs.cruise_standstill && !cs.brake;
         self.state = if !active {
             State::Off
@@ -127,6 +136,7 @@ impl Longitudinal {
             self.state = State::Stopping;
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         config: &Config,
@@ -134,6 +144,7 @@ impl Longitudinal {
         active: bool,
         input: &Inputs,
         limits: [f64; 2],
+        parallax: Option<&Parallax>,
         entry: Option<f64>,
     ) -> Result<[f64; 3], Error> {
         self.recent_gas = if input.car.gas {
@@ -141,6 +152,15 @@ impl Longitudinal {
         } else {
             maximum(0., self.recent_gas - 0.01)
         };
+        let plan = &input.longitudinal;
+        let (acceleration, speed, stop) = longitudinal_targets(
+            parallax,
+            input.car.speed,
+            plan.acceleration,
+            plan.speed,
+            plan.stop,
+        );
+        let decel = parallax.filter(|action| decel_only(action));
         self.reads += 1;
         if self.reads >= 100 {
             self.reads = 0;
@@ -150,8 +170,7 @@ impl Longitudinal {
         }
         self.pid.low = limits[0];
         self.pid.high = limits[1];
-        self.transition(config, active, input);
-        let plan = &input.longitudinal;
+        self.transition(config, active, input, stop);
         let output = match self.state {
             State::Off => {
                 self.reset();
@@ -174,16 +193,20 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = eligible_relief(config.openpilot_long, input, limits[1]);
+                let relief = if parallax.is_none() || decel.is_some() {
+                    eligible_relief(config.openpilot_long, input, limits[1])
+                } else {
+                    0.
+                };
                 if relief == 0. {
                     self.correction = 0.;
                 }
                 let error = if config.brand == "toyota" {
-                    plan.acceleration - input.car.accel
+                    acceleration - input.car.accel
                 } else {
-                    plan.speed - input.car.speed
+                    speed - input.car.speed
                 };
-                let mut step = Step::new(error, input.car.speed, plan.acceleration);
+                let mut step = Step::new(error, input.car.speed, acceleration);
                 let previous = self.pid.i;
                 let mut output = self.pid.update(step)?;
                 if relief > 0. && output < 0. {
@@ -201,12 +224,24 @@ impl Longitudinal {
         };
         let output = if self.state == State::Pid {
             let fixed = config.brand == "hyundai" && !ray_pedal_control(config);
+            let entry = entry.filter(|_| parallax.is_none());
             reentry(input, output, fixed && self.recent_gas > 0., entry)
         } else {
             output
         };
-        let accel = limit_accel(output, limits, &mut self.last);
-        Ok([accel, plan.acceleration, plan.jerk])
+        self.parallax_trim = match decel {
+            Some(action)
+                if active
+                    && self.state == State::Pid
+                    && !stop
+                    && (0. ..=0.2).contains(&input.plan_age) =>
+            {
+                brake_trim(action, self.parallax_trim, output)
+            }
+            _ => 0.,
+        };
+        let accel = limit_accel(output - self.parallax_trim, limits, &mut self.last);
+        Ok([accel, acceleration, plan.jerk])
     }
 }
 /// joongyu01/carrot-wip-dev controlsd.py: the Hyundai camera SCC drops our
@@ -279,7 +314,7 @@ fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
         && !p.stop
         && !cs.brake
         && !cs.gas
-        && !cs.carrot_cruise
+        && cs.carrot_cruise == 0
         && (p.cruise_target - cs.cruise).abs() < 0.001
         && !cs.cruise_standstill
         && !radar.lead.status
@@ -362,7 +397,7 @@ mod tests {
             if !on {
                 loc.reset();
             }
-            loc.update(&config, &mut params, on, input, [-3.5, 2.], None)
+            loc.update(&config, &mut params, on, input, [-3.5, 2.], None, None)
                 .unwrap()[0]
         };
         assert!(frame(&mut loc, &input) > 0.);
@@ -395,8 +430,16 @@ mod tests {
             let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
             let mut input = near_lead(1.8, target, closing);
             let mut frame = |input: &Inputs, active: bool| {
-                loc.update(&config, &mut NoParams, active, input, [-3.5, 2.], None)
-                    .unwrap()[0]
+                loc.update(
+                    &config,
+                    &mut NoParams,
+                    active,
+                    input,
+                    [-3.5, 2.],
+                    None,
+                    None,
+                )
+                .unwrap()[0]
             };
             input.car.gas = true;
             frame(&input, false);
@@ -425,15 +468,23 @@ mod tests {
         ] {
             let mut input = near_lead(1.8, target, 1.);
             input.plan_age = age;
-            let frame = |input: &Inputs| {
+            let frame = |input: &Inputs, action: Option<&Parallax>| {
                 let mut loc = Longitudinal::new(&config, &mut NoParams).unwrap();
-                let entry = Some(preview);
-                loc.update(&config, &mut NoParams, active, input, [-3.5, 2.], entry)
+                let (limits, entry) = ([-3.5, 2.], Some(preview));
+                loc.update(&config, &mut NoParams, active, input, limits, action, entry)
                     .unwrap()[0]
             };
-            assert_eq!(frame(&input), expected);
+            assert_eq!(frame(&input, None), expected);
+            // A Parallax candidate rules the preview out.
+            let action = Parallax {
+                mode: 1,
+                acceleration: 1.,
+                ..Parallax::default()
+            };
+            let plain = if active { target } else { 0. };
+            assert_eq!(frame(&input, Some(&action)), plain);
             input.car.brake = true;
-            assert!(frame(&input) <= 0., "stopping");
+            assert!(frame(&input, None) <= 0., "stopping");
         }
     }
 
@@ -477,7 +528,15 @@ mod tests {
                 }
                 let entry = observer.update(&input.entry, true, active);
                 let output = loc
-                    .update(&config, &mut NoParams, active, &input, [-3.5, 2.], entry)
+                    .update(
+                        &config,
+                        &mut NoParams,
+                        active,
+                        &input,
+                        [-3.5, 2.],
+                        None,
+                        entry,
+                    )
                     .unwrap()[0];
                 let expected = match i {
                     0..12 => 0.,
@@ -487,6 +546,134 @@ mod tests {
                 assert!((output - expected).abs() < 1e-9, "{speed} {i} {output}");
             }
         }
+    }
+
+    fn trimmed(section: u8) -> Parallax {
+        Parallax {
+            mode: 3,
+            section,
+            acceleration: -2.,
+            ..Parallax::default()
+        }
+    }
+    fn step(loc: &mut Longitudinal, input: &Inputs, action: Option<&Parallax>) -> [f64; 3] {
+        loc.update(
+            &hyundai(),
+            &mut NoParams,
+            true,
+            input,
+            [-3.5, 2.],
+            action,
+            None,
+        )
+        .unwrap()
+    }
+
+    // test_cruise_coasting.py test_parallax_brake_trim_is_bounded_and_preserves_pid_and_stop
+    #[test]
+    fn a_decel_only_candidate_adds_a_bounded_trim_and_leaves_the_pid_alone() {
+        for section in [4, 5] {
+            let new = || Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
+            let (mut stock, mut assisted) = (new(), new());
+            let mut input = Inputs::default();
+            input.car.speed = 15.;
+            input.car.accel = -0.2;
+            input.longitudinal.speed = 15.;
+            input.longitudinal.acceleration = -0.2;
+            let action = trimmed(section);
+            for tick in 1..=100 {
+                let [plain, target, _] = step(&mut stock, &input, None);
+                let [accel, same, _] = step(&mut assisted, &input, Some(&action));
+                let trim = (f64::from(tick) * 0.005).min(0.35);
+                assert!((plain - trim - accel).abs() < 1e-12, "{tick}");
+                assert_eq!((target, stock.pid.i), (same, assisted.pid.i));
+                assert_eq!(assisted.last, accel);
+            }
+            assert!(assisted.parallax_trim > 0.);
+            input.plan_age = 0.21;
+            let plain = step(&mut stock, &input, None);
+            assert_eq!(plain, step(&mut assisted, &input, Some(&action)));
+            input.plan_age = 0.;
+            step(&mut assisted, &input, Some(&action));
+            assert_eq!(plain, step(&mut assisted, &input, None));
+            // The plan already brakes harder, then asks for a stop.
+            input.longitudinal.acceleration = -2.5;
+            assert_eq!(
+                step(&mut stock, &input, None),
+                step(&mut assisted, &input, Some(&action))
+            );
+            input.longitudinal.stop = true;
+            assert_eq!(
+                step(&mut stock, &input, None),
+                step(&mut assisted, &input, Some(&action))
+            );
+            assert_eq!(
+                (assisted.state, stock.state),
+                (State::Stopping, State::Stopping)
+            );
+            assisted.parallax_trim = 0.2;
+            assisted.reset();
+            assert_eq!(assisted.parallax_trim, 0.);
+        }
+    }
+
+    // test_longcontrol_hyundai_tuning.py test_parallax_respects_planner_and_pid_bounds
+    #[test]
+    fn a_full_candidate_only_lowers_the_planner_target_and_can_request_the_stop() {
+        for (request, expected) in [(-0.7, -0.7), (1.5, 0.2)] {
+            let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
+            let mut input = Inputs::default();
+            input.car.speed = 14.;
+            input.longitudinal.speed = 14.;
+            input.longitudinal.acceleration = 0.2;
+            let mut action = Parallax {
+                mode: 1,
+                acceleration: request,
+                ..Parallax::default()
+            };
+            let [accel, target, _] = step(&mut loc, &input, Some(&action));
+            assert_eq!(target, expected);
+            assert!((-3.5..=2.).contains(&accel) && accel <= 0.2);
+            assert_eq!(loc.parallax_trim, 0.);
+            assert_eq!(step(&mut loc, &input, None)[1], 0.2);
+            action.stop = true;
+            step(&mut loc, &input, Some(&action));
+            assert_eq!(loc.state, State::Stopping);
+        }
+    }
+
+    // test_cruise_coasting.py, veto 'parallax_auto'
+    #[test]
+    fn a_full_candidate_blocks_coasting_and_a_decel_only_one_keeps_it() {
+        let mut input = Inputs {
+            stop_object_inputs: true,
+            model_checks: true,
+            ..Inputs::default()
+        };
+        input.car.can_valid = true;
+        input.car.speed = 21.;
+        input.car.cruise = 72.;
+        input.longitudinal.speed = 20.;
+        input.longitudinal.acceleration = -0.2;
+        input.longitudinal.cruise_target = 72.;
+        input.longitudinal.cruise_source = true;
+        input.longitudinal.coast_target = 20.;
+        input.longitudinal.coast_percent = 10;
+        let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
+        for _ in 0..300 {
+            step(&mut loc, &input, None);
+        }
+        assert!(loc.last > -0.1 && loc.correction > 0.);
+        step(&mut loc, &input, Some(&trimmed(4)));
+        assert!(loc.correction > 0.);
+        let action = Parallax {
+            mode: 1,
+            acceleration: 0.5,
+            ..Parallax::default()
+        };
+        let [accel, ..] = step(&mut loc, &input, Some(&action));
+        assert!((accel + 1.2).abs() < 1e-12);
+        assert_eq!(loc.correction, 0.);
     }
 
     #[test]

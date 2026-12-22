@@ -23,9 +23,11 @@ pub struct CarState {
     pub brake: bool,
     pub gas: bool,
     pub soft_hold: bool,
-    pub carrot_cruise: bool,
-    /// carState.cruiseCancelState
-    pub cancelled: bool,
+    pub carrot_cruise: i32,
+    pub parallax_auto_state: u8,
+    /// `cruiseCancelState`: the CANCEL latch.
+    pub cruise_cancel: bool,
+    pub activate_cruise: i32,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,
@@ -52,14 +54,31 @@ pub struct Selfdrive {
     /// `alertType` ("eventName/eventType"), for the CCNC cluster texts.
     pub alert_type: String,
 }
+/// `modelV2.action.parallax*`: the optional Carrot Cruise candidate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parallax {
+    pub mode: u8,
+    pub section: u8,
+    pub acceleration: f64,
+    pub curvature: f64,
+    pub stop: bool,
+}
 #[derive(Default)]
 pub struct Model {
     pub desired_curvature: f64,
+    pub parallax: Parallax,
+    pub timestamp_eof: u64,
+    /// `meta.desire`: -1 turnLeft, 1 turnRight.
+    pub turn: i8,
+    /// `meta.desire` is not none.
+    pub desire_requested: bool,
     pub jetlink_latched: bool,
     pub jetlink: bool,
     pub lane_change: bool,
     /// laneChangeStarting (JetlinkLaneChangeBoost).
     pub lane_change_starting: bool,
+    /// laneChangeStarting or laneChangeFinishing.
+    pub lane_changing: bool,
     pub lane_left: bool,
     pub lane_right: bool,
     /// meta.assistantLaneSignalId / Route (carrot voice_indicator).
@@ -99,6 +118,8 @@ pub struct LongPlan {
     /// `trafficState` (0 off, 1 red, 2 green) and `desiredDistance` (m).
     pub traffic_state: i32,
     pub desired_distance: f64,
+    pub signal_assist_action: u8,
+    pub signal_observation_color: u8,
 }
 #[derive(Default)]
 pub struct LateralPlan {
@@ -175,6 +196,10 @@ pub struct Inputs {
     pub entry: openpilot_control_policy::lead_entry::Sample,
     pub car_current: bool,
     pub frame: i64,
+    /// Monotonic seconds of this decode.
+    pub now: f64,
+    /// modelV2, longitudinalPlan and carState are valid, alive and under 150 ms old.
+    pub parallax_services: bool,
     pub long_time: u64,
     pub model_time: u64,
     pub calibration: Option<[f64; 3]>,

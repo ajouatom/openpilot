@@ -49,6 +49,7 @@ pub fn publish(
             actuators.set_curvature(command.curvature);
             actuators.set_torque(command.torque);
             actuators.set_steering_angle_deg(command.angle);
+            actuators.set_parallax_active(command.parallax);
         }
         cc.set_current_curvature(controls.curvature as f32);
         if let Some(pose) = &controls.pose {
@@ -113,6 +114,7 @@ pub fn publish(
         cs.set_uf_accel_cmd(controls.longitudinal.pid.f as f32);
         write_monitoring_decel(input, cs.reborrow());
         cs.set_active_lane_line(controls.lane_lines);
+        cs.set_parallax_steering_active(controls.parallax_steering.active);
         lateral(controls, &command.log, cs.init_lateral_control_state());
     }
     car.get_root::<event::Builder<'_>>()?

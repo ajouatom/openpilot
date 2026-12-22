@@ -40,13 +40,36 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
     let side = phase
         .and(route)
         .and_then(|_| meta.get_lane_change_direction().ok());
+    let action = model.get_action()?;
+    let desire = meta.get_desire();
     let mut value = Model {
-        desired_curvature: f64::from(model.get_action()?.get_desired_curvature()),
+        desired_curvature: f64::from(action.get_desired_curvature()),
+        parallax: Parallax {
+            mode: action.get_parallax_mode(),
+            section: action.get_parallax_section(),
+            acceleration: f64::from(action.get_parallax_acceleration()),
+            curvature: f64::from(action.get_parallax_curvature()),
+            stop: action.get_parallax_should_stop(),
+        },
+        timestamp_eof: model.get_timestamp_eof(),
+        turn: match desire {
+            Ok(log_capnp::Desire::TurnLeft) => -1,
+            Ok(log_capnp::Desire::TurnRight) => 1,
+            _ => 0,
+        },
+        desire_requested: desire != Ok(log_capnp::Desire::None),
         jetlink_latched: jetlink.get_loss_latched(),
         jetlink: jetlink.get_source() == Ok(log_capnp::jetlink_frame_status::Source::Jetlink),
         // An unknown phase inhibits centering but cannot request a lamp.
         lane_change: phase != Some(log_capnp::LaneChangeState::Off),
         lane_change_starting: phase == Some(log_capnp::LaneChangeState::LaneChangeStarting),
+        lane_changing: matches!(
+            phase,
+            Some(
+                log_capnp::LaneChangeState::LaneChangeStarting
+                    | log_capnp::LaneChangeState::LaneChangeFinishing
+            )
+        ),
         lane_left: side == Some(log_capnp::LaneChangeDirection::Left),
         lane_right: side == Some(log_capnp::LaneChangeDirection::Right),
         assistant_id: meta
@@ -133,8 +156,10 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         brake: car.get_brake_pressed(),
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
-        carrot_cruise: car.get_carrot_cruise() != 0,
-        cancelled: car.get_cruise_cancel_state(),
+        carrot_cruise: i32::from(car.get_carrot_cruise()),
+        parallax_auto_state: car.get_parallax_auto_state(),
+        cruise_cancel: car.get_cruise_cancel_state(),
+        activate_cruise: i32::from(car.get_activate_cruise()),
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),
@@ -198,6 +223,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         cruise_target: f64::from(plan.get_cruise_target()),
         traffic_state: plan.get_traffic_state(),
         desired_distance: f64::from(plan.get_desired_distance()),
+        signal_assist_action: plan.get_signal_assist_action(),
+        signal_observation_color: plan.get_signal_observation_color(),
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
     let lateral = LateralPlan {
@@ -249,6 +276,14 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let radar_topic = state.topic("radarState")?;
     let assistance = state.topic("driverAssistance")?;
     let startup = crate::readiness::decode(state)?;
+    let current = |topic: &Topic| {
+        topic.valid
+            && topic.alive
+            && (0. ..0.15).contains(&(now - topic.log_mono_time as f64 * 1e-9))
+    };
+    let parallax_services = current(state.topic("modelV2")?)
+        && current(plan_topic)
+        && current(state.topic("carState")?);
     let mut input = Inputs {
         startup,
         car,
@@ -307,6 +342,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         entry,
         car_current: lead_entry::current(state.topic("carState")?, now),
         frame: state.frame(),
+        now,
+        parallax_services,
         plan_age: (state.frame() - plan_topic.receive_frame) as f64 * 0.01,
         long_time: plan_topic.log_mono_time,
         model_time: state.topic("modelV2")?.log_mono_time,
@@ -453,6 +490,77 @@ mod tests {
         let bytes = capnp::serialize::write_message_to_words(&message);
         state.update(1., &[bytes]).unwrap();
         assert!(decode(&state, 1.).unwrap().car.paddle_pause);
+    }
+
+    #[test]
+    fn the_carrot_cruise_candidate_and_its_permissions_are_decoded() {
+        let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
+        let packet = |time: u64, fill: &dyn Fn(event::Builder)| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder>();
+            event.set_valid(true);
+            event.set_log_mono_time(time);
+            fill(event);
+            capnp::serialize::write_message_to_words(&message)
+        };
+        let car = packet(1_000_000_000, &|event| {
+            let mut car = event.init_car_state();
+            car.set_parallax_auto_state(3);
+            car.set_cruise_cancel_state(true);
+            car.set_activate_cruise(-2);
+            car.set_carrot_cruise(1);
+        });
+        let model = packet(1_000_000_000, &|event| {
+            let mut model = event.init_model_v2();
+            model.set_timestamp_eof(990_000_000);
+            {
+                let mut meta = model.reborrow().init_meta();
+                meta.set_desire(log_capnp::Desire::TurnLeft);
+                meta.set_lane_change_state(log_capnp::LaneChangeState::LaneChangeFinishing);
+            }
+            let mut action = model.init_action();
+            action.set_parallax_mode(3);
+            action.set_parallax_section(4);
+            action.set_parallax_acceleration(-1.5);
+            action.set_parallax_curvature(0.25);
+            action.set_parallax_should_stop(true);
+        });
+        let plan = packet(1_000_000_000, &|event| {
+            let mut plan = event.init_longitudinal_plan();
+            plan.set_signal_assist_action(1);
+            plan.set_signal_observation_color(3);
+        });
+        assert!(!decode(&state, 1.).unwrap().parallax_services);
+        state.update(1., &[car, model, plan]).unwrap();
+        let input = decode(&state, 1.1).unwrap();
+        assert!(input.parallax_services);
+        assert_eq!(input.now, 1.1);
+        let candidate = Parallax {
+            mode: 3,
+            section: 4,
+            acceleration: -1.5,
+            curvature: 0.25,
+            stop: true,
+        };
+        assert_eq!(input.model.parallax, candidate);
+        assert_eq!(input.model.timestamp_eof, 990_000_000);
+        assert_eq!(input.model.turn, -1);
+        assert!(input.model.desire_requested);
+        assert!(input.model.lane_changing && !input.model.lane_change_starting);
+        assert_eq!(input.car.parallax_auto_state, 3);
+        assert_eq!(input.car.activate_cruise, -2);
+        assert_eq!(input.car.carrot_cruise, 1);
+        assert!(input.car.cruise_cancel);
+        assert_eq!(input.longitudinal.signal_assist_action, 1);
+        assert_eq!(input.longitudinal.signal_observation_color, 3);
+        assert!(!decode(&state, 1.16).unwrap().parallax_services);
+        assert!(!decode(&state, 0.99).unwrap().parallax_services);
+        let invalid = packet(1_100_000_000, &|mut event| {
+            event.set_valid(false);
+            let _ = event.init_longitudinal_plan();
+        });
+        state.update(1.1, &[invalid]).unwrap();
+        assert!(!decode(&state, 1.1).unwrap().parallax_services);
     }
 
     #[test]
