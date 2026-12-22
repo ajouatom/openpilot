@@ -4,7 +4,7 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, noo, noo_aux, parameters,
+    indicator, jetlink, noo, noo_aux, parallax, parameters,
     publication::{Output, Publication, Sources},
     state::State,
     usb_selection, Error,
@@ -202,6 +202,7 @@ pub fn run(
     let mut external =
         openpilot_jetlink::runtime::Runtime::new(Path::new("/dev/shm/carrot-jetlink.sock"))?;
     let mut external_stored = None;
+    let mut parallax = parallax::Parallax::default();
     let mut external_display = jetlink::ModelStatusWriter::new(std::path::Path::new(
         openpilot_jetlink::status::MODEL_STATUS,
     ));
@@ -350,6 +351,7 @@ pub fn run(
             .update(
                 usb_navigation.is_some() || external.navigation_model(),
                 v_ego,
+                external.parallax_model().is_some(),
                 || match noo_vector {
                     Some(vector) => noo::without_recognizer(vector),
                     // The mode can change in update() on the same frame.
@@ -375,6 +377,22 @@ pub fn run(
         if let Some(model) = usb_navigation {
             model.set_navigation(&navigation)?;
         }
+        let parallax_frame = parallax::Frame {
+            state: &subscribers.state,
+            car: sources.car,
+            main: frame.metadata,
+            extra: extra_frame.metadata,
+            calibrated: extra.is_some() && calibration.calibrated() && !dropped.prepare_only,
+        };
+        let (wide, wide_rpy) = calibration.wide();
+        let parallax_input = parallax.prepare(
+            external.parallax_model().filter(|_| !runtime.uses_usb()),
+            &params,
+            &parallax_frame,
+            (extra_frame.buffer.luma(), wide, wide_rpy),
+            navigation_input.received_at(),
+            inference_started,
+        );
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
                 controls,
@@ -386,6 +404,7 @@ pub fn run(
                 traffic,
                 action: [lateral as f32, longitudinal as f32],
                 navigation,
+                parallax: parallax_input,
             },
             || {
                 runtime
@@ -478,6 +497,18 @@ pub fn run(
         let published = prediction.is_some();
         let mut model_valid = false;
         if let Some(prediction) = prediction {
+            let reply = external.take_parallax();
+            let connected = external.parallax_model().is_some() && !runtime.uses_usb();
+            let overlay = connected.then(|| {
+                parallax.overlay(
+                    &params,
+                    &parallax_frame,
+                    reply,
+                    &prediction,
+                    publication.desire.lane_change_state != openpilot_desire::types::State::Off,
+                    [inference_started, process::monotonic()],
+                )
+            });
             // Use the current lines for desire, but commit the filter only once
             // this frame has passed the same publication deadline as modelV2.
             let mut noo_line_block = [false; 2];
@@ -517,6 +548,7 @@ pub fn run(
                         external.status.decision.source,
                         runtime.raw_predictions(),
                     )?,
+                    parallax: overlay.as_ref(),
                 },
                 Sources {
                     car: sources.car,
