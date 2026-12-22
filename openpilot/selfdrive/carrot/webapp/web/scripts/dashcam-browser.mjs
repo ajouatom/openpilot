@@ -98,7 +98,7 @@ export async function checkDashcam(page, base) {
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, 'dashcam-' + width + '.png'), animations: 'disabled',
     });
-    if (width === 320 || width === 1280) await playback.test(tile(0));
+    if (width === 320 || width === 844 || width === 1280) await playback.test(tile(0));
     if (width !== 320) return;
 
     const list = card.locator('.logs-segment-list');

@@ -42,7 +42,7 @@ export function inspectOutput(app, mode) {
       assert.ok(entry.isFile(), 'Unexpected file type in ' + name);
       const path = join(root, name);
       if (mode === 'device') {
-        assert.match(name, /^(?:index\.html|assets\/[\w.-]+\.(?:js|css|svg|woff2))$/);
+        assert.match(name, /^(?:index\.html|assets\/[\w.-]+\.(?:js|css|svg|png|woff2))$/);
       }
       if (!/\.(?:woff2|ttf|jpg|png|mp4|webp|ico)$/.test(name)) {
         assert.match(name, /\.(?:js|html|css|svg|json|txt)$/);

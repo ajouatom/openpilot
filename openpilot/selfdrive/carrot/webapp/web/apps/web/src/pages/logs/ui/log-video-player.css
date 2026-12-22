@@ -428,7 +428,7 @@
   .log-player--expanded {
     background: var(--cw-media-panel-bg);
     color: var(--cw-media-time-fg);
-    width: 100vw;
+    width: 100%;
     height: 100dvh;
     max-height: 100dvh;
     border: 0;

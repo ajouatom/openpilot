@@ -15,41 +15,6 @@
     cursor: pointer;
   }
 
-  .device-logs__player .cw-dialog__title {
-    font-size: var(--cw-text-size-md);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .device-logs__stage {
-    display: grid;
-    place-items: center;
-    background: var(--cw-stage-bg);
-    color: var(--cw-stage-fg);
-    border-radius: var(--cw-logs-thumb-radius);
-    overflow: hidden;
-  }
-
-  .device-logs__stage > * {
-    grid-area: 1 / 1;
-  }
-
-  .device-logs__stage video {
-    width: 100%;
-    max-height: 60dvh;
-    aspect-ratio: 16 / 9;
-  }
-
-  .device-logs__stage > [role="status"] {
-    z-index: 1;
-    padding: var(--cw-space-3);
-    pointer-events: none;
-  }
-
-  .device-logs__player details {
-    margin-block-start: var(--cw-space-2);
-    font-variant-numeric: tabular-nums;
-  }
-
   .device-logs__actions {
     display: flex;
     gap: var(--cw-space-1);

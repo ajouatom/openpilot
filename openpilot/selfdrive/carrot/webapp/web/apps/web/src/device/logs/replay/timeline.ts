@@ -22,7 +22,7 @@ export type Timeline = {
 // Event.schema.fields[name].proto.discriminantValue in openpilot/cereal/log.capnp.
 // These are union tags, not field ordinals. Only replay display services can
 // anchor the log clock (initData can come from much earlier in the route).
-const services = {
+export const services = {
   roadCameraState: 1, deviceState: 5, controlsState: 6, radarState: 12,
   liveCalibration: 18, carState: 21, carControl: 22, longitudinalPlan: 23,
   gpsLocationExternal: 47, liveParameters: 60, cameraOdometry: 62, lateralPlan: 63,
@@ -91,8 +91,12 @@ function cameraFrames(indexes: Index[], segmentIndex: number): TimelineFrame[] {
 
 /** Return the last frame presented by this playhead, including ties and backward seeks. */
 export function frameAt(timeline: Timeline, timeMs: number): TimelineFrame | undefined {
+  return latestAt(timeline.frames, timeMs);
+}
+
+/** Never look ahead to a later observation, including after a backward seek. */
+export function latestAt<T extends { timeMs: number }>(frames: readonly T[], timeMs: number): T | undefined {
   if (!Number.isFinite(timeMs)) return undefined;
-  const { frames } = timeline;
   let low = 0;
   let high = frames.length;
   while (low < high) {

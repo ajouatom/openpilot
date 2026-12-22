@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { zstdCompressSync } from 'node:zlib';
+import { replayBzip2 } from './replay-fixture.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
 // Three cereal.log.Event qRoadEncodeIdx messages, frame 111..113, one second apart.
 const raw = Buffer.from('AAAAAAoAAAAAAAAAAgABAADIF6gEAAAAWAAAAAAAAAAAAAAABgAAAG8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADnIaIEAAAAAEGEpAQAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAIAAQAAkrLjBAAAAFgAAAAAAAAAAAAAAAYAAABwAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAsbzdBAAAAAALH+AEAAAAAAAAAAAAAAAAAAAACgAAAAAAAAACAAEAAFxNHwUAAABYAAAAAAAAAAAAAAAGAAAAcQAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAHtXGQUAAAAA1bkbBQAAAAAAAAAAAAAA', 'base64');
-const bzip2 = Buffer.from('QlpoOTFBWSZTWcHjnq4AAAB3/3+YBKigACACAMQAAOAIBAAQABRAMCQAQAICSIAgAHQjVNGQAA00AZMnqDJTRiAANAAAZAFtK1qrLLnNCnISA8FyFRBDUKBIShIMqFKwgP4h138ol6MWJCKoogIcv6SavGoAY1DXOT6cJSPEz/F3JFOFCQweOerg', 'base64');
 let samples;
 function videos() {
   if (samples) return samples;
@@ -47,11 +47,21 @@ export function playbackFixture(page, segment) {
     const small = page.viewportSize().width === 320;
     const player = page.locator('dialog.device-logs__player');
     const media = player.locator('video');
+    const menu = player.locator('.log-player__menu button.cw-action-menu__trigger');
+    const toggle = async index => {
+      await menu.click();
+      await page.getByRole('menuitemcheckbox').nth(index).click();
+    };
+    const tabs = player.locator('.replay-side__tabs button');
+    const at = seconds => page.waitForFunction(time => {
+      const video = document.querySelector('dialog video');
+      return !video.seeking && Math.abs(video.currentTime - time) < 0.02;
+    }, seconds);
     const button = tile.locator('button.logs-segment-tile__main');
     const bad = Buffer.from('broken');
     for (const [type, encoding, bytes, fallback] of small
-      ? [['mp4', 'zstd', zstdCompressSync(raw)], ['mp4', 'raw', bad, true], ['mp4', 'raw', bad]]
-      : [['mpegts', 'bzip2', bzip2], ['mp4']]) {
+      ? [['mp4', 'bzip2', replayBzip2], ['mp4', 'zstd', zstdCompressSync(raw)], ['mp4', 'raw', bad, true], ['mp4', 'raw', bad]]
+      : [['mpegts', 'bzip2', replayBzip2], ['mp4']]) {
       format = type;
       video = videos()[format];
       logFormat = encoding;
@@ -69,22 +79,73 @@ export function playbackFixture(page, segment) {
       });
       assert.equal(reads, 0, 'video-only playback should not request logs');
       if (log) {
-        await player.locator('summary').click();
+        await toggle(0);
         if (bytes === bad && !fallback) {
           await player.getByText('구간 기록을 읽을 수 없습니다.').waitFor();
           assert.ok(await media.evaluate(el => !el.error && el.readyState >= 2));
         } else {
-          await player.getByText(/(?:프레임|Frame) 112/).waitFor();
+          await tabs.nth(3).click();
+          await player.getByText(/(?:프레임|Frame|帧) 112/).waitFor();
           assert.equal(reads, fallback ? 2 : 1);
           await media.evaluate(el => { el.currentTime = 0.2; });
-          await player.getByText(/(?:프레임|Frame) 111/).waitFor();
+          await player.getByText(/(?:프레임|Frame|帧) 111/).waitFor();
+          if (bytes === replayBzip2) {
+            await toggle(1);
+            const hud = player.locator('.replay-hud');
+            await hud.waitFor();
+            assert.match(await hud.getAttribute('aria-label'), /36/);
+            await tabs.nth(0).click();
+            await player.locator('.replay-event__jump').click();
+            await at(1);
+            await tabs.nth(1).click();
+            const graph = player.locator('.replay-graph__track input').first();
+            await graph.press('ArrowRight');
+            await at(2);
+            assert.match(await hud.getAttribute('aria-label'), /54/);
+            await graph.press('Home');
+            await at(0);
+            await tabs.nth(2).click();
+            await player.locator('.replay-forward__nearest').click();
+            await at(2);
+            await player.getByText('8 m', { exact: true }).waitFor();
+            assert.ok(await player.evaluate(el => [el, ...el.querySelectorAll('.replay-side, .replay-side__body, .cw-media-controls')]
+              .every(node => node.scrollWidth <= node.clientWidth + 1)), 'player horizontal overflow');
+            assert.equal(reads, 1);
+          }
           if (!fallback) {
             await checkAccessibility(page);
             if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
-              path: process.env.CARROT_SCREENSHOTS + '/player-' + type + '.png' });
+              path: process.env.CARROT_SCREENSHOTS + '/player-' + page.viewportSize().width + '-' + type + '-' + encoding + '.png' });
+          }
+          if (bytes === replayBzip2) {
+            const expand = player.locator('.cw-media-controls button').last();
+            await expand.click();
+            await page.locator('.log-player--expanded').waitFor();
+            // Wait for the video resize observer, which runs after the class change.
+            await page.waitForFunction(() => {
+              const el = document.querySelector('.log-player--expanded');
+              const video = el.querySelector('video');
+              const box = video.getBoundingClientRect();
+              const hud = el.querySelector('.chud').getBoundingClientRect();
+              const height = Math.min(box.height, box.width * video.videoHeight / video.videoWidth);
+              const y = box.top + (box.height - height) / 2;
+              return hud.height > 0 && hud.top >= y - 1 && hud.bottom <= y + height + 1;
+            });
+            assert.ok(await player.evaluate(el =>
+              el.getBoundingClientRect().right <= document.documentElement.clientWidth + 1),
+            'fullscreen controls must fit the visible width');
+            await expand.click();
+            await toggle(0);
+            await toggle(1);
+            assert.equal(await player.locator('.replay-side, .replay-hud').count(), 0);
+            await toggle(0);
+            await tabs.first().waitFor();
+            assert.equal(reads, 1, 'reopening analysis should reuse the decoded recording');
+            assert.equal(await media.evaluate(el => el.src), src);
+            await at(2);
           }
         }
-      } else assert.equal(await player.locator('details').count(), 0);
+      } else assert.equal(await menu.count(), 0);
       const element = await media.elementHandle();
       await page.keyboard.press('Escape');
       await player.waitFor({ state: 'detached' });
@@ -103,7 +164,7 @@ export function playbackFixture(page, segment) {
       });
       await button.click();
       const started = page.waitForEvent('worker', { predicate: worker => worker.url().includes('log.worker') });
-      await player.locator('summary').click();
+      await toggle(0);
       const [worker, route] = await Promise.all([started, held]);
       const closed = worker.waitForEvent('close', { timeout: 5000 });
       await page.keyboard.press('Escape');

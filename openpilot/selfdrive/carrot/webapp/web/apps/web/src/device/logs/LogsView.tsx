@@ -245,7 +245,7 @@ export function LogsView(props: {
         <DetailHeader title={props.title} backLabel={parent().title} back={parent().href}>{actions()}</DetailHeader>
       }</Show>
       <Show keyed when={catalog.player()}>{item =>
-        <SegmentPlayer item={item} t={t()} close={catalog.closePlayer} />
+        <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer} />
       }</Show>
       <Show when={options()}>
         <Dialog open title={t().options} closeLabel={preferenceLabels[props.locale].close} onClose={() => setOptions(false)}>

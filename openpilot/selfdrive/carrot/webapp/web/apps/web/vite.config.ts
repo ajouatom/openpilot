@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
       dedupe: ['solid-js', '@solidjs/web'],
       alias: {
         '@': here('./src'),
-        ...(!device && { '@artwork': here('../../../../../assets') }),
+        '@artwork': here('../../../../../assets'),
       },
     },
     build: {

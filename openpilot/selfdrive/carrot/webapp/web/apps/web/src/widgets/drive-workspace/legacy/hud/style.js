@@ -1,20 +1,8 @@
 "use strict";
 
-import { KAIGEN_FONT_URI } from "./assets.js";
-
-/* 오버레이 자체 CSS. 모듈이 <style>로 1회 주입한다(css 빌드 배선 불필요, self-contained).
- * 컨테이너 쿼리(cqw)로 스테이지 크기에 스케일 → 세로에서 자동 축소.
- * 폰트는 토큰(--chud-font/-weight)으로 교체 가능. */
-export const STYLE_ID = "carrot-hud-overlay-style";
-
+// Both HUDs share the original cluster geometry. Only the demo bundles the cluster font.
+const installed = new WeakSet();
 export const CSS = `
-@font-face{
-  font-family:"CarrotClusterHud";
-  src:url("${KAIGEN_FONT_URI}") format("truetype");
-  font-display:swap;
-  font-style:normal;
-  font-weight:900;
-}
 .chud{
   position:absolute; pointer-events:none; z-index:7; isolation:isolate;
   /* 영상 콘텐츠 사각형에 앵커(정사이즈/크롭/축소 버튼과 정합). 없으면 스테이지 전체. */
@@ -23,7 +11,7 @@ export const CSS = `
   width:var(--carrot-viewport-width, 100%);
   height:var(--carrot-viewport-height, 100%);
   container-type:size; container-name:chud;
-  --chud-font:"CarrotClusterHud", "Segoe UI", system-ui, sans-serif;
+  --chud-font:"CarrotClusterHud", var(--cw-text-family, system-ui), sans-serif;
   --chud-weight:900;
   --chud-white:#fff; --chud-carrot:#14bc68; --chud-limit:#de4840; --chud-amber:#f4ac36; --chud-stroke:#05090c;
   --chud-muted:#96a0ac;
@@ -204,10 +192,16 @@ export const CSS = `
 }
 `;
 
-export function injectStyle(doc) {
-  if (!doc || doc.getElementById(STYLE_ID)) return;
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  (doc.head || doc.documentElement).appendChild(style);
+export function injectStyle(doc, fontUrl) {
+  if (!doc || installed.has(doc)) return;
+  // The device CSP admits same-origin assets and disallows inline <style>.
+  const sheet = new doc.defaultView.CSSStyleSheet();
+  sheet.replaceSync(CSS);
+  doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+  if (fontUrl) {
+    doc.fonts.add(new doc.defaultView.FontFace("CarrotClusterHud", `url("${fontUrl}")`, {
+      weight: "900", display: "swap",
+    }));
+  }
+  installed.add(doc);
 }

@@ -1,6 +1,6 @@
 "use strict";
 
-import { SPEED_BG_URI, TRAFFIC_GREEN_URI, TRAFFIC_RED_URI } from "../assets.js";
+import SPEED_BG_URI from "@artwork/images/speed_bg.png?url";
 import { COLORS } from "../tokens.js";
 import { svg, setText } from "../dom.js";
 
@@ -51,7 +51,7 @@ function trafficIcon(doc, { uri, crop, centerX }) {
   return root;
 }
 
-export function createSpeedPanel(doc) {
+export function createSpeedPanel(doc, lights) {
   const root = svg(doc, "svg", {
     class: "chud-speed",
     viewBox: VIEWBOX,
@@ -70,13 +70,13 @@ export function createSpeedPanel(doc) {
   });
   // 신호등은 한 번에 하나만 켜지므로 빨강/초록을 같은 자리에 겹쳐 둔다(토글 시 위치 안 바뀜).
   const TRAFFIC_CENTER_X = SPEED_X - 38;
-  const redLight = trafficIcon(doc, {
-    uri: TRAFFIC_RED_URI,
+  const redLight = lights && trafficIcon(doc, {
+    uri: lights.red,
     crop: "72 7 52 52",
     centerX: TRAFFIC_CENTER_X,
   });
-  const greenLight = trafficIcon(doc, {
-    uri: TRAFFIC_GREEN_URI,
+  const greenLight = lights && trafficIcon(doc, {
+    uri: lights.green,
     crop: "132 7 52 52",
     centerX: TRAFFIC_CENTER_X,
   });
@@ -130,7 +130,9 @@ export function createSpeedPanel(doc) {
     y: OVERRIDE_SPEED_Y,
     "font-size": OVERRIDE_SPEED_FS,
     "text-anchor": "middle",  });
-  root.append(background, redLight, greenLight, speed, setSpeed, gap, gearBox, gear, ev, overrideLabel, overrideSpeed);
+  root.append(background);
+  if (lights) root.append(redLight, greenLight);
+  root.append(speed, setSpeed, gap, gearBox, gear, ev, overrideLabel, overrideSpeed);
 
   // 설계 중심 cy + cap 보정으로 baseline(y) 설정. x/text-anchor는 그대로(가로 중앙).
   function place(el, cy, fs) {
@@ -163,9 +165,11 @@ export function createSpeedPanel(doc) {
     gear.classList.toggle("is-muted", !hasGear);
     gearBox.classList.toggle("is-muted", !hasGear);
 
-    const trafficState = Number(data.trafficState);
-    redLight.style.display = trafficState === 1 ? "" : "none";
-    greenLight.style.display = trafficState === 2 ? "" : "none";
+    if (lights) {
+      const trafficState = Number(data.trafficState);
+      redLight.style.display = trafficState === 1 ? "" : "none";
+      greenLight.style.display = trafficState === 2 ? "" : "none";
+    }
 
     const evActive = data.evActive === true;
     ev.style.display = evActive ? "" : "none";

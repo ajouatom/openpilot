@@ -1,5 +1,5 @@
 import { apiJson, dashcamFileUrl, HttpError, type DashcamFile, type DashcamSources } from '@carrot/protocol';
-import type { Timeline } from './timeline';
+import type { ReplayData } from './data';
 
 export type Input = Pick<DashcamSources, 'segment' | 'index'> & { file: DashcamFile };
 type LogKind = 'qlog' | 'rlog';
@@ -15,7 +15,7 @@ export async function getSources(segment: string, signal: AbortSignal) {
 
 // A segment switch or a closed player must stop even a synchronous decompressor.
 // Each worker owns its fetch. No stream, raw records or worker survive the request.
-async function run<T extends Timeline | Blob>(worker: Worker, input: Input, signal: AbortSignal) {
+async function run<T extends ReplayData | Blob>(worker: Worker, input: Input, signal: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: () => void = () => {};
   try {
@@ -47,7 +47,7 @@ export async function readTimeline(sources: DashcamSources, mode: 'replay' | 'su
     if (!file) continue;
     try {
       const worker = new Worker(new URL('./log.worker.ts', import.meta.url), { type: 'module' });
-      const timeline = await run<Timeline>(worker, { segment, index, file }, signal);
+      const timeline = await run<ReplayData>(worker, { segment, index, file }, signal);
       return { kind, timeline };
     } catch (cause) {
       signal.throwIfAborted();

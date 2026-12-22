@@ -6,6 +6,7 @@
  * - 위젯=순수 SVG 컴포넌트(widgets/*), 배치/degradation=layout.js, 룩=tokens/style.
  * 아직 구 HUD(#driveHudCard)는 제거하지 않음(비교/안정화 후 정리). */
 
+import { KAIGEN_FONT_URI, TRAFFIC_RED_URI, TRAFFIC_GREEN_URI } from "./assets.js";
 import { injectStyle } from "./style.js";
 import { applyHudDegradation, createHudLayoutObserver } from "./layout.js";
 import { createSpeedPanel } from "./widgets/speed_panel.js";
@@ -94,14 +95,14 @@ export function mapPayload(p = {}) {
 }
 
 export function createHudOverlay(doc) {
-  injectStyle(doc);
+  injectStyle(doc, KAIGEN_FONT_URI);
   const root = el(doc, "div", { class: "chud", attrs: { "data-carrot-hud": "overlay" } });
 
   const lfa = createLfaIcon(doc);
   const wifi = createWifiIcon(doc);
   const clock = createClock(doc);
   const limit = createSpeedLimitSign(doc);
-  const speed = createSpeedPanel(doc);
+  const speed = createSpeedPanel(doc, { red: TRAFFIC_RED_URI, green: TRAFFIC_GREEN_URI });
   // 주행모드 배지는 패널 좌표(클러스터 1:1)에 얹으므로 speed 패널 SVG 안에 마운트한다.
   const driveMode = createDriveModeBadge(doc);
   speed.el.appendChild(driveMode.el);

@@ -9,7 +9,7 @@ import {
 import { formatClock, formatLocalDateTime, formatScreenDuration, type LogClip } from '@/entities/logs';
 import { setReplayHudVisible, webSettings } from '@/entities/web-settings';
 import { t } from '@/shared/i18n';
-import { STAGE_CONTROLS_IDLE_MS } from '@/shared/lib';
+import { createPlaybackVisibility } from '@/entities/logs/presentation';
 import { ReplayHud } from '@/widgets/drive-workspace';
 import { createToast } from '@/shared/lib/toast';
 import { LogSendDialog, transferMessage } from './LogSendDialog';
@@ -163,7 +163,6 @@ function Recording(props: Omit<PlayerProps, 'onClose'> & {
   const [time, setTime] = createSignal(0);
   const [error, setError] = createSignal(false);
   const [waiting, setWaiting] = createSignal(true);
-  const [quiet, setQuiet] = createSignal(false);
   const analysisId = () => props.analysis || props.hudEnabled ? clip()?.replaySegmentId : undefined;
   createEffect(analysisId, (id) => { if (id) void loadReplaySegment(id); });
   // In a short stacked dialog the panel may start entirely below the fold.
@@ -187,17 +186,8 @@ function Recording(props: Omit<PlayerProps, 'onClose'> & {
     const segment = data();
     return segment && props.hudEnabled && replayTelemetryAt(segment, currentSecond());
   });
-  let idle: number | undefined;
-  const reveal = () => {
-    window.clearTimeout(idle);
-    setQuiet(false);
-    if (props.expanded && playing() && !error() && !waiting()) {
-      idle = window.setTimeout(() => setQuiet(true), STAGE_CONTROLS_IDLE_MS);
-    }
-  };
-  createEffect(
-    () => [props.expanded, playing(), waiting(), error()],
-    () => { reveal(); return () => window.clearTimeout(idle); },
+  const { quiet, reveal } = createPlaybackVisibility(
+    () => props.expanded && playing() && !error() && !waiting(),
   );
   const download = () => (
     <a
