@@ -84,12 +84,40 @@ uv export --frozen --no-dev --extra tools --no-editable --no-emit-project --no-e
     /^[^ ]/ { name = $1; sub(/==.*/, "", name); keep = name in wanted }
     keep { print }
   ' > .venv/bridge-requirements.txt
-requirements=(--no-deps -r .venv/bridge-requirements.txt)
-if ! uv pip install "${requirements[@]}"; then
-  # Several locked revisions share one Git remote. Retry once with a fresh
-  # cache and one download at a time, keeping every revision and hash pinned.
-  UV_CONCURRENT_DOWNLOADS=1 uv pip install --no-cache "${requirements[@]}"
-fi
+
+# These release branches move independently in the same repository. Fetch
+# their locked commits together instead of resolving each through uv's shared
+# Git cache. Leave all registry packages and their hashes exactly as exported.
+install_bridge() (
+  local work remote line name
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  remote=https://github.com/commaai/dependencies.git
+  local -A pins=()
+  local -a sources=()
+  while IFS= read -r line; do
+    if [[ $line == *" @ git+$remote@"* ]]; then
+      if [[ ! $line =~ ^([a-z0-9_-]+)" @ git+$remote@"([0-9a-f]{40})"#subdirectory="([a-z0-9_-]+)$ ||
+            ${BASH_REMATCH[1]} != "${BASH_REMATCH[3]}" ]]; then
+        echo "Unexpected bridge dependency in uv export" >&2
+        exit 1
+      fi
+      pins[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+    else
+      printf '%s\n' "$line"
+    fi
+  done < .venv/bridge-requirements.txt > "$work/registry.txt"
+  if (( ${#pins[@]} )); then
+    git init -q --bare "$work/repo"
+    git -C "$work/repo" fetch -q --depth=1 --no-tags "$remote" "${pins[@]}"
+    for name in "${!pins[@]}"; do
+      git -C "$work/repo" archive "${pins[$name]}" -- "$name" | tar -x -C "$work"
+      sources+=("$work/$name")
+    done
+  fi
+  uv pip install --no-deps -r "$work/registry.txt" "${sources[@]}"
+)
+install_bridge
 uv pip check
 
 scons -j"$(nproc)" --minimal msgq_repo/libmsgq.a openpilot/cereal/libcereal.a \
