@@ -75,9 +75,16 @@ impl CruiseCarrot {
     /// 0/5 roads the car reports no road limit at all (0 without a sign).
     pub(super) fn live_road_limit(&self, cs: car_state::Reader<'_>) -> f64 {
         let limits = &self.s.stock_limits;
-        let live = cs.get_speed_limit() > 0. || self.s.road_limit_live;
-        if live && self.s.n_road_limit_speed > 0. {
-            return self.s.n_road_limit_speed;
+        let (road, stock) = (self.s.n_road_limit_speed, f64::from(cs.get_speed_limit()));
+        if road > 0. && (stock > 0. || self.s.road_limit_live) {
+            // joongyu01 8ab916ca7: the car's limit can fall before carrotMan's.
+            // With a map link the road's is the car's own already, and this one
+            // can be a camera's that is still two kilometres away.
+            return if self.s.road_limit_live || limits.seen_link {
+                road
+            } else {
+                road.min(stock)
+            };
         }
         let sign = self.s.cluster_limit_kph;
         let limit = match cs.get_vehicle_navi_link_class() {
@@ -777,16 +784,34 @@ mod tests {
         cs.set_speed_limit(50.);
         assert_eq!(
             c.live_road_limit(cs.reborrow_as_reader()),
-            80.,
-            "the car reports a limit this cycle"
+            50.,
+            "the car's own limit fell before carrotMan's"
         );
+        cs.set_speed_limit(100.);
+        assert_eq!(
+            c.live_road_limit(cs.reborrow_as_reader()),
+            80.,
+            "and it may not rise before carrotMan's"
+        );
+        cs.set_speed_limit(50.);
+        // With a map link the limit is the car's own, and speedLimit can be a
+        // camera's that is still two kilometres away.
+        c.s.stock_limits.seen_link = true;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 80.);
+        // On a road without one the sign counts at once, not the confirmed one.
+        cs.set_speed_limit(0.);
+        c.s.cluster_limit_kph = 50.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 50.);
+        c.s.cluster_limit_kph = 0.;
+        c.s.stock_limits.seen_link = false;
+        cs.set_speed_limit(50.);
         c.s.n_road_limit_speed = 0.;
         assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 0.);
         // No live source: the sign the cluster shows; live sources stay first.
         c.s.cluster_limit_kph = 50.;
         assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 50.);
-        c.s.n_road_limit_speed = 60.;
-        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 60.);
+        c.s.n_road_limit_speed = 40.;
+        assert_eq!(c.live_road_limit(cs.reborrow_as_reader()), 40.);
         cs.set_speed_limit(0.);
         assert_eq!(
             c.live_road_limit(cs.reborrow_as_reader()),
@@ -812,34 +837,6 @@ mod tests {
                 super::road_limit_live(active, external),
                 live,
                 "{active} {external}"
-            );
-        }
-    }
-
-    /// joongyu01 test_model_speed_cap_uses_the_live_limit_or_the_cluster_sign
-    /// (tester route 505, ApplyModelSpeed 110).
-    #[test]
-    fn the_model_speed_cap_uses_the_live_limit_or_the_cluster_sign() {
-        let mut message = capnp::message::Builder::new_default();
-        let cs = message.init_root::<super::car_state::Builder<'_>>();
-        for (road, sign, live, expected) in [
-            (30., 50., false, 55.), // a bump event kept boot 30, the sign shows 50 (was 33)
-            (60., 30., false, 33.), // an old 60 on a 30 road (was 66)
-            (60., 0., false, 66.),  // nothing else known: carrot's value as before
-            (40., 60., true, 44.),  // a live navi/car limit stays first
-        ] {
-            let mut c = super::super::pedals::tests::cruise();
-            c.s.n_road_limit_speed_last = road;
-            c.s.n_road_limit_speed = road;
-            c.s.apply_model_speed = 1.1;
-            c.s.model_v_kph = 100.;
-            c.s.road_limit_live = live;
-            c.s.cluster_limit_kph = sign;
-            c.s.speed_up_limit = c.live_road_limit(cs.reborrow_as_reader());
-            let speed = c.auto_speed_up(Number::float(20.)).value;
-            assert!(
-                (speed - expected).abs() < 1e-9,
-                "{road} {sign} {live}: {speed}"
             );
         }
     }

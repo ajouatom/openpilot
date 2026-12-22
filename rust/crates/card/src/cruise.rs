@@ -177,8 +177,11 @@ impl CruiseCarrot {
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
         self.update_set_limit(cs, now, self.long_active && control_fresh);
-        // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
-        self.s.speed_up_limit = self.live_road_limit(cs);
+        // joongyu01 bc8ab1bf6: the cap of the model speed, 0 = unknown. A negative
+        // ratio keeps carrotMan's limit when the car's own is lower (8ab916ca7).
+        let road = self.s.n_road_limit_speed;
+        let keep = self.s.apply_model_speed < 0. && road > 0. && cs.get_speed_limit() > 0.;
+        self.s.speed_up_limit = if keep { road } else { self.live_road_limit(cs) };
         // joongyu01 `_paddle_highway`: paddle stop requests are for city
         // lights. card does not subscribe to its own carState, so the stock
         // HDA road class comes from the state being built.

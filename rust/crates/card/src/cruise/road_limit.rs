@@ -731,6 +731,36 @@ mod tests {
         assert_eq!(d.run(1., RAMP, |cs| cs.set_v_ego(0.))[0], 44.);
     }
 
+    /// joongyu01 test_model_speed_up_raises_only_to_a_live_limit (tester route
+    /// 505, ApplyModelSpeed 110) on a car without a map link, SET 20.
+    #[test]
+    fn the_model_speed_rises_only_to_a_limit_that_is_known_now() {
+        for (ratio, app, stock, sign, set) in [
+            ("110", (30, 3), 0., 0., 20.),   // a boot 30 no longer raises SET to 33
+            ("110", (60, 3), 0., 0., 20.),   // nor an old 60 on a 30 road to 66
+            ("110", (60, 3), 30., 0., 33.),  // the car's limit fell before carrotMan's
+            ("110", (30, 3), 60., 0., 33.),  // and rose before it
+            ("110", (40, 1), 30., 60., 44.), // a live app or KISA stays first
+            ("110", (30, 3), 0., 50., 55.),  // a bump event kept 30, the sign shows 50
+            ("110", (60, 3), 0., 30., 33.),
+            // A negative ratio keeps carrotMan's limit, as before.
+            ("-110", (60, 3), 0., 0., 66.),
+            ("-110", (60, 3), 30., 0., 66.),
+            ("-110", (60, 3), 0., 30., 33.),
+            ("-110", (0, 3), 30., 50., 55.),
+        ] {
+            let mut d = Drive::new(20., &[("ApplyModelSpeed", ratio)]);
+            d.c.s.stock_limits = Default::default();
+            d.c.s.cluster_limit_kph = 0.;
+            d.c.s.model_v_kph = 100.;
+            d.c.s.v_cruise_kph = Number::float(20.);
+            d.app = app;
+            let road = (255, 0., sign);
+            let [result, ..] = d.run(0.1, road, |cs| cs.set_speed_limit(stock));
+            assert_eq!(result, set, "{ratio} {app:?} {stock} {sign}");
+        }
+    }
+
     #[test]
     fn a_navigation_app_lowers_set_once_after_a_ramp_and_not_at_every_alert() {
         let mut d = Drive::new(100., &[]);
