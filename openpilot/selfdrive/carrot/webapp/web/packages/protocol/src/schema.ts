@@ -776,6 +776,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/obd": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["obd_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/obd/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["request_obd_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/obd/watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watch_obd_ecu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/audit": {
         parameters: {
             query?: never;
@@ -1333,6 +1381,11 @@ export interface components {
             action: "scan";
         } | {
             /** @enum {string} */
+            action: "dongle";
+            address: string;
+            previous: string;
+        } | {
+            /** @enum {string} */
             action: "pair";
             address: string;
         } | {
@@ -1376,6 +1429,8 @@ export interface components {
             enabled: boolean;
             failed: string | null;
             learning: string | null;
+            /** @description Present only when the host supports selecting an OBD dongle. Empty means none selected. */
+            obd_address?: string | null;
             pairing: string | null;
             prompt: components["schemas"]["PairPrompt"] | null;
         };
@@ -1790,6 +1845,65 @@ export interface components {
             internal: components["schemas"]["ModelGroup"];
             internal_failed: boolean;
             jetson_fresh: boolean;
+        };
+        ObdDid: {
+            /** Format: double */
+            age: number | null;
+            did: string;
+            hex: string;
+        };
+        ObdEcu: {
+            dids: string[];
+            ecu: string;
+            name: string;
+        };
+        ObdReply: {
+            error: string;
+            hex: string;
+            ok: boolean;
+        };
+        ObdRequest: {
+            ecu: string;
+            /** @description One supported diagnostic read in uppercase hexadecimal. */
+            req: string;
+        };
+        ObdStatus: {
+            /** @description Selected dongle. Empty if none was chosen. */
+            address: string;
+            cells: (number | null)[];
+            connected: boolean;
+            deterioration: (number | null)[];
+            dongle: string;
+            ecus: components["schemas"]["ObdEcu"][];
+            ident: string[];
+            last_error: string;
+            mode01: string;
+            onroad: boolean;
+            profile: string;
+            /** Format: double */
+            qps: number | null;
+            quick_ident: string[];
+            rows: components["schemas"]["ObdDid"][];
+            running: boolean;
+            state: string;
+            temperatures: (number | null)[];
+            tires: components["schemas"]["ObdTire"][];
+            values: {
+                [key: string]: number;
+            };
+            watching: string;
+        };
+        ObdTire: {
+            /** Format: double */
+            psi: number;
+            /** Format: double */
+            temperature: number;
+        };
+        ObdWatch: {
+            /** @description Empty releases this view’s watch only. */
+            ecu: string;
+            /** @description Random per-view identifier. Never used as a path. */
+            owner: string;
         };
         PairPrompt: {
             id: string;
@@ -4349,6 +4463,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DestinationResults"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    obd_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest daemon snapshot and available diagnostic reads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObdStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    request_obd_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObdRequest"];
+            };
+        };
+        responses: {
+            /** @description Response to one supported diagnostic read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObdReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    watch_obd_ecu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObdWatch"];
+            };
+        };
+        responses: {
+            /** @description Renew or release this view's ECU watch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObdStatus"];
                 };
             };
             /** @description Request failed */

@@ -51,6 +51,9 @@ pub struct BluetoothStatus {
     pub available: bool,
     pub discovering: bool,
     pub devices: Vec<RemoteDevice>,
+    /// Present only when the host supports selecting an OBD dongle. Empty means none selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obd_address: Option<String>,
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub pairing: Option<String>,
     #[cfg_attr(feature = "openapi", schema(required = true))]
@@ -71,6 +74,10 @@ pub enum BluetoothChange {
         enabled: bool,
     },
     Scan {},
+    Dongle {
+        previous: String,
+        address: String,
+    },
     Pair {
         address: String,
     },

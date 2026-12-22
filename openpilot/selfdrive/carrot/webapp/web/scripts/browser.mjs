@@ -28,6 +28,7 @@ import { checkVision } from './vision-browser.mjs';
 import { checkModels } from './models-browser.mjs';
 import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
+import { checkObd } from './obd-browser.mjs';
 import { checkBluetooth } from './bluetooth-browser.mjs';
 import { checkDashcam } from './dashcam-browser.mjs';
 import { checkCamera } from './camera-browser.mjs';
@@ -436,6 +437,7 @@ try {
     await checkDrive(page, base, checkAccessibility);
     await checkIntro(page, base, checkAccessibility);
     await checkBluetooth(page, base, checkAccessibility);
+    await checkObd(page, base, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');

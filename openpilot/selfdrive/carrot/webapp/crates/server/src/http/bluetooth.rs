@@ -12,6 +12,15 @@ use carrot_protocol::{ErrorCode, bluetooth::BluetoothChange};
 
 pub(super) const BLUETOOTH: &str = "/api/v1/bluetooth";
 
+#[cfg(target_os = "linux")]
+async fn dongles(source: &SettingsSource) -> Option<std::sync::Arc<carrot_platform::Params>> {
+    if source.obd.as_ref()?.writable() {
+        source.obd_params().await.map(std::sync::Arc::new)
+    } else {
+        None
+    }
+}
+
 fn unavailable(id: RequestId) -> Response {
     failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
 }
@@ -37,8 +46,8 @@ pub(super) async fn bluetooth_status(
     Extension(source): Extension<SettingsSource>,
 ) -> Response {
     #[cfg(target_os = "linux")]
-    if let Some(service) = source.bluetooth {
-        return respond(id, service.status().await);
+    if let Some(service) = source.bluetooth.as_ref() {
+        return respond(id, service.status(dongles(&source).await).await);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = source;
@@ -59,8 +68,12 @@ pub(super) async fn change_bluetooth(
         Err(error) => return invalid_json(id, error),
     };
     #[cfg(target_os = "linux")]
-    if let Some(service) = source.bluetooth.filter(|service| service.writable()) {
-        return respond(id, service.change(change).await);
+    if let Some(service) = source
+        .bluetooth
+        .as_ref()
+        .filter(|service| service.writable())
+    {
+        return respond(id, service.change(change, dongles(&source).await).await);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (source, change);

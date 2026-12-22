@@ -8,6 +8,7 @@ mod storage;
 mod tests;
 
 use bluez::Bluez;
+use carrot_platform::{Params, WriteError};
 use carrot_protocol::bluetooth::{BluetoothChange, BluetoothStatus, PairPrompt, RemoteDevice};
 use radio::Radio;
 use std::sync::Arc;
@@ -33,14 +34,17 @@ struct RadioState {
 }
 
 fn valid_address(address: &str) -> bool {
-    address.len() == 17
-        && address.bytes().enumerate().all(|(index, b)| {
-            if index % 3 == 2 {
-                b == b':'
-            } else {
-                b.is_ascii_digit() || (b'A'..=b'F').contains(&b)
-            }
-        })
+    Params::valid_bluetooth_address(address)
+}
+
+impl From<WriteError> for Failure {
+    fn from(value: WriteError) -> Self {
+        match value {
+            WriteError::Forbidden => Self::Invalid,
+            WriteError::Conflict => Self::Conflict,
+            WriteError::Unavailable => Self::Unavailable,
+        }
+    }
 }
 
 fn address(value: &str) -> Result<String, Failure> {
@@ -78,11 +82,18 @@ impl Bluetooth {
         self.0.writable
     }
 
-    pub(crate) async fn status(&self) -> Result<BluetoothStatus, Failure> {
-        self.0.status().await
+    pub(crate) async fn status(
+        &self,
+        dongles: Option<Arc<Params>>,
+    ) -> Result<BluetoothStatus, Failure> {
+        self.0.status(dongles).await
     }
 
-    pub(crate) async fn change(&self, change: BluetoothChange) -> Result<BluetoothStatus, Failure> {
+    pub(crate) async fn change(
+        &self,
+        change: BluetoothChange,
+        dongles: Option<Arc<Params>>,
+    ) -> Result<BluetoothStatus, Failure> {
         if !self.writable() {
             return Err(Failure::Unavailable);
         }
@@ -90,8 +101,8 @@ impl Bluetooth {
         // Keep both halves of disconnect/forget together if the browser leaves mid-request.
         tokio::spawn(async move {
             let _guard = host.changes.try_lock().map_err(|_| Failure::Conflict)?;
-            host.apply(change).await?;
-            host.status().await
+            host.apply(change, dongles.clone()).await?;
+            host.status(dongles).await
         })
         .await
         .map_err(|_| Failure::Unavailable)?
@@ -109,7 +120,15 @@ impl Host {
             .map_err(|_| Failure::Unavailable)?
     }
 
-    async fn status(&self) -> Result<BluetoothStatus, Failure> {
+    async fn status(&self, dongles: Option<Arc<Params>>) -> Result<BluetoothStatus, Failure> {
+        let mut status = self.radio_status().await?;
+        if let Some(params) = dongles {
+            status.obd_address = self.files(move |_| Ok(params.obd_address().ok())).await?;
+        }
+        Ok(status)
+    }
+
+    async fn radio_status(&self) -> Result<BluetoothStatus, Failure> {
         let enabled = self.radio.enabled().await?;
         if !enabled {
             return Ok(BluetoothStatus::default());
@@ -126,6 +145,7 @@ impl Host {
         }
         Ok(BluetoothStatus {
             enabled,
+            obd_address: None,
             available: state.powered,
             discovering: state.discovering,
             devices: state.devices,
@@ -150,7 +170,11 @@ impl Host {
         Ok(())
     }
 
-    async fn apply(&self, change: BluetoothChange) -> Result<(), Failure> {
+    async fn apply(
+        &self,
+        change: BluetoothChange,
+        dongles: Option<Arc<Params>>,
+    ) -> Result<(), Failure> {
         use BluetoothChange::*;
         match change {
             Radio { enabled } => {
@@ -159,6 +183,27 @@ impl Host {
                     self.files(Storage::stop_learning).await?;
                 }
                 self.radio.set(enabled).await
+            }
+            Dongle {
+                previous,
+                address: raw,
+            } => {
+                // Select the address only. obdd owns the BLE connection.
+                let params = dongles.ok_or(Failure::Unavailable)?;
+                let mac = if raw.is_empty() { raw } else { address(&raw)? };
+                if !mac.is_empty()
+                    && !self
+                        .bluez
+                        .snapshot()
+                        .await?
+                        .devices
+                        .iter()
+                        .any(|device| device.address == mac)
+                {
+                    return Err(Failure::Missing);
+                }
+                self.files(move |_| params.select_obd(&previous, &mac).map_err(Failure::from))
+                    .await
             }
             Scan {} => self.bluez.scan().await,
             Pair { address: raw } => self.bluez.action(&address(&raw)?, "pair").await,
@@ -173,7 +218,14 @@ impl Host {
             Forget { address: raw } => {
                 let mac = address(&raw)?;
                 self.bluez.action(&mac, "forget").await?;
-                self.files(move |files| files.forget(&mac)).await
+                self.files(move |files| {
+                    files.forget(&mac)?;
+                    if let Some(params) = dongles {
+                        params.clear_obd_if_selected(&mac)?;
+                    }
+                    Ok(())
+                })
+                .await
             }
             Save {
                 address: raw,

@@ -11,6 +11,7 @@ mod brightness;
 mod destination;
 mod mapbox;
 mod navi;
+mod obd;
 mod popular;
 mod recording;
 mod stock_info;

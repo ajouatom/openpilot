@@ -86,6 +86,11 @@ async fn main() -> std::io::Result<()> {
         .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
     let sources = HostSources {
         #[cfg(target_os = "linux")]
+        obd: root
+            .join("obd_diag")
+            .is_dir()
+            .then(|| carrot_web::http::Obd::new(root.join("obd_diag"), full)),
+        #[cfg(target_os = "linux")]
         ffmpeg: if full || recordings.is_some() {
             std::fs::read_to_string(root.join("ffmpeg"))
                 .ok()

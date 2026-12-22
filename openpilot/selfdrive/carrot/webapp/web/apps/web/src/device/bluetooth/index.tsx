@@ -5,6 +5,7 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { bluetoothLabels } from './labels';
 import { createBluetooth } from './session';
 import { Editor } from './Editor';
+import { Dongle } from './Dongle';
 import { Pairing } from './Pairing';
 import '../../pages/bluetooth/bluetooth.css';
 import './styles.css';
@@ -124,6 +125,9 @@ export function BluetoothView(props: { locale: Locale; features: Capabilities })
               </section>
             </div>
           </Show>
+          <Show when={typeof status().obd_address === 'string'}>
+            <Dongle locale={props.locale} bt={bt} t={t()} disabled={disabled()} />
+          </Show>
           <Show keyed when={bt.writable() && status().pairing}>{address =>
             <Pairing address={address} bt={bt} t={t()} />
           }</Show>
@@ -142,6 +146,7 @@ export function BluetoothView(props: { locale: Locale; features: Capabilities })
                 </>}>
                 <p class="cw-section-label">{device.name || device.address}</p>
                 <p>{t().forget}</p>
+                <Show when={status().obd_address === device.address}><p>{t().forgetDongle}</p></Show>
                 <Show when={bt.error()}>{key => <p role="alert">{t()[key()]}</p>}</Show>
               </Dialog>
             );

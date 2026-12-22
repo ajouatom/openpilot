@@ -9,6 +9,10 @@ mod file_range;
 mod job_routes;
 mod models;
 mod navi;
+mod obd;
+#[cfg(target_os = "linux")]
+pub use crate::obd::Obd;
+use obd::*;
 mod preferences;
 mod recordings;
 use crate::dashcam::recordings::RecordingLibrary;
@@ -276,6 +280,9 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
+    get OBD => obd_status: Read,
+    post OBD_WATCH => watch_obd_ecu: Maintenance,
+    post OBD_REQUEST => request_obd_read: Maintenance,
     get BLUETOOTH => bluetooth_status: Read,
     post BLUETOOTH => change_bluetooth: Maintenance,
     get CAMERA_TEST => read_camera_status: Read,
@@ -405,6 +412,8 @@ pub struct HostSources {
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
+    #[cfg(target_os = "linux")]
+    pub obd: Option<Obd>,
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
@@ -462,6 +471,7 @@ pub fn router_with_maintenance(
     #[cfg(target_os = "linux")]
     {
         source.bluetooth = sources.bluetooth;
+        source.obd = sources.obd;
     }
     source.system = sources.system;
     source.models = sources.models.map(std::sync::Arc::new);

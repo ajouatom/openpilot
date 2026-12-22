@@ -4,6 +4,8 @@ mod camera;
 mod dashcam;
 pub mod http;
 pub mod jobs;
+#[cfg(target_os = "linux")]
+mod obd;
 mod settings;
 pub use settings::load_catalog;
 #[cfg(unix)]

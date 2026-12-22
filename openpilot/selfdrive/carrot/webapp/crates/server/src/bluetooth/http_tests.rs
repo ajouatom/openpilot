@@ -44,6 +44,7 @@ impl Fixture {
             Default::default(),
             HostSources {
                 bluetooth: Some(source),
+                obd: Some(crate::http::Obd::new(self.0.join("obd_diag"), writable)),
                 ..Default::default()
             },
         )
@@ -88,7 +89,7 @@ async fn paired_configuration_reaches_the_daemon_files_without_sending_input() {
         return;
     };
     let root = Fixture(std::env::temp_dir().join(format!("cw-bt-{}", getrandom::u64().unwrap())));
-    fs::create_dir(&root.0).unwrap();
+    fs::create_dir_all(root.0.join("d")).unwrap();
     let reader = root.app(&address, false);
     assert_eq!(request(&reader, Value::Null, 200).await["available"], true);
     request(&reader, json!({"action":"scan"}), 503).await;
@@ -104,6 +105,28 @@ async fn paired_configuration_reaches_the_daemon_files_without_sending_input() {
         "gestures":{"double":true,"long":false},"mapping":{"key:115@double":"gapAdjustCruise"}});
     let save = json!({"action":"save","address":ADDRESS,"config":config});
     request(&app, save.clone(), 409).await;
+    let key = root.0.join("d/ObdBleAddress");
+    let select = json!({"action":"dongle","previous":"","address":ADDRESS});
+    request(
+        &app,
+        json!({"action":"dongle","previous":"","address":"00:00:00:00:00:00"}),
+        404,
+    )
+    .await;
+    let selected = request(&app, select.clone(), 200).await;
+    assert_eq!(selected["obd_address"], ADDRESS);
+    assert_eq!(selected["devices"][0]["paired"], false);
+    assert_eq!(fs::read_to_string(&key).unwrap(), ADDRESS);
+    request(&app, select.clone(), 409).await;
+    request(
+        &app,
+        json!({"action":"dongle","previous":ADDRESS,"address":""}),
+        200,
+    )
+    .await;
+    assert!(!key.exists());
+    request(&app, select, 200).await;
+
     let pair = json!({"action":"pair","address":ADDRESS});
     request(&app, pair.clone(), 200).await;
     let challenge = wait(&app, |s| s["prompt"].is_object()).await;
@@ -127,6 +150,7 @@ async fn paired_configuration_reaches_the_daemon_files_without_sending_input() {
     assert!(stopped["learning"].is_null());
     request(&app, learn, 409).await;
     request(&app, json!({"action":"forget","address":ADDRESS}), 200).await;
+    assert!(!key.exists());
     let stored: Value =
         serde_json::from_slice(&fs::read(root.0.join("bluetooth.json")).unwrap()).unwrap();
     assert_eq!(stored["devices"], json!({}));

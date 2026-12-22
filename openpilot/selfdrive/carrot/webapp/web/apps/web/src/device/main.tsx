@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { ConnectionStatus, createPreferences, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
 import { Languages, PlaybackPreferences, UploadPreference } from './preferences';
 import { NavigationDisplay } from './preferences/NavigationDisplay';
+import { ObdView } from './obd';
 import { BluetoothView } from './bluetooth';
 import { MapboxView } from './mapbox';
 import { DetailHeader } from '@/shared/ui/detail-header';
@@ -112,6 +113,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const models = () => route().path === '/system/models';
   const backup = () => route().path === '/system/backup';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
+  const obd = () => route().path === '/system/diagnostics/obd';
   const bluetooth = () => route().path === '/system/diagnostics/bluetooth';
   const mapbox = () => route().href === mapboxHref;
   const navigationDisplay = () => route().path === navigationDisplayPath;
@@ -285,7 +287,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || !!dashcam() || destination() || bluetooth() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+            hideConnected={driving() || !!dashcam() || destination() || obd() || bluetooth() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
@@ -294,6 +296,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={destination()}>
             <DestinationView locale={locale()} features={settings.capabilities()} />
           </Show>
+          <Show when={obd() && settings.capabilities()}>{features =>
+            <ObdView locale={locale()} features={features()} />
+          }</Show>
           <Show when={bluetooth() && settings.capabilities()}>{features =>
             <BluetoothView locale={locale()} features={features()} />
           }</Show>

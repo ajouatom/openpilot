@@ -17,7 +17,7 @@ export async function checkBluetooth(page, base, checkAccessibility) {
   const capabilities = base + '/api/v1/capabilities';
   const api = base + '/api/v1/bluetooth';
   const status = {
-    enabled: false, available: false, discovering: false, devices: [],
+    obd_address: '', enabled: false, available: false, discovering: false, devices: [],
     pairing: null, prompt: null, failed: null, learning: null, button: null,
   };
   let supported = false, reads = 0, next;
@@ -39,12 +39,12 @@ export async function checkBluetooth(page, base, checkAccessibility) {
     return route.fulfill({ json: status });
   };
   // Apply the next snapshot only on POST. A poll cannot satisfy a user action.
-  const change = async (button, body, patch) => {
+  const change = async (button, body, patch, key) => {
     expected.push(body);
     next = patch;
     await Promise.all([
       page.waitForResponse(r => r.url() === api && r.request().method() === 'POST'),
-      button.click(),
+      key ? button.press(key) : button.click(),
     ]);
     assert.deepEqual(writes, expected);
   };
@@ -86,6 +86,14 @@ export async function checkBluetooth(page, base, checkAccessibility) {
     } else await change(scan, { action: 'scan' }, { devices: [nearby] });
     await remote.locator('.bt-pair').waitFor();
     await inspect('bluetooth-scan', panel);
+    const dongle = panel.locator('[data-bt=dongle]').getByRole('combobox');
+    for (const value of [address, '']) {
+      const previous = value ? '' : address;
+      await dongle.press('Enter');
+      await dongle.press(value ? 'End' : 'Home');
+      await change(dongle, { action: 'dongle', previous, address: value }, { obd_address: value }, 'Enter');
+      await panel.locator('[data-bt=dongle] [data-value="' + value + '"]').waitFor();
+    }
 
     const pin = width === 320;
     const prompt = { id: 'ab'.repeat(16), kind: pin ? 'pin' : 'confirm', value: pin ? '' : '123456' };

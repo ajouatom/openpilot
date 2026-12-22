@@ -2434,6 +2434,110 @@
         }
       }
     },
+    "/api/v1/obd": {
+      "get": {
+        "tags": [],
+        "operationId": "obd_status",
+        "responses": {
+          "200": {
+            "description": "Latest daemon snapshot and available diagnostic reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObdStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/obd/request": {
+      "post": {
+        "tags": [],
+        "operationId": "request_obd_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Response to one supported diagnostic read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObdReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/obd/watch": {
+      "post": {
+        "tags": [],
+        "operationId": "watch_obd_ecu",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObdWatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renew or release this view's ECU watch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObdStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/audit": {
       "get": {
         "tags": [],
@@ -3959,6 +4063,28 @@
           {
             "type": "object",
             "required": [
+              "previous",
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "dongle"
+                ]
+              },
+              "address": {
+                "type": "string"
+              },
+              "previous": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "address",
               "action"
             ],
@@ -4161,6 +4287,13 @@
               "string",
               "null"
             ]
+          },
+          "obd_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present only when the host supports selecting an OBD dongle. Empty means none selected."
           },
           "pairing": {
             "type": [
@@ -5760,6 +5893,257 @@
             "type": "boolean"
           }
         }
+      },
+      "ObdDid": {
+        "type": "object",
+        "required": [
+          "did",
+          "hex",
+          "age"
+        ],
+        "properties": {
+          "age": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "did": {
+            "type": "string"
+          },
+          "hex": {
+            "type": "string"
+          }
+        }
+      },
+      "ObdEcu": {
+        "type": "object",
+        "required": [
+          "ecu",
+          "name",
+          "dids"
+        ],
+        "properties": {
+          "dids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ecu": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ObdReply": {
+        "type": "object",
+        "required": [
+          "ok",
+          "hex",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "hex": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ObdRequest": {
+        "type": "object",
+        "required": [
+          "ecu",
+          "req"
+        ],
+        "properties": {
+          "ecu": {
+            "type": "string"
+          },
+          "req": {
+            "type": "string",
+            "description": "One supported diagnostic read in uppercase hexadecimal."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ObdStatus": {
+        "type": "object",
+        "required": [
+          "address",
+          "onroad",
+          "running",
+          "connected",
+          "profile",
+          "state",
+          "dongle",
+          "last_error",
+          "qps",
+          "values",
+          "cells",
+          "temperatures",
+          "deterioration",
+          "tires",
+          "ecus",
+          "ident",
+          "quick_ident",
+          "mode01",
+          "watching",
+          "rows"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Selected dongle. Empty if none was chosen."
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "deterioration": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          "dongle": {
+            "type": "string"
+          },
+          "ecus": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObdEcu"
+            }
+          },
+          "ident": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "mode01": {
+            "type": "string"
+          },
+          "onroad": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "qps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "quick_ident": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObdDid"
+            }
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "temperatures": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          "tires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObdTire"
+            }
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "format": "double"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "watching": {
+            "type": "string"
+          }
+        }
+      },
+      "ObdTire": {
+        "type": "object",
+        "required": [
+          "psi",
+          "temperature"
+        ],
+        "properties": {
+          "psi": {
+            "type": "number",
+            "format": "double"
+          },
+          "temperature": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ObdWatch": {
+        "type": "object",
+        "required": [
+          "ecu",
+          "owner"
+        ],
+        "properties": {
+          "ecu": {
+            "type": "string",
+            "description": "Empty releases this view’s watch only."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Random per-view identifier. Never used as a path."
+          }
+        },
+        "additionalProperties": false
       },
       "PairPrompt": {
         "type": "object",

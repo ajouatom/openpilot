@@ -163,6 +163,8 @@ impl SettingsRoot {
 pub(super) struct SettingsSource {
     #[cfg(target_os = "linux")]
     pub(super) bluetooth: Option<super::Bluetooth>,
+    #[cfg(target_os = "linux")]
+    pub(super) obd: Option<super::Obd>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
@@ -198,6 +200,8 @@ impl SettingsSource {
             popular: None,
             #[cfg(target_os = "linux")]
             bluetooth: None,
+            #[cfg(target_os = "linux")]
+            obd: None,
             uploads: None,
             #[cfg(unix)]
             network: None,
@@ -228,6 +232,14 @@ impl SettingsSource {
             }),
             #[cfg(not(target_os = "linux"))]
             super::BLUETOOTH => false,
+            #[cfg(target_os = "linux")]
+            super::OBD => self.obd.is_some(),
+            #[cfg(target_os = "linux")]
+            super::OBD_WATCH | super::OBD_REQUEST => {
+                self.obd.as_ref().is_some_and(super::Obd::writable)
+            }
+            #[cfg(not(target_os = "linux"))]
+            super::OBD | super::OBD_WATCH | super::OBD_REQUEST => false,
             RECORDING => self.writer(Writer::Recording).is_some(),
             SOUND_CONFIG | SOUND_ASSET => {
                 cfg!(unix) && self.root.as_ref().is_some_and(|root| root.sound.is_some())
