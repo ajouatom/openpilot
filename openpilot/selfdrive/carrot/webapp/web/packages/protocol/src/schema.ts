@@ -3,6 +3,22 @@ export const protocolVersion = 1 as const;
 export const jobKinds = ["diagnostics","log_upload","git_update"] as const;
 export const jobStatuses = ["queued","running","cancel_requested","cancel_refused","succeeded","partial_failure","failed","canceled","interrupted"] as const;
 export interface paths {
+    "/api/v1/bluetooth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["bluetooth_status"];
+        put?: never;
+        post: operations["change_bluetooth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/capabilities": {
         parameters: {
             query?: never;
@@ -1308,6 +1324,61 @@ export interface components {
             keys: string[];
             payload: string;
         };
+        BluetoothChange: {
+            /** @enum {string} */
+            action: "radio";
+            enabled: boolean;
+        } | {
+            /** @enum {string} */
+            action: "scan";
+        } | {
+            /** @enum {string} */
+            action: "pair";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "cancel";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "answer";
+            id: string;
+            value: string;
+        } | {
+            /** @enum {string} */
+            action: "connect";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "disconnect";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "forget";
+            address: string;
+        } | {
+            /** @enum {string} */
+            action: "save";
+            address: string;
+            config: components["schemas"]["RemoteConfig"];
+        } | {
+            /** @enum {string} */
+            action: "learn";
+            address: string;
+            enabled: boolean;
+        };
+        BluetoothStatus: {
+            available: boolean;
+            button: string | null;
+            devices: components["schemas"]["RemoteDevice"][];
+            discovering: boolean;
+            /** @description The persisted radio setting and actual adapter readiness can differ. */
+            enabled: boolean;
+            failed: string | null;
+            learning: string | null;
+            pairing: string | null;
+            prompt: components["schemas"]["PairPrompt"] | null;
+        };
         Calibration: {
             /** Format: float */
             pitch?: number | null;
@@ -1720,6 +1791,12 @@ export interface components {
             internal_failed: boolean;
             jetson_fresh: boolean;
         };
+        PairPrompt: {
+            id: string;
+            /** @description confirm, service, pin, passkey or display. */
+            kind: string;
+            value: string;
+        };
         PopularBucket: {
             /** Format: int32 */
             count: number;
@@ -1878,6 +1955,28 @@ export interface components {
         };
         RecordingRequest: {
             enabled: boolean;
+        };
+        RemoteConfig: {
+            enabled: boolean;
+            gestures: components["schemas"]["RemoteGestures"];
+            mapping: {
+                [key: string]: string;
+            };
+            name: string;
+            profile: string;
+        };
+        RemoteDevice: {
+            address: string;
+            /** Format: int32 */
+            battery: number | null;
+            config: components["schemas"]["RemoteConfig"] | null;
+            connected: boolean;
+            name: string;
+            paired: boolean;
+        };
+        RemoteGestures: {
+            double: boolean;
+            long: boolean;
         };
         SaveBaseline: {
             expected_revision: string;
@@ -2357,6 +2456,68 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    bluetooth_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Radio, devices, pairing and learning state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BluetoothStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    change_bluetooth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BluetoothChange"];
+            };
+        };
+        responses: {
+            /** @description Change accepted. Inspect pairing state for pending user input. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BluetoothStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     capabilities: {
         parameters: {
             query?: never;

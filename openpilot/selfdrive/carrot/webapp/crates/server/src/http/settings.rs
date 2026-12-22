@@ -161,6 +161,8 @@ impl SettingsRoot {
 
 #[derive(Clone)]
 pub(super) struct SettingsSource {
+    #[cfg(target_os = "linux")]
+    pub(super) bluetooth: Option<super::Bluetooth>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
@@ -194,6 +196,8 @@ impl SettingsSource {
         Self {
             #[cfg(unix)]
             popular: None,
+            #[cfg(target_os = "linux")]
+            bluetooth: None,
             uploads: None,
             #[cfg(unix)]
             network: None,
@@ -218,6 +222,12 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            #[cfg(target_os = "linux")]
+            super::BLUETOOTH => self.bluetooth.as_ref().is_some_and(|source| {
+                operation == stringify!(bluetooth_status) || source.writable()
+            }),
+            #[cfg(not(target_os = "linux"))]
+            super::BLUETOOTH => false,
             RECORDING => self.writer(Writer::Recording).is_some(),
             SOUND_CONFIG | SOUND_ASSET => {
                 cfg!(unix) && self.root.as_ref().is_some_and(|root| root.sound.is_some())

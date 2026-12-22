@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod bluetooth;
 mod camera;
 mod dashcam;
 pub mod http;

@@ -6,6 +6,70 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/bluetooth": {
+      "get": {
+        "tags": [],
+        "operationId": "bluetooth_status",
+        "responses": {
+          "200": {
+            "description": "Radio, devices, pairing and learning state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BluetoothStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "operationId": "change_bluetooth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BluetoothChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Change accepted. Inspect pairing state for pending user input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BluetoothStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "tags": [],
@@ -3858,6 +3922,264 @@
         },
         "additionalProperties": false
       },
+      "BluetoothChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "enabled",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "radio"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "scan"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "pair"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "value",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "answer"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "connect"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "disconnect"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "forget"
+                ]
+              },
+              "address": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "config",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "save"
+                ]
+              },
+              "address": {
+                "type": "string"
+              },
+              "config": {
+                "$ref": "#/components/schemas/RemoteConfig"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "address",
+              "enabled",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "learn"
+                ]
+              },
+              "address": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
+      "BluetoothStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "available",
+          "discovering",
+          "devices",
+          "pairing",
+          "prompt",
+          "failed",
+          "learning",
+          "button"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "button": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemoteDevice"
+            }
+          },
+          "discovering": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The persisted radio setting and actual adapter readiness can differ."
+          },
+          "failed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "learning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pairing": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PairPrompt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Calibration": {
         "type": "object",
         "required": [
@@ -5439,6 +5761,26 @@
           }
         }
       },
+      "PairPrompt": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "confirm, service, pin, passkey or display."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "PopularBucket": {
         "type": "object",
         "required": [
@@ -5970,6 +6312,99 @@
         ],
         "properties": {
           "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteConfig": {
+        "type": "object",
+        "required": [
+          "name",
+          "profile",
+          "enabled",
+          "gestures",
+          "mapping"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "gestures": {
+            "$ref": "#/components/schemas/RemoteGestures"
+          },
+          "mapping": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteDevice": {
+        "type": "object",
+        "required": [
+          "address",
+          "name",
+          "paired",
+          "connected",
+          "battery",
+          "config"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "battery": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "paired": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RemoteGestures": {
+        "type": "object",
+        "required": [
+          "double",
+          "long"
+        ],
+        "properties": {
+          "double": {
+            "type": "boolean"
+          },
+          "long": {
             "type": "boolean"
           }
         },

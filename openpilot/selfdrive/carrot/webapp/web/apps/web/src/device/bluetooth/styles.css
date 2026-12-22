@@ -1,0 +1,7 @@
+@layer cw.patterns {
+  .bt-page .bt-toolbar > .bt-actions { justify-content: space-between; }
+  .bt-page .bt-device > div { min-width: 0; }
+  .bt-page .cw-dialog__body { grid-template-columns: minmax(0, 1fr); }
+  .bt-page .cw-manual-field input { width: 100%; min-width: 0; }
+  .bt-page .cw-dialog__foot { flex-wrap: wrap; }
+}

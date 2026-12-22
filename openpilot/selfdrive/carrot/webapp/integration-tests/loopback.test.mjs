@@ -69,6 +69,7 @@ async function exercise(cwd, port, signal) {
       'play_screen_recording', 'download_screen_recording', 'delete_screen_recording',
       'preview_dashcam_download', 'download_dashcam',
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload',
+      'bluetooth_status', 'change_bluetooth',
       'read_upload_target', 'update_upload_target', 'test_upload_target',
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',
@@ -94,6 +95,7 @@ async function exercise(cwd, port, signal) {
     assert.equal(JSON.parse(capabilities).feature, 'carrotNavi');
     assert.equal(JSON.parse(capabilities).ok, true);
     assert.equal((await request('/api/v1/navi/status')).status, 503);
+    assert.equal((await request('/api/v1/bluetooth')).status, 503);
     const snapshot = await request('/api/v1/settings/snapshot');
     assert.equal(snapshot.status, 200);
     assert.equal(snapshot.headers.get('cache-control'), 'no-store');

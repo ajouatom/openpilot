@@ -1,5 +1,6 @@
 mod access;
 mod backup;
+mod bluetooth;
 mod camera;
 mod dashcam;
 mod drive;
@@ -23,6 +24,8 @@ pub use crate::upload::UploadConfig;
 use crate::upload::Uploads;
 use upload::*;
 mod vision;
+#[cfg(target_os = "linux")]
+pub use crate::bluetooth::Bluetooth;
 use crate::camera::Camera;
 pub use crate::camera::ReportTarget;
 pub use crate::dashcam::Dashcam;
@@ -34,6 +37,7 @@ pub use crate::settings::popular::PopularConfig;
 pub use access::Access;
 use access::Policy;
 use backup::*;
+use bluetooth::*;
 pub use camera::CAMERA_TEST;
 use camera::*;
 use dashcam::*;
@@ -250,6 +254,8 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if $path == BLUETOOTH {
+                    route.layer(DefaultBodyLimit::max(32 * 1024))
                 } else if matches!($path, UPLOAD_PREVIEW | UPLOAD_START) {
                     route.layer(DefaultBodyLimit::max(64 * 1024))
                 } else if $path == NAVI_DIAGNOSTIC {
@@ -270,6 +276,8 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
+    get BLUETOOTH => bluetooth_status: Read,
+    post BLUETOOTH => change_bluetooth: Maintenance,
     get CAMERA_TEST => read_camera_status: Read,
     post CAMERA_TEST => control_camera_test: Maintenance,
     post CAMERA_REPORT => create_camera_report: Maintenance,
@@ -395,6 +403,8 @@ pub struct HostSources {
     pub check_remote: bool,
     pub popular: Option<PopularConfig>,
     pub network: Option<NetworkSource>,
+    #[cfg(target_os = "linux")]
+    pub bluetooth: Option<Bluetooth>,
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
@@ -449,6 +459,10 @@ pub fn router_with_maintenance(
         std::sync::Arc::new(tokio::sync::Mutex::new(service))
     });
     source.network = sources.network;
+    #[cfg(target_os = "linux")]
+    {
+        source.bluetooth = sources.bluetooth;
+    }
     source.system = sources.system;
     source.models = sources.models.map(std::sync::Arc::new);
     source.write_models = sources.write_models;

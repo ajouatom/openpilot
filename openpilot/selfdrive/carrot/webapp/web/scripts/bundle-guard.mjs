@@ -20,6 +20,7 @@ export function checkModule(mode, path) {
     if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path) || logsView.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.
     if (path === 'apps/web/src/shared/lib/backup-image/index.ts') return;
+    if (path === 'apps/web/src/shared/lib/bluetooth-copy/index.ts' || path === 'apps/web/src/pages/bluetooth/bluetooth.css') return;
     // Only pure menu definitions may cross the two entry points. The demo router stays out.
     if (path === 'apps/web/src/shared/ui/shell-menu/index.ts' || path === 'apps/web/src/shared/navigation/paths.ts') return;
   } else if (mode === 'demo' && !deviceModules.test(path)) {

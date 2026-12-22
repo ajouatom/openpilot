@@ -82,7 +82,7 @@ jobs:
       - name: Build and exercise the native server
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends capnproto python3-pytest
+          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest
           rustup show active-toolchain
           rustc -vV
           cc --version

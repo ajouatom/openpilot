@@ -1,0 +1,101 @@
+//! Remote configuration only. No endpoint can inject a button event.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RemoteGestures {
+    pub double: bool,
+    pub long: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RemoteConfig {
+    pub name: String,
+    pub profile: String,
+    pub enabled: bool,
+    pub gestures: RemoteGestures,
+    pub mapping: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RemoteDevice {
+    pub address: String,
+    pub name: String,
+    pub paired: bool,
+    pub connected: bool,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub battery: Option<u8>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub config: Option<RemoteConfig>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PairPrompt {
+    pub id: String,
+    /// confirm, service, pin, passkey or display.
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BluetoothStatus {
+    /// The persisted radio setting and actual adapter readiness can differ.
+    pub enabled: bool,
+    pub available: bool,
+    pub discovering: bool,
+    pub devices: Vec<RemoteDevice>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub pairing: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub prompt: Option<PairPrompt>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub failed: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub learning: Option<String>,
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub button: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BluetoothChange {
+    Radio {
+        enabled: bool,
+    },
+    Scan {},
+    Pair {
+        address: String,
+    },
+    Cancel {
+        address: String,
+    },
+    Answer {
+        id: String,
+        value: String,
+    },
+    Connect {
+        address: String,
+    },
+    Disconnect {
+        address: String,
+    },
+    Forget {
+        address: String,
+    },
+    Save {
+        address: String,
+        config: RemoteConfig,
+    },
+    Learn {
+        address: String,
+        enabled: bool,
+    },
+}
