@@ -22,6 +22,7 @@ pub mod ssh;
 pub mod stock;
 pub mod stream;
 pub mod system;
+pub mod terminal;
 pub mod update;
 pub mod upload;
 pub mod vehicle;

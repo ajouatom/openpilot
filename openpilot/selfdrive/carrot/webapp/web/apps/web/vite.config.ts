@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import solidPlugin from '@solidjs/vite-plugin';
+import { terminalStyles } from './src/device/terminal/styles-plugin';
 import { bundleGuard } from '../../scripts/bundle-guard.mjs';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -14,6 +15,7 @@ export default defineConfig(({ mode }) => {
     base: device ? '/' : './',
     publicDir: device ? false : here('./public/'),
     plugins: [
+      device && terminalStyles(),
       solidPlugin(),
       !device && {
         name: 'carrot-prepaint',

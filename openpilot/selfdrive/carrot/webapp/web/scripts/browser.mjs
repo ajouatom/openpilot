@@ -30,6 +30,7 @@ import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
 import { checkPower } from './power-browser.mjs';
 import { checkDiagnostics } from './diagnostics-browser.mjs';
+import { checkTerminal } from './terminal-browser.mjs';
 import { checkSshKeys } from './ssh-keys-browser.mjs';
 import { checkObd } from './obd-browser.mjs';
 import { checkBluetooth } from './bluetooth-browser.mjs';
@@ -87,6 +88,7 @@ try {
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => errors.push(error.name));
     let state = 'real';
+    await checkTerminal(page, base, theme, locale);
     let checks = 0;
     let snapshots = 0;
     const brightness = { name: 'ShowCustomBrightness', value: 37, writes: 0, response: 'ok' };

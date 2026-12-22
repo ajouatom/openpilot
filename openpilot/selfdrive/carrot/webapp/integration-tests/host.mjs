@@ -15,6 +15,7 @@ import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
 import { verifyLifecycle } from './lifecycle.mjs';
+import { verifyTerminal } from './terminal.mjs';
 import { verifyPower } from './power.mjs';
 import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
@@ -248,6 +249,10 @@ try {
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
   const lifecycleDir = mkdtempSync(join(dir, 'lifecycle-'));
   await verifyLifecycle(prepareHost(lifecycleDir), (mode, run) => withHost(mode, run, { directory: lifecycleDir, graceful: true }));
+  if (process.platform === 'linux') {
+    const terminalDir = mkdtempSync(join(dir, 'terminal-'));
+    await verifyTerminal(prepareHost(terminalDir), (mode, run) => withHost(mode, run, { directory: terminalDir, graceful: true }));
+  }
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
   const diagDir = mkdtempSync(join(dir, 'diagnostics-'));
@@ -275,6 +280,8 @@ try {
   writeFileSync(join(mapboxFixture, 'params/d/ClusterNaviMapTheme'), '1');
   await withHost('full', (_, url) => browser(url, 'maps'), { directory: mapboxDir });
   await withHost('full', async (api, url) => {
+    // A writable host without the explicit PTY fixture must stay disabled.
+    await api('terminal/status', 'GET', undefined, 503);
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
     // Keep one host and ledger, but give each browser suite its own process deadline.

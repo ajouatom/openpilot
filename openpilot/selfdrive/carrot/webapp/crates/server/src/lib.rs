@@ -19,6 +19,8 @@ pub use settings::load_catalog;
 #[cfg(unix)]
 pub mod system;
 pub mod telemetry;
+#[cfg(target_os = "linux")]
+mod terminal;
 #[cfg(unix)]
 mod update;
 mod upload;

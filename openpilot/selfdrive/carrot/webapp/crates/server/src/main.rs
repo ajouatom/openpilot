@@ -38,6 +38,30 @@ mod vision_cli;
 #[cfg(target_os = "linux")]
 mod watchdog;
 
+fn terminal_message(name: &str, mut args: impl Iterator<Item = String>) -> io::Result<String> {
+    const HELP: &str = "carrot-web help [command]";
+    const INTRO: &str = "carrot-web web-intro";
+    let topic = args.next();
+    match (name, topic.as_deref(), args.next()) {
+        ("web-intro", None, None) => Ok("/intro?preview=1".into()),
+        ("web-intro", _, _) => Err(io::Error::new(io::ErrorKind::InvalidInput, INTRO)),
+        ("help", None, None) => {
+            let commands = [
+                HELP,
+                #[cfg(unix)]
+                vision_cli::USAGE,
+                INTRO,
+            ];
+            Ok(commands.join("\n"))
+        }
+        ("help", Some("help"), None) => Ok(HELP.into()),
+        ("help", Some("web-intro"), None) => Ok(INTRO.into()),
+        #[cfg(unix)]
+        ("help", Some("vision" | "vision_on" | "vision_off"), None) => Ok(vision_cli::USAGE.into()),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
+    }
+}
+
 #[cfg(unix)]
 fn shutdown() -> io::Result<impl Future<Output = ()>> {
     use signal::unix::{SignalKind, signal};
@@ -63,20 +87,19 @@ fn shutdown() -> io::Result<impl Future<Output = ()>> {
 async fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     startup::prepare()?;
-    let args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    if let Some(name) = args.next_if(|arg| matches!(arg.as_str(), "help" | "web-intro")) {
+        println!("{}", terminal_message(&name, args)?);
+        return Ok(());
+    }
     #[cfg(unix)]
-    let args = {
-        let mut args = args.peekable();
-        if let Some(name) =
-            args.next_if(|a| matches!(a.as_str(), "vision" | "vision_on" | "vision_off"))
-        {
-            return vision_cli::run(&name, args);
-        }
-        args
-    };
+    if let Some(name) =
+        args.next_if(|a| matches!(a.as_str(), "vision" | "vision_on" | "vision_off"))
+    {
+        return vision_cli::run(&name, args);
+    }
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
-        let mut args = args.peekable();
         #[cfg(feature = "candidate")]
         if args.next_if(|arg| arg == "trial").is_some() {
             return trial::run(args).await;
@@ -112,7 +135,22 @@ async fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::options;
+    use super::{options, terminal_message};
+
+    #[test]
+    fn terminal_help_lists_public_commands_and_preview_has_no_options() {
+        let help = terminal_message("help", std::iter::empty()).unwrap();
+        assert!(help.contains("carrot-web web-intro"));
+        #[cfg(unix)]
+        assert!(help.contains(super::vision_cli::USAGE));
+        assert!(!help.contains("vision_on") && !help.contains("vision_off"));
+        assert_eq!(
+            terminal_message("web-intro", std::iter::empty()).unwrap(),
+            "/intro?preview=1"
+        );
+        assert!(terminal_message("web-intro", ["--save".into()].into_iter()).is_err());
+        assert!(terminal_message("help", ["unknown".into()].into_iter()).is_err());
+    }
 
     #[test]
     fn preflight_reserves_both_service_ports_even_if_the_services_are_down() {

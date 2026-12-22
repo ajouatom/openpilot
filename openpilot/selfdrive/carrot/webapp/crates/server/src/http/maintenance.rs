@@ -65,17 +65,25 @@ impl Maintenance {
         carrot_platform::lock_exclusive(&lease, Duration::ZERO).map_err(io::Error::from)?;
         let (stop, signal) = watch::channel(false);
         let mut tasks = JoinSet::new();
+        #[cfg(target_os = "linux")]
+        let terminal = self.source.terminal.clone();
         self.schedule(&mut tasks, signal.clone());
         let done = task::spawn(async move {
+            let mut signal = signal;
+            if !stopped(&signal) {
+                let _ = signal.changed().await;
+            }
+            #[cfg(target_os = "linux")]
+            let mut result = match terminal {
+                Some(host) => host.shutdown().await,
+                None => Ok(()),
+            };
+            #[cfg(not(target_os = "linux"))]
             let mut result = Ok(());
             while let Some(joined) = tasks.join_next().await {
                 if let Err(error) = joined {
                     result = Err(io::Error::other(error));
                 }
-            }
-            let mut signal = signal;
-            if !stopped(&signal) {
-                let _ = signal.changed().await;
             }
             drop(lease);
             result

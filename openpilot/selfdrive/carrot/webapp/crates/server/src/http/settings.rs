@@ -172,6 +172,8 @@ pub(super) struct SettingsSource {
     #[cfg(target_os = "linux")]
     pub(super) bluetooth: Option<super::Bluetooth>,
     #[cfg(target_os = "linux")]
+    pub(super) terminal: Option<super::TerminalHost>,
+    #[cfg(target_os = "linux")]
     pub(super) obd: Option<super::Obd>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
@@ -214,6 +216,8 @@ impl SettingsSource {
             popular: None,
             #[cfg(target_os = "linux")]
             bluetooth: None,
+            #[cfg(target_os = "linux")]
+            terminal: None,
             #[cfg(target_os = "linux")]
             obd: None,
             uploads: None,
@@ -304,6 +308,10 @@ impl SettingsSource {
             | super::BACKUP_PREVIEW => cfg!(unix) && self.root.is_some(),
             #[cfg(unix)]
             super::HEARTBEAT_STATUS => self.heartbeat.is_some(),
+            #[cfg(target_os = "linux")]
+            super::TERMINAL_STATUS | super::TERMINAL_STREAM => self.terminal.is_some(),
+            #[cfg(not(target_os = "linux"))]
+            super::TERMINAL_STATUS | super::TERMINAL_STREAM => false,
             #[cfg(unix)]
             super::EGPU_REPORT => self.models.is_some(),
             #[cfg(unix)]

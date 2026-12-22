@@ -3,7 +3,7 @@ use carrot_protocol::camera::{CameraControl, CameraRequest, CameraStatus};
 use carrot_web::http::CAMERA_TEST;
 use std::{io, time::Duration};
 
-const USAGE: &str = "carrot-web vision <start|status|logs|stop> --port PORT [--lines N]";
+pub(super) const USAGE: &str = "carrot-web vision <start|status|logs|stop> --port PORT [--lines N]";
 
 fn usage() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, USAGE)

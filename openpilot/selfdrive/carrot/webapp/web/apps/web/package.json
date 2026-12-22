@@ -20,6 +20,8 @@
     "@carrot/ui": "workspace:*",
     "@solidjs/router": "catalog:",
     "@solidjs/web": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/xterm": "catalog:",
     "fzstd": "catalog:",
     "jsqr": "catalog:",
     "mux.js": "catalog:",

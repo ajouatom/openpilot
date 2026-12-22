@@ -39,7 +39,7 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-rustix = { workspace = true, features = ["process", "thread", "time"] }
+rustix = { workspace = true, features = ["process", "thread", "time", "pty", "termios"] }
 tokio = { workspace = true, features = ["process", "io-util"] }
 
 [dev-dependencies]

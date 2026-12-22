@@ -1,11 +1,10 @@
-import { For, Show, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
+import { Show, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { Button } from '@carrot/ui';
 import type { JSX } from '@solidjs/web';
 import { sampleCommands } from '@/entities/terminal';
 import { t } from '@/shared/i18n';
-import { ScrollStrip } from '@/shared/ui/scroll-strip';
+import { TerminalKeys, useTerminalViewport } from './presentation';
 import { SupportPreview } from './SupportPreview';
-import './terminal.css';
 
 export interface TerminalTools {
   connected: () => boolean;
@@ -25,24 +24,6 @@ export function TerminalWorkspace(props: {
 }) {
   const [supportOpen, setSupportOpen] = createSignal(false);
   const [currentOutput, setOutput] = createSignal(props.session.content);
-  const terminalKeys = () => [
-    { id: 'esc', label: 'Esc' },
-    { id: 'ctrl', label: 'Ctrl' },
-    { id: 'ctrl_c', label: 'Ctrl+C' },
-    { id: 'ctrl_d', label: 'Ctrl+D' },
-    { id: 'clear', label: t('systemTerminalKeyClear') },
-    { id: 'detach', label: t('systemTerminalKeyDetach') },
-    { id: 'tab', label: 'Tab' },
-    { id: 'home', label: 'Home' },
-    { id: 'end', label: 'End' },
-    { id: 'page_up', label: 'PgUp' },
-    { id: 'page_down', label: 'PgDn' },
-    { id: 'up', label: '↑', aria: t('systemTerminalKeyUp') },
-    { id: 'down', label: '↓', aria: t('systemTerminalKeyDown') },
-    { id: 'left', label: '←', aria: t('systemTerminalKeyLeft') },
-    { id: 'right', label: '→', aria: t('systemTerminalKeyRight') },
-  ];
-
   const [connected, setConnected] = createSignal(true);
   const [ctrl, setCtrl] = createSignal(false);
   const terminal = () => props.session;
@@ -52,26 +33,7 @@ export function TerminalWorkspace(props: {
   let input!: HTMLInputElement;
   let reconnectButton!: HTMLButtonElement;
   let scrollFrame: number | undefined;
-  onSettled(() => {
-    const view = window.visualViewport;
-    if (!view) return;
-    const root = document.documentElement.style;
-    const fit = () => {
-      // Do not reflow the terminal when the user zooms in to read output.
-      if (view.scale !== 1) return;
-      root.setProperty('--_terminal-height', view.height + 'px');
-      root.setProperty('--_terminal-top', view.offsetTop + 'px');
-    };
-    fit();
-    view.addEventListener('resize', fit);
-    view.addEventListener('scroll', fit);
-    onCleanup(() => {
-      view.removeEventListener('resize', fit);
-      view.removeEventListener('scroll', fit);
-      root.removeProperty('--_terminal-height');
-      root.removeProperty('--_terminal-top');
-    });
-  });
+  useTerminalViewport();
   onSettled(() => {
     if (matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
     scrollToEnd();
@@ -253,17 +215,10 @@ export function TerminalWorkspace(props: {
           <label class="terminal-canvas" for="terminal-input" aria-hidden="true" />
           <span class="cw-visually-hidden" id="terminal-hint">{t('termHint')}</span>
         </div>
-        <ScrollStrip class="system-terminal__keys" label={t('systemTerminalKeysLabel')}>
-          <For each={terminalKeys()}>
-            {key => (
-              <button type="button" class="system-terminal__key" aria-label={key.aria} disabled={!connected()}
-                aria-pressed={key.id === 'ctrl' ? (ctrl() ? 'true' : 'false') : undefined}
-                onMouseDown={event => event.preventDefault()} onClick={() => handleKey(key.id)}>
-                {key.label}
-              </button>
-            )}
-          </For>
-        </ScrollStrip>
+        <TerminalKeys connected={connected()} ctrl={ctrl()} onKey={handleKey} labels={{
+          keys: t('systemTerminalKeysLabel'), clear: t('systemTerminalKeyClear'), detach: t('systemTerminalKeyDetach'),
+          up: t('systemTerminalKeyUp'), down: t('systemTerminalKeyDown'), left: t('systemTerminalKeyLeft'), right: t('systemTerminalKeyRight'),
+        }} />
       </div>
       <Show when={supportOpen()}>
         <SupportPreview connected={connected()} commands={[...commands().keys()]} run={run} output={transcript()}

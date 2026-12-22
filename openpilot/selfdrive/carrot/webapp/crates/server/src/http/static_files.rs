@@ -136,6 +136,7 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
             "licenses/Pretendard-OFL.txt",
             "licenses/backup.txt",
             "licenses/replay.txt",
+            "licenses/terminal.txt",
         ] {
             let bytes = snapshot(root, license, &mut remaining)?;
             app = app.route(

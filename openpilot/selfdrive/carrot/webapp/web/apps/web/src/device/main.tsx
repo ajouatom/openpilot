@@ -42,6 +42,7 @@ import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
 import { ModelsView } from './models';
+import { TerminalView } from './terminal';
 import { PowerView } from './power';
 import { BackupView } from './backup';
 
@@ -87,6 +88,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     requestAnimationFrame(() => {
       if (route().href !== next.href || document.querySelector('dialog[open]')) return;
       const main = document.getElementById('main-content');
+      if (next.page === 'terminal' && document.activeElement?.closest('.terminal-screen')) return;
       const launcher = restore?.search ? document.querySelector<HTMLElement>('.app-search')
         : restore && main?.querySelector<HTMLElement>(`a[href="${CSS.escape(restore.link)}"]`);
       (launcher ?? main)?.focus({ preventScroll: true });
@@ -152,6 +154,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   });
   const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
+  const terminal = () => route().page === 'terminal';
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const updates = createUpdateSource(settings.capabilities);
@@ -229,6 +232,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     }
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest('.terminal-screen')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
         event.preventDefault();
         setQuery('');
@@ -246,7 +250,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
 
   return (
     <>
-      <Shell workspace={driving()} activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
+      <Shell workspace={driving() || terminal()} terminal={terminal()} activeKey={topMenu(route()).labelKey} pageTitle={title()} href={path => path}
         emblemSquareUrl={emblemSquareUrl} locale={locale()} locales={LOCALES} t={t}
         onChangeLocale={changeLocale} theme={themeMode()} onChangeTheme={setThemeMode}
         languageControls={preferences.supported() ? () => (
@@ -269,8 +273,11 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           </Show>
         }
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
-        <div class={driving() ? 'device-drive' : 'cw-page'}>
-          <Show when={!driving() && !dashcam()}>
+        <Show when={terminal() && settings.capabilities()}>{features =>
+          <TerminalView locale={locale()} features={features()} />
+        }</Show>
+        <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : 'cw-page'}>
+          <Show when={!terminal() && !driving() && !dashcam()}>
             <Show when={currentSettings()} fallback={
               <Show when={parent()} fallback={
                 <header class="cw-page-head"><h1 class="cw-page-head__title">{title()}</h1></header>
@@ -293,7 +300,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+            hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>

@@ -46,6 +46,7 @@ function layerOf(specifier) {
 const presentationEntries = new Set([
   '@/entities/logs/presentation', '@/entities/web-settings/layout', '@/features/configure-drive-layout/presentation',
   '@/widgets/drive-workspace/ReplayHudView',
+  '@/widgets/terminal/presentation',
   '@/widgets/drive-workspace/presentation', '@/widgets/drive-workspace/tools', '@/widgets/drive-workspace/insights',
 ]);
 

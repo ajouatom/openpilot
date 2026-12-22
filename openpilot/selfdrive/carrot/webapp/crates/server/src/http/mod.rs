@@ -4,6 +4,10 @@ mod bluetooth;
 mod camera;
 mod dashcam;
 mod diagnostics;
+mod terminal;
+#[cfg(target_os = "linux")]
+pub use crate::terminal::Terminal;
+use terminal::*;
 #[cfg(unix)]
 mod maintenance;
 #[cfg(unix)]
@@ -261,7 +265,8 @@ macro_rules! routes {
         #[cfg(feature = "openapi")]
         #[derive(utoipa::OpenApi)]
         #[openapi(info(title = "Carrot Web"), paths($($handler),+),
-            components(schemas(carrot_protocol::stream::StreamFrame)))]
+            components(schemas(carrot_protocol::stream::StreamFrame,
+            carrot_protocol::terminal::TerminalControl, carrot_protocol::terminal::TerminalEvent)))]
         pub struct ApiDoc;
 
         fn api(access: Access) -> Router {
@@ -291,6 +296,8 @@ routes!(
     get HEALTH => health: Read,
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
+    get TERMINAL_STATUS => terminal_status: Read,
+    get TERMINAL_STREAM => terminal_stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
     get OBD => obd_status: Read,
     post OBD_WATCH => watch_obd_ecu: Maintenance,
@@ -441,6 +448,9 @@ pub struct HostSources {
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
+    /// Only hosts providing an explicit PTY program may attach a terminal.
+    #[cfg(target_os = "linux")]
+    pub terminal: Option<Terminal>,
     #[cfg(target_os = "linux")]
     pub obd: Option<Obd>,
     pub guide: Option<carrot_platform::TrainingGuide>,
@@ -509,6 +519,7 @@ pub fn router_with_maintenance(
     #[cfg(target_os = "linux")]
     {
         source.bluetooth = sources.bluetooth;
+        source.terminal = sources.terminal.map(TerminalHost::new);
         source.obd = sources.obd;
     }
     source.system = sources.system;

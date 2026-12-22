@@ -1,0 +1,41 @@
+@layer cw.patterns {
+  .system-terminal-shell[data-terminal] .system-terminal__bar {
+    flex-wrap: wrap;
+  }
+
+  .system-terminal-shell[data-terminal] .system-terminal__meta {
+    flex: 1 0 min-content;
+  }
+
+  .system-terminal-shell[data-terminal] .system-terminal__status {
+    overflow-wrap: anywhere;
+  }
+
+  .terminal-host {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .terminal-screen:has(.xterm-helper-textarea:focus-visible) {
+    outline: var(--cw-focus-width) solid var(--cw-system-terminal-key-focus);
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  @media (forced-colors: active) {
+    .terminal-screen:has(.xterm-helper-textarea:focus-visible) {
+      outline-color: Highlight;
+    }
+  }
+}
+
+/* xterm's distributed stylesheet is unlayered. Keep its composition popup
+   and keyboard input aligned with the surrounding terminal. */
+.terminal-host .xterm .composition-view {
+  background: var(--cw-system-terminal-fg);
+  color: var(--cw-system-terminal-bg);
+}
+
+.terminal-host .xterm .xterm-helper-textarea {
+  font-size: var(--cw-text-size-md);
+}

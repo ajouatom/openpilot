@@ -134,7 +134,7 @@ pub(super) async fn stream(
         })
 }
 
-async fn write(socket: &mut WebSocket, message: Message) -> Result<(), ()> {
+pub(super) async fn write(socket: &mut WebSocket, message: Message) -> Result<(), ()> {
     timeout(WRITE_LIMIT, socket.send(message))
         .await
         .map_err(|_| ())?

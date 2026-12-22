@@ -12,9 +12,14 @@ async fn main() -> std::io::Result<()> {
     };
     use std::{env, io};
 
-    let root = env::current_exe()?.with_file_name("fixture");
+    let executable = env::current_exe()?;
+    let root = executable.with_file_name("fixture");
     let ledger = root.join("jobs");
     let mode = env::args().nth(1).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if mode == "--pty-fixture" {
+        return pty_fixture(&root.join("terminal/release"));
+    }
     let params = SettingsRoot::read_only(root.join("params"), "d".into())
         .with_navigation(root.join("shm"), mode == "full");
     let params = match mode.as_str() {
@@ -98,9 +103,20 @@ async fn main() -> std::io::Result<()> {
         .iter()
         .any(|path| path.is_dir())
         .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
-    let enabled = full && root.join("lifecycle").is_dir();
+    let lifecycle = full && root.join("lifecycle").is_dir();
+    let terminal = cfg!(target_os = "linux") && full && root.join("terminal").is_dir();
+    let enabled = lifecycle || terminal;
     let sources = HostSources {
-        heartbeat: port("heartbeat-port").filter(|_| enabled).map(|port| {
+        #[cfg(target_os = "linux")]
+        terminal: terminal.then(|| {
+            use carrot_web::http::Terminal;
+            Terminal::new(move || {
+                let mut command = Terminal::command(&executable);
+                command.arg("--pty-fixture");
+                command
+            })
+        }),
+        heartbeat: port("heartbeat-port").filter(|_| lifecycle).map(|port| {
             carrot_web::http::Heartbeat::new(
                 format!("http://127.0.0.1:{port}/heartbeat"),
                 "fixture".into(),
@@ -169,7 +185,8 @@ async fn main() -> std::io::Result<()> {
     }
     use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate())?;
-    let running = scheduler.start(&root.join("lifecycle/owner.lock"))?;
+    let owner = if lifecycle { "lifecycle" } else { "terminal" };
+    let running = scheduler.start(&root.join(owner).join("owner.lock"))?;
     println!("http://{addr}");
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
@@ -178,6 +195,43 @@ async fn main() -> std::io::Result<()> {
         .await;
     running.shutdown().await?;
     result
+}
+
+// Only this line protocol runs on the test PTY. Input never reaches a shell.
+#[cfg(target_os = "linux")]
+fn pty_fixture(release: &std::path::Path) -> std::io::Result<()> {
+    use std::io::{self, BufRead, Read};
+    use std::time::{Duration, Instant};
+
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    println!("fixture pid={}", std::process::id());
+    loop {
+        let mut line = String::new();
+        input.by_ref().take(4096).read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            return Ok(());
+        }
+        match line.trim_end() {
+            "exit" => return Ok(()),
+            "size" => {
+                let size = rustix::termios::tcgetwinsize(&stdin)?;
+                println!("size={}x{}", size.ws_col, size.ws_row);
+            }
+            "defer" => {
+                // Let the runner disconnect all clients before producing more output.
+                println!("waiting");
+                let until = Instant::now() + Duration::from_secs(10);
+                while !release.is_file() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if release.is_file() {
+                    println!("output while detached");
+                }
+            }
+            text => println!("echo={text}"),
+        }
+    }
 }
 
 #[cfg(not(unix))]

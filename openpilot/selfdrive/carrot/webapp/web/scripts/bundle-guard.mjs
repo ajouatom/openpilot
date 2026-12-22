@@ -7,6 +7,7 @@ const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
 // The layout model and controlled view entry points are shared, not their demo adapters.
 const logsView = /^apps\/web\/src\/(?:shared\/ui\/screen-card\/(?:index\.ts|ScreenCard\.tsx)|entities\/logs\/(?:presentation|format|playback)\.ts|pages\/logs\/(?:replay\.css|ui\/(?:logs-record-card|log-video-player)\.css))$/;
+const terminalView = /^apps\/web\/src\/(?:widgets\/terminal\/(?:presentation\.tsx|terminal\.css)|shared\/ui\/scroll-strip\/(?:index\.ts|ScrollStrip\.tsx|scroll-strip\.css))$/;
 const replayHud = /^apps\/web\/src\/widgets\/drive-workspace\/(?:ReplayHudView\.tsx|replay-hud\.css|legacy\/hud\/(?:style|replay|layout|dom|tokens|widgets\/(?:clock|speed_panel|speed_limit_sign))\.js)$/;
 const driveView = /^apps\/web\/src\/(?:entities\/web-settings\/(?:model|layout|types)\.ts|features\/configure-drive-layout\/(?:(?:presentation|content-labels|drive-divider)\.ts|ui\/(?:Drive(?:Layout(?:Dialog|Preview|Section)|AreaFields)\.tsx|drive-layout\.css))|widgets\/drive-workspace\/(?:(?:tools|presentation|drive-fullscreen|drive-ambient)\.ts|(?:DriveSurface|DriveDock|DriveBlank|insights)\.tsx|drive-(?:workspace|live)\.css)|pages\/drive\/drive-page\.css|shared\/lib\/(?:drive-copy|stage-controls)\/index\.ts)$/;
 const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header|device-info|disclosure-row|preference-row|setting-detail|setting-row|training-guide)\/|ui\/notification\/(?:index\.ts|NotificationRow\.tsx|notification-center\.css)$|ui\/update\/(?:index\.ts|GitDetails\.tsx|update\.css)$|lib\/stock-copy\/(?:index\.ts|languages\.json)$|(?:brand|theme|lib\/(?:shell-copy|notification-copy|toast|transition|layer-history|setting-units|setting-controls|vehicle-search))\/index\.ts$))/;
@@ -17,7 +18,7 @@ export function checkModule(mode, path) {
     // The setup wizard shares only the visual template, never the mock state or router.
     if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;
     if (replayHud.test(path) || path === '../../../assets/images/speed_bg.png') return;
-    if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path) || logsView.test(path)) return;
+    if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path) || terminalView.test(path) || logsView.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.
     if (path === 'apps/web/src/shared/lib/backup-image/index.ts') return;
     if (path === 'apps/web/src/shared/lib/bluetooth-copy/index.ts' || path === 'apps/web/src/pages/bluetooth/bluetooth.css') return;

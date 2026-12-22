@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { labels } from '../apps/web/src/device/terminal/labels.ts';
+import { checkAccessibility } from './accessibility.mjs';
+
+async function terminalTrial(page, base) {
+  const api = base + '/api/v1/terminal/';
+  const capabilities = base + '/api/v1/capabilities';
+  const data = await (await page.request.get(capabilities)).json();
+  const enabled = ['capabilities'];
+  const sessions = [];
+  let reads = 0;
+  await page.route('**/*', route => {
+    const request = route.request();
+    const url = request.url();
+    assert.equal(request.method(), 'GET');
+    if (url === capabilities) return route.fulfill({ json: { ...data, supported_features: enabled } });
+    if (url === api + 'status') {
+      reads++;
+      return route.fulfill({ json: { alive: false, clients: 0, cols: 80, rows: 24, history_bytes: 0 } });
+    }
+    assert.ok(url === base + '/terminal' || url === base + '/system/terminal' || url.startsWith(base + '/assets/'), url);
+    return route.continue();
+  });
+
+  // Never forward a socket to a device, even if the page requests an unexpected URL.
+  await page.routeWebSocket('**/*', socket => {
+    assert.equal(socket.url(), api.replace('http:', 'ws:') + 'stream');
+    const session = { input: [], events: new EventEmitter(), ended: false };
+    const index = sessions.push(session);
+    socket.onClose(() => session.events.emit('close'));
+    socket.onMessage(async message => {
+      if (Buffer.isBuffer(message)) {
+        assert.ok(session.size, 'input before attach');
+        session.input.push(message);
+        return;
+      }
+      const frame = JSON.parse(message);
+      if (session.size && frame.type === 'end') {
+        assert.deepEqual(frame, { type: 'end' });
+        session.ended = true;
+        socket.send(JSON.stringify({ type: 'exit' }));
+        await socket.close();
+        return;
+      }
+      const { cols, rows } = frame;
+      assert.deepEqual(frame, { type: session.size ? 'resize' : 'attach', cols, rows });
+      assert.ok([cols, rows].every(value => Number.isInteger(value) && value > 0));
+      if (!session.size) {
+        socket.send(JSON.stringify({ type: 'ready', cols, rows }));
+        socket.send(Buffer.from('\x1b[32mcarrot-' + index + '\x1b[0m\r\n'));
+      } else if (session.size.cols !== cols) {
+        session.events.emit('columns', cols);
+      }
+      session.size = { cols, rows };
+    });
+  });
+  return { enabled, sessions, reads: () => reads };
+}
+
+export async function checkTerminal(parent, base, theme, locale) {
+  assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  // Keep the WebSocket mock local to this tab.
+  const page = await parent.context().newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  const width = page.viewportSize().width;
+  const lang = locale === 'zh-CN' ? 'zh-Hans' : locale.split('-')[0];
+  const t = labels[lang];
+  const state = value => page.locator('[data-terminal="' + value + '"]').waitFor();
+  const action = name => page.locator('button.terminal-' + name);
+  const key = name => page.locator('[data-terminal-key="' + name + '"]');
+  const connected = async index => {
+    await state('connected');
+    await page.locator('.terminal-screen .xterm-rows').filter({ hasText: 'carrot-' + index }).waitFor();
+  };
+  const inspect = async name => {
+    await checkAccessibility(page);
+    assert.ok(await page.evaluate(() => [document.documentElement,
+      ...document.querySelectorAll('.system-terminal-shell, .terminal-screen, dialog[open] .cw-dialog__body, dialog[open] .cw-dialog__foot')]
+      .every(node => node.scrollWidth <= node.clientWidth + 1)), 'terminal ' + name + ' horizontal overflow');
+    if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+      path: resolve(process.env.CARROT_SCREENSHOTS, 'terminal-' + name + '-' + width + '.png'), animations: 'disabled',
+    });
+  };
+  try {
+    await page.addInitScript(() => {
+      window.addEventListener('securitypolicyviolation', event => { throw Error(event.violatedDirective); });
+    });
+    await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
+    const { enabled, sessions, reads } = await terminalTrial(page, base);
+    await page.goto(base + '/terminal');
+    await state('unsupported');
+    assert.equal(reads(), 0);
+    assert.equal(sessions.length, 0);
+
+    enabled.push('terminal_status', 'terminal_stream');
+    await page.goto(base + '/system/terminal');
+    await page.waitForURL(base + '/terminal');
+    await connected(1);
+    assert.equal(await page.locator('html').getAttribute('lang'), lang);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    const input = page.locator('.terminal-screen .xterm-helper-textarea');
+    assert.equal(await input.getAttribute('aria-label'), t.input);
+    await inspect('connected');
+
+    const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length);
+    const beforeReconnect = await sheets();
+    const first = sessions[0];
+    const next = event => once(first.events, event, { signal: AbortSignal.timeout(8000) });
+    if (width === 1280) {
+      const before = first.size.cols;
+      const resized = next('columns');
+      await page.setViewportSize({ width: 640, height: 800 });
+      assert.ok((await resized)[0] < before);
+      await page.setViewportSize(parent.viewportSize());
+    }
+    await input.focus();
+    await page.keyboard.press('Control+k');
+    await page.keyboard.insertText('한글');
+    await page.keyboard.type('ok');
+    await page.keyboard.press('Enter');
+    await key('ctrl_c').click();
+    const closed = next('close');
+    await key('detach').click();
+    await state('detached');
+    await closed;
+    assert.equal(Buffer.concat(first.input).toString(), '\x0b한글ok\r\x03');
+    assert.equal(first.ended, false, 'detach must leave the session alive');
+    await page.getByRole('button', { name: t.reconnect, exact: true }).click();
+    await connected(2);
+    assert.equal(await sheets(), beforeReconnect, 'retained terminal styles after reconnect');
+    await action('end').click();
+    const dialog = page.getByRole('dialog', { name: t.confirm, exact: true });
+    await dialog.waitFor();
+    await inspect('confirm');
+    await action('cancel').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await state('connected');
+    assert.equal(sessions[1].ended, false);
+    await action('end').click();
+    await action('confirm').click();
+    await state('exited');
+    assert.equal(sessions[1].ended, true);
+    assert.equal(sessions.length, 2);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
