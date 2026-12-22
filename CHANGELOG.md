@@ -4,13 +4,11 @@
 
 ## 2026년 12월 22일
 
-### Jetson Parallax V4.2.7
+### Jetson Parallax V4.2.6 복귀와 콤마4 방향지시등 표시
 
-일반 Springbock과 NOO v8에 학습 데이터 오류를 수정한 모델을 적용했습니다. 전체 학습 주행에서 추린 운전자 개입 사례 2,166건을 포함해 다시 학습했으며, 조향과 가감속 예측이 달라질 수 있습니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+[공식 변경](https://github.com/commaai/openpilot/commit/4d765456de0b40ce88dd58524ccafd820aea5fa9)에 맞춰 일반 Springbock과 NOO v8 모두 V4.2.7에서 V4.2.6으로 돌아왔습니다. V4.2.7을 설치했다면 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 설정은 유지됩니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다.
 
-### Jetson Parallax V4.2.6
-
-일반 Springbock과 NOO v8에 운전자 개입 사례 116건을 추가로 학습한 모델을 적용했습니다. 대부분 고속도로에서 수집한 사례입니다. 조향과 가감속 예측이 달라질 수 있으며, 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+콤마4에서는 Parallax가 조향할 때 한쪽 방향지시등을 켜면 **Blinker seen**과 방향 아이콘이 표시됩니다. 기존 경고와 차로 변경 안내가 우선합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
 
 ### 정체 구간 추종과 크루즈 복귀
 

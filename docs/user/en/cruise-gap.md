@@ -388,7 +388,9 @@ Select Springbock or Springbock NOO v8 and save mode 1, 2 or 3. Park, switch off
 
 NOO v8 prepares map inputs while the Jetson runs the base model. Supported comma devices also spend less time copying images and preparing USB transfers. No extra setting is required. Timing varies with device temperature and load.
 
-[V4.2.7](https://github.com/commaai/openpilot/commit/5e72dfe856b4714b58ada4da5d47e610063eb624) uses the V4.2.6 training method on corrected data. Both base models were retrained. The dataset includes 2,166 takeovers identified across all of the original driver's trips. It uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbock and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+[Upstream](https://github.com/commaai/openpilot/commit/4d765456de0b40ce88dd58524ccafd820aea5fa9) restored the V4.2.6 weights after V4.2.7. [V4.2.6](https://github.com/commaai/openpilot/commit/c252ee6ea07c009c946a58255da1478c08d5c109) retains the V4.2.5 base weights. Personal training adds 116 driver takeovers, mostly on highways. The training run also disables creep labels. It uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbock and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+
+On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 
 ### Parallax highway lane centering (ParallaxLaneAssist)
 
