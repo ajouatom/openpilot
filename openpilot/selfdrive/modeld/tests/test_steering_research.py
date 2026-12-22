@@ -223,13 +223,13 @@ def test_long_anchors_are_noo():
   assert y[17] != x[-7]
 
 
-def test_study_isolated_from_live_v428():
+def test_study_isolated_from_live_v429():
   import hashlib
   from tools.jetlink.study import model
   from openpilot.selfdrive.modeld.parallax.heads import v4
   from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
   baseline = v4.weights()
-  assert hashlib.sha256(v4.WEIGHTS.read_bytes()).hexdigest() == '9c1e92c95abbb885e5a3e8fe55f18970d9b7b5ac791303b6ae66787a4e87878a'
+  assert hashlib.sha256(v4.WEIGHTS.read_bytes()).hexdigest() == 'c32f37ca468e6000f88f5de090e825fc431071407c3c1decb00b705806f7b9b8'
   raw = (model.ROOT / 'parallax427.npz').read_bytes()
   with pytest.raises(ValueError):
     v4.checked_weights(raw[:-1], model.SHA)
