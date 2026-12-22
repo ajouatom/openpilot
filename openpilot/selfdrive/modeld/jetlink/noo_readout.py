@@ -15,7 +15,8 @@ def apply_readout(action, corrections, trace):
   trace.baseBefore = action.desiredCurvature
   trace.parallaxBefore = action.parallaxCurvature
   trace.baseActive = base is not None
-  trace.parallaxActive = steering is not None and actual == 2 and action.parallaxMode in (2, 3)
+  # A NumPy scalar comparison can short-circuit to np.bool_, which pycapnp rejects.
+  trace.parallaxActive = bool(steering is not None and actual == 2 and action.parallaxMode in (2, 3))
   if trace.baseActive:
     action.desiredCurvature = base
   if trace.parallaxActive:

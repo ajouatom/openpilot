@@ -1,5 +1,6 @@
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 
 from openpilot.cereal import log
@@ -93,3 +94,19 @@ def test_noo_readout_roundtrip(base, px, actual, mode):
     assert trace.parallaxBefore == pytest.approx(.01)
     assert trace.baseAfter == msg.action.desiredCurvature == pytest.approx(base if base is not None else .005)
     assert trace.parallaxAfter == msg.action.parallaxCurvature == pytest.approx(px if trace.parallaxActive else .01)
+
+
+@pytest.mark.parametrize('wire_mode', [0, 1, 2])
+@pytest.mark.parametrize('mode', [0, 1, 2, 3])
+def test_noo_active_history_after_wire_mode_change(wire_mode, mode):
+  # NOO can retain a steering correction after the wire mode drops on a turn.
+  # Jetlink unpacks the mode directly from a float32 array.
+  model = log.ModelDataV2.new_message()
+  model.action.parallaxMode = mode
+  actual = np.array([wire_mode], dtype=np.float32)[0]
+  apply_readout(model.action, (.012, .018, actual), model.nooReadout)
+  with log.ModelDataV2.from_bytes(model.to_bytes()) as msg:
+    expected = wire_mode == 2 and mode in (2, 3)
+    assert msg.nooReadout.parallaxActive is expected
+    assert msg.action.parallaxCurvature == pytest.approx(.018 if expected else 0.)
+    assert msg.action.desiredCurvature == pytest.approx(.012)

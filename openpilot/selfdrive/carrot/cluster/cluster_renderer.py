@@ -2640,7 +2640,8 @@ class ClusterUiRenderer:
                 self._draw_text_with_stroke(label, x, max(projection.dest.y+20, y-15),
                                             max(14., self.height / DESIGN_HEIGHT * 17.), color, (0, 0, 0), 2)
         reader = self._signal_display_reader
-        tracks = reader.read(live_camera.display_frame)
+        frame = live_camera.display_frame
+        tracks = reader.read(frame)
         if not reader.enabled:
             return
         dest = projection.dest
@@ -2650,7 +2651,7 @@ class ClusterUiRenderer:
         letters = {'red': 'R', 'green': 'G', 'unknown': '?'}
         visible = 0
         for track in tracks:
-            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height))
+            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height), frame[2:4])
             if x+w < dest.x or y+h < dest.y or x > dest.x+dest.width or y > dest.y+dest.height:
                 continue
             visible += 1
@@ -8652,12 +8653,15 @@ class ClusterUiRenderer:
             self._draw_text_with_stroke(value_text, cx + sx * 44.0, wheel_y, 19, value_color, stroke, 2, anchor="center")
 
     def _draw_driving_mode_indicator(self, state: ClusterUiState) -> None:
-        style = SPEED_DRIVING_MODE_STYLES.get(state.driving_mode)
-        if style is None:
-            return
-        text_key, color = style
-        text = self._text(text_key)
-        font_size = SPEED_DRIVING_MODE_FONT_SIZE if self.language == CLUSTER_LANGUAGE_KO else 22.0
+        if state.carrot_cruise_color is not None:
+            text, color, font_size = "Carrot", state.carrot_cruise_color, 22.0
+        else:
+            style = SPEED_DRIVING_MODE_STYLES.get(state.driving_mode)
+            if style is None:
+                return
+            text_key, color = style
+            text = self._text(text_key)
+            font_size = SPEED_DRIVING_MODE_FONT_SIZE if self.language == CLUSTER_LANGUAGE_KO else 22.0
         self._draw_text_with_stroke(
             text,
             SPEED_DRIVING_MODE_CENTER_X,

@@ -2,7 +2,21 @@
 
 공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
+## 2026년 12월 22일
+
+### Jetson Parallax V4.2.5
+
+일반 Springbock과 NOO v8에 주행 데이터 82분을 추가해 재학습한 모델을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
 ## 2026년 12월 21일
+
+### 콤마3·3X 신호등 영상 분석 및 표시 복구
+
+1928×1208 전방 카메라에서 신호등 추적이 중단되던 오류를 수정했습니다. 업데이트 후 재부팅하고 [신호보조 모드](docs/user/ko/speed-deceleration.md#traffic-light)를 1 또는 2로 설정하면 신호색을 표시합니다. 이 카메라에서는 영상 분석 결과를 출발 제한이나 감속에 사용하지 않습니다.
+
+### Jetson NOO v8 사용 중 모델 중단 수정
+
+Springbock NOO v8에서 [Parallax](docs/user/ko/cruise-gap.md) 조향 상태가 바뀔 때 `modeld`가 종료돼 통신과 위치 추정 경고가 이어질 수 있던 오류를 수정했습니다. 정차 후 콤마를 업데이트하고 재부팅하세요. 기존 설정과 Jetson 모델은 그대로 유지됩니다.
 
 ### 차로 변경과 회전 직후 조향
 

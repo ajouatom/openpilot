@@ -721,6 +721,17 @@ def test_driving_mode_indicator_matches_c3x_style(mode, label, color) -> None:
   ), {"anchor": "center", "cache": True})]
 
 
+@pytest.mark.parametrize("color", [(180, 180, 180, 230), (0, 255, 0, 230)])
+def test_usb_carrot_replaces_only_the_driving_mode_text(color):
+  renderer = object.__new__(ClusterUiRenderer)
+  draws = []
+  renderer._draw_text_with_stroke = lambda *args, **kwargs: draws.append(args)
+  renderer._draw_driving_mode_indicator(_cluster_state(driving_mode=2, carrot_cruise_color=color))
+  assert len(draws) == 1
+  assert draws[0][:5] == ("Carrot", cluster_renderer.SPEED_DRIVING_MODE_CENTER_X,
+                          cluster_renderer.SPEED_DRIVING_MODE_CENTER_Y, 22.0, color)
+
+
 @pytest.mark.parametrize("mode", (None, 0, 5))
 def test_driving_mode_indicator_hides_unknown_values(mode) -> None:
   renderer = object.__new__(ClusterUiRenderer)

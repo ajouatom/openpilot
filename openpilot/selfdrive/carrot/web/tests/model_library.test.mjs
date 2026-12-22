@@ -181,9 +181,9 @@ function assertModelCard(editor) {
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
   assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
   assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
-  assert.match(card.querySelector('summary').textContent, /Changes from V4\.2\.1/);
+  assert.match(card.querySelector('summary').textContent, /Changes from V4\.2\.2/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /driver takeovers from a long highway drive/);
+  assert.match(card.children[1].textContent, /82 more minutes of driving/);
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 

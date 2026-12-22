@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 import time
 
+from openpilot.selfdrive.carrot.signal_camera import C3_SIZE, C3_VIEW, REFERENCE_SIZE
 from openpilot.selfdrive.modeld.signal_color_shadow import DIRECTORY, configure_worker_scheduling, requested
 
-REFERENCE_SIZE = (1344, 760)
 MAX_INPUT_AGE_MS = 150
 MAX_RESULT_AGE_MS = 200
 
@@ -63,7 +63,7 @@ def copy_nv12_rgb(frame):
   import cv2
   import numpy as np
   width, height, stride, offset = int(frame.width), int(frame.height), int(frame.stride), int(frame.uv_offset)
-  if (width, height) != REFERENCE_SIZE or stride < width or stride % 2 or offset < stride * height:
+  if (width, height) not in (REFERENCE_SIZE, C3_SIZE) or stride < width or stride % 2 or offset < stride * height:
     raise ValueError('unsupported tracking camera geometry')
   raw = np.frombuffer(frame.data, np.uint8)
   end = offset + stride * (height // 2)
@@ -74,6 +74,11 @@ def copy_nv12_rgb(frame):
   y = np.ndarray((height, width), np.uint8, buffer=raw, strides=(stride, 1))
   uv = np.ndarray((height // 2, width // 2, 2), np.uint8, buffer=raw,
                   offset=offset, strides=(stride, 2, 1))
+  if (width, height) == C3_SIZE:
+    # Reduce NV12 planes before RGB expansion, preserving the full road view.
+    w, h = C3_VIEW
+    y = cv2.resize(y, (w, h), interpolation=cv2.INTER_AREA)
+    uv = cv2.resize(uv, (w//2, h//2), interpolation=cv2.INTER_AREA)
   return cv2.cvtColorTwoPlane(y, uv, cv2.COLOR_YUV2RGB_NV12)
 
 
@@ -126,10 +131,10 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
     start = time.monotonic()
     cloudlog.event('signalTrackingShadowLoaded', mode='tracking_observation', algorithm_sha256=source_sha,
                    runtime=cv2.__version__, pid=os.getpid(), max_hz=20, target_cpu_duty=.5,
-                   stream='road', reference_width=1344, reference_height=760, control_permission=False,
+                   stream='road', supported_sizes=[REFERENCE_SIZE, C3_SIZE], control_permission=False,
                    assist_transport=not comparison, daytime_comparison=comparison, revalidated=revalidated,
                    single_tracker=single, verified_lamps=single)
-    previous_id = None
+    previous_id = previous_size = None
     last_file = 0.
     while (requested(directory) and tracking_requested(directory) and comparison_requested(directory) == comparison_selection
            and (single or revalidated_requested(directory) == revalidated)
@@ -143,6 +148,11 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
         tracker, daytime_tracker, session_id = new_tracker()
         continue
       frame_id, eof = int(client.frame_id), int(client.timestamp_eof)
+      size = (int(frame.width), int(frame.height))
+      if previous_size is not None and previous_size != size:
+        tracker, daytime_tracker, session_id = new_tracker()
+        previous_id = None
+      previous_size = size
       if frame_id == previous_id:
         time.sleep(.005)
         continue
@@ -165,24 +175,28 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
                        reason='buffer_reused_during_copy')
         time.sleep(.05)
         continue
+      # Only native reference frames have validated control geometry.
+      native = size == REFERENCE_SIZE
+      view = REFERENCE_SIZE if native else C3_VIEW
       result = tracker.process(rgb, eof / 1e9)
       age = (time.monotonic_ns() - eof) / 1e6
       record = {'mode': 'tracking_observation', 'algorithm_sha256': source_sha, 'stream': 'road',
                 'frame_id': frame_id, 'frame_gap': gap, 'timestamp_eof': eof,
-                'recorded_monotonic_ns': time.monotonic_ns(), 'reference_width': 1344, 'reference_height': 760,
-                'input_age_ms': input_age, 'result_age_ms': age,
+                'recorded_monotonic_ns': time.monotonic_ns(), 'reference_width': view[0], 'reference_height': view[1],
+                'source_size': size, 'input_age_ms': input_age, 'result_age_ms': age,
                 'work_ms': (time.monotonic() - work_start) * 1000,
                 'cpu_ms': (time.process_time() - cpu_start) * 1000,
                 'tracks': result['tracks'], 'daytime_comparison': comparison,
-                'start_guard_transport': flag_requested(directory / 'start_guard_enabled'),
-                'assist_transport': not comparison, 'revalidated': revalidated,
+                'start_guard_transport': native and flag_requested(directory / 'start_guard_enabled'),
+                'assist_transport': native and not comparison, 'revalidated': revalidated,
                 'single_tracker': single, 'verified_lamps': single,
                 'session': session_id, **result_fields(result, age)}
-      try:
-        publish_control_observation(result, frame_id, eof / 1e9, session_id,
-                                    comparison=comparison, publisher=publish_observation)
-      except (OSError, ValueError):
-        cloudlog.exception('signalObservationPublishFailed')
+      if native:
+        try:
+          publish_control_observation(result, frame_id, eof / 1e9, session_id,
+                                      comparison=comparison, publisher=publish_observation)
+        except (OSError, ValueError):
+          cloudlog.exception('signalObservationPublishFailed')
       cloudlog.event('signalTrackingShadow', **record)
       comparison_record = None
       if daytime_tracker is not None:
@@ -197,19 +211,21 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
                                  baseline_prediction=record['prediction'],
                                  **result_fields(candidate, candidate_age))
         cloudlog.event('signalTrackingDaytimeShadow', **comparison_record)
-      try:
-        publish_start_observation(comparison_record if comparison_record is not None else record, directory)
-      except (OSError, ValueError, TypeError, KeyError):
-        cloudlog.exception('signalStartObservationPublishFailed')
-      try:
-        publish_prepare_observation(comparison_record if comparison_record is not None else record, directory)
-      except (OSError, ValueError, TypeError, KeyError):
-        cloudlog.exception('signalPrepareObservationPublishFailed')
+      selected = comparison_record if comparison_record is not None else record
+      if native:
+        try:
+          publish_start_observation(selected, directory)
+        except (OSError, ValueError, TypeError, KeyError):
+          cloudlog.exception('signalStartObservationPublishFailed')
+        try:
+          publish_prepare_observation(selected, directory)
+        except (OSError, ValueError, TypeError, KeyError):
+          cloudlog.exception('signalPrepareObservationPublishFailed')
       if display_requested(directory / 'display_enabled'):
         try:
           # Independent tmpfs endpoint remains available in comparison mode.
           # It is never consumed as a control observation.
-          publish_display(comparison_record if comparison_record is not None else record)
+          publish_display(selected)
         except (OSError, ValueError, TypeError, KeyError):
           cloudlog.exception('signalDisplayPublishFailed')
       if time.monotonic() - last_file >= 1:
@@ -223,10 +239,11 @@ def run(directory=DIRECTORY, duration=None, comparison_override=None):
         last_file = time.monotonic()
       # Independent display/log experiment, after all signal publication. OFF
       # imports no detector and subscribes to no additional messages.
-      try:
-        brake_observer.update(rgb, frame_id, eof / 1e9, session_id, work_start, cloudlog.event)
-      except Exception:
-        cloudlog.exception('leadBrakeLightsFailed')
+      if native:
+        try:
+          brake_observer.update(rgb, frame_id, eof / 1e9, session_id, work_start, cloudlog.event)
+        except Exception:
+          cloudlog.exception('leadBrakeLightsFailed')
       # A late result is unusable by the consumer's unchanged 200 ms age gate.
       # Do not erase object identity merely because computation ran late: the
       # next camera timestamp still has to pass the tracker's bounded gap and

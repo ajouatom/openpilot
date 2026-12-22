@@ -198,7 +198,7 @@ class ModelRenderer(Widget):
 
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
-    if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2'):
+    if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2', 'V4.2.5'):
       from openpilot.selfdrive.ui.parallax_scene import apply_scene
       apply_scene(self, model.parallaxScene)
     self._acceleration_x = np.array(model.acceleration.x, dtype=np.float32)
@@ -463,7 +463,6 @@ class ModelRenderer(Widget):
     self._carrot_v_ego = 0.0
     self._carrot_brake_hold_active = False
     self._carrot_soft_hold_active = 0
-    self._carrot_carrot_cruise = 0
     self._carrot_t_follow = 0.0
     self._carrot_tf_distance = 0.0
     self._carrot_tf_left = None
@@ -726,7 +725,6 @@ class ModelRenderer(Widget):
     self._carrot_v_ego = car_state.vEgo
     self._carrot_brake_hold_active = car_state.brakeHoldActive
     self._carrot_soft_hold_active = car_state.softHoldActive
-    self._carrot_carrot_cruise = car_state.carrotCruise
     self._carrot_long_active = selfdrive_state.enabled
     self._carrot_x_state = lp.xState
     self._carrot_traffic_state = lp.trafficState
@@ -736,7 +734,7 @@ class ModelRenderer(Widget):
     y = float(line[idx, 1])
     z = float(line[idx, 2])
 
-    leads = model.parallaxScene.leads if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2') and len(model.parallaxScene.leads) else model.leadsV3
+    leads = model.parallaxScene.leads if getattr(model, 'parallaxHead', '') in ('V4.0.7', 'V4.1.0', 'V4.1.1', 'V4.1.2', 'V4.2.0', 'V4.2.1', 'V4.2.2', 'V4.2.5') and len(model.parallaxScene.leads) else model.leadsV3
     if len(leads) > 0 and leads[0].prob > 0.5 and len(leads[0].x):
       self._carrot_vision_dist = leads[0].x[0] - 1.52
     else:
@@ -818,8 +816,8 @@ class ModelRenderer(Widget):
     y = self._carrot_path_y - 135
     disp_y = y + 195
 
-    if self._carrot_soft_hold_active or self._carrot_brake_hold_active or self._carrot_carrot_cruise:
-      text = "AUTOHOLD" if self._carrot_brake_hold_active else ("SOFTHOLD" if self._carrot_soft_hold_active else "CARROT")
+    if self._carrot_soft_hold_active or self._carrot_brake_hold_active:
+      text = "AUTOHOLD" if self._carrot_brake_hold_active else "SOFTHOLD"
       draw_text_ui_style(text, x, disp_y, 50, rl.Color(255, 255, 255, 255), align="center", y_offset=0.0)
     else:
       draw_dist = False
