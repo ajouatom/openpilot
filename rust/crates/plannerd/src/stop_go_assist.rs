@@ -120,7 +120,8 @@ pub struct Hook<'a> {
     /// The plan is constrained by leadOne only: no forced deceleration, MPC
     /// source lead0 and no leadTwo. Other obstacles keep their braking.
     pub allow_relax: bool,
-    /// e2eStop/e2eStopped or a red light: no go toward it.
+    /// e2eStop/e2eStopped, a red light (`CarrotPlanner::departure_red`) or a
+    /// stop line: no go toward it.
     pub signal_stop: bool,
     pub lead: &'a Lead,
     pub v_ego: f64,

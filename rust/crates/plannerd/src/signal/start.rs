@@ -576,40 +576,34 @@ pub struct Input {
     #[serde(default)]
     pub standstill_tap_time: f64,
 }
-pub fn observation_color(input: &Input) -> u8 {
+/// Colors in the current camera observation (bit 0 red, bit 1 green), or `None`
+/// without one: detector off, stale, or malformed. `Some(0)` is a camera that
+/// looks now and sees neither color.
+pub fn observed_color(input: &Input) -> Option<u8> {
     if !(input.enabled && input.valid && input.drive && input.now.is_finite()) {
-        return 0;
+        return None;
     }
-    let Some(value) = input.observation.as_ref() else {
-        return 0;
-    };
-    let Some(ts) = value.get("timestamp").and_then(super::transport::numeric) else {
-        return 0;
-    };
+    let value = input.observation.as_ref()?;
+    let ts = value.get("timestamp").and_then(super::transport::numeric)?;
     if !ts.is_finite() || !(0. ..=OBSERVATION_MAX_AGE).contains(&(input.now - ts)) {
-        return 0;
+        return None;
     }
-    let Some(tracks) = value.get("tracks").and_then(Value::as_array) else {
-        return 0;
-    };
+    let tracks = value.get("tracks").and_then(Value::as_array)?;
     let mut color = 0;
     for t in tracks {
-        let Some(b) = t
+        let b = t
             .get("box")
-            .and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok())
-        else {
-            return 0;
-        };
+            .and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok())?;
         if front(b) {
             match t.get("raw").and_then(Value::as_str) {
                 Some("red") => color |= 1,
                 Some("green") => color |= 2,
                 Some(_) => {}
-                None => return 0,
+                None => return None,
             }
         }
     }
-    color
+    Some(color)
 }
 
 #[cfg(test)]

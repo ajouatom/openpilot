@@ -1,6 +1,6 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
-    carrot::{TrafficState, XState},
+    carrot::XState,
     lead_obstacles, longitudinal_mpc, stop_go_assist,
     turn_accel::{self, TurnInput},
     types::{MpcSource, PlannerMode},
@@ -300,7 +300,7 @@ impl LongitudinalPlanner {
                     && !input.carrot.radar.lead_two.status,
                 // Neither may it cross a red stop line (Tesla CAN or the NOO model).
                 signal_stop: matches!(carrot.x_state, XState::E2eStop | XState::E2eStopped)
-                    || carrot.traffic_state == TrafficState::Red
+                    || carrot.departure_red()
                     || self.stop_line_decision.as_ref().is_some_and(|d| d.active),
                 lead: &input.carrot.radar.lead_one,
                 v_ego: car.v_ego,
