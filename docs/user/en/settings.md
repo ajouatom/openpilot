@@ -122,11 +122,11 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **272 parameters**. Excluding the 26 entries in this branch's `Joongyu Lab` menu leaves 246. Of these, the driver-monitoring exception and `NNFF` are search only, and the remaining entries appear in these menus. The counts include those two and the settings shown in a parent setting's detail screen:
+The current `carrot_settings.json` contains **274 parameters**. Excluding the 26 entries in this branch's `Joongyu Lab` menu leaves 248. Of these, the driver-monitoring exception and `NNFF` are search only, and the remaining entries appear in these menus. The counts include those two and the settings shown in a parent setting's detail screen:
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 175 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
+| Driving control | 177 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
 | Vehicle and hardware | 27 | Hyundai/Kia, indicator control, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 35 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, camera, network/map, sound, software |
@@ -150,7 +150,7 @@ This branch's own [Joongyu Lab](#joongyu-lab) menu (26 settings) comes first amo
 
 ## Driving control
 
-These 160 top-level settings (175 including detail and search-only entries) can affect driving behavior. Change one item at a time.
+These 162 top-level settings (177 including detail and search-only entries) can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 6 settings
@@ -282,7 +282,7 @@ In Speed cameras, set separate completion times of 3–20 seconds for external a
 <a id="vehicle-navi-curve"></a>
 `VehicleNaviCurveControl` (stock navigation curve slowing) slows before curves from the route curvature that the CAN FD stock navigation sends (0x094/0x4BA·0x4B7, ramps 0x098/0x4B0, forks 0x09A/0x4BF) when no external navigation is connected. The default `0` is off. It acts only on stock link classes motorway, IC or JC (1–3); the target speed is the external-navigation curve-table speed for the curve radius × `VehicleNaviCurveSpeedFactor` (default 100%, 50–300%), never below `AutoCurveSpeedLowerLimit`, and it holds until the end of the curve. `VehicleNaviCurveCtrlEnd` (default 3 s) is how many seconds before the curve point slowing must be done. `VehicleNaviCurveMppControl` (default on) also slows without route guidance (most probable path), and `VehicleNaviRampCurveControl` (default on) adds the exit-ramp curves when the stock turn-by-turn guidance points to that exit, or when only the blinker toward an exit within 600 m is on and the guidance points nowhere else; the ramp curves stay for 6 s and across the route reset after taking the exit. `VehicleNaviJunctionAssist` (default off) caps acceleration at 0.8 m/s² within 300 m of a fork or merge above 36 km/h while the accelerator is not pressed. Neither acts while external navigation is connected, and a curve route reset does not affect speed-camera or bump events. Trial feature, not yet verified on a car.
 
-### Cruise and following gap — 34 settings overall, 31 on Hyundai/Kia/Genesis
+### Cruise and following gap — 36 settings overall, 33 on Hyundai/Kia/Genesis
 
 | Section | Parameters | Purpose |
 |---|---|---|
@@ -292,7 +292,11 @@ In Speed cameras, set separate completion times of 3–20 seconds for external a
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Gap times, lane-change relief using selected leads, and deceleration margin (default 0%) |
 | [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
-| [Carrot cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
+| [Carrot cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits. Standard steering during lane changes or driver input in modes 2 and 3 |
+
+[Carrot Cruise Mode](cruise-gap.md#carrot-cruise) 0 keeps standard control. In mode 3, set [LFA Button Mode](buttons-presets.md#button-modes) to 2, then tap and release LFA. Gray **Carrot** on comma four means standby. Engage regular cruise separately. With CarrotPilot controlling speed, the label turns green when Parallax assists, for example on approach to a signal stop or a guided turn.
+
+V4.2.6 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
 
 `MyDrivingMode` is `1` eco, `2` safe, `3` normal, or `4` high speed. High-speed mode ignores traffic-light control and increases acceleration tendency, so read its behavior before selecting it.
 
@@ -572,7 +576,7 @@ See the Wiki [Tuning introduction](https://github.com/ajouatom/openpilot/wiki/Gu
 
 Open **Tools ? Nav Map / ?? ??** in Carrot Web to view the map, search/select a destination, or clear it. Register a Public key under **Settings ? Network ? Mapbox** first; this feature does not need a Secret key. Destinations survive restart. Waze speed limits and camera alerts can be used alongside Mapbox routes and turn instructions. A connected Carrot navigator takes priority for speed, TBT and route; a missing Carrot route is never replaced with saved Mapbox geometry.
 
-The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed and Light speed 2 do not support NOO; the internal model (CD210, Cheddar, POPv2, North Dakota or DTR6, chosen in Carrot Web) and the driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
+The map is generated onroad with usable position and guidance. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Springbock NOO v8 uses them on Jetson only. Flip Flop, Light speed, Light speed 2 and standard Springbock do not support NOO; the internal model (CD210, Cheddar, POPv2, North Dakota or DTR6, chosen in Carrot Web) and the driver-monitoring model are independent. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
 # Lead brake lamp observation (trial)
 
 The `dev-md` candidate can forward saved Wi-Fi profiles privately to a compatible host during preparation. Passwords do not enter status files or logs. Host preparation and verified legacy-model transfer run offroad and stop on cable loss.

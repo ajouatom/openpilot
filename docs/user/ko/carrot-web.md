@@ -265,7 +265,7 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 
 ### 외부 주행 모델 선택 (`carrot-wip`)
 
-도구의 **외부 주행 모델** 콤보에서 N16 Nav, Flip Flop, Light speed 또는 Light speed 2를 선택하면 자동으로 저장됩니다.
+도구의 **외부 주행 모델** 콤보에서 N16 Nav, Flip Flop, Light speed, Light speed 2, Springbock 또는 Springbock NOO v8을 선택하면 자동으로 저장됩니다.
 eGPU와 Jetson에 같은 선택이 적용됩니다. 같은 창의 "내부 주행 모델"에서 콤마가 직접 돌리는 모델을 CD210(기본), Cheddar, POPv2, North Dakota, DTR6 중에서 고릅니다. POPv2는 CD210과 같은 vision에 comma의 다른 policy(sunnypilot "Pop Model v2")를 결합한 모델입니다. North Dakota는 comma의 2024년 4월 모델로, 2024년 openpilot과 같은 방식(20 Hz 이력, 모델이 직접 내는 desired curvature로 조향, 가감속은 plan)으로 돌립니다. 다른 모델보다 2년 오래됐고 이 포트에서는 아직 주행 검증 전입니다. DTR6는 comma의 2025년 8월 "Down To Ride" 모델(sunnypilot "Down to Ride v6")로, 2025년 openpilot과 같은 이력 방식(20 Hz, 4칸 간격)과 plan 기반 조향으로 돌립니다. 역시 아직 주행 검증 전입니다. 내부 모델은 다음 시동부터 바뀝니다. CD210이 아닌 모델로 주행 중이면 주행 화면 오른쪽 위에 흰색 배지(`CHEDDAR`, `POPV2`, `ND`, `DTR6`)가 보입니다. 고른 모델을 불러오지 못하면 CD210으로 주행하고, 빨간 배지(예: `POPV2 ERROR`)가 뜨며, 이 창에 "지난 주행 모델: CD210 · POPv2 불러오기 실패"와 사유가 표시됩니다. 기기에 설치되지 않은 모델은 "설치 안 됨"으로 표시되고 고를 수 없습니다.
 저장만으로 실행 중인 모델은 바뀌지 않습니다. 시동을 끈 상태에서 인터넷을 유지하고
 콤마와 Jetson을 모두 재부팅하면 다운로드·검증 후 적용합니다. 처음 사용하는 Jetson
@@ -285,14 +285,26 @@ USB로 연결한 Jetson Orin도 위의 외부 주행 모델 선택을 따릅니�
 `jetSON 사용 중`(초록), 준비가 끝나 넘겨받기를 기다리면 `jetSON 모델 전환 대기`입니다.
 연결·준비 실패 사유는 진단 로그(`/data/jetlink/jetlink.log`·tmux 진단 로그 전송)에도 남습니다.
 
+Springbock과 Springbock NOO v8은 아직 eGPU에서 쓸 수 없습니다(목록에 `eGPU 미지원`으로 표시). Jetlink 없이 eGPU만
+연결했으면 고를 수 없고, 이미 고른 상태라면 콤마 내부 모델로 주행합니다. Jetlink 앱에는 NOO v8 대신 일반 Springbock을 보냅니다.
+
+Springbock 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md#carrot-cruise) 주의 사항이 표시됩니다.
+버전 줄을 누르면 V4.2.6에서 달라진 점이 열립니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다.
+이 표시는 콤마에 설치된 버전 기준입니다. 일반 Springbock에서는 당근크루즈모드 1~3을 저장한 뒤 재부팅해야 Parallax가 준비됩니다.
+
+**⚠ 주의 · Springbock NOO v8**은 Jetson Orin Nano Super용 실험 모델입니다. L4T 36.4.7과 TensorRT 10.3.0을 사용하는
+당근 Jetson 부팅 업데이트 환경이 필요합니다. 경로 입력에 따라 조향이 달라질 수 있습니다. 도로 주행 성능은 검증되지
+않았습니다. 경고창에서 취소하면 이전 선택이 유지됩니다. Jetson의 실행 버전이나 모델 구성이 맞지 않으면 내부 모델이
+유지되므로, 주차 후 시동을 끄고 인터넷에 연결한 다음 두 기기를 함께 재부팅하세요.
+
 Jetlink 앱(안드로이드 태블릿·폰)은 재부팅 없이 다음 연결 때 선택을 받습니다. 주차 중(시동 끔)이거나
 시동이 켜진 채 **P단·정지·openpilot 미작동**일 때 선택을 보내고, 앱에 모델이 없으면 콤마가 받아서
 케이블로 올립니다. 하네스로 전원을 받아 시동과 함께 콤마가 꺼지는 차는 P단에서 고르면 됩니다.
 태블릿이 이미 연결돼 있으면 P단에서 고른 지 1초 안에 연결을 한 번 다시 맺습니다. 업로드와 앱의 엔진 준비
 중에는 콤마 내부 모델로 주행하고, 주행 중에는 앱이 쓰던 모델을 유지합니다.
 
-`NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. 현재 N16이
-지원하며 Flip Flop, Light speed, Light speed 2는 지원하지 않습니다. 이 표시는 경로 입력의 현재 유효성이나
+`NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. 현재 N16과
+Jetson의 Springbock NOO v8이 지원하며 Flip Flop, Light speed, Light speed 2, 일반 Springbock은 지원하지 않습니다. 이 표시는 경로 입력의 현재 유효성이나
 주행 성능을 보장하지 않습니다. MD v3는 목록에서 제외했습니다. Flip Flop은 2026-10-24에
 교체된 공식 ONNX를 사용합니다. 과거 MD v3 ONNX와는 파일 해시가 다릅니다.
 

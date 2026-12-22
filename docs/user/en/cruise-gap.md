@@ -374,6 +374,32 @@ Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
+### Carrot Cruise Mode (CarrotCruiseMode)
+
+While Carrot Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off on each boot. Set **LFA Button Mode to 2**, then tap and release LFA to arm automatic selection. Tap again to disarm.
+
+In modes 2 and 3, standard steering takes over during an active lane change or detected driver input and for about 0.75 seconds afterward. It also takes over if Parallax requests another sharp correction into a recent turn while the normal path straightens or bends the other way. Small steering changes are smoothed on high-speed straights. A green label can indicate speed assistance alone.
+
+**Tapped LFA but nothing happened?** In mode 3, check the label above the speed on comma four.
+
+- **No label** — standby is off. Brake hold or soft hold can take priority. If the settings are correct, check whether the vehicle supports LFA button input.
+- **Gray Carrot** — standby is on. LFA does not engage cruise. Drive gear, regular cruise and CarrotPilot speed control are required. Factory cruise controlling speed on its own or a pressed pedal prevents activation.
+- **Green Carrot** — Parallax is contributing to control. It can assist at signal stops, on straight departures through intersections and near guided turns or forks. Curve and stopped-lead assistance only adds deceleration. Curve assistance requires TurnSpeedControlMode 1 or 2. The label returns to gray after the section.
+
+Select Springbock or Springbock NOO v8 and save mode 1, 2 or 3. Park, switch off the ignition and reboot both devices with internet access. A Jetson with boot updates prepares the signed runtime and model. Mode 0 disables Parallax. Standard Springbock returns to its regular runtime after both devices reboot. With v8 selected, navigation corrections remain available in mode 0. Parallax is unavailable on N16 Nav and eGPU.
+
+[V4.2.6](https://github.com/commaai/openpilot/commit/c252ee6ea07c009c946a58255da1478c08d5c109) retains the V4.2.5 base weights. Personal training adds 116 driver takeovers, mostly on highways. The training run also disables creep labels. It uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbock and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+
+### Parallax highway lane centering (ParallaxLaneAssist)
+
+Enabled by default under Cruise → Carrot Cruise. The setting is read about once per second. Turning it off fades out the centering correction over up to about 0.5 seconds. Existing steering and braking conditions stay in effect. Driver steering and other hard cutoffs still cancel the correction immediately.
+
+[Highway lane centering](https://github.com/commaai/openpilot/commit/a599a5bb21ae4132b524f4ac7d62031ce8c66c70) applies only when Parallax steering is eligible. Above 72 km/h, lane geometry and confidence gradually increase the correction up to 0.3 m/s² of additional lateral acceleration. It fades with a blinker and cannot build again for three seconds after cancellation. Lane changes and driver steering clear the correction. Mode 1 and deceleration-only sections never use it.
+
+The [upstream model card](https://github.com/commaai/openpilot/blob/c252ee6ea07c009c946a58255da1478c08d5c109/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
+
+Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
+
 ### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:

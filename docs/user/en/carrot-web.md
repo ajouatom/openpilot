@@ -264,7 +264,7 @@ If only video is missing, check whether another browser owns the stream, whether
 
 ### External driving model selection (`carrot-wip`)
 
-In Tools, choose N16 Nav, Flip Flop, Light speed or Light speed 2 under **External driving model**. The choice saves automatically.
+In Tools, choose N16 Nav, Flip Flop, Light speed, Light speed 2, Springbock or Springbock NOO v8 under **External driving model**. The choice saves automatically.
 The choice applies to both eGPU and Jetson. "Internal model" in the same dialog picks the model the comma itself runs: CD210 (default), Cheddar, POPv2, North Dakota or DTR6. POPv2 combines CD210's vision with a different comma policy (sunnypilot "Pop Model v2"). North Dakota is comma's April 2024 model, run as the 2024 openpilot ran it: 20 Hz history and steering from the model's own desired curvature (acceleration still follows the plan). It is two years older than the other models and has not been driven on this port yet. DTR6 is comma's "Down To Ride" model of August 2025 (sunnypilot "Down to Ride v6"), run with the 2025 openpilot's history (20 Hz, every fourth entry) and steering from the plan; not driven on this port yet either. It changes at the next ignition. While a model other than CD210 drives, a white badge (`CHEDDAR`, `POPV2`, `ND`, `DTR6`) shows at the top right of the driving view. If the chosen model cannot be loaded, the drive runs on CD210, a red badge (for example `POPV2 ERROR`) shows, and this dialog reports "Last drive ran: CD210 · POPv2 could not be loaded" with the reason. A model not installed on the device is shown as "not installed" and cannot be chosen.
 Saving does not switch a running model. With ignition off and internet available, reboot
 both comma and Jetson to download, verify, and apply the choice. A new Jetson model also
@@ -276,6 +276,20 @@ If an eGPU result takes longer than 0.15 seconds or the connection drops, the in
 If a temporary problem ended the reloads for this drive, the eGPU model is loaded once more at the next ignition.
 After three loads that delayed the internal model, or when the model does not fit the connected GPU, it stays off until the comma reboots.
 
+Springbock and Springbock NOO v8 do not run on an eGPU yet (the list shows `no eGPU support`). With an eGPU
+and no Jetlink host they cannot be chosen; if one was already chosen, the comma drives on its internal model.
+A Jetlink App receives standard Springbock instead of NOO v8.
+
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
+cautions. Expand the version line to see what changed in V4.2.6. The model can drift on highways and may fail to stop
+for pedestrians. The version shown comes from the software installed on comma. With standard Springbock, save Carrot
+Cruise Mode 1, 2 or 3 and reboot to prepare Parallax.
+
+**⚠ Caution · Springbock NOO v8** is experimental. It requires a Jetson Orin Nano Super with Carrot boot updates,
+L4T 36.4.7 and TensorRT 10.3.0. Navigation inputs may change steering. Road performance is unverified. Cancel the
+warning to keep your previous choice. The internal model stays in use when the Jetson runtime or model does not match:
+park, switch off the ignition, connect to the internet and reboot both devices.
+
 A Jetlink App (Android tablet or phone) takes the choice at its next connection, without a reboot.
 The comma sends the choice while parked (ignition off) or with the ignition on in **P, stopped and not
 engaged**, and uploads the model over the cable when the App lacks it. In cars whose comma is powered
@@ -284,7 +298,7 @@ link rejoins once within a second of choosing in P. During the upload and the Ap
 the comma drives on its internal model; while driving the App keeps the model it runs.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
-N16 supports these inputs; Flip Flop, Light speed and Light speed 2 do not. This label does not establish current
+N16 and, on Jetson, Springbock NOO v8 support these inputs; Flip Flop, Light speed, Light speed 2 and standard Springbock do not. This label does not establish current
 route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 
