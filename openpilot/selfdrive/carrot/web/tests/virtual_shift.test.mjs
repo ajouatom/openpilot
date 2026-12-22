@@ -80,6 +80,9 @@ test("Korean, English and Chinese have the same texts", () => {
     assert.deepEqual(Object.keys(words[lang]), Object.keys(words.ko));
     assert.deepEqual(Object.keys(words[lang].errors), Object.keys(words.ko.errors));
   }
+  // Every code car_audio can write (but a failing socket, which stays raw).
+  const codes = [...read("../../../../rust/crates/car-audio/src/lib.rs").matchAll(/#\[error\("(\w+)/g)].map((match) => match[1]);
+  assert.deepEqual(codes.filter((code) => code !== "socket").sort(), Object.keys(words.ko.errors).sort());
   const source = read("src/features/tools/bluetooth.js");
   for (const key of ["carTitle", "carHowTitle", "carSteps", "carSearch", "carPreparing", "carCaution", "carUse", "carTag", "carNone", "carHint", "carForgetConfirm"]) {
     assert.equal(source.match(new RegExp(`\\b${key}: "`, "g"))?.length, 3, key);

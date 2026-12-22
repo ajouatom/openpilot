@@ -9,7 +9,7 @@
       sound: "엔진 소리", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
       car: "차 블루투스", carNone: "연결할 차를 고르지 않음", connected: "연결됨", connecting: "연결 중", offline: "연결 안 됨",
-      errors: { radio: "블루투스를 켜지 못함", unpaired: "페어링이 지워짐. 다시 연결하세요", silent: "차가 응답하지 않음", refused: "차가 연결을 거절함", format: "차가 받는 소리 형식이 없음", lost: "차가 연결을 끊음" },
+      errors: { radio: "블루투스를 켜지 못함", unpaired: "페어링이 지워짐. 다시 연결하세요", silent: "차가 응답하지 않음", refused: "차가 연결을 거절함", format: "차가 받는 소리 형식이 없음", lost: "차가 연결을 끊음", paused: "차가 소리를 멈춤. 차 오디오를 블루투스로 바꾸세요", off: "블루투스가 꺼져 있음", gone: "블루투스가 다시 시작됨" },
       connect: "차 블루투스 연결", unuse: "사용 안 함", refused: "정차하고 크루즈를 해제한 뒤 다시 누르세요.",
     },
     en: {
@@ -19,7 +19,7 @@
       sound: "Engine sound", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
       car: "Car Bluetooth", carNone: "No car selected", connected: "Connected", connecting: "Connecting", offline: "Not connected",
-      errors: { radio: "Bluetooth did not start", unpaired: "Not paired any more. Connect the car again", silent: "The car does not answer", refused: "The car refused the connection", format: "The car takes none of the sound formats", lost: "The car ended the connection" },
+      errors: { radio: "Bluetooth did not start", unpaired: "Not paired any more. Connect the car again", silent: "The car does not answer", refused: "The car refused the connection", format: "The car takes none of the sound formats", lost: "The car ended the connection", paused: "The car stopped the sound. Switch the car audio to Bluetooth", off: "Bluetooth is off", gone: "Bluetooth was restarted" },
       connect: "Connect the car", unuse: "Not used", refused: "Stop, switch cruise off and press again.",
     },
     zh: {
@@ -29,7 +29,7 @@
       sound: "发动机声音", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
       car: "车载蓝牙", carNone: "未选择车辆", connected: "已连接", connecting: "连接中", offline: "未连接",
-      errors: { radio: "蓝牙未能启动", unpaired: "配对已失效，请重新连接车辆", silent: "车辆没有响应", refused: "车辆拒绝了连接", format: "车辆不支持可用的音频格式", lost: "车辆断开了连接" },
+      errors: { radio: "蓝牙未能启动", unpaired: "配对已失效，请重新连接车辆", silent: "车辆没有响应", refused: "车辆拒绝了连接", format: "车辆不支持可用的音频格式", lost: "车辆断开了连接", paused: "车辆停止了播放，请将车内音频切换为蓝牙", off: "蓝牙已关闭", gone: "蓝牙已重新启动" },
       connect: "连接车载蓝牙", unuse: "不使用", refused: "请停车并退出巡航后重试。",
     },
   };

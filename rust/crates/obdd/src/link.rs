@@ -141,6 +141,11 @@ fn current_settings(info: &str) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+/// Whether the user has the radio on: the switch of the Bluetooth page.
+pub fn radio_is_on(sudo: &Path, stop: &AtomicBool) -> Result<bool, Error> {
+    Ok(elevated(sudo, &["test", "-f", ENABLED], 10.0, Some(stop))?.code == 0)
+}
+
 /// The radio on with BR/EDR, for what talks to a car (car_audio, the web page's search). A resting obdd gives BR/EDR
 /// back itself (rest.rs), so that is waited for; an obdd that was killed cannot, so after `patience` it is switched on
 /// from here, which drops every link of the radio. `sudo` is the program that runs the commands.

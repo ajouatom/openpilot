@@ -93,6 +93,7 @@ fn availability(name: &str) -> RustAvailability {
     let (package, binary) = match name {
         "xiaoge_data" => ("openpilot-xiaoge", "openpilot-xiaoge"),
         "obdd" => ("openpilot-obdd", "openpilot-obdd"),
+        "car_audio" => ("openpilot-car-audio", "openpilot-car-audiod"),
         "carrot_cluster" => ("openpilot-cluster", "openpilot-cluster-autorun"),
         "_pandad" => ("openpilot-pandad", "openpilot-pandad"),
         "beep" => ("openpilot-beepd", "openpilot-beepd"),
@@ -739,6 +740,22 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
             config.tici,
             false,
         ),
+        // The engine sound of the virtual gears on the car's speakers (A2DP). No
+        // source counterpart. Killed, not asked: the manager waits for an asked
+        // process, and BlueZ drops the stream when its socket closes.
+        Descriptor {
+            sigkill: true,
+            ..Descriptor::new(
+                "car_audio",
+                Native {
+                    cwd: ".",
+                    argv: &["openpilot-car-audiod"],
+                },
+                CarSpeaker,
+                config.tici,
+                true,
+            )
+        },
         Descriptor::new(
             "beep",
             Python {
@@ -1023,6 +1040,22 @@ mod tests {
     const LISTEN: (&str, &str) = ("EngineSoundPreview", "3");
 
     #[test]
+    fn car_audio_runs_only_with_a_car_an_output_and_something_to_play() {
+        let entry = device_entry("car_audio", true);
+        assert!(entry.sigkill && entry.restart_if_crash);
+        assert!(!device_entry("car_audio", false).enabled); // no Bluetooth radio on a PC
+        for started in [false, true] {
+            let car_audio = |settings| runs("car_audio", started, settings);
+            assert!(!car_audio(&[]));
+            assert!(car_audio(&[CAR, TO_CAR, ON]) && car_audio(&[CAR, TO_CAR, LISTEN]));
+            assert!(!car_audio(&[TO_CAR, ON, LISTEN]) && !car_audio(&[CAR, ON, LISTEN]));
+            assert!(!car_audio(&[CAR, TO_CAR]));
+            assert!(!car_audio(&[CAR, TO_CAR, ("EngineSoundPreview", "x")]));
+            assert!(!car_audio(&[CAR, ON, ("VirtualShiftOutput", "")]));
+        }
+    }
+
+    #[test]
     fn soundd_also_runs_for_the_listen_button_and_is_otherwise_as_before() {
         for started in [false, true] {
             for view in [false, true] {
@@ -1043,6 +1076,14 @@ mod tests {
                 assert!(with([LISTEN, TO_CAR, none, none, none])); // no car picked
             }
         }
+    }
+
+    #[test]
+    fn the_manager_leaves_obdd_alone_while_the_car_speaker_is_used() {
+        // obdd rests by itself: stopping it would hold up the manager.
+        const DONGLE: (&str, &str) = ("ObdBleDongle", "1");
+        assert!(runs("obdd", true, &[DONGLE, CAR, TO_CAR, ON, LISTEN]));
+        assert!(!runs("obdd", false, &[DONGLE]));
     }
 
     #[test]

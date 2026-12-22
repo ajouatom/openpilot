@@ -2331,6 +2331,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-car-audio"
+version = "0.1.0"
+dependencies = [
+ "dbus",
+ "openpilot-bluetooth",
+ "openpilot-engine-sound",
+ "openpilot-logging",
+ "openpilot-managed-entry",
+ "openpilot-messaging",
+ "openpilot-obdd",
+ "openpilot-params",
+ "openpilot-soundd",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "openpilot-card"
 version = "0.1.0"
 dependencies = [
