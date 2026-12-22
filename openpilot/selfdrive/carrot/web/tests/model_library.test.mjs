@@ -183,7 +183,7 @@ function assertModelCard(editor) {
   assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /one third of each batch/);
+  assert.match(card.children[1].textContent, /manual driving and driver takeovers/);
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 
