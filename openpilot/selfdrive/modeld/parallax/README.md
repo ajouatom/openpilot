@@ -1,6 +1,6 @@
-# Parallax V4.2.5 for Carrot Cruise
+# Parallax V4.2.6 for Carrot Cruise
 
-[Upstream V4.2.5](https://github.com/commaai/openpilot/commit/a99d824bb90015d99c4d56f3c48aa80b2e8188a2) keeps the V4.2.2 training recipe and base weights. The personal training data includes another 82 minutes of driving (9,897 additional rows from the original driver's trip). The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v425_bsd` and `carrot_springbock_noo_v8_px425_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+[Upstream V4.2.6](https://github.com/commaai/openpilot/commit/c252ee6ea07c009c946a58255da1478c08d5c109) keeps the V4.2.5 base weights. The personal training stage adds 116 driver takeovers, mostly on highways, and disables creep labels. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v426_bsd` and `carrot_springbock_noo_v8_px426_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
 
 ## Historical V4.0.4 implementation notes
 

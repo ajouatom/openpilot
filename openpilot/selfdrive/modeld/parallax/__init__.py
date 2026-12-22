@@ -1,3 +1,3 @@
-"""Carrot Jetlink export of Parallax V4.2.5 (commaai/openpilot a99d824bb9)."""
+"""Carrot Jetlink export of Parallax V4.2.6 (commaai/openpilot c252ee6ea0)."""
 
 PARALLAX_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
