@@ -14,6 +14,7 @@ import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
+import { verifySshKeys } from './ssh-keys.mjs';
 import { verifyObd } from './obd.mjs';
 import { verifyRecordings } from './recordings.mjs';
 import { verifyUpload } from './upload.mjs';
@@ -241,6 +242,8 @@ try {
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   const dashcamDir = mkdtempSync(join(dir, 'dashcam-'));
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
+  const sshDir = mkdtempSync(join(dir, 'ssh-'));
+  await verifySshKeys(prepareHost(sshDir), (mode, run) => withHost(mode, run, { directory: sshDir }));
   const obdDir = mkdtempSync(join(dir, 'obd-'));
   await verifyObd(prepareHost(obdDir), (mode, run) => withHost(mode, run, { directory: obdDir }));
   const recordingsDir = mkdtempSync(join(dir, 'recordings-'));

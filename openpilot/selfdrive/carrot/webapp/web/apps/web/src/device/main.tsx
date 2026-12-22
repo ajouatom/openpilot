@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { ConnectionStatus, createPreferences, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
 import { Languages, PlaybackPreferences, UploadPreference } from './preferences';
 import { NavigationDisplay } from './preferences/NavigationDisplay';
+import { SshKeysView } from './ssh';
 import { ObdView } from './obd';
 import { BluetoothView } from './bluetooth';
 import { MapboxView } from './mapbox';
@@ -26,7 +27,7 @@ import { createJobInbox } from './notifications/source';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
 import { auditHref, profilesHref, infoHref, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
-import { currentMenu, gitToolsPath, labels, mapboxHref, navigationDisplayPath, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
+import { currentMenu, gitToolsPath, labels, mapboxHref, sshKeysHref, navigationDisplayPath, parentMenu, submenu, systemGroups, topMenu, visionPath, type Menu } from './menus';
 import { supportsFeature } from '@carrot/protocol';
 import { IconRecord, Spinner } from '@carrot/ui';
 import { createSettingsSource, SettingsView, settingsTitle } from './settings';
@@ -115,6 +116,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const obd = () => route().path === '/system/diagnostics/obd';
   const bluetooth = () => route().path === '/system/diagnostics/bluetooth';
+  const sshKeys = () => route().href === sshKeysHref;
   const mapbox = () => route().href === mapboxHref;
   const navigationDisplay = () => route().path === navigationDisplayPath;
   const needsSettings = () => inSettings() || navigationDisplay();
@@ -287,7 +289,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || !!dashcam() || destination() || obd() || bluetooth() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+            hideConnected={driving() || !!dashcam() || destination() || obd() || bluetooth() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
@@ -301,6 +303,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           }</Show>
           <Show when={bluetooth() && settings.capabilities()}>{features =>
             <BluetoothView locale={locale()} features={features()} />
+          }</Show>
+          <Show when={sshKeys() && settings.capabilities()}>{features =>
+            <SshKeysView locale={locale()} features={features()} />
           }</Show>
           <Show when={mapbox() && settings.capabilities()}>{features =>
             <MapboxView locale={locale()} features={features()} />

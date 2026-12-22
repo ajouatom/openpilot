@@ -14,24 +14,11 @@ pub(super) use search::search;
 
 #[cfg(unix)]
 mod transport {
-    use std::time::Duration;
+    pub(super) use super::super::https_config as config;
     use ureq::{
-        Agent, Body, Error,
-        config::ConfigBuilder,
+        Body, Error,
         http::{Response, StatusCode},
-        typestate::AgentScope,
     };
-
-    pub(super) fn config(user_agent: &'static str) -> ConfigBuilder<AgentScope> {
-        Agent::config_builder()
-            .user_agent(user_agent)
-            .https_only(true)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(3)))
-            .timeout_global(Some(Duration::from_secs(8)))
-    }
 
     pub(super) enum Failure {
         Rejected,

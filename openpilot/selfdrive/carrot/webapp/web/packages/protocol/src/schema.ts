@@ -1002,6 +1002,38 @@ export interface paths {
         patch: operations["update_setting"];
         trace?: never;
     };
+    "/api/v1/ssh-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_ssh_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["change_ssh_keys"];
+        trace?: never;
+    };
+    "/api/v1/ssh-keys/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_ssh_keys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -2275,6 +2307,43 @@ export interface components {
              * @description Device levels for display. Browser playback has its own gain.
              */
             volume: number;
+        };
+        SshFingerprint: {
+            fingerprint: string;
+            kind: string;
+        };
+        SshKeyChange: {
+            /** @enum {string} */
+            action: "save";
+            digest: string;
+            expected: string;
+            username: string;
+        } | {
+            /** @enum {string} */
+            action: "remove";
+            expected: string;
+        };
+        SshKeyLookup: {
+            username: string;
+        };
+        SshKeyPreview: {
+            /** @description Identifies the exact account and canonical public keys shown for confirmation. */
+            digest: string;
+            fingerprints: components["schemas"]["SshFingerprint"][];
+            key_count: number;
+            username: string;
+        };
+        SshKeyStatus: {
+            configured: boolean;
+            fingerprints: components["schemas"]["SshFingerprint"][];
+            key_count: number;
+            revision: string;
+            /**
+             * Format: int64
+             * @description Modification time of the actual key file, in Unix milliseconds.
+             */
+            updated_at: number | null;
+            username: string;
         };
         StateSample: {
             /** Format: int64 */
@@ -4969,6 +5038,101 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_ssh_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account and public key fingerprints from this device */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    change_ssh_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshKeyChange"];
+            };
+        };
+        responses: {
+            /** @description Key status after a confirmed import or removal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyStatus"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    preview_ssh_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshKeyLookup"];
+            };
+        };
+        responses: {
+            /** @description Review the GitHub account and public key set without writing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshKeyPreview"];
                 };
             };
             /** @description Request failed */

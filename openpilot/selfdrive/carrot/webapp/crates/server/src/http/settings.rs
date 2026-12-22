@@ -16,6 +16,8 @@ mod recording;
 pub(super) use recording::*;
 mod sound;
 pub(super) use sound::*;
+mod ssh;
+pub(super) use ssh::*;
 mod stock;
 mod vehicle;
 pub(super) use stock::*;
@@ -71,6 +73,8 @@ pub struct SettingsRoot {
     writers: BTreeSet<Writer>,
     navigation: Option<PathBuf>,
     sound: Option<(PathBuf, bool)>,
+    #[cfg(unix)]
+    ssh: Option<ssh::Lookup>,
 }
 
 impl SettingsRoot {
@@ -81,6 +85,8 @@ impl SettingsRoot {
             writers: BTreeSet::new(),
             navigation: None,
             sound: None,
+            #[cfg(unix)]
+            ssh: None,
         }
     }
 
@@ -256,6 +262,11 @@ impl SettingsSource {
             DESTINATION | DESTINATION_SEARCH | NAVIGATION_PREVIEW => {
                 self.writer(Writer::Destination).is_some()
             }
+            SSH_KEYS if operation == stringify!(read_ssh_keys) => cfg!(unix) && self.root.is_some(),
+            #[cfg(unix)]
+            SSH_KEYS | SSH_PREVIEW => self.root.as_ref().is_some_and(|root| root.ssh.is_some()),
+            #[cfg(not(unix))]
+            SSH_KEYS | SSH_PREVIEW => false,
             MAPBOX_TOKENS if operation == stringify!(read_mapbox) => {
                 cfg!(unix) && self.root.is_some()
             }
@@ -574,6 +585,21 @@ impl IntoResponse for Png {
 #[cfg(not(unix))]
 fn unsupported(id: RequestId, _input: impl Sized) -> Response {
     failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+}
+
+#[cfg(unix)]
+fn https_config(
+    user_agent: &'static str,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    use std::time::Duration;
+    ureq::Agent::config_builder()
+        .user_agent(user_agent)
+        .https_only(true)
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(8)))
 }
 
 #[cfg(unix)]

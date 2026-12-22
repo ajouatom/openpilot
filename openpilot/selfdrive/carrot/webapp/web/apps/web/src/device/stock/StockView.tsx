@@ -1,9 +1,10 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { Capabilities, StockNetwork } from '@carrot/protocol';
-import { Button, Spinner, SelectField } from '@carrot/ui';
+import { Button, IconChevronRight, Spinner, SelectField } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { deviceGroups } from '@/shared/lib/stock-copy';
 import { PreferenceRow as Row } from '@/shared/ui/preference-row';
+import { labels as menus, sshKeysHref } from '../menus';
 import { labels, type Labels } from './labels';
 import { createStockSource } from './source';
 import { StockControls } from './StockControls';
@@ -93,6 +94,16 @@ export function StockView(props: {
             <>
               <Show when={group() === 'device'}><Info keys={identity} data={data().identity} t={t()} /></Show>
               <Show when={group() === 'software'}><Info keys={software} data={data().software} t={t()} /></Show>
+              <Show when={group() === 'developer'}>
+                <li>
+                  <a class="system-row system-row--link" href={sshKeysHref}>
+                    <span class="system-row__copy">
+                      <strong class="system-row__title">{menus[props.locale].sshKeys}</strong>
+                    </span>
+                    <IconChevronRight class="cw-icon cw-icon--sm" aria-hidden="true" />
+                  </a>
+                </li>
+              </Show>
               <Show keyed when={editableGroup()}>{id =>
                 <StockControls group={id} controls={data().controls} t={t()} busy={source.busy()} save={source.save} />
               }</Show>

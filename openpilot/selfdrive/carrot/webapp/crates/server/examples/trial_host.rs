@@ -47,6 +47,20 @@ async fn main() -> std::io::Result<()> {
             .with_intro()
             .with_stock()
             .with_mapbox()
+            .with_ssh_lookup({
+                // This example has no route to GitHub. Usernames are validated before lookup.
+                let fixtures = root.join("github");
+                move |name| {
+                    std::fs::read(fixtures.join(format!("{name}.keys"))).map_err(|error| {
+                        use axum::http::StatusCode;
+                        match error.kind() {
+                            io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+                            io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+                            _ => StatusCode::BAD_GATEWAY,
+                        }
+                    })
+                }
+            })
             .with_sound(root.join("assets"), false)
             .with_recording()
             .with_vehicle(),

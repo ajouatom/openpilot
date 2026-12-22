@@ -75,6 +75,7 @@ async function exercise(cwd, port, signal) {
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',
       'read_destination', 'save_destination', 'search_destination', 'navigation_preview',
+      'read_ssh_keys', 'preview_ssh_keys', 'change_ssh_keys',
       'read_mapbox', 'save_mapbox', 'check_mapbox',
       'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
       'update_setting', 'update_setting_unit',
@@ -98,6 +99,7 @@ async function exercise(cwd, port, signal) {
     assert.equal((await request('/api/v1/navi/status')).status, 503);
     assert.equal((await request('/api/v1/bluetooth')).status, 503);
     assert.equal((await request('/api/v1/obd')).status, 503);
+    assert.equal((await request('/api/v1/ssh-keys')).status, 503);
     const snapshot = await request('/api/v1/settings/snapshot');
     assert.equal(snapshot.status, 200);
     assert.equal(snapshot.headers.get('cache-control'), 'no-store');

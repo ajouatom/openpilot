@@ -15,6 +15,7 @@ pub mod preferences;
 pub mod profiles;
 pub mod settings;
 pub mod sound;
+pub mod ssh;
 pub mod stock;
 pub mod stream;
 pub mod system;

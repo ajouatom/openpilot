@@ -226,6 +226,11 @@ test('localized stock search, info and navigation resolve to the intended menu',
     assert.equal(route.href, href);
     assert.equal(parentMenu(currentMenu(route)).href, '/system');
   }
+  const ssh = '/system/diagnostics?focus=ssh-keys';
+  for (const query of ['SSH 키 관리', 'SSH keys', '管理 SSH 密钥', 'GitHub']) {
+    assert.ok(searchMenus(query).some(item => item.href === ssh));
+  }
+  assert.equal(parentMenu(currentMenu(open(ssh).initial)).href, '/system/diagnostics');
   assert.equal(searchMenus('기기 정보')[0].href, '/system?panel=info');
   assert.equal(searchMenus('프로필')[0].href, '/settings?profiles=1');
   const system = open('/navigation?from=system');

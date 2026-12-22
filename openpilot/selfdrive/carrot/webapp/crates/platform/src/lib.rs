@@ -23,7 +23,7 @@ pub use params::{
     BRIGHTNESS_KEY, Brightness, MapboxKey, MapboxStatus, Params, SettingsBatch, SettingsWriter,
     VehicleContext, WriteError,
 };
-pub use params::{Destination, DestinationSnapshot, StockControl, TrainingGuide};
+pub use params::{Destination, DestinationSnapshot, SshKeys, StockControl, TrainingGuide};
 pub use state::{StateFile, StateFiles, lock_exclusive};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 

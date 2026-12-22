@@ -2985,6 +2985,108 @@
         }
       }
     },
+    "/api/v1/ssh-keys": {
+      "get": {
+        "tags": [],
+        "operationId": "read_ssh_keys",
+        "responses": {
+          "200": {
+            "description": "Account and public key fingerprints from this device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "change_ssh_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshKeyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Key status after a confirmed import or removal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ssh-keys/preview": {
+      "post": {
+        "tags": [],
+        "operationId": "preview_ssh_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshKeyLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Review the GitHub account and public key set without writing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshKeyPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream": {
       "get": {
         "tags": [],
@@ -7537,6 +7639,150 @@
             "type": "number",
             "format": "double",
             "description": "Device levels for display. Browser playback has its own gain."
+          }
+        }
+      },
+      "SshFingerprint": {
+        "type": "object",
+        "required": [
+          "kind",
+          "fingerprint"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "SshKeyChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "username",
+              "digest",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "save"
+                ]
+              },
+              "digest": {
+                "type": "string"
+              },
+              "expected": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "remove"
+                ]
+              },
+              "expected": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "SshKeyLookup": {
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SshKeyPreview": {
+        "type": "object",
+        "required": [
+          "username",
+          "key_count",
+          "fingerprints",
+          "digest"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "Identifies the exact account and canonical public keys shown for confirmation."
+          },
+          "fingerprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshFingerprint"
+            }
+          },
+          "key_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "SshKeyStatus": {
+        "type": "object",
+        "required": [
+          "username",
+          "configured",
+          "key_count",
+          "fingerprints",
+          "updated_at",
+          "revision"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "fingerprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshFingerprint"
+            }
+          },
+          "key_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Modification time of the actual key file, in Unix milliseconds.",
+            "minimum": 0
+          },
+          "username": {
+            "type": "string"
           }
         }
       },

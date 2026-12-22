@@ -16,6 +16,8 @@ pub(crate) mod popular;
 #[cfg(unix)]
 pub(crate) mod profiles;
 #[cfg(unix)]
+pub(crate) mod ssh;
+#[cfg(unix)]
 pub(crate) mod vehicle;
 
 use carrot_protocol::settings::*;

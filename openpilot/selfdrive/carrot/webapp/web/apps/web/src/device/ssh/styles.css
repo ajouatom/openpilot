@@ -1,0 +1,40 @@
+@layer cw.patterns {
+  .device-ssh {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-ssh .app-prefs-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-ssh .app-prefs-group__actions {
+    gap: var(--cw-space-2);
+  }
+
+  .device-ssh .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .ssh-fingerprints {
+    display: grid;
+    gap: var(--cw-space-2);
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .ssh-fingerprints li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-1);
+    padding-block-start: var(--cw-space-2);
+    border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  .ssh-fingerprints code {
+    font-size: var(--cw-text-size-sm);
+    user-select: text;
+  }
+}
