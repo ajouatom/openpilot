@@ -1,0 +1,800 @@
+//! The whole Hyundai port on an Ioniq 5 PE behind a camera SCC: synthetic CAN and
+//! carControl in, the cruise messages it really sends out.
+use super::super::super::{
+    wire::{values, CanWriter, Values},
+    Hyundai, ParamsInput, Setup,
+};
+use super::super::engine;
+use openpilot_can::{Frame, Packet};
+use openpilot_cereal::{
+    car_capnp::{
+        car_control::{self, actuators::LongControlState, h_u_d_control::VisualAlert},
+        car_state::{self, button_event::Type},
+    },
+    log_capnp::event,
+};
+use openpilot_messaging::state::{Options, State as Subscriptions};
+use openpilot_params::Params;
+
+/// SCC_CONTROL on the car's bus.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Scc {
+    mode: u8,
+    /// The larger of aReqRaw and aReqValue.
+    accel: f64,
+    stop: bool,
+}
+
+struct Rig {
+    hyundai: Hyundai,
+    writer: CanWriter,
+    settings: Params,
+    _root: tempfile::TempDir,
+    now: u64,
+    cycle: u32,
+    /// The wheel's own counter runs 0 to 14.
+    counter: u32,
+    paddles: [bool; 2],
+    /// Pressed by another node: a second frame with the counter of the wheel's.
+    other: [bool; 2],
+    enabled: bool,
+    gas: f64,
+    brake: bool,
+    kph: f64,
+    gear: f64,
+    /// What controlsd asks for while the foot is off, and the planner's target.
+    accel: f64,
+    target: f64,
+    parallax: bool,
+    stopping: bool,
+    fcw: bool,
+    /// d_rel and v_rel of leadOne and leadTwo. None: radarState has stopped.
+    leads: Option<[Option<(f32, f32)>; 2]>,
+    radar: Subscriptions,
+    scc: Vec<Scc>,
+    buttons: Vec<Type>,
+    /// virtualGear, virtualRpm and virtualShiftTrial of every cycle.
+    shown: Vec<(u8, f32, u8)>,
+    pause: Vec<bool>,
+}
+
+const UP: [bool; 2] = [false, true];
+const DOWN: [bool; 2] = [true, false];
+const BOTH: [bool; 2] = [true, true];
+
+impl Rig {
+    /// Driving at 60 km/h in D, openpilot engaged at will, nothing pressed.
+    fn new(setting: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Params::open(root.path(), "d").unwrap();
+        let settings = open();
+        for (key, value) in [
+            ("HyundaiCameraSCC", "2"),
+            ("ControlsReady", "1"),
+            ("AutoEngage", "2"), // cruise main on
+            ("CarrotCruiseDecel", "-1"),
+            ("CarrotCruiseAtcDecel", "80"),
+            ("VirtualShiftTest", setting),
+        ] {
+            settings.put(key, value.as_bytes()).unwrap();
+        }
+        let fingerprints = vec![
+            (
+                0,
+                vec![
+                    (0x35, 32),
+                    (0x60, 32),
+                    (0xa0, 24),
+                    (0xea, 24),
+                    (0x175, 24),
+                    (0x1aa, 16),
+                    (0x1cf, 8),
+                    (0x2e0, 32),
+                ],
+            ),
+            (2, vec![(0x12a, 16), (0xcb, 24), (0x1a0, 32), (0x1e0, 16)]),
+        ];
+        let params = Hyundai::parameters(ParamsInput {
+            candidate: "HYUNDAI_IONIQ_5_PE",
+            fingerprints: &fingerprints,
+            firmware: &[],
+            alpha_long: true,
+            is_release: false,
+            settings: &settings,
+        })
+        .unwrap();
+        let dbc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc");
+        let hyundai = Hyundai::new(Setup {
+            params_bytes: &capnp::serialize::write_message_to_words(&params),
+            dbc_root: &dbc,
+            settings: open(),
+            fingerprints: &fingerprints,
+            now_ns: 1_000_000_000,
+        })
+        .unwrap();
+        assert!(hyundai.state.config.longitudinal);
+        let mut rig = Self {
+            hyundai,
+            writer: CanWriter::new(&dbc.join("hyundai_canfd_generated.dbc")).unwrap(),
+            settings,
+            _root: root,
+            now: 1_000_000_000,
+            cycle: 0,
+            counter: 0,
+            paddles: [false; 2],
+            other: [false; 2],
+            enabled: false,
+            gas: 0.,
+            brake: false,
+            kph: 60.,
+            gear: 5.,
+            accel: 0.,
+            target: 0.,
+            parallax: false,
+            stopping: false,
+            fcw: false,
+            leads: Some([None; 2]),
+            radar: Subscriptions::new(&["radarState"], Options::default()).unwrap(),
+            scc: Vec::new(),
+            buttons: Vec::new(),
+            shown: Vec::new(),
+            pause: Vec::new(),
+        };
+        rig.run(400);
+        rig
+    }
+
+    /// Engaged and in the engine mode, in fourth gear.
+    fn driving() -> Self {
+        let mut car = Self::new("1");
+        car.enabled = true;
+        car.press(BOTH);
+        assert_eq!(car.shown.last().unwrap().0, 4);
+        car
+    }
+
+    fn frame(&mut self, name: &str, bus: u8, signals: &[(&str, f64)]) -> Frame {
+        let mut data: Values = values(signals);
+        data.entry("COUNTER".into())
+            .or_insert_with(|| f64::from(self.cycle % 256));
+        self.writer.frame(name, bus, &data, None).unwrap()
+    }
+
+    fn radar_state(&mut self) {
+        let Some(leads) = self.leads else {
+            return;
+        };
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder<'_>>();
+        event.set_valid(true);
+        event.set_log_mono_time(self.now);
+        let mut radar = event.init_radar_state();
+        for (index, lead) in leads.into_iter().enumerate() {
+            let mut out = if index == 0 {
+                radar.reborrow().init_lead_one()
+            } else {
+                radar.reborrow().init_lead_two()
+            };
+            if let Some((d_rel, v_rel)) = lead {
+                out.set_status(true);
+                out.set_d_rel(d_rel);
+                out.set_v_rel(v_rel);
+            }
+        }
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        self.radar.update(self.now as f64 * 1e-9, &[bytes]).unwrap();
+    }
+
+    fn cycle(&mut self) {
+        self.cycle += 1;
+        self.now += 10_000_000;
+        let speed = self.kph;
+        let mut frames = Vec::new();
+        for (name, bus, signals) in [
+            (
+                "ACCELERATOR",
+                0,
+                vec![("ACCELERATOR_PEDAL", self.gas * 255.), ("GEAR", self.gear)],
+            ),
+            (
+                "WHEEL_SPEEDS",
+                0,
+                vec![
+                    ("WHEEL_SPEED_1", speed),
+                    ("WHEEL_SPEED_2", speed),
+                    ("WHEEL_SPEED_3", speed),
+                    ("WHEEL_SPEED_4", speed),
+                ],
+            ),
+            (
+                "TCS",
+                0,
+                vec![("DriverBraking", f64::from(u8::from(self.brake)))],
+            ),
+            ("ESP_STATUS", 0, vec![]),
+            ("MDPS", 0, vec![]),
+            ("CRUISE_BUTTONS_ALT", 0, vec![("CLU_SPEED", speed)]),
+            ("BLINKERS", 0, vec![]),
+            ("MANUAL_SPEED_LIMIT_ASSIST", 0, vec![]),
+            ("SCC_CONTROL", 2, vec![("MainMode_ACC", 1.)]),
+            ("LFA_ALT", 2, vec![]),
+            ("LFA", 2, vec![]),
+            ("LFAHDA_CLUSTER", 2, vec![]),
+        ] {
+            frames.push(self.frame(name, bus, &signals));
+        }
+        if self.cycle.is_multiple_of(2) {
+            self.counter = (self.counter + 1) % 15;
+            let other = Some(self.other).filter(|other| *other != [false; 2]);
+            for paddles in [Some(self.paddles), other].into_iter().flatten() {
+                let [left, right] = paddles.map(|down| f64::from(u8::from(down)));
+                frames.push(self.frame(
+                    "CRUISE_BUTTONS",
+                    0,
+                    &[
+                        ("COUNTER", f64::from(self.counter)),
+                        ("LEFT_PADDLE", left),
+                        ("RIGHT_PADDLE", right),
+                    ],
+                ));
+            }
+        }
+        if self.cycle.is_multiple_of(5) {
+            self.radar_state();
+        }
+        // carControl answers the carState of the last cycle.
+        let before = self
+            .hyundai
+            .state
+            .out
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let foot = before.get_gas_pressed();
+        let active = self.enabled && !foot && !before.get_paddle_pause();
+        let packets = [Packet {
+            mono_time: self.now,
+            frames,
+        }];
+        let state = self.hyundai.update(&packets, self.now).unwrap();
+        let cs = state.get_root_as_reader::<car_state::Reader<'_>>().unwrap();
+        assert!(cs.get_can_valid() || self.cycle < 400);
+        for event in cs.get_button_events().unwrap() {
+            if event.get_pressed() {
+                self.buttons.push(event.get_type().unwrap());
+            }
+        }
+        self.shown.push((
+            cs.get_virtual_gear(),
+            cs.get_virtual_rpm(),
+            cs.get_virtual_shift_trial(),
+        ));
+        self.pause.push(cs.get_paddle_pause());
+        let mut control = capnp::message::Builder::new_default();
+        let mut cc = control.init_root::<car_control::Builder<'_>>();
+        cc.set_enabled(self.enabled);
+        cc.set_lat_active(true);
+        cc.set_long_active(self.enabled && !foot);
+        cc.reborrow()
+            .init_cruise_control()
+            .set_override(self.enabled && foot);
+        let mut hud = cc.reborrow().init_hud_control();
+        hud.set_visual_alert(if self.fcw {
+            VisualAlert::Fcw
+        } else {
+            VisualAlert::None
+        });
+        let mut actuators = cc.init_actuators();
+        actuators.set_a_target(self.target as f32);
+        actuators.set_parallax_active(self.parallax);
+        actuators.set_accel(if active { self.accel as f32 } else { 0. });
+        actuators.set_long_control_state(match (active, self.stopping) {
+            (false, _) => LongControlState::Off,
+            (_, true) => LongControlState::Stopping,
+            _ => LongControlState::Pid,
+        });
+        let radar = self.radar.topic("radarState").unwrap();
+        let leads = match radar.event().unwrap().which().unwrap() {
+            event::Which::RadarState(leads) if radar.valid && radar.alive => Some(leads.unwrap()),
+            _ => None,
+        };
+        let output = self
+            .hyundai
+            .apply(super::super::super::ApplyInput {
+                control: control.get_root_as_reader().unwrap(),
+                now_ns: self.now + 1_000_000,
+                subscribers: Some(&self.radar),
+                initialized: true,
+                lateral_ready: true,
+                impact_reboot: false,
+                vision: None,
+                monotonic_ns: self.now + 1_000_000,
+                model: None,
+                radar: leads,
+            })
+            .unwrap();
+        for frame in &output.can {
+            assert_ne!(
+                (frame.address, frame.bus),
+                (0x1cf, 0),
+                "openpilot never presses the paddles"
+            );
+            if (frame.address, frame.bus) == (0x1a0, 0) {
+                let read = |name: &str| {
+                    let message = self.writer.packer.dbc.message("SCC_CONTROL").unwrap();
+                    let signal = message.signals.iter().find(|s| s.name == name).unwrap();
+                    signal.physical(&signal.raw(&frame.data).unwrap()).unwrap()
+                };
+                self.scc.push(Scc {
+                    mode: read("ACCMode") as u8,
+                    accel: read("aReqValue").max(read("aReqRaw")),
+                    stop: read("StopReq") == 1.,
+                });
+            }
+        }
+    }
+
+    fn run(&mut self, cycles: u32) {
+        for _ in 0..cycles {
+            self.cycle();
+        }
+    }
+
+    /// Only what follows counts.
+    fn clear(&mut self) {
+        self.scc.clear();
+        self.buttons.clear();
+        self.shown.clear();
+        self.pause.clear();
+    }
+
+    /// Paddles down for 0.1 s, and 1.4 s more.
+    fn press(&mut self, paddles: [bool; 2]) {
+        self.paddles = paddles;
+        self.run(10);
+        self.paddles = [false; 2];
+        self.run(140);
+    }
+
+    /// Runs of the same ACCMode and acceleration: (mode, accel, frames).
+    fn runs(&self) -> Vec<(u8, f64, usize)> {
+        let mut out: Vec<(u8, f64, usize)> = Vec::new();
+        for scc in &self.scc {
+            match out.last_mut() {
+                Some(last) if last.0 == scc.mode && (last.1 - scc.accel).abs() < 0.006 => {
+                    last.2 += 1;
+                }
+                _ => out.push((scc.mode, scc.accel, 1)),
+            }
+        }
+        out
+    }
+
+    fn modes(&self) -> Vec<u8> {
+        let mut modes: Vec<_> = self.scc.iter().map(|scc| scc.mode).collect();
+        modes.dedup();
+        modes
+    }
+
+    fn letter(&self) -> u8 {
+        self.shown.last().unwrap().2
+    }
+
+    fn last(&self) -> Scc {
+        *self.scc.last().unwrap()
+    }
+}
+
+/// What the DBC's 0.01 m/s2 make of an acceleration.
+fn sent(accel: f64, expected: f64) -> bool {
+    (accel - expected).abs() < 0.0101
+}
+
+#[test]
+fn with_the_setting_off_the_paddles_do_what_they_always_did() {
+    let mut car = Rig::new("0");
+    car.enabled = true;
+    car.accel = 0.8;
+    car.run(50);
+    car.clear();
+    for paddles in [BOTH, UP, DOWN] {
+        car.press(paddles);
+    }
+    assert!(car.shown.iter().all(|shown| *shown == (0, 0., 0)));
+    assert_eq!(
+        car.buttons,
+        [Type::PaddleLeft, Type::PaddleRight, Type::PaddleLeft],
+        "both together count as the left one"
+    );
+    assert_eq!(car.modes(), [1, 0, 1, 0, 1, 0, 1]);
+    assert!(sent(car.last().accel, 0.8), "the planner may push");
+}
+
+#[test]
+fn foot_off_it_slows_with_the_engine_and_never_pushes() {
+    for parallax in [false, true] {
+        let mut car = Rig::driving();
+        car.parallax = parallax;
+        for (gear, paddles) in [(4, None), (3, Some(DOWN)), (2, Some(DOWN)), (3, Some(UP))] {
+            if let Some(paddles) = paddles {
+                car.press(paddles);
+            }
+            let brake = -engine::brake(60., gear);
+            for (accel, expected) in [(1.5, brake), (0., brake), (brake - 1., brake - 1.)] {
+                car.accel = accel;
+                car.run(100);
+                car.clear();
+                car.run(20);
+                assert_eq!(car.modes(), [1]);
+                let sent_accel = car.last().accel;
+                assert!(sent(sent_accel, expected), "{gear} {accel}: {sent_accel}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lifting_the_foot_starts_no_push_and_brakes_within_a_quarter_second() {
+    let mut car = Rig::driving();
+    car.accel = 1.5;
+    // Speeding up on the pedal, so that aEgo is well above zero.
+    car.gas = 0.3;
+    for _ in 0..200 {
+        car.kph += 0.05;
+        car.cycle();
+    }
+    assert_eq!(car.last().mode, 2);
+    car.gas = 0.;
+    car.clear();
+    car.run(25);
+    assert!(car.scc.iter().all(|scc| scc.accel <= 0.), "{:?}", car.scc);
+    assert!(sent(car.last().accel, -engine::brake(car.kph, 4)));
+}
+
+#[test]
+fn a_shift_opens_the_scc_gap_and_a_refused_one_does_not() {
+    let mut car = Rig::driving();
+    for (paddles, gear) in [(UP, 5), (DOWN, 4), (DOWN, 3), (DOWN, 2)] {
+        car.clear();
+        car.press(paddles);
+        assert_eq!(car.shown.last().unwrap().0, gear);
+        assert_eq!(car.letter(), 0, "no trial with the foot off");
+        let runs = car.runs();
+        let gap = runs.iter().find(|run| run.0 == 0).unwrap();
+        assert!((18..=21).contains(&gap.2), "0.1 s held + 0.3 s: {runs:?}");
+        assert!(sent(car.last().accel, -engine::brake(60., gear)));
+        assert_eq!(car.modes().last(), Some(&1));
+        assert!(car.pause.iter().any(|pause| *pause));
+    }
+    car.clear();
+    car.press(DOWN);
+    assert_eq!(car.shown.last().unwrap().0, 2, "7078 rpm in first");
+    assert_eq!(car.modes(), [1]);
+    assert!(car.pause.iter().all(|pause| !pause));
+    // The other node's press, right behind the wheel's frames: no shift, but the
+    // gap it has always opened (route 4d, seg 8).
+    car.clear();
+    car.other = UP;
+    car.run(4);
+    car.other = [false; 2];
+    car.run(100);
+    assert_eq!(car.shown.last().unwrap().0, 2);
+    assert_eq!(car.modes(), [1, 0, 1]);
+}
+
+#[test]
+fn the_gear_changes_at_once_and_the_revs_glide_when_the_car_answers() {
+    let mut car = Rig::driving();
+    let revs = |gear| engine::rpm(60., gear, 0.) as f32;
+    car.clear();
+    car.press(DOWN);
+    let press = car.shown.iter().position(|shown| shown.0 == 3).unwrap();
+    let rpm: Vec<_> = car.shown[press..].iter().map(|shown| shown.1).collect();
+    assert!(
+        rpm[..20].iter().all(|rpm| (rpm - revs(4)).abs() < 1.),
+        "0.2 s"
+    );
+    assert!((rpm[28] - (revs(3) + revs(4)) / 2.).abs() < 30., "half-way");
+    assert!(rpm[38..].iter().all(|rpm| (rpm - revs(3)).abs() < 1.));
+    assert!(rpm.windows(2).all(|two| two[1] >= two[0]));
+    // Two quick ones, the second in the middle of the first: no jump.
+    car.clear();
+    for _ in 0..2 {
+        car.paddles = UP;
+        car.run(6);
+        car.paddles = [false; 2];
+        car.run(22);
+    }
+    car.run(60);
+    assert_eq!(car.shown.last().unwrap().0, 5);
+    assert!((car.shown.last().unwrap().1 - revs(5)).abs() < 1.);
+    let jump = car.shown.windows(2).map(|two| (two[1].1 - two[0].1).abs());
+    assert!(jump.fold(0., f32::max) < 60.);
+}
+
+#[test]
+fn upshifts_with_the_gas_down_take_turns() {
+    let mut car = Rig::driving();
+    car.press(DOWN);
+    car.press(DOWN);
+    car.gas = 0.3;
+    // A steady 1.1 m/s2, which is what trial B has to ask for.
+    car.target = 1.1;
+    let rise = |car: &mut Rig, cycles: u32| {
+        for _ in 0..cycles {
+            car.kph += 1.1 * 3.6 * 0.01;
+            car.cycle();
+        }
+    };
+    car.kph = 40.;
+    rise(&mut car, 150);
+    assert_eq!(
+        car.last(),
+        Scc {
+            mode: 2,
+            accel: 0.,
+            stop: false
+        }
+    );
+    for (letter, gear, expected) in [
+        (1, 3, &[(2, 0.), (0, 0.), (2, 0.)][..]),
+        (2, 4, &[(2, 0.), (0, 0.), (1, 1.1), (2, 0.)][..]),
+        (3, 5, &[(2, 0.), (1, -1.5), (2, 0.)][..]),
+        (1, 6, &[(2, 0.), (0, 0.), (2, 0.)][..]),
+    ] {
+        car.clear();
+        rise(&mut car, 2);
+        car.paddles = UP;
+        rise(&mut car, 10);
+        car.paddles = [false; 2];
+        assert_eq!((car.shown.last().unwrap().0, car.letter()), (gear, letter));
+        rise(&mut car, 183);
+        assert_eq!(car.letter(), letter);
+        let runs = car.runs();
+        let shape: Vec<_> = runs.iter().map(|run| run.0).collect();
+        let want: Vec<_> = expected.iter().map(|run| run.0).collect();
+        assert_eq!(shape, want, "{runs:?}");
+        for (run, want) in runs.iter().zip(expected) {
+            assert!((run.1 - want.1).abs() < 0.08, "{runs:?}");
+            match run.0 {
+                1 if want.1 > 0. => assert!((19..=21).contains(&run.2), "0.4 s: {runs:?}"),
+                1 => assert!((14..=16).contains(&run.2), "0.3 s: {runs:?}"),
+                _ => {}
+            }
+        }
+        rise(&mut car, 20);
+        assert_eq!(car.letter(), 0);
+    }
+}
+
+/// Fourth gear, 30% gas, the next upshift is trial B and has begun to push.
+fn pushing() -> Rig {
+    let mut car = Rig::driving();
+    car.press(DOWN);
+    car.gas = 0.3;
+    car.target = 0.5;
+    car.run(20);
+    car.press(UP);
+    car.run(100);
+    car.clear();
+    car.paddles = UP;
+    car.run(10);
+    car.paddles = [false; 2];
+    while car.scc.last().is_none_or(|scc| scc.mode != 1) {
+        car.cycle();
+        assert!(car.scc.len() < 60);
+    }
+    car.run(6);
+    assert!(
+        sent(car.last().accel, 0.3),
+        "at a steady speed the least push"
+    );
+    car.clear();
+    car
+}
+
+#[test]
+fn the_push_is_gone_in_the_very_cycle_in_which_a_limit_breaks() {
+    type Change = fn(&mut Rig);
+    let limits: [(&str, Change); 9] = [
+        ("foot off", |car| car.gas = 0.),
+        ("brake", |car| car.brake = true),
+        ("both feet", |car| (car.gas, car.brake) = (0., true)),
+        ("less gas", |car| car.gas = 0.24),
+        ("cruise off", |car| car.enabled = false),
+        ("fcw", |car| car.fcw = true),
+        ("out of D", |car| car.gear = 6.),
+        ("above 100", |car| car.kph = 130.),
+        ("near lead", |car| {
+            car.leads = Some([None, Some((15., 0.))]);
+            car.radar_state();
+        }),
+    ];
+    for (name, change) in limits {
+        let mut car = pushing();
+        change(&mut car);
+        // The speed is filtered, everything else counts at once.
+        let late = usize::from(name == "above 100") * 20;
+        car.run(60);
+        let pushes: Vec<_> = car.scc.iter().map(|scc| scc.accel > 0.).collect();
+        assert!(!pushes[late..].contains(&true), "{name}: {:?}", car.scc);
+    }
+}
+
+#[test]
+fn without_a_fresh_radar_state_b_ends_like_a() {
+    for (leads, pushes) in [
+        (Some([None; 2]), true),
+        (Some([Some((60., -5.)), None]), true),
+        (Some([Some((60., -20.)), None]), false), // 3 s to contact
+        (Some([None, Some((12., 2.))]), false),   // less than a second away
+        (None, false),                            // radarState stopped
+    ] {
+        let mut car = Rig::driving();
+        car.press(DOWN);
+        car.gas = 0.3;
+        car.target = 0.5;
+        car.run(20);
+        car.press(UP);
+        car.leads = leads;
+        car.run(100);
+        car.clear();
+        car.press(UP);
+        let expected: &[u8] = if pushes { &[2, 0, 1, 2] } else { &[2, 0, 2] };
+        assert_eq!(car.modes(), expected, "{leads:?}");
+        assert_eq!(
+            car.letter(),
+            if pushes { 2 } else { 1 },
+            "the screen says A"
+        );
+    }
+}
+
+#[test]
+fn the_redline_switches_scc_off_until_the_revs_are_down() {
+    let mut car = Rig::driving();
+    car.press(DOWN);
+    car.press(DOWN);
+    car.gas = 0.4;
+    let mode_at = |car: &mut Rig, kph: f64| {
+        car.kph = kph;
+        car.run(150);
+        car.last().mode
+    };
+    // Second gear: 6700 rpm at 93.3 km/h, 6500 at 90.5.
+    assert_eq!(mode_at(&mut car, 92.), 2);
+    assert_eq!(mode_at(&mut car, 94.5), 0);
+    assert_eq!(mode_at(&mut car, 92.), 0);
+    assert_eq!(mode_at(&mut car, 89.5), 2);
+    // The foot off: the engine brakes, with SCC on at once.
+    assert_eq!(mode_at(&mut car, 94.5), 0);
+    car.gas = 0.;
+    car.clear();
+    car.run(100);
+    assert!(!car.modes().contains(&0));
+    assert!(car.scc.iter().all(|scc| scc.accel <= 0.));
+    assert_eq!(car.last().mode, 1);
+    assert!(sent(car.last().accel, -engine::brake(94.5, 2)));
+    // Shifting up ends it too. A, then B, then C: none of them overlaps with it.
+    for letter in [1, 2, 3] {
+        car.gas = 0.4;
+        assert_eq!(mode_at(&mut car, 94.5), 0);
+        car.clear();
+        car.press(UP);
+        assert_eq!(car.letter(), letter);
+        let modes: &[u8] = match letter {
+            1 => &[0, 2],
+            2 => &[0, 1, 2],
+            _ => &[0, 1, 2],
+        };
+        assert_eq!(car.modes(), modes, "{letter}");
+        car.gas = 0.;
+        car.kph = 80.;
+        car.run(150);
+        car.press(DOWN);
+    }
+}
+
+#[test]
+fn without_the_cruise_there_is_only_the_screen() {
+    let mut car = Rig::new("1");
+    car.clear();
+    car.press(BOTH);
+    car.press(UP);
+    car.gas = 0.4;
+    car.press(DOWN);
+    car.press(UP);
+    assert_eq!(car.shown.last().unwrap().0, 5);
+    assert_eq!(car.modes(), [0]);
+    assert!(car.shown.iter().all(|shown| shown.2 == 0), "no trial");
+    // Engaging it later starts the rest.
+    car.gas = 0.;
+    car.enabled = true;
+    car.accel = 1.;
+    car.run(50);
+    assert!(sent(car.last().accel, -engine::brake(60., 5)));
+}
+
+#[test]
+fn slow_and_stopped_it_is_the_ordinary_cruise() {
+    let mut car = Rig::driving();
+    car.kph = 8.;
+    car.accel = 0.6;
+    car.run(200);
+    assert_eq!(
+        car.last(),
+        Scc {
+            mode: 1,
+            accel: car.last().accel,
+            stop: false
+        }
+    );
+    assert!(sent(car.last().accel, 0.6), "{:?}", car.last());
+    car.kph = 0.;
+    car.accel = -1.;
+    car.stopping = true;
+    car.run(200);
+    let engine = car.last();
+    let mut plain = Rig::new("0");
+    plain.enabled = true;
+    plain.kph = 0.;
+    plain.accel = -1.;
+    plain.stopping = true;
+    plain.run(400);
+    assert!(engine.stop);
+    assert_eq!(engine, plain.last());
+}
+
+#[test]
+fn leaving_it_brings_the_ordinary_cruise_back() {
+    type Change = fn(&mut Rig);
+    let ways: [Change; 3] = [
+        |car| car.press(BOTH),
+        |car| {
+            car.set("0");
+            car.run(150);
+        },
+        |car| {
+            car.gear = 6.;
+            car.run(50);
+            car.gear = 5.;
+            car.run(150);
+        },
+    ];
+    for leave in ways {
+        let mut car = Rig::driving();
+        car.accel = 0.7;
+        leave(&mut car);
+        assert_eq!(*car.shown.last().unwrap(), (0, 0., 0));
+        car.run(200);
+        assert_eq!(
+            *car.shown.last().unwrap(),
+            (0, 0., 0),
+            "never back by itself"
+        );
+        assert_eq!(car.last().mode, 1);
+        assert!(sent(car.last().accel, 0.7));
+    }
+}
+
+#[test]
+fn paddle_mode_keeps_single_paddles_until_the_engine_mode_takes_them() {
+    let mut car = Rig::new("1");
+    car.press(DOWN);
+    assert_eq!(car.buttons, [Type::PaddleLeft]);
+    car.clear();
+    for paddles in [BOTH, DOWN, UP, BOTH] {
+        car.press(paddles);
+    }
+    assert_eq!(car.buttons, [], "none of these is a stop request");
+    car.press(UP);
+    assert_eq!(car.buttons, [Type::PaddleRight]);
+}
+
+impl Rig {
+    fn set(&mut self, value: &str) {
+        self.settings
+            .put("VirtualShiftTest", value.as_bytes())
+            .unwrap();
+    }
+}

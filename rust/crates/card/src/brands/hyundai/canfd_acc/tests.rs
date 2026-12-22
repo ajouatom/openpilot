@@ -60,6 +60,7 @@ fn input(v_rel: f64) -> AccInput {
         lead: [5.1, -0.1, v_rel, if v_rel > 0.3 { 1. } else { 2. }],
         signal_stop_object: false,
         has_lead: true,
+        pedal_request: None,
     }
 }
 fn signal(writer: &CanWriter, frame: &Frame, name: &str) -> f64 {
@@ -150,5 +151,56 @@ fn receding_lead_stop_state_follows_final_admission() {
         );
         assert!((signal(&writer, &frame, "ACC_ObjDist") - 5.1).abs() < 0.051);
         assert!((signal(&writer, &frame, "ACC_ObjRelSpd") - 0.6).abs() <= 0.051);
+    }
+}
+
+/// VirtualShiftTest: the last gate before a request against the pressed pedal.
+#[test]
+fn a_pedal_request_needs_the_foot_on_the_gas_and_off_the_brake() {
+    for (scenario, mode) in [
+        ("on the gas", 1.),
+        ("lifted", 2.),
+        ("brake", 2.),
+        ("reverse", 2.),
+        ("can_invalid", 2.),
+        ("can_timeout", 2.),
+        ("not a number", 2.),
+        ("paddle gap", 0.),
+        ("disabled", 0.),
+        ("brake hold", 0.),
+    ] {
+        for accel in [0.8, -1.5] {
+            let mut writer = writer();
+            let original = stock(&writer);
+            let mut state = state(&original);
+            state.gas = true;
+            let mut input = AccInput {
+                gas_override: true,
+                stopping: false,
+                pedal_request: Some(accel),
+                ..input(0.6)
+            };
+            match scenario {
+                "lifted" => state.gas = false,
+                "brake" => state.brake = true,
+                "reverse" => state.drive = false,
+                "can_invalid" => state.can_valid = false,
+                "can_timeout" => state.can_timeout = true,
+                "not a number" => input.pedal_request = Some(f64::NAN),
+                "paddle gap" => state.paddle = 1,
+                "disabled" => input.enabled = false,
+                "brake hold" => state.brake_hold = true,
+                _ => {}
+            }
+            let mut controller = CanfdStopping::default();
+            let frame = send(&mut writer, &state, Some(&mut controller), &input);
+            assert_eq!(signal(&writer, &frame, "ACCMode"), mode, "{scenario}");
+            let expected = if mode == 1. { accel } else { 0. };
+            for name in ["aReqRaw", "aReqValue"] {
+                let sent = signal(&writer, &frame, name);
+                assert!((sent - expected).abs() < 0.006, "{scenario} {name} {sent}");
+            }
+            assert_eq!(signal(&writer, &frame, "StopReq"), 0.);
+        }
     }
 }

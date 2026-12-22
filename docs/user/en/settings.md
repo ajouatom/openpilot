@@ -131,11 +131,11 @@ The current `carrot_settings.json` contains **274 parameters**. Excluding the 26
 | Display | 35 | Information, path, brightness/on-road view, external HUD |
 | System | 9 | Recording/power, camera, network/map, sound, software |
 
-This branch's own [Joongyu Lab](#joongyu-lab) menu (26 settings) comes first among the settings categories and is split into Lamp Tests, Turnlight Settings, Cruise & Speed, [CAN-FD] Blind-Spot Camera and Device.
+This branch's own [Joongyu Lab](#joongyu-lab) menu (27 settings) comes first among the settings categories and is split into Lamp Tests, Turnlight Settings, Cruise & Speed, [CAN-FD] Blind-Spot Camera and Device.
 
 ## Joongyu Lab
 
-`Joongyu Lab` is this branch's own menu: the 26 settings below were moved here from their former menus, and their explanations stay where they were. See [Indicator Control](#indicator-control), [Automatic turn signals](#automatic-turn-signals-supported-vehicles) and [lane changes](lane-change.md) for Lamp Tests and Turnlight Settings, [Stop & go assist](#stop-go-assist) for the three stop & go settings and [Vehicle and hardware](#vehicle-and-hardware) for the blind-spot camera; for [CCNC] Lane change hold, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib` and Device, see the descriptions in the Carrot Web settings screen.
+`Joongyu Lab` is this branch's own menu: it holds the 27 settings below. Only `VirtualShiftTest` is new; the others were moved here from their former menus, and their explanations stay where they were. See [Indicator Control](#indicator-control), [Automatic turn signals](#automatic-turn-signals-supported-vehicles) and [lane changes](lane-change.md) for Lamp Tests and Turnlight Settings, [Stop & go assist](#stop-go-assist) for the three stop & go settings, [virtual gear shift](#virtual-shift) and [Vehicle and hardware](#vehicle-and-hardware) for the blind-spot camera; for [CCNC] Lane change hold, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib` and Device, see the descriptions in the Carrot Web settings screen.
 
 | Menu | Settings |
 |---|---|
@@ -146,7 +146,7 @@ This branch's own [Joongyu Lab](#joongyu-lab) menu (26 settings) comes first amo
 | Turnlight Settings > [CCNC] Lane change hold | `TunnelLaneChangeHold`, `RoundaboutLaneChangeHold` |
 | Cruise & Speed | `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength`, `GpsSpeedCalib` |
 | [CAN-FD] Blind-Spot Camera | `CanfdBvmReverse`, `CanfdBvmView`, `CanfdBvmAltTime` |
-| Device | `ScreenOn`, `RadarCutInLoadShed`, `ObdBleDongle` |
+| Device | `ScreenOn`, `RadarCutInLoadShed`, `ObdBleDongle`, `VirtualShiftTest` |
 
 ## Driving control
 
@@ -316,6 +316,9 @@ Deceleration preview operates independently of the response level. During active
 
 <a id="stop-go-assist"></a>
 `StopGoLongAssist` (stop & go longitudinal assist) defaults to `0` (off). `1` adds up to 0.3 s of following time when closing on a slower lead inside the gap (up to 45 km/h, fading out by 65 km/h), strengthens weak braking behind a stopped lead below 3 m/s to fit the stop distance (down to -1.5 m/s²), and on CAN FD cars requests -0.5 m/s² braking if the car moves again after a stop that SCC has not confirmed as held. `2` also starts at once, without waiting for the stop distance, when a radar lead pulls away within 3 s of standstill (more than 0.3 m/s faster, 0.1 m/s² accelerating and 2.5 m away), up to 1.2 m/s²; it never does so during a signal stop, red light or E2E stop. `3` also eases the deceleration below 2 m/s behind a stopped lead, so the car may stop a little closer (at least 2.5 m from the lead). `StopGoStopStrength` and `StopGoStartStrength` (0–10, default 5 = the values above) scale the stop assist (0.06–0.6 s extra gap, braking floor -0.7 to -2.5 m/s²) and the departure assist (0.4–2.2 m/s², within the planner acceleration cap); `0` turns that part off. It does not act with the accelerator or brake pressed, during soft hold or a lane change. Trial feature, not yet verified on a car. The three settings are under Cruise & Speed in this branch's own [Joongyu Lab](#joongyu-lab) menu.
+
+<a id="virtual-shift"></a>
+`VirtualShiftTest` (virtual gear shift mode) is a test feature and defaults to `0` (off). It works only on CAN-FD cars with camera SCC and openpilot longitudinal control whose regen paddles are on `0x1CF`; set regen to i-PEDAL. With `1`, pressing both regen paddles within 0.2 s in D starts the engine mode, and pressing them again ends it. The right paddle shifts a virtual gear up and the left one down; the ratios are those of the Avante N 8-speed wet DCT. With the cruise off only the screen and the sound change. With the cruise on the car never accelerates by itself, as in [Carrot Cruise](cruise-gap.md#carrot-cruise), and with the foot off it slows by 0.2-1.5 m/s² in proportion to the virtual engine speed; it still brakes harder for a car ahead or a light when it has to. On a shift the comma interrupts the cruise signal while the paddle is down and 0.3 s on, so the car falls back to its own regen for a moment and jerks. Upshifts with the accelerator pressed try three ways in turn (A, B and C on the screen): B asks for acceleration (at most 1.2 m/s²) for 0.4 s, C for -1.5 m/s² for 0.3 s. B ends at once when the foot lifts or brakes, and with a close lead or above 100 km/h. At 6,700 rpm with the accelerator pressed the cruise signal stays off until the engine is below 6,500 rpm or shifts up. Ending the engine mode sets the cruise speed to the present speed. Leaving D or switching the setting off ends it too, and it is always off after start-up. While this setting is on, [PaddleShift Mode](buttons-presets.md#button-modes) answers a single paddle 0.2 s later.
 
 `StoppingAccel` is adjustable again: default `-50`, range `-100 to -50`, step `10`. The stored value is multiplied by 0.01, with the same bounds enforced by control. Original stop-entry and braking behavior and vehicle-specific soft hold are restored; changes apply within about one second. See [Stopping and restarting](cruise-gap.md#stop-resume).
 

@@ -245,6 +245,13 @@ impl CruiseCarrot {
         let previous_lat_enabled = self.s._lat_enabled;
         let mut speed = self.update_buttons(cs, cc.get_enabled(), self.s.v_cruise_kph, now)?;
         self.update_standstill_gas_tap(cs, cc.get_enabled() && control_fresh, now)?;
+        // The engine mode ends into the ordinary cruise at the present speed. The
+        // set speed may be far above it: gas taps still raise it in between.
+        let engine_mode = cs.get_virtual_gear() > 0;
+        if self.s.engine_mode && !engine_mode && cc.get_enabled() {
+            speed = Number::int(self.s.v_ego_kph_set);
+        }
+        self.s.engine_mode = engine_mode;
         if self.assistant_speed.active() {
             // A speed request must not enable lateral control.
             self.s._lat_enabled = previous_lat_enabled;
