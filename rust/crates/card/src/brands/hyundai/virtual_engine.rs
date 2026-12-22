@@ -46,6 +46,11 @@ pub fn rpm(kph: f64, gear: u8, gas: f64) -> f64 {
     }
 }
 
+/// Engine speed with nothing to turn but itself, in P and N: only the pedal counts.
+pub fn free_rpm(gas: f64) -> f64 {
+    IDLE + (REDLINE - IDLE) * gas.clamp(0., 1.)
+}
+
 /// Deceleration of the overrunning engine (m/s2, positive), fading out from 20
 /// to 10 km/h.
 pub fn brake(kph: f64, gear: u8) -> f64 {
@@ -110,6 +115,19 @@ mod tests {
         assert_eq!(rpm(0., 2, 1.), 800.);
         // Above the slip the wheels decide.
         assert_eq!(rpm(40., 1, 1.), wheel_rpm(40., 1));
+    }
+
+    #[test]
+    fn out_of_gear_the_pedal_alone_sets_the_revs() {
+        for (gas, rpm) in [
+            (-1., 800.),
+            (0., 800.),
+            (0.5, 3750.),
+            (1., 6700.),
+            (7., 6700.),
+        ] {
+            assert_eq!(free_rpm(gas), rpm);
+        }
     }
 
     #[test]

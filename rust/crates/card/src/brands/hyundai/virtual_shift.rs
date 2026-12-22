@@ -14,8 +14,10 @@
 //!   off at the redline.
 //!
 //! Without openpilot engaged there is only the screen and the sound. The mode is
-//! off at start-up, out of D and with the setting off. A car without 0x1CF
-//! paddles behind a camera SCC never gets past `supported`.
+//! off at start-up and with the setting off. It goes on in any gear and stays on
+//! through all of them: the owner first tried it in P (12-22). In P and N the
+//! pedal revs the engine freely, which the car itself ignores there. A car
+//! without 0x1CF paddles behind a camera SCC never gets past `supported`.
 use super::{
     config::CarConfig, flags as f, lead::Lead, parameters::setting_int, state::State,
     state_fields::float32, virtual_engine as engine, Error,
@@ -35,6 +37,10 @@ const TOGETHER: u16 = 20;
 /// to move, and reach the new gear's within `MOVE`.
 const ANSWER: u8 = 20;
 const MOVE: u8 = 18;
+/// Out of gear, rpm in one cycle at most: 0.7 s from idle to the redline and
+/// 1.4 s back.
+const RISE: f64 = 100.;
+const FALL: f64 = 45.;
 /// SCC comes back below this once the redline switched it off.
 const REDLINE_OUT: f64 = 6500.;
 
@@ -108,8 +114,8 @@ impl Paddle {
 struct Sample {
     left: bool,
     right: bool,
-    /// The mode is possible: setting on and D.
-    drive: bool,
+    /// The mode is possible: the setting is on.
+    on: bool,
     kph: f64,
 }
 
@@ -158,14 +164,14 @@ impl Shifter {
         let left = self.left.update(sample.left);
         let right = self.right.update(sample.right);
         let mut press = Press::None;
-        if !sample.drive {
+        if !sample.on {
             self.gear = 0;
         }
         if self.gesture {
             self.gesture = self.left.down > 0 || self.right.down > 0;
         } else if (left && self.right.since <= TOGETHER) || (right && self.left.since <= TOGETHER) {
             self.gesture = true;
-            self.gear = if self.gear == 0 && sample.drive {
+            self.gear = if self.gear == 0 && sample.on {
                 engine::entry_gear(sample.kph)
             } else {
                 0
@@ -392,6 +398,8 @@ pub struct VirtualShift {
     /// the gear, and for how many cycles.
     rpm: f64,
     away: (f64, u8),
+    /// P or N in the last cycle.
+    free: bool,
     kph: f64,
     /// openpilot was engaged in the last cycle.
     engaged: bool,
@@ -421,6 +429,7 @@ impl VirtualShift {
             gap: true,
             rpm: 0.,
             away: (0., 0),
+            free: false,
             kph: 0.,
             engaged: false,
             redline: false,
@@ -454,15 +463,21 @@ impl VirtualShift {
     }
 
     /// Screen and sound read the same revs, so the glide of a shift is made here.
-    fn revs(&mut self, before: u8, pressed: bool, gas: f64) -> f64 {
+    /// `free`: P or N, where the engine turns only itself.
+    fn revs(&mut self, before: u8, pressed: bool, free: bool, gas: f64) -> f64 {
         let gear = self.shifter.gear;
+        let engages = std::mem::replace(&mut self.free, free) && !free;
         if gear == 0 {
             return 0.;
+        }
+        if free {
+            let revs = self.rpm.max(engine::IDLE);
+            return revs + ((engine::free_rpm(gas) - revs) * 0.1).clamp(-FALL, RISE);
         }
         let target = engine::rpm(self.kph, gear, gas);
         if before == 0 {
             self.away = (0., 0);
-        } else if gear != before {
+        } else if gear != before || engages {
             let wait = if pressed { ANSWER } else { 0 };
             self.away = (self.rpm - target, MOVE + wait);
         }
@@ -524,16 +539,18 @@ pub fn update(
     }
     let cs = ret.reborrow_as_reader();
     let (kph, gas) = (shown_kph(cs), f64::from(cs.get_gas()));
+    let lever = cs.get_gear_shifter()?;
+    let free = matches!(lever, GearShifter::Park | GearShifter::Neutral);
     shift.kph = kph;
     let before = shift.shifter.gear;
     let press = shift.shifter.update(&Sample {
         left: shift.wheel.left,
         right: shift.wheel.right,
-        drive: shift.on && cs.get_gear_shifter()? == GearShifter::Drive,
+        on: shift.on,
         kph,
     });
     let gear = shift.shifter.gear;
-    shift.rpm = shift.revs(before, press != Press::None, gas);
+    shift.rpm = shift.revs(before, press != Press::None, free, gas);
     let rpm = shift.rpm;
     // Each press decides for itself. One that is not the driver's (`Wheel`) shifts
     // nothing and opens the gap as it always did.
@@ -570,10 +587,11 @@ pub fn update(
             }
         }
     }
+    let over = gear == 0 || lever != GearShifter::Drive;
     if shift
         .trial
         .as_ref()
-        .is_some_and(|trial| gear == 0 || trial.cycles >= TRIAL_CYCLES)
+        .is_some_and(|trial| over || trial.cycles >= TRIAL_CYCLES)
     {
         report = shift.trial.take();
     }

@@ -768,16 +768,10 @@ fn slow_and_stopped_it_is_the_ordinary_cruise() {
 #[test]
 fn leaving_it_brings_the_ordinary_cruise_back() {
     type Change = fn(&mut Rig);
-    let ways: [Change; 3] = [
+    let ways: [Change; 2] = [
         |car| car.press(BOTH),
         |car| {
             car.set("0");
-            car.run(150);
-        },
-        |car| {
-            car.gear = 6.;
-            car.run(50);
-            car.gear = 5.;
             car.run(150);
         },
     ];
@@ -795,6 +789,111 @@ fn leaving_it_brings_the_ordinary_cruise_back() {
         assert_eq!(car.last().mode, 1);
         assert!(sent(car.last().accel, 0.7));
     }
+}
+
+const P: f64 = 0.;
+const D: f64 = 5.;
+const N: f64 = 6.;
+const R: f64 = 7.;
+
+impl Rig {
+    /// The largest step of the revs from one cycle to the next since `clear`.
+    fn step(&self) -> f32 {
+        let steps = self.shown.windows(2).map(|two| two[1].1 - two[0].1);
+        steps.map(f32::abs).fold(0., f32::max)
+    }
+
+    /// The revs shown after this many cycles with the pedal there.
+    fn revs(&mut self, gas: f64, cycles: u32) -> f64 {
+        self.gas = gas;
+        self.run(cycles);
+        f64::from(self.shown.last().unwrap().1)
+    }
+
+    fn standing(setting: &str, gear: f64) -> Self {
+        let mut car = Self::new(setting);
+        (car.kph, car.gear) = (0., gear);
+        car.run(400);
+        car
+    }
+}
+
+/// The owner's first try, 12-22 22:35: ten presses of both paddles, all in P.
+#[test]
+fn it_goes_on_in_park_and_there_the_pedal_revs_the_engine() {
+    for gear in [P, N] {
+        let mut car = Rig::standing("1", gear);
+        car.press(BOTH);
+        assert_eq!(*car.shown.last().unwrap(), (1, 800., 0));
+        // Half a pedal: half the way, and it stays there.
+        assert!((car.revs(0.5, 150) - 3750.).abs() < 30.);
+        assert!((car.revs(0.5, 100) - 3750.).abs() < 30.);
+        assert!((car.revs(0., 200) - 800.).abs() < 5.);
+        // Floored: 0.7 s up to the redline, never above it, and 1.4 s down.
+        let up = car.revs(1., 30);
+        assert!((3000. ..4500.).contains(&up), "{up}");
+        assert!(car.revs(1., 45) > 6500.);
+        assert!(car.revs(1., 200) <= engine::REDLINE);
+        let down = car.revs(0., 70);
+        assert!((3000. ..4500.).contains(&down), "{down}");
+        assert!(car.revs(0., 90) < 900.);
+        // One paddle has nothing to shift, both end the mode.
+        car.press(UP);
+        car.press(DOWN);
+        assert_eq!(car.shown.last().unwrap().0, 1);
+        car.press(BOTH);
+        assert_eq!(*car.shown.last().unwrap(), (0, 0., 0));
+    }
+}
+
+#[test]
+fn it_stays_on_through_the_gears_and_the_revs_never_jump() {
+    let mut car = Rig::standing("1", P);
+    car.press(BOTH);
+    assert!(car.revs(1., 100) > 6500.);
+    // Into D: the clutch brings the revs down to those of the wheels, from the
+    // redline to idle within the 0.18 s of a shift.
+    car.clear();
+    car.gear = D;
+    assert_eq!(car.revs(0., 60), 800.);
+    assert!(car.step() <= 5900. / 17., "{}", car.step());
+    car.gear = R;
+    car.kph = 10.;
+    assert!((car.revs(0., 200) - engine::rpm(10., 1, 0.)).abs() < 20.);
+    car.gear = D;
+    car.kph = 60.;
+    car.run(400);
+    for _ in 0..3 {
+        car.press(UP);
+    }
+    let shown = *car.shown.last().unwrap();
+    assert_eq!(shown.0, 4);
+    // Rolling in N: down to idle, up with the pedal, and back to the wheels in D.
+    car.clear();
+    car.gear = N;
+    assert!((car.revs(0., 200) - 800.).abs() < 5.);
+    assert!(car.revs(1., 100) > 6500.);
+    car.gear = D;
+    assert!((car.revs(0., 60) - f64::from(shown.1)).abs() < 1.);
+    assert!(car.shown.iter().all(|now| now.0 == 4));
+    assert!(car.step() <= 5900. / 17., "{}", car.step());
+}
+
+#[test]
+fn revving_in_park_changes_nothing_of_what_the_car_gets() {
+    let sent = |setting| {
+        let mut car = Rig::standing(setting, P);
+        car.press(BOTH);
+        car.clear();
+        for gas in [1., 0., 0.6, 0.] {
+            car.revs(gas, 50);
+        }
+        assert_eq!(car.shown.last().unwrap().0 > 0, setting == "1");
+        car.scc
+    };
+    let plain = sent("0");
+    assert!(plain.len() > 50 && plain.iter().all(|scc| scc.mode != 1));
+    assert_eq!(sent("1"), plain);
 }
 
 #[test]

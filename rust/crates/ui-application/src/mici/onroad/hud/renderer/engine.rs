@@ -43,6 +43,8 @@ const END: f32 = 8.;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Reading {
     pub gear: u8,
+    /// P, R or N. Empty in D.
+    pub lever: &'static str,
     pub rpm: f32,
     /// Trial of the last upshift with the gas down: 1 A, 2 B, 3 C, 0 none.
     pub trial: u8,
@@ -69,6 +71,13 @@ const GEAR: Sheet = Sheet {
     cell: [118., 106.],
     glyphs: "12345678",
     advance: &[63.8, 81.6, 85.5, 88.2, 84.1, 86.1, 77.1, 86.5],
+};
+/// The lever when it is not in D, as large as the gear.
+const LEVER: Sheet = Sheet {
+    origin: [550., 156.],
+    cell: [122., 106.],
+    glyphs: "PRN",
+    advance: &[83.4, 84.6, 93.2],
 };
 /// The gears next to it and the letter of the trial.
 const NEXT: Sheet = Sheet {
@@ -229,23 +238,19 @@ impl Engine {
             1.,
             UNIT_INK,
         )?;
-        let gear = reading.gear;
-        // Gear 0 and 9 are in no sheet: nothing is drawn beside 1 and 8.
-        text(
-            &NEXT,
-            &gear.saturating_sub(1).to_string(),
-            [322., 190.],
-            1.,
-            fade(SOFT),
-        )?;
-        text(&GEAR, &gear.to_string(), [388., 172.], 1., fade(WHITE))?;
-        text(
-            &NEXT,
-            &gear.saturating_add(1).to_string(),
-            [452., 190.],
-            1.,
-            fade(SOFT),
-        )?;
+        if reading.lever.is_empty() {
+            let gear = reading.gear;
+            // Gear 0 and 9 are in no sheet: nothing is drawn beside 1 and 8.
+            for (gear, x) in [
+                (gear.saturating_sub(1), 322.),
+                (gear.saturating_add(1), 452.),
+            ] {
+                text(&NEXT, &gear.to_string(), [x, 190.], 1., fade(SOFT))?;
+            }
+            text(&GEAR, &gear.to_string(), [388., 172.], 1., fade(WHITE))?;
+        } else {
+            text(&LEVER, reading.lever, [388., 172.], 1., fade(WHITE))?;
+        }
         let trial = ["", "A", "B", "C"].get(usize::from(reading.trial));
         text(&NEXT, trial.unwrap_or(&""), [322., 138.], 0.7, fade(YELLOW))
     }
@@ -376,7 +381,7 @@ mod tests {
             "/../../../openpilot/selfdrive/assets/icons_mici/onroad/engine_digits.png"
         ));
         let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as f32;
-        for sheet in [&GEAR, &NEXT, &DIGITS, &SCALE, &UNIT] {
+        for sheet in [&GEAR, &LEVER, &NEXT, &DIGITS, &SCALE, &UNIT] {
             assert_eq!(sheet.glyphs.len(), sheet.advance.len());
             let count = sheet.advance.len() as f32;
             assert!(sheet.origin[0] + sheet.cell[0] * count <= side(16));

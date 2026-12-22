@@ -14,6 +14,7 @@ use crate::{
     paint,
     state::messages,
 };
+use openpilot_cereal::car_capnp::car_state::GearShifter;
 use openpilot_ui_framework::{
     animation::Filter,
     assets::Texture,
@@ -216,8 +217,17 @@ impl Hud {
         }
         let car = messages::car_state(&messages.state)?;
         let gear = car.get_virtual_gear();
+        // Out of D the lever stands in for the gears: in P and N the pedal only
+        // revs the engine, and the driver has to see which of the two it does.
+        let lever = match car.get_gear_shifter() {
+            Ok(GearShifter::Park) => "P",
+            Ok(GearShifter::Reverse) => "R",
+            Ok(GearShifter::Neutral) => "N",
+            _ => "",
+        };
         Ok((gear > 0).then(|| engine::Reading {
             gear,
+            lever,
             rpm: car.get_virtual_rpm(),
             trial: car.get_virtual_shift_trial(),
             // Lane notices have a solid box of their own.

@@ -7,7 +7,7 @@ mod whole_car;
 struct Drive {
     shifter: Shifter,
     kph: f64,
-    drive: bool,
+    on: bool,
 }
 
 impl Drive {
@@ -15,7 +15,7 @@ impl Drive {
         Self {
             shifter: Shifter::new(),
             kph,
-            drive: true,
+            on: true,
         }
     }
 
@@ -26,7 +26,7 @@ impl Drive {
                 self.shifter.update(&Sample {
                     left,
                     right,
-                    drive: self.drive,
+                    on: self.on,
                     kph: self.kph,
                 })
             })
@@ -89,18 +89,18 @@ fn a_single_press_right_after_start_up_is_not_a_gesture() {
 }
 
 #[test]
-fn it_needs_drive_and_never_comes_back_by_itself() {
+fn it_needs_the_setting_and_never_comes_back_by_itself() {
     let mut car = Drive::at(60.);
-    car.drive = false;
+    car.on = false;
     car.tap(true, true);
     assert_eq!(car.shifter.gear, 0);
     let mut car = Drive::at(0.);
     car.tap(true, true);
     assert_eq!(car.shifter.gear, 1, "at a standstill too");
-    car.drive = false;
+    car.on = false;
     car.hold(false, false, 1);
     assert_eq!(car.shifter.gear, 0);
-    car.drive = true;
+    car.on = true;
     car.hold(false, false, 100);
     assert_eq!(car.shifter.gear, 0);
 }
