@@ -1,11 +1,10 @@
 //! `car_audio`: runs while a car is the output of the virtual gears' sound (manager-catalog `car_speaker`), parked or not.
-use openpilot_car_audio::daemon::{Daemon, World};
+use openpilot_car_audio::daemon::{car_now, Daemon, World};
 use openpilot_logging::producer::Factory;
 use openpilot_managed_entry::StepError;
 use openpilot_messaging::{runtime::SubMaster, state::Options};
 use openpilot_params::Params;
-use openpilot_soundd::engine::{self, Car};
-use std::{process::ExitCode, time::Duration};
+use std::process::ExitCode;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -19,16 +18,9 @@ enum Error {
 
 fn run() -> Result<(), Error> {
     let mut messages = SubMaster::for_runtime(&["carState"], Options::default())?;
-    let car = move |now| {
-        // A failed read leaves the last state to grow stale: the voice then ends by itself.
-        let _ = messages.update(Duration::ZERO);
-        messages
-            .state
-            .topic("carState")
-            .map_or_else(|_| Car::default(), |topic| engine::car(topic, now))
-    };
+    let car = Box::new(move || car_now(&mut messages));
     let folder = "/dev/shm/carrot-bluetooth".into();
-    let mut world = World::new(Params::for_runtime()?, Box::new(car), folder);
+    let mut world = World::new(Params::for_runtime()?, car, folder);
     world.log = Factory::for_runtime()
         .map(|factory| factory.logger())
         .map_err(|error| eprintln!("car_audio log: {error}"))

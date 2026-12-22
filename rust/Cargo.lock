@@ -2334,8 +2334,10 @@ dependencies = [
 name = "openpilot-car-audio"
 version = "0.1.0"
 dependencies = [
+ "capnp",
  "dbus",
  "openpilot-bluetooth",
+ "openpilot-cereal",
  "openpilot-engine-sound",
  "openpilot-logging",
  "openpilot-managed-entry",

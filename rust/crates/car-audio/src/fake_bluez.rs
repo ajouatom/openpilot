@@ -300,7 +300,7 @@ impl Bench {
         });
         let (store, folder, shifts) = (params.clone(), root.path().to_owned(), Arc::clone(&gear));
         let daemon = std::thread::spawn(move || {
-            let car = move |_| Car {
+            let car = move || Car {
                 drive: Drive {
                     rpm: 4200.,
                     load: 0.8,

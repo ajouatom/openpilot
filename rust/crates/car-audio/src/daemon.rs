@@ -17,6 +17,7 @@ use openpilot_logging::{
     producer::Logger,
     record::{Level, Record},
 };
+use openpilot_messaging::runtime::SubMaster;
 use openpilot_obdd::{
     link::{classic_radio, radio_is_on},
     obdd::BACKOFF_S,
@@ -51,8 +52,8 @@ const RADIO_WAIT: Duration = Duration::from_secs(20);
 /// Everything but the radio: the car, the page's choice, the voice and the status file.
 pub struct World {
     pub params: Params,
-    /// carState at this monotonic time.
-    pub car: Box<dyn FnMut(f64) -> Car>,
+    /// carState as it is now (`car_now`).
+    pub car: Box<dyn FnMut() -> Car>,
     /// The Bluetooth daemon's folder; Carrot Web reads `car_audio.json` in it.
     pub runtime: PathBuf,
     pub log: Option<Logger>,
@@ -72,7 +73,7 @@ pub struct World {
 }
 
 impl World {
-    pub fn new(params: Params, car: Box<dyn FnMut(f64) -> Car>, runtime: PathBuf) -> Self {
+    pub fn new(params: Params, car: Box<dyn FnMut() -> Car>, runtime: PathBuf) -> Self {
         Self {
             params,
             car,
@@ -102,7 +103,7 @@ impl World {
             let picked = String::from_utf8_lossy(&picked.unwrap_or_default()).into_owned();
             self.picked = picked.trim().to_uppercase();
         }
-        let car = (self.car)(monotonic());
+        let car = (self.car)();
         if self.voice.update(self.choice, car) {
             engine::end_preview(&self.params);
         }
@@ -156,6 +157,17 @@ impl World {
             }
         }
     }
+}
+
+/// carState as it is now. The clock is read after the messages: against an earlier reading a message that has just come
+/// in is from the future, which `Topic::fresh` refuses. carState comes at 100 Hz, so at every look one had just come in,
+/// and the engine was never heard in the car (12-22). The listen button needs no carState and was.
+pub fn car_now(messages: &mut SubMaster) -> Car {
+    // A failed read leaves the last state to grow stale: the voice then ends by itself.
+    let _ = messages.update(Duration::ZERO);
+    let now = monotonic();
+    let topic = messages.state.topic("carState");
+    topic.map_or_else(|_| Car::default(), |topic| engine::car(topic, now))
 }
 
 fn monotonic() -> f64 {
@@ -541,5 +553,54 @@ impl Daemon {
             self.world.look();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+    use openpilot_messaging::{runtime::PubMaster, state::Options};
+
+    /// In a process of its own: the queue has carState's real name.
+    #[test]
+    fn a_car_state_that_has_just_come_in_is_heard() {
+        if std::env::var_os("CAR_AUDIO_TEST").is_none() {
+            let name = "daemon::tests::a_car_state_that_has_just_come_in_is_heard";
+            let folder = tempfile::Builder::new()
+                .prefix("msgq_rust-probe-car-audio-")
+                .tempdir_in("/dev/shm")
+                .unwrap();
+            let prefix = folder.path().file_name().unwrap().to_str().unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env("OPENPILOT_PREFIX", prefix.strip_prefix("msgq_").unwrap())
+                .env("CAR_AUDIO_TEST", "1")
+                .status();
+            assert!(status.unwrap().success());
+            return;
+        }
+        let mut card = PubMaster::isolated(&["carState"]).unwrap();
+        let mut messages = SubMaster::isolated(&["carState"], Options::default()).unwrap();
+        assert_eq!(car_now(&mut messages), Car::default(), "none yet");
+        for gear in [3, 4, 5, 0, 1] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut event = message.init_root::<event::Builder<'_>>();
+            event.set_valid(true);
+            event.set_log_mono_time((monotonic() * 1e9) as u64);
+            let mut car = event.init_car_state();
+            car.set_virtual_gear(gear);
+            car.set_virtual_rpm(3100.);
+            card.send(
+                "carState",
+                &capnp::serialize::write_message_to_words(&message),
+            )
+            .unwrap();
+            // Read in the same call that receives it, as in every look of the daemon.
+            assert_eq!(car_now(&mut messages).drive.gear, gear);
+        }
+        // Card is gone: the engine stops.
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(car_now(&mut messages), Car::default());
     }
 }
