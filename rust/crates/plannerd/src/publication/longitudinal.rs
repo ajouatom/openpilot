@@ -4,14 +4,14 @@ use crate::{
     fast_radar::FastReason,
     longitudinal_planner::LongitudinalPlanner,
     number::float32,
-    types::MpcSource,
+    types::{AccelLimiter, MpcSource},
     Error,
 };
 use capnp::{message::Builder, serialize};
 use num_traits::ToPrimitive;
 use openpilot_cereal::log_capnp::{
     event,
-    longitudinal_plan::{FastLeadReason, LongitudinalPlanSource, PlanningTrigger},
+    longitudinal_plan::{self, FastLeadReason, LongitudinalPlanSource, PlanningTrigger},
 };
 
 #[derive(Clone, Copy)]
@@ -61,6 +61,11 @@ pub fn longitudinal(
     values(plan.reborrow().init_jerks(17), &owner.jerk_trajectory)?;
     plan.set_has_lead(meta.lead_status);
     plan.set_longitudinal_plan_source(source(owner.mpc.source));
+    plan.set_accel_limiter(match owner.accel_limiter {
+        AccelLimiter::None => longitudinal_plan::AccelLimiter::None,
+        AccelLimiter::CutIn => longitudinal_plan::AccelLimiter::CutIn,
+        AccelLimiter::Curve => longitudinal_plan::AccelLimiter::Curve,
+    });
     plan.set_fcw(owner.fcw);
     plan.set_a_target(float32(owner.target_acceleration)?);
     plan.set_a_target_base(float32(owner.base_acceleration)?);
