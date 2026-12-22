@@ -1,67 +1,12 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { SettingsSnapshot } from '@carrot/protocol';
-import { Button, Checkbox, NumberField, SearchField, SelectField, Switch } from '@carrot/ui';
-import { settingUnitsFor } from '@/shared/lib/setting-units';
+import { Button, Checkbox, SearchField, SelectField } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { copy } from './labels';
 import { profileLabels } from './profileLabels';
 import { optionLabels } from './profileOptionLabels';
 import type { ProfileTools } from './profiles';
-import { itemTitle, settingValue, zeroLabel } from './queries';
-
-type Value = string | number;
-
-function ValueField(props: {
-  name: string; label: string; snapshot: SettingsSnapshot; locale: Locale; disabled: boolean;
-  value: Value; original: Value; change: (value: Value) => void;
-}) {
-  const item = props.snapshot.items[props.name];
-  const { min, max, nonzero_min, display_unit, unit_sentinels } = item;
-  const step = item.unit || 1;
-  const t = () => copy[props.locale];
-  const language = props.name === 'SoundLanguageSetting';
-  if (language || item.options || item.control === 'select') {
-    const values = language ? ['auto', 'en', 'ko', props.original === 'zh-Hans' ? 'zh-Hans' : 'zh-CHS']
-      : Array.from({ length: 1 + ((max ?? 0) - (min ?? 0)) / step }, (_, i) => (min ?? 0) + i * step);
-    const options = createMemo(() => values.map(value => ({
-      value: String(value), label: settingValue(props.snapshot, props.name, props.locale, value),
-    })));
-    return <SelectField label={props.label} options={options()} value={String(props.value)} disabled={props.disabled}
-      onChange={value => props.change(language ? value : Number(value))} />;
-  }
-  if (item.control === 'toggle' || (min === 0 && max === 1)) {
-    return <Switch label={props.label} checked={props.value === 1} disabled={props.disabled}
-      onChange={checked => props.change(checked ? 1 : 0)} />;
-  }
-  if (min == null || max == null) return null;
-  const units = createMemo(() => settingUnitsFor({
-    min, max, step, displayUnit: display_unit, unitSentinels: unit_sentinels,
-  }, props.snapshot.is_metric));
-  const lower = typeof item.default === 'number' ? Math.min(min, item.default) : min;
-  const [invalid, setInvalid] = createSignal(false);
-  const change = (value: number) => {
-    const raw = units().raw(value);
-    const valid = Number.isSafeInteger(raw);
-    setInvalid(!valid);
-    if (!valid) return;
-    // A zero sentinel is adjacent to the first permitted nonzero value.
-    const nonzero = nonzero_min ?? (lower === 0 ? min : 0);
-    if (raw > 0 && raw < nonzero) props.change(props.value === nonzero ? 0 : nonzero);
-    else props.change(raw);
-  };
-  const noUnit = () => units().sentinel(Number(props.value))
-    || (props.value === 0 && zeroLabel(item, props.name, props.locale));
-  return (
-    <>
-      <NumberField label={props.label} size="sm" disabled={props.disabled} onChange={change}
-        value={units().display(Number(props.value))} min={units().display(lower)} max={units().display(max)}
-        step={units().display(max) === max ? step : units().step} unit={noUnit() ? undefined : units().unit}
-        decreaseLabel={t().decrease} increaseLabel={t().increase} invalidLabel={t().invalid}
-        cancelLabel={t().cancel} applyLabel={t().apply} closeLabel={t().close} />
-      <Show when={invalid()}><p role="alert">{t().invalid}</p></Show>
-    </>
-  );
-}
+import { itemTitle, settingValue } from './queries';
+import { ValueField, type Value } from './ValueField';
 
 type ProfileContext = { tools: ProfileTools; locale: Locale; snapshot: SettingsSnapshot };
 

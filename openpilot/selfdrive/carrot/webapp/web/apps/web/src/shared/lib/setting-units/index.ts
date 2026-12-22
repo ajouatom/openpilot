@@ -32,5 +32,5 @@ export function settingUnitsFor(item: UnitSpec, metric: boolean | null) {
   const raw = (v: number) => sentinel(v) || divisor === 1 ? v : Math.round(v * divisor);
   // One foot rounds back to the same whole metre. Move at least one raw unit.
   const step = unit === 'mi' ? 0.01 : divisor < 1 ? display(1) : item.step < 1 ? item.step : 1;
-  return { unit, display, raw, sentinel, step };
+  return { unit, display, raw, sentinel, step, converted: divisor !== 1 };
 }

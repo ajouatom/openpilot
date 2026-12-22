@@ -93,9 +93,9 @@ pub(in crate::http) async fn apply_setting_profile(
             let root = source
                 .writer(Writer::Profiles)
                 .ok_or(ErrorCode::Unavailable)?;
-            // State first, then Params. Same ordering as a single brightness write.
+            // State first, then Params. Same ordering as a single setting write.
             let files = source.write_files(Writer::Profiles)?;
-            let writer = carrot_platform::ProfileWriter::open(&root.dir, &root.prefix)
+            let writer = carrot_platform::SettingsWriter::open(&root.dir, &root.prefix)
                 .map_err(|_| ErrorCode::Unavailable)?;
             Profiles::load(&files, writer.params())?.apply(
                 &writer,

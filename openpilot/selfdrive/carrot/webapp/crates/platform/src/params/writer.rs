@@ -1,21 +1,21 @@
 use super::{
     LANGUAGE_KEY, MAX_SETTING_INT, MAX_SETTING_TEXT, Params, WriteError,
-    brightness::{lock, replace},
+    storage::{lock, replace},
     valid_key, valid_setting_text,
 };
 use crate::Directory;
 use std::fs::File;
 use std::path::Path;
 
-/// One isolated PC profile application. Hold the native lock across the caller's
+/// Hold the native Params lock across the caller's
 /// revision check, each independent replacement and the final snapshot.
-pub struct ProfileWriter {
+pub struct SettingsWriter {
     root: Directory,
     params: Params,
     _lock: File,
 }
 
-impl ProfileWriter {
+impl SettingsWriter {
     pub fn open(root: &Path, prefix: &str) -> Result<Self, WriteError> {
         let directory = Directory::open(root)?;
         let lock = lock(&directory)?;
@@ -33,13 +33,16 @@ impl ProfileWriter {
 
     /// The caller selects changed, vehicle-visible values from the validated
     /// catalog. An I/O failure can follow a rename, so re-read before retrying.
-    pub fn put(&self, key: &str, value: &str) -> Result<(), WriteError> {
-        if !valid_key(key)
-            || matches!(
-                key,
-                "NNFF" | "DriverMonitoringEnabled" | "ModelVSignalDecel"
-            )
-        {
+    pub fn put_profile(&self, key: &str, value: &str) -> Result<(), WriteError> {
+        if matches!(key, "NNFF" | "ModelVSignalDecel") {
+            return Err(WriteError::Forbidden);
+        }
+        self.put_setting(key, value)
+    }
+
+    /// Direct edits use the active vehicle catalog, independently of profile membership.
+    pub fn put_setting(&self, key: &str, value: &str) -> Result<(), WriteError> {
+        if !valid_key(key) || key == "DriverMonitoringEnabled" {
             return Err(WriteError::Forbidden);
         }
         let size = value.len() as u64;

@@ -219,12 +219,12 @@ async fn reopen_legacy_profile_and_apply_selected_values() {
 #[test]
 fn a_missing_param_marks_the_batch_incomplete_and_preserves_confirmed_writes() {
     use crate::settings::profiles::Profiles;
-    use carrot_platform::{ProfileWriter, StateFiles};
+    use carrot_platform::{SettingsWriter, StateFiles};
     use carrot_protocol::profiles::ApplyProfile;
 
     let root = fixture();
     let files = StateFiles::open(&root).unwrap();
-    let writer = ProfileWriter::open(&root, "d").unwrap();
+    let writer = SettingsWriter::open(&root, "d").unwrap();
     let profiles = Profiles::load(&files, writer.params()).unwrap();
     let patch = ApplyProfile {
         expected_revision: profiles.index(true).revision,

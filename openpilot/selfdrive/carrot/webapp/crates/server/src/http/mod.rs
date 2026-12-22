@@ -238,6 +238,7 @@ routes!(
     post SETTINGS_BASELINE => save_settings_baseline: Maintenance,
     patch SETTINGS_FAVORITES => set_setting_favorite: Maintenance,
     patch SETTING_VALUE => update_setting: Maintenance,
+    patch SETTING_UNIT => update_setting_unit: Maintenance,
     get WEB_SETTINGS => read_preferences: Read,
     patch WEB_SETTINGS => update_preferences: Maintenance,
     get UPLOAD_PREFERENCE => read_upload_preference: Read,

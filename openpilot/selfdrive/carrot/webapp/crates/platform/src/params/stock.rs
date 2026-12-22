@@ -1,6 +1,6 @@
 use super::{
     MAX_CAR_PARAMS, MAX_SETTING_TEXT, Params, WriteError,
-    brightness::{lock, replace, version},
+    storage::{lock, replace, version},
     with_car_params,
 };
 use crate::{Directory, ReadError};

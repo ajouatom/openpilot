@@ -64,7 +64,7 @@ async function exercise(cwd, port, signal) {
     assert.equal(server_build_id, buildId);
     // Standalone preflight has no device storage configured.
     const detached = ['read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
-      'update_setting',
+      'update_setting', 'update_setting_unit',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',
@@ -84,6 +84,7 @@ async function exercise(cwd, port, signal) {
     assert.deepEqual(settings.values, {});
     assert.ok(!Object.hasOwn(settings, 'versions'));
     assert.ok(!Object.hasOwn(settings, 'favorites'));
+    assert.ok(!Object.hasOwn(settings, 'unit_indices'));
     assert.ok(!settings.can_customize);
     assert.ok(settings.items.NNFF.search_only);
     assert.ok(settings.categories.some(category => category.id === 'ATC'));
@@ -118,6 +119,7 @@ async function exercise(cwd, port, signal) {
       [health, 'POST', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/capabilities', 'DELETE', 405, 'METHOD_NOT_ALLOWED'],
       ['/api/v1/settings/snapshot', 'PATCH', 405, 'METHOD_NOT_ALLOWED'],
+      ['/api/v1/settings/unit', 'GET', 405, 'METHOD_NOT_ALLOWED', 'PATCH'],
       ['/api/v1/web-settings/upload', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/status', 'POST', 405, 'METHOD_NOT_ALLOWED'],

@@ -10,7 +10,7 @@ export async function updateSetting(patch: Patch): Promise<Receipt | 'conflict' 
   try {
     const saved = await apiJson('patch', path, { body: patch });
     if (saved.name !== patch.name || saved.value !== patch.value || typeof saved.version !== 'string'
-      || !saved.version || saved.version === patch.expected_version) return 'unknown';
+      || !saved.version || saved.version === patch.expected_version || typeof saved.history_failed !== 'boolean') return 'unknown';
     return saved;
   } catch (error) {
     if (error instanceof HttpError) {

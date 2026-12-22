@@ -221,7 +221,7 @@ function DeviceApp() {
             }>{parent =>
               <DetailHeader title={title()} backLabel={parent().title} back={parent().href} />
             }</Show>
-          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save}
+          }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
             features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
             origin={origin()} closePanel={nav.closePanel} />}</Show>
           <ConnectionStatus locale={locale()} onCapabilities={settings.setCapabilities}

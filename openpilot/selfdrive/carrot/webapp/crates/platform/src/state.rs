@@ -13,11 +13,14 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod units;
+
 const MAX_FAVORITES: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateFile {
     Favorites,
+    UnitIndices,
     Baseline,
     History,
     Profiles,
@@ -28,6 +31,7 @@ impl StateFile {
     fn spec(self) -> (&'static str, u64) {
         match self {
             Self::Favorites => ("setting_favorites.json", 64 * 1024),
+            Self::UnitIndices => ("setting_unit_index.json", 64 * 1024),
             Self::Baseline => ("fingerprint_baseline.json", 256 * 1024),
             Self::History => ("param_changes.jsonl", 2 * 1024 * 1024),
             Self::Profiles => ("setting_profiles.json", 2 * 1024 * 1024),

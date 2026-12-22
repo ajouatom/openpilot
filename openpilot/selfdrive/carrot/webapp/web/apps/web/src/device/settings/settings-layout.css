@@ -20,6 +20,17 @@
     min-width: 0;
   }
 
+  .device-settings .device-settings__editor {
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    gap: var(--cw-space-2);
+  }
+
+  /* If the localized control needs its own row, align Save with both edges. */
+  .device-settings__editor > .cw-btn {
+    flex-grow: 1;
+  }
+
   .device-settings .cw-drill-pane--detail,
   .device-settings__nav,
   .device-settings__category {

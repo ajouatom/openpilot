@@ -12,7 +12,7 @@ type Result = Awaited<ReturnType<typeof popularValues>>;
 
 export function PopularPanel(props: {
   name: string; locale: Locale; snapshot: SettingsSnapshot; canRefresh: boolean;
-  select?: (value: number) => void;
+  select?: (value: number | string) => void;
 }) {
   const t = () => popularCopy[props.locale];
   const common = () => copy[props.locale];
@@ -66,9 +66,6 @@ export function PopularPanel(props: {
     const count = result()?.entry?.sample;
     return count ? t().sample.replace('{count}', number(count)) : t().popular;
   };
-  const choose = (value: number | string) => {
-    if (typeof value === 'number') props.select?.(value);
-  };
 
   return (
     <section class="setting-context-block" aria-label={t().popular} aria-busy={busy() ? 'true' : 'false'}>
@@ -93,7 +90,7 @@ export function PopularPanel(props: {
         <PopularRows rows={entry().top_values} sample={entry().sample} current={props.snapshot.values[props.name]}
           currentLabel={common().current} locale={props.locale} formatValue={format}
           formatCount={count => t().count.replace('{count}', number(count))}
-          onSelect={props.select && !busy() ? choose : undefined} />
+          onSelect={!busy() ? props.select : undefined} />
       }</Show>
       <Show when={result()?.fetchedAt}>{time =>
         <span class="setting-context-block__foot">{t().fetched.replace('{time}', new Date(time() * 1000).toLocaleString(props.locale))}</span>

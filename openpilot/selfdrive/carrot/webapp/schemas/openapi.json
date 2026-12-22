@@ -742,10 +742,58 @@
         }
       }
     },
+    "/api/v1/settings/unit": {
+      "patch": {
+        "tags": [],
+        "operationId": "update_setting_unit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingUnitPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Re-read step multiplier index",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSettingUnit"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Step changed. Refresh the snapshot.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/value": {
       "patch": {
         "tags": [],
-        "summary": "Replace one versioned display setting and return its verified stored value.",
+        "summary": "Replace one versioned catalog setting and return its verified stored value.",
         "operationId": "update_setting",
         "requestBody": {
           "content": {
@@ -2742,17 +2790,38 @@
         "required": [
           "name",
           "value",
-          "version"
+          "version",
+          "history_failed"
         ],
         "properties": {
+          "history_failed": {
+            "type": "boolean",
+            "description": "The value was verified. Do not retry it to repair a missing history entry."
+          },
           "name": {
             "type": "string"
           },
           "value": {
-            "type": "integer",
-            "format": "int64"
+            "$ref": "#/components/schemas/SettingValue"
           },
           "version": {
+            "type": "string"
+          }
+        }
+      },
+      "SavedSettingUnit": {
+        "type": "object",
+        "required": [
+          "name",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -2916,8 +2985,7 @@
             "type": "string"
           },
           "value": {
-            "type": "integer",
-            "format": "int64"
+            "$ref": "#/components/schemas/SettingValue"
           }
         },
         "additionalProperties": false
@@ -3075,6 +3143,30 @@
           }
         }
       },
+      "SettingUnitPatch": {
+        "type": "object",
+        "required": [
+          "name",
+          "index",
+          "expected_index"
+        ],
+        "properties": {
+          "expected_index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "SettingValue": {
         "oneOf": [
           {
@@ -3202,6 +3294,32 @@
           },
           "ray_pedal_control": {
             "type": "boolean"
+          },
+          "unit_cycle": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "unit_indices": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Positions in the device's multiplier cycle. Missing entries use index zero.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "values": {
             "type": "object",

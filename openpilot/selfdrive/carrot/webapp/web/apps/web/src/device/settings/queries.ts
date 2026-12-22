@@ -52,6 +52,13 @@ export function zeroLabel(item: Item, name: string, locale: Locale) {
   return item.zero_label?.[lang(locale)] || (name === 'ShowCustomBrightness' ? copy[locale].auto : undefined);
 }
 
+export function settingUnits(item: Item, metric: SettingsSnapshot['is_metric']) {
+  return settingUnitsFor({
+    min: item.min, max: item.max, step: item.unit && item.unit > 0 ? item.unit : 1,
+    displayUnit: item.display_unit, unitSentinels: item.unit_sentinels,
+  }, metric);
+}
+
 export function settingValue(
   snapshot: SettingsSnapshot, name: string, locale: Locale, value: number | string | undefined,
 ): string {
@@ -72,9 +79,7 @@ export function settingValue(
   if (item.control === 'toggle' || (item.min === 0 && item.max === 1)) {
     return value === 0 ? t.off : value === 1 ? t.on : String(value);
   }
-  const units = settingUnitsFor({
-    min: item.min, max: item.max, step, displayUnit: item.display_unit, unitSentinels: item.unit_sentinels,
-  }, snapshot.is_metric);
+  const units = settingUnits(item, snapshot.is_metric);
   if (!units.unit || units.sentinel(value)) return String(value);
   return units.display(value) + (units.unit === '%' ? '' : ' ') + units.unit;
 }

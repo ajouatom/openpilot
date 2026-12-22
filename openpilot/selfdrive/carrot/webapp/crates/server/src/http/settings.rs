@@ -1,3 +1,5 @@
+mod edit;
+pub(super) use edit::*;
 mod popular;
 pub(super) use popular::*;
 mod profiles;
@@ -36,6 +38,7 @@ pub(super) const SETTING_VALUE: &str = "/api/v1/settings/value";
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Writer {
     Brightness,
+    Settings,
     Profiles,
     Stock,
     Vehicle,
@@ -62,6 +65,12 @@ impl SettingsRoot {
 
     pub fn with_brightness(mut self) -> Self {
         self.writers.insert(Writer::Brightness);
+        self
+    }
+
+    /// Allow direct edits from the current catalog and per-setting step preferences.
+    pub fn with_settings(mut self) -> Self {
+        self.writers.insert(Writer::Settings);
         self
     }
 
@@ -200,7 +209,8 @@ impl SettingsSource {
             }
             SETTINGS_BASELINE | SETTINGS_FAVORITES => self.writer(Writer::History).is_some(),
             PROFILE_APPLY => self.writer(Writer::Profiles).is_some(),
-            SETTING_VALUE => self.writer(Writer::Brightness).is_some(),
+            SETTING_VALUE => self.edit_root().is_some(),
+            SETTING_UNIT => self.writer(Writer::Settings).is_some() && self.state_root.is_some(),
             _ => true,
         }
     }
@@ -210,6 +220,11 @@ impl SettingsSource {
         self.state_root
             .as_ref()
             .filter(|_| !write || self.write_update_policy)
+    }
+
+    fn edit_root(&self) -> Option<&SettingsRoot> {
+        self.writer(Writer::Settings)
+            .or_else(|| self.writer(Writer::Brightness))
     }
 
     fn writer(&self, writer: Writer) -> Option<&SettingsRoot> {
@@ -270,10 +285,21 @@ impl SettingsSource {
         }
         #[cfg(unix)]
         {
-            let editable = self.writer(Writer::Brightness).is_some();
+            let editable = self.edit_root().is_some();
             let files = self.snapshot_files().ok();
             let (mut data, scope) = settings::read(&self.params().ok()?, editable)?;
+            if self.writer(Writer::Settings).is_none() {
+                data.versions
+                    .retain(|key, _| key == carrot_platform::BRIGHTNESS_KEY);
+            }
             if let Some(files) = files {
+                if self.writer(Writer::Settings).is_some()
+                    && let Ok(mut units) = files.unit_indices()
+                {
+                    units.retain(|key, _| settings::edit::unit_enabled(&data, key));
+                    data.unit_indices = Some(units);
+                    data.unit_cycle = Some(StateFiles::UNIT_CYCLE.to_vec());
+                }
                 self.observe(&files, scope.as_deref(), &data, "device");
                 if let Ok(mut favorites) = files.favorites() {
                     favorites.retain(|key| data.items.contains_key(key));
@@ -320,41 +346,6 @@ impl SettingsSource {
         favorites.retain(|key| data.items.contains_key(key));
         Ok(SettingFavorites { favorites })
     }
-
-    #[cfg(unix)]
-    fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
-        use carrot_platform::BRIGHTNESS_KEY;
-        let root = self
-            .writer(Writer::Brightness)
-            .ok_or(ErrorCode::Unavailable)?;
-        if patch.name != BRIGHTNESS_KEY || patch.expected_version.is_empty() {
-            return Err(ErrorCode::InvalidRequest);
-        }
-        let files = self.write_files(Writer::History).ok();
-        let params = self.params()?;
-        let value =
-            settings::brightness_value(&params, patch.value).ok_or(ErrorCode::InvalidRequest)?;
-        let before = files.as_ref().and_then(|files| {
-            let (data, scope) = settings::read(&params, true)?;
-            self.observe(files, scope.as_deref(), &data, "device")
-                .then_some((data, scope))
-        });
-        let saved =
-            Params::update_brightness(&root.dir, &root.prefix, &patch.expected_version, value)
-                .map_err(write_error)?;
-        if let (Some(files), Some((mut data, scope))) = (files, before) {
-            data.values.insert(
-                patch.name.clone(),
-                carrot_protocol::settings::SettingValue::Number(saved.value.into()),
-            );
-            self.observe(&files, scope.as_deref(), &data, "web_ui");
-        }
-        Ok(SavedSetting {
-            name: patch.name,
-            value: saved.value.into(),
-            version: saved.version,
-        })
-    }
 }
 
 /// Vehicle-filtered settings and known device values. Omitted values are unknown.
@@ -374,7 +365,7 @@ pub(super) async fn settings_snapshot(
     }
 }
 
-/// Replace one versioned display setting and return its verified stored value.
+/// Replace one versioned catalog setting and return its verified stored value.
 #[cfg_attr(feature = "openapi", utoipa::path(patch, path = SETTING_VALUE,
     request_body = SettingPatch, responses(
     (status = 200, description = "Re-read setting", body = SavedSetting),

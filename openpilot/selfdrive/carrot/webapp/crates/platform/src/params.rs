@@ -11,14 +11,16 @@ mod brightness;
 mod popular;
 mod stock_info;
 pub use stock_info::TrainingGuide;
-mod profile;
 mod stock;
+mod storage;
 mod vehicle;
+mod writer;
 pub use backup::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind};
-pub use brightness::{BRIGHTNESS_KEY, Brightness, WriteError};
-pub use profile::ProfileWriter;
+pub use brightness::{BRIGHTNESS_KEY, Brightness};
 pub use stock::StockControl;
+pub use storage::WriteError;
 pub use vehicle::VehicleSelection;
+pub use writer::SettingsWriter;
 
 const MAX_CAR_PARAMS: usize = 512 * 1024;
 const MAX_SETTING_INT: u64 = 32;
@@ -122,6 +124,30 @@ impl Params {
 
     fn value(&self, key: &str, limit: u64) -> Result<Vec<u8>, ReadError> {
         self.value_with_metadata(key, limit).map(|(bytes, _)| bytes)
+    }
+
+    /// Bind the version to exactly the bytes that were displayed, even when the
+    /// UI normalizes an automatic value (e.g. CruiseGapLevels).
+    pub fn setting_with_version(&self, name: &str) -> Result<(String, String), ReadError> {
+        let limit = if name == LANGUAGE_KEY {
+            MAX_SETTING_TEXT
+        } else {
+            MAX_SETTING_INT
+        };
+        let (bytes, meta) = self.value_with_metadata(name, limit)?;
+        if !matches!(bytes.as_slice(), b"0" | b"1")
+            && BACKUP_FIELDS
+                .binary_search_by_key(&name, |f| f.name)
+                .is_ok_and(|i| BACKUP_FIELDS[i].kind == BackupKind::Bool)
+        {
+            return Err(ReadError::Malformed);
+        }
+        let tag = storage::version(&meta, &bytes);
+        let text = String::from_utf8(bytes).map_err(|_| ReadError::Malformed)?;
+        if !valid_setting_text(&text) {
+            return Err(ReadError::Malformed);
+        }
+        Ok((text, tag))
     }
 
     /// Callers select keys from the settings catalog. Never substitute a catalog default.

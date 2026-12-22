@@ -19,6 +19,9 @@ export interface NumberFieldProps {
   closeLabel: string;
   /** Optional step multiplier cycle (e.g. [1, 5, 10, 50]). */
   multipliers?: readonly number[];
+  /** Optional controlled index in the original cycle. */
+  multiplierIndex?: number;
+  onMultiplierChange?: (index: number) => void;
   disabled?: boolean;
   size?: 'sm' | 'md';
   onChange: (value: number) => void;
@@ -38,7 +41,11 @@ export function NumberField(props: NumberFieldProps) {
   const step = () => (props.step && props.step > 0 ? props.step : 1);
   const format = (value: number) => {
     const decimals = decimalsOf(step());
-    return decimals > 0 ? value.toFixed(decimals) : String(value);
+    if (!decimals) return String(value);
+    // A converted reading can be more precise than a single button increment.
+    const rounded = value.toFixed(decimals);
+    return Math.abs(Number(rounded) - value) <= Number.EPSILON * Math.max(1, Math.abs(value))
+      ? rounded : String(value);
   };
 
   const [open, setOpen] = createSignal(false);
@@ -66,13 +73,19 @@ export function NumberField(props: NumberFieldProps) {
 
   const multiplier = () => {
     const list = activeMultipliers();
+    if (props.multiplierIndex != null) {
+      const requested = props.multipliers?.[props.multiplierIndex];
+      return requested && list.includes(requested) ? requested : 1;
+    }
     return list[multIndex() % list.length] ?? 1;
   };
 
   const cycleMultiplier = () => {
     const list = activeMultipliers();
-    if (list.length <= 1) return;
-    setMultIndex((prev) => (prev + 1) % list.length);
+    if (!props.multipliers || list.length <= 1) return;
+    const next = (list.indexOf(multiplier()) + 1) % list.length;
+    if (props.multiplierIndex == null) setMultIndex(next);
+    props.onMultiplierChange?.(props.multipliers.indexOf(list[next]));
   };
 
   createEffect(

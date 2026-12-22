@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
 import { checkNavigation } from './navigation-browser.mjs';
+import { settingsTrial, checkSettingEditors } from './settings-browser.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
@@ -76,6 +77,7 @@ try {
     let checks = 0;
     let snapshots = 0;
     const brightness = { name: 'ShowCustomBrightness', value: 37, writes: 0, response: 'ok' };
+    const settings = settingsTrial(brightness);
     let stale = width === 320;
     const profiles = profileTrial(brightness);
     const popular = popularTrial(brightness);
@@ -88,7 +90,6 @@ try {
       count: 1, fingerprint: '17b03108', revision: 'initial', comparison: 'missing',
       baseline_ts: null, baseline_code: null, can_save: true, history_available: true, differences: [], history: [],
     };
-    const version = () => brightness.writes.toString(16).padStart(16, '0');
     await page.route('**/*', async route => {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
@@ -102,6 +103,7 @@ try {
         if (pathname.startsWith('/api/v1/device/')) return stock.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/profiles')) return profiles.respond(route, pathname);
+        if (pathname === '/api/v1/settings/value' || pathname === '/api/v1/settings/unit') return settings.respond(route, pathname);
         if (pathname === '/api/v1/settings/audit' && request.method() === 'GET') return route.fulfill({ json: audit });
         if (pathname === '/api/v1/settings/baseline' && request.method() === 'POST') {
           assert.deepEqual(request.postDataJSON(), { expected_revision: audit.revision });
@@ -119,18 +121,6 @@ try {
           return route.fulfill({ json: { favorites } });
         }
       }
-      if (state === 'trial' && origin === base && pathname === '/api/v1/settings/value' && request.method() === 'PATCH') {
-        const { value } = request.postDataJSON();
-        assert.deepEqual(request.postDataJSON(), { name: brightness.name, value, expected_version: version() });
-        brightness.writes++;
-        if (brightness.response === 'conflict') {
-          brightness.value = 50;
-          return route.fulfill({ status: 409 });
-        }
-        brightness.value = value;
-        if (brightness.response === 'lost') return route.abort();
-        return route.fulfill({ json: { name: brightness.name, value, version: version() } });
-      }
       if (origin === base && request.method() === 'GET') {
         if (files.has(pathname)) return route.fulfill({ path: files.get(pathname) });
         if (pathname === '/api/v1/capabilities' && !request.frame().url().includes('/dist/')) {
@@ -140,7 +130,7 @@ try {
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
-            data.supported_features.push('update_setting', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
+            data.supported_features.push(...settings.features, 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
               ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features, ...system.features, ...update.features);
             return route.fulfill({ json: data });
           }
@@ -155,10 +145,13 @@ try {
           if (state === 'missing') return route.fulfill({ status: 503 });
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
-            Object.assign(data.values, profiles.current());
+            Object.assign(data.values, profiles.current(), settings.values);
             data.favorites = favorites;
             data.can_customize = true;
-            data.versions = { [brightness.name]: version() };
+            data.versions = settings.versions;
+            data.unit_indices = settings.units;
+            data.unit_cycle = [1, 2, 5, 10, 50, 100];
+            data.is_metric = false;
             return route.fulfill({ json: data });
           }
           if (state !== 'imperial') return route.continue();
@@ -428,6 +421,7 @@ try {
     await page.getByText(labels.emptyFavorites).waitFor();
     await page.goto(base + '/settings');
     await checkProfiles(page, profiles, labels, checkAccessibility);
+    await checkSettingEditors(page, base, settings, labels, checkAccessibility);
     await checkStock(page, base, stock, checkAccessibility);
     await checkVision(page, base, checkAccessibility);
     await checkModels(page, base, checkAccessibility);
@@ -459,7 +453,7 @@ try {
     await checkPage('.device-connection button:enabled');
     await context.close();
     assert.deepEqual(errors, []);
-    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings write, audit, favorites, profiles, popular, stock, vehicle, system, ONNX, models, backup, update, preferences, notifications, search, history, focus and axe passed');
+    console.log('Chrome', browser.version(), width, height, theme, locale, 'demo, device, settings editors and units, audit, favorites, profiles, popular, stock, vehicle, system, ONNX, models, backup, update, preferences, notifications, search, history, focus and axe passed');
   }
 } finally {
   lines.close();

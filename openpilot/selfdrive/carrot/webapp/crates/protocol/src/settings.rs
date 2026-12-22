@@ -18,6 +18,11 @@ pub struct SettingsSnapshot {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(required = false))]
     pub versions: BTreeMap<String, String>,
+    /// Positions in the device's multiplier cycle. Missing entries use index zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_indices: Option<BTreeMap<String, u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_cycle: Option<Vec<u8>>,
     /// Only catalog entries visible to this vehicle, in saved order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorites: Option<Vec<String>>,
@@ -94,15 +99,33 @@ pub struct SettingFavorites {
 pub struct SettingPatch {
     pub name: String,
     pub expected_version: String,
-    pub value: i64,
+    pub value: SettingValue,
 }
 
 #[derive(Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SavedSetting {
     pub name: String,
-    pub value: i64,
+    pub value: SettingValue,
     pub version: String,
+    /// The value was verified. Do not retry it to repair a missing history entry.
+    pub history_failed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingUnitPatch {
+    pub name: String,
+    pub index: u8,
+    pub expected_index: u8,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SavedSettingUnit {
+    pub name: String,
+    pub index: u8,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

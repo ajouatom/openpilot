@@ -33,11 +33,13 @@ fn missing_reads_create_nothing_and_each_file_has_a_bound() {
     assert_eq!(StateFiles::open(&dir).err(), Some(ReadError::MissingFile));
     let state = root.open();
     assert!(state.favorites().unwrap().is_empty());
+    assert!(state.unit_indices().unwrap().is_empty());
     assert_eq!(state.read(StateFile::Baseline), Ok(None));
     assert_eq!(state.read(StateFile::History), Ok(None));
     assert!(!dir.exists());
     for (file, name, limit) in [
         (StateFile::Favorites, "setting_favorites.json", 64 * 1024),
+        (StateFile::UnitIndices, "setting_unit_index.json", 64 * 1024),
         (StateFile::Baseline, "fingerprint_baseline.json", 256 * 1024),
         (StateFile::History, "param_changes.jsonl", 2 * 1024 * 1024),
     ] {
@@ -148,4 +150,70 @@ fn concurrent_favorites_merge_across_sessions() {
     let mut saved = root.open().favorites().unwrap();
     saved.sort();
     assert_eq!(saved, ["A", "B"]);
+}
+
+#[test]
+fn unit_indices_compare_only_the_edited_key_and_preserve_hidden_entries() {
+    let root = TempRoot::new();
+    let file = StateFile::UnitIndices;
+    root.open()
+        .write(
+            file,
+            br#"{"units":{"Hidden":5,"A":0},"future":1234567890123456789012345}"#,
+        )
+        .unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for (name, index) in [("A", 2), ("B", 3)] {
+            let (start, root) = (&start, &root);
+            scope.spawn(move || {
+                start.wait();
+                root.open().set_unit_index(name, index, 0).unwrap();
+            });
+        }
+    });
+    let state = root.open();
+    let saved = state.read(file).unwrap();
+    assert_eq!(
+        state.set_unit_index("A", 4, 0),
+        Err(ReadError::InvalidPatch)
+    );
+    assert_eq!(state.read(file).unwrap(), saved);
+    let units = state.set_unit_index("A", 0, 2).unwrap();
+    assert!(!units.contains_key("A"));
+    assert_eq!(state.unit_indices().unwrap(), units);
+    assert_eq!(
+        fs::read_to_string(root.0.join("state/setting_unit_index.json")).unwrap(),
+        r#"{"future":1234567890123456789012345,"units":{"B":3,"Hidden":5}}"#
+    );
+}
+
+#[test]
+fn unit_indices_reject_damaged_files_and_full_maps_without_overwriting() {
+    let root = TempRoot::new();
+    let file = StateFile::UnitIndices;
+    let state = root.open();
+    for raw in [
+        r#"{}"#,
+        r#"{"units":[]}"#,
+        r#"{"units":{"A":1,"A":2}}"#,
+        r#"{"units":{"Hidden":6}}"#,
+        r#"{"units":{"Hidden":true}}"#,
+    ] {
+        state.write(file, raw.as_bytes()).unwrap();
+        assert_eq!(state.set_unit_index("A", 1, 0), Err(ReadError::Malformed));
+        assert_eq!(state.read(file).unwrap().unwrap(), raw.as_bytes());
+    }
+    let units: std::collections::BTreeMap<_, _> = (0..400).map(|i| (i.to_string(), 1)).collect();
+    let bytes = serde_json::to_vec(&serde_json::json!({"units": units})).unwrap();
+    state.write(file, &bytes).unwrap();
+    assert_eq!(state.set_unit_index("new", 1, 0), Err(ReadError::TooLarge));
+    assert_eq!(
+        state.set_unit_index("0", 6, 1),
+        Err(ReadError::InvalidPatch)
+    );
+    assert_eq!(state.read(file), Ok(Some(bytes)));
+    assert_eq!(state.set_unit_index("0", 5, 1).unwrap().len(), 400);
+    assert_eq!(state.set_unit_index("0", 0, 5).unwrap().len(), 399);
+    assert_eq!(state.set_unit_index("new", 1, 0).unwrap().len(), 400);
 }

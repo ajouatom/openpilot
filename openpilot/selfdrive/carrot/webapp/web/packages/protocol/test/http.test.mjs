@@ -6,7 +6,7 @@ import { partial } from './consumer.ts';
 
 const status = '/api/v1/system/update';
 const patch = { name: 'brightness', value: 70, expected_version: 'before' };
-const saved = { name: patch.name, value: patch.value, version: 'after' };
+const saved = { name: patch.name, value: patch.value, version: 'after', history_failed: false };
 
 function intercept(t, respond) {
   const initial = globalThis.location;

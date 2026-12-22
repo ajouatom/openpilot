@@ -8,7 +8,7 @@ import { SettingFacts } from '@/shared/ui/setting-detail';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { AuditDialog } from './AuditDialog';
 import { copy } from './labels';
-import { editableNumber, NumberEditor, type SaveSetting } from './NumberEditor';
+import { editableSetting, SettingEditor, type SaveSetting, type SaveUnit } from './SettingEditor';
 import { SettingContext } from './SettingContext';
 import { ProfilesDialog } from './ProfilesDialog';
 import type { ProfileTools } from './profiles';
@@ -17,7 +17,7 @@ import { createCompactLayout, SettingsLayout } from './SettingsLayout';
 import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
-  snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting;
+  snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting; saveUnit: SaveUnit;
   origin?: { href: string; title: string };
   features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closePanel: () => void;
 }) {
@@ -31,11 +31,12 @@ export function SettingsView(props: {
   const page = createMemo<ReturnType<typeof settingsPage>>(previous =>
     compact() && !route().back && previous?.group && !previous.detail ? previous : route());
   const count = createMemo(() => visibleSettingsCount(props.snapshot));
-  const editor = createMemo(() => editableNumber(props.snapshot, props.locale, page().detail?.name));
-  const [suggestion, setSuggestion] = createSignal<{ version: string; value: number }>();
+  const editor = createMemo(() => editableSetting(props.snapshot, page().detail?.name));
+  const [suggestion, setSuggestion] = createSignal<{ name: string; version: string; value: number | string }>();
   const t = () => copy[props.locale];
   const [favoriteRequested, setFavoriteRequested] = createSignal(false);
   createEffect(href, () => { setFavoriteRequested(false); setSuggestion(undefined); });
+  createEffect(() => editor()?.version, () => setSuggestion(undefined));
   const favorite = () => props.snapshot.favorites?.includes(page().detail?.name ?? '') ?? false;
   const toggle = () => {
     const name = page().detail?.name;
@@ -93,12 +94,15 @@ export function SettingsView(props: {
             <Show when={favoriteRequested() && props.tools.error()}>{error => <p role="alert">{t()[error()]}</p>}</Show>
             <SettingFacts currentLabel={t().current} defaultLabel={t().default} rangeLabel={t().range}
               current={detail().current} defaultValue={detail().default} range={detail().range} />
-            <Show when={editor()}>{field =>
-              <NumberEditor field={field()} suggestion={suggestion()} locale={props.locale} save={props.save} />
+            <Show keyed when={editor()?.name}>{name =>
+              <SettingEditor name={name} title={page().title} description={detail().description}
+                snapshot={props.snapshot} version={editor()!.version} suggestion={suggestion()}
+                locale={props.locale} save={props.save} saveUnit={props.saveUnit} busy={props.tools.busy()} />
             }</Show>
             <SettingContext snapshot={props.snapshot} name={detail().name} description={detail().description}
               locale={props.locale} features={props.features} tools={props.tools}
-              select={editor() && !props.tools.busy() ? value => setSuggestion({ version: editor()!.version, value }) : undefined} />
+              select={editor() && !props.tools.busy()
+                ? value => setSuggestion({ name: detail().name, version: editor()!.version, value }) : undefined} />
           </>
         }</Show>
         <For each={page().back ? page().sections : []}>{section =>

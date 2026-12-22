@@ -1,4 +1,5 @@
 import { formatNumber, locale as activeLocale, t, type Locale } from '@/shared/i18n';
+import { fitsSettingSegments } from '@/shared/lib/setting-controls';
 import type {
   LocalizedItemCopy,
   LocalizedLabelSet,
@@ -100,17 +101,7 @@ export function stringChoicesFor(item: SettingItem): readonly { value: string; l
 
 export function controlKind(item: SettingItem): SettingControlKind {
   if (item.options && optionLabels(item, 'ko').length) {
-    const koLabels = optionLabels(item, 'ko');
-    if (koLabels.length > 3) return 'select';
-    const allSets = [item.options.ko, item.options.en, item.options.zh].filter(
-      (list): list is string[] => Array.isArray(list) && list.length > 0,
-    );
-    const fitsSegmented = allSets.every((list) => {
-      const maxLen = Math.max(...list.map((s) => s.trim().length));
-      const totalLen = list.reduce((sum, s) => sum + s.trim().length, 0);
-      return maxLen <= 14 && totalLen <= 28;
-    });
-    return fitsSegmented ? 'segmented' : 'select';
+    return fitsSettingSegments([item.options.ko, item.options.en, item.options.zh]) ? 'segmented' : 'select';
   }
   if (item.control === 'toggle' || (item.min === 0 && item.max === 1 && item.min !== null && item.max !== null)) {
     return 'switch';

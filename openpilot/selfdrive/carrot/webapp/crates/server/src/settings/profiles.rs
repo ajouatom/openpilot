@@ -2,7 +2,7 @@
 mod store;
 
 use super::{audit, read, valid_setting};
-use carrot_platform::{Params, ProfileWriter, StateFiles};
+use carrot_platform::{Params, SettingsWriter, StateFiles};
 use carrot_protocol::{
     ApplyResult,
     ErrorCode::{self, Conflict, InvalidRequest, NotFound, Unavailable},
@@ -194,7 +194,7 @@ impl<'a> Profiles<'a> {
 
     pub(crate) fn apply(
         self,
-        writer: &ProfileWriter,
+        writer: &SettingsWriter,
         patch: ApplyProfile,
         observer: Option<&audit::Observer>,
     ) -> Result<ApplyResult, ErrorCode> {
@@ -228,7 +228,7 @@ impl<'a> Profiles<'a> {
                 SettingValue::Number(n) => n.to_string(),
                 SettingValue::Text(s) => s.clone(),
             };
-            match writer.put(&key, &value) {
+            match writer.put_profile(&key, &value) {
                 Ok(()) => outcome.applied.push(key),
                 Err(_) => outcome.failed.push(key),
             }

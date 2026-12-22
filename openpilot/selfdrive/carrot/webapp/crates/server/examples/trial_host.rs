@@ -36,7 +36,7 @@ async fn main() -> std::io::Result<()> {
         "read" => params,
         "brightness" => params.with_brightness(),
         "full" => params
-            .with_brightness()
+            .with_settings()
             .with_history()
             .with_profiles()
             .with_stock()

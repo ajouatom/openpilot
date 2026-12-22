@@ -10,6 +10,7 @@ import { stageStatic } from '../deploy/static.mjs';
 import { startVision } from './vision.mjs';
 import { prepareModels, verifyModels } from './models.mjs';
 import { verifyBackup } from './backup.mjs';
+import { prepareSettings, verifySettings } from './settings.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
 const binary = join(dir, 'trial_host');
@@ -36,18 +37,25 @@ function boot() {
   }
 }
 
-function prepare() {
-  copyFileSync(process.argv[2], binary);
-  stageStatic(dir);
-  for (const path of ['jobs', 'params/d', 'data/state', 'remote/openpilot/common', 'training']) {
-    mkdirSync(join(root, path), { recursive: true });
+function prepareHost(directory) {
+  const fixture = join(directory, 'fixture');
+  copyFileSync(process.argv[2], join(directory, 'trial_host'));
+  for (const path of ['jobs', 'params/d', 'data/state', 'training']) {
+    mkdirSync(join(fixture, path), { recursive: true });
   }
-  copyFileSync(new URL('../../../assets/training/step0.png', import.meta.url), join(root, 'training/step0.png'));
+  copyFileSync(new URL('../../../assets/training/step0.png', import.meta.url), join(fixture, 'training/step0.png'));
+  writeFileSync(join(fixture, 'params/.lock'), '');
+  return fixture;
+}
+
+function prepare() {
+  prepareHost(dir);
+  stageStatic(dir);
+  mkdirSync(join(root, 'remote/openpilot/common'), { recursive: true });
   prepareModels(root);
   for (const [name, value] of Object.entries({
     [brightness]: '37', IsMetric: '1', CarName: 'HYUNDAI_SONATA', CarSelected3: 'MOCK', SupportedCars: ev6 + '\n',
   })) writeFileSync(join(root, 'params/d', name), value);
-  writeFileSync(join(root, 'params/.lock'), '');
   writeFileSync(settings, JSON.stringify({ web_language: '', keep: 'preserved', web_upload_url: 'https://current.invalid', toss_upload_url: 'https://old.invalid' }));
   git('init', '-q', '-b', 'release');
   for (const version of ['1.0', '1.1', '2.0']) {
@@ -79,9 +87,9 @@ async function browser(url, phase) {
   assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
 }
 
-async function withHost(mode, run) {
-  const vision = mode === 'full' ? await startVision() : undefined;
-  const host = spawn(binary, vision ? [mode, String(vision.port)] : [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
+async function withHost(mode, run, { directory = dir, relay = false } = {}) {
+  const vision = relay ? await startVision() : undefined;
+  const host = spawn(join(directory, 'trial_host'), vision ? [mode, String(vision.port)] : [mode], { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(host, 'close');
   const output = createInterface({ input: host.stdout });
   try {
@@ -152,6 +160,7 @@ async function limited(mode) {
       ['update_preferences', 'PATCH', 'web-settings', { web_language: 'en' }],
       ['save_settings_baseline', 'POST', 'settings/baseline', { expected_revision: audit.revision }],
       ['set_setting_favorite', 'PATCH', 'settings/favorites', { name: brightness, favorite: true }],
+      ['update_setting_unit', 'PATCH', 'settings/unit', { name: 'PathOffset', index: 1, expected_index: 0 }],
       ['manage_setting_profile', 'POST', 'settings/profiles', { expected_revision: profiles.revision, action: 'create', name: 'Test' }],
       ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],
       ['update_stock_setting', 'PATCH', 'device/settings', { key: 'IsMetric', version: 'old', value: '0', confirmed: false }],
@@ -172,6 +181,10 @@ async function limited(mode) {
     }
     const writable = mode === 'brightness';
     assert.equal(features.has('update_setting'), writable);
+    assert.deepEqual(Object.keys(initial.versions ?? {}), writable ? [brightness] : []);
+    await api('settings/value', 'PATCH', {
+      name: 'ShowModelView', value: 1, expected_version: initial.versions?.[brightness] ?? 'old',
+    }, writable ? 400 : 503);
     assert.equal(initial.values[brightness], 37);
     for (const value of writable ? [42, 37] : [42]) {
       const current = await api('settings/snapshot');
@@ -199,6 +212,10 @@ try {
   prepare();
   await limited('read');
   await limited('brightness');
+  const directory = mkdtempSync(join(dir, 'settings-'));
+  const fixture = prepareHost(directory);
+  prepareSettings(fixture);
+  await withHost('full', api => verifySettings(fixture, api), { directory });
   await withHost('full', async (api, url) => {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
@@ -214,7 +231,7 @@ try {
     assert.equal((await api('jobs/' + job_id)).status, 'succeeded');
     await browser(url, 'switch');
     assert.equal(git('-C', '../checkout', 'rev-parse', 'HEAD'), git('rev-parse', 'preview'));
-  });
+  }, { relay: true });
   boot();
   const saved = snapshot();
   await withHost('read', async (api, url) => {

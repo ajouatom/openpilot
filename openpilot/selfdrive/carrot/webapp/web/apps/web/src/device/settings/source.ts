@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { apiJson, supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
 import { createProfileTools } from './profiles';
 import { createSettingsTools, validFavorites } from './tools';
-import type { SaveSetting } from './NumberEditor';
+import type { SaveSetting, SaveUnit } from './SettingEditor';
 
 const path = '/api/v1/settings/snapshot' satisfies keyof paths;
 type Status = 'settingsLoading' | 'settingsFailed' | 'settingsUnsupported';
@@ -19,9 +19,18 @@ function validSnapshot(data: SettingsSnapshot) {
         .every(list => Array.isArray(list) && list.every(label => typeof label === 'string')));
   };
   if (data.favorites !== undefined && !validFavorites(data.favorites)) return false;
+  if (data.unit_indices !== undefined || data.unit_cycle !== undefined) {
+    const { unit_cycle: cycle, unit_indices: units } = data;
+    if (!Array.isArray(cycle) || cycle[0] !== 1
+      || !cycle.every((v, i) => Number.isSafeInteger(v) && (!i || v > cycle[i - 1]))
+      || !units || typeof units !== 'object' || Array.isArray(units)
+      || !Object.entries(units).every(([name, index]) => validItem(name)
+        && Number.isInteger(index) && index >= 0 && index < cycle.length)) return false;
+  }
   if (data.versions !== undefined && (!data.versions || typeof data.versions !== 'object' || Array.isArray(data.versions)
     || !Object.entries(data.versions).every(([name, version]) => validItem(name)
-      && typeof version === 'string' && !!version && Number.isSafeInteger(data.values[name])))) return false;
+      && typeof version === 'string' && !!version && validValue(data.values[name])
+      && typeof data.values[name] === typeof data.items[name].default))) return false;
   return (typeof data.is_metric === 'boolean' || data.is_metric === null)
     && Object.values(data.values).every(validValue)
     && data.categories.every(c => text(c.labels) && c.groups.every(g => text(g.labels)
@@ -36,13 +45,17 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
   const active = createMemo(wanted);
   const [saving, setSaving] = createSignal(false);
   let visit: AbortController | undefined;
-  let writing: ReturnType<typeof updateSetting> | undefined;
+  let writing: Promise<unknown> | undefined;
 
   async function sync(signal: AbortSignal, options: { timeoutMs?: number } = {}) {
     const data = await apiJson('get', path, { signal, ...options });
     signal.throwIfAborted();
     if (!validSnapshot(data)) throw new Error('Invalid settings snapshot');
     if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
+    if (!supportsFeature(capabilities(), 'update_setting_unit')) {
+      delete data.unit_indices;
+      delete data.unit_cycle;
+    }
     if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
     setSnapshot(data);
     setStatus(undefined);
@@ -90,15 +103,40 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     const controller = visit;
     if (!controller || writing || tools.busy() || snapshot()?.versions?.[name] !== version) return 'failed';
     setSaving(true);
-    writing = updateSetting({ name, value, expected_version: version });
-    const result = await writing;
+    const request = updateSetting({ name, value, expected_version: version });
+    writing = request;
+    const result = await request;
     writing = undefined;
     const data = await refresh(controller);
     setSaving(false);
     if (!data) return 'unknown';
     if (typeof result === 'string') return result;
     if (!data.versions?.[name]) return 'unknown';
-    return data.versions[name] === result.version && data.values[name] === value ? 'saved' : 'conflict';
+    if (data.versions[name] !== result.version || data.values[name] !== value) return 'conflict';
+    return result.history_failed ? 'historyFailed' : 'saved';
   };
-  return { capabilities, setCapabilities, snapshot, status, save, tools, profiles };
+
+  const saveUnit: SaveUnit = async (name, index, expected) => {
+    const controller = visit;
+    const units = snapshot()?.unit_indices;
+    if (!controller || writing || tools.busy() || !units || (units[name] ?? 0) !== expected) return false;
+    setSaving(true);
+    const request = apiJson('patch', '/api/v1/settings/unit', { body: { name, index, expected_index: expected } })
+      .then(saved => saved?.name === name && saved.index === index, () => false);
+    writing = request;
+    const saved = await request;
+    writing = undefined;
+    if (controller === visit && saved) {
+      setSnapshot(prev => {
+        if (!prev?.unit_indices) return prev;
+        const next = { ...prev.unit_indices };
+        if (index) next[name] = index;
+        else delete next[name];
+        return { ...prev, unit_indices: next };
+      });
+    } else if (!saved) await refresh(controller);
+    setSaving(false);
+    return saved;
+  };
+  return { capabilities, setCapabilities, snapshot, status, save, saveUnit, tools, profiles };
 }

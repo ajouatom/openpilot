@@ -313,6 +313,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/unit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_setting_unit"];
+        trace?: never;
+    };
     "/api/v1/settings/value": {
         parameters: {
             query?: never;
@@ -326,7 +342,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Replace one versioned display setting and return its verified stored value. */
+        /** Replace one versioned catalog setting and return its verified stored value. */
         patch: operations["update_setting"];
         trace?: never;
     };
@@ -919,10 +935,16 @@ export interface components {
             expected_revision: string;
         };
         SavedSetting: {
+            /** @description The value was verified. Do not retry it to repair a missing history entry. */
+            history_failed: boolean;
             name: string;
-            /** Format: int64 */
-            value: number;
+            value: components["schemas"]["SettingValue"];
             version: string;
+        };
+        SavedSettingUnit: {
+            /** Format: int32 */
+            index: number;
+            name: string;
         };
         SettingCategory: {
             groups: components["schemas"]["SettingGroup"][];
@@ -962,8 +984,7 @@ export interface components {
         SettingPatch: {
             expected_version: string;
             name: string;
-            /** Format: int64 */
-            value: number;
+            value: components["schemas"]["SettingValue"];
         };
         SettingsAudit: {
             baseline_code: string | null;
@@ -1015,6 +1036,11 @@ export interface components {
             /** Format: int32 */
             max_gap_levels: number;
             ray_pedal_control: boolean;
+            unit_cycle?: number[] | null;
+            /** @description Positions in the device's multiplier cycle. Missing entries use index zero. */
+            unit_indices?: {
+                [key: string]: number;
+            } | null;
             values: {
                 [key: string]: components["schemas"]["SettingValue"];
             };
@@ -1028,6 +1054,13 @@ export interface components {
             en: string;
             ko: string;
             zh: string;
+        };
+        SettingUnitPatch: {
+            /** Format: int32 */
+            expected_index: number;
+            /** Format: int32 */
+            index: number;
+            name: string;
         };
         SettingValue: number | string;
         StateSample: {
@@ -1928,6 +1961,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_setting_unit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingUnitPatch"];
+            };
+        };
+        responses: {
+            /** @description Re-read step multiplier index */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSettingUnit"];
+                };
+            };
+            /** @description Step changed. Refresh the snapshot. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

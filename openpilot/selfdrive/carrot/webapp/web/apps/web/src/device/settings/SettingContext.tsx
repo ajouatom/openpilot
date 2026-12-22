@@ -12,7 +12,7 @@ type Section = 'description' | 'popular' | 'history';
 
 export function SettingContext(props: {
   snapshot: SettingsSnapshot; name: string; description: string; locale: Locale;
-  features?: Capabilities; tools: SettingsTools; select?: (value: number) => void;
+  features?: Capabilities; tools: SettingsTools; select?: (value: number | string) => void;
 }) {
   const prefix = createUniqueId();
   const t = () => popularCopy[props.locale];

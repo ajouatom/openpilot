@@ -4,6 +4,8 @@ pub(crate) mod audit;
 #[cfg(unix)]
 pub(crate) mod backup;
 #[cfg(unix)]
+pub(crate) mod edit;
+#[cfg(unix)]
 mod history;
 #[cfg(unix)]
 pub(crate) mod network;
@@ -216,6 +218,8 @@ pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsS
         items,
         values: BTreeMap::new(),
         versions: BTreeMap::new(),
+        unit_indices: None,
+        unit_cycle: None,
         favorites: None,
         can_customize: false,
     })
@@ -233,22 +237,23 @@ pub(crate) fn read(
         vehicle.max_gap_levels,
     )?;
     result.is_metric = params.is_metric().ok();
+    let scope = identity.map(|id| audit::scope(&result, id));
+    let context = editable.then(|| edit::context(&result, scope.as_deref()));
     for (name, item) in &result.items {
         let spec = &item.spec;
-        if editable && name == carrot_platform::BRIGHTNESS_KEY {
-            if let Ok(current) = params.brightness() {
-                result
-                    .values
-                    .insert(name.clone(), SettingValue::Number(current.value.into()));
-                result.versions.insert(name.clone(), current.version);
+        if let Some(context) = &context
+            && edit::supported(name, spec, result.is_metric)
+        {
+            if let Some((value, version)) =
+                edit::versioned(params, name, spec, result.max_gap_levels, context)
+            {
+                result.values.insert(name.clone(), value);
+                result.versions.insert(name.clone(), version);
             }
-            continue;
-        }
-        if let Some(value) = observed_value(params, name, spec, result.max_gap_levels) {
+        } else if let Some(value) = observed_value(params, name, spec, result.max_gap_levels) {
             result.values.insert(name.clone(), value);
         }
     }
-    let scope = identity.map(|id| audit::scope(&result, id));
     Some((result, scope))
 }
 
@@ -259,24 +264,30 @@ fn observed_value(
     spec: &SettingSpec,
     max_gap_levels: u8,
 ) -> Option<SettingValue> {
-    match spec.default {
-        SettingValue::Text(_) => params.setting_text(name).ok().map(SettingValue::Text),
-        SettingValue::Number(default) => params.setting_int(name).ok().and_then(|raw| {
-            let max = i64::from(max_gap_levels);
-            if name == "CruiseGapLevels" {
-                return Some(SettingValue::Number(if raw <= 0 {
-                    max
-                } else {
-                    raw.clamp(2, max)
-                }));
-            }
-            valid_number(spec, default, raw).then_some(SettingValue::Number(raw))
-        }),
-    }
+    let (raw, _) = params.setting_with_version(name).ok()?;
+    observed(name, spec, max_gap_levels, raw)
 }
 
 #[cfg(unix)]
-fn valid_setting(spec: &SettingSpec, value: &SettingValue) -> bool {
+fn observed(name: &str, spec: &SettingSpec, levels: u8, raw: String) -> Option<SettingValue> {
+    let value = match spec.default {
+        SettingValue::Text(_) => SettingValue::Text(raw),
+        SettingValue::Number(_) => {
+            let n = raw.trim().parse::<i64>().ok()?;
+            let n = if name == "CruiseGapLevels" {
+                let max = i64::from(levels);
+                if n <= 0 { max } else { n.clamp(2, max) }
+            } else {
+                n
+            };
+            SettingValue::Number(n)
+        }
+    };
+    valid_setting(spec, &value).then_some(value)
+}
+
+#[cfg(unix)]
+pub(crate) fn valid_setting(spec: &SettingSpec, value: &SettingValue) -> bool {
     match (&spec.default, value) {
         (SettingValue::Number(default), SettingValue::Number(v)) => {
             valid_number(spec, *default, *v)
@@ -296,26 +307,6 @@ fn valid_number(spec: &SettingSpec, default: i64, raw: i64) -> bool {
         || (spec.min.is_none_or(|v| raw >= v)
             && spec.max.is_none_or(|v| raw <= v)
             && (raw == 0 || spec.nonzero_min.is_none_or(|v| raw >= v)))
-}
-
-#[cfg(unix)]
-pub(crate) fn brightness_value(params: &carrot_platform::Params, value: i64) -> Option<u8> {
-    let def = catalog()?
-        .params
-        .iter()
-        .find(|p| p.name == carrot_platform::BRIGHTNESS_KEY)?;
-    let vehicle = params.vehicle_context();
-    let spec = &def.spec;
-    let (min, max) = (spec.min?, spec.max?);
-    // The UI increments by unit. A value previously saved by another client
-    // may be anywhere in the integer range and must remain restorable.
-    if !def.visible(&vehicle.brand, vehicle.ray_pedal_control)
-        || !matches!(spec.default, SettingValue::Number(_))
-        || !(min..=max).contains(&value)
-    {
-        return None;
-    }
-    value.try_into().ok()
 }
 
 #[cfg(test)]
