@@ -103,7 +103,11 @@ pub fn independently_supported(
                 })
         }),
         path,
-        front.is_none(),
+        // Also with a front match: the front radar alone puts a parked car
+        // 1.6 to 2.0 m off the path, inside the gate, and the corner radar was
+        // counted as its witness while it put the same car at 2.6 m, outside
+        // (12-19 route 58 seg 3, 42 km/h braked to -4.2 m/s2 beside it).
+        true,
     );
     if corner.is_some() {
         return true;
@@ -192,5 +196,58 @@ impl Tracker {
         }
         self._confirmed = true;
         Some(point.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point::TrackId;
+
+    fn point(source: &str, d_rel: f64, y_rel: f64) -> Point {
+        Point {
+            track_id: TrackId(1),
+            source: source.into(),
+            d_rel,
+            y_rel,
+            v_rel: -11.2,
+            v_lead: 0.5,
+            measured: true,
+            ..Point::default()
+        }
+    }
+    /// The 12-19 route 58 scene at 3:23: the stock SCC object jumps to a car
+    /// parked at the right while the camera follows the lead 16 m ahead.
+    fn supported(front_y: f64, corner_y: Option<f64>) -> bool {
+        let path = Path::new(&[[0., 0.], [100., 0.]]).unwrap();
+        let scc = point("scc", 9.6, 0.);
+        let mut points = vec![scc.clone(), point("frontRadar", 8.7, front_y)];
+        points.extend(corner_y.map(|y| point("corner235", 12.5, y)));
+        let vision = VisionLead {
+            probability: 1.,
+            d_rel: 16.3,
+            y_rel: 0.4,
+            velocity: 12.3,
+            x_std: 1.,
+            y_std: 0.5,
+            v_std: 1.,
+            acceleration: 0.,
+        };
+        let physical = physical_support(&scc, points.iter(), &path, true);
+        assert!(physical.is_some());
+        independently_supported(&scc, physical, &points, &path, Some(vision), None)
+    }
+
+    #[test]
+    fn a_corner_return_off_the_path_is_no_witness_for_the_scc_object() {
+        assert!(!supported(-1.9, Some(-2.65)));
+        assert!(!supported(-1.9, None));
+    }
+
+    #[test]
+    fn a_stopped_car_on_the_path_keeps_its_corner_witness() {
+        for (front, corner) in [(0., 0.4), (-1., -1.5), (-1.6, -2.1)] {
+            assert!(supported(front, Some(corner)));
+        }
     }
 }
