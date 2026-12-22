@@ -1,11 +1,10 @@
-use crate::http::Body;
+use crate::http::{full, Body};
 use crate::{Error, Value};
 use bytes::Bytes;
 use flate2::{
     write::{GzEncoder, ZlibEncoder},
     Compression,
 };
-use http_body_util::Full;
 use hyper::{header, Response, StatusCode};
 use std::io::Write;
 
@@ -16,7 +15,7 @@ pub(crate) fn response(
     head: bool,
 ) -> Response<Body> {
     let length = bytes.len();
-    let mut result = Response::new(Full::new(if head {
+    let mut result = Response::new(full(if head {
         Bytes::new()
     } else {
         Bytes::from(bytes)

@@ -10,10 +10,33 @@ use crate::{
     Error, Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
-use std::sync::{Arc, Mutex};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
+use hyper::body::Frame;
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
-pub type Body = Full<Bytes>;
+/// Whole (`full`), or read piece by piece while it is sent (`stream`).
+pub type Body = UnsyncBoxBody<Bytes, io::Error>;
+
+pub(crate) fn full(bytes: impl Into<Bytes>) -> Body {
+    Full::new(bytes.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
+/// Calls `next` on a blocking thread each time the client has room for more, until it returns None. An error closes
+/// the connection early, so a cut file never looks like a whole one. A client that leaves drops `next` and its files.
+pub(crate) fn stream(next: impl FnMut() -> io::Result<Option<Bytes>> + Send + 'static) -> Body {
+    let frames = futures_util::stream::try_unfold(next, |mut next| async move {
+        let (piece, next) = tokio::task::spawn_blocking(move || (next(), next))
+            .await
+            .map_err(io::Error::other)?;
+        Ok(piece?.map(|piece| (Frame::data(piece), next)))
+    });
+    StreamBody::new(frames).boxed_unsync()
+}
 
 pub struct Application {
     pub config: Config,

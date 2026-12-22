@@ -7,7 +7,6 @@ use crate::{
     Value,
 };
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::{header, Method, Request, Response, StatusCode};
 use std::sync::Arc;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -98,7 +97,7 @@ pub async fn handle(
     if let Err(error) = service.launch(hyper::upgrade::on(&mut request), spec).await {
         return text(StatusCode::SERVICE_UNAVAILABLE, &error.to_string(), head);
     }
-    let mut response = Response::new(Full::new(Bytes::new()));
+    let mut response = Response::new(crate::http::full(Bytes::new()));
     *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
     response.headers_mut().insert(
         header::UPGRADE,

@@ -145,7 +145,7 @@ pub fn status(repository: &Path) -> serde_json::Value {
 }
 
 fn reply(code: StatusCode, value: serde_json::Value) -> Response<Body> {
-    let mut response = Response::new(Body::from(value.to_string()));
+    let mut response = Response::new(crate::http::full(value.to_string()));
     *response.status_mut() = code;
     response.headers_mut().insert(
         hyper::header::CONTENT_TYPE,

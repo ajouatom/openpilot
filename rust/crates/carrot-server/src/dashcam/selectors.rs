@@ -1,41 +1,69 @@
 use super::{paths, Failure};
 use crate::Value;
-use num_traits::ToPrimitive;
 use std::{
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{Duration, SystemTime},
 };
 
-const RLOG_NAMES: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
-const QLOG_NAMES: [&str; 3] = ["qlog.zst", "qlog.bz2", "qlog"];
+pub(super) const RLOG_NAMES: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
+pub(super) const QLOG_NAMES: [&str; 3] = ["qlog.zst", "qlog.bz2", "qlog"];
 const VIDEO_NAMES: [&str; 2] = ["qcamera.mp4", "qcamera.ts"];
-const RECORDED_VIDEO_NAMES: [&str; 2] = ["qcamera.ts", "qcamera.mp4"];
+pub(super) const RECORDED_VIDEO_NAMES: [&str; 2] = ["qcamera.ts", "qcamera.mp4"];
+pub(super) const ROAD_CAMERA_NAMES: [&str; 3] = ["fcamera.hevc", "fcamera.ts", "fcamera.mp4"];
+pub(super) const WIDE_CAMERA_NAMES: [&str; 3] = ["ecamera.hevc", "ecamera.ts", "ecamera.mp4"];
 fn positive_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
 }
-fn modified(path: &Path) -> std::io::Result<i64> {
-    let modified = fs::symlink_metadata(path)?.modified()?;
-    let number = match modified.duration_since(UNIX_EPOCH) {
-        Ok(value) => value.as_secs_f64(),
-        Err(error) => -error.duration().as_secs_f64(),
-    };
-    Value::Float(number)
-        .int()
-        .ok()
-        .and_then(|epoch| epoch.to_i64())
-        .ok_or_else(|| std::io::Error::other("recording epoch out of range"))
+/// loggerd holds rlog.lock for the whole segment. The other two mark one recording, by its full name or its stem.
+fn artifact_locks(name: &str) -> [String; 3] {
+    let stem = name.split('.').next().unwrap_or(name);
+    [
+        "rlog.lock".into(),
+        format!("{name}.lock"),
+        format!("{stem}.lock"),
+    ]
 }
-pub fn source_video_end_epoch(directory: &Path) -> i64 {
-    for name in RECORDED_VIDEO_NAMES {
-        let path = directory.join(name);
-        if positive_file(&path) {
-            if let Ok(epoch) = modified(&path) {
-                return epoch;
-            }
-        }
-    }
-    0
+/// Whether the file was written within two minutes of now. A segment lasts one.
+fn is_recent(metadata: &fs::Metadata) -> bool {
+    metadata.modified().is_ok_and(|time| {
+        let age = SystemTime::now().duration_since(time);
+        age.unwrap_or_else(|ahead| ahead.duration()) <= Duration::from_secs(120)
+    })
+}
+/// Whether loggerd is still writing this recording. A power cut or a crash leaves the locks behind for good, and that
+/// segment is the one worth having, so an old lock counts only while the recording itself is still being written (the
+/// clock can jump during a drive). The original refuses every lock.
+pub(super) fn is_locked(directory: &Path, name: &str) -> bool {
+    let metadata = |name: &str| fs::symlink_metadata(directory.join(name)).ok();
+    let mut locks = artifact_locks(name)
+        .into_iter()
+        .filter_map(|lock| metadata(&lock))
+        .peekable();
+    locks.peek().is_some()
+        && locks
+            .chain(metadata(name))
+            .any(|metadata| is_recent(&metadata))
+}
+/// When the recording ended, and whether that is final: the qcamera time (the logger's own .ts before a later-made
+/// .mp4), or a log's or another camera's when a segment has no qcamera.
+pub(super) fn segment_source_time(directory: &Path) -> (i64, bool) {
+    let names = [
+        RECORDED_VIDEO_NAMES.as_slice(),
+        RLOG_NAMES.as_slice(),
+        ROAD_CAMERA_NAMES.as_slice(),
+        WIDE_CAMERA_NAMES.as_slice(),
+    ];
+    names
+        .into_iter()
+        .flatten()
+        .find_map(|name| {
+            let metadata = fs::symlink_metadata(directory.join(name)).ok()?;
+            (metadata.is_file() && metadata.len() > 0 && metadata.mtime() > 0)
+                .then(|| (metadata.mtime(), !is_locked(directory, name)))
+        })
+        .unwrap_or((0, false))
 }
 fn source(directory: &Path, names: &[&str], message: &str) -> Result<(PathBuf, String), Failure> {
     for name in names {

@@ -199,10 +199,23 @@ Logs has `Dashcam` and `Screen Record` tabs.
 - View a card and time range for each drive.
 - Expand a card to see segments of about one minute each.
 - Select a segment to play its road video.
-- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `rlog`, or `qlog` download.
+- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `fcamera`, `ecamera`, `dcamera`, `rlog`, or `qlog` download. A file still being recorded cannot be downloaded.
 - `Drive Report` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings.
 - Check segments and use `Upload selected`, Select all, or range selection for a multi-segment upload.
 - The top-right Logs menu provides sorting and quick upload of the newest 2, 5, or 10 completed logs.
+
+#### Download dashcam range
+
+Download the originals of a Korean-time range as one TAR file. Open it from the Logs menu, a drive's menu or a segment's menu.
+
+1. Choose the start and end time and the files (`fcamera`, `ecamera`, `rlog`). Opening it with segments selected fills in the times.
+2. `Check files` shows the ranges really included, uncovered times, unavailable files and the total size.
+3. Press `Download TAR`.
+
+- Whole originals of about one minute that overlap the range are included. They can contain extra footage and location data, so check them before sending them to anyone.
+- Files still being recorded, or deleted during the download, are left out. `manifest.json` in the TAR lists what it really holds.
+- An interrupted download cannot be resumed and starts over. Split a large range.
+- `fcamera` and `ecamera` exist only for drives recorded with `Record RoadCam` at 1 (standard) or 2 (standard and wide).
 
 See [Sending Dashcam Logs for Analysis](dashcam-log-sharing.md) for the complete problem-selection and upload procedure.
 

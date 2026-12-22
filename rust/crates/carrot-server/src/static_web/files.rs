@@ -1,13 +1,13 @@
 use super::request::{byte_range, condition, FileRequest};
 use crate::{
-    http::Body,
+    http::{full, stream, Body},
     http_response::{response, text},
     static_assets, Error,
 };
 use hyper::{header, Response, StatusCode};
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
 };
 
@@ -31,6 +31,18 @@ fn stream_error(status: StatusCode, head: bool) -> Response<Body> {
         );
     }
     result
+}
+
+/// Files up to one piece are answered from memory; longer ones are read while they are sent.
+const PIECE: usize = 1024 * 1024;
+
+/// The next piece of the `remaining` bytes; an error when the file ends before them.
+pub(crate) fn read_piece(file: &mut fs::File, remaining: &mut u64) -> io::Result<Vec<u8>> {
+    let count = usize::try_from(*remaining).unwrap_or(PIECE).min(PIECE);
+    let mut piece = vec![0; count];
+    file.read_exact(&mut piece)?;
+    *remaining -= count as u64;
+    Ok(piece)
 }
 
 fn selected_file(path: &Path, request: &FileRequest) -> (PathBuf, Option<&'static str>) {
@@ -71,6 +83,39 @@ pub(super) fn file_response(path: &Path, request: &FileRequest) -> Result<Respon
     if !metadata.is_file() {
         return Ok(stream_error(StatusCode::FORBIDDEN, request.head));
     }
+    let file = match fs::File::open(&selected) {
+        Ok(file) => file,
+        Err(error) => {
+            return Ok(stream_error(
+                if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::NOT_FOUND
+                },
+                request.head,
+            ));
+        }
+    };
+    let mut result = opened_response(file, static_assets::content_type(path), request)?;
+    if let Some(encoding) = encoding {
+        if result.status().is_success() {
+            insert(&mut result, header::CONTENT_ENCODING, encoding)?;
+            result.headers_mut().insert(
+                header::VARY,
+                header::HeaderValue::from_static("Accept-Encoding"),
+            );
+        }
+    }
+    Ok(result)
+}
+
+/// The conditions, the range and the body all come from this one descriptor.
+pub(super) fn opened_response(
+    mut file: fs::File,
+    content_type: &str,
+    request: &FileRequest,
+) -> Result<Response<Body>, Error> {
+    let metadata = file.metadata()?;
     let etag = static_assets::etag(&metadata)?;
     let modified = static_assets::modified_seconds(&metadata)?;
     if let Some(status) = condition(request, &etag, modified) {
@@ -88,25 +133,7 @@ pub(super) fn file_response(path: &Path, request: &FileRequest) -> Result<Respon
         }
         return Ok(result);
     }
-    let mut file = match fs::File::open(&selected) {
-        Ok(file) => file,
-        Err(error) => {
-            return Ok(stream_error(
-                if error.kind() == std::io::ErrorKind::PermissionDenied {
-                    StatusCode::FORBIDDEN
-                } else {
-                    StatusCode::NOT_FOUND
-                },
-                request.head,
-            ));
-        }
-    };
-    let metadata = file.metadata()?;
-    let range = match byte_range(
-        request,
-        metadata.len(),
-        static_assets::modified_seconds(&metadata)?,
-    ) {
+    let range = match byte_range(request, metadata.len(), &etag, modified) {
         Ok(range) => range,
         Err(()) => {
             let mut result = stream_error(StatusCode::RANGE_NOT_SATISFIABLE, request.head);
@@ -119,10 +146,11 @@ pub(super) fn file_response(path: &Path, request: &FileRequest) -> Result<Respon
         }
     };
     let (offset, count) = range.unwrap_or((0, metadata.len()));
-    let mut bytes = Vec::new();
+    let mut remaining = count;
+    let mut first = Vec::new();
     if !request.head && count != 0 {
         file.seek(SeekFrom::Start(offset))?;
-        file.take(count).read_to_end(&mut bytes)?;
+        first = read_piece(&mut file, &mut remaining)?;
     }
     let mut result = response(
         if range.is_some() {
@@ -130,12 +158,26 @@ pub(super) fn file_response(path: &Path, request: &FileRequest) -> Result<Respon
         } else {
             StatusCode::OK
         },
-        bytes,
-        static_assets::content_type(path),
+        Vec::new(),
+        content_type,
         request.head,
     );
+    if remaining == 0 {
+        *result.body_mut() = full(first);
+    } else if !request.head {
+        let mut first = Some(first);
+        *result.body_mut() = stream(move || {
+            if let Some(first) = first.take() {
+                return Ok(Some(first.into()));
+            }
+            if remaining == 0 {
+                return Ok(None);
+            }
+            read_piece(&mut file, &mut remaining).map(|piece| Some(piece.into()))
+        });
+    }
     insert(&mut result, header::CONTENT_LENGTH, &count.to_string())?;
-    insert(&mut result, header::ETAG, &static_assets::etag(&metadata)?)?;
+    insert(&mut result, header::ETAG, &etag)?;
     insert(
         &mut result,
         header::LAST_MODIFIED,
@@ -151,13 +193,6 @@ pub(super) fn file_response(path: &Path, request: &FileRequest) -> Result<Respon
             header::CONTENT_RANGE,
             &format!("bytes {}-{}/{}", start, start + count - 1, metadata.len()),
         )?;
-    }
-    if let Some(encoding) = encoding {
-        insert(&mut result, header::CONTENT_ENCODING, encoding)?;
-        result.headers_mut().insert(
-            header::VARY,
-            header::HeaderValue::from_static("Accept-Encoding"),
-        );
     }
     Ok(result)
 }
