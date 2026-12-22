@@ -79,6 +79,23 @@ def test_skipped_frame_is_not_a_source():
     np.testing.assert_array_equal(head_inputs(head, a, want), head_inputs(head, b, got))
 
 
+def test_two_skipped_frames_use_last_real_source():
+  fs = frames(2, 295)
+  # A two-frame bridge must keep the actual feature timestamp through the gap.
+  # Jetson allows only one missing frame, so the same gap must reset its context.
+  ctx = V4Context(max_bridge=2)
+  short = V4Context(max_bridge=1)
+  for f in fs[:290]:
+    ctx.step(**f)
+    short.step(**f)
+  assert short.step(**fs[292]) is None
+  assert short.source_frame is None
+  assert ctx.step(**fs[292]) is not None
+  assert (ctx.source_frame, ctx.source_timestamp_ns) == (fs[289]['frame_id'], fs[289]['timestamp_ns'])
+  assert ctx.step(**fs[293]) is not None
+  assert (ctx.source_frame, ctx.source_timestamp_ns) == (fs[292]['frame_id'], fs[292]['timestamp_ns'])
+
+
 def test_missing_big_row_is_a_skipped_frame():
   """begin() then finish_missing(): the frame holds the last Big outputs and is never read as a source frame."""
   head = V4Head()
