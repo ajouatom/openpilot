@@ -436,7 +436,13 @@ async function checkActions(page, trial, t, activate, layout) {
   await installed(changes[0].hash);
   await layout('update-applied');
 
-  await activate(page.locator('main a[href="/system/update/git"]'));
+  const openGit = async () => {
+    // Both routes share the browse buttons. Wait for the new view and its
+    // navigation focus before sending Enter, including on the first visit.
+    await activate(page.locator('main a[href="/system/update/git"]'));
+    await page.locator('#main-content:focus .cw-page-back[href="/system/update"]').waitFor();
+  };
+  await openGit();
   const branches = panel.locator('.device-update__branches');
   const rows = page.getByRole('dialog').locator('.device-update__branch');
   await activate(branches);
@@ -502,9 +508,7 @@ async function checkActions(page, trial, t, activate, layout) {
     await date.fill('');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
-    await activate(page.locator('main a[href="/system/update/git"]'));
-    // Both pages have a history button. Wait for the Git page before pressing Enter.
-    await page.locator('.cw-page-back[href="/system/update"]').waitFor();
+    await openGit();
     await activate(panel.locator('.device-update__history'));
   }
   await query.fill('dashboard');
