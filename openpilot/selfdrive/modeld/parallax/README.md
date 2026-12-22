@@ -2,6 +2,10 @@
 
 [Upstream V4.2.6](https://github.com/commaai/openpilot/commit/c252ee6ea07c009c946a58255da1478c08d5c109) keeps the V4.2.5 base weights. The personal training stage adds 116 driver takeovers, mostly on highways, and disables creep labels. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v426_bsd` and `carrot_springbock_noo_v8_px426_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
 
+## Missing camera frames
+
+The [source frame fix](https://github.com/commaai/openpilot/commit/0417b2f2582d4ea9cbafdf45c918433bc19414ed) keeps the ID and timestamp of the most recent real input across a gap within the configured limit. A context that bridges two missing frames now uses the real frame before the gap for its history. Both Jetson hosts still bridge at most one missing frame. With two consecutive frames missing, they reset the context and warm up again. The model weights and USB format are unchanged.
+
 ## Historical V4.0.4 implementation notes
 
 The original Jetson port used [V4.0.4](https://github.com/commaai/openpilot/tree/b43d63c7445146d9334602700d62ec3a21ff8323/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
