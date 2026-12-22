@@ -219,6 +219,34 @@ pub fn lamp_evidence_with(
     })
 }
 
+/// A lit red lamp left of the green end of a box: a red with the left-turn
+/// arrow. The overexposed lamp is white, so lamp_evidence finds no red in it;
+/// its halo is. Close to the light the box holds only a part of the arrow and
+/// the lamp is up to three box heights away; the next signal head starts at
+/// about four. A brake light's haze over the rows stays under 130.
+/// Standing boxes of the 12-14..12-22 replays: at least 0.38 of the squared
+/// box height on all 682 such boxes, at most 0.13 on 99.9 % of 5607 others.
+pub fn red_beside(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4]) -> bool {
+    let h = y2 - y1;
+    let left = [
+        (x1 - 3 * h).max(0),
+        y1.max(0),
+        (x1 + (x2 - x1) * 35 / 100).min(rgb.width as i32),
+        y2.min(rgb.height as i32),
+    ];
+    rgb.crop(left).is_some_and(|patch| {
+        let halo = patch
+            .data
+            .chunks_exact(3)
+            .filter(|p| {
+                let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
+                r >= 130 && 5 * g <= 2 * r && 5 * b <= 3 * r
+            })
+            .count();
+        halo as i32 * 4 >= h * h
+    })
+}
+
 pub fn illuminated_green(rgb: &Rgb, b: [i32; 4]) -> Result<bool, cv::Error> {
     rgb.view()?;
     let Some(patch) = rgb.crop(b) else {
@@ -287,6 +315,32 @@ pub fn illuminated_green(rgb: &Rgb, b: [i32; 4]) -> Result<bool, cv::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_red_lamp_beside_is_told_from_haze_other_heads_and_white_light() {
+        // a box 8 px high; the light is 6 px wide and starts at `x`
+        let beside = |x: usize, colour: [u8; 3]| {
+            let mut data = vec![0; 120 * 60 * 3];
+            for y in 20..28 {
+                for i in x..x + 6 {
+                    data[(y * 120 + i) * 3..][..3].copy_from_slice(&colour);
+                }
+            }
+            let rgb = Rgb {
+                width: 120,
+                height: 60,
+                data,
+            };
+            red_beside(&rgb, [60, 20, 92, 28])
+        };
+        let red = [230, 10, 30];
+        assert!(beside(62, red), "in the box");
+        assert!(beside(37, red), "a close light: 23 px = 2.9 heights");
+        assert!(!beside(28, red), "the next signal head, 4 heights");
+        assert!(!beside(45, [120, 5, 10]), "a brake light's haze");
+        assert!(!beside(45, [255, 255, 255]), "a street light");
+        assert!(!beside(80, red), "right of the lamp's place");
+    }
+
     #[test]
     fn percentile_boundary_includes_ties_and_interpolation() {
         for n in 1..=101 {

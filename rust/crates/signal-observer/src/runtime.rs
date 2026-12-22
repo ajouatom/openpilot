@@ -236,8 +236,14 @@ fn run_classical_selected(
         let result = if (meta.width, meta.height) == (1344, 760) {
             let pixels = road_pixels.get_or_insert_with(crate::process::RoadPixels::default);
             full = None;
-            let result =
-                tracker.process_road(pixels, &camera_bytes, meta.stride, meta.uv_offset, stamp)?;
+            let result = tracker.process_road(
+                pixels,
+                &camera_bytes,
+                meta.stride,
+                meta.uv_offset,
+                stamp,
+                brake_observer.horizon(),
+            )?;
             road = Some(pixels);
             result
         } else {

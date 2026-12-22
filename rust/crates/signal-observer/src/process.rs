@@ -2,7 +2,7 @@
 mod road_pixels;
 use crate::{
     detector::{detect_with_buffers, gray_view, roi, DayBuffers, Detection},
-    pixels::{illuminated_green, lamp_evidence_with, Rgb},
+    pixels::{illuminated_green, lamp_evidence_with, red_beside, Rgb},
 };
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::tracker::{overlap, Frame, Tracker};
@@ -24,11 +24,28 @@ pub struct Process {
     template_end: usize,
     search_end: usize,
 }
+/// sin(0.5 deg). A signal hangs above the camera, a car's lamps and their
+/// reflections do not: in 89 labelled segments (12-20..12-22) 149 of 158 false
+/// red/green episodes began lower than this and none of 46 real ones.
+const MIN_SIN_ELEVATION: f64 = 0.008727;
+/// `down`: the calibrated road's vertical in camera axes (x forward, y right,
+/// z down). Calibration is the camera's mounting angle, so a grade is not in it.
+fn below_horizon(down: [f64; 3], b: [i32; 4]) -> bool {
+    let ray = [
+        1.,
+        (f64::from(b[0] + b[2]) / 2. - 672.) / 1141.5,
+        (f64::from(b[1] + b[3]) / 2. - 380.) / 1141.5,
+    ];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    -dot(down, ray) < MIN_SIN_ELEVATION * dot(ray, ray).sqrt()
+}
 fn padding(w: i32, h: i32) -> (i32, i32) {
     (6.max(h / 2), 10.max(w / 5))
 }
 impl Process {
     /// The same tracker as process(), with cropped computation on a C4 road frame.
+    /// `horizon`: the road's down vector in camera axes; None judges every lamp,
+    /// as process() does.
     pub fn process_road(
         &mut self,
         pixels: &mut RoadPixels,
@@ -36,6 +53,7 @@ impl Process {
         stride: usize,
         uv: usize,
         timestamp: f64,
+        horizon: Option<[f64; 3]>,
     ) -> Result<Value, Error> {
         pixels.ready = 0;
         pixels.prepare(
@@ -44,7 +62,7 @@ impl Process {
             uv,
             road_pixels::SEARCH_ROWS.max(self.search_end),
         )?;
-        let result = self.process_gray(&pixels.rgb, &pixels.gray, timestamp, true)?;
+        let result = self.process_gray(&pixels.rgb, &pixels.gray, timestamp, true, horizon)?;
         // Newly detected boxes at the lower edge can need additional template
         // padding next frame. Fill it before this frame's NV12 buffer is reused.
         pixels.prepare(raw, stride, uv, self.template_end)?;
@@ -70,7 +88,7 @@ impl Process {
         allow_green: bool,
     ) -> Result<Value, Error> {
         let gray = cv::rgb_to_gray(rgb.view()?)?;
-        let result = self.process_gray(rgb, gray.view().data(), timestamp, allow_green)?;
+        let result = self.process_gray(rgb, gray.view().data(), timestamp, allow_green, None)?;
         self.previous_gray = Some((rgb.width, rgb.height, gray.into_data()));
         Ok(result)
     }
@@ -80,6 +98,7 @@ impl Process {
         gray: &[u8],
         timestamp: f64,
         allow_green: bool,
+        horizon: Option<[f64; 3]>,
     ) -> Result<Value, Error> {
         let mut detections = detect_with_buffers(rgb, gray, true, false, &mut self.day)?;
         let state = self.tracker.snapshot();
@@ -239,6 +258,23 @@ impl Process {
                 d.green_rejected = Some("unlit_or_border");
             }
         }
+        // Before the tracker: a tail light then never earns seen_red, so no
+        // image template carries it on. Its box stays, only without a colour.
+        if let Some(down) = horizon {
+            for d in &mut detections {
+                if d.evidence.raw != "unknown" && below_horizon(down, d.bounds) {
+                    d.evidence.raw = "unknown";
+                    d.horizon_rejected = Some(true);
+                } else if d.evidence.raw == "green" && red_beside(rgb, d.bounds) {
+                    // A red with the left arrow was read green for 6.7 of
+                    // 7.5 s at a stop line (12-14 route 3d, segments 52-53).
+                    // A tail light's red often held the stop then; without it
+                    // such a green could release one. The lit lamp is red.
+                    d.evidence.raw = "red";
+                    d.green_rejected = Some("red_beside");
+                }
+            }
+        }
         // Only tracks seen in this frame can be matched on the next one.
         // Use the very same padding as the matching code, including moving boxes.
         self.template_end = 0;
@@ -256,5 +292,137 @@ impl Process {
                 .map(serde_json::to_value)
                 .collect::<Result<_, _>>()?,
         })?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type Horizon = Option<[f64; 3]>;
+    const LEVEL: Horizon = Some([0., 0., 1.]);
+
+    /// A lit lamp: a bright core and a coloured halo, by their squared radii.
+    fn lamp(image: &mut Rgb, (cx, cy): (i32, i32), core: (i32, [u8; 3]), halo: (i32, [u8; 3])) {
+        for y in cy - 10..=cy + 10 {
+            for x in cx - 10..=cx + 10 {
+                let r = (x - cx).pow(2) + (y - cy).pow(2);
+                let i = (y * 1344 + x) as usize * 3;
+                if r <= halo.0 {
+                    let colour = if r <= core.0 { core.1 } else { halo.1 };
+                    image.data[i..i + 3].copy_from_slice(&colour);
+                }
+            }
+        }
+    }
+
+    /// A dark frame with lit red lamps at `lamps`.
+    fn night(lamps: &[(i32, i32)]) -> Rgb {
+        let mut image = Rgb {
+            width: 1344,
+            height: 760,
+            data: vec![0; 1344 * 760 * 3],
+        };
+        for &at in lamps {
+            lamp(&mut image, at, (6, [255, 180, 180]), (49, [255, 0, 0]));
+        }
+        image
+    }
+
+    fn drive(frames: &[(&[(i32, i32)], Horizon)]) -> Vec<Value> {
+        cv::initialize(1).unwrap();
+        let mut p = Process::default();
+        frames
+            .iter()
+            .enumerate()
+            .map(|(i, (lamps, horizon))| {
+                let rgb = night(lamps);
+                let gray = cv::rgb_to_gray(rgb.view().unwrap()).unwrap();
+                let out = p
+                    .process_gray(
+                        &rgb,
+                        gray.view().data(),
+                        1. + i as f64 / 10.,
+                        true,
+                        *horizon,
+                    )
+                    .unwrap();
+                p.previous_gray = Some((1344, 760, gray.into_data()));
+                out
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_red_lamp_under_the_horizon_is_no_colour_evidence() {
+        let low: &[(i32, i32)] = &[(700, 376)];
+        let last = |frames: &[_]| drive(frames).pop().unwrap();
+        // Without a calibration the tail light confirms a red, as before.
+        assert_eq!(last(&[(low, None); 4])["state"], "red");
+        let out = last(&[(low, LEVEL); 4]);
+        assert_eq!(out["state"], "unknown");
+        let track = &out["tracks"][0];
+        assert_eq!(track["seen_red"], false);
+        assert_eq!(track["evidence"]["raw"], "unknown");
+        assert_eq!(track["evidence"]["horizon_rejected"], true);
+        // A signal above it is untouched and decides alone.
+        let both: &[(i32, i32)] = &[(700, 300), (900, 376)];
+        let out = last(&[(both, LEVEL); 4]);
+        assert_eq!(out["state"], "red");
+        assert_eq!(
+            out["tracks"][0]["evidence"],
+            last(&[(both, None); 4])["tracks"][0]["evidence"]
+        );
+    }
+
+    #[test]
+    fn a_red_with_the_left_arrow_is_red() {
+        cv::initialize(1).unwrap();
+        // raw colours and why a green was refused, over all boxes of one frame
+        let read = |red: bool, horizon| {
+            let mut rgb = night(&[]);
+            if red {
+                // overexposed: white, with the red only around it
+                let core = (30, [255, 255, 255]);
+                lamp(&mut rgb, (682, 200), core, (100, [230, 10, 30]));
+            }
+            let core = (6, [120, 255, 230]);
+            lamp(&mut rgb, (700, 200), core, (49, [0, 200, 150]));
+            let gray = cv::rgb_to_gray(rgb.view().unwrap()).unwrap();
+            let out = Process::default()
+                .process_gray(&rgb, gray.view().data(), 1., true, horizon)
+                .unwrap();
+            let tracks = out["tracks"].as_array().unwrap().clone();
+            let any = |key: &str, value: &str| tracks.iter().any(|t| t["evidence"][key] == value);
+            if any("green_rejected", "red_beside") {
+                assert!(tracks.iter().all(|t| t["evidence"]["raw"] == "red"));
+            }
+            (any("raw", "green"), any("green_rejected", "red_beside"))
+        };
+        assert_eq!(read(true, None), (true, false));
+        assert_eq!(read(true, LEVEL), (false, true));
+        assert_eq!(read(false, LEVEL), (true, false));
+    }
+
+    #[test]
+    fn a_track_confirmed_before_the_calibration_ends_with_it() {
+        let low: &[(i32, i32)] = &[(700, 376)];
+        let mut frames = vec![(low, None); 4];
+        frames.extend([(low, LEVEL); 3]);
+        let out = drive(&frames);
+        assert_eq!(out[3]["state"], "red");
+        assert_eq!(out[6]["state"], "unknown");
+    }
+
+    #[test]
+    fn half_a_degree_is_measured_from_the_calibrated_horizon() {
+        let at = |x: i32, y: i32| [x - 20, y - 10, x + 20, y + 10];
+        // tan(0.5 deg) * 1141.5 = 9.96 px above the principal point.
+        assert!(!below_horizon([0., 0., 1.], at(672, 370)));
+        assert!(below_horizon([0., 0., 1.], at(672, 371)));
+        // Camera 1 deg nose down: the horizon is 19.9 px higher in the image.
+        let a = 1_f64.to_radians();
+        let down = [a.sin(), 0., a.cos()];
+        assert!(!below_horizon(down, at(672, 350)));
+        assert!(below_horizon(down, at(672, 351)));
     }
 }
