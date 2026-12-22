@@ -177,8 +177,11 @@ impl CruiseCarrot {
         self.long_active = cc.get_long_active();
         self.update_inputs(sm, now)?;
         self.update_set_limit(cs, now, self.long_active && control_fresh);
-        // joongyu01 bc8ab1bf6: 0 = unknown, auto_speed_up keeps carrot's value.
-        self.s.speed_up_limit = self.live_road_limit(cs);
+        // joongyu01 bc8ab1bf6: the cap of the model speed, 0 = unknown. A negative
+        // ratio keeps carrotMan's limit when the car's own is lower (8ab916ca7).
+        let road = self.s.n_road_limit_speed;
+        let keep = self.s.apply_model_speed < 0. && road > 0. && cs.get_speed_limit() > 0.;
+        self.s.speed_up_limit = if keep { road } else { self.live_road_limit(cs) };
         // joongyu01 `_paddle_highway`: paddle stop requests are for city
         // lights. card does not subscribe to its own carState, so the stock
         // HDA road class comes from the state being built.
@@ -286,19 +289,45 @@ impl CruiseCarrot {
     /// Keep the navigation planner's target independent of the remembered
     /// cruise setting. External road metadata still has priority on roads.
     fn update_set_limit(&mut self, cs: car_state::Reader<'_>, now: f64, active: bool) {
-        let class = cs.get_vehicle_navi_link_class();
+        let class = match cs.get_vehicle_navi_link_class() {
+            // -1: SET follows every limit up and down, so a ramp is a road.
+            2 | 3 if self.s.auto_road_speed_adjust < 0. => 1,
+            class => class,
+        };
         if class == 255 && !self.s.stock_limits.seen_link {
             return;
         }
-        if self.s.road_limit_live && !matches!(class, 2 | 3) {
-            self.s.stock_limits.reset_source();
+        let had_road = self.s.stock_limits.has_baseline();
+        let link = f64::from(cs.get_vehicle_navi_link_speed());
+        // Only an ordinary road's sign is remembered for 150 m. Any other must
+        // not start SET on the road behind it, where the cluster still shows it
+        // for 0.1-0.2 s. 0.1 m: it stays while the car stands.
+        if matches!(cs.get_vehicle_navi_link_class(), 1..=4) {
+            self.s.other_road_time = now;
+        }
+        if now - self.s.other_road_time < 1. {
+            self.s.cluster_limit_hold_m = self.s.cluster_limit_hold_m.min(0.1);
+        }
+        let limits = &mut self.s.stock_limits;
+        if self.s.road_limit_live && !matches!(class, 2 | 3) && limits.ramp.is_none() {
+            // An alert hands over to the car's sign and back. That the two
+            // disagree lowers nothing, unless the sign has moved meanwhile.
+            if let Some((app, sign)) = limits.app {
+                if self.s.n_road_limit_speed_last == sign {
+                    self.s.n_road_limit_speed_last = app;
+                }
+            }
+            if self.s.n_road_limit_speed > 0. {
+                limits.app = Some((self.s.n_road_limit_speed, 0.));
+            }
+            limits.reset_source();
             return;
         }
-        let had_road = self.s.stock_limits.has_baseline();
-        self.s.n_road_limit_speed = self.s.stock_limits.update(road_limit::Sample {
+        self.s.n_road_limit_speed = limits.update(road_limit::Sample {
             now,
+            speed: f64::from(cs.get_v_ego()),
             class,
-            link: f64::from(cs.get_vehicle_navi_link_speed()),
+            link,
             sign: f64::from(cs.get_cluster_speed_limit()),
             event: cs.get_vehicle_navi_active()
                 || cs.get_vehicle_navi_section_active()
@@ -307,6 +336,17 @@ impl CruiseCarrot {
             valid: cs.get_can_valid() && !cs.get_can_timeout(),
         });
         self.s.road_limit_live = false;
+        if let Some((_, sign)) = limits.app.as_mut().filter(|_| !had_road) {
+            *sign = self.s.n_road_limit_speed;
+        }
+        if let Some(limit) = limits.exited_ramp.take() {
+            let set = self.s.v_cruise_kph;
+            self.leave_ramp(limit);
+            if self.s.v_cruise_kph.value < set.value {
+                let lowered = self.s.v_cruise_kph.value;
+                self.add_log(&format!("AutoSpeed change {set} -> {lowered:.1}"));
+            }
+        }
         // Acquiring a source is not a speed change. Observe limits while
         // paused or under pedal override without rewriting the driver's SET.
         if self.s.n_road_limit_speed > 0.
@@ -314,6 +354,24 @@ impl CruiseCarrot {
         {
             self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
         }
+    }
+    /// SET takes over the ramp's target, once, and so do the speeds that RES+
+    /// or the end of a stop would bring back. Also after a ramp driven by hand:
+    /// RES+ then brought 142 and 110 back on ordinary roads (owner's drives).
+    fn leave_ramp(&mut self, limit: f64) {
+        self.s.stock_limits.app = None; // its limit from before the ramp
+        for kph in [
+            &mut self.s.v_cruise_kph.value,
+            &mut self.s.last_engaged_kph.value,
+            &mut self.s._v_cruise_kph_at_brake.value,
+            &mut self.s._paddle_resume_kph,
+        ] {
+            let target = road_limit::target(*kph, limit, self.s.auto_road_speed_adjust);
+            if target > 0. {
+                *kph = target;
+            }
+        }
+        self.s.n_road_limit_speed_last = limit;
     }
     fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(), Error> {
         let topic = sm.topic("carrotMan")?;
@@ -395,10 +453,16 @@ impl CruiseCarrot {
     }
     pub fn project(&self, mut cs: car_state::Builder<'_>) -> Result<(), Error> {
         cs.set_log_carrot(self.s.log.as_str());
-        let target = self.s.stock_limits.target(
-            self.s.v_cruise_cluster_kph.value,
-            self.s.auto_road_speed_adjust,
-        );
+        // With the cruise off a cap has no use, and AutoCruiseControl would
+        // switch the cruise on for it.
+        let target = if self.s.enabled_last {
+            self.s.stock_limits.target(
+                self.s.v_cruise_cluster_kph.value,
+                self.s.auto_road_speed_adjust,
+            )
+        } else {
+            0.
+        };
         cs.set_vehicle_navi_temporary_target(target.to_f32().ok_or(Error::Numeric)?);
         cs.set_standstill_gas_tap_time(self.s.standstill_gas_tap_time);
         cs.set_v_cruise(if self.s._paddle_decel_active {
