@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { playbackFixture } from './recording-browser.mjs';
+import { checkTrip } from './trip-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
 const routes = Array.from({ length: 150 }, (_, i) => {
@@ -60,7 +61,7 @@ export async function checkDashcam(page, base) {
       assert.ok(order === 'asc' || order === 'desc');
       data = order === 'asc' ? segments : segments.toReversed();
     }
-    pages.push([order, offset]);
+    if (!order || limit === 20) pages.push([order, offset]);
     return route.fulfill({ json: { revision: 'b01dcafe01234567', total: data.length, items: data.slice(offset, offset + limit) } });
   };
   await page.route(capabilities, features);
@@ -98,6 +99,7 @@ export async function checkDashcam(page, base) {
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, 'dashcam-' + width + '.png'), animations: 'disabled',
     });
+    if (width === 320 || width === 1280) await checkTrip(page, api, card, segments);
     if (width === 320 || width === 844 || width === 1280) await playback.test(tile(0));
     if (width !== 320) return;
 

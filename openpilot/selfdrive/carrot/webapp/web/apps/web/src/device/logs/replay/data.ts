@@ -1,9 +1,10 @@
+import type { AccelerationKind } from './event-policy.ts';
 import type { WebPreferences } from '@carrot/protocol';
 import { latestAt, type Timeline } from './timeline.ts';
 
 export const maxSampleAgeMs = 1000;
 export type ReplayTab = WebPreferences['replay_insights_tab'];
-export type ReplayEventKind = 'hardAccel' | 'overAccel' | 'overDecel' | 'hardBrake' | 'laneChange' | 'leadCutIn' | 'speedLimit';
+export type ReplayEventKind = AccelerationKind | 'laneChange' | 'leadCutIn' | 'speedLimit';
 export type ReplayEvent = {
   kind: ReplayEventKind;
   timeMs: number;

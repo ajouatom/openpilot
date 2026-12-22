@@ -7,7 +7,7 @@ import { checkAccessibility } from './accessibility.mjs';
 // Three cereal.log.Event qRoadEncodeIdx messages, frame 111..113, one second apart.
 const raw = Buffer.from('AAAAAAoAAAAAAAAAAgABAADIF6gEAAAAWAAAAAAAAAAAAAAABgAAAG8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADnIaIEAAAAAEGEpAQAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAIAAQAAkrLjBAAAAFgAAAAAAAAAAAAAAAYAAABwAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAsbzdBAAAAAALH+AEAAAAAAAAAAAAAAAAAAAACgAAAAAAAAACAAEAAFxNHwUAAABYAAAAAAAAAAAAAAAGAAAAcQAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAHtXGQUAAAAA1bkbBQAAAAAAAAAAAAAA', 'base64');
 let samples;
-function videos() {
+export function videos() {
   if (samples) return samples;
   const ffmpeg = process.env.CARROT_TEST_FFMPEG || 'ffmpeg';
   const make = args => execFileSync(ffmpeg, ['-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i',

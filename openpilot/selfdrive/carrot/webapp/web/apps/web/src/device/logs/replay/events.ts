@@ -1,9 +1,6 @@
 import { maxSampleAgeMs, type ReplayEvent, type ReplaySample } from './data.ts';
+import { accelerationKind, maxPerKind, mergeGapMs } from './event-policy.ts';
 
-// server/features/dashcam/report.py counts each excursion once, at its
-// first crossing. The strongest signed acceleration determines its grade.
-const mergeGapMs = 1500;
-const maxPerKind = 60;
 const turnCooldownMs = 1500;
 
 function validLimit(value?: number) {
@@ -16,18 +13,18 @@ function excursions(accelerating: boolean, emit: (event: ReplayEvent) => void) {
   function finish() {
     if (!current) return;
     const { start, peak } = current;
-    const hard = accelerating ? peak >= 2.5 : peak <= -3;
+    const kind = accelerationKind(peak)!;
     emit({
       timeMs: start,
-      kind: accelerating ? (hard ? 'hardAccel' : 'overAccel') : (hard ? 'hardBrake' : 'overDecel'),
+      kind,
       peak: Number(peak.toFixed(2)),
-      severity: hard ? 'danger' : 'warning',
+      severity: kind === 'hardAccel' || kind === 'hardBrake' ? 'danger' : 'warning',
     });
     current = undefined;
   }
 
   function observe(timeMs: number, value: number) {
-    if (accelerating ? value < 1.5 : value > -2) return;
+    if ((value > 0) !== accelerating || !accelerationKind(value)) return;
     if (current && timeMs - current.last >= mergeGapMs) finish();
     if (!current) current = { start: timeMs, last: timeMs, peak: value };
     else {

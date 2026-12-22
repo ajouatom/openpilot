@@ -1,8 +1,8 @@
 import { createSignal, onCleanup, onSettled } from 'solid-js';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type DashcamRoute, type DashcamSegment } from '@carrot/protocol';
 
-type Order = 'asc' | 'desc';
-type Page<T> = { revision: string; total: number; items: T[] };
+import { routeId, segmentId, segmentPage, validatePage, type Order, type Page } from './snapshot';
+
 type FetchPage<T> = (offset: number, limit: number, signal: AbortSignal) => Promise<Page<T>>;
 const sortKey = 'cw-logs-segment-sort-v1';
 
@@ -38,17 +38,11 @@ function createPages<T>(limit: number, id: (item: T) => string, invalidate: () =
     try {
       const next = await fetchPage(offset, limit, active.signal);
       if (active.signal.aborted) return;
-      if (!next || typeof next.revision !== 'string' || !next.revision || !Number.isSafeInteger(next.total)
-        || next.total < 0 || !Array.isArray(next.items)) throw new HttpError('invalid');
-      // Offsets are only meaningful within a single snapshot.
-      if (previous && (previous.revision !== next.revision || previous.total !== next.total)) {
+      validatePage(next, offset, limit, previous, () => {
         seen.clear();
         setPage(undefined);
         invalidate();
-        throw new HttpError('invalid');
-      }
-      if (next.items.length > limit || offset + next.items.length > next.total
-        || (!next.items.length && offset < next.total)) throw new HttpError('invalid');
+      });
       const ids = next.items.map(id);
       if (new Set(ids).size !== ids.length || ids.some(key => seen.has(key))) throw new HttpError('invalid');
       for (const key of ids) seen.add(key);
@@ -69,29 +63,13 @@ function createPages<T>(limit: number, id: (item: T) => string, invalidate: () =
   return { page, items, total, loading, failed, more: () => items().length < total(), has: (key: string) => seen.has(key), load, clear };
 }
 
-function validTime(item: DashcamRoute | DashcamSegment) {
-  return Number.isFinite(item.start) && item.start >= 0 && Number.isFinite(item.end) && item.end >= 0
-    && typeof item.video === 'boolean';
-}
-
-function routeId(item: DashcamRoute) {
-  if (!validTime(item) || typeof item.route !== 'string' || !item.route || !Number.isSafeInteger(item.count)
-    || item.count < 1 || typeof item.cover !== 'string' || !item.cover) throw new HttpError('invalid');
-  return item.route;
-}
-
-function segmentId(item: DashcamSegment) {
-  if (!validTime(item) || typeof item.segment !== 'string' || !item.segment || !Number.isSafeInteger(item.index)
-    || item.index < 0) throw new HttpError('invalid');
-  return item.segment;
-}
-
 // In all mode the set contains exclusions, including after a page or sort change.
 type Selection = { revision: string; all: boolean; ids: Set<string> };
 
 export function createLogCatalog(features: Capabilities, initialSort?: string | null) {
   const supported = supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments');
   const canPlay = supportsFeature(features, 'read_dashcam_sources') && supportsFeature(features, 'read_dashcam_file');
+  const [trip, setTrip] = createSignal<DashcamRoute>();
   const [player, setPlayer] = createSignal<DashcamSegment>();
   const canRead = supportsFeature(features, 'read_dashcam_recent');
   const canMark = canRead && supportsFeature(features, 'mark_dashcam_recent');
@@ -120,9 +98,7 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
 
   function loadSegments(route = expanded(), sort = order(), restart = false) {
     if (!supported || !route) return;
-    return segments.load((offset, limit, signal) => apiJson('get', '/api/v1/logs/routes/{route}/segments', {
-      path: { route: route.route }, query: { offset, limit, order: sort }, signal,
-    }), restart);
+    return segments.load((offset, limit, signal) => segmentPage(route.route, sort, offset, limit, signal), restart);
   }
 
   function toggleRoute(route: DashcamRoute) {
@@ -216,6 +192,7 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
   onCleanup(() => recentRequest?.abort());
 
   return {
+    trip, openTrip: () => setTrip(expanded()), closeTrip: () => setTrip(undefined),
     canPlay, player, play: (item: DashcamSegment) => setPlayer(item), closePlayer: () => setPlayer(undefined),
     supported, canMark, expanded, toggleRoute, order, setOrder, refresh,
     routes: routes.items, routeTotal: routes.total, loadingRoutes: routes.loading, routeError: routes.failed,

@@ -15,18 +15,39 @@ export type LogEvent = {
   valid: boolean;
   /** Only call for union members whose schema type is a struct. */
   payload: () => Struct | undefined;
+  /** For List(Struct) union members, visit each element's data section. */
+  readList: (visit: Visitor) => void;
 };
+
+type Visitor = (data: DataView) => void;
 
 export type Struct = {
   data: DataView;
   child: (slot: number) => Struct | undefined;
+  readList: (slot: number, visit: Visitor) => void;
 };
+
+// Scalar slot offsets are in units of the field type. Older schemas may
+// have shorter data sections. Treat missing or non-finite readings as absent.
+export function bit(data: DataView, slot: number) {
+  if (slot < data.byteLength * 8) return Boolean(data.getUint8(slot >> 3) & (1 << (slot & 7)));
+}
+
+export function i16(data: DataView, slot: number) {
+  if ((slot + 1) * 2 <= data.byteLength) return data.getInt16(slot * 2, true);
+}
+
+export function float(data: DataView, slot: number) {
+  if ((slot + 1) * 4 > data.byteLength) return;
+  const value = data.getFloat32(slot * 4, true);
+  if (Number.isFinite(value)) return value;
+}
 
 function check(view: DataView | undefined, start: number, length: number): asserts view is DataView {
   if (!view || start < 0 || start + length > view.byteLength) throw new Error('Invalid log segment reference');
 }
 
-function struct(segments: DataView[], segment: DataView, pointer: number): Struct | undefined {
+function resolve(segments: DataView[], segment: DataView, pointer: number) {
   check(segment, pointer, 8);
   let low = segment.getUint32(pointer, true);
   let high = segment.getUint32(pointer + 4, true);
@@ -47,7 +68,7 @@ function struct(segments: DataView[], segment: DataView, pointer: number): Struc
       segment = segments[high];
       target = (low >>> 3) * 8;
       low = pad.getUint32(offset + 8, true);
-      if (low !== 0) throw new Error('Invalid log struct tag');
+      if (low !== 0 && low !== 1) throw new Error('Invalid log object tag');
       high = pad.getUint32(offset + 12, true);
     } else {
       segment = pad;
@@ -56,7 +77,35 @@ function struct(segments: DataView[], segment: DataView, pointer: number): Struc
   } else {
     target = pointer + 8 + (low >> 2) * 8;
   }
-  if ((low & 3) !== 0) throw new Error('Expected a log struct');
+  return { segment, target, kind: low & 3, high };
+}
+
+// Event.onroadEvents is an inline-composite list.
+// Bound traversal separately from byte size, including zero-stride tags.
+function readList(segments: DataView[], source: DataView, pointer: number, visit: Visitor) {
+  const ref = resolve(segments, source, pointer);
+  if (!ref) return; // A null list pointer has the empty list as its default.
+  const { segment, target, kind, high } = ref;
+  if (kind !== 1 || (high & 7) !== 7) throw new Error('Expected a log struct list');
+  const words = high >>> 3; // excludes the tag word
+  check(segment, target, (1 + words) * 8);
+  const tag = segment.getUint32(target, true);
+  const count = tag >>> 2;
+  const dataWords = segment.getUint16(target + 4, true);
+  const stride = dataWords + segment.getUint16(target + 6, true);
+  if ((tag & 3) || count > 4096 || (count && !dataWords) || count * stride > words) {
+    throw new Error('Invalid log struct list');
+  }
+  for (let i = 0; i < count; i++) {
+    visit(new DataView(segment.buffer, segment.byteOffset + target + 8 + i * stride * 8, dataWords * 8));
+  }
+}
+
+function struct(segments: DataView[], source: DataView, pointer: number): Struct | undefined {
+  const ref = resolve(segments, source, pointer);
+  if (!ref) return;
+  const { segment, target, kind, high } = ref;
+  if (kind !== 0) throw new Error('Expected a log struct');
   const dataBytes = (high & 0xffff) * 8;
   const pointers = high >>> 16;
   check(segment, target, dataBytes + pointers * 8);
@@ -65,6 +114,10 @@ function struct(segments: DataView[], segment: DataView, pointer: number): Struc
     child(slot) {
       if (!Number.isInteger(slot) || slot < 0 || slot >= pointers) return undefined;
       return struct(segments, segment, target + dataBytes + slot * 8);
+    },
+    readList(slot, visit) {
+      if (!Number.isInteger(slot) || slot < 0 || slot >= pointers) return;
+      readList(segments, segment, target + dataBytes + slot * 8, visit);
     },
   };
 }
@@ -88,6 +141,7 @@ function decode(bytes: Uint8Array, count: number, tableBytes: number): LogEvent 
     discriminant: root.data.getUint16(8, true),
     valid: !(root.data.getUint8(10) & 1),
     payload: () => root.child(0),
+    readList: visit => root.readList(0, visit),
   };
 }
 

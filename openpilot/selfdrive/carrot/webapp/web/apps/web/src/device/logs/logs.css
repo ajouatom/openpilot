@@ -15,6 +15,14 @@
     cursor: pointer;
   }
 
+  .log-trip__partial {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--cw-space-1);
+  }
+
   .device-logs__actions {
     display: flex;
     gap: var(--cw-space-1);
@@ -161,7 +169,7 @@
       gap: var(--cw-space-2);
     }
 
-    .device-logs .logs-card__selection .cw-icon {
+    .device-logs [data-order] .cw-icon {
       display: none;
     }
   }

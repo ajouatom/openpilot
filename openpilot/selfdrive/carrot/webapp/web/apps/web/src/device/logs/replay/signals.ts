@@ -1,5 +1,5 @@
 import type { ReplaySample } from './data.ts';
-import type { LogEvent, Struct } from './framing.ts';
+import { bit, float, i16, type LogEvent, type Struct } from './framing.ts';
 import { createEventClock, services, type Timeline } from './timeline.ts';
 
 type Signals = Omit<ReplaySample, 'timeMs'>;
@@ -9,22 +9,8 @@ type Decoder = (payload: Struct) => Signals;
 // openpilot/cereal/log.capnp and opendbc_repo/opendbc/car/car.capnp.
 // All offsets below are field.proto.slot.offset in pycapnp, in units of the
 // field type. Old messages may have shorter data or pointer sections.
-function bit(data: DataView, slot: number) {
-  if (slot < data.byteLength * 8) return Boolean(data.getUint8(slot >> 3) & (1 << (slot & 7)));
-}
-
-function i16(data: DataView, slot: number) {
-  if ((slot + 1) * 2 <= data.byteLength) return data.getInt16(slot * 2, true);
-}
-
 function i32(data: DataView, slot: number) {
   if ((slot + 1) * 4 <= data.byteLength) return data.getInt32(slot * 4, true);
-}
-
-function float(data: DataView, slot: number) {
-  if ((slot + 1) * 4 > data.byteLength) return;
-  const value = data.getFloat32(slot * 4, true);
-  if (Number.isFinite(value)) return value;
 }
 
 function kph(mps?: number) {

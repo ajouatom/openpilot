@@ -4,9 +4,11 @@ import type { PreferencesSource } from '@carrot/device-entry';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { PlaybackPreferences, UploadPreference } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
-import { Button, Checkbox, Dialog, IconSettings, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
+import { Button, Checkbox, Dialog, IconSettings, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
 import { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { TripDialog } from './trip/TripDialog';
+import { tripLabels } from './trip/labels';
 import { SegmentPlayer } from './replay/SegmentPlayer';
 import { createLogCatalog, type LogCatalog } from './catalog';
 import { createFrames, Frame, frameEvents, type Frames } from './Frame';
@@ -106,7 +108,7 @@ function SegmentRow(props: View & { item: DashcamSegment }) {
   );
 }
 
-function Segments(props: View) {
+function Segments(props: View & { locale: Locale }) {
   const { catalog } = props;
   let list: HTMLUListElement | undefined;
   const order = () => catalog.order() === 'asc' ? 'desc' : 'asc';
@@ -137,6 +139,12 @@ function Segments(props: View) {
           </span>
           <span class="logs-selection__fraction" aria-hidden="true">{catalog.selectedCount()} / {catalog.segmentTotal()}</span>
         </span>
+        <Show when={catalog.canPlay}>
+          <IconButton class="logs-selection__trip" size="sm" label={tripLabels[props.locale].title}
+            aria-haspopup="dialog" onClick={catalog.openTrip}>
+            <IconInsights class="cw-icon" />
+          </IconButton>
+        </Show>
         <span data-order={catalog.order()}>
           <Button variant="ghost" size="sm" onClick={sort} title={props.t.sort(props.t[order()])}
             aria-label={props.t[catalog.order()] + ' · ' + props.t.sort(props.t[order()])}>
@@ -159,7 +167,7 @@ function Segments(props: View) {
   );
 }
 
-function RouteCard(props: View & { item: DashcamRoute }) {
+function RouteCard(props: View & { item: DashcamRoute; locale: Locale }) {
   const { catalog, item } = props;
   const id = createUniqueId();
   const frame = frameEvents();
@@ -199,7 +207,7 @@ function RouteCard(props: View & { item: DashcamRoute }) {
           </div>
         </div>
         <div class="logs-card__body" id={id}>
-          <Show when={expanded()}><Segments catalog={catalog} frames={props.frames} t={props.t} /></Show>
+          <Show when={expanded()}><Segments catalog={catalog} locale={props.locale} frames={props.frames} t={props.t} /></Show>
         </div>
       </article>
     </li>
@@ -244,6 +252,9 @@ export function LogsView(props: {
       }>{parent =>
         <DetailHeader title={props.title} backLabel={parent().title} back={parent().href}>{actions()}</DetailHeader>
       }</Show>
+      <Show keyed when={catalog.trip()}>{route =>
+        <TripDialog route={route} locale={props.locale} source={props.source} close={catalog.closeTrip} />
+      }</Show>
       <Show keyed when={catalog.player()}>{item =>
         <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer} />
       }</Show>
@@ -259,7 +270,7 @@ export function LogsView(props: {
         <Show when={catalog.recentError()}><div data-error="recent" role="alert">{t().recentError}</div></Show>
         <ul class="logs-records">
           <For each={catalog.routes()}>{item =>
-            <RouteCard catalog={catalog} item={item} frames={frames} t={t()} />
+            <RouteCard locale={props.locale} catalog={catalog} item={item} frames={frames} t={t()} />
           }</For>
         </ul>
         <PageStatus kind="routes" t={t()} loading={catalog.loadingRoutes()} failed={catalog.routeError()}

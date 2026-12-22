@@ -1,7 +1,9 @@
-import { apiJson, dashcamFileUrl, HttpError, type DashcamFile, type DashcamSources } from '@carrot/protocol';
+import { apiJson, dashcamFileUrl, HttpError, type DashcamFile, type DashcamSegment, type DashcamSources } from '@carrot/protocol';
+import type { TripState } from '../trip/totals';
 import type { ReplayData } from './data';
 
-export type Input = Pick<DashcamSources, 'segment' | 'index'> & { file: DashcamFile };
+type SummaryInput = { item: DashcamSegment; previous?: TripState };
+export type Input = Pick<DashcamSources, 'segment' | 'index'> & { file: DashcamFile; summary?: SummaryInput };
 type LogKind = 'qlog' | 'rlog';
 
 export async function getSources(segment: string, signal: AbortSignal) {
@@ -13,9 +15,7 @@ export async function getSources(segment: string, signal: AbortSignal) {
   return sources;
 }
 
-// A segment switch or a closed player must stop even a synchronous decompressor.
-// Each worker owns its fetch. No stream, raw records or worker survive the request.
-async function run<T extends ReplayData | Blob>(worker: Worker, input: Input, signal: AbortSignal) {
+async function exchange<T extends ReplayData | TripState | Blob>(worker: Worker, input: Input, signal: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: () => void = () => {};
   try {
@@ -33,29 +33,65 @@ async function run<T extends ReplayData | Blob>(worker: Worker, input: Input, si
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
-    worker.terminate();
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
   }
 }
 
-export async function readTimeline(sources: DashcamSources, mode: 'replay' | 'summary', signal: AbortSignal) {
-  const order: LogKind[] = mode === 'summary' ? ['qlog', 'rlog'] : ['rlog', 'qlog'];
-  const { segment, index } = sources;
-  let error: unknown;
-  for (const kind of order) {
-    signal.throwIfAborted();
-    const file = sources.files.find(item => item.kind === kind);
-    if (!file) continue;
-    try {
-      const worker = new Worker(new URL('./log.worker.ts', import.meta.url), { type: 'module' });
-      const timeline = await run<ReplayData>(worker, { segment, index, file }, signal);
-      return { kind, timeline };
-    } catch (cause) {
-      signal.throwIfAborted();
-      error = cause;
-    }
+// One reader per open player or trip. Requests are serialized so the worker can
+// be reused between files and terminated immediately on cancellation or timeout.
+export class LogReader {
+  private worker?: Worker;
+
+  close() {
+    this.worker?.terminate();
+    this.worker = undefined;
   }
-  if (error) throw error;
-  return undefined;
+
+  private async read<T extends TripState | ReplayData>(
+    sources: DashcamSources, signal: AbortSignal, summary?: SummaryInput,
+  ) {
+    const order: LogKind[] = summary ? ['qlog', 'rlog'] : ['rlog', 'qlog'];
+    const { segment, index } = sources;
+    let error: unknown;
+    for (const kind of order) {
+      signal.throwIfAborted();
+      const file = sources.files.find(item => item.kind === kind);
+      if (!file) continue;
+      try {
+        this.worker ??= new Worker(new URL('./log.worker.ts', import.meta.url), { type: 'module' });
+        const data = await exchange<T>(this.worker, { segment, index, file, summary }, signal);
+        return { kind, data };
+      } catch (cause) {
+        this.close();
+        signal.throwIfAborted();
+        error = cause;
+      }
+    }
+    if (error) throw error;
+  }
+
+  async replay(sources: DashcamSources, signal: AbortSignal) {
+    const result = await this.read<ReplayData>(sources, signal);
+    if (result) return { kind: result.kind, timeline: result.data };
+  }
+
+  async accumulate(item: DashcamSegment, previous: TripState | undefined, signal: AbortSignal) {
+    const sources = await getSources(item.segment, signal);
+    if (sources.index !== item.index) throw new HttpError('invalid');
+    // postMessage clones the last good state. A truncated file can never mutate
+    // the starting point for its fallback or for the next segment.
+    const result = await this.read<TripState>(sources, signal, { item, previous });
+    return result?.data;
+  }
+}
+
+export async function readTimeline(sources: DashcamSources, signal: AbortSignal) {
+  const reader = new LogReader();
+  try {
+    return await reader.replay(sources, signal);
+  } finally {
+    reader.close();
+  }
 }
 
 /** The owner aborts the signal on close or before changing segments. */
@@ -67,7 +103,7 @@ export async function attachVideo(video: HTMLVideoElement, sources: DashcamSourc
   let local: string | undefined;
   if (file.format === 'mpegts') {
     const worker = new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
-    const blob = await run<Blob>(worker, { segment, index, file }, signal);
+    const blob = await exchange<Blob>(worker, { segment, index, file }, signal).finally(() => worker.terminate());
     signal.throwIfAborted();
     local = URL.createObjectURL(blob);
   }

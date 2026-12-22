@@ -22,7 +22,7 @@ function createAnalysis(sources: () => DashcamSources | undefined) {
     if (!files || result()) return;
     const request = new AbortController();
     setError(false);
-    void readTimeline(files, 'replay', request.signal).then(data => {
+    void readTimeline(files, request.signal).then(data => {
       if (request.signal.aborted) return;
       if (data) setResult(data);
       else setError(true);
@@ -33,7 +33,7 @@ function createAnalysis(sources: () => DashcamSources | undefined) {
 }
 
 export function SegmentPlayer(props: {
-  item: DashcamSegment; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
+  item: DashcamSegment; startMs?: number; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
 }) {
   const request = new AbortController();
   const [logs, setLogs] = createSignal<DashcamSources>();
@@ -124,7 +124,12 @@ export function SegmentPlayer(props: {
           <video ref={video} playsinline autoplay aria-label={title()} hidden={failed()}
             onTimeUpdate={() => { if (pending === undefined) sync(); }} onSeeked={sync}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={sync}
-            onLoadedMetadata={() => setReady(true)}
+            onLoadedMetadata={() => {
+              if (props.startMs && video.duration > 0) {
+                video.currentTime = Math.min(video.duration, props.startMs / 1000);
+              }
+              setReady(true);
+            }}
             onDurationChange={() => setDuration(Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0)}
             onError={fail} />
           <Show when={!ready() || failed()}>
