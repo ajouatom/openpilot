@@ -51,6 +51,8 @@ pub struct Input {
     #[serde(default)]
     pub yaw_rate_rad_s: f64,
     #[serde(default)]
+    pub steering_angle_deg: f64,
+    #[serde(default)]
     pub radar_to_model_time_s: f64,
 }
 
@@ -298,6 +300,7 @@ mod tests {
             points: vec![],
             model: Model::default(),
             yaw_rate_rad_s: 0.,
+            steering_angle_deg: 0.,
             radar_to_model_time_s: 0.,
         };
         assert!(radar.update(&empty).unwrap().lead_one.is_none());

@@ -292,6 +292,7 @@ mod tests {
                 ..Model::default()
             },
             yaw_rate_rad_s: 0.,
+            steering_angle_deg: 0.,
             radar_to_model_time_s: 0.,
         };
         let mut plain: Controller = Controller::new(Options::default());

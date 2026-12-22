@@ -72,6 +72,7 @@ pub fn input(state: &State) -> Result<Input, Error> {
         points: wire::points(tracks)?,
         model: wire::model(model)?,
         yaw_rate_rad_s: wire::yaw(views.pose()?)?,
+        steering_angle_deg: f64::from(car.get_steering_angle_deg()),
         radar_to_model_time_s: model_time - seconds(state.topic("liveTracks")?.log_mono_time)?,
     })
 }

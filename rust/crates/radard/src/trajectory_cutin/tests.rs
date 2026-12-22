@@ -9,6 +9,12 @@ pub(super) struct Entrant {
     pub v_rel: f64,
     /// Toward the path is negative for a car on the left.
     pub yv_rel: f64,
+    /// Lateral speed of the positions, when it is not the measured `yv_rel`.
+    pub drift: Option<f64>,
+    pub steering_angle_deg: f64,
+    pub primary: Option<f64>,
+    /// Frame spacing; camera timestamps run slightly short of 50 ms.
+    pub period_s: f64,
 }
 impl Entrant {
     /// The merge of route 6b 875.2 s: 65 km/h, 17 m ahead, 2.6 m/s closing.
@@ -19,6 +25,10 @@ impl Entrant {
             y_rel: 3.2,
             v_rel: -2.6,
             yv_rel: -0.9,
+            drift: None,
+            steering_angle_deg: 0.,
+            primary: None,
+            period_s: 0.05,
         }
     }
     pub fn point(&self, time_s: f64) -> Point {
@@ -26,7 +36,7 @@ impl Entrant {
             track_id: TrackId(4875),
             source: "corner235".into(),
             d_rel: self.d_rel + self.v_rel * time_s,
-            y_rel: self.y_rel + self.yv_rel * time_s,
+            y_rel: self.y_rel + self.drift.unwrap_or(self.yv_rel) * time_s,
             v_rel: self.v_rel,
             yv_rel: self.yv_rel,
             v_lead: self.v_ego + self.v_rel,
@@ -45,9 +55,14 @@ impl Entrant {
             },
             ..Model::default()
         };
+        let primary = self.primary.map(|d_rel| Lead {
+            status: true,
+            d_rel,
+            ..Lead::default()
+        });
         let mut result = Vec::new();
         for frame in 0..(seconds * 20.) as u32 {
-            let time_s = f64::from(frame) * 0.05;
+            let time_s = f64::from(frame) * self.period_s;
             let points = [self.point(time_s)];
             let estimates = detector
                 .update(Frame {
@@ -57,8 +72,9 @@ impl Entrant {
                     path: &path,
                     model: &model,
                     yaw_rate: 0.,
+                    steering_angle_deg: self.steering_angle_deg,
                     vision_required_front: true,
-                    primary: None,
+                    primary: primary.as_ref(),
                     matches: None,
                 })
                 .unwrap();
@@ -92,4 +108,127 @@ fn far_slow_closing_entrant_still_waits_for_its_progress() {
     let control = run.iter().find(|(_, e)| e.control_eligible).unwrap();
     assert!(Some(control.0) > first(&run, |e| e.confirmed_cutin));
     assert!(control.1.inward_progress >= 0.60);
+}
+
+/// Route 6b 875.2 s with the raw values at the trigger: 17.5 m, 1.7 m/s closing.
+fn early() -> Entrant {
+    Entrant {
+        d_rel: 17.5,
+        y_rel: 2.5,
+        v_rel: -1.7,
+        yv_rel: -0.4,
+        ..Entrant::merge()
+    }
+}
+
+#[test]
+fn early_entry_takes_two_more_frames_despite_short_camera_periods() {
+    for period_s in [0.05, 0.04965] {
+        let run = Entrant {
+            period_s,
+            ..early()
+        }
+        .run(0.5);
+        assert!(!run[1].1.early_entry && run[2].1.early_entry);
+        // Nothing else moved: no confirmed cut-in, so no alert and no lead.
+        assert!(!run[2].1.confirmed_cutin && !run[2].1.predecel_risk);
+    }
+}
+
+#[test]
+fn every_early_entry_condition_is_needed() {
+    let fires = |entrant: Entrant| first(&entrant.run(0.5), |e| e.early_entry).is_some();
+    assert!(fires(early()));
+    let mirrored = Entrant {
+        y_rel: -2.5,
+        yv_rel: 0.4,
+        ..early()
+    };
+    assert!(fires(mirrored));
+    let refused = [
+        (
+            "slow closing",
+            Entrant {
+                v_rel: -1.4,
+                ..early()
+            },
+        ),
+        (
+            "not moving over",
+            Entrant {
+                yv_rel: -0.2,
+                ..early()
+            },
+        ),
+        (
+            "moving away",
+            Entrant {
+                y_rel: 2.,
+                yv_rel: 0.4,
+                ..early()
+            },
+        ),
+        (
+            "next lane",
+            Entrant {
+                y_rel: 2.9,
+                yv_rel: -0.3,
+                ..early()
+            },
+        ),
+        (
+            "too far",
+            Entrant {
+                d_rel: 21.5,
+                ..early()
+            },
+        ),
+        (
+            "alongside",
+            Entrant {
+                d_rel: 2.,
+                ..early()
+            },
+        ),
+        (
+            "parked",
+            Entrant {
+                v_ego: 3.5,
+                ..early()
+            },
+        ),
+        (
+            "my own turn",
+            Entrant {
+                steering_angle_deg: -46.,
+                ..early()
+            },
+        ),
+        (
+            "the lead itself",
+            Entrant {
+                primary: Some(18.),
+                ..early()
+            },
+        ),
+    ];
+    for (name, entrant) in refused {
+        assert!(!fires(entrant), "{name}");
+    }
+    assert!(fires(Entrant {
+        primary: Some(22.),
+        ..early()
+    }));
+}
+
+#[test]
+fn early_entry_ends_shortly_after_its_condition() {
+    // Moves out past 2.6 m at 0.25 s.
+    let run = Entrant {
+        drift: Some(0.4),
+        ..early()
+    }
+    .run(1.);
+    let last = run.iter().rev().find(|(_, e)| e.early_entry).unwrap().0;
+    assert!((0.45..=0.55).contains(&last), "{last}");
 }

@@ -34,6 +34,9 @@ pub struct Track {
     pub risk_since_s: Option<f64>,
     #[serde(with = "crate::wire_float::scalar")]
     pub risk_until_s: f64,
+    pub early_since_s: Option<f64>,
+    #[serde(with = "crate::wire_float::scalar")]
+    pub early_until_s: f64,
     #[serde(with = "crate::wire_float::scalar")]
     pub outer_body_ambiguous_until_s: f64,
     #[serde(with = "crate::wire_float::scalar")]
@@ -56,6 +59,8 @@ impl Track {
             cutin_until_s: f64::NEG_INFINITY,
             risk_since_s: None,
             risk_until_s: f64::NEG_INFINITY,
+            early_since_s: None,
+            early_until_s: f64::NEG_INFINITY,
             outer_body_ambiguous_until_s: f64::NEG_INFINITY,
             paired_motion_support_until_s: f64::NEG_INFINITY,
             outside_until_s: f64::NEG_INFINITY,
@@ -80,10 +85,10 @@ impl Track {
             && (point.v_lead - previous.v_lead).abs() <= 7.
     }
     pub fn latch(&mut self, now: f64, input: LatchInput) -> bool {
-        let (since, until) = if input.risk {
-            (&mut self.risk_since_s, &mut self.risk_until_s)
-        } else {
-            (&mut self.cutin_since_s, &mut self.cutin_until_s)
+        let (since, until) = match input.stage {
+            Stage::Early => (&mut self.early_since_s, &mut self.early_until_s),
+            Stage::Risk => (&mut self.risk_since_s, &mut self.risk_until_s),
+            Stage::Cutin => (&mut self.cutin_since_s, &mut self.cutin_until_s),
         };
         if input.raw {
             let since = since.get_or_insert(now);
@@ -97,9 +102,15 @@ impl Track {
     }
 }
 
+pub enum Stage {
+    Early,
+    Risk,
+    Cutin,
+}
+
 pub struct LatchInput {
     pub raw: bool,
-    pub risk: bool,
+    pub stage: Stage,
     pub confirmation: f64,
     pub hold: f64,
 }

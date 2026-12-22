@@ -256,6 +256,7 @@ mod tests {
                     points: points.clone(),
                     model: model.clone(),
                     yaw_rate_rad_s: 0.,
+                    steering_angle_deg: 0.,
                     radar_to_model_time_s: 0.,
                 };
                 let lead = controller.update(&input).unwrap().lead_one;

@@ -2,7 +2,7 @@ use super::{
     constants::*,
     history::{
         front_confidence, front_noise, horizon, median_slope, motion, values_since, LatchInput,
-        Track,
+        Stage, Track,
     },
     support::{existence_supported, reported_inward, vision_brackets, vision_supports},
     Estimate, Frame,
@@ -25,6 +25,27 @@ pub struct Evaluation<'a, 'b> {
     pub speed: f64,
     pub lane_supported: bool,
     pub sensitivity: i32,
+}
+
+/// One corner radar return that is closing in and moving over, clearly in front
+/// of the present lead. Uses the raw lateral position and speed, which need no
+/// history or path, so it leads the confirmed cut-in by 0.6 to 1.1 s (68
+/// 1708.19 s, 6b 875.21 s, 12-19 track 3228). It never selects a lead and never
+/// alerts: it only starts the pre-deceleration.
+fn early_entry(point: &Point, frame: &Frame<'_>) -> bool {
+    point.corner()
+        && point.measured
+        && point.v_rel <= -EARLY_ENTRY_MIN_CLOSING_MPS
+        && -1_f64.copysign(point.y_rel) * point.yv_rel >= EARLY_ENTRY_MIN_INWARD_MPS
+        && point.y_rel.abs() <= EARLY_ENTRY_MAX_ABS_YREL_M
+        && EARLY_ENTRY_MIN_DREL_M < point.d_rel
+        && point.d_rel <= EARLY_ENTRY_MAX_DREL_M
+        // Not a parked car, and not my own turn sweeping past one.
+        && point.v_lead >= EARLY_ENTRY_MIN_VLEAD_MPS
+        && frame.steering_angle_deg.abs() < EARLY_ENTRY_MAX_STEERING_DEG
+        && frame.primary.is_none_or(|lead| {
+            !lead.status || point.d_rel < lead.d_rel - EARLY_ENTRY_MIN_LEAD_MARGIN_M
+        })
 }
 
 pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate, Error> {
@@ -592,7 +613,7 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         now,
         LatchInput {
             raw: raw_cutin,
-            risk: false,
+            stage: Stage::Cutin,
             confirmation,
             hold: CUTIN_HOLD_S,
         },
@@ -667,7 +688,7 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         now,
         LatchInput {
             raw: raw_risk,
-            risk: true,
+            stage: Stage::Risk,
             confirmation: maximum(0., RISK_CONFIRMATION_S + 0.05 * f64::from(3 - sensitivity)),
             hold: RISK_HOLD_S,
         },
@@ -684,6 +705,15 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         state.risk_until_s = f64::NEG_INFINITY;
         risk = false;
     }
+    let early_entry = state.latch(
+        now,
+        LatchInput {
+            raw: early_entry(point, frame),
+            stage: Stage::Early,
+            confirmation: EARLY_ENTRY_CONFIRMATION_S,
+            hold: RISK_HOLD_S,
+        },
+    );
     let current_path = exists
         && history_s >= 0.25
         && projection.d_path.abs() <= 1.
@@ -758,6 +788,7 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         confirmed_cutin: confirmed,
         control_eligible: control,
         predecel_risk: risk,
+        early_entry,
         jittering: long.jittering,
         unstable_fast_motion: unstable_fast,
         rear_pass,
