@@ -315,6 +315,10 @@ impl Parallax {
                 self.link = None;
             }
         }
+        // The update stamps a message later than the clock read for this frame.
+        let controls = self.link.as_ref().map(|link| &link.controls.state);
+        let received = controls.and_then(|state| state.topic("controlsState").ok());
+        let now = received.map_or(now, |topic| now.max(topic.receive_time));
         self.mode = parameters::integer(params, "CarrotCruiseMode").unwrap_or(0);
         let curvature = self.valid(frame, now);
         let car = frame.car;
@@ -619,6 +623,16 @@ mod tests {
             prepare(parallax, 2, frame).sample.is_some()
         };
         assert!(asks(&frame(&good), &mut linked(2)));
+        // controlsState is received after the clock was read for this frame.
+        let mut next = linked(2);
+        send(
+            &mut next.link.as_mut().unwrap().controls.state,
+            NOW + 0.01,
+            |event| {
+                event.init_controls_state().set_curvature(0.001);
+            },
+        );
+        assert!(asks(&frame(&good), &mut next));
         let mut skewed = frame(&good);
         skewed.extra.timestamp_sof += 11_000_000;
         assert!(!asks(&skewed, &mut linked(2)));
