@@ -211,6 +211,7 @@ pub fn run(
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
+    let physical_turn_memory = fingerprint == "HYUNDAI_IONIQ_5_PE";
     let mut turn_intent = openpilot_driving_modeld::turn_intent::TurnIntentLog::for_car(
         &fingerprint,
         runtime.model_id(),
@@ -411,6 +412,22 @@ pub fn run(
                 runtime.update_inputs(model_controls);
                 internal_stale = false;
             }
+            if physical_turn_memory {
+                let now = process::monotonic();
+                let age = now - frame.metadata.timestamp_eof as f64 * 1e-9;
+                if let Some(fields) = runtime.prepare_turn_memory(
+                    &sources,
+                    &subscribers.state,
+                    &publication.desire,
+                    now,
+                    !dropped.prepare_only,
+                    calibration.seen() && (0.0..=0.25).contains(&age),
+                )? {
+                    if let Ok(record) = Record::event("turnMemory", Vec::new(), fields) {
+                        let _ = logger.emit(log_site!(), record);
+                    }
+                }
+            }
             runtime.infer(
                 &frame.buffer,
                 &extra_frame.buffer,
@@ -586,6 +603,13 @@ pub fn run(
                 "cameraOdometry",
                 &capnp::serialize::write_message_to_words(&messages.pose),
             )?;
+            if physical_turn_memory && !runtime.uses_usb() && !external_frame {
+                runtime.observe_turn_memory(if model_valid {
+                    messages.model.get_root_as_reader::<event::Reader>().ok()
+                } else {
+                    None
+                });
+            }
             // A turn-intent candidate goes to the next frame's desire update
             // (LeverTurnIntent), which takes it only where the gates allow.
             if let Ok(model) = messages.model.get_root_as_reader::<event::Reader>() {

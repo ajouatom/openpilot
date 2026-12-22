@@ -18,6 +18,7 @@ pub mod recovery_task;
 pub mod runtime;
 pub mod state;
 pub mod turn_intent;
+mod turn_memory;
 pub mod usb_model;
 pub mod usb_selection;
 pub mod wire;
