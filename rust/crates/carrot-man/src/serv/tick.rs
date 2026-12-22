@@ -469,9 +469,10 @@ impl CarrotServ {
         self.update_command();
         let selection = self.projected.as_ref().map(|p| &p.selection);
         let owner = selection.and_then(|s| s.snapshot.as_ref());
-        let road_limit = if owner.is_some_and(|s| s.source == crate::sources::Source::NaverV1)
-            && !self.road_limit_valid
-        {
+        // 0: the app or KISA knows no limit for this road. The last road's would
+        // count as a live one in card.
+        let app = owner.is_some() || self.nav.active_kisa_count > 0;
+        let road_limit = if app && !self.road_limit_valid {
             0.
         } else {
             self.nav.road_limit
@@ -711,6 +712,32 @@ mod camera_tests {
             }
             let d = run(&mut s, &car, 271.);
             assert_eq!((d.source.as_str(), d.desired_speed), ("hda", 30.), "{kind}");
+        }
+    }
+
+    /// An app or KISA that knows no limit for this road must not keep the last
+    /// road's: card took it for a live limit.
+    #[test]
+    fn an_app_without_a_limit_publishes_none() {
+        let car = CarState::default();
+        for source in [Source::CarrotNaviV2, Source::NaverV1] {
+            let mut s = fixture(6.);
+            for (sequence, limit) in [(1, Some(110.)), (2, None), (3, Some(50.))] {
+                let control = Control {
+                    speed_present: true,
+                    road_limit_kph: limit,
+                    ..Control::default()
+                };
+                s.project(owner(source, sequence, control));
+                let published = run(&mut s, &car, 0.).published_road_limit;
+                assert_eq!(published, limit.unwrap_or(0.), "{source:?} {sequence}");
+            }
+        }
+        let mut s = fixture(6.);
+        s.nav.road_limit = 60.;
+        for (kisa, valid, published) in [(100, true, 60.), (100, false, 0.), (0, false, 60.)] {
+            (s.nav.active_kisa_count, s.road_limit_valid) = (kisa, valid);
+            assert_eq!(run(&mut s, &car, 0.).published_road_limit, published);
         }
     }
 

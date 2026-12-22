@@ -86,25 +86,46 @@ impl CruiseCarrot {
                 road.min(stock)
             };
         }
+        // An app that knows no limit leaves it to the car. With a map link
+        // update_set_limit has done that already.
+        if self.s.road_limit_live && stock > 0. {
+            return stock;
+        }
+        let map = f64::from(cs.get_vehicle_navi_link_speed());
         let sign = self.s.cluster_limit_kph;
-        let limit = match cs.get_vehicle_navi_link_class() {
-            // The junction ahead can already show its own.
-            1 if limits.confirmed != Some(sign) => sign,
+        match cs.get_vehicle_navi_link_class() {
             2 | 3 => limits.ramp.unwrap_or(sign),
-            4 => 0., // a rest area can still show the motorway's
-            _ => return sign,
-        };
-        // Good for SET- at a traffic light, but it must not brake a car that is
-        // already faster, for example while merging.
-        if self.s.v_ego_kph_set > limit {
-            0.
-        } else {
-            limit
+            _ if map > 0. => map, // the sign can be blank or late on a new road
+            4 => 0.,              // a rest area can still show the motorway's
+            _ => sign,
         }
     }
 
-    /// SET- takes the current speed: a ramp neither caps nor lowers it. RES+
-    /// still gets the ramp's target, also when this press does not engage.
+    /// AutoRoadSpeedOnEngage: the speed RES+ engages at. Without a known limit
+    /// an ordinary road counts as 50 (the owner's choice) and the others as the
+    /// most common limit there in 1,427 min of his drives. 0: not known either.
+    fn road_speed(&self, cs: car_state::Reader<'_>) -> f64 {
+        let class = cs.get_vehicle_navi_link_class();
+        let speed = match (self.live_road_limit(cs), class) {
+            (limit, _) if limit > 0. => limit,
+            (_, 1) => 100.,        // motorway
+            (_, 2) => 40.,         // IC ramp
+            (_, 0 | 3 | 5) => 50., // junction, ordinary road
+            (_, 4) => 30.,         // rest area
+            _ => 0.,
+        };
+        // In 6 of his 9 engages on a ramp the car was 25-52 km/h above its limit.
+        // SET must not brake it while merging; the ramp's cap applies as always.
+        if matches!(class, 2 | 3) {
+            speed.max(self.s.v_ego_kph_set)
+        } else {
+            speed
+        }
+    }
+
+    /// The driver picks a speed, SET- the current one and RES+ the new road's:
+    /// the ramp behind neither caps nor lowers it. The remembered speeds get the
+    /// ramp's target, also when this press does not engage.
     fn pick_speed(&mut self, cs: car_state::Reader<'_>) {
         let class = cs.get_vehicle_navi_link_class();
         if let Some(limit) = self.s.stock_limits.pick_speed(class) {
@@ -399,6 +420,11 @@ impl CruiseCarrot {
         }) && !enabled
             && !(remote.as_deref() == Some("decelCruise") && self.s._soft_hold_active > 0);
         let (mut speed, button, long) = self.carrot_command(speed, button, long)?;
+        // With the cruise off a lever held down engages like a short press.
+        let long = long
+            && (enabled
+                || !self.s.auto_road_speed_on_engage
+                || ![Button::AccelCruise, Button::DecelCruise].contains(&button));
         if let Some(target) = voice.as_ref().and_then(|v| v.target) {
             speed = Number::float(target);
             self.s._pause_auto_speed_up = true;
@@ -447,10 +473,25 @@ impl CruiseCarrot {
                 Button::AccelCruise => {
                     self.s._lat_enabled = true;
                     self.s._pause_auto_speed_up = false;
+                    // The owner's rule: up engages at the road's speed, down at
+                    // the current one. Afterwards the limit is not followed.
+                    let road_speed = if self.s.auto_road_speed_on_engage && !enabled {
+                        self.road_speed(cs)
+                    } else {
+                        0.
+                    };
                     if self.s._soft_hold_active > 0 {
                         self.s._soft_hold_active = 0;
                     } else if self.s.carrot_cruise_active {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
+                    } else if road_speed > 0. {
+                        // Behind a ramp SET is this road's and not lowered for it.
+                        if !matches!(cs.get_vehicle_navi_link_class(), 2 | 3) {
+                            self.pick_speed(cs);
+                        }
+                        speed = Number::int(road_speed);
+                        self.s._v_cruise_kph_at_brake = Number::int(0.);
+                        self.s.gas_sync_hold = self.s._gas_pressed_count > 0;
                     } else if !enabled && self.s.last_engaged_kph.value > 0. {
                         // joongyu01 `_last_engaged_kph`: a RES+ engage
                         // returns to the set speed last used while engaged,
@@ -469,13 +510,6 @@ impl CruiseCarrot {
                             speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
                             self.s._cruise_speed_initialized = true;
                             self.add_log(&format!("{speed} Cruise resume from current speed"));
-                        }
-                        // AutoRoadSpeedOnEngage: engaging with RES/+ below
-                        // the road speed limit starts at the limit;
-                        // afterwards it is not followed.
-                        let road_limit = self.live_road_limit(cs);
-                        if self.s.auto_road_speed_on_engage && !enabled && road_limit > 0. {
-                            speed = speed.max(Number::int(road_limit));
                         }
                     } else {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
@@ -506,19 +540,7 @@ impl CruiseCarrot {
                             && [2, 3].contains(&self.s._cruise_button_mode))
                     {
                         self.pick_speed(cs);
-                        // AutoRoadSpeedOnEngage: a SET- engage starts at the
-                        // road speed limit (at a stop the current speed gave
-                        // 5 km/h). Off: the current speed.
-                        let road_limit = if !enabled && self.s.auto_road_speed_on_engage {
-                            self.live_road_limit(cs)
-                        } else {
-                            0.
-                        };
-                        speed = Number::int(if road_limit > 0. {
-                            road_limit
-                        } else {
-                            self.s.v_ego_kph_set.max(self.s._cruise_speed_min)
-                        });
+                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
                     } else if [0, 1].contains(&self.s._cruise_button_mode) {
                         speed = button_speed;
                     } else if self.s.v_ego_kph_set < 1. {

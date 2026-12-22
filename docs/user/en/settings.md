@@ -148,6 +148,8 @@ This branch's own [Joongyu Lab](#joongyu-lab) menu (26 settings) comes first amo
 | [CAN-FD] Blind-Spot Camera | `CanfdBvmReverse`, `CanfdBvmView`, `CanfdBvmAltTime` |
 | Device | `ScreenOn`, `RadarCutInLoadShed`, `ObdBleDongle` |
 
+With `AutoRoadSpeedOnEngage` on (off by default), `RES/+` engages at the road speed limit and `SET/-` at the current speed. On a ramp or at a junction `RES/+` keeps the current speed of a faster car. With no known limit `RES/+` goes by the kind of road: 100 km/h on a motorway, 50 at a junction or on an ordinary road, 40 on a ramp and 30 in a rest area (only cars whose stock navigation reports it).
+
 ## Driving control
 
 These 160 top-level settings (175 including detail and search-only entries) can affect driving behavior. Change one item at a time.

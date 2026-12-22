@@ -461,6 +461,30 @@ mod tests {
         p
     }
 
+    /// TMAP sends the speed item only when it changes. At a red light nothing
+    /// comes for minutes, and a 30 zone must stay one.
+    #[test]
+    fn a_road_limit_lasts_while_the_car_stands_until_the_app_drops_it() {
+        let mut nav = NavigationRuntime::default();
+        let mut p = guiding();
+        p.speed.meta.present = true;
+        for (now, odometer, sequence, limit, expected) in [
+            (10., 1000., 1, 30, Some(30.)),
+            (90., 1000., 1, 30, Some(30.)), // the same item, republished
+            (900., 1000., 1, 30, Some(30.)),
+            (905., 1060., 1, 30, None), // driving on without a word
+            (906., 1070., 2, 50, Some(50.)),
+            (907., 1080., 3, 0, None), // the app knows no limit here
+        ] {
+            p.speed.meta.sequence = sequence;
+            (p.speed.road_limit_valid, p.speed.road_limit_kph) = (limit > 0, limit);
+            assert!(nav.accept_v2(p.clone(), now));
+            let view = nav.select(now, Some(odometer)).unwrap();
+            let control = view.selection.snapshot.unwrap().control;
+            assert_eq!(control.road_limit_kph, expected, "{now}");
+        }
+    }
+
     #[test]
     fn a_heartbeat_cannot_refresh_the_lane_or_restore_it_after_disconnect() {
         let mut nav = NavigationRuntime::default();

@@ -39,6 +39,9 @@ pub fn apply_kisa(serv: &mut CarrotServ, data: Kisa) -> Result<(), Error> {
         // c5bbdfd8f: a connected Carrot route app owns speed and guidance.
         return Ok(());
     }
+    if serv.nav.active_kisa_count == 0 {
+        serv.road_limit_valid = false; // a new connection has not said one yet
+    }
     serv.nav.active_kisa_count = 100;
     if let Some(value) = data.values.get("kisawazeroadspdlimit") {
         let Value::Integer(limit) = value else {
@@ -46,7 +49,8 @@ pub fn apply_kisa(serv: &mut CarrotServ, data: Kisa) -> Result<(), Error> {
         };
         let limit = num_traits::ToPrimitive::to_f64(limit)
             .ok_or(Error::Contract("KISA speed conversion"))?;
-        if limit > 0. {
+        serv.road_limit_valid = limit > 0.;
+        if serv.road_limit_valid {
             serv.nav.road_limit = if serv.settings.is_metric {
                 limit
             } else {
@@ -134,5 +138,33 @@ pub fn run(config: Config, handle: Handle) {
         } else {
             thread::sleep(Duration::from_secs(1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_kisa, parse, CarrotServ};
+
+    #[test]
+    fn a_road_without_a_limit_is_unknown_and_not_the_last_one() {
+        let mut s = CarrotServ::new(serde_json::from_value(serde_json::json!({"bump_speed":22.,"bump_time":5.,"bump_end_distance":6.,"control_end":6.,"rear_hold_distance":100.,"control_mode":2,"vehicle_can_control":1,"school_control":true,"camera_control_mode":1,"safety_factor":1.,"deceleration":1.35,"countdown_mode":2,"turn_speed_mode":0,"map_turn_factor":0.,"auto_turn_speed":0.,"auto_turn_map_change":0,"auto_turn_control":0,"auto_turn_end":0.,"curve_lower_limit":30.,"is_metric":true,"road_limit_offset":-1.,"curve_factor":0.,"language":"en"})).unwrap());
+        for (packet, limit, valid) in [
+            ("kisawazeroadspdlimit:60", 60., true),
+            ("kisawazeroadname:A", 60., true),
+            ("kisawazeroadspdlimit:0", 60., false),
+            ("kisawazeroadspdlimit:-1", 60., false),
+            ("kisawazeroadspdlimit:50", 50., true),
+        ] {
+            apply_kisa(&mut s, parse(packet.as_bytes())).unwrap();
+            assert_eq!(
+                (s.nav.road_limit, s.road_limit_valid),
+                (limit, valid),
+                "{packet}"
+            );
+        }
+        // Back after a silence: nothing is known until it says so.
+        s.nav.active_kisa_count = 0;
+        apply_kisa(&mut s, parse(b"kisawazeroadname:B")).unwrap();
+        assert!(!s.road_limit_valid);
     }
 }

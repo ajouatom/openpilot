@@ -148,6 +148,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | [CAN-FD] 사각지대 카메라 | `CanfdBvmReverse`, `CanfdBvmView`, `CanfdBvmAltTime` |
 | 기기 | `ScreenOn`, `RadarCutInLoadShed`, `ObdBleDongle` |
 
+`AutoRoadSpeedOnEngage`(기본 꺼짐)를 켜면 `RES(+)`는 도로 제한속도로, `SET(−)`는 현재 속도로 크루즈를 켭니다. IC 램프·분기점에서 이미 제한보다 빠르면 `RES(+)`도 현재 속도로 켭니다. 제한속도를 모르면 `RES(+)`는 도로 종류에 따라 고속도로 100, 분기점·일반도로 50, IC 램프 40, 휴게소 30km/h로 켭니다(순정 내비가 도로 종류를 알려 주는 차만).
+
 ## 주행 제어
 
 주행 제어는 주행 동작에 영향을 줄 수 있는 상위 160개(상세·검색 전용 포함 175개) 항목입니다. 한 번에 여러 값을 변경하지 마세요.

@@ -100,6 +100,7 @@ impl CruiseCarrot {
                 );
             }
         } else {
+            self.s.gas_sync_hold = false;
             self.s._gas_tok = 0 < self.s._gas_pressed_count
                 && self.s._gas_pressed_count < self.s._gas_tok_timer
                 && !self.s.speedcam_gas_tok_consumed;
@@ -421,7 +422,7 @@ impl CruiseCarrot {
                     false,
                 );
             }
-            if ego.value > speed.value && self.s.auto_gas_sync_speed != 0 {
+            if ego.value > speed.value && self.s.auto_gas_sync_speed != 0 && !self.s.gas_sync_hold {
                 speed = ego;
             }
         }
