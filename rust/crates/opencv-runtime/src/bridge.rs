@@ -68,13 +68,30 @@ pub(crate) mod ffi {
     }
     // SAFETY: adapters check dimensions/products against slices before OpenCV,
     // do not mutate borrowed input, retain only an owned setInput clone, and copy
-    // all results into owned Rust vectors. CXX translates C++ exceptions to Result.
+    // results into owned Rust vectors or exclusive, length-checked output slices.
+    // SAFETY: native code never retains a slice. CXX maps exceptions to Result.
     unsafe extern "C++" {
         include!("bridge.h");
         type Net;
         fn set_threads(count: i32) -> Result<()>;
         fn resize(data: &[u8], layout: Layout, output: Dimensions) -> Result<Vec<u8>>;
         fn bgr_gray(data: &[u8], size: Dimensions) -> Result<Vec<u8>>;
+        fn nv12_planes_rgb_into(
+            data: &[u8],
+            size: Dimensions,
+            stride: usize,
+            uv_offset: usize,
+            dst: &mut [u8],
+        ) -> Result<()>;
+        fn rgb_gray_into(data: &[u8], size: Dimensions, dst: &mut [u8]) -> Result<()>;
+        fn rgb_hsv_into(data: &[u8], size: Dimensions, dst: &mut [u8]) -> Result<()>;
+        fn dark_contours(
+            data: &[u8],
+            size: Dimensions,
+            kernel: Dimensions,
+            levels: &[u8],
+        ) -> Result<Vec<Contour>>;
+        fn component_stats(data: &[u8], size: Dimensions) -> Result<Vec<Component>>;
         fn rgb_gray(data: &[u8], size: Dimensions) -> Result<Vec<u8>>;
         fn rgb_hsv(data: &[u8], size: Dimensions) -> Result<Vec<u8>>;
         fn components(data: &[u8], size: Dimensions) -> Result<Components>;
