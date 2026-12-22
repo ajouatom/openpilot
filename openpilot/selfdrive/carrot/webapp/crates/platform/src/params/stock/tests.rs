@@ -51,6 +51,24 @@ impl Drop for Trial {
 }
 
 #[test]
+fn brief_native_contention_still_checks_the_observed_version() {
+    let trial = Trial::new();
+    trial.put("IsMetric", "1");
+    let control = trial.get("IsMetric");
+    let held = lock(&Directory::open(&trial.0).unwrap()).unwrap();
+    let path = trial.0.join("d/IsMetric");
+    let native = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        fs::write(path, "0").unwrap();
+        drop(held);
+    });
+    let outcome = trial.save(&control, "1", false);
+    native.join().unwrap();
+    assert!(matches!(outcome, Err(WriteError::Conflict)));
+    assert_eq!(trial.get("IsMetric").value.as_deref(), Some("0"));
+}
+
+#[test]
 fn only_supported_controls_and_native_values_are_accepted() {
     let trial = Trial::new();
     trial.put("IsMetric", "true");

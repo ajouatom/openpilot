@@ -39,6 +39,7 @@ async fn main() -> std::io::Result<()> {
             .with_settings()
             .with_history()
             .with_profiles()
+            .with_restore()
             .with_stock()
             .with_vehicle(),
         _ => return Err(io::Error::other("expected seed, read, brightness or full")),

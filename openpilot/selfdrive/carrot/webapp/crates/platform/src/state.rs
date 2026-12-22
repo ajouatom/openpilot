@@ -24,6 +24,7 @@ pub enum StateFile {
     Baseline,
     History,
     Profiles,
+    BeforeRestore,
     Git,
 }
 
@@ -35,6 +36,7 @@ impl StateFile {
             Self::Baseline => ("fingerprint_baseline.json", 256 * 1024),
             Self::History => ("param_changes.jsonl", 2 * 1024 * 1024),
             Self::Profiles => ("setting_profiles.json", 2 * 1024 * 1024),
+            Self::BeforeRestore => ("params_before_restore.json", 256 * 1024),
             Self::Git => ("git.json", 512 * 1024),
         }
     }

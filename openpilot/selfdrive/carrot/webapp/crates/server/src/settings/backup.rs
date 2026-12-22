@@ -1,12 +1,13 @@
 //! A backup is a read of the supplied Params namespace. Preview never applies a setting.
 mod codec;
+pub(crate) mod restore;
 
 use super::{catalog, valid_setting};
 use carrot_platform::{BACKUP_FIELDS, BackupField, BackupKind, Params};
 use carrot_protocol::{
     ErrorCode::{self, InvalidRequest, Unavailable},
     backup::{BackupChange, BackupLabel, BackupPreview, BackupQr},
-    settings::SettingValue,
+    settings::{SettingSpec, SettingValue},
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -58,6 +59,15 @@ fn normalize(field: &BackupField, input: &Value) -> Option<String> {
     }
 }
 
+fn valid_value(spec: &SettingSpec, value: &str) -> bool {
+    match spec.default {
+        SettingValue::Number(_) => value
+            .parse()
+            .is_ok_and(|n| valid_setting(spec, &SettingValue::Number(n))),
+        SettingValue::Text(_) => valid_setting(spec, &SettingValue::Text(value.to_owned())),
+    }
+}
+
 pub(crate) fn preview(params: &Params, payload: &str) -> Result<BackupPreview, ErrorCode> {
     let values = codec::decode(payload, &NAMES).map_err(|_| InvalidRequest)?;
     if values.is_empty()
@@ -70,6 +80,7 @@ pub(crate) fn preview(params: &Params, payload: &str) -> Result<BackupPreview, E
     let catalog = catalog().ok_or(Unavailable)?;
     let vehicle = params.vehicle_context();
     let mut result = BackupPreview {
+        revision: None,
         changes: vec![],
         same: 0,
         skipped: vec![],
@@ -95,13 +106,9 @@ pub(crate) fn preview(params: &Params, payload: &str) -> Result<BackupPreview, E
         // Native-only keys have a Params type but no Carrot UI range or vehicle filter.
         let label = if let Some(def) = catalog.params.iter().find(|def| def.name == key) {
             let spec = def.spec(vehicle.max_gap_levels);
-            let valid = match spec.default {
-                SettingValue::Number(_) => value
-                    .parse()
-                    .is_ok_and(|n| valid_setting(&spec, &SettingValue::Number(n))),
-                SettingValue::Text(_) => valid_setting(&spec, &SettingValue::Text(value.clone())),
-            };
-            if !valid || !def.visible(&vehicle.brand, vehicle.ray_pedal_control) {
+            if !valid_value(&spec, &value)
+                || !def.visible(&vehicle.brand, vehicle.ray_pedal_control)
+            {
                 result.skipped.push(key);
                 continue;
             }

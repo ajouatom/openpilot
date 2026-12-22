@@ -36,7 +36,7 @@ try {
   if (phase === 'check') {
     await guide(first);
     await vision(first);
-    await backup(first);
+    await backup(first, api);
     await chooseModel(first, api);
     await settings(first, await context.newPage(), api);
     await checkUpdate(first, api);
@@ -50,7 +50,7 @@ try {
   await browser.close();
 }
 
-async function backup(page) {
+async function backup(page, api) {
   await page.goto('/system/backup');
   const field = name => page.locator('[data-backup="' + name + '"]');
   const download = async link => {
@@ -75,7 +75,19 @@ async function backup(page) {
   assert.equal(await field('change').locator('th').getAttribute('title'), name);
   assert.match(await field('change').locator('th').innerText(), /[가-힣]/);
   assert.deepEqual(await field('change').locator('td').allInnerTexts(), ['37', '42']);
-  console.log('Host browser passed: JSON, full QR image round trip and preview');
+  async function restore(value) {
+    await field('change').getByRole('checkbox').press('Space');
+    await field('restore').locator('button').click();
+    await field('confirm').locator('button').click();
+    await field('result').and(page.locator('[data-applied="1"][data-failed="0"]')).waitFor();
+    assert.equal((await api('settings/snapshot')).values[name], value);
+  }
+  await restore(42);
+  await field('previous').locator('button').click();
+  await field('change').waitFor();
+  assert.deepEqual(await field('change').locator('td').allInnerTexts(), ['42', '37']);
+  await restore(37);
+  console.log('Host browser passed: JSON, full QR image round trip, selective restore and undo');
 }
 
 async function chooseModel(page, api) {
@@ -249,7 +261,9 @@ async function settings(first, second, api) {
   const audit = await api('settings/audit');
   assert.equal(audit.comparison, 'different');
   assert.deepEqual(audit.differences.map(({ name, prev, next }) => [name, prev, next]), [[name, 37, 42]]);
-  assert.deepEqual(audit.history.map(({ name, source }) => [name, source]), [[name, 'web_ui']]);
+  assert.deepEqual(audit.history.map(({ name, source, prev, next }) => [name, source, prev, next]), [
+    [name, 'web_ui', 37, 42], [name, 'restore', 42, 37], [name, 'restore', 37, 42],
+  ]);
 
   const metric = (await api('device/settings')).controls.find(item => item.key === 'IsMetric');
   assert.equal(metric.value, '1');

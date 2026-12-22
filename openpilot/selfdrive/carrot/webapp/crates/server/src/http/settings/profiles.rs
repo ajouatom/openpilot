@@ -88,36 +88,11 @@ pub(in crate::http) async fn apply_setting_profile(
         Err(error) => return crate::http::invalid_json(id, error),
     };
     #[cfg(unix)]
-    {
-        let outcome = tokio::task::spawn_blocking(move || {
-            let root = source
-                .writer(Writer::Profiles)
-                .ok_or(ErrorCode::Unavailable)?;
-            // State first, then Params. Same ordering as a single setting write.
-            let files = source.write_files(Writer::Profiles)?;
-            let writer = carrot_platform::SettingsWriter::open(&root.dir, &root.prefix)
-                .map_err(|_| ErrorCode::Unavailable)?;
-            Profiles::load(&files, writer.params())?.apply(
-                &writer,
-                patch,
-                source.observer.as_deref(),
-            )
+    return source
+        .apply_batch(id, Writer::Profiles, move |files, writer, observer| {
+            Profiles::load(files, writer.params())?.apply(writer, patch, observer)
         })
-        .await
-        .unwrap_or(Err(ErrorCode::Unavailable));
-        match outcome {
-            Ok(result) if result.failed.is_empty() && !result.incomplete => {
-                Json(result).into_response()
-            }
-            Ok(result) => crate::http::problem_response(
-                id,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::PartialFailure,
-                Some(result),
-            ),
-            Err(code) => request_error(id, code),
-        }
-    }
+        .await;
     #[cfg(not(unix))]
     unsupported(id, (source, patch))
 }

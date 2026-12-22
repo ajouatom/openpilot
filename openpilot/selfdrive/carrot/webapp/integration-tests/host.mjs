@@ -10,6 +10,7 @@ import { stageStatic } from '../deploy/static.mjs';
 import { startVision } from './vision.mjs';
 import { prepareModels, verifyModels } from './models.mjs';
 import { verifyBackup } from './backup.mjs';
+import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
@@ -163,6 +164,10 @@ async function limited(mode) {
       ['update_setting_unit', 'PATCH', 'settings/unit', { name: 'PathOffset', index: 1, expected_index: 0 }],
       ['manage_setting_profile', 'POST', 'settings/profiles', { expected_revision: profiles.revision, action: 'create', name: 'Test' }],
       ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],
+      ['previous_backup', 'GET', 'system/backup/previous'],
+      ['restore_backup', 'POST', 'system/backup/restore', {
+        payload: JSON.stringify({ [brightness]: '42' }), keys: [brightness], expected_revision: 'old',
+      }],
       ['update_stock_setting', 'PATCH', 'device/settings', { key: 'IsMetric', version: 'old', value: '0', confirmed: false }],
       ['select_vehicle', 'PATCH', 'device/vehicle', { name: ev6, version: 'old' }],
       ['select_model', 'PATCH', 'system/models', { kind: 'internal', expected: 'old', id: 'new' }],
@@ -212,6 +217,8 @@ try {
   prepare();
   await limited('read');
   await limited('brightness');
+  const restoreDir = mkdtempSync(join(dir, 'restore-'));
+  await verifyRestore(prepareHost(restoreDir), run => withHost('full', run, { directory: restoreDir }));
   const directory = mkdtempSync(join(dir, 'settings-'));
   const fixture = prepareHost(directory);
   prepareSettings(fixture);

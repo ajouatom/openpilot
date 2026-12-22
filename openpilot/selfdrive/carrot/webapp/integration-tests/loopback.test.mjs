@@ -70,7 +70,7 @@ async function exercise(cwd, port, signal) {
       'setting_popular_values', 'refresh_setting_popular_values',
       'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
       'vehicle_selection', 'select_vehicle', 'system_status', 'get_models', 'select_model', 'retry_model',
-      'download_backup', 'get_backup_qr', 'preview_backup',
+      'download_backup', 'get_backup_qr', 'preview_backup', 'previous_backup', 'restore_backup',
       'update_status', 'check_update',
       'commit_history', 'apply_update', 'submit_update', 'update_policy', 'save_update_policy'];
     for (const name of detached) assert.ok(operations.includes(name));
@@ -127,6 +127,8 @@ async function exercise(cwd, port, signal) {
       ['/api/v1/system/backup', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/backup/qr', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/backup/preview', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
+      ['/api/v1/system/backup/previous', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/system/backup/restore', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/models', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/models/retry', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/update', 'GET', 503, 'UNAVAILABLE'],

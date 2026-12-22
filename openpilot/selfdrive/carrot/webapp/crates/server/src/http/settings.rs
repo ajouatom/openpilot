@@ -1,3 +1,5 @@
+mod batch;
+pub(super) use batch::*;
 mod edit;
 pub(super) use edit::*;
 mod popular;
@@ -40,6 +42,7 @@ enum Writer {
     Brightness,
     Settings,
     Profiles,
+    Restore,
     Stock,
     Vehicle,
     History,
@@ -77,6 +80,12 @@ impl SettingsRoot {
     /// Save profiles and apply selected profile values to Params.
     pub fn with_profiles(mut self) -> Self {
         self.writers.insert(Writer::Profiles);
+        self
+    }
+
+    /// Allow selected restore with one persistent pre-restore copy.
+    pub fn with_restore(mut self) -> Self {
+        self.writers.insert(Writer::Restore);
         self
     }
 
@@ -208,6 +217,7 @@ impl SettingsSource {
                 cfg!(unix) && self.root.is_some() && self.state_root.is_some()
             }
             SETTINGS_BASELINE | SETTINGS_FAVORITES => self.writer(Writer::History).is_some(),
+            BACKUP_PREVIOUS | BACKUP_RESTORE => self.writer(Writer::Restore).is_some(),
             PROFILE_APPLY => self.writer(Writer::Profiles).is_some(),
             SETTING_VALUE => self.edit_root().is_some(),
             SETTING_UNIT => self.writer(Writer::Settings).is_some() && self.state_root.is_some(),
@@ -229,7 +239,8 @@ impl SettingsSource {
 
     fn writer(&self, writer: Writer) -> Option<&SettingsRoot> {
         if !cfg!(unix)
-            || (matches!(writer, Writer::Profiles | Writer::History) && self.state_root.is_none())
+            || (matches!(writer, Writer::Profiles | Writer::History | Writer::Restore)
+                && self.state_root.is_none())
         {
             return None;
         }

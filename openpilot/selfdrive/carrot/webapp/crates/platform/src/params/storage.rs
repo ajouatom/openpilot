@@ -1,5 +1,5 @@
-use crate::{Directory, READ, ReadError};
-use rustix::fs::{AtFlags, FlockOperation, Mode, OFlags, flock, openat, renameat, unlinkat};
+use crate::{Directory, READ, ReadError, lock_exclusive};
+use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
 use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
@@ -42,7 +42,9 @@ pub(super) fn lock(root: &Directory) -> Result<File, ReadError> {
     if !file.metadata()?.is_file() {
         return Err(ReadError::InvalidPath);
     }
-    flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+    // Native puts and short-lived inherited descriptors can briefly hold .lock.
+    // Only wait for acquisition; callers still revalidate after acquiring it.
+    lock_exclusive(&file, std::time::Duration::from_millis(500))?;
     Ok(file)
 }
 

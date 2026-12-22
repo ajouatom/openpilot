@@ -1,10 +1,15 @@
-import { apiJson, HttpError, type BackupPreview, type BackupQr, type paths } from '@carrot/protocol';
+import {
+  apiJson, HttpError, type ApplyResult, type BackupPreview, type BackupQr, type BackupRestore,
+  type PreviousBackup, type paths,
+} from '@carrot/protocol';
 import { maxBackupSize, readQr, renderQrBlob } from '@/shared/lib/backup-image';
 
 // Android's download handler matches this compatibility path without a query.
 export const downloadPath = '/download/params_backup.json';
 const qrPath = '/api/v1/system/backup/qr' satisfies keyof paths;
 const previewPath = '/api/v1/system/backup/preview' satisfies keyof paths;
+const previousPath = '/api/v1/system/backup/previous' satisfies keyof paths;
+const restorePath = '/api/v1/system/backup/restore' satisfies keyof paths;
 const maxQrCharacters = 4296; // Version 40-L, alphanumeric mode.
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const key = (value: unknown) => typeof value === 'string' && value.length > 0;
@@ -53,7 +58,44 @@ export async function compare(input: string | File, signal: AbortSignal) {
     || !Array.isArray(data.changes) || !data.changes.every(row => key(row?.key)
       && (!row.label || [row.label.title?.ko, row.label.title?.zh, row.label.title?.en].every(s => typeof s === 'string'))
       && typeof row.current === 'string' && typeof row.value === 'string')) throw new Error('Invalid backup preview');
-  return data;
+  const changed = new Set(data.changes.map(row => row.key));
+  if (changed.size !== data.changes.length || data.skipped.some(name => changed.has(name))
+    || data.changes.some(row => row.current === row.value)
+    || (data.revision !== undefined && !key(data.revision))) throw new Error('Invalid backup changes');
+  return { data, payload };
+}
+
+export type Preview = Awaited<ReturnType<typeof compare>>;
+
+export async function previousPayload(signal: AbortSignal) {
+  const { values }: PreviousBackup = await apiJson('get', previousPath, { signal });
+  if (!values || typeof values !== 'object' || Array.isArray(values)
+    || !Object.entries(values).every(([name, value]) => key(name) && typeof value === 'string'))
+    throw new Error('Invalid previous backup');
+  return Object.keys(values).length ? JSON.stringify(values) : undefined;
+}
+
+export async function restore(body: BackupRestore, signal: AbortSignal) {
+  let result: ApplyResult;
+  try {
+    result = await apiJson('post', restorePath, { body, signal });
+  } catch (error) {
+    if (!(error instanceof HttpError && error.status === 500 && error.problem?.code === 'PARTIAL_FAILURE'
+      && error.problem.result)) throw error;
+    result = error.problem.result;
+  }
+  if (!Array.isArray(result?.applied) || !Array.isArray(result.failed) || typeof result.incomplete !== 'boolean'
+    || (result.history_failed !== undefined && typeof result.history_failed !== 'boolean'))
+    throw new Error('Invalid restore result');
+  const reported = [...result.applied, ...result.failed];
+  const names = new Set(reported);
+  if (reported.length !== body.keys.length || names.size !== reported.length || !body.keys.every(name => names.has(name)))
+    throw new Error('Invalid restore keys');
+  return result;
+}
+
+export function restoreFailure(error: unknown): 'conflict' | 'unknown' {
+  return error instanceof HttpError && error.status === 409 ? 'conflict' : 'unknown';
 }
 
 export function previewFailure(error: unknown): InputError['reason'] | 'failed' {

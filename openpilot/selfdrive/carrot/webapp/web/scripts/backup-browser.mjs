@@ -3,6 +3,129 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/backup/labels.ts';
 
+function restoreTrial(api, values, label) {
+  const light = 'ShowCustomBrightness';
+  const volume = 'SoundVolumeAdjust';
+  const skippedByUser = 'SoundVolumeAdjustEngage';
+  const payload = JSON.stringify({ ...values, [skippedByUser]: 30 });
+  const previous = { [volume]: '25' };
+  const previews = [];
+  const writes = [];
+  const changes = [
+    { key: light, label, current: '37', value: '42' },
+    { key: volume, current: '25', value: '20' },
+    { key: skippedByUser, current: '40', value: '30' },
+  ];
+  function respond(route) {
+    const request = route.request();
+    if (request.url() === api + '/previous') {
+      assert.equal(request.method(), 'GET');
+      return route.fulfill({ json: { values: writes.length ? previous : {} } });
+    }
+    assert.equal(request.method(), 'POST');
+    const body = request.postDataJSON();
+    if (request.url() === api + '/preview') {
+      previews.push(body);
+      const revision = String(previews.length);
+      if (body.payload === JSON.stringify(previous)) return route.fulfill({ json: {
+        changes: [{ key: volume, current: writes.length === 2 ? '20' : '35', value: previous[volume] }],
+        same: 0, skipped: [], revision,
+      } });
+      assert.equal(body.payload, payload);
+      // The unselected setting still differs after the first write.
+      return route.fulfill({ json: {
+        changes: changes.slice(writes.length), same: writes.length, skipped: ['LegacySetting'], revision,
+      } });
+    }
+    assert.equal(request.url(), api + '/restore');
+    writes.push(body);
+    if (writes.length === 1) return route.fulfill({
+      status: 500, contentType: 'application/problem+json', json: {
+        type: 'about:blank', title: 'Internal Server Error', status: 500, request_id: '15',
+        code: 'PARTIAL_FAILURE', result: { applied: [light], failed: [volume], incomplete: false },
+      },
+    });
+    if (writes.length === 2) return route.fulfill({ json: { applied: [volume], failed: [], incomplete: false, history_failed: true } });
+    if (writes.length === 4) return route.abort();
+    return route.fulfill({
+      status: 409, contentType: 'application/problem+json',
+      json: { type: 'about:blank', title: 'Conflict', status: 409, request_id: '16', code: 'CONFLICT' },
+    });
+  }
+  return { respond, payload, previous, previews, writes, light, volume, skippedByUser };
+}
+
+async function checkRestore(page, field, shot, trial) {
+  const { payload, previous, previews, writes, light, volume } = trial;
+  const button = id => field(id).locator('button');
+  const boxes = field('change').getByRole('checkbox');
+  const dialog = page.locator('dialog[open]');
+  await button('previous').click();
+  await field('no-previous').waitFor();
+  assert.equal(previews.length, 0);
+  await field('upload').setInputFiles({ name: 'restore.json', mimeType: 'application/json', buffer: Buffer.from(payload) });
+  await boxes.nth(2).waitFor();
+  assert.ok(await button('restore').isDisabled());
+  await field('all').getByRole('checkbox').press('Space');
+  await boxes.nth(2).press('Space');
+  assert.deepEqual(await boxes.evaluateAll(inputs => inputs.map(input => input.checked)), [true, true, false]);
+  await button('restore').press('Enter');
+  await dialog.waitFor();
+  const review = await dialog.innerText();
+  assert.ok(review.includes(volume) && !review.includes(trial.skippedByUser));
+  await shot('backup-confirm');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await field('restore').locator('button:focus').waitFor();
+  assert.equal(writes.length, 0);
+  await page.keyboard.press('Enter');
+  await button('confirm').press('Enter');
+  await field('result').and(page.locator('[data-applied="1"][data-failed="1"]')).waitFor();
+  await button('retry').waitFor();
+  assert.deepEqual(previews, [{ payload }, { payload }]);
+  assert.deepEqual(writes, [{ payload, keys: [light, volume], expected_revision: '1' }]);
+  assert.ok(await boxes.isChecked());
+  assert.match(await field('change').innerText(), /SoundVolumeAdjust/);
+  await shot('backup-partial');
+  await button('retry').click();
+  await dialog.waitFor();
+  assert.equal(writes.length, 1);
+  await button('confirm').click();
+  await field('result').and(page.locator('[data-applied="1"][data-failed="0"]')).waitFor();
+  await field('history-error').waitFor();
+  assert.deepEqual(writes[1], { payload, keys: [volume], expected_revision: '2' });
+  assert.equal(await boxes.count(), 0);
+
+  // A previous copy must go through comparison and confirmation like an imported file.
+  await button('previous').click();
+  await boxes.waitFor();
+  assert.ok(await button('restore').isDisabled());
+  assert.equal(writes.length, 2);
+  const copy = { payload: JSON.stringify(previous) };
+  assert.deepEqual(previews, [{ payload }, { payload }, copy]);
+  if (page.viewportSize().width === 320) {
+    await boxes.press('Space');
+    await button('restore').click();
+    await button('confirm').click();
+    await field('warning').waitFor();
+    await field('change').getByText('35', { exact: true }).waitFor();
+    assert.deepEqual(writes[2], { ...copy, keys: [volume], expected_revision: '3' });
+    assert.deepEqual(previews.slice(3), [copy]);
+    assert.ok(!(await boxes.isChecked()) && await button('restore').isDisabled());
+    await shot('backup-conflict');
+    assert.equal(writes.length, 3);
+    // A lost response triggers one comparison, never a second submission.
+    await boxes.press('Space');
+    await button('restore').click();
+    await button('confirm').click();
+    await field('warning').filter({ hasText: labels.ko.unknown }).waitFor();
+    await boxes.waitFor();
+    assert.ok(!(await boxes.isChecked()) && await button('restore').isDisabled());
+    assert.deepEqual(previews.slice(4), [copy]);
+    assert.equal(writes.length, 4);
+  }
+}
+
 export async function checkBackup(page, base, checkAccessibility) {
   const capabilities = base + '/api/v1/capabilities';
   const api = base + '/api/v1/system/backup';
@@ -13,15 +136,18 @@ export async function checkBackup(page, base, checkAccessibility) {
   const payload = 'CQR4:6BFGPC0PNOFF%J6JRU15LU-HED4EH52W6T1030B25:D868CB55E654';
   const damaged = payload.slice(0, -1) + '0';
   const previews = [];
+  let trial;
   const features = async route => {
     const data = await (await route.fetch()).json();
     data.supported_features.push('download_backup', 'get_backup_qr', 'preview_backup');
+    if (trial) data.supported_features.push('restore_backup', 'previous_backup');
     return route.fulfill({ json: data });
   };
   const endpoint = url => url.href.startsWith(api) || url.href.startsWith(base + '/api/v1/settings/');
   const respond = async route => {
     const request = route.request();
     assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
+    if (trial) return trial.respond(route);
     if (request.url() === api + '/qr') {
       assert.equal(request.method(), 'GET');
       return route.fulfill({ json: { payload, count: Object.keys(values).length } });
@@ -91,7 +217,14 @@ export async function checkBackup(page, base, checkAccessibility) {
     await field('summary').waitFor();
     assert.equal(await field('error').isVisible(), false);
     assert.deepEqual(previews, [{ payload }, { payload: damaged }, { payload: json }]);
+    assert.equal(await field('change').getByRole('checkbox').count(), 0);
+    assert.equal(await field('restore').count(), 0);
+    assert.equal(await field('previous').count(), 0);
 
+    trial = restoreTrial(api, values, label);
+    await page.route(capabilities, features, { times: 1 });
+    await page.reload();
+    await checkRestore(page, field, shot, trial);
     await page.reload();
     await field('unsupported').waitFor();
     assert.equal(await field('file').count(), 0);

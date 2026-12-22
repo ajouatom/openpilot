@@ -16,6 +16,15 @@
     white-space: normal;
   }
 
+  .device-backup .app-prefs-group__actions > span,
+  .device-backup .cw-checkbox {
+    max-width: 100%;
+  }
+
+  .device-backup .cw-checkbox__copy {
+    white-space: normal;
+  }
+
   .device-backup__qr img {
     width: min(100%, 50dvh);
     justify-self: center;
@@ -33,7 +42,7 @@
     padding: var(--cw-space-2);
     border-bottom: var(--cw-border-width-thin) solid var(--cw-border-default);
     text-align: start;
-    vertical-align: top;
+    vertical-align: middle;
     white-space: pre-wrap;
   }
 

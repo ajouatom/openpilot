@@ -72,4 +72,6 @@ pub struct ApplyResult {
     pub applied: Vec<String>,
     pub failed: Vec<String>,
     pub incomplete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_failed: bool,
 }

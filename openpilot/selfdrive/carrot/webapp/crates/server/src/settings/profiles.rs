@@ -222,6 +222,7 @@ impl<'a> Profiles<'a> {
             applied: Vec::new(),
             failed: Vec::new(),
             incomplete: false,
+            history_failed: false,
         };
         for key in patch.keys {
             let value = match &detail.values[&key] {

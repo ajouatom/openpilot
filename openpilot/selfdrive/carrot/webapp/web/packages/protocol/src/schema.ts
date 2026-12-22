@@ -398,6 +398,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/backup/previous": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["previous_backup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/backup/qr": {
         parameters: {
             query?: never;
@@ -408,6 +424,22 @@ export interface paths {
         get: operations["get_backup_qr"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_backup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -619,6 +651,7 @@ export interface components {
         ApplyResult: {
             applied: string[];
             failed: string[];
+            history_failed?: boolean;
             incomplete: boolean;
         };
         BackupChange: {
@@ -637,11 +670,18 @@ export interface components {
         };
         BackupPreview: {
             changes: components["schemas"]["BackupChange"][];
+            /** @description Present only when the comparison is bound to writable Params. */
+            revision?: string | null;
             same: number;
             skipped: string[];
         };
         BackupQr: {
             count: number;
+            payload: string;
+        };
+        BackupRestore: {
+            expected_revision: string;
+            keys: string[];
             payload: string;
         };
         Calibration: {
@@ -862,6 +902,11 @@ export interface components {
             };
             status: components["schemas"]["PopularStatus"];
             upload: components["schemas"]["PopularUpload"];
+        };
+        PreviousBackup: {
+            values: {
+                [key: string]: string;
+            };
         };
         /** @enum {string} */
         ProfileAction: "create" | "edit" | "rename" | "overwrite" | "delete";
@@ -2152,6 +2197,35 @@ export interface operations {
             };
         };
     };
+    previous_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Values saved before the last restore, empty if none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviousBackup"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     get_backup_qr: {
         parameters: {
             query?: never;
@@ -2168,6 +2242,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackupQr"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    restore_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupRestore"];
+            };
+        };
+        responses: {
+            /** @description Selected settings restored and read back */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResult"];
+                };
+            };
+            /** @description Partial or unconfirmed writes. Compare again. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

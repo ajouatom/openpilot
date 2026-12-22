@@ -76,10 +76,7 @@ pub(super) async fn preview_backup(
         Err(error) => return invalid_json(id, error),
     };
     #[cfg(unix)]
-    return super::settings::execute(id, move || {
-        backup::preview(&source.params()?, &input.payload)
-    })
-    .await;
+    return super::settings::execute(id, move || source.compare_backup(&input.payload)).await;
     #[cfg(not(unix))]
     {
         let _ = input;

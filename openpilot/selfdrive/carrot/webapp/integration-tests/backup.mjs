@@ -38,6 +38,13 @@ export async function verifyBackup(api, url) {
   assert.deepEqual(await preview(file), unchanged);
   assert.deepEqual(await preview(qr.payload), unchanged);
 
+  // A read-only preview can still compare native keys and defaults without a restore revision.
+  const native = await preview(JSON.stringify({ IsMetric: '0', SoundVolumeAdjust: '75' }));
+  assert.equal(native.revision, undefined);
+  assert.deepEqual(native.changes.map(row => [row.key, row.current, row.value]), [
+    ['IsMetric', '1', '0'], ['SoundVolumeAdjust', '100', '75'],
+  ]);
+
   const expected = {
     changes: [{ key: 'ShowCustomBrightness', current: '37', value: '42' }],
     same: 1, skipped: ['LegacySetting'],

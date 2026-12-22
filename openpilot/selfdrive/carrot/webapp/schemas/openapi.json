@@ -944,6 +944,34 @@
         }
       }
     },
+    "/api/v1/system/backup/previous": {
+      "get": {
+        "tags": [],
+        "operationId": "previous_backup",
+        "responses": {
+          "200": {
+            "description": "Values saved before the last restore, empty if none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviousBackup"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backup/qr": {
       "get": {
         "tags": [],
@@ -955,6 +983,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BackupQr"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/restore": {
+      "post": {
+        "tags": [],
+        "operationId": "restore_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Selected settings restored and read back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Partial or unconfirmed writes. Compare again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -1566,6 +1642,9 @@
               "type": "string"
             }
           },
+          "history_failed": {
+            "type": "boolean"
+          },
           "incomplete": {
             "type": "boolean"
           }
@@ -1648,6 +1727,13 @@
               "$ref": "#/components/schemas/BackupChange"
             }
           },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present only when the comparison is bound to writable Params."
+          },
           "same": {
             "type": "integer",
             "minimum": 0
@@ -1675,6 +1761,29 @@
             "type": "string"
           }
         }
+      },
+      "BackupRestore": {
+        "type": "object",
+        "required": [
+          "payload",
+          "keys",
+          "expected_revision"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "payload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Calibration": {
         "type": "object",
@@ -2490,6 +2599,23 @@
           },
           "upload": {
             "$ref": "#/components/schemas/PopularUpload"
+          }
+        }
+      },
+      "PreviousBackup": {
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
