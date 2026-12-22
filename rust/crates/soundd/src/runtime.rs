@@ -1,4 +1,8 @@
-use crate::{assets::Assets, settings, Error, Input, Policy};
+use crate::{
+    assets::Assets,
+    engine::{self, Choice, Voice},
+    settings, Error, Input, Policy,
+};
 use openpilot_beepd::{Clock, SystemClock};
 use openpilot_cereal::{car_capnp::car_state::button_event::Type, log_capnp::event};
 use openpilot_logging::{
@@ -99,17 +103,16 @@ pub fn run(config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         assets.load(&language, &mut logger)?,
         tizi,
     )));
+    let voice = Arc::new(Mutex::new(Voice::new(engine::COMMA)));
     let status = Arc::new(AtomicU64::new(0));
     let callback_policy = Arc::clone(&policy);
+    let callback_voice = Arc::clone(&voice);
     let callback_status = Arc::clone(&status);
     let mut stream = Stream::load(
         &config.library,
         Box::new(move |output, flags| {
             callback_status.fetch_or(flags, Ordering::Relaxed);
-            match callback_policy.lock() {
-                Ok(mut state) => state.playback.render(output).is_ok(),
-                Err(_) => false,
-            }
+            engine::render(&callback_policy, &callback_voice, output)
         }),
     )?;
     let mut subscriber = SubMaster::for_runtime(
@@ -184,6 +187,14 @@ pub fn run(config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                     format!("soundd received unsupported alert {alert}"),
                 ),
             )?;
+        }
+        let car = engine::car(subscriber.state.topic("carState")?, monotonic()?);
+        let choice = Choice::read(&params);
+        if voice
+            .lock()
+            .is_ok_and(|mut voice| voice.update(choice, car))
+        {
+            engine::end_preview(&params);
         }
         let flags = status.swap(0, Ordering::Relaxed);
         if flags != 0 {

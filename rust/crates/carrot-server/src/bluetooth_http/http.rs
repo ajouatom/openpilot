@@ -14,9 +14,11 @@ pub fn matches(path: &str) -> bool {
         || path
             .strip_prefix("/api/bluetooth/")
             .is_some_and(|operation| !operation.is_empty() && !operation.contains('/'))
+        || super::virtual_shift::operation(path).is_some()
 }
 
-pub(super) fn guard<T>(request: &Request<T>, service: &Service) -> Result<(), Failure> {
+/// JSON from this device's own page.
+fn own_page<T>(request: &Request<T>) -> Result<(), Failure> {
     let header = |name| {
         request
             .headers()
@@ -45,6 +47,11 @@ pub(super) fn guard<T>(request: &Request<T>, service: &Service) -> Result<(), Fa
             "application/json required".into(),
         ));
     }
+    Ok(())
+}
+
+pub(super) fn guard<T>(request: &Request<T>, service: &Service) -> Result<(), Failure> {
+    own_page(request)?;
     if !service.runtime()?.get("stationary").truth() {
         return Err(Failure::Http(
             StatusCode::CONFLICT,
@@ -155,7 +162,8 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
     if !matches(&path) {
         return text(StatusCode::NOT_FOUND, "404: Not Found", head);
     }
-    let is_status = path == "/api/bluetooth";
+    let shift = super::virtual_shift::operation(&path);
+    let is_status = path == "/api/bluetooth" || shift == Some("");
     let methods = if is_status { "GET,HEAD" } else { "POST" };
     if !methods
         .split(',')
@@ -171,10 +179,18 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
             .insert(header::ALLOW, header::HeaderValue::from_static(methods));
         return result;
     }
-    let result = if is_status {
+    let result = if shift == Some("") {
+        super::virtual_shift::status(&service).await
+    } else if is_status {
         status(&service).await
     } else {
-        if let Err(error) = guard(&request, &service) {
+        let allowed = match shift {
+            Some(operation) if !super::virtual_shift::needs_stationary(operation) => {
+                own_page(&request)
+            }
+            _ => guard(&request, &service),
+        };
+        if let Err(error) = allowed {
             return failure(error, head, false);
         }
         if let Some(size) = request
@@ -197,10 +213,11 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
             Err(error) => return failure(error, head, true),
         };
         let request = Request::from_parts(parts, ());
-        service
-            .mutate(&request, &path[15..], body)
-            .await
-            .map(|()| Value::object([("ok", Value::Bool(true))]))
+        match shift {
+            Some(operation) => super::virtual_shift::change(&service, operation, &body).await,
+            None => service.mutate(&request, &path[15..], body).await,
+        }
+        .map(|()| Value::object([("ok", Value::Bool(true))]))
     };
     match result {
         Ok(value) => json_response(StatusCode::OK, value, head, "")

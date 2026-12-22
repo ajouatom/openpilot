@@ -1,0 +1,17 @@
+/* Tools > 가상 변속 모드(시험중) — js/pages/virtual_shift.js. Same dialog look as the OBD and Bluetooth tools. */
+.carrot-shift-dialog { width: min(560px, calc(100vw - 32px)); max-height: 90dvh; overflow: auto; background: var(--bg, #111923); color: var(--text, #edf4fa); border: 1px solid #526476; border-radius: 16px; padding: 20px; }
+.carrot-shift-dialog::backdrop { background: #000a; }
+.carrot-shift-dialog h2 { margin: 0; flex: 1; }
+.carrot-shift-dialog h3 { margin: 20px 0 4px; font-size: 16px; }
+.carrot-shift-dialog p { margin: 6px 0; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.carrot-shift-dialog .shift-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.carrot-shift-dialog .shift-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid #52647660; }
+.carrot-shift-dialog .shift-line label { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.carrot-shift-dialog .shift-switch { cursor: pointer; font-size: 17px; }
+.carrot-shift-dialog input { width: 22px; height: 22px; margin: 0; flex: none; }
+.carrot-shift-dialog [data-listen] { min-width: 92px; }
+.carrot-shift-dialog .shift-note { font-size: 13px; opacity: .8; }
+.carrot-shift-dialog .shift-caution { color: #f9da86; opacity: 1; }
+.carrot-shift-dialog .shift-error { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 0; color: #ffbf9c; background: inherit; }
+.carrot-shift-dialog .shift-error:empty { display: none; }
+.carrot-shift-dialog button:disabled { opacity: .45; }

@@ -13,10 +13,11 @@ use openpilot_obdd::{
     diag_decode::DIAG_DIR,
     link::BleLink,
     obdd::{Host, Obdd, Profile, Snapshot},
-    wire,
+    rest, wire,
 };
 use openpilot_params::Params;
 use std::{
+    path::Path,
     process::ExitCode,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -51,6 +52,11 @@ struct Device {
 impl Host for Device {
     fn enabled(&mut self) -> bool {
         self.params.get_bool("ObdBleDongle").unwrap_or(false)
+            && !rest::resting(
+                &self.params,
+                Path::new("/dev/shm/carrot-bluetooth"),
+                monotonic(),
+            )
     }
 
     fn clock(&mut self) -> f64 {

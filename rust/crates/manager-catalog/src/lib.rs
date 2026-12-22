@@ -22,6 +22,8 @@ pub trait Parameters {
     fn get_int(&mut self, key: &str) -> Result<i32, Error>;
     fn get_bool_default(&mut self, key: &str) -> Result<bool, Error>;
     fn put_bool(&mut self, key: &str, value: bool) -> Result<(), Error>;
+    /// Whether a text setting holds anything.
+    fn is_set(&mut self, key: &str) -> bool;
 }
 
 fn raw(params: &openpilot_params::Params, key: &str) -> Result<Vec<u8>, Error> {
@@ -55,6 +57,32 @@ impl Parameters for openpilot_params::Params {
             Err(error) => Err(error.into()),
         }
     }
+    fn is_set(&mut self, key: &str) -> bool {
+        raw(self, key).is_ok_and(|value| !value.is_empty())
+    }
+}
+
+/// The listen button of Carrot Web > Tools (`EngineSoundPreview`). Like `car_speaker`, a value that cannot be read
+/// counts as off: a sound must never stop the manager.
+fn listening(params: &mut impl Parameters) -> bool {
+    params
+        .get_int("EngineSoundPreview")
+        .is_ok_and(|sound| sound > 0)
+}
+
+/// The car as output counts only once one is picked: a restored settings backup brings the output without the car, and
+/// the sound then stays with the comma.
+fn car_output(params: &mut impl Parameters) -> bool {
+    params
+        .get_int("VirtualShiftOutput")
+        .is_ok_and(|output| output == 1)
+        && params.is_set("CarAudioAddress")
+}
+
+/// The engine sound goes to a car over Bluetooth: `car_audio` runs, and obdd rests (obdd `rest.rs`).
+pub fn car_speaker(params: &mut impl Parameters) -> bool {
+    car_output(params)
+        && (params.get_bool("VirtualShiftTest").unwrap_or(false) || listening(params))
 }
 
 /// Preserve the source's Cython integer conversion for startup migrations too.
@@ -106,6 +134,8 @@ pub enum Predicate {
     C3xLite,
     ClusterHud,
     ObdBle,
+    CarSpeaker,
+    CommaPreview,
     All(&'static [Predicate]),
     Any(&'static [Predicate]),
 }
@@ -179,6 +209,9 @@ impl Predicate {
             // Onroad only: offroad (or param off) stops obdd, which releases the BLE
             // dongle for the phone app.
             ObdBle => started && params.get_bool("ObdBleDongle")?,
+            CarSpeaker => car_speaker(params),
+            // soundd runs onroad anyway; this starts it for the listen button of a parked car.
+            CommaPreview => listening(params) && !car_output(params),
             All(predicates) => {
                 for predicate in predicates {
                     if !predicate.evaluate(state, params, paths)? {

@@ -2331,6 +2331,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "openpilot-car-audio"
+version = "0.1.0"
+dependencies = [
+ "dbus",
+ "openpilot-bluetooth",
+ "openpilot-engine-sound",
+ "openpilot-logging",
+ "openpilot-managed-entry",
+ "openpilot-messaging",
+ "openpilot-obdd",
+ "openpilot-params",
+ "openpilot-soundd",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "openpilot-card"
 version = "0.1.0"
 dependencies = [
@@ -2494,6 +2514,7 @@ dependencies = [
  "openpilot-carrot-state",
  "openpilot-cereal",
  "openpilot-dashcam-upload",
+ "openpilot-engine-sound",
  "openpilot-hardware-control",
  "openpilot-hardware-info",
  "openpilot-http-transport",
@@ -2863,6 +2884,10 @@ dependencies = [
  "signal-hook",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "openpilot-engine-sound"
+version = "0.1.0"
 
 [[package]]
 name = "openpilot-feedbackd"
@@ -3359,11 +3384,13 @@ dependencies = [
  "openpilot-bluetooth",
  "openpilot-cereal",
  "openpilot-managed-entry",
+ "openpilot-manager-catalog",
  "openpilot-messaging",
  "openpilot-params",
  "rustix",
  "serde_json",
  "signal-hook",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -3848,6 +3875,7 @@ dependencies = [
  "num-traits",
  "openpilot-beepd",
  "openpilot-cereal",
+ "openpilot-engine-sound",
  "openpilot-hardware-info",
  "openpilot-logging",
  "openpilot-managed-entry",
@@ -3859,6 +3887,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

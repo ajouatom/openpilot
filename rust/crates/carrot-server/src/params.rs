@@ -16,7 +16,8 @@ pub fn internal_session(name: &str) -> bool {
 }
 
 pub fn backup_excluded(name: &str) -> bool {
-    internal_session(name) || name == "DriverMonitoringEnabled"
+    // EngineSoundPreview is the listen button being pressed, not a setting.
+    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "EngineSoundPreview")
 }
 
 pub fn filter_backup(values: &Value) -> Result<Value, Error> {

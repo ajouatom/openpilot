@@ -7,16 +7,20 @@ use openpilot_params::Params;
 
 const KEY: &str = "ObdBleAddress";
 
-fn store(params: Option<&Params>) -> Result<&Params, Error> {
+pub(super) fn store(params: Option<&Params>) -> Result<&Params, Error> {
     params.ok_or_else(|| Error::Source("Params unavailable".into()))
 }
 
-/// The picked MAC in upper case; empty when no dongle is picked.
-pub(super) fn dongle(params: Option<&Params>) -> String {
+/// The MAC a pick param holds, in upper case; empty when nothing is picked.
+pub(super) fn picked(params: Option<&Params>, key: &str) -> String {
     let value = params
-        .and_then(|params| params.get(KEY).ok().flatten())
+        .and_then(|params| params.get(key).ok().flatten())
         .unwrap_or_default();
     String::from_utf8_lossy(&value).trim().to_uppercase()
+}
+
+pub(super) fn dongle(params: Option<&Params>) -> String {
+    picked(params, KEY)
 }
 
 /// Any scanned device: ELM327 clones advertise many names, so the user decides. BLE GATT needs no
@@ -39,7 +43,11 @@ pub(super) fn select(
 }
 
 pub(super) fn forget(params: Option<&Params>) -> Result<(), Error> {
-    match store(params)?.remove(KEY) {
+    clear(params, KEY)
+}
+
+pub(super) fn clear(params: Option<&Params>, key: &str) -> Result<(), Error> {
+    match store(params)?.remove(key) {
         // Nothing was picked: Params::remove reports the missing file, Python's remove does not.
         Err(openpilot_params::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok(())

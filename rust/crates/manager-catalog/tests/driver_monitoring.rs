@@ -17,6 +17,9 @@ impl Parameters for On {
     fn put_bool(&mut self, _key: &str, _value: bool) -> Result<(), Error> {
         Ok(())
     }
+    fn is_set(&mut self, _key: &str) -> bool {
+        false
+    }
 }
 struct NoPaths;
 impl GpsPaths for NoPaths {

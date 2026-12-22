@@ -912,6 +912,20 @@
       ],
       "runtime_scope": "source test scenarios with a fake ELM327 link and clock, real replies from the car and a Python-generated parity table; no BlueZ, dongle, device or vehicle run",
       "production_replaced": false
+    },
+    {
+      "name": "car_audio",
+      "source_kind": "Native",
+      "source_entrypoint": "none: written for the Rust runtime",
+      "status": "host_unit_tested",
+      "implementation": "rust/crates/car-audio; A2DP source endpoint through rust/crates/bluetooth, SBC encoder, RTP packets; engine sound from rust/crates/engine-sound",
+      "native_dependencies": [
+        "system BlueZ daemon through openpilot-bluetooth (libdbus)",
+        "sudo btmgmt/systemctl radio control through rust/crates/obdd",
+        "native Rust msgq and Params"
+      ],
+      "runtime_scope": "a fake bluetoothd on a private D-Bus and a decoding peer; SBC frames decoded with ffmpeg; no radio, device or car",
+      "production_replaced": false
     }
   ],
   "library_ports": [

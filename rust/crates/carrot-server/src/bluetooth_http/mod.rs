@@ -5,6 +5,7 @@ mod mutate;
 mod obd;
 mod state;
 mod status;
+mod virtual_shift;
 
 use crate::{Error, Value};
 pub use http::{handle, matches};
@@ -24,7 +25,7 @@ pub struct Service {
     timestamp: Option<f64>,
     /// The Carrot-B1 monitor (only the device service runs one).
     b1: Option<Arc<crate::b1::Shared>>,
-    /// Where ObdBleAddress, the OBD2 dongle pick, is kept (only the device service has one).
+    /// Where the picked OBD2 dongle and car, and the virtual shift settings are kept (only the device service has one).
     params: Option<openpilot_params::Params>,
 }
 

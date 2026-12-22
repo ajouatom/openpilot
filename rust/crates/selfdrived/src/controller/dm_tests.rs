@@ -463,3 +463,44 @@ fn cut_in_alert_reads_raw_tracks_path_and_my_lane_change() {
     // Waiting for a gap is not a lane change yet.
     assert!(cut_in_rings(-2., 12., L::PreLaneChange));
 }
+
+#[test]
+fn a_dead_car_audio_does_not_touch_the_drive_and_any_other_process_does() {
+    let mut names = super::super::BASE_TOPICS.to_vec();
+    names.push("roadCameraState");
+    let all: Vec<_> = names.iter().map(ToString::to_string).collect();
+    let options = Options {
+        ignore_alive: all.clone(),
+        ignore_valid: all.clone(),
+        ignore_frequency: all,
+        ..Options::default()
+    };
+    let missing = |dead: &[&str]| {
+        let (mut c, mut effects, _) = fixture();
+        let mut state = State::new(&names, options.clone()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut root = message.init_root::<log_capnp::event::Builder>();
+        root.set_valid(true);
+        let mut processes = root.init_manager_state().init_processes(dead.len() as u32);
+        for (i, name) in dead.iter().enumerate() {
+            let mut process = processes.reborrow().get(i as u32);
+            process.set_name(name);
+            process.set_running(false);
+            process.set_should_be_running(true);
+        }
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        // The first frame never counts.
+        for now in [1., 1.01] {
+            state.update(now, std::slice::from_ref(&bytes)).unwrap();
+        }
+        let cs = crate::controller::car_frame::CarFrame::initial().unwrap();
+        c.health_events(cs.state().unwrap(), &state, false, &mut effects)
+            .unwrap();
+        c.events.names().contains(&E::ProcessNotRunning)
+    };
+    assert!(!missing(&["car_audio"]));
+    for other in ["soundd", "obdd", "card", "loggerd", "carrot_bluetooth"] {
+        assert!(missing(&[other]), "{other}");
+        assert!(missing(&["car_audio", other]), "{other}");
+    }
+}

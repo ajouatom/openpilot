@@ -58,6 +58,12 @@ impl Service {
                 super::obd::select(self.params.as_ref(), &mac, &snapshot.devices)?;
             }
             "obd-forget" => super::obd::forget(self.params.as_ref())?,
+            "car-select" => {
+                let mac = address(&body)?;
+                let snapshot = client.snapshot().await?;
+                super::virtual_shift::select_scanned(self, &mac, &snapshot.devices)?;
+            }
+            "car-forget" => super::virtual_shift::forget(self.params.as_ref())?,
             "scan" => {
                 self.cache(Some(client.snapshot_reader().await?))?;
                 client.scan().await?;
@@ -92,11 +98,12 @@ impl Service {
                     self.cancel_pending(&mac)?;
                 }
                 if operation == "forget" {
-                    // Like forgetting a saved Wi-Fi network: pairing, remote mapping and the OBD2 pick.
+                    // Like forgetting a saved Wi-Fi network: pairing, remote mapping, the OBD2 and the car pick.
                     let mut settings = self.settings();
                     settings.devices.shift_remove(&mac);
                     openpilot_bluetooth::atomic_json(&self.config, &settings)?;
                     super::obd::forget_device(self.params.as_ref(), &mac)?;
+                    super::virtual_shift::forget_device(self.params.as_ref(), &mac)?;
                 }
             }
             "config" | "device-config" => {

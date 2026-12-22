@@ -1,0 +1,32 @@
+[package]
+name = "openpilot-car-audio"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "openpilot-car-audiod"
+path = "src/main.rs"
+
+[dependencies]
+openpilot-managed-entry = { path = "../managed-entry" }
+openpilot-bluetooth = { path = "../bluetooth" }
+openpilot-engine-sound = { path = "../engine-sound" }
+openpilot-logging = { path = "../logging" }
+openpilot-messaging = { path = "../messaging" }
+openpilot-obdd = { path = "../obdd" }
+openpilot-params = { path = "../params" }
+openpilot-soundd = { path = "../soundd" }
+dbus = { version = "=0.9.12", features = ["stdfd"] }
+rustix = { version = "1", features = ["net", "time"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"
