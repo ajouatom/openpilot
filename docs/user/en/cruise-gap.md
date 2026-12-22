@@ -48,11 +48,13 @@ Modes set maximum acceleration, braking allowance and base time gap, and cap the
 | Value | Mode | Max acceleration | `comfort_brake` | Time gap | Lead response cap |
 |---:|---|---:|---:|---:|---:|
 | 1 | Eco | ×0.9 | ×1.0 | ×1.1 | 2 |
-| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 3 |
+| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 5 |
 | 3 | Normal | ×1.0 | ×1.0 | ×1.0 | Selected value |
 | 4 | High | ×1.2 | ×1.0 | ×1.0 | Selected value |
 
-The gap-specific `LeadAccelResponseTF1`–`TF4` choice or common `LeadAccelResponse` is resolved before the mode cap. A selected 5 becomes 3 in Safe or 2 in Eco, while lower choices such as 1 and 0 are never raised. The same caps apply in manual modes, without changing stored settings.
+The gap-specific `LeadAccelResponseTF1`–`TF4` choice or common `LeadAccelResponse` is resolved before the mode cap. Safe keeps the selected response. Eco caps it at 2 without raising 1 or 0. The same caps apply in manual modes, without changing stored settings.
+
+At gap 1 and response 5, sustained crawling behind the same lead can reduce the comfort reference by up to 0.5 m when clearance permits. This distance adjustment ends at standstill. Signal holds and braking constraints remain in effect.
 
 A smaller `comfort_brake` increases the calculated stopping-distance term. Every response level retains user TF, `SpeedTFFactor` and the mode gap multiplier; temporary gap-recovery headroom and deceleration allowance remain separate.
 
@@ -100,6 +102,16 @@ Tune the speed band containing the symptom instead of changing the whole table. 
 
 <a id="stop-resume"></a>
 ## 3. Stopping and restarting
+
+### Returning to cruise behind a slowing vehicle
+
+With openpilot longitudinal control and a consistent radar track, the controller projects the gap 0.45 seconds ahead using closing speed and lead deceleration. This calculation sends no acceleration or brake command while longitudinal control is off.
+
+- At about 3–11 km/h, early engagement can occur with lateral assistance already active, both pedals released, Auto Cruise set to 1 and CruiseOnDist above zero. This requires openpilot to handle cruise engagement.
+- At 10.8–144 km/h, the engagement timing stays unchanged. The controller can observe the lead during accelerator override. When the pedal is released and longitudinal control resumes, it reduces initial acceleration if the projected gap falls below the speed-dependent following target.
+- The correction lasts up to 0.3 seconds and preserves stronger braking requests. Braking, a track change, cut-in risk, a signal stop or stale inputs end the correction.
+
+Vehicle response can vary. This experimental feature cannot guarantee braking for sudden stops or cut-ins. Stay ready to brake.
 
 | Setting | Stored-value interpretation | Direction when increased or moved toward zero |
 |---|---|---|
@@ -326,7 +338,7 @@ Within 1.2D, lead speed at or below 0.3m/s holds extra TF. From 0.3 to 5m/s, rec
 
 Capture uses actual distance minus the base target distance, with a 1m/s minimum divisor at low ego speed. Without excess over the base target including braking-distance terms, there is no new extra TF. Only the MPC comfort reference changes; physical lead positions, base TF, danger constraints and braking limits stay unchanged. Temporary TF does not guarantee a particular braking onset or ride quality. Ego-deceleration `TFollowDecelBoost` remains separate existing TF processing.
 
-Lead response uses the final level after the mode cap. A selected 5 uses level 3 in Safe or level 2 in Eco, including that level’s gap-recovery headroom. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
+Lead response uses the final level after the mode cap. Level 5 in Safe bypasses additional gap-recovery headroom. Eco caps the level at 2. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
 
 ### Adjustment sequence
 

@@ -24,6 +24,7 @@ from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+from openpilot.selfdrive.carrot.lead_entry import CRAWL_LIMIT, LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
@@ -100,6 +101,7 @@ class Controls:
     }
 
     self.LoC = LongControl(self.CP)
+    self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -190,7 +192,19 @@ class Controls:
     now = time.monotonic()
     parallax = carrot_cruise_candidate(self.sm, CS, CC.longActive, now, self.params)
     use_px_steering = self.px_steering.select(now, CS, model_v2.meta, parallax, CC.latActive)
-    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'], parallax)
+    entry = None
+    if self.lead_entry is not None:
+      # A moving pedal override can supply measurements, never a command.
+      moving = CS.vEgo >= CRAWL_LIMIT
+      allowed = ((moving or (CC.latActive and not self.CP.pcmCruise))
+                 and (not CC.enabled or CC.longActive or (moving and (CS.gasPressed or self.LoC.recent_gas_time > .90)))
+                 and parallax is None and not CS.cruiseCancelState
+                 and CS.activateCruise >= 0 and entry_fresh(self.sm, 'carState', now))
+      preview = self.lead_entry.update(self.sm, CS, now, allowed, CC.longActive)
+      if CC.longActive:
+        entry = preview
+    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan,
+                                         self.sm['radarState'], parallax, entry_accel=entry)
     actuators.parallaxActive = self.LoC.parallax_trim > 0. if decel_only(parallax) else parallax is not None
     actuators.longControlState = self.LoC.long_control_state
     actuators.accel = float(accel)

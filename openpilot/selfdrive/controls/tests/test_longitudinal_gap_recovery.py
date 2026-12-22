@@ -665,3 +665,33 @@ def test_mpc_passes_configured_stop_distance_to_live_and_prediction(mpc_class, m
   run_update(mpc_class, stop_distance=9.)
   assert {method for method, _ in calls} == {'update', 'margins'}
   assert all(distance == 9. for _, distance in calls)
+
+def test_crawl_changes_reference_only_and_resolves_without_reserve(mpc_class, monkeypatch):
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=1, vLead=.6, dRel=6.1,
+                         vRel=0., aLeadK=0., aLeadTau=1.5, modelProb=1.)
+  radar = SimpleNamespace(leadOne=lead, leadTwo=SimpleNamespace(status=False, radar=False, radarTrackId=-1))
+  carrot = SimpleNamespace(leadAccelResponse=5, jerk_factor=.5, comfort_brake=2.5, stop_distance=5.3,
+                           mode='acc', v_cruise=8., stop_dist=1000., trafficStopDistanceAdjust=0.,
+                           lane_change_active=False, get_T_FOLLOW=lambda *args: .6)
+  calls = []
+  def solve(self):
+    calls.append(self.yref[:,0].copy())
+    if len(calls) == 1:
+      self.x_sol[2,0] = 3.
+  def trial(relief):
+    mpc = mpc_class(mode='acc')
+    mpc.set_accel_limits(-1., 1.)
+    mpc.set_cur_state(.6, 0.)
+    mpc.update(carrot, False, radar, 8., *(np.zeros(13) for _ in range(4)),
+               rolling_relief=relief, lead_gap_enabled=True, lead_track_frames=(10, 0))
+    return mpc
+  baseline, shifted = trial(0.), trial(.5)
+  np.testing.assert_array_equal(baseline.params, shifted.params)
+  assert baseline.desired_distance - shifted.desired_distance == pytest.approx(.5)
+  assert np.min(shifted.yref[:,0]) < 0.
+  monkeypatch.setattr(mpc_class, 'run', solve)
+  fallback = trial(.5)
+  assert len(calls) == 2
+  np.testing.assert_array_equal(calls[0], shifted.yref[:,0])
+  np.testing.assert_array_equal(calls[1], baseline.yref[:,0])
+  assert fallback.desired_distance == baseline.desired_distance
