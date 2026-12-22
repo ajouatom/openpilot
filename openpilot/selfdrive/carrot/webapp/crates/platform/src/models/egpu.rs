@@ -1,5 +1,7 @@
-//! Observe delivery and record a one-shot request for the boot installer.
+//! Observe delivery and record requests for the boot installer.
 //! No GPU work, marker removal, or model payload reads belong here.
+mod compile;
+
 use super::{
     MAX_MODEL_SIZE, Manifest, ModelError, ModelFiles, json, lock_at, monotonic, valid_sha,
 };
@@ -11,6 +13,7 @@ use std::{io::Write, path::Path};
 
 const LIMIT: u64 = 64 * 1024;
 const REQUEST: &str = "retry_request.json";
+const STATUS: &str = "status.json";
 
 #[derive(Debug, Default)]
 pub struct GpuStatus {
@@ -31,6 +34,8 @@ struct Delivery {
     sha256: Option<String>,
     downloaded_bytes: Option<u64>,
     total_bytes: Option<u64>,
+    error_code: Option<String>,
+    started_at: Option<f64>,
 }
 
 const BUSY: &[&str] = &[
@@ -43,12 +48,13 @@ const BUSY: &[&str] = &[
 ];
 
 impl Delivery {
-    fn read(cache: &Directory) -> Result<Option<Self>, ReadError> {
-        let status: Self = match json(cache, "status.json", LIMIT) {
-            Ok(value) => value,
+    fn read(cache: &Directory) -> Result<Option<(Self, Vec<u8>)>, ReadError> {
+        let bytes = match cache.read(STATUS, LIMIT) {
+            Ok(bytes) => bytes,
             Err(ReadError::MissingFile) => return Ok(None),
             Err(error) => return Err(error),
         };
+        let status: Self = serde_json::from_slice(&bytes).map_err(|_| ReadError::Malformed)?;
         if status.schema_version != 1
             || !(BUSY.contains(&status.state.as_str())
                 || matches!(
@@ -58,11 +64,15 @@ impl Delivery {
         {
             return Err(ReadError::Malformed);
         }
-        Ok(Some(status))
+        Ok(Some((status, bytes)))
     }
 }
 
 fn active(cache: &Directory) -> Option<Manifest> {
+    active_file(cache).map(|(model, _)| model)
+}
+
+fn active_file(cache: &Directory) -> Option<(Manifest, std::fs::Metadata)> {
     #[derive(Deserialize)]
     struct State {
         active: Active,
@@ -82,7 +92,7 @@ fn active(cache: &Directory) -> Option<Manifest> {
     }
     let model = state.active.model;
     let (_, meta) = cache.open_regular(&model.cache_filename()).ok()?;
-    (meta.len() == model.size).then_some(model)
+    (meta.len() == model.size).then_some((model, meta))
 }
 
 fn precompiled(cache: &Directory, model: &Manifest) -> Result<Directory, ReadError> {
@@ -208,7 +218,7 @@ impl ModelFiles {
         // During delivery, state.json can still name the previous download.
         // Neither the boot selection nor a .part file establishes an active manifest.
         let active = active(cache);
-        let delivery = Delivery::read(cache)?;
+        let delivery = Delivery::read(cache)?.map(|(status, _)| status);
         let sha = match &delivery {
             Some(d) => d.sha256.as_deref(),
             None => active.as_ref().map(|m| m.sha256.as_str()),
@@ -253,7 +263,7 @@ impl ModelFiles {
         Ok((status, retry))
     }
 
-    fn recovering(&self) -> bool {
+    fn recovering(&self, include_stopped: bool) -> bool {
         #[derive(Deserialize)]
         struct Recovery {
             state: String,
@@ -263,7 +273,8 @@ impl ModelFiles {
             .and_then(|dir| json::<Recovery>(&dir, "carrot-egpu-recovery.json", LIMIT))
             .is_ok_and(|r| {
                 (0.0..3.0).contains(&(monotonic() - r.updated))
-                    && matches!(r.state.as_str(), "waiting" | "recovering" | "ready")
+                    && (matches!(r.state.as_str(), "waiting" | "recovering" | "ready")
+                        || (include_stopped && r.state == "stopped"))
             })
     }
 
@@ -317,7 +328,7 @@ impl ModelFiles {
             Err(ReadError::MissingFile) => (),
             Err(_) => return None,
         }
-        if status.phase.as_deref().is_some_and(|s| BUSY.contains(&s)) || self.recovering() {
+        if status.phase.as_deref().is_some_and(|s| BUSY.contains(&s)) || self.recovering(false) {
             return None;
         }
         let bytes = serde_json::to_vec(&json!({"binding": binding, "boot_id": boot?})).ok()?;

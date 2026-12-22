@@ -64,9 +64,7 @@ impl Diagnostics {
             return Err(ErrorCode::Unavailable);
         }
         let (target, revision) = uploads.and_then(|u| u.tmux_target().ok()).unzip();
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| ErrorCode::Unavailable)?;
-        let ticket = format!("{:032x}", u128::from_be_bytes(nonce));
+        let ticket = crate::confirmation_ticket()?;
         *latest = Some(Preview {
             ticket: ticket.clone(),
             created: Instant::now(),

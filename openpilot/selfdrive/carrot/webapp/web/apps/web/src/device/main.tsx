@@ -42,6 +42,7 @@ import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
 import { ModelsView } from './models';
+import { PowerView } from './power';
 import { BackupView } from './backup';
 
 function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof homeEntry>>> }) {
@@ -112,6 +113,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const update = () => route().path === '/system/update' || advanced();
   const vehicle = () => route().path === '/system/vehicle';
   const vision = () => route().path === visionPath;
+  const power = () => route().path === '/system/danger';
   const models = () => route().path === '/system/models';
   const backup = () => route().path === '/system/backup';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
@@ -292,7 +294,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
-              || vehicle() || models() || backup() || vision() || system() || update() || playback()
+              || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
@@ -329,6 +331,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={backup()}>
             <BackupView locale={locale()} features={settings.capabilities()} />
           </Show>
+          <Show when={power() && settings.capabilities()}>{features =>
+            <PowerView locale={locale()} features={features()} />
+          }</Show>
           <Show when={models()}>
             <ModelsView locale={locale()} features={settings.capabilities()}
               panel={route().href === '/system/models?panel=gpu' ? 'gpu' : 'library'} />

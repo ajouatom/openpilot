@@ -3680,6 +3680,82 @@
         }
       }
     },
+    "/api/v1/system/power/apply": {
+      "post": {
+        "tags": [],
+        "operationId": "apply_power",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Confirmed writes, exclusions and power handoff status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/power/preview": {
+      "post": {
+        "tags": [],
+        "operationId": "preview_power",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "One-time confirmation for the current targets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "tags": [],
@@ -6720,6 +6796,109 @@
             "$ref": "#/components/schemas/PopularUpload"
           }
         }
+      },
+      "PowerAction": {
+        "type": "string",
+        "enum": [
+          "reboot",
+          "shutdown",
+          "compile_restart",
+          "rebuild_all",
+          "reset_settings",
+          "reset_calibration",
+          "delete_videos",
+          "delete_logs"
+        ]
+      },
+      "PowerConfirmation": {
+        "type": "object",
+        "required": [
+          "action",
+          "ticket"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PowerPreview": {
+        "type": "object",
+        "required": [
+          "action",
+          "ticket",
+          "count",
+          "skipped"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "ticket": {
+            "type": "string"
+          }
+        }
+      },
+      "PowerReceipt": {
+        "type": "object",
+        "required": [
+          "action",
+          "count",
+          "skipped",
+          "applied",
+          "requested"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          },
+          "applied": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Eligible targets or planned writes. Excluded targets are counted separately.",
+            "minimum": 0
+          },
+          "requested": {
+            "type": "boolean",
+            "description": "The manager request was published. Device shutdown or restart is not observable here."
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "PowerRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          }
+        },
+        "additionalProperties": false
       },
       "PreviousBackup": {
         "type": "object",

@@ -12,6 +12,7 @@ pub mod mapbox;
 pub mod models;
 pub mod obd;
 pub mod popular;
+pub mod power;
 pub mod preferences;
 pub mod profiles;
 pub mod settings;

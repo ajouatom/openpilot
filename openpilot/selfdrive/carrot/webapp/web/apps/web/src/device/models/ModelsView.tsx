@@ -1,6 +1,7 @@
 import { createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js';
 import { apiJson, HttpError } from '@carrot/protocol';
 import { downloadText } from '../download';
+import { CompileRestart } from '../power';
 import type { Capabilities, GpuStatus, ModelChoice, ModelGroup, ModelSnapshot } from '@carrot/protocol';
 import { Button, Dialog, IconButton, IconCheck, IconReset, ProgressBar, Skeleton } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
@@ -198,6 +199,10 @@ export function ModelsView(props: {
             <GpuPanel gpu={status()} t={t()} source={source} />
           }</Show>
         </Show>
+      }</Show>
+      <Show when={gpu() && source.snapshot()?.gpu}>{status =>
+        <CompileRestart locale={props.locale} features={props.features}
+          disabled={source.busy() || !status().seen || status().blocked || status().retry_pending} />
       }</Show>
       <Show keyed when={source.preview()}>{change =>
         <Dialog open title={change.kind === 'retry' ? t().retryTitle : t().choose}

@@ -4,6 +4,8 @@ pub(crate) mod audit;
 #[cfg(unix)]
 pub(crate) mod backup;
 #[cfg(unix)]
+pub(crate) mod defaults;
+#[cfg(unix)]
 pub(crate) mod edit;
 #[cfg(unix)]
 mod history;

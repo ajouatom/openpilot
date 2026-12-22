@@ -99,6 +99,15 @@ async fn main() -> std::io::Result<()> {
         .any(|path| path.is_dir())
         .then(|| carrot_platform::dashcam::recordings::Recordings::new(folders));
     let sources = HostSources {
+        power: (full && root.join("power").is_dir()).then(|| {
+            let present = root.join("power/gpu-present");
+            carrot_web::http::Power::new(
+                root.join("data"),
+                root.join("videos"),
+                root.join("realdata"),
+                move || std::fs::read(&present).is_ok_and(|signal| signal == b"1"),
+            )
+        }),
         diagnostics: (full && root.join("diagnostics").is_dir())
             .then(|| carrot_web::http::Diagnostics::trial(root.join("diagnostics"))),
         #[cfg(target_os = "linux")]

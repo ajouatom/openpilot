@@ -28,6 +28,7 @@ import { checkVision } from './vision-browser.mjs';
 import { checkModels } from './models-browser.mjs';
 import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
+import { checkPower } from './power-browser.mjs';
 import { checkDiagnostics } from './diagnostics-browser.mjs';
 import { checkSshKeys } from './ssh-keys-browser.mjs';
 import { checkObd } from './obd-browser.mjs';
@@ -442,6 +443,7 @@ try {
     await checkObd(page, base, checkAccessibility);
     await checkSshKeys(page, base, checkAccessibility);
     await checkDiagnostics(page, base, checkAccessibility);
+    await checkPower(page, base, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);
     await page.locator('nav a[href="/system"]:visible').click();
     await page.waitForURL(base + '/system');

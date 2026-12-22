@@ -1278,6 +1278,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/power/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_power"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/power/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_power"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -2105,6 +2137,37 @@ export interface components {
             };
             status: components["schemas"]["PopularStatus"];
             upload: components["schemas"]["PopularUpload"];
+        };
+        /** @enum {string} */
+        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "delete_videos" | "delete_logs";
+        PowerConfirmation: {
+            action: components["schemas"]["PowerAction"];
+            ticket: string;
+        };
+        PowerPreview: {
+            action: components["schemas"]["PowerAction"];
+            /** Format: int32 */
+            count: number;
+            /** Format: int32 */
+            skipped: number;
+            ticket: string;
+        };
+        PowerReceipt: {
+            action: components["schemas"]["PowerAction"];
+            /** Format: int32 */
+            applied: number;
+            /**
+             * Format: int32
+             * @description Eligible targets or planned writes. Excluded targets are counted separately.
+             */
+            count: number;
+            /** @description The manager request was published. Device shutdown or restart is not observable here. */
+            requested: boolean;
+            /** Format: int32 */
+            skipped: number;
+        };
+        PowerRequest: {
+            action: components["schemas"]["PowerAction"];
         };
         PreviousBackup: {
             values: {
@@ -5835,6 +5898,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    apply_power: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Confirmed writes, exclusions and power handoff status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PowerReceipt"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    preview_power: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerRequest"];
+            };
+        };
+        responses: {
+            /** @description One-time confirmation for the current targets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PowerPreview"];
                 };
             };
             /** @description Request failed */

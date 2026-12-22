@@ -32,15 +32,15 @@ pub struct Entry {
     pub ext: String,
 }
 
-type Key = (u64, u64);
+pub(super) type Key = (u64, u64);
 
-struct Folder {
-    dir: Directory,
-    key: Key,
+pub(super) struct Folder {
+    pub(super) dir: Directory,
+    pub(super) key: Key,
 }
 
 impl Folder {
-    fn open(path: &Path) -> Result<Self, Error> {
+    pub(super) fn open(path: &Path) -> Result<Self, Error> {
         let start = if path.is_absolute() { "/" } else { "." };
         let mut dir = Directory::open(Path::new(start)).map_err(|_| Error::Unavailable)?;
         for part in path.components() {
@@ -53,6 +53,10 @@ impl Folder {
                 _ => return Err(Error::Invalid),
             };
         }
+        Self::pinned(dir)
+    }
+
+    pub(super) fn pinned(dir: Directory) -> Result<Self, Error> {
         let meta = dir.0.metadata().map_err(|_| Error::Unavailable)?;
         Ok(Self {
             dir,
@@ -60,7 +64,7 @@ impl Folder {
         })
     }
 
-    fn id(&self, name: &str, st: &Stat) -> String {
+    pub(super) fn id(&self, name: &str, st: &Stat) -> String {
         let digest = Sha256::new()
             .chain_update(self.key.0.to_le_bytes())
             .chain_update(self.key.1.to_le_bytes())
@@ -76,7 +80,7 @@ impl Folder {
         format!("{digest:x}")[..32].to_owned()
     }
 
-    fn stat(&self, name: &str) -> Result<Stat, Error> {
+    pub(super) fn stat(&self, name: &str) -> Result<Stat, Error> {
         let st = statat(&self.dir.0, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| match e {
             Errno::NOENT => Error::Missing,
             _ => Error::Unavailable,
@@ -106,6 +110,16 @@ impl Folder {
         }
         Ok(file)
     }
+}
+
+pub(super) fn extension(name: &str) -> Option<String> {
+    let (stem, suffix) = name.rsplit_once('.')?;
+    let ext = suffix.to_ascii_lowercase();
+    (!stem.is_empty()
+        && !name.contains('\\')
+        && !name.chars().any(char::is_control)
+        && matches!(ext.as_str(), "mp4" | "mkv" | "avi" | "mov" | "ts" | "hevc"))
+    .then_some(ext)
 }
 
 struct Location {
@@ -160,17 +174,9 @@ impl Recordings {
                 let Ok(name) = item.file_name().to_str() else {
                     continue;
                 };
-                let Some((stem, suffix)) = name.rsplit_once('.') else {
+                let Some(ext) = extension(name) else {
                     continue;
                 };
-                let ext = suffix.to_ascii_lowercase();
-                if stem.is_empty()
-                    || name.contains('\\')
-                    || name.chars().any(char::is_control)
-                    || !matches!(ext.as_str(), "mp4" | "mkv" | "avi" | "mov" | "ts" | "hevc")
-                {
-                    continue;
-                }
                 let st = match folder.stat(name) {
                     Err(Error::Missing) => continue,
                     result => result?,
@@ -299,7 +305,7 @@ impl Recordings {
 // visible writers once per listing and again on delete, never per range read.
 // This supplements the MP4 guard even when another process's fds are hidden.
 #[cfg(target_os = "linux")]
-fn writers() -> Result<HashSet<Key>, Error> {
+pub(super) fn writers() -> Result<HashSet<Key>, Error> {
     use std::fs;
     let mut keys = HashSet::new();
     for pid in fs::read_dir("/proc")
@@ -330,30 +336,24 @@ fn writers() -> Result<HashSet<Key>, Error> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn writers() -> Result<HashSet<Key>, Error> {
+pub(super) fn writers() -> Result<HashSet<Key>, Error> {
     Ok(HashSet::new())
 }
 
 #[cfg(target_os = "linux")]
-fn discard(folder: &Folder, name: &str, expected: &Stat) -> Result<(), Error> {
-    use rustix::fs::{RenameFlags, renameat_with, unlinkat};
+pub(super) fn claim(
+    folder: &Folder,
+    name: &str,
+    remove: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<(), Error> {
+    use rustix::fs::{RenameFlags, renameat_with};
     let dir = &folder.dir.0;
     let nonce = getrandom::u64().map_err(|_| Error::Unavailable)?;
     let tmp = format!(".carrot-delete-{nonce:016x}");
     // Never unlink the public name after a check. Claim it without overwriting
     // anything, then verify what was actually moved (rename changes ctime).
     renameat_with(dir, name, dir, &tmp, RenameFlags::NOREPLACE).map_err(|_| Error::Conflict)?;
-    let result = folder.stat(&tmp).and_then(|st| {
-        if st.st_dev != expected.st_dev
-            || st.st_ino != expected.st_ino
-            || st.st_size != expected.st_size
-            || st.st_mtime != expected.st_mtime
-            || st.st_mtime_nsec != expected.st_mtime_nsec
-        {
-            return Err(Error::Conflict);
-        }
-        unlinkat(dir, &tmp, AtFlags::empty()).map_err(|_| Error::Unavailable)
-    });
+    let result = remove(&tmp);
     if result.is_err() {
         renameat_with(dir, &tmp, dir, name, RenameFlags::NOREPLACE)
             .map_err(|_| Error::Unavailable)?;
@@ -362,6 +362,25 @@ fn discard(folder: &Folder, name: &str, expected: &Stat) -> Result<(), Error> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn discard(_: &Folder, _: &str, _: &Stat) -> Result<(), Error> {
+pub(super) fn claim(
+    _: &Folder,
+    _: &str,
+    _: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<(), Error> {
     Err(Error::Unavailable)
+}
+
+pub(super) fn discard(folder: &Folder, name: &str, expected: &Stat) -> Result<(), Error> {
+    claim(folder, name, |tmp| {
+        let st = folder.stat(tmp)?;
+        if st.st_dev != expected.st_dev
+            || st.st_ino != expected.st_ino
+            || st.st_size != expected.st_size
+            || st.st_mtime != expected.st_mtime
+            || st.st_mtime_nsec != expected.st_mtime_nsec
+        {
+            return Err(Error::Conflict);
+        }
+        rustix::fs::unlinkat(&folder.dir.0, tmp, AtFlags::empty()).map_err(|_| Error::Unavailable)
+    })
 }

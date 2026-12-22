@@ -6,6 +6,8 @@ mod dashcam;
 mod diagnostics;
 #[cfg(unix)]
 pub use crate::diagnostics::Diagnostics;
+#[cfg(unix)]
+pub use crate::power::Power;
 use diagnostics::*;
 mod drive;
 #[cfg(unix)]
@@ -345,6 +347,8 @@ routes!(
     post TMUX_SEND => send_tmux: Maintenance,
     get DEVICE_CLOCK => read_clock: Read,
     post DEVICE_CLOCK => sync_clock: Maintenance,
+    post POWER_PREVIEW => preview_power: Maintenance,
+    post POWER_APPLY => apply_power: Maintenance,
     get BACKUP => download_backup: Read,
     get BACKUP_QR => get_backup_qr: Read,
     post BACKUP_PREVIEW => preview_backup: Maintenance,
@@ -446,6 +450,8 @@ pub struct HostSources {
     pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
     pub diagnostics: Option<Diagnostics>,
+    /// Independent grant for power requests and the named cleanup roots.
+    pub power: Option<Power>,
     pub models: Option<carrot_platform::models::ModelFiles>,
     pub write_models: bool,
     /// Without the shared lock path, the checkout is read-only.
@@ -491,6 +497,7 @@ pub fn router_with_maintenance(
     }
     source.system = sources.system;
     source.diagnostics = sources.diagnostics.map(std::sync::Arc::new);
+    source.power = sources.power.map(std::sync::Arc::new);
     source.models = sources.models.map(std::sync::Arc::new);
     source.write_models = sources.write_models;
     source.write_update_policy = sources.write_update_policy;

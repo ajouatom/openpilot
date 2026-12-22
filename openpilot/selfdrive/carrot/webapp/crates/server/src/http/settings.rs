@@ -10,6 +10,8 @@ mod mapbox;
 pub(super) use mapbox::*;
 mod popular;
 pub(super) use popular::*;
+mod power;
+pub(super) use power::*;
 mod profiles;
 pub(super) use profiles::*;
 mod recording;
@@ -181,6 +183,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) diagnostics: Option<Arc<super::Diagnostics>>,
     #[cfg(unix)]
+    pub(super) power: Option<Arc<super::Power>>,
+    #[cfg(unix)]
     pub(super) models: Option<Arc<carrot_platform::models::ModelFiles>>,
     #[cfg(unix)]
     pub(super) write_models: bool,
@@ -218,6 +222,8 @@ impl SettingsSource {
             #[cfg(unix)]
             diagnostics: None,
             #[cfg(unix)]
+            power: None,
+            #[cfg(unix)]
             models: None,
             #[cfg(unix)]
             write_models: false,
@@ -250,6 +256,10 @@ impl SettingsSource {
             }
             #[cfg(not(target_os = "linux"))]
             super::OBD | super::OBD_WATCH | super::OBD_REQUEST => false,
+            #[cfg(unix)]
+            POWER_PREVIEW | POWER_APPLY => self.power.is_some() && self.root.is_some(),
+            #[cfg(not(unix))]
+            POWER_PREVIEW | POWER_APPLY => false,
             RECORDING => self.writer(Writer::Recording).is_some(),
             SOUND_CONFIG | SOUND_ASSET => {
                 cfg!(unix) && self.root.as_ref().is_some_and(|root| root.sound.is_some())

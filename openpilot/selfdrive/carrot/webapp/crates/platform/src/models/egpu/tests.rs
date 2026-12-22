@@ -233,3 +233,153 @@ fn retry_rechecks_recovery_and_installed_runtime() {
         assert!(!dir.join(REQUEST).exists());
     });
 }
+
+#[test]
+fn compile_handoff_binds_selection_boot_and_delivery_and_preserves_start() {
+    fixture(|files, dir, sha| {
+        let status = files.models.join(STATUS);
+        assert_eq!(files.compile_revision(), Err(ModelError::Conflict));
+        fs::remove_file(dir.join("rejected")).unwrap();
+        let first = files.compile_revision().unwrap();
+        assert!(!status.exists() && !files.models.join(".library.lock").exists());
+        let selection = files.models.join("selection.json");
+        fs::write(&selection, br#"{"selected":"other"}"#).unwrap();
+        assert_eq!(files.prepare_compile(&first), Err(ModelError::Conflict));
+        fs::remove_file(selection).unwrap();
+        fs::write(files.root.join(BOOT), "two").unwrap();
+        assert_eq!(files.prepare_compile(&first), Err(ModelError::Conflict));
+        assert!(!status.exists());
+        let original = files.compile_revision().unwrap();
+        let new_file = files.models.join("replacement");
+        fs::copy(files.models.join(PAYLOAD), &new_file).unwrap();
+        fs::rename(new_file, files.models.join(PAYLOAD)).unwrap();
+        assert_eq!(files.prepare_compile(&original), Err(ModelError::Conflict));
+        let current = files.compile_revision().unwrap();
+        let waiting = json!({
+            "schema_version":1, "state":"waiting_for_ignition", "sha256":sha, "started_at":12.5,
+            "detail":"previous", "retry_count":1
+        });
+        fs::write(&status, waiting.to_string()).unwrap();
+        assert_eq!(files.prepare_compile(&current), Err(ModelError::Conflict));
+        assert_eq!(fs::read_to_string(&status).unwrap(), waiting.to_string());
+        let revision = files.compile_revision().unwrap();
+        files.prepare_compile(&revision).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&status).unwrap()).unwrap();
+        assert!(saved["updated_at"].as_f64().unwrap() > 12.5);
+        assert_eq!(
+            saved,
+            json!({
+                "schema_version":1, "state":"waiting_for_ignition", "sha256":sha, "model_id":"test",
+                "started_at":12.5, "updated_at":saved["updated_at"], "downloaded_bytes":3, "total_bytes":3,
+                "detail":"restart requested; compilation will begin during boot"
+            })
+        );
+        assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        assert_eq!(fs::read_to_string(dir.join("validated")).unwrap(), "keep");
+        assert!(!dir.join(REQUEST).exists());
+    });
+}
+
+#[test]
+fn compile_refuses_busy_rejected_recovering_or_incomplete_models() {
+    fixture(|files, dir, sha| {
+        fs::remove_file(dir.join("rejected")).unwrap();
+        let status = files.models.join(STATUS);
+        let mut record = json!({"schema_version":1, "sha256":sha, "state":"ready"});
+        for phase in BUSY {
+            record["state"] = json!(phase);
+            fs::write(&status, record.to_string()).unwrap();
+            assert_eq!(files.compile_revision(), Err(ModelError::Conflict));
+        }
+        record["state"] = json!("error");
+        record["error_code"] = json!("rejected");
+        fs::write(&status, record.to_string()).unwrap();
+        assert_eq!(files.compile_revision(), Err(ModelError::Conflict));
+        record["error_code"] = json!("install");
+        record["sha256"] = json!("b".repeat(64));
+        fs::write(&status, record.to_string()).unwrap();
+        assert_eq!(files.compile_revision(), Err(ModelError::Conflict));
+        record["sha256"] = json!(sha);
+        fs::write(&status, record.to_string()).unwrap();
+        let revision = files.compile_revision().unwrap();
+        let shm = files.root.join("dev/shm");
+        fs::create_dir_all(&shm).unwrap();
+        let recovery = shm.join("carrot-egpu-recovery.json");
+        for state in ["ready", "stopped"] {
+            fs::write(
+                &recovery,
+                json!({"state":state, "updated":monotonic()}).to_string(),
+            )
+            .unwrap();
+            assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        }
+        fs::remove_file(recovery).unwrap();
+        fs::write(dir.join("rejected"), b"").unwrap();
+        assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        fs::remove_file(dir.join("rejected")).unwrap();
+        fs::write(files.models.join(PAYLOAD), b"ab").unwrap();
+        assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        assert_eq!(fs::read_to_string(status).unwrap(), record.to_string());
+    });
+}
+
+#[test]
+fn compile_checks_runtime_files_even_when_delivery_claims_success() {
+    fixture(|files, dir, sha| {
+        fs::remove_file(dir.join("rejected")).unwrap();
+        let status = files.models.join(STATUS);
+        let mut record = json!({"schema_version":1, "sha256":sha, "state":"compiled"});
+        fs::write(&status, record.to_string()).unwrap();
+        let revision = files.compile_revision().unwrap();
+        let runtime = "runtime-cccccccccccccccc";
+        let info = json!({
+            "model_sha256":sha, "format":"comma-generic-onnx", "pickle":{"sha256":sha,"size":3},
+            "runtime":{"sha256":"c".repeat(64)}, "runtime_directory":runtime
+        });
+        fs::write(dir.join("installed.json"), info.to_string()).unwrap();
+        fs::write(dir.join("model.pkl"), b"abc").unwrap();
+        let runtime = dir.join(runtime);
+        fs::create_dir_all(runtime.join("tinygrad")).unwrap();
+        fs::write(runtime.join("tinygrad/__init__.py"), b"").unwrap();
+        fs::create_dir_all(runtime.join("examples/openpilot")).unwrap();
+        fs::write(runtime.join("examples/openpilot/compile_warp.py"), b"").unwrap();
+        assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        record["state"] = json!("error");
+        fs::write(&status, record.to_string()).unwrap();
+        files
+            .prepare_compile(&files.compile_revision().unwrap())
+            .unwrap();
+        assert_eq!(
+            files.egpu().unwrap().phase.as_deref(),
+            Some("waiting_for_ignition")
+        );
+    });
+}
+
+#[test]
+fn compile_rechecks_legacy_local_artifacts_before_publish() {
+    fixture(|files, dir, _| {
+        fs::remove_file(dir.join("rejected")).unwrap();
+        for path in [
+            files.models.join("state.json"),
+            files.catalog.join("catalog.json"),
+        ] {
+            let contents = fs::read_to_string(&path).unwrap();
+            fs::write(path, contents.replace("model.pkl", "model.onnx")).unwrap();
+        }
+        fs::rename(
+            files.models.join(PAYLOAD),
+            files.models.join("model-aaaaaaaaaaaaaaaa.onnx"),
+        )
+        .unwrap();
+        let revision = files.compile_revision().unwrap();
+        let compiled = files
+            .catalog
+            .parent()
+            .unwrap()
+            .join("models/big_driving_aaaaaaaaaaaaaaaa_tinygrad.pkl.chunkmanifest");
+        fs::write(compiled, b"1").unwrap();
+        assert_eq!(files.prepare_compile(&revision), Err(ModelError::Conflict));
+        assert!(!files.models.join(STATUS).exists());
+    });
+}

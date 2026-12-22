@@ -13,6 +13,7 @@ mod mapbox;
 mod navi;
 mod obd;
 mod popular;
+pub mod power;
 mod recording;
 mod ssh;
 mod stock_info;

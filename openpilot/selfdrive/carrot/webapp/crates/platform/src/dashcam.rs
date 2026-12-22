@@ -1,5 +1,6 @@
-//! Read-only logger catalog. Only validated single components are opened
+//! Logger catalog and cleanup. Only validated single components are opened
 //! relative to pinned directories, including when returning recording handles.
+pub mod cleanup;
 mod download;
 mod index;
 pub mod mp4;

@@ -75,6 +75,7 @@ async function exercise(cwd, port, signal) {
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',
       'read_destination', 'save_destination', 'search_destination', 'navigation_preview',
+      'preview_power', 'apply_power',
       'run_diagnostic', 'diagnostic_report', 'egpu_report', 'capture_tmux', 'save_tmux', 'send_tmux', 'read_clock', 'sync_clock',
       'read_ssh_keys', 'preview_ssh_keys', 'change_ssh_keys',
       'read_mapbox', 'save_mapbox', 'check_mapbox',

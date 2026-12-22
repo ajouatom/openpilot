@@ -457,12 +457,16 @@ mod tests {
         let store = root.storage();
         assert!(matches!(store.learn(A, true), Err(Failure::Missing)));
         store.save(A, config()).unwrap();
+        let start = now();
         store.learn(A, true).unwrap();
+        let saved = now();
         let pending = (Some(A.to_owned()), None);
         assert_eq!(store.runtime(), pending);
         let session = read(&store.runtime.join("learn.json")).unwrap().unwrap();
         let until = session["until"].as_f64().unwrap();
-        assert!((118.0..=120.0).contains(&(until - now())));
+        // The write may block on filesystem sync. Measure from the call,
+        // not from a later read of the session and runtime files.
+        assert!((start + 120.0..=saved + 120.0).contains(&until));
         let status = store.runtime.join("status.json");
         let stamp = now();
         let event = json!({"time": stamp, "address": A, "button":"tap:25:500@double", "reason":"test", "emitted":false});
