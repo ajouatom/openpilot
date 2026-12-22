@@ -7,7 +7,7 @@ use super::{
 use crate::{
     alerts::AlertManager,
     car_specific::CarSpecificEvents,
-    cutin::Tracker,
+    cutin::{Gate, Tracker},
     events::{Catalog, Events},
     helpers::{ExcessiveActuationCheck, PoseCalibrator},
     state::StateMachine,
@@ -113,6 +113,7 @@ impl Controller {
             recalibrating_seen: false,
             dm_lockout_set,
             cutin_tracker: Tracker::default(),
+            cutin_gate: Gate::default(),
             dm_uncertain_alerted: false,
             dm_disabled_previous: false,
             update_reboot_alerted: false,

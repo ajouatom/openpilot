@@ -46,8 +46,34 @@ pub const PAIRED_PARALLEL_MAX_REPORTED_INWARD_MPS: f64 = 0.2;
 pub const CUTIN_CONFIRMATION_S: f64 = 0.1;
 pub const CUTIN_CURRENT_OVERLAP_CONFIRMATION_S: f64 = 0.05;
 pub const CUTIN_HOLD_S: f64 = 0.55;
+/// Beyond 15 m an entrant controls once it is this close in time. At 5 s the
+/// 65 km/h merge of route 6b 875.8 s (17 m, 6.75 s away) waited 0.56 s; 7 to
+/// 10 s give the same result on the replayed 27 h.
+pub const CONTROL_MAX_CLOSING_TIME_S: f64 = 8.0;
+/// Median over 0.5 s. A flat 0.2 s wait instead delays 28 of 96 real entries.
+pub const TURNING_MIN_STEADY_INWARD_MPS: f64 = 0.30;
 pub const RISK_CONFIRMATION_S: f64 = 0.15;
 pub const RISK_HOLD_S: f64 = 0.25;
+// Early entry (`policy::early_entry`): the raw corner return alone, for a car
+// that is already closing in and moving over but is not a confirmed cut-in yet.
+// In 11.6 h of openpilot longitudinal the full rule fired 11 times and 8 were
+// real entries. Lateral 2.8 m and inward 0.15 m/s each doubled the false ones;
+// inward 0.35 m/s missed the 12-19 merge of track 3228.
+pub const EARLY_ENTRY_MIN_CLOSING_MPS: f64 = 1.5;
+pub const EARLY_ENTRY_MIN_INWARD_MPS: f64 = 0.25;
+pub const EARLY_ENTRY_MAX_ABS_YREL_M: f64 = 2.6;
+pub const EARLY_ENTRY_MIN_DREL_M: f64 = 2.0;
+pub const EARLY_ENTRY_MAX_DREL_M: f64 = 20.0;
+/// Clearly nearer than the present lead: without it the lead itself fired 12
+/// more times.
+pub const EARLY_ENTRY_MIN_LEAD_MARGIN_M: f64 = 3.0;
+pub const EARLY_ENTRY_MIN_VLEAD_MPS: f64 = 2.0;
+pub const EARLY_ENTRY_MAX_STEERING_DEG: f64 = 45.0;
+/// 0.1 s, less the jitter of the camera timestamps: two frames after the first
+/// are 0.0993 to 0.09999 s apart, which a bare 0.1 s turns into 0.15 s.
+pub const EARLY_ENTRY_CONFIRMATION_S: f64 = 0.09;
+/// The planner ignores a risk lead scored below 0.15.
+pub const EARLY_ENTRY_MIN_SCORE: f64 = 0.2;
 pub const MIN_INWARD_PROGRESS_M: f64 = 0.2;
 pub const MIN_PREDICTED_INWARD_PROGRESS_M: f64 = 0.28;
 pub const MIN_INWARD_RATE_MPS: f64 = 0.15;

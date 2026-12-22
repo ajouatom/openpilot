@@ -90,6 +90,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             points: raw_points,
             model,
             yaw_rate_rad_s: yaw,
+            steering_angle_deg,
             radar_to_model_time_s: skew,
         } = input;
         let (time, v_ego, yaw, skew) = (*time, *v_ego, *yaw, *skew);
@@ -310,6 +311,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 path: &path,
                 model,
                 yaw_rate: yaw,
+                steering_angle_deg: *steering_angle_deg,
                 vision_required_front: self.motion_sensor == "corner",
                 primary: lead_one.as_ref(),
                 matches: Some(&matches),
@@ -401,6 +403,16 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             }
             if self.cut_in_sensitivity > 0 && estimate.predecel_risk && compete {
                 risk_leads.push(lead);
+            } else if self.cut_in_sensitivity > 0 && estimate.early_entry {
+                // `compete` needs a predicted overlap; the early entry has its
+                // own margin to the lead instead.
+                risk_leads.push(Lead {
+                    score: maximum(
+                        lead.score,
+                        trajectory_cutin::constants::EARLY_ENTRY_MIN_SCORE,
+                    ),
+                    ..lead
+                });
             }
             if estimate.entry_withdrawn
                 || estimate.passing_before_overlap
@@ -658,6 +670,56 @@ mod tests {
         assert_eq!((left.len(), center.len(), right.len()), (1, 1, 0));
         assert_eq!((left[0].d_rel, left[0].d_path), (12., 3.));
         assert_eq!((center[0].d_rel, center[0].d_path), (10., 0.));
+        Ok(())
+    }
+
+    /// What the planner gets: a risk lead it does not ignore, and nothing that
+    /// rings or becomes a lead.
+    #[test]
+    fn early_entry_is_published_as_risk_only() -> Result<(), Error> {
+        let options = |cut_in_sensitivity| crate::controller::Options {
+            prefer_corner_radar: true,
+            enable_radar_tracks: 3,
+            cut_in_sensitivity,
+            ..Default::default()
+        };
+        let mut controller: Controller = Controller::new(options(3));
+        let mut off: Controller = Controller::new(options(0));
+        let mut risk = None;
+        for frame in 0..4 {
+            let time_s = 0.05 * f64::from(frame);
+            let input = Input {
+                time_s,
+                v_ego: 18.,
+                points: vec![Point {
+                    source: "corner235".into(),
+                    track_id: TrackId(4875),
+                    measured: true,
+                    d_rel: 17.5 - 1.7 * time_s,
+                    y_rel: 2.5 - 0.4 * time_s,
+                    v_rel: -1.7,
+                    yv_rel: -0.4,
+                    ..Point::default()
+                }],
+                model: crate::model::Model {
+                    position: crate::model::Position {
+                        x: vec![0., 100.],
+                        y: vec![0., 0.],
+                    },
+                    ..Default::default()
+                },
+                yaw_rate_rad_s: 0.,
+                steering_angle_deg: 0.,
+                radar_to_model_time_s: 0.,
+            };
+            let output = controller.update(&input)?;
+            assert!(output.leads_cutin.is_empty() && output.lead_two.is_none());
+            assert!(off.update(&input)?.lead_cutin_risk.is_none());
+            risk = risk.or(output.lead_cutin_risk.map(|lead| (frame, lead)));
+        }
+        let (frame, lead) = risk.ok_or(Error::Contract("no early entry"))?;
+        assert_eq!((frame, lead.radar_track_id), (2, 4875));
+        assert!(openpilot_plannerd::lead_obstacles::predecel_limit(&lead).is_some());
         Ok(())
     }
 }

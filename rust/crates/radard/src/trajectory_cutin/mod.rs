@@ -2,6 +2,8 @@ pub mod constants;
 pub mod history;
 mod policy;
 mod support;
+#[cfg(test)]
+mod tests;
 mod update;
 
 use crate::{
@@ -46,6 +48,7 @@ pub struct Estimate {
     pub confirmed_cutin: bool,
     pub control_eligible: bool,
     pub predecel_risk: bool,
+    pub early_entry: bool,
     pub jittering: bool,
     pub unstable_fast_motion: bool,
     pub rear_pass: bool,
@@ -93,6 +96,7 @@ pub struct Frame<'a> {
     pub path: &'a Path,
     pub model: &'a Model,
     pub yaw_rate: f64,
+    pub steering_angle_deg: f64,
     pub vision_required_front: bool,
     pub primary: Option<&'a Lead>,
     pub matches: Option<&'a Matches>,

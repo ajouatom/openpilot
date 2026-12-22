@@ -71,6 +71,12 @@ impl<'a> Views<'a> {
             _ => Err(Error::Contract("topic/event union mismatch")),
         }
     }
+    pub fn tracks(&self) -> Result<car_capnp::radar_data::Reader<'a>, Error> {
+        match self.state.topic("liveTracks")?.event()?.which()? {
+            log_capnp::event::Which::LiveTracks(value) => Ok(value?),
+            _ => Err(Error::Contract("topic/event union mismatch")),
+        }
+    }
     pub fn carrot(&self) -> Result<custom_capnp::carrot_man::Reader<'a>, Error> {
         match self.state.topic("carrotMan")?.event()?.which()? {
             log_capnp::event::Which::CarrotMan(value) => Ok(value?),

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use openpilot_radard::math::median;
+use std::collections::{BTreeMap, VecDeque};
 
 // joongyu01 8b6d906c0 (`controls/lib/cutin_alert.py`): 3 s same-track
 // memory, no alert for crossing traffic, SCC track 0 or below 15 km/h.
@@ -40,6 +41,80 @@ pub(crate) fn promoted_iter(
         .collect()
 }
 
+/// One liveTracks sample.
+#[derive(Clone, Copy, Debug)]
+pub struct Raw {
+    pub time_s: f64,
+    pub d_rel: f64,
+    pub y_rel: f64,
+    pub v_rel: f64,
+}
+
+/// What decides whether a promoted cut-in rings. Replay of 11.6 h with openpilot
+/// longitudinal: 80 alerts became 29 and none of the 19 real closing entries
+/// rang later; my own lane changes (21) went silent. The alert alone changes:
+/// leadTwo, the braking and the pre-deceleration do not read this.
+///
+/// It reads the raw samples because the published lead takes its distance and
+/// speed from the front radar when paired, and those jump. There is
+/// deliberately no time-to-collision limit: 8 s silenced 10 of the 19.
+#[derive(Default)]
+pub struct Gate {
+    tracks: BTreeMap<u64, VecDeque<Raw>>,
+    /// Last time I was changing lanes to the left and to the right.
+    lane_change_s: [Option<f64>; 2],
+}
+
+impl Gate {
+    const WINDOW_S: f64 = 0.3;
+    const MIN_CLOSING_MPS: f64 = 1.0;
+    const NEAR_DREL_M: f64 = 10.0;
+    /// `trajectory_cutin::constants::PATH_OVERLAP_HALF_WIDTH_M`.
+    const NEAR_DPATH_M: f64 = 1.9;
+    /// The car I moved behind is often promoted only once the change is over.
+    const LANE_CHANGE_MEMORY_S: f64 = 1.5;
+
+    /// Once per liveTracks message.
+    pub fn observe(&mut self, time_s: f64, points: impl Iterator<Item = (u64, Raw)>) {
+        for (id, raw) in points {
+            self.tracks.entry(id).or_default().push_back(raw);
+        }
+        self.tracks.retain(|_, samples| {
+            samples.retain(|raw| time_s - raw.time_s <= Self::WINDOW_S);
+            !samples.is_empty()
+        });
+    }
+
+    /// While my lane change is under way, not while it only waits.
+    pub fn lane_change(&mut self, now_s: f64, left: bool) {
+        self.lane_change_s[usize::from(!left)] = Some(now_s);
+    }
+
+    /// `d_path` is asked for only when the closing speed does not decide.
+    pub fn rings(
+        &self,
+        candidate: &Candidate,
+        now_s: f64,
+        d_path: impl FnOnce(&Raw) -> Option<f64>,
+    ) -> bool {
+        let toward = self.lane_change_s[usize::from(candidate.y_rel <= 0.)];
+        if toward.is_some_and(|time| (0. ..=Self::LANE_CHANGE_MEMORY_S).contains(&(now_s - time))) {
+            return false;
+        }
+        let samples = u64::try_from(candidate.track_id)
+            .ok()
+            .and_then(|id| self.tracks.get(&id));
+        let Some((samples, raw)) = samples.and_then(|s| Some((s, s.back()?))) else {
+            // Nothing to judge by: ring as before rather than go silent.
+            return true;
+        };
+        let speeds: Vec<_> = samples.iter().map(|raw| raw.v_rel).collect();
+        median(&speeds) <= -Self::MIN_CLOSING_MPS
+            || (raw.d_rel <= Self::NEAR_DREL_M
+                && d_path(raw).is_some_and(|value| value.abs() <= Self::NEAR_DPATH_M))
+    }
+}
+
 #[derive(Default)]
 pub struct Tracker {
     previous: Vec<Candidate>,
@@ -70,7 +145,7 @@ impl Tracker {
         alert
     }
 
-    fn seen(&self, candidate: &Candidate) -> bool {
+    pub fn seen(&self, candidate: &Candidate) -> bool {
         self.previous
             .iter()
             .any(|previous| same_object(candidate, previous))
@@ -275,5 +350,68 @@ mod tests {
         tracker.reset();
         assert!(tracker.previous().is_empty());
         assert!(frame(&mut tracker, &matched));
+    }
+
+    /// `v_rel` of one track at 20 Hz up to 1.0 s, 12 m ahead on the left.
+    fn gate(speeds: &[f64], d_rel: f64) -> Gate {
+        let mut gate = Gate::default();
+        for (index, v_rel) in speeds.iter().enumerate() {
+            let time_s = 1.0 - 0.05 * (speeds.len() - 1 - index) as f64;
+            let raw = Raw {
+                time_s,
+                d_rel,
+                y_rel: 2.4,
+                v_rel: *v_rel,
+            };
+            gate.observe(time_s, std::iter::once((4875, raw)));
+        }
+        gate
+    }
+
+    fn rings(gate: &Gate, d_path: f64) -> bool {
+        gate.rings(&candidate(4875, 12.0, 2.4, 0.5), 1.0, |_| Some(d_path))
+    }
+
+    #[test]
+    fn rings_on_the_raw_closing_median_not_on_the_published_speed() {
+        assert!(rings(&gate(&[-1.2; 7], 12.0), 2.4));
+        assert!(!rings(&gate(&[-0.9; 7], 12.0), 2.4));
+        // One jump of the raw speed does not decide.
+        assert!(!rings(
+            &gate(&[0.2, 0.2, 0.2, 0.2, 0.2, 0.2, -6.0], 12.0),
+            2.4
+        ));
+        // Samples older than 0.3 s do not count.
+        let mut old = vec![0.5; 20];
+        old.extend([-1.5; 7]);
+        assert!(rings(&gate(&old, 12.0), 2.4));
+    }
+
+    #[test]
+    fn no_time_to_collision_limit_for_a_far_entry() {
+        assert!(rings(&gate(&[-1.6; 7], 45.0), 2.4));
+    }
+
+    #[test]
+    fn similar_speed_rings_only_close_and_inside_the_path() {
+        assert!(rings(&gate(&[0.5; 7], 6.0), -1.8));
+        assert!(!rings(&gate(&[0.5; 7], 6.0), 2.0));
+        assert!(!rings(&gate(&[0.5; 7], 10.5), 1.0));
+    }
+
+    #[test]
+    fn silent_while_i_change_lanes_toward_the_car_and_shortly_after() {
+        let mut gate = gate(&[-3.0; 7], 12.0);
+        gate.lane_change(1.0, false);
+        assert!(rings(&gate, 2.4));
+        gate.lane_change(-0.4, true);
+        assert!(!rings(&gate, 2.4));
+        gate.lane_change(-0.6, true);
+        assert!(rings(&gate, 2.4));
+    }
+
+    #[test]
+    fn a_track_without_raw_samples_rings_as_before() {
+        assert!(rings(&Gate::default(), 3.0));
     }
 }

@@ -2,6 +2,7 @@ use super::{
     constants::*,
     history::{Observation, Track},
     policy::{evaluate, Evaluation},
+    support::reported_inward,
     Detector, Estimate, Frame,
 };
 use crate::{
@@ -123,6 +124,7 @@ impl Detector {
                 yaw_rate_rad_s: frame.yaw_rate,
                 global_path_s: self._ego_distance + projection.path_s,
                 d_path: projection.d_path,
+                reported_inward: reported_inward(point, projection, frame.yaw_rate),
             });
             state.minimum_d_rel = minimum(state.minimum_d_rel, point.d_rel);
             if let Some(front) = cross {
@@ -145,6 +147,7 @@ impl Detector {
                     yaw_rate_rad_s: frame.yaw_rate,
                     global_path_s: self._ego_distance + projection.path_s,
                     d_path: projection.d_path,
+                    reported_inward: reported_inward(front, projection, frame.yaw_rate),
                 });
             }
             while state
