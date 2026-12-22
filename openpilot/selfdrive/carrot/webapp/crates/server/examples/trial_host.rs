@@ -85,6 +85,7 @@ async fn main() -> std::io::Result<()> {
     });
     let sources = HostSources {
         dashcam,
+        uploads: full.then(|| carrot_web::http::UploadConfig::loopback(port("upload-notice-port"))),
         vision,
         drive: port("camera-port").map(DriveRelay::loopback),
         reports: port("report-port").map(ReportTarget::loopback),

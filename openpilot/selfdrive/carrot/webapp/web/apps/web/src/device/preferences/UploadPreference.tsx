@@ -4,10 +4,20 @@ import { Button, Dialog, Spinner } from '@carrot/ui';
 import { PreferenceRow } from '@/shared/ui/preference-row';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { preferenceLabels } from './labels';
+import { UploadTargetPreference } from './upload-target';
 
 const path = '/api/v1/web-settings/upload';
 
 export function UploadPreference(props: { features: Capabilities; locale: Locale }) {
+  return (
+    <Show when={supportsFeature(props.features, 'read_upload_target')}
+      fallback={<LegacyUploadPreference features={props.features} locale={props.locale} />}>
+      <UploadTargetPreference features={props.features} locale={props.locale} />
+    </Show>
+  );
+}
+
+function LegacyUploadPreference(props: { features: Capabilities; locale: Locale }) {
   const t = () => preferenceLabels[props.locale];
   const supported = () => supportsFeature(props.features, 'read_upload_preference');
   const writable = () => supportsFeature(props.features, 'reset_upload_preference');

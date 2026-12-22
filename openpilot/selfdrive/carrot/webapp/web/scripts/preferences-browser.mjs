@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { preferenceLabels } from '../apps/web/src/device/preferences/labels.ts';
+import { uploadLabels } from '../apps/web/src/device/preferences/upload-labels.ts';
 
 const prefs = '/api/v1/web-settings';
 const upload = prefs + '/upload';
@@ -56,16 +57,116 @@ export async function exercisePreferences(page, base, check) {
   await enabled('graphs');
   await check?.('replay');
   await page.locator('main [data-route-back]').click();
-  await page.getByRole('button', { name: ko.reset, exact: true }).click();
+  const edit = page.getByRole('button', { name: uploadLabels.ko.edit, exact: true });
+  const reset = page.getByRole('button', { name: ko.reset, exact: true });
+  await edit.or(reset).waitFor();
+  const newTarget = await edit.isVisible();
+  if (newTarget) await edit.click();
+  await reset.click();
   await dialog.getByText(ko.resetHelp).waitFor();
   await check?.('upload');
   await dialog.getByRole('button', { name: ko.reset }).click();
   await page.getByText(ko.cleared).waitFor();
   await page.reload();
-  await page.getByText(ko.none, { exact: true }).waitFor();
+  if (newTarget) await page.getByRole('region', { name: ko.upload }).getByText(ko.default, { exact: false }).waitFor();
+  else await page.getByText(ko.none, { exact: true }).waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), 'ko');
   await page.goto(base + '/intro');
   await page.locator('html[lang=ko]').waitFor();
+}
+
+const targetFeatures = ['read_upload_target', 'update_upload_target', 'test_upload_target'];
+
+async function checkUploadTarget(page, base, checkAccessibility) {
+  const t = uploadLabels.ko;
+  const section = page.getByRole('region', { name: t.upload, exact: true });
+  const button = name => section.getByRole('button', { name, exact: true });
+  const field = section.getByLabel(t.address, { exact: true });
+  const draft = 'https://custom.invalid/upload/private-path';
+  const target = { origin: 'https://stored.invalid', stored: true, revision: 'one',
+    managed: false, default_origin: 'https://default.invalid' };
+  const checks = [];
+  const saves = [];
+  const api = base + '/api/v1/**';
+  const respond = async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/capabilities') {
+      const caps = await (await route.fetch()).json();
+      caps.supported_features.push('read_preferences', ...targetFeatures);
+      return route.fulfill({ json: caps });
+    }
+    if (path === upload + '/test') {
+      assert.equal(request.method(), 'POST');
+      checks.push(request.postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
+    if (path !== upload + '/target') return route.fallback();
+    if (request.method() === 'GET') return route.fulfill({ json: target });
+    assert.equal(request.method(), 'PATCH');
+    saves.push(request.postDataJSON());
+    if (saves.length === 1) {
+      Object.assign(target, { origin: new URL(draft).origin, revision: 'two' });
+      return route.fulfill({ json: target });
+    }
+    if (saves.length === 2) {
+      Object.assign(target, { origin: 'https://other.invalid', revision: 'three' });
+      return route.fulfill({ status: 409 });
+    }
+    Object.assign(target, { origin: target.default_origin, revision: 'four', stored: false });
+    return route.abort();
+  };
+  await page.route(api, respond);
+  try {
+    await page.goto(base + '/logs');
+    await section.getByText(target.origin, { exact: false }).waitFor();
+    await button(t.test).click();
+    await section.getByText(t.connected).waitFor();
+    await button(t.edit).click();
+    assert.equal(await field.inputValue(), '');
+    await button(t.testDefault).click();
+    await section.getByText(t.connected).waitFor();
+    await field.fill('https://user@custom.invalid/path?bad');
+    assert.ok(await button(t.save).isDisabled());
+    assert.ok(await button(t.test).isDisabled());
+    await field.fill(draft);
+    await button(t.test).click();
+    await section.getByText(t.connected).waitFor();
+    assert.deepEqual(checks, [{}, { address: '' }, { address: draft }]);
+    assert.equal(saves.length, 0);
+    assert.ok(!(await page.content()).includes('private-path'));
+    await checkAccessibility();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await button(t.save).click();
+    await section.getByText(t.saved).waitFor();
+    await button(t.edit).click();
+    assert.equal(await field.inputValue(), '');
+    await field.fill('https://next.invalid');
+    await button(t.save).click();
+    await section.getByText(t.conflict).waitFor();
+    await section.getByText('https://other.invalid', { exact: false }).waitFor();
+    await button(t.edit).click();
+    await button(t.reset).click();
+    const dialog = page.getByRole('dialog', { name: t.confirm });
+    await dialog.getByRole('button', { name: t.cancel }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(saves.length, 2);
+    await button(t.reset).click();
+    await dialog.getByRole('button', { name: t.reset }).click();
+    await section.getByText(t.unknown).waitFor();
+    await section.getByText(target.default_origin, { exact: false }).waitFor();
+    assert.deepEqual(saves, [
+      { address: draft, revision: 'one' }, { address: 'https://next.invalid', revision: 'two' },
+      { address: '', revision: 'three' },
+    ]);
+    target.managed = true;
+    await page.reload();
+    await section.getByText(t.managed, { exact: false }).waitFor();
+    assert.equal(await button(t.edit).count(), 0);
+    assert.equal(await button(t.reset).count(), 0);
+  } finally {
+    await page.unroute(api, respond);
+  }
 }
 
 export async function checkPreferences(page, base, checkAccessibility) {
@@ -79,6 +180,8 @@ export async function checkPreferences(page, base, checkAccessibility) {
     const path = new URL(request.url()).pathname;
     if (path === '/api/v1/capabilities') {
       const caps = await (await route.fetch()).json();
+      // Keep the legacy read/reset contract covered even when the test server supports the editor.
+      caps.supported_features = caps.supported_features.filter(feature => !targetFeatures.includes(feature));
       caps.supported_features.push('read_preferences', 'read_upload_preference');
       if (!readOnly) caps.supported_features.push('update_preferences', 'reset_upload_preference');
       return route.fulfill({ json: caps });
@@ -125,6 +228,7 @@ export async function checkPreferences(page, base, checkAccessibility) {
       assert.equal(await page.locator('main .preference-list').count(), 0);
       await page.goto(base + '/logs?sort=oldest');
       await page.getByText(preferenceLabels.ko.none, { exact: true }).waitFor();
+      await checkUploadTarget(page, base, checkAccessibility);
     }
     readOnly = true;
     await page.goto(base + '/drive');

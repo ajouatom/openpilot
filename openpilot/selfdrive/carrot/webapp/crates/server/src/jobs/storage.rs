@@ -160,8 +160,13 @@ fn valid(history: &History) -> bool {
                 && job.total > 0
                 && count <= job.total
                 && job.created_at_ms <= job.updated_at_ms
-                && job.cancelable
-                    == (entry.initially_cancelable && job.status == JobStatus::Running)
+                // Older queued rows had no cancel affordance. They still need
+                // to recover as interrupted after an upgrade.
+                && if job.status == JobStatus::Queued {
+                    !job.cancelable || (entry.initially_cancelable && job.kind == super::JobKind::LogUpload)
+                } else {
+                    job.cancelable == (entry.initially_cancelable && job.status == JobStatus::Running)
+                }
                 && match job.status {
                     JobStatus::Queued => entry.identity.is_some() && count == 0,
                     JobStatus::Running | JobStatus::Interrupted => true,

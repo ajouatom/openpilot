@@ -169,8 +169,9 @@
       gap: var(--cw-space-2);
     }
 
-    .device-logs [data-order] .cw-icon {
-      display: none;
+    .device-logs .logs-card__selection {
+      gap: 0;
+      padding-inline-end: var(--cw-space-1);
     }
   }
 

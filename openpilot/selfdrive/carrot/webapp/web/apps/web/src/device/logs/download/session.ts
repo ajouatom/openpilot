@@ -1,18 +1,16 @@
 import { apiJson, dashcamDownloadUrl, HttpError, type DashcamDownloadPreview, type DashcamFile } from '@carrot/protocol';
 
-export type DownloadSelection = {
-  route: string; revision: string; count: number; all: boolean; ids: readonly string[];
-};
+import type { SegmentSelection } from '../snapshot';
 
 type Kind = DashcamFile['kind'];
 export const defaults: readonly Kind[] = ['front', 'wide', 'rlog'];
 export const individual: readonly Kind[] = [...defaults, 'driver', 'video', 'qlog'];
 
-function query({ revision, all, ids }: DownloadSelection) {
+function query({ revision, all, ids }: SegmentSelection) {
   return { revision, all, ...(ids.length ? { ids: ids.join(',') } : {}) };
 }
 
-export async function previewDownload(selection: DownloadSelection, signal: AbortSignal): Promise<DashcamDownloadPreview> {
+export async function previewDownload(selection: SegmentSelection, signal: AbortSignal): Promise<DashcamDownloadPreview> {
   const data = await apiJson('get', '/api/v1/logs/routes/{route}/download/preview', {
     path: { route: selection.route }, query: query(selection), signal,
   });
@@ -28,6 +26,6 @@ export async function previewDownload(selection: DownloadSelection, signal: Abor
   return data;
 }
 
-export function downloadUrl(selection: DownloadSelection, stamp: string, kinds: readonly Kind[]) {
+export function downloadUrl(selection: SegmentSelection, stamp: string, kinds: readonly Kind[]) {
   return dashcamDownloadUrl(selection.route, { ...query(selection), stamp, kinds: kinds.join(',') });
 }

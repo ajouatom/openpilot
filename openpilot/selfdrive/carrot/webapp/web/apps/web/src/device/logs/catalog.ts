@@ -1,8 +1,8 @@
 import { createSignal, onCleanup, onSettled } from 'solid-js';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type DashcamRoute, type DashcamSegment } from '@carrot/protocol';
 
-import type { DownloadSelection } from './download/session';
-import { routeId, segmentId, segmentPage, validatePage, type Order, type Page } from './snapshot';
+import type { UploadSource } from './upload/session';
+import { routeId, segmentId, segmentPage, validatePage, type Order, type Page, type SegmentSelection } from './snapshot';
 
 type FetchPage<T> = (offset: number, limit: number, signal: AbortSignal) => Promise<Page<T>>;
 const sortKey = 'cw-logs-segment-sort-v1';
@@ -71,7 +71,10 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
   const supported = supportsFeature(features, 'read_dashcam_routes') && supportsFeature(features, 'read_dashcam_segments');
   const canPlay = supportsFeature(features, 'read_dashcam_sources') && supportsFeature(features, 'read_dashcam_file');
   const canDownload = supportsFeature(features, 'preview_dashcam_download') && supportsFeature(features, 'download_dashcam');
-  const [download, setDownload] = createSignal<DownloadSelection>();
+  const [download, setDownload] = createSignal<SegmentSelection>();
+  const [upload, setUpload] = createSignal<UploadSource>();
+  const canUpload = (['preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'] as const)
+    .every(feature => supportsFeature(features, feature));
   const [trip, setTrip] = createSignal<DashcamRoute>();
   const [player, setPlayer] = createSignal<DashcamSegment>();
   const canRead = supportsFeature(features, 'read_dashcam_recent');
@@ -141,16 +144,16 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
     return value?.all ? segments.total() - value.ids.size : value?.ids.size ?? 0;
   }
 
-  function openDownload(item?: DashcamSegment) {
+  function capture(item?: DashcamSegment): SegmentSelection | undefined {
     const route = expanded()?.route;
     const revision = segments.page()?.revision;
     const value = selection();
-    if (!canDownload || !route || !revision || (item ? !segments.has(item.segment) : !selectedCount())) return;
+    if (!route || !revision || (item ? !segments.has(item.segment) : !selectedCount())) return;
     const ids = item ? [item.segment] : Array.from(value?.ids ?? []);
-    setDownload({
+    return {
       route, revision, count: item ? 1 : selectedCount(), all: !item && !!value?.all,
       ids: ids.map(name => name.slice(route.length + 2)),
-    });
+    };
   }
 
   function allSelected(): boolean | 'mixed' {
@@ -207,7 +210,10 @@ export function createLogCatalog(features: Capabilities, initialSort?: string | 
   onCleanup(() => recentRequest?.abort());
 
   return {
-    canDownload, download, openDownload, closeDownload: () => setDownload(undefined),
+    canDownload, download, openDownload: (item?: DashcamSegment) => setDownload(capture(item)),
+    closeDownload: () => setDownload(undefined),
+    canUpload, upload, openUpload: (item?: DashcamSegment) => setUpload(capture(item)),
+    sendRecent: () => setUpload({ recent: 2 }), closeUpload: () => setUpload(undefined),
     trip, openTrip: () => setTrip(expanded()), closeTrip: () => setTrip(undefined),
     canPlay, player, play: (item: DashcamSegment) => setPlayer(item), closePlayer: () => setPlayer(undefined),
     supported, canMark, expanded, toggleRoute, order, setOrder, refresh,

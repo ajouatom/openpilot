@@ -161,6 +161,7 @@ impl SettingsRoot {
 
 #[derive(Clone)]
 pub(super) struct SettingsSource {
+    pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
     #[cfg(unix)]
@@ -193,6 +194,7 @@ impl SettingsSource {
         Self {
             #[cfg(unix)]
             popular: None,
+            uploads: None,
             #[cfg(unix)]
             network: None,
             #[cfg(unix)]

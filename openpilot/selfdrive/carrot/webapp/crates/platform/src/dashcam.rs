@@ -2,9 +2,11 @@
 //! relative to pinned directories, including when returning recording handles.
 mod download;
 mod index;
+mod snapshot;
 mod sources;
 #[cfg(test)]
 mod tests;
+mod upload;
 
 use crate::Directory;
 pub use download::{DownloadFile, DownloadPlan};
@@ -13,6 +15,7 @@ pub use index::{segment_index, valid_segment};
 use rustix::fs::{AtFlags, Dir, FileType, statat};
 pub use sources::{Source, SourceKind, Video};
 use std::path::{Path, PathBuf};
+pub use upload::{UploadFile, UploadPlan, UploadSegment};
 
 const SEGMENT_SECONDS: u64 = 60;
 

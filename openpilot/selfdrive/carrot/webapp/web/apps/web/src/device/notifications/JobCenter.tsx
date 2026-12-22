@@ -3,6 +3,8 @@ import { Badge, Button, Dialog, IconChevronRight, Spinner, type BadgeTone } from
 import type { Job } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { NotificationRow } from '@/shared/ui/notification';
+import { UploadStatus } from '../logs/upload/UploadStatus';
+import { uploadLabels } from '../logs/upload/labels';
 import { labels as menuLabels } from '../menus';
 import { labels } from './labels';
 import { active, type JobInbox } from './source';
@@ -25,6 +27,7 @@ export function JobCenter(props: {
   const { inbox } = props;
   const [expanded, setExpanded] = createSignal(props.restore ?? '');
   const [confirm, setConfirm] = createSignal(false);
+  const [upload, setUpload] = createSignal<string>();
   const t = () => labels[props.locale];
   const menu = () => menuLabels[props.locale];
   const time = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'short', timeStyle: 'short' }));
@@ -141,6 +144,11 @@ export function JobCenter(props: {
                       <Button size="sm" class="notification-result__open" onClick={() => props.visit(target().href, id)}>
                         {t().visit(menu()[target().label])}
                       </Button>
+                      <Show when={job().kind === 'log_upload' && inbox.canReadUpload()}>
+                        <Button size="sm" class="notification-result__upload" onClick={() => setUpload(id)}>
+                          {uploadLabels[props.locale].details}
+                        </Button>
+                      </Show>
                       <Show when={inbox.canCancel() && job().cancelable}>
                         <Button size="sm" variant="ghost" class="notification-result__cancel"
                           disabled={inbox.busy() || inbox.failed()} onClick={() => {
@@ -156,6 +164,12 @@ export function JobCenter(props: {
           </Show>
         </Show>
       </div>
+      <Show keyed when={inbox.canReadUpload() ? upload() : undefined}>{id =>
+        <Dialog open title={uploadLabels[props.locale].details} closeLabel={menu().close} class="log-upload-details"
+          onClose={() => setUpload(undefined)}>
+          <UploadStatus id={id} locale={props.locale} canCancel={inbox.canCancel()} canRetry={inbox.canRetryUpload()} />
+        </Dialog>
+      }</Show>
     </Dialog>
   );
 }

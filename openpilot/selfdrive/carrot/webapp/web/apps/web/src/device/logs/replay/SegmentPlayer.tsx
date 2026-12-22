@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import type { PreferencesSource } from '@carrot/device-entry';
 import type { DashcamSegment, DashcamSources } from '@carrot/protocol';
+import { uploadLabels } from '../upload/labels';
 import { downloadLabels } from '../download/labels';
 import { ActionMenu, Button, Dialog, IconButton, IconCollapse, IconDownload, IconExpand, MediaControls, Spinner } from '@carrot/ui';
 import {
@@ -34,7 +35,7 @@ function createAnalysis(sources: () => DashcamSources | undefined) {
 }
 
 export function SegmentPlayer(props: {
-  item: DashcamSegment; startMs?: number; download?: () => void; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
+  item: DashcamSegment; startMs?: number; download?: () => void; upload?: () => void; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
 }) {
   const request = new AbortController();
   const [logs, setLogs] = createSignal<DashcamSources>();
@@ -107,6 +108,10 @@ export function SegmentPlayer(props: {
   const menu = () => [
     { label: props.t.analysis, checked: analysis(), onSelect: () => setAnalysis(!analysis()) },
     { label: preferenceLabels[props.locale].hud, checked: hud(), onSelect: () => setShowHud(!hud()) },
+    ...(props.upload ? [{
+      label: uploadLabels[props.locale].send,
+      onSelect: () => { video.pause(); props.upload?.(); },
+    }] : []),
   ];
   return (
     <Dialog open wide title={title()} closeLabel={props.t.close} onClose={props.close}

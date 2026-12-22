@@ -1405,6 +1405,168 @@
         }
       }
     },
+    "/api/v1/logs/upload": {
+      "post": {
+        "tags": [],
+        "operationId": "start_log_upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Transfer queued or existing submission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/upload/preview": {
+      "post": {
+        "tags": [],
+        "operationId": "preview_log_upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Eligible segments and target snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/upload/{job_id}": {
+      "get": {
+        "tags": [],
+        "operationId": "read_log_upload",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Progress and separate completion receipts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/upload/{job_id}/retry": {
+      "post": {
+        "tags": [],
+        "operationId": "retry_log_upload",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Retry unconfirmed segments at the original destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/mapbox/tokens": {
       "get": {
         "tags": [],
@@ -2952,6 +3114,101 @@
         "responses": {
           "204": {
             "description": "Upload overrides cleared"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/web-settings/upload/target": {
+      "get": {
+        "tags": [],
+        "operationId": "read_upload_target",
+        "responses": {
+          "200": {
+            "description": "Effective upload origin and settings revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTarget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "update_upload_target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Replace the override or clear it with a blank address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTarget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/web-settings/upload/test": {
+      "post": {
+        "tags": [],
+        "operationId": "test_upload_target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Health check and test session accepted"
           },
           "default": {
             "description": "Request failed",
@@ -6648,6 +6905,73 @@
           "incomplete"
         ]
       },
+      "UploadChange": {
+        "type": "object",
+        "required": [
+          "address",
+          "revision"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadDetails": {
+        "type": "object",
+        "required": [
+          "job",
+          "target",
+          "bytes",
+          "total_bytes",
+          "failed",
+          "retryable"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "completed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          },
+          "notified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "UploadPreference": {
         "type": "object",
         "required": [
@@ -6657,6 +6981,170 @@
           "stored": {
             "type": "boolean",
             "description": "A nonblank or malformed override exists under either stored key."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadPreview": {
+        "type": "object",
+        "required": [
+          "stamp",
+          "target",
+          "segments"
+        ],
+        "properties": {
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadSegmentInfo"
+            }
+          },
+          "stamp": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadRetry": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadSegmentInfo": {
+        "type": "object",
+        "required": [
+          "segment",
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segment": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadSelection": {
+        "type": "object",
+        "required": [
+          "include_all"
+        ],
+        "properties": {
+          "all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_all": {
+            "type": "boolean"
+          },
+          "recent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadStart": {
+        "type": "object",
+        "required": [
+          "key",
+          "selection",
+          "stamp"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/UploadSelection"
+          },
+          "stamp": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadTarget": {
+        "type": "object",
+        "required": [
+          "origin",
+          "default_origin",
+          "stored",
+          "managed",
+          "revision"
+        ],
+        "properties": {
+          "default_origin": {
+            "type": "string"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadTest": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

@@ -32,7 +32,7 @@ export function readJobs(value: unknown): JobSnapshot | null | undefined {
     ids.add(job.job_id);
     const status = jobStatuses.find(s => s === job.status);
     if (!status || !jobKinds.some(k => k === job.kind)) supported = false;
-    if (status && ((job.cancelable && status !== 'running')
+    if (status && ((job.cancelable && status !== 'running' && !(status === 'queued' && job.kind === 'log_upload'))
       || !validProgress(status, job.total, job.succeeded, job.failed))) return undefined;
   }
   return supported ? value as JobSnapshot : null;

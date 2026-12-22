@@ -4,9 +4,11 @@ import type { PreferencesSource } from '@carrot/device-entry';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { PlaybackPreferences, UploadPreference } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
-import { Button, Checkbox, Dialog, IconSettings, IconDownload, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
+import { Button, Checkbox, Dialog, IconSettings, IconDownload, IconSend, IconInsights, IconButton, IconBookmark, IconChevronDown, IconReset, IconSwap, Spinner } from '@carrot/ui';
 import { formatClock, formatDashcamTimeRange, formatScreenDuration, routeTitle } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { UploadDialog } from './upload/UploadDialog';
+import { uploadLabels } from './upload/labels';
 import { DownloadDialog } from './download/DownloadDialog';
 import { downloadLabels } from './download/labels';
 import { TripDialog } from './trip/TripDialog';
@@ -147,6 +149,12 @@ function Segments(props: View & { locale: Locale }) {
             <IconInsights class="cw-icon" />
           </IconButton>
         </Show>
+        <Show when={catalog.canUpload}>
+          <IconButton class="logs-selection__upload" size="sm" label={uploadLabels[props.locale].title}
+            aria-haspopup="dialog" disabled={!catalog.selectedCount()} onClick={() => catalog.openUpload()}>
+            <IconSend class="cw-icon" />
+          </IconButton>
+        </Show>
         <Show when={catalog.canDownload}>
           <IconButton class="logs-selection__download" size="sm" label={downloadLabels[props.locale].title}
             aria-haspopup="dialog" disabled={!catalog.selectedCount()} onClick={() => catalog.openDownload()}>
@@ -156,7 +164,7 @@ function Segments(props: View & { locale: Locale }) {
         <span data-order={catalog.order()}>
           <Button variant="ghost" size="sm" onClick={sort} title={props.t.sort(props.t[order()])}
             aria-label={props.t[catalog.order()] + ' · ' + props.t.sort(props.t[order()])}>
-            <IconSwap class="cw-icon cw-icon--sm" />{props.t[catalog.order()]}
+            <IconSwap class="cw-icon cw-icon--sm" /><span>{props.t[catalog.order()]}</span>
           </Button>
         </span>
       </div>
@@ -233,6 +241,12 @@ export function LogsView(props: {
   const upload = supportsFeature(props.features, 'read_upload_preference');
   const actions = () => (
     <div class="device-logs__actions">
+      <Show when={catalog.canUpload}>
+        <IconButton class="device-logs__recent" label={uploadLabels[props.locale].recent}
+          aria-haspopup="dialog" onClick={catalog.sendRecent}>
+          <IconSend class="cw-icon" />
+        </IconButton>
+      </Show>
       <span data-action="refresh">
         <IconButton label={t().refresh} onClick={catalog.refresh} disabled={catalog.loadingRoutes() || catalog.markingRecent()}>
           <IconReset class="cw-icon" />
@@ -265,7 +279,11 @@ export function LogsView(props: {
       }</Show>
       <Show keyed when={catalog.player()}>{item =>
         <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer}
+          upload={catalog.canUpload ? () => catalog.openUpload(item) : undefined}
           download={catalog.canDownload ? () => catalog.openDownload(item) : undefined} />
+      }</Show>
+      <Show keyed when={catalog.upload()}>{selection =>
+        <UploadDialog selection={selection} locale={props.locale} close={catalog.closeUpload} />
       }</Show>
       <Show keyed when={catalog.download()}>{selection =>
         <DownloadDialog selection={selection} locale={props.locale} close={catalog.closeDownload} />

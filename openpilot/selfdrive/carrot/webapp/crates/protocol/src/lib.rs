@@ -17,6 +17,7 @@ pub mod stock;
 pub mod stream;
 pub mod system;
 pub mod update;
+pub mod upload;
 pub mod vehicle;
 use serde::{Deserialize, Serialize};
 

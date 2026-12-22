@@ -14,6 +14,7 @@ import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
+import { verifyUpload } from './upload.mjs';
 import { verifyCamera } from './camera.mjs';
 import { verifyDriveTools } from './drive-tools.mjs';
 import { verifyDestination } from './destination.mjs';
@@ -108,6 +109,7 @@ async function withHost(mode, run, { directory = dir, relay = false } = {}) {
         body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
       });
       assert.equal(response.status, expected, mode + ' ' + method + ' ' + path + ' returned ' + response.status);
+      if (expected === 204) return;
       const result = await response.json();
       if (expected === 503) assert.equal(result.code, 'UNAVAILABLE');
       return result;
@@ -237,6 +239,8 @@ try {
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
   const dashcamDir = mkdtempSync(join(dir, 'dashcam-'));
   await verifyDashcam(prepareHost(dashcamDir), (mode, run) => withHost(mode, run, { directory: dashcamDir }));
+  const uploadDir = mkdtempSync(join(dir, 'upload-'));
+  await verifyUpload(prepareHost(uploadDir), (mode, run) => withHost(mode, run, { directory: uploadDir }));
   const cameraDir = mkdtempSync(join(dir, 'camera-'));
   await verifyCamera(prepareHost(cameraDir), (mode, run) => withHost(mode, run, { directory: cameraDir }));
   const driveDir = mkdtempSync(join(dir, 'drive-tools-'));

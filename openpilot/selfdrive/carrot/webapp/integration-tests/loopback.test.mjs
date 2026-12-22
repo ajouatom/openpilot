@@ -66,6 +66,8 @@ async function exercise(cwd, port, signal) {
     const detached = ['read_dashcam_routes', 'read_dashcam_segments', 'read_dashcam_recent', 'mark_dashcam_recent',
       'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
       'preview_dashcam_download', 'download_dashcam',
+      'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload',
+      'read_upload_target', 'update_upload_target', 'test_upload_target',
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',
       'read_destination', 'save_destination', 'search_destination', 'navigation_preview',

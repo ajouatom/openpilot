@@ -2,24 +2,16 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { DashcamDownloadPreview, DashcamFile } from '@carrot/protocol';
 import { Button, Checkbox, Dialog, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { fileSize } from '../file-size';
 import { labels } from '../labels';
 import { downloadLabels } from './labels';
-import { defaults, downloadUrl, individual, previewDownload, type DownloadSelection } from './session';
+import { defaults, downloadUrl, individual, previewDownload } from './session';
+import type { SegmentSelection } from '../snapshot';
 import './download.css';
 
 type Kind = DashcamFile['kind'];
 
-function fileSize(bytes: number, locale: Locale) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let unit = 0;
-  while (bytes >= 1024 && unit < units.length - 1) {
-    bytes /= 1024;
-    unit++;
-  }
-  return `${bytes.toLocaleString(locale, { maximumFractionDigits: 1 })} ${units[unit]}`;
-}
-
-export function DownloadDialog(props: { locale: Locale; selection: DownloadSelection; close: () => void }) {
+export function DownloadDialog(props: { locale: Locale; selection: SegmentSelection; close: () => void }) {
   const t = () => downloadLabels[props.locale];
   const logs = () => labels[props.locale];
   const [attempt, retry] = createSignal(0);

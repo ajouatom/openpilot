@@ -125,6 +125,72 @@ impl Transfer<File> {
         origin.check = Some(Box::new(check));
         Ok(transfer)
     }
+
+    /// A Content-Length consumer may never ask for EOF. Verify before handing
+    /// it the last byte. For an empty file, poll once with a nonempty buffer.
+    pub fn into_verified_reader(self) -> impl Read + Send + 'static {
+        VerifiedReader {
+            state: ReadState::Remaining(self.total),
+            transfer: self,
+        }
+    }
+}
+
+enum ReadState {
+    Remaining(u64),
+    Failed,
+    Complete,
+}
+
+struct VerifiedReader {
+    transfer: Transfer<File>,
+    state: ReadState,
+}
+
+impl Read for VerifiedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let remaining = match self.state {
+            ReadState::Remaining(n) => n,
+            ReadState::Failed => return Err(ErrorKind::InvalidData.into()),
+            ReadState::Complete => return Ok(0),
+        };
+        if remaining > 1 {
+            let limit = (remaining - 1).min(buf.len() as u64) as usize;
+            let n = self.transfer.input.read(&mut buf[..limit])?;
+            if n == 0 {
+                self.state = ReadState::Failed;
+                return Err(ErrorKind::UnexpectedEof.into());
+            }
+            self.state = ReadState::Remaining(remaining - n as u64);
+            return Ok(n);
+        }
+
+        // Keep the final byte out of the caller's buffer until both checks pass.
+        self.state = ReadState::Failed;
+        let mut last = [0; 1];
+        if remaining == 1 {
+            self.transfer.input.read_exact(&mut last)?;
+        }
+        loop {
+            match self.transfer.input.read(&mut [0; 1]) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+                Ok(0) => break,
+                Ok(_) => return Err(ErrorKind::InvalidData.into()),
+            }
+        }
+        self.transfer
+            .verify(|_| true)
+            .map_err(|_| ErrorKind::InvalidData)?;
+        self.state = ReadState::Complete;
+        if remaining == 1 {
+            buf[0] = last[0];
+        }
+        Ok(remaining as usize)
+    }
 }
 
 impl<R: Read> Transfer<R> {

@@ -1,5 +1,10 @@
 import { apiJson, HttpError, type DashcamRoute, type DashcamSegment } from '@carrot/protocol';
 
+// An all-selection stores exact exclusions. Transfers never fill gaps by time.
+export type SegmentSelection = {
+  route: string; revision: string; count: number; all: boolean; ids: readonly string[];
+};
+
 export type Order = 'asc' | 'desc';
 export type Page<T> = { revision: string; total: number; items: T[] };
 

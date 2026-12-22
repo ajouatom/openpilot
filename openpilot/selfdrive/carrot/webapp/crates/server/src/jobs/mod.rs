@@ -410,7 +410,8 @@ impl JobStore {
                 } else {
                     JobStatus::Running
                 },
-                cancelable: identity.is_none() && input.cancelable,
+                cancelable: input.cancelable
+                    && (identity.is_none() || input.kind == JobKind::LogUpload),
                 total: input.total,
                 succeeded: 0,
                 failed: 0,
@@ -462,6 +463,17 @@ impl JobStore {
             }
             entry.job.status = JobStatus::Running;
             entry.job.cancelable = entry.initially_cancelable;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn interrupt(&self, id: &str) -> Result<Job, JobError> {
+        self.update(id, |entry| {
+            if !entry.job.status.is_active() {
+                return Err(JobError::InvalidTransition);
+            }
+            entry.job.status = JobStatus::Interrupted;
+            entry.job.cancelable = false;
             Ok(())
         })
     }
@@ -541,7 +553,13 @@ impl JobStore {
             if !job.cancelable {
                 return Err(JobError::NotCancelable);
             }
-            job.status = JobStatus::CancelRequested;
+            // Before start_bound no worker owns the job. Cancel atomically with
+            // respect to admission, without waiting behind a long transfer.
+            job.status = if job.status == JobStatus::Queued {
+                JobStatus::Canceled
+            } else {
+                JobStatus::CancelRequested
+            };
             job.cancelable = false;
             Ok(())
         })

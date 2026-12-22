@@ -9,3 +9,4 @@ pub mod system;
 pub mod telemetry;
 #[cfg(unix)]
 mod update;
+mod upload;

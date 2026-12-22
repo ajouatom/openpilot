@@ -67,7 +67,7 @@ impl Dashcam {
     }
 
     // Queue for the catalog asynchronously. Never hold it across media conversion.
-    async fn lookup<T: Send + 'static>(
+    pub(crate) async fn lookup<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Catalog) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, ErrorCode> {

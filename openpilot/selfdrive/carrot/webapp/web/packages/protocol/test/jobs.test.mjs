@@ -10,6 +10,7 @@ const read = changes => readJobs({ jobs: [{ ...running, ...changes }] });
 test('history retains the server order and confirmed outcomes, including progress before completion', () => {
   assert.equal(readJobs(snapshot), snapshot);
   assert.deepEqual(readJobs({ jobs: [] }), { jobs: [] });
+  assert.ok(read({ kind: 'log_upload', status: 'queued', succeeded: 0, failed: 0, cancelable: true }));
   assert.ok(read({ succeeded: running.total, cancelable: false }));
   assert.ok(read({ status: 'interrupted', cancelable: false }));
   assert.ok(read({ total: 0xffff_ffff }));

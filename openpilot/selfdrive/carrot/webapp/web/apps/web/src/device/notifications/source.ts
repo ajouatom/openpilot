@@ -11,6 +11,8 @@ export function createJobInbox(features: () => Capabilities | undefined, stream:
   onGitFinished: () => void) {
   const supported = () => supportsFeature(features(), 'list_jobs');
   const canCancel = () => supportsFeature(features(), 'cancel_job');
+  const canReadUpload = () => supportsFeature(features(), 'read_log_upload');
+  const canRetryUpload = () => supportsFeature(features(), 'retry_log_upload');
   const canClear = () => supportsFeature(features(), 'clear_finished_jobs');
   const [snapshot, setSnapshot] = createSignal<JobSnapshot>();
   const [failed, setFailed] = createSignal(false);
@@ -122,7 +124,7 @@ export function createJobInbox(features: () => Capabilities | undefined, stream:
   }
 
   return {
-    supported, canCancel, canClear, entries, ids, unread, busy, failed, actionError,
+    supported, canCancel, canClear, canReadUpload, canRetryUpload, entries, ids, unread, busy, failed, actionError,
     loaded: () => !!snapshot(), refresh, change, read: receipts.read,
     mark: (job: Job) => receipts.mark([job]),
     markAll: () => receipts.mark(snapshot()?.jobs ?? []),

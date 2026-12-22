@@ -14,6 +14,11 @@ mod static_files;
 mod stream;
 mod system;
 mod update;
+mod upload;
+#[cfg(unix)]
+pub use crate::upload::UploadConfig;
+use crate::upload::Uploads;
+use upload::*;
 mod vision;
 use crate::camera::Camera;
 pub use crate::camera::ReportTarget;
@@ -98,6 +103,10 @@ async fn capabilities(
                         stringify!(update_preferences) | stringify!(reset_upload_preference)
                     ))
                     .is_some(),
+                UPLOAD_TARGET | UPLOAD_TEST => source.uploads.is_some(),
+                UPLOAD_PREVIEW | UPLOAD_START | UPLOAD_DETAIL | UPLOAD_RETRY => {
+                    source.uploads.as_ref().is_some_and(Uploads::can_send)
+                }
                 CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
                 DASHCAM_ROUTES
@@ -230,6 +239,8 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if matches!($path, UPLOAD_PREVIEW | UPLOAD_START) {
+                    route.layer(DefaultBodyLimit::max(64 * 1024))
                 } else if $path == NAVI_DIAGNOSTIC {
                     route.layer(DefaultBodyLimit::max(navi::DIAGNOSTIC_LIMIT))
                 } else if $path == DRIVE_STREAM {
@@ -252,6 +263,13 @@ routes!(
     post CAMERA_TEST => control_camera_test: Maintenance,
     post CAMERA_REPORT => create_camera_report: Maintenance,
     post CAMERA_SEND => send_camera_report: Maintenance,
+    get UPLOAD_TARGET => read_upload_target: Read,
+    patch UPLOAD_TARGET => update_upload_target: Maintenance,
+    post UPLOAD_TEST => test_upload_target: Maintenance,
+    post UPLOAD_PREVIEW => preview_log_upload: Maintenance,
+    post UPLOAD_START => start_log_upload: Maintenance,
+    get UPLOAD_DETAIL => read_log_upload: Read,
+    post UPLOAD_RETRY => retry_log_upload: Maintenance,
     get DASHCAM_ROUTES => read_dashcam_routes: Read,
     get DASHCAM_SEGMENTS => read_dashcam_segments: Read,
     get DASHCAM_SOURCES => read_dashcam_sources: Read,
@@ -368,6 +386,8 @@ pub struct HostSources {
     /// Optional host-owned Vision report destination.
     pub reports: Option<ReportTarget>,
     pub dashcam: Option<Dashcam>,
+    /// Explicit host opt-in. A recording catalog alone cannot send data.
+    pub uploads: Option<UploadConfig>,
     pub navi: Option<NaviHub>,
     pub system: Option<crate::system::SystemSource>,
     pub models: Option<carrot_platform::models::ModelFiles>,
@@ -427,6 +447,11 @@ pub fn router_with_maintenance(
         .filter(|_| source.policy_root(true).is_some())
         .and_then(AutomaticUpdates::new);
     source.guide = sources.guide.map(std::sync::Arc::new);
+    source.uploads = sources
+        .uploads
+        .zip(data_root.clone())
+        .filter(|_| sources.write_preferences && jobs.writable())
+        .map(|(config, root)| Uploads::new(config, root, jobs.clone(), sources.dashcam.clone()));
     (
         assemble(
             access,

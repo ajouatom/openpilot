@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { playbackFixture } from './recording-browser.mjs';
 import { checkDownloads, checkExcluded, servePreview } from './download-browser.mjs';
+import { checkUploads } from './upload-browser.mjs';
 import { checkTrip } from './trip-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
@@ -26,7 +27,8 @@ export async function checkDashcam(page, base) {
     const data = await (await route.fetch()).json();
     data.supported_features = ['capabilities', 'read_dashcam_routes', 'read_dashcam_segments',
       'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
-      'preview_dashcam_download', 'download_dashcam'];
+      'preview_dashcam_download', 'download_dashcam',
+      'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'];
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
@@ -105,6 +107,7 @@ export async function checkDashcam(page, base) {
     await checkDownloads(page, card, check, trip.route);
     if (width === 320 || width === 1280) await checkTrip(page, api, card, segments);
     if (width === 320 || width === 844 || width === 1280) await playback.test(tile(0));
+    await checkUploads(page, api, card, check, trip.route);
     if (width !== 320) return;
 
     const list = card.locator('.logs-segment-list');
