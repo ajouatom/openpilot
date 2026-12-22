@@ -45,6 +45,10 @@ function checkRequests(body: GitChange) {
   apiJson('post', '/api/v1/system/update/apply', { body, expectedStatus: 202 });
   // @ts-expect-error Binary endpoints cannot be read as JSON.
   apiJson('get', '/api/v1/device/guide/{page}', { path: { page: 1 } });
+  // @ts-expect-error A 204 preview alternative does not make the PNG a JSON operation.
+  apiJson('get', '/api/v1/navigation/map.png', { expectedStatus: 204 });
+  // @ts-expect-error A clear must explicitly send null.
+  apiJson('patch', '/api/v1/navigation/destination', { body: { expected: 'old' } });
   const page: Promise<Image> = guidePageBlob(1, new AbortController().signal);
   // @ts-expect-error JSON endpoints cannot be read as files.
   apiBlob('/api/v1/capabilities', {});

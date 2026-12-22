@@ -8,6 +8,7 @@ use std::path::Path;
 
 mod backup;
 mod brightness;
+mod destination;
 mod mapbox;
 mod navi;
 mod popular;
@@ -19,6 +20,7 @@ mod vehicle;
 mod writer;
 pub use backup::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind};
 pub use brightness::{BRIGHTNESS_KEY, Brightness};
+pub use destination::{Destination, DestinationSnapshot};
 pub use mapbox::{MapboxKey, MapboxStatus};
 pub use stock::StockControl;
 pub use storage::WriteError;

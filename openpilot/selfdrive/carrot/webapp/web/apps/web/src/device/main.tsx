@@ -13,6 +13,7 @@ import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { setThemeMode, themeMode } from '@/shared/theme';
 import { NotificationButton, Shell } from '@/shared/ui/shell';
 import { createLayout } from './drive/layout';
+import { DestinationView } from './destination';
 import { DriveView } from './drive/DriveView';
 import { createDeviceStream } from './stream';
 import { createJobInbox } from './notifications/source';
@@ -125,6 +126,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     return params.has('video') || params.get('filter') === 'dashcam' ? 'replay' : 'upload';
   });
   const playback = () => preferences.supported() && preferenceArea() === 'replay';
+  const destination = () => route().page === 'navigation';
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const updates = createUpdateSource(settings.capabilities);
@@ -241,11 +243,14 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <DriveView title={title()} locale={locale()} features={settings.capabilities()} source={preferences} layout={layout} stream={stream} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={driving() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
+            hideConnected={driving() || destination() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
+          </Show>
+          <Show when={destination()}>
+            <DestinationView locale={locale()} features={settings.capabilities()} />
           </Show>
           <Show when={mapbox() && settings.capabilities()}>{features =>
             <MapboxView locale={locale()} features={features()} />

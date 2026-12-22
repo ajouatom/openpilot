@@ -1,5 +1,7 @@
 mod batch;
 pub(super) use batch::*;
+mod destination;
+pub(super) use destination::*;
 mod edit;
 pub(super) use edit::*;
 mod intro;
@@ -51,6 +53,7 @@ enum Writer {
     Stock,
     Vehicle,
     Mapbox,
+    Destination,
     History,
 }
 
@@ -61,6 +64,7 @@ pub struct SettingsRoot {
     dir: PathBuf,
     prefix: String,
     writers: BTreeSet<Writer>,
+    navigation: Option<PathBuf>,
 }
 
 impl SettingsRoot {
@@ -69,7 +73,20 @@ impl SettingsRoot {
             dir,
             prefix,
             writers: BTreeSet::new(),
+            navigation: None,
         }
+    }
+
+    /// Attach the map producer's shared directory and its temporary Params.
+    /// A read-only host must not request rendering or issue external searches.
+    pub fn with_navigation(mut self, shared: PathBuf, writable: bool) -> Self {
+        self.navigation = Some(shared);
+        if writable {
+            self.writers.insert(Writer::Destination);
+        } else {
+            self.writers.remove(&Writer::Destination);
+        }
+        self
     }
 
     /// Allow changes to navigation credentials and explicit Directions checks.
@@ -183,6 +200,16 @@ impl SettingsSource {
         match path {
             INTRO_STATE => cfg!(unix) && self.root.is_some() && self.state_root.is_some(),
             INTRO_COMPLETE => self.writer(Writer::Intro).is_some(),
+            DESTINATION if operation == stringify!(read_destination) => {
+                cfg!(unix)
+                    && self
+                        .root
+                        .as_ref()
+                        .is_some_and(|root| root.navigation.is_some())
+            }
+            DESTINATION | DESTINATION_SEARCH | NAVIGATION_PREVIEW => {
+                self.writer(Writer::Destination).is_some()
+            }
             MAPBOX_TOKENS if operation == stringify!(read_mapbox) => {
                 cfg!(unix) && self.root.is_some()
             }
@@ -484,6 +511,18 @@ pub(super) async fn set_setting_favorite(
     return execute(id, move || source.favorite(patch)).await;
     #[cfg(not(unix))]
     unsupported(id, (source, patch))
+}
+
+#[cfg(any(unix, feature = "openapi"))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", schema(value_type = String, format = Binary))]
+struct Png(Vec<u8>);
+
+#[cfg(any(unix, feature = "openapi"))]
+impl IntoResponse for Png {
+    fn into_response(self) -> Response {
+        ([(axum::http::header::CONTENT_TYPE, "image/png")], self.0).into_response()
+    }
 }
 
 #[cfg(not(unix))]

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { labels } from '../apps/web/src/device/mapbox/labels.ts';
+import { labels as destinationLabels } from '../apps/web/src/device/destination/labels.ts';
 import { copy } from '../apps/web/src/device/settings/labels.ts';
 
 const target = '/system/diagnostics?focus=mapbox-token';
@@ -23,6 +24,7 @@ async function inspect(page, name) {
 export async function verifyMaps(page, api) {
   await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
   await page.setViewportSize({ width: 320, height: 680 });
+  await verifyDestinationConflict(page, api);
   await page.goto('/system');
   await page.locator('main a[href="/system/navigation"]').click();
   const pickers = page.locator('main [role=combobox]');
@@ -97,4 +99,27 @@ export async function verifyMaps(page, api) {
   assert.ok(!(await api(keys)).secret.configured);
   await page.locator('.cw-page-back[href="/system/diagnostics"]').click();
   await page.locator('main a[href="' + target + '"]:focus').waitFor();
+}
+
+// The page must re-read the new destination, never retry the stale clear.
+async function verifyDestinationConflict(page, api) {
+  const path = 'navigation/destination';
+  const put = (expected, place_name) => api(path, 'PATCH', {
+    expected, destination: { latitude: 37.55, longitude: 126.97, place_name },
+  });
+  const first = await put((await api(path)).revision, 'First stop');
+  await page.goto('/navigation?from=system');
+  const picker = page.locator('.destination-picker');
+  const cancel = picker.locator('.destination-cancel');
+  const text = destinationLabels.ko;
+  await picker.getByText('First stop').waitFor();
+  const latest = await put(first.revision, 'Updated stop');
+  await cancel.click();
+  await picker.getByText(text.conflict, { exact: true }).waitFor();
+  await picker.getByText('Updated stop').waitFor();
+  assert.deepEqual(await api(path), latest);
+  await inspect(page, 'destination-conflict');
+  await cancel.click();
+  await picker.getByText(text.cancelled, { exact: true }).waitFor();
+  assert.equal((await api(path)).destination, null);
 }

@@ -12,7 +12,8 @@ async fn main() -> std::io::Result<()> {
     let root = env::current_exe()?.with_file_name("fixture");
     let ledger = root.join("jobs");
     let mode = env::args().nth(1).unwrap_or_default();
-    let params = SettingsRoot::read_only(root.join("params"), "d".into());
+    let params = SettingsRoot::read_only(root.join("params"), "d".into())
+        .with_navigation(root.join("shm"), mode == "full");
     let params = match mode.as_str() {
         "seed" => {
             // Simulate the last process leaving a job in progress before a read-only visit.

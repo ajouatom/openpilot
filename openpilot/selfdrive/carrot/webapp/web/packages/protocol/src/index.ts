@@ -1,7 +1,7 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { apiJson, guidePageBlob, HttpError } from './http.ts';
+export { apiJson, guidePageBlob, navigationPreview, HttpError } from './http.ts';
 export { readJobs } from './jobs.ts';
 export { updatePreferences } from './preferences.ts';
 export { updateSetting } from './settings.ts';
@@ -55,6 +55,11 @@ export type GitResult = components['schemas']['GitResult'];
 export type GitPolicyPatch = components['schemas']['GitPolicyPatch'];
 export type GitPolicy = components['schemas']['GitPolicy'];
 export type RebootMode = components['schemas']['RebootMode'];
+export type Destination = components['schemas']['Destination'];
+export type DestinationPatch = components['schemas']['DestinationPatch'];
+export type DestinationState = components['schemas']['DestinationState'];
+export type DestinationResults = components['schemas']['DestinationResults'];
+export type SearchStatus = components['schemas']['SearchStatus'];
 export type MapboxKey = components['schemas']['MapboxKey'];
 export type MapboxStatus = components['schemas']['MapboxStatus'];
 export type MapboxKeys = components['schemas']['MapboxKeys'];

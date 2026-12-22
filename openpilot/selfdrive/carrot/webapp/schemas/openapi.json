@@ -800,6 +800,156 @@
         }
       }
     },
+    "/api/v1/navigation/destination": {
+      "get": {
+        "tags": [],
+        "operationId": "read_destination",
+        "responses": {
+          "200": {
+            "description": "Current drive destination and edit revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "save_destination",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Destination after read-back, not route confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/navigation/map.png": {
+      "get": {
+        "tags": [],
+        "operationId": "navigation_preview",
+        "responses": {
+          "200": {
+            "description": "Fresh navigation preview",
+            "headers": {
+              "X-Nav-Map-Status": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "ready"
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No usable frame",
+            "headers": {
+              "X-Nav-Map-Status": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "offroad, waiting, stale, route, position, instruction, tiles or slow"
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/navigation/search": {
+      "post": {
+        "tags": [],
+        "operationId": "search_destination",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Geocoding status and up to five matching places",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationResults"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/audit": {
       "get": {
         "tags": [],
@@ -2252,6 +2402,116 @@
           "different",
           "unavailable"
         ]
+      },
+      "Destination": {
+        "type": "object",
+        "required": [
+          "latitude",
+          "longitude",
+          "place_name"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double"
+          },
+          "place_name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationPatch": {
+        "type": "object",
+        "required": [
+          "expected",
+          "destination"
+        ],
+        "properties": {
+          "destination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Destination",
+                "description": "Explicit null clears the current destination and its waypoints."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationResults": {
+        "type": "object",
+        "required": [
+          "status",
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/SearchStatus"
+          }
+        }
+      },
+      "DestinationSearch": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DestinationState": {
+        "type": "object",
+        "required": [
+          "destination",
+          "revision",
+          "has_waypoints",
+          "invalid_destination",
+          "key_configured"
+        ],
+        "properties": {
+          "destination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Destination"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_waypoints": {
+            "type": "boolean"
+          },
+          "invalid_destination": {
+            "type": "boolean"
+          },
+          "key_configured": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          }
+        }
       },
       "DiagnosticState": {
         "type": "string",
@@ -3734,6 +3994,17 @@
             "type": "string"
           }
         }
+      },
+      "SearchStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "missing",
+          "rejected",
+          "rate_limited",
+          "offline",
+          "unavailable"
+        ]
       },
       "SettingCategory": {
         "type": "object",

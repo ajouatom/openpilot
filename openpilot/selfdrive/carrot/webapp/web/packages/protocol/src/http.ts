@@ -3,7 +3,7 @@ import type { components, paths } from './schema.ts';
 type Method = 'get' | 'post' | 'patch' | 'delete';
 type Json<T> = { content: { 'application/json': T } };
 type Success<T> = { responses: { 200: Json<T> } | { 202: Json<T> } };
-type NoContent = { responses: { 204: { content?: never } } };
+type NoContent = { responses: { 200?: never; 204: { content?: never } } };
 type ApiRoute<M extends Method> = {
   [P in keyof paths]: paths[P][M] extends Success<unknown> | NoContent ? P : never
 }[keyof paths];
@@ -159,10 +159,10 @@ export function apiJson(method: Method, route: keyof paths, options: RequestOpti
 type BinaryRoute = {
   [P in keyof paths]: paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
 }[keyof paths];
+const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };
 const downloads = {
-  '/api/v1/device/guide/{page}': {
-    mime: 'image/png', maxBytes: 4 * 1024 * 1024, signature: [137, 80, 78, 71, 13, 10, 26, 10],
-  },
+  '/api/v1/device/guide/{page}': { ...png, maxBytes: 4 * 1024 * 1024 },
+  '/api/v1/navigation/map.png': { ...png, maxBytes: 1024 * 1024 },
 } satisfies {
   [P in BinaryRoute]: { mime: keyof paths[P]['get']['responses'][200]['content']; maxBytes: number; signature: number[] }
 };
@@ -187,4 +187,17 @@ export async function readBlob(response: Response, mime: string | undefined, sig
 export async function guidePageBlob(page: number, signal: AbortSignal): Promise<Blob> {
   if (!Number.isInteger(page) || page < 1 || page > 255) throw new HttpError('invalid');
   return apiBlob('/api/v1/device/guide/{page}', { path: { page }, signal });
+}
+
+/** A pending preview is a normal reply. Never treat an error page as a map. */
+export function navigationPreview(signal: AbortSignal): Promise<{ status: string; image?: Blob }> {
+  const route = '/api/v1/navigation/map.png';
+  return exchange('get', endpoint(route), { signal }, async (response, mime, active) => {
+    const pending = response.status === 204;
+    await checkResponse(response, mime, pending ? 204 : 200, active);
+    const status = response.headers.get('x-nav-map-status');
+    if (!status || (status === 'ready') === pending) throw new HttpError('invalid', response.status);
+    if (pending) return { status };
+    return { status, image: await readBlob(response, mime, active, downloads[route]) };
+  });
 }

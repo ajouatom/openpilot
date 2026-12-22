@@ -2,7 +2,8 @@
 
 use carrot_platform::transfer::{Transfer, TransferError};
 use carrot_platform::{
-    BRIGHTNESS_KEY, Params, ReadError, UploadKey, VehicleContext, WebSettings, WriteError,
+    BRIGHTNESS_KEY, Destination, Params, ReadError, UploadKey, VehicleContext, WebSettings,
+    WriteError,
 };
 use rustix::fs::{FlockOperation, flock};
 use serde_json::{Map, Value, json};
@@ -156,6 +157,173 @@ fn navi_reads_cluster_mode_and_publishes_transient_requests() {
     }
     assert!(root.0.join(".lock").is_file());
     assert_eq!(fs::read_dir(&values).unwrap().count(), 3);
+}
+
+fn destination_root() -> (TempRoot, Params) {
+    let root = TempRoot::new();
+    fs::create_dir(root.0.join("d")).unwrap();
+    let params = Params::open(&root.0, "d").unwrap();
+    (root, params)
+}
+
+#[test]
+fn destination_is_session_only_and_conflicts_cover_the_entire_route() {
+    let (disk, params) = destination_root();
+    let (ram, memory) = destination_root();
+    let persistent = disk.0.join("d/NavDestination");
+    let waypoints = disk.0.join("d/NavDestinationWaypoints");
+    let temporary = ram.0.join("d/NavDestinationTemporary");
+    let read = || params.destination(&memory).unwrap();
+    let initial = read();
+    assert!(initial.destination.is_none() && !initial.has_waypoints);
+    assert!(!disk.0.join(".lock").exists() && !ram.0.join(".lock").exists());
+
+    fs::write(&persistent, r#"{"latitude":"37.5","longitude":127}"#).unwrap();
+    fs::write(&temporary, "").unwrap();
+    let fallback = read();
+    assert_eq!(
+        fallback.destination.unwrap().place_name,
+        "37.50000, 127.00000"
+    );
+    for name in ["null", "17", r#""   ""#] {
+        fs::write(
+            &temporary,
+            format!(r#"{{"latitude":34,"longitude":121,"place_name":{name}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            read().destination.unwrap().place_name,
+            "34.00000, 121.00000"
+        );
+    }
+    fs::write(
+        &temporary,
+        r#"{"latitude":34,"longitude":121,"place_name":"기존"}"#,
+    )
+    .unwrap();
+    let old = read();
+    assert_ne!(old.revision, fallback.revision);
+    assert_eq!(old.destination.as_ref().unwrap().place_name, "기존");
+    fs::write(&waypoints, "[[127,37]]").unwrap();
+    let route = read();
+    assert_ne!(route.revision, old.revision);
+    assert!(route.has_waypoints);
+    // Even a same-byte native replacement of the shadowed key is a new revision.
+    let stage = disk.0.join("native");
+    fs::copy(&persistent, &stage).unwrap();
+    fs::rename(stage, &persistent).unwrap();
+    for stale in [fallback.revision, old.revision, route.revision] {
+        assert_eq!(
+            params.write_destination(&memory, &stale, None),
+            Err(WriteError::Conflict)
+        );
+    }
+    let new = Destination {
+        latitude: -85.05112878,
+        longitude: 180.0,
+        place_name: "역".repeat(Destination::PLACE_NAME_LIMIT),
+    };
+    let saved = params
+        .write_destination(&memory, &read().revision, Some(new.clone()))
+        .unwrap();
+    assert_eq!(saved, read());
+    assert_eq!(saved.destination, Some(new));
+    assert!(!saved.has_waypoints);
+    assert!(fs::read(&persistent).unwrap().is_empty() && fs::read(&waypoints).unwrap().is_empty());
+    assert!(!disk.0.join("d/NavDestinationTemporary").exists());
+    assert_eq!(
+        fs::metadata(&temporary).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let cleared = params
+        .write_destination(&memory, &saved.revision, None)
+        .unwrap();
+    assert!(cleared.destination.is_none() && !temporary.exists());
+    assert_eq!(read(), cleared);
+}
+
+#[test]
+fn malformed_temporary_destination_masks_fallback_but_can_be_cleared() {
+    let (disk, params) = destination_root();
+    let (ram, memory) = destination_root();
+    let temporary = ram.0.join("d/NavDestinationTemporary");
+    fs::write(
+        disk.0.join("d/NavDestination"),
+        r#"{"latitude":37,"longitude":127}"#,
+    )
+    .unwrap();
+    for invalid in [
+        "bad",
+        "[]",
+        r#"{"latitude":86,"longitude":0}"#,
+        r#"{"latitude":"NaN","longitude":1}"#,
+    ] {
+        fs::write(&temporary, invalid).unwrap();
+        let state = params.destination(&memory).unwrap();
+        assert!(state.destination.is_none() && state.invalid_destination);
+    }
+    let revision = params.destination(&memory).unwrap().revision;
+    for (latitude, longitude, name) in [
+        (f64::NAN, 0.0, "x"),
+        (0.0, f64::INFINITY, "x"),
+        (85.1, 0.0, "x"),
+        (0.0, -181.0, "x"),
+        (0.0, 1.0, " "),
+        (0.0, 1.0, "a\nb"),
+        (0.0, 1.0, "External Navi"),
+        (0.0, 1.0, &"역".repeat(257)),
+    ] {
+        let invalid = Destination {
+            latitude,
+            longitude,
+            place_name: name.into(),
+        };
+        assert_eq!(
+            params.write_destination(&memory, &revision, Some(invalid)),
+            Err(WriteError::Forbidden)
+        );
+    }
+    let saved = params.write_destination(&memory, &revision, None).unwrap();
+    assert!(saved.destination.is_none() && !temporary.exists());
+}
+
+#[test]
+fn unsafe_destination_storage_and_late_publish_failure_preserve_existing_values() {
+    let (disk, params) = destination_root();
+    let (ram, memory) = destination_root();
+    let persistent = disk.0.join("d/NavDestination");
+    let waypoints = disk.0.join("d/NavDestinationWaypoints");
+    let temporary = ram.0.join("d/NavDestinationTemporary");
+    let raw = r#"{"latitude":37,"longitude":127}"#;
+    fs::write(&persistent, raw).unwrap();
+    let revision = params.destination(&memory).unwrap().revision;
+    symlink(&persistent, &temporary).unwrap();
+    assert_eq!(params.destination(&memory), Err(ReadError::InvalidPath));
+    assert_eq!(
+        params.write_destination(&memory, &revision, None),
+        Err(WriteError::Unavailable)
+    );
+    assert!(temporary.is_symlink());
+    fs::remove_file(&temporary).unwrap();
+    fs::write(&waypoints, vec![b'a'; 65537]).unwrap();
+    assert_eq!(params.destination(&memory), Err(ReadError::TooLarge));
+    fs::remove_file(&waypoints).unwrap();
+    // Staging at the RAM root still works, but the final rename into the
+    // now unlinked, pinned namespace must fail after both disk changes.
+    fs::remove_dir(ram.0.join("d")).unwrap();
+    let new = Destination {
+        latitude: 35.0,
+        longitude: 128.0,
+        place_name: "역".into(),
+    };
+    assert_eq!(
+        params.write_destination(&memory, &revision, Some(new)),
+        Err(WriteError::Unavailable)
+    );
+    assert_eq!(fs::read_to_string(persistent).unwrap(), raw);
+    assert!(!waypoints.exists());
+    assert_eq!(fs::read_dir(&disk.0).unwrap().count(), 2); // .lock and d
+    assert_eq!(fs::read_dir(&ram.0).unwrap().count(), 1); // .lock
 }
 
 #[test]

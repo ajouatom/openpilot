@@ -7,6 +7,70 @@ use carrot_protocol::mapbox::{MapboxPatch, MapboxValidation};
 
 #[cfg(unix)]
 mod directions;
+#[cfg(unix)]
+mod search;
+#[cfg(unix)]
+pub(super) use search::search;
+
+#[cfg(unix)]
+mod transport {
+    use std::time::Duration;
+    use ureq::{
+        Agent, Body, Error,
+        config::ConfigBuilder,
+        http::{Response, StatusCode},
+        typestate::AgentScope,
+    };
+
+    pub(super) fn config(user_agent: &'static str) -> ConfigBuilder<AgentScope> {
+        Agent::config_builder()
+            .user_agent(user_agent)
+            .https_only(true)
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(3)))
+            .timeout_global(Some(Duration::from_secs(8)))
+    }
+
+    pub(super) enum Failure {
+        Rejected,
+        RateLimited,
+        Offline,
+        Unavailable,
+    }
+
+    // Never propagate the request URL, error details or upstream error body.
+    impl From<Error> for Failure {
+        fn from(error: Error) -> Self {
+            match error {
+                Error::ConnectionFailed
+                | Error::HostNotFound
+                | Error::Timeout(_)
+                | Error::Io(_) => Self::Offline,
+                _ => Self::Unavailable,
+            }
+        }
+    }
+
+    pub(super) fn body(
+        response: Result<Response<Body>, Error>,
+        limit: u64,
+    ) -> Result<Vec<u8>, Failure> {
+        let mut response = response?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Failure::Rejected),
+            StatusCode::TOO_MANY_REQUESTS => return Err(Failure::RateLimited),
+            StatusCode::OK => {}
+            _ => return Err(Failure::Unavailable),
+        }
+        Ok(response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()?)
+    }
+}
 
 pub(in crate::http) const MAPBOX_TOKENS: &str = "/api/v1/mapbox/tokens";
 pub(in crate::http) const MAPBOX_VALIDATE: &str = "/api/v1/mapbox/validate";

@@ -7,6 +7,7 @@ import { DriveLayoutDialog, driveLayoutCopy } from '@/features/configure-drive-l
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveSurface } from '@/widgets/drive-workspace/presentation';
 import { DriveDock } from '@/widgets/drive-workspace/tools';
+import { DestinationView } from '../destination';
 import { PlaybackPreferences } from '../preferences';
 import { preferenceLabels } from '../preferences/labels';
 import type { DeviceStream } from '../stream';
@@ -40,7 +41,7 @@ export function DriveView(props: {
   }
   const road = createRoad(props.stream, () => canWatch() && shows('vision'));
   const navi = createNavi(() => canNavigate() && shows('navigation'));
-  const [panel, setPanel] = createSignal<'layout' | 'sound'>();
+  const [panel, setPanel] = createSignal<'layout' | 'sound' | 'destination'>();
   const close = () => setPanel(undefined);
   const [fullscreen, setFullscreen] = createSignal(false);
   createEffect(fullscreen, active => active ? registerDismissLayer(() => setFullscreen(false)) : undefined);
@@ -80,11 +81,11 @@ export function DriveView(props: {
               <IconLayout class="cw-icon cw-icon--sm" />
               <span class="drive-dock__text">{t().driveLayout}</span>
             </Button>
-            <a href="/navigation" class="cw-btn cw-btn--secondary cw-btn--sm drive-dock__btn drive-dock__btn--destination"
-              aria-label={copy().destination}>
+            <Button variant="secondary" size="sm" class="drive-dock__btn drive-dock__btn--destination"
+              aria-haspopup="dialog" aria-label={copy().destination} onClick={() => run(() => setPanel('destination'))}>
               <IconNavigation class="cw-icon cw-icon--sm" />
               <span class="drive-dock__text">{copy().destination}</span>
-            </a>
+            </Button>
             <Show when={source.supported()}>
               <Button variant="secondary" size="sm" class="drive-dock__btn"
                 aria-haspopup="dialog" aria-label={t().driveSound} onClick={() => run(() => setPanel('sound'))}>
@@ -102,6 +103,11 @@ export function DriveView(props: {
         status={<Show when={status()}><div class="app-prefs-group__actions" role="status">{status()}
           <Show when={failed()}><Button size="sm" onClick={source.refresh}>{prefs().retry}</Button></Show>
         </div></Show>} />
+      <Show when={panel() === 'destination'}>
+        <Dialog open wide title={copy().destination} closeLabel={prefs().close} onClose={close}>
+          <DestinationView locale={props.locale} features={props.features} />
+        </Dialog>
+      </Show>
       <Show when={panel() === 'sound'}>
         <Dialog open title={prefs().drive} closeLabel={prefs().close} onClose={close}>
           <PlaybackPreferences source={source} locale={props.locale} drive />

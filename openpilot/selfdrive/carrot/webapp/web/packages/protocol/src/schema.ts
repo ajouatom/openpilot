@@ -312,6 +312,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/navigation/destination": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_destination"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["save_destination"];
+        trace?: never;
+    };
+    "/api/v1/navigation/map.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["navigation_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/navigation/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["search_destination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/audit": {
         parameters: {
             query?: never;
@@ -844,6 +892,31 @@ export interface components {
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
+        Destination: {
+            /** Format: double */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            place_name: string;
+        };
+        DestinationPatch: {
+            destination: components["schemas"]["Destination"] | null;
+            expected: string;
+        };
+        DestinationResults: {
+            results: components["schemas"]["Destination"][];
+            status: components["schemas"]["SearchStatus"];
+        };
+        DestinationSearch: {
+            query: string;
+        };
+        DestinationState: {
+            destination: components["schemas"]["Destination"] | null;
+            has_waypoints: boolean;
+            invalid_destination: boolean;
+            key_configured: boolean;
+            revision: string;
+        };
         /** @enum {string} */
         DiagnosticState: "unavailable" | "stale" | "invalid" | "live";
         /** @enum {string} */
@@ -1243,6 +1316,8 @@ export interface components {
             index: number;
             name: string;
         };
+        /** @enum {string} */
+        SearchStatus: "ok" | "missing" | "rejected" | "rate_limited" | "offline" | "unavailable";
         SettingCategory: {
             groups: components["schemas"]["SettingGroup"][];
             id: string;
@@ -2312,6 +2387,141 @@ export interface operations {
                 };
             };
             /** @description Navigation unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    read_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current drive destination and edit revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DestinationState"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DestinationPatch"];
+            };
+        };
+        responses: {
+            /** @description Destination after read-back, not route confirmation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DestinationState"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    navigation_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fresh navigation preview */
+            200: {
+                headers: {
+                    /** @description ready */
+                    "X-Nav-Map-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": Blob;
+                };
+            };
+            /** @description No usable frame */
+            204: {
+                headers: {
+                    /** @description offroad, waiting, stale, route, position, instruction, tiles or slow */
+                    "X-Nav-Map-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    search_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DestinationSearch"];
+            };
+        };
+        responses: {
+            /** @description Geocoding status and up to five matching places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DestinationResults"];
+                };
+            };
+            /** @description Request failed */
             default: {
                 headers: {
                     [name: string]: unknown;

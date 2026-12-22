@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiJson, guidePageBlob, HttpError, updateSetting } from '@carrot/protocol';
+import { apiJson, guidePageBlob, navigationPreview, HttpError, updateSetting } from '@carrot/protocol';
 import { apiBlob } from '../src/http.ts';
 import { partial } from './consumer.ts';
 
@@ -47,6 +47,20 @@ test('typed routes encode one segment and separate bodyless operations from JSON
 
 const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 1);
 const imageHeaders = { 'Content-Type': 'image/png', 'Content-Length': String(png.length) };
+
+test('map preview distinguishes advisory status from a complete PNG', async t => {
+  const frame = (status, reason) => new Response(status === 200 ? png : null, {
+    status, headers: { ...imageHeaders, 'X-Nav-Map-Status': reason },
+  });
+  const replies = [frame(204, 'position'), frame(200, 'ready'), frame(200, 'stale'), frame(204, 'ready')];
+  intercept(t, () => replies.shift());
+  const { signal } = new AbortController();
+  assert.deepEqual(await navigationPreview(signal), { status: 'position' });
+  const next = await navigationPreview(signal);
+  assert.equal(next.status, 'ready');
+  assert.deepEqual(await next.image.bytes(), png);
+  while (replies.length) await assert.rejects(navigationPreview(signal), { kind: 'invalid' });
+});
 
 test('guide pages use the device transport and validate a split PNG prefix up to 4 MiB', async t => {
   const bytes = new Uint8Array(4 * 1024 * 1024);

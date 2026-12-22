@@ -1,7 +1,7 @@
+use super::transport::{self, Failure};
 use carrot_protocol::mapbox::MapboxCheck;
 use serde::Deserialize;
-use std::time::Duration;
-use ureq::{Agent, Error, config::ConfigBuilder, http::StatusCode, typestate::AgentScope};
+use ureq::Agent;
 
 // Use a fixed, short route. No location or destination from the device is sent.
 const DIRECTIONS: &str = concat!(
@@ -9,20 +9,10 @@ const DIRECTIONS: &str = concat!(
     "126.9780,37.5665;126.9790,37.5675"
 );
 const MAX_REPLY: u64 = 4096;
+const USER_AGENT: &str = "CarrotPilot Mapbox token check";
 
 pub(super) fn check(token: &str) -> MapboxCheck {
-    request(&config().build().into(), token)
-}
-
-fn config() -> ConfigBuilder<AgentScope> {
-    Agent::config_builder()
-        .user_agent("CarrotPilot Mapbox token check")
-        .https_only(true)
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(3)))
-        .timeout_global(Some(Duration::from_secs(8)))
+    request(&transport::config(USER_AGENT).build().into(), token)
 }
 
 #[derive(Deserialize)]
@@ -35,43 +25,22 @@ fn request(agent: &Agent, token: &str) -> MapboxCheck {
     if !token.starts_with("pk.") {
         return MapboxCheck::Invalid;
     }
-    let mut response = match agent
+    let response = agent
         .get(DIRECTIONS)
         .query("access_token", token)
         .query("overview", "false")
         .query("steps", "false")
         .query("geometries", "geojson")
-        .call()
-    {
-        Ok(response) => response,
-        Err(error) => return transport_error(error),
-    };
-    match response.status() {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return MapboxCheck::Rejected,
-        StatusCode::TOO_MANY_REQUESTS => return MapboxCheck::RateLimited,
-        StatusCode::OK => {}
-        _ => return MapboxCheck::Unavailable,
-    }
-    let bytes = match response
-        .body_mut()
-        .with_config()
-        .limit(MAX_REPLY)
-        .read_to_vec()
-    {
+        .call();
+    let bytes = match transport::body(response, MAX_REPLY) {
         Ok(bytes) => bytes,
-        Err(error) => return transport_error(error),
+        Err(Failure::Rejected) => return MapboxCheck::Rejected,
+        Err(Failure::RateLimited) => return MapboxCheck::RateLimited,
+        Err(Failure::Offline) => return MapboxCheck::Offline,
+        Err(Failure::Unavailable) => return MapboxCheck::Unavailable,
     };
     match serde_json::from_slice::<Reply>(&bytes) {
         Ok(reply) if reply.code.eq_ignore_ascii_case("ok") => MapboxCheck::Valid,
-        _ => MapboxCheck::Unavailable,
-    }
-}
-
-fn transport_error(error: Error) -> MapboxCheck {
-    match error {
-        Error::ConnectionFailed | Error::HostNotFound | Error::Timeout(_) | Error::Io(_) => {
-            MapboxCheck::Offline
-        }
         _ => MapboxCheck::Unavailable,
     }
 }
@@ -89,7 +58,7 @@ mod tests {
 
     fn fixture(status: u16, body: &str) -> Agent {
         let body = body.to_owned();
-        config()
+        transport::config(USER_AGENT)
             .middleware(move |request: Request<SendBody>, _: MiddlewareNext| {
                 // Terminate at the in-memory middleware, before DNS or any socket.
                 assert_eq!(request.method(), "GET");
@@ -131,6 +100,10 @@ mod tests {
             "x".repeat(MAX_REPLY as usize)
         );
         assert_eq!(request(&fixture(200, &oversized), PUBLIC), Unavailable);
-        assert_eq!(transport_error(Error::HostNotFound), Offline);
+        let offline = transport::config(USER_AGENT)
+            .middleware(|_: Request<SendBody>, _: MiddlewareNext| Err(ureq::Error::HostNotFound))
+            .build()
+            .into();
+        assert_eq!(request(&offline, PUBLIC), Offline);
     }
 }

@@ -8,6 +8,7 @@ mod car_capnp {
 }
 
 pub mod models;
+pub mod navigation;
 mod params;
 pub use params::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, VehicleSelection};
 mod state;
@@ -20,7 +21,7 @@ pub use params::{
     BRIGHTNESS_KEY, Brightness, MapboxKey, MapboxStatus, Params, SettingsBatch, SettingsWriter,
     VehicleContext, WriteError,
 };
-pub use params::{StockControl, TrainingGuide};
+pub use params::{Destination, DestinationSnapshot, StockControl, TrainingGuide};
 pub use state::{StateFile, StateFiles, lock_exclusive};
 pub use web_settings::{UploadKey, UploadUrl, WebSettings};
 

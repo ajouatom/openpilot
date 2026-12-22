@@ -115,21 +115,9 @@ pub(in crate::http) async fn get_stock_network(
     unsupported(id, source)
 }
 
-#[cfg(any(unix, feature = "openapi"))]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "openapi", schema(value_type = String, format = Binary))]
-struct GuidePng(Vec<u8>);
-
-#[cfg(any(unix, feature = "openapi"))]
-impl IntoResponse for GuidePng {
-    fn into_response(self) -> Response {
-        ([(axum::http::header::CONTENT_TYPE, "image/png")], self.0).into_response()
-    }
-}
-
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = GUIDE_PAGE,
     params(("page" = u8, Path, description = "One-based guide page")), responses(
-    (status = 200, description = "Original training page", body = inline(GuidePng), content_type = "image/png"),
+    (status = 200, description = "Original training page", body = inline(Png), content_type = "image/png"),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(in crate::http) async fn get_guide_page(
@@ -155,7 +143,7 @@ pub(in crate::http) async fn get_guide_page(
             let _ = tx.send(result);
         });
         match rx.await {
-            Ok(Ok(bytes)) => GuidePng(bytes).into_response(),
+            Ok(Ok(bytes)) => Png(bytes).into_response(),
             _ => request_error(id, ErrorCode::Unavailable),
         }
     }

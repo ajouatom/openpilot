@@ -63,7 +63,8 @@ async function exercise(cwd, port, signal) {
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
     // Standalone preflight has no device storage configured.
-    const detached = ['read_mapbox', 'save_mapbox', 'check_mapbox',
+    const detached = ['read_destination', 'save_destination', 'search_destination', 'navigation_preview',
+      'read_mapbox', 'save_mapbox', 'check_mapbox',
       'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
       'update_setting', 'update_setting_unit',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',

@@ -13,6 +13,7 @@ import { verifyBackup } from './backup.mjs';
 import { verifyRestore } from './restore.mjs';
 import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
+import { verifyDestination } from './destination.mjs';
 import { verifyMapbox } from './mapbox.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'carrot-host-'));
@@ -43,7 +44,7 @@ function boot() {
 function prepareHost(directory) {
   const fixture = join(directory, 'fixture');
   copyFileSync(process.argv[2], join(directory, 'trial_host'));
-  for (const path of ['jobs', 'params/d', 'data/state', 'training']) {
+  for (const path of ['jobs', 'params/d', 'shm/params/d', 'data/state', 'training']) {
     mkdirSync(join(fixture, path), { recursive: true });
   }
   copyFileSync(new URL('../../../assets/training/step0.png', import.meta.url), join(fixture, 'training/step0.png'));
@@ -231,6 +232,8 @@ try {
   await withHost('full', api => verifySettings(fixture, api), { directory });
   const introDir = mkdtempSync(join(dir, 'intro-'));
   await verifyIntro(prepareHost(introDir), run => withHost('full', run, { directory: introDir }), snapshot);
+  const destinationDir = mkdtempSync(join(dir, 'destination-'));
+  await verifyDestination(prepareHost(destinationDir), (mode, run) => withHost(mode, run, { directory: destinationDir }));
   const mapboxDir = mkdtempSync(join(dir, 'mapbox-'));
   const mapboxFixture = prepareHost(mapboxDir);
   await verifyMapbox(mapboxFixture, (mode, run) => withHost(mode, run, { directory: mapboxDir }));

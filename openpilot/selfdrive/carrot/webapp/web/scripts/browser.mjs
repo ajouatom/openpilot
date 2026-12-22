@@ -27,6 +27,7 @@ import { checkPreferences } from './preferences-browser.mjs';
 import { checkVision } from './vision-browser.mjs';
 import { checkModels } from './models-browser.mjs';
 import { checkBackup } from './backup-browser.mjs';
+import { checkDestination } from './destination-browser.mjs';
 import { checkDrive } from './drive-browser.mjs';
 import { checkIntro } from './intro-browser.mjs';
 import { copy as settingsCopy } from '../apps/web/src/device/settings/labels.ts';
@@ -424,6 +425,7 @@ try {
     await checkModels(page, base, checkAccessibility);
     await checkBackup(page, base, checkAccessibility);
     await checkVehicle(page, base, vehicle, checkAccessibility);
+    await checkDestination(page, base, checkAccessibility);
     await checkDrive(page, base, checkAccessibility);
     await checkIntro(page, base, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);
