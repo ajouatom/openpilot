@@ -25,7 +25,6 @@ impl ModelRenderer {
         c.speed = f64::from(input.car.get_v_ego());
         c.brake_hold = input.car.get_brake_hold_active();
         c.soft_hold = input.car.get_soft_hold_active();
-        c.cruise = input.car.get_carrot_cruise();
         c.long_active = input.selfdrive.get_enabled();
         c.x_state = input.longitudinal.get_x_state();
         c.traffic_state = input.longitudinal.get_traffic_state();

@@ -12,14 +12,8 @@ impl ModelRenderer {
         let x = f64::from(c.path_x);
         let y = f64::from(c.path_y) + 60.;
         let mut distance = false;
-        let label = if c.soft_hold != 0 || c.brake_hold || c.cruise != 0 {
-            Some(if c.brake_hold {
-                "AUTOHOLD"
-            } else if c.soft_hold != 0 {
-                "SOFTHOLD"
-            } else {
-                "CARROT"
-            })
+        let label = if c.soft_hold != 0 || c.brake_hold {
+            Some(if c.brake_hold { "AUTOHOLD" } else { "SOFTHOLD" })
         } else if c.long_active {
             match c.x_state {
                 3 | 5 => Some(if c.speed < 1. {

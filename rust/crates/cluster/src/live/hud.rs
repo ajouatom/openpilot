@@ -1,7 +1,7 @@
 use super::{projection::Data, Error, Input};
 use crate::models::{ClusterUiState, CruiseDisplayState, EnergyGaugeLabel, SteeringOutputKind};
 use num_traits::ToPrimitive;
-use openpilot_ui_core::presentation;
+use openpilot_ui_core::{cruise_display, presentation};
 
 #[derive(Default)]
 struct Steering {
@@ -73,6 +73,7 @@ impl Input {
         state.driving_mode = state
             .driving_mode
             .filter(|mode| (1..=4).contains(mode) && plan.alive && plan.valid);
+        state.carrot_cruise_color = self.carrot_cruise_color(car)?;
         state.cruise_override_kph = None;
         state.cruise_override_label = None;
         state.cruise_override_color_mode = 0;
@@ -111,6 +112,24 @@ impl Input {
             }
         }
         Ok(())
+    }
+    fn carrot_cruise_color(&self, car: Data<'_>) -> Result<Option<[u8; 4]>, Error> {
+        let live = |name| {
+            let topic = self.subscriber.state.topic(name)?;
+            Ok::<_, Error>(topic.alive && topic.valid)
+        };
+        let number = |name| car.field(name).uint().unwrap_or(0);
+        let status = live("carState")?.then(|| cruise_display::Car {
+            hold: car.flag("brakeHoldActive", false) || number("softHoldActive") != 0,
+            section: u8::try_from(number("parallaxAutoState")).unwrap_or(0),
+            carrot_cruise: number("carrotCruise") != 0,
+        });
+        let applied = live("carControl")?
+            && self
+                .data("carControl")?
+                .field("actuators")
+                .flag("parallaxActive", false);
+        Ok(cruise_display::carrot_cruise_color(status, applied))
     }
     fn steering(
         &self,
@@ -167,6 +186,61 @@ impl Input {
 mod tests {
     use super::*;
     use openpilot_cereal::log_capnp::event;
+
+    /// `test_usb_carrot_status_uses_live_controls_even_without_plan`.
+    #[test]
+    fn carrot_status_uses_live_controls_even_without_plan() {
+        use openpilot_messaging::state::Mirror;
+        let color = |section, cruise, soft_hold, applied, car_live, control_live| {
+            let mut input = Input::detached(0.).unwrap();
+            let mut car = capnp::message::Builder::new_default();
+            let mut state = car.init_root::<event::Builder>().init_car_state();
+            state.set_parallax_auto_state(section);
+            state.set_carrot_cruise(cruise);
+            state.set_soft_hold_active(soft_hold);
+            let mut control = capnp::message::Builder::new_default();
+            control
+                .init_root::<event::Builder>()
+                .init_car_control()
+                .init_actuators()
+                .set_parallax_active(applied);
+            let events = [car, control].map(|m| capnp::serialize::write_message_to_words(&m));
+            let entry = |name, event, (valid, alive)| Mirror {
+                name,
+                event: Some(event),
+                valid,
+                alive,
+                receive_time: 1.,
+                log_mono_time: 1,
+            };
+            input
+                .subscriber
+                .state
+                .mirror(&[
+                    entry("carState", &events[0], car_live),
+                    entry("carControl", &events[1], control_live),
+                ])
+                .unwrap();
+            let mut state = ClusterUiState::default();
+            input.hud(&mut state, 1.).unwrap();
+            state.carrot_cruise_color
+        };
+        let live = (true, true);
+        let (gray, green) = (Some([180, 180, 180, 230]), Some([0, 255, 0, 230]));
+        assert_eq!(color(6, 0, 0, true, live, live), gray);
+        for section in [1, 3, 4, 5] {
+            assert_eq!(color(section, 0, 0, true, live, live), green);
+            assert_eq!(color(section, 0, 0, false, live, live), gray);
+            for down in [(false, true), (true, false)] {
+                assert_eq!(color(section, 0, 0, true, live, down), gray);
+                assert_eq!(color(section, 0, 0, true, down, live), None);
+            }
+        }
+        assert_eq!(color(2, 1, 0, true, live, live), None);
+        assert_eq!(color(0, 1, 0, false, live, live), green);
+        assert_eq!(color(0, 1, 1, false, live, live), None);
+        assert_eq!(color(0, 0, 0, false, live, live), None);
+    }
 
     #[test]
     fn only_maneuvers_expire_at_one_second() {

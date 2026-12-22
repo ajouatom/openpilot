@@ -121,7 +121,7 @@ fn footer(
             fit_text(draw, text, [x + 2., y + dy, width], 15., -0.55, tint, false)?;
         }
     } else if !mode.is_empty() {
-        let size = if mode == "carrot" { 16. } else { 19. };
+        let size = if mode == "Carrot" { 16. } else { 19. };
         fit_text(
             draw,
             mode,
@@ -399,7 +399,8 @@ impl Hud {
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), AMBER)
         } else {
-            common::driving_mode(&self.context)?
+            let (text, tint) = common::driving_mode(&messages.state)?;
+            (self.context.tr(text), tint)
         };
         // Use the common status precedence and translations with the C4 palette.
         let tint = match tint.to_le_bytes() {

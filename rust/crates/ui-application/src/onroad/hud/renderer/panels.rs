@@ -197,8 +197,11 @@ impl Hud {
             slots::LAVENDER,
             [1.0, 4.0],
         )?;
+        let carrot = common::carrot_cruise_color(&sm.state)?.filter(|_| !self.debug_speed);
         let (mode, tint) = if self.debug_speed {
             ("safe".into(), color(255, 165, 0, 230))
+        } else if carrot.is_some() {
+            ("Carrot".into(), color(0, 0, 0, 166))
         } else {
             let (text, tint) = match messages::longitudinal_plan(&sm.state)?.get_my_driving_mode() {
                 1 => ("eco", color(0, 255, 0, 200)),
@@ -225,8 +228,8 @@ impl Hud {
                 draw,
                 &mode,
                 [x - 50.0, y + 173.0],
-                32.0,
-                common::WHITE,
+                if carrot.is_some() { 28.0 } else { 32.0 },
+                carrot.unwrap_or(common::WHITE),
                 [2.0, 4.0],
             )?;
             if messages::gps_location(&sm.state)?.get_has_fix() {
