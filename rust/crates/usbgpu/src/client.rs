@@ -10,7 +10,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{atomic::AtomicBool, Arc},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -21,8 +24,17 @@ pub struct Frame<'a> {
     pub transforms: [[f32; 9]; 2],
     pub inputs: &'a [f32],
 }
+/// Killed workers that have not exited yet: a blocked kernel USB call can
+/// outlive SIGKILL. No other worker may open the eGPU meanwhile.
+static RETIRING: AtomicUsize = AtomicUsize::new(0);
+/// How long the frame thread waits for a killed worker.
+const KILL_WAIT: Duration = Duration::from_millis(100);
+/// How long a healthy worker may take to release the eGPU after SIGTERM.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+
 pub struct Client {
-    child: Child,
+    /// None once stopped; a worker that will not exit is left to `egpu-reap`.
+    child: Option<Child>,
     responses: Responses,
     shared: tempfile::NamedTempFile,
     progress: Option<tempfile::NamedTempFile>,
@@ -201,8 +213,8 @@ impl Client {
         }
         let result = (|| {
             self.child
-                .stdin
                 .as_mut()
+                .and_then(|child| child.stdin.as_mut())
                 .ok_or(Error::Contract("missing worker input"))?
                 .write_all(b"z")?;
             self.responses.receive_reset(self.python, &self.cancelled)?;
@@ -246,6 +258,9 @@ impl Client {
             cancelled,
             ..
         } = launch;
+        if RETIRING.load(Ordering::Acquire) > 0 {
+            return Err(Error::Contract("previous eGPU worker is still exiting"));
+        }
         let shared = tempfile::NamedTempFile::new()?;
         let progress = tempfile::NamedTempFile::new().ok();
         if let Some(progress) = &progress {
@@ -271,7 +286,7 @@ impl Client {
                     .take()
                     .ok_or(Error::Contract("missing worker output"))?,
             ),
-            child,
+            child: Some(child),
             shared,
             progress,
             info: Info::default(),
@@ -280,7 +295,8 @@ impl Client {
             output: Vec::new(),
             values: Vec::new(),
             first: true,
-            failed: false,
+            // Until it is loaded there is nothing to release: kill at once.
+            failed: true,
             cancelled,
             python,
         };
@@ -312,6 +328,7 @@ impl Client {
         client.output = vec![0; info.output_count * 4];
         client.values = vec![0.0; info.output_count];
         client.info = info;
+        client.failed = false;
         Ok(client)
     }
     pub fn run(&mut self, frame: Frame<'_>) -> Result<&[f32], Error> {
@@ -338,7 +355,12 @@ impl Client {
         }
     }
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
     }
     pub fn raw_output(&self) -> &[u8] {
         &self.output
@@ -353,27 +375,49 @@ impl Client {
                 self.progress
                     .as_ref()
                     .map_or(Path::new(""), |file| file.path()),
-                self.child.id(),
+                self.child.as_ref().map_or(0, Child::id),
                 Path::new("/proc"),
             ),
         }
     }
     fn stop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        self.stop_when(|child| matches!(child.try_wait(), Ok(Some(_))));
+    }
+    fn stop_when(&mut self, exited: impl Fn(&mut Child) -> bool) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        if exited(&mut child) {
             return;
         }
-        if let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
-            let _ = kill_process(pid, Signal::TERM);
-        }
+        // A failed worker has no GPU state worth releasing: the internal model
+        // must not wait for its cleanup (carrot fec410988).
+        let wait = if self.failed {
+            let _ = child.kill();
+            KILL_WAIT
+        } else {
+            if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+                let _ = kill_process(pid, Signal::TERM);
+            }
+            STOP_WAIT
+        };
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(2) {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
+        while started.elapsed() < wait {
+            if exited(&mut child) {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        RETIRING.fetch_add(1, Ordering::AcqRel);
+        // If this thread cannot start, the count stays up and the eGPU stays off.
+        let _ = thread::Builder::new()
+            .name("egpu-reap".into())
+            .spawn(move || {
+                if child.wait().is_ok() {
+                    RETIRING.fetch_sub(1, Ordering::AcqRel);
+                }
+            });
     }
 }
 impl Drop for Client {
@@ -411,5 +455,118 @@ mod worker_choice_tests {
         // Rust worker stays in use.
         fs::remove_dir(installed.join("runtime-0123456789abcdef")).unwrap();
         assert!(python_worker(&worker, &model).is_none());
+    }
+}
+
+/// carrot's `test_egpu_failure_containment.py` with real worker processes.
+#[cfg(test)]
+mod stall_tests {
+    use super::*;
+
+    const CAMERA: [u32; 2] = [1344, 760];
+
+    /// A worker that answers its first frame after `first` and then runs
+    /// `then` for every later one.
+    fn worker(first: &str, then: &str) -> Client {
+        let input = |name: &str, shape| Input {
+            name: name.into(),
+            shape,
+        };
+        let info = Info::new(
+            Metadata {
+                model_sha256: String::new(),
+                checkpoint: "test".into(),
+                inputs: vec![
+                    input("desire", vec![8]),
+                    input("traffic_convention", vec![1, 2]),
+                    input("action_t", vec![1, 2]),
+                ],
+                output_count: 1,
+                output_slices: [("outputs".into(), [Some(0), Some(1), None])].into(),
+            },
+            CAMERA,
+        )
+        .unwrap();
+        // $1 model, $2 shared file.
+        let script = format!(
+            r#"truncate -s {} "$2"; printf '%s\n' "$INFO"
+            dd bs=1 count=1 >/dev/null 2>&1; {first}; echo 1
+            while [ -n "$(dd bs=1 count=1 2>/dev/null)" ]; do {then}; done"#,
+            info.size
+        );
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", &script, "sh"])
+            .env("INFO", serde_json::to_string(&info).unwrap());
+        Client::load_command(command, Path::new("model"), CAMERA).unwrap()
+    }
+
+    fn run(client: &mut Client) -> (Result<f32, Error>, Duration) {
+        let plane = vec![0; client.info.frame_size];
+        let started = Instant::now();
+        let result = client
+            .run(Frame {
+                main: &plane,
+                extra: &plane,
+                transforms: [[0.; 9]; 2],
+                inputs: &[0.; 12],
+            })
+            .map(|values| values[0]);
+        (result, started.elapsed())
+    }
+
+    /// One test: RETIRING is shared by every worker of the process.
+    #[test]
+    fn a_failed_worker_gives_the_frame_thread_back_quickly() {
+        // The first inference keeps its own, longer budget.
+        let mut client = worker("sleep 0.4", "echo 1");
+        assert_eq!(run(&mut client).0.unwrap(), 0.);
+        assert_eq!(run(&mut client).0.unwrap(), 0.);
+        assert!(client.alive());
+        drop(client);
+
+        for (case, then, error) in [
+            // A hang in a native call: SIGTERM does nothing.
+            ("hang", "trap '' TERM; exec sleep 30", "timed out"),
+            ("late", "sleep 0.5; echo 1", "timed out"),
+            ("partial", "printf 1; exec sleep 30", "timed out"),
+            ("death", "exit 3", "exited"),
+        ] {
+            let mut client = worker(":", then);
+            run(&mut client).0.unwrap();
+            let (result, took) = run(&mut client);
+            eprintln!("eGPU worker {case}: {:.0} ms", took.as_secs_f64() * 1e3);
+            assert!(result.unwrap_err().to_string().contains(error), "{case}");
+            assert!(took < Duration::from_millis(900), "{case}: {took:?}");
+            assert!(!client.alive(), "{case}");
+            // Dropping it must not wait again.
+            let started = Instant::now();
+            drop(client);
+            assert!(started.elapsed() < Duration::from_millis(500), "{case}");
+        }
+        assert_eq!(RETIRING.load(Ordering::Acquire), 0);
+
+        // The kernel does not let the killed worker go.
+        let mut client = worker(":", "exec sleep 30");
+        run(&mut client).0.unwrap();
+        client.failed = true;
+        let started = Instant::now();
+        client.stop_when(|_| false);
+        let took = started.elapsed();
+        eprintln!("eGPU worker stuck: {:.0} ms", took.as_secs_f64() * 1e3);
+        assert!(took >= KILL_WAIT && took < Duration::from_millis(900));
+        drop(client);
+        let started = Instant::now();
+        while RETIRING.load(Ordering::Acquire) > 0 {
+            assert!(started.elapsed() < Duration::from_secs(5), "never reaped");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        // Nobody else opens the eGPU until it is gone.
+        RETIRING.fetch_add(1, Ordering::AcqRel);
+        let refused = Client::load_command(Command::new("true"), Path::new("model"), CAMERA);
+        RETIRING.fetch_sub(1, Ordering::AcqRel);
+        let error = refused.err().expect("refused").to_string();
+        assert!(crate::model_delivery::failure::gpu_worker_busy(&error));
     }
 }

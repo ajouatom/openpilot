@@ -8,6 +8,10 @@ use std::{
 };
 
 const MAP_PIXELS: usize = 256 * 256;
+/// The first run initializes queues and kernels.
+const FIRST_INFERENCE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Three 20 Hz frames (carrot fec410988 INFERENCE_TIMEOUT).
+pub(super) const INFERENCE_TIMEOUT: Duration = Duration::from_millis(150);
 
 // Only the parent writes inputs. Keep both sides of the map up to date even
 // when the artifact orders navigation before other control inputs.
@@ -120,8 +124,8 @@ impl Client {
         write_input(self.shared.as_file(), &self.input_prefix, cached, &frame)?;
         self.map_dirty = false;
         self.child
-            .stdin
             .as_mut()
+            .and_then(|child| child.stdin.as_mut())
             .ok_or(Error::Contract("missing worker input"))?
             // carrot's worker knows only 'r': its fused graph advances history
             // and returns a full policy on catch-up frames too.
@@ -131,7 +135,11 @@ impl Client {
                 b"r"
             })?;
         let response = self.responses.receive(
-            Duration::from_secs(if self.first { 20 } else { 1 }),
+            if self.first {
+                FIRST_INFERENCE_TIMEOUT
+            } else {
+                INFERENCE_TIMEOUT
+            },
             &self.cancelled,
         )?;
         // '0': no new output this cycle (Rust worker: prepare only; carrot's

@@ -157,9 +157,14 @@ impl UsbModel {
                     .filter(|_| !matches!(error, openpilot_usbgpu::Error::Cancelled))
                 {
                     use openpilot_usbgpu::model_delivery::{failure, smoke};
-                    if let Err(record_error) = smoke::wall_time()
-                        .and_then(|time| failure::record_error(path, &error, "inference", time))
-                    {
+                    if let Err(record_error) = smoke::wall_time().and_then(|time| {
+                        failure::record_inference(
+                            path,
+                            &error,
+                            time,
+                            crate::recovery_task::background_scheduling,
+                        )
+                    }) {
                         eprintln!("could not persist eGPU failure: {record_error}");
                     }
                 }

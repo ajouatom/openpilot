@@ -21,17 +21,23 @@ pub enum State {
 pub struct Budget {
     pub attempts: usize,
     pub stopped: bool,
+    /// Loads another ignition should not simply repeat. A late internal frame
+    /// may be chance and counts one; an unusable model counts all of them.
+    #[serde(default)]
+    pub bad_loads: usize,
 }
 impl Budget {
+    pub const SPENT: Self = Self {
+        attempts: DELAYS.len(),
+        stopped: true,
+        bad_loads: DELAYS.len(),
+    };
     /// Damaged persisted state must never create another retry budget.
     pub fn parse(bytes: &[u8]) -> Self {
         serde_json::from_slice::<Self>(bytes)
             .ok()
             .filter(|v| v.attempts <= DELAYS.len())
-            .unwrap_or(Self {
-                attempts: DELAYS.len(),
-                stopped: true,
-            })
+            .unwrap_or(Self::SPENT)
     }
 }
 pub struct Policy {
@@ -55,8 +61,11 @@ impl Policy {
             last_publication: None,
         }
     }
+    /// carrot loads the eGPU at every modeld start (egpu_recovery.py is armed
+    /// after it): an exhausted budget only ends the recoveries of this boot.
+    /// Here the load runs while driving, so a bad one is not repeated forever.
     pub fn startup(&mut self) {
-        if self.budget.stopped || self.budget.attempts >= DELAYS.len() {
+        if self.budget.bad_loads >= DELAYS.len() {
             self.stop("attempts_exhausted");
         } else {
             self.first_start = true;
@@ -115,6 +124,9 @@ impl Policy {
         if !good {
             self.healthy_since = None;
             if task {
+                if self.state != State::Stopped {
+                    self.budget.bad_loads += 1;
+                }
                 self.stop("internal_delayed");
                 return true;
             }
@@ -148,12 +160,16 @@ impl Policy {
         self.state = State::Recovering;
         true
     }
-    pub fn completed(&mut self, now: f64, retryable: bool) {
+    pub fn completed(&mut self, now: f64, retryable: bool, unusable: bool) {
+        if unusable {
+            self.budget.bad_loads = DELAYS.len();
+        }
         if self.state == State::Stopped {
             return;
         }
-        if self.budget.attempts >= DELAYS.len() || !retryable {
-            self.stop(if self.budget.attempts >= DELAYS.len() {
+        let exhausted = self.budget.stopped || self.budget.attempts >= DELAYS.len();
+        if exhausted || !retryable {
+            self.stop(if exhausted {
                 "attempts_exhausted"
             } else {
                 "probe_failed"
@@ -162,5 +178,81 @@ impl Policy {
             self.state = State::Waiting;
             self.next_attempt = now + DELAYS[self.budget.attempts];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Internal output on time for 3 s, then the start of a load.
+    fn begin(policy: &mut Policy, now: &mut f64) -> bool {
+        for _ in 0..70 {
+            *now += 0.05;
+            policy.observe(*now, true, 0.02, false, false);
+        }
+        policy.begin(*now, true, false)
+    }
+
+    #[test]
+    fn a_late_frame_stops_the_egpu_until_the_next_ignition_not_the_next_boot() {
+        let mut now = 100.;
+        let mut policy = Policy::new(Budget::default());
+        policy.startup();
+        assert!(begin(&mut policy, &mut now));
+        assert!(policy.observe(now + 0.5, true, 0.02, false, true));
+        assert_eq!(policy.state, State::Stopped);
+        assert!(policy.budget.stopped);
+        assert!(!begin(&mut policy, &mut now), "not again in this drive");
+
+        // The next ignition starts modeld again with the saved budget.
+        let mut policy = Policy::new(policy.budget);
+        policy.startup();
+        assert!(begin(&mut policy, &mut now));
+        // A failure then is final: the recoveries of this boot are spent.
+        let mut failed_load = Policy::new(policy.budget);
+        failed_load.startup();
+        assert!(begin(&mut failed_load, &mut now));
+        failed_load.completed(now, true, false);
+        assert_eq!(failed_load.state, State::Stopped);
+        policy.failed(now, true, false, true);
+        assert_eq!(policy.state, State::Stopped);
+    }
+
+    #[test]
+    fn a_load_that_only_fails_again_is_not_repeated_every_ignition() {
+        let ignition = |budget: Budget| {
+            // Through the saved file, as between two modeld processes.
+            let mut policy = Policy::new(Budget::parse(&serde_json::to_vec(&budget).unwrap()));
+            policy.startup();
+            policy
+        };
+        let mut now = 100.;
+        let mut unusable = ignition(Budget::default());
+        assert!(begin(&mut unusable, &mut now));
+        unusable.completed(now, false, true);
+        assert_eq!(ignition(unusable.budget).state, State::Stopped);
+
+        // Late frames: three loads per boot, however often the car starts.
+        let mut budget = Budget::default();
+        let mut loads = 0;
+        for _ in 0..10 {
+            let mut policy = ignition(budget);
+            if begin(&mut policy, &mut now) {
+                loads += 1;
+                policy.observe(now + 0.5, true, 0.02, false, true);
+                policy.observe(now + 1., true, 0.02, false, true);
+            }
+            budget = policy.budget;
+        }
+        assert_eq!(loads, 3);
+
+        // The older file has no count; a damaged one allows no load.
+        assert_eq!(
+            Budget::parse(br#"{"attempts":3,"stopped":true}"#).bad_loads,
+            0
+        );
+        assert_eq!(ignition(Budget::SPENT).state, State::Stopped);
+        assert_eq!(Budget::parse(b"{").bad_loads, 3);
     }
 }

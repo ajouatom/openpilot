@@ -1,8 +1,8 @@
 //! Bounded source recovery orchestration. Only the prepared worker is handed over.
 use crate::{
     recovery_policy::{Budget, Policy, State, MAX_INTERNAL_WORK, TASK_SECONDS},
-    recovery_prepare::Preparation,
-    recovery_task::{Health, Task},
+    recovery_prepare::{Preparation, UNUSABLE},
+    recovery_task::{follow_frame_thread, Health, Task},
     usb_model::UsbModel,
     Error,
 };
@@ -37,17 +37,10 @@ impl Recovery {
         let saved = match fs::read(budget) {
             Ok(bytes) => Budget::parse(&bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Budget::default(),
-            Err(_) => Budget {
-                attempts: 3,
-                stopped: true,
-            },
+            Err(_) => Budget::SPENT,
         };
         let identity = &preparation.identity;
-        let runtime_sha256 = identity["runtime"]["sha256"]
-            .as_str()
-            .or_else(|| identity["runtime_archive_sha256"].as_str())
-            .unwrap_or("")
-            .to_owned();
+        let runtime_sha256 = preparation.runtime_sha256().to_owned();
         let generic =
             identity["format"] == "comma-generic-onnx" || identity["kind"] == "native-generic-hcq";
         Ok(Self {
@@ -146,8 +139,11 @@ impl Recovery {
                     .unwrap_or_else(|| "worker ended without handover".into());
                 self.task = None;
                 self.event("retry_failed", &detail);
-                self.policy
-                    .completed(now, retryable_preparation(&detail, &self.runtime_sha256));
+                self.policy.completed(
+                    now,
+                    retryable_preparation(&detail, &self.runtime_sha256),
+                    detail.starts_with(UNUSABLE),
+                );
                 self.save()?;
             } else if task.cancelled.load(Ordering::Acquire) {
                 self.policy.state = if self.policy.budget.stopped {
@@ -165,6 +161,11 @@ impl Recovery {
                 }
                 if let Some(model) = (may_join && present).then(|| task.claim()).flatten() {
                     self.task = None;
+                    // carrot's worker inherits modeld's priority when it loads;
+                    // this one was loaded in the background. A frame has 0.15 s.
+                    if let Some(Err(error)) = model.client.pid().map(follow_frame_thread) {
+                        eprintln!("eGPU worker keeps its background priority: {error}");
+                    }
                     self.policy.state = State::Idle;
                     self.event("retry_selected", "prepared worker handed to modeld");
                     self.publish(now, true)?;
@@ -250,6 +251,7 @@ pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
         || detail == "eGPU ready wait expired"
         || failure::gpu_worker_busy(detail)
         || failure::gpu_bootloader_timeout(detail, "load")
+        || failure::gpu_mapping_timeout(detail, "load")
         || pcie
 }
 /// JetlinkJoinDriving: the peer may also join while driving straight and

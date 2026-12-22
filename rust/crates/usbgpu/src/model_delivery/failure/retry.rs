@@ -1,5 +1,8 @@
 //! A previous boot's recoverable failure permits revalidation, never a receipt.
-use super::{gpu_bootloader_timeout, gpu_transport_failure, gpu_unreachable, gpu_usb_link_failure};
+use super::{
+    gpu_bootloader_timeout, gpu_mapping_timeout, gpu_restart_failure, gpu_transport_failure,
+    gpu_unreachable, gpu_usb_link_failure,
+};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -29,6 +32,7 @@ pub fn retry_rejection(root: &Path, digest: &str, current_boot: &str) -> bool {
     // defect before b88eed0c7; lift those quarantines on the next boot too.
     if gpu_transport_failure(detail)
         || gpu_bootloader_timeout(detail, phase)
+        || gpu_mapping_timeout(detail, phase)
         || gpu_unreachable(detail)
     {
         return true;
@@ -44,14 +48,12 @@ pub fn retry_rejection(root: &Path, digest: &str, current_boot: &str) -> bool {
         .ok()
         .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
     if manifest.as_ref().is_some_and(|v| {
+        let runtime = v["runtime"]["sha256"]
+            .as_str()
+            .or_else(|| v["runtime_archive_sha256"].as_str())
+            .unwrap_or("");
         v["pickle"]["sha256"] == digest
-            && gpu_usb_link_failure(
-                detail,
-                v["runtime"]["sha256"]
-                    .as_str()
-                    .or_else(|| v["runtime_archive_sha256"].as_str())
-                    .unwrap_or(""),
-            )
+            && (gpu_usb_link_failure(detail, runtime) || gpu_restart_failure(detail, runtime))
     }) {
         return true;
     }

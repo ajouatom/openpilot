@@ -301,8 +301,8 @@ pub fn diagnostic(error: &Error) -> String {
             milliseconds,
             last: Some(last),
             expected,
-        } if operation == "BL not ready" => format!(
-            "TimeoutError: BL not ready. Timed out after {milliseconds} ms, condition not met: {last} != {expected}"
+        } if operation == "BL not ready" || operation.ends_with("flush_tlb timeout") => format!(
+            "TimeoutError: {operation}. Timed out after {milliseconds} ms, condition not met: {last} != {expected}"
         ),
         Error::Contract("invalid precompiled model output") => {
             "ValueError: invalid precompiled model output".to_owned()

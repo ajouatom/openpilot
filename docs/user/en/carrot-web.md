@@ -247,6 +247,9 @@ needs engine preparation. The eGPU downloads the official precompiled PKL withou
 recompiling the driving model itself. At ignition the drive starts at once on the internal model
 while the eGPU model loads in the background (yellow `eGPU` badge). Once it is ready, the eGPU
 takes over when the car is stopped or the driver steers, and openpilot is not in control (green badge).
+If an eGPU result takes longer than 0.15 seconds or the connection drops, the internal model drives right away.
+If a temporary problem ended the reloads for this drive, the eGPU model is loaded once more at the next ignition.
+After three loads that delayed the internal model, or when the model does not fit the connected GPU, it stays off until the comma reboots.
 
 A Jetlink App (Android tablet or phone) takes the choice at its next connection, without a reboot.
 The comma sends the choice while parked (ignition off) or with the ignition on in **P, stopped and not
