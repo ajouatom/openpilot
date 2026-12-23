@@ -17,11 +17,11 @@ pub(super) fn impact(memory: &Params, params: &Params) -> Option<ImpactNotice> {
     Some(ImpactNotice { token, rebooting: params.flag("ImpactDashcamReboot"), blocked: false })
 }
 
-/// `b1_badge.py` `status`
-pub(super) fn bridge(enrolled: &Path, status: &Path, now: f64) -> Option<BridgeLink> {
+/// `b1_badge.py` `status`. `now`는 파일을 읽은 뒤에 잰다.
+pub(super) fn bridge(enrolled: &Path, status: &Path, now: impl Fn() -> f64) -> Option<BridgeLink> {
     enrolled.is_file().then(|| {
         read_json(status, BRIDGE_MAX_BYTES)
-            .filter(|record| age(record, "time", now).is_some_and(|age| age < BRIDGE_MAX_AGE))
+            .filter(|record| age(record, "time", now()).is_some_and(|age| age < BRIDGE_MAX_AGE))
             .and_then(|record| bridge_link(text(&record, "state")))
             .unwrap_or(BridgeLink::Offline)
     })
@@ -78,7 +78,7 @@ mod tests {
     fn a_silent_bridge_is_offline() {
         let folder = Folder::new("bridge");
         let (enrolled, status) = (folder.0.join("enrolled"), folder.0.join("status"));
-        let read = |now| bridge(&enrolled, &status, now);
+        let read = |now| bridge(&enrolled, &status, || now);
         fs::write(&status, r#"{"time":10.0,"state":"ready"}"#).unwrap();
         assert_eq!(read(10.0), None, "등록하지 않았다");
         fs::write(&enrolled, "").unwrap();

@@ -70,6 +70,11 @@ impl Panel {
         self.screen.release().map_err(|error| Failure::Display.because(error))
     }
 
+    pub fn forget_camera(&mut self) -> Result<(), Failure> {
+        self.camera = gles::Video::None;
+        self.screen.forget_camera().map_err(|error| Failure::Gpu.because(error))
+    }
+
     pub fn paint(&mut self, scene: &Scene, fonts: &Fonts, video: Video<'_>) -> Result<(), Failure> {
         match video {
             Video::New(stream, frame) => {

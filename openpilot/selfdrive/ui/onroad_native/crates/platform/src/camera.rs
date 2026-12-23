@@ -22,7 +22,7 @@ pub struct CameraBuffer<'a> {
 pub struct BufferKey {
     /// 어느 카메라인지
     pub stream: u32,
-    /// 카메라에 새로 이어질 때마다 달라지는 번호
+    /// 카메라에 새로 이어질 때마다 달라지는 번호. 연결을 새로 만들어도 앞의 것과 겹치지 않아야 한다
     pub session: u32,
     pub index: usize,
 }

@@ -14,6 +14,8 @@ pub struct Settings {
     pub show_tpms: i32,
     /// 0 끔 · 1 속도 · 2 속도와 거리 · 3 멈춘 물체까지
     pub show_radar_info: i32,
+    /// C4: 0 영상과 도로 표시 · 1 영상만 · 2 도로 표시만 · 3 둘 다 없음
+    pub show_model_view: i32,
     pub show_debug_ui: bool,
     pub show_tire_trajectory: bool,
     /// OBD 장치를 골라 둠
@@ -29,6 +31,7 @@ impl Default for Settings {
             show_date_time: 1,
             show_tpms: 1,
             show_radar_info: 0,
+            show_model_view: 0,
             show_debug_ui: true,
             show_tire_trajectory: false,
             obd_paired: false,

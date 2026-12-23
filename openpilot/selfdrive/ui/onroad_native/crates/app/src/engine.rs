@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use components::{Action, Eye, Frame, Layers, Press, Screen};
+use model::UiSnapshot;
 use platform::color::{self, Correction};
 use platform::touch::Phase;
 use raster::Assets;
@@ -25,6 +26,8 @@ const IDLE: Duration = Duration::from_millis(20);
 
 pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
     let library = Library::open(options)?;
+    // 막은 신호는 자식에게도 이어진다. 화면 보정 값을 묻는 명령이 끝난 뒤, 다른 스레드를 만들기 전이어야 한다.
+    ingest::block_stop_signals();
     let mut feed: Option<Feed> = None;
     let mut display: Option<Display<'_>> = None;
     let mut holding = false;
@@ -40,10 +43,15 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                     holding = false;
                 }
                 desk.resting();
-                // 다시 그릴 때 낡은 값에서 시작하지 않도록 메시지는 계속 받는다.
-                match &mut feed {
-                    Some(feed) => drop(feed.follow()),
-                    None => std::thread::sleep(IDLE),
+                let Some(feed) = &mut feed else {
+                    std::thread::sleep(IDLE);
+                    continue;
+                };
+                // 그리지 않아도 값은 이어서 셈한다. 멈추면 그사이 끝난 주행의 값이 다음 주행의 것으로 보인다.
+                feed.follow();
+                let snapshot = feed.snapshot();
+                if let Some(display) = &mut display {
+                    display.rest(snapshot)?;
                 }
             }
             Wanted::Draw(fd) => {
@@ -117,12 +125,24 @@ impl<'a> Display<'a> {
         })
     }
 
-    /// 화면을 돌려주고 카메라 연결도 놓는다.
+    /// 화면을 돌려준다. 카메라 연결은 [`rest`](Self::rest)가 주행이 끝난 것을 보고 놓는다.
     fn release(&mut self) -> Result<(), Failure> {
         self.screen.forget_touch();
-        self.eyes = None;
+        if let Some(eyes) = &mut self.eyes {
+            eyes.close();
+        }
         self.last = None;
         self.output.release()
+    }
+
+    /// 쉬는 동안의 한 바퀴.
+    fn rest(&mut self, now: &UiSnapshot) -> Result<(), Failure> {
+        self.screen.rest(now);
+        // 연결할 때마다 msgq 의 구독 자리를 하나씩 쓰므로 주행 중에는 두고 다시 쓴다.
+        if !now.drive.started && self.eyes.take().is_some() {
+            self.output.forget_camera()?;
+        }
+        Ok(())
     }
 
     /// 한 장을 그린다. 화면에 나갔으면 참이다.

@@ -2,7 +2,7 @@ use capnp::Result;
 use model::{AlertStatus, Line};
 
 use super::model::read_line;
-use super::read_text;
+use super::{finite, read_text};
 use crate::car_capnp::car_control::h_u_d_control::VisualAlert;
 use crate::log_capnp::{
     controls_state, lateral_plan, live_parameters_data, longitudinal_plan, selfdrive_state,
@@ -10,8 +10,8 @@ use crate::log_capnp::{
 
 #[derive(Debug, Default)]
 pub(crate) struct ControlsState {
-    pub curvature: f32,
-    pub desired_curvature: f32,
+    pub curvature: Option<f32>,
+    pub desired_curvature: Option<f32>,
     /// 차가 따로 알리지 않을 때 쓰는 설정속도
     pub v_cruise: f32,
     pub active_lane_line: bool,
@@ -21,9 +21,9 @@ pub(crate) struct ControlsState {
 impl ControlsState {
     pub fn read(&mut self, m: controls_state::Reader) -> Result<()> {
         use controls_state::lateral_control_state::Which;
-        self.curvature = m.get_curvature();
-        self.desired_curvature = m.get_desired_curvature();
-        self.v_cruise = m.get_deprecated().get_v_cruise();
+        self.curvature = finite(m.get_curvature());
+        self.desired_curvature = finite(m.get_desired_curvature());
+        self.v_cruise = finite(m.get_deprecated().get_v_cruise()).unwrap_or_default();
         self.active_lane_line = m.get_active_lane_line();
         self.angle_control = matches!(m.get_lateral_control_state().which()?, Which::AngleState(_));
         Ok(())
@@ -86,8 +86,8 @@ impl LongitudinalPlan {
     pub fn read(&mut self, m: longitudinal_plan::Reader) {
         self.x_state = m.get_x_state();
         self.traffic_state = m.get_traffic_state();
-        self.cruise_target = m.get_cruise_target();
-        self.desired_distance = m.get_desired_distance();
+        self.cruise_target = finite(m.get_cruise_target()).unwrap_or_default();
+        self.desired_distance = finite(m.get_desired_distance()).unwrap_or_default();
         self.driving_mode = m.get_my_driving_mode();
         self.signal_suspended = m.get_signal_detection_suspended();
         self.assist_action = m.get_signal_assist_action();
@@ -108,12 +108,12 @@ impl LateralPlan {
 #[derive(Debug, Default)]
 pub(crate) struct LiveParameters {
     pub roll: f32,
-    pub steer_ratio: f32,
+    pub steer_ratio: Option<f32>,
 }
 
 impl LiveParameters {
     pub fn read(&mut self, m: live_parameters_data::Reader) {
-        self.roll = m.get_roll();
-        self.steer_ratio = m.get_steer_ratio();
+        self.roll = finite(m.get_roll()).unwrap_or_default();
+        self.steer_ratio = finite(m.get_steer_ratio());
     }
 }

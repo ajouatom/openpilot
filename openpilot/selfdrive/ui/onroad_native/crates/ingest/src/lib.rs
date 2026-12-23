@@ -14,6 +14,8 @@ mod derive;
 mod inputs;
 mod link;
 mod service;
+#[cfg(feature = "native")]
+mod signals;
 mod state;
 
 #[cfg(feature = "native")]
@@ -25,6 +27,8 @@ pub use clock::now;
 pub use decode::DecodeError;
 pub use inputs::{FileValues, Inputs, SignalLight};
 pub use service::Service;
+#[cfg(feature = "native")]
+pub use signals::block_stop_signals;
 pub use state::SnapshotBuilder;
 
 macro_rules! schema {

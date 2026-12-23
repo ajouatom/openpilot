@@ -2,6 +2,7 @@ use arrayvec::ArrayVec;
 use capnp::{Result, struct_list};
 use model::Sides;
 
+use super::finite;
 use crate::car_capnp::radar_data::{self, radar_point::RadarSource};
 use crate::log_capnp::radar_state::{self, lead_data};
 
@@ -10,23 +11,24 @@ pub(crate) struct LeadCar {
     pub present: bool,
     pub distance: f32,
     pub lateral: f32,
-    pub relative_speed: f32,
-    pub speed: f32,
-    pub lateral_speed: f32,
+    pub relative_speed: Option<f32>,
+    pub speed: Option<f32>,
+    pub lateral_speed: Option<f32>,
     pub radar: bool,
 }
 
 impl LeadCar {
-    fn read(m: lead_data::Reader) -> Self {
-        Self {
+    /// 어디 있는지 모르면 없는 차다.
+    fn read(m: lead_data::Reader) -> Option<Self> {
+        Some(Self {
             present: m.get_status(),
-            distance: m.get_d_rel(),
-            lateral: m.get_y_rel(),
-            relative_speed: m.get_v_rel(),
-            speed: m.get_v_lead_k(),
-            lateral_speed: m.get_v_lat(),
+            distance: finite(m.get_d_rel())?,
+            lateral: finite(m.get_y_rel())?,
+            relative_speed: finite(m.get_v_rel()),
+            speed: finite(m.get_v_lead_k()),
+            lateral_speed: finite(m.get_v_lat()),
             radar: m.get_radar(),
-        }
+        })
     }
 }
 
@@ -42,9 +44,10 @@ pub(crate) struct Radar {
 
 impl Radar {
     pub fn read(&mut self, m: radar_state::Reader) -> Result<()> {
-        self.lead_one = LeadCar::read(m.get_lead_one()?);
-        self.lead_two = LeadCar::read(m.get_lead_two()?);
-        self.beside = Sides::new(LeadCar::read(m.get_lead_left()?), LeadCar::read(m.get_lead_right()?));
+        let lead = |m| LeadCar::read(m).unwrap_or_default();
+        self.lead_one = lead(m.get_lead_one()?);
+        self.lead_two = lead(m.get_lead_two()?);
+        self.beside = Sides::new(lead(m.get_lead_left()?), lead(m.get_lead_right()?));
         self.around.clear();
         for group in [m.get_leads_left()?, m.get_leads_right()?, m.get_leads_center()?] {
             self.push_group(group);
@@ -54,7 +57,7 @@ impl Radar {
 
     fn push_group(&mut self, group: struct_list::Reader<lead_data::Owned>) {
         let room = self.around.remaining_capacity();
-        self.around.extend(group.iter().take(room).map(LeadCar::read));
+        self.around.extend(group.iter().filter_map(LeadCar::read).take(room));
     }
 }
 
@@ -93,13 +96,15 @@ impl LiveTracks {
             || errors.get_radar_unavailable_temporary();
         let points = m.get_display_points()?;
         self.count = points.len();
-        self.points.extend(points.iter().take(self.points.capacity()).map(|p| TrackPoint {
-            id: p.get_track_id(),
-            distance: p.get_d_rel(),
-            lateral: p.get_y_rel(),
-            speed: p.get_v_lead(),
-            lateral_speed: p.get_yv_rel(),
-            measured_front: p.get_measured() && p.get_radar_source() == Ok(RadarSource::FrontRadar),
+        self.points.extend(points.iter().take(self.points.capacity()).filter_map(|p| {
+            Some(TrackPoint {
+                id: p.get_track_id(),
+                distance: finite(p.get_d_rel())?,
+                lateral: finite(p.get_y_rel())?,
+                speed: finite(p.get_v_lead())?,
+                lateral_speed: finite(p.get_yv_rel())?,
+                measured_front: p.get_measured() && p.get_radar_source() == Ok(RadarSource::FrontRadar),
+            })
         }));
         Ok(())
     }

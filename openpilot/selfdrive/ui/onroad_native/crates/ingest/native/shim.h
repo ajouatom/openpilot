@@ -45,4 +45,7 @@ bool ingest_camera_receive(IngestCamera *camera, int timeout_ms, IngestCameraFra
 
 IngestNow ingest_now();
 
+// 부른 스레드만 막는다.
+void ingest_block_stop_signals();
+
 }

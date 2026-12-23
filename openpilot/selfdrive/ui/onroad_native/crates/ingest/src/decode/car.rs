@@ -1,6 +1,7 @@
 use capnp::Result;
 use model::Sides;
 
+use super::finite;
 use crate::car_capnp::{car_control, car_output, car_params, car_state};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,17 +47,17 @@ pub(crate) struct CarState {
     pub blindspot_vision: Sides<bool>,
     pub lane_kinds: [i32; 2],
     /// 앞 왼쪽 · 앞 오른쪽 · 뒤 왼쪽 · 뒤 오른쪽
-    pub tires: [f32; 4],
+    pub tires: [Option<f32>; 4],
 }
 
 impl CarState {
     pub fn read(&mut self, m: car_state::Reader) -> Result<()> {
-        self.v_ego = m.get_v_ego();
-        self.v_ego_cluster = m.get_v_ego_cluster();
-        self.v_cruise_cluster = m.get_v_cruise_cluster();
+        self.v_ego = finite(m.get_v_ego()).unwrap_or_default();
+        self.v_ego_cluster = finite(m.get_v_ego_cluster()).unwrap_or_default();
+        self.v_cruise_cluster = finite(m.get_v_cruise_cluster()).unwrap_or_default();
         self.gear = m.get_gear_shifter().map_or(Gear::Unknown, gear);
         self.gear_step = m.get_gear_step();
-        self.steering_angle_deg = m.get_steering_angle_deg();
+        self.steering_angle_deg = finite(m.get_steering_angle_deg()).unwrap_or_default();
         self.steering_pressed = m.get_steering_pressed();
         self.gas_pressed = m.get_gas_pressed();
         self.brake_pressed = m.get_brake_pressed();
@@ -74,7 +75,7 @@ impl CarState {
         self.blindspot_vision = Sides::new(m.get_left_blindspot_onnx(), m.get_right_blindspot_onnx());
         self.lane_kinds = [m.get_left_lane_line().into(), m.get_right_lane_line().into()];
         let tires = m.get_tpms()?;
-        self.tires = [tires.get_fl(), tires.get_fr(), tires.get_rl(), tires.get_rr()];
+        self.tires = [tires.get_fl(), tires.get_fr(), tires.get_rl(), tires.get_rr()].map(finite);
         Ok(())
     }
 }
@@ -126,7 +127,7 @@ pub(crate) struct CarOutput {
 impl CarOutput {
     pub fn read(&mut self, m: car_output::Reader) -> Result<()> {
         let output = m.get_actuators_output()?;
-        self.torque = output.get_torque();
+        self.torque = finite(output.get_torque()).unwrap_or_default();
         self.stop_object_sent = output.get_stop_object_active();
         Ok(())
     }
@@ -139,6 +140,6 @@ pub(crate) struct CarParams {
 
 impl CarParams {
     pub fn read(&mut self, m: car_params::Reader) {
-        self.max_lateral_accel = m.get_max_lateral_accel();
+        self.max_lateral_accel = finite(m.get_max_lateral_accel()).unwrap_or_default();
     }
 }

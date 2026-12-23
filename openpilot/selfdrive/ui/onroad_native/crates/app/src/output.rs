@@ -65,6 +65,14 @@ impl Output {
         }
     }
 
+    /// 끊긴 카메라의 버퍼를 놓는다. 다음 장면은 새 연결에서 온 것이어야 한다.
+    pub fn forget_camera(&mut self) -> Result<(), Failure> {
+        match self {
+            Self::Memory(_) => Ok(()),
+            Self::Panel(panel) => panel.forget_camera(),
+        }
+    }
+
     pub fn paint(&mut self, scene: &Scene, fonts: &Fonts, video: Video<'_>) -> Result<(), Failure> {
         match self {
             Self::Memory(memory) => memory.paint(scene, fonts, video),

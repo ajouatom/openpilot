@@ -97,9 +97,12 @@ impl Eyes {
         let before = self.shown.filter(|shown| *shown != wanted).and(other);
         (self.shown, before.and_then(|camera| camera.receive(Duration::ZERO)))
     }
-}
 
-impl Eyes {
+    /// 화면을 놓는다. 연결은 두고 깔린 영상만 잊는다. 다시 그릴 때는 새로 온 장면부터 깐다.
+    pub fn close(&mut self) {
+        self.shown = None;
+    }
+
     /// [`look`](Self::look)의 결과를 그리는 쪽에 넘기는 모양으로.
     pub fn video(shown: Option<Eye>, frame: Option<CameraFrame<'_>>) -> Video<'_> {
         match (shown, frame) {

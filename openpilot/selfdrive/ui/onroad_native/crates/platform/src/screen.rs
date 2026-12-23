@@ -123,6 +123,14 @@ impl Screen {
         self.camera.show(buffer)
     }
 
+    /// 카메라 버퍼로 만들어 둔 것을 모두 버린다. 붙들고 있으면 camerad 가 끝나도 버퍼의 메모리가 돌아가지 않는다.
+    /// 전에 준 [`Self::camera_texture`]는 더 쓸 수 없다.
+    pub fn forget_camera(&mut self) -> Result<(), Error> {
+        // 텍스처도 마지막 버퍼를 물고 있어 통째로 바꾼다.
+        self.camera = self.window.camera_texture()?;
+        Ok(())
+    }
+
     /// 화면을 쥔다. raylib 이 멈춘 뒤에 부른다. 첫 그림을 내보낼 때까지 raylib 의 그림이 남아 있다.
     pub fn acquire(&mut self) -> Result<(), Error> {
         if self.saved.is_none() {

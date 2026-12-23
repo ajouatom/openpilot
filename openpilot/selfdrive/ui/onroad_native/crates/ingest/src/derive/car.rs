@@ -4,7 +4,7 @@ use arrayvec::ArrayString;
 use model::{Car, CarrotCruiseState, ControlState, Drive, DrivingMode, Lateral, Plan, Sides, TirePressure};
 
 use super::Frame;
-use crate::decode::{CarState, Gear};
+use crate::decode::{CarState, Gear, finite};
 use crate::service::Service as S;
 
 const KPH: f32 = 3.6;
@@ -16,12 +16,14 @@ pub(crate) fn drive(out: &mut Drive, frame: &Frame) {
     let (msg, started) = (frame.msg, frame.session.started);
     out.started = started;
     out.ignition = msg.ignition.on;
-    out.engaged = started && msg.selfdrive.enabled;
+    // 앞 주행의 마지막 상태가 켜짐이었어도 새 주행까지 이어지지 않는다.
+    let heard = frame.this_drive(S::SelfdriveState);
+    out.engaged = started && heard && msg.selfdrive.enabled;
     out.state = if started { frame.session.state } else { ControlState::Disengaged };
     out.engageable = msg.selfdrive.engageable;
     out.experimental_mode = msg.selfdrive.experimental_mode;
     // openpilot 이 한 번도 나타나지 않았으면 조향하고 있다고 하지 않는다.
-    out.lat_active = msg.control.lat_active && frame.this_drive(S::SelfdriveState);
+    out.lat_active = msg.control.lat_active && heard;
     out.long_active = msg.control.long_active;
     out.x_state = msg.plan.x_state;
 }
@@ -46,12 +48,12 @@ pub(crate) fn update(out: &mut Car, frame: &Frame) {
     out.driving_mode = driving_mode(plan.driving_mode);
     // selfdrived 가 설정(LongitudinalPersonality)을 그대로 실어 보내므로 파일을 따로 읽지 않는다.
     out.gap = frame.link.seen(S::SelfdriveState).then(|| frame.msg.selfdrive.personality as u8 + 1);
-    out.tires = tires(car.tires).filter(|_| frame.link.seen(S::CarState));
+    out.tires = tires(car.tires);
 }
 
 fn shown_speed(car: &CarState, cluster: bool) -> f32 {
     let speed = if cluster { car.v_ego_cluster } else { car.v_ego };
-    (speed * KPH).max(0.0)
+    finite(speed * KPH).unwrap_or_default().max(0.0)
 }
 
 /// `onroad/hud_renderer.py` `_update_state`. 켜 둔 설정속도가 없으면 없다.
@@ -111,25 +113,24 @@ fn carrot_cruise(frame: &Frame) -> CarrotCruiseState {
     }
 }
 
-fn tires(raw: [f32; 4]) -> Option<TirePressure> {
-    let [front_left, front_right, rear_left, rear_right] = raw;
-    raw.iter().all(|v| v.is_finite()).then_some(TirePressure {
-        front: Sides::new(front_left, front_right),
-        rear: Sides::new(rear_left, rear_right),
+/// 하나라도 모르면 모두 비운다.
+fn tires([front_left, front_right, rear_left, rear_right]: [Option<f32>; 4]) -> Option<TirePressure> {
+    Some(TirePressure {
+        front: Sides::new(front_left?, front_right?),
+        rear: Sides::new(rear_left?, rear_right?),
     })
 }
 
 /// `mici/onroad/torque_bar.py` · `mici/onroad/confidence_ball.py` 가 읽는 값
 pub(crate) fn lateral(frame: &Frame) -> Lateral {
-    let (msg, link) = (frame.msg, frame.link);
-    let controls = link.seen(S::ControlsState).then_some(&msg.controls);
+    let msg = frame.msg;
     Lateral {
         angle_control: msg.controls.angle_control,
         torque: msg.output.torque,
-        curvature: controls.map(|c| c.curvature),
-        desired_curvature: controls.map(|c| c.desired_curvature),
+        curvature: msg.controls.curvature,
+        desired_curvature: msg.controls.desired_curvature,
         roll: msg.live_parameters.roll,
-        steer_ratio: link.seen(S::LiveParameters).then_some(msg.live_parameters.steer_ratio),
+        steer_ratio: msg.live_parameters.steer_ratio,
         brake_disengage: msg.model.brake_disengage,
         steer_override: msg.model.steer_override,
     }

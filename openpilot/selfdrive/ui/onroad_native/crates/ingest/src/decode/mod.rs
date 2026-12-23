@@ -146,8 +146,16 @@ fn read_text(into: &mut String, text: capnp::text::Reader) {
     }
 }
 
+/// NaN 이나 무한대는 읽지 못한 값으로 친다. 받은 실수는 모두 이것을 거치므로 그 뒤로는 유한한 수만 있다.
+pub(crate) fn finite(value: f32) -> Option<f32> {
+    value.is_finite().then_some(value)
+}
+
 fn read_three(list: capnp::primitive_list::Reader<f32>) -> Option<[f32; 3]> {
-    (list.len() == 3).then(|| [list.get(0), list.get(1), list.get(2)])
+    if list.len() != 3 {
+        return None;
+    }
+    Some([finite(list.get(0))?, finite(list.get(1))?, finite(list.get(2))?])
 }
 
 macro_rules! service_of {

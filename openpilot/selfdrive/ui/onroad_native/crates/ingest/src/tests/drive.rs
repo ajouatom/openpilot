@@ -258,3 +258,66 @@ fn rejects_the_wrong_message() {
     let cut = bench.builder.apply(Service::CarState, &bytes[..bytes.len() / 2], FRAME_NS);
     assert!(matches!(cut, Err(DecodeError::Malformed(_))));
 }
+
+/// 그리지 않고 쉬는 동안. 값을 쓰지 않아도 셈은 이어 간다.
+fn rest(bench: &mut Bench, frames: usize) {
+    for _ in 0..frames {
+        bench.next();
+    }
+}
+
+/// 앞 주행이 남긴 것이 하나라도 보이면 안 된다.
+fn assert_nothing_is_left(bench: &mut Bench) {
+    bench.start();
+    for _ in 0..2 {
+        let now = bench.next();
+        assert!(now.drive.started && !now.drive.engaged);
+        assert_eq!((now.drive.state, &now.drive.alert), (ControlState::Disengaged, &None));
+        assert_eq!((now.car.speed_kph, now.car.set_speed_kph), (0.0, None));
+        assert_eq!((now.road.path.len(), now.road.lead), (0, None));
+    }
+    let waited = bench.after(6_000_000_000).drive.alert.clone().unwrap();
+    assert_eq!(waited.system, Some(SystemAlert::StartupPending));
+}
+
+/// 멈추라는 말을 듣기 전에 프로세스들이 마지막으로 보내는 것.
+fn last_words(bench: &mut Bench) {
+    selfdrive(bench, ss::OpenpilotState::Enabled, true);
+    bench.car_state(|_| {});
+    bench.send(Service::LiveCalibration, |e| {
+        e.init_live_calibration();
+    });
+    bench.send(Service::ModelV2, |e| {
+        e.init_model_v2().init_position().set_x(&[0.0, 50.0][..]).unwrap();
+    });
+    bench.send(Service::RadarState, |e| {
+        let mut lead = e.init_radar_state().init_lead_one();
+        lead.set_status(true);
+        lead.set_d_rel(20.0);
+    });
+}
+
+#[test]
+fn words_sent_after_a_drive_do_not_reach_the_next() {
+    let mut bench = Bench::driving();
+    last_words(&mut bench);
+    assert!(bench.next().road.lead.is_some());
+    bench.send(Service::DeviceState, |e| e.init_device_state().set_started(false));
+    assert!(!bench.next().drive.started);
+    rest(&mut bench, 2);
+    last_words(&mut bench);
+    rest(&mut bench, 2);
+    assert_nothing_is_left(&mut bench);
+}
+
+#[test]
+fn a_drive_that_ends_unseen_is_still_over() {
+    let mut bench = Bench::driving();
+    last_words(&mut bench);
+    assert!(bench.next().drive.engaged);
+    // 화면을 놓은 뒤에 주행이 끝나고, 조금 있다 새 주행이 시작한다.
+    rest(&mut bench, 3);
+    bench.send(Service::DeviceState, |e| e.init_device_state().set_started(false));
+    rest(&mut bench, 100);
+    assert_nothing_is_left(&mut bench);
+}

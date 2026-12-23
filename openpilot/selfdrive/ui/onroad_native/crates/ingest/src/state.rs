@@ -11,6 +11,7 @@ use crate::service::Service;
 /// 서비스별 마지막 값과 도착 시각을 들고 [`UiSnapshot`]을 고쳐 나간다.
 ///
 /// 한 프레임은 `apply` 여러 번과 `snapshot` 한 번이다. 시각은 모두 `CLOCK_MONOTONIC` 나노초다.
+/// 그리지 않는 동안에도 `snapshot`을 불러야 한다. 주행이 끝나고 시작한 것을 여기서 알아채기 때문이다.
 pub struct SnapshotBuilder {
     messages: Messages,
     links: Links,

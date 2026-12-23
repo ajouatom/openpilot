@@ -3,6 +3,7 @@
 mod allocation;
 mod drive;
 mod guide;
+mod hostile;
 mod monitor;
 mod road;
 mod shell;

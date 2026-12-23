@@ -32,7 +32,7 @@ fn status(frame: &Frame) -> Option<DeviceStatus> {
     link.seen(S::DeviceState).then(|| DeviceStatus {
         cpu_temp_c: device.cpu_temp_c,
         memory_pct: Some(device.memory_pct.into()),
-        free_space_pct: Some(device.free_space_pct),
+        free_space_pct: device.free_space_pct,
         voltage: link.seen(S::PeripheralState).then(|| frame.msg.peripheral.millivolts as f32 / 1000.0),
     })
 }
@@ -48,9 +48,9 @@ fn vehicle(frame: &Frame) -> Vehicle {
 
 /// `ui_state.py` `_update_state` 의 `light_sensor`. 하늘 밝기는 카메라 화면에서 재어 온다.
 fn light(frame: &Frame) -> Option<Light> {
-    let sky = frame.inputs.sky?;
+    let (sky, exposure) = (frame.inputs.sky?, frame.msg.exposure.percent?);
     let known = frame.link.healthy(S::WideRoadCameraState);
-    known.then_some(Light { sky, exposure: frame.msg.exposure.percent })
+    known.then_some(Light { sky, exposure })
 }
 
 /// `vision_status.py` `vision_display_state`

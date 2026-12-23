@@ -1,7 +1,7 @@
 use capnp::{Result, struct_list};
 use model::{Network, RoadSensor, Thermal};
 
-use super::read_three;
+use super::{finite, read_three};
 use crate::log_capnp::live_calibration_data::{self, Status};
 use crate::log_capnp::panda_state::{self, PandaType};
 use crate::log_capnp::{device_state, frame_data, gps_location_data, peripheral_state};
@@ -9,7 +9,7 @@ use crate::log_capnp::{device_state, frame_data, gps_location_data, peripheral_s
 #[derive(Debug, Default)]
 pub(crate) struct DeviceState {
     pub started: bool,
-    pub free_space_pct: f32,
+    pub free_space_pct: Option<f32>,
     pub memory_pct: i8,
     /// 코어 온도의 평균. 온도를 못 읽으면 없다
     pub cpu_temp_c: Option<f32>,
@@ -25,10 +25,11 @@ impl DeviceState {
     pub fn read(&mut self, m: device_state::Reader) -> Result<()> {
         use device_state::{NetworkType as N, ThermalStatus as T};
         self.started = m.get_started();
-        self.free_space_pct = m.get_free_space_percent();
+        self.free_space_pct = finite(m.get_free_space_percent());
         self.memory_pct = m.get_memory_usage_percent();
         let cores = m.get_cpu_temp_c()?;
-        self.cpu_temp_c = (!cores.is_empty()).then(|| cores.iter().sum::<f32>() / cores.len() as f32);
+        // 코어가 하나도 없으면 0 을 0 으로 나눠 NaN 이 된다.
+        self.cpu_temp_c = finite(cores.iter().sum::<f32>() / cores.len() as f32);
         self.network = match m.get_network_type() {
             Ok(N::None) => Network::None,
             Ok(N::Wifi) => Network::Wifi,
@@ -113,12 +114,12 @@ impl RoadCamera {
 /// 광각 카메라의 노출값.
 #[derive(Debug, Default)]
 pub(crate) struct Exposure {
-    pub percent: f32,
+    pub percent: Option<f32>,
 }
 
 impl Exposure {
     pub fn read(&mut self, m: frame_data::Reader) {
-        self.percent = m.get_exposure_val_percent();
+        self.percent = finite(m.get_exposure_val_percent());
     }
 }
 

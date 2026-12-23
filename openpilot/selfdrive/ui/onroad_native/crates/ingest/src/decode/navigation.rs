@@ -1,7 +1,7 @@
 use arrayvec::ArrayVec;
 use capnp::{Result, primitive_list};
 
-use super::read_text;
+use super::{finite, read_text};
 use crate::custom_capnp::{carrot_man, carrot_navi_state};
 
 #[derive(Debug, Default)]
@@ -45,7 +45,7 @@ impl CarrotMan {
         self.turn_distance = m.get_x_dist_to_turn();
         self.goal_distance = m.get_n_go_pos_dist();
         self.goal_seconds = m.get_n_go_pos_time();
-        self.curve_kph = m.get_vehicle_navi_curve_current_speed();
+        self.curve_kph = finite(m.get_vehicle_navi_curve_current_speed()).unwrap_or_default();
         self.curve_is_ramp = m.get_vehicle_navi_curve_is_ramp();
         self.junction_kind = m.get_vehicle_navi_junction_type();
         self.junction_side = m.get_vehicle_navi_junction_side();

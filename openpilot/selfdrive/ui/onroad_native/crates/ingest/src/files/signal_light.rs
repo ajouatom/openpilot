@@ -11,7 +11,8 @@ pub(super) const MAX_BYTES: u64 = 8192;
 const HOLD: f64 = 2.0;
 /// 이보다 오래되면 지금 본 색이 아니다(초).
 const FRESH: f64 = 0.35;
-const SIZE: [f64; 2] = [1344.0, 760.0];
+/// 신호를 읽는 도로 카메라의 크기. 뒤의 것은 C3 의 큰 카메라로 `carrot-wip`부터 온다.
+const SIZES: [[f64; 2]; 2] = [[1344.0, 760.0], [1928.0, 1208.0]];
 const MAX_TRACKS: usize = 20;
 
 /// 마지막으로 본 색과 그것을 찍은 시각.
@@ -70,12 +71,11 @@ impl SignalMemory {
 
 /// `valid_record`. 도로 카메라에서 방금 만든 기록만 믿는다.
 fn capture(record: &Value, now: f64) -> Option<Capture> {
-    let size = record.get("size")?.as_array()?;
     let tracks = record.get("tracks")?.as_array()?;
     let session = text(record, "session");
     let ours = record.get("version")?.as_i64()? == 1
         && text(record, "stream") == "road"
-        && size.iter().filter_map(Value::as_f64).eq(SIZE)
+        && size(record).is_some()
         && !session.is_empty()
         && tracks.len() <= MAX_TRACKS
         && age(record, "timestamp", now)? <= HOLD;
@@ -86,10 +86,16 @@ fn capture(record: &Value, now: f64) -> Option<Capture> {
     })
 }
 
+fn size(record: &Value) -> Option<[f64; 2]> {
+    let given = record.get("size")?.as_array()?;
+    SIZES.into_iter().find(|size| given.iter().map(Value::as_f64).eq(size.map(Some)))
+}
+
 /// 빨강과 초록이 함께 보이면 호박색이다.
 fn visible_color(record: &Value) -> AssistColor {
     let tracks = record.get("tracks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let sees = |color| tracks.iter().any(|track| visible(track) && text(track, "raw") == color);
+    let Some(size) = size(record) else { return AssistColor::None };
+    let sees = |color| tracks.iter().any(|track| visible(track, size) && text(track, "raw") == color);
     match (sees("red"), sees("green")) {
         (true, true) => AssistColor::Amber,
         (true, false) => AssistColor::Red,
@@ -99,12 +105,12 @@ fn visible_color(record: &Value) -> AssistColor {
 }
 
 /// `visible_tracks`. 지금 영상 안에 있는 것만 센다.
-fn visible(track: &Value) -> bool {
+fn visible(track: &Value, [width, height]: [f64; 2]) -> bool {
     let corner = |i: usize| track.get("box").and_then(|corners| corners.get(i)).and_then(Value::as_f64);
     let (Some(x1), Some(y1), Some(x2), Some(y2)) = (corner(0), corner(1), corner(2), corner(3)) else {
         return false;
     };
-    let inside = 0.0 <= x1 && x1 < x2 && x2 <= SIZE[0] && 0.0 <= y1 && y1 < y2 && y2 <= SIZE[1];
+    let inside = 0.0 <= x1 && x1 < x2 && x2 <= width && 0.0 <= y1 && y1 < y2 && y2 <= height;
     let id = track.get("id").and_then(Value::as_i64).unwrap_or(0);
     let current = track.get("age").and_then(Value::as_f64) == Some(0.0);
     inside && current && (1..1_000_000).contains(&id)
@@ -144,6 +150,19 @@ mod tests {
         wrong["stream"] = json!("wide");
         assert_eq!(memory.update(Some(&wrong), 5.1).color, AssistColor::None);
         assert_eq!(memory.update(None, 5.2).color, AssistColor::None);
+    }
+
+    #[test]
+    fn a_light_has_to_be_inside_the_camera_it_came_from() {
+        let color = |size: [i32; 2]| {
+            let mut far = record(5.0, 1, &["green"]);
+            far["size"] = json!(size);
+            far["tracks"][0]["box"] = json!([1500, 800, 1520, 860]);
+            SignalMemory::default().update(Some(&far), 5.0).color
+        };
+        assert_eq!(color([1928, 1208]), AssistColor::Green);
+        assert_eq!(color([1344, 760]), AssistColor::None);
+        assert_eq!(color([1920, 1080]), AssistColor::None);
     }
 
     #[test]

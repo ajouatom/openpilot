@@ -2,7 +2,7 @@ use arrayvec::ArrayVec;
 use model::{Calibration, Lead, Line, RadarTarget, Road};
 
 use super::Frame;
-use crate::decode::{LeadCar, ParallaxScene, TrackPoint};
+use crate::decode::{LeadCar, ParallaxScene, TrackPoint, finite};
 use crate::service::Service as S;
 
 /// 차선을 따로 그려 주는 패럴랙스 모델. `onroad/model_renderer.py`의 목록과 같다.
@@ -53,9 +53,8 @@ fn apply_scene(out: &mut Road, scene: &ParallaxScene) {
         && scene.lane_probs.is_full()
         && scene.edge_stds.is_full()
         && scene.x.is_sorted_by(|a, b| a < b);
-    let mut values = scene.x.iter().chain(&scene.y).chain(&scene.lane_probs).chain(&scene.edge_stds);
     let has_lines = out.lanes.iter().chain(&out.edges).all(|line| !line.is_empty());
-    if !complete || !has_lines || !values.all(|v| v.is_finite()) {
+    if !complete || !has_lines {
         return;
     }
     for (line, lateral) in out.lanes.iter_mut().chain(&mut out.edges).zip(scene.y.chunks_exact(5)) {
@@ -75,7 +74,7 @@ fn apply_scene(out: &mut Road, scene: &ParallaxScene) {
 fn interpolate(at: f32, x: &[f32], y: &[f32]) -> Option<f32> {
     let segment = x.windows(2).position(|pair| (pair[0]..=pair[1]).contains(&at))?;
     let share = (at - x[segment]) / (x[segment + 1] - x[segment]);
-    Some(y[segment] + (y[segment + 1] - y[segment]) * share)
+    finite(y[segment] + (y[segment + 1] - y[segment]) * share)
 }
 
 /// `onroad/augmented_road_view.py` `_update_calibration`. 보정이 끝난 값만 받아들이고 마지막 것을 지킨다.
@@ -91,15 +90,15 @@ pub(crate) fn calibration(out: &mut Calibration, frame: &Frame) {
 
 /// `onroad/model_renderer.py` `_update_leads`
 pub(crate) fn leads(frame: &Frame) -> (Option<Lead>, Option<Lead>) {
-    if !frame.link.valid(S::RadarState) {
+    if !frame.link.valid(S::RadarState) || !frame.this_drive(S::RadarState) {
         return (None, None);
     }
     let lead = |car: &LeadCar| {
         car.present.then_some(Lead {
             distance: car.distance,
             lateral: car.lateral,
-            relative_speed: Some(car.relative_speed),
-            speed: Some(car.speed),
+            relative_speed: car.relative_speed,
+            speed: car.speed,
             radar: car.radar,
         })
     };
@@ -110,18 +109,21 @@ pub(crate) fn leads(frame: &Frame) -> (Option<Lead>, Option<Lead>) {
 pub(crate) fn radar_targets(out: &mut ArrayVec<RadarTarget, 48>, frame: &Frame) {
     let level = frame.inputs.files.settings.show_radar_info;
     out.clear();
-    if level <= 0 || !frame.link.valid(S::RadarState) || !frame.link.valid(S::ModelV2) {
+    let usable = |service| frame.link.valid(service) && frame.this_drive(service);
+    if level <= 0 || !usable(S::RadarState) || !usable(S::ModelV2) {
         return;
     }
     if level >= DISPLAY_POINTS_LEVEL && frame.msg.tracks.has_display_points {
         display_points(out, frame);
         return;
     }
-    out.extend(frame.msg.radar.around.iter().map(|car| RadarTarget {
-        distance: car.distance,
-        lateral: car.lateral,
-        speed: car.speed,
-        lateral_speed: car.lateral_speed,
+    out.extend(frame.msg.radar.around.iter().filter_map(|car| {
+        Some(RadarTarget {
+            distance: car.distance,
+            lateral: car.lateral,
+            speed: car.speed?,
+            lateral_speed: car.lateral_speed?,
+        })
     }));
 }
 
@@ -158,6 +160,4 @@ fn believable(point: &TrackPoint) -> bool {
         && point.distance > 0.0
         && point.distance <= DISPLAY_MAX_DISTANCE
         && point.lateral.abs() <= DISPLAY_MAX_LATERAL
-        && point.speed.is_finite()
-        && point.lateral_speed.is_finite()
 }

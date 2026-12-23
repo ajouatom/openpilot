@@ -346,6 +346,7 @@ fn read_settings(raw: &Value, trip: &Trip) -> Settings {
         show_date_time: integer_or(&raw["showDateTime"], 1).clamp(0, 3),
         show_tpms: integer_or(&raw["showTpms"], 1).clamp(0, 3),
         show_radar_info: integer_or(&raw["showRadarInfo"], radar).clamp(0, 3),
+        show_model_view: integer_or(&raw["showModelView"], 0).clamp(0, 3),
         show_debug_ui: trip.show_debug_ui,
         show_tire_trajectory: flag(&raw["tireTrajectory"]),
         obd_paired: trip.obd_paired,

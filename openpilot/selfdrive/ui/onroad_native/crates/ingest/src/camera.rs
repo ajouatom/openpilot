@@ -4,10 +4,14 @@ use std::ffi::c_int;
 use std::marker::PhantomData;
 use std::os::fd::BorrowedFd;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// `onroad/cameraview.py` `CONNECTION_RETRY_INTERVAL`
 const RETRY_EVERY: Duration = Duration::from_millis(200);
+
+/// 프로세스에서 지금까지 이은 횟수. `Camera`를 새로 열어도 앞의 연결과 번호가 겹치지 않는다.
+static CONNECTIONS: AtomicU32 = AtomicU32::new(0);
 
 #[repr(C)]
 struct RawCamera {
@@ -58,7 +62,7 @@ pub struct Camera {
 pub struct CameraFrame<'a> {
     /// 버퍼의 dma-buf. PC 에서는 공유 메모리 파일이다
     pub fd: BorrowedFd<'a>,
-    /// 연결이 새로 될 때마다 는다. 바뀌면 fd 로 만들어 둔 것을 모두 버려야 한다
+    /// 연결마다 다른 번호. 바뀌면 fd 로 만들어 둔 것을 모두 버려야 한다
     pub session: u32,
     /// 한 연결 안에서 버퍼의 번호
     pub index: usize,
@@ -107,7 +111,9 @@ impl Camera {
         self.tried_at = Some(Instant::now());
         // SAFETY: `raw`는 살아 있고, `&mut self`라서 빌려 준 버퍼가 남아 있지 않다.
         let connected = unsafe { ingest_camera_connect(self.raw.as_ptr()) };
-        self.session += u32::from(connected);
+        if connected {
+            self.session = CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+        }
         connected
     }
 

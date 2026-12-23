@@ -76,7 +76,7 @@ impl FileReader {
         let shared = Arc::new(Shared::default());
         let writer = Arc::clone(&shared);
         let thread = thread::Builder::new().name("onroad-files".into()).spawn(move || {
-            let mut sweep = Sweep::new(paths);
+            let mut sweep = Sweep::new(paths, now);
             let mut due = Instant::now();
             loop {
                 match writer.mailbox.next(due) {
@@ -84,7 +84,7 @@ impl FileReader {
                     Next::Write(reply) => drop(feedback::write(&sweep.paths.memory_params, &reply)),
                     Next::Closed => break,
                     Next::Due => {
-                        if sweep.run(now()) {
+                        if sweep.run() {
                             writer.publish(&sweep.values);
                         }
                         due = Instant::now() + TICK;
@@ -133,6 +133,7 @@ impl Drop for FileReader {
 /// 저마다의 간격으로 파일을 읽는다.
 struct Sweep {
     paths: FilePaths,
+    now: fn() -> Now,
     values: FileValues,
     signal: SignalMemory,
     indicator: Value,
@@ -141,9 +142,10 @@ struct Sweep {
 }
 
 impl Sweep {
-    fn new(paths: FilePaths) -> Self {
+    fn new(paths: FilePaths, now: fn() -> Now) -> Self {
         Self {
             paths,
+            now,
             values: FileValues::default(),
             signal: SignalMemory::default(),
             indicator: Value::Null,
@@ -152,15 +154,21 @@ impl Sweep {
         }
     }
 
+    /// 파일에 적힌 시각과 견줄 지금(초). 반드시 그 파일을 읽은 뒤에 부른다. 먼저 재 두면 그사이에 새로 쓰인
+    /// 파일이 앞날의 것으로 보여 버려진다.
+    fn seconds(&self) -> f64 {
+        (self.now)().monotonic_s
+    }
+
     /// 화면에 알릴 값이 바뀌었으면 참. 첫 번째는 늘 알린다.
-    fn run(&mut self, now: Now) -> bool {
+    fn run(&mut self) -> bool {
         let first = self.settings_due == 0.0;
         let before = self.values.clone();
-        let at = now.monotonic_s;
-        self.values.clock = now.local;
+        let Now { monotonic_s: at, local } = (self.now)();
+        self.values.clock = local;
         if at >= self.settings_due {
             self.settings_due = at + SETTINGS_EVERY;
-            self.read_settings(at);
+            self.read_settings();
         }
         if at >= self.indicator_due {
             self.indicator_due = at + INDICATOR_EVERY;
@@ -168,40 +176,42 @@ impl Sweep {
             self.indicator = read_json(&path, indicator::MAX_BYTES).unwrap_or_default();
         }
         // 파일이 그대로여도 유효 시간이 지나면 바로 지운다.
-        self.values.indicator = indicator::parse(&self.indicator, at);
+        self.values.indicator = indicator::parse(&self.indicator, self.seconds());
         self.values.impact = shell::impact(&self.paths.memory_params, &self.paths.params);
-        self.read_signal(at);
+        self.read_signal();
         first || self.values != before
     }
 
-    fn read_settings(&mut self, at: f64) {
+    fn read_settings(&mut self) {
         let params = &self.paths.params;
         self.values.settings = settings::read(params);
         self.values.always_on_monitor = params.flag("AlwaysOnDM");
         self.values.record_audio = params.flag("RecordAudio");
         self.values.hide_road = shell::hide_road(params);
         let bridge = self.paths.memory.join("carrot-b1-link.json");
-        self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &bridge, at);
+        self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &bridge, || self.seconds());
         self.values.saved_max_lateral_accel = settings::saved_max_lateral_accel(params);
         self.values.signal_light.wanted = settings::signal_assist(params);
         let status = |path: PathBuf| read_json(&path, STATUS_MAX_BYTES).unwrap_or_default();
         let memory = |name: &str| status(self.paths.memory.join(name));
-        self.values.compute = compute::choose(
-            compute::EgpuFlags::read(params),
-            compute::delivery(&status(self.paths.models.join("status.json"))),
-            jetlink::status(&memory("carrot-jetlink.json"), &memory("carrot-jetlink-model.json"), at),
-            compute::recovery(&memory("carrot-egpu-recovery.json"), at),
-        );
+        let (link, model) = (memory("carrot-jetlink.json"), memory("carrot-jetlink-model.json"));
+        let jetlink = jetlink::status(&link, &model, self.seconds());
+        let recovery = memory("carrot-egpu-recovery.json");
+        let recovery = compute::recovery(&recovery, self.seconds());
+        let delivery = compute::delivery(&status(self.paths.models.join("status.json")));
+        self.values.compute = compute::choose(compute::EgpuFlags::read(params), delivery, jetlink, recovery);
     }
 
-    fn read_signal(&mut self, at: f64) {
+    fn read_signal(&mut self) {
         if !self.values.signal_light.wanted {
             self.signal = SignalMemory::default();
             self.values.signal_light = SignalLight::default();
             return;
         }
         let path = self.paths.memory.join("carrot_signal_display.json");
-        self.values.signal_light = self.signal.update(read_json(&path, signal_light::MAX_BYTES).as_ref(), at);
+        let record = read_json(&path, signal_light::MAX_BYTES);
+        let now = self.seconds();
+        self.values.signal_light = self.signal.update(record.as_ref(), now);
     }
 }
 
@@ -209,7 +219,7 @@ impl Sweep {
 mod tests {
     use capnp::message::Builder;
     use capnp::serialize::write_message_to_words;
-    use model::{ComputeState, ImpactReply, ImpactToken};
+    use model::{AssistColor, BridgeLink, ComputeState, ImpactReply, ImpactToken};
 
     use super::super::testing::Folder;
     use super::*;
@@ -221,12 +231,12 @@ mod tests {
     #[test]
     fn missing_files_mean_defaults() {
         let folder = Folder::new("empty");
-        let mut sweep = Sweep::new(folder.paths());
-        assert!(sweep.run(NOW));
+        let mut sweep = Sweep::new(folder.paths(), || NOW);
+        assert!(sweep.run());
         assert_eq!((sweep.values.settings.show_tpms, sweep.values.settings.show_debug_ui), (1, false));
         assert_eq!((&sweep.values.compute, &sweep.values.indicator), (&None, &None));
         assert!(sweep.values.settings.metric);
-        assert!(!sweep.run(NOW), "바뀐 것이 없으면 알리지 않는다");
+        assert!(!sweep.run(), "바뀐 것이 없으면 알리지 않는다");
     }
 
     #[test]
@@ -243,13 +253,46 @@ mod tests {
         for (key, value) in [("ObdBleAddress", "x"), ("UsbGpuPresent", "1"), ("UsbGpuLoading", "1")] {
             folder.write(key, value);
         }
-        let mut sweep = Sweep::new(folder.paths());
-        sweep.run(NOW);
+        let mut sweep = Sweep::new(folder.paths(), || NOW);
+        sweep.run();
         let values = &sweep.values;
         assert_eq!((values.settings.show_radar_info, values.saved_max_lateral_accel), (3, Some(2.5)));
         assert!(!values.settings.metric);
         assert!(values.settings.share_data && values.settings.obd_paired && values.always_on_monitor);
         assert_eq!(values.compute.as_ref().unwrap().state, ComputeState::Loading);
+    }
+
+    /// 한 바퀴를 시작한 뒤에 쓰인 파일도 방금 쓰인 것이다.
+    #[test]
+    fn a_file_written_during_the_sweep_is_fresh() {
+        static TICKS: AtomicU64 = AtomicU64::new(0);
+        // 부를 때마다 1밀리초씩 간다. 파일의 시각은 첫 번째와 두 번째 사이다.
+        let now = || Now { monotonic_s: 50.0 + TICKS.fetch_add(1, Ordering::Relaxed) as f64 / 1e3, ..NOW };
+        let folder = Folder::new("race");
+        folder.write("SignalAssistMode", "1");
+        folder.write("b1-monitor.json", "");
+        folder.write("carrot-b1-link.json", r#"{"time":50.0005,"state":"ready"}"#);
+        folder.write(
+            "carrot-jetlink.json",
+            r#"{"updated":50.0005,"state":"ready","peer":{"carrot_host":"mac"}}"#,
+        );
+        folder.write(
+            "carrot-indicator-display.json",
+            r#"{"version":1,"stamp":50.0005,"state":"request","origin":"turn","direction":"left",
+                "reason":"turning","lamp":"off"}"#,
+        );
+        folder.write(
+            "carrot_signal_display.json",
+            r#"{"version":1,"stream":"road","session":"a","size":[1344,760],"timestamp":50.0005,"frame_id":1,
+                "tracks":[{"id":1,"raw":"red","state":"red","age":0.0,"box":[1,1,2,2]}]}"#,
+        );
+        let mut sweep = Sweep::new(folder.paths(), now);
+        sweep.run();
+        let values = &sweep.values;
+        assert_eq!(values.compute.as_ref().map(|shown| shown.state), Some(ComputeState::Ready));
+        assert_eq!(values.bridge, Some(BridgeLink::Ready));
+        assert!(values.indicator.is_some());
+        assert_eq!(values.signal_light.color, AssistColor::Red);
     }
 
     #[test]

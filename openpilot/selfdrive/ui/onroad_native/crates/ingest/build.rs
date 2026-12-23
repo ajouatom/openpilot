@@ -52,7 +52,7 @@ fn compile_shim(root: &Path) {
     for name in ["visionipc.cc", "visionipc_client.cc", "visionipc_server.cc", buffers] {
         build.file(msgq.join("msgq/visionipc").join(name));
     }
-    for name in ["bus.cc", "camera.cc", "clock.cc", "fake.cc"] {
+    for name in ["bus.cc", "camera.cc", "clock.cc", "signals.cc", "fake.cc"] {
         build.file(Path::new("native").join(name));
     }
     println!("cargo:rerun-if-changed=native");

@@ -120,7 +120,8 @@ fn camera() {
         ingest_fake_camera_send(server, stream as c_int, 8, 90);
     }
     let frame = camera.receive(Duration::from_secs(1)).unwrap();
-    assert_eq!((frame.frame_id, frame.start_ns, frame.end_ns, frame.session), (8, 80, 85, 1));
+    let first = frame.session;
+    assert_eq!((frame.frame_id, frame.start_ns, frame.end_ns), (8, 80, 85));
     assert_eq!((frame.width, frame.height, frame.stride, frame.uv_offset), (60, 40, 64, 64 * 40));
     // SAFETY: 서버가 더 보내지 않아 덮어쓰이지 않는다.
     let pixels = unsafe { frame.pixels() };
@@ -129,7 +130,17 @@ fn camera() {
 
     // SAFETY: 한 번만 멈춘다.
     unsafe { ingest_fake_camera_stop(server) };
-    let server = serve_again(&mut camera, stream);
+    let (server, second) = serve_again(&mut camera, stream, first);
+    // 카메라를 새로 열어도 앞의 연결과 번호가 겹치지 않는다. 겹치면 옛 버퍼로 만든 그림이 다시 쓰인다.
+    drop(camera);
+    let mut camera = Camera::open(stream);
+    until(|| {
+        // SAFETY: 서버는 살아 있다.
+        unsafe { ingest_fake_camera_send(server, stream as c_int, 200, 10) };
+        camera
+            .receive(Duration::from_millis(20))
+            .is_some_and(|frame| ![first, second].contains(&frame.session))
+    });
     // SAFETY: 한 번만 멈춘다.
     unsafe { ingest_fake_camera_stop(server) };
 }
@@ -145,18 +156,19 @@ fn serve(camera: &mut Camera, stream: CameraStream) -> *mut Server {
     server
 }
 
-/// camerad 가 다시 켜지면 옛 버퍼 대신 새 버퍼를 받는다.
-fn serve_again(camera: &mut Camera, stream: CameraStream) -> *mut Server {
+/// camerad 가 다시 켜지면 옛 버퍼 대신 새 버퍼를 받는다. 새 연결의 번호를 함께 준다.
+fn serve_again(camera: &mut Camera, stream: CameraStream, old: u32) -> (*mut Server, u32) {
     // SAFETY: 값만 넘긴다.
     let server = unsafe { ingest_fake_camera(stream as c_int, 60, 40, 64) };
-    let mut frame_id = 100;
+    let (mut frame_id, mut session) = (100, old);
     until(|| {
         frame_id += 1;
         // SAFETY: 서버는 살아 있다.
         unsafe { ingest_fake_camera_send(server, stream as c_int, frame_id, 10) };
-        camera.receive(Duration::from_millis(20)).is_some_and(|frame| frame.session == 2)
+        session = camera.receive(Duration::from_millis(20)).map_or(session, |frame| frame.session);
+        session != old
     });
-    server
+    (server, session)
 }
 
 fn until(mut done: impl FnMut() -> bool) {
