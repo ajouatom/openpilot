@@ -62,6 +62,9 @@ const LOAN: u16 = 1000;
 const STANDS: f64 = 1.;
 /// Cycles D waits from one shift to the next.
 const PAUSE: u16 = 50;
+/// Cycles the foot has to be on the pedal before D shifts up. The first touch does not
+/// say yet how far it goes down, and such a shift was often taken back at once.
+const SETTLED: u16 = 50;
 /// Of the way to the pedal in one cycle, for D: it follows a push at once, and
 /// lifting the foot in 1.5 s, so that letting go does not shift up.
 const PUSHED: f64 = 0.2;
@@ -203,8 +206,10 @@ struct Shifter {
     before: (u8, Who),
     /// Cycles for which both bits have been set; None once both paddles are up.
     both: Option<u16>,
-    /// The pedal as D sees it, and cycles since the last shift.
+    /// The pedal as D sees it, how long the foot has been on it, and cycles since the
+    /// last shift.
     pedal: f64,
+    foot: u16,
     rest: u16,
     /// Paddle events kept back until the other paddle can no longer follow.
     waiting: Vec<(bool, Type)>,
@@ -221,6 +226,7 @@ impl Shifter {
             before: (0, Who::Gearbox),
             both: None,
             pedal: 0.,
+            foot: 0,
             rest: 0,
             waiting: Vec::new(),
             waited: 0,
@@ -320,6 +326,11 @@ impl Shifter {
     fn automatic(&mut self, sample: &Sample, gearbox: &Gearbox) -> Press {
         let change = sample.gas - self.pedal;
         self.pedal += change * if change > 0. { PUSHED } else { LIFTED };
+        self.foot = if sample.gas > 0. {
+            self.foot.saturating_add(1)
+        } else {
+            0
+        };
         if let Who::Loan(cycles) = self.who {
             self.who = match cycles.saturating_sub(1) {
                 0 => Who::Gearbox,
@@ -330,7 +341,7 @@ impl Shifter {
         if self.gear == 0 || self.who != Who::Gearbox || sample.free || self.rest < PAUSE {
             return Press::None;
         }
-        let (gear, foot) = (self.gear, sample.gas > 0.);
+        let (gear, foot) = (self.gear, self.foot > SETTLED);
         self.gear = gearbox.automatic(sample.kph, gear, self.pedal, foot, sample.range);
         match self.gear.cmp(&gear) {
             std::cmp::Ordering::Greater => Press::Climb,

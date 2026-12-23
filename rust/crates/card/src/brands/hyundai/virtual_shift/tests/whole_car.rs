@@ -1039,14 +1039,14 @@ fn d_shifts_up_with_the_same_gap_as_a_paddle() {
         }
         let mut gears: Vec<_> = car.shown.iter().map(|shown| shown.0).collect();
         gears.dedup();
-        assert_eq!(gears, [2, 3, 4, 5], "3750 rpm at 52, 76 and 102 km/h");
+        assert_eq!(gears, [3, 4, 5, 6, 7], "2270 rpm at 46, 62, 77 and 93 km/h");
         assert!(car.shown.iter().all(|shown| shown.2 == 0), "no letter");
         assert_eq!(car.buttons, []);
         if !enabled {
             assert_eq!(car.modes(), [0]);
             continue;
         }
-        assert_eq!(car.modes(), [2, 0, 2, 0, 2, 0, 2], "never a request");
+        assert_eq!(car.modes(), [2, 0, 2, 0, 2, 0, 2, 0, 2], "never a request");
         for run in car.runs().iter().filter(|run| run.0 == 0) {
             assert!((19..=21).contains(&run.2), "0.4 s: {run:?}");
         }
@@ -1056,7 +1056,7 @@ fn d_shifts_up_with_the_same_gap_as_a_paddle() {
         car.run(100);
         car.clear();
         car.run(500);
-        assert_eq!(car.shown.last().unwrap().0, 5);
+        assert_eq!(car.shown.last().unwrap().0, 7);
         assert_eq!(car.modes(), [1]);
         assert!(car.pause.iter().all(|pause| !pause));
     }
@@ -1070,7 +1070,7 @@ fn lifting_the_foot_ends_the_gap_that_d_made() {
     car.switch();
     (car.gas, car.target, car.kph) = (0.3, 0.5, 30.);
     car.run(300);
-    car.kph = 60.; // third gear above 52 km/h
+    car.kph = 60.; // the next gear above 46 km/h
     car.clear();
     while car.scc.last().is_none_or(|scc| scc.mode != 0) {
         car.cycle();

@@ -237,14 +237,50 @@ fn climbs(range: u8, gas: f64) -> Vec<f64> {
 
 #[test]
 fn d_shifts_up_with_the_speed_the_pedal_and_the_range() {
-    // 15% of the pedal, as in traffic: at 2388, 3075 and 4325 rpm.
-    assert_eq!(climbs(0, 0.15), [20., 33., 49., 65., 81., 98., 120.]);
-    assert_eq!(climbs(1, 0.15), [26., 43., 62., 84., 105., 126.]);
-    assert_eq!(climbs(2, 0.15), [37., 60., 88., 118., 147.]);
+    // 10% of the pedal, as in traffic: at 1750, 2100 and 3300 rpm. First gear turns
+    // faster, or the engine would lug in second.
+    assert_eq!(climbs(0, 0.1), [16., 24., 36., 48., 60., 72., 88.]);
+    assert_eq!(climbs(1, 0.1), [18., 29., 43., 57., 71., 86., 106.]);
+    assert_eq!(climbs(2, 0.1), [28., 46., 67., 90., 112., 136.]);
     // Floored: 4500, 6000 and 6600 rpm.
-    assert_eq!(climbs(0, 0.9), [38., 63., 91., 123.]);
-    assert_eq!(climbs(1, 0.9), [51., 84., 122.]);
-    assert_eq!(climbs(2, 0.9), [56., 92., 134.]);
+    assert_eq!(climbs(0, 1.), [38., 63., 91., 123.]);
+    assert_eq!(climbs(1, 1.), [51., 84., 122.]);
+    assert_eq!(climbs(2, 1.), [56., 92., 134.]);
+}
+
+/// The owner drives gently with up to a third of the pedal and saw 2500 to 3500 rpm in
+/// eco (12-23). From second gear on it is now an engine that hums along.
+#[test]
+fn a_gentle_foot_keeps_the_revs_down() {
+    for (range, most) in [(0, 1850.), (1, 2450.)] {
+        for gas in [0.1, 0.2, 0.3, 0.35] {
+            let mut car = Drive::auto(20.);
+            (car.range, car.gas) = (range, gas);
+            car.hold(false, false, 300);
+            for step in 0..800 {
+                car.kph = 20. + f64::from(step) * 0.1;
+                car.hold(false, false, 10);
+                let rpm = car.gearbox.wheel_rpm(car.kph, car.shifter.gear);
+                assert!((1000. ..most).contains(&rpm), "{gas} {} {rpm}", car.kph);
+            }
+        }
+    }
+}
+
+/// A foot that has just come down may go on down: no shift up that is taken back.
+#[test]
+fn the_first_touch_of_the_pedal_shifts_nothing() {
+    let mut car = Drive::auto(60.);
+    car.tap(true, false);
+    car.hold(false, false, 1100);
+    assert_eq!(car.state(), (3, Who::Gearbox), "coasting it keeps the gear");
+    car.gas = 0.1;
+    assert_eq!(car.hold(false, false, 50), []);
+    assert_eq!(car.hold(false, false, 1), [Press::Climb]);
+    // The pedal goes to the floor instead: down at once.
+    let mut car = Drive::auto(60.);
+    car.gas = 1.;
+    assert_eq!(car.hold(false, false, 60)[0], Press::Drop);
 }
 
 #[test]
@@ -252,25 +288,28 @@ fn a_push_of_the_pedal_shifts_down_and_letting_go_does_not_shift_up() {
     let mut car = Drive::auto(60.);
     car.gas = 0.1;
     car.hold(false, false, 200);
-    assert_eq!(car.shifter.gear, 4);
+    assert_eq!(car.shifter.gear, 5);
     car.gas = 1.;
-    assert_eq!(car.hold(false, false, 60), [Press::Drop, Press::Drop]);
+    assert!(car
+        .hold(false, false, 60)
+        .iter()
+        .all(|press| *press == Press::Drop));
     assert_eq!(car.shifter.gear, 2, "4308 rpm");
     // Off the pedal the engine brakes in this gear until it turns too slowly.
     car.gas = 0.;
     assert_eq!(car.hold(false, false, 1000), []);
     car.kph = 20.;
     assert_eq!(car.hold(false, false, 1), []);
-    car.kph = 18.;
-    assert_eq!(car.hold(false, false, 60), [Press::Drop], "1292 rpm");
+    car.kph = 16.;
+    assert_eq!(car.hold(false, false, 60), [Press::Drop], "1148 rpm");
     // Downhill it does shift up at the redline.
     car.kph = 57.;
     assert_eq!(car.hold(false, false, 60), [Press::Climb]);
     // And with a light foot, step by step.
     car.kph = 60.;
     car.gas = 0.1;
-    assert_eq!(car.hold(false, false, 150), [Press::Climb, Press::Climb]);
-    assert_eq!(car.shifter.gear, 4);
+    assert_eq!(car.hold(false, false, 200), [Press::Climb; 3]);
+    assert_eq!(car.shifter.gear, 5);
 }
 
 #[test]

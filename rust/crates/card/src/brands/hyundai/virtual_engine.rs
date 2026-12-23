@@ -19,14 +19,18 @@ const BRAKE_REDLINE: f64 = 1.3;
 /// How far the slipping clutch lets the engine rev from a stop at full pedal.
 const LAUNCH: f64 = 2200.;
 /// The revs D uses, by `VirtualShiftRange` (eco, normal, sport): where it shifts
-/// down and up, first with the foot resting on the pedal, then with `FLOORED`.
+/// down and up, first with a light foot, then with the pedal all the way down.
 const RANGES: [[[f64; 2]; 2]; 3] = [
-    [[1100., 1900.], [2000., 4500.]],
-    [[1300., 2400.], [3000., 6000.]],
-    [[2200., 3800.], [3900., 6600.]],
+    [[1050., 1750.], [2000., 4500.]],
+    [[1200., 2100.], [3000., 6000.]],
+    [[1800., 3300.], [3900., 6600.]],
 ];
-/// The pedal that counts as all the way down.
-const FLOORED: f64 = 0.8;
+/// The pedal up to which the foot is light, and the one that counts as all the way
+/// down. This car needs a third of its pedal for 0.6 m/s2 at 35 km/h. Counted from
+/// zero that took eco to 3000 rpm (owner, 12-23: "2500, 3500, however gently").
+const PEDAL: [[f64; 2]; 3] = [[0.3, 1.], [0.2, 0.9], [0.1, 0.8]];
+/// In between the revs rise slowly at first.
+const CURVE: f64 = 1.6;
 /// A shift has to leave this much room (rpm) to the one that would undo it.
 const APART: f64 = 100.;
 
@@ -108,9 +112,10 @@ impl Gearbox {
     /// engine brakes in the gear it has, up to the redline. Down as many as it
     /// takes. No shift is made that the opposite rule would take back.
     pub fn automatic(&self, kph: f64, gear: u8, pedal: f64, foot: bool, range: u8) -> u8 {
-        let [rest, floored] = RANGES[usize::from(range).min(RANGES.len() - 1)];
-        let part = (pedal / FLOORED).clamp(0., 1.);
-        let [down, up] = [0, 1].map(|index| rest[index] + (floored[index] - rest[index]) * part);
+        let range = usize::from(range).min(RANGES.len() - 1);
+        let ([light, floored], [easy, full]) = (RANGES[range], PEDAL[range]);
+        let part = ((pedal - easy) / (full - easy)).clamp(0., 1.).powf(CURVE);
+        let [down, up] = [0, 1].map(|index| light[index] + (floored[index] - light[index]) * part);
         let rpm = |gear| self.wheel_rpm(kph, gear);
         let climbs = foot && rpm(gear) >= up && rpm(gear + 1) >= down + APART;
         if gear < self.top && (climbs || rpm(gear) >= REDLINE) {
