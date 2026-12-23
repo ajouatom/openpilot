@@ -1,7 +1,7 @@
 //! Only a verified listener advances the durable good/previous pair. A boot
 //! always starts from that pair unless it can consume a fresh proposal.
 use super::{
-    Entry,
+    Entry, install,
     verify::{self, Verified},
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const NEXT: &str = "next-7000.json";
+pub(super) const NEXT: &str = "next-7000.json";
+pub(super) const ATTEMPTED: &str = "attempted-7000.json";
 const PENDING: &str = "trying-7000.json";
 const STABLE: &str = "stable-7000.json";
 const CURRENT: &str = "current-7000";
@@ -98,6 +99,14 @@ impl Store {
     pub fn begin(&self) -> io::Result<Slot> {
         let next = self.root.join(NEXT);
         if next.try_exists()? {
+            if self.requires_approval()? {
+                // Record consumption before the rename. Power loss leaves
+                // either the same queued request or an attempted release.
+                let temp = self.root.join(".attempted-7000.tmp");
+                remove(&temp)?;
+                fs::hard_link(&next, &temp)?;
+                self.replace(&temp, ATTEMPTED)?;
+            }
             self.replace(&next, PENDING)?;
             Ok(Slot::Proposed)
         } else {
@@ -124,10 +133,22 @@ impl Store {
         })
     }
 
+    fn requires_approval(&self) -> io::Result<bool> {
+        Ok(match self.entry {
+            Entry::Device(_) => true,
+            // V06/V10 fixtures contain local receipts without a trust store.
+            Entry::Rehearsal(_) => self.root.join("trust").try_exists()?,
+            Entry::Trial => false,
+        })
+    }
+
     pub fn check(&self, selected: &Selection, slot: Slot) -> io::Result<Verified> {
         self.entry.address(selected.address)?;
         if selected.brightness && !(matches!(self.entry, Entry::Trial) && slot == Slot::Proposed) {
             return Err(io::Error::other("unexpected display grant"));
+        }
+        if self.requires_approval()? {
+            return install::retained(self, &selected.build, slot);
         }
         let checkout = (slot == Slot::Proposed)
             .then(|| fs::read_to_string(self.root.join("checkout")))

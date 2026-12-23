@@ -25,6 +25,8 @@ pub mod telemetry;
 mod terminal;
 #[cfg(unix)]
 mod update;
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+pub use update::delivery_tree;
 mod upload;
 
 #[cfg(unix)]

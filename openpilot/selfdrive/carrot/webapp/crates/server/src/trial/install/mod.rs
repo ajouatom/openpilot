@@ -1,0 +1,112 @@
+//! Copy from a local delivery checkout. Never run a program from the incoming
+//! tree. The selector and its public keys must already be trusted by the host.
+mod contract;
+mod stage;
+
+use super::{
+    Entry,
+    state::{ATTEMPTED, NEXT, Selection, Slot, Store},
+    verify::{self, Verified},
+};
+use std::{env::consts::ARCH, fs, io, path::PathBuf};
+
+fn repo(store: &Store) -> PathBuf {
+    store.root.with_file_name("openpilot")
+}
+
+fn device(store: &Store) -> bool {
+    matches!(store.entry, Entry::Device(_))
+}
+
+// A confirmed release and the recovery copy must remain verifiable without
+// the checkout. Only a freshly proposed version depends on current inputs.
+pub(super) fn retained(store: &Store, build: &str, slot: Slot) -> io::Result<Verified> {
+    let recovery = slot == Slot::Bootstrap;
+    let package = verify::verify(&store.root, build, None, recovery)?;
+    let receipts = if recovery {
+        store.root.join("bootstrap/admitted")
+    } else {
+        store.root.join("admitted")
+    };
+    let approval = contract::read(
+        &receipts,
+        &format!("{build}.release"),
+        contract::MAX_APPROVAL,
+    )?;
+    let signature = contract::read(&receipts, &format!("{build}.sig"), 64)?;
+    contract::verify_approval(
+        &store.root,
+        &approval,
+        &signature,
+        &fs::read(package.dir.join("manifest.json"))?,
+        device(store),
+    )?;
+    if slot == Slot::Proposed {
+        contract::check_tree(&repo(store), &approval)?;
+    }
+    Ok(package)
+}
+
+pub(super) fn run(store: &Store) -> io::Result<()> {
+    let root = &store.root;
+    let repo = repo(store);
+    let release = contract::check(root, &repo, device(store))?;
+    let selection = Selection {
+        build: release.build.clone(),
+        address: None,
+        brightness: false,
+    };
+    let request = serde_json::to_vec(&selection)?;
+    let next = root.join(NEXT);
+    if next.try_exists()? && fs::read(&next)? != request {
+        return Err(io::Error::other("another web release is queued"));
+    }
+
+    // Only initialize an absent recovery slot. Never rotate or supersede
+    // an existing rescue package while installing an ordinary update.
+    let bootstrap = root.join("bootstrap/selection.json");
+    let first = !bootstrap.try_exists()?;
+    if !first {
+        recovery(store)?;
+    }
+    let target = root.join("releases/7000").join(&release.build);
+    let source = repo
+        .join("openpilot/selfdrive/carrot/web_prebuilt")
+        .join(ARCH)
+        .join("package");
+    let mut stage = stage::Stage::open(root, &source, &release)?;
+    let install = !target.try_exists()?;
+    stage.reserve(u64::from(first) + u64::from(install))?;
+    if first {
+        stage.publish(true)?;
+        stage.record(&bootstrap, &request)?;
+    }
+    if install {
+        stage.publish(false)?;
+    } else {
+        let package = retained(store, &release.build, Slot::Good)?;
+        if fs::read(package.dir.join("manifest.json"))? != release.manifest {
+            return Err(io::Error::other("conflicting installed web build"));
+        }
+    }
+
+    // Do not schedule a failed trial again on the next boot, even if the
+    // checkout still contains that delivery. A new build is a new request.
+    let attempted = root.join(ATTEMPTED);
+    if next.try_exists()? || (attempted.try_exists()? && fs::read(attempted)? == request) {
+        return Ok(());
+    }
+    contract::check_tree(&repo, &release.approval)?;
+    stage.record(&next, &request)
+}
+
+fn recovery(store: &Store) -> io::Result<()> {
+    let selection = store
+        .target(Slot::Bootstrap)?
+        .ok_or_else(|| io::Error::other("missing recovery build"))?;
+    if selection.address.is_some() || selection.brightness {
+        return Err(io::Error::other("unexpected recovery setting"));
+    }
+    retained(store, &selection.build, Slot::Bootstrap)?;
+    Ok(())
+}

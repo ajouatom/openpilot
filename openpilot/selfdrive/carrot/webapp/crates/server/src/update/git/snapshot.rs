@@ -104,3 +104,58 @@ impl Base {
         })
     }
 }
+
+/// Capture the exact bytes of a clean delivery tree without fetching history.
+/// Preserve non-UTF-8 names, and reject hidden index differences before
+/// treating the tree as evidence for an install.
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+pub fn delivery_tree(root: &Path) -> std::io::Result<Vec<u8>> {
+    let invalid = || std::io::Error::other("cannot confirm local web checkout");
+    let git = reader(root).map_err(|_| invalid())?;
+    let run = |args: &[&str], limit: usize| {
+        let mut flags = vec![
+            "--git-dir=.git",
+            "--work-tree=.",
+            "-c",
+            "core.fsmonitor=false",
+        ];
+        flags.extend_from_slice(args);
+        let mut output = Vec::new();
+        git.local_stream(&flags, |chunk| {
+            if output.len() + chunk.len() > limit {
+                return Err(());
+            }
+            output.extend_from_slice(chunk);
+            Ok(true)
+        })
+        .map_err(|_| invalid())?;
+        Ok::<_, std::io::Error>(output)
+    };
+    let head = || run(&["rev-parse", "--verify", "HEAD^{commit}"], 41);
+    let before = head()?;
+    let commit = std::str::from_utf8(&before)
+        .map_err(|_| invalid())?
+        .trim_end();
+    let limit = 8 * 1024 * 1024;
+    let entries = run(&["ls-tree", "-r", "-z", "--full-tree", commit], limit)?;
+    let index = run(&["ls-files", "-v", "-z"], limit)?;
+    if index
+        .split_inclusive(|&b| b == 0)
+        .any(|entry| !entry.starts_with(b"H "))
+    {
+        return Err(invalid());
+    }
+    run(
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=no",
+            "--ignore-submodules=none",
+        ],
+        0,
+    )?;
+    if head()? != before {
+        return Err(invalid());
+    }
+    Ok(entries)
+}

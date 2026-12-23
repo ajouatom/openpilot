@@ -25,7 +25,7 @@ pub(super) fn valid_id(id: &str) -> bool {
         && matches!(target.strip_prefix(ARCH), Some("-candidate" | "-baseline"))
 }
 
-fn digest(data: &[u8]) -> String {
+pub(super) fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
@@ -56,7 +56,7 @@ fn check_file(path: &Path, executable: bool, expected: &Value) -> io::Result<()>
     Ok(())
 }
 
-fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
+pub(super) fn inventory(dir: &Path, files: &Value) -> io::Result<Vec<PathBuf>> {
     let required = [
         "carrot-web",
         "carrot-collector",
@@ -77,7 +77,7 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
     }
     // Earlier rollback packages predate the standalone pre-reboot page.
     let handoff = "handoff.html";
-    let mut count = 0;
+    let mut paths = Vec::new();
     // Walk only stageStatic's directories, in parent-first order. Never open
     // a path supplied by the manifest.
     for &folder in &folders {
@@ -100,17 +100,49 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
             }
             let executable = matches!(name, "carrot-web" | "carrot-collector");
             check_file(&path, executable, &files[name])?;
-            count += 1;
+            paths.push(PathBuf::from(name));
         }
     }
     if required.iter().any(|name| !files[*name].is_string())
         || files
             .as_object()
-            .is_none_or(|entries| entries.len() != count)
+            .is_none_or(|entries| entries.len() != paths.len())
     {
         return Err(io::Error::other("incomplete trial inventory"));
     }
-    Ok(())
+    Ok(paths)
+}
+
+pub(super) fn manifest(data: &[u8], build: &str) -> io::Result<Value> {
+    if !valid_id(build) {
+        return Err(io::Error::other("invalid web build"));
+    }
+    let m: Value = serde_json::from_slice(data)?;
+    let inputs = &m["inputs_sha256"];
+    let cereal = include_bytes!("../../../../schemas/cereal.lock.json");
+    let agnos = include_bytes!("../../../../schemas/agnos.lock.json");
+    let openapi = include_bytes!("../../../../schemas/openapi.json");
+    let loader = match ARCH {
+        "x86_64" => "/lib64/ld-linux-x86-64.so.2",
+        "aarch64" => "/lib/ld-linux-aarch64.so.1",
+        _ => return Err(io::Error::other("unsupported trial platform")),
+    };
+    if m["kind"] != "native-read-only"
+        || m["arch"] != ARCH
+        || m["abi"]["interpreter"] != loader
+        || m["openpilot_commit"] != build[..40]
+        || m["build_id"] != build
+        || m["server_build_id"] != build
+        || m["api_version"] != carrot_protocol::API_VERSION
+        || m["protocol_version"] != carrot_protocol::PROTOCOL_VERSION
+        || m["cereal"] != serde_json::from_slice::<Value>(cereal)?
+        || inputs["schemas/cereal.lock.json"] != digest(cereal)
+        || inputs["schemas/agnos.lock.json"] != digest(agnos)
+        || inputs["schemas/openapi.json"] != digest(openapi)
+    {
+        return Err(io::Error::other("incompatible trial manifest"));
+    }
+    Ok(m)
 }
 
 pub(super) fn verify(
@@ -143,31 +175,8 @@ pub(super) fn verify(
     if fs::read_to_string(receipt)?.trim() != digest(&data) {
         return Err(io::Error::other("trial manifest not admitted"));
     }
-    let m: Value = serde_json::from_slice(&data)?;
+    let m = self::manifest(&data, build)?;
     let inputs = &m["inputs_sha256"];
-    let cereal = include_bytes!("../../../../schemas/cereal.lock.json");
-    let agnos = include_bytes!("../../../../schemas/agnos.lock.json");
-    let openapi = include_bytes!("../../../../schemas/openapi.json");
-    let loader = match ARCH {
-        "x86_64" => "/lib64/ld-linux-x86-64.so.2",
-        "aarch64" => "/lib/ld-linux-aarch64.so.1",
-        _ => return Err(io::Error::other("unsupported trial platform")),
-    };
-    if m["kind"] != "native-read-only"
-        || m["arch"] != ARCH
-        || m["abi"]["interpreter"] != loader
-        || m["openpilot_commit"] != build[..40]
-        || m["build_id"] != build
-        || m["server_build_id"] != build
-        || m["api_version"] != carrot_protocol::API_VERSION
-        || m["protocol_version"] != carrot_protocol::PROTOCOL_VERSION
-        || m["cereal"] != serde_json::from_slice::<Value>(cereal)?
-        || inputs["schemas/cereal.lock.json"] != digest(cereal)
-        || inputs["schemas/agnos.lock.json"] != digest(agnos)
-        || inputs["schemas/openapi.json"] != digest(openapi)
-    {
-        return Err(io::Error::other("incompatible trial manifest"));
-    }
     // Retain the admitted catalog across a checkout change or failed update.
     let catalog = admitted.join(format!("{build}.json"));
     let settings = "carrot_settings.json";

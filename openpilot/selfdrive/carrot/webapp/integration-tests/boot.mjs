@@ -13,6 +13,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkAccess } from './boot-client.mjs';
 import { exerciseDevice } from './device-boot.mjs';
+import { exerciseOffline } from './offline.mjs';
 
 const [bundle, work] = process.argv.slice(2);
 assert.equal(work, process.env.CARROT_WEB_TRIAL);
@@ -263,6 +264,8 @@ try {
   assert.equal(await reply(), 'ready');
   await exercise();
   await exerciseDevice({ work, candidate, baseline, catalog, address, reply });
+  renameSync(local('data/carrot'), local('data/unsigned-fixture'));
+  await exerciseOffline({ work, bundle, address, catalog });
 } finally {
   publisher.stdin.end();
 }

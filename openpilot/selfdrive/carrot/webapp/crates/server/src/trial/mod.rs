@@ -1,6 +1,7 @@
 //! A single owner verifies, launches and confirms a release. The device
 //! entry never enters the simulation collector or invokes a checkout script.
 mod entry;
+mod install;
 mod readiness;
 mod service;
 mod state;
@@ -102,10 +103,16 @@ async fn run_selected(store: &Store, mode: &str, slot: Slot) -> io::Result<()> {
     }
 }
 
-pub(super) async fn run(kind: &str, mut args: impl Iterator<Item = String>) -> io::Result<()> {
+pub(super) async fn run(kind: &str, args: impl Iterator<Item = String>) -> io::Result<()> {
+    let mut args = args.peekable();
     let store = Entry::open(kind, &mut args)?;
     let args: Vec<_> = args.collect();
     let mode = args.first().map(String::as_str).unwrap_or_default();
+    if mode == "install" && args.len() == 1 && !matches!(store.entry, Entry::Trial) {
+        let _lock =
+            acquire(&store, false)?.ok_or_else(|| io::Error::other("web owner already running"))?;
+        return install::run(&store);
+    }
     if mode == "child" && args.len() == 3 {
         return service::child(&store, Slot::parse(&args[1])?, &args[2]).await;
     }
@@ -118,7 +125,7 @@ pub(super) async fn run(kind: &str, mut args: impl Iterator<Item = String>) -> i
     if args.len() == 1 {
         // A stale DHCP address is not a failed release. Preserve the proposal
         // for a launch with a current lease, before changing any boot record.
-        if let Entry::Device(ip) | Entry::Rehearsal(ip) = store.entry {
+        if let Entry::Device(Some(ip)) | Entry::Rehearsal(Some(ip)) = store.entry {
             std::net::UdpSocket::bind((ip, 0))?;
         }
         return launch(&store, &lock, mode, store.begin()?);

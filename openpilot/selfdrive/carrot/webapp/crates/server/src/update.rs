@@ -2,6 +2,8 @@
 //! their own bounded concurrency and never wait for the network.
 mod automatic;
 mod git;
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+pub use git::delivery_tree;
 mod submission;
 pub use automatic::{AutoCheck, AutomaticUpdates, RebootSignals};
 

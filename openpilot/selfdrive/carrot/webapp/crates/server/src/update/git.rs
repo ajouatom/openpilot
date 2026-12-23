@@ -7,6 +7,8 @@ mod scratch;
 mod snapshot;
 pub(super) use apply::{apply, verified_checkout};
 pub(super) use history::history;
+#[cfg(all(target_os = "linux", feature = "candidate"))]
+pub use snapshot::delivery_tree;
 pub(super) use snapshot::{Fingerprint, fingerprint, position, repository_id};
 
 use carrot_protocol::update::{GitBranch, GitCommit, UpdateReport, UpdateState};

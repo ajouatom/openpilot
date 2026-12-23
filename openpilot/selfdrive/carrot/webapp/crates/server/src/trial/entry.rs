@@ -6,24 +6,33 @@ use std::{env, io, net::Ipv4Addr, path::Path, process::Command};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Entry {
     Trial,
-    Rehearsal(Ipv4Addr),
-    Device(Ipv4Addr),
+    Rehearsal(Option<Ipv4Addr>),
+    Device(Option<Ipv4Addr>),
 }
 
 impl Entry {
-    pub fn open(kind: &str, args: &mut impl Iterator<Item = String>) -> io::Result<Store> {
+    pub fn open(
+        kind: &str,
+        args: &mut std::iter::Peekable<impl Iterator<Item = String>>,
+    ) -> io::Result<Store> {
         if kind == "trial" {
             let root = isolated()?;
             return Store::open(Self::Trial, root.clone(), root.join("watch"));
         }
         // The address belongs to the current launch. Never persist a DHCP
         // lease in a candidate, rollback record or the offline recovery copy.
-        let ip: Ipv4Addr = args
-            .next()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| io::Error::other("missing device IPv4 address"))?;
+        let ip: Option<Ipv4Addr> = if args.peek().is_some_and(|arg| arg == "install") {
+            // An offline installer never opens a listener or needs a lease.
+            None
+        } else {
+            Some(
+                args.next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| io::Error::other("missing device IPv4 address"))?,
+            )
+        };
         match kind {
-            "device-trial" if ip.is_documentation() => {
+            "device-trial" if ip.is_none_or(|ip| ip.is_documentation()) => {
                 let root = isolated()?;
                 Store::open(
                     Self::Rehearsal(ip),
@@ -32,7 +41,7 @@ impl Entry {
                 )
             }
             "device"
-                if ip.is_private()
+                if ip.is_none_or(|ip| ip.is_private())
                     && cfg!(target_arch = "aarch64")
                     && Path::new("/AGNOS").is_file()
                     && Path::new("/TICI").is_file()
@@ -53,7 +62,7 @@ impl Entry {
     pub fn address(self, saved: Option<Ipv4Addr>) -> io::Result<Ipv4Addr> {
         match (self, saved) {
             (Self::Trial, Some(ip)) if ip.octets()[..3] == [192, 0, 2] => Ok(ip),
-            (Self::Device(ip) | Self::Rehearsal(ip), None) => Ok(ip),
+            (Self::Device(Some(ip)) | Self::Rehearsal(Some(ip)), None) => Ok(ip),
             _ => Err(io::Error::other("invalid release address")),
         }
     }
@@ -62,8 +71,10 @@ impl Entry {
         let mut command = Command::new(exe);
         match self {
             Self::Trial => command.arg("trial"),
-            Self::Rehearsal(ip) => command.arg("device-trial").arg(ip.to_string()),
-            Self::Device(ip) => command.arg("device").arg(ip.to_string()),
+            Self::Rehearsal(ip) => command
+                .arg("device-trial")
+                .args(ip.map(|addr| addr.to_string())),
+            Self::Device(ip) => command.arg("device").args(ip.map(|addr| addr.to_string())),
         };
         command
     }
