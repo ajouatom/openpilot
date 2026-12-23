@@ -24,9 +24,13 @@ impl<T: Transport> Client<T> {
             let sequence = self.send(12, b"{}", deadline)?;
             let state: Value =
                 serde_json::from_slice(&self.expect_setup(13, sequence, deadline)?.payload)?;
+            if !state["carrot_update"].is_object() {
+                // The gate handed USB to the runtime before our last request.
+                // Greet the runtime instead of sending the release forever.
+                break;
+            }
             let update = state
                 .get("carrot_update")
-                .filter(|value| value.is_object())
                 .filter(|value| serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= 16384))
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));

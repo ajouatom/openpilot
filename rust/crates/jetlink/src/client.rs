@@ -2034,32 +2034,35 @@ mod tests {
     }
     #[test]
     fn jetson_boot_gate_gets_the_signed_release_of_the_catalog_model() {
-        let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true});
-        let wire = AppWire {
-            version: wire::Version::V2,
-            replies: [
-                json_reply(2, 1, hello),
-                json_reply(13, 3, json!({"carrot_update":{"state":"ready"}})),
-            ]
-            .into(),
-            sent: vec![],
-            closed: false,
-        };
-        let mut client = Client::app(wire, cache.path().to_owned());
-        client.app.as_mut().unwrap().catalog =
-            crate::jetson_model::repository_library(storage.path());
-        // The gate hands the cable to the runtime, which is greeted afresh.
-        assert!(
-            matches!(client.connect(), Err(Error::Peer(message)) if message == RUNTIME_HANDOFF)
-        );
-        let sent = sent_packets(&client, wire::Version::V2);
-        assert_eq!(sent[1].0, 0x4003);
-        assert_eq!(
-            sent[1].1["source_commit"],
-            "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
-        );
-        assert_eq!(sent[1].1["model"]["sha256"], crate::jetson_pick::N16_SHA);
+        // The last two: the runtime already answers instead of the gate.
+        for state in [
+            json!({"carrot_update":{"state":"ready"}}),
+            json!({"engine_state":"none"}),
+            json!({"carrot_update":null}),
+        ] {
+            let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true});
+            let wire = AppWire {
+                version: wire::Version::V2,
+                replies: [json_reply(2, 1, hello), json_reply(13, 3, state)].into(),
+                sent: vec![],
+                closed: false,
+            };
+            let mut client = Client::app(wire, cache.path().to_owned());
+            client.app.as_mut().unwrap().catalog =
+                crate::jetson_model::repository_library(storage.path());
+            // The gate hands the cable to the runtime, which is greeted afresh.
+            assert!(
+                matches!(client.connect(), Err(Error::Peer(message)) if message == RUNTIME_HANDOFF)
+            );
+            let sent = sent_packets(&client, wire::Version::V2);
+            assert_eq!(sent.iter().filter(|(kind, _)| *kind == 0x4003).count(), 1);
+            assert_eq!(
+                sent[1].1["source_commit"],
+                "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
+            );
+            assert_eq!(sent[1].1["model"]["sha256"], crate::jetson_pick::N16_SHA);
+        }
     }
     #[test]
     fn jetson_requests_the_catalog_model_and_onroad_waits_for_a_resident_engine() {
