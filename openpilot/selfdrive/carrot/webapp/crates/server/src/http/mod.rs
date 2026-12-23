@@ -469,6 +469,9 @@ pub struct HostSources {
     /// Opt into local role grants and classification using the existing daemon status directory.
     #[cfg(target_os = "linux")]
     pub assistant_runtime: Option<std::path::PathBuf>,
+    /// Opt in to command execution only with an isolated trial media root.
+    #[cfg(target_os = "linux")]
+    pub assistant_media: Option<std::path::PathBuf>,
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
@@ -534,6 +537,15 @@ pub fn router_with_maintenance(
     #[cfg(target_os = "linux")]
     {
         source.assistant_runtime = sources.assistant_runtime.filter(|_| data_root.is_some());
+        source.assistant_commands = sources
+            .assistant_media
+            .filter(|_| source.assistant_runtime.is_some())
+            .map(|media| {
+                std::sync::Arc::new(crate::assistant::execution::Commands::new(
+                    media,
+                    jobs.clone(),
+                ))
+            });
     }
     if sources.restore_assistant && crate::assistant::grants::local_origin(&access.origin) {
         source.assistant_grants = data_root.clone();

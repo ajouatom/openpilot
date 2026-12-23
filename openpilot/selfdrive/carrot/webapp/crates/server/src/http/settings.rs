@@ -182,6 +182,8 @@ pub(super) struct SettingsSource {
     pub(super) assistant_grants: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     pub(super) assistant_runtime: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(super) assistant_commands: Option<std::sync::Arc<crate::assistant::execution::Commands>>,
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
     #[cfg(unix)]
@@ -233,6 +235,8 @@ impl SettingsSource {
             assistant_grants: None,
             #[cfg(target_os = "linux")]
             assistant_runtime: None,
+            #[cfg(target_os = "linux")]
+            assistant_commands: None,
             #[cfg(unix)]
             network: None,
             #[cfg(unix)]

@@ -77,7 +77,18 @@ pub(super) async fn assistant_connection(
     return super::settings::execute(id, move || {
         let relay = source.assistant.as_ref().ok_or(ErrorCode::Unavailable)?;
         let root = source.state_root.as_deref().ok_or(ErrorCode::Unavailable)?;
-        crate::assistant::connect(relay, root, &origin, input)
+        {
+            #[cfg(target_os = "linux")]
+            let mut ledger = source.command_lock()?;
+            crate::assistant::before_connect(root, &origin, &input)?;
+            #[cfg(target_os = "linux")]
+            if let (Some(state), AssistantRequest::Disconnect { credentials, .. }) =
+                (&mut ledger, &input)
+            {
+                state.forget(&origin, credentials);
+            }
+        }
+        relay.request(&origin, input)
     })
     .await;
     #[cfg(not(unix))]
@@ -119,7 +130,21 @@ pub(super) async fn assistant_move(
             .assistant_grants
             .as_deref()
             .ok_or(ErrorCode::Unavailable)?;
-        crate::assistant::grants::move_grants(root, &origin, input)
+        #[cfg(target_os = "linux")]
+        let mut ledger = source.command_lock()?;
+        #[cfg(target_os = "linux")]
+        let old = (ledger.is_some() && input.previous_origin != origin)
+            .then(|| (input.previous_origin.clone(), input.credentials.clone()));
+        let moved = crate::assistant::grants::move_grants(root, &origin, input);
+        // A write failure may have moved a subset. Invalid or foreign requests
+        // never reached a write and must not clear a valid proposal.
+        #[cfg(target_os = "linux")]
+        if matches!(moved, Ok(_) | Err(ErrorCode::Unavailable))
+            && let (Some(state), Some((previous, credentials))) = (&mut ledger, old)
+        {
+            state.forget(&previous, &credentials);
+        }
+        moved
     })
     .await;
     #[cfg(not(unix))]
@@ -131,7 +156,7 @@ macro_rules! permission_route {
         pub(super) const $path: &str = $route;
         #[cfg_attr(feature = "openapi", utoipa::path(post, path = $path, request_body = AssistantPermissionRequest,
             responses(
-                (status = 200, description = "Manage this origin's grant or classify without executing", body = AssistantPermissionReply),
+                (status = 200, description = "Inspect or manage permissions, classify or dispatch one command", body = AssistantPermissionReply),
                 (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
             )
         ))]
@@ -141,12 +166,7 @@ macro_rules! permission_route {
         ) -> Response {
             #[cfg(target_os = "linux")]
             return super::settings::execute(id, move || {
-                let runtime = source.assistant_runtime.as_deref().ok_or(ErrorCode::Unavailable)?;
-                let root = source.state_root.as_deref().ok_or(ErrorCode::Unavailable)?;
-                crate::assistant::permissions::handle(
-                    root, runtime, &origin, crate::assistant::Role::$role, input,
-                    |check| source.assistant_check(check),
-                )
+                source.handle_assistant(id.0, &origin, crate::assistant::Role::$role, input)
             }).await;
             #[cfg(not(target_os = "linux"))]
             unsupported(id, (source, origin, input))
@@ -173,39 +193,7 @@ permission_route!(
 );
 
 #[cfg(target_os = "linux")]
-impl SettingsSource {
-    fn assistant_check(
-        &self,
-        check: crate::assistant::permissions::Check,
-    ) -> Result<
-        carrot_protocol::assistant::permission::AssistantTarget,
-        carrot_protocol::assistant::permission::AssistantBlock,
-    > {
-        use crate::assistant::permissions::{Check, setting};
-        use carrot_protocol::assistant::permission::{
-            AssistantBlock as Block, AssistantTarget as Target,
-        };
-        let (path, target) = match check {
-            Check::Setting(name, change) => {
-                if change.is_some() && !self.can_edit(&name) {
-                    return Err(Block::SettingUnavailable);
-                }
-                return setting(
-                    &self.params().map_err(|_| Block::StateUnavailable)?,
-                    &name,
-                    change,
-                );
-            }
-            Check::Recording => (super::RECORDING, Target::Recording),
-            Check::Power => (super::POWER_APPLY, Target::Power),
-            Check::TmuxSave => (super::TMUX_SAVE, Target::Diagnostics),
-            Check::TmuxSend => (super::TMUX_SEND, Target::Diagnostics),
-        };
-        self.supports(path, "")
-            .then_some(target)
-            .ok_or(Block::StateUnavailable)
-    }
-}
+mod execution;
 
 #[cfg(not(target_os = "linux"))]
 fn unsupported(id: RequestId, _: impl Sized) -> Response {

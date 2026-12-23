@@ -12,6 +12,7 @@ import { active, type JobInbox } from './source';
 const targets = {
   git_update: { href: '/system/update', label: 'update' },
   diagnostics: { href: '/system/diagnostics', label: 'diagnostics' },
+  assistant_tools: { href: '/system/diagnostics/assistant', label: 'assistant' },
   log_upload: { href: '/logs', label: 'navLogs' },
 } as const;
 

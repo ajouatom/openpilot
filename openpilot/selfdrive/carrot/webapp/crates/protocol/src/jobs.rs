@@ -8,6 +8,7 @@ pub enum JobKind {
     Diagnostics,
     LogUpload,
     GitUpdate,
+    AssistantTools,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

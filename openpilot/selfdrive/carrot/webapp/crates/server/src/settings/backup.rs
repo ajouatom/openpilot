@@ -27,6 +27,13 @@ pub(crate) fn export(params: &Params) -> Result<BTreeMap<String, String>, ErrorC
         .collect()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn save_device(params: &Params, media: &std::path::Path) -> Result<(), ErrorCode> {
+    let content = serde_json::to_vec(&export(params)?).map_err(|_| Unavailable)?;
+    carrot_platform::transfer::save_backup(media, &content, codec::MAX_BYTES as u64)
+        .map_err(|_| Unavailable)
+}
+
 pub(crate) fn qr(params: &Params) -> Result<BackupQr, ErrorCode> {
     let values = export(params)?;
     Ok(BackupQr {

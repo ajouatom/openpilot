@@ -28,14 +28,26 @@ pub(super) fn digest(value: impl Serialize) -> String {
 }
 
 pub(super) fn scope(data: &SettingsSnapshot, identity: (String, String)) -> String {
-    digest((
+    scope_for(
         identity,
-        &data.vehicle_brand,
+        data.vehicle_brand.as_deref(),
         data.ray_pedal_control,
         data.max_gap_levels,
         data.is_metric,
-        data.items.keys().collect::<Vec<_>>(),
-    ))
+        data.items.keys().map(String::as_str).collect(),
+    )
+}
+
+// The single-key and snapshot readers must bind writes to the same visible keys, in order.
+pub(super) fn scope_for(
+    identity: (String, String),
+    brand: Option<&str>,
+    ray: bool,
+    levels: u8,
+    metric: Option<bool>,
+    keys: Vec<&str>,
+) -> String {
+    digest((identity, brand, ray, levels, metric, keys))
 }
 
 fn changes(before: &Values, after: &Values, source: &str, ts: u64) -> Vec<SettingChange> {

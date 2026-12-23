@@ -10,6 +10,7 @@ import { createBridge } from '../../../../../tools/carrot_assistant/bridge.mjs';
 import { createSettingBridge } from '../../../../../tools/carrot_assistant/setting_bridge.mjs';
 import { createToolsBridge, toolActions, toolPanels } from '../../../../../tools/carrot_assistant/tools_bridge.mjs';
 import { createDriveBridge } from '../../../../../tools/carrot_assistant/drive_bridge.mjs';
+import { verifyAssistantExecution } from './assistant-execution.mjs';
 
 const path = 'assistant/connection';
 
@@ -76,9 +77,15 @@ async function permissions(root, api) {
     assert.deepEqual(await check('tools', tool('open', panel)), classified('panel'));
   }
   for (const action of toolActions) {
+    if (action === 'backup_settings') {
+      publish(true);
+      assert.deepEqual(await check('tools', tool('prepare', action)), classified('backup'));
+      publish(false);
+      continue;
+    }
     const result = await check('tools', tool('prepare', action));
     if (action.startsWith('record_')) assert.deepEqual(result, classified('recording'));
-    else if (action.startsWith('git_') || action === 'backup_settings') assert.deepEqual(result, blocked('unsupported'));
+    else if (action.startsWith('git_')) assert.deepEqual(result, blocked('unsupported'));
     else assert.deepEqual(result, blocked('state_unavailable'));
   }
   await check('tools', tool('prepare', 'run_shell'), 400);
@@ -97,6 +104,7 @@ async function permissions(root, api) {
   await check('drive', { ...command, value: 5 }, 400);
   await check('drive', { ...command, expires_at: Date.now() + 20_000 }, 400);
   assert.deepEqual(await send(api, 'drive', { action: 'speeds', token: grants.drive }), blocked('speed_unavailable'));
+  await verifyAssistantExecution(root, api, grants, publish);
   publish(false);
   for (const role of ['drive', 'settings']) {
     assert.deepEqual(await send(api, role, { action: 'disable', token: grants[role] }), { status: 'disabled' });
@@ -143,7 +151,7 @@ export async function checkAssistantHost(root, runHost) {
   await once(server, 'listening');
   try {
     writeFileSync(join(root, 'assistant-port'), String(server.address().port));
-    for (const dir of ['assistant-runtime', 'power']) mkdirSync(join(root, dir));
+    for (const dir of ['assistant-runtime', 'power', 'videos', 'media', 'diagnostics']) mkdirSync(join(root, dir));
     await runHost('read', async api => {
       for (const role of roles) {
         assert.ok(!(await api('capabilities')).supported_features.includes('assistant_' + role));
@@ -213,5 +221,5 @@ export async function checkAssistantHost(root, runHost) {
   } finally {
     server.close();
   }
-  console.log('Assistant access, code expiry, renewal, screen pairing, account linking and disconnect passed');
+  console.log('Assistant pairing, permissions, execution, replay and disconnect passed');
 }

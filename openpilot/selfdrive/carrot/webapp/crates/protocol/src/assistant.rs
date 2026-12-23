@@ -1,4 +1,5 @@
 //! Account pairing and the existing Android address-change protocol.
+pub mod execution;
 pub mod permission;
 
 use serde::{Deserialize, Deserializer, Serialize, de};

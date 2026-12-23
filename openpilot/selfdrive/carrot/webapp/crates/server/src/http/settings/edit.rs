@@ -10,6 +10,18 @@ pub(in crate::http) const SETTING_UNIT: &str = "/api/v1/settings/unit";
 #[cfg(unix)]
 impl SettingsSource {
     pub(super) fn save(self, patch: SettingPatch) -> Result<SavedSetting, ErrorCode> {
+        self.save_from(patch, "web_ui")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::http) fn save_assistant(
+        &self,
+        patch: SettingPatch,
+    ) -> Result<SavedSetting, ErrorCode> {
+        self.save_from(patch, "voice_assistant")
+    }
+
+    fn save_from(&self, patch: SettingPatch, source: &str) -> Result<SavedSetting, ErrorCode> {
         use carrot_protocol::{
             ErrorCode::{Conflict, InvalidRequest, Unavailable},
             settings::SettingValue,
@@ -54,7 +66,7 @@ impl SettingsSource {
         let previous = data.values.insert(name.clone(), value.clone());
         let history_failed = self.observer.is_some()
             && previous.as_ref() != Some(&value)
-            && !history.is_some_and(|files| self.observe(files, scope.as_deref(), &data, "web_ui"));
+            && !history.is_some_and(|files| self.observe(files, scope.as_deref(), &data, source));
         Ok(SavedSetting {
             name,
             value,

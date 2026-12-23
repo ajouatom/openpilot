@@ -49,27 +49,49 @@ pub(crate) fn unit_enabled(data: &SettingsSnapshot, name: &str) -> bool {
             .is_some_and(|item| numeric_control(&item.spec))
 }
 
-// Single-key checks must use the same vehicle limits and observed value as the full snapshot.
-pub(crate) fn current_numeric(params: &Params, name: &str) -> Option<(SettingSpec, i64)> {
-    let def = catalog()?.params.iter().find(|def| def.name == name)?;
-    let car = params.vehicle_context();
+// Read one key. A step preference needs no version, so defer the scope digest.
+pub(crate) fn current_numeric(
+    params: &Params,
+    name: &str,
+) -> Option<(SettingSpec, i64, impl FnOnce() -> String)> {
+    let definitions = &catalog()?.params;
+    let def = definitions.iter().find(|def| def.name == name)?;
+    let (car, identity) = params.vehicle_profile();
+    let metric = params.is_metric().ok();
     let spec = def.spec(car.max_gap_levels);
-    if !def.visible(&car.brand, car.ray_pedal_control)
-        || !supported(name, &spec, params.is_metric().ok())
-    {
+    if !def.visible(&car.brand, car.ray_pedal_control) || !supported(name, &spec, metric) {
         return None;
     }
     // Preserve raw sentinel values for relative changes (e.g. automatic gap levels).
-    let (raw, _) = params.setting_with_version(name).ok()?;
+    let (raw, tag) = params.setting_with_version(name).ok()?;
     let current = raw.trim().parse().ok()?;
     let SettingValue::Number(_) = observed(name, &spec, car.max_gap_levels, raw)? else {
         return None;
     };
-    Some((spec, current))
+    let version = move || {
+        // Match the snapshot's BTreeMap without cloning all localized items and menus.
+        let mut keys: Vec<_> = definitions
+            .iter()
+            .filter(|item| item.visible(&car.brand, car.ray_pedal_control))
+            .map(|item| item.name.as_str())
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let context = audit::scope_for(
+            identity.unwrap_or_default(),
+            (!car.brand.is_empty()).then_some(car.brand.as_str()),
+            car.ray_pedal_control,
+            car.max_gap_levels,
+            metric,
+            keys,
+        );
+        setting_version(name, tag, &context)
+    };
+    Some((spec, current, version))
 }
 
 pub(crate) fn can_change_unit(params: &Params, name: &str) -> bool {
-    current_numeric(params, name).is_some_and(|(spec, _)| numeric_control(&spec))
+    current_numeric(params, name).is_some_and(|(spec, ..)| numeric_control(&spec))
 }
 
 // An unidentified car still has a unit mode and variable gap limits. Use those
@@ -78,6 +100,10 @@ pub(crate) fn context(data: &SettingsSnapshot, scope: Option<&str>) -> String {
     scope
         .map(str::to_owned)
         .unwrap_or_else(|| audit::scope(data, Default::default()))
+}
+
+fn setting_version(name: &str, tag: String, context: &str) -> String {
+    audit::digest((name, tag, context))
 }
 
 pub(crate) fn versioned(
@@ -89,5 +115,5 @@ pub(crate) fn versioned(
 ) -> Option<(SettingValue, String)> {
     let (raw, tag) = params.setting_with_version(name).ok()?;
     let value = observed(name, spec, levels, raw)?;
-    Some((value, audit::digest((name, tag, context))))
+    Some((value, setting_version(name, tag, context)))
 }

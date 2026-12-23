@@ -115,6 +115,13 @@ export async function checkNotifications(page, base, checkAccessibility) {
     await row(5).locator('.notification-center__toggle[aria-expanded="true"]').waitFor();
     await result.waitFor();
     await row(5).locator('.notification-center__toggle:focus').waitFor();
+    const assistant = initial.jobs.find(job => job.kind === 'assistant_tools').job_id;
+    await expand(assistant);
+    await row(assistant).getByText(t.kind.assistant_tools, { exact: true }).waitFor();
+    await row(assistant).locator('.notification-result__open').click();
+    await page.waitForURL(base + '/system/diagnostics/assistant');
+    await page.locator('main [data-route-back]').click();
+    await row(assistant).locator('.notification-center__toggle[aria-expanded=true]:focus').waitFor();
     await expand(longId);
     await row(longId).getByText(t.status.partial_failure).waitFor();
     await row(longId).getByText(t.results(2, 1, 3)).waitFor();

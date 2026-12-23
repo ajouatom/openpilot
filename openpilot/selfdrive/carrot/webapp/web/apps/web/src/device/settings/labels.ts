@@ -20,7 +20,7 @@ const ko = {
   missing: '저장된 기준이 없습니다.', incompatible: '이 차량과 설정에 맞는 기준을 다시 저장해 주세요.',
   noComparison: '이 기기에서는 기준과 비교할 수 없습니다.', history: '최근 변경',
   noHistory: '변경 기록을 확인할 수 없습니다.', emptyHistory: '기록된 변경이 없습니다.',
-  previous: '변경 전', next: '변경 후', device: '기기', web: '웹',
+  previous: '변경 전', next: '변경 후', device: '기기', web: '웹', voiceAssistant: '음성 도우미',
   auditFailed: '설정 코드를 확인할 수 없습니다. 새로고침해 주세요.',
   auditConflict: '설정이 변경되었습니다. 새로고침 후 다시 시도해 주세요.',
 };
@@ -45,7 +45,7 @@ const en: Copy = {
   missing: 'No reference saved yet.', incompatible: 'Save a new reference for this vehicle and its current settings.',
   noComparison: 'Reference comparison is unavailable on this device.', history: 'Recent changes',
   noHistory: 'History is unavailable.', emptyHistory: 'No changes recorded yet.',
-  previous: 'Before', next: 'After', device: 'Device', web: 'Web',
+  previous: 'Before', next: 'After', device: 'Device', web: 'Web', voiceAssistant: 'Voice assistant',
   auditFailed: 'Could not verify the settings code. Refresh to try again.',
   auditConflict: 'Settings changed. Refresh and try again.',
 };
@@ -69,7 +69,7 @@ const zh: Copy = {
   missing: '尚未保存基准。', incompatible: '请为此车辆和当前设置重新保存基准。',
   noComparison: '此设备无法与基准进行比较。', history: '最近更改',
   noHistory: '无法获取更改记录。', emptyHistory: '暂无更改记录。',
-  previous: '更改前', next: '更改后', device: '设备', web: '网页',
+  previous: '更改前', next: '更改后', device: '设备', web: '网页', voiceAssistant: '语音助手',
   auditFailed: '无法确认设置识别码，请刷新后重试。',
   auditConflict: '设置已更改，请刷新后重试。',
 };

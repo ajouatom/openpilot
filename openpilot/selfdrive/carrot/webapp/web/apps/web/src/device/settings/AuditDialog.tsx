@@ -17,7 +17,7 @@ export function AuditDialog(props: {
   const history = createMemo(() => props.tools.audit()?.history.filter(known) ?? []);
   const date = (ts: number) => new Date(ts * 1000).toLocaleString(props.locale);
   const source = (key: string) => key === 'web_ui' ? t().web : key === 'device' ? t().device
-    : key === 'profile' ? t().profile : t().unavailable;
+    : key === 'profile' ? t().profile : key === 'voice_assistant' ? t().voiceAssistant : t().unavailable;
   const changes = (entries: SettingChange[], timestamps: boolean) => (
     <ol class="app-sheet-list app-sheet-list--compact">
       <For each={entries}>{entry =>

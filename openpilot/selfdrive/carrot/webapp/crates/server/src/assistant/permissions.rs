@@ -2,6 +2,7 @@
 //! created here. A classification is not a receipt or a reusable authorization.
 use super::{Role, grants, valid_token};
 use crate::bluetooth;
+use carrot_protocol::power::PowerAction;
 use carrot_protocol::{
     ErrorCode::{self, Conflict, Forbidden, InvalidRequest, Unavailable},
     assistant::permission::{
@@ -14,13 +15,35 @@ use std::{path::Path, time::SystemTime};
 
 pub(crate) enum Check {
     Setting(String, Option<(AssistantMode, f64)>),
-    Recording,
-    Power,
+    Panel(String),
+    Commit(String),
+    Cancel,
+    Status(String),
+    Tool(String, Tool),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Tool {
+    Recording(bool),
+    Power(PowerAction),
+    Backup,
     TmuxSave,
     TmuxSend,
 }
 
-fn stationary(runtime: &Path) -> Result<(), ErrorCode> {
+impl Check {
+    pub(crate) fn needs_stationary(&self) -> bool {
+        matches!(
+            self,
+            Check::Tool(
+                _,
+                Tool::Power(_) | Tool::Backup | Tool::TmuxSave | Tool::TmuxSend
+            )
+        )
+    }
+}
+
+pub(crate) fn stationary(runtime: &Path) -> Result<(), ErrorCode> {
     bluetooth::require_stationary(runtime).map_err(|error| match error {
         bluetooth::Failure::Conflict => Conflict,
         _ => Unavailable,
@@ -59,20 +82,12 @@ pub(crate) fn handle(
         }
         // Cruise-state speed is not carState.vCruise. Never substitute a different signal.
         Request::Speeds { .. } => Err(Block::SpeedUnavailable),
-        Request::Classify { command, .. } => {
-            let now = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_err(|_| Unavailable)?
-                .as_millis() as u64;
-            classify(role, command, now, |capability| {
-                if matches!(capability, Check::Power | Check::TmuxSave | Check::TmuxSend)
-                    && stationary(runtime).is_err()
-                {
-                    return Err(Block::StateUnavailable);
-                }
-                check(capability)
-            })?
-        }
+        Request::Classify { command, .. } => match plan(role, command, runtime)? {
+            Ok(capability) => check(capability),
+            Err(reason) => Err(reason),
+        },
+        // Execution requires a separate host capability and command ledger.
+        Request::Execute { .. } => return Err(Unavailable),
     };
     Ok(match decision {
         Ok(target) => Reply::Classified { target },
@@ -80,14 +95,31 @@ pub(crate) fn handle(
     })
 }
 
-type Decision = Result<Target, Block>;
+pub(crate) fn now_ms() -> Result<u64, ErrorCode> {
+    Ok(SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|_| Unavailable)?
+        .as_millis() as u64)
+}
+
+pub(crate) fn plan(
+    role: Role,
+    command: AssistantCommand,
+    runtime: &Path,
+) -> Result<Result<Check, Block>, ErrorCode> {
+    let decision = classify(role, command, now_ms()?)?;
+    if decision.as_ref().is_ok_and(Check::needs_stationary) && stationary(runtime).is_err() {
+        return Ok(Err(Block::StateUnavailable));
+    }
+    Ok(decision)
+}
 
 fn classify(
     role: Role,
     command: AssistantCommand,
     now: u64,
-    check: impl FnOnce(Check) -> Decision,
-) -> Result<Decision, ErrorCode> {
+) -> Result<Result<Check, Block>, ErrorCode> {
+    use PowerAction::*;
     use Role::*;
     if !valid_token(&command.id) {
         return Err(InvalidRequest);
@@ -101,30 +133,37 @@ fn classify(
         return Err(InvalidRequest);
     }
     match (role, command.intent) {
-        (Settings, Intent::Read { name }) => Ok(check(Check::Setting(name, None))),
+        (Settings, Intent::Read { name }) => Ok(Ok(Check::Setting(name, None))),
         (Settings, Intent::Prepare(Preparation::Setting { name, mode, value }))
             if value.abs() <= 1_000_000.0 =>
         {
-            Ok(check(Check::Setting(name, Some((mode, value)))))
+            Ok(Ok(Check::Setting(name, Some((mode, value)))))
         }
-        (Settings | Tools, Intent::Cancel {}) => Ok(Ok(Target::Cancel)),
+        (Settings | Tools, Intent::Cancel {}) => Ok(Ok(Check::Cancel)),
         (Settings | Tools, Intent::Commit { proposal_id }) if valid_token(&proposal_id) => {
             // Only a proposal owned by this grant may identify a write.
-            Ok(Err(Block::NoProposal))
+            Ok(Ok(Check::Commit(proposal_id)))
         }
-        (Tools, Intent::Open { action }) if panel(&action) => Ok(Ok(Target::Panel)),
-        (Tools, Intent::Prepare(Preparation::Tool { action })) => match action.as_str() {
-            "record_start" | "record_stop" => Ok(check(Check::Recording)),
-            "reboot" | "rebuild_all" | "reset_calib" | "delete_all_videos" | "delete_all_logs" => {
-                Ok(check(Check::Power))
-            }
-            "send_tmux_log" => Ok(check(Check::TmuxSave)),
-            "server_tmux_log" => Ok(check(Check::TmuxSend)),
-            // Existing web Git operations and browser downloads have different effects.
-            "git_pull" | "git_sync" | "git_reset_hard" | "git_reset_mixed" | "git_reset_soft"
-            | "backup_settings" => Ok(Err(Block::Unsupported)),
-            _ => Err(InvalidRequest),
-        },
+        (Tools, Intent::Open { action }) if panel(&action) => Ok(Ok(Check::Panel(action))),
+        (Tools, Intent::Prepare(Preparation::Tool { action })) => {
+            let tool = match action.as_str() {
+                "record_start" => Tool::Recording(true),
+                "record_stop" => Tool::Recording(false),
+                "reboot" => Tool::Power(Reboot),
+                "rebuild_all" => Tool::Power(RebuildAll),
+                "reset_calib" => Tool::Power(ResetCalibration),
+                "delete_all_videos" => Tool::Power(DeleteVideos),
+                "delete_all_logs" => Tool::Power(DeleteLogs),
+                "send_tmux_log" => Tool::TmuxSave,
+                "server_tmux_log" => Tool::TmuxSend,
+                "backup_settings" => Tool::Backup,
+                // Existing web Git operations have different effects.
+                "git_pull" | "git_sync" | "git_reset_hard" | "git_reset_mixed"
+                | "git_reset_soft" => return Ok(Err(Block::Unsupported)),
+                _ => return Err(InvalidRequest),
+            };
+            Ok(Ok(Check::Tool(action, tool)))
+        }
         (
             Tools,
             Intent::Status {
@@ -137,7 +176,7 @@ fn classify(
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) =>
         {
-            Ok(Err(Block::NoJob))
+            Ok(Ok(Check::Status(job)))
         }
         (Drive, Intent::Execute { action, value }) if drive_value(&action, value) => {
             Ok(Err(Block::ControlUnavailable))
@@ -189,45 +228,4 @@ fn panel(name: &str) -> bool {
             | "egpu"
             | "naver_map"
     )
-}
-
-pub(crate) fn setting(
-    params: &carrot_platform::Params,
-    name: &str,
-    change: Option<(AssistantMode, f64)>,
-) -> Decision {
-    use crate::settings::{edit::current_numeric, valid_setting};
-    use carrot_protocol::settings::SettingValue::Number;
-    if matches!(
-        name,
-        "DriverMonitoringEnabled" | "DriverMonitoringSessionDisabled" | "JetsonLegacyUpdatePending"
-    ) {
-        return Err(Block::SettingUnavailable);
-    }
-    let Some((spec, current)) = current_numeric(params, name) else {
-        return Err(Block::SettingUnavailable);
-    };
-    let Some((mode, amount)) = change else {
-        return Ok(Target::SettingRead);
-    };
-    let (Some(min), Some(max)) = (spec.min, spec.max) else {
-        return Err(Block::SettingUnavailable);
-    };
-    let current_in_range = (min..=max).contains(&current);
-    let target = match mode {
-        AssistantMode::Absolute if amount.fract() == 0.0 => amount,
-        AssistantMode::Delta if current_in_range => current as f64 + amount,
-        AssistantMode::Percent if current_in_range => {
-            current as f64 + (current as f64).abs() * amount / 100.0
-        }
-        _ => return Err(Block::SettingUnavailable),
-    };
-    let rounded = target.round() as i64;
-    if !(min as f64..=max as f64).contains(&target)
-        || rounded == current
-        || !valid_setting(&spec, &Number(rounded))
-    {
-        return Err(Block::SettingUnavailable);
-    }
-    Ok(Target::SettingChange)
 }

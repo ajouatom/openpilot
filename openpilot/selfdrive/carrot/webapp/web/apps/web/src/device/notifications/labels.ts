@@ -12,7 +12,7 @@ function common(text: typeof koNotices) {
 
 const ko = {
   ...common(koNotices),
-  kind: { diagnostics: '기기 진단', log_upload: '로그 전송', git_update: 'Git 업데이트' },
+  kind: { diagnostics: '기기 진단', log_upload: '로그 전송', git_update: 'Git 업데이트', assistant_tools: '도우미 작업' },
   status: {
     queued: '대기 중', running: koNotices.noticesRunning, cancel_requested: '취소 요청 중', cancel_refused: '취소 거부됨',
     succeeded: koNotices.noticesDone, partial_failure: '일부 실패', failed: koNotices.noticesFailed, canceled: '취소됨', interrupted: '결과 미확인',
@@ -31,7 +31,7 @@ type Labels = Omit<typeof ko, 'kind' | 'status'> & {
 };
 const en: Labels = {
   ...common(enNotices),
-  kind: { diagnostics: 'Device diagnostics', log_upload: 'Log transfer', git_update: 'Git update' },
+  kind: { diagnostics: 'Device diagnostics', log_upload: 'Log transfer', git_update: 'Git update', assistant_tools: 'Assistant task' },
   status: {
     queued: 'Queued', running: enNotices.noticesRunning, cancel_requested: 'Cancel requested', cancel_refused: 'Cancel declined',
     succeeded: enNotices.noticesDone, partial_failure: 'Partially failed', failed: enNotices.noticesFailed, canceled: 'Canceled', interrupted: 'Unconfirmed',
@@ -46,7 +46,7 @@ const en: Labels = {
 };
 const zh: Labels = {
   ...common(zhNotices),
-  kind: { diagnostics: '设备诊断', log_upload: '日志传输', git_update: 'Git 更新' },
+  kind: { diagnostics: '设备诊断', log_upload: '日志传输', git_update: 'Git 更新', assistant_tools: '助手任务' },
   status: {
     queued: '等待中', running: zhNotices.noticesRunning, cancel_requested: '已请求取消', cancel_refused: '取消请求被拒绝',
     succeeded: zhNotices.noticesDone, partial_failure: '部分失败', failed: zhNotices.noticesFailed, canceled: '已取消', interrupted: '结果未确认',

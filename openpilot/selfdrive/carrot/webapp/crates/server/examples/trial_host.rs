@@ -109,6 +109,8 @@ async fn main() -> std::io::Result<()> {
     let sources = HostSources {
         assistant: port("assistant-port").map(carrot_web::http::AssistantRelay::trial),
         #[cfg(target_os = "linux")]
+        assistant_media: Some(root.join("media")).filter(|dir| full && dir.is_dir()),
+        #[cfg(target_os = "linux")]
         assistant_runtime: Some(root.join("assistant-runtime")).filter(|dir| full && dir.is_dir()),
         #[cfg(target_os = "linux")]
         terminal: terminal.then(|| {

@@ -2,7 +2,7 @@ use super::*;
 #[cfg(unix)]
 use carrot_protocol::power::PowerAction;
 use carrot_protocol::power::{PowerConfirmation, PowerRequest};
-#[cfg(feature = "openapi")]
+#[cfg(any(unix, feature = "openapi"))]
 use carrot_protocol::power::{PowerPreview, PowerReceipt};
 
 pub(in crate::http) const POWER_PREVIEW: &str = "/api/v1/system/power/preview";
@@ -20,6 +20,32 @@ impl SettingsSource {
         }
         Ok(power)
     }
+
+    pub(in crate::http) fn preview_power(
+        &self,
+        action: PowerAction,
+    ) -> Result<PowerPreview, ErrorCode> {
+        self.power_service(action)?
+            .preview(action, &self.params()?, self.models.as_deref())
+    }
+
+    pub(in crate::http) fn apply_power(
+        &self,
+        input: PowerConfirmation,
+    ) -> Result<PowerReceipt, ErrorCode> {
+        self.power_service(input.action)?.apply(
+            input,
+            &self.params()?,
+            self.models.as_deref(),
+            |plan| {
+                let root = self
+                    .writer(Writer::Settings)
+                    .ok_or(ErrorCode::Unavailable)?;
+                let files = self.write_files(Writer::Settings)?;
+                plan.apply(&root.dir, &root.prefix, &files, self.observer.as_deref())
+            },
+        )
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(post, path = POWER_PREVIEW, request_body = PowerRequest, responses(
@@ -36,14 +62,7 @@ pub(in crate::http) async fn preview_power(
         Err(error) => return super::super::invalid_json(id, error),
     };
     #[cfg(unix)]
-    return execute(id, move || {
-        source.power_service(input.action)?.preview(
-            input.action,
-            &source.params()?,
-            source.models.as_deref(),
-        )
-    })
-    .await;
+    return execute(id, move || source.preview_power(input.action)).await;
     #[cfg(not(unix))]
     unsupported(id, (source, input))
 }
@@ -62,21 +81,7 @@ pub(in crate::http) async fn apply_power(
         Err(error) => return super::super::invalid_json(id, error),
     };
     #[cfg(unix)]
-    return execute(id, move || {
-        source.power_service(input.action)?.apply(
-            input,
-            &source.params()?,
-            source.models.as_deref(),
-            |plan| {
-                let root = source
-                    .writer(Writer::Settings)
-                    .ok_or(ErrorCode::Unavailable)?;
-                let files = source.write_files(Writer::Settings)?;
-                plan.apply(&root.dir, &root.prefix, &files, source.observer.as_deref())
-            },
-        )
-    })
-    .await;
+    return execute(id, move || source.apply_power(input)).await;
     #[cfg(not(unix))]
     unsupported(id, (source, input))
 }

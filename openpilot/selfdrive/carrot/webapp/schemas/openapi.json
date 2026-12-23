@@ -136,7 +136,7 @@
         },
         "responses": {
           "200": {
-            "description": "Manage this origin's grant or classify without executing",
+            "description": "Inspect or manage permissions, classify or dispatch one command",
             "content": {
               "application/json": {
                 "schema": {
@@ -174,7 +174,7 @@
         },
         "responses": {
           "200": {
-            "description": "Manage this origin's grant or classify without executing",
+            "description": "Inspect or manage permissions, classify or dispatch one command",
             "content": {
               "application/json": {
                 "schema": {
@@ -212,7 +212,7 @@
         },
         "responses": {
           "200": {
-            "description": "Manage this origin's grant or classify without executing",
+            "description": "Inspect or manage permissions, classify or dispatch one command",
             "content": {
               "application/json": {
                 "schema": {
@@ -4683,6 +4683,8 @@
           "expired",
           "setting_unavailable",
           "unsupported",
+          "state_changed",
+          "local_review",
           "state_unavailable",
           "no_proposal",
           "no_job",
@@ -4715,6 +4717,13 @@
           }
         ],
         "description": "The legacy relay sends an absolute Unix deadline in milliseconds."
+      },
+      "AssistantFailure": {
+        "type": "string",
+        "enum": [
+          "job_failed",
+          "partial_failure"
+        ]
       },
       "AssistantIntent": {
         "oneOf": [
@@ -4867,6 +4876,14 @@
           }
         ]
       },
+      "AssistantLocale": {
+        "type": "string",
+        "enum": [
+          "ko",
+          "en",
+          "zh"
+        ]
+      },
       "AssistantMode": {
         "type": "string",
         "enum": [
@@ -4920,6 +4937,40 @@
               },
               "token": {
                 "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "result",
+              "status"
+            ],
+            "properties": {
+              "history_failed": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "progress": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AssistantProgress"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "result": {
+                "$ref": "#/components/schemas/AssistantResult"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "result"
+                ]
               }
             }
           },
@@ -5043,6 +5094,31 @@
             "type": "object",
             "required": [
               "token",
+              "command",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "execute"
+                ]
+              },
+              "command": {
+                "$ref": "#/components/schemas/AssistantCommand"
+              },
+              "locale": {
+                "$ref": "#/components/schemas/AssistantLocale"
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "token",
               "action"
             ],
             "properties": {
@@ -5093,6 +5169,31 @@
             }
           }
         ]
+      },
+      "AssistantProgress": {
+        "type": "object",
+        "required": [
+          "count",
+          "applied",
+          "skipped"
+        ],
+        "properties": {
+          "applied": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "AssistantReply": {
         "oneOf": [
@@ -5317,6 +5418,311 @@
           }
         ]
       },
+      "AssistantResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "current",
+              "min",
+              "max",
+              "step",
+              "status"
+            ],
+            "properties": {
+              "current": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "max": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "min": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "read"
+                ]
+              },
+              "step": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssistantSummary"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "proposal_id",
+                  "expires_in_seconds",
+                  "confirmation_required"
+                ],
+                "properties": {
+                  "confirmation_required": {
+                    "type": "boolean"
+                  },
+                  "expires_in_seconds": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  },
+                  "proposal_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "prepared"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "previous",
+              "current",
+              "status"
+            ],
+            "properties": {
+              "current": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "name": {
+                "type": "string"
+              },
+              "previous": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "status"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "needs_input"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "status"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "requested"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "job_id",
+              "status"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "job_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "job_id",
+              "status"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "job_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "job_id",
+              "status"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "job_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unknown"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "error",
+              "status"
+            ],
+            "properties": {
+              "error": {
+                "$ref": "#/components/schemas/AssistantFailure"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "AssistantSummary": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "current",
+              "proposed",
+              "min",
+              "max",
+              "step"
+            ],
+            "properties": {
+              "current": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "max": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "min": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "name": {
+                "type": "string"
+              },
+              "proposed": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "step": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "title",
+              "effect"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "AssistantTarget": {
         "type": "string",
         "enum": [
@@ -5326,6 +5732,7 @@
           "recording",
           "power",
           "diagnostics",
+          "backup",
           "cancel"
         ]
       },
@@ -7228,7 +7635,8 @@
         "enum": [
           "diagnostics",
           "log_upload",
-          "git_update"
+          "git_update",
+          "assistant_tools"
         ]
       },
       "JobSnapshot": {

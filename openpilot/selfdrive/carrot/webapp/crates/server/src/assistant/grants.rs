@@ -54,7 +54,7 @@ fn hex_digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-fn digest(value: &str) -> String {
+pub(super) fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
@@ -91,6 +91,13 @@ fn encode(grants: Grants) -> Result<Vec<u8>, ErrorCode> {
 }
 
 #[cfg(any(target_os = "linux", test))]
+pub(super) fn random_id() -> Result<String, ErrorCode> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| Unavailable)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn issue(
     root: &Path,
     origin: &str,
@@ -103,9 +110,7 @@ pub(super) fn issue(
     if grants.len() == MAX_GRANTS {
         return Err(InvalidRequest);
     }
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).map_err(|_| Unavailable)?;
-    let token = URL_SAFE_NO_PAD.encode(bytes);
+    let token = random_id()?;
     if grants.insert(digest(&token), origin.to_owned()).is_some() {
         return Err(Unavailable);
     }
@@ -127,11 +132,14 @@ pub(super) fn authorized(
     if !valid_token(token) {
         return Err(InvalidRequest);
     }
+    bound(root, origin, role, &digest(token))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn bound(root: &Path, origin: &str, role: Role, owner: &str) -> Result<bool, ErrorCode> {
     let files = StateFiles::open(root).map_err(|_| Unavailable)?;
     let grants = read_grants(&files, role.store())?;
-    Ok(grants
-        .get(&digest(token))
-        .is_some_and(|bound| bound == origin))
+    Ok(grants.get(owner).is_some_and(|bound| bound == origin))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -185,7 +193,7 @@ enum Change<'a> {
     Revoke,
 }
 
-fn named_credentials(
+pub(super) fn named_credentials(
     credentials: &BTreeMap<String, String>,
 ) -> Result<Vec<(Role, &str)>, ErrorCode> {
     credentials

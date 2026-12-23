@@ -1,10 +1,14 @@
 //! Account connection and address migration are independent of command execution.
+#[cfg(target_os = "linux")]
+pub(crate) mod execution;
 pub(crate) mod grants;
 #[cfg(target_os = "linux")]
 pub(crate) mod permissions;
 mod relay;
+#[cfg(target_os = "linux")]
+pub(crate) mod setting;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Role {
     Settings,
     Tools,
@@ -13,7 +17,7 @@ pub(crate) enum Role {
 pub use relay::AssistantRelay;
 
 use carrot_protocol::ErrorCode;
-use carrot_protocol::assistant::{AssistantReply, AssistantRequest};
+use carrot_protocol::assistant::AssistantRequest;
 use std::path::Path;
 
 fn valid_token(value: &str) -> bool {
@@ -23,16 +27,15 @@ fn valid_token(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-pub(crate) fn connect(
-    relay: &AssistantRelay,
+pub(crate) fn before_connect(
     root: &Path,
     origin: &str,
-    input: AssistantRequest,
-) -> Result<AssistantReply, ErrorCode> {
+    input: &AssistantRequest,
+) -> Result<(), ErrorCode> {
     if let AssistantRequest::Disconnect {
         browser_token,
         credentials,
-    } = &input
+    } = input
     {
         if !valid_token(browser_token) {
             return Err(ErrorCode::InvalidRequest);
@@ -40,5 +43,5 @@ pub(crate) fn connect(
         // Match the existing client: revoke locally first. A retry tolerates already removed grants.
         grants::revoke(root, origin, credentials)?;
     }
-    relay.request(origin, input)
+    Ok(())
 }

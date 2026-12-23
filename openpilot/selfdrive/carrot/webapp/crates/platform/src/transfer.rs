@@ -9,26 +9,34 @@ use std::path::Path;
 
 pub const MAX_TMUX_BYTES: usize = 256 * 1024;
 
-/// Publish the already masked preview in the device media directory. Only a
-/// regular log may be replaced. Re-open the final name before acknowledging it.
+/// Publish the already masked preview in the device media directory.
 pub fn save_tmux(root: &Path, content: &[u8]) -> Result<(), TransferError> {
-    const NAME: &str = "tmux.log";
-    let limit = MAX_TMUX_BYTES as u64;
+    save_verified(root, "tmux.log", content, MAX_TMUX_BYTES as u64)
+}
+
+/// Save a settings export within the backup decoder's input limit.
+#[cfg(target_os = "linux")]
+pub fn save_backup(root: &Path, content: &[u8], limit: u64) -> Result<(), TransferError> {
+    save_verified(root, "params_backup.json", content, limit)
+}
+
+/// Only replace a regular file. Re-open the final name before acknowledging it.
+fn save_verified(root: &Path, name: &str, content: &[u8], limit: u64) -> Result<(), TransferError> {
     let input = Transfer::incoming(content, content.len() as u64, limit)?;
     let directory = Directory::open(root).map_err(TransferError::Source)?;
-    let replace = match directory.open_regular(NAME) {
+    let replace = match directory.open_regular(name) {
         Ok(_) => true,
         Err(ReadError::MissingFile) => false,
         Err(error) => return Err(TransferError::Source(error)),
     };
-    let mut staged = Staged::new(&directory, NAME)?;
+    let mut staged = Staged::new(&directory, name)?;
     input.copy_to(&mut staged.file, |_| true)?;
     staged.file.sync_all()?;
     if !staged.publish(replace)? {
         return Err(TransferError::Changed);
     }
     let mut saved = Vec::with_capacity(content.len());
-    Transfer::open(root, NAME, limit)?.copy_to(&mut saved, |_| true)?;
+    Transfer::open(root, name, limit)?.copy_to(&mut saved, |_| true)?;
     if saved != content {
         return Err(TransferError::Changed);
     }
@@ -388,4 +396,31 @@ impl Drop for Staged<'_> {
             let _ = self.directory.0.sync_all();
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn backup_replaces_only_regular_files_within_limit() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let name = format!("carrot-backup-{:016x}", getrandom::u64().unwrap());
+    let root = std::env::temp_dir().join(name);
+    fs::create_dir(&root).unwrap();
+    let target = root.join("params_backup.json");
+    let old = root.join("old");
+    save_backup(&root, b"{}", 2).unwrap();
+    fs::hard_link(&target, &old).unwrap();
+    let data = br#"{"value":"1"}"#;
+    let limit = data.len() as u64;
+    save_backup(&root, data, limit).unwrap();
+    assert_eq!(fs::read(&old).unwrap(), b"{}");
+    assert_eq!(fs::read(&target).unwrap(), data);
+    assert_eq!(save_backup(&root, b"{}", 1), Err(TransferError::TooLarge));
+    assert_eq!(fs::read(&target).unwrap(), data);
+    fs::remove_file(&target).unwrap();
+    symlink(&old, &target).unwrap();
+    assert!(save_backup(&root, data, limit).is_err());
+    assert!(target.is_symlink());
+    assert_eq!(fs::read(&old).unwrap(), b"{}");
+    fs::remove_dir_all(root).unwrap();
 }
