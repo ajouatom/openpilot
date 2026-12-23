@@ -1,4 +1,6 @@
 //! Account pairing and the existing Android address-change protocol.
+pub mod permission;
+
 use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
 use std::fmt;

@@ -57,6 +57,68 @@ fn request() -> MoveRequest {
 }
 
 #[test]
+fn issued_grants_follow_origin_moves_and_only_the_owner_can_disable() {
+    with_root(|root| {
+        let role = Role::Settings;
+        assert_eq!(
+            issue(root, OLD, role, || Err(ErrorCode::Conflict)),
+            Err(ErrorCode::Conflict)
+        );
+        let token = issue(root, OLD, role, || Ok(())).unwrap();
+        assert_eq!(URL_SAFE_NO_PAD.decode(&token).unwrap().len(), 32);
+        assert_eq!(
+            read(root, SETTINGS),
+            Grants::from([(digest(&token), OLD.into())])
+        );
+        assert!(authorized(root, OLD, role, &token).unwrap());
+        for (origin, other_role) in [(NEW, role), (OLD, Role::Tools), (OLD, Role::Drive)] {
+            assert!(!authorized(root, origin, other_role, &token).unwrap());
+            disable(root, origin, other_role, &token).unwrap();
+        }
+        assert!(!root.join(TOOLS).exists() && !root.join(DRIVE).exists());
+        let input = MoveRequest {
+            previous_origin: OLD.into(),
+            credentials: BTreeMap::from([("settings".into(), token.clone())]),
+        };
+        move_grants(root, NEW, input).unwrap();
+        assert!(!authorized(root, OLD, role, &token).unwrap());
+        disable(root, OLD, role, &token).unwrap();
+        assert!(authorized(root, NEW, role, &token).unwrap());
+        for _ in 0..2 {
+            disable(root, NEW, role, &token).unwrap();
+            assert!(!authorized(root, NEW, role, &token).unwrap());
+        }
+    });
+}
+
+#[test]
+fn invalid_tokens_and_full_stores_do_not_replace_grants() {
+    with_root(|root| {
+        let grants: Grants = (0..99).map(|i| (format!("{i:064x}"), OLD.into())).collect();
+        fs::write(root.join(DRIVE), encode(grants).unwrap()).unwrap();
+        let token = issue(root, NEW, Role::Drive, || Ok(())).unwrap();
+        let full = read(root, DRIVE);
+        assert_eq!(full.len(), 100);
+        assert_eq!(
+            issue(root, OLD, Role::Drive, || Ok(())),
+            Err(InvalidRequest)
+        );
+        let other = issue(root, OLD, Role::Tools, || Ok(())).unwrap();
+        assert!(authorized(root, OLD, Role::Tools, &other).unwrap());
+        for bad in [String::new(), "+".repeat(43), format!("{token}=")] {
+            assert_eq!(
+                authorized(root, NEW, Role::Drive, &bad),
+                Err(InvalidRequest)
+            );
+            assert_eq!(disable(root, NEW, Role::Drive, &bad), Err(InvalidRequest));
+        }
+        assert_eq!(read(root, DRIVE), full);
+        disable(root, NEW, Role::Drive, &token).unwrap();
+        assert_eq!(read(root, DRIVE).len(), 99);
+    });
+}
+
+#[test]
 fn android_proof_is_bound_to_a_known_owner_and_the_entire_challenge() {
     with_root(|root| {
         assert!(proof(root, NEW, challenge()).unwrap().proofs.is_empty());
@@ -193,6 +255,10 @@ fn corrupt_or_ambiguous_last_store_aborts_all_writes() {
             serde_json::json!({"version": 1, "grants": {(owner): false}}).to_string(),
         ] {
             fs::write(root.join(TOOLS), &invalid).unwrap();
+            let token = "c".repeat(43);
+            assert_eq!(issue(root, OLD, Role::Tools, || Ok(())), Err(Unavailable));
+            assert_eq!(authorized(root, OLD, Role::Tools, &token), Err(Unavailable));
+            assert_eq!(disable(root, OLD, Role::Tools, &token), Err(Unavailable));
             assert!(matches!(
                 move_grants(root, NEW, request()),
                 Err(Unavailable)

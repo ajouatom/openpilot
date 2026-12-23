@@ -2,13 +2,110 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { createBridge } from '../../../../../tools/carrot_assistant/bridge.mjs';
+import { createSettingBridge } from '../../../../../tools/carrot_assistant/setting_bridge.mjs';
+import { createToolsBridge, toolActions, toolPanels } from '../../../../../tools/carrot_assistant/tools_bridge.mjs';
+import { createDriveBridge } from '../../../../../tools/carrot_assistant/drive_bridge.mjs';
 
 const path = 'assistant/connection';
+
+const roles = ['settings', 'tools', 'drive'];
+const id = () => randomBytes(32).toString('base64url');
+const send = (api, role, body, status) => api('assistant/' + role, 'POST', body, status);
+
+async function permissions(root, api) {
+  const runtime = join(root, 'assistant-runtime/status.json');
+  const publish = (stationary, age = 0) => writeFileSync(runtime, JSON.stringify({
+    stationary, time: Number(process.hrtime.bigint()) / 1e9 - age,
+  }));
+  const enable = { action: 'enable', confirmed: true };
+  const grants = {};
+  const features = (await api('capabilities')).supported_features;
+  await send(api, 'settings', { ...enable, confirmed: false }, 400);
+  publish(true, 10);
+  await send(api, 'tools', enable, 409);
+  for (const role of roles) {
+    assert.ok(features.includes('assistant_' + role));
+    publish(true);
+    const issued = await send(api, role, enable);
+    assert.equal(issued.status, 'granted');
+    assert.match(issued.token, /^[A-Za-z0-9_-]{43}$/);
+    grants[role] = issued.token;
+    assert.deepEqual(await send(api, role, { action: 'inspect', token: issued.token }), { status: 'enabled' });
+  }
+  const inspect = (role, token) => send(api, role, { action: 'inspect', token });
+  assert.deepEqual(await inspect('tools', grants.settings), { status: 'disabled' });
+  const check = (role, command, status = 200, token = grants[role]) =>
+    send(api, role, { action: 'classify', token, command }, status);
+  const blocked = reason => ({ status: 'blocked', reason });
+  const classified = target => ({ status: 'classified', target });
+  const settings = createSettingBridge();
+  const name = 'ShowCustomBrightness';
+  const param = join(root, 'params/d', name);
+  writeFileSync(param, '50');
+  settings.queue('reader', 'read', { name });
+  settings.queue('writer', 'prepare', { name, mode: 'delta', value: 5 });
+  const read = settings.poll('reader');
+  publish(false);
+  await check('tools', read, 403, grants.settings);
+  await check('tools', read, 400);
+  assert.deepEqual(await check('settings', read), classified('setting_read'));
+  assert.deepEqual(await check('settings', settings.poll('writer')), classified('setting_change'));
+  assert.deepEqual(await check('settings', { ...read, name: 'DriverMonitoringEnabled' }), blocked('setting_unavailable'));
+  assert.deepEqual(await check('settings', { ...read, expires_at: Date.now() - 1 }), blocked('expired'));
+  await check('settings', { ...read, expires_at: Date.now() + 60_000 }, 400);
+  await check('settings', { ...read, value: 200 }, 400);
+  assert.equal(readFileSync(param, 'utf8'), '50');
+  // The UI displays the automatic sentinel as the vehicle maximum, but it is not a relative base.
+  writeFileSync(join(root, 'params/d/CruiseGapLevels'), '0');
+  const gap = { ...settings.poll('writer'), name: 'CruiseGapLevels', value: -1 };
+  assert.deepEqual(await check('settings', gap), blocked('setting_unavailable'));
+  assert.deepEqual(await check('settings', { ...gap, mode: 'absolute', value: 2 }), classified('setting_change'));
+
+  const tools = createToolsBridge();
+  const tool = (operation, action) => {
+    const owner = id();
+    tools.queue(owner, operation, { action });
+    return tools.poll(owner);
+  };
+  for (const panel of toolPanels) {
+    assert.deepEqual(await check('tools', tool('open', panel)), classified('panel'));
+  }
+  for (const action of toolActions) {
+    const result = await check('tools', tool('prepare', action));
+    if (action.startsWith('record_')) assert.deepEqual(result, classified('recording'));
+    else if (action.startsWith('git_') || action === 'backup_settings') assert.deepEqual(result, blocked('unsupported'));
+    else assert.deepEqual(result, blocked('state_unavailable'));
+  }
+  await check('tools', tool('prepare', 'run_shell'), 400);
+  await check('tools', { ...tool('prepare', 'reboot'), path: 'external' }, 400);
+  publish(true);
+  assert.deepEqual(await check('tools', tool('prepare', 'reboot')), classified('power'));
+  const commit = { id: id(), operation: 'commit', proposal_id: id(), expires_at: Date.now() + 10_000 };
+  assert.deepEqual(await check('tools', commit), blocked('no_proposal'));
+  await check('tools', { ...commit, action: 'reboot' }, 400);
+
+  const drive = createDriveBridge();
+  drive.queue('voice', { action: 'gap_set', value: 3 });
+  const command = drive.poll('voice');
+  assert.deepEqual(await check('drive', command), blocked('control_unavailable'));
+  assert.deepEqual(await check('drive', { ...command, operation: 'status' }), blocked('no_request'));
+  await check('drive', { ...command, value: 5 }, 400);
+  await check('drive', { ...command, expires_at: Date.now() + 20_000 }, 400);
+  assert.deepEqual(await send(api, 'drive', { action: 'speeds', token: grants.drive }), blocked('speed_unavailable'));
+  publish(false);
+  for (const role of ['drive', 'settings']) {
+    assert.deepEqual(await send(api, role, { action: 'disable', token: grants[role] }), { status: 'disabled' });
+    assert.deepEqual(await inspect(role, grants[role]), { status: 'disabled' });
+  }
+  await check('settings', read, 403);
+  assert.deepEqual(await inspect('tools', grants.tools), { status: 'enabled' });
+  return grants.tools;
+}
 
 export async function checkAssistantHost(root, runHost) {
   let now = Date.now(), linkedId, pairingCode, origin;
@@ -46,7 +143,12 @@ export async function checkAssistantHost(root, runHost) {
   await once(server, 'listening');
   try {
     writeFileSync(join(root, 'assistant-port'), String(server.address().port));
+    for (const dir of ['assistant-runtime', 'power']) mkdirSync(join(root, dir));
     await runHost('read', async api => {
+      for (const role of roles) {
+        assert.ok(!(await api('capabilities')).supported_features.includes('assistant_' + role));
+        await send(api, role, { action: 'enable', confirmed: true }, 503);
+      }
       assert.ok(!(await api('capabilities')).supported_features.includes('assistant_connection'));
       await api(path, 'POST', { action: 'create' }, 503);
     });
@@ -95,10 +197,10 @@ export async function checkAssistantHost(root, runHost) {
       await request('inspect', 'linked', { label });
       assert.equal(bridge.accountStatus(linkedId).command.status, 'queued');
       // A relay interruption after revoking local permissions can be retried.
-      const tools = randomBytes(32).toString('base64url');
+      const tools = await permissions(root, api);
       const owner = createHash('sha256').update(tools).digest('hex');
       const grants = join(root, 'data/state/assistant_tools_grants.json');
-      writeFileSync(grants, JSON.stringify({ version: 1, grants: { [owner]: base } }));
+      assert.deepEqual(JSON.parse(readFileSync(grants, 'utf8')), { version: 1, grants: { [owner]: base } });
       const unlink = { action: 'disconnect', browser_token, credentials: { tools } };
       await api(path, 'POST', unlink, 503);
       assert.equal(Object.keys(JSON.parse(readFileSync(grants, 'utf8')).grants).length, 0);

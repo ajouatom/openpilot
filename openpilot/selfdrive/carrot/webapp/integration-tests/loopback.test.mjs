@@ -72,6 +72,7 @@ async function exercise(cwd, port, signal) {
       'obd_status', 'watch_obd_ecu', 'request_obd_read',
       'bluetooth_status', 'change_bluetooth', 'terminal_status', 'terminal_stream', 'support_stream',
       'assistant_connection', 'assistant_proof', 'assistant_move',
+      'assistant_settings', 'assistant_tools', 'assistant_drive',
       'read_upload_target', 'update_upload_target', 'test_upload_target',
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',

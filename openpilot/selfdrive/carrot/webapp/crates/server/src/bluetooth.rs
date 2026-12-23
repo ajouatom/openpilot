@@ -15,6 +15,7 @@ use carrot_protocol::bluetooth::{
 use radio::Radio;
 use std::sync::Arc;
 use storage::Storage;
+pub(crate) use storage::require_stationary;
 use tokio::sync::{Mutex, watch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

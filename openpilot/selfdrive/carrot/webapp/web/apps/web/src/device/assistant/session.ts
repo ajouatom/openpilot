@@ -2,8 +2,8 @@
 // and always ask the server before trusting a restored session or deadline.
 export const sessionKey = 'carrot.assistant.session.v1';
 const stores = ['localStorage', 'sessionStorage'] as const;
-const roles = ['tools', 'drive', 'settings'];
-const roleKey = (role: string) => 'carrot-assistant-' + role + '-v1';
+export const roles = ['settings', 'tools', 'drive'] as const;
+export const roleKey = (role: string) => 'carrot-assistant-' + role + '-v1';
 
 export function validToken(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -45,7 +45,7 @@ export function disconnectCredentials() {
     try {
       const token = localStorage.getItem(roleKey(role));
       if (validToken(token)) credentials[role] = token;
-    } catch { /* No readable credential for this role. */ }
+    } catch { return undefined; }
   }
   return credentials;
 }

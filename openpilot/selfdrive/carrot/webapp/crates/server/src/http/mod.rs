@@ -283,6 +283,8 @@ macro_rules! routes {
                 if matches!($path, PROFILES | PROFILE_APPLY) {
                     // A complete selection can exceed the single-key request budget.
                     route.layer(DefaultBodyLimit::max(16 * 1024))
+                } else if $path == ASSISTANT_DRIVE {
+                    route.layer(DefaultBodyLimit::max(2048))
                 } else if $path == BLUETOOTH {
                     route.layer(DefaultBodyLimit::max(32 * 1024))
                 } else if matches!($path, UPLOAD_PREVIEW | UPLOAD_START) {
@@ -305,6 +307,9 @@ routes!(
     post ASSISTANT => assistant_connection: Maintenance,
     post ASSISTANT_PROOF => assistant_proof: Maintenance,
     post ASSISTANT_MOVE => assistant_move: Maintenance,
+    post ASSISTANT_SETTINGS => assistant_settings: Maintenance,
+    post ASSISTANT_TOOLS => assistant_tools: Maintenance,
+    post ASSISTANT_DRIVE => assistant_drive: Maintenance,
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get TERMINAL_STATUS => terminal_status: Read,
@@ -461,6 +466,9 @@ pub struct HostSources {
     pub assistant: Option<AssistantRelay>,
     /// Local Android address restoration works even without an account relay.
     pub restore_assistant: bool,
+    /// Opt into local role grants and classification using the existing daemon status directory.
+    #[cfg(target_os = "linux")]
+    pub assistant_runtime: Option<std::path::PathBuf>,
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
@@ -523,6 +531,10 @@ pub fn router_with_maintenance(
     let mut source = SettingsSource::new(Some(params), data_root.clone());
     source.heartbeat = sources.heartbeat.map(std::sync::Arc::new);
     source.assistant = sources.assistant.filter(|_| data_root.is_some());
+    #[cfg(target_os = "linux")]
+    {
+        source.assistant_runtime = sources.assistant_runtime.filter(|_| data_root.is_some());
+    }
     if sources.restore_assistant && crate::assistant::grants::local_origin(&access.origin) {
         source.assistant_grants = data_root.clone();
     }

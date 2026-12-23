@@ -120,6 +120,120 @@
         }
       }
     },
+    "/api/v1/assistant/drive": {
+      "post": {
+        "tags": [],
+        "operationId": "assistant_drive",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Manage this origin's grant or classify without executing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPermissionReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/settings": {
+      "post": {
+        "tags": [],
+        "operationId": "assistant_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Manage this origin's grant or classify without executing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPermissionReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistant/tools": {
+      "post": {
+        "tags": [],
+        "operationId": "assistant_tools",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Manage this origin's grant or classify without executing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPermissionReply"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bluetooth": {
       "get": {
         "tags": [],
@@ -4563,6 +4677,423 @@
           }
         }
       },
+      "AssistantBlock": {
+        "type": "string",
+        "enum": [
+          "expired",
+          "setting_unavailable",
+          "unsupported",
+          "state_unavailable",
+          "no_proposal",
+          "no_job",
+          "no_request",
+          "control_unavailable",
+          "speed_unavailable"
+        ]
+      },
+      "AssistantCommand": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AssistantIntent"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "expires_at"
+            ],
+            "properties": {
+              "expires_at": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The legacy relay sends an absolute Unix deadline in milliseconds."
+      },
+      "AssistantIntent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "operation"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "read"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssistantPreparation"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "operation"
+                ],
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "prepare"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "proposal_id",
+              "operation"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "commit"
+                ]
+              },
+              "proposal_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "operation"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "operation"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "open"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "operation"
+            ],
+            "properties": {
+              "action": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "job_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "status"
+                ]
+              },
+              "value": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "operation"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "execute"
+                ]
+              },
+              "value": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "AssistantMode": {
+        "type": "string",
+        "enum": [
+          "absolute",
+          "delta",
+          "percent"
+        ]
+      },
+      "AssistantPermissionReply": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "enabled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "disabled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "granted"
+                ]
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "target",
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "classified"
+                ]
+              },
+              "target": {
+                "$ref": "#/components/schemas/AssistantTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "reason",
+              "status"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/AssistantBlock"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "blocked"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "AssistantPermissionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "confirmed",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "enable"
+                ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "disable"
+                ]
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "command",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "classify"
+                ]
+              },
+              "command": {
+                "$ref": "#/components/schemas/AssistantCommand"
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "speeds"
+                ]
+              },
+              "token": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "AssistantPreparation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "mode",
+              "value"
+            ],
+            "properties": {
+              "mode": {
+                "$ref": "#/components/schemas/AssistantMode"
+              },
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "AssistantReply": {
         "oneOf": [
           {
@@ -4784,6 +5315,18 @@
               }
             }
           }
+        ]
+      },
+      "AssistantTarget": {
+        "type": "string",
+        "enum": [
+          "setting_read",
+          "setting_change",
+          "panel",
+          "recording",
+          "power",
+          "diagnostics",
+          "cancel"
         ]
       },
       "B1Status": {

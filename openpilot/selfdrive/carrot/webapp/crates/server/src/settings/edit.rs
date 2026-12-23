@@ -1,5 +1,5 @@
 //! Rules shared by snapshot visibility, conditional saves and step preferences.
-use super::{audit, catalog, observed, observed_value, valid_setting};
+use super::{audit, catalog, observed, valid_setting};
 use carrot_platform::{BRIGHTNESS_KEY, Params};
 use carrot_protocol::settings::{SettingPatch, SettingSpec, SettingValue, SettingsSnapshot};
 
@@ -49,17 +49,27 @@ pub(crate) fn unit_enabled(data: &SettingsSnapshot, name: &str) -> bool {
             .is_some_and(|item| numeric_control(&item.spec))
 }
 
-// Cycling the step size needs only a single setting, not a device-wide audit snapshot.
-pub(crate) fn can_change_unit(params: &Params, name: &str) -> bool {
-    let Some(def) = catalog().and_then(|c| c.params.iter().find(|def| def.name == name)) else {
-        return false;
-    };
+// Single-key checks must use the same vehicle limits and observed value as the full snapshot.
+pub(crate) fn current_numeric(params: &Params, name: &str) -> Option<(SettingSpec, i64)> {
+    let def = catalog()?.params.iter().find(|def| def.name == name)?;
     let car = params.vehicle_context();
     let spec = def.spec(car.max_gap_levels);
-    def.visible(&car.brand, car.ray_pedal_control)
-        && numeric_control(&spec)
-        && supported(name, &spec, params.is_metric().ok())
-        && observed_value(params, name, &spec, car.max_gap_levels).is_some()
+    if !def.visible(&car.brand, car.ray_pedal_control)
+        || !supported(name, &spec, params.is_metric().ok())
+    {
+        return None;
+    }
+    // Preserve raw sentinel values for relative changes (e.g. automatic gap levels).
+    let (raw, _) = params.setting_with_version(name).ok()?;
+    let current = raw.trim().parse().ok()?;
+    let SettingValue::Number(_) = observed(name, &spec, car.max_gap_levels, raw)? else {
+        return None;
+    };
+    Some((spec, current))
+}
+
+pub(crate) fn can_change_unit(params: &Params, name: &str) -> bool {
+    current_numeric(params, name).is_some_and(|(spec, _)| numeric_control(&spec))
 }
 
 // An unidentified car still has a unit mode and variable gap limits. Use those

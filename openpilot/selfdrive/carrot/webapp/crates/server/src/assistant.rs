@@ -1,6 +1,15 @@
 //! Account connection and address migration are independent of command execution.
 pub(crate) mod grants;
+#[cfg(target_os = "linux")]
+pub(crate) mod permissions;
 mod relay;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Settings,
+    Tools,
+    Drive,
+}
 pub use relay::AssistantRelay;
 
 use carrot_protocol::ErrorCode;

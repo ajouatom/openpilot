@@ -14,6 +14,15 @@ const ko = {
   checkFailed: '기기와 네트워크를 확인한 뒤 상태를 다시 확인하세요.',
   disconnectFailed: '해제 결과를 받지 못했습니다. 연결 상태를 다시 확인하세요.',
   limited: '요청이 많습니다. 잠시 후 다시 시도하세요.', denied: '기기에서 요청을 거부했습니다.',
+  permissions: '이 브라우저의 권한',
+  trial: '계정 연결 없이 권한을 시험할 수 있습니다. 실제 명령은 실행되지 않습니다.',
+  settings: '설정 조회·변경', tools: '도구 열기·정비 작업', drive: '차선 변경·속도 설정',
+  allow: '허용', allowTitle: (role: string) => role + ' 권한을 허용할까요?',
+  remember: '이 브라우저에 권한을 저장합니다. 언제든 여기서 끌 수 있습니다.',
+  storageError: '브라우저의 사이트 데이터 저장 설정을 확인하세요.',
+  permissionError: '권한 상태를 확인하지 못했습니다. 다시 확인하세요.',
+  grantError: '권한을 받지 못했습니다. 다시 시도하세요.',
+  stationary: '기기에서 정차 상태를 확인할 수 없어 권한을 받지 못했습니다.',
 };
 type Labels = typeof ko;
 
@@ -33,6 +42,15 @@ const en: Labels = {
   checkFailed: 'Check your device and network, then check the connection again.',
   disconnectFailed: 'Could not confirm disconnection. Check the connection again.',
   limited: 'Too many requests. Try again later.', denied: 'This device denied the request.',
+  permissions: 'Permissions in this browser',
+  trial: 'You can test permissions without linking an account. No commands will run.',
+  settings: 'Read and change settings', tools: 'Tools and maintenance', drive: 'Lane changes and set speed',
+  allow: 'Allow', allowTitle: (role: string) => 'Allow “' + role + '”?',
+  remember: 'This browser will save the permission. You can turn it off here anytime.',
+  storageError: 'Check whether this browser allows the site to store data.',
+  permissionError: 'Could not verify permission. Check again.',
+  grantError: 'Could not grant permission. Try again.',
+  stationary: 'Permission denied. The device could not confirm the vehicle was stationary.',
 };
 
 const zh: Labels = {
@@ -51,6 +69,15 @@ const zh: Labels = {
   checkFailed: '请检查设备和网络，然后再次检查连接状态。',
   disconnectFailed: '无法确认是否已断开连接。请重新检查连接状态。',
   limited: '请求过多，请稍后重试。', denied: '设备拒绝了此请求。',
+  permissions: '此浏览器的权限',
+  trial: '无需关联账号即可测试权限。不会执行实际命令。',
+  settings: '查看和更改设置', tools: '工具和维护', drive: '变道和设置速度',
+  allow: '允许', allowTitle: (role: string) => '允许“' + role + '”吗？',
+  remember: '权限将保存在此浏览器中。你随时可以在这里关闭。',
+  storageError: '请检查浏览器是否允许此网站保存数据。',
+  permissionError: '无法确认权限状态，请重新检查。',
+  grantError: '无法获取权限，请重试。',
+  stationary: '设备无法确认车辆已停稳，未授予权限。',
 };
 
 export const labels = { ko, en, 'zh-Hans': zh };

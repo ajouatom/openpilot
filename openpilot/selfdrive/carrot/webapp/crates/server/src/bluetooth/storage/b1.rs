@@ -18,6 +18,18 @@ fn fresh(report: &Value) -> bool {
         .is_some_and(|stamp| (0.0..2.0).contains(&(now() - stamp)))
 }
 
+// Read the daemon's existing signal without touching the radio or acquiring a writer.
+pub(crate) fn require_stationary(runtime: &std::path::Path) -> Result<(), Failure> {
+    let status = read(&runtime.join("status.json"))?.unwrap_or_default();
+    if !fresh(&status)
+        || status["stationary"] != true
+        || !matches!(status.get("stopped"), None | Some(Value::Bool(false)))
+    {
+        return Err(Failure::Conflict);
+    }
+    Ok(())
+}
+
 impl Storage {
     pub(in crate::bluetooth) fn b1_status(&self) -> Result<B1Status, Failure> {
         let setup = read(&self.config.with_file_name(SETUP))?.unwrap_or_default();
@@ -88,13 +100,7 @@ impl Storage {
         register: bool,
     ) -> Result<B1Status, Failure> {
         let runtime = self.writer()?;
-        let status = read(&self.runtime.join("status.json"))?.unwrap_or_default();
-        if !fresh(&status)
-            || status["stationary"] != true
-            || !matches!(status.get("stopped"), None | Some(Value::Bool(false)))
-        {
-            return Err(Failure::Conflict);
-        }
+        require_stationary(&self.runtime)?;
         // Coordinate with the updater's exclusive flock. Preserve its lock file,
         // pending seed and receipt even when the user forgets the enrollment.
         let flags =

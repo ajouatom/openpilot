@@ -51,6 +51,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistant/drive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_drive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bluetooth": {
         parameters: {
             query?: never;
@@ -1630,6 +1678,97 @@ export interface components {
             history_failed?: boolean;
             incomplete: boolean;
         };
+        /** @enum {string} */
+        AssistantBlock: "expired" | "setting_unavailable" | "unsupported" | "state_unavailable" | "no_proposal" | "no_job" | "no_request" | "control_unavailable" | "speed_unavailable";
+        /** @description The legacy relay sends an absolute Unix deadline in milliseconds. */
+        AssistantCommand: components["schemas"]["AssistantIntent"] & {
+            /** Format: int64 */
+            expires_at: number;
+            id: string;
+        };
+        AssistantIntent: {
+            name: string;
+            /** @enum {string} */
+            operation: "read";
+        } | (components["schemas"]["AssistantPreparation"] & {
+            /** @enum {string} */
+            operation: "prepare";
+        }) | {
+            /** @enum {string} */
+            operation: "commit";
+            proposal_id: string;
+        } | {
+            /** @enum {string} */
+            operation: "cancel";
+        } | {
+            action: string;
+            /** @enum {string} */
+            operation: "open";
+        } | {
+            action?: string | null;
+            job_id?: string | null;
+            /** @enum {string} */
+            operation: "status";
+            /** Format: int64 */
+            value?: number | null;
+        } | {
+            action: string;
+            /** @enum {string} */
+            operation: "execute";
+            /** Format: int64 */
+            value?: number | null;
+        };
+        /** @enum {string} */
+        AssistantMode: "absolute" | "delta" | "percent";
+        AssistantPermissionReply: {
+            /** @enum {string} */
+            status: "enabled";
+        } | {
+            /** @enum {string} */
+            status: "disabled";
+        } | {
+            /** @enum {string} */
+            status: "granted";
+            token: string;
+        } | {
+            /** @enum {string} */
+            status: "classified";
+            target: components["schemas"]["AssistantTarget"];
+        } | {
+            reason: components["schemas"]["AssistantBlock"];
+            /** @enum {string} */
+            status: "blocked";
+        };
+        AssistantPermissionRequest: {
+            /** @enum {string} */
+            action: "inspect";
+            token: string;
+        } | {
+            /** @enum {string} */
+            action: "enable";
+            confirmed: boolean;
+        } | {
+            /** @enum {string} */
+            action: "disable";
+            token: string;
+        } | {
+            /** @enum {string} */
+            action: "classify";
+            command: components["schemas"]["AssistantCommand"];
+            token: string;
+        } | {
+            /** @enum {string} */
+            action: "speeds";
+            token: string;
+        };
+        AssistantPreparation: {
+            mode: components["schemas"]["AssistantMode"];
+            name: string;
+            /** Format: double */
+            value: number;
+        } | {
+            action: string;
+        };
         /** @description Expiry times use Unix milliseconds, matching the browser and the account bridge. */
         AssistantReply: {
             browser_token: string;
@@ -1684,6 +1823,8 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @enum {string} */
+        AssistantTarget: "setting_read" | "setting_change" | "panel" | "recording" | "power" | "diagnostics" | "cancel";
         B1Status: {
             /** @description Proven enrollment, distinct from a pending discovery selection. */
             address: string | null;
@@ -3301,6 +3442,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProofReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    assistant_drive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantPermissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Manage this origin's grant or classify without executing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantPermissionReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    assistant_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantPermissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Manage this origin's grant or classify without executing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantPermissionReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    assistant_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantPermissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Manage this origin's grant or classify without executing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantPermissionReply"];
                 };
             };
             /** @description Request failed */

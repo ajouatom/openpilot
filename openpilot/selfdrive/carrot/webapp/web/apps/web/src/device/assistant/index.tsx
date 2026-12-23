@@ -1,10 +1,12 @@
-import { createSignal, Show } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
-import { Button, Dialog, Spinner } from '@carrot/ui';
+import { Button, Dialog, Spinner, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copyField } from '../copy-field';
 import { createConnection } from './connection';
 import { labels } from './labels';
+import { createPermission } from './permission';
+import { roles } from './session';
 import './styles.css';
 
 function ApprovalCode(props: { locale: Locale; code: { value: string; deadline: number } }) {
@@ -32,9 +34,9 @@ function ApprovalCode(props: { locale: Locale; code: { value: string; deadline: 
   );
 }
 
-function Connection(props: { locale: Locale }) {
+function Connection(props: { locale: Locale; changing: boolean; disconnecting: (busy: boolean) => void }) {
   const t = () => labels[props.locale];
-  const model = createConnection();
+  const model = createConnection(props.disconnecting);
   const active = () => model.state() === 'linked' || model.state() === 'screen';
   const session = () => active() || model.state() === 'pending' || model.state() === 'unknown';
   const disabled = () => !!model.busy() || model.state() === 'checking';
@@ -61,7 +63,7 @@ function Connection(props: { locale: Locale }) {
             <Button size="sm" class="assistant-inspect" disabled={disabled()} onClick={() => void model.run('inspect')}>
               {t().refresh}
             </Button>
-            <Button size="sm" class="assistant-disconnect" variant="ghost" disabled={disabled()}
+            <Button size="sm" class="assistant-disconnect" variant="ghost" disabled={disabled() || props.changing}
               aria-haspopup="dialog" onClick={() => model.askDisconnect(true)}>{t().disconnect}</Button>
           </Show>
         </div>
@@ -71,7 +73,7 @@ function Connection(props: { locale: Locale }) {
         <Dialog open title={t().confirm} closeLabel={t().close} describedBy="assistant-warning"
           onClose={() => model.askDisconnect(false)} footer={<>
             <Button size="sm" onClick={() => model.askDisconnect(false)}>{t().cancel}</Button>
-            <Button size="sm" class="assistant-confirm-disconnect" variant="danger"
+            <Button size="sm" class="assistant-confirm-disconnect" variant="danger" disabled={props.changing}
               onClick={() => void model.run('disconnect')}>{t().disconnect}</Button>
           </>}>
           <p id="assistant-warning"><bdi>{model.peer()}</bdi> · {t().warning}</p>
@@ -81,12 +83,66 @@ function Connection(props: { locale: Locale }) {
   );
 }
 
-export function AssistantView(props: { locale: Locale; features: Capabilities }) {
+function PermissionRow(props: { locale: Locale; model: ReturnType<typeof createPermission> }) {
+  const t = () => labels[props.locale];
+  const model = props.model;
+  const label = () => t()[model.role];
+  const checking = () => model.state() === 'checking';
   return (
-    <Show when={supportsFeature(props.features, 'assistant_connection')} fallback={
-      <p class="assistant-connection" data-state="unsupported" role="status">{labels[props.locale].unsupported}</p>
-    }>
-      <Connection locale={props.locale} />
-    </Show>
+    <li class="system-row" data-permission={model.role} data-state={model.state()} aria-busy={checking() ? 'true' : 'false'}>
+      <div class="system-row__copy">
+        <strong class="system-row__title">{label()}</strong>
+        <Show when={model.error()}>{key =>
+          <p class="cw-supporting-text system-row__desc" role="alert">{t()[key()]}</p>
+        }</Show>
+        <Show when={model.state() === 'unknown'}>
+          <div class="app-prefs-group__actions">
+            <Button size="sm" class="assistant-permission-retry" onClick={model.refresh}>{t().refresh}</Button>
+          </div>
+        </Show>
+      </div>
+      <Show when={checking()}><Spinner size="sm" /></Show>
+      <Switch label={label()} checked={model.state() === 'enabled'}
+        disabled={checking() || model.state() === 'unknown'} onChange={model.toggle} />
+      <Show when={model.confirm()}>
+        <Dialog open title={t().allowTitle(label())} closeLabel={t().close} describedBy="assistant-permission-hint"
+          onClose={model.cancel} footer={<>
+            <Button size="sm" onClick={model.cancel}>{t().cancel}</Button>
+            <Button size="sm" class="assistant-confirm-enable" variant="primary" onClick={model.enable}>{t().allow}</Button>
+          </>}>
+          <p id="assistant-permission-hint">{t().remember} {t().trial}</p>
+        </Dialog>
+      </Show>
+    </li>
+  );
+}
+
+export function AssistantView(props: { locale: Locale; features: Capabilities }) {
+  const [disconnecting, setDisconnecting] = createSignal(false);
+  const permissions = roles.map(role => {
+    const supported = () => supportsFeature(props.features, `assistant_${role}`);
+    return { supported, model: createPermission(role, () => supported() && !disconnecting()) };
+  });
+  const visible = () => permissions.filter(item => item.supported());
+  return (
+    <div class="assistant-view app-prefs-sheet">
+      <Show when={supportsFeature(props.features, 'assistant_connection')} fallback={
+        <p class="assistant-connection" data-state="unsupported" role="status">{labels[props.locale].unsupported}</p>
+      }>
+        <Connection locale={props.locale} changing={visible().some(item => item.model.state() === 'checking')}
+          disconnecting={setDisconnecting} />
+      </Show>
+      <Show when={visible().length}>
+        <section class="assistant-permissions app-prefs-group" aria-labelledby="assistant-permissions">
+          <h2 class="cw-section-title" id="assistant-permissions">{labels[props.locale].permissions}</h2>
+          <p class="cw-supporting-text">{labels[props.locale].trial}</p>
+          <ul class="system-list preference-list">
+            <For each={visible()} keyed={item => item.model.role}>{item =>
+              <PermissionRow locale={props.locale} model={item().model} />
+            }</For>
+          </ul>
+        </section>
+      </Show>
+    </div>
   );
 }

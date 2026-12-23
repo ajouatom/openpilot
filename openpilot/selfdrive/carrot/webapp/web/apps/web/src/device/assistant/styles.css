@@ -1,11 +1,12 @@
 @layer cw.patterns {
-  .assistant-connection {
+  .assistant-view {
     max-width: var(--cw-dialog-max-width);
     overflow-wrap: anywhere;
   }
 
+  .assistant-view,
   .assistant-connection,
-  .assistant-connection .app-prefs-group {
+  .assistant-view .app-prefs-group {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -24,7 +25,7 @@
     font-family: var(--cw-text-family-mono);
   }
 
-  .assistant-connection .cw-btn {
+  .assistant-view .cw-btn {
     max-width: 100%;
     min-height: var(--cw-size-touch);
     white-space: normal;

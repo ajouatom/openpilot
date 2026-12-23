@@ -1,6 +1,7 @@
 //! Shared files for the Python HID daemon. Only the daemon writes command journals.
 mod b1;
 use super::{Failure, address, valid_address};
+pub(crate) use b1::require_stationary;
 use carrot_platform::{
     ReadError, lock_exclusive,
     transfer::{Transfer, TransferError},

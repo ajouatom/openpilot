@@ -4,7 +4,7 @@ import { clearCredentials, clearSession, disconnectCredentials, restoredToken, s
 
 type State = 'idle' | 'checking' | 'unknown' | 'pending' | 'linked' | 'screen' | 'expired' | 'disconnected';
 type Action = 'code' | 'inspect' | 'disconnect';
-type Failure = 'codeFailed' | 'checkFailed' | 'disconnectFailed' | 'limited' | 'denied';
+type Failure = 'codeFailed' | 'checkFailed' | 'disconnectFailed' | 'limited' | 'denied' | 'storageError';
 type Code = { value: string; deadline: number };
 
 function validDeadline(time: number) {
@@ -17,7 +17,7 @@ function failure(error: unknown, action: Action): Failure {
   return action === 'inspect' ? 'checkFailed' : action === 'disconnect' ? 'disconnectFailed' : 'codeFailed';
 }
 
-export function createConnection() {
+export function createConnection(disconnecting: (busy: boolean) => void) {
   let saved = restoredToken();
   let token = saved;
   let request: { controller: AbortController; background: boolean } | undefined;
@@ -106,7 +106,10 @@ export function createConnection() {
   async function run(action: Action, background = false) {
     if (document.hidden || (action === 'disconnect' && !confirm()) || (!token && action !== 'code')) return;
     if (request && !request.background) return;
-    if (action === 'disconnect') setConfirm(false);
+    if (action === 'disconnect') {
+      setConfirm(false);
+      disconnecting(true);
+    }
     // Manual actions may supersede an in-flight read, never a mutation.
     request?.controller.abort();
     clearTimeout(poll);
@@ -138,6 +141,11 @@ export function createConnection() {
         saved = restoredToken();
       }
       const credentials = action === 'disconnect' ? disconnectCredentials() : {};
+      if (!credentials) {
+        // An unreadable role is not proof that no local grant exists.
+        setError('storageError');
+        return;
+      }
       const result = await send({ action, browser_token: token, ...(Object.keys(credentials).length && { credentials }) });
       if (signal.aborted || document.hidden) return;
       if (!result) throw new HttpError('invalid');
@@ -149,6 +157,9 @@ export function createConnection() {
       if (action !== 'code') setState('unknown');
       setError(failure(reason, action));
     } finally {
+      // The device revokes local permissions before contacting the relay.
+      // Even a failed disconnect can invalidate the browser's credentials.
+      if (action === 'disconnect') disconnecting(false);
       if (!signal.aborted) {
         request = undefined;
         setBusy(undefined);

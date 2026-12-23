@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
+const roles = ['settings', 'tools', 'drive'];
+const roleKey = role => 'carrot-assistant-' + role + '-v1';
+const newToken = () => randomBytes(32).toString('base64url');
+
 export async function checkAssistant(page, base, checkAccessibility) {
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   const capabilities = base + '/api/v1/capabilities';
@@ -13,8 +17,35 @@ export async function checkAssistant(page, base, checkAccessibility) {
   };
 
   const sessionKey = 'carrot.assistant.session.v1';
-  const toolsKey = 'carrot-assistant-tools-v1';
-  const tools = randomBytes(32).toString('base64url');
+  const stale = newToken();
+  const credentials = { tools: stale };
+  const stored = () => page.evaluate(entries => entries.every(([key, token]) => localStorage.getItem(key) === token),
+    roles.map(role => [roleKey(role), credentials[role] ?? null]));
+  const permissionsApi = base + '/api/v1/assistant/{settings,tools,drive}';
+  const permissions = [];
+  let unavailable = true, blocked = true;
+  const permissionReply = async route => {
+    const request = route.request();
+    const role = new URL(request.url()).pathname.split('/').pop();
+    assert.equal(request.method(), 'POST');
+    assert.ok(enabled.includes('assistant_' + role));
+    const body = request.postDataJSON();
+    const { action } = body;
+    const token = credentials[role];
+    assert.ok(action === 'enable' || (token && ['inspect', 'disable'].includes(action)));
+    const expected = action === 'enable' ? { action, confirmed: true } : { action, token };
+    assert.ok(isDeepStrictEqual(body, expected), 'unexpected permission request fields');
+    permissions.push(role + '.' + action);
+    if (action === 'enable') {
+      if (blocked) return route.fulfill({ status: 409 });
+      credentials[role] = newToken();
+      return route.fulfill({ json: { status: 'granted', token: credentials[role] } });
+    }
+    if (action === 'inspect' && unavailable) return route.fulfill({ status: 503 });
+    // The host revokes local grants before contacting the relay, even if the relay fails.
+    if (action === 'disable' || token === stale || disconnects > 0) delete credentials[role];
+    return route.fulfill({ json: { status: credentials[role] ? 'enabled' : 'disabled' } });
+  };
   const calls = [];
   let browser_token, account_code, expires_at;
   let creates = 0, disconnects = 0;
@@ -26,14 +57,14 @@ export async function checkAssistant(page, base, checkAccessibility) {
     const action = body.action;
     assert.ok(['create', 'code', 'inspect', 'disconnect'].includes(action));
     const expected = action === 'create' ? { action } : { action, browser_token };
-    if (action === 'disconnect') expected.credentials = { tools };
+    if (action === 'disconnect' && Object.keys(credentials).length) expected.credentials = credentials;
     // A failed assertion must never print the credentials or the response.
     assert.ok(isDeepStrictEqual(body, expected), 'unexpected assistant request fields');
     calls.push(action);
     switch (action) {
       case 'create':
         if (++creates === 1) return route.fulfill({ status: 503 });
-        browser_token = randomBytes(32).toString('base64url');
+        browser_token = newToken();
         expires_at = Date.now() + 120_000;
         return route.fulfill({ json: { status: 'created', browser_token, expires_at } });
       case 'code':
@@ -58,19 +89,28 @@ export async function checkAssistant(page, base, checkAccessibility) {
   const inspect = async () => {
     await checkAccessibility();
     assert.ok(await page.evaluate(() => [document.documentElement,
-      ...document.querySelectorAll('.assistant-connection, dialog[open] .cw-dialog__body, dialog[open] .cw-dialog__foot')]
+      ...document.querySelectorAll('.assistant-connection, [data-permission], dialog[open] .cw-dialog__body, dialog[open] .cw-dialog__foot')]
       .every(node => node.scrollWidth <= node.clientWidth + 1)), 'assistant horizontal overflow');
   };
   const noSession = () => page.evaluate(key => localStorage.getItem(key) === null && sessionStorage.getItem(key) === null, sessionKey);
 
   await page.route(capabilities, features);
   await page.route(api, respond);
+  await page.route(permissionsApi, permissionReply);
   try {
     await page.goto(base + '/system/diagnostics');
     await page.locator('main a[href="/system/diagnostics/assistant"]').click();
     await state('unsupported');
     assert.equal(await panel.locator('button.assistant-code:enabled').count(), 0);
     assert.deepEqual(calls, []);
+    if (page.viewportSize().width === 320) {
+      enabled.push('assistant_settings');
+      await page.reload();
+      await state('unsupported');
+      await page.locator('[data-permission="settings"][data-state="disabled"]').waitFor();
+      assert.equal(await page.locator('[data-permission]').count(), 1);
+      enabled.pop();
+    }
     enabled.push('assistant_connection');
     await page.reload();
     await state('idle');
@@ -119,7 +159,7 @@ export async function checkAssistant(page, base, checkAccessibility) {
       assert.deepEqual(calls.slice(0, 2), ['create', 'code']);
     }
 
-    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [toolsKey, tools]);
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [roleKey('tools'), stale]);
     status = 'linked';
     calls.length = 0;
     await page.reload();
@@ -135,6 +175,76 @@ export async function checkAssistant(page, base, checkAccessibility) {
     await state('linked');
     await code.waitFor({ state: 'hidden' });
     assert.deepEqual(calls.filter(action => action !== 'inspect'), ['code']);
+    assert.equal(await page.locator('[data-permission]').count(), 0);
+    assert.deepEqual(permissions, []);
+
+    const row = role => page.locator('[data-permission="' + role + '"]');
+    const toggle = role => row(role).getByRole('switch');
+    const permissionState = async (role, value) => {
+      await page.locator('[data-permission="' + role + '"][data-state="' + value + '"]').waitFor();
+      assert.equal(await toggle(role).isDisabled(), value === 'unknown');
+      assert.equal(await toggle(role).getAttribute('aria-checked'), String(value === 'enabled'));
+    };
+    enabled.push(...roles.map(role => 'assistant_' + role));
+    await page.reload();
+    await state('linked');
+    await permissionState('tools', 'unknown');
+    await row('tools').getByRole('alert').waitFor();
+    assert.ok(await stored(), 'an unavailable service must retain the stored grant');
+    unavailable = false;
+    await row('tools').locator('.assistant-permission-retry').click();
+    await permissionState('tools', 'disabled');
+    assert.ok(await stored(), 'a stale grant must be cleared after inspection');
+    await toggle('drive').click();
+    await dialog.waitFor();
+    await inspect();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(permissions, ['tools.inspect', 'tools.inspect']);
+    permissions.length = 0;
+    const grant = async role => {
+      await toggle(role).click();
+      await dialog.locator('.assistant-confirm-enable').click();
+    };
+    await grant('drive');
+    await row('drive').getByRole('alert').waitFor();
+    await permissionState('drive', 'disabled');
+    assert.ok(await stored());
+    blocked = false;
+    for (const role of roles) {
+      await grant(role);
+      await permissionState(role, 'enabled');
+    }
+    assert.deepEqual(permissions, ['drive.enable', ...roles.map(role => role + '.enable')]);
+    assert.ok(await stored());
+    permissions.length = 0;
+    await page.reload();
+    await state('linked');
+    for (const role of roles) await permissionState(role, 'enabled');
+    assert.deepEqual(permissions.sort(), roles.map(role => role + '.inspect').sort());
+    assert.ok(await page.evaluate(tokens => {
+      const visible = JSON.stringify([location.href, history.state, sessionStorage, document.body.innerText]);
+      return tokens.every(token => !visible.includes(token));
+    }, Object.values(credentials)), 'assistant grant exposed');
+    await inspect();
+
+    await toggle('settings').click();
+    await permissionState('settings', 'disabled');
+    assert.equal(permissions.at(-1), 'settings.disable');
+    assert.ok(await stored());
+    permissions.length = 0;
+    const other = await page.context().newPage();
+    try {
+      await other.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+      await other.goto(base);
+      credentials.settings = newToken();
+      await other.evaluate(([key, value]) => localStorage.setItem(key, value), [roleKey('settings'), credentials.settings]);
+    } finally {
+      await other.close();
+    }
+    await permissionState('settings', 'enabled');
+    assert.ok(permissions.includes('settings.inspect'), 'a grant from another tab must be verified');
+
     status = 'screen';
     await click('inspect');
     await state('screen');
@@ -144,13 +254,31 @@ export async function checkAssistant(page, base, checkAccessibility) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     assert.ok(!calls.includes('disconnect'), 'cancel must not disconnect');
-    assert.ok(await page.evaluate(([key, value]) => localStorage.getItem(key) === value, [toolsKey, tools]));
+    assert.ok(await stored());
+    if (page.viewportSize().width === 409) {
+      await page.evaluate(key => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (name) {
+          if (name === key) {
+            Storage.prototype.getItem = get;
+            throw new DOMException('Blocked', 'SecurityError');
+          }
+          return get.call(this, name);
+        };
+      }, roleKey('settings'));
+      await click('disconnect');
+      await dialog.locator('button.assistant-confirm-disconnect').click();
+      await panel.getByRole('alert').waitFor();
+      assert.equal(disconnects, 0, 'cannot claim a disconnect when a local grant is unreadable');
+      assert.ok(await stored());
+    }
     await click('disconnect');
     await dialog.locator('button.assistant-confirm-disconnect').click();
     await state('unknown');
     await panel.getByRole('alert').waitFor();
     assert.ok(!await noSession());
-    assert.ok(await page.evaluate(([key, value]) => localStorage.getItem(key) === value, [toolsKey, tools]));
+    for (const role of roles) await permissionState(role, 'disabled');
+    assert.ok(await stored(), 'revoked permissions must be cleared before retry');
     await click('inspect');
     await state('screen');
     await click('disconnect');
@@ -158,8 +286,10 @@ export async function checkAssistant(page, base, checkAccessibility) {
     await state('disconnected');
     assert.equal(disconnects, 2);
     assert.ok(await noSession());
-    assert.ok(await page.evaluate(key => localStorage.getItem(key) === null, toolsKey));
+    assert.ok(await page.evaluate(keys => keys.every(key => localStorage.getItem(key) === null), roles.map(roleKey)));
+    for (const role of roles) await permissionState(role, 'disabled');
   } finally {
+    await page.unroute(permissionsApi, permissionReply);
     await page.unroute(api, respond);
     await page.unroute(capabilities, features);
   }

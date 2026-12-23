@@ -180,6 +180,8 @@ pub(super) struct SettingsSource {
     pub(super) assistant: Option<super::AssistantRelay>,
     #[cfg(unix)]
     pub(super) assistant_grants: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(super) assistant_runtime: Option<PathBuf>,
     #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
     #[cfg(unix)]
@@ -229,6 +231,8 @@ impl SettingsSource {
             assistant: None,
             #[cfg(unix)]
             assistant_grants: None,
+            #[cfg(target_os = "linux")]
+            assistant_runtime: None,
             #[cfg(unix)]
             network: None,
             #[cfg(unix)]
@@ -260,6 +264,12 @@ impl SettingsSource {
         match path {
             #[cfg(unix)]
             super::ASSISTANT => self.assistant.is_some(),
+            #[cfg(target_os = "linux")]
+            super::ASSISTANT_SETTINGS | super::ASSISTANT_TOOLS | super::ASSISTANT_DRIVE => {
+                self.assistant_runtime.is_some()
+            }
+            #[cfg(not(target_os = "linux"))]
+            super::ASSISTANT_SETTINGS | super::ASSISTANT_TOOLS | super::ASSISTANT_DRIVE => false,
             #[cfg(unix)]
             super::ASSISTANT_PROOF | super::ASSISTANT_MOVE => self.assistant_grants.is_some(),
             #[cfg(not(unix))]
@@ -400,6 +410,13 @@ impl SettingsSource {
         self.state_root
             .as_ref()
             .filter(|_| !write || self.write_update_policy)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn can_edit(&self, name: &str) -> bool {
+        self.writer(Writer::Settings).is_some()
+            || (name == carrot_platform::BRIGHTNESS_KEY
+                && self.writer(Writer::Brightness).is_some())
     }
 
     fn edit_root(&self) -> Option<&SettingsRoot> {

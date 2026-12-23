@@ -4,6 +4,8 @@ export { protocolVersion };
 export { apiJson, recordingUrl, dashcamFrameUrl, dashcamFileUrl, dashcamDownloadUrl, readDashcamFile, guidePageBlob, navigationPreview, HttpError } from './http.ts';
 export { readSoundAsset, readSoundConfig, requestRecording } from './drive.ts';
 export type AssistantRequest = components['schemas']['AssistantRequest'];
+export type AssistantPermissionRequest = components['schemas']['AssistantPermissionRequest'];
+export type AssistantPermissionReply = components['schemas']['AssistantPermissionReply'];
 export type AssistantReply = components['schemas']['AssistantReply'];
 export type ScreenRecording = components['schemas']['ScreenRecording'];
 export type ScreenRecordingInfo = components['schemas']['ScreenRecordingInfo'];
