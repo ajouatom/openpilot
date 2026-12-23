@@ -11,7 +11,7 @@ from .noo_readout import Readout
 
 
 def warm_parallax(client):
-  """Exercise V4.2.12 before serving IPC. Discard every synthetic prediction."""
+  """Exercise V4.2.13 before serving IPC. Discard every synthetic prediction."""
   spec = client.spec
   px.validate(spec)
   packed = np.zeros(spec.wire_packed_nelem, np.float32)

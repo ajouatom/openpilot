@@ -180,10 +180,11 @@ function assertModelCard(editor) {
   const card = editor.querySelector('details');
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
   assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
-  assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
+  assert.deepEqual(metadata.sections[0].items, ['May change lanes or turn by itself', 'Takes the exit from a wrong lane', 'Highway lane wander', 'Still does not stop for walkers']);
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /corrected heading and takeover labels/);
+  assert.match(card.children[1].textContent, /Parallax without a map/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 

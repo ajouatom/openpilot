@@ -314,7 +314,8 @@ def test_sensor_history_and_reply():
   for section in card['sections']:
     assert 1 <= len(section['items']) <= 4 and all(0 < len(line) <= 34 for line in section['items'])
   assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
-  assert host.runner.heads.name == 'V4.2.12' and host.runner.heads.has_read
+  assert host.runner.heads.name == 'V4.2.13' and host.runner.heads.has_read
+  assert host.runner.heads.has_nav and host.runner.nav is None
   assert host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
@@ -328,7 +329,9 @@ def test_sensor_history_and_reply():
     assert not sample[px.MEL].reshape(16, 128)[~ok].any()
     reference.prepare_side(i, strips)
     expected = reference.step_output(i, ts, 9., float(sample[2]), False, True, row, audio=(np.where(ok[:, None], mel, 0.), ok))
+    host.runner.nav = np.ones(192, np.float32)  # even a leftover map must not enter Jetlink forecasts
     actual = host.reply(row, sample, np.array([1., 0.]))
+    assert host.runner.nav is None
     sample.fill(0)
     np.testing.assert_array_equal(host.runner.context.strips[i], strips)
     if i < 35:
