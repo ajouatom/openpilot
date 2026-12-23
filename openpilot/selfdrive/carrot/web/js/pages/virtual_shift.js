@@ -5,7 +5,7 @@
     ko: {
       title: "가상 변속 모드(시험중)", close: "닫기", enable: "켜기",
       how: "양쪽 패들을 0.5초 누르면 켜지고, 다시 0.5초 누르면 꺼짐. 켜지면 D(자동)로 시작. 양쪽을 짧게 누르면 자동과 수동이 바뀜. P·N단에서는 페달로 공회전 RPM이 오름.",
-      caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 계기판에 패들 경고가 뜰 수 있음.",
+      caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 켜진 동안 패들로 회생제동을 조절할 수 없음.",
       sound: "엔진 소리", tone: { pops: "팝콘", low: "저음", rough: "거친 소리" }, toneHow: "50이 기본. 팝콘은 세게 밟다 발을 뗄 때만 나고, 에코에서는 안 남.", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
       range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,100~4,500", "일반 1,300~6,000", "스포츠 2,200~6,600"],
@@ -18,7 +18,7 @@
     en: {
       title: "Virtual gear shift (testing)", close: "Close", enable: "On",
       how: "Hold both paddles for 0.5 s to start, and again to end. It starts in D (automatic). Tap both to change between automatic and manual. In P and N the pedal revs the engine.",
-      caution: "Test feature. The car jolts for a moment on a shift, and the cluster may show a paddle warning.",
+      caution: "Test feature. The car jolts for a moment on a shift, and while the mode is on the paddles cannot set the regen level.",
       sound: "Engine sound", tone: { pops: "Exhaust pops", low: "Bass", rough: "Roughness" }, toneHow: "50 is standard. It pops only when you lift off after a hard pull, and never in Eco.", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
       range: "Rev range", rangeHow: "The revs that D uses. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,100-4,500", "Normal 1,300-6,000", "Sport 2,200-6,600"],
@@ -31,7 +31,7 @@
     zh: {
       title: "虚拟换挡模式(测试中)", close: "关闭", enable: "开启",
       how: "同时按住左右拨片 0.5 秒开启，再按住 0.5 秒关闭。开启后为 D(自动)。短按左右拨片可切换自动与手动。在 P、N 挡踩踏板可提高怠速转速。",
-      caution: "测试功能。换挡时车辆会瞬间顿挫，仪表可能出现拨片警告。",
+      caution: "测试功能。换挡时车辆会瞬间顿挫，模式开启期间无法用拨片调节动能回收。",
       sound: "发动机声音", tone: { pops: "回火声", low: "低音", rough: "粗犷感" }, toneHow: "50 为默认。仅在大力加速后松开踏板时出现回火声，经济模式下没有。", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
       range: "转速范围", rangeHow: "D 使用的转速。模式中长按车距按钮也可切换。", ranges: ["经济 1,100~4,500", "普通 1,300~6,000", "运动 2,200~6,600"],
