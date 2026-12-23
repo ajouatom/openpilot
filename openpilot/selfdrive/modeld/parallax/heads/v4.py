@@ -1,4 +1,4 @@
-"""Parallax V4.2.12: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
+"""Parallax V4.2.13: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
 vision grid, the early cells of the history slots, its own motion, the lamps, and a summary and memory made from the mean of the
 vision grid (context/v4.py). Same outputs and plan format as heads.head.Head. The weights file holds the network, the plan head,
 the context statistics and the glimpse sizes, so a new file of the same kind replaces it without code changes; parallax_v4.json
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import navinput
 from ..audio import STEPS, read as audio_read
 from .edge import Encoder
 from ..context.indexes import LAMP_CAP_M, LAMP_CAP_S
@@ -37,7 +38,7 @@ LEAD_SCALE = np.array([50., 5., 10., 3.], np.float32)
 LAMP_NEVER = np.zeros(80, np.float32)
 LAMP_NEVER[[74, 77]], LAMP_NEVER[[75, 78]] = np.log1p(LAMP_CAP_S), np.log1p(LAMP_CAP_M)
 
-NAME = "V4.2.12"  # shown on the home screen
+NAME = "V4.2.13"  # shown on the home screen
 # shown in the model settings, a few plain lines written with the head
 DESCRIPTION = ("Does not use the big model's plan: it decides from the camera features, its memory and the blinker.\n" +
                "Does not read the car's own motion: it predicts it from the camera.\n" +
@@ -45,6 +46,7 @@ DESCRIPTION = ("Does not use the big model's plan: it decides from the camera fe
                "Reads the side of the wide camera.\n" +
                "Picks out the strongest spots in the camera features, so one car or person is not averaged away.\n" +
                "Hears the microphone.\n" +
+               "Reads the map of the route when Navigation Alpha is on.\n" +
                "Remembers the last 6 s of the camera and the blinker.\n" +
                "Sees the blind-spot lights and remembers them as it does the blinker.\n" +
                "Plans its own path 10 s ahead and predicts the blinker and reverse.\n" +
@@ -138,6 +140,8 @@ class V4Head(Head):
     self._side_learned = {}   # id(tokens) -> (tokens, their learned side cells): see _slot_side_cells
     # microphone: present when the weights file carries audio.* weights; no audio (or every step masked) adds exactly 0
     self.has_audio = "audio.out.weight" in p
+    # map input: present when the weights file carries nav.* weights; no map (navinput.py feature None) adds nothing
+    self.has_nav = "nav.out.weight" in p
     # content read: present when the weights file carries read_* weights. Saliency heads over all cells plus a per-channel max over the
     # newest two slots, added to the root before the first decode
     self.has_read = "read_score.weight" in p
@@ -185,7 +189,7 @@ class V4Head(Head):
     return np.concatenate((learned, side_geometry(np.asarray(delta, np.float64))), axis=-1)
 
   def _raw(self, x, valid, sig, summary, grid, older, available, cells, history, side_tokens=None, delta=None, audio=None, past=None,
-           lamp_history=None):
+           lamp_history=None, nav=None):
     fc = self._fc
     if self.lamp_hist:   # the blinker history columns at each lamp index; none = "no lamp seen yet", as in training
       extra = np.tile(LAMP_NEVER, self.lamp_hist // len(LAMP_NEVER)) if lamp_history is None else lamp_history
@@ -229,6 +233,8 @@ class V4Head(Head):
     root = motion + .12 * image + .10 * remote
     if self.has_audio and audio is not None and audio[1].any():
       root = root + .10 * audio_read(self.params, "audio.", ask, audio[0], audio[1])
+    if self.has_nav and nav is not None:
+      root = root + navinput.read(self.params, ask[0], nav)[None]
     hidden = None
     have = np.array([t is not None for t in side_tokens]) if self.side is not None and side_tokens is not None else np.zeros(8, bool)
     # no slot with tokens: the head without side cells (exactly)
@@ -291,7 +297,7 @@ class V4Head(Head):
     return {k: v.astype(np.float32) for k, v in out.items()}
 
   def predict(self, x, valid, sig, summary, grid, older, available, cells, history, side_tokens=None, delta=None, audio=None, past=None,
-              lamp_history=None):
+              lamp_history=None, nav=None):
     """Return float32 [m/s², °/s, 2 x °/m, m, m/s, °], as heads.head.Head.predict. side_tokens: one entry per history slot (None =
     that slot frame has no tokens), delta [8, 4] slot poses; both from the context, for weights with a side view."""
     if self.motion_mask is not None:
@@ -324,9 +330,13 @@ class V4Head(Head):
       lamp_history = np.asarray(lamp_history, dtype=np.float32)
       if not self.lamp_hist or lamp_history.shape != (self.lamp_hist,) or not np.isfinite(lamp_history).all():
         raise ValueError("Invalid Parallax V4 lamp history")
+    if nav is not None:
+      nav = np.asarray(nav, dtype=np.float32)
+      if not self.has_nav or nav.shape != (navinput.FEATURE,) or not np.isfinite(nav).all():
+        raise ValueError("Invalid Parallax V4 map input")
     with np.errstate(over="ignore"):   # for _silu
       return self._raw(*values, side_tokens=side_tokens, delta=delta, audio=audio, past=past,
-                       lamp_history=lamp_history).mean(axis=0) * self.scale
+                       lamp_history=lamp_history, nav=nav).mean(axis=0) * self.scale
 
 
 __all__ = ["PLAN_CHANNELS", "V4Head", "weights"]
