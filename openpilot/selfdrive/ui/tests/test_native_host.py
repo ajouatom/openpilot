@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -14,18 +15,20 @@ UI_DIR = Path(__file__).resolve().parents[1]
 HEADER_DIR = UI_DIR / 'onroad_native/crates/app/include'
 
 
-def load_host():
+def load(name):
   # swaglog 는 기기 라이브러리를 끌고 와서 윈도우에서 읽히지 않는다.
   with pytest.MonkeyPatch.context() as patch:
     patch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=None))
-    patch.setitem(sys.modules, 'openpilot.selfdrive.ui.native_display', NS())
-    spec = importlib.util.spec_from_file_location('tested_native_host', UI_DIR / 'native_host.py')
+    patch.setitem(sys.modules, 'openpilot.system.hardware', NS(PC=True))
+    if name != 'native_display':
+      patch.setitem(sys.modules, 'openpilot.selfdrive.ui.native_display', NS())
+    spec = importlib.util.spec_from_file_location(f'tested_{name}', UI_DIR / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-nh = load_host()
+nh = load('native_host')
 FAKE_LIBRARY = """
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +54,10 @@ int32_t carrot_onroad_stats(void *h, carrot_onroad_stats_t *s) {
 }
 void carrot_onroad_stop(void *h) { free(h); }
 """
+
+
+class Left(BaseException):
+  """os._exit 대신. 그 뒤의 코드는 돌지 않는다."""
 
 
 class App:
@@ -130,6 +137,7 @@ def ui(monkeypatch):
              params=NS(get_bool=params.get, put_bool=params.__setitem__))
   road = NS(on=True, taps=0, bookmarks=0, showing=lambda: road.on)
   road.tap = lambda: setattr(road, 'taps', road.taps + 1)
+  road.save_position = lambda: None
   road.bookmark_callback = lambda: setattr(road, 'bookmarks', road.bookmarks + 1)
   layout = NS(ticks=0, settings=[])
   layout.update_without_render = lambda: setattr(layout, 'ticks', layout.ticks + 1)
@@ -157,12 +165,16 @@ def ui(monkeypatch):
   }
   for name, module in modules.items():
     monkeypatch.setitem(sys.modules, name, module)
-  monkeypatch.setattr(nh, 'cloudlog', NS(info=lambda m: None, warning=lambda m: None, error=lambda m: None))
+  monkeypatch.setattr(nh, 'cloudlog', NS(**dict.fromkeys(('info', 'warning', 'error', 'exception'), lambda m: None)))
   monkeypatch.setattr(nh, 'native_display', NS(open_drm=lambda: 7, pause_raylib=pause, resume_raylib=resume))
   monkeypatch.setattr(nh.signal, 'signal', lambda *args: None)
   monkeypatch.setattr(nh, 'TICK', 0.005)
   monkeypatch.setattr(nh, 'STOP_TIMEOUT', 0.05)
-  monkeypatch.delattr(sys, 'last_value', raising=False)
+
+  def leave(code):
+    calls.append(f'exit {code}')
+    raise Left
+  monkeypatch.setattr(nh.os, '_exit', leave)
   original = nh._load
   monkeypatch.setattr(nh, '_load', lambda path: library.functions())
   return NS(app=app, library=library, failures=failures, state=state, params=params, road=road, layout=layout, calls=calls, load=original,
@@ -269,12 +281,27 @@ def test_failing_to_return_the_display_is_a_failure(ui):
   assert ui.failures.reasons == [('yield_display failed (-2)', False)] and 'resume' not in ui.calls
 
 
-def test_hung_renderer_does_not_block_the_restart(ui):
+def test_hung_renderer_ends_the_process_without_touching_raylib(ui):
   ui.library.events, ui.library.stop_gate = [-5], threading.Event()
-  with pytest.raises(nh.NativeFailure):
+  with pytest.raises(Left):
     next(ui.host().frames(ui.layout))
   ui.library.stop_gate.set()
-  assert ui.failures.reasons == [('wait_event failed (-5)', True)]
+  assert ui.failures.reasons == [('wait_event failed (-5)', False), ('wait_event failed (-5), and the renderer did not stop', True)]
+  assert ui.calls[:3] == ['parked', 'start 7', 'exit 1'] and 'close_window' not in ui.calls
+
+
+def test_closing_with_a_hung_renderer_is_a_failure(ui):
+  frames = ui.host().frames(ui.layout)
+  next(frames)
+  ui.library.stop_gate = threading.Event()
+  with pytest.raises(Left):
+    ui.app.close()
+  # 멈추기를 기다리는 사이 온 종료 신호도 raylib 을 닫지 않는다.
+  with pytest.raises(Left):
+    ui.app.close()
+  ui.library.stop_gate.set()
+  assert ui.failures.reasons == [('closing, and the renderer did not stop', True)] * 2
+  assert not ui.failures.finished and 'close_window' not in ui.calls
 
 
 def test_native_stops_before_the_raylib_window_closes(ui):
@@ -286,11 +313,25 @@ def test_native_stops_before_the_raylib_window_closes(ui):
   assert ui.failures.finished and not ui.failures.reasons
 
 
-def test_uncaught_exception_counts_as_a_failure(ui, monkeypatch):
-  ui.host()
-  monkeypatch.setattr(sys, 'last_value', KeyError('modelV2'), raising=False)
-  ui.app.close()
-  assert ui.failures.reasons == [("exception: KeyError('modelV2')", False)] and not ui.failures.finished
+def test_python_exception_is_recorded_once_with_its_reason(ui):
+  host = ui.host()
+  next(host.frames(ui.layout))
+  host.record_exception(nh.NativeFailure('already recorded'))
+  assert not ui.failures.reasons
+  host.record_exception(KeyError('modelV2'))
+  assert ui.failures.reasons == [("exception: KeyError('modelV2')", False)] and ui.calls[-1] == 'stop'
+
+
+def test_a_finger_held_during_the_handover_is_forgotten(monkeypatch):
+  display = load('native_display')
+  app = NS(mouse_events=[1], _last_mouse_event=NS(left_down=True), set_should_render=lambda on: None)
+  event = namedtuple('MouseEvent', 'pos slot left_pressed left_released left_down t')
+  monkeypatch.setitem(sys.modules, 'pyray', NS())
+  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.ui.ui_state', NS(device=NS(awake=True)))
+  monkeypatch.setitem(sys.modules, 'openpilot.system.ui.lib.application',
+                      NS(gui_app=app, MouseEvent=event, MousePos=lambda x, y: (x, y), MouseState=None))
+  display.resume_raylib()
+  assert not app.mouse_events and not app._last_mouse_event.left_down
 
 
 def test_create_or_drm_failure_leaves_raylib_untouched(ui, monkeypatch):
@@ -365,3 +406,31 @@ def test_other_abi_missing_functions_and_broken_files_are_refused(ui, compiled, 
   monkeypatch.setenv('FAKE_CREATE', '-5')
   with pytest.raises(RuntimeError, match=r'create failed \(-5\)'):
     nh.NativeHost(compiled(), ui.failures)
+
+
+def test_c4_saves_the_mounting_angle_once_per_change(monkeypatch):
+  status = NS(calibrated=1)
+  saved, big = [], [False]
+  calib = NS(rpyCalib=[0.0, 0.0174533, -0.0349066], calStatus=1)
+
+  class Messages(dict):
+    updated, valid = {'liveCalibration': True}, {'liveCalibration': True}
+
+  state = NS(sm=Messages(liveCalibration=calib), params=NS(put=lambda key, value: saved.append((key, value))))
+  application = NS(FontWeight=None, TextAlignment=None, TextAlignmentVertical=None, gui_app=NS(big_ui=lambda: big[0]))
+  for name, module in {
+    'pyray': NS(Rectangle=None), 'openpilot.cereal': NS(log=NS(LiveCalibrationData=NS(Status=status))),
+    'openpilot.selfdrive.ui.ui_state': NS(ui_state=state), 'openpilot.system.ui.lib.application': application,
+    'openpilot.system.ui.widgets': NS(Widget=object), 'openpilot.system.ui.widgets.label': NS(gui_text_box=None),
+  }.items():
+    monkeypatch.setitem(sys.modules, name, module)
+  road = load('native_road_view').NativeRoadView()
+  road.save_position()
+  road.save_position()
+  assert saved == [('DevicePosition', '1.0° v 2.0° >')]
+  for change in ({'calStatus': 0}, {'calStatus': 1, 'rpyCalib': []}):
+    calib.__dict__.update(change)
+    road.save_position()
+  calib.rpyCalib, big[0] = [0.0, -0.05, 0.05], True
+  road.save_position()
+  assert len(saved) == 1

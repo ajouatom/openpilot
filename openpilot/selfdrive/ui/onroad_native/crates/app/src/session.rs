@@ -5,7 +5,7 @@ use std::os::fd::RawFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::Failure;
 use crate::stats::Stats;
@@ -47,10 +47,16 @@ struct Board {
     state: State,
     events: VecDeque<Event>,
     stats: Stats,
+    /// 마지막으로 화면이 정말 나간 때. `Drawing`일 때만 뜻이 있다
+    shown_at: Instant,
 }
 
 /// 파이썬이 잠시 멈춰도 쌓이는 일이 끝없이 늘지 않게 한다. 넘치면 오래된 것부터 버린다.
 const MAX_EVENTS: usize = 16;
+
+/// 그리는 동안 이만큼 새 화면이 나가지 않으면 멈춘 것으로 본다. GPU 가 한 장 늦거나 카메라가 바뀌는 데 걸리는
+/// 시간보다 넉넉히 길다. 첫 화면은 [`READY_TIMEOUT`]이 따로 본다.
+const STUCK_AFTER: Duration = Duration::from_secs(1);
 
 /// 두 스레드가 함께 보는 판.
 pub struct Desk {
@@ -66,6 +72,7 @@ impl Desk {
                 state: State::Loading,
                 events: VecDeque::with_capacity(MAX_EVENTS),
                 stats: Stats::default(),
+                shown_at: Instant::now(),
             }),
             changed: Condvar::new(),
         }
@@ -91,8 +98,9 @@ impl Desk {
         self.reach(State::Resting);
     }
 
-    /// 첫 화면을 내보냈다.
+    /// 화면을 한 장 내보냈다.
     pub fn drawing(&self) {
+        self.board().shown_at = Instant::now();
         self.reach(State::Drawing);
     }
 
@@ -138,6 +146,12 @@ impl Desk {
             _ => Err(Failure::Timeout),
         }
     }
+
+    /// 드라이버나 소켓에 붙잡힌 스레드는 스스로 실패를 알리지 못하므로 기다리는 쪽이 알아낸다.
+    fn stuck(&self) -> bool {
+        let board = self.board();
+        board.state == State::Drawing && board.shown_at.elapsed() >= STUCK_AFTER
+    }
 }
 
 /// 그리는 스레드 하나와 그 판.
@@ -151,6 +165,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Session {
     /// `work`가 준비를 마치고 쉴 때까지 기다린다. `work`는 [`Wanted::Stop`]을 볼 때까지 돈다.
+    /// 제때 못 하면 스레드를 기다리지 않고 버린다. 스레드는 [`Wanted::Stop`]을 보고 화면을 열지 않은 채 끝난다.
     pub fn open(work: impl FnOnce(&Desk) -> Result<(), Failure> + Send + 'static) -> Result<Self, Failure> {
         let desk = Arc::new(Desk::new());
         let shared = Arc::clone(&desk);
@@ -161,13 +176,22 @@ impl Session {
             }
         };
         let thread = thread::Builder::new().name("onroad-render".into()).spawn(body);
-        let session = Self { desk, thread: Some(thread.map_err(|_| Failure::Thread)?) };
-        session.desk.wait_for(State::Resting, READY_TIMEOUT)?;
+        let mut session = Self { desk, thread: Some(thread.map_err(|_| Failure::Thread)?) };
+        if let Err(failure) = session.desk.wait_for(State::Resting, READY_TIMEOUT) {
+            if failure == Failure::Timeout {
+                session.thread = None;
+            }
+            return Err(failure);
+        }
         Ok(session)
     }
 
     pub fn draw(&self, fd: RawFd) -> Result<(), Failure> {
-        self.desk.change(|board| board.wanted = Wanted::Draw(fd));
+        self.desk.change(|board| {
+            board.wanted = Wanted::Draw(fd);
+            // 지난번 화면에서 누른 것을 이제 하면 닫은 설정이 다시 열린다. 실패는 꼭 알려야 하므로 남긴다.
+            board.events.retain(|event| matches!(event, Event::Failed(_)));
+        });
         self.desk.wait_for(State::Drawing, READY_TIMEOUT)
     }
 
@@ -176,10 +200,12 @@ impl Session {
         self.desk.wait_for(State::Resting, timeout)
     }
 
+    /// 그리는 스레드가 멈췄으면 [`Failure::Timeout`]으로 실패한 일을 준다.
     pub fn wait_event(&self, timeout: Duration) -> Option<Event> {
         let empty = |board: &mut Board| board.events.is_empty();
         let waited = self.desk.changed.wait_timeout_while(self.desk.board(), timeout, empty);
-        waited.unwrap_or_else(PoisonError::into_inner).0.events.pop_front()
+        let event = waited.unwrap_or_else(PoisonError::into_inner).0.events.pop_front();
+        event.or_else(|| self.desk.stuck().then_some(Event::Failed(Failure::Timeout)))
     }
 
     pub fn stats(&self) -> (Stats, Option<Failure>) {
@@ -265,6 +291,70 @@ mod tests {
         let session = Session::open(work).unwrap();
         session.draw(-1).unwrap();
         assert_eq!(session.rest(Duration::from_millis(20)), Err(Failure::Timeout));
+    }
+
+    #[test]
+    fn a_renderer_that_stops_showing_pictures_is_a_failure() {
+        let work = |desk: &Desk| {
+            desk.resting();
+            while desk.wanted() == Wanted::Rest {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // 두 장 사이가 벌어져도 한계 안이면 괜찮다.
+            for _ in 0..2 {
+                desk.drawing();
+                thread::sleep(STUCK_AFTER / 2);
+            }
+            desk.drawing();
+            while desk.wanted() != Wanted::Stop {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(())
+        };
+        let session = Session::open(work).unwrap();
+        session.draw(-1).unwrap();
+        let start = Instant::now();
+        let event = loop {
+            if let Some(event) = session.wait_event(Duration::from_millis(20)) {
+                break event;
+            }
+        };
+        assert_eq!(event, Event::Failed(Failure::Timeout));
+        assert!((STUCK_AFTER * 2..STUCK_AFTER * 3).contains(&start.elapsed()));
+    }
+
+    #[test]
+    fn resting_is_not_being_stuck() {
+        let session = Session::open(follow).unwrap();
+        session.draw(-1).unwrap();
+        session.rest(SOON).unwrap();
+        assert_eq!(session.wait_event(STUCK_AFTER + SOON), None);
+        session.draw(-1).unwrap();
+        assert_eq!(session.wait_event(Duration::ZERO), None);
+    }
+
+    #[test]
+    fn a_thread_that_never_gets_ready_is_not_waited_for() {
+        let start = Instant::now();
+        let opened = Session::open(|_: &Desk| {
+            thread::sleep(READY_TIMEOUT * 10);
+            Ok(())
+        });
+        assert_eq!(opened.err(), Some(Failure::Timeout));
+        assert!(start.elapsed() < READY_TIMEOUT + SOON);
+    }
+
+    #[test]
+    fn drawing_again_forgets_old_touches_but_not_a_failure() {
+        let session = Session::open(follow).unwrap();
+        session.desk.send(Event::CarrotWeb);
+        session.draw(-1).unwrap();
+        assert_eq!(session.wait_event(Duration::ZERO), None);
+        session.desk.fail(Failure::Gpu);
+        session.desk.send(Event::CarrotWeb);
+        let _ = session.draw(-1);
+        assert_eq!(session.wait_event(Duration::ZERO), Some(Event::Failed(Failure::Gpu)));
+        assert_eq!(session.wait_event(Duration::ZERO), None);
     }
 
     #[test]

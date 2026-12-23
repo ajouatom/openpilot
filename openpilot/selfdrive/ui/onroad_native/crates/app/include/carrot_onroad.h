@@ -21,10 +21,10 @@ typedef struct {
   const char *locale;
 } carrot_onroad_config;
 
-// 화면·GPU·메시지 구독은 아직 건드리지 않는다. 실패하면 기존 UI 가 그대로 시작한다.
+// 화면·GPU·메시지 구독은 아직 건드리지 않는다. 실패하면 기존 UI 가 그대로 시작한다. 길어도 3초쯤 뒤에는 돌아온다.
 int32_t carrot_onroad_create(const carrot_onroad_config *config, void **handle);
 
-// 화면을 넘겨받아 그리기 시작한다. yield_display 뒤에 다시 부를 수 있다.
+// 화면을 넘겨받아 그리기 시작한다. yield_display 뒤에 다시 부를 수 있다. 그 전에 쌓인 터치 이벤트는 버린다.
 // drm_fd 는 빌려줄 뿐이며 닫지 않는다. raylib 이 같은 fd 를 쓰고 있다. PC 에서는 -1.
 int32_t carrot_onroad_start(void *handle, int32_t drm_fd);
 
@@ -42,7 +42,8 @@ typedef struct {
   int32_t value;
 } carrot_onroad_event;
 
-// 1 이벤트 있음, 0 시간 지남, 음수 오류.
+// 1 이벤트 있음, 0 시간 지남, 음수 오류. 그리는 동안 1초쯤 새 화면이 나가지 않으면 FAILED 를 준다. 그래서 그리는
+// 동안에는 계속 불러야 한다.
 int32_t carrot_onroad_wait_event(void *handle, uint32_t timeout_ms, carrot_onroad_event *out);
 
 // 화면을 돌려준다. 0 을 돌려준 뒤에는 커밋하지 않는다. 돌려주기 전에 자기가 켠 평면을 끄고, start 때 CRTC 에
@@ -60,7 +61,7 @@ typedef struct {
 
 int32_t carrot_onroad_stats(void *handle, carrot_onroad_stats_t *out);
 
-// 화면을 쥐고 있으면 돌려주고, 멈추고, 해제한다. handle 은 더 쓰지 않는다.
+// 화면을 쥐고 있으면 돌려주고, 멈추고, 해제한다. handle 은 더 쓰지 않는다. 그리는 스레드가 멈춰 있으면 돌아오지 않는다.
 void carrot_onroad_stop(void *handle);
 
 #ifdef __cplusplus

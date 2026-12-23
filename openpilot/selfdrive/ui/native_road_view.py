@@ -1,4 +1,6 @@
 """네이티브 모드에서 기존 AugmentedRoadView 자리를 채운다. 도로는 네이티브가 그리므로 카메라도 구독도 없다."""
+import math
+
 import pyray as rl
 
 from openpilot.cereal import log
@@ -16,6 +18,7 @@ class NativeRoadView(Widget):
     NativeRoadView.current = self
     self.bookmark_callback = bookmark_callback
     self._shown = False
+    self._position = ''
     self._last_x: float | None = None
     self._settled = False  # C4 의 좌우 스크롤이 이 화면에서 멈춰 있다
 
@@ -35,6 +38,20 @@ class NativeRoadView(Widget):
 
   def is_swiping_left(self) -> bool:
     return False
+
+  def save_position(self) -> None:
+    """장착 각도를 Carrot Web 이 읽는 DevicePosition 에 적는다. C3 는 설정 화면이 적고, C4 는 기존 주행 화면이 적던 것이다."""
+    sm = ui_state.sm
+    if gui_app.big_ui() or not (sm.updated['liveCalibration'] and sm.valid['liveCalibration']):
+      return
+    calib = sm['liveCalibration']
+    if len(calib.rpyCalib) != 3 or calib.calStatus != log.LiveCalibrationData.Status.calibrated:
+      return
+    pitch, yaw = math.degrees(calib.rpyCalib[1]), math.degrees(calib.rpyCalib[2])
+    position = f"{abs(pitch):.1f}° {'v' if pitch > 0 else '^'} {abs(yaw):.1f}° {'<' if yaw > 0 else '>'}"
+    if position != self._position:
+      ui_state.params.put('DevicePosition', position)
+      self._position = position
 
   def tap(self) -> None:
     """네이티브가 받은 탭. C3 의 사이드바는 네이티브가 그리므로 C4 만 홈으로 간다."""

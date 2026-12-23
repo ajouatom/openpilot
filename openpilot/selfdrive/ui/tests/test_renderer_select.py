@@ -109,13 +109,32 @@ def test_ui_py_creates_no_subscription_before_choosing():
                  'openpilot.selfdrive.ui.carrot_ui_sched', 'openpilot.selfdrive.ui.renderer_select'}
   main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
   lines = [ast.unparse(n) for n in main.body]
-  assert lines.index('native = load_native()') < next(i for i, line in enumerate(lines) if 'import_ui()' in line)
+  assert lines.index('native = load_native()') < next(i for i, line in enumerate(lines) if 'run(native)' in line)
+  assert not any('import_ui()' in line for line in lines)
+
+
+@pytest.mark.parametrize('native', [None, NS(errors=[])])
+def test_an_exception_in_the_ui_reaches_the_native_host(monkeypatch, native):
+  if native:
+    native.record_exception = native.errors.append
+  tree = ast.parse((UI_DIR / 'ui.py').read_text(encoding='utf-8'))
+  functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('main', 'run')]
+  error = KeyError('modelV2')
+
+  def fail(*args, **kwargs):
+    raise error
+  scope = {'ui_state': None, 'TICI': False, 'DisplayScheduler': fail}
+  monkeypatch.setattr(rs, 'load_native', lambda: native)
+  exec(compile(ast.Module(functions, []), 'ui.py', 'exec'), scope)
+  with pytest.raises(KeyError):
+    scope['main']()
+  assert native is None or native.errors == [error]
 
 
 @pytest.mark.parametrize('big, expected', [
   (True, {'deviceState', 'pandaStates', 'wideRoadCameraState', 'selfdriveState', 'carControl', 'carrotMan'}),
   (False, {'deviceState', 'pandaStates', 'wideRoadCameraState', 'selfdriveState', 'carControl', 'carrotMan',
-           'carState', 'driverMonitoringState', 'driverStateV2'}),
+           'carState', 'driverMonitoringState', 'driverStateV2', 'liveCalibration'}),
 ])
 def test_native_subscriptions(device, monkeypatch, big, expected):
   tree = ast.parse((UI_DIR / 'ui_state.py').read_text(encoding='utf-8'))

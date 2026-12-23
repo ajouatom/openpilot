@@ -26,6 +26,15 @@ if not native_requested():
 def main():
   from openpilot.selfdrive.ui.renderer_select import load_native
   native = load_native()
+  try:
+    run(native)
+  except Exception as e:
+    if native:
+      native.record_exception(e)
+    raise
+
+
+def run(native):
   if 'ui_state' not in globals():
     import_ui()
 

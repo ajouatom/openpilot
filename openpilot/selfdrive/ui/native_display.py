@@ -53,7 +53,7 @@ def pause_raylib(frames) -> None:
 def resume_raylib() -> None:
   import pyray as rl
   from openpilot.selfdrive.ui.ui_state import device
-  from openpilot.system.ui.lib.application import MouseState, gui_app
+  from openpilot.system.ui.lib.application import MouseEvent, MousePos, MouseState, gui_app
   if not PC:
     # 그동안 raylib 의 입력 fd 에 쌓인 터치를 버린다. 남겨 두면 설정 화면이 눌린다.
     for _ in range(2):
@@ -61,6 +61,8 @@ def resume_raylib() -> None:
     gui_app._mouse = MouseState(gui_app._scale)
     gui_app._mouse.start()
   gui_app.mouse_events.clear()
+  # 넘겨줄 때 누르던 손가락을 떼는 것은 보지 못했다. 남겨 두면 계속 누르는 것으로 보여 C4 가 도로로 돌아가지 못한다.
+  gui_app._last_mouse_event = MouseEvent(MousePos(0, 0), 0, False, False, False, 0.0)
   gui_app.set_should_render(device.awake)
 
 

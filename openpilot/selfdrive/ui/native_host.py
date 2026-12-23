@@ -22,7 +22,7 @@ from openpilot.selfdrive.ui import native_display
 from openpilot.selfdrive.ui.onroad_native.tools.input_hash import ABI, ROOT, WORKSPACE
 
 TICK = 0.05  # 밝기 필터가 20 Hz 를 가정한다
-YIELD_TIMEOUT_MS = 500
+YIELD_TIMEOUT_MS = 1500  # 느린 한 장 때문에 기존 UI 로 가지 않을 만큼 길게
 STOP_TIMEOUT = 2.0
 PRESENT = {'auto': 0, 'plane': 1, 'composite': 2}
 RASTER = {'auto': 0, 'gles': 1, 'cpu': 2}
@@ -95,6 +95,7 @@ class NativeHost:
     self._failures = failures
     self._app = gui_app
     self._handle = ctypes.c_void_p()
+    self._stopper: threading.Thread | None = None
     self._event = Event()
     self._next_tick = 0.0
     self._functions = _load(library)
@@ -108,7 +109,7 @@ class NativeHost:
     try:
       self._drm_fd = native_display.open_drm()
     except OSError as e:
-      self._stop()
+      self._stop('no DRM fd')
       raise RuntimeError(f'no DRM fd: {e}') from e
 
     # raylib 의 신호 처리기와 atexit 은 gui_app.close 를 부른다. 네이티브가 먼저 멈춰야 하므로 그 앞에 끼운다.
@@ -130,13 +131,18 @@ class NativeHost:
       yield rendered
 
   def close(self) -> None:
-    stopped = self._stop()
-    error = getattr(sys, 'last_value', None)  # atexit 이 불렀다면 끝난 이유
-    if error is not None and not isinstance(error, NativeFailure):
-      self._failures.record(f'exception: {error!r}', display_lost=not stopped)
-    elif stopped:
-      self._failures.finish()
+    self._stop('closing')
+    self._failures.finish()
     self._close_raylib()
+
+  def record_exception(self, error: Exception) -> None:
+    """Python 쪽 예외로 UI 가 끝난다. manager 가 fork 한 프로세스는 atexit 을 부르지 않으므로 여기서 이유를 남긴다."""
+    if isinstance(error, NativeFailure):
+      return  # 이미 남겼다
+    reason = f'exception: {error!r}'
+    cloudlog.exception(f'onroad renderer: {reason}')
+    self._failures.record(reason)
+    self._stop(reason)
 
   def _exit(self, _signal, _frame) -> None:
     self.close()
@@ -148,6 +154,7 @@ class NativeHost:
     return ui_state.started and device.awake and self._app.get_active_widget() is layout and NativeRoadView.current.showing()
 
   def _drive(self, layout, raylib):
+    from openpilot.selfdrive.ui.native_road_view import NativeRoadView
     self._take_display(raylib)
     self._next_tick = time.monotonic()
     while self._should_draw(layout):
@@ -162,6 +169,7 @@ class NativeHost:
         if result > 0:
           self._handle_event(layout, self._event.kind, self._event.value)
       layout.update_without_render()
+      NativeRoadView.current.save_position()
       yield False
     self._return_display()
 
@@ -225,18 +233,24 @@ class NativeHost:
 
   def _fail(self, reason: str) -> None:
     cloudlog.error(f'onroad renderer: {reason}, restarting with the legacy UI')
-    self._failures.record(reason, display_lost=not self._stop())
+    self._failures.record(reason)  # 멈추는 사이 종료 신호가 와도 이유는 남는다
+    self._stop(reason)
     raise NativeFailure(reason)
 
-  def _stop(self) -> bool:
-    """멈추고 해제한다. 네이티브가 응답하지 않으면 기다리지 않고 False."""
-    handle, self._handle = self._handle, None
-    if not handle:
-      return True
-    stopper = threading.Thread(target=self._functions['stop'], args=(handle,), daemon=True)
-    stopper.start()
-    stopper.join(STOP_TIMEOUT)
-    return not stopper.is_alive()
+  def _stop(self, reason: str) -> None:
+    """멈추고 해제한다. 네이티브가 응답하지 않으면 돌아오지 않고 프로세스를 끝낸다."""
+    if self._stopper is None:
+      handle, self._handle = self._handle, None
+      if not handle:
+        return
+      stopper = threading.Thread(target=self._functions['stop'], args=(handle,), daemon=True)
+      stopper.start()
+      self._stopper = stopper  # 기다리는 사이 온 종료 신호도 같은 스레드를 기다린다
+    self._stopper.join(STOP_TIMEOUT)
+    if self._stopper.is_alive():
+      # 멈춘 스레드가 EGL 을 쥐고 있을 수 있다. raylib 을 닫거나 atexit 을 거치면 같이 멈춰 화면이 굳은 채 남는다.
+      self._failures.record(f'{reason}, and the renderer did not stop', display_lost=True)
+      os._exit(1)
 
 
 def _toggle_experimental_mode() -> None:
