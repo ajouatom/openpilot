@@ -99,14 +99,6 @@ impl Store {
     pub fn begin(&self) -> io::Result<Slot> {
         let next = self.root.join(NEXT);
         if next.try_exists()? {
-            if self.requires_approval()? {
-                // Record consumption before the rename. Power loss leaves
-                // either the same queued request or an attempted release.
-                let temp = self.root.join(".attempted-7000.tmp");
-                remove(&temp)?;
-                fs::hard_link(&next, &temp)?;
-                self.replace(&temp, ATTEMPTED)?;
-            }
             self.replace(&next, PENDING)?;
             Ok(Slot::Proposed)
         } else {
@@ -161,10 +153,18 @@ impl Store {
         )
     }
 
-    pub fn point(&self, dir: &Path) -> io::Result<()> {
+    pub fn point(&self, slot: Slot, dir: &Path) -> io::Result<()> {
         let temp = self.root.join(".current-7000.tmp");
         remove(&temp)?;
         symlink(dir, &temp)?;
+        // Only a verified proposal reaches activation. A checkout mismatch
+        // consumes the queue entry but must not block a later installation.
+        if slot == Slot::Proposed && self.requires_approval()? {
+            let record = self.root.join(".attempted-7000.tmp");
+            remove(&record)?;
+            fs::hard_link(self.root.join(PENDING), &record)?;
+            self.replace(&record, ATTEMPTED)?;
+        }
         self.replace(&temp, CURRENT)
     }
 

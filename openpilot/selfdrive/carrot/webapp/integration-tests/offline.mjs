@@ -77,20 +77,24 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   const normal = join(root, 'releases/7000', build);
   const next = join(root, 'next-7000.json');
   const stable = join(root, 'stable-7000.json');
+  const attempted = join(root, 'attempted-7000.json');
   const current = join(root, 'current-7000');
   const binary = join(work, 'bootstrap/carrot-web');
   const args = mode => ['device-trial', address, mode];
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const older = deliver(work, bundle, catalog, repo, privateKey);
 
-  function install(accepted) {
+  const installed = () => [bootstrap, normal, next, stable, current, attempted].map(
+    path => lstatSync(path, { bigint: true, throwIfNoEntry: false })?.ctimeNs,
+  );
+  function install(accepted, reason) {
+    const previous = installed();
     const result = spawnSync(binary, ['device-trial', 'install'], { cwd: work, encoding: 'utf8', timeout: 45000 });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
     assert.equal(result.status === 0, accepted, result.stderr);
-    if (!accepted) {
-      for (const path of [bootstrap, normal, next, stable, current]) assert.ok(!present(path), path);
-    }
+    if (!accepted) assert.deepEqual(installed(), previous);
+    if (reason) assert.match(result.stderr, reason);
   }
 
   mkdirSync(trust, { recursive: true });
@@ -167,15 +171,65 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
     assert.equal(owner.exitCode, 0);
   }
 
+  // The checkout can advance between installation and the next launch.
+  // A rejected proposal must not replay on reboot or block a fresh install.
+  writeFileSync(join(repo, input), 'advanced before boot');
+  commitAll(repo, 'advance checkout before boot');
+  await boot(bootstrap);
+  git(repo, 'switch', '-q', '--detach', head);
+  await boot(bootstrap);
+  install(true);
+  assert.deepEqual(json(next), { build });
   await boot(normal);
+  assert.deepEqual(json(attempted), { build });
   const confirmed = readFileSync(stable);
   install(true);
   assert.ok(!present(next));
   assert.deepEqual(readFileSync(stable), confirmed);
+
+  // No published build, an incomplete delivery, and a signed but incompatible
+  // manifest must each leave the confirmed installation bootable.
+  async function rejectDelivery(message, reason) {
+    commitAll(repo, message);
+    install(false, reason);
+    await boot(normal);
+    assert.deepEqual(readFileSync(stable), confirmed);
+    git(repo, 'switch', '-q', '--detach', head);
+  }
+  git(repo, 'rm', '-qr', '--', payload);
+  await rejectDelivery('no published build');
+  git(repo, 'rm', '-q', '--', payload + '/package/' + compressed);
+  await rejectDelivery('incomplete package', /inconsistent delivery files/);
+
+  // Give the next delivery a distinct identity. The server is deliberately
+  // still the old binary so the final case fails the live health check.
+  const replacement = head + '-' + arch + '-candidate';
+  function signReplacement(incompatible) {
+    const manifest = join(repo, payload, 'package/manifest.json');
+    const approval = join(repo, payload, 'release.json');
+    const m = json(manifest);
+    m.openpilot_commit = head;
+    m.build_id = m.server_build_id = replacement;
+    if (incompatible) m.protocol_version++;
+    writeFileSync(manifest, JSON.stringify(m));
+    writeFileSync(approval, JSON.stringify({ ...json(approval), source: head, manifest_sha256: digest(manifest) }));
+    writeFileSync(join(repo, payload, 'release.sig'), sign(null, readFileSync(approval), privateKey));
+  }
+  signReplacement(true);
+  await rejectDelivery('unsupported protocol', /incompatible trial manifest/);
+  signReplacement(false);
+  commitAll(repo, 'candidate with mismatched live identity');
+  install(true);
+  assert.deepEqual(json(next), { build: replacement });
+  await boot(normal);
+  assert.deepEqual(json(attempted), { build: replacement });
+  assert.deepEqual(readFileSync(stable), confirmed);
+  install(true);
+  assert.ok(!present(next), 'a failed launch must not be queued again');
   renameSync(repo, repo + '.offline');
   await boot(normal);
   writeFileSync(join(normal, 'static/intro.html'), 'damaged');
   await boot(bootstrap);
   assert.deepEqual(stamps(), before);
-  console.log('Offline: signed shallow clone, direct pull, interrupted installation, replay and recovery passed');
+  console.log('Offline: signed shallow clone, direct pull, interrupted install, checkout drift, missing and incompatible releases, rollback passed');
 }

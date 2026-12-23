@@ -73,7 +73,7 @@ fn launch(store: &Store, lock: &File, mode: &str, mut slot: Slot) -> io::Result<
                 return Ok(());
             };
             let dir = store.check(&selected, slot)?.dir;
-            store.point(&dir)?;
+            store.point(slot, &dir)?;
             let mut command = store.entry.command(&dir.join("carrot-web"));
             command
                 .stdin(Stdio::from(lock.try_clone()?))
