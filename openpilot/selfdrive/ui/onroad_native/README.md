@@ -1,25 +1,26 @@
 # 네이티브 온로드 화면
 
-주행 화면만 Rust로 다시 그립니다. 홈, 설정, 사이드바에서 여는 화면은 기존 UI(raylib)가 그대로 맡습니다. **기본값은 꺼짐**이고, 꺼져 있으면 이 폴더의 어떤 것도 빌드하거나 읽지 않습니다.
+주행 화면만 Rust로 다시 그립니다. 홈, 설정, 사이드바에서 여는 화면은 기존 UI(raylib)가 그대로 맡습니다. **기본값은 켜짐**이고, 끄면 이 폴더의 라이브러리를 읽지 않습니다.
 
-아직 C3에서 확인하지 않았습니다. PC와 GitHub(x86, ARM)에서만 시험했습니다.
+아직 C3에서 확인하지 않았습니다. PC와 GitHub(x86, ARM)에서만 시험했습니다. 처음에는 **주차한 채로** 화면, 경고, 터치를 먼저 봅니다.
 
 ## 켜고 끄기
-부팅할 때 자동으로 빌드하지 않으므로 라이브러리를 먼저 준비합니다. 모두 **주차 중에** `/data/openpilot`에서 실행합니다.
+**주차 중에** `/data/openpilot`에서 실행합니다.
 
 ```bash
-# 1. 기기에서 빌드 (인터넷이 필요 없음)
-third_party/rust/build.sh openpilot/selfdrive/ui/onroad_native libcarrot_onroad.so
-python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/carrot_rust/out/onroad_native
+# 끄기 (다시 켜려면 0 대신 1)
+python3 -c "from openpilot.common.params import Params; Params().put_int('CarrotUiRenderer', 0)"
 
-# 2. 켜기 (끄려면 1 대신 0)
-python3 -c "from openpilot.common.params import Params; Params().put_int('CarrotUiRenderer', 1)"
-
-# 3. 적용. UI가 잠깐 꺼졌다가 다시 뜸
+# 적용. UI가 잠깐 꺼졌다가 다시 뜸
 pkill -f selfdrive.ui.ui
 ```
 
-기기에서 빌드하는 대신 GitHub `Onroad UI` 작업의 `onroad-native-aarch64` 결과를 `/data/carrot_rust/out/onroad_native`에 풀어도 됩니다. 지금 코드로 만든 파일이 아니면 읽지 않습니다.
+`prebuilt/aarch64`의 완성 파일을 씁니다. GitHub `Onroad UI` 작업이 만든 `onroad-native-aarch64` 그대로입니다. 지금 코드로 만든 파일이 아니면 읽지 않고 기존 화면으로 갑니다. 코드를 고쳐 가며 볼 때는 기기에서 빌드합니다(인터넷이 필요 없음).
+
+```bash
+third_party/rust/build.sh openpilot/selfdrive/ui/onroad_native libcarrot_onroad.so
+python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/carrot_rust/out/onroad_native
+```
 
 켰는데 기존 화면이 나오면 로그의 `onroad renderer` 줄에 까닭이 있습니다. 한 번 실패하면 그 부팅 동안, 세 부팅을 이어서 실패하면 계속 기존 화면을 씁니다. 켜기 명령을 다시 실행하면 처음부터 시도합니다.
 
@@ -62,5 +63,6 @@ cargo run --release -p replay -- run <기록 폴더> --out <폴더> --compare
 |---|---|
 | [디자인 시스템](https://github.com/jominki354/CarrotPilot_hmi_design_system) 토큰 | `tools/tokens.py import <폴더>` 뒤 `generate` |
 | `Cargo.lock` | `tools/vendor.py` |
+| `crates`, `assets`, `Cargo.*`, 메시지 정의, `msgq` | GitHub 작업이 끝난 뒤 `onroad-native-aarch64`를 `prebuilt/aarch64`에 넣기 |
 
 `tokens.rs`와 `vendor/`는 직접 고치지 않습니다. 주행 영상, 위치, 차량 정보는 저장소에 넣지 않습니다.

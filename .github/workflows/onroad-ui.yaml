@@ -75,6 +75,8 @@ jobs:
           third_party/rust/build.sh "$WORKSPACE" libcarrot_onroad.so || { tail -100 "$CARROT_RUST_DIR/onroad_native.log"; exit 1; }
           python3 "$WORKSPACE/tools/input_hash.py" write "$CARROT_RUST_DIR/out/onroad_native"
           python3 "$WORKSPACE/tools/input_hash.py" check "$CARROT_RUST_DIR/out/onroad_native"
+          python3 "$WORKSPACE/tools/input_hash.py" check "$WORKSPACE/prebuilt/aarch64" ||
+            echo "::warning::prebuilt/aarch64 is out of date, so devices fall back to the legacy UI"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.arch == 'aarch64'
         with:
