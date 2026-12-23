@@ -98,6 +98,8 @@ class NativeHost:
     self._stopper: threading.Thread | None = None
     self._event = Event()
     self._next_tick = 0.0
+    self._debug = None
+    self._drawn = (0, 0.0)  # 지난번에 알린 장 수와 그린 시간의 합
     self._functions = _load(library)
 
     config = Config(ctypes.sizeof(Config), DEVICE.get(HARDWARE.get_device_type(), 0),
@@ -170,6 +172,7 @@ class NativeHost:
           self._handle_event(layout, self._event.kind, self._event.value)
       layout.update_without_render()
       NativeRoadView.current.save_position()
+      self._publish_debug()
       yield False
     self._return_display()
 
@@ -225,9 +228,24 @@ class NativeHost:
     if isinstance(self._app.get_active_widget(), DriverCameraDialog) and 'driverStateV2' not in ui_state.sm.services:
       add_services(ui_state.sm, ['driverStateV2', 'driverMonitoringState'])
 
-  def _log_stats(self) -> None:
+  def _publish_debug(self) -> None:
+    """기존 주행 화면이 내던 uiDebug. Carrot Web 은 이것으로 녹화 중인지 안다. 녹화는 거절하므로 늘 꺼짐이다."""
+    from openpilot.cereal import messaging
+    self._debug = self._debug or messaging.PubMaster(['uiDebug'])
+    message = messaging.new_message('uiDebug', valid=True)
+    if stats := self._read_stats():
+      frames, total = stats.frames, stats.frames * stats.draw_ms_avg
+      if frames > self._drawn[0]:
+        message.uiDebug.drawTimeMillis = max(0.0, (total - self._drawn[1]) / (frames - self._drawn[0]))
+      self._drawn = frames, total
+    self._debug.send('uiDebug', message)
+
+  def _read_stats(self) -> Stats | None:
     stats = Stats(size=ctypes.sizeof(Stats))
-    if self._functions['stats'](self._handle, ctypes.byref(stats)) == 0:
+    return stats if self._functions['stats'](self._handle, ctypes.byref(stats)) == 0 else None
+
+  def _log_stats(self) -> None:
+    if stats := self._read_stats():
       cloudlog.info(f'onroad renderer: frames={stats.frames} dropped={stats.dropped} draw_ms_avg={stats.draw_ms_avg:.2f} ' +
                     f'draw_ms_max={stats.draw_ms_max:.2f} last_error={stats.last_error}')
 

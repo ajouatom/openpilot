@@ -88,6 +88,7 @@ class Library:
   """C 함수 대신 쓰는 가짜. events 에 넣은 것을 차례로 돌려준다."""
   def __init__(self, calls):
     self.calls, self.events, self.results, self.timeouts, self.stop_gate = calls, [], {}, [], None
+    self.drawn = []  # stats 가 차례로 돌려줄 (장 수, 평균 ms)
 
   def functions(self):
     return {name: getattr(self, name) for name in nh.SIGNATURES}
@@ -116,7 +117,9 @@ class Library:
     self.calls.append('yield')
     return self.results.get('yield_display', 0)
 
-  def stats(self, handle, stats): return 0
+  def stats(self, handle, stats):
+    stats._obj.frames, stats._obj.draw_ms_avg = self.drawn.pop(0) if self.drawn else (0, 0.0)
+    return self.results.get('stats', 0)
 
   def stop(self, handle):
     if self.stop_gate:
@@ -154,7 +157,11 @@ def ui(monkeypatch):
   def resume():
     calls.append('resume')
     app.set_should_render(True)
+  sent = []
+  messaging = NS(PubMaster=lambda names: NS(send=lambda name, message: sent.append((name, message.uiDebug))),
+                 new_message=lambda name, valid: NS(uiDebug=NS(drawTimeMillis=0.0, recording=False)))
   modules = {
+    'openpilot.cereal': NS(messaging=messaging),
     'openpilot.system.hardware': NS(HARDWARE=NS(get_device_type=lambda: 'tici'), PC=True),
     'openpilot.system.ui.lib.application': NS(gui_app=app, MouseEvent=lambda *a: a, MousePos=lambda *a: a),
     'openpilot.system.ui.lib.multilang': NS(multilang=NS(language='ko')),
@@ -177,7 +184,7 @@ def ui(monkeypatch):
   monkeypatch.setattr(nh.os, '_exit', leave)
   original = nh._load
   monkeypatch.setattr(nh, '_load', lambda path: library.functions())
-  return NS(app=app, library=library, failures=failures, state=state, params=params, road=road, layout=layout, calls=calls, load=original,
+  return NS(app=app, library=library, failures=failures, state=state, sent=sent, params=params, road=road, layout=layout, calls=calls, load=original,
             dialog=DriverCameraDialog, host=lambda: nh.NativeHost(Path('lib.so'), failures))
 
 
@@ -257,6 +264,16 @@ def test_recording_is_refused_only_while_native_draws(ui):
   next(frames)
   ui.app.start_recording()
   assert ui.app.recording
+
+
+def test_ui_debug_keeps_flowing_and_says_not_recording(ui):
+  ui.library.drawn = [(2, 4.0), (4, 5.0), (4, 5.0)]
+  frames = ui.host().frames(ui.layout)
+  for _ in range(3):
+    next(frames)
+  assert [name for name, _ in ui.sent] == ['uiDebug'] * 3
+  assert [message.drawTimeMillis for _, message in ui.sent] == [4.0, 6.0, 0.0]
+  assert not any(message.recording for _, message in ui.sent)
 
 
 @pytest.mark.parametrize('results, events, reason', [
