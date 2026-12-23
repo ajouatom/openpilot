@@ -107,6 +107,7 @@ async fn main() -> std::io::Result<()> {
     let terminal = cfg!(target_os = "linux") && full && root.join("terminal").is_dir();
     let enabled = lifecycle || terminal;
     let sources = HostSources {
+        assistant: port("assistant-port").map(carrot_web::http::AssistantRelay::trial),
         #[cfg(target_os = "linux")]
         terminal: terminal.then(|| {
             use carrot_web::http::Terminal;

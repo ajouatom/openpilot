@@ -9,6 +9,7 @@ import { DiagnosticTools } from './diagnostics';
 import { SshKeysView } from './ssh';
 import { ObdView } from './obd';
 import { BluetoothView } from './bluetooth';
+import { AssistantView } from './assistant';
 import { MapboxView } from './mapbox';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
@@ -122,6 +123,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const obd = () => route().path === '/system/diagnostics/obd';
   const bluetooth = () => route().path === '/system/diagnostics/bluetooth';
+  const assistant = () => route().path === '/system/diagnostics/assistant';
   const tool = createMemo(() => diagnosticTool(route()));
   const sshKeys = () => route().href === sshKeysHref;
   const mapbox = () => route().href === mapboxHref;
@@ -303,7 +305,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             unavailable={<Show when={terminal()}><RecoveryActions locale={locale()} /></Show>}
             hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
-              || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
+              || assistant() || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
@@ -316,6 +318,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           }</Show>
           <Show when={bluetooth() && settings.capabilities()}>{features =>
             <BluetoothView locale={locale()} features={features()} />
+          }</Show>
+          <Show when={assistant() && settings.capabilities()}>{features =>
+            <AssistantView locale={locale()} features={features()} />
           }</Show>
           <Show when={tool()}>{name =>
             <Show when={settings.capabilities()}>{features =>

@@ -1,4 +1,8 @@
 mod access;
+mod assistant;
+#[cfg(unix)]
+pub use crate::assistant::AssistantRelay;
+use assistant::*;
 mod backup;
 mod bluetooth;
 mod camera;
@@ -298,6 +302,9 @@ macro_rules! routes {
 
 routes!(
     get HEALTH => health: Read,
+    post ASSISTANT => assistant_connection: Maintenance,
+    post ASSISTANT_PROOF => assistant_proof: Maintenance,
+    post ASSISTANT_MOVE => assistant_move: Maintenance,
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get TERMINAL_STATUS => terminal_status: Read,
@@ -450,6 +457,10 @@ pub struct HostSources {
     /// Boot identity root. Without it popular values are only collected on demand.
     pub popular_boot_root: Option<std::path::PathBuf>,
     pub heartbeat: Option<Heartbeat>,
+    /// Host-owned relay for account pairing. Also allows revoking this browser's own grants.
+    pub assistant: Option<AssistantRelay>,
+    /// Local Android address restoration works even without an account relay.
+    pub restore_assistant: bool,
     pub network: Option<NetworkSource>,
     #[cfg(target_os = "linux")]
     pub bluetooth: Option<Bluetooth>,
@@ -511,6 +522,10 @@ pub fn router_with_maintenance(
 ) -> (Router, Maintenance) {
     let mut source = SettingsSource::new(Some(params), data_root.clone());
     source.heartbeat = sources.heartbeat.map(std::sync::Arc::new);
+    source.assistant = sources.assistant.filter(|_| data_root.is_some());
+    if sources.restore_assistant && crate::assistant::grants::local_origin(&access.origin) {
+        source.assistant_grants = data_root.clone();
+    }
     let startup = sources.popular_boot_root.zip(data_root.clone());
     let popular_startup = startup.is_some();
     source.popular = sources.popular.map(|config| {
@@ -609,6 +624,15 @@ fn assemble(
         .as_ref()
         .map(|relay| Camera::new(telemetry.clone(), relay.port(), video.reports));
     api(access.clone())
+        // ConnectionRecovery in installed Android clients uses the original two paths.
+        .route(
+            "/api/assistant/connection/proof",
+            access.guard(Policy::Maintenance, post(assistant_proof)),
+        )
+        .route(
+            "/api/assistant/connection/move",
+            access.guard(Policy::Maintenance, post(assistant_move)),
+        )
         // Android WebFiles recognizes this exact, query-free attachment path.
         .route(
             ANDROID_BACKUP,

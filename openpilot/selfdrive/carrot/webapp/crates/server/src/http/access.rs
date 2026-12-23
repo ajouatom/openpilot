@@ -26,7 +26,7 @@ pub(super) enum Policy {
 #[derive(Clone)]
 pub struct Access {
     host: String,
-    origin: String,
+    pub(super) origin: String,
 }
 
 fn single<'a>(headers: &'a HeaderMap, key: &str) -> Result<Option<&'a HeaderValue>, ErrorCode> {

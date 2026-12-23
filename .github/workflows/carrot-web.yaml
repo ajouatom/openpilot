@@ -14,6 +14,8 @@ on:
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'tools/carrot_assistant/*bridge.mjs'
+      - 'tools/carrot_assistant/package*.json'
       - 'openpilot/selfdrive/carrot/web/index.html'
       - 'openpilot/selfdrive/carrot_settings.json'
       - 'openpilot/selfdrive/modeld/model_library.py'
@@ -111,6 +113,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           cargo build --locked -p carrot-web --example trial_host
+          npm ci --prefix ../../../../tools/carrot_assistant --ignore-scripts --no-audit --no-fund
           node integration-tests/host.mjs target/debug/examples/trial_host
       - name: Package preflight files
         run: |

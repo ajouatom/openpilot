@@ -1,7 +1,7 @@
 import { createSignal, Show } from 'solid-js';
 import { Button } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { copyField } from './copy-field';
+import { copyField } from '../copy-field';
 import { RECOVERY_PORT, recoveryAddress } from './recovery-address';
 import { recoveryLabels } from './recovery-labels';
 import './recovery.css';

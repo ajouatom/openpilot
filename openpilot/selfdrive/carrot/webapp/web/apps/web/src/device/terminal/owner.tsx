@@ -3,7 +3,7 @@ import type { SupportMode } from '@carrot/protocol';
 import { Button, Dialog, SelectField } from '@carrot/ui';
 import { supportOptions } from '@/entities/terminal/options';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { copyField } from './copy-field';
+import { copyField } from '../copy-field';
 import { labels } from './labels';
 import { ownerLabels } from './owner-labels';
 import type { Owner } from './owner-socket';

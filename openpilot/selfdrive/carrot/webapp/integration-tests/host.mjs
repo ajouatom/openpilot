@@ -18,6 +18,7 @@ import { verifyLifecycle } from './lifecycle.mjs';
 import { verifyTerminal } from './terminal.mjs';
 import { verifySupport } from './support.mjs';
 import { verifyPower } from './power.mjs';
+import { checkAssistantHost } from './assistant.mjs';
 import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
 import { verifyObd } from './obd.mjs';
@@ -262,6 +263,8 @@ try {
   }
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
+  const assistantDir = mkdtempSync(join(dir, 'assistant-'));
+  await checkAssistantHost(prepareHost(assistantDir), (mode, run) => withHost(mode, run, { directory: assistantDir }));
   const diagDir = mkdtempSync(join(dir, 'diagnostics-'));
   await verifyDiagnostics(prepareHost(diagDir), (mode, run) => withHost(mode, run, { directory: diagDir }));
   const sshDir = mkdtempSync(join(dir, 'ssh-'));

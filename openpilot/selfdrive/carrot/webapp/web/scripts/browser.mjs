@@ -29,6 +29,7 @@ import { checkModels } from './models-browser.mjs';
 import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
 import { checkPower } from './power-browser.mjs';
+import { checkAssistant } from './assistant-browser.mjs';
 import { checkDiagnostics } from './diagnostics-browser.mjs';
 import { checkRecovery } from './recovery-browser.mjs';
 import { checkTerminal } from './terminal-browser.mjs';
@@ -451,6 +452,7 @@ try {
     await checkBluetooth(page, base, checkAccessibility);
     await checkObd(page, base, checkAccessibility);
     await checkSshKeys(page, base, checkAccessibility);
+    await checkAssistant(page, base, checkAccessibility);
     await checkDiagnostics(page, base, checkAccessibility);
     await checkPower(page, base, checkAccessibility);
     await checkSystem(page, base, system, checkAccessibility);

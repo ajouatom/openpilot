@@ -29,6 +29,9 @@ pub enum StateFile {
     Git,
     DashcamRead,
     PopularBoot,
+    AssistantSettingsGrants,
+    AssistantDriveGrants,
+    AssistantToolsGrants,
 }
 
 impl StateFile {
@@ -44,6 +47,9 @@ impl StateFile {
             Self::Git => ("git.json", 512 * 1024),
             Self::DashcamRead => ("dashcam_read_state.json", 4096),
             Self::PopularBoot => ("popular-boot", 32),
+            Self::AssistantSettingsGrants => ("assistant_grants.json", 64 * 1024),
+            Self::AssistantDriveGrants => ("assistant_drive_grants.json", 64 * 1024),
+            Self::AssistantToolsGrants => ("assistant_tools_grants.json", 64 * 1024),
         }
     }
 }

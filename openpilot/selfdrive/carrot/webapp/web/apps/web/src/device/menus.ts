@@ -15,7 +15,7 @@ const ko = {
   vision: 'ONNX 진단', mapbox: 'Mapbox 키', sshKeys: 'SSH 키 관리', sshLookup: 'GitHub 공개키',
   setupFirst: '초기 설정', searchMenus: '메뉴와 설정 검색', update: '업데이트', git: '고급 Git',
   models: '모델·eGPU', backup: '백업·복원', diagnostics: '진단·연결', danger: '전원·초기화',
-  bluetooth: '블루투스 리모컨', assistant: '원격 지원', obd: 'OBD 진단',
+  bluetooth: '블루투스 리모컨', assistant: 'CarrotAssist 도우미', obd: 'OBD 진단',
   settingsLoading: '설정을 불러오는 중입니다.', settingsFailed: '설정을 불러올 수 없습니다.',
   settingsUnsupported: '이 서버에서는 설정 조회를 지원하지 않습니다.',
   trip: '주행 요약', replay: '영상 재생',
@@ -27,7 +27,7 @@ const en: Labels = {
   vision: 'ONNX diagnostics', mapbox: 'Mapbox keys', sshKeys: 'Manage SSH keys', sshLookup: 'GitHub public keys',
   setupFirst: 'Initial setup', searchMenus: 'Search menus and settings', update: 'Updates', git: 'Advanced Git',
   models: 'Models and eGPU', backup: 'Backup and restore', diagnostics: 'Diagnostics and connections',
-  danger: 'Power and reset', bluetooth: 'Bluetooth remote', assistant: 'Remote support',
+  danger: 'Power and reset', bluetooth: 'Bluetooth remote', assistant: 'CarrotAssist',
   obd: 'OBD diagnostics',
   settingsLoading: 'Loading settings…', settingsFailed: 'Could not load settings.',
   settingsUnsupported: 'This server does not support reading settings.',
@@ -39,7 +39,7 @@ const zh: Labels = {
   vision: 'ONNX 诊断', mapbox: 'Mapbox 密钥', sshKeys: '管理 SSH 密钥', sshLookup: 'GitHub 公钥',
   setupFirst: '初始设置', searchMenus: '搜索菜单和设置', update: '更新', git: '高级 Git',
   models: '模型和 eGPU', backup: '备份和还原', diagnostics: '诊断与连接', danger: '电源和重置',
-  bluetooth: '蓝牙遥控器', assistant: '远程支持', obd: 'OBD 诊断',
+  bluetooth: '蓝牙遥控器', assistant: 'CarrotAssist 助手', obd: 'OBD 诊断',
   settingsLoading: '正在加载设置。', settingsFailed: '无法加载设置。',
   settingsUnsupported: '此服务器不支持读取设置。',
   trip: '行程摘要', replay: '视频播放',
@@ -151,6 +151,7 @@ const index = [...shortcuts, ...menus.filter(item => item.href !== systemNavi)].
   names: Object.values(labels).map(copy => normalize(copy[item.labelKey]
     + (item.labelKey === 'setupDevice' ? ' ' + copy.setupDeviceDetails : '')
     + (item.href === sshKeysHref ? ' ' + copy.sshLookup : '')
+    + (item.labelKey === 'assistant' ? ' ChatGPT' : '')
     + (item.href === visionPath ? ' xiaoge' : ''))).concat(item.href === '/terminal' ? recoveryNames : []),
 }));
 

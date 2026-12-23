@@ -1,0 +1,32 @@
+@layer cw.patterns {
+  .assistant-connection {
+    max-width: var(--cw-dialog-max-width);
+    overflow-wrap: anywhere;
+  }
+
+  .assistant-connection,
+  .assistant-connection .app-prefs-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .assistant-connection .app-prefs-group__actions {
+    gap: var(--cw-space-2);
+    align-items: end;
+  }
+
+  .assistant-connection .cw-manual-field {
+    min-width: 0;
+    flex: 1 1 24ch;
+  }
+
+  .assistant-connection .cw-manual-field input {
+    font-size: var(--cw-text-size-md);
+    font-family: var(--cw-text-family-mono);
+  }
+
+  .assistant-connection .cw-btn {
+    max-width: 100%;
+    min-height: var(--cw-size-touch);
+    white-space: normal;
+  }
+}

@@ -177,6 +177,10 @@ pub(super) struct SettingsSource {
     pub(super) obd: Option<super::Obd>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
+    pub(super) assistant: Option<super::AssistantRelay>,
+    #[cfg(unix)]
+    pub(super) assistant_grants: Option<PathBuf>,
+    #[cfg(unix)]
     pub(super) popular: Option<std::sync::Arc<tokio::sync::Mutex<settings::popular::Service>>>,
     #[cfg(unix)]
     pub(super) network: Option<settings::network::NetworkSource>,
@@ -222,6 +226,10 @@ impl SettingsSource {
             obd: None,
             uploads: None,
             #[cfg(unix)]
+            assistant: None,
+            #[cfg(unix)]
+            assistant_grants: None,
+            #[cfg(unix)]
             network: None,
             #[cfg(unix)]
             system: None,
@@ -250,6 +258,12 @@ impl SettingsSource {
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
         match path {
+            #[cfg(unix)]
+            super::ASSISTANT => self.assistant.is_some(),
+            #[cfg(unix)]
+            super::ASSISTANT_PROOF | super::ASSISTANT_MOVE => self.assistant_grants.is_some(),
+            #[cfg(not(unix))]
+            super::ASSISTANT | super::ASSISTANT_PROOF | super::ASSISTANT_MOVE => false,
             #[cfg(target_os = "linux")]
             super::BLUETOOTH => self.bluetooth.as_ref().is_some_and(|source| {
                 operation == stringify!(bluetooth_status) || source.writable()

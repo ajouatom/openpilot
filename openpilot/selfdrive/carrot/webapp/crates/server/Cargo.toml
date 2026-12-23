@@ -34,7 +34,9 @@ flate2 = "1"
 futures-util = "0.3"
 tokio = { workspace = true, features = ["fs", "io-util"] }
 httpdate = "1"
+ring = "0.17"
 sha2 = "0.10"
+subtle = "2"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

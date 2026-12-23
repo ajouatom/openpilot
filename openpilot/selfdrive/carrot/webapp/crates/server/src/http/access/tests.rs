@@ -9,6 +9,8 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[cfg(unix)]
+mod assistant;
+#[cfg(unix)]
 mod audit;
 mod drive;
 #[cfg(unix)]

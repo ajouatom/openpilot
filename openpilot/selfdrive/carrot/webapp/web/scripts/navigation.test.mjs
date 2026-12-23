@@ -6,6 +6,16 @@ import { favoritesHref, searchSettings, settingsPage } from '../apps/web/src/dev
 import { currentMenu, parentMenu, searchMenus, topMenu } from '../apps/web/src/device/menus.ts';
 import { deviceGroups, stockEn, stockKo, stockZh } from '../apps/web/src/shared/lib/stock-copy/index.ts';
 
+test('CarrotAssist is a diagnostics destination and never carries credentials in history', () => {
+  const href = '/system/diagnostics/assistant';
+  for (const term of ['CarrotAssist', '도우미', '助手', 'ChatGPT']) {
+    assert.ok(searchMenus(term).some(item => item.href === href), term);
+  }
+  const { initial, entries } = open(href + '?browser_token=private&account_code=private#secret');
+  assert.deepEqual(entries, [href]);
+  assert.equal(parentMenu(currentMenu(initial)).href, '/system/diagnostics');
+});
+
 test('recovery uses only the active device host and is discoverable from the terminal', () => {
   for (const host of ['192.0.2.21', 'carrot.local', '[2001:db8::5]']) {
     const source = new URL('https://owner:secret@' + host + ':7000/terminal?token=private#guest');

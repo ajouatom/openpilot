@@ -3,6 +3,54 @@ export const protocolVersion = 1 as const;
 export const jobKinds = ["diagnostics","log_upload","git_update"] as const;
 export const jobStatuses = ["queued","running","cancel_requested","cancel_refused","succeeded","partial_failure","failed","canceled","interrupted"] as const;
 export interface paths {
+    "/api/v1/assistant/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/connection/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/connection/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_proof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bluetooth": {
         parameters: {
             query?: never;
@@ -1582,6 +1630,60 @@ export interface components {
             history_failed?: boolean;
             incomplete: boolean;
         };
+        /** @description Expiry times use Unix milliseconds, matching the browser and the account bridge. */
+        AssistantReply: {
+            browser_token: string;
+            /** Format: int64 */
+            expires_at: number;
+            /** @enum {string} */
+            status: "created";
+        } | {
+            account_code: string;
+            /** Format: int64 */
+            expires_at: number;
+            /** @enum {string} */
+            status: "code";
+        } | {
+            /** Format: int64 */
+            expires_at: number;
+            label: string;
+            /** @enum {string} */
+            status: "pending";
+        } | {
+            label: string;
+            /** @enum {string} */
+            status: "screen";
+        } | {
+            label: string;
+            /** @enum {string} */
+            status: "linked";
+        } | {
+            /** @enum {string} */
+            status: "expired";
+        } | {
+            /** @enum {string} */
+            status: "disconnected";
+        };
+        AssistantRequest: {
+            /** @enum {string} */
+            action: "create";
+        } | {
+            /** @enum {string} */
+            action: "code";
+            browser_token: string;
+        } | {
+            /** @enum {string} */
+            action: "inspect";
+            browser_token: string;
+        } | {
+            /** @enum {string} */
+            action: "disconnect";
+            browser_token: string;
+            /** @description Local grants only. Never include these in the relay request. */
+            credentials?: {
+                [key: string]: string;
+            };
+        };
         B1Status: {
             /** @description Proven enrollment, distinct from a pending discovery selection. */
             address: string | null;
@@ -2131,6 +2233,16 @@ export interface components {
             internal_failed: boolean;
             jetson_fresh: boolean;
         };
+        MoveReply: {
+            moved: string[];
+            ok: boolean;
+        };
+        MoveRequest: {
+            credentials: {
+                [key: string]: string;
+            };
+            previous_origin: string;
+        };
         ObdDid: {
             /** Format: double */
             age: number | null;
@@ -2297,6 +2409,19 @@ export interface components {
             values?: {
                 [key: string]: components["schemas"]["SettingValue"];
             } | null;
+        };
+        ProofReply: {
+            ok: boolean;
+            proofs: {
+                [key: string]: string;
+            };
+        };
+        ProofRequest: {
+            identifiers: {
+                [key: string]: string;
+            };
+            nonce: string;
+            previous_origin: string;
         };
         /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
         Reading: {
@@ -3090,6 +3215,105 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    assistant_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantRequest"];
+            };
+        };
+        responses: {
+            /** @description Pair, inspect without consuming commands, or disconnect */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    assistant_move: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing grants moved to the current origin */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    assistant_proof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProofRequest"];
+            };
+        };
+        responses: {
+            /** @description Proofs for matching existing local grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProofReply"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     bluetooth_status: {
         parameters: {
             query?: never;

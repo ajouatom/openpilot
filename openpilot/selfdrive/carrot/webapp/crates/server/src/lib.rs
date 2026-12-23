@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod assistant;
 #[cfg(target_os = "linux")]
 mod bluetooth;
 mod camera;
