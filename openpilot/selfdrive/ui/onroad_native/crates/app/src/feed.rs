@@ -20,12 +20,14 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn open() -> Result<Self, Failure> {
+    pub fn open(device: Device) -> Result<Self, Failure> {
+        let mut builder = SnapshotBuilder::new();
+        builder.inputs_mut().device = device;
         Ok(Self {
             bus: Bus::open().map_err(|error| Failure::Messages.because(format_args!("{error:?}")))?,
             files: FileReader::spawn(FilePaths::open(), ingest::now)
                 .map_err(|error| Failure::Thread.because(error))?,
-            builder: SnapshotBuilder::new(),
+            builder,
         })
     }
 

@@ -49,9 +49,10 @@ impl<T> Sides<T> {
 }
 
 /// 켜질 수 있는 화면. 모양은 `components`의 배치가 정한다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Device {
     /// C3·C3X, 2160 × 1080
+    #[default]
     C3,
     /// C4, 536 × 240
     C4,

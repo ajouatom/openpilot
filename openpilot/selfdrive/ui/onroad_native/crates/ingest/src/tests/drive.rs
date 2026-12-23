@@ -1,6 +1,6 @@
 use model::{
-    AlertSize, AlertStatus, CarrotCruiseState, ControlState, DrivingMode, ObdProfile, SpeedOverrideKind,
-    SystemAlert,
+    AlertSize, AlertStatus, CarrotCruiseState, ControlState, Device, DrivingMode, ObdProfile,
+    SpeedOverrideKind, SystemAlert,
 };
 
 use super::{Bench, FRAME_NS, encode};
@@ -204,6 +204,19 @@ fn silence_asks_the_driver_to_take_over() {
     assert_eq!((urgent.system, urgent.text1.as_str()), (Some(SystemAlert::TakeControl), ""));
     let dead = bench.after(10_000_000_000).drive.alert.clone().unwrap();
     assert_eq!(dead.system, Some(SystemAlert::Unresponsive));
+    assert_eq!((dead.size, dead.status), (AlertSize::Mid, AlertStatus::Normal));
+    bench.builder.inputs_mut().device = Device::C4;
+    let dead = bench.next().drive.alert.clone().unwrap();
+    assert_eq!((dead.size, dead.status), (AlertSize::Full, AlertStatus::Critical));
+}
+
+#[test]
+fn steering_needs_word_from_openpilot() {
+    let mut bench = Bench::driving();
+    bench.send(Service::CarControl, |e| e.init_car_control().set_lat_active(true));
+    assert!(!bench.next().drive.lat_active);
+    selfdrive(&mut bench, ss::OpenpilotState::Enabled, true);
+    assert!(bench.next().drive.lat_active);
 }
 
 #[test]

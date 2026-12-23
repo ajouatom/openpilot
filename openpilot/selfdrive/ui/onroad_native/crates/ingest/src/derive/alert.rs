@@ -1,4 +1,4 @@
-use model::{Alert, AlertSize, AlertStatus, SystemAlert};
+use model::{Alert, AlertSize, AlertStatus, Device, SystemAlert};
 
 use super::Frame;
 use crate::link::seconds_between;
@@ -52,16 +52,19 @@ pub(crate) fn update(out: &mut Option<Alert>, frame: &Frame) {
     match source {
         AlertSource::None => {}
         AlertSource::Message => from_message(alert, frame),
-        AlertSource::System(kind) => from_system(alert, kind),
+        AlertSource::System(kind) => from_system(alert, kind, frame.inputs.device),
     }
 }
 
 /// 문구는 화면이 제 언어로 적는다.
-fn from_system(alert: &mut Alert, kind: SystemAlert) {
+fn from_system(alert: &mut Alert, kind: SystemAlert, device: Device) {
     let (size, status) = match kind {
         SystemAlert::StartupPending => (AlertSize::Mid, AlertStatus::Normal),
-        // 응답 없음은 C3 가 중간 크기, C4 가 전체 화면이다. 운전대를 넘기지 않게 큰 쪽을 따른다.
-        SystemAlert::TakeControl | SystemAlert::Unresponsive => (AlertSize::Full, AlertStatus::Critical),
+        SystemAlert::TakeControl => (AlertSize::Full, AlertStatus::Critical),
+        SystemAlert::Unresponsive => match device {
+            Device::C3 => (AlertSize::Mid, AlertStatus::Normal),
+            Device::C4 => (AlertSize::Full, AlertStatus::Critical),
+        },
     };
     fill(alert, "", "", size, status);
     alert.system = Some(kind);

@@ -49,7 +49,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
             Wanted::Draw(fd) => {
                 let feed = match &mut feed {
                     Some(feed) => feed,
-                    None => feed.insert(Feed::open()?),
+                    None => feed.insert(Feed::open(options.device)?),
                 };
                 let display = match &mut display {
                     Some(display) => display,

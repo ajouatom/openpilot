@@ -1,9 +1,11 @@
 //! 메시지가 아닌 곳에서 오는 값. 기기에서는 `FileReader`가 채우고, 시험에서는 바로 넣는다.
 
-use model::{AssistColor, BridgeLink, Clock, Compute, ImpactNotice, Indicator, Settings};
+use model::{AssistColor, BridgeLink, Clock, Compute, Device, ImpactNotice, Indicator, Settings};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inputs {
+    /// 화면이 알려 주는 기기. 기존 UI 의 두 화면이 다르게 판단하는 곳에만 쓴다
+    pub device: Device,
     /// 화면을 녹화하는 중. 녹화하는 쪽이 알려 준다
     pub recording: bool,
     /// 도로 카메라 영상 위쪽의 평균 밝기 0 ~ 1. 카메라를 그리는 쪽이 재어 준다
