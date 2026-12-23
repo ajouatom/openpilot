@@ -4,7 +4,7 @@ use arrayvec::ArrayVec;
 use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
-use crate::layout::{Layout, SpeedMemory};
+use crate::layout::{Layout, SpeedMemory, indicator_y};
 use crate::state::is_full_alert;
 use crate::tokens::auto_signal;
 use crate::tokens::font::weight;
@@ -59,7 +59,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout, lead: Option<&on_road::lead_box::Lead
     if let Some(indicator) = navigation.indicator.as_ref().filter(|indicator| !indicator.text1.is_empty()) {
         let t = auto_signal::C4;
         let more = if indicator.text2.is_empty() { 0.0 } else { t.line_gap };
-        areas.push(centered(&indicator.text1, auto_signal::c4::X, t.y, t.size, more));
+        areas.push(centered(&indicator.text1, auto_signal::c4::X, indicator_y(ui), t.size, more));
     }
     if let Some((text, _)) = on_road::phase_label::resolve(ui) {
         let x = on_road::phase_label::center_x(ui, lead);

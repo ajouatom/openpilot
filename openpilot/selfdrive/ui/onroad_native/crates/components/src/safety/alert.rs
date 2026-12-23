@@ -145,6 +145,7 @@ mod tests {
                             block.end()
                         );
                         for line in &block.lines {
+                            assert_eq!(ui.shorten(line.text, &line.look), None, "{device:?} {code}");
                             assert!(line.look.size > 20.0, "{device:?} {code} {}", line.text);
                         }
                     }

@@ -103,7 +103,9 @@ impl SideColumn {
     /// 차량 값의 이름을 켠다. 값이 없거나 이미 켜져 있으면 거짓이고, 그 손길은 원래 할 일을 한다.
     pub fn name_rows(&mut self, now: &UiSnapshot) -> bool {
         let time = self.last.unwrap_or(0.0);
-        if time < self.named_until || vehicle_rows::resolve(now).is_empty() {
+        // 경고가 떠 있으면 이름을 그리지 않으므로 첫 탭도 받지 않는다.
+        let hidden = now.drive.alert.is_some() || vehicle_rows::resolve(now).is_empty();
+        if hidden || time < self.named_until {
             return false;
         }
         self.named_until = time + NAMED;
@@ -345,6 +347,9 @@ mod tests {
         now.settings.obd_paired = true;
         now.car.obd = Some(model::Obd { pack_power_kw: Some(5.0), ..Default::default() });
         now.car.obd.as_mut().unwrap().profile = model::ObdProfile::Electric;
+        now.drive.alert = Some(model::Alert::default());
+        assert!(!column.name_rows(&now), "경고 동안에는 이름이 없으니 홈으로 간다");
+        now.drive.alert = None;
         assert!(column.name_rows(&now));
         assert!(!column.name_rows(&now), "이름이 보이는 동안 다시 누르면 홈으로 간다");
     }

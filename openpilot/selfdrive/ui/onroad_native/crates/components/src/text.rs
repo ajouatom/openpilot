@@ -182,9 +182,10 @@ impl Ui<'_> {
         p.text(weight::VALUE, &TextStyle { size, color: fit.color, under: None }, |put| put(&run, at));
     }
 
-    fn shorten(&self, text: &str, look: &Look) -> Option<String> {
+    pub(crate) fn shorten(&self, text: &str, look: &Look) -> Option<String> {
         let width = |text: &str| self.text_width(text, look.size, look.weight);
-        if look.max_width.is_infinite() || width(text) <= look.max_width {
+        // 폭에 꼭 맞춘 글자가 소수점 끝자리 때문에 잘리지 않게 한다.
+        if look.max_width.is_infinite() || width(text) <= look.max_width + 0.1 {
             return None;
         }
         let room = look.max_width - width("…");
@@ -215,9 +216,9 @@ impl Ui<'_> {
             Some(at) => split(&mut [(at, at + 1)].into_iter()),
             None => split(&mut text.match_indices(' ').map(|(at, _)| (at, at + 1))),
         };
-        // 낱말을 쪼개느니 글자를 더 줄인다. 띄어 쓰지 않는 말만 글자 사이에서 나눈다.
+        // 낱말을 쪼개느니 글자를 더 줄인다. 글자 사이에서 나눠도 되는 말만 그렇게 한다.
         let readable = |(wide, ..): &(f32, &str, &str)| look.max_width / wide >= min_size * WORD_SHRINK;
-        let best = words.filter(readable).or_else(|| split(&mut breaks(text).map(|at| (at, at))));
+        let best = words.filter(readable).or_else(|| split(&mut breaks(text).map(|at| (at, at)))).or(words);
         let Some((wide, first, second)) = best else {
             return (fitted, FittedLines { first: text, second: None });
         };
@@ -254,13 +255,14 @@ impl<'t> FittedLines<'t> {
     }
 }
 
-/// 띄어쓰기 없이도 줄을 바꿀 수 있는 곳. 앞 글자에 붙는 부호와 닫는 문장부호 앞, 뒤 글자에 붙는 모음 뒤는 뺀다.
+/// 띄어쓰기 없이도 줄을 바꿀 수 있는 곳. 한글·한자·가나·태국 글자 옆뿐이고, 영어 낱말은 쪼개지 않는다. 앞 글자에 붙는 부호와 닫는 문장부호 앞, 뒤 글자에 붙는 모음 뒤는 뺀다.
 fn breaks(text: &str) -> impl Iterator<Item = usize> {
+    let loose = |c: char| matches!(c, '\u{0e00}'..='\u{0e7f}' | '\u{1100}'..='\u{11ff}' | '\u{2e80}'..);
     let sticks_back = |c: char| matches!(c, '\u{0e30}'..='\u{0e3a}' | '\u{0e45}'..='\u{0e4e}' | '。' | '、' | '，' | '！' | '？' | '.' | ',' | '!' | '?' | ')' | 'ー' | 'っ' | 'ゃ' | 'ゅ' | 'ょ');
     let sticks_forward = |c: char| matches!(c, '\u{0e40}'..='\u{0e44}' | '(');
     let pairs = text.char_indices().zip(text.char_indices().skip(1));
     pairs.filter_map(move |((_, before), (at, after))| {
-        (!sticks_forward(before) && !sticks_back(after)).then_some(at)
+        ((loose(before) || loose(after)) && !sticks_forward(before) && !sticks_back(after)).then_some(at)
     })
 }
 
@@ -313,12 +315,13 @@ mod tests {
             "すぐに手動介入してください",
             "Reprenez immédiatement le contrôle",
             "가나다라마바사아자차카타파하 가",
+            "liveParameters, liveCalibration, longitudinalPlan, driverMonitoringState",
         ] {
             let (size, lines) = ui.fit_lines(text, &look, 36.0);
             let joined: String = lines.iter().collect();
             assert_eq!(joined.replace(' ', ""), text.replace(' ', ""));
             for line in lines.iter() {
-                assert!(ui.text_width(line, size, look.weight) <= 230.5, "{line}");
+                assert_eq!(ui.shorten(line, &Look { size, ..look }), None, "{line}");
             }
         }
         let (_, lines) = ui.fit_lines("SOFORT DIE KONTROLLE ÜBERNEHMEN", &look, 24.0);
@@ -326,6 +329,7 @@ mod tests {
         let (_, lines) = ui.fit_lines("교정 중:\n45%", &look, 36.0);
         assert_eq!((lines.first, lines.second), ("교정 중:", Some("45%")));
         assert_eq!(breaks("ก็เป").collect::<Vec<_>>(), ["ก็".len()]);
+        assert_eq!(breaks("liveTracks").next(), None);
     }
 
     #[test]
