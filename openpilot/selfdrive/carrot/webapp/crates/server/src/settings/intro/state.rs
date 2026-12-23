@@ -62,7 +62,7 @@ pub(crate) fn state(files: &StateFiles, params: &Params) -> Result<IntroState, E
         .exists(StateFile::Favorites)
         .map_err(|_| Unavailable)?;
     let car = params.vehicle_selection().map_err(|_| Unavailable)?;
-    let name = params.intro_car_name().map_err(|_| Unavailable)?;
+    let name = params.car_name().map_err(|_| Unavailable)?;
 
     // Inspect the unfiltered catalog, including all preset and HDA targets. The
     // manager initializes Params from params_keys.h, not the UI's defaults.

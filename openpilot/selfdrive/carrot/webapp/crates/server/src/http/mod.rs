@@ -1,4 +1,5 @@
 mod access;
+mod android;
 mod assistant;
 #[cfg(unix)]
 pub use crate::assistant::AssistantRelay;
@@ -648,20 +649,7 @@ fn assemble(
         .as_ref()
         .map(|relay| Camera::new(telemetry.clone(), relay.port(), video.reports));
     api(access.clone())
-        // ConnectionRecovery in installed Android clients uses the original two paths.
-        .route(
-            "/api/assistant/connection/proof",
-            access.guard(Policy::Maintenance, post(assistant_proof)),
-        )
-        .route(
-            "/api/assistant/connection/move",
-            access.guard(Policy::Maintenance, post(assistant_move)),
-        )
-        // Android WebFiles recognizes this exact, query-free attachment path.
-        .route(
-            ANDROID_BACKUP,
-            access.guard(Policy::Read, get(download_backup)),
-        )
+        .merge(android::routes(&access))
         .layer(DefaultBodyLimit::max(4096))
         .merge(vision::routes(&access, video.vision))
         .merge(navi::legacy_routes(&access))

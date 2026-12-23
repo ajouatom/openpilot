@@ -115,7 +115,15 @@ impl Outlet {
     }
 }
 
+fn fresh(stamp: Option<Instant>) -> bool {
+    stamp.is_some_and(|at| at.elapsed() < FRESH)
+}
+
 impl Inner {
+    fn connected(&self) -> bool {
+        self.connected && fresh(self.last_state)
+    }
+
     fn demand(&self) -> Demand {
         Demand {
             state: self.state.is_some(),
@@ -236,12 +244,15 @@ impl NaviHub {
     pub(super) fn diagnostic(&self, value: Value) {
         self.lock().diagnostic = Some((Instant::now(), value));
     }
+    pub(super) fn connected(&self) -> bool {
+        self.lock().connected()
+    }
+
     pub(super) fn status(&self) -> Value {
         let inner = self.lock();
         let demand = inner.demand();
         let age = |stamp: Option<Instant>| stamp.map(|at| at.elapsed().as_millis() as u64);
-        let fresh = |stamp: Option<Instant>| stamp.is_some_and(|at| at.elapsed() < FRESH);
-        let connected = fresh(inner.last_state) && inner.connected;
+        let connected = inner.connected();
         let diagnostics: Vec<_> = inner
             .diagnostic
             .iter()

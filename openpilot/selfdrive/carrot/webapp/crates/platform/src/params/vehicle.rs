@@ -41,9 +41,9 @@ fn document_name(text: &str) -> bool {
 }
 
 impl Params {
-    /// The existing-install check needs CarName itself, even if it isn't a
+    /// The installer and Android discovery need CarName itself, even if it is not a
     /// recognized platform. Never fall back to a cached fingerprint here.
-    pub fn intro_car_name(&self) -> Result<Option<String>, ReadError> {
+    pub fn car_name(&self) -> Result<Option<String>, ReadError> {
         let bytes = match self.value("CarName", MAX_NAME) {
             Ok(bytes) => bytes,
             Err(ReadError::MissingKey) => return Ok(None),

@@ -165,6 +165,45 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn android_git_status_only_announces_a_cached_remote_fast_forward() {
+    const PATH: &str = "/api/tools/git_status";
+    let f = Fixture::new();
+    let read = || {
+        let mut req = request(Method::GET, PATH);
+        req.headers_mut().remove(header::ORIGIN);
+        req.headers_mut().remove("sec-fetch-site");
+        send(&f.app, req, StatusCode::OK)
+    };
+    commit(&f.remote, "1.1", "remote");
+    git(&f.repo, &["fetch", "--no-write-fetch-head", "mirror"]);
+    assert_eq!(f.local().await["state"], "available");
+    assert_eq!(read().await["available"], false);
+    send(
+        &f.app,
+        request(Method::GET, &format!("{PATH}?force=1")),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(f.local().await["checked_at"].is_null());
+
+    commit(&f.remote, "1.2", "another change");
+    let checked = f.check().await;
+    assert_eq!(
+        read().await,
+        json!({
+            "ok": true, "available": true, "state": "ok", "behind": 2,
+            "ahead": 0, "head": checked["head"], "target_head": checked["target"],
+        })
+    );
+    assert!(!f.repo.join(".git/FETCH_HEAD").exists());
+
+    commit(&f.repo, "2.0", "local");
+    assert_eq!(read().await["available"], false);
+    assert_eq!(f.check().await["state"], "diverged");
+    assert_eq!(read().await["available"], false);
+}
+
+#[tokio::test]
 async fn recheck_compares_the_configured_upstream_without_installing_or_updating_refs() {
     let f = Fixture::new();
     let caps = send(&f.app, request(Method::GET, CAPABILITIES), StatusCode::OK).await;

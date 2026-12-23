@@ -57,9 +57,11 @@ pub(super) fn legacy_routes(access: &Access) -> Router {
         )
 }
 
-async fn discover() -> Json<Value> {
+async fn discover(Extension(hub): Extension<Option<NaviHub>>) -> Json<Value> {
+    // Discovery identifies the installed protocol even before the first live route.
+    let connected = hub.as_ref().is_some_and(NaviHub::connected);
     Json(json!({
-        "ok":true,"feature":"carrotNavi","stateProtocolVersion":1,"mediaProtocolVersion":1,
+        "ok":true,"feature":"carrotNavi","connected":connected,"stateProtocolVersion":1,"mediaProtocolVersion":1,
         "codec":"avc1.42E01E","mapStream":"render:map_main","overlayStreams":"image:*",
         "requiresWebCodecs":false,"supportsMediaSource":true,"supportsWebRTC":false,
         "browserPipeline":"server-fmp4-v1","sessionProtocolVersion":1,

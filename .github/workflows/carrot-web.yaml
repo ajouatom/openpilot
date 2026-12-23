@@ -14,6 +14,7 @@ on:
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'tools/carrot_android/src/me/shind0/carrotweb/*.java'
       - 'tools/carrot_assistant/*bridge.mjs'
       - 'tools/carrot_assistant/package*.json'
       - 'openpilot/selfdrive/carrot/web/index.html'
@@ -84,7 +85,7 @@ jobs:
       - name: Build and exercise the native server
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest
+          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest default-jdk-headless libandroid-json-java
           rustup show active-toolchain
           rustc -vV
           cc --version

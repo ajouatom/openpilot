@@ -106,7 +106,20 @@ async fn main() -> std::io::Result<()> {
     let lifecycle = full && root.join("lifecycle").is_dir();
     let terminal = cfg!(target_os = "linux") && full && root.join("terminal").is_dir();
     let enabled = lifecycle || terminal;
+    // Model the installed app's exact authority while keeping TCP on loopback.
+    let android = root.join("android-authority");
+    let authority = if full && android.is_file() {
+        Some(
+            std::fs::read_to_string(android)?
+                .trim()
+                .parse()
+                .map_err(io::Error::other)?,
+        )
+    } else {
+        None
+    };
     let sources = HostSources {
+        restore_assistant: authority.is_some(),
         assistant: port("assistant-port").map(carrot_web::http::AssistantRelay::trial),
         #[cfg(target_os = "linux")]
         assistant_media: Some(root.join("media")).filter(|dir| full && dir.is_dir()),
@@ -177,7 +190,7 @@ async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let addr = listener.local_addr()?;
     let (app, scheduler) = router_with_maintenance(
-        Access::new(addr),
+        Access::new(authority.unwrap_or(addr)),
         jobs,
         Some(root.join("data")),
         params,

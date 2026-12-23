@@ -20,6 +20,50 @@ pub(super) const COMMIT_HISTORY: &str = "/api/v1/system/update/history";
 pub(super) const APPLY_UPDATE: &str = "/api/v1/system/update/apply";
 pub(super) const SUBMIT_UPDATE: &str = "/api/v1/system/update/jobs";
 pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
+pub(super) const ANDROID_GIT_STATUS: &str = "/api/tools/git_status";
+
+/// VoiceWelcome only announces a verified fast-forward. Never refresh a remote
+/// from this GET. Local tracking refs alone can also produce an Available state.
+pub(super) async fn android_git_status(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if query.is_some() {
+        return super::failure(
+            id,
+            axum::http::StatusCode::BAD_REQUEST,
+            carrot_protocol::ErrorCode::InvalidRequest,
+        );
+    }
+    #[cfg(unix)]
+    if let Some(service) = source.updates {
+        use carrot_protocol::update::UpdateState;
+        use serde_json::json;
+
+        let report = match service.status(false).await {
+            Ok(report) => report,
+            Err(code) => return super::settings::request_error(id, code),
+        };
+        if report.checked_at.is_some()
+            && report.state == UpdateState::Available
+            && let Some(behind @ 1..) = report.pending_count
+            && let Some(target) = report.target
+            && target != report.head
+        {
+            return Json(json!({
+                "ok": true, "available": true, "state": "ok", "behind": behind,
+                "ahead": 0, "head": report.head, "target_head": target,
+            }))
+            .into_response();
+        }
+        return Json(json!({"ok": true, "available": false, "state": "unavailable"}))
+            .into_response();
+    }
+    #[cfg(not(unix))]
+    let _ = source;
+    unavailable(id)
+}
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_STATUS,
     params(("after_change" = Option<bool>, Query, description = "Wait for any pending Git operation before reconciling a lost write response")), responses(

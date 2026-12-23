@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import solidPlugin from '@solidjs/vite-plugin';
+import { deviceAssetManifest } from './scripts/device-asset-manifest';
 import { terminalStyles } from './src/device/terminal/styles-plugin';
 import { bundleGuard } from '../../scripts/bundle-guard.mjs';
 
@@ -16,6 +17,7 @@ export default defineConfig(({ mode }) => {
     base: device ? '/' : './',
     publicDir: device ? false : here('./public/'),
     plugins: [
+      mode === 'device' && deviceAssetManifest(),
       mode === 'device' && terminalStyles(),
       solidPlugin(),
       !device && {

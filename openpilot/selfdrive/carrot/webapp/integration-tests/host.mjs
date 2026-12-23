@@ -19,6 +19,7 @@ import { verifyTerminal } from './terminal.mjs';
 import { verifySupport } from './support.mjs';
 import { verifyPower } from './power.mjs';
 import { checkAssistantHost } from './assistant.mjs';
+import { compileAndroid, discover, restoreAndroid } from './android.mjs';
 import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
 import { verifyObd } from './obd.mjs';
@@ -238,6 +239,14 @@ async function limited(mode) {
 
 try {
   prepare();
+  const androidDir = mkdtempSync(join(dir, 'android-'));
+  const android = await compileAndroid(androidDir);
+  const androidRoot = prepareHost(androidDir);
+  await withHost('read', async (_, url) => {
+    const name = await fetch(url + '/api/params_bulk?names=CarName', { redirect: 'error' });
+    assert.deepEqual(await name.json(), { ok: true, values: { CarName: 0 } });
+  }, { directory: androidDir });
+  await restoreAndroid(androidRoot, run => withHost('full', run, { directory: androidDir }), android);
   await limited('read');
   await limited('brightness');
   const restoreDir = mkdtempSync(join(dir, 'restore-'));
@@ -296,16 +305,20 @@ try {
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
     // Keep one host and ledger, but give each browser suite its own process deadline.
+    await discover(url, android);
     await browser(url, 'settings');
     await browser(url, 'check');
     await verifyModels(root, api, url);
     assert.deepEqual(snapshot(checkout), before);
     const checked = await api('system/update');
+    await android(url, 'available');
     assert.equal(checked.pending_count, 1);
     assert.equal(checked.target, git('rev-parse', 'release'));
     const { job_id } = await api('system/update/jobs', 'POST', install(checked), 202);
     const installed = await api('system/update?after_change=true');
     assert.equal(installed.head, checked.target);
+    await android(url, 'installed');
+    console.log('Android discovery, device label, backup and voice update decisions passed');
     assert.equal((await api('jobs/' + job_id)).status, 'succeeded');
     await browser(url, 'switch');
     assert.equal(git('-C', '../checkout', 'rev-parse', 'HEAD'), git('rev-parse', 'preview'));
