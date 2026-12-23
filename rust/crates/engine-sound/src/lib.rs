@@ -5,6 +5,7 @@
 //! its exhaust bank. What tells a V8 from a four is only which bank gets which
 //! pulse, how long the pipes are and how much the muffler lets through (`Spec`).
 mod demo;
+mod effects;
 pub mod gears;
 mod spec;
 #[cfg(test)]
@@ -47,6 +48,8 @@ pub struct Drive {
     pub gear: u8,
     /// `VirtualShiftRange`: eco (0) never pops, sport (2) does.
     pub range: u8,
+    /// The lever is in P or N: the pedal revs an engine that pulls nothing.
+    pub free: bool,
 }
 
 /// What the user turns, in percent; 50 is the engine as it was made

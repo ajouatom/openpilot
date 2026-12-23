@@ -4,7 +4,7 @@
 //! out within 20 ms, and from there the block is the alert's, bit for bit. The voice has a lock of its own and a panic
 //! in it is caught, so nothing here can delay or stop an alert. With the mode off no voice exists.
 use crate::Policy;
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
 use openpilot_engine_sound::{Demo, Drive, Engine, Tone};
 use openpilot_messaging::state::Topic;
 use openpilot_params::Params;
@@ -122,6 +122,11 @@ pub fn car(topic: &Topic, now: f64) -> Car {
                 load: car.get_gas(),
                 gear: car.get_virtual_gear(),
                 range: car.get_virtual_shift_range(),
+                // The lever itself: at a stop in D the virtual gear is the first as well.
+                free: matches!(
+                    car.get_gear_shifter(),
+                    Ok(GearShifter::Park | GearShifter::Neutral)
+                ),
             },
             // The Bluetooth daemon's "stationary", which opened the listen button.
             moving: car.get_v_ego().abs() >= 0.1,
@@ -314,6 +319,7 @@ mod tests {
         load: 0.9,
         gear: 3,
         range: 2,
+        free: false,
     };
 
     /// An alert that is loud, full of steps and never zero.
@@ -580,11 +586,12 @@ mod tests {
 
     #[test]
     fn the_car_is_read_from_a_fresh_valid_car_state() {
-        let message = |valid: bool, speed: f32| {
+        let message = |valid: bool, speed: f32, lever: GearShifter| {
             let mut message = capnp::message::Builder::new_default();
             let mut root = message.init_root::<event::Builder>();
             root.set_valid(valid);
             let mut car = root.init_car_state();
+            car.set_gear_shifter(lever);
             car.set_v_ego(speed);
             car.set_gas(0.4);
             car.set_virtual_gear(2);
@@ -595,12 +602,14 @@ mod tests {
         let mut state = State::new(&["carState"], Options::default()).unwrap();
         let topic = |state: &State, now| car(state.topic("carState").unwrap(), now);
         assert_eq!(topic(&state, 1.), Car::default());
-        state.update(1., &[message(true, 0.05)]).unwrap();
+        let drives = GearShifter::Drive;
+        state.update(1., &[message(true, 0.05, drives)]).unwrap();
         let drive = Drive {
             rpm: 3100.,
             load: 0.4,
             gear: 2,
             range: 1,
+            free: false,
         };
         let still = Car {
             drive,
@@ -608,10 +617,20 @@ mod tests {
         };
         assert_eq!(topic(&state, 1.01), still);
         assert_eq!(topic(&state, 1.6), Car::default()); // card stopped
-        state.update(2., &[message(true, -0.2)]).unwrap();
+        state.update(2., &[message(true, -0.2, drives)]).unwrap();
         assert!(topic(&state, 2.).moving);
-        state.update(2.01, &[message(false, 9.)]).unwrap();
+        state.update(2.01, &[message(false, 9., drives)]).unwrap();
         assert_eq!(topic(&state, 2.01), Car::default());
+        // The lever says whether the engine pulls something, not the gear.
+        for (now, lever, free) in [
+            (3., GearShifter::Park, true),
+            (3.1, GearShifter::Neutral, true),
+            (3.2, GearShifter::Reverse, false),
+            (3.3, GearShifter::Drive, false),
+        ] {
+            state.update(now, &[message(true, 0., lever)]).unwrap();
+            assert_eq!(topic(&state, now).drive.free, free);
+        }
     }
 
     #[test]

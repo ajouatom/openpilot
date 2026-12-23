@@ -306,6 +306,7 @@ impl Bench {
                     load: 0.8,
                     gear: shifts.load(Ordering::Relaxed),
                     range: 2,
+                    free: false,
                 },
                 moving: false,
             };

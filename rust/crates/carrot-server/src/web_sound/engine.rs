@@ -113,6 +113,7 @@ mod tests {
             load: 0.9,
             gear: 3,
             range: 2,
+            free: false,
         },
         moving: true,
     };

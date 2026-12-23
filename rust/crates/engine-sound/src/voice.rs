@@ -6,13 +6,14 @@
 //! were louder than the engine's, so the strongest tone stayed between 130 and 330 Hz
 //! from 1,000 to 5,000 rpm, and the owner heard one register for all speeds.
 use crate::{
+    effects::{Effects, Now},
     spec::{self, Spec, ORDERS},
     Drive, Tone, RATE,
 };
 use std::f32::consts::TAU;
 
 const FS: f32 = RATE as f32;
-const DT: f32 = 1. / FS;
+pub(crate) const DT: f32 = 1. / FS;
 const IDLE: f32 = 800.;
 /// Where the limiter starts to cut and what counts as full speed.
 const LIMITER: f32 = 6650.;
@@ -23,7 +24,7 @@ const CUT: f32 = 0.08;
 /// The levels of the orders are worked out this often, in samples.
 const BLOCK: usize = 32;
 
-fn pole(seconds: f32) -> f32 {
+pub(crate) fn pole(seconds: f32) -> f32 {
     1. - (-1. / (seconds * FS)).exp()
 }
 
@@ -74,13 +75,13 @@ impl Biquad {
 
 /// A band of noise whose place moves with the revs (state variable filter).
 #[derive(Clone, Copy, Default)]
-struct Band {
+pub(crate) struct Band {
     low: f32,
     band: f32,
 }
 
 impl Band {
-    fn run(&mut self, x: f32, hz: f32, damping: f32) -> f32 {
+    pub fn run(&mut self, x: f32, hz: f32, damping: f32) -> f32 {
         let f = 2. * (std::f32::consts::PI * hz / FS).sin();
         self.low += f * self.band;
         let high = x - self.low - damping * self.band;
@@ -148,6 +149,7 @@ pub struct Engine {
     partials: [f32; 16],
     muffler: [f32; 2],
     jolt: f32,
+    pub(crate) effects: Option<Effects>,
 }
 
 impl Engine {
@@ -196,6 +198,7 @@ impl Engine {
             partials: [0.; 16],
             muffler: [0.; 2],
             jolt: JOLT,
+            effects: spec.effects.then(Effects::new),
         }
     }
 
@@ -281,6 +284,9 @@ impl Engine {
             self.cut_in -= DT;
             if self.cut_in < 0. {
                 self.cut_left = CUT;
+                if let Some(effects) = &mut self.effects {
+                    effects.upshift(self.drive.load.max(self.load));
+                }
                 self.vent = self.vent.max(self.boost * 0.6);
             }
         }
@@ -297,6 +303,9 @@ impl Engine {
             self.blip_in -= DT;
             if self.blip_in < 0. {
                 self.blip_left = 0.18;
+                if let Some(effects) = &mut self.effects {
+                    effects.downshift();
+                }
             }
         }
         if self.blip_left > 0. {
@@ -413,7 +422,21 @@ impl Engine {
         self.shelf += (y - self.shelf) * corner(140.);
         y += self.shelf * (2.4 * self.low_tone - 1.2);
         let loud = 0.3 + 0.32 * speed + 0.38 * self.load;
-        y = y * loud * self.spec.gain + self.breath(speed, white) + 0.28 * self.burst(white);
+        y = y * loud * self.spec.gain + self.breath(speed, white);
+        let sport = self.sport();
+        if let Some(effects) = &mut self.effects {
+            let now = Now {
+                gas: self.drive.load,
+                rpm,
+                speed,
+                sport,
+                pops: self.pops_tone,
+                free: self.drive.free,
+            };
+            y = effects.over(y, &now);
+        } else {
+            y += 0.28 * self.burst(white);
+        }
         if small_speaker {
             let thin = self.small[0].run((2.6 * y).tanh());
             y = self.small[1].run(thin);
@@ -522,12 +545,12 @@ impl Engine {
         y * ring * 0.8 * (0.2 + 0.8 * firing.min(1.))
     }
 
-    /// Intake, turbo whistle and the valve that lets the boost go.
+    /// Intake, and without `Effects` the turbo whistle and the valve that lets the boost go.
     fn breath(&mut self, speed: f32, white: f32) -> f32 {
         let pull = self.load * speed;
         let mut y = 0.05 * pull * self.intake.run(white, 700. + 1500. * speed, 0.9);
         let turbo = self.spec.turbo;
-        if turbo > 0. {
+        if turbo > 0. && self.effects.is_none() {
             let want = self.load * (speed * 1.6).min(1.);
             self.boost += (want - self.boost) * pole(if want > self.boost { 0.45 } else { 0.12 });
             self.whistle = (self.whistle + (4200. + 5200. * self.boost) / FS).fract();

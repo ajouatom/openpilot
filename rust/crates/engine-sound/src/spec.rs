@@ -27,6 +27,8 @@ pub struct Spec {
     pub pops: f32,
     pub gain: f32,
     pub electric: bool,
+    /// `Effects` in place of the plain whistle and pops.
+    pub effects: bool,
 }
 
 /// The highest order used, in halves.
@@ -92,6 +94,7 @@ const SPECS: [Spec; 6] = [
         pops: 1.,
         gain: 0.2,
         electric: false,
+        effects: true,
     },
     // V6: third order, smooth, howls at the top.
     Spec {
@@ -124,6 +127,7 @@ const SPECS: [Spec; 6] = [
         pops: 0.8,
         gain: 0.2,
         electric: false,
+        effects: false,
     },
     // Cross-plane V8: each bank fires unevenly, which is the burble.
     Spec {
@@ -159,6 +163,7 @@ const SPECS: [Spec; 6] = [
         pops: 1.,
         gain: 0.2,
         electric: false,
+        effects: false,
     },
     // V10: fifth order, turns higher than the gauge.
     Spec {
@@ -186,6 +191,7 @@ const SPECS: [Spec; 6] = [
         pops: 0.8,
         gain: 0.2,
         electric: false,
+        effects: false,
     },
     // Two rotors: a four's rhythm, all edge.
     Spec {
@@ -225,6 +231,7 @@ const SPECS: [Spec; 6] = [
         pops: 1.3,
         gain: 0.2,
         electric: false,
+        effects: false,
     },
     Spec {
         rev: 1.,
@@ -239,5 +246,6 @@ const SPECS: [Spec; 6] = [
         pops: 0.,
         gain: 0.36,
         electric: true,
+        effects: false,
     },
 ];

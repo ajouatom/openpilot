@@ -55,6 +55,7 @@ impl Demo {
                     load,
                     gear,
                     range: 2,
+                    free: false,
                 });
             }
             t -= seconds;
@@ -65,6 +66,7 @@ impl Demo {
             load: 0.,
             gear: 0,
             range: 2,
+            free: false,
         })
     }
 
