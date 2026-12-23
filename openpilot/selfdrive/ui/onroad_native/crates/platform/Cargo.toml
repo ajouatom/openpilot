@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 glow.workspace = true
 khronos-egl.workspace = true
+libc = "0.2"
+libloading = "0.8"
+model.workspace = true
 
 [lints]
 workspace = true

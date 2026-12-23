@@ -11,7 +11,7 @@ CRATES = Path(__file__).resolve().parents[2] / 'crates'
 ALLOWED = {
   'model': set(),
   'scene': set(),
-  'platform': set(),
+  'platform': {'model'},
   'components': {'model', 'scene'},
   'raster': {'scene'},
   'ingest': {'model'},
