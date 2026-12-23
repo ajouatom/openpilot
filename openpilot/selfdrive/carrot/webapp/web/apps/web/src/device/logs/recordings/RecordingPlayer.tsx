@@ -6,6 +6,7 @@ import {
 import { createPlaybackRate, createPlaybackVisibility, formatScreenDuration } from '@/entities/logs/presentation';
 import { ScreenDownload } from '@/shared/ui/screen-card';
 import { recordingUrl } from './catalog';
+import { attachSource } from '../replay/session';
 import { downloadFile } from './format';
 import type { RecordingLabels } from './labels';
 import '../../../pages/logs/ui/log-video-player.css';
@@ -23,11 +24,14 @@ export function RecordingPlayer(props: {
   const [duration, setDuration] = createSignal(0);
   const { quiet, reveal } = createPlaybackVisibility(() => expanded() && playing() && !waiting() && !failed());
   let video!: HTMLVideoElement;
+  let request: AbortController | undefined;
   let resume = false;
   const rate = createPlaybackRate(value => { video.playbackRate = value; });
   const play = () => {
+    if (!video.hasAttribute('src')) return;
+    const current = request;
     void video.play().catch((error: DOMException) => {
-      if (!video.isConnected || error.name === 'AbortError') return;
+      if (current !== request || !video.isConnected || error.name === 'AbortError') return;
       setWaiting(false);
       if (error.name !== 'NotAllowedError') setFailed(true);
     });
@@ -40,21 +44,24 @@ export function RecordingPlayer(props: {
     } else if (resume && !video.ended) play();
   };
   const load = (item: ScreenRecording) => {
+    request?.abort();
+    const { signal } = request = new AbortController();
     resume = false;
     setPosition(0);
     setDuration(0);
     setPlaying(false);
     setWaiting(true);
     setFailed(false);
-    video.src = recordingUrl(item.id, 'video');
-    play();
+    const source = item.ext === 'ts' && !video.canPlayType('video/mp2t')
+      ? { id: item.id, size: item.size } : recordingUrl(item.id, 'video');
+    void attachSource(video, source, signal).then(() => {
+      if (!signal.aborted) play();
+    }).catch(() => {
+      if (!signal.aborted) setFailed(true);
+    });
   };
   createEffect(file, load);
-  onCleanup(() => {
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-  });
+  onCleanup(() => request?.abort());
 
   const save = () => (
     <Show when={props.canDownload}>

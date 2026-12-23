@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { checkAccessibility } from './accessibility.mjs';
+import { videos } from './recording-browser.mjs';
 
 export const recordingFeatures = [
   'read_screen_recordings', 'read_screen_recording_info', 'screen_recording_thumbnail',
@@ -16,6 +17,48 @@ const active = {
   id: 'b2'.repeat(16), name: '20261219-080000.mp4', ext: 'mp4', modified: 1797653100,
   size: 65536, active: true,
 };
+
+// Device preview without FFmpeg, upload or deletion. A missing recording
+// directory is an empty list; a newly finished TS file is playable on refresh.
+export async function checkReadOnlyRecordings(page, base) {
+  const path = '/api/v1/logs/recordings';
+  const pattern = base + path + '**';
+  const body = videos().mpegts;
+  const clip = { ...finished, name: 'clip.ts', ext: 'ts', size: body.length, duration_ms: undefined };
+  const file = path + '/' + clip.id;
+  const items = [];
+  const respond = route => {
+    const request = route.request();
+    assert.equal(request.method(), 'GET');
+    const { pathname } = new URL(request.url());
+    if (pathname === path) return route.fulfill({ json: { revision: 'read-only', total: items.length, items } });
+    assert.equal(pathname, file + '/video');
+    return route.fulfill({ contentType: 'video/mp2t', body, headers: { 'content-length': String(body.length) } });
+  };
+  await page.route(pattern, respond);
+  try {
+    await page.locator('[data-filter=recordings] button').last().click();
+    await page.locator('[data-empty=recordings]').waitFor();
+    items.push(clip);
+    await page.locator('[data-action=refresh] button').click();
+    const row = page.locator('article.logs-card--screen[data-record="' + clip.id + '"]');
+    await row.waitFor();
+    assert.equal(await row.locator('img').count(), 0);
+    assert.equal(await row.locator('a[download]').evaluate(link => link.href), base + file + '/download');
+    await row.locator('button[aria-haspopup=menu]').click();
+    assert.equal(await page.getByRole('menuitem').count(), 1);
+    await page.keyboard.press('Escape');
+    await row.locator('button.logs-screen-card__thumb').click();
+    await page.waitForFunction(() => document.querySelector('dialog.log-player video')?.readyState >= 2);
+    const player = page.locator('dialog.log-player');
+    assert.ok(await player.locator('video').evaluate(el => el.src.startsWith('blob:') || !!el.canPlayType('video/mp2t')));
+    assert.equal(await player.locator('a[download]').getAttribute('download'), clip.name);
+    await page.keyboard.press('Escape');
+    await player.waitFor({ state: 'detached' });
+  } finally {
+    await page.unroute(pattern, respond);
+  }
+}
 
 export async function checkRecordings(page, base) {
   const width = page.viewportSize().width;

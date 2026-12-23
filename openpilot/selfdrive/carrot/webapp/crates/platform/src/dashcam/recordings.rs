@@ -163,19 +163,19 @@ impl Recordings {
         }
     }
 
-    pub fn device() -> Self {
+    pub fn device(system: &Path) -> Self {
         Self::new(
             [
-                "/data/media/0/videos",
-                "/data/media/0/screenrecord",
-                "/data/media/0/screen_recordings",
-                "/data/media/0/screenrecords",
-                "/data/media/0/ScreenRecords",
-                "/data/media/0/Movies",
-                "/sdcard/Movies",
+                "data/media/0/videos",
+                "data/media/0/screenrecord",
+                "data/media/0/screen_recordings",
+                "data/media/0/screenrecords",
+                "data/media/0/ScreenRecords",
+                "data/media/0/Movies",
+                "sdcard/Movies",
             ]
             .into_iter()
-            .map(PathBuf::from)
+            .map(|dir| system.join(dir))
             .collect(),
         )
     }

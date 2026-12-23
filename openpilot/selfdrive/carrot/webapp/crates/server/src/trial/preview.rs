@@ -1,11 +1,12 @@
 //! Explicit device preview only. No maintenance scheduler, power controller
 //! or simulated telemetry is attached to this router.
+use carrot_platform::dashcam::recordings::Recordings;
 use carrot_web::{
-    http::{Access, HostSources, SettingsRoot, router_with_sources},
+    http::{Access, Dashcam, HostSources, SettingsRoot, router_with_sources},
     jobs::JobStore,
     system::SystemSource,
 };
-use std::{env, fs, io, net::SocketAddr, path::Path};
+use std::{env, fs, io, net::SocketAddr, os::unix::fs::PermissionsExt, path::Path};
 
 pub(super) fn router(root: &Path, addr: SocketAddr) -> io::Result<axum::Router> {
     let data = root
@@ -35,7 +36,25 @@ pub(super) fn router(root: &Path, addr: SocketAddr) -> io::Result<axum::Router> 
         .with_device_identity(system.into())
         .with_settings()
         .with_history();
+    // Mirror Paths.log_root() on the device, never a rehearsal host's environment.
+    let realdata = (system == Path::new("/"))
+        .then(|| env::var_os("LOG_ROOT"))
+        .flatten()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| data.join("media/0/realdata"));
+    // Thumbnail generation is optional. Playback and downloads use the files directly.
+    let ffmpeg = ["usr/bin/ffmpeg", "usr/local/bin/ffmpeg"]
+        .map(|path| system.join(path))
+        .into_iter()
+        .find(|path| {
+            path.metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        });
     let sources = HostSources {
+        dashcam: Some(Dashcam::new(realdata).with_recent(root.into(), true)),
+        recordings: Some(Recordings::device(system)),
+        ffmpeg,
         write_preferences: true,
         check_remote: true,
         system: Some(SystemSource::new(

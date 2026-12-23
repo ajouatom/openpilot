@@ -4,6 +4,7 @@ import type { ReplayData } from './data';
 
 type SummaryInput = { item: DashcamSegment; previous?: TripState };
 export type Input = Pick<DashcamSources, 'segment' | 'index'> & { file: DashcamFile; summary?: SummaryInput };
+export type VideoInput = Pick<Input, 'segment' | 'file'> | { id: string; size: number };
 type LogKind = 'qlog' | 'rlog';
 
 export async function getSources(segment: string, signal: AbortSignal) {
@@ -15,7 +16,7 @@ export async function getSources(segment: string, signal: AbortSignal) {
   return sources;
 }
 
-async function exchange<T extends ReplayData | TripState | Blob>(worker: Worker, input: Input, signal: AbortSignal) {
+async function exchange<T extends ReplayData | TripState | Blob>(worker: Worker, input: Input | VideoInput, signal: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: () => void = () => {};
   try {
@@ -97,24 +98,29 @@ export async function readTimeline(sources: DashcamSources, signal: AbortSignal)
 /** The owner aborts the signal on close or before changing segments. */
 export async function attachVideo(video: HTMLVideoElement, sources: DashcamSources, signal: AbortSignal) {
   signal.throwIfAborted();
-  const { segment, index } = sources;
+  const { segment } = sources;
   const file = sources.files.find(item => item.kind === 'video');
   if (!file || (file.format !== 'mp4' && file.format !== 'mpegts')) throw new HttpError('invalid');
-  let local: string | undefined;
-  if (file.format === 'mpegts') {
+  return attachSource(video, file.format === 'mpegts' ? { segment, file } : dashcamFileUrl(segment, 'video'), signal);
+}
+
+export async function attachSource(video: HTMLVideoElement, source: string | VideoInput, signal: AbortSignal) {
+  signal.throwIfAborted();
+  let src: string;
+  if (typeof source === 'string') src = source;
+  else {
     const worker = new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
-    const blob = await exchange<Blob>(worker, { segment, index, file }, signal).finally(() => worker.terminate());
+    const blob = await exchange<Blob>(worker, source, signal).finally(() => worker.terminate());
     signal.throwIfAborted();
-    local = URL.createObjectURL(blob);
+    src = URL.createObjectURL(blob);
   }
-  const src = local ?? dashcamFileUrl(segment, 'video');
   const release = () => {
     if (video.getAttribute('src') === src) {
       video.pause();
       video.removeAttribute('src');
       video.load();
     }
-    if (local) URL.revokeObjectURL(local);
+    if (typeof source !== 'string') URL.revokeObjectURL(src);
   };
   signal.addEventListener('abort', release, { once: true });
   video.src = src;

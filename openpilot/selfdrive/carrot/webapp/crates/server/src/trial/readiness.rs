@@ -161,6 +161,7 @@ fn check_capabilities(caps: &Capabilities, build: &str, mode: Mode) -> io::Resul
             "update_preferences",
             "reset_upload_preference",
             "record_job_notice",
+            "mark_dashcam_recent",
             "cancel_job",
             "clear_finished_jobs",
         ]),

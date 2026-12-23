@@ -66,7 +66,17 @@ impl Catalog {
     }
 
     pub fn routes(&mut self, offset: usize, limit: usize) -> Result<Page<Route>, Error> {
-        let view = self.view()?;
+        // loggerd creates realdata on demand. Never create it from a web request.
+        let view = match self.view() {
+            Err(Error::Missing) => {
+                return Ok(Page {
+                    items: Vec::new(),
+                    total: 0,
+                    revision: index::EMPTY_REVISION.into(),
+                });
+            }
+            other => other?,
+        };
         let total = view.groups().len();
         let items = view
             .groups()

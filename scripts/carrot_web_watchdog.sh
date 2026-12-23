@@ -65,12 +65,9 @@ prepare() {
   IFS= read -r build < "$package/build-id" && [[ $build =~ ^[0-9a-f]{40}$ ]] || return 1
   selector "$package/package/carrot-web" "$package/selector.sha256" || return 1
   mkdir -p "$trust" && publish_once "$package/current.pub" "$trust/current.pub" || return 1
-  # These records are only a staging hint. Native admission verifies every
-  # selected release and will not replay an interrupted or failed attempt.
-  if ! grep -Fqs "\"build\":\"${build}-aarch64-candidate\"" "$root"/{next,trying,attempted,stable}-7000.json; then
-    /proc/self/fd/8 device install &
-    wait_child "$!" || return 1
-  fi
+  # Only the native selector interprets the queue and the good/previous pair.
+  /proc/self/fd/8 device install "$build" &
+  wait_child "$!" || return 1
   if [[ ! -e $trust/bootstrap.sha256 ]] &&
      cmp -s /proc/self/fd/8 "$root/bootstrap/7000/carrot-web"; then
     publish_once "$package/selector.sha256" "$trust/bootstrap.sha256" || return 1

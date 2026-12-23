@@ -125,6 +125,20 @@ impl Store {
         })
     }
 
+    // A previous release may have been deliberately selected again via Git.
+    // Only the active release and an already queued or attempted boot count.
+    pub fn handled(&self, selection: &Selection) -> io::Result<bool> {
+        for name in [NEXT, PENDING, ATTEMPTED] {
+            let record = self.root.join(name);
+            if record.try_exists()?
+                && serde_json::from_slice::<Selection>(&fs::read(record)?)? == *selection
+            {
+                return Ok(true);
+            }
+        }
+        Ok(self.stable()?.good.as_ref() == Some(selection))
+    }
+
     fn requires_approval(&self) -> io::Result<bool> {
         Ok(match self.entry {
             Entry::Device(_) => true,

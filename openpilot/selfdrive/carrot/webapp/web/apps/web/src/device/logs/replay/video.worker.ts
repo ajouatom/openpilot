@@ -1,8 +1,8 @@
-import { readDashcamFile } from '@carrot/protocol';
+import { readDashcamFile, readRecordingTs } from '@carrot/protocol';
 import { Transmuxer } from 'mux.js/lib/mp4/transmuxer.js';
-import type { Input } from './session';
+import type { VideoInput } from './session';
 
-// One bounded camera segment. Preserve H.264 packets and change the container
+// One bounded TS file. Preserve H.264 packets and change the container
 // only. A network chunk boundary need not coincide with a keyframe.
 const maxBytes = 64 * 1024 * 1024;
 async function remux(stream: ReadableStream<Uint8Array>) {
@@ -32,8 +32,13 @@ async function remux(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-self.onmessage = async ({ data }: MessageEvent<Input>) => {
+self.onmessage = async ({ data }: MessageEvent<VideoInput>) => {
   try {
+    if ('id' in data) {
+      if (data.size > maxBytes) throw new RangeError();
+      self.postMessage(await readRecordingTs(data.id, data.size, remux));
+      return;
+    }
     if (data.file.format !== 'mpegts' || data.file.size > maxBytes) throw new RangeError();
     self.postMessage(await readDashcamFile(data.segment, data.file, remux));
   } catch {

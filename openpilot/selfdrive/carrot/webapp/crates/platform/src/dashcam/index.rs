@@ -150,6 +150,8 @@ pub(super) fn segment_revision(names: &[Name]) -> String {
     format!("{:016x}", hash.finish())
 }
 
+pub(super) const EMPTY_REVISION: &str = "empty";
+
 pub(super) struct View<'a> {
     pub root: Directory,
     groups: &'a [Group],
@@ -158,7 +160,10 @@ pub(super) struct View<'a> {
 
 impl Catalog {
     pub(super) fn view(&mut self) -> Result<View<'_>, Error> {
-        let root = Directory::open(&self.root).map_err(|_| Error::Unavailable)?;
+        let root = Directory::open(&self.root).map_err(|err| match err {
+            crate::ReadError::MissingFile => Error::Missing,
+            _ => Error::Unavailable,
+        })?;
         let metadata = root.0.metadata().map_err(|_| Error::Unavailable)?;
         if self
             .index
@@ -196,7 +201,7 @@ impl Catalog {
 impl View<'_> {
     pub fn revision(&self) -> String {
         let Some(group) = self.groups.last() else {
-            return "empty".into();
+            return EMPTY_REVISION.into();
         };
         let mut hash = group.prior.clone();
         group.names[..self.last_count].hash(&mut hash);

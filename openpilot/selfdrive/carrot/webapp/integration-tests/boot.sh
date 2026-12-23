@@ -2,10 +2,10 @@
 # Exercise both trial entries on port 7000 without exposing a host listener.
 set -euo pipefail
 [[ $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && ! -e /TICI && ! -e /AGNOS ]]
-if [[ $# == 4 && $1 == --upgrade ]]; then
+if [[ $# == 4 && ( $1 == --upgrade || $1 == --upgrade-preview ) ]]; then
   # PC rehearsal using two previously verified Actions archives.
   [[ -x "$2" && -f "$3" && -f "$4" ]]
-  test_args=(integration-tests/upgrade.mjs "$(realpath -- "$2")" "$(realpath -- "$3")" "$(realpath -- "$4")")
+  test_args=(integration-tests/upgrade.mjs "$1" "$(realpath -- "$2")" "$(realpath -- "$3")" "$(realpath -- "$4")")
 else
   [[ $# == 1 && -x "$1/carrot-web" && -x "$1/carrot-collector" && -x "$(dirname "$0")/../out/native/publisher" ]]
   test_args=(integration-tests/boot.mjs "$(realpath -- "$1")")

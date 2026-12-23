@@ -30,9 +30,9 @@ export function createCheckout(work, repo, catalog) {
 }
 
 // Bind the unmodified package to a synthetic source tree with a test-only key.
-export function deliverArchive(work, repo, { archive, arch, commit }, privateKey) {
+export function deliverArchive(work, repo, { archive, arch, commit }, privateKey, format = 1) {
   const staged = join(work, 'delivery-' + commit);
-  const approval = stageOffline(staged, archive, { arch, commit, tree: treeDigest(repo), sha256: digest(archive) });
+  const approval = stageOffline(staged, archive, { format, arch, commit, tree: treeDigest(repo), sha256: digest(archive) });
   writeFileSync(join(dirname(approval), 'release.sig'), sign(null, readFileSync(approval), privateKey));
   for (const folder of ['web', 'web_prebuilt']) {
     renameSync(join(staged, folder), join(repo, carrot, folder));
@@ -40,7 +40,7 @@ export function deliverArchive(work, repo, { archive, arch, commit }, privateKey
   commitAll(repo, 'signed delivery ' + commit);
 }
 
-export function offlineHost(work, address, build) {
+export function offlineHost(work, address, build, check = checkAccess) {
   assert.equal(work, process.env.CARROT_WEB_TRIAL);
   assert.match(work, /^\/tmp\/cw-test-[A-Za-z0-9]{8}$/);
   const root = join(work, 'data/carrot');
@@ -59,9 +59,9 @@ export function offlineHost(work, address, build) {
   const installed = () => [bootstrap, normal, next, stable, current, attempted].map(
     path => lstatSync(path, { bigint: true, throwIfNoEntry: false })?.ctimeNs,
   );
-  function install(accepted, reason) {
+  function install(accepted, reason, source) {
     const previous = installed();
-    const result = spawnSync(binary, ['device-trial', 'install'], { cwd: work, encoding: 'utf8', timeout: 45000 });
+    const result = spawnSync(binary, ['device-trial', 'install', ...source ? [source] : []], { cwd: work, encoding: 'utf8', timeout: 45000 });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
     assert.equal(result.status === 0, accepted, result.stderr);
@@ -69,7 +69,7 @@ export function offlineHost(work, address, build) {
     if (reason) assert.match(result.stderr, reason);
   }
 
-  async function boot(dir, expected = build) {
+  async function boot(dir, expected = build, inspect) {
     const base = 'http://' + address + ':7000';
     const owner = spawn(binary, args('manager'), { cwd: work, stdio: 'inherit' });
     const exited = once(owner, 'exit');
@@ -92,7 +92,8 @@ export function offlineHost(work, address, build) {
       }
       assert.equal(readlinkSync('/proc/' + owner.pid + '/exe'), join(dir, 'carrot-web'));
       if (dir !== bootstrap) assert.deepEqual(json(stable).good, { build: expected });
-      await checkAccess(base, expected, false);
+      await check(base, expected, false);
+      if (inspect) await inspect(base);
     } finally {
       owner.kill('SIGTERM');
       const timer = setTimeout(() => owner.kill('SIGKILL'), 6000);

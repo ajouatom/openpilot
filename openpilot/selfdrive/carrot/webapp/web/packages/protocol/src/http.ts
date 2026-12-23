@@ -184,13 +184,21 @@ export function dashcamFileUrl(segment: string, kind: FilePath['kind']) {
 
 /** Stream into a consumer within the request lifetime, never buffer an entire log in apiBlob. */
 export function readDashcamFile<T>(segment: string, file: DashcamFile, consume: (stream: ReadableStream<Uint8Array>) => Promise<T>) {
-  return request('get', fileRoute, { path: { segment, kind: file.kind }, timeoutMs: 90_000 }, async (response, mime) => {
-    const expected = file.format === 'mpegts' ? 'video/mp2t' : file.format === 'mp4' ? 'video/mp4'
-      : file.format === 'hevc' ? 'video/h265' : 'application/octet-stream';
-    if (!response.body || mime !== expected || response.headers.get('content-length') !== String(file.size))
+  const expected = file.format === 'mpegts' ? 'video/mp2t' : file.format === 'mp4' ? 'video/mp4'
+    : file.format === 'hevc' ? 'video/h265' : 'application/octet-stream';
+  return request('get', fileRoute, { path: { segment, kind: file.kind }, timeoutMs: 90_000 }, streamFile(expected, file.size, consume));
+}
+
+export function readRecordingTs<T>(id: string, size: number, consume: (stream: ReadableStream<Uint8Array>) => Promise<T>) {
+  return request('get', '/api/v1/logs/recordings/{id}/video', { path: { id }, timeoutMs: 90_000 }, streamFile('video/mp2t', size, consume));
+}
+
+function streamFile<T>(expected: string, size: number, consume: (stream: ReadableStream<Uint8Array>) => Promise<T>): Decoder<T> {
+  return async (response, mime) => {
+    if (!response.body || mime !== expected || response.headers.get('content-length') !== String(size))
       throw new HttpError('invalid', response.status);
     return consume(response.body);
-  });
+  };
 }
 
 type BinaryRoute = {

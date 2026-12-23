@@ -48,7 +48,21 @@ pub(super) fn retained(store: &Store, build: &str, slot: Slot) -> io::Result<Ver
     Ok(package)
 }
 
-pub(super) fn run(store: &Store) -> io::Result<()> {
+pub(super) fn run(store: &Store, source: Option<&str>) -> io::Result<()> {
+    // A launch hint only avoids staging work. Boot always verifies its selection.
+    let hint = source.map(|id| format!("{id}-{ARCH}-candidate"));
+    if let Some(build) = &hint {
+        if !verify::valid_id(build) {
+            return Err(io::Error::other("invalid delivery build"));
+        }
+        if store.handled(&Selection {
+            build: build.clone(),
+            address: None,
+            brightness: false,
+        })? {
+            return Ok(());
+        }
+    }
     let root = &store.root;
     let repo = repo(store);
     let release = contract::check(root, &repo, device(store))?;
@@ -59,8 +73,8 @@ pub(super) fn run(store: &Store) -> io::Result<()> {
     };
     let request = serde_json::to_vec(&selection)?;
     let next = root.join(NEXT);
-    if next.try_exists()? && fs::read(&next)? != request {
-        return Err(io::Error::other("another web release is queued"));
+    if hint.is_some_and(|build| build != release.build) {
+        return Err(io::Error::other("delivery changed during launch"));
     }
 
     // Only initialize an absent recovery slot. Never rotate or supersede
@@ -102,14 +116,14 @@ pub(super) fn run(store: &Store) -> io::Result<()> {
     // After rollback, the confirmed build and the last attempt differ.
     // Replaying the confirmed build would erase the failed attempt on boot.
     let attempted = root.join(ATTEMPTED);
-    if next.try_exists()?
+    if (next.try_exists()? && fs::read(&next)? == request)
         || (attempted.try_exists()? && fs::read(attempted)? == request)
         || store.target(Slot::Good)? == Some(selection)
     {
         return Ok(());
     }
     contract::check_tree(&repo, &release.approval)?;
-    stage.record(&next, &request)
+    stage.queue(&next, &request)
 }
 
 fn recovery(store: &Store) -> io::Result<()> {

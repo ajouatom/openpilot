@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { playbackFixture } from './recording-browser.mjs';
 import { checkDownloads, checkExcluded, servePreview } from './download-browser.mjs';
-import { checkRecordings, recordingFeatures } from './recordings-browser.mjs';
+import { checkReadOnlyRecordings, checkRecordings, recordingFeatures } from './recordings-browser.mjs';
 import { checkUploads } from './upload-browser.mjs';
 import { checkTrip } from './trip-browser.mjs';
 import { checkRecent } from './recent-browser.mjs';
@@ -32,7 +32,10 @@ export async function checkDashcam(page, base) {
       'read_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
       'preview_dashcam_download', 'download_dashcam',
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'];
-    if (mode !== 'read-only') data.supported_features.push('mark_dashcam_recent');
+    if (mode === 'read-only') {
+      data.supported_features = data.supported_features.filter(name =>
+        !name.includes('upload') && !name.includes('thumbnail') && !['dashcam_preview', 'delete_screen_recording', 'cancel_job'].includes(name));
+    } else data.supported_features.push('mark_dashcam_recent');
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
@@ -130,11 +133,15 @@ export async function checkDashcam(page, base) {
       await card.locator('button.logs-card__toggle').click();
       await card.locator('[data-segment="' + id(2) + '"][data-recent=true]').waitFor();
       assert.equal(await card.locator('[data-mark]').count(), 0);
+      assert.equal(await card.locator('img, .logs-selection__upload').count(), 0);
+      await check(0).press('Space');
+      assert.ok(await card.locator('.logs-selection__download').isEnabled());
       await tile(0).locator('button.logs-segment-tile__main').click();
       await page.waitForFunction(() => document.querySelector('dialog.device-logs__player video')?.readyState >= 2);
       await page.keyboard.press('Escape');
       await page.locator('dialog.device-logs__player').waitFor({ state: 'detached' });
       assert.equal(writes.length, before, 'read-only playback must not mark recent');
+      await checkReadOnlyRecordings(page, base);
     }
     if (width !== 320) return;
 

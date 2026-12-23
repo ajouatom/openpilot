@@ -1,7 +1,7 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { apiJson, recordingUrl, dashcamFrameUrl, dashcamFileUrl, dashcamDownloadUrl, readDashcamFile, readSavedTmux, guidePageBlob, navigationPreview, HttpError } from './http.ts';
+export { apiJson, recordingUrl, dashcamFrameUrl, dashcamFileUrl, dashcamDownloadUrl, readDashcamFile, readRecordingTs, readSavedTmux, guidePageBlob, navigationPreview, HttpError } from './http.ts';
 export { readSoundAsset, readSoundConfig, requestRecording } from './drive.ts';
 export type AssistantRequest = components['schemas']['AssistantRequest'];
 export type AssistantPermissionRequest = components['schemas']['AssistantPermissionRequest'];

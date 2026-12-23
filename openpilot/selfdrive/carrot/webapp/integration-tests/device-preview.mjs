@@ -7,16 +7,21 @@ import { dirname, join } from 'node:path';
 import { digest } from '../deploy/inputs.mjs';
 import { stageOffline, treeDigest } from '../deploy/offline.mjs';
 import { carrot, commitAll, createCheckout, git, input, json, offlineHost, present, raw } from './offline-host.mjs';
+import { mediaFixture } from './offline-media.mjs';
 
-async function checkPreview(base, repo, head, brightness) {
-  async function api(path, method = 'GET', body, expected = 200) {
+function client(base) {
+  return async function api(path, method = 'GET', body, expected = 200) {
     const response = await fetch(base + '/api/v1/' + path, {
       method, headers: { Origin: base, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
     });
     assert.equal(response.status, expected, method + ' ' + path + ' returned ' + response.status);
     return response.json();
-  }
+  };
+}
+
+async function checkPreview(base, repo, head, brightness, media) {
+  const api = client(base);
   const features = new Set((await api('capabilities')).supported_features);
   for (const name of ['update_status', 'check_update', 'commit_history', 'update_remotes', 'remote_branches',
     'save_update_remote', 'apply_update', 'submit_update', 'list_jobs', 'system_status',
@@ -27,6 +32,7 @@ async function checkPreview(base, repo, head, brightness) {
     assert.ok(!features.has(name), name);
   }
   await api('system/status');
+  await media.check(base, api, features);
   const status = await api('system/update');
   assert.equal(status.branch, 'main');
   assert.equal(status.head, head);
@@ -110,6 +116,10 @@ export async function exercisePreview({ work, address, catalog, candidate, start
   commitAll(repo, 'alter signed tree');
   install(false, /release tree mismatch/);
   git(repo, 'switch', '-q', 'main');
+  // A previous pull was staged while waiting for DHCP. A bad delivery must
+  // preserve that proposal, a verified replacement must take its place.
+  const queued = { build: 'a'.repeat(40) + '-' + arch + '-candidate' };
+  writeFileSync(next, JSON.stringify(queued));
   const signature = join(repo, carrot, 'web_prebuilt', arch, 'release.sig');
   writeFileSync(signature, Buffer.alloc(64));
   install(false, /untrusted release signature/);
@@ -118,26 +128,32 @@ export async function exercisePreview({ work, address, catalog, candidate, start
   install(false);
   git(repo, 'restore', '--', input);
   git(repo, 'branch', 'review');
-  install(true);
+  assert.deepEqual(json(next), queued);
+  install(true, undefined, commit);
   assert.deepEqual(json(next), { build: candidate });
-  await start(base => checkPreview(base, repo, checkout, brightness));
+  const media = mediaFixture(work);
+  await start(base => checkPreview(base, repo, checkout, brightness, media));
   assert.equal(git(repo, 'status', '--porcelain'), '');
   assert.equal(readFileSync(ledger, 'utf8'), '{');
   assert.ok(present(join(root, 'jobs-7000/jobs-v1.json')));
 
   // A signed preview remains enabled on normal restart. Its independent
   // recovery copy must always boot with ordinary read-only capabilities.
+  install(true, undefined, commit);
+  assert.ok(!present(next));
   await start(async base => {
-    const caps = await (await fetch(base + '/api/v1/capabilities', { signal: AbortSignal.timeout(5000) })).json();
+    const api = client(base);
+    const caps = await api('capabilities');
     assert.ok(caps.supported_features.includes('submit_update'));
     assert.ok(caps.supported_features.includes('update_setting'));
+    assert.deepEqual(await api('logs/recent'), { segment: media.segment });
   });
   writeFileSync(join(normal, 'static/intro.html'), 'damaged');
-  await boot(bootstrap);
+  await boot(bootstrap, candidate, base => media.checkRecovery(client(base)));
   assert.equal(readFileSync(brightness, 'utf8'), '37');
   assert.equal(readFileSync(ledger, 'utf8'), '{');
   renameSync(repo, repo + '.preview');
   renameSync(root, root + '.preview');
   renameSync(root + '.ordinary', root);
-  console.log('Device preview: signed Git pull, source checks, local Git jobs, brightness restoration and read-only recovery passed');
+  console.log('Device preview: signed Git pull, source checks, local Git jobs, media playback and downloads, brightness restoration and read-only recovery passed');
 }

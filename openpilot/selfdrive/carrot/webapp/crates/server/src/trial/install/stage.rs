@@ -101,6 +101,15 @@ impl<'a> Stage<'a> {
         publish(&temp, path)
     }
 
+    // Unlike immutable receipts, an unconsumed proposal can become obsolete
+    // while waiting for DHCP. Replace it only after the new release is durable.
+    pub fn queue(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let temp = self.temp.join("next");
+        write(&temp, bytes)?;
+        fs::rename(temp, path)?;
+        sync(self.root)
+    }
+
     pub fn publish(&mut self, bootstrap: bool) -> io::Result<()> {
         let build = &self.release.build;
         let packages = self

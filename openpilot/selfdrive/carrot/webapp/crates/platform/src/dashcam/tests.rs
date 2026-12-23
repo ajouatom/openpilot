@@ -34,6 +34,28 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn routes_before_the_first_recording() {
+    let root = Fixture::new();
+    let path = root.0.join("realdata");
+    let mut catalog = Catalog::new(path.clone());
+    let empty = catalog.routes(0, 10).unwrap();
+    assert_eq!(empty.total, 0);
+    assert!(!path.exists());
+    fs::create_dir(&path).unwrap();
+    assert_eq!(catalog.routes(0, 10).unwrap().revision, empty.revision);
+    let segment = path.join(format!("{A}--0"));
+    fs::create_dir(&segment).unwrap();
+    record(&segment, "rlog.zst", 2000);
+    assert_eq!(catalog.routes(0, 10).unwrap().total, 1);
+    let bad = root.0.join("invalid");
+    symlink(path, &bad).unwrap();
+    assert_eq!(
+        Catalog::new(bad).routes(0, 10).unwrap_err(),
+        Error::Unavailable
+    );
+}
+
 fn record(dir: &Path, name: &str, end: u64) {
     let path = dir.join(name);
     fs::write(&path, name).unwrap();

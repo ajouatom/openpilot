@@ -109,10 +109,10 @@ pub(super) async fn run(kind: &str, args: impl Iterator<Item = String>) -> io::R
     let store = Entry::open(kind, &mut args)?;
     let args: Vec<_> = args.collect();
     let mode = args.first().map(String::as_str).unwrap_or_default();
-    if mode == "install" && args.len() == 1 && !matches!(store.entry, Entry::Trial) {
+    if mode == "install" && args.len() <= 2 && !matches!(store.entry, Entry::Trial) {
         let _lock =
             acquire(&store, false)?.ok_or_else(|| io::Error::other("web owner already running"))?;
-        return install::run(&store);
+        return install::run(&store, args.get(1).map(String::as_str));
     }
     if mode == "child" && args.len() == 3 {
         return service::child(&store, Slot::parse(&args[1])?, &args[2]).await;
