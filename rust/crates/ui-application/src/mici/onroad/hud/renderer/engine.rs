@@ -109,12 +109,12 @@ const DIGITS: Sheet = Sheet {
 const SCALE: Sheet = Sheet {
     origin: [560., 106.],
     cell: [24., 22.],
-    glyphs: "02468",
-    advance: &[16.4, 14.8, 15.9, 15.4, 15.5],
+    glyphs: "012345678",
+    advance: &[16.4, 11.4, 14.8, 15.2, 15.9, 15.1, 15.4, 13.9, 15.5],
 };
 /// k is "km/h" and m is "mph".
 const UNIT: Sheet = Sheet {
-    origin: [680., 106.],
+    origin: [776., 106.],
     cell: [54., 24.],
     glyphs: "km",
     advance: &[47.0, 40.8],
@@ -246,10 +246,10 @@ impl Engine {
             }
             Ok::<_, Error>(())
         };
-        for (digit, mark) in [("0", 0.), ("2", 2.), ("4", 4.), ("6", 6.), ("8", 8.)] {
-            let y = RAIL - 19.;
-            let ink = if mark == END { RED } else { WHITE };
-            text(&SCALE, digit, [across(mark, y), y], 1., fade(ink))?;
+        for mark in 0..=8_u8 {
+            let (at, y) = (f32::from(mark), RAIL - 19.);
+            let ink = if at > REDLINE { RED } else { WHITE };
+            text(&SCALE, &mark.to_string(), [across(at, y), y], 1., fade(ink))?;
         }
         let shown = format!("{speed:.0}");
         let size = if shown.len() > 2 { 52. / 60. } else { 1. };
@@ -437,6 +437,12 @@ mod tests {
             assert!(letter - d * 0.5 >= 196. + RANGE.width("n") * 0.5);
             assert!(number + n * 0.5 <= 488., "{gear}");
             assert!((number - letter - (d + n) * 0.5).abs() < 0.01);
+        }
+        // Every number of the scale is there, and none touches the next one.
+        for mark in 0..=8 {
+            let glyphs = SCALE.lay(&mark.to_string(), [100., 33.], 1.);
+            assert_eq!(glyphs.len(), 1, "{mark}");
+            assert!(glyphs[0].place.width < STEP);
         }
         // One glyph sits exactly around the point; unknown ones are left out.
         let place = &GEAR.lay("3", [388., 172.], 1.)[0].place;
