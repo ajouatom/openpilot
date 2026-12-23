@@ -368,6 +368,7 @@ mod tests {
                 cam: 2,
             },
             kick: false,
+            hide_paddles: false,
             kick_no_lever: false,
             kick_alt_stalk: false,
             kick_no_stock: false,

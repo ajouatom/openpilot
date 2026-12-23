@@ -73,6 +73,11 @@ pub mod safety {
     pub const CLUSTER_DIRECT_TX: u16 = 2048;
     pub const CANFD_SPAS_BLINKERS: u16 = 4096;
     pub const PEDAL_INTERCEPTOR: u16 = 8192;
+    /// `VirtualShiftTest` on a CAN-FD car: while we ask for it, panda sends every
+    /// 0x1CF with a regen paddle again at once, without the paddle. It takes the car's
+    /// warning about a paddle (0x2B5) back the same way, asked or not. On a classic-CAN
+    /// car the same bit is `PEDAL_INTERCEPTOR`.
+    pub const CANFD_HIDE_PADDLES: u16 = 8192;
     pub const PEDAL_INTERCEPTOR_RAY: u16 = 16384;
     /// Observed SPAS + stalk contract on the camera-SCC harness: panda
     /// admits the Kick ids behind stock SPAS frames.

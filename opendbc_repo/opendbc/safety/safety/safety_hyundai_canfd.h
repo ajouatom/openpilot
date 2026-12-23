@@ -232,6 +232,38 @@ bool hyundai_canfd_cluster_rx_forwarding = false;
 const int HYUNDAI_PARAM_CANFD_BLINKER_KICK = 32768;
 static bool hyundai_canfd_kick = false;
 
+// Virtual gears (HyundaiSafetyFlags.CANFD_HIDE_PADDLES, camera-SCC harness, 0x1CF cars). The car shows a warning in the
+// cluster whenever it sees a regen paddle while SCC is on. Cutting SCC comes too late for almost every second press (365
+// presses, 2026-12-23). The later of two frames counts: the owner's button device presses that way, right behind the
+// wheel's frame and with the same counter, and both the regen step and the warning followed it. So:
+// 1. While the host asks for it, a wheel frame with a paddle is followed at once by the same frame without the paddle.
+//    The host asks with a 0x1CF on bus 0 in which nothing is pressed. That frame is never sent and every other 0x1CF of
+//    the host on bus 0 is refused, so nothing can be pressed through this. 0.1 s without a request: the paddles are back.
+// 2. The warning itself, byte 5 bit 0 of the car's 0x2B5, is taken back the same way for 1 s after a paddle. It is up for
+//    2 or 3 frames (100 ms apart), at most 0.53 s after the press, and stood for nothing else in 30 h of logs (372 times).
+// On the classic hyundai models the same bit is PEDAL_INTERCEPTOR, which this model never reads.
+const int HYUNDAI_PARAM_CANFD_HIDE_PADDLES = 8192;
+static bool hyundai_hide_paddles = false;
+static bool hyundai_hide_asked = false;
+static uint32_t hyundai_hide_asked_us = 0U;
+static bool hyundai_paddle_seen = false;
+static uint32_t hyundai_paddle_us = 0U;
+#define HYUNDAI_HIDE_PADDLES_US 100000U
+#define HYUNDAI_PADDLE_WARNING_US 1000000U
+#define HYUNDAI_PADDLES 0x0AU  // byte 3: right 0x02, left 0x08
+
+// CRC-8 (0x1D, final 0x97) over bytes 1 to 7 of 0x1CF
+static uint8_t hyundai_wheel_checksum(const CANPacket_t *packet) {
+  uint8_t crc = 0U;
+  for (int i = 1; i < 8; i++) {
+    crc ^= GET_BYTE(packet, i);
+    for (int bit = 0; bit < 8; bit++) {
+      crc = ((crc & 0x80U) != 0U) ? (uint8_t)((crc << 1) ^ 0x1DU) : (uint8_t)(crc << 1);
+    }
+  }
+  return crc ^ 0x97U;
+}
+
 int hyundai_canfd_hda2_get_lkas_addr(void) {
   return hyundai_canfd_hda2_alt_steering ? 0x110 : 0x50;
 }
@@ -694,6 +726,19 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     return hyundai_spas_tx(to_send, microsecond_timer_get());
   }
 
+  if (hyundai_hide_paddles && (addr == 0x1CF) && (GET_BUS(to_send) == 0U)) {
+    const bool nothing = (GET_BYTE(to_send, 2) == 0U) && ((GET_BYTE(to_send, 3) & HYUNDAI_PADDLES) == 0U);
+    const bool accepted = nothing && !relay_malfunction &&
+                          tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len);
+    if (accepted) {
+      hyundai_hide_asked = true;
+      hyundai_hide_asked_us = microsecond_timer_get();
+      extern bool safety_tx_buffered_for_fwd;
+      safety_tx_buffered_for_fwd = true;
+    }
+    return accepted;
+  }
+
   if (addr == 0x10B) {
     bool accepted = hyundai_alt2_set_request(to_send, microsecond_timer_get());
     if (accepted) {
@@ -910,6 +955,34 @@ static bool hyundai_canfd_rx_tx_hook(const CANPacket_t *to_push, CANPacket_t *to
       }
     }
   }
+  if (hyundai_hide_paddles && (GET_BUS(to_push) == 0U) && (addr == 0x1CF) && (GET_LEN(to_push) == 8U) &&
+      ((GET_BYTE(to_push, 3) & HYUNDAI_PADDLES) != 0U) && (GET_BYTE(to_push, 0) == hyundai_wheel_checksum(to_push))) {
+    const uint32_t now = microsecond_timer_get();
+    hyundai_paddle_seen = true;
+    hyundai_paddle_us = now;
+    if (hyundai_hide_asked && (get_ts_elapsed(now, hyundai_hide_asked_us) < HYUNDAI_HIDE_PADDLES_US)) {
+      canfd_copy_packet(to_send, to_push);
+      to_send->data[3] &= (uint8_t)(~HYUNDAI_PADDLES);
+      to_send->data[0] = hyundai_wheel_checksum(to_send);
+      send = true;
+    } else {
+      hyundai_hide_asked = false;  // the timer wraps after 71 minutes
+    }
+  }
+  if (hyundai_paddle_seen && (GET_BUS(to_push) == 0U) && (addr == 0x2B5)) {
+    if (get_ts_elapsed(microsecond_timer_get(), hyundai_paddle_us) >= HYUNDAI_PADDLE_WARNING_US) {
+      hyundai_paddle_seen = false;
+    } else if ((GET_LEN(to_push) == 32U) && ((GET_BYTE(to_push, 5) & 1U) != 0U) &&
+               (hyundai_canfd_get_checksum(to_push) == hyundai_common_canfd_compute_checksum(to_push))) {
+      // counter + 1 as for SPAS2 above: a receiver that skips repeats takes ours and skips the car's next one
+      canfd_copy_packet(to_send, to_push);
+      to_send->data[5] &= 0xFEU;
+      canfd_apply_counter_and_update_checksum(to_send, (uint8_t)(GET_BYTE(to_push, 2) + 1U));
+      send = true;
+    } else {
+      // no warning in it
+    }
+  }
   return send;
 }
 
@@ -1037,6 +1110,9 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   // queued as they come instead of being held for the next stock frame. Only read with the Kick; on the classic
   // hyundai models the same bit is CLASSIC_CGW_BLINKER (safety_hyundai.h), which this model never reads.
   hyundai_spas_direct = GET_FLAG(param, 1024U);
+  hyundai_hide_paddles = GET_FLAG(param, HYUNDAI_PARAM_CANFD_HIDE_PADDLES) && hyundai_camera_scc && hyundai_longitudinal;
+  hyundai_hide_asked = false;
+  hyundai_paddle_seen = false;
 
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);

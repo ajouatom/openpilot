@@ -16,6 +16,8 @@ pub struct CarConfig {
     pub bus: CanBus,
     /// `HyundaiSafetyFlags.CANFD_BLINKER_KICK` on a non-passive car.
     pub kick: bool,
+    /// `CANFD_HIDE_PADDLES`: this panda can keep the paddles from the car.
+    pub hide_paddles: bool,
     /// The Kick runs without a lever message (`ext::KICK_NO_LEVER`).
     pub kick_no_lever: bool,
     /// carrot 9f212fae5: the Kick's lever is 0x417 (Carnival), not 0x3C1.
@@ -52,6 +54,12 @@ impl CarConfig {
                     .get_safety_configs()?
                     .iter()
                     .any(|config| config.get_safety_param() & f::safety::CANFD_BLINKER_KICK != 0),
+            hide_paddles: !cp.get_passive()
+                && flags & f::CANFD != 0
+                && cp
+                    .get_safety_configs()?
+                    .iter()
+                    .any(|config| config.get_safety_param() & f::safety::CANFD_HIDE_PADDLES != 0),
             kick_no_lever: cp.get_ext_flags() & f::ext::KICK_NO_LEVER != 0,
             kick_alt_stalk: cp.get_ext_flags() & f::ext::CANFD_ALT_BLINKER_STALKS != 0,
             kick_no_stock: cp.get_ext_flags() & f::ext::KICK_NO_STOCK != 0,

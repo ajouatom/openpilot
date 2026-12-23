@@ -15,8 +15,10 @@
 //!   every upshift.
 //! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
 //!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
-//!   SCC off in none of 80 (12-22 and 12-23). So `controller_fd` cuts at once, and
-//!   nothing here keeps SCC on under a paddle.
+//!   SCC off in none of 80 (12-22 and 12-23). So the car does not get to see them:
+//!   panda sends each such frame again at once without the paddle (`hides_paddles`),
+//!   and takes a warning that comes all the same back in the same way
+//!   (`CANFD_HIDE_PADDLES`). `controller_fd` still cuts SCC at once.
 //! - Gas down: two ways to make a paddle's upshift felt take turns (`Kind`), and
 //!   SCC is off at the redline.
 //!
@@ -586,6 +588,15 @@ impl VirtualShift {
     /// The engine mode is on.
     pub fn active(&self) -> bool {
         self.shifter.gear > 0
+    }
+
+    /// The car must not see the paddles now: here they shift gears, and while SCC is on
+    /// it answers each with a warning in the cluster. Also while both are down, so that
+    /// the end of a long press is not one for the car. With the mode off they stay the
+    /// car's, in cruise too: the left one held is its own strong regen. There panda only
+    /// takes the warning back.
+    pub fn hides_paddles(&self) -> bool {
+        self.on && (self.active() || self.shifter.both.is_some())
     }
 
     /// Deceleration (m/s2, positive) openpilot adds with the foot off.

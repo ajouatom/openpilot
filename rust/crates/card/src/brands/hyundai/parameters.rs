@@ -141,6 +141,15 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
             detection.safety_param |= flags::safety::CANFD_SPAS_DIRECT;
         }
     }
+    // Read at fingerprint time: a setting switched on now hides the paddles from the
+    // next onroad start on.
+    let paddles = detection.flags & (flags::CANFD | flags::CAMERA_SCC | flags::ALT_BUTTONS);
+    if paddles == flags::CANFD | flags::CAMERA_SCC
+        && detection.longitudinal
+        && setting_int(input.settings, "VirtualShiftTest")? > 0
+    {
+        detection.safety_param |= flags::safety::CANFD_HIDE_PADDLES;
+    }
     cp.set_brand("hyundai");
     cp.set_flags(detection.flags);
     cp.set_ext_flags(detection.ext_flags);

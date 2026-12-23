@@ -60,6 +60,10 @@ struct Rig {
     /// virtualShiftAuto and virtualShiftRange of the last cycle.
     auto: (bool, u8),
     pause: Vec<bool>,
+    /// Panda is asked to keep the paddles from the car: in the last cycle, and in how
+    /// many since `clear`.
+    hidden: bool,
+    asked: u32,
 }
 
 const UP: [bool; 2] = [false, true];
@@ -146,6 +150,8 @@ impl Rig {
             shown: Vec::new(),
             auto: (false, 0),
             pause: Vec::new(),
+            hidden: false,
+            asked: 0,
         };
         rig.run(400);
         rig
@@ -322,12 +328,22 @@ impl Rig {
                 radar: leads,
             })
             .unwrap();
-        for frame in &output.can {
-            assert_ne!(
-                (frame.address, frame.bus),
-                (0x1cf, 0),
-                "openpilot never presses the paddles"
+        let asks = output
+            .can
+            .iter()
+            .filter(|f| (f.address, f.bus) == (0x1cf, 0));
+        self.hidden = false;
+        for frame in asks {
+            // Panda takes it as a request and refuses anything else.
+            assert_eq!(
+                (frame.data[2], frame.data[3]),
+                (0, 0x20),
+                "nothing is pressed"
             );
+            self.hidden = true;
+        }
+        self.asked += u32::from(self.hidden);
+        for frame in &output.can {
             if (frame.address, frame.bus) == (0x1a0, 0) {
                 let read = |name: &str| {
                     let message = self.writer.packer.dbc.message("SCC_CONTROL").unwrap();
@@ -355,6 +371,7 @@ impl Rig {
         self.buttons.clear();
         self.shown.clear();
         self.pause.clear();
+        self.asked = 0;
     }
 
     /// Paddles down for 0.1 s, and 1.4 s more.
@@ -519,6 +536,58 @@ fn every_paddle_opens_the_scc_gap_and_a_refused_shift_only_that() {
     car.run(100);
     assert_eq!(car.shown.last().unwrap().0, 2);
     assert_eq!(car.modes(), [1, 0, 1]);
+}
+
+/// The car warns about paddles that it sees while SCC is on.
+#[test]
+fn the_car_sees_no_paddle_while_the_mode_is_on() {
+    let asks = |car: &mut Rig| {
+        car.clear();
+        car.run(20);
+        car.asked
+    };
+    let mut car = Rig::new("1");
+    assert!(car.hyundai.state.config.hide_paddles);
+    assert_eq!(asks(&mut car), 0, "the car's own regen paddles");
+    car.press(UP);
+    assert_eq!(asks(&mut car), 0);
+    // Both down: from the first frame on, and to the end of the press.
+    car.clear();
+    car.paddles = BOTH;
+    car.run(6);
+    assert!(car.asked > 0 && car.shown.last().unwrap().0 == 0);
+    car.run(74);
+    assert_eq!(car.shown.last().unwrap().0, 4);
+    car.paddles = [false; 2];
+    car.run(100);
+    assert_eq!(
+        asks(&mut car),
+        10,
+        "every 20 ms, for panda lets go after 100 ms"
+    );
+    car.press(BOTH);
+    assert_eq!(asks(&mut car), 10, "with the paddles' gears too");
+    car.paddles = BOTH;
+    car.run(60);
+    assert_eq!(car.shown.last().unwrap().0, 0);
+    assert_eq!(asks(&mut car), 10, "still held");
+    car.paddles = [false; 2];
+    car.run(60);
+    assert_eq!(asks(&mut car), 0, "the mode is off");
+    car.enabled = true;
+    car.run(4);
+    assert_eq!(asks(&mut car), 0, "in cruise the left paddle still brakes");
+    // Without the setting the car keeps its paddles.
+    let mut car = Rig::new("0");
+    car.enabled = true;
+    assert!(!car.hyundai.state.config.hide_paddles);
+    car.press(BOTH);
+    assert_eq!(asks(&mut car), 0);
+    // Switched on while driving: this panda has not been told that it may.
+    car.set("1");
+    car.run(150);
+    car.switch();
+    assert_eq!((car.shown.last().unwrap().0, asks(&mut car)), (4, 0));
 }
 
 /// The cluster warned about 17 % of the paddles when SCC was cut within 5 ms, and

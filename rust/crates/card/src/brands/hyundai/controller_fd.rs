@@ -11,7 +11,7 @@ use super::{
     controller_model::Model,
     flags as f, lead,
     state::State,
-    wire::Values,
+    wire::{values, Values},
     Error,
 };
 use openpilot_can::Frame;
@@ -244,6 +244,14 @@ pub fn messages(
         } else {
             canfd_maintenance::fca_warning(&mut c.writer, (config.bus, config.flags, c.frame))?
         });
+        if c.frame.is_multiple_of(2) && config.hide_paddles && state.virtual_shift.hides_paddles() {
+            // A request to panda, which never sends it: nothing is pressed in it.
+            let nothing = values(&[("SET_ME_1", 1.), ("SET_ME_1_", 1.)]);
+            result.push(
+                c.writer
+                    .frame("CRUISE_BUTTONS", config.bus.ecan, &nothing, None)?,
+            );
+        }
         // The cycle in which a paddle comes in does not wait for its turn: the car
         // warns in the cluster when it sees one while SCC is on (`virtual_shift`).
         let gap = state.paddle_gap();

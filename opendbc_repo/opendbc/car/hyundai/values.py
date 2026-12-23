@@ -88,6 +88,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_SPAS_BLINKERS = 4096
   PEDAL_INTERCEPTOR = 8192
   PEDAL_INTERCEPTOR_RAY = 16384
+  CANFD_HIDE_PADDLES = 8192  # CAN-FD only (PEDAL_INTERCEPTOR on classic CAN): panda takes regen paddles and their warning back at once
   CANFD_BLINKER_KICK = 32768  # Observed SPAS + stalk contract on the camera-SCC harness
 
 
