@@ -26,7 +26,7 @@ export async function checkUploads(page, api, card, check, route) {
         'logs/upload/71': finish
           ? { job: job('71', 'partial_failure', 2, 1, 1), bytes: 4096, total_bytes: 8192,
             failed: [segment(2)], retryable: true, completed: false }
-          : { job: job('71', 'running', 2, 1), bytes: 4096, total_bytes: 8192 },
+          : { job: job('71', 'running', 2, 1), bytes: 4096, bytes_per_second: 2048, total_bytes: 8192 },
         'logs/upload/72': { job: job('72', 'succeeded', 1, 1), bytes: 4096, total_bytes: 4096,
           completed: true, notified: false },
         'logs/upload/73': { job: job('73', canceled ? 'canceled' : 'running', 5), bytes: 0, total_bytes: 10240 },
@@ -41,7 +41,10 @@ export async function checkUploads(page, api, card, check, route) {
       const ids = selection.recent ? [42, 41, 40, 39, 38].slice(0, selection.recent) : [0, 2];
       const files = selection.include_all ? 4 : 2;
       const segments = ids.map(index => ({ segment: segment(index), files, bytes: files * 1024 }));
-      return request.fulfill({ json: { stamp: String(previews.length).repeat(64), target, segments } });
+      const file_counts = { qcamera: ids.length, rlog: ids.length, other: (files - 2) * ids.length };
+      // The first recent preview simulates a server built before the breakdown was added.
+      return request.fulfill({ json: { stamp: String(previews.length).repeat(64), target, segments,
+        file_counts: selection.recent === 2 ? undefined : file_counts } });
     }
     writes.push(path);
     if (path === 'jobs/73/cancel') {
@@ -68,6 +71,7 @@ export async function checkUploads(page, api, card, check, route) {
   const dialog = page.locator('dialog.log-send');
   const send = dialog.locator('.cw-dialog__foot .cw-btn--primary');
   const summary = dialog.locator('.log-send__summary');
+  const breakdown = dialog.locator('.log-send__brief .cw-supporting-text');
   const status = (id, state) => dialog.locator(`.log-job[data-upload-id="${id}"][data-status="${state}"]`);
   const close = async () => {
     await page.keyboard.press('Escape');
@@ -87,9 +91,17 @@ export async function checkUploads(page, api, card, check, route) {
     await card.locator('button.logs-selection__upload').click();
     await summary.waitFor();
     assert.deepEqual(previews, [selected]);
+    assert.deepEqual((await breakdown.innerText()).match(/\d+/g), ['2', '2', '0']);
     assert.equal(await dialog.locator('.log-send__server bdi').textContent(), target);
     await dialog.locator('.log-send__scope input[value=all]').press('Space');
     await summary.filter({ hasText: '8 KiB' }).waitFor();
+    assert.deepEqual((await breakdown.innerText()).match(/\d+/g), ['2', '2', '4']);
+    assert.ok(await breakdown.evaluate(el => {
+      const body = el.closest('.cw-dialog__body').getBoundingClientRect();
+      const line = el.getBoundingClientRect();
+      return line.top >= body.top && line.bottom <= body.bottom;
+    }), 'selected file counts should be visible before sending');
+    await inspect('upload-counts');
     await dialog.locator('.log-send__files summary').click();
     assert.deepEqual(await dialog.locator('.log-send__files li bdi').allTextContents(), [segment(0), segment(2)]);
     assert.deepEqual(previews[1], { ...selected, include_all: true });
@@ -98,10 +110,14 @@ export async function checkUploads(page, api, card, check, route) {
     await send.click();
     const progress = status('71', 'running').getByRole('progressbar');
     assert.equal(await progress.evaluate(el => Number(el.ariaValueNow) / Number(el.ariaValueMax)), 0.5);
+    const rate = dialog.locator('.log-job__line bdi');
+    assert.match(await rate.innerText(), /^2 KiB\/(초|s|秒)$/);
+    await inspect('upload-running');
     finish = true;
     const partial = status('71', 'partial_failure');
     await partial.locator('.log-job__failed summary').click();
     await partial.getByText(segment(2), { exact: true }).waitFor();
+    assert.equal(await rate.count(), 0);
     await inspect('upload-failed');
     await partial.locator('.log-job__retry').click();
     const retried = status('72', 'succeeded');
@@ -114,9 +130,11 @@ export async function checkUploads(page, api, card, check, route) {
     await page.getByRole('menuitem', { name: /^(최근 구간 전송|Send recent segments|发送最近的片段)$/ }).click();
     await summary.waitFor();
     assert.deepEqual(previews[2], { recent: 2, include_all: false });
+    assert.equal(await breakdown.count(), 0);
     await dialog.locator('.log-send__recent').getByRole('button', { name: '5', exact: true }).click();
     await summary.filter({ hasText: '10 KiB' }).waitFor();
     assert.deepEqual(previews[3], recent);
+    assert.deepEqual((await breakdown.innerText()).match(/\d+/g), ['5', '5', '0']);
     await send.click();
     await status('73', 'running').locator('.log-job__cancel').click();
     await status('73', 'canceled').waitFor();

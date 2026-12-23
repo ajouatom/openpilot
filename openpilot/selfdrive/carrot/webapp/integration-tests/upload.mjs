@@ -134,6 +134,7 @@ async function exercise(root, api, receiver, other) {
   const start = (selection, stamp, status = 202) => api(upload, 'POST', { selection, stamp, key: key() }, status);
   const plan = await preview(all);
   assert.equal(plan.target, address);
+  assert.deepEqual(plan.file_counts, { qcamera: 1, rlog: 2, other: 0 });
   assert.deepEqual(plan.segments, [
     { segment: first, files: 2, bytes: camera.length + 8 },
     { segment: route + '--1', files: 0, bytes: 0 },
@@ -141,7 +142,10 @@ async function exercise(root, api, receiver, other) {
   ]);
   const recent = await preview({ recent: 2, include_all: false });
   assert.deepEqual(recent.segments, [plan.segments[2], plan.segments[0]]);
-  assert.equal((await preview({ ...one, include_all: true })).segments[0].files, 7);
+  assert.deepEqual(recent.file_counts, plan.file_counts);
+  const expanded = await preview({ ...one, include_all: true });
+  assert.equal(expanded.segments[0].files, 7);
+  assert.deepEqual(expanded.file_counts, { qcamera: 2, rlog: 2, other: 3 });
   await api(upload + '/preview', 'POST', { ...one, recent: 2 }, 400);
   assert.equal(receiver.calls.length, 0);
 
@@ -152,6 +156,13 @@ async function exercise(root, api, receiver, other) {
   const next = { ...one, ids: ['2'] };
   const queued = await start(next, (await preview(next)).stamp);
   assert.equal(queued.status, 'queued');
+  assert.equal((await api(upload + '/' + queued.job_id)).bytes_per_second, undefined);
+  await waitFor(async () => {
+    const progress = await api(upload + '/' + active.job_id);
+    assert.equal(progress.job.status, 'running');
+    assert.equal(progress.bytes, camera.length);
+    return Number.isSafeInteger(progress.bytes_per_second) && progress.bytes_per_second >= 0;
+  });
   await api('jobs/' + queued.job_id + '/cancel', 'POST', undefined, 202);
   assert.equal((await finished(api, queued)).job.status, 'canceled');
   receiver.release();
@@ -159,6 +170,7 @@ async function exercise(root, api, receiver, other) {
   assert.equal(sent.job.status, 'succeeded');
   assert.equal(sent.bytes, camera.length + 8);
   assert.equal(sent.total_bytes, sent.bytes);
+  assert.equal(sent.bytes_per_second, undefined);
   assert.equal(sent.completed, false);
   assert.equal(sent.notified, true);
   assert.equal(checkTransfer(root, receiver, originals).uploaded, 1);
@@ -174,6 +186,7 @@ async function exercise(root, api, receiver, other) {
   assert.equal(canceled.job.status, 'canceled');
   assert.equal(canceled.job.succeeded, 0);
   assert.equal(canceled.retryable, true);
+  assert.equal(canceled.bytes_per_second, undefined);
   assert.equal(receiver.calls.length, 2);
   assert.ok(receiver.calls[1].path.startsWith('PUT '));
   receiver.calls.length = 0;

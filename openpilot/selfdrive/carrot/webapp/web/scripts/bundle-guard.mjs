@@ -8,7 +8,7 @@ const guestModules = /^apps\/web\/src\/device\/guest(?:\.html$|\/)/;
 const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
 // The layout model and controlled view entry points are shared, not their demo adapters.
-const logsView = /^apps\/web\/src\/(?:shared\/ui\/screen-card\/(?:index\.ts|ScreenCard\.tsx)|entities\/logs\/(?:presentation|format|playback)\.ts|pages\/logs\/(?:replay\.css|ui\/(?:logs-record-card|log-video-player)\.css))$/;
+const logsView = /^apps\/web\/src\/(?:shared\/ui\/screen-card\/(?:index\.ts|ScreenCard\.tsx)|entities\/logs\/(?:presentation|format|playback)\.ts|pages\/logs\/(?:replay\.css|ui\/(?:logs-record-card|log-video-player|log-transfer)\.css))$/;
 const terminalView = /^apps\/web\/src\/(?:entities\/terminal\/options\.ts|widgets\/terminal\/(?:presentation\.tsx|terminal\.css)|shared\/ui\/scroll-strip\/(?:index\.ts|ScrollStrip\.tsx|scroll-strip\.css))$/;
 const replayHud = /^apps\/web\/src\/widgets\/drive-workspace\/(?:ReplayHudView\.tsx|replay-hud\.css|legacy\/hud\/(?:style|replay|layout|dom|tokens|widgets\/(?:clock|speed_panel|speed_limit_sign))\.js)$/;
 const driveView = /^apps\/web\/src\/(?:entities\/web-settings\/(?:model|layout|types)\.ts|features\/configure-drive-layout\/(?:(?:presentation|content-labels|drive-divider)\.ts|ui\/(?:Drive(?:Layout(?:Dialog|Preview|Section)|AreaFields)\.tsx|drive-layout\.css))|widgets\/drive-workspace\/(?:(?:tools|presentation|drive-fullscreen|drive-ambient)\.ts|(?:DriveSurface|DriveDock|DriveBlank|insights)\.tsx|drive-(?:workspace|live)\.css)|pages\/drive\/drive-page\.css|shared\/lib\/(?:drive-copy|stage-controls)\/index\.ts)$/;

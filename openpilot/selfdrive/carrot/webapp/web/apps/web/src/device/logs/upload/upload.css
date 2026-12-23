@@ -1,40 +1,39 @@
+@import '../../../pages/logs/ui/log-transfer.css';
+
 @layer cw.patterns {
   .log-job,
   .log-job ul,
   .log-send__files ul,
-  .log-send__recent,
+  .log-send__brief,
   .log-send__scope,
-  .log-send__server {
-    display: grid;
+  .log-send__recent {
     grid-template-columns: minmax(0, 1fr);
-    min-width: 0;
+  }
+
+  .log-send__recent {
+    display: grid;
     gap: var(--cw-space-2);
-    overflow-wrap: anywhere;
-    font-variant-numeric: tabular-nums;
+    min-width: 0;
   }
 
   .log-send__recent .cw-segmented__item {
     min-height: var(--cw-size-touch);
   }
 
-  .log-send__scope {
-    gap: var(--cw-logs-send-targets-gap);
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .log-send__legend {
-    padding: 0;
-    margin-bottom: var(--cw-space-1);
-    color: var(--cw-logs-send-legend-fg);
-    font-size: var(--cw-text-size-2xs);
-    font-weight: var(--cw-text-weight-semibold);
-    line-height: var(--cw-text-leading-snug);
-  }
-
+  .log-send__counts,
   .log-send__server {
-    gap: var(--cw-space-1);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--cw-space-1) var(--cw-space-3);
+  }
+
+  .log-send__server bdi {
+    min-width: 0;
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .log-send__brief {
     border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
     padding-block-start: var(--cw-space-3);
   }
@@ -50,25 +49,5 @@
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-
-  .log-job .cw-btn {
-    justify-self: end;
-  }
-
-  .log-send__files ul,
-  .log-job ul {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-
-  .log-job summary,
-  .log-send__files summary {
-    min-height: var(--cw-size-touch);
-    padding-block: var(--cw-space-3);
-    cursor: pointer;
-    overflow-wrap: anywhere;
-    color: var(--cw-accent-fg-default);
   }
 }

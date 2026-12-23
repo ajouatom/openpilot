@@ -206,18 +206,35 @@ impl Uploads {
 
     pub(crate) fn preview(&self, plan: UploadPlan) -> Result<UploadPreview, ErrorCode> {
         let (target, stamp) = self.bind(&plan)?;
-        let segments = plan
-            .segments
-            .into_iter()
-            .map(|item| UploadSegmentInfo {
+        let mut file_counts = UploadFileCounts::default();
+        let mut segments = Vec::with_capacity(plan.segments.len());
+        for item in plan.segments {
+            let mut bytes = 0;
+            for file in &item.files {
+                bytes += file.size;
+                // The legacy catalog reports the first component as the kind, even for extras.
+                let kind = file
+                    .name
+                    .split_once('.')
+                    .map_or(file.name.as_str(), |(kind, _)| kind);
+                if kind.eq_ignore_ascii_case("qcamera") {
+                    file_counts.qcamera += 1;
+                } else if kind.eq_ignore_ascii_case("rlog") {
+                    file_counts.rlog += 1;
+                } else {
+                    file_counts.other += 1;
+                }
+            }
+            segments.push(UploadSegmentInfo {
                 segment: item.segment,
                 files: item.files.len(),
-                bytes: item.files.iter().map(|file| file.size).sum(),
-            })
-            .collect();
+                bytes,
+            });
+        }
         Ok(UploadPreview {
             target: target.info.origin,
             stamp,
+            file_counts,
             segments,
         })
     }
@@ -266,5 +283,67 @@ impl Uploads {
     }
     pub(crate) fn retry(&self, request: u64, id: &str, key: &str) -> Result<Job, ErrorCode> {
         self.queue.retry(request, id, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carrot_platform::dashcam::Catalog;
+    use std::fs;
+
+    #[test]
+    fn preview_counts_only_planned_files_and_preserves_segment_totals_and_stamp() {
+        let root = std::env::temp_dir().join(format!("cw-preview-{}", getrandom::u64().unwrap()));
+        let route = "0000000f--fffffffffe";
+        let add = |index: u32, names: &[&str]| {
+            let segment = root.join(format!("{route}--{index}"));
+            fs::create_dir_all(&segment).unwrap();
+            for name in names {
+                fs::write(segment.join(name), b"ab").unwrap();
+            }
+        };
+        add(
+            0,
+            &[
+                "qcamera.ts",
+                "qcamera.mp4",
+                "rlog.zst",
+                "RLOG.extra.dat",
+                "qlog.zst",
+                "qcamera2.ts",
+                "blocked.py",
+            ],
+        );
+        add(1, &["qcamera.ts", "fcamera.hevc"]);
+        add(2, &["rlog"]);
+        let uploads = Uploads::new(
+            UploadConfig::loopback(None),
+            root.clone(),
+            JobStore::memory(),
+            None,
+        );
+        let mut catalog = Catalog::new(root.clone());
+        let revision = catalog.segments(route, 0, 1, false).unwrap().revision;
+        for (include_all, counts, first_files) in [(false, (1, 2, 0), 2), (true, (2, 3, 2), 6)] {
+            let plan = catalog
+                .upload(route, &revision, true, &[], include_all)
+                .unwrap();
+            let (_, stamp) = uploads.bind(&plan).unwrap();
+            let preview = uploads.preview(plan).unwrap();
+            assert_eq!(preview.stamp, stamp);
+            let kinds = preview.file_counts;
+            assert_eq!((kinds.qcamera, kinds.rlog, kinds.other), counts);
+            let totals: Vec<_> = preview
+                .segments
+                .iter()
+                .map(|s| (s.files, s.bytes))
+                .collect();
+            assert_eq!(
+                totals,
+                [(first_files, first_files as u64 * 2), (0, 0), (1, 2)]
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

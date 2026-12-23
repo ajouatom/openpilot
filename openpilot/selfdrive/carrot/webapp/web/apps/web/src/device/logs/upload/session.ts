@@ -35,8 +35,13 @@ export async function previewUpload(source: UploadSource, include_all: boolean, 
   const segments = data.segments.filter(item => item.files > 0);
   const files = segments.reduce((sum, item) => sum + item.files, 0);
   const bytes = segments.reduce((sum, item) => sum + item.bytes, 0);
-  if (!count(files) || !count(bytes)) throw new HttpError('invalid');
-  return { selection, stamp: data.stamp, target: data.target, segments, files, bytes, requested };
+  const counts = data.file_counts;
+  // A tab can still be open when the device returns to an older build.
+  if (!count(files) || !count(bytes) || (counts !== undefined && (
+    !count(counts?.qcamera) || !count(counts.rlog) || !count(counts.other)
+    || counts.qcamera + counts.rlog + counts.other !== files
+  ))) throw new HttpError('invalid');
+  return { selection, stamp: data.stamp, target: data.target, segments, files, bytes, counts, requested };
 }
 
 export type UploadPlan = Awaited<ReturnType<typeof previewUpload>>;
@@ -51,6 +56,7 @@ export async function readUpload(job_id: string, signal: AbortSignal) {
   const data = await apiJson('get', '/api/v1/logs/upload/{job_id}', { path: { job_id }, signal });
   receipt(data?.job, job_id);
   if (!count(data.bytes) || !count(data.total_bytes) || !text(data.target) || typeof data.retryable !== 'boolean'
+    || (data.bytes_per_second != null && !count(data.bytes_per_second))
     || (data.completed !== undefined && typeof data.completed !== 'boolean')
     || (data.notified !== undefined && typeof data.notified !== 'boolean')
     || !Array.isArray(data.failed) || !data.failed.every(text)) throw new HttpError('invalid');

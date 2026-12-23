@@ -97,14 +97,21 @@ export function UploadDialog(props: { locale: Locale; selection: UploadSource; c
           </Show>
         }>
           {data => <>
+            <Show when={data().files} fallback={<p role="status">{t().empty}</p>}>
+              <div class="log-send__brief" role="status">
+                <strong class="log-send__summary">{logs().segments(data().segments.length)} · {total(data().files, data().bytes)}</strong>
+                <Show when={data().counts}>{counts =>
+                  <div class="log-send__counts cw-supporting-text">
+                    <For each={t().breakdown(counts())}>{item => <span>{item}</span>}</For>
+                  </div>
+                }</Show>
+              </div>
+            </Show>
             <div class="log-send__server">
               <span class="log-send__legend">{t().server}</span>
               <bdi dir="ltr">{data().target}</bdi>
             </div>
-            <Show when={data().files} fallback={<p role="status">{t().empty}</p>}>
-              <strong class="log-send__summary" role="status">
-                {logs().segments(data().segments.length)} · {total(data().files, data().bytes)}
-              </strong>
+            <Show when={data().files}>
               <Show when={data().segments.length < data().requested}>
                 <p class="cw-supporting-text">{t().available(data().segments.length, data().requested)}</p>
               </Show>

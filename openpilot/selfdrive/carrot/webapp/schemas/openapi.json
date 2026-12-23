@@ -11315,6 +11315,15 @@
             "format": "int64",
             "minimum": 0
           },
+          "bytes_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Recent payload throughput, available only while the transfer is running.",
+            "minimum": 0
+          },
           "completed": {
             "type": [
               "boolean",
@@ -11350,6 +11359,30 @@
         },
         "additionalProperties": false
       },
+      "UploadFileCounts": {
+        "type": "object",
+        "description": "Files actually selected, excluding ineligible segments.",
+        "required": [
+          "qcamera",
+          "rlog",
+          "other"
+        ],
+        "properties": {
+          "other": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "qcamera": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rlog": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "UploadPreference": {
         "type": "object",
         "required": [
@@ -11368,9 +11401,13 @@
         "required": [
           "stamp",
           "target",
-          "segments"
+          "segments",
+          "file_counts"
         ],
         "properties": {
+          "file_counts": {
+            "$ref": "#/components/schemas/UploadFileCounts"
+          },
           "segments": {
             "type": "array",
             "items": {

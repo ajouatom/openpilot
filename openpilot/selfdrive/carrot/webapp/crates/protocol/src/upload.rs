@@ -55,6 +55,16 @@ pub struct UploadSegmentInfo {
     pub bytes: u64,
 }
 
+/// Files actually selected, excluding ineligible segments.
+#[derive(Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UploadFileCounts {
+    pub qcamera: usize,
+    pub rlog: usize,
+    pub other: usize,
+}
+
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
@@ -62,6 +72,7 @@ pub struct UploadPreview {
     pub stamp: String,
     pub target: String,
     pub segments: Vec<UploadSegmentInfo>,
+    pub file_counts: UploadFileCounts,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -88,6 +99,9 @@ pub struct UploadDetails {
     pub target: String,
     pub bytes: u64,
     pub total_bytes: u64,
+    /// Recent payload throughput, available only while the transfer is running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_per_second: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

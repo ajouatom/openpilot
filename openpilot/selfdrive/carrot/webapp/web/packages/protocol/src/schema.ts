@@ -3341,6 +3341,11 @@ export interface components {
         UploadDetails: {
             /** Format: int64 */
             bytes: number;
+            /**
+             * Format: int64
+             * @description Recent payload throughput, available only while the transfer is running.
+             */
+            bytes_per_second?: number | null;
             completed?: boolean | null;
             failed: string[];
             job: components["schemas"]["Job"];
@@ -3350,11 +3355,18 @@ export interface components {
             /** Format: int64 */
             total_bytes: number;
         };
+        /** @description Files actually selected, excluding ineligible segments. */
+        UploadFileCounts: {
+            other: number;
+            qcamera: number;
+            rlog: number;
+        };
         UploadPreference: {
             /** @description A nonblank or malformed override exists under either stored key. */
             stored: boolean;
         };
         UploadPreview: {
+            file_counts: components["schemas"]["UploadFileCounts"];
             segments: components["schemas"]["UploadSegmentInfo"][];
             stamp: string;
             target: string;

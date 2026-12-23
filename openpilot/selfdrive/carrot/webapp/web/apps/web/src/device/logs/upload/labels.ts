@@ -1,3 +1,4 @@
+import type { UploadPreview } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 
 const ko = {
@@ -6,6 +7,9 @@ const ko = {
   standard: '기본 파일', standardHint: '전체 로그(rlog)와 저장된 저용량 영상(qcamera)',
   all: '모든 파일', allHint: '운전자 영상이 있으면 함께 전송됩니다.',
   available: (n: number, total: number) => `${total}개 구간 중 ${n}개만 전송할 수 있습니다.`,
+  breakdown: ({ qcamera, rlog, other }: UploadPreview['file_counts']) =>
+    [`저용량 영상 ${qcamera}개`, `전체 로그 ${rlog}개`, `기타 ${other}개`],
+  rate: (size: string) => `${size}/초`,
   empty: '전송할 파일이 없습니다.', error: '업로드 서버와 전송할 파일을 확인하지 못했습니다.',
   changed: '전송 대상이나 파일이 변경되었습니다. 목록을 다시 확인하세요.',
   unknown: '전송 접수 여부를 확인하지 못했습니다. 다시 보내기 전에 알림에서 전송 기록을 확인하세요.',
@@ -25,6 +29,12 @@ const en: Labels = {
   standard: 'Default files', standardHint: 'Full log (rlog) and low-resolution video (qcamera) if available',
   all: 'All files', allHint: 'Includes driver camera footage when available.',
   available: (n, total) => `Only ${n} of ${total} segments can be sent.`,
+  breakdown: ({ qcamera, rlog, other }) => [
+    qcamera === 1 ? '1 low-res video' : `${qcamera} low-res videos`,
+    rlog === 1 ? '1 full log' : `${rlog} full logs`,
+    other === 1 ? '1 other file' : `${other} other files`,
+  ],
+  rate: size => `${size}/s`,
   empty: 'No files to send.', error: 'Could not check the upload server or files.',
   changed: 'The destination or files changed. Check the list again.',
   unknown: 'Could not confirm the transfer request. Check Notifications before sending again.',
@@ -42,6 +52,8 @@ const zh: Labels = {
   standard: '默认文件', standardHint: '完整日志（rlog）及已保存的低分辨率视频（qcamera）',
   all: '全部文件', allHint: '如有驾驶员视频，也将一并发送。',
   available: (n, total) => `${total} 个片段中仅可发送 ${n} 个。`,
+  breakdown: ({ qcamera, rlog, other }) => [`低分辨率视频 ${qcamera}`, `完整日志 ${rlog}`, `其他 ${other}`],
+  rate: size => `${size}/秒`,
   empty: '没有可发送的文件。', error: '无法确认上传服务器或待发送文件。',
   changed: '目标服务器或文件已变更，请重新确认列表。',
   unknown: '无法确认是否已受理传输请求。再次发送前请先在通知中查看传输记录。',

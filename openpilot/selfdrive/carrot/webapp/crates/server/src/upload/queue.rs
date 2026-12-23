@@ -13,8 +13,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+mod rate;
 
 #[derive(Clone)]
 pub(super) struct Batch {
@@ -27,7 +29,7 @@ pub(super) struct Batch {
 
 #[derive(Default)]
 struct Progress {
-    bytes: u64,
+    transfer: rate::Transfer,
     // Outcomes are appended in submission order. Missing entries were not attempted.
     confirmed: Vec<bool>,
     completed: Option<bool>,
@@ -199,8 +201,12 @@ impl Queue {
             retryable: !job.status.is_active()
                 && job.succeeded < job.total
                 && progress.retry_key.is_none(),
+            bytes_per_second: match job.status {
+                JobStatus::Running => progress.transfer.bytes_per_second(Instant::now()),
+                _ => None,
+            },
             job,
-            bytes: progress.bytes,
+            bytes: progress.transfer.bytes(),
             total_bytes: attempt.total_bytes,
             failed,
             completed: progress.completed,
@@ -345,7 +351,7 @@ impl Attempt {
                 }
                 *sent = base + bytes.min(file.size);
                 if let Ok(mut progress) = self.progress.lock() {
-                    progress.bytes = *sent;
+                    progress.transfer.record(Instant::now(), *sent);
                 }
                 true
             });

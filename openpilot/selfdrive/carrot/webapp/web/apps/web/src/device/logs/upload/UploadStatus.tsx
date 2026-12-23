@@ -92,12 +92,19 @@ export function UploadStatus(props: { id: string; locale: Locale; canCancel: boo
       }>
         {data => {
           const job = () => data().job;
+          const rate = () => {
+            const value = data().bytes_per_second;
+            return job().status === 'running' && value != null ? t().rate(fileSize(value, props.locale)) : undefined;
+          };
           return <>
             <bdi dir="ltr">{data().target}</bdi>
             <strong role="status">{notices().status[job().status]}</strong>
             <span>{notices().results(job().succeeded, job().failed, job().total)}</span>
             <ProgressBar value={data().bytes} max={data().total_bytes} ariaLabel={t().progress} />
-            <span class="cw-supporting-text">{fileSize(data().bytes, props.locale)} / {fileSize(data().total_bytes, props.locale)}</span>
+            <div class="log-job__line cw-supporting-text">
+              <span>{fileSize(data().bytes, props.locale)} / {fileSize(data().total_bytes, props.locale)}</span>
+              <Show when={rate()}>{speed => <bdi dir="ltr">{speed()}</bdi>}</Show>
+            </div>
             <Show when={data().completed !== undefined}>
               <p data-completed={String(data().completed)}>{data().completed ? t().complete : t().incomplete}</p>
             </Show>
