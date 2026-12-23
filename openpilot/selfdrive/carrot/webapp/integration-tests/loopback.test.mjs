@@ -62,7 +62,7 @@ async function exercise(cwd, port, signal) {
     const { protocol_version, server_build_id, supported_features } = await meta.json();
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
-    // Standalone preflight has no device storage configured.
+    // Standalone preflight has no device storage or assistant relay configured.
     const detached = ['read_dashcam_routes', 'read_dashcam_segments', 'read_dashcam_recent', 'mark_dashcam_recent',
       'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
       'read_screen_recordings', 'read_screen_recording_info', 'screen_recording_thumbnail',
@@ -71,6 +71,7 @@ async function exercise(cwd, port, signal) {
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload',
       'obd_status', 'watch_obd_ecu', 'request_obd_read',
       'bluetooth_status', 'change_bluetooth', 'terminal_status', 'terminal_stream', 'support_stream',
+      'assistant_connection', 'assistant_proof', 'assistant_move',
       'read_upload_target', 'update_upload_target', 'test_upload_target',
       'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
       'read_sound_config', 'read_sound_asset', 'request_recording',
