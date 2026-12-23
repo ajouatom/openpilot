@@ -38,6 +38,8 @@ pub enum Video<'a> {
     Behind,
     /// 메모리에 있는 영상
     Memory(Nv12<'a>),
+    /// 새 영상이 없어 지난번에 올린 메모리 영상을 다시 쓴다
+    Repeat,
     /// dmabuf 를 그대로 묶은 `GL_TEXTURE_EXTERNAL_OES` 텍스처
     External(glow::Texture),
 }

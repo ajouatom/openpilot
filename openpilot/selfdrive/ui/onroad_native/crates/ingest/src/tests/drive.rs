@@ -1,0 +1,186 @@
+use model::{AlertSize, AlertStatus, ControlState, DrivingMode, ObdProfile, SpeedOverrideKind};
+
+use super::{Bench, FRAME_NS, encode};
+use crate::car_capnp::car_control::h_u_d_control::VisualAlert;
+use crate::log_capnp::LongitudinalPersonality;
+use crate::log_capnp::selfdrive_state as ss;
+use crate::{DecodeError, Service};
+
+fn selfdrive(bench: &mut Bench, state: ss::OpenpilotState, enabled: bool) {
+    bench.send(Service::SelfdriveState, |e| {
+        let mut m = e.init_selfdrive_state();
+        m.set_state(state);
+        m.set_enabled(enabled);
+        m.set_personality(LongitudinalPersonality::Relaxed);
+    });
+}
+
+#[test]
+fn starts_only_with_ignition() {
+    let mut bench = Bench::new();
+    bench.send(Service::DeviceState, |e| e.init_device_state().set_started(true));
+    assert!(!bench.next().drive.started);
+    bench.start();
+    let drive = &bench.next().drive;
+    assert!(drive.started && drive.ignition && !drive.engaged);
+}
+
+#[test]
+fn control_state_follows_selfdrive() {
+    let mut bench = Bench::driving();
+    for (state, enabled, shown) in [
+        (ss::OpenpilotState::Disabled, false, ControlState::Disengaged),
+        (ss::OpenpilotState::PreEnabled, true, ControlState::Override),
+        (ss::OpenpilotState::Enabled, true, ControlState::Engaged),
+        (ss::OpenpilotState::Overriding, true, ControlState::Override),
+        (ss::OpenpilotState::SoftDisabling, true, ControlState::Engaged),
+    ] {
+        selfdrive(&mut bench, state, enabled);
+        let snapshot = bench.next();
+        assert_eq!(snapshot.drive.state, shown);
+        assert_eq!(snapshot.drive.engaged, enabled);
+        assert_eq!(snapshot.car.gap, Some(3));
+    }
+}
+
+#[test]
+fn old_drive_values_do_not_return() {
+    let mut bench = Bench::driving();
+    assert_eq!(bench.next().car.set_speed_kph, Some(80.0));
+    bench.send(Service::DeviceState, |e| e.init_device_state().set_started(false));
+    bench.next();
+    bench.start();
+    let car = &bench.next().car;
+    assert_eq!((car.set_speed_kph, car.speed_kph), (None, 0.0));
+}
+
+#[test]
+fn cluster_speed_wins_once_seen() {
+    let mut bench = Bench::driving();
+    assert_eq!(bench.next().car.speed_kph, 72.0);
+    bench.car_state(|mut m| m.set_v_ego_cluster(10.0));
+    assert_eq!(bench.next().car.speed_kph, 36.0);
+    bench.car_state(|_| {});
+    assert_eq!(bench.next().car.speed_kph, 0.0);
+}
+
+#[test]
+fn set_speed_falls_back_and_hides_na() {
+    let mut bench = Bench::driving();
+    bench.car_state(|mut m| m.set_v_cruise_cluster(0.0));
+    bench.send(Service::ControlsState, |e| e.init_controls_state().init_deprecated().set_v_cruise(65.0));
+    assert_eq!(bench.next().car.set_speed_kph, Some(65.0));
+    for hidden in [255.0, -1.0] {
+        bench.car_state(|mut m| m.set_v_cruise_cluster(hidden));
+        assert_eq!(bench.next().car.set_speed_kph, None);
+    }
+}
+
+#[test]
+fn gear_shows_the_step_when_the_car_tells() {
+    let mut bench = Bench::driving();
+    assert_eq!(bench.next().car.gear.as_str(), "D");
+    bench.car_state(|mut m| m.set_gear_step(6));
+    assert_eq!(bench.next().car.gear.as_str(), "6");
+}
+
+#[test]
+fn speed_override_prefers_eco_over_slowdown() {
+    let mut bench = Bench::driving();
+    bench.send(Service::CarrotMan, |e| {
+        let mut m = e.init_carrot_man();
+        m.set_desired_speed(50);
+        m.set_desired_source("hda_curve");
+    });
+    let shown = bench.next().navigation.speed_override.clone().unwrap();
+    assert_eq!((shown.label.as_str(), shown.speed_kph), ("curve", Some(50.0)));
+    assert_eq!(shown.kind, SpeedOverrideKind::VehicleNavi);
+
+    bench.send(Service::LongitudinalPlan, |e| {
+        let mut m = e.init_longitudinal_plan();
+        m.set_cruise_target(84.0);
+        m.set_my_driving_mode(4);
+    });
+    let snapshot = bench.next();
+    let shown = snapshot.navigation.speed_override.as_ref().unwrap();
+    assert_eq!((shown.label.as_str(), shown.kind), ("eco", SpeedOverrideKind::Eco));
+    assert_eq!(snapshot.car.driving_mode, DrivingMode::High);
+
+    bench.car_state(|mut m| m.set_v_cruise_cluster(255.0));
+    assert_eq!(bench.next().navigation.speed_override, None);
+}
+
+#[test]
+fn alert_carries_text_and_grade() {
+    let mut bench = Bench::driving();
+    bench.send(Service::SelfdriveState, |e| {
+        let mut m = e.init_selfdrive_state();
+        m.set_alert_size(ss::AlertSize::Mid);
+        m.set_alert_status(ss::AlertStatus::UserPrompt);
+        m.set_alert_text2("둘째 줄만");
+        m.set_alert_type("steerSaturated/warning");
+        m.set_alert_hud_visual(VisualAlert::SteerRequired);
+    });
+    let alert = bench.next().drive.alert.clone().unwrap();
+    assert_eq!((alert.text1.as_str(), alert.text2.as_str()), ("둘째 줄만", ""));
+    assert_eq!((alert.size, alert.status), (AlertSize::Mid, AlertStatus::UserPrompt));
+    assert_eq!(alert.kind, "steerSaturated/warning");
+    assert!(alert.steer_required);
+    selfdrive(&mut bench, ss::OpenpilotState::Enabled, true);
+    assert_eq!(bench.next().drive.alert, None);
+}
+
+#[test]
+fn silence_asks_the_driver_to_take_over() {
+    let mut bench = Bench::driving();
+    assert_eq!(bench.after(4_000_000_000).drive.alert, None);
+    let pending = bench.after(2_000_000_000).drive.alert.clone().unwrap();
+    assert_eq!((pending.size, pending.status), (AlertSize::Mid, AlertStatus::Normal));
+
+    selfdrive(&mut bench, ss::OpenpilotState::Enabled, true);
+    assert_eq!(bench.next().drive.alert, None);
+    let urgent = bench.after(5_100_000_000).drive.alert.clone().unwrap();
+    assert_eq!((urgent.size, urgent.status), (AlertSize::Full, AlertStatus::Critical));
+    let dead = bench.after(10_000_000_000).drive.alert.clone().unwrap();
+    assert_ne!(dead.text1, urgent.text1);
+}
+
+#[test]
+fn obd_values_need_a_paired_electric_car() {
+    let mut bench = Bench::driving();
+    let read = |bench: &mut Bench| {
+        let now = bench.now_ns;
+        bench.send(Service::ObdData, |e| {
+            let mut m = e.init_obd_data();
+            m.set_profile("ev");
+            m.set_pack_voltage(700.0);
+            m.set_pack_power(f32::NAN);
+            m.set_tires_mono_time(now);
+            let mut tires = m.init_tires(4);
+            tires.reborrow().get(0).set_pressure_psi(36.0);
+            tires.get(1).set_temperature_c(f32::NAN);
+        });
+    };
+    read(&mut bench);
+    assert_eq!(bench.next().car.obd, None);
+    bench.builder.inputs_mut().files.settings.obd_paired = true;
+    let obd = bench.next().car.obd.clone().unwrap();
+    assert_eq!((obd.profile, obd.pack_voltage, obd.pack_power_kw), (ObdProfile::Electric, Some(700.0), None));
+    assert_eq!((obd.tires[0].pressure_psi, obd.tires[1].temperature_c), (Some(36.0), None));
+
+    let quiet = bench.after(29_000_000_000).car.obd.clone().unwrap();
+    assert_eq!((quiet.profile, quiet.tires[0].pressure_psi), (ObdProfile::Other, Some(36.0)));
+    assert_eq!(bench.after(2_000_000_000).car.obd.clone().unwrap().tires[0].pressure_psi, None);
+}
+
+#[test]
+fn rejects_the_wrong_message() {
+    let mut bench = Bench::new();
+    let bytes = encode(FRAME_NS, true, |e| {
+        e.init_car_state();
+    });
+    let wrong = bench.builder.apply(Service::ModelV2, &bytes, FRAME_NS);
+    assert!(matches!(wrong, Err(DecodeError::WrongService)));
+    let cut = bench.builder.apply(Service::CarState, &bytes[..bytes.len() / 2], FRAME_NS);
+    assert!(matches!(cut, Err(DecodeError::Malformed(_))));
+}

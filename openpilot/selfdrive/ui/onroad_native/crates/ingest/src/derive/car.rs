@@ -1,0 +1,125 @@
+use core::fmt::Write;
+
+use arrayvec::ArrayString;
+use model::{Car, ControlState, Drive, DrivingMode, Lateral, Plan, Sides, TirePressure};
+
+use super::Frame;
+use crate::decode::{CarState, Gear};
+use crate::service::Service as S;
+
+const KPH: f32 = 3.6;
+/// 이 값부터는 설정속도가 없다는 뜻이다.
+const SET_SPEED_NA: f32 = 255.0;
+
+/// `ui_state.py` `_update_state` · `_update_status`
+pub(crate) fn drive(out: &mut Drive, frame: &Frame) {
+    let (msg, started) = (frame.msg, frame.session.started);
+    out.started = started;
+    out.ignition = msg.ignition.on;
+    out.engaged = started && msg.selfdrive.enabled;
+    out.state = if started { frame.session.state } else { ControlState::Disengaged };
+    out.engageable = msg.selfdrive.engageable;
+    out.experimental_mode = msg.selfdrive.experimental_mode;
+    out.lat_active = msg.control.lat_active;
+    out.long_active = msg.control.long_active;
+    out.x_state = msg.plan.x_state;
+}
+
+/// `onroad/hud_renderer.py` `_update_state` · `_get_gear_text` · `_draw_tpms`
+pub(crate) fn update(out: &mut Car, frame: &Frame) {
+    let (car, plan) = (&frame.msg.car, &frame.msg.plan);
+    let heard = frame.this_drive(S::CarState);
+    out.speed_kph = if heard { shown_speed(car, frame.session.cluster_speed) } else { 0.0 };
+    out.set_speed_kph = set_speed(frame);
+    out.v_ego_mps = car.v_ego;
+    out.gear = gear_text(car.gear, car.gear_step);
+    out.steering_angle_deg = car.steering_angle_deg;
+    out.steering_pressed = car.steering_pressed;
+    out.blinker = car.blinker;
+    out.brake_lights = car.brake_lights;
+    out.brake_hold = car.brake_hold;
+    out.soft_hold = car.soft_hold;
+    out.carrot_cruise = car.carrot_cruise;
+    out.driving_mode = driving_mode(plan.driving_mode);
+    // selfdrived 가 설정(LongitudinalPersonality)을 그대로 실어 보내므로 파일을 따로 읽지 않는다.
+    out.gap = frame.link.seen(S::SelfdriveState).then(|| frame.msg.selfdrive.personality as u8 + 1);
+    out.tires = tires(car.tires).filter(|_| frame.link.seen(S::CarState));
+}
+
+fn shown_speed(car: &CarState, cluster: bool) -> f32 {
+    let speed = if cluster { car.v_ego_cluster } else { car.v_ego };
+    (speed * KPH).max(0.0)
+}
+
+/// `onroad/hud_renderer.py` `_update_state`. 켜 둔 설정속도가 없으면 없다.
+pub(super) fn set_speed(frame: &Frame) -> Option<f32> {
+    let cluster = frame.msg.car.v_cruise_cluster;
+    let speed = if cluster == 0.0 { frame.msg.controls.v_cruise } else { cluster };
+    let known = speed > 0.0 && speed < SET_SPEED_NA;
+    (known && frame.this_drive(S::CarState)).then_some(speed)
+}
+
+fn gear_text(gear: Gear, step: i16) -> ArrayString<4> {
+    let letter = match gear {
+        Gear::Drive => "D",
+        Gear::Park => "P",
+        Gear::Reverse => "R",
+        Gear::Neutral => "N",
+        Gear::Sport => "S",
+        Gear::Low => "L",
+        Gear::Brake => "B",
+        Gear::Eco => "E",
+        Gear::Unknown => "U",
+        Gear::Manual => "M",
+    };
+    let mut text = ArrayString::new();
+    // 단수는 한두 자리라 네 칸을 넘지 않는다. 넘으면 비워 둔다.
+    let _ = match gear {
+        Gear::Drive if step > 0 => write!(text, "{step}"),
+        _ => write!(text, "{letter}"),
+    };
+    text
+}
+
+/// `onroad/hud_renderer.py` `_get_driving_mode_text`
+const fn driving_mode(raw: i32) -> DrivingMode {
+    match raw {
+        1 => DrivingMode::Eco,
+        2 => DrivingMode::Safe,
+        4 => DrivingMode::High,
+        _ => DrivingMode::Normal,
+    }
+}
+
+fn tires(raw: [f32; 4]) -> Option<TirePressure> {
+    let [front_left, front_right, rear_left, rear_right] = raw;
+    raw.iter().all(|v| v.is_finite()).then_some(TirePressure {
+        front: Sides::new(front_left, front_right),
+        rear: Sides::new(rear_left, rear_right),
+    })
+}
+
+/// `mici/onroad/torque_bar.py` · `mici/onroad/confidence_ball.py` 가 읽는 값
+pub(crate) fn lateral(frame: &Frame) -> Lateral {
+    let (msg, link) = (frame.msg, frame.link);
+    let controls = link.seen(S::ControlsState).then_some(&msg.controls);
+    Lateral {
+        angle_control: msg.controls.angle_control,
+        torque: msg.output.torque,
+        curvature: controls.map(|c| c.curvature),
+        desired_curvature: controls.map(|c| c.desired_curvature),
+        roll: msg.live_parameters.roll,
+        steer_ratio: link.seen(S::LiveParameters).then_some(msg.live_parameters.steer_ratio),
+        brake_disengage: msg.model.brake_disengage,
+        steer_override: msg.model.steer_override,
+    }
+}
+
+/// `onroad/model_renderer.py` `_update_path_end_carrot`
+pub(crate) fn plan(frame: &Frame) -> Plan {
+    let plan = &frame.msg.plan;
+    Plan {
+        follow_distance: (plan.desired_distance > 0.0).then_some(plan.desired_distance),
+        traffic_state: plan.traffic_state,
+    }
+}

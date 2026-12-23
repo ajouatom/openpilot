@@ -1,0 +1,163 @@
+use arrayvec::ArrayVec;
+use model::{Calibration, Lead, Line, RadarTarget, Road};
+
+use super::Frame;
+use crate::decode::{LeadCar, ParallaxScene, TrackPoint};
+use crate::service::Service as S;
+
+/// 차선을 따로 그려 주는 패럴랙스 모델. `onroad/model_renderer.py`의 목록과 같다.
+const PARALLAX_HEADS: [&str; 6] = ["V4.0.7", "V4.1.0", "V4.1.1", "V4.1.2", "V4.2.0", "V4.2.1"];
+
+/// 화면용 레이더 점을 쓰는 표시 단계.
+const DISPLAY_POINTS_LEVEL: i32 = 3;
+const DISPLAY_MAX_AGE: f64 = 0.2;
+const DISPLAY_MAX_POINTS: u32 = 20;
+/// 레이더 신호가 나타낼 수 있는 끝. 이 밖은 깨진 값이다. `radar_display.py`
+const DISPLAY_MAX_DISTANCE: f32 = (4095.0 - 160.0) / 16.0;
+const DISPLAY_MAX_LATERAL: f32 = 2048.0 * 0.015;
+const TRACK_ID_LIMIT: u64 = 1 << 31;
+
+/// `onroad/model_renderer.py` `_render` · `_update_raw_points` · `_update_path_carrot`
+pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
+    let (msg, link) = (frame.msg, frame.link);
+    let ready = frame.this_drive(S::LiveCalibration)
+        && frame.this_drive(S::ModelV2)
+        && link.valid(S::ModelV2)
+        && link.valid(S::CarState);
+    out.lane_kinds = if link.seen(S::CarState) { msg.car.lane_kinds } else { [-1; 2] };
+    out.lane_mode = msg.controls.active_lane_line;
+    if !ready {
+        clear_lines(out);
+        return;
+    }
+    let use_lane_path = out.lane_mode && link.valid(S::LateralPlan);
+    out.path.clone_from(if use_lane_path { &msg.lateral_plan.path } else { &msg.model.path });
+    out.lanes.clone_from(&msg.model.lanes);
+    out.edges.clone_from(&msg.model.edges);
+    out.lane_probs = core::array::from_fn(|i| msg.model.lane_probs.get(i).copied().unwrap_or(0.0));
+    out.edge_stds = core::array::from_fn(|i| msg.model.edge_stds.get(i).copied().unwrap_or(1.0));
+    if PARALLAX_HEADS.contains(&msg.model.parallax_head.as_str()) {
+        apply_scene(out, &msg.model.scene);
+    }
+}
+
+fn clear_lines(out: &mut Road) {
+    out.path.clear();
+    out.lanes.iter_mut().chain(&mut out.edges).for_each(Line::clear);
+}
+
+/// `parallax_scene.py` `apply_scene`. 앞뒤 자리와 높이는 두고 좌우만 바꾼다.
+fn apply_scene(out: &mut Road, scene: &ParallaxScene) {
+    let complete = scene.x.is_full()
+        && scene.y.is_full()
+        && scene.lane_probs.is_full()
+        && scene.edge_stds.is_full()
+        && scene.x.is_sorted_by(|a, b| a < b);
+    let mut values = scene.x.iter().chain(&scene.y).chain(&scene.lane_probs).chain(&scene.edge_stds);
+    let has_lines = out.lanes.iter().chain(&out.edges).all(|line| !line.is_empty());
+    if !complete || !has_lines || !values.all(|v| v.is_finite()) {
+        return;
+    }
+    for (line, lateral) in out.lanes.iter_mut().chain(&mut out.edges).zip(scene.y.chunks_exact(5)) {
+        for point in line.iter_mut() {
+            if let Some(y) = interpolate(point.x, &scene.x, lateral) {
+                point.y = y;
+            }
+        }
+    }
+    for (probability, seen) in out.lane_probs.iter_mut().zip(&scene.lane_probs) {
+        *probability = *seen;
+    }
+    out.edge_stds = [scene.edge_stds[0], scene.edge_stds[5]];
+}
+
+/// 범위 밖이면 없다.
+fn interpolate(at: f32, x: &[f32], y: &[f32]) -> Option<f32> {
+    let segment = x.windows(2).position(|pair| (pair[0]..=pair[1]).contains(&at))?;
+    let share = (at - x[segment]) / (x[segment + 1] - x[segment]);
+    Some(y[segment] + (y[segment + 1] - y[segment]) * share)
+}
+
+/// `onroad/augmented_road_view.py` `_update_calibration`. 보정이 끝난 값만 받아들이고 마지막 것을 지킨다.
+pub(crate) fn calibration(out: &mut Calibration, frame: &Frame) {
+    let live = &frame.msg.calibration;
+    let usable = frame.link.updated(S::LiveCalibration) && frame.link.valid(S::LiveCalibration);
+    if !usable || !live.calibrated || live.rpy.is_none() {
+        return;
+    }
+    out.rpy = live.rpy;
+    out.wide_from_device = live.wide_from_device.or(out.wide_from_device);
+}
+
+/// `onroad/model_renderer.py` `_update_leads`
+pub(crate) fn leads(frame: &Frame) -> (Option<Lead>, Option<Lead>) {
+    if !frame.link.valid(S::RadarState) {
+        return (None, None);
+    }
+    let lead = |car: &LeadCar| {
+        car.present.then_some(Lead {
+            distance: car.distance,
+            lateral: car.lateral,
+            relative_speed: Some(car.relative_speed),
+            speed: Some(car.speed),
+            radar: car.radar,
+        })
+    };
+    (lead(&frame.msg.radar.lead_one), lead(&frame.msg.radar.lead_two))
+}
+
+/// `onroad/model_renderer.py` `_draw_radar_info`. 표시 단계가 0 이면 셈하지 않는다.
+pub(crate) fn radar_targets(out: &mut ArrayVec<RadarTarget, 48>, frame: &Frame) {
+    let level = frame.inputs.files.settings.show_radar_info;
+    out.clear();
+    if level <= 0 || !frame.link.valid(S::RadarState) || !frame.link.valid(S::ModelV2) {
+        return;
+    }
+    if level >= DISPLAY_POINTS_LEVEL && frame.msg.tracks.has_display_points {
+        display_points(out, frame);
+        return;
+    }
+    out.extend(frame.msg.radar.around.iter().map(|car| RadarTarget {
+        distance: car.distance,
+        lateral: car.lateral,
+        speed: car.speed,
+        lateral_speed: car.lateral_speed,
+    }));
+}
+
+/// `radar_display.py` `select_radar_display_points`. 하나라도 이상하면 전부 비운다.
+fn display_points(out: &mut ArrayVec<RadarTarget, 48>, frame: &Frame) {
+    let (tracks, link) = (&frame.msg.tracks, frame.link);
+    let young = |age: f64| (0.0..=DISPLAY_MAX_AGE).contains(&age);
+    let trusted = link.healthy(S::LiveTracks)
+        && frame.this_drive(S::LiveTracks)
+        && young(link.received_age(S::LiveTracks))
+        && young(link.logged_age(S::LiveTracks))
+        && !tracks.error
+        && tracks.count <= DISPLAY_MAX_POINTS;
+    if !trusted {
+        return;
+    }
+    for (i, point) in tracks.points.iter().enumerate().filter(|(_, point)| believable(point)) {
+        let repeated = tracks.points[..i].iter().any(|other| other.id == point.id && believable(other));
+        if repeated || point.id >= TRACK_ID_LIMIT {
+            out.clear();
+            return;
+        }
+        out.push(RadarTarget {
+            distance: point.distance,
+            lateral: point.lateral,
+            speed: point.speed,
+            lateral_speed: point.lateral_speed,
+        });
+    }
+}
+
+fn believable(point: &TrackPoint) -> bool {
+    point.measured_front
+        && point.distance > 0.0
+        && point.distance <= DISPLAY_MAX_DISTANCE
+        && point.lateral.abs() <= DISPLAY_MAX_LATERAL
+        && point.speed.is_finite()
+        && point.lateral_speed.is_finite()
+}

@@ -15,7 +15,14 @@ const MEMORY: &str = "#version 300 es\n";
 pub(super) struct CameraPass {
     memory: Program,
     external: Option<Program>,
-    planes: Option<[Texture; 2]>,
+    planes: Option<Planes>,
+}
+
+/// 올려 둔 밝기와 색.
+struct Planes {
+    textures: [Texture; 2],
+    /// 줄 끝의 빈칸을 뺀 폭의 비율
+    used: f32,
 }
 
 impl CameraPass {
@@ -32,13 +39,17 @@ impl CameraPass {
     ) -> Result<(), GlesError> {
         let program = match video {
             Video::None | Video::Behind => return Ok(()),
-            Video::Memory(frame) => {
-                self.upload(gl, frame)?;
+            Video::Memory(_) | Video::Repeat => {
+                if let Video::Memory(frame) = video {
+                    self.upload(gl, frame)?;
+                }
+                let Some(Planes { textures: [luma, chroma], used }) = &self.planes else { return Ok(()) };
+                luma.bind(gl, 0);
+                chroma.bind(gl, 1);
                 let program = &self.memory;
                 program.use_on(gl);
-                let stride = frame.stride as f32;
-                let used = frame.width as f32 / stride;
-                program.vec2(gl, "u_used", [used, used]);
+                let stride = luma.size()[0] as f32;
+                program.vec2(gl, "u_used", [*used, *used]);
                 program.vec2(gl, "u_last", [used - 0.5 / stride, used - 1.0 / stride]);
                 program
             }
@@ -70,23 +81,23 @@ impl CameraPass {
     fn upload(&mut self, gl: &glow::Context, frame: Nv12<'_>) -> Result<(), GlesError> {
         let (width, height) = (frame.stride as u32, frame.height as u32);
         let half = [width / 2, height / 2];
-        if self.planes.as_ref().is_none_or(|[y, _]| y.size() != [width, height]) {
-            for old in self.planes.take().into_iter().flatten() {
+        if self.planes.as_ref().is_none_or(|planes| planes.textures[0].size() != [width, height]) {
+            for old in self.planes.take().into_iter().flat_map(|planes| planes.textures) {
                 old.delete(gl);
             }
-            self.planes = Some([
+            let textures = [
                 Texture::new(gl, glow::R8, width, height, glow::LINEAR)?,
                 Texture::new(gl, glow::RG8, half[0], half[1], glow::LINEAR)?,
-            ]);
+            ];
+            self.planes = Some(Planes { textures, used: 1.0 });
         }
         let too_short = || GlesError("영상이 크기보다 짧다".into());
         let luma = frame.y.get(..(width * height) as usize).ok_or_else(too_short)?;
         let chroma = frame.uv.get(..(half[0] * half[1] * 2) as usize).ok_or_else(too_short)?;
-        if let Some([y, uv]) = &self.planes {
+        if let Some(Planes { textures: [y, uv], used }) = &mut self.planes {
             y.write(gl, [0, 0, width, height], luma);
             uv.write(gl, [0, 0, half[0], half[1]], chroma);
-            y.bind(gl, 0);
-            uv.bind(gl, 1);
+            *used = frame.width as f32 / width as f32;
         }
         Ok(())
     }
@@ -95,7 +106,7 @@ impl CameraPass {
         for program in [&self.memory].into_iter().chain(&self.external) {
             program.delete(gl);
         }
-        for texture in self.planes.iter().flatten() {
+        for texture in self.planes.iter().flat_map(|planes| &planes.textures) {
             texture.delete(gl);
         }
     }

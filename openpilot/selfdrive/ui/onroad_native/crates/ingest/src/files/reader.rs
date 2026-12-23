@@ -1,0 +1,267 @@
+use std::env;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use model::Clock;
+use serde_json::Value;
+
+use super::params::on_device;
+use super::signal_light::{self, SignalMemory};
+use super::{Params, compute, indicator, jetlink, read_json, settings};
+use crate::inputs::{FileValues, Inputs, SignalLight};
+
+/// 신호 색은 카메라 한 장마다 바뀐다.
+const TICK: Duration = Duration::from_millis(50);
+const INDICATOR_EVERY: f64 = 0.2;
+const SETTINGS_EVERY: f64 = 0.5;
+const STATUS_MAX_BYTES: u64 = 64 * 1024;
+
+/// 지금 시각. 단조 시계는 다른 프로그램이 파일에 적는 `time.monotonic()`과 같아야 한다.
+#[derive(Clone, Copy, Debug)]
+pub struct Now {
+    pub monotonic_s: f64,
+    pub local: Clock,
+}
+
+#[derive(Clone, Debug)]
+pub struct FilePaths {
+    pub params: Params,
+    /// 살아 있는 상태 파일이 놓이는 메모리 폴더
+    pub memory: PathBuf,
+    /// eGPU 모델을 받아 두는 폴더
+    pub models: PathBuf,
+}
+
+impl FilePaths {
+    /// openpilot 이 쓰는 자리. `modeld/big_model.py` `model_cache_dir`
+    pub fn open() -> Self {
+        let models = match env::var_os("CARROT_BIG_MODEL_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None if on_device() => PathBuf::from("/data/media/0/carrot/models"),
+            None => PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".comma/models"),
+        };
+        Self { params: Params::open(), memory: PathBuf::from("/dev/shm"), models }
+    }
+}
+
+/// 파일을 읽는 스레드. 화면 스레드는 바뀐 값만 받아 간다.
+pub struct FileReader {
+    shared: Arc<Shared>,
+    taken: u64,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    latest: Mutex<FileValues>,
+    version: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl FileReader {
+    pub fn spawn(paths: FilePaths, now: fn() -> Now) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared::default());
+        let writer = Arc::clone(&shared);
+        let thread = thread::Builder::new().name("onroad-files".into()).spawn(move || {
+            let mut sweep = Sweep::new(paths);
+            while !writer.stop.load(Ordering::Relaxed) {
+                if sweep.run(now()) {
+                    writer.publish(&sweep.values);
+                }
+                thread::sleep(TICK);
+            }
+        })?;
+        Ok(Self { shared, taken: 0, thread: Some(thread) })
+    }
+
+    /// 바뀐 것이 있으면 옮긴다. 쓰는 중이면 기다리지 않고 다음 프레임에 받는다.
+    pub fn poll(&mut self, inputs: &mut Inputs) {
+        let version = self.shared.version.load(Ordering::Acquire);
+        if version == self.taken {
+            return;
+        }
+        if let Ok(latest) = self.shared.latest.try_lock() {
+            inputs.files.clone_from(&latest);
+            self.taken = version;
+        }
+    }
+}
+
+impl Shared {
+    fn publish(&self, values: &FileValues) {
+        self.latest.lock().unwrap_or_else(PoisonError::into_inner).clone_from(values);
+        self.version.fetch_add(1, Ordering::Release);
+    }
+}
+
+impl Drop for FileReader {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // 스레드가 죽었어도 화면은 마지막 값으로 끝까지 간다.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// 저마다의 간격으로 파일을 읽는다.
+struct Sweep {
+    paths: FilePaths,
+    values: FileValues,
+    signal: SignalMemory,
+    indicator: Value,
+    indicator_due: f64,
+    settings_due: f64,
+}
+
+impl Sweep {
+    fn new(paths: FilePaths) -> Self {
+        Self {
+            paths,
+            values: FileValues::default(),
+            signal: SignalMemory::default(),
+            indicator: Value::Null,
+            indicator_due: 0.0,
+            settings_due: 0.0,
+        }
+    }
+
+    /// 화면에 알릴 값이 바뀌었으면 참. 첫 번째는 늘 알린다.
+    fn run(&mut self, now: Now) -> bool {
+        let first = self.settings_due == 0.0;
+        let before = self.values.clone();
+        let at = now.monotonic_s;
+        self.values.clock = now.local;
+        if at >= self.settings_due {
+            self.settings_due = at + SETTINGS_EVERY;
+            self.read_settings(at);
+        }
+        if at >= self.indicator_due {
+            self.indicator_due = at + INDICATOR_EVERY;
+            let path = self.paths.memory.join("carrot-indicator-display.json");
+            self.indicator = read_json(&path, indicator::MAX_BYTES).unwrap_or_default();
+        }
+        // 파일이 그대로여도 유효 시간이 지나면 바로 지운다.
+        self.values.indicator = indicator::parse(&self.indicator, at);
+        self.read_signal(at);
+        first || self.values != before
+    }
+
+    fn read_settings(&mut self, at: f64) {
+        let params = &self.paths.params;
+        self.values.settings = settings::read(params);
+        self.values.always_on_monitor = params.flag("AlwaysOnDM");
+        self.values.saved_max_lateral_accel = settings::saved_max_lateral_accel(params);
+        self.values.signal_light.wanted = settings::signal_assist(params);
+        let status = |path: PathBuf| read_json(&path, STATUS_MAX_BYTES).unwrap_or_default();
+        let memory = |name: &str| status(self.paths.memory.join(name));
+        self.values.compute = compute::choose(
+            compute::EgpuFlags::read(params),
+            compute::delivery(&status(self.paths.models.join("status.json"))),
+            jetlink::status(&memory("carrot-jetlink.json"), &memory("carrot-jetlink-model.json"), at),
+            compute::recovery(&memory("carrot-egpu-recovery.json"), at),
+        );
+    }
+
+    fn read_signal(&mut self, at: f64) {
+        if !self.values.signal_light.wanted {
+            self.signal = SignalMemory::default();
+            self.values.signal_light = SignalLight::default();
+            return;
+        }
+        let path = self.paths.memory.join("carrot_signal_display.json");
+        self.values.signal_light = self.signal.update(read_json(&path, signal_light::MAX_BYTES).as_ref(), at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use capnp::message::Builder;
+    use capnp::serialize::write_message_to_words;
+    use model::ComputeState;
+
+    use super::*;
+    use crate::car_capnp::car_params;
+
+    const NOW: Now =
+        Now { monotonic_s: 50.0, local: Clock { hour: 9, minute: 5, month: 1, day: 2, weekday: 3 } };
+
+    /// 시험마다 따로 쓰고 지우는 폴더.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = env::temp_dir().join(format!("onroad-files-{name}-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, name: &str, value: impl AsRef<[u8]>) {
+            fs::write(self.0.join(name), value).unwrap();
+        }
+
+        fn paths(&self) -> FilePaths {
+            let dir = self.0.clone();
+            FilePaths { params: Params::at(&dir), memory: dir.clone(), models: dir }
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_files_mean_defaults() {
+        let folder = Folder::new("empty");
+        let mut sweep = Sweep::new(folder.paths());
+        assert!(sweep.run(NOW));
+        assert_eq!((sweep.values.settings.show_tpms, sweep.values.settings.show_debug_ui), (1, false));
+        assert_eq!((&sweep.values.compute, &sweep.values.indicator), (&None, &None));
+        assert!(!sweep.run(NOW), "바뀐 것이 없으면 알리지 않는다");
+    }
+
+    #[test]
+    fn settings_and_the_saved_car_are_read() {
+        let folder = Folder::new("params");
+        let mut car = Builder::new_default();
+        car.init_root::<car_params::Builder>().set_max_lateral_accel(2.5);
+        folder.write("CarParamsPersistent", write_message_to_words(&car));
+        for (key, value) in [("ShowRadarInfo", "3"), ("ShareData", "1"), ("AlwaysOnDM", "1")] {
+            folder.write(key, value);
+        }
+        for (key, value) in [("ObdBleAddress", "x"), ("UsbGpuPresent", "1"), ("UsbGpuLoading", "1")] {
+            folder.write(key, value);
+        }
+        let mut sweep = Sweep::new(folder.paths());
+        sweep.run(NOW);
+        let values = &sweep.values;
+        assert_eq!((values.settings.show_radar_info, values.saved_max_lateral_accel), (3, Some(2.5)));
+        assert!(values.settings.share_data && values.settings.obd_paired && values.always_on_monitor);
+        assert_eq!(values.compute.as_ref().unwrap().state, ComputeState::Loading);
+    }
+
+    #[test]
+    fn the_thread_hands_values_over() {
+        let folder = Folder::new("thread");
+        folder.write("ShowTpms", "2");
+        let mut reader = FileReader::spawn(folder.paths(), || NOW).unwrap();
+        let mut inputs = Inputs { recording: true, ..Inputs::default() };
+        for _ in 0..100 {
+            reader.poll(&mut inputs);
+            if inputs.files.settings.show_tpms == 2 {
+                break;
+            }
+            thread::sleep(TICK);
+        }
+        assert_eq!(inputs.files.settings.show_tpms, 2);
+        assert_eq!(inputs.files.clock.hour, 9);
+        assert!(inputs.recording, "파일에서 오지 않는 값은 건드리지 않는다");
+    }
+}

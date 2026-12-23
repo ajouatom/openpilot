@@ -1,0 +1,110 @@
+use capnp::{Result, struct_list};
+use model::RoadSensor;
+
+use super::read_three;
+use crate::log_capnp::live_calibration_data::{self, Status};
+use crate::log_capnp::panda_state::{self, PandaType};
+use crate::log_capnp::{device_state, frame_data, gps_location_data, peripheral_state};
+
+#[derive(Debug, Default)]
+pub(crate) struct DeviceState {
+    pub started: bool,
+    pub free_space_pct: f32,
+    pub memory_pct: i8,
+    /// 코어 온도의 평균. 온도를 못 읽으면 없다
+    pub cpu_temp_c: Option<f32>,
+}
+
+impl DeviceState {
+    pub fn read(&mut self, m: device_state::Reader) -> Result<()> {
+        self.started = m.get_started();
+        self.free_space_pct = m.get_free_space_percent();
+        self.memory_pct = m.get_memory_usage_percent();
+        let cores = m.get_cpu_temp_c()?;
+        self.cpu_temp_c = (!cores.is_empty()).then(|| cores.iter().sum::<f32>() / cores.len() as f32);
+        Ok(())
+    }
+}
+
+/// 판다가 본 시동.
+#[derive(Debug, Default)]
+pub(crate) struct Ignition {
+    pub on: bool,
+}
+
+impl Ignition {
+    /// 판다가 아직 정해지지 않은 동안은 앞의 값을 그대로 둔다.
+    pub fn read(&mut self, pandas: struct_list::Reader<panda_state::Owned>) {
+        let known = pandas.try_get(0).is_some_and(|p| !matches!(p.get_panda_type(), Ok(PandaType::Unknown)));
+        if known {
+            self.on = pandas.iter().any(|p| p.get_ignition_line() || p.get_ignition_can());
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Peripheral {
+    pub millivolts: u32,
+}
+
+impl Peripheral {
+    pub fn read(&mut self, m: peripheral_state::Reader) {
+        self.millivolts = m.get_voltage();
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Gps {
+    pub fix: bool,
+}
+
+impl Gps {
+    pub fn read(&mut self, m: gps_location_data::Reader) {
+        self.fix = m.get_has_fix();
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RoadCamera {
+    pub sensor: RoadSensor,
+}
+
+impl RoadCamera {
+    pub fn read(&mut self, m: frame_data::Reader) {
+        use frame_data::ImageSensor as S;
+        self.sensor = match m.get_sensor() {
+            Ok(S::Ar0231) => RoadSensor::Ar0231,
+            Ok(S::Ox03c10) => RoadSensor::Ox03c10,
+            Ok(S::Os04c10) => RoadSensor::Os04c10,
+            Ok(S::Unknown) | Err(_) => RoadSensor::Unknown,
+        };
+    }
+}
+
+/// 광각 카메라의 노출값.
+#[derive(Debug, Default)]
+pub(crate) struct Exposure {
+    pub percent: f32,
+}
+
+impl Exposure {
+    pub fn read(&mut self, m: frame_data::Reader) {
+        self.percent = m.get_exposure_val_percent();
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Calibration {
+    pub calibrated: bool,
+    pub rpy: Option<[f32; 3]>,
+    pub wide_from_device: Option<[f32; 3]>,
+}
+
+impl Calibration {
+    pub fn read(&mut self, m: live_calibration_data::Reader) -> Result<()> {
+        self.calibrated = m.get_cal_status() == Ok(Status::Calibrated);
+        self.rpy = read_three(m.get_rpy_calib()?);
+        self.wide_from_device = read_three(m.get_wide_from_device_euler()?);
+        Ok(())
+    }
+}

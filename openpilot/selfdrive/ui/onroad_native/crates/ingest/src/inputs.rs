@@ -1,0 +1,36 @@
+//! 메시지가 아닌 곳에서 오는 값. 기기에서는 `FileReader`가 채우고, 시험에서는 바로 넣는다.
+
+use model::{AssistColor, Clock, Compute, Indicator, Settings};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inputs {
+    /// 화면을 녹화하는 중. 녹화하는 쪽이 알려 준다
+    pub recording: bool,
+    /// 도로 카메라 영상 위쪽의 평균 밝기 0 ~ 1. 카메라를 그리는 쪽이 재어 준다
+    pub sky: Option<f32>,
+    pub files: FileValues,
+}
+
+/// 설정과, 다른 프로그램이 파일로 남기는 상태.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileValues {
+    pub settings: Settings,
+    pub clock: Clock,
+    /// 크루즈를 켜지 않아도 운전자를 살피도록 설정했다
+    pub always_on_monitor: bool,
+    /// 지난 주행에서 저장해 둔 차 정보
+    pub saved_max_lateral_accel: Option<f32>,
+    pub signal_light: SignalLight,
+    pub indicator: Option<Indicator>,
+    pub compute: Option<Compute>,
+}
+
+/// 신호 보조가 카메라에서 본 색.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignalLight {
+    /// 신호 보조를 켜 두었다
+    pub wanted: bool,
+    pub color: AssistColor,
+    /// 지금 본 것이 아니라 조금 전의 색을 붙잡아 둔 것
+    pub held: bool,
+}
