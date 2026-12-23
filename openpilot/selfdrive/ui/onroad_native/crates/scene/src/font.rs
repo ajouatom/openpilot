@@ -1,5 +1,6 @@
 use core::cell::RefCell;
 use core::fmt;
+use core::hash::{BuildHasherDefault, Hasher};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -94,13 +95,58 @@ impl Face {
 /// 이보다 많은 문장을 기억하면 비운다. 화면 문구는 보통 수백 개다.
 const MAX_RUNS: usize = 2048;
 
+type Runs = HashMap<Box<str>, Rc<Run>, BuildHasherDefault<TextHasher>>;
+
 struct Shaped {
     shaper: ShapeContext,
     scaler: ScaleContext,
-    runs: HashMap<u16, HashMap<Box<str>, Rc<Run>>>,
+    /// 굵기마다의 문장. 굵기는 몇 가지뿐이라 차례로 찾는다
+    runs: Vec<(u16, Runs)>,
     count: usize,
     /// 다른 스레드가 순서대로 읽어 보내는 대신 쓸 글꼴. 없는 글자가 나올 때 꺼낸다
     waiting: Receiver<Face>,
+}
+
+impl Shaped {
+    fn find(&self, text: &str, weight: u16) -> Option<Rc<Run>> {
+        self.runs.iter().find(|runs| runs.0 == weight)?.1.get(text).cloned()
+    }
+
+    fn keep(&mut self, text: &str, weight: u16, run: Rc<Run>) {
+        self.count += 1;
+        let at = self.runs.iter().position(|runs| runs.0 == weight).unwrap_or_else(|| {
+            self.runs.push((weight, Runs::default()));
+            self.runs.len() - 1
+        });
+        self.runs[at].1.insert(text.into(), run);
+    }
+}
+
+/// 한 프레임에 수백 번 찾으므로 표준 해시보다 가벼운 것을 쓴다. 담는 수가 정해져 있어 겹쳐도 조금 느릴 뿐이다.
+#[derive(Default)]
+struct TextHasher(u64);
+
+impl TextHasher {
+    fn add(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for TextHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks();
+        words.iter().for_each(|word| self.add(u64::from_le_bytes(*word)));
+        rest.iter().for_each(|byte| self.add(u64::from(*byte)));
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.add(u64::from(value));
+    }
+
+    /// 곱셈은 위쪽 비트에만 고루 섞이므로 아래쪽으로 옮긴다.
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
 }
 
 /// 글꼴과 글자 폭. 한 스레드에서만 쓴다.
@@ -118,7 +164,7 @@ impl Fonts {
             shaped: RefCell::new(Shaped {
                 shaper: ShapeContext::new(),
                 scaler: ScaleContext::new(),
-                runs: HashMap::new(),
+                runs: Vec::new(),
                 count: 0,
                 waiting: read_ahead(fallbacks),
             }),
@@ -127,7 +173,7 @@ impl Fonts {
 
     /// 글자 모양을 정한다. 같은 문장은 기억해 둔 것을 준다.
     pub fn shape(&self, text: &str, weight: u16) -> Rc<Run> {
-        let known = self.shaped.borrow().runs.get(&weight).and_then(|runs| runs.get(text)).cloned();
+        let known = self.shaped.borrow().find(text, weight);
         if let Some(run) = known {
             return run;
         }
@@ -137,8 +183,7 @@ impl Fonts {
             shaped.runs.clear();
             shaped.count = 0;
         }
-        shaped.count += 1;
-        shaped.runs.entry(weight).or_default().insert(text.into(), run.clone());
+        shaped.keep(text, weight, run.clone());
         run
     }
 

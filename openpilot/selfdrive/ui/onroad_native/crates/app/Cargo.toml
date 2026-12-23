@@ -9,7 +9,8 @@ publish.workspace = true
 
 [lib]
 name = "carrot_onroad"
-crate-type = ["cdylib", "rlib"]
+# rlib 를 함께 만들면 cargo 가 release 의 lto 를 쓰지 않는다.
+crate-type = ["cdylib"]
 
 [dependencies]
 components.workspace = true

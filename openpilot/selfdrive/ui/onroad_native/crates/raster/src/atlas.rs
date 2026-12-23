@@ -1,5 +1,5 @@
+use core::hash::{BuildHasherDefault, Hash, Hasher};
 use std::collections::HashMap;
-use std::hash::Hash;
 
 /// 한 장에 모은 그림의 자리.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -24,18 +24,62 @@ pub(crate) struct Upload<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Full;
 
-struct Shelf {
-    y: u32,
-    height: u32,
-    end: u32,
+/// 글자마다 찾으므로 표준 해시보다 가벼운 것을 쓴다. 자리의 이름은 작은 수 몇 개다.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl KeyHasher {
+    fn add(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
 }
 
-/// 작은 그림을 한 장에 모은다. 높이가 비슷한 것끼리 한 줄에 둔다.
+impl Hasher for KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|byte| self.add(u64::from(*byte)));
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.add(u64::from(value));
+    }
+
+    fn write_u16(&mut self, value: u16) {
+        self.add(u64::from(value));
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.add(u64::from(value));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.add(value);
+    }
+
+    fn write_isize(&mut self, value: isize) {
+        self.add(value as u64);
+    }
+
+    /// 곱셈은 위쪽 비트에만 고루 섞이므로 아래쪽으로 옮긴다.
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+/// 담은 그림들의 아래쪽 윤곽 한 토막. 이 폭에서는 `y`부터 비어 있다.
+#[derive(Clone, Copy)]
+struct Edge {
+    x: u32,
+    y: u32,
+    width: u32,
+}
+
+/// 작은 그림을 한 장에 모은다. 가장 위로 올릴 수 있는 곳에 채운다.
 pub(crate) struct Atlas<K, T> {
     pub width: u32,
     pub height: u32,
-    slots: HashMap<K, Slot>,
-    shelves: Vec<Shelf>,
+    slots: HashMap<K, Slot, BuildHasherDefault<KeyHasher>>,
+    /// 왼쪽부터 빈틈없이 이어진 윤곽
+    skyline: Vec<Edge>,
     uploads: Vec<Upload<T>>,
     /// 비운 뒤로 자리가 없어 넣지 못한 적이 있는지
     refused: bool,
@@ -43,8 +87,8 @@ pub(crate) struct Atlas<K, T> {
 
 impl<K: Eq + Hash, T> Atlas<K, T> {
     pub fn new(width: u32, height: u32) -> Self {
-        let (slots, shelves, uploads) = (HashMap::new(), Vec::new(), Vec::new());
-        Self { width, height, slots, shelves, uploads, refused: false }
+        let skyline = vec![Edge { x: 0, y: 0, width }];
+        Self { width, height, slots: HashMap::default(), skyline, uploads: Vec::new(), refused: false }
     }
 
     pub fn get(&self, key: &K) -> Option<Slot> {
@@ -79,7 +123,8 @@ impl<K: Eq + Hash, T> Atlas<K, T> {
     pub fn clear_if_refused(&mut self) {
         if self.refused {
             self.slots.clear();
-            self.shelves.clear();
+            self.skyline.clear();
+            self.skyline.push(Edge { x: 0, y: 0, width: self.width });
             self.uploads.clear();
             self.refused = false;
         }
@@ -88,28 +133,28 @@ impl<K: Eq + Hash, T> Atlas<K, T> {
     fn place(&mut self, width: u32, height: u32) -> Result<(u32, u32), Full> {
         // 번지지 않게 한 칸 띄운다.
         let (w, h) = (width + 1, height + 1);
-        if w > self.width {
-            return Err(Full);
-        }
-        let fits = |shelf: &&mut Shelf| {
-            shelf.end + w <= self.width && h <= shelf.height && h * 4 >= shelf.height * 3
-        };
-        if let Some(shelf) = self.shelves.iter_mut().filter(fits).min_by_key(|shelf| shelf.height) {
-            let x = shelf.end;
-            shelf.end += w;
-            return Ok((x, shelf.y));
-        }
-        let y = self.shelves.last().map_or(0, |shelf| shelf.y + shelf.height);
-        if y + h <= self.height {
-            self.shelves.push(Shelf { y, height: h, end: w });
-            return Ok((0, y));
-        }
-        // 새 줄을 낼 수 없으면 높이가 남는 줄이라도 쓴다.
-        let loose = self.shelves.iter_mut().filter(|s| s.end + w <= self.width && h <= s.height);
-        let shelf = loose.min_by_key(|shelf| shelf.height).ok_or(Full)?;
-        let x = shelf.end;
-        shelf.end += w;
-        Ok((x, shelf.y))
+        let fits = |first: usize| Some((self.top(first, w)?, first)).filter(|(y, _)| y + h <= self.height);
+        let (y, first) = (0..self.skyline.len()).filter_map(fits).min().ok_or(Full)?;
+        let x = self.skyline[first].x;
+        let end = x + w;
+        let last = first + self.skyline[first..].partition_point(|edge| edge.x < end) - 1;
+        let Edge { x: tail, y: tail_y, width: tail_width } = self.skyline[last];
+        let rest = Edge { x: end, y: tail_y, width: tail + tail_width - end };
+        let new = Edge { x, y: y + h, width: w };
+        self.skyline.splice(first..=last, [new, rest]);
+        self.skyline.dedup_by(|next, edge| {
+            let joined = next.width == 0 || next.y == edge.y;
+            edge.width += if joined { next.width } else { 0 };
+            joined
+        });
+        Ok((x, y))
+    }
+
+    /// `first`번째 토막의 왼쪽 끝에 놓을 때의 높이. 오른쪽으로 넘치면 없다.
+    fn top(&self, first: usize, width: u32) -> Option<u32> {
+        let end = self.skyline[first].x + width;
+        let under = self.skyline[first..].iter().take_while(|edge| edge.x < end);
+        (end <= self.width).then(|| under.map(|edge| edge.y).max().unwrap_or(0))
     }
 }
 
@@ -138,7 +183,9 @@ mod tests {
             }
             taken.push(at);
         }
-        assert!(taken.len() > 40);
+        // 크기가 섞여도 판의 대부분을 쓴다.
+        let used: u32 = taken.iter().map(|at| (at.width + 1) * (at.height + 1)).sum();
+        assert!(used > 64 * 64 * 8 / 10, "{used}");
     }
 
     #[test]

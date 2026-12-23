@@ -37,7 +37,8 @@ undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 strip = "debuginfo"
-codegen-units = 4
+codegen-units = 1
+lto = "fat"
 
 [profile.dev]
 opt-level = 1

@@ -1,8 +1,9 @@
 use scene::{Cap, Fonts, IconPart, PathOp};
-use swash::scale::{Render, ScaleContext, Source, image::Content};
+use swash::scale::image::{Content, Image};
+use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::{self, Command, Fill, Join, Mask, Stroke};
 
-use crate::distance;
+use crate::distance::{self, Coverage, Distance};
 
 /// 구운 그림 한 장. 칸마다 칠해진 정도와 경계까지의 거리 두 값이다.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,26 +22,26 @@ pub(crate) struct Sprite {
 pub(crate) const INSIDE: f32 = 1.0;
 
 impl Sprite {
-    fn from_coverage(coverage: &[u8], left: i32, top: i32, width: usize, height: usize, spread: f32) -> Self {
+    /// 외곽선과 그림자가 닿는 만큼 가장자리를 두른다.
+    fn new(field: &mut Distance, coverage: Coverage<'_>, left: i32, top: i32, spread: f32) -> Self {
+        let Coverage { cells, width, height } = coverage;
         if width == 0 || height == 0 {
             return Self::default();
         }
+        debug_assert!(spread <= distance::FARTHEST);
         let pad = spread.ceil() as usize;
-        let (w, h) = (width + pad * 2, height + pad * 2);
-        let mut padded = vec![0u8; w * h];
-        for (y, row) in coverage.chunks_exact(width).enumerate() {
-            padded[(y + pad) * w + pad..][..width].copy_from_slice(row);
-        }
-        let range = spread + INSIDE;
         let texels = match spread > 0.0 {
-            true => distance::from_coverage(&padded, w, h)
-                .iter()
-                .zip(&padded)
-                .map(|(d, c)| [*c, (((d + INSIDE) / range).clamp(0.0, 1.0) * 255.0 + 0.5) as u8])
-                .collect(),
-            false => padded.iter().map(|c| [*c, 255]).collect(),
+            true => field.texels(coverage, spread),
+            false => cells.iter().map(|c| [*c, 255]).collect(),
         };
-        Self { left: left - pad as i32, top: top - pad as i32, width: w, height: h, spread, texels }
+        Self {
+            left: left - pad as i32,
+            top: top - pad as i32,
+            width: width + pad * 2,
+            height: height + pad * 2,
+            spread,
+            texels,
+        }
     }
 
     /// 담아 둔 거리 값을 px 로.
@@ -51,32 +52,36 @@ impl Sprite {
 
 pub(crate) struct Baker {
     context: ScaleContext,
+    distance: Distance,
+    /// 굽는 동안의 칠해진 정도. 글자마다 다시 잡지 않게 들고 있는다
+    image: Image,
     commands: Vec<Command>,
 }
 
 impl Baker {
     pub fn new() -> Self {
-        Self { context: ScaleContext::new(), commands: Vec::new() }
+        Self {
+            context: ScaleContext::new(),
+            distance: Distance::new(),
+            image: Image::new(),
+            commands: Vec::new(),
+        }
     }
 
     pub fn glyph(&mut self, fonts: &Fonts, face: u8, id: u16, size: f32, weight: u16, spread: f32) -> Sprite {
-        fonts.with_face(face, |font| {
-            let mut scaler =
-                self.context.builder(font).size(size).variations(&[("wght", weight as f32)]).build();
-            let image = Render::new(&[Source::Outline]).format(zeno::Format::Alpha).render(&mut scaler, id);
-            let Some(image) = image.filter(|image| image.content == Content::Mask) else {
-                return Sprite::default();
-            };
-            let at = image.placement;
-            Sprite::from_coverage(
-                &image.data,
-                at.left,
-                -at.top,
-                at.width as usize,
-                at.height as usize,
-                spread,
-            )
-        })
+        let Self { context, image, .. } = self;
+        image.clear();
+        let drawn = fonts.with_face(face, |font| {
+            let mut scaler = context.builder(font).size(size).variations(&[("wght", weight as f32)]).build();
+            Render::new(&[Source::Outline]).format(zeno::Format::Alpha).render_into(&mut scaler, id, image)
+        });
+        if !drawn || image.content != Content::Mask {
+            return Sprite::default();
+        }
+        let at = image.placement;
+        let (width, height) = (at.width as usize, at.height as usize);
+        let coverage = Coverage { cells: &image.data, width, height };
+        Sprite::new(&mut self.distance, coverage, at.left, -at.top, spread)
     }
 
     /// 그림을 이루는 선과 면을 겹쳐 한 장으로 굽는다.
@@ -106,7 +111,8 @@ impl Baker {
                 }
             }
         }
-        Sprite::from_coverage(&coverage, left, top, width, height, spread)
+        let coverage = Coverage { cells: &coverage, width, height };
+        Sprite::new(&mut self.distance, coverage, left, top, spread)
     }
 
     fn icon_part(&mut self, part: &IconPart, ops: &[PathOp]) -> (Vec<u8>, zeno::Placement) {

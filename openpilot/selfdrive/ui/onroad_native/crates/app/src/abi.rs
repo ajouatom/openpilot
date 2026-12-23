@@ -201,3 +201,6 @@ pub unsafe extern "C" fn carrot_onroad_stop(handle: *mut c_void) {
         drop(unsafe { Box::from_raw(handle.cast::<App>()) });
     }));
 }
+
+#[cfg(test)]
+mod tests;
