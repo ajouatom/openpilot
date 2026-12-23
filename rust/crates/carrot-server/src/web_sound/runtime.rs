@@ -1,4 +1,4 @@
-use super::{socket, transport::Transport, wire, Input, Policy, Settings};
+use super::{engine, socket, transport::Transport, wire, Input, Policy, Settings};
 use crate::{Error, Value};
 use futures_util::{SinkExt, StreamExt};
 use hyper::upgrade::Upgraded;
@@ -14,6 +14,8 @@ use tokio_tungstenite::{
 pub struct Context {
     pub params: Option<Params>,
     pub tizi: bool,
+    /// The engine sound instead of the alerts.
+    pub engine: bool,
     pub shutdown: tokio::sync::watch::Receiver<Shutdown>,
 }
 
@@ -101,7 +103,14 @@ pub async fn run(upgraded: Upgraded, context: Context) -> Result<(), Error> {
     let (sink, stream) = socket.split();
     let sink = Arc::new(Mutex::new(sink));
     let mut tasks = JoinSet::new();
-    tasks.spawn_local(sender(Arc::clone(&sink), context.params, context.tizi));
+    let delay = engine::Delay::default();
+    if context.engine {
+        let delay = Arc::clone(&delay);
+        tasks.spawn_local(engine::sender(Arc::clone(&sink), context.params, delay));
+    } else {
+        tasks.spawn_local(sender(Arc::clone(&sink), context.params, context.tizi));
+    }
+    let stream = stream.inspect(|message| engine::heard(message, &delay));
     let result = socket::receive(Arc::clone(&sink), stream, context.shutdown.clone()).await;
     tasks.abort_all();
     // Source sender errors are observed only in finally and do not close the receiver.

@@ -1,8 +1,8 @@
 //! Carrot Web > Tools > 가상 변속 모드(시험중): `/api/virtual-shift`, and the car picked on the Bluetooth page.
 //!
-//! Params only. soundd plays the comma speaker and car_audio the car; both follow these params, and whoever plays a
-//! listen request (EngineSoundPreview) writes 0 when it ends or the car moves. The switch, the sound and the output may
-//! change while driving, like any setting; listening and the Bluetooth part need the page's stationary guard.
+//! Params only. soundd plays the comma speaker, car_audio the car and `web_sound/engine.rs` a phone; all follow these params,
+//! and whoever plays a listen request (EngineSoundPreview) writes 0 when it ends or the car moves. The switch, the sound and
+//! the output may change while driving, like any setting; listening and the Bluetooth part need the page's stationary guard.
 use super::{bad, obd, Failure, Service, Value};
 use crate::Error;
 use openpilot_bluetooth::{bluez::Device, Address};
@@ -108,10 +108,14 @@ fn select(params: Option<&Params>, mac: &Address, devices: &[Device]) -> Result<
     Ok(())
 }
 
-/// Without a car the sound comes back to the comma, so the mode never goes silent by itself.
+/// Without a car the sound comes back to the comma, so the mode never goes silent by itself. A phone plays on.
 pub(super) fn forget(params: Option<&Params>) -> Result<(), Error> {
     obd::clear(params, CAR)?;
-    Ok(obd::store(params)?.put(OUTPUT, b"0")?)
+    let params = obd::store(params)?;
+    if params.get(OUTPUT)?.as_deref() != Some(b"2") {
+        params.put(OUTPUT, b"0")?;
+    }
+    Ok(())
 }
 
 /// Deleting a device's saved connection drops the car pick too, when the pick is that device.
@@ -187,7 +191,10 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
         "enabled": params.is_some_and(|params| params.get_bool(ENABLED).unwrap_or(false)),
         "sound": number(SOUND),
         // Without a car the comma plays, whatever a restored backup says.
-        "output": if address.is_empty() { 0 } else { number(OUTPUT) },
+        "output": match number(OUTPUT) {
+            1 if address.is_empty() => 0,
+            output => output,
+        },
         "sounds": sounds,
         "preview": number(PREVIEW),
         "stationary": service.stationary(),
@@ -246,7 +253,7 @@ pub(super) async fn change(
         },
         "/sound" => (SOUND, number(body, "sound", |id| id == 0 || known(id))?),
         "/output" => {
-            let output = number(body, "output", |output| output <= 1)?;
+            let output = number(body, "output", |output| output <= 2)?;
             if output == "1" && car(Some(params)).is_empty() {
                 return Err(bad("pick the car first"));
             }
@@ -412,6 +419,7 @@ mod tests {
             ("gears", r#"{"gears": ""}"#, GEARS, ""),
             ("enable", r#"{"enabled": true}"#, ENABLED, "1"),
             ("enable", r#"{"enabled": false}"#, ENABLED, "0"),
+            ("output", r#"{"output": 2}"#, OUTPUT, "2"),
             ("output", r#"{"output": 0}"#, OUTPUT, "0"),
         ] {
             assert_eq!(page.post(operation, body).await, 200, "{operation} {body}");
@@ -432,7 +440,7 @@ mod tests {
             ("sound", "{}"),
             ("sound", "[3]"),
             ("enable", r#"{"enabled": 1}"#),
-            ("output", r#"{"output": 2}"#),
+            ("output", r#"{"output": 3}"#),
         ] {
             assert_eq!(page.post(operation, body).await, 400, "{operation} {body}");
         }
@@ -540,6 +548,10 @@ mod tests {
             ("", "0")
         );
         forget(params).unwrap(); // nothing picked: still fine
+        assert_eq!(page.post("output", r#"{"output": 2}"#).await, 200); // a phone needs no car
+        assert_eq!(page.get().await["output"], 2);
+        forget(params).unwrap();
+        assert_eq!(page.stored(OUTPUT), "2");
         assert!(forget(None).is_err());
         forget_device(None, &mac(MAC)).unwrap();
     }

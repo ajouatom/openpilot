@@ -200,10 +200,8 @@ impl Engine {
     }
 
     /// Takes the time the sound needs to the ear off the wait for the jolt.
-    #[must_use]
-    pub fn latency(mut self, seconds: f32) -> Self {
+    pub fn latency(&mut self, seconds: f32) {
         self.jolt = (JOLT - seconds).max(0.);
-        self
     }
 
     pub fn tone(&mut self, tone: Tone) {

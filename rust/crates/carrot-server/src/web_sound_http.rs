@@ -50,6 +50,7 @@ pub(crate) fn handle<T>(
     sessions: &Sessions,
 ) -> Response<Body> {
     let head = request.method() == Method::HEAD;
+    let engine = request.uri().path().ends_with("engine_sound");
     if !matches!(request.method(), &Method::GET | &Method::HEAD) {
         let mut response = text(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -85,6 +86,7 @@ pub(crate) fn handle<T>(
         context: Context {
             params,
             tizi: hardware.is_ok_and(|device| device == "tizi"),
+            engine,
             shutdown: sessions.shutdown.clone(),
         },
     };

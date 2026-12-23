@@ -1,5 +1,6 @@
 // Tools > 가상 변속 모드(시험중). Talks only to /api/virtual-shift (carrot-server bluetooth_http/virtual_shift.rs): soundd
-// plays the comma speaker, car_audio the car. The car itself is picked on the Bluetooth page, opened in its car mode.
+// plays the comma speaker, car_audio the car, js/realtime/engine_sound.js this phone. The car itself is picked on the
+// Bluetooth page, opened in its car mode.
 (() => {
   const WORDS = {
     ko: {
@@ -8,6 +9,8 @@
       caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 켜진 동안 패들로 회생제동을 조절할 수 없음.",
       sound: "엔진 소리", tone: { pops: "팝콘", low: "저음", rough: "거친 소리" }, toneHow: "50이 기본. 팝콘은 세게 밟다 발을 뗄 때만 나고, 에코에서는 안 남.", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
+      phone: "휴대폰 (당근웹)", phoneHere: "여기서 듣기", phoneOther: "이 휴대폰에서는 나지 않음.", phoneTouch: "화면을 한 번 누르면 소리가 남.", phoneDelay: (ms) => `지금 지연 약 ${ms} ms(휴대폰 계산).`,
+      phoneHow: "이 휴대폰에서 남. 차와 블루투스로 이어져 있으면 차에서 들림. 당근웹을 열어 두어야 하고, 크기는 주행 화면 「소리」의 웹 볼륨을 따름.",
       feel: "변속 모드", feelHow: "달리는 중에도 바로 바뀜. 1과 2는 크루즈가 켜져 있을 때만 느껴짐. 3은 레드라인에서도 떨림.", feels: ["변속 모드 1 · 짧게 끊기", "변속 모드 2 · 밀어 주기", "변속 모드 3 · 핸들 진동"],
       range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 페달을 깊게 밟을수록 높은 회전수까지 씀. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,050~4,500", "일반 1,200~6,000", "스포츠 1,800~6,600"],
       gears: "기어비", gear: (n) => `${n}단`, finals: ["종감속 1·2·5·6단", "종감속 3·4·7·8단"], gearsHow: "없는 단은 0. 종감속이 하나인 차는 두 칸에 같은 값.", save: "저장", standard: "아반떼 N 값으로",
@@ -22,6 +25,8 @@
       caution: "Test feature. The car jolts for a moment on a shift, and while the mode is on the paddles cannot set the regen level.",
       sound: "Engine sound", tone: { pops: "Exhaust pops", low: "Bass", rough: "Roughness" }, toneHow: "50 is standard. It pops only when you lift off after a hard pull, and never in Eco.", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
+      phone: "Phone (Carrot Web)", phoneHere: "Listen here", phoneOther: "Not playing on this phone.", phoneTouch: "Touch the screen once to start the sound.", phoneDelay: (ms) => `Delay now about ${ms} ms (as the phone reckons).`,
+      phoneHow: "Plays on this phone, and in the car when the phone is on the car's Bluetooth. Keep Carrot Web open. Its volume is the Web volume under Sound on the driving screen.",
       feel: "Shift mode", feelHow: "Changes at once, also while driving. 1 and 2 are felt only with cruise on. 3 vibrates at the redline too.", feels: ["Shift mode 1 · short cut", "Shift mode 2 · push", "Shift mode 3 · wheel vibration"],
       range: "Rev range", rangeHow: "The revs that D uses: the deeper the pedal, the higher. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,050-4,500", "Normal 1,200-6,000", "Sport 1,800-6,600"],
       gears: "Gear ratios", gear: (n) => `Gear ${n}`, finals: ["Final drive 1·2·5·6", "Final drive 3·4·7·8"], gearsHow: "0 for gears the car does not have. With one final drive, enter it twice.", save: "Save", standard: "Back to Avante N",
@@ -36,6 +41,8 @@
       caution: "测试功能。换挡时车辆会瞬间顿挫，模式开启期间无法用拨片调节动能回收。",
       sound: "发动机声音", tone: { pops: "回火声", low: "低音", rough: "粗犷感" }, toneHow: "50 为默认。仅在大力加速后松开踏板时出现回火声，经济模式下没有。", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
+      phone: "手机 (Carrot Web)", phoneHere: "在此播放", phoneOther: "不在此手机播放。", phoneTouch: "点一下屏幕即可开始播放。", phoneDelay: (ms) => `当前延迟约 ${ms} 毫秒（手机估算）。`,
+      phoneHow: "在此手机播放；手机已连接车载蓝牙时从车内发声。请保持 Carrot Web 打开，音量由行驶画面「声音」中的网页音量决定。",
       feel: "换挡模式", feelHow: "行驶中也立即生效。1 和 2 仅在巡航开启时有感。3 在红线转速时也会振动。", feels: ["换挡模式 1 · 短暂中断", "换挡模式 2 · 推动", "换挡模式 3 · 方向盘振动"],
       range: "转速范围", rangeHow: "D 使用的转速。踏板越深，转速越高。模式中长按车距按钮也可切换。", ranges: ["经济 1,050~4,500", "普通 1,200~6,000", "运动 1,800~6,600"],
       gears: "齿比", gear: (n) => `${n} 挡`, finals: ["主减速比 1·2·5·6 挡", "主减速比 3·4·7·8 挡"], gearsHow: "没有的挡位填 0。只有一个主减速比时两格填相同数值。", save: "保存", standard: "恢复 Avante N",
@@ -83,7 +90,11 @@
     const list = part("sounds");
     for (const sound of state.sounds) {
       const line = choice("sound", sound.id, sound[lang()], () => change("sound", { sound: sound.id }));
-      const listen = btn("", () => (state.preview === sound.id ? change("stop") : change("preview", { sound: sound.id })));
+      const listen = btn("", () => {
+        if (state.preview === sound.id) { change("stop"); return; }
+        if (state.output === 2) CarrotEngineSound.play(true);  // heard where it is pressed
+        change("preview", { sound: sound.id });
+      });
       listen.dataset.listen = String(sound.id); listen.dataset.name = sound[lang()];
       line.append(listen); list.append(line);
     }
@@ -97,6 +108,7 @@
       part("connect").scrollIntoView({ block: "center" }); part("connect").focus();
       return;
     }
+    CarrotEngineSound.play(output === 2);  // within the touch: a browser starts no sound later
     change("output", { output });
   }
 
@@ -157,6 +169,11 @@
       listen.disabled = !playing && !state.stationary;
       listen.setAttribute("aria-label", `${listen.textContent.slice(2)}: ${listen.dataset.name}`);
     }
+    const phone = CarrotEngineSound.status();
+    part("phone").hidden = state.output !== 2;
+    part("here").hidden = state.output !== 2 || phone.on;
+    part("phone").textContent = !phone.on ? t("phoneOther") : !phone.running ? t("phoneTouch")
+      : [phone.delay && t("phoneDelay")(phone.delay), t("phoneHow")].filter(Boolean).join(" ");
     part("parked").hidden = state.stationary;
     part("car").textContent = carLine(state.car);
     part("unuse").hidden = !state.car.address;
@@ -183,7 +200,9 @@
     const sounds = region("sounds", "div"), outputs = el("div"), carRow = el("div", null, "shift-row");
     sounds.setAttribute("role", "radiogroup"); sounds.setAttribute("aria-label", t("sound"));
     outputs.setAttribute("role", "radiogroup"); outputs.setAttribute("aria-label", t("output"));
-    outputs.append(choice("output", 0, t("comma"), () => pickOutput(0)), choice("output", 1, t("carSpeaker"), () => pickOutput(1)));
+    outputs.append(...["comma", "carSpeaker", "phone"].map((key, output) => choice("output", output, t(key), () => pickOutput(output))));
+    const phone = region("phone", "p", "shift-note"); phone.setAttribute("role", "status");
+    const here = btn(t("phoneHere"), () => { CarrotEngineSound.play(true); render(); }); here.dataset.shift = "here";
     const feels = el("div"); feels.setAttribute("role", "radiogroup"); feels.setAttribute("aria-label", t("feel"));
     feels.append(...t("feels").map((label, index) => choice("feel", index + 1, label, () => change("feel", { feel: index + 1 }))));
     const ranges = el("div"); ranges.setAttribute("role", "radiogroup"); ranges.setAttribute("aria-label", t("range"));
@@ -198,7 +217,7 @@
     dialog.append(head, error, toggle, el("p", t("how"), "shift-note"), el("p", t("caution"), "shift-note shift-caution"),
       el("h3", t("feel")), feels, el("p", t("feelHow"), "shift-note"),
       el("h3", t("range")), ranges, el("p", t("rangeHow"), "shift-note"), el("h3", t("gears")), gearTable(), el("p", t("gearsHow"), "shift-note"), gearRow,
-      el("h3", t("sound")), sounds, toneSliders(), el("p", t("toneHow"), "shift-note"), parked, el("h3", t("output")), outputs, el("h3", t("car")), car, carRow);
+      el("h3", t("sound")), sounds, toneSliders(), el("p", t("toneHow"), "shift-note"), parked, el("h3", t("output")), outputs, phone, here, el("h3", t("car")), car, carRow);
     dialog.addEventListener("close", () => clearTimeout(timer));
     document.body.append(dialog); dialog.showModal();
     let failed = false;

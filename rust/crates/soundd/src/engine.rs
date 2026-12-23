@@ -24,7 +24,7 @@ const STALE_S: f64 = 0.5;
 #[derive(Clone, Copy, Debug)]
 pub struct Speaker {
     /// The value of `VirtualShiftOutput` that means this one.
-    car: bool,
+    output: u8,
     /// Of the volume given to `mix`.
     level: f64,
     /// How long a sample takes to the ear, s.
@@ -34,26 +34,33 @@ pub struct Speaker {
 /// soundd. -12 dB under the volume of the alerts, which follows the cabin noise and `SoundVolumeAdjust`. A sample waits
 /// up to one `PortAudio` block (4096, 85 ms).
 pub const COMMA: Speaker = Speaker {
-    car: false,
+    output: 0,
     level: 0.25,
     latency: 0.09,
 };
 /// `car_audio`. As loud as music, which the car's own knob sets. Bluetooth: sent 60 to 80 ms ahead, and the car holds
 /// some more (an estimate; not measured on the car).
 pub const CAR: Speaker = Speaker {
-    car: true,
+    output: 1,
     level: 1.,
     latency: 0.18,
 };
+/// carrot-server `/ws/engine_sound`: a phone's browser, which the car plays over Bluetooth. The page says how long a sample
+/// takes (`Voice::latency`).
+pub const PHONE: Speaker = Speaker {
+    output: 2,
+    level: 1.,
+    latency: 0.2,
+};
 
-/// What the user chose in Carrot Web > Tools. Also read by `car_audio`.
+/// What the user chose in Carrot Web > Tools. Also read by `car_audio` and carrot-server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Choice {
     /// `engine-sound` preset; 0 none.
     pub sound: u8,
-    /// Through the car speaker (`car_audio`) instead of the comma's (soundd). Counts only with a picked car, like in the
-    /// manager's `car_output`.
-    pub car: bool,
+    /// `VirtualShiftOutput`: 0 the comma's speaker (soundd), 1 the car's (`car_audio`), 2 a phone (carrot-server). The car
+    /// counts only once one is picked, like in the manager's `output`.
+    pub output: u8,
     /// Preset the listen button asks for; 0 none.
     pub preview: u8,
     pub tone: Tone,
@@ -68,7 +75,11 @@ impl Choice {
         let picked = params.get("CarAudioAddress").ok().flatten();
         Self {
             sound: number("VirtualShiftSound"),
-            car: number("VirtualShiftOutput") == 1 && picked.is_some_and(|car| !car.is_empty()),
+            output: match number("VirtualShiftOutput") {
+                1 if picked.is_some_and(|car| !car.is_empty()) => 1,
+                2 => 2,
+                _ => 0,
+            },
             preview: number(PREVIEW),
             tone: params
                 .get("VirtualShiftTone")
@@ -172,6 +183,11 @@ impl Voice {
         self.want != Want::Nothing || self.source.is_some()
     }
 
+    /// How long a sample takes to the ear from now on, s.
+    pub fn latency(&mut self, seconds: f32) {
+        self.speaker.latency = seconds;
+    }
+
     /// The listen request cannot be served: the next `update` says it is over.
     pub fn give_up(&mut self) {
         self.over |= self.asked != 0;
@@ -180,7 +196,7 @@ impl Voice {
     /// Follows the car and the page. True once when a listen request is over: played, or the car moves.
     pub fn update(&mut self, choice: Choice, car: Car) -> bool {
         self.tone = choice.tone;
-        let Choice { sound, preview, .. } = if choice.car == self.speaker.car {
+        let Choice { sound, preview, .. } = if choice.output == self.speaker.output {
             choice
         } else {
             Choice::default()
@@ -210,15 +226,13 @@ impl Voice {
     /// Adds the voice to a finished block. `alert`: an alert sounds in it. `volume`: that of the alerts.
     pub fn mix(&mut self, output: &mut [f32], alert: bool, volume: f64) {
         let level = (self.speaker.level * volume) as f32;
-        let small = !self.speaker.car;
+        let small = self.speaker.output == COMMA.output;
         if self.fade == 0. && self.playing != self.want {
             self.playing = self.want;
             self.level = level;
             self.source = match self.want {
                 Want::Nothing => None,
-                Want::Engine(id) => Some(Source::Engine(Box::new(
-                    Engine::new(id).latency(self.speaker.latency),
-                ))),
+                Want::Engine(id) => Some(Source::Engine(Box::new(Engine::new(id)))),
                 Want::Demo(id) => Some(Source::Demo(Box::new(Demo::new(id)))),
             };
         }
@@ -229,6 +243,7 @@ impl Voice {
         let done = match source {
             Source::Engine(engine) => {
                 engine.tone(self.tone);
+                engine.latency(self.speaker.latency);
                 engine.set(self.drive);
                 engine.render(&mut self.block, small);
                 engine.silent()
@@ -356,7 +371,7 @@ mod tests {
 
     const ON: Choice = Choice {
         sound: 1,
-        car: false,
+        output: 0,
         preview: 0,
         tone: Tone {
             pops: 50,
@@ -442,15 +457,19 @@ mod tests {
     }
 
     #[test]
-    fn no_sound_or_the_car_speaker_keeps_the_comma_quiet() {
-        for choice in [Choice { sound: 0, ..ON }, Choice { car: true, ..ON }] {
+    fn no_sound_or_another_speaker_keeps_the_comma_quiet() {
+        for choice in [
+            Choice { sound: 0, ..ON },
+            Choice { output: 1, ..ON },
+            Choice { output: 2, ..ON },
+        ] {
             let speaker = Speaker::new(1.);
             for _ in 0..4 {
                 let choice = Choice {
-                    preview: if choice.car { 2 } else { 0 },
+                    preview: if choice.output > 0 { 2 } else { 0 },
                     ..choice
                 };
-                assert!(!speaker.update(choice, FAST, false)); // car_audio answers its own request
+                assert!(!speaker.update(choice, FAST, false)); // the other one answers its own request
                 assert_eq!(peak(&speaker.block()), 0.);
             }
             for _ in 0..4 {
@@ -469,12 +488,17 @@ mod tests {
     #[test]
     fn the_car_speaker_has_a_voice_of_its_own() {
         let to_car = Choice {
-            car: true,
+            output: 1,
             preview: 3,
             ..ON
         };
+        let to_phone = Choice {
+            output: 2,
+            ..to_car
+        };
         let mut voice = Voice::new(CAR);
         assert!(!voice.update(ON, Car::default()) && !voice.active()); // soundd's
+        assert!(!voice.update(to_phone, Car::default()) && !voice.active()); // carrot-server's
         assert!(!voice.update(to_car, Car::default()) && voice.active());
         let mut heard = 0_f32;
         for _ in 0..160 {
@@ -604,13 +628,17 @@ mod tests {
         }
         let choice = Choice {
             sound: 4,
-            car: true,
+            output: 1,
             preview: 6,
             tone: Tone::default(),
         };
         assert_eq!(Choice::read(&params), choice);
         params.remove("CarAudioAddress").unwrap(); // a restored backup has no car
-        assert!(!Choice::read(&params).car);
+        assert_eq!(Choice::read(&params).output, 0);
+        for (stored, output) in [("2", 2), ("3", 0), ("x", 0)] {
+            params.put("VirtualShiftOutput", stored.as_bytes()).unwrap();
+            assert_eq!(Choice::read(&params).output, output, "{stored}");
+        }
         end_preview(&params);
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while Choice::read(&params).preview != 0 {

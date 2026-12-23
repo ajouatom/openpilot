@@ -70,18 +70,19 @@ fn listening(params: &mut impl Parameters) -> bool {
         .is_ok_and(|sound| sound > 0)
 }
 
-/// The car as output counts only once one is picked: a restored settings backup brings the output without the car, and
-/// the sound then stays with the comma.
-fn car_output(params: &mut impl Parameters) -> bool {
-    params
-        .get_int("VirtualShiftOutput")
-        .is_ok_and(|output| output == 1)
-        && params.is_set("CarAudioAddress")
+/// Who plays the engine sound: 0 soundd, 1 `car_audio`, 2 carrot-server for a phone. The car counts only once one is
+/// picked: a restored settings backup brings the output without the car, and the sound then stays with the comma.
+fn output(params: &mut impl Parameters) -> i32 {
+    match params.get_int("VirtualShiftOutput") {
+        Ok(1) if params.is_set("CarAudioAddress") => 1,
+        Ok(2) => 2,
+        _ => 0,
+    }
 }
 
 /// The engine sound goes to a car over Bluetooth: `car_audio` runs, and obdd rests (obdd `rest.rs`).
 pub fn car_speaker(params: &mut impl Parameters) -> bool {
-    car_output(params)
+    output(params) == 1
         && (params.get_bool("VirtualShiftTest").unwrap_or(false) || listening(params))
 }
 
@@ -211,7 +212,7 @@ impl Predicate {
             ObdBle => started && params.get_bool("ObdBleDongle")?,
             CarSpeaker => car_speaker(params),
             // soundd runs onroad anyway; this starts it for the listen button of a parked car.
-            CommaPreview => listening(params) && !car_output(params),
+            CommaPreview => listening(params) && output(params) == 0,
             All(predicates) => {
                 for predicate in predicates {
                     if !predicate.evaluate(state, params, paths)? {

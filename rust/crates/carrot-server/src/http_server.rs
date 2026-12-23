@@ -35,6 +35,8 @@ async fn serve_local(
                     Ok(socket) => socket,
                     Err(error) => break Err(Error::Io(error)),
                 };
+                // As aiohttp did: a sound must not wait for the phone's last ACK.
+                let _ = socket.set_nodelay(true);
                 let app = Arc::clone(&app);
                 let sound = sound.clone();
                 let mut stopped = stop.subscribe();

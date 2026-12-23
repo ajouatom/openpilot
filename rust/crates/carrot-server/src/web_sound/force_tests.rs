@@ -17,11 +17,11 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::{error::ProtocolError, Error as WsError, Message};
 
-fn error(error: impl std::fmt::Display) -> Error {
+pub(super) fn error(error: impl std::fmt::Display) -> Error {
     Error::Source(error.to_string())
 }
 
-fn setup(ipc: PathBuf) -> Result<(tempfile::TempDir, Arc<Application>), Error> {
+pub(super) fn setup(ipc: PathBuf) -> Result<(tempfile::TempDir, Arc<Application>), Error> {
     std::fs::create_dir(ipc)?;
     let owned = tempfile::tempdir()?;
     let config = Config::at(
@@ -34,19 +34,23 @@ fn setup(ipc: PathBuf) -> Result<(tempfile::TempDir, Arc<Application>), Error> {
     Ok((owned, app))
 }
 
-fn cleanup(ipc: PathBuf, owned: tempfile::TempDir) -> std::io::Result<()> {
+pub(super) fn cleanup(ipc: PathBuf, owned: tempfile::TempDir) -> std::io::Result<()> {
     std::fs::remove_dir_all(ipc)?;
     owned.close()
 }
 
-fn isolated_force() -> Result<(), Error> {
+/// The queue prefix of this process, when it is the child that `isolated` started.
+pub(super) fn child() -> Option<String> {
+    let prefix = std::env::var("OPENPILOT_PREFIX").ok()?;
+    let own = std::env::var("CARROT_WEB_SOUND_FORCE_CHILD").ok();
+    (prefix.starts_with("websound_") && own.as_ref() == Some(&prefix)).then_some(prefix)
+}
+
+/// Runs one test again, in a process with message queues of its own.
+pub(super) fn isolated(test: &str) -> Result<(), Error> {
     let prefix = format!("websound_{}", uuid::Uuid::new_v4().simple());
     let mut child = Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            "web_sound::force_tests::explicit_force_wakes_receiver_and_reaps_active_sender",
-            "--nocapture",
-        ])
+        .args(["--exact", test, "--nocapture"])
         .env("OPENPILOT_PREFIX", &prefix)
         .env("CARROT_WEB_SOUND_FORCE_CHILD", &prefix)
         .spawn()?;
@@ -54,7 +58,7 @@ fn isolated_force() -> Result<(), Error> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                assert!(status.success(), "isolated Force test exited {status}");
+                assert!(status.success(), "isolated {test} exited {status}");
                 return Ok(());
             }
             Ok(None) => {}
@@ -67,7 +71,7 @@ fn isolated_force() -> Result<(), Error> {
         if started.elapsed() >= Duration::from_secs(10) {
             child.kill()?;
             child.wait()?;
-            return Err(Error::Source("isolated Force test timed out".into()));
+            return Err(Error::Source(format!("isolated {test} timed out")));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -75,17 +79,12 @@ fn isolated_force() -> Result<(), Error> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn explicit_force_wakes_receiver_and_reaps_active_sender() -> Result<(), Error> {
-    let prefix = std::env::var("OPENPILOT_PREFIX").unwrap_or_default();
-    if !prefix.starts_with("websound_")
-        || std::env::var("CARROT_WEB_SOUND_FORCE_CHILD")
-            .ok()
-            .as_deref()
-            != Some(prefix.as_str())
-    {
-        return tokio::task::spawn_blocking(isolated_force)
+    let Some(prefix) = child() else {
+        let test = "web_sound::force_tests::explicit_force_wakes_receiver_and_reaps_active_sender";
+        return tokio::task::spawn_blocking(move || isolated(test))
             .await
             .map_err(error)?;
-    }
+    };
     tokio::task::LocalSet::new().run_until(async {
         let ipc = Path::new("/dev/shm").join(format!("msgq_{prefix}"));
         let ipc_setup = ipc.clone();

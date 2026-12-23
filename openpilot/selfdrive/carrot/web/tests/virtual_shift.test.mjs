@@ -51,7 +51,9 @@ function browser(lang, answer) {
   };
   context.window = { addEventListener() {} };
   context.globalThis = context;
-  return { context: vm.createContext(context), entry, body, asked, dialog: () => body.children.at(-1) };
+  const player = { on: false, running: false, delay: null };  // js/realtime/engine_sound.js has a test of its own
+  context.CarrotEngineSound = { play: (on) => Object.assign(player, { on, running: on }), status: () => player };
+  return { context: vm.createContext(context), entry, body, asked, player, dialog: () => body.children.at(-1) };
 }
 
 const SOUNDS = [{ id: 1, ko: "4기통 터보", en: "Turbo four", zh: "四缸涡轮" }, { id: 2, ko: "V6", en: "V6", zh: "V6" }];
@@ -124,6 +126,39 @@ test("the car speaker without a car leads to the connection instead of being cho
   assert.equal(failed.part("car").textContent, "IONIQ 5 · 연결 안 됨 · 차가 응답하지 않음 (br-connection-page-timeout)");
   const ended = await shiftPage("en", parked({ car: { ...car, name: "", state: "off", error: "lost" } }));
   assert.equal(ended.part("car").textContent, "AA:BB:CC:DD:EE:FF · Not connected · The car ended the connection");
+});
+
+test("the phone on which it is picked plays, shows its delay, and stops with another choice", async () => {
+  const state = parked(), web = await shiftPage("ko", state);
+  assert.deepEqual([web.part("phone").hidden, web.part("here").hidden], [true, true]);
+  state.output = 2;  // what the device answers from now on
+  web.output(2).onchange();
+  assert.ok(web.player.on);  // still within the touch
+  await settle();
+  assert.deepEqual(web.asked, [["/api/virtual-shift/output", { output: 2 }]]);
+  assert.deepEqual([web.output(2).checked, web.part("phone").hidden, web.part("here").hidden], [true, false, true]);
+  assert.match(web.part("phone").textContent, /^이 휴대폰에서 남\./);
+  web.player.delay = 230;
+  web.listen(1).onclick(); await settle();
+  assert.match(web.part("phone").textContent, /^지금 지연 약 230 ms\(휴대폰 계산\)\. 이 휴대폰에서 남\./);
+  state.output = 0;
+  web.output(0).onchange(); await settle();
+  assert.deepEqual([web.player.on, web.part("phone").hidden], [false, true]);
+});
+
+test("another page stays silent until it is asked to play", async () => {
+  const web = await shiftPage("en", parked({ output: 2 }));
+  assert.deepEqual([web.part("phone").textContent, web.part("here").hidden, web.player.on], ["Not playing on this phone.", false, false]);
+  web.part("here").onclick();
+  assert.deepEqual([web.player.on, web.part("here").hidden], [true, true]);
+  web.player.running = false;  // as after a reload
+  web.part("tone-low").onchange(); await settle();
+  assert.equal(web.part("phone").textContent, "Touch the screen once to start the sound.");
+  for (const [preview, plays] of [[0, true], [2, false]]) {  // a listen button is heard where it is pressed; a stop button is not
+    const other = await shiftPage("en", parked({ output: 2, preview }));
+    other.listen(2).onclick(); await settle();
+    assert.equal(other.player.on, plays);
+  }
 });
 
 test("the shift mode is picked by its number, also while driving", async () => {

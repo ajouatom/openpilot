@@ -41,7 +41,7 @@ pub(crate) async fn dispatch(
     if path == "/api/vision_test/status" {
         return Ok(crate::vision_test::http::handle(request, app.vision_test.clone()).await);
     }
-    if path == "/ws/web_sound" {
+    if path == "/ws/web_sound" || path == "/ws/engine_sound" {
         return Ok(crate::web_sound_http::handle(request, &app, &sound));
     }
     if crate::system::http::matches(&path) {

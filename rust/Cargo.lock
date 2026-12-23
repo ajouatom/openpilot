@@ -2532,6 +2532,7 @@ dependencies = [
  "openpilot-params",
  "openpilot-process-supervision",
  "openpilot-runtime-core",
+ "openpilot-soundd",
  "openpilot-usbgpu",
  "openpilot-web-upload",
  "percent-encoding",

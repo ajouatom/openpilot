@@ -1037,6 +1037,7 @@ mod tests {
     const CAR: (&str, &str) = ("CarAudioAddress", "AA:BB:CC:DD:EE:FF");
     const ON: (&str, &str) = ("VirtualShiftTest", "1");
     const TO_CAR: (&str, &str) = ("VirtualShiftOutput", "1");
+    const TO_PHONE: (&str, &str) = ("VirtualShiftOutput", "2");
     const LISTEN: (&str, &str) = ("EngineSoundPreview", "3");
 
     #[test]
@@ -1052,6 +1053,7 @@ mod tests {
             assert!(!car_audio(&[CAR, TO_CAR]));
             assert!(!car_audio(&[CAR, TO_CAR, ("EngineSoundPreview", "x")]));
             assert!(!car_audio(&[CAR, ON, ("VirtualShiftOutput", "")]));
+            assert!(!car_audio(&[CAR, TO_PHONE, ON, LISTEN]));
         }
     }
 
@@ -1070,6 +1072,7 @@ mod tests {
                 assert_eq!(with([none; 5]), before);
                 assert_eq!(with([CAR, ON, TO_CAR, none, none]), before);
                 assert_eq!(with([CAR, ON, TO_CAR, LISTEN, none]), before); // car_audio plays it
+                assert_eq!(with([CAR, ON, TO_PHONE, LISTEN, none]), before); // carrot-server does
                 let bad = ("EngineSoundPreview", "x");
                 assert_eq!(with([bad, none, none, none, none]), before);
                 assert!(with([LISTEN, none, none, none, none]));

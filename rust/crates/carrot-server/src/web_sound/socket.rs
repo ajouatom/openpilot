@@ -1,10 +1,7 @@
 use super::clock::{self, Heartbeat};
 use super::{transport::Transport, Shutdown};
 use crate::Error;
-use futures_util::{
-    stream::{SplitSink, SplitStream},
-    SinkExt, StreamExt,
-};
+use futures_util::{stream::SplitSink, SinkExt, Stream, StreamExt};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Mutex},
@@ -29,7 +26,7 @@ pub(crate) enum Exit {
 
 pub(crate) async fn receive(
     sink: Sink,
-    mut stream: SplitStream<Socket>,
+    mut stream: impl Stream<Item = Result<Message, WsError>> + Unpin,
     mut shutdown: watch::Receiver<Shutdown>,
 ) -> Exit {
     let Ok(started) = clock::now() else {

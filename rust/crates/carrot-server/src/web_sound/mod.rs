@@ -2,6 +2,9 @@
 pub(crate) mod clock;
 #[cfg(test)]
 mod close_tests;
+mod engine;
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod force_tests;
 mod policy;
