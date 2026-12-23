@@ -25,6 +25,10 @@ impl SystemSource {
             modem: modem::ModemSource::new(root),
         }))
     }
+
+    pub(crate) fn device_type(&self) -> Result<String, ReadError> {
+        self.0.files.device_type()
+    }
 }
 
 fn read<T>(failed: &mut Vec<String>, field: &str, result: Result<T, ReadError>) -> Option<T> {

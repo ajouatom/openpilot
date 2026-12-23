@@ -76,6 +76,8 @@ pub struct SettingsRoot {
     navigation: Option<PathBuf>,
     sound: Option<(PathBuf, bool)>,
     #[cfg(unix)]
+    device_identity_root: Option<PathBuf>,
+    #[cfg(unix)]
     ssh: Option<ssh::Lookup>,
 }
 
@@ -88,8 +90,17 @@ impl SettingsRoot {
             navigation: None,
             sound: None,
             #[cfg(unix)]
+            device_identity_root: None,
+            #[cfg(unix)]
             ssh: None,
         }
+    }
+
+    /// Read only the device-tree model for stock settings, without enabling system diagnostics.
+    #[cfg(unix)]
+    pub fn with_device_identity(mut self, root: PathBuf) -> Self {
+        self.device_identity_root = Some(root);
+        self
     }
 
     /// The host selects the asset tree and hardware variant at startup.

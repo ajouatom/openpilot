@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
-    http::{HostSources, NetworkSource, SettingsRoot, router_with_sources},
+    http::{HostSources, NetworkSource, SettingsRoot, router_with_services, router_with_sources},
     jobs::JobStore,
+    system::SystemSource,
 };
 use carrot_platform::TrainingGuide;
 use carrot_protocol::stock::{StockNetwork, WifiNetwork};
@@ -131,6 +132,45 @@ async fn enabling_adb_requires_confirmation_even_when_onroad() {
     let saved = send(&app, patch(adb, "1", true), StatusCode::OK).await;
     assert_eq!(saved["confirm"], false);
     assert_eq!(fs::read(file).unwrap(), b"1");
+}
+
+#[tokio::test]
+async fn stock_identity_uses_the_configured_hardware_model_over_a_stale_param() {
+    let f = Fixture::new();
+    fs::write(f.0.join("d/DeviceType"), "tici").unwrap();
+    let params_only = f.app(false, Default::default());
+    assert_eq!(read(&params_only).await["identity"]["DeviceType"], "tici");
+
+    let params = SettingsRoot::read_only(f.0.clone(), "d".into()).with_device_identity(f.0.clone());
+    let app = router_with_services(
+        access(),
+        JobStore::memory(),
+        Some(f.0.clone()),
+        Some(params),
+        Default::default(),
+    );
+    assert!(read(&app).await["identity"].get("DeviceType").is_none());
+    let tree = f.0.join("sys/firmware/devicetree/base");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(tree.join("model"), "comma mici\0").unwrap();
+    let snapshot = read(&app).await;
+    assert_eq!(snapshot["identity"]["DeviceType"], "mici");
+    assert_eq!(control(&snapshot, "IsMetric")["writable"], false);
+    let full = f.app(
+        false,
+        HostSources {
+            system: Some(SystemSource::new(
+                &f.0,
+                &f.0.join("models"),
+                &f.0.join("catalog"),
+            )),
+            ..Default::default()
+        },
+    );
+    assert_eq!(read(&full).await["identity"]["DeviceType"], "mici");
+    fs::remove_file(f.0.join("d/DeviceType")).unwrap();
+    fs::write(tree.join("model"), "comma tici\0").unwrap();
+    assert_eq!(read(&app).await["identity"]["DeviceType"], "tici");
 }
 
 #[tokio::test]

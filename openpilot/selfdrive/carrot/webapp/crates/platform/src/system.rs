@@ -44,8 +44,12 @@ impl SystemFiles {
     }
 
     pub fn device_type(&self) -> Result<String, ReadError> {
+        Self::device_type_at(&self.root)
+    }
+
+    pub fn device_type_at(root: &Path) -> Result<String, ReadError> {
         let data =
-            Directory::open(&self.root.join("sys/firmware/devicetree/base"))?.read("model", 256)?;
+            Directory::open(&root.join("sys/firmware/devicetree/base"))?.read("model", 256)?;
         let name = text(&data)?
             .rsplit("comma ")
             .next()

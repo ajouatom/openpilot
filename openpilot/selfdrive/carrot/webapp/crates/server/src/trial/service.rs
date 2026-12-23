@@ -62,7 +62,8 @@ async fn listen(
         .root
         .parent()
         .ok_or_else(|| io::Error::other("invalid data root"))?;
-    let params = SettingsRoot::read_only(data.join("params"), "d".into());
+    let params =
+        SettingsRoot::read_only(data.join("params"), "d".into()).with_device_identity("/".into());
     let app = router_with_services(
         Access::new(listener.local_addr()?),
         jobs,

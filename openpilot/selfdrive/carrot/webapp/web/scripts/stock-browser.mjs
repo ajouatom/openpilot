@@ -29,6 +29,7 @@ export function stockTrial() {
     features: ['get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page'],
     calls,
     nextGuide: {},
+    identity: snapshot.identity,
     async respond(route, path) {
       const request = route.request();
       const method = request.method();
@@ -131,7 +132,37 @@ export async function checkStock(page, base, trial, checkAccessibility) {
   await dialog.getByText(t.yaw + ' -2.3°').waitFor();
   await action(t.close).click();
   await dialog.waitFor({ state: 'hidden' });
+  const regulatory = panel.getByRole('button', { name: t.dvRegulatory, exact: true });
+  await regulatory.press('Enter');
+  const documentBody = dialog.getByRole('region', { name: t.dvRegulatory });
+  const declaration = await readFile(new URL('../../../../assets/offroad/fcc.html', import.meta.url), 'utf8');
+  const expected = await page.evaluate(html => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return doc.body.textContent.replace(/\s+/g, ' ').trim();
+  }, declaration);
+  const article = documentBody.locator('article[lang="en"]');
+  assert.ok(expected.length > 0);
+  assert.equal((await article.innerText()).replace(/\s+/g, ' ').trim(), expected);
+  assert.equal(await article.locator(':not(h3,h4,h5,p)').count(), 0);
+  assert.ok(await documentBody.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await checkLayout();
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+    path: resolve(process.env.CARROT_SCREENSHOTS, 'regulatory-' + page.viewportSize().width + '.png'),
+  });
+  await documentBody.press('End');
+  await page.waitForFunction(() => {
+    const body = document.querySelector('dialog[open] [role=region]');
+    return body && body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
+  });
+  await page.goBack();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(page.url(), url);
+  assert.ok(await regulatory.evaluate(el => el === document.activeElement));
   assert.ok(!trial.calls.includes('GET network'));
+  trial.identity.DeviceType = 'mici';
+  await page.reload();
+  await panel.getByText('mici', { exact: true }).waitFor();
+  assert.equal(await regulatory.count(), 0);
   await group(t.dvNetwork, 'network');
   await panel.getByText('Test station').waitFor();
   assert.match(await panel.innerText(), /192\.0\.2\.15/);

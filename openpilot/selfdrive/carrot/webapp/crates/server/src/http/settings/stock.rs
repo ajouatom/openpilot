@@ -34,6 +34,25 @@ pub(in crate::http) async fn get_stock_settings(
     return execute(id, move || {
         let params = source.params()?;
         let editable = source.writer(Writer::Stock).is_some();
+        let mut identity = params.stock_identity();
+        let hardware = source
+            .root
+            .as_ref()
+            .and_then(|root| root.device_identity_root.as_deref())
+            .map(carrot_platform::SystemFiles::device_type_at)
+            .or_else(|| {
+                source
+                    .system
+                    .as_ref()
+                    .map(crate::system::SystemSource::device_type)
+            });
+        if let Some(result) = hardware {
+            // A stale Param must not select another product's regulatory document.
+            identity.remove("DeviceType");
+            if let Ok(model) = result {
+                identity.insert("DeviceType".into(), model);
+            }
+        }
         let calibration = params
             .calibration_message()
             .ok()
@@ -44,7 +63,7 @@ pub(in crate::http) async fn get_stock_settings(
                 yaw: c.yaw,
             });
         Ok(StockSnapshot {
-            identity: params.stock_identity(),
+            identity,
             software: params.stock_software(),
             controls: params
                 .stock_controls()
