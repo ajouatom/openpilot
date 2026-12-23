@@ -20,7 +20,8 @@ pub(crate) fn drive(out: &mut Drive, frame: &Frame) {
     out.state = if started { frame.session.state } else { ControlState::Disengaged };
     out.engageable = msg.selfdrive.engageable;
     out.experimental_mode = msg.selfdrive.experimental_mode;
-    out.lat_active = msg.control.lat_active;
+    // openpilot 이 한 번도 나타나지 않았으면 조향하고 있다고 하지 않는다.
+    out.lat_active = msg.control.lat_active && frame.this_drive(S::SelfdriveState);
     out.long_active = msg.control.long_active;
     out.x_state = msg.plan.x_state;
 }

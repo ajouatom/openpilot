@@ -142,7 +142,9 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Layer;
     use crate::ui::testing::fonts;
+    use model::{Lead, Line, Point3};
 
     #[test]
     fn an_empty_snapshot_draws_on_both_devices() {
@@ -155,6 +157,43 @@ mod tests {
                 let frame = Frame { snapshot: &snapshot, time: 1.0, video: None, layers: Layers::default() };
                 Screen::new(device, "ko").compose(frame, &fonts, &mut scene);
                 assert_eq!((scene.width, scene.height), size(device));
+            }
+        }
+    }
+
+    /// 아주 가까운 것은 바닥이 화면 아래로 나가도 사라지면 안 된다.
+    #[test]
+    fn things_right_in_front_stay_on_the_screen() {
+        let fonts = fonts();
+        let line: Line = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+        for device in [Device::C3, Device::C4] {
+            for distance in [0.5, 1.5, 3.0, 5.0, 30.0] {
+                for layer in [Layer::LeadBox, Layer::StopCone] {
+                    let mut snapshot = UiSnapshot::default();
+                    snapshot.drive.started = true;
+                    snapshot.road.path = line.clone();
+                    match layer {
+                        Layer::StopCone => snapshot.road.stop_object = Some(distance),
+                        _ => snapshot.road.lead = Some(Lead { distance, ..Lead::default() }),
+                    }
+                    let mut scene = Scene::default();
+                    let layers = Layers::only([layer]);
+                    let mut screen = Screen::new(device, "ko");
+                    // 나타나는 움직임이 끝날 때까지 이어서 그린다.
+                    for step in 0..40 {
+                        let time = 1.0 + f64::from(step) * 0.05;
+                        let frame = Frame { snapshot: &snapshot, time, video: None, layers };
+                        screen.compose(frame, &fonts, &mut scene);
+                    }
+                    let (w, h) = size(device);
+                    let seen = |v: &&scene::Vertex| {
+                        (0.0..w).contains(&v.x) && (0.0..h).contains(&v.y) && v.color[3] > 0
+                    };
+                    assert!(
+                        scene.vertices.iter().filter(seen).count() > 8,
+                        "{device:?} {layer:?} {distance}m"
+                    );
+                }
             }
         }
     }

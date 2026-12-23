@@ -107,12 +107,12 @@ fn draw_cone(base: Point, w: f32, h: f32, t: &Tokens, p: &mut Painter<'_>) {
     }
 }
 
-/// 콘이 설 자리. 바닥 가운데와 받침 폭
+/// 콘이 설 자리. 바닥 가운데와 받침 폭. 늘 3m 앞이라 바닥이 화면 아래로 나갈 수 있고, 그때는 아래 끝에 세운다.
 fn place(ui: &Ui<'_>, scene: &RoadScene<'_>, distance: f32) -> Option<(Point, f32)> {
     let (t, view) = (stop_cone::get(ui.device), scene.view);
     let distance = distance.clamp(2.0, 30.0);
     let on_path = point_at(&scene.road.path, distance);
-    let base = scene.projection.visible(distance, on_path.y, on_path.z + path::get(ui.device).lift)?;
+    let base = scene.projection.project(distance, on_path.y, on_path.z + path::get(ui.device).lift)?;
     let w = lerp(t.width, t.width_far, share(distance, t.near_at, t.far_at));
     let (top, bottom) = if ui.is_c3() { (180.0, 160.0) } else { (76.0, 48.0) };
     Some((Point::new(base.x.clamp(w, view.w - w), base.y.clamp(top, view.h - bottom)), w))

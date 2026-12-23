@@ -43,10 +43,10 @@ pub(super) fn bound(value: f32, low: f32, high: f32) -> f32 {
     value.min(high).max(low)
 }
 
-/// 카메라에 보이는 차 뒷면. 아주 가까워도 화면 안에 머문다.
+/// 카메라에 보이는 차 뒷면. 아주 가까워 바닥이 화면 아래로 나가도 화면 안에 머문다.
 fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Option<LeadPlace> {
     let z = point_at(&scene.road.path, lead.distance).z + t.lift;
-    let side = |shift: f32| scene.projection.visible(lead.distance, shift - lead.lateral, z);
+    let side = |shift: f32| scene.projection.project(lead.distance, shift - lead.lateral, z);
     let (left, right) = (side(-t.car_half)?, side(t.car_half)?);
     let limit = match ui.is_c3() {
         true => Point::new(c3::MAX_X, c3::MAX_Y),

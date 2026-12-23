@@ -106,7 +106,7 @@ impl RoadProjection {
     pub fn project(&self, x: f32, y: f32, z: f32) -> Option<Point> {
         let m = &self.matrix;
         let depth = m[2][0] * x + m[2][1] * y + m[2][2] * z;
-        if depth.abs() < 1e-6 || !depth.is_finite() {
+        if !depth.is_finite() || depth < 1e-6 {
             return None;
         }
         Some(Point::new(

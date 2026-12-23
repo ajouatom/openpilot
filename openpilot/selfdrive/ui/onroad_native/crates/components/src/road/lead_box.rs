@@ -57,10 +57,10 @@ impl LeadLevel {
     }
 }
 
-/// 보여줄 앞차의 단계와 색. 너무 가까운 값은 믿지 않는다.
+/// 보여줄 앞차의 단계와 색. 디자인 원본은 1.2m 안의 앞차를 빼지만, 가까울수록 필요하므로 기존 UI 처럼 끝까지 보여 준다.
 pub fn resolve(ui: &Ui<'_>) -> Option<(LeadLevel, Rgba)> {
     let t = lead_box::get(ui.device);
-    let lead = state::lead(ui.now).filter(|lead| lead.distance > t.min_distance)?;
+    let lead = state::lead(ui.now)?;
     let level = LeadLevel::of(lead, ui.now.car.v_ego_mps, t);
     Some((level, level.color(lead, t)))
 }
@@ -136,12 +136,11 @@ impl LeadBox {
     /// 이번 화면의 자리를 정한다. 도로 그림이 이 안을 비우므로 가장 먼저 부른다.
     pub fn place(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>) -> Option<LeadPlace> {
         let lead = state::lead(ui.now);
-        let believed = lead.filter(|lead| lead.distance > lead_box::get(ui.device).min_distance);
-        self.shown = self.lock.follow(ui, believed.is_some());
+        self.shown = self.lock.follow(ui, lead.is_some());
         if lead.is_none() {
             self.follower.forget();
         }
-        self.follower.follow(ui, scene, believed?)
+        self.follower.follow(ui, scene, lead?)
     }
 
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
@@ -267,7 +266,7 @@ mod tests {
         now.road.lead = Some(Lead { distance: 40.0, radar: true, ..Lead::default() });
         assert_eq!(color(&now), Some(lead_box::C3.color));
         now.road.lead = Some(Lead { distance: 1.0, ..Lead::default() });
-        assert_eq!(color(&now), None);
+        assert_eq!(color(&now), Some(lead_box::C3.danger));
     }
 
     #[test]
