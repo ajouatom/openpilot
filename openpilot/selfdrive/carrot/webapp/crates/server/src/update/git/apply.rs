@@ -261,7 +261,7 @@ impl Checkout<'_> {
                 self.switch(&["--detach", target])?;
                 Ok(None)
             }
-            GitAction::Resume if branch.is_none() => {
+            GitAction::Resume => {
                 let name = name.ok_or(GitOutcome::Conflict)?;
                 if !valid_branch(&self.git, name) {
                     return Err(GitOutcome::Conflict);
@@ -270,7 +270,34 @@ impl Checkout<'_> {
                 if local.hash != target {
                     return Err(GitOutcome::Conflict);
                 }
-                self.ancestor(&head, target)?;
+                if branch.as_deref() == Some(name) {
+                    return Ok(branch);
+                }
+                // Only a detached commit needs containment. Switching between
+                // existing branches leaves both tips intact, even if divergent.
+                if branch.is_none() {
+                    self.ancestor(&head, target)?;
+                }
+                // Git switch needs the short name. Reject ambiguous names (e.g.
+                // a matching tag) even if the repository disables warnings.
+                let reference = self
+                    .local(&[
+                        "-c",
+                        "core.warnAmbiguousRefs=true",
+                        "rev-parse",
+                        "--verify",
+                        "--symbolic-full-name",
+                        "--end-of-options",
+                        name,
+                    ])
+                    .map_err(|_| GitOutcome::Conflict)?;
+                if reference != format!("refs/heads/{name}\n")
+                    || self.position()? != (head, branch)
+                    || self.branch(name)?.is_none_or(|b| b.hash != target)
+                {
+                    return Err(GitOutcome::Conflict);
+                }
+                self.clean()?;
                 self.switch(&["--", name])?;
                 Ok(Some(name.to_owned()))
             }

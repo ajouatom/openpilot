@@ -22,46 +22,34 @@ pub(super) const SUBMIT_UPDATE: &str = "/api/v1/system/update/jobs";
 pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
 pub(super) const ANDROID_GIT_STATUS: &str = "/api/tools/git_status";
 
-/// VoiceWelcome only announces a verified fast-forward. Never refresh a remote
-/// from this GET. Local tracking refs alone can also produce an Available state.
+#[cfg(unix)]
+mod legacy;
+
+/// Android reads the badge without a query. Only the old web client's
+/// explicit refresh may run the same read-only comparison as CHECK_UPDATE.
 pub(super) async fn android_git_status(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
+    method: axum::http::Method,
     RawQuery(query): RawQuery,
 ) -> Response {
-    if query.is_some() {
-        return super::failure(
-            id,
-            axum::http::StatusCode::BAD_REQUEST,
-            carrot_protocol::ErrorCode::InvalidRequest,
-        );
-    }
     #[cfg(unix)]
     if let Some(service) = source.updates {
-        use carrot_protocol::update::UpdateState;
-        use serde_json::json;
-
-        let report = match service.status(false).await {
-            Ok(report) => report,
-            Err(code) => return super::settings::request_error(id, code),
+        let report = if method == axum::http::Method::GET && legacy::refresh(query.as_deref()) {
+            if !service.can_check() {
+                return unavailable(id);
+            }
+            service.check().await
+        } else {
+            service.status(false).await
         };
-        if report.checked_at.is_some()
-            && report.state == UpdateState::Available
-            && let Some(behind @ 1..) = report.pending_count
-            && let Some(target) = report.target
-            && target != report.head
-        {
-            return Json(json!({
-                "ok": true, "available": true, "state": "ok", "behind": behind,
-                "ahead": 0, "head": report.head, "target_head": target,
-            }))
-            .into_response();
-        }
-        return Json(json!({"ok": true, "available": false, "state": "unavailable"}))
-            .into_response();
+        return super::settings::execute(id, move || {
+            Ok(legacy::status(report, source.state_root.as_deref()))
+        })
+        .await;
     }
     #[cfg(not(unix))]
-    let _ = source;
+    let _ = (source, method, query);
     unavailable(id)
 }
 

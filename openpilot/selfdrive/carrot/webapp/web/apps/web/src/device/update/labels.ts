@@ -1,3 +1,4 @@
+import type { GitAction } from '@carrot/protocol';
 import { enShell, koShell, zhShell } from '../../shared/lib/shell-copy/index.ts';
 
 const ko = {
@@ -24,6 +25,7 @@ const ko = {
   confirm: {
     install: '현재 브랜치를 아래 버전으로 업데이트할까요?',
     switch: '아래 원격 브랜치로 전환할까요?',
+    local: '기기 브랜치로 전환할까요?',
     resume: '기기에 저장된 아래 브랜치로 돌아갈까요?',
     restore: '현재 브랜치를 그대로 두고 이 커밋을 사용할까요? 고급 Git의 브랜치 목록에서 돌아갈 수 있습니다.',
   },
@@ -63,6 +65,7 @@ const en: typeof ko = {
   confirm: {
     install: 'Update the current branch to this version?',
     switch: 'Switch to this remote branch?',
+    local: 'Switch to this local branch?',
     resume: 'Return to this branch on the device?',
     restore: 'Use this commit and leave your branch intact? You can return to the branch in Advanced Git.',
   },
@@ -103,6 +106,7 @@ const zh: typeof ko = {
   confirm: {
     install: '要将当前分支更新到此版本吗？',
     switch: '要切换到此远程分支吗？',
+    local: '要切换到此本地分支吗？',
     resume: '要返回设备上的此分支吗？',
     restore: '要保留当前分支并使用此提交吗？可在高级 Git 的分支列表中返回原分支。',
   },
@@ -116,3 +120,10 @@ const zh: typeof ko = {
 };
 
 export const labels = { ko, en, 'zh-Hans': zh };
+
+// The same local-branch request switches branches or returns from a detached commit.
+export function actionCopy(t: typeof ko, action: GitAction, branch?: string | null) {
+  return action === 'resume' && branch
+    ? { label: t.switch, prompt: t.confirm.local }
+    : { label: t[action], prompt: t.confirm[action] };
+}

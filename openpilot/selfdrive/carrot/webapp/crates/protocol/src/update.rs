@@ -46,6 +46,9 @@ pub struct UpdateReport {
     pub target_version: Option<String>,
     /// Exact incoming count when known, independent of the preview length.
     pub pending_count: Option<u32>,
+    /// Used by the legacy Git badge only. Keep the v1 wire format unchanged.
+    #[serde(skip)]
+    pub ahead_count: Option<u32>,
     pub changes: Vec<GitCommit>,
     pub branches: Vec<GitBranch>,
     pub local_branches: Vec<GitBranch>,

@@ -4,7 +4,7 @@ import type { Capabilities } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { ReleaseChanges } from '@/shared/ui/update';
 import { Browse, type Panel } from './Browse';
-import { labels } from './labels';
+import { actionCopy, labels } from './labels';
 import { UpdatePolicy } from './policy';
 import type { Selection, UpdateSource } from './source';
 import { short, version, Versions, type SystemSource } from './Versions';
@@ -33,6 +33,7 @@ export function UpdateView(props: {
       setSelection({ action, target, head: data.head, branch: data.branch, name });
     }
   }
+  const copy = (change: Selection) => actionCopy(t(), change.action, change.branch);
   function submit(change: Selection) {
     setSelection(undefined);
     setPanel(undefined);
@@ -104,17 +105,17 @@ export function UpdateView(props: {
           <Browse data={data()} locale={props.locale} source={props.source} advanced={props.advanced}
             panel={panel()} open={setPanel} choose={choose} />
           <Show keyed when={selection()}>{change =>
-            <Dialog open class="device-update__confirm" title={t()[change.action]} closeLabel={t().close}
+            <Dialog open class="device-update__confirm" title={copy(change).label} closeLabel={t().close}
               describedBy="change-description" onClose={() => setSelection(undefined)}
               footer={
                 <>
                   <Button class="device-update__cancel" onClick={() => setSelection(undefined)}>{t().cancel}</Button>
                   <Button class="device-update__submit" variant="primary" disabled={busy() || !props.source.matchesReport(change)}
-                    onClick={() => submit(change)}>{t()[change.action]}</Button>
+                    onClick={() => submit(change)}>{copy(change).label}</Button>
                 </>
               }>
               <div id="change-description" class="system-row__copy">
-                <p>{t().confirm[change.action]}</p>
+                <p>{copy(change).prompt}</p>
                 <p class="system-row__title" title={change.target}>{version(change.name, short(change.target))}</p>
                 <p class="cw-supporting-text">{version(t().installed, change.branch, short(change.head))}</p>
                 <Show when={!props.source.matchesReport(change)}><p role="alert">{t().result.conflict}</p></Show>

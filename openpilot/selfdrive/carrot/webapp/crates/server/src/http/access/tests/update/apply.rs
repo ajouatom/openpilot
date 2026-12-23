@@ -188,6 +188,90 @@ async fn switch_tracks_the_selected_remote_then_restore_and_resume_preserve_the_
 }
 
 #[tokio::test]
+async fn local_switch_preserves_divergent_tips_offline_and_checks_detached_ancestry() {
+    let f = Fixture::writable();
+    git(&f.repo, &["switch", "-c", "test/local"]);
+    commit(&f.repo, "local", "unpublished");
+    let local = f.local().await;
+    git(&f.repo, &["switch", "device"]);
+    commit(&f.repo, "device", "independent");
+    fs::rename(&f.remote, f.root.join("offline")).unwrap();
+    let device = f.local().await;
+    let refs = git(&f.repo, &["show-ref"]);
+    let select = |from| change(from, "resume", &local["branch"], &local["head"]);
+    let result = f.apply(&select(&device), "applied").await;
+    assert_eq!(result["branch"], "test/local");
+    assert_eq!(result["install_record"], "not_required");
+    assert_eq!(f.local().await["state"], "no_upstream");
+    let back = change(&local, "resume", &device["branch"], &device["head"]);
+    f.apply(&back, "applied").await;
+    assert_eq!(git(&f.repo, &["show-ref"]), refs);
+    assert!(!f.repo.join(".git/FETCH_HEAD").exists());
+    assert!(!f.root.join("state/git.json").exists());
+
+    git(&f.repo, &["switch", "--detach", "HEAD"]);
+    let detached = f.local().await;
+    assert_eq!(detached["local_branches"].as_array().unwrap().len(), 1);
+    assert!(f.apply(&select(&detached), "diverged").await["branch"].is_null());
+}
+
+#[tokio::test]
+async fn local_switch_pins_both_names_and_tips_even_at_the_same_commit() {
+    let f = Fixture::writable();
+    git(&f.repo, &["branch", "other"]);
+    let report = f.local().await;
+    let switch = change(&report, "resume", &json!("other"), &report["head"]);
+    let stale = change(&report, "resume", &json!("device"), &report["head"]);
+    let result = f.apply(&switch, "applied").await;
+    assert_eq!(result["branch"], "other");
+    assert_eq!(f.apply(&switch, "applied").await, result);
+    assert_eq!(f.apply(&stale, "conflict").await["branch"], "other");
+    let same = change(&result, "resume", &result["branch"], &result["head"]);
+    let log = fs::read(f.repo.join(".git/logs/HEAD")).unwrap();
+    f.apply(&same, "unchanged").await;
+    assert_eq!(fs::read(f.repo.join(".git/logs/HEAD")).unwrap(), log);
+
+    git(&f.repo, &["switch", "device"]);
+    f.apply(&switch, "unknown").await;
+    commit(&f.repo, "new", "new source");
+    let current = f.local().await;
+    let moved = change(&current, "resume", &json!("other"), &report["head"]);
+    git(&f.repo, &["branch", "-f", "other", "HEAD"]);
+    assert_eq!(f.apply(&moved, "conflict").await["branch"], "device");
+}
+
+#[tokio::test]
+async fn local_switch_refuses_edits_in_progress_operations_and_ambiguous_refs() {
+    let f = Fixture::writable();
+    git(&f.repo, &["switch", "-c", "other"]);
+    fs::write(f.repo.join("notes"), "tracked").unwrap();
+    git(&f.repo, &["add", "notes"]);
+    commit(&f.repo, "other", "add notes");
+    let other = f.local().await;
+    git(&f.repo, &["switch", "device"]);
+    let report = f.local().await;
+    let select = || change(&report, "resume", &other["branch"], &other["head"]);
+    let marker = f.repo.join(".git/MERGE_HEAD");
+    fs::write(&marker, other["head"].as_str().unwrap()).unwrap();
+    f.apply(&select(), "busy").await;
+    fs::remove_file(marker).unwrap();
+    let header = f.repo.join("openpilot/common/version.h");
+    let original = fs::read(&header).unwrap();
+    fs::write(&header, "local edit").unwrap();
+    f.apply(&select(), "dirty").await;
+    assert_eq!(fs::read(&header).unwrap(), b"local edit");
+    fs::write(header, original).unwrap();
+    fs::write(f.repo.join(".git/info/exclude"), "notes\n").unwrap();
+    fs::write(f.repo.join("notes"), "personal").unwrap();
+    f.apply(&select(), "conflict").await;
+    assert_eq!(fs::read(f.repo.join("notes")).unwrap(), b"personal");
+    fs::remove_file(f.repo.join("notes")).unwrap();
+    git(&f.repo, &["config", "core.warnAmbiguousRefs", "false"]);
+    git(&f.repo, &["tag", "other"]);
+    assert_eq!(f.apply(&select(), "conflict").await["branch"], "device");
+}
+
+#[tokio::test]
 async fn read_only_repository_can_read_policy_without_enabling_writes() {
     let f = Fixture::new();
     let report = f.local().await;

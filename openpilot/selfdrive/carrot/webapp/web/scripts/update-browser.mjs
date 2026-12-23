@@ -374,7 +374,11 @@ async function checkActions(page, trial, t, activate, layout) {
     .filter({ hasText: hash.slice(0, 9) }).waitFor();
   const apply = async (opener, action, name, target, options = {}) => {
     await activate(opener);
-    await review(action, target);
+    await review(options.local ? 'local' : action, target);
+    if (options.local) {
+      assert.equal(await submit.innerText(), t.switch);
+      await layout('update-local-confirm');
+    }
     trial.expected = { action, name, target, outcome: 'applied', ...options };
     await activate(submit);
     await confirm.waitFor({ state: 'hidden' });
@@ -449,6 +453,17 @@ async function checkActions(page, trial, t, activate, layout) {
   await rows.filter({ hasText: other }).waitFor();
   await layout('update-switch');
   await apply(rows.filter({ hasText: other }).locator('.device-update__switch'), 'switch', other, history[1].hash);
+  // Both branches now exist on the device. Switch locally in both directions
+  // without refreshing the remote or treating a local name as an upstream.
+  const checks = trial.checks;
+  for (const [name, target] of [['system-trial', changes[0].hash], [feature, history[1].hash]]) {
+    await activate(branches);
+    const button = rows.getByRole('button', { name: t.switch + ' · ' + name, exact: true });
+    await button.waitFor();
+    assert.equal(await rows.locator('.device-update__resume').count(), 1);
+    await apply(button, 'resume', name, target, { local: true });
+  }
+  assert.equal(trial.checks, checks);
   trial.legacyPages = page.viewportSize().width === 844;
   const beforeSwitch = trial.searches.length;
   await activate(panel.locator('.device-update__history'));
@@ -534,5 +549,5 @@ async function checkActions(page, trial, t, activate, layout) {
   await apply(rows.filter({ hasText: feature }).locator('.device-update__resume'), 'resume', feature, history[1].hash,
     { loseReply: page.viewportSize().width === 320, wrongBranch: page.viewportSize().width === 844 });
   await page.locator('.device-update[data-state="current"]').waitFor();
-  assert.deepEqual(trial.actions, ['install', 'install', 'switch', 'restore', 'resume']);
+  assert.deepEqual(trial.actions, ['install', 'install', 'switch', 'resume', 'resume', 'restore', 'resume']);
 }

@@ -164,12 +164,13 @@ impl Drop for Fixture {
     }
 }
 
+const LEGACY_STATUS: &str = "/api/tools/git_status";
+
 #[tokio::test]
-async fn android_git_status_only_announces_a_cached_remote_fast_forward() {
-    const PATH: &str = "/api/tools/git_status";
+async fn android_git_status_only_announces_a_verified_remote_fast_forward() {
     let f = Fixture::new();
     let read = || {
-        let mut req = request(Method::GET, PATH);
+        let mut req = request(Method::GET, LEGACY_STATUS);
         req.headers_mut().remove(header::ORIGIN);
         req.headers_mut().remove("sec-fetch-site");
         send(&f.app, req, StatusCode::OK)
@@ -177,30 +178,118 @@ async fn android_git_status_only_announces_a_cached_remote_fast_forward() {
     commit(&f.remote, "1.1", "remote");
     git(&f.repo, &["fetch", "--no-write-fetch-head", "mirror"]);
     assert_eq!(f.local().await["state"], "available");
-    assert_eq!(read().await["available"], false);
-    send(
-        &f.app,
-        request(Method::GET, &format!("{PATH}?force=1")),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
+    let local = read().await;
+    assert_eq!(local["available"], false);
+    assert_eq!(local["state"], "unavailable");
+    assert!(local["checked_at"].is_null());
+    assert_eq!(local["auto_update"], json!({}));
+    let head = request(Method::HEAD, &format!("{LEGACY_STATUS}?force=1"));
+    assert_eq!(
+        f.app.clone().oneshot(head).await.unwrap().status(),
+        StatusCode::OK
+    );
     assert!(f.local().await["checked_at"].is_null());
 
     commit(&f.remote, "1.2", "another change");
-    let checked = f.check().await;
+    let refs = git(&f.repo, &["show-ref", "--head"]);
+    let index = fs::read(f.repo.join(".git/index")).unwrap();
+    let mut refresh = request(Method::GET, &format!("{LEGACY_STATUS}?force=1"));
+    refresh.headers_mut().remove(header::ORIGIN);
+    let checked = send(&f.app, refresh, StatusCode::OK).await;
+    assert_eq!(checked, read().await);
+    let report = f.local().await;
+    assert!(report.get("ahead_count").is_none());
+    assert!(report["checked_at"].as_u64().unwrap() > 0);
     assert_eq!(
-        read().await,
+        checked,
         json!({
             "ok": true, "available": true, "state": "ok", "behind": 2,
-            "ahead": 0, "head": checked["head"], "target_head": checked["target"],
+            "ahead": 0, "head": report["head"], "target_head": report["target"],
+            "branch": "device", "upstream": "mirror/release/main",
+            "remote": "mirror", "remote_branch": "release/main", "error": "",
+            "checked_at": report["checked_at"], "auto_update": {},
         })
     );
+    assert_eq!(refs, git(&f.repo, &["show-ref", "--head"]));
+    assert_eq!(index, fs::read(f.repo.join(".git/index")).unwrap());
     assert!(!f.repo.join(".git/FETCH_HEAD").exists());
+    assert!(!f.root.join("state/git.json").exists());
 
     commit(&f.repo, "2.0", "local");
     assert_eq!(read().await["available"], false);
     assert_eq!(f.check().await["state"], "diverged");
-    assert_eq!(read().await["available"], false);
+    let split = read().await;
+    assert_eq!(split["state"], "diverged");
+    assert_eq!(split["available"], false);
+    assert_eq!(split["ahead"], 1);
+    assert_eq!(split["behind"], 2);
+}
+
+#[tokio::test]
+async fn legacy_git_refresh_reuses_the_comparison_but_reads_the_latest_safe_event() {
+    let f = Fixture::new();
+    let read = |query: &str| request(Method::GET, &format!("{LEGACY_STATUS}{query}"));
+    let current = f.check().await;
+    let file = f.root.join("state/git.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let event = json!({"status": "reboot_blocked", "event_id": "1541",
+        "error_code": "duplicate_reboot_blocked", "target_head": current["head"], "updated_at": 123});
+    let mut record = json!({"auto_update": event, "auto_update_history": ["private"]});
+    record["auto_update"]["error"] = json!("private remote");
+    record["auto_update"]["unknown"] = json!("private data");
+    let saved = record.to_string();
+    fs::write(&file, &saved).unwrap();
+    commit(&f.remote, "1.1", "remote");
+    let cached = send(&f.app, read("?force=0&force=1"), StatusCode::OK).await;
+    assert_eq!(cached["behind"], 0);
+    assert_eq!(cached["state"], "ok");
+    assert_eq!(cached["auto_update"], event);
+    assert!(!cached.to_string().contains("private"));
+    let forced = send(&f.app, read("?force=no&refresh=+YeS%20"), StatusCode::OK).await;
+    assert_eq!(forced["behind"], 1);
+    assert_eq!(forced["auto_update"], event);
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    fs::write(&file, b"malformed").unwrap();
+    let latest = send(&f.app, read(""), StatusCode::OK).await;
+    assert_eq!(latest["behind"], 1);
+    assert_eq!(latest["auto_update"], json!({}));
+    fs::rename(&f.remote, f.root.join("offline")).unwrap();
+    let offline = send(&f.app, read("?force=true"), StatusCode::OK).await;
+    assert_eq!(offline["available"], false);
+    assert_eq!(offline["state"], "fetch_error");
+    assert_eq!(offline["behind"], 0);
+    assert_eq!(fs::read(&file).unwrap(), b"malformed");
+}
+
+#[tokio::test]
+async fn legacy_git_refresh_respects_host_and_access_restrictions() {
+    let f = Fixture::new();
+    let guarded = router_with_sources(
+        access(),
+        JobStore::memory(),
+        Some(f.root.clone()),
+        SettingsRoot::read_only(f.root.clone(), "d".into()),
+        Default::default(),
+        HostSources {
+            repository: Some(f.repo.clone()),
+            ..Default::default()
+        },
+    );
+    let force = || request(Method::GET, &format!("{LEGACY_STATUS}?force=1"));
+    send(&guarded, force(), StatusCode::SERVICE_UNAVAILABLE).await;
+    let read = send(
+        &guarded,
+        request(Method::GET, LEGACY_STATUS),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(read["checked_at"].is_null());
+    let mut foreign = force();
+    foreign
+        .headers_mut()
+        .insert(header::ORIGIN, HeaderValue::from_static(OTHER));
+    send(&f.app, foreign, StatusCode::FORBIDDEN).await;
+    assert!(f.local().await["checked_at"].is_null());
 }
 
 #[tokio::test]

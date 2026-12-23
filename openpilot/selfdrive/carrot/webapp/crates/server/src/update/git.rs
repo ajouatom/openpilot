@@ -35,6 +35,7 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result
         target: None,
         target_version: None,
         pending_count: None,
+        ahead_count: None,
         changes: Vec::new(),
         branches: Vec::new(),
         local_branches: Vec::new(),
@@ -138,6 +139,7 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result
         report.target_version = report.version.clone();
         report.state = UpdateState::Current;
         report.pending_count = Some(0);
+        report.ahead_count = Some(0);
     } else if !refresh
         || git
             .local(&["cat-file", "-e", &format!("{target}^{{commit}}")])
@@ -172,6 +174,7 @@ fn compare(git: &Git<'_>, report: &mut UpdateReport, target: &str) -> Result<(),
         report.changes = log(git, "-50", &format!("{}..{target}", report.head))?;
     }
     report.pending_count = Some(right);
+    report.ahead_count = Some(left);
     report.state = match (left, right) {
         (0, 0) => UpdateState::Current,
         (_, 0) => UpdateState::Ahead,

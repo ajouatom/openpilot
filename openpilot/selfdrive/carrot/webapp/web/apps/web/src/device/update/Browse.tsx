@@ -5,7 +5,7 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { CommitHistory } from '@/shared/ui/update';
 import { createHistory } from './history';
 import type { HistorySession } from './history-session';
-import { labels } from './labels';
+import { actionCopy, labels } from './labels';
 import type { Selection, UpdateSource } from './source';
 
 export type Panel = 'branches' | 'history';
@@ -34,7 +34,8 @@ function Branches(props: BrowseProps & { local?: boolean }) {
   const t = () => labels[props.locale];
   const action = props.local ? 'resume' : 'switch';
   const inline = () => props.local && !props.advanced;
-  const actionable = () => props.source.canApply() && (props.local ? !props.data.branch : !!props.data.branch);
+  const actionable = () => props.source.canApply() && (props.local || !!props.data.branch);
+  const label = () => actionCopy(t(), action, props.data.branch).label;
   const current = (entry: GitBranch) => entry.name === (props.local ? props.data.branch : props.data.upstream);
   return (
     <section class={inline() ? 'app-prefs-group' : 'device-update__group'}>
@@ -57,8 +58,8 @@ function Branches(props: BrowseProps & { local?: boolean }) {
             </div>
             <Show when={actionable() && !current(entry)}>
               <Button size="sm" variant="ghost" class={'device-update__' + action} aria-haspopup="dialog"
-                disabled={props.source.busy() || props.source.state() === 'error'} aria-label={t()[action] + ' · ' + entry.name}
-                onClick={() => props.choose(action, entry.hash, entry.name)}>{t()[action]}</Button>
+                disabled={props.source.busy() || props.source.state() === 'error'} aria-label={label() + ' · ' + entry.name}
+                onClick={() => props.choose(action, entry.hash, entry.name)}>{label()}</Button>
             </Show>
           </li>
         }</For>
