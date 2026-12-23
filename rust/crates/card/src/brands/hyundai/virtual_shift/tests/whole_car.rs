@@ -34,6 +34,8 @@ struct Rig {
     cycle: u32,
     /// The wheel's own counter runs 0 to 14.
     counter: u32,
+    /// Its frames come in the cycles in which SCC goes out, or in the others.
+    wheel_phase: u32,
     paddles: [bool; 2],
     /// Pressed by another node: a second frame with the counter of the wheel's.
     other: [bool; 2],
@@ -124,6 +126,7 @@ impl Rig {
             now: 1_000_000_000,
             cycle: 0,
             counter: 0,
+            wheel_phase: 0,
             paddles: [false; 2],
             other: [false; 2],
             enabled: false,
@@ -229,7 +232,7 @@ impl Rig {
         ] {
             frames.push(self.frame(name, bus, &signals));
         }
-        if self.cycle.is_multiple_of(2) {
+        if (self.cycle + self.wheel_phase).is_multiple_of(2) {
             self.counter = (self.counter + 1) % 15;
             let other = Some(self.other).filter(|other| *other != [false; 2]);
             for paddles in [Some(self.paddles), other].into_iter().flatten() {
@@ -489,7 +492,7 @@ fn lifting_the_foot_starts_no_push_and_brakes_within_a_quarter_second() {
 }
 
 #[test]
-fn a_shift_opens_the_scc_gap_and_a_refused_one_does_not() {
+fn every_paddle_opens_the_scc_gap_and_a_refused_shift_only_that() {
     let mut car = Rig::driving();
     for (paddles, gear) in [(UP, 5), (DOWN, 4), (DOWN, 3), (DOWN, 2)] {
         car.clear();
@@ -506,8 +509,7 @@ fn a_shift_opens_the_scc_gap_and_a_refused_one_does_not() {
     car.clear();
     car.press(DOWN);
     assert_eq!(car.shown.last().unwrap().0, 2, "7078 rpm in first");
-    assert_eq!(car.modes(), [1]);
-    assert!(car.pause.iter().all(|pause| !pause));
+    assert_eq!(car.modes(), [1, 0, 1], "the cluster would warn");
     // The other node's press, right behind the wheel's frames: no shift, but the
     // gap it has always opened (route 4d, seg 8).
     car.clear();
@@ -517,6 +519,31 @@ fn a_shift_opens_the_scc_gap_and_a_refused_one_does_not() {
     car.run(100);
     assert_eq!(car.shown.last().unwrap().0, 2);
     assert_eq!(car.modes(), [1, 0, 1]);
+}
+
+/// The cluster warned about 17 % of the paddles when SCC was cut within 5 ms, and
+/// about 55 % when that waited for the next turn, 10 ms later.
+#[test]
+fn a_paddle_cuts_the_cruise_in_the_cycle_it_comes_in() {
+    for wheel_phase in [0, 1] {
+        for gas in [0., 0.3] {
+            let mut car = Rig::driving();
+            car.wheel_phase = wheel_phase;
+            car.gas = gas;
+            car.run(60);
+            assert_ne!(car.last().mode, 0);
+            car.clear();
+            car.paddles = UP;
+            // The wheel sends every second cycle: this one or the next.
+            let this = (car.cycle + 1 + wheel_phase).is_multiple_of(2);
+            car.run(if this { 1 } else { 2 });
+            assert_eq!(car.last().mode, 0, "phase {wheel_phase}, gas {gas}");
+            // From there on every second cycle again.
+            let sent = car.scc.len();
+            car.run(20);
+            assert!((9..=11).contains(&(car.scc.len() - sent)));
+        }
+    }
 }
 
 #[test]
@@ -576,8 +603,7 @@ fn upshifts_with_the_gas_down_take_turns() {
     for (letter, gear, expected) in [
         (1, 3, &[(2, 0.), (0, 0.), (2, 0.)][..]),
         (2, 4, &[(2, 0.), (0, 0.), (1, 1.1), (2, 0.)][..]),
-        (3, 5, &[(2, 0.), (1, -1.5), (2, 0.)][..]),
-        (1, 6, &[(2, 0.), (0, 0.), (2, 0.)][..]),
+        (1, 5, &[(2, 0.), (0, 0.), (2, 0.)][..]),
     ] {
         car.clear();
         rise(&mut car, 2);
@@ -594,8 +620,7 @@ fn upshifts_with_the_gas_down_take_turns() {
         for (run, want) in runs.iter().zip(expected) {
             assert!((run.1 - want.1).abs() < 0.08, "{runs:?}");
             match run.0 {
-                1 if want.1 > 0. => assert!((19..=21).contains(&run.2), "0.4 s: {runs:?}"),
-                1 => assert!((14..=16).contains(&run.2), "0.3 s: {runs:?}"),
+                1 => assert!((19..=21).contains(&run.2), "0.4 s: {runs:?}"),
                 _ => {}
             }
         }
@@ -712,18 +737,14 @@ fn the_redline_switches_scc_off_until_the_revs_are_down() {
     assert!(car.scc.iter().all(|scc| scc.accel <= 0.));
     assert_eq!(car.last().mode, 1);
     assert!(sent(car.last().accel, -Gearbox::default().brake(94.5, 2)));
-    // Shifting up ends it too. A, then B, then C: none of them overlaps with it.
-    for letter in [1, 2, 3] {
+    // Shifting up ends it too. A, then B: neither overlaps with it.
+    for letter in [1, 2] {
         car.gas = 0.4;
         assert_eq!(mode_at(&mut car, 94.5), 0);
         car.clear();
         car.press(UP);
         assert_eq!(car.letter(), letter);
-        let modes: &[u8] = match letter {
-            1 => &[0, 2],
-            2 => &[0, 1, 2],
-            _ => &[0, 1, 2],
-        };
+        let modes: &[u8] = if letter == 1 { &[0, 2] } else { &[0, 1, 2] };
         assert_eq!(car.modes(), modes, "{letter}");
         car.gas = 0.;
         car.kph = 80.;

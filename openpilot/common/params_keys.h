@@ -95,6 +95,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VirtualShiftOutput", {PERSISTENT, INT, "0"}},  // where it plays: 0 comma speaker (soundd), 1 car speaker over Bluetooth (car_audio)
     {"VirtualShiftRange", {PERSISTENT, INT, "1"}},  // revs that D of the virtual gears uses: 0 eco, 1 normal, 2 sport; the gap button held in the mode, or Carrot Web Tools
     {"VirtualShiftGears", {PERSISTENT, STRING}},  // its gear ratios and final drives (engine-sound gears.rs); empty = Avante N
+    {"VirtualShiftTone", {PERSISTENT, STRING}},  // engine sound: exhaust pops, bass, roughness in percent (engine-sound Tone); empty = 50,50,50
     {"CarAudioAddress", {PERSISTENT, STRING}},  // car the user picked on the Carrot Web Bluetooth page (car_audio connects only to it); empty = none
     {"EngineSoundPreview", {CLEAR_ON_MANAGER_START, INT, "0"}},  // listen request 1-6 from Carrot Web Tools; whoever plays it writes 0 at the end
     {"Offroad_CarUnrecognized", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},

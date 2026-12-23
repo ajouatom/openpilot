@@ -65,7 +65,7 @@ async function shiftPage(lang, state) {
   return Object.assign(web, { all, part: (id) => all(`[data-shift="${id}"]`)[0], listen: (id) => all(`[data-listen="${id}"]`)[0], output: (value) => all('input[name="shift-output"]')[value] });
 }
 const AVANTE = { ratios: [3.714, 2.261, 2.174, 1.621, 0.927, 0.767, 0.878, 0.698], finals: [3.8, 2.714], standard: true };
-const parked = (more) => ({ enabled: false, range: 1, gears: AVANTE, sound: 1, output: 0, preview: 0, stationary: true, sounds: SOUNDS, car: NO_CAR, ...more });
+const parked = (more) => ({ enabled: false, range: 1, gears: AVANTE, tone: { pops: 50, low: 50, rough: 50 }, sound: 1, output: 0, preview: 0, stationary: true, sounds: SOUNDS, car: NO_CAR, ...more });
 
 test("the button follows the OBD tool and the page files are loaded", () => {
   const index = read("index.html");
@@ -146,6 +146,15 @@ test("the rev range and the gearbox of D can be changed, and typing is not lost"
   web.part("standard").onclick(); await settle();
   assert.deepEqual(web.asked.pop(), ["/api/virtual-shift/gears", { gears: "" }]);
   assert.deepEqual([web.part("error").textContent, web.part("gear7").value], ["", "0.698"]);
+});
+
+test("each tone slider keeps the other two", async () => {
+  const state = parked({ tone: { pops: 20, low: 60, rough: 50 } }), web = await shiftPage("ko", state);
+  assert.deepEqual([web.part("tone-pops").value, web.part("tone-low-value").textContent], ["20", "60"]);
+  web.part("tone-low").value = "80"; web.part("tone-low").oninput();
+  assert.equal(web.part("tone-low-value").textContent, "80");
+  web.part("tone-low").onchange(); await settle();
+  assert.deepEqual(web.asked, [["/api/virtual-shift/tone", { pops: 20, low: 80, rough: 50 }]]);
 });
 
 test("a refused change says why and shows the stored value again", async () => {

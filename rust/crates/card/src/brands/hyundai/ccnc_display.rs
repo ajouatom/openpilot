@@ -110,6 +110,9 @@ pub struct CcncInput {
     pub lane_probs: Option<[f64; 2]>,
     pub non_dbc_car: bool,
     pub lane_wip_car: bool,
+    /// The virtual gears are on (`virtual_shift`): no popup when the cruise goes on
+    /// or off. It does so at every brake there, 92 times in 46 minutes (12-23).
+    pub engine_mode: bool,
 }
 
 /// The state carrot keeps on `create_ccnc_messages` and its helpers.
@@ -167,7 +170,7 @@ impl CcncDisplay {
         frame: u32,
     ) -> Result<(), Error> {
         let get = |data: &Values, key: &str| super::wire::get(data, key);
-        if self.was_enabled.is_some_and(|was| was != enabled) {
+        if self.was_enabled.is_some_and(|was| was != enabled) && !input.engine_mode {
             self.popup = (
                 if enabled {
                     ENGAGE_POPUP
@@ -336,6 +339,27 @@ mod tests {
         ]);
         d.alerts(&mut data, &input, true, 400).unwrap();
         assert_eq!(data["ALERTS_5"], 0.);
+    }
+
+    #[test]
+    fn the_virtual_gears_switch_the_cruise_without_a_popup() {
+        let mut d = CcncDisplay::default();
+        let mut popup = |engine_mode, enabled, frame| {
+            let input = CcncInput {
+                display: true,
+                engine_mode,
+                ..CcncInput::default()
+            };
+            let mut data = values(&[("ALERTS_1", 0.), ("ALERTS_5", 0.), ("SOUNDS_4", 0.)]);
+            d.alerts(&mut data, &input, enabled, frame).unwrap();
+            data["ALERTS_5"]
+        };
+        for (frame, enabled) in [(0, false), (1, true), (300, false), (301, true)] {
+            assert_eq!(popup(true, enabled, frame), 0., "{frame}");
+        }
+        // The mode ends: from then on as before.
+        assert_eq!(popup(false, true, 600), 0.);
+        assert_eq!(popup(false, false, 601), DISENGAGE_POPUP);
     }
 
     #[test]

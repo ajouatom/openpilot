@@ -6,7 +6,7 @@
       title: "가상 변속 모드(시험중)", close: "닫기", enable: "켜기",
       how: "양쪽 패들을 0.5초 누르면 켜지고, 다시 0.5초 누르면 꺼짐. 켜지면 D(자동)로 시작. 양쪽을 짧게 누르면 자동과 수동이 바뀜. P·N단에서는 페달로 공회전 RPM이 오름.",
       caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 계기판에 패들 경고가 뜰 수 있음.",
-      sound: "엔진 소리", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
+      sound: "엔진 소리", tone: { pops: "팝콘", low: "저음", rough: "거친 소리" }, toneHow: "50이 기본. 팝콘은 세게 밟다 발을 뗄 때만 나고, 에코에서는 안 남.", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
       range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,100~4,500", "일반 1,300~6,000", "스포츠 2,200~6,600"],
       gears: "기어비", gear: (n) => `${n}단`, finals: ["종감속 1·2·5·6단", "종감속 3·4·7·8단"], gearsHow: "없는 단은 0. 종감속이 하나인 차는 두 칸에 같은 값.", save: "저장", standard: "아반떼 N 값으로",
@@ -19,7 +19,7 @@
       title: "Virtual gear shift (testing)", close: "Close", enable: "On",
       how: "Hold both paddles for 0.5 s to start, and again to end. It starts in D (automatic). Tap both to change between automatic and manual. In P and N the pedal revs the engine.",
       caution: "Test feature. The car jolts for a moment on a shift, and the cluster may show a paddle warning.",
-      sound: "Engine sound", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
+      sound: "Engine sound", tone: { pops: "Exhaust pops", low: "Bass", rough: "Roughness" }, toneHow: "50 is standard. It pops only when you lift off after a hard pull, and never in Eco.", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
       range: "Rev range", rangeHow: "The revs that D uses. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,100-4,500", "Normal 1,300-6,000", "Sport 2,200-6,600"],
       gears: "Gear ratios", gear: (n) => `Gear ${n}`, finals: ["Final drive 1·2·5·6", "Final drive 3·4·7·8"], gearsHow: "0 for gears the car does not have. With one final drive, enter it twice.", save: "Save", standard: "Back to Avante N",
@@ -32,7 +32,7 @@
       title: "虚拟换挡模式(测试中)", close: "关闭", enable: "开启",
       how: "同时按住左右拨片 0.5 秒开启，再按住 0.5 秒关闭。开启后为 D(自动)。短按左右拨片可切换自动与手动。在 P、N 挡踩踏板可提高怠速转速。",
       caution: "测试功能。换挡时车辆会瞬间顿挫，仪表可能出现拨片警告。",
-      sound: "发动机声音", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
+      sound: "发动机声音", tone: { pops: "回火声", low: "低音", rough: "粗犷感" }, toneHow: "50 为默认。仅在大力加速后松开踏板时出现回火声，经济模式下没有。", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
       range: "转速范围", rangeHow: "D 使用的转速。模式中长按车距按钮也可切换。", ranges: ["经济 1,100~4,500", "普通 1,300~6,000", "运动 2,200~6,600"],
       gears: "齿比", gear: (n) => `${n} 挡`, finals: ["主减速比 1·2·5·6 挡", "主减速比 3·4·7·8 挡"], gearsHow: "没有的挡位填 0。只有一个主减速比时两格填相同数值。", save: "保存", standard: "恢复 Avante N",
@@ -117,6 +117,18 @@
     return table;
   }
 
+  function toneSliders() {
+    const box = el("div", null, "shift-tone");
+    for (const key of ["pops", "low", "rough"]) {
+      const line = el("label"), slide = region(`tone-${key}`, "input"), shown = region(`tone-${key}-value`, "output");
+      Object.assign(slide, { type: "range", min: "0", max: "100", step: "5" });
+      slide.oninput = () => { shown.textContent = slide.value; };
+      slide.onchange = () => change("tone", { ...state.tone, [key]: Number(slide.value) });
+      line.append(el("span", t("tone")[key]), slide, shown); box.append(line);
+    }
+    return box;
+  }
+
   function carLine({ address, name, state: link, error }) {
     if (!address) return t("carNone");
     const words = { connected: "connected", playing: "connected", connecting: "connecting" };
@@ -130,6 +142,10 @@
     for (const input of dialog.querySelectorAll('input[name="shift-sound"]')) input.checked = Number(input.value) === state.sound;
     for (const input of dialog.querySelectorAll('input[name="shift-output"]')) input.checked = Number(input.value) === state.output;
     for (const input of dialog.querySelectorAll('input[name="shift-range"]')) input.checked = Number(input.value) === state.range;
+    for (const [key, value] of Object.entries(state.tone)) {
+      if (document.activeElement === part(`tone-${key}`) && busy === false) continue;  // under the finger
+      part(`tone-${key}`).value = part(`tone-${key}-value`).textContent = String(value);
+    }
     if (!edited) [...state.gears.ratios, ...state.gears.finals].forEach((value, index) => { gearFields()[index].value = String(value); });
     for (const listen of dialog.querySelectorAll("[data-listen]")) {
       const playing = Number(listen.dataset.listen) === state.preview;
@@ -175,7 +191,7 @@
     carRow.append(connect, unuse);
     dialog.append(head, error, toggle, el("p", t("how"), "shift-note"), el("p", t("caution"), "shift-note shift-caution"),
       el("h3", t("range")), ranges, el("p", t("rangeHow"), "shift-note"), el("h3", t("gears")), gearTable(), el("p", t("gearsHow"), "shift-note"), gearRow,
-      el("h3", t("sound")), sounds, parked, el("h3", t("output")), outputs, el("h3", t("car")), car, carRow);
+      el("h3", t("sound")), sounds, toneSliders(), el("p", t("toneHow"), "shift-note"), parked, el("h3", t("output")), outputs, el("h3", t("car")), car, carRow);
     dialog.addEventListener("close", () => clearTimeout(timer));
     document.body.append(dialog); dialog.showModal();
     let failed = false;

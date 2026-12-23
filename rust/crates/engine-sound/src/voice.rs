@@ -1,23 +1,27 @@
 //! One running engine, sample by sample.
+//!
+//! A sum of engine orders, as car makers do it: each order is a tone that rises with
+//! the revs, and its level follows the revs and the pedal (`Spec::orders`). The first
+//! version (12-22) sent pulses through an exhaust pipe instead. The pipe's own notes
+//! were louder than the engine's, so the strongest tone stayed between 130 and 330 Hz
+//! from 1,000 to 5,000 rpm, and the owner heard one register for all speeds.
 use crate::{
-    spec::{self, Spec},
-    Drive, RATE,
+    spec::{self, Spec, ORDERS},
+    Drive, Tone, RATE,
 };
 use std::f32::consts::TAU;
 
 const FS: f32 = RATE as f32;
+const DT: f32 = 1. / FS;
 const IDLE: f32 = 800.;
 /// Where the limiter starts to cut and what counts as full speed.
 const LIMITER: f32 = 6650.;
 const REDLINE: f32 = 6700.;
-/// Speed of sound in the hot exhaust, m/s.
-const SOUND: f32 = 510.;
-const PIPE: usize = 2048;
-/// Pulse tables, two entries a degree of a 720 degree cycle.
-const TABLE: usize = 1440;
-/// From the paddle to the jolt the car makes: the bang belongs there.
+/// From the paddle to the jolt the car makes: the ignition cut belongs there.
 const JOLT: f32 = 0.2;
-const CUT: f32 = 0.09;
+const CUT: f32 = 0.08;
+/// The levels of the orders are worked out this often, in samples.
+const BLOCK: usize = 32;
 
 fn pole(seconds: f32) -> f32 {
     1. - (-1. / (seconds * FS)).exp()
@@ -25,6 +29,10 @@ fn pole(seconds: f32) -> f32 {
 
 fn corner(hz: f32) -> f32 {
     1. - (-TAU * hz / FS).exp()
+}
+
+fn gain(db: f32) -> f32 {
+    10_f32.powf(db / 20.)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -56,11 +64,6 @@ impl Biquad {
         let k = f32::midpoint(1., c);
         Self::new([k, -2. * k, k], [1. + al, -2. * c, 1. - al])
     }
-    fn band(hz: f32, q: f32) -> Self {
-        let w = TAU * hz / FS;
-        let (al, c) = (w.sin() / (2. * q), w.cos());
-        Self::new([al, 0., -al], [1. + al, -2. * c, 1. - al])
-    }
     fn run(&mut self, x: f32) -> f32 {
         let y = self.b[0] * x + self.z[0];
         self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
@@ -69,41 +72,38 @@ impl Biquad {
     }
 }
 
-/// An exhaust bank: the pulse runs to the open end and comes back upside down.
-struct Pipe {
-    line: Vec<f32>,
-    length: usize,
-    damp: f32,
-}
-
-impl Pipe {
-    fn new(meters: f32) -> Self {
-        Self {
-            line: vec![0.; PIPE],
-            length: ((2. * meters / SOUND * FS) as usize).clamp(1, PIPE - 1),
-            damp: 0.,
-        }
-    }
-    fn run(&mut self, at: usize, x: f32, reflect: f32) -> f32 {
-        let back = self.line[(at + PIPE - self.length) % PIPE];
-        self.damp += (back - self.damp) * 0.42;
-        let y = x - reflect * self.damp;
-        self.line[at % PIPE] = y;
-        y
-    }
-}
-
-/// A bang: a push and a burst of hiss that dies away.
+/// A band of noise whose place moves with the revs (state variable filter).
 #[derive(Clone, Copy, Default)]
-struct Bang {
+struct Band {
+    low: f32,
+    band: f32,
+}
+
+impl Band {
+    fn run(&mut self, x: f32, hz: f32, damping: f32) -> f32 {
+        let f = 2. * (std::f32::consts::PI * hz / FS).sin();
+        self.low += f * self.band;
+        let high = x - self.low - damping * self.band;
+        self.band += f * high;
+        self.band
+    }
+}
+
+/// Fuel that burns in the exhaust: a thump that falls in pitch, and some hiss.
+#[derive(Clone, Copy, Default)]
+struct Pop {
     level: f32,
-    fall: f32,
+    age: f32,
+    hz: f32,
+    phase: f32,
 }
 
 pub struct Engine {
     spec: &'static Spec,
-    push: Vec<f32>,
-    crack: Vec<f32>,
+    /// `Tone`, 0 to 1.
+    pops_tone: f32,
+    low_tone: f32,
+    rough_tone: f32,
     noise: u32,
     drive: Drive,
     rpm: f32,
@@ -113,54 +113,51 @@ pub struct Engine {
     /// Seconds since the engine was started.
     age: f32,
     phase: f32,
-    last: [f32; 10],
-    fire: [f32; 10],
+    firing: usize,
+    /// Strength of the present firing and what is heard of it.
+    fire: [f32; 2],
     wander: f32,
-    at: usize,
-    pipes: [Pipe; 2],
-    bang: Bang,
+    /// sin and cos part of every order, and their change per sample.
+    level: [[f32; 2]; ORDERS + 1],
+    step: [[f32; 2]; ORDERS + 1],
+    tick: usize,
     /// Seconds until the next thing happens: ignition cut, its end, the blip.
     cut_in: f32,
     cut_left: f32,
-    after_cut: f32,
     blip_in: f32,
     blip_left: f32,
-    crackle: f32,
+    /// How hot the exhaust is, the fuel left in it after lifting off, and the pops.
+    heat: f32,
+    fuel: f32,
+    wait: f32,
+    again: f32,
+    pops: [Pop; 4],
+    pop_low: f32,
+    pulled: f32,
     boost: f32,
     vent: f32,
     whistle: f32,
     limiter: f32,
-    hiss: f32,
-    flow: f32,
+    rush: Band,
+    intake: Band,
+    vent_band: Band,
     rumble: Biquad,
-    muffler: [f32; 2],
     body: [Biquad; 2],
-    vent_band: Biquad,
+    shelf: f32,
     small: [Biquad; 2],
     partials: [f32; 16],
+    muffler: [f32; 2],
     jolt: f32,
 }
 
 impl Engine {
     pub fn new(id: u8) -> Self {
         let spec = spec::of(id);
-        let degrees = |i: usize| i as f32 * 720. / TABLE as f32;
-        let push = (0..=TABLE)
-            .map(degrees)
-            .map(|a| match a {
-                a if a < 220. => (a / 220. * TAU / 2.).sin().powi(2),
-                a if a < 440. => -0.3 * ((a - 220.) / 220. * TAU / 2.).sin().powi(2),
-                _ => 0.,
-            })
-            .collect();
-        let crack = (0..=TABLE)
-            .map(degrees)
-            .map(|a| a / spec.width * (1. - a / spec.width).exp())
-            .collect();
         Self {
             spec,
-            push,
-            crack,
+            pops_tone: 0.5,
+            low_tone: 0.5,
+            rough_tone: 0.5,
             noise: 0x9E37_79B9,
             drive: Drive::default(),
             rpm: IDLE,
@@ -168,30 +165,36 @@ impl Engine {
             on: 0.,
             age: 0.,
             phase: 0.,
-            last: [0.; 10],
-            fire: [1.; 10],
+            firing: 0,
+            fire: [1.; 2],
             wander: 0.,
-            at: 0,
-            pipes: spec.pipe.map(Pipe::new),
-            bang: Bang::default(),
+            level: [[0.; 2]; ORDERS + 1],
+            step: [[0.; 2]; ORDERS + 1],
+            tick: 0,
             cut_in: -1.,
             cut_left: 0.,
-            after_cut: 0.,
             blip_in: -1.,
             blip_left: 0.,
-            crackle: 0.,
+            heat: 0.,
+            fuel: 0.,
+            wait: 0.,
+            again: 0.,
+            pops: [Pop::default(); 4],
+            pop_low: 0.,
+            pulled: 0.,
             boost: 0.,
             vent: 0.,
             whistle: 0.,
             limiter: 0.,
-            hiss: 0.,
-            flow: 0.,
-            rumble: Biquad::high_pass(24., 0.7),
-            muffler: [0.; 2],
+            rush: Band::default(),
+            intake: Band::default(),
+            vent_band: Band::default(),
+            rumble: Biquad::high_pass(30., 0.7),
             body: spec.body.map(Biquad::peak),
-            vent_band: Biquad::band(2600., 0.8),
+            shelf: 0.,
             small: [Biquad::high_pass(210., 0.8), Biquad::peak([1500., 0.7, 5.])],
             partials: [0.; 16],
+            muffler: [0.; 2],
             jolt: JOLT,
         }
     }
@@ -201,6 +204,13 @@ impl Engine {
     pub fn latency(mut self, seconds: f32) -> Self {
         self.jolt = (JOLT - seconds).max(0.);
         self
+    }
+
+    pub fn tone(&mut self, tone: Tone) {
+        let part = |percent: u8| f32::from(percent) / 100.;
+        self.pops_tone = part(tone.pops);
+        self.low_tone = part(tone.low);
+        self.rough_tone = part(tone.rough);
     }
 
     pub fn set(&mut self, drive: Drive) {
@@ -215,7 +225,7 @@ impl Engine {
             } else {
                 0.
             },
-            gear: drive.gear,
+            ..drive
         };
         let (from, to) = (self.drive.gear, drive.gear);
         if from == 0 && to > 0 {
@@ -227,11 +237,6 @@ impl Engine {
             self.cut_in = self.jolt;
         } else if to > 0 && to < from {
             self.blip_in = (self.jolt - 0.06).max(0.);
-        }
-        // Lifting off a hard pull: the turbo vents and unburnt fuel crackles.
-        if self.drive.load > 0.35 && drive.load < 0.05 && to > 0 && to == from {
-            self.crackle = 1.1;
-            self.vent = self.vent.max(self.boost);
         }
         self.drive = drive;
     }
@@ -260,166 +265,249 @@ impl Engine {
         self.noise as f32 / 2_147_483_648. - 1.
     }
 
-    /// Shift, blip, limiter and crackle: the pedal the engine feels now (0 to 1)
-    /// and how strongly it fires.
+    /// 0 to 1.
+    fn chance(&mut self) -> f32 {
+        self.white().abs()
+    }
+
+    /// How sporty the exhaust is: nothing in eco, everything in sport.
+    fn sport(&self) -> f32 {
+        [0., 0.45, 1.][usize::from(self.drive.range.min(2))]
+    }
+
+    /// Shift, blip and limiter: the pedal the engine feels now (0 to 1) and how
+    /// strongly it fires.
     fn events(&mut self) -> (f32, f32) {
-        const DT: f32 = 1. / FS;
         let (mut pedal, mut firing) = (self.drive.load, 1.);
         if self.cut_in >= 0. {
             self.cut_in -= DT;
             if self.cut_in < 0. {
                 self.cut_left = CUT;
-                self.vent = self.vent.max(self.boost * 0.7);
+                self.vent = self.vent.max(self.boost * 0.6);
             }
         }
         if self.cut_left > 0. {
             self.cut_left -= DT;
-            (pedal, firing) = (0., 0.06);
-            if self.cut_left <= 0. {
-                let hard = 0.55 + 0.45 * self.drive.load;
-                self.bang(5.5 * hard, 0.024);
-                self.after_cut = 0.12;
+            (pedal, firing) = (0., 0.12);
+            if self.cut_left <= 0. && self.drive.load > 0.45 && self.rpm > 3000. {
+                // The fuel of the cut goes off at once, and only after a hard pull.
+                let level = 0.75 * self.drive.load * self.sport();
+                self.pop(level);
             }
-        }
-        if self.after_cut > 0. {
-            self.after_cut -= DT;
-            firing = 1. + 3. * self.after_cut;
         }
         if self.blip_in >= 0. {
             self.blip_in -= DT;
             if self.blip_in < 0. {
-                self.blip_left = 0.2;
+                self.blip_left = 0.18;
             }
         }
         if self.blip_left > 0. {
             self.blip_left -= DT;
-            pedal = pedal.max(0.85);
-            if self.blip_left <= 0. {
-                self.crackle = self.crackle.max(0.45);
-            }
-        }
-        if self.crackle > 0. {
-            self.crackle -= DT;
-            let chance = 17. * (self.rpm / REDLINE) * self.crackle.min(0.8);
-            if self.rpm > 2600. && self.white().abs() < chance * DT {
-                let level = 1.4 + 2.2 * self.white().abs();
-                self.bang(level, 0.011);
-            }
+            pedal = pedal.max(0.6);
         }
         if self.rpm > LIMITER && self.drive.load > 0.2 {
-            self.limiter = (self.limiter + 13. * DT).fract();
-            if self.limiter < 0.45 {
-                firing *= 0.08;
-            } else if self.limiter < 0.45 + 13. * DT {
-                self.bang(2.2, 0.012);
+            self.limiter = (self.limiter + 14. * DT).fract();
+            if self.limiter < 0.4 {
+                firing *= 0.15;
             }
         }
         (pedal, firing)
     }
 
-    fn bang(&mut self, level: f32, seconds: f32) {
-        self.bang = Bang {
-            level: level * self.spec.pops,
-            fall: (-1. / (seconds * FS)).exp(),
-        };
+    fn pop(&mut self, level: f32) {
+        let hz = 130. + 110. * self.chance();
+        let level = level * self.spec.pops * self.pops_tone * 2.;
+        let oldest = self.pops.iter_mut().max_by(|a, b| a.age.total_cmp(&b.age));
+        if let Some(pop) = oldest {
+            *pop = Pop {
+                level,
+                age: 0.,
+                hz,
+                phase: 0.,
+            };
+        }
     }
 
-    fn burst(&mut self) -> f32 {
-        if self.bang.level <= 1e-3 {
-            return 0.;
+    /// Once a firing. After a hard pull the exhaust is hot and unburnt fuel is left in
+    /// it when the foot lifts: it goes off here and there, in clusters, for a second or
+    /// two. A light foot, low revs, the pedal down again: nothing.
+    fn overrun(&mut self) {
+        if self.fuel < 0.03 || self.wait > 0. || self.drive.load > 0.08 || self.rpm < 2400. {
+            self.again = 0.;
+            return;
         }
-        let x = self.bang.level * (0.55 + 0.9 * self.hiss);
-        self.bang.level *= self.bang.fall;
-        x
+        let revs = ((self.rpm - 2400.) / 3600.).clamp(0., 1.);
+        let likely = 0.24 * self.fuel * (0.35 + 0.65 * revs) + self.again;
+        if self.chance() < likely {
+            let size = self.chance();
+            self.pop((0.25 + 0.75 * size * size) * (0.35 + 0.65 * self.fuel));
+            self.fuel *= 0.93;
+            self.again = if self.again > 0. { 0.18 } else { 0.42 };
+        } else {
+            self.again = 0.;
+        }
+    }
+
+    fn heat(&mut self) {
+        let speed = ((self.rpm - IDLE) / (REDLINE - IDLE)).clamp(0., 1.);
+        let pull = self.drive.load * speed;
+        let seconds = if pull > self.heat { 0.9 } else { 3.5 };
+        self.heat += (pull - self.heat) * (DT / seconds);
+        // The hardest pull of the last moments, against the pedal now.
+        self.pulled = (self.pulled - DT * 1.6).max(self.drive.load);
+        if self.pulled > 0.4 && self.drive.load < 0.06 && self.drive.gear > 0 {
+            self.fuel = self.fuel.max((self.heat * 1.7).min(1.) * self.sport());
+            self.wait = 0.12;
+            self.vent = self.vent.max(self.boost);
+            self.pulled = 0.;
+        }
+        self.wait = (self.wait - DT).max(0.);
+        self.fuel *= 1. - DT / 1.1;
+    }
+
+    fn burst(&mut self, white: f32) -> f32 {
+        let mut y = 0.;
+        for pop in &mut self.pops {
+            if pop.level < 1e-3 || pop.age > 0.2 {
+                pop.level = 0.;
+                pop.age += DT;
+                continue;
+            }
+            let t = pop.age;
+            let hz = pop.hz * (0.55 + 0.45 * (-t / 0.02).exp());
+            pop.phase += hz * DT;
+            let start = (t / 0.0012).min(1.);
+            let thump = (pop.phase * TAU).sin() * (-t / 0.026).exp();
+            let hiss = white * (-t / 0.007).exp();
+            y += pop.level * start * (thump + 0.55 * hiss);
+            pop.age += DT;
+        }
+        // The muffler takes the edge off.
+        self.pop_low += (y - self.pop_low) * corner(1500.);
+        self.pop_low
     }
 
     fn sample(&mut self, small_speaker: bool) -> f32 {
         let (pedal, firing) = self.events();
+        self.heat();
         let fading = if self.drive.gear > 0 { 1. } else { 0. };
         self.on += (fading - self.on) * pole(0.035);
-        self.age += 1. / FS;
-        self.load += (pedal - self.load) * pole(0.035);
+        self.age += DT;
+        self.load += (pedal - self.load) * pole(0.045);
         // Started engines flare and settle; no engine turns perfectly evenly.
-        let flare = 1100. * (-self.age / 0.32).exp();
+        let flare = 900. * (-self.age / 0.32).exp();
         self.rpm += (self.drive.rpm.max(IDLE) + flare - self.rpm) * pole(0.018);
         let white = self.white();
-        self.wander += (white - self.wander) * pole(0.05);
-        self.hiss += (white - self.hiss) * 0.3;
-        let calm = (self.rpm / 2500.).clamp(0.3, 1.);
-        let rpm = self.rpm * (1. + self.wander * 0.35 * (1.05 - calm));
+        self.wander += (white - self.wander) * pole(0.06);
+        let rpm = self.rpm * (1. + self.wander * 0.3);
         let speed = ((rpm - IDLE) / (REDLINE - IDLE)).clamp(0., 1.1);
-        let dry = if self.spec.electric {
-            self.electric(rpm, speed, firing)
+        let mut y = if self.spec.electric {
+            self.electric(rpm, firing)
         } else {
-            self.combustion(rpm, speed, firing)
+            self.combustion(rpm, speed, firing, white)
         };
-        let [mut y, corner_hz] = dry;
-        let k = corner(corner_hz);
-        for z in &mut self.muffler {
-            *z += (y - *z) * k;
-            y = *z;
-        }
+        y = self.muffle(y, speed);
         for body in &mut self.body {
             y = body.run(y);
         }
-        y = self.rumble.run(y) + self.breath(speed, white);
-        let loud = 0.62 + 0.13 * speed + 0.25 * self.load;
-        y *= loud * self.spec.gain;
+        y = self.rumble.run(y);
+        // More or less bass, below 140 Hz.
+        self.shelf += (y - self.shelf) * corner(140.);
+        y += self.shelf * (2.4 * self.low_tone - 1.2);
+        let loud = 0.3 + 0.32 * speed + 0.38 * self.load;
+        y = y * loud * self.spec.gain + self.breath(speed, white) + 0.28 * self.burst(white);
         if small_speaker {
             let thin = self.small[0].run((2.6 * y).tanh());
             y = self.small[1].run(thin);
         }
-        (1.1 * y).tanh() * 0.9 * self.on
+        (1.15 * y).tanh() * 0.9 * self.on
     }
 
-    /// The exhaust: pressure at the tail pipe and the muffler corner.
-    fn combustion(&mut self, rpm: f32, speed: f32, firing: f32) -> [f32; 2] {
+    /// The levels of the orders for these revs and this pedal.
+    fn balance(&mut self, speed: f32) {
+        let half = 8. * self.rough_tone - 4.;
+        // Off the pedal the high orders fade; with it down loud waves steepen on their
+        // way through the exhaust, which lifts them.
+        let slope = 2.4 * (1. - self.load)
+            - self.spec.rasp * (0.2 + 1.6 * self.rough_tone) * self.load * speed.min(1.);
+        for &(order, idle, redline) in self.spec.orders {
+            let fires = order as f32 % self.spec.fires == 0.;
+            let octaves = (order as f32 / self.spec.fires).max(1.).log2();
+            let softer = 2. * (1. - self.load) + slope * octaves;
+            let db =
+                idle + (redline - idle) * speed.min(1.) - softer + if fires { 0. } else { half };
+            // The firing orders add up to one push a firing, the others stand beside it.
+            let turn = if fires {
+                TAU * 0.25 + 0.05 * order as f32
+            } else {
+                2.4 * order as f32
+            };
+            let to = [gain(db) * turn.cos(), gain(db) * turn.sin()];
+            for part in 0..2 {
+                self.step[order][part] = (to[part] - self.level[order][part]) / BLOCK as f32;
+            }
+        }
+    }
+
+    /// The exhaust.
+    fn combustion(&mut self, rpm: f32, speed: f32, firing: f32, white: f32) -> f32 {
         let spec = self.spec;
-        self.phase = (self.phase + rpm * spec.rev / 120. / FS).fract();
-        let idle = (1. - speed * 3.).clamp(0., 1.) * (1. - self.load);
-        let push = (0.62 + 0.18 * self.load) * firing;
-        let crack = spec.crack * (0.45 + 0.55 * self.load) * firing;
-        let mut banks = [0.; 2];
-        for (i, &(start, bank, level)) in spec.cylinders.iter().enumerate() {
-            let mut a = self.phase - start;
-            if a < 0. {
-                a += 1.;
-            }
-            if a < self.last[i] {
-                let scatter = spec.rough * (1. + 2.5 * idle);
-                let mut fire = level * (1. + scatter * self.white());
-                // A cold, lumpy idle: now and then a cylinder hardly fires.
-                if self.white().abs() < idle * spec.rough * 0.9 {
-                    fire *= 0.35;
-                }
-                self.fire[i] = fire;
-            }
-            self.last[i] = a;
-            let x = a * TABLE as f32;
-            let (n, f) = (x as usize, x.fract());
-            let look = |t: &[f32]| t[n] + (t[(n + 1).min(TABLE)] - t[n]) * f;
-            let sharp = look(&self.crack);
-            banks[bank] += self.fire[i]
-                * (push * look(&self.push) + crack * sharp * (1. + spec.gas * self.hiss));
+        self.phase = (self.phase + rpm * spec.rev / 120. * DT).fract();
+        let beat = self.phase * spec.fires;
+        if beat as usize != self.firing {
+            self.firing = beat as usize;
+            // No two firings are alike, least of all at idle.
+            let uneven = spec.rough * (0.4 + 1.2 * self.rough_tone) * (1.6 - 0.9 * speed.min(1.));
+            self.fire[0] = 1. + uneven * (self.white() + 0.5 * self.white());
+            self.overrun();
         }
-        let bang = self.burst();
-        self.at = (self.at + 1) % PIPE;
-        let mut flow = 0.;
-        for (bank, pipe) in self.pipes.iter_mut().enumerate() {
-            flow += pipe.run(self.at, banks[bank] + bang, spec.reflect);
+        // Heard within a fifth of a firing.
+        let turn = rpm * spec.rev / 120. * spec.fires * 5. * DT;
+        self.fire[1] += (self.fire[0] * firing - self.fire[1]) * turn.min(1.);
+        if self.tick == 0 {
+            self.balance(speed);
         }
-        // What leaves the pipe is heard as the change of the flow, which grows
-        // with the revs; the ear must still get the idle, so most of that goes.
-        let even = (3000. / rpm).sqrt().min(1.9);
-        let out = (3.2 * (flow - self.flow) + 0.16 * flow) * even;
-        self.flow = flow;
-        let [low, high] = spec.muffler;
-        let open = (0.12 + 0.6 * self.load + 0.3 * speed + 0.35 * bang.abs().min(1.)).min(1.);
-        [out, low + (high - low) * open]
+        self.tick = (self.tick + 1) % BLOCK;
+        let (sin, cos) = (self.phase * TAU).sin_cos();
+        let (mut re, mut im) = (1_f32, 0_f32);
+        let (mut main, mut side) = (0., 0.);
+        let fires = spec.fires as usize;
+        for order in 1..=ORDERS {
+            (re, im) = (re * cos - im * sin, re * sin + im * cos);
+            let (level, step) = (&mut self.level[order], self.step[order]);
+            level[0] += step[0];
+            level[1] += step[1];
+            let y = im * level[0] + re * level[1];
+            if order % fires == 0 {
+                main += y;
+            } else {
+                side += y;
+            }
+        }
+        // The gas comes in puffs, brighter with the revs.
+        let puff = {
+            let x = 1. - beat.fract();
+            x * x
+        };
+        let rush = self.rush.run(white, 260. + 1100. * speed, 1.1);
+        let rush = rush * puff * spec.rush * (0.12 + 0.88 * self.load) * (0.3 + 0.7 * speed);
+        main * self.fire[1] + side * firing.max(0.4) + rush * self.fire[1]
+    }
+
+    /// Opens with the revs and the pedal, for every engine alike.
+    fn muffle(&mut self, mut y: f32, speed: f32) -> f32 {
+        let [low, high] = self.spec.muffler;
+        let open = 0.1 + 0.45 * self.load + 0.45 * speed;
+        let k = corner(low * (high / low).powf(open.min(1.)));
+        for z in &mut self.muffler {
+            *z += (y - *z) * k;
+            y = *z;
+        }
+        y
     }
 
     /// Two detuned stacks of partials with a slow ring in them.
-    fn electric(&mut self, rpm: f32, speed: f32, firing: f32) -> [f32; 2] {
+    fn electric(&mut self, rpm: f32, firing: f32) -> f32 {
         const RATIOS: [f32; 8] = [1., 2., 3.01, 4., 5.98, 8.03, 12.05, 16.1];
         let base = 38. + 190. * rpm / REDLINE;
         let mut y = 0.;
@@ -433,28 +521,24 @@ impl Engine {
         }
         self.phase = (self.phase + base * 0.5 / FS).fract();
         let ring = 1. + 0.45 * (self.phase * TAU).sin() * (0.4 + 0.6 * self.load);
-        let [low, high] = self.spec.muffler;
-        [
-            y * ring * 0.5 * (0.2 + 0.8 * firing.min(1.)) + self.burst(),
-            low + (high - low) * (0.6 * self.load + 0.4 * speed).min(1.),
-        ]
+        y * ring * 0.8 * (0.2 + 0.8 * firing.min(1.))
     }
 
-    /// Turbo whistle and vent.
+    /// Intake, turbo whistle and the valve that lets the boost go.
     fn breath(&mut self, speed: f32, white: f32) -> f32 {
+        let pull = self.load * speed;
+        let mut y = 0.05 * pull * self.intake.run(white, 700. + 1500. * speed, 0.9);
         let turbo = self.spec.turbo;
-        if turbo == 0. {
-            return 0.;
+        if turbo > 0. {
+            let want = self.load * (speed * 1.6).min(1.);
+            self.boost += (want - self.boost) * pole(if want > self.boost { 0.45 } else { 0.12 });
+            self.whistle = (self.whistle + (4200. + 5200. * self.boost) / FS).fract();
+            y += 0.012 * turbo * self.boost * self.boost * (self.whistle * TAU).sin();
+            if self.vent > 1e-3 {
+                self.vent *= 1. - 1. / (0.11 * FS);
+                y += 0.09 * turbo * self.vent * self.vent_band.run(white, 2300., 0.8);
+            }
         }
-        let want = self.load * (speed * 1.6).min(1.);
-        self.boost += (want - self.boost) * pole(if want > self.boost { 0.45 } else { 0.12 });
-        self.whistle = (self.whistle + (4200. + 6200. * self.boost) / FS).fract();
-        let mut y = 0.045 * self.boost * self.boost * (self.whistle * TAU).sin();
-        if self.vent > 1e-3 {
-            self.vent *= 1. - 1. / (0.13 * FS);
-            let flutter = 1. + 0.7 * (self.age * 27. * TAU).sin();
-            y += self.vent_band.run(white) * self.vent * flutter * 0.85;
-        }
-        y * turbo
+        y
     }
 }

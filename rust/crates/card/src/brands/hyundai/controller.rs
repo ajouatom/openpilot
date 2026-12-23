@@ -49,6 +49,8 @@ pub struct Controller {
     pub steering_template_ready: bool,
     /// VirtualShiftTest: this cycle's exceptions for the cruise message.
     pub virtual_shift: super::virtual_shift::Orders,
+    /// A paddle kept SCC away in the last cycle.
+    pub paddle_gap: bool,
     /// Comma Pedal command source on configured cars (carrot `PedalInterceptor`).
     pub pedal: Option<super::pedal::Interceptor>,
 }
@@ -90,6 +92,7 @@ impl Controller {
             lane_check: 0,
             steering_template_ready: false,
             virtual_shift: super::virtual_shift::Orders::default(),
+            paddle_gap: false,
         })
     }
 

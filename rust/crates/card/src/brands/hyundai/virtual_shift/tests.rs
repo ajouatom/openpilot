@@ -493,19 +493,13 @@ fn requests(
 }
 
 #[test]
-fn the_three_trials_ask_for_what_the_specification_says() {
+fn the_trials_ask_for_what_the_specification_says() {
     let calm = |_: u16, _: &mut Situation<'static>| false;
     assert_eq!(requests(Kind::A, calm), (vec![], "done"));
     let (push, end) = requests(Kind::B, calm);
     assert_eq!((push.len(), push[0], end), (40, (41, 0.8), "done"));
     assert_eq!(push[39], (80, 0.8), "0.4 s right behind the gap");
-    let (pull, end) = requests(Kind::C, calm);
-    assert_eq!((pull.len(), pull[0], end), (30, (1, -1.5), "done"));
-    assert_eq!(pull[29], (30, -1.5));
-    assert_eq!(
-        [Kind::A.next(), Kind::B.next(), Kind::C.next()],
-        [Kind::B, Kind::C, Kind::A]
-    );
+    assert_eq!([Kind::A.next(), Kind::B.next()], [Kind::B, Kind::A]);
 }
 
 #[test]
@@ -611,23 +605,6 @@ fn a_long_paddle_press_leaves_no_push_for_later() {
         false
     });
     assert_eq!((push, end), (vec![], "late"));
-}
-
-#[test]
-fn the_pull_ends_with_the_pedal_and_the_brake() {
-    for (reason, spoil) in [
-        ("foot off", (|i| i.gas = 0.) as fn(&mut Situation<'static>)),
-        ("brake", |i| i.brake = true),
-        ("cruise off", |i| i.engaged = false),
-    ] {
-        let (pull, end) = requests(Kind::C, |cycle, i| {
-            if cycle == 11 {
-                spoil(i);
-            }
-            false
-        });
-        assert_eq!((pull.len(), end), (10, reason));
-    }
 }
 
 #[test]

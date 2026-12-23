@@ -305,6 +305,7 @@ impl Bench {
                     rpm: 4200.,
                     load: 0.8,
                     gear: shifts.load(Ordering::Relaxed),
+                    range: 2,
                 },
                 moving: false,
             };

@@ -1,5 +1,5 @@
 //! The listen button: start, first gear, two upshifts, lift-off, one downshift.
-use crate::{Drive, Engine, RATE};
+use crate::{Drive, Engine, Tone, RATE};
 
 /// Seconds, gear, engine speed at the start and end of the stretch, pedal.
 const RUN: &[(f32, u8, f32, f32, f32)] = &[
@@ -29,6 +29,10 @@ impl Demo {
         }
     }
 
+    pub fn tone(&mut self, tone: Tone) {
+        self.engine.tone(tone);
+    }
+
     fn drive(&self) -> Option<Drive> {
         let mut t = self.time;
         let mut before = 800.;
@@ -46,7 +50,12 @@ impl Demo {
                 } else {
                     load
                 };
-                return Some(Drive { rpm, load, gear });
+                return Some(Drive {
+                    rpm,
+                    load,
+                    gear,
+                    range: 2,
+                });
             }
             t -= seconds;
             (before, gear_before) = (to, gear);
@@ -55,6 +64,7 @@ impl Demo {
             rpm: before,
             load: 0.,
             gear: 0,
+            range: 2,
         })
     }
 

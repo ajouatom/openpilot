@@ -244,7 +244,12 @@ pub fn messages(
         } else {
             canfd_maintenance::fca_warning(&mut c.writer, (config.bus, config.flags, c.frame))?
         });
-        if c.frame.is_multiple_of(2) {
+        // The cycle in which a paddle comes in does not wait for its turn: the car
+        // warns in the cluster when it sees one while SCC is on (`virtual_shift`).
+        let gap = state.paddle_gap();
+        let before = std::mem::replace(&mut c.paddle_gap, gap);
+        let turn = c.frame.is_multiple_of(2);
+        if turn || gap && !before {
             let wheel = cs.get_wheel_speeds()?;
             let cruise = cs.get_cruise_state()?;
             let scc = SccState {
@@ -308,11 +313,10 @@ pub fn messages(
                         result.push(frame);
                     }
                 }
-                result.extend(canfd_maintenance::tcs(
-                    &mut c.writer,
-                    config.bus,
-                    captures.get("tcs"),
-                )?);
+                if turn {
+                    let tcs = captures.get("tcs");
+                    result.extend(canfd_maintenance::tcs(&mut c.writer, config.bus, tcs)?);
+                }
             } else {
                 let (frame, value) = canfd_acc::acc(&mut c.writer, &scc, c.stopping.as_mut(), &i)?;
                 c.value_last = value;

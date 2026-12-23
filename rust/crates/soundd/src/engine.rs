@@ -5,7 +5,7 @@
 //! in it is caught, so nothing here can delay or stop an alert. With the mode off no voice exists.
 use crate::Policy;
 use openpilot_cereal::log_capnp::event;
-use openpilot_engine_sound::{Demo, Drive, Engine};
+use openpilot_engine_sound::{Demo, Drive, Engine, Tone};
 use openpilot_messaging::state::Topic;
 use openpilot_params::Params;
 use std::{
@@ -56,6 +56,7 @@ pub struct Choice {
     pub car: bool,
     /// Preset the listen button asks for; 0 none.
     pub preview: u8,
+    pub tone: Tone,
 }
 
 impl Choice {
@@ -69,6 +70,12 @@ impl Choice {
             sound: number("VirtualShiftSound"),
             car: number("VirtualShiftOutput") == 1 && picked.is_some_and(|car| !car.is_empty()),
             preview: number(PREVIEW),
+            tone: params
+                .get("VirtualShiftTone")
+                .ok()
+                .flatten()
+                .and_then(|text| Tone::parse(std::str::from_utf8(&text).ok()?))
+                .unwrap_or_default(),
         }
     }
 }
@@ -103,6 +110,7 @@ pub fn car(topic: &Topic, now: f64) -> Car {
                 rpm: car.get_virtual_rpm(),
                 load: car.get_gas(),
                 gear: car.get_virtual_gear(),
+                range: car.get_virtual_shift_range(),
             },
             // The Bluetooth daemon's "stationary", which opened the listen button.
             moving: car.get_v_ego().abs() >= 0.1,
@@ -131,6 +139,7 @@ pub struct Voice {
     playing: Want,
     source: Option<Source>,
     drive: Drive,
+    tone: Tone,
     fade: f32,
     level: f32,
     block: Vec<f32>,
@@ -148,6 +157,7 @@ impl Voice {
             playing: Want::Nothing,
             source: None,
             drive: Drive::default(),
+            tone: Tone::default(),
             fade: 0.,
             level: 0.,
             block: Vec::new(),
@@ -169,6 +179,7 @@ impl Voice {
 
     /// Follows the car and the page. True once when a listen request is over: played, or the car moves.
     pub fn update(&mut self, choice: Choice, car: Car) -> bool {
+        self.tone = choice.tone;
         let Choice { sound, preview, .. } = if choice.car == self.speaker.car {
             choice
         } else {
@@ -217,11 +228,13 @@ impl Voice {
         self.block.resize(output.len(), 0.);
         let done = match source {
             Source::Engine(engine) => {
+                engine.tone(self.tone);
                 engine.set(self.drive);
                 engine.render(&mut self.block, small);
                 engine.silent()
             }
             Source::Demo(demo) => {
+                demo.tone(self.tone);
                 let ended = !demo.render(&mut self.block, small);
                 self.over |= ended;
                 ended
@@ -285,6 +298,7 @@ mod tests {
         rpm: 5200.,
         load: 0.9,
         gear: 3,
+        range: 2,
     };
 
     /// An alert that is loud, full of steps and never zero.
@@ -344,6 +358,11 @@ mod tests {
         sound: 1,
         car: false,
         preview: 0,
+        tone: Tone {
+            pops: 50,
+            low: 50,
+            rough: 50,
+        },
     };
 
     fn bits(samples: &[f32]) -> Vec<u32> {
@@ -546,6 +565,7 @@ mod tests {
             car.set_gas(0.4);
             car.set_virtual_gear(2);
             car.set_virtual_rpm(3100.);
+            car.set_virtual_shift_range(1);
             capnp::serialize::write_message_to_words(&message)
         };
         let mut state = State::new(&["carState"], Options::default()).unwrap();
@@ -556,6 +576,7 @@ mod tests {
             rpm: 3100.,
             load: 0.4,
             gear: 2,
+            range: 1,
         };
         let still = Car {
             drive,
@@ -585,6 +606,7 @@ mod tests {
             sound: 4,
             car: true,
             preview: 6,
+            tone: Tone::default(),
         };
         assert_eq!(Choice::read(&params), choice);
         params.remove("CarAudioAddress").unwrap(); // a restored backup has no car

@@ -45,4 +45,35 @@ pub struct Drive {
     pub rpm: f32,
     pub load: f32,
     pub gear: u8,
+    /// `VirtualShiftRange`: eco (0) never pops, sport (2) does.
+    pub range: u8,
+}
+
+/// What the user turns, in percent; 50 is the engine as it was made
+/// (`VirtualShiftTone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tone {
+    pub pops: u8,
+    pub low: u8,
+    pub rough: u8,
+}
+
+impl Default for Tone {
+    fn default() -> Self {
+        Self {
+            pops: 50,
+            low: 50,
+            rough: 50,
+        }
+    }
+}
+
+impl Tone {
+    /// Three numbers from 0 to 100, separated by commas: pops, bass, roughness.
+    pub fn parse(text: &str) -> Option<Self> {
+        let numbers = text.split(',').map(|number| number.trim().parse().ok());
+        let numbers = numbers.collect::<Option<Vec<u8>>>()?;
+        let [pops, low, rough] = numbers.try_into().ok()?;
+        (pops <= 100 && low <= 100 && rough <= 100).then_some(Self { pops, low, rough })
+    }
 }

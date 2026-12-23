@@ -67,6 +67,7 @@ pub fn input(
             lat_hud: hud.get_lat_hud_state(),
             lane_probs: model.lane_probs,
             non_dbc_car: super::ccnc_display::non_dbc_car(candidate),
+            engine_mode: state.virtual_shift.active(),
             lane_wip_car: false,
         },
     })

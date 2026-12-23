@@ -31,6 +31,13 @@ fn monotonic() -> Result<f64, Error> {
         .monotonic()
         .map_err(|_| Error::Contract("monotonic clock"))
 }
+/// `AudibleAlert` engage, disengage and their second versions. While the virtual
+/// gears are on the cruise goes off at every brake and comes back by itself (92
+/// times in 46 minutes, 12-23), so there they are not played. Warnings are.
+fn quiet(alert: u16) -> bool {
+    [1, 2, 17, 18].contains(&alert)
+}
+
 fn input(subscriber: &SubMaster) -> Result<Input, Error> {
     let selfdrive = subscriber.state.topic("selfdriveState")?;
     let carrot = subscriber.state.topic("carrotMan")?;
@@ -58,6 +65,9 @@ fn input(subscriber: &SubMaster) -> Result<Input, Error> {
             .get_alert_sound()
             .map(u16::from)
             .unwrap_or_else(|capnp::NotInSchema(value)| value);
+        if quiet(input.alert) && engine::car(car, input.now).drive.gear > 0 {
+            input.alert = 0;
+        }
     }
     if let event::Which::CarrotMan(message) = carrot
         .event()?
@@ -226,4 +236,25 @@ pub fn run(config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quiet;
+    use openpilot_cereal::car_capnp::car_control::h_u_d_control::AudibleAlert as Alert;
+
+    #[test]
+    fn only_the_cruise_chimes_are_quiet() {
+        for (alert, expected) in [
+            (Alert::Engage, true),
+            (Alert::Disengage, true),
+            (Alert::Refuse, false),
+            (Alert::WarningSoft, false),
+            (Alert::WarningImmediate, false),
+            (Alert::Prompt, false),
+            (Alert::PromptDistracted, false),
+        ] {
+            assert_eq!(quiet(alert as u16), expected, "{}", alert as u16);
+        }
+    }
 }

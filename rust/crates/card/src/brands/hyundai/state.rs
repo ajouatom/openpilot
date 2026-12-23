@@ -224,7 +224,7 @@ impl State {
 
     /// The held-paddle gap: SCC goes out with ACCMode 0 (`paddle_hold`).
     pub fn paddle_gap(&self) -> bool {
-        self.paddle_hold > 0 && self.virtual_shift.gap()
+        self.paddle_hold > 0
     }
 
     pub fn commit(&mut self, reader: car_state::Reader<'_>) -> Result<(), Error> {

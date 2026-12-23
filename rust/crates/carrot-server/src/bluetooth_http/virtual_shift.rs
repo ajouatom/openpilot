@@ -8,7 +8,7 @@ use crate::Error;
 use openpilot_bluetooth::{bluez::Device, Address};
 use openpilot_engine_sound::{
     gears::{Gears, AVANTE_N},
-    PRESETS,
+    Tone, PRESETS,
 };
 use openpilot_obdd::{link::classic_radio, rest};
 use openpilot_params::Params;
@@ -22,6 +22,7 @@ const OUTPUT: &str = "VirtualShiftOutput";
 const PREVIEW: &str = "EngineSoundPreview";
 const RANGE: &str = "VirtualShiftRange";
 const GEARS: &str = "VirtualShiftGears";
+const TONE: &str = "VirtualShiftTone";
 const CAR: &str = "CarAudioAddress";
 /// car_audio writes its status once a second.
 const AUDIO_STALE_S: f64 = 5.;
@@ -36,6 +37,7 @@ pub(super) fn operation(path: &str) -> Option<&str> {
         "/output",
         "/range",
         "/gears",
+        "/tone",
         "/preview",
         "/stop",
         "/search",
@@ -165,7 +167,11 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
     let Gears { ratios, finals } = gears.unwrap_or(AVANTE_N);
     let range = params.and_then(|params| params.get(RANGE).ok().flatten());
     let range = range.and_then(|text| std::str::from_utf8(&text).ok()?.trim().parse::<u8>().ok());
+    let tone = params.and_then(|params| params.get(TONE).ok().flatten());
+    let tone = tone.and_then(|text| Tone::parse(std::str::from_utf8(&text).ok()?));
+    let Tone { pops, low, rough } = tone.unwrap_or_default();
     super::value(&json!({
+        "tone": {"pops": pops, "low": low, "rough": rough},
         "range": range.map_or(1, |range| range.min(2)),
         "gears": {"ratios": ratios, "finals": finals, "standard": gears.is_none()},
         "enabled": params.is_some_and(|params| params.get_bool(ENABLED).unwrap_or(false)),
@@ -238,6 +244,13 @@ pub(super) async fn change(
         }
         "/range" => (RANGE, number(body, "range", |range| range <= 2)?),
         "/gears" => (GEARS, gears(body)?),
+        "/tone" => {
+            let part = |name| number(body, name, |percent| percent <= 100);
+            (
+                TONE,
+                [part("pops")?, part("low")?, part("rough")?].join(","),
+            )
+        }
         "/preview" => (PREVIEW, number(body, "sound", known)?),
         _ => (PREVIEW, "0".to_owned()),
     };
@@ -369,6 +382,12 @@ mod tests {
         for (operation, body, key, value) in [
             ("sound", r#"{"sound": 3}"#, SOUND, "3"),
             ("sound", r#"{"sound": 0}"#, SOUND, "0"),
+            (
+                "tone",
+                r#"{"pops": 20, "low": 60, "rough": 0}"#,
+                TONE,
+                "20,60,0",
+            ),
             ("range", r#"{"range": 2}"#, RANGE, "2"),
             ("range", r#"{"range": 0}"#, RANGE, "0"),
             (
@@ -387,6 +406,8 @@ mod tests {
         }
         for (operation, body) in [
             ("range", r#"{"range": 3}"#),
+            ("tone", r#"{"pops": 20, "low": 101, "rough": 50}"#),
+            ("tone", r#"{"pops": 20, "low": 60}"#),
             ("gears", r#"{"gears": "3.6,2.1"}"#),
             ("gears", r#"{"gears": "1,2,3,4,5,6,7,8,3.9,3.9"}"#),
             ("gears", "{}"),
@@ -515,6 +536,10 @@ mod tests {
         let status = page.get().await;
         assert_eq!(status["enabled"], false);
         assert_eq!(status["range"], 1);
+        assert_eq!(status["tone"], json!({"pops": 50, "low": 50, "rough": 50}));
+        page.params.put(TONE, b"20,60,0").unwrap();
+        let tone = json!({"pops": 20, "low": 60, "rough": 0});
+        assert_eq!(page.get().await["tone"], tone);
         assert_eq!(status["gears"]["ratios"].as_array().unwrap().len(), 8);
         assert_eq!(
             (&status["gears"]["ratios"][0], &status["gears"]["finals"][1]),

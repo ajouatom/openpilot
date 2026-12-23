@@ -11,10 +11,13 @@
 //!   (`HyundaiJerk::check_cruise`). Slowing more for a car or a light stays.
 //! - A shift is felt because of what a held paddle always did: ACCMode 0 while it
 //!   is down and 0.3 s on (`paddle_hold`). The car falls back to its own regen
-//!   and is caught again (four of four such gaps in routes 4d, 5f and 54, and the
-//!   first drive, 6e seg 8). That needs i-PEDAL; a refused shift keeps SCC on.
-//!   D makes the same gap by itself, for every upshift.
-//! - Gas down: three ways to make a paddle's upshift felt take turns (`Kind`), and
+//!   and is caught again. That needs i-PEDAL. D makes the same gap by itself, for
+//!   every upshift.
+//! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
+//!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
+//!   SCC off in none of 80 (12-22 and 12-23). So `controller_fd` cuts at once, and
+//!   nothing here keeps SCC on under a paddle.
+//! - Gas down: two ways to make a paddle's upshift felt take turns (`Kind`), and
 //!   SCC is off at the redline.
 //!
 //! Without openpilot engaged there is only the screen and the sound. The mode is
@@ -356,27 +359,24 @@ impl Shifter {
 }
 
 /// A paddle's upshift with the gas down: SCC then only says "override" and the
-/// pedal drives. Which of these can be felt, and gives the power back, is what the
-/// first drives have to show. They take turns, from A at every start of the mode.
-/// In the first three (6e seg 8, 12-22) A cut 2.0 to 0.6 m/s2 and had 113 of 122 Nm
-/// back after 1.5 s, B cut 1.4 to 1.1, C 0.9 to -0.3 with 40 of 87 Nm back. D only
-/// makes A, which asks the car for nothing.
+/// pedal drives. Two ways to make it felt take turns, from A at every start of the
+/// mode. In 41 upshifts with a still pedal (12-22 and 12-23) both jolted by 0.2 to
+/// 1.6 m/s2 and had 75 to 94 % of the torque back after 2 s. A third, 0.3 s of ACCMode
+/// 1 with -1.5 m/s2 and no gap, was hardly felt and is gone. D only makes A, which
+/// asks the car for nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     /// The held-paddle gap, then override again.
     A = 1,
     /// The gap, then 0.4 s of ACCMode 1 asking for the acceleration from before.
     B = 2,
-    /// No gap: 0.3 s of ACCMode 1 asking for -1.5 m/s2.
-    C = 3,
 }
 
 impl Kind {
     fn next(self) -> Self {
         match self {
             Self::A => Self::B,
-            Self::B => Self::C,
-            Self::C => Self::A,
+            Self::B => Self::A,
         }
     }
 }
@@ -388,8 +388,6 @@ const PUSH_LATE: u16 = 100;
 const PUSH_KPH: f64 = 100.;
 /// How far the pedal may come up against the press before the push ends.
 const PUSH_GAS: f64 = 0.05;
-const PULL: f64 = -1.5;
-const PULL_CYCLES: u16 = 30;
 /// The letter stays on the screen and the car is watched this long.
 const TRIAL_CYCLES: u16 = 200;
 
@@ -480,7 +478,6 @@ impl Trial {
         .or_else(|| match self.kind {
             Kind::A => i.paddles_up.then_some("done"),
             Kind::B => self.no_push(i),
-            Kind::C => (self.asked >= PULL_CYCLES).then_some("done"),
         });
         let request = match self.kind {
             _ if self.end.is_some() => None,
@@ -488,7 +485,6 @@ impl Trial {
             Kind::B => i
                 .paddles_up
                 .then(|| self.accel.clamp(*PUSH.start(), *PUSH.end())),
-            Kind::C => Some(PULL),
         };
         self.asked += u16::from(request.is_some());
         request
@@ -538,8 +534,6 @@ pub struct VirtualShift {
     gearbox: Gearbox,
     range: u8,
     wheel: Wheel,
-    /// The held-paddle gap applies to the press at hand.
-    gap: bool,
     /// The gap is D's own: no paddle is down.
     own_gap: bool,
     /// The revs shown in the last cycle, how far they are still away from those of
@@ -576,7 +570,6 @@ impl VirtualShift {
                 right: false,
                 torque: 0,
             },
-            gap: true,
             own_gap: false,
             rpm: 0.,
             away: (0., 0),
@@ -593,12 +586,6 @@ impl VirtualShift {
     /// The engine mode is on.
     pub fn active(&self) -> bool {
         self.shifter.gear > 0
-    }
-
-    /// Whether a held paddle switches SCC to ACCMode 0, as it does without this
-    /// module. Not for a shift the engine refused, nor for trial C.
-    pub fn gap(&self) -> bool {
-        self.gap || !self.active()
     }
 
     /// Deceleration (m/s2, positive) openpilot adds with the foot off.
@@ -728,9 +715,6 @@ pub fn update(
     let felt = matches!(press, Press::Up | Press::Down | Press::Climb);
     shift.rpm = shift.revs(before, felt, free, gas);
     let rpm = shift.rpm;
-    // Each press decides for itself. One that is not the driver's (`Wheel`) shifts
-    // nothing and opens the gap as it always did.
-    shift.gap |= state.paddle_hold == 0;
     shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
     if shift.own_gap && !foot {
         // Off the pedal the cruise may have to brake at once.
@@ -738,8 +722,7 @@ pub fn update(
     }
     let mut report = None;
     match press {
-        Press::None => {}
-        Press::Refused => shift.gap = false,
+        Press::None | Press::Refused => {}
         Press::Back => {
             // Its trial was none, and that way still has its turn.
             if let Some(trial) = shift.trial.take_if(|trial| trial.cycles <= TOGETHER) {
@@ -747,20 +730,17 @@ pub fn update(
             }
         }
         Press::Both => {
-            shift.gap = true;
             shift.next = Kind::A;
             report = shift.trial.take();
         }
         Press::Tap | Press::Drop => report = shift.trial.take(),
         Press::Up | Press::Down | Press::Climb => {
-            shift.gap = true;
             report = shift.trial.take();
             let climb = press == Press::Climb;
             if (climb || press == Press::Up) && shift.engaged && foot {
                 let kind = if climb { Kind::A } else { shift.next };
                 let accel = f64::from(cs.get_a_ego());
                 let torque = shift.wheel.torque;
-                shift.gap = kind != Kind::C;
                 shift.trial = Some(Trial {
                     kind,
                     gearbox: climb,
