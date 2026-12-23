@@ -2,7 +2,25 @@
 
 공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
+## 2026년 12월 23일
+
+### Jetson Parallax V4.2.12
+
+일반 Springbock과 NOO v8에서 진행 방향과 운전자 개입 정보를 보정해 학습한 모델을 사용합니다. 조향과 가감속 예측이 달라질 수 있습니다. 방향지시등·후진 요청 알림은 추가되지 않습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.11
+
+일반 Springbock과 NOO v8에 최근 주행과 운전자 개입 사례를 추가로 학습한 모델을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.10
+
+일반 Springbock과 NOO v8의 주행 모델을 업데이트했습니다. 수동 운전과 운전자 개입 사례로 개인화 학습 데이터를 다시 구성해 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 선택형 조향 연구는 V4.2.7을 유지합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
 ## 2026년 12월 22일
+
+### Jetson Parallax V4.2.9
+
+일반 Springbock과 NOO v8의 주행 모델을 업데이트했습니다. V4.2.7 데이터를 사용하며 개인화 학습 때 각 묶음의 3분의 1을 운전자 개입 사례로 고정했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 선택형 조향 연구는 V4.2.7을 유지합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
 
 ### Jetson Parallax V4.2.8
 

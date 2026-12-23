@@ -1,6 +1,6 @@
-# Parallax V4.2.8 for Carrot Cruise
+# Parallax V4.2.12 for Carrot Cruise
 
-[Upstream V4.2.8](https://github.com/commaai/openpilot/commit/cc1a083b4b35f9e24d3eb4c55957c0b74795e85b) keeps the V4.2.6 base and training recipe. Of 108 new highway takeovers, 75 had V4 inputs. Side strips and audio were masked for those new training examples. The opt-in NOO study still evaluates V4.2.7 separately. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v428_bsd` and `carrot_springbock_noo_v8_px428_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+[Upstream V4.2.12](https://github.com/commaai/openpilot/commit/31fd80a6fb36eff0122f60e43db8cf3f8b846669) uses the same drives with corrected heading and takeover labels. Training again includes blinker and reverse predictions. Carrot does not show request alerts for these predictions. Training now uses a warm start for Big features and a request loss weight of 0.1 in both stages. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The opt-in NOO study still evaluates V4.2.7 separately. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v4212_bsd` and `carrot_springbock_noo_v8_px4212_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
 
 ## Missing camera frames
 
