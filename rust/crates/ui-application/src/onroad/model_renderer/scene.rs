@@ -4,9 +4,9 @@ use super::{common::Common, math::interp};
 use crate::Error;
 use openpilot_cereal::log_capnp::model_data_v2::{self, parallax_scene};
 
-const HEADS: [&[u8]; 9] = [
+const HEADS: [&[u8]; 15] = [
     b"V4.0.7", b"V4.1.0", b"V4.1.1", b"V4.1.2", b"V4.2.0", b"V4.2.1", b"V4.2.2", b"V4.2.5",
-    b"V4.2.6",
+    b"V4.2.6", b"V4.2.7", b"V4.2.8", b"V4.2.9", b"V4.2.10", b"V4.2.11", b"V4.2.12",
 ];
 
 /// The scene of a known Parallax head. Stock frames have an empty name.

@@ -300,7 +300,7 @@ Springbock과 Springbock NOO v8은 아직 eGPU에서 쓸 수 없습니다(목록
 연결했으면 고를 수 없고, 이미 고른 상태라면 콤마 내부 모델로 주행합니다. Jetlink 앱에는 NOO v8 대신 일반 Springbock을 보냅니다.
 
 Springbock 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md#carrot-cruise) 주의 사항이 표시됩니다.
-버전 줄을 누르면 V4.2.6에서 달라진 점이 열립니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다.
+버전 줄을 누르면 V4.2.12에서 달라진 점이 열립니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다.
 이 표시는 콤마에 설치된 버전 기준입니다. 일반 Springbock에서는 당근크루즈모드 1~3을 저장한 뒤 재부팅해야 Parallax가 준비됩니다.
 
 **⚠ 주의 · Springbock NOO v8**은 Jetson Orin Nano Super용 실험 모델입니다. L4T 36.4.7과 TensorRT 10.3.0을 사용하는

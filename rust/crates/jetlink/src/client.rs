@@ -2231,7 +2231,7 @@ mod tests {
     fn a_jetson_with_another_parallax_package_is_refused() {
         use crate::parallax::{Profile, MISMATCH};
         let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        for peer in ["carrot_parallax_v425_bsd", Profile::NooV8.capability()] {
+        for peer in ["carrot_parallax_v426_bsd", Profile::NooV8.capability()] {
             let mut client = parallax_client(storage.path(), cache.path(), Profile::Standard, peer);
             assert!(matches!(client.connect(), Err(Error::Contract(MISMATCH))));
             assert!(client.dead());

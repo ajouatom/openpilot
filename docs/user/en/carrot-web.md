@@ -292,7 +292,7 @@ and no Jetlink host they cannot be chosen; if one was already chosen, the comma 
 A Jetlink App receives standard Springbock instead of NOO v8.
 
 When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
-cautions. Expand the version line to see what changed in V4.2.6. The model can drift on highways and may fail to stop
+cautions. Expand the version line to see what changed in V4.2.12. The model can drift on highways and may fail to stop
 for pedestrians. The version shown comes from the software installed on comma. With standard Springbock, save Carrot
 Cruise Mode 1, 2 or 3 and reboot to prepare Parallax.
 

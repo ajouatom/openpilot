@@ -14,7 +14,7 @@ use openpilot_cereal::{
     car_capnp::car_state::{self, GearShifter},
     log_capnp::{event, model_data_v2},
 };
-use openpilot_jetlink::parallax::{Input, Motion, NooFrame, NooMap, Profile, Reply, SCENE};
+use openpilot_jetlink::parallax::{Input, Motion, NooFrame, NooMap, Profile, Reply, HEAD, SCENE};
 use openpilot_mapsd::output as map;
 use openpilot_messaging::{
     runtime::SubMaster,
@@ -25,8 +25,6 @@ use openpilot_msgq::Subscriber;
 use openpilot_params::Params;
 use std::{path::Path, time::Duration};
 
-/// `modelV2.parallaxHead` while the Jetson policy answers.
-const HEAD: &str = "V4.2.6";
 /// Results later than this after the inference started are dropped.
 const FRAME_BUDGET_S: f64 = 0.050;
 
@@ -739,7 +737,7 @@ mod tests {
         assert!(action.get_parallax_should_stop() && action.get_lane_assist_on());
         assert_eq!(
             model.get_parallax_head().unwrap().to_str().unwrap(),
-            "V4.2.6"
+            "V4.2.12"
         );
         assert_eq!(
             model

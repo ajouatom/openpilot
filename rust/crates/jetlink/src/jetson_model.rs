@@ -1,7 +1,7 @@
 //! carrot's `common/jetson_model.py` on the comma: a Jetson runs the external
 //! model picked in the model library (the eGPU and the Jetson share it, frozen
 //! for this boot), and is told only the signed host release built for it.
-use crate::{app_pick::AppPick, model_spec::ModelSpec, Error};
+use crate::{app_pick::AppPick, model_spec::ModelSpec, parallax::HEAD, Error};
 use openpilot_usbgpu::library::Library;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -35,13 +35,13 @@ pub fn pick(library: &Library) -> Result<AppPick, Error> {
             ));
         }
         let name = if library.noo_v8().map_err(catalog)? {
-            "Springbock NOO v8 / Parallax V4.2.6"
+            "Springbock NOO v8 /"
         } else {
-            "Springbock + Parallax V4.2.6"
+            "Springbock +"
         };
         return Ok(AppPick {
             model: key,
-            name: name.into(),
+            name: format!("{name} Parallax {HEAD}"),
             url: String::new(),
             at: 1.,
             spec,
@@ -202,17 +202,17 @@ mod tests {
             (
                 "springbock",
                 "parallax-release.json",
-                "Springbock + Parallax V4.2.6",
+                "Springbock + Parallax V4.2.12",
             ),
             (
                 "springbock",
                 "parallax-local.json",
-                "Springbock + Parallax V4.2.6",
+                "Springbock + Parallax V4.2.12",
             ),
             (
                 "springbock-noo-v8",
                 "noo-release.json",
-                "Springbock NOO v8 / Parallax V4.2.6",
+                "Springbock NOO v8 / Parallax V4.2.12",
             ),
         ] {
             let release = json(&library, release);

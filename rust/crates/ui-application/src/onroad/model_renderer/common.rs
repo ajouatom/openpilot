@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_parallax_scene_moves_the_visible_points_and_keeps_depth_and_height() {
-        for head in ["V4.0.7", "V4.2.5", "V4.2.6"] {
+        for head in ["V4.0.7", "V4.2.6", openpilot_jetlink::parallax::HEAD] {
             let (out, distance) = draw(head, |_| {});
             let mut base = 0.;
             for line in out.lanes.iter().chain(&out.roads) {
