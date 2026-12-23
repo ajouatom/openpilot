@@ -17,6 +17,9 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
     return route.fulfill({ json: { ...data, supported_features: enabled } });
   };
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  // Use the same instant on both sides even when the request crosses a second boundary.
+  const clockEpoch = Math.floor(Date.now() / 1000) * 1000 + 999;
+  let restoreClock;
   let synced = false, attempts = 0;
   const respond = async route => {
     const request = route.request();
@@ -40,12 +43,11 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
         const sync = action === 'POST clock';
         if (sync) {
           const body = request.postDataJSON();
-          assert.deepEqual(body, { epoch_ms: body.epoch_ms, timezone: zone });
-          assert.ok(Number.isSafeInteger(body.epoch_ms) && Math.abs(body.epoch_ms - Date.now()) < 5000);
+          assert.deepEqual(body, { epoch_ms: clockEpoch, timezone: zone });
           synced = ++attempts === 2;
         }
         return route.fulfill({ json: {
-          epoch_ms: Date.now() + (synced ? 0 : 120000), threshold_sec: 10, timezone_changed: false,
+          epoch_ms: clockEpoch + (synced ? 0 : 120000), threshold_sec: 10, timezone_changed: false,
           time_changed: sync && synced, failed_step: sync && !synced ? 'clock' : null,
         } });
       }
@@ -57,6 +59,13 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
   const home = '/system/diagnostics';
   const open = async focus => {
     await page.goto(base + home);
+    if (focus === 'time-sync') {
+      restoreClock = await page.evaluateHandle(epoch => {
+        const original = Date.now;
+        Date.now = () => epoch;
+        return () => { Date.now = original; };
+      }, clockEpoch);
+    }
     await page.locator('main a[href="' + home + '?focus=' + focus + '"]').click();
     await page.locator('[data-diagnostic="' + focus + '"]').waitFor();
   };
@@ -126,15 +135,20 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
 
     await open('time-sync');
     await panel.locator('.diag-zone').filter({ hasText: zone }).waitFor();
-    await panel.locator('.diag-offset').filter({ hasText: /\+\s*1(?:19|20)/ }).waitFor();
+    await panel.locator('.diag-offset').filter({ hasText: /^\+\s*120(?!\d)/ }).waitFor();
     assert.deepEqual(calls, ['GET clock']);
     await click('sync');
     await reason('clockFailed');
     await inspect('clock');
     await click('sync');
     await reason('synced');
+    await panel.locator('.diag-offset').filter({ hasText: /^0(?!\d)/ }).waitFor();
     assert.equal(attempts, 2);
   } finally {
+    if (restoreClock) {
+      await restoreClock.evaluate(restore => restore());
+      await restoreClock.dispose();
+    }
     await page.unroute(api + '**', respond);
     await page.unroute(capabilities, features);
   }
