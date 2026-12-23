@@ -3,7 +3,7 @@ use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hasher},
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use axum::{
@@ -76,12 +76,39 @@ const INTRO: &[&str] = &[
     "/intro/done",
 ];
 
-pub(super) fn routes(access: &Access) -> Router {
-    std::env::current_exe()
+fn static_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe()
         .ok()
-        .filter(|exe| exe.is_absolute())
-        .and_then(|exe| bundle(access, &exe.parent()?.join("static")))
+        .filter(|exe| exe.is_absolute())?;
+    Some(exe.parent()?.join("static"))
+}
+
+pub(super) fn routes(access: &Access) -> Router {
+    static_root()
+        .and_then(|root| bundle(access, &root))
         .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn guest_routes(access: &Access, id: &str) -> Option<Router> {
+    guest_bundle(access, &static_root()?, id)
+}
+
+// Mounted only on the session listener. Resolve assets relative to its own
+// snapshot root, never by filtering the owner's router or serving a directory.
+#[cfg(any(target_os = "linux", test))]
+fn guest_bundle(access: &Access, root: &Path, id: &str) -> Option<Router> {
+    let support = root.join("support");
+    if !identifier(id) || !plain_directory(root) || !plain_directory(&support) {
+        return None;
+    }
+    let mut remaining = MAX_BYTES;
+    let bytes = snapshot(&support, "guest.html", &mut remaining)?;
+    let app = Router::new().route(
+        &format!("/support/terminal/{id}"),
+        resource(access, bytes, HTML, "no-store"),
+    );
+    with_assets(app, access, &support, &mut remaining)
 }
 
 fn bundle(access: &Access, root: &Path) -> Option<Router> {
@@ -108,29 +135,6 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
             }
         }
     }
-    let assets = root.join("assets");
-    if !plain_directory(&assets) {
-        return None;
-    }
-    for (index, entry) in fs::read_dir(assets).ok()?.enumerate() {
-        if index >= MAX_ASSETS {
-            return None;
-        }
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Some(mime) = asset_type(name) else {
-            continue;
-        };
-        if entry.file_type().ok()?.is_file() {
-            let path = format!("assets/{name}");
-            let bytes = snapshot(root, &path, &mut remaining)?;
-            app = app.route(
-                &format!("/{path}"),
-                resource(access, bytes, mime, IMMUTABLE),
-            );
-        }
-    }
     if plain_directory(&root.join("licenses")) {
         for license in [
             "licenses/Pretendard-OFL.txt",
@@ -145,7 +149,41 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
             );
         }
     }
-    Some(app)
+    with_assets(app, access, root, &mut remaining)
+}
+
+fn with_assets(
+    mut app: Router,
+    access: &Access,
+    root: &Path,
+    remaining: &mut usize,
+) -> Option<Router> {
+    let assets = root.join("assets");
+    if !plain_directory(&assets) {
+        return None;
+    }
+    let mut has_script = false;
+    for (index, entry) in fs::read_dir(assets).ok()?.enumerate() {
+        if index >= MAX_ASSETS {
+            return None;
+        }
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(mime) = asset_type(name) else {
+            continue;
+        };
+        if entry.file_type().ok()?.is_file() {
+            let path = format!("assets/{name}");
+            let bytes = snapshot(root, &path, remaining)?;
+            has_script |= name.ends_with(".js");
+            app = app.route(
+                &format!("/{path}"),
+                resource(access, bytes, mime, IMMUTABLE),
+            );
+        }
+    }
+    has_script.then_some(app)
 }
 
 async fn vision_redirect(request: Request) -> impl IntoResponse {

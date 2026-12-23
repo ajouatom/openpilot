@@ -4,6 +4,8 @@ mod bluetooth;
 mod camera;
 mod dashcam;
 mod diagnostics;
+mod support;
+use support::*;
 mod terminal;
 #[cfg(target_os = "linux")]
 pub use crate::terminal::Terminal;
@@ -266,7 +268,9 @@ macro_rules! routes {
         #[derive(utoipa::OpenApi)]
         #[openapi(info(title = "Carrot Web"), paths($($handler),+),
             components(schemas(carrot_protocol::stream::StreamFrame,
-            carrot_protocol::terminal::TerminalControl, carrot_protocol::terminal::TerminalEvent)))]
+            carrot_protocol::terminal::TerminalControl, carrot_protocol::terminal::TerminalEvent,
+            carrot_protocol::support::SupportOwnerCommand, carrot_protocol::support::SupportOwnerEvent,
+            carrot_protocol::support::SupportGuestCommand, carrot_protocol::support::SupportGuestEvent)))]
         pub struct ApiDoc;
 
         fn api(access: Access) -> Router {
@@ -298,6 +302,7 @@ routes!(
     get STREAM => stream: Stream,
     get TERMINAL_STATUS => terminal_status: Read,
     get TERMINAL_STREAM => terminal_stream: Stream,
+    get SUPPORT_STREAM => support_stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
     get OBD => obd_status: Read,
     post OBD_WATCH => watch_obd_ecu: Maintenance,

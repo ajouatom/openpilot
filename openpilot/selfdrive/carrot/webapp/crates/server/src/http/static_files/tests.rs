@@ -4,7 +4,6 @@ use axum::{
     body::{Body, to_bytes},
     middleware,
 };
-use std::path::PathBuf;
 use tower::ServiceExt;
 
 const HOST: &str = "127.0.0.1:31337";
@@ -161,4 +160,59 @@ fn rejects_oversize_and_linked_files() {
         symlink(root.join("other"), root.join("assets")).unwrap();
         assert!(bundle(&access, root).is_none());
     }
+}
+
+#[tokio::test]
+async fn guest_snapshot_is_bound_to_one_session_and_has_no_owner_routes() {
+    let fixture = Bundle::new();
+    let access = Access::new(HOST.parse().unwrap());
+    let support = fixture.0.join("support");
+    let guest_js = "/assets/guest-Qw1_23-4.js";
+    let path = "/support/terminal/id_1-2";
+    let guest = || guest_bundle(&access, &fixture.0, "id_1-2");
+    assert!(guest().is_none());
+    fs::create_dir_all(support.join("assets")).unwrap();
+    fs::write(support.join("guest.html"), "guest").unwrap();
+    assert!(guest().is_none());
+    fs::write(support.join(&guest_js[1..]), "client").unwrap();
+    assert!(guest_bundle(&access, &fixture.0, "{id}").is_none());
+    let wrap = |app: Router| {
+        app.method_not_allowed_fallback(method_not_allowed)
+            .fallback(not_found)
+            .layer(middleware::from_fn(response_headers))
+    };
+    let app = wrap(guest().unwrap());
+    let owner = wrap(bundle(&access, &fixture.0).unwrap());
+    drop(fixture);
+
+    let (headers, body) = send(&app, request("GET", path), 200).await;
+    assert_eq!(body, "guest");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], CSP);
+    let (headers, body) = send(&app, request("GET", guest_js), 200).await;
+    assert_eq!(body, "client");
+    assert_eq!(headers[header::CACHE_CONTROL], IMMUTABLE);
+    for other in [
+        "/",
+        "/terminal",
+        "/api/v1/health",
+        "/api/v1/support/stream",
+        JS,
+        "/guest.html",
+        "/support/guest.html",
+        "/support/terminal/other",
+        "/support/terminal/id_1-2/",
+        "/support/terminal/%69d_1-2",
+    ] {
+        send(&app, request("GET", other), 404).await;
+    }
+    for other in [path, guest_js, "/support/guest.html"] {
+        send(&owner, request("GET", other), 404).await;
+    }
+    send(&app, request("POST", path), 405).await;
+    let mut cross = request("GET", path);
+    cross
+        .headers_mut()
+        .insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+    send(&app, cross, 403).await;
 }

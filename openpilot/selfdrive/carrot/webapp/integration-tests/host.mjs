@@ -16,6 +16,7 @@ import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
 import { verifyLifecycle } from './lifecycle.mjs';
 import { verifyTerminal } from './terminal.mjs';
+import { verifySupport } from './support.mjs';
 import { verifyPower } from './power.mjs';
 import { verifyDiagnostics } from './diagnostics.mjs';
 import { verifySshKeys } from './ssh-keys.mjs';
@@ -97,7 +98,8 @@ function snapshot(directory = root) {
 
 async function browser(url, phase) {
   // Keep the loopback diagnostic service responsive while Chrome exercises the relay.
-  const child = spawn(process.execPath, ['web/scripts/host-browser.mjs', url, phase], { stdio: 'inherit', timeout: 90000 });
+  const args = phase === 'support' ? ['web/scripts/support-browser.mjs', url] : ['web/scripts/host-browser.mjs', url, phase];
+  const child = spawn(process.execPath, args, { stdio: 'inherit', timeout: 90000 });
   const [code, signal] = await once(child, 'close');
   assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
 }
@@ -252,6 +254,11 @@ try {
   if (process.platform === 'linux') {
     const terminalDir = mkdtempSync(join(dir, 'terminal-'));
     await verifyTerminal(prepareHost(terminalDir), (mode, run) => withHost(mode, run, { directory: terminalDir, graceful: true }));
+    const supportDir = mkdtempSync(join(dir, 'support-'));
+    const supportRoot = prepareHost(supportDir);
+    stageStatic(supportDir);
+    await verifySupport(supportRoot, (mode, run) => withHost(mode, run, { directory: supportDir, graceful: true }),
+      url => browser(url, 'support'));
   }
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
@@ -282,6 +289,7 @@ try {
   await withHost('full', async (api, url) => {
     // A writable host without the explicit PTY fixture must stay disabled.
     await api('terminal/status', 'GET', undefined, 503);
+    assert.ok(!(await api('capabilities')).supported_features.includes('support_stream'));
     const checkout = join(root, 'checkout');
     const before = snapshot(checkout);
     // Keep one host and ledger, but give each browser suite its own process deadline.

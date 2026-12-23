@@ -8,7 +8,8 @@
     "dev": "vite --mode demo",
     "typecheck": "tsc --noEmit",
     "build:demo": "vite build --mode demo",
-    "build:device": "vite build --mode device",
+    "build:device": "vite build --mode device && pnpm run build:guest",
+    "build:guest": "vite build --mode guest",
     "build": "pnpm run check:boundaries && pnpm run typecheck && pnpm run build:demo && pnpm run build:device",
     "check:boundaries": "node scripts/check-boundaries.mjs"
   },

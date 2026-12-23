@@ -8,14 +8,15 @@ import { bundleGuard } from '../../scripts/bundle-guard.mjs';
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig(({ mode }) => {
-  if (mode !== 'device' && mode !== 'demo') throw new Error('Choose --mode demo or --mode device');
-  const device = mode === 'device';
+  if (!['device', 'guest', 'demo'].includes(mode)) throw new Error('Choose --mode demo, device or guest');
+  const device = mode !== 'demo';
+  const guest = mode === 'guest';
   return {
     root: device ? here('./src/device/') : here('./'),
     base: device ? '/' : './',
     publicDir: device ? false : here('./public/'),
     plugins: [
-      device && terminalStyles(),
+      mode === 'device' && terminalStyles(),
       solidPlugin(),
       !device && {
         name: 'carrot-prepaint',
@@ -51,9 +52,9 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: 'es2022',
-      outDir: here(device ? './dist-device/' : './dist/'),
+      outDir: here(guest ? './dist-device/support/' : device ? './dist-device/' : './dist/'),
       emptyOutDir: true,
-      rolldownOptions: device ? {} : {
+      rolldownOptions: guest ? { input: here('./src/device/guest.html') } : device ? {} : {
         output: {
           codeSplitting: {
             groups: [{ name: 'settings-catalog', test: /settings-catalog[\\/]generated[\\/]/ }],

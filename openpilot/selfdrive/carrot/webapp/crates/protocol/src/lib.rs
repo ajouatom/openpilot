@@ -21,6 +21,7 @@ pub mod sound;
 pub mod ssh;
 pub mod stock;
 pub mod stream;
+pub mod support;
 pub mod system;
 pub mod terminal;
 pub mod update;

@@ -21,9 +21,10 @@ export function inspectText(mode, name, text) {
   for (const [url] of text.matchAll(/(?:https?|wss?):\/\/[^\s"'\x60<>]+/gi)) {
     assert.ok(localIdentifiers.has(url), 'Unexpected network target in ' + name);
   }
-  if (mode === 'demo') {
+  if (mode === 'demo' || mode === 'guest') {
     assert.ok(!/\/api\//i.test(text), 'Device API in ' + name);
-  } else {
+  }
+  if (mode !== 'demo') {
     assert.ok(!/demo\.invalid|\/fixtures\/|\/training\/|cw-mock-|모의 주행|예시 경로/.test(text), 'Demo content in ' + name);
   }
 }
@@ -32,6 +33,8 @@ export function inspectOutput(app, mode) {
   const root = join(apps, app, mode === 'device' ? 'dist-device' : 'dist');
   const files = new Map();
   let discovery = false;
+  let support = false;
+  const includesGuest = app === 'web' && mode === 'device';
   function walk(dir) {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
       const name = dir + entry.name;
@@ -41,14 +44,18 @@ export function inspectOutput(app, mode) {
       }
       assert.ok(entry.isFile(), 'Unexpected file type in ' + name);
       const path = join(root, name);
-      if (mode === 'device') {
-        assert.match(name, /^(?:index\.html|assets\/[\w.-]+\.(?:js|css|svg|png|woff2))$/);
+      const guest = includesGuest && name.startsWith('support/');
+      if (mode === 'device' && name !== (guest ? 'support/guest.html' : 'index.html')) {
+        assert.match(guest ? name.slice('support/'.length) : name, /^assets\/[\w.-]+\.(?:js|css|svg|png|woff2)$/);
       }
       if (!/\.(?:woff2|ttf|jpg|png|mp4|webp|ico)$/.test(name)) {
         assert.match(name, /\.(?:js|html|css|svg|json|txt)$/);
         const text = readFileSync(path, 'utf8');
-        inspectText(mode, name, text);
-        if (name.endsWith('.js') && text.includes('/api/v1/capabilities')) discovery = true;
+        inspectText(guest ? 'guest' : mode, name, text);
+        if (name.endsWith('.js')) {
+          if (guest && text.includes('/ws/support_terminal/')) support = true;
+          if (!guest && text.includes('/api/v1/capabilities')) discovery = true;
+        }
       }
       files.set(name, path);
     }
@@ -56,5 +63,6 @@ export function inspectOutput(app, mode) {
   walk('');
   assert.ok(files.has('index.html') && [...files.keys()].some(file => file.endsWith('.js')), app);
   if (mode === 'device') assert.ok(discovery, 'Missing server discovery in ' + app);
+  if (includesGuest) assert.ok(files.has('support/guest.html') && support, 'Missing support guest');
   return files;
 }

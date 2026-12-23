@@ -88,12 +88,14 @@ mod linux {
     #[derive(Clone)]
     pub(in crate::http) struct TerminalHost {
         pub(super) terminal: Terminal,
+        pub(in crate::http) support: crate::http::support::Support,
         clients: Arc<Semaphore>,
     }
 
     impl TerminalHost {
         pub(in crate::http) fn new(terminal: Terminal) -> Self {
             Self {
+                support: crate::http::support::Support::new(terminal.clone()),
                 terminal,
                 clients: Arc::new(Semaphore::new(8)),
             }
@@ -101,6 +103,7 @@ mod linux {
 
         pub(in crate::http) async fn shutdown(&self) -> std::io::Result<()> {
             self.clients.close();
+            self.support.shutdown().await;
             self.terminal.shutdown().await
         }
 

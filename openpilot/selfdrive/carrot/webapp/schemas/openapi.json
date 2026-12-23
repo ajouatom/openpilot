@@ -3402,6 +3402,27 @@
         }
       }
     },
+    "/api/v1/support/stream": {
+      "get": {
+        "tags": [],
+        "operationId": "support_stream",
+        "responses": {
+          "101": {
+            "description": "Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent."
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backup": {
       "get": {
         "tags": [],
@@ -8887,6 +8908,452 @@
             }
           }
         ]
+      },
+      "SupportAction": {
+        "type": "string",
+        "enum": [
+          "status",
+          "size"
+        ]
+      },
+      "SupportClose": {
+        "type": "string",
+        "enum": [
+          "expired",
+          "stopped"
+        ]
+      },
+      "SupportError": {
+        "type": "string",
+        "enum": [
+          "invalid",
+          "conflict",
+          "forbidden",
+          "busy",
+          "unavailable"
+        ]
+      },
+      "SupportGuestCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "pin",
+              "type"
+            ],
+            "properties": {
+              "pin": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "auth"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "type"
+            ],
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/SupportAction"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "request"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SupportGuestEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "permission_mode",
+              "expires_in",
+              "control_granted",
+              "type"
+            ],
+            "properties": {
+              "control_granted": {
+                "type": "boolean"
+              },
+              "expires_in": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "permission_mode": {
+                "$ref": "#/components/schemas/SupportMode"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ready"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "request_id",
+              "action",
+              "expires_in",
+              "type"
+            ],
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/SupportAction"
+              },
+              "expires_in": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pending"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "request_id",
+              "action",
+              "outcome",
+              "type"
+            ],
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/SupportAction"
+              },
+              "outcome": {
+                "$ref": "#/components/schemas/SupportOutcome"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "terminal": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SupportReading"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "result"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/SupportClose"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "closed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "code",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/SupportError"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SupportMode": {
+        "type": "string",
+        "enum": [
+          "approve_each",
+          "allow_all"
+        ]
+      },
+      "SupportOutcome": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "rejected",
+          "expired"
+        ]
+      },
+      "SupportOwnerCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "ttl_seconds",
+              "permission_mode",
+              "command_timeout_seconds",
+              "note",
+              "type"
+            ],
+            "properties": {
+              "command_timeout_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "note": {
+                "type": "string"
+              },
+              "permission_mode": {
+                "$ref": "#/components/schemas/SupportMode"
+              },
+              "ttl_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session_id",
+              "type"
+            ],
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stop"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session_id",
+              "request_id",
+              "approve",
+              "type"
+            ],
+            "properties": {
+              "approve": {
+                "type": "boolean"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "decide"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SupportOwnerEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "idle"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session_id",
+              "guest_url",
+              "permission_mode",
+              "expires_in",
+              "guest_count",
+              "command_timeout_seconds",
+              "note",
+              "pending",
+              "type"
+            ],
+            "properties": {
+              "command_timeout_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "expires_in": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "guest_count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "guest_url": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "pending": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SupportPending"
+                }
+              },
+              "permission_mode": {
+                "$ref": "#/components/schemas/SupportMode"
+              },
+              "pin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "active"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "code",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/SupportError"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SupportPending": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "action",
+          "expires_in"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/SupportAction"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "request_id": {
+            "type": "string"
+          }
+        }
+      },
+      "SupportReading": {
+        "type": "object",
+        "properties": {
+          "alive": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clients": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "cols": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "SystemConnectivity": {
         "type": "object",

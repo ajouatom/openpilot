@@ -309,9 +309,11 @@ impl SettingsSource {
             #[cfg(unix)]
             super::HEARTBEAT_STATUS => self.heartbeat.is_some(),
             #[cfg(target_os = "linux")]
-            super::TERMINAL_STATUS | super::TERMINAL_STREAM => self.terminal.is_some(),
+            super::TERMINAL_STATUS | super::TERMINAL_STREAM | super::SUPPORT_STREAM => {
+                self.terminal.is_some()
+            }
             #[cfg(not(target_os = "linux"))]
-            super::TERMINAL_STATUS | super::TERMINAL_STREAM => false,
+            super::TERMINAL_STATUS | super::TERMINAL_STREAM | super::SUPPORT_STREAM => false,
             #[cfg(unix)]
             super::EGPU_REPORT => self.models.is_some(),
             #[cfg(unix)]

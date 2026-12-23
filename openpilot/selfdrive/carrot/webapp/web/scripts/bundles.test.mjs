@@ -5,6 +5,8 @@ import { inspectText } from './outputs.mjs';
 
 test('only the device entry can import the protocol, only demos can import fixtures', () => {
   assert.throws(() => bundleGuard('production'));
+  checkModule('device', 'apps/web/src/entities/terminal/options.ts');
+  assert.throws(() => checkModule('device', 'apps/web/src/entities/terminal/index.ts'));
   for (const path of ['packages/device-entry/src/discovery.ts', 'packages/protocol/src/preferences.ts', 'apps/web/src/device/main.tsx']) {
     assert.throws(() => checkModule('demo', path));
     checkModule('device', path);
@@ -15,6 +17,20 @@ test('only the device entry can import the protocol, only demos can import fixtu
     assert.throws(() => checkModule('device', path));
     checkModule('demo', path);
   }
+});
+
+test('guest entry can share UI but cannot import owner or demo modules', () => {
+  for (const path of ['apps/web/src/device/guest.html', 'apps/web/src/device/guest/main.tsx']) {
+    checkModule('guest', path);
+    assert.throws(() => checkModule('device', path));
+    assert.throws(() => checkModule('demo', path));
+  }
+  checkModule('guest', 'packages/ui/src/Button.tsx');
+  for (const path of ['apps/web/src/device/main.tsx', 'apps/web/src/main.tsx', 'packages/device-entry/src/discovery.ts']) {
+    assert.throws(() => checkModule('guest', path));
+  }
+  assert.throws(() => inspectText('guest', 'guest.js', '/api/v1/terminal/stream'));
+  assert.throws(() => inspectText('guest', 'guest.js', '/fixtures/data'));
 });
 
 test('reject leaked content even in copied assets and omit the value from diagnostics', () => {

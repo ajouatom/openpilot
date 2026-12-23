@@ -20,7 +20,7 @@ export function TerminalView(props: { locale: Locale; features: Capabilities }) 
   return (
     <Show when={supported()} fallback={<Unavailable locale={props.locale} />}>
       <Loading fallback={<p role="status"><Spinner size="sm" /> {labels[props.locale].connecting}</p>}>
-        <Workspace locale={props.locale} />
+        <Workspace locale={props.locale} support={supportsFeature(props.features, 'support_stream')} />
       </Loading>
     </Show>
   );

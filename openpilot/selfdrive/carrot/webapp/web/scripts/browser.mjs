@@ -60,6 +60,11 @@ try {
   for (const file of packaged) {
     const url = base + file.slice('static'.length);
     const response = await fetch(url);
+    if (file.startsWith('static/support/')) {
+      assert.equal(response.status, 404, file);
+      assert.equal((await response.json()).code, 'NOT_FOUND');
+      continue;
+    }
     assert.equal(response.status, 200, file);
     const etag = response.headers.get('etag');
     assert.ok(etag);

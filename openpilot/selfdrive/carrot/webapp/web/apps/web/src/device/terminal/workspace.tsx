@@ -3,15 +3,18 @@ import { Button, Dialog } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { TerminalKeys, useTerminalViewport } from '@/widgets/terminal/presentation';
 import { labels } from './labels';
+import { OwnerDialog, OwnerEntry } from './owner';
+import { createOwner } from './owner-socket';
 import { mountSession, type SessionState } from './session';
 import './terminal.css';
 
-export default function Workspace(props: { locale: Locale }) {
+export default function Workspace(props: { locale: Locale; support: boolean }) {
   useTerminalViewport();
   const t = () => labels[props.locale];
   const [state, setState] = createSignal<SessionState>('connecting');
   const [ctrl, setCtrl] = createSignal(false);
-  const [confirm, setConfirm] = createSignal(false);
+  const [dialog, setDialog] = createSignal<'end' | 'support'>();
+  const owner = createOwner(() => props.support);
   const connected = () => state() === 'connected';
   const hint = createUniqueId();
   const warning = createUniqueId();
@@ -22,7 +25,8 @@ export default function Workspace(props: { locale: Locale }) {
   function changeState(next: SessionState) {
     setState(next);
     if (next === 'connected' || next === 'connecting' || next === 'ending') return;
-    setConfirm(false);
+    if (dialog() === 'end') setDialog(undefined);
+    if (dialog() === 'support') return;
     const active = document.activeElement;
     if (active === document.body || shell.contains(active) || active?.closest('.terminal-dialog')) {
       requestAnimationFrame(() => {
@@ -48,8 +52,11 @@ export default function Workspace(props: { locale: Locale }) {
               {t()[state()]}
             </span>
           </div>
+          <Show when={props.support}>
+            <OwnerEntry owner={owner} locale={props.locale} onOpen={() => setDialog('support')} />
+          </Show>
           <Button size="sm" class="terminal-end system-terminal__reconnect" aria-haspopup="dialog"
-            disabled={!connected()} onClick={() => setConfirm(true)}>{t().end}</Button>
+            disabled={!connected()} onClick={() => setDialog('end')}>{t().end}</Button>
           <Button size="sm" class="terminal-reconnect system-terminal__reconnect"
             disabled={state() === 'connecting' || state() === 'ending'} onClick={() => session?.connect()}>{t().reconnect}</Button>
         </div>
@@ -59,12 +66,15 @@ export default function Workspace(props: { locale: Locale }) {
         </div>
         <TerminalKeys labels={t()} enter={t().enter} connected={connected()} ctrl={ctrl()} onKey={id => session?.key(id)} />
       </div>
-      <Show when={confirm() && connected()}>
+      <Show when={props.support && dialog() === 'support'}>
+        <OwnerDialog owner={owner} locale={props.locale} onClose={() => setDialog(undefined)} />
+      </Show>
+      <Show when={dialog() === 'end' && connected()}>
         <Dialog open class="terminal-dialog" title={t().confirm} closeLabel={t().close} describedBy={warning}
-          onClose={() => setConfirm(false)} footer={<>
-            <Button size="sm" class="terminal-cancel" onClick={() => setConfirm(false)}>{t().cancel}</Button>
+          onClose={() => setDialog(undefined)} footer={<>
+            <Button size="sm" class="terminal-cancel" onClick={() => setDialog(undefined)}>{t().cancel}</Button>
             <Button size="sm" variant="danger" class="terminal-confirm" onClick={() => {
-              setConfirm(false);
+              setDialog(undefined);
               session?.end();
             }}>{t().end}</Button>
           </>}>

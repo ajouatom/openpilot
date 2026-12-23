@@ -69,10 +69,16 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
         "static/licenses/replay.txt",
         "static/licenses/terminal.txt",
     ];
+    // Previously admitted rollback releases have no guest bundle.
+    let mut folders = vec!["", "static", "static/assets", "static/licenses"];
+    let guest = "static/support/guest.html";
+    if files[guest].is_string() {
+        folders.extend(["static/support", "static/support/assets"]);
+    }
     let mut count = 0;
     // Walk only stageStatic's directories, in parent-first order. Never open
     // a path supplied by the manifest.
-    for folder in ["", "static", "static/assets", "static/licenses"] {
+    for &folder in &folders {
         for entry in fs::read_dir(dir.join(folder))? {
             let entry = entry?;
             let path = entry.path();
@@ -83,10 +89,10 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("invalid trial path"))?;
             match name {
                 "manifest.json" => continue,
-                "static" | "static/assets" | "static/licenses" if entry.file_type()?.is_dir() => {
-                    continue;
-                }
-                _ if required.contains(&name) || folder == "static/assets" => {}
+                _ if folders.contains(&name) && entry.file_type()?.is_dir() => continue,
+                _ if required.contains(&name)
+                    || name == guest
+                    || matches!(folder, "static/assets" | "static/support/assets") => {}
                 _ => return Err(io::Error::other("unexpected trial entry")),
             }
             let executable = matches!(name, "carrot-web" | "carrot-collector");

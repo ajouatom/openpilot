@@ -1166,6 +1166,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/support/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["support_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/backup": {
         parameters: {
             query?: never;
@@ -2700,6 +2716,113 @@ export interface components {
             /** @enum {string} */
             kind: "gap";
             stream_epoch: string;
+        };
+        /** @enum {string} */
+        SupportAction: "status" | "size";
+        /** @enum {string} */
+        SupportClose: "expired" | "stopped";
+        /** @enum {string} */
+        SupportError: "invalid" | "conflict" | "forbidden" | "busy" | "unavailable";
+        SupportGuestCommand: {
+            pin: string;
+            /** @enum {string} */
+            type: "auth";
+        } | {
+            action: components["schemas"]["SupportAction"];
+            /** @enum {string} */
+            type: "request";
+        };
+        SupportGuestEvent: {
+            control_granted: boolean;
+            /** Format: int32 */
+            expires_in: number;
+            permission_mode: components["schemas"]["SupportMode"];
+            /** @enum {string} */
+            type: "ready";
+        } | {
+            action: components["schemas"]["SupportAction"];
+            /** Format: int32 */
+            expires_in: number;
+            request_id: string;
+            /** @enum {string} */
+            type: "pending";
+        } | {
+            action: components["schemas"]["SupportAction"];
+            outcome: components["schemas"]["SupportOutcome"];
+            request_id: string;
+            terminal?: components["schemas"]["SupportReading"] | null;
+            /** @enum {string} */
+            type: "result";
+        } | {
+            reason: components["schemas"]["SupportClose"];
+            /** @enum {string} */
+            type: "closed";
+        } | {
+            code: components["schemas"]["SupportError"];
+            /** @enum {string} */
+            type: "error";
+        };
+        /** @enum {string} */
+        SupportMode: "approve_each" | "allow_all";
+        /** @enum {string} */
+        SupportOutcome: "approved" | "rejected" | "expired";
+        SupportOwnerCommand: {
+            /** Format: int32 */
+            command_timeout_seconds: number;
+            note: string;
+            permission_mode: components["schemas"]["SupportMode"];
+            /** Format: int32 */
+            ttl_seconds: number;
+            /** @enum {string} */
+            type: "start";
+        } | {
+            session_id: string;
+            /** @enum {string} */
+            type: "stop";
+        } | {
+            approve: boolean;
+            request_id: string;
+            session_id: string;
+            /** @enum {string} */
+            type: "decide";
+        };
+        SupportOwnerEvent: {
+            /** @enum {string} */
+            type: "idle";
+        } | {
+            /** Format: int32 */
+            command_timeout_seconds: number;
+            /** Format: int32 */
+            expires_in: number;
+            /** Format: int32 */
+            guest_count: number;
+            guest_url: string;
+            note: string;
+            pending: components["schemas"]["SupportPending"][];
+            permission_mode: components["schemas"]["SupportMode"];
+            pin?: string | null;
+            session_id: string;
+            /** @enum {string} */
+            type: "active";
+        } | {
+            code: components["schemas"]["SupportError"];
+            /** @enum {string} */
+            type: "error";
+        };
+        SupportPending: {
+            action: components["schemas"]["SupportAction"];
+            /** Format: int32 */
+            expires_in: number;
+            request_id: string;
+        };
+        SupportReading: {
+            alive?: boolean | null;
+            /** Format: int32 */
+            clients?: number | null;
+            /** Format: int32 */
+            cols?: number | null;
+            /** Format: int32 */
+            rows?: number | null;
         };
         SystemConnectivity: {
             carrier?: string | null;
@@ -5753,6 +5876,33 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description WebSocket upgraded. Server sends JSON StreamFrame messages. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upgrade refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    support_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent. */
             101: {
                 headers: {
                     [name: string]: unknown;
