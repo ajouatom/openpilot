@@ -62,37 +62,14 @@ async function exercise(cwd, port, signal) {
     const { protocol_version, server_build_id, supported_features } = await meta.json();
     assert.equal(protocol_version, Number(spec.info.version.split('.')[0]));
     assert.equal(server_build_id, buildId);
-    // Standalone preflight has no device storage or assistant relay configured.
-    const detached = ['read_dashcam_routes', 'read_dashcam_segments', 'read_dashcam_recent', 'mark_dashcam_recent',
-      'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
-      'read_screen_recordings', 'read_screen_recording_info', 'screen_recording_thumbnail',
-      'play_screen_recording', 'download_screen_recording', 'delete_screen_recording',
-      'preview_dashcam_download', 'download_dashcam',
-      'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload',
-      'obd_status', 'watch_obd_ecu', 'request_obd_read',
-      'bluetooth_status', 'change_bluetooth', 'terminal_status', 'terminal_stream', 'support_stream',
-      'assistant_connection', 'assistant_proof', 'assistant_move',
-      'assistant_settings', 'assistant_tools', 'assistant_drive',
-      'read_upload_target', 'update_upload_target', 'test_upload_target',
-      'read_camera_status', 'control_camera_test', 'create_camera_report', 'send_camera_report',
-      'read_sound_config', 'read_sound_asset', 'request_recording',
-      'read_destination', 'save_destination', 'search_destination', 'navigation_preview',
-      'preview_power', 'apply_power',
-      'run_diagnostic', 'heartbeat_status', 'diagnostic_report', 'egpu_report', 'capture_tmux', 'save_tmux', 'send_tmux', 'read_clock', 'sync_clock',
-      'read_ssh_keys', 'preview_ssh_keys', 'change_ssh_keys',
-      'read_mapbox', 'save_mapbox', 'check_mapbox',
-      'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
-      'update_setting', 'update_setting_unit', 'import_setting_units',
-      'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
-      'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
-      'setting_popular_values', 'refresh_setting_popular_values',
-      'get_stock_settings', 'update_stock_setting', 'get_stock_network', 'get_guide_page',
-      'intro_state', 'complete_intro', 'vehicle_selection', 'select_vehicle', 'system_status', 'get_models', 'select_model', 'retry_model',
-      'download_backup', 'get_backup_qr', 'preview_backup', 'previous_backup', 'restore_backup',
-      'update_status', 'check_update',
-      'commit_history', 'apply_update', 'submit_update', 'update_policy', 'save_update_policy'];
-    for (const name of detached) assert.ok(operations.includes(name));
-    assert.deepEqual([...supported_features].sort(), operations.filter(name => !detached.includes(name)).sort());
+    // Check the standalone contract directly. Adding a device-only operation
+    // must not change the advertised capabilities of an unattached server.
+    const standalone = [
+      'cancel_job', 'capabilities', 'clear_finished_jobs', 'get_job', 'health',
+      'list_jobs', 'record_job_notice', 'settings_snapshot', 'stream',
+    ];
+    for (const name of standalone) assert.ok(operations.includes(name), 'Missing OpenAPI operation: ' + name);
+    assert.deepEqual([...supported_features].sort(), standalone);
     // The Android probe detects the product even before a source is attached.
     const navi = await request('/api/carrot_navi/capabilities');
     assert.equal(navi.status, 200);
@@ -172,6 +149,9 @@ async function exercise(cwd, port, signal) {
       ['/api/v1/system/models', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/models/retry', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/update', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/system/update/remotes', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/terminal/commands', 'GET', 503, 'UNAVAILABLE'],
+      ['/api/v1/diagnostics/tmux/download', 'GET', 503, 'UNAVAILABLE'],
       ['/api/v1/system/update/check', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/system/update/jobs', 'GET', 405, 'METHOD_NOT_ALLOWED', 'POST'],
       ['/api/v1/unknown?secret=private', 'GET', 404, 'NOT_FOUND'],
