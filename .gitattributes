@@ -22,3 +22,6 @@ openpilot/system/hardware/tici/updater -diff -merge -text
 
 # Pinned PEAK source hashes must be identical on Windows and Linux.
 tools/jetlink/peak_usb/* text eol=lf
+
+# Bundled Rust archives are checked by hash; keep their exact bytes.
+third_party/rust/*.tar.xz -diff -merge -text
