@@ -175,6 +175,7 @@ class NativeHost:
       layout.update_without_render()
       self._road.save_position()
       self._publish_debug()
+      self._failures.tick()
       yield False
     self._return_display()
 
@@ -184,6 +185,7 @@ class NativeHost:
     # raylib 이 그리지 않는 동안 녹화하면 프레임 없는 파일만 남는다. C API 에 녹화가 생길 때까지 거절한다.
     self._recording_refused = False
     self._app.start_recording = self._refuse_recording
+    self._failures.drawing(True)
     result = self._functions['start'](self._handle, self._drm_fd)
     if result != 0:
       self._fail(f'start failed ({result})')
@@ -193,6 +195,7 @@ class NativeHost:
     result = self._functions['yield_display'](self._handle, YIELD_TIMEOUT_MS)
     if result != 0:
       self._fail(f'yield_display failed ({result})')
+    self._failures.drawing(False)
     del self._app.start_recording
     native_display.resume_raylib()
 

@@ -9,17 +9,21 @@
   강제  export CARROT_UI_RENDERER=native  (openpilot 을 띄우기 전에. legacy 면 Param 과 상관없이 기존 UI)
 
 켰는데 기존 UI 가 나오면 이유는 swaglog 의 "onroad renderer" 줄에 있다. 한 번 실패하면 그 부팅 동안, 세 부팅 연속
-실패하면 계속 기존 UI 로 간다. 위의 켜기 명령을 다시 실행하면 실패 기록을 잊고 새로 시도한다.
+실패하면 계속 기존 UI 로 간다. 그리기 시작하고 5분 안에 기기가 통째로 꺼지면 다음 부팅은 기존 UI 로, 그것이 두 번
+이어지면 계속 기존 UI 로 간다. 위의 켜기 명령을 다시 실행하면 실패 기록을 잊고 새로 시도한다.
 """
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 ENV = 'CARROT_UI_RENDERER'
 PARAM = 'CarrotUiRenderer'
 CLEAN_EXEC = 'CARROT_UI_CLEAN_EXEC'
 MAX_FAILED_BOOTS = 3
+MAX_DEVICE_DEATHS = 2
+SURVIVED = 300.0  # 초. 이만큼 그렸으면 그 뒤에 전원이 끊겨도 네이티브 탓으로 보지 않는다
 
 BOOT_STATE = Path('/dev/shm/carrot-onroad.json')  # 재부팅하면 사라진다
 RUNNING = Path('/dev/shm/carrot-onroad.running')
@@ -73,13 +77,23 @@ def _read_json(path: Path) -> dict:
     return {}
 
 
-def _write_json(path: Path, value: dict) -> None:
+def _write_json(path: Path, value: dict, sync: bool = False) -> None:
   from openpilot.common.swaglog import cloudlog
   try:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f'{path.name}.new')
-    partial.write_text(json.dumps(value), encoding='utf-8')
+    with partial.open('w', encoding='utf-8') as f:
+      f.write(json.dumps(value))
+      if sync:
+        f.flush()
+        os.fsync(f.fileno())
     partial.replace(path)
+    if sync and os.name == 'posix':
+      folder = os.open(path.parent, os.O_RDONLY)
+      try:
+        os.fsync(folder)
+      finally:
+        os.close(folder)
   except OSError as e:
     cloudlog.warning(f'onroad renderer: cannot write {path}: {e}')
 
@@ -98,6 +112,9 @@ class Failures:
     except OSError:
       self._boot = ''
     self._toggle = self._toggle_stamp()
+    self._first_drawn: float | None = None
+    self._marked = False
+    self._survived = False
 
   @staticmethod
   def _toggle_stamp() -> int:
@@ -133,6 +150,16 @@ class Failures:
     if state.get('failed'):
       raise Unavailable(f'failed earlier in this boot: {state["failed"]}')
     history = self._read(self._history_path)
+    if history.get('drawing') not in (None, self._boot):
+      # 끝났다는 표시 없이 부팅이 바뀌었다 = 그리다가 기기가 통째로 꺼졌다. /dev/shm 의 표시는 그때 함께 사라진다.
+      reason = 'the device went off while it was drawing'
+      history = self._died(history, reason)
+      if _requested_by_env() is None:
+        _write_json(BOOT_STATE, {'toggle': self._toggle, 'failed': reason, 'display_lost': False})
+        raise Unavailable(f'{reason} in the last boot')
+    deaths = history.get('deaths', 0)
+    if deaths >= MAX_DEVICE_DEATHS and _requested_by_env() is None:
+      raise Unavailable(f'the device went off {deaths} times: {history.get("reason")}')
     boots = history.get('boots', 0)
     if history.get('tried') not in (self._boot, history.get('failed')):
       boots = 0  # 지난번에 시도한 부팅은 실패 없이 끝났다
@@ -145,15 +172,50 @@ class Failures:
     except OSError as e:
       raise Unavailable(f'cannot write {RUNNING}: {e.strerror}') from None
 
+  def _died(self, history: dict, reason: str) -> dict:
+    boot = history.pop('drawing')
+    if history.get('failed') != boot:
+      history |= {'boots': history.get('boots', 0) + 1}
+    history |= {'toggle': self._toggle, 'tried': boot, 'failed': boot, 'deaths': history.get('deaths', 0) + 1, 'reason': reason}
+    _write_json(self._history_path, history, sync=True)
+    return history
+
+  def drawing(self, on: bool) -> None:
+    """화면을 쥐기 직전과 돌려준 직후에 부른다. 기기가 꺼져도 남도록 디스크까지 쓴다."""
+    if on == self._marked or self._survived or not self._boot:
+      return
+    if on and self._first_drawn is None:
+      self._first_drawn = time.monotonic()
+    self._marked = on
+    history = self._read(self._history_path)
+    history.pop('drawing', None)
+    if on:
+      history |= {'toggle': self._toggle, 'drawing': self._boot}
+    _write_json(self._history_path, history, sync=True)
+
+  def tick(self) -> None:
+    """그리는 동안 부른다. 오래 버텼으면 표시와 꺼진 횟수를 지운다."""
+    if self._survived or not self._marked or time.monotonic() - self._first_drawn < SURVIVED:
+      return
+    self._survived, self._marked = True, False
+    history = self._read(self._history_path)
+    for key in ('drawing', 'deaths'):
+      history.pop(key, None)
+    _write_json(self._history_path, history)
+
   def record(self, reason: str, display_lost: bool = False) -> None:
     _write_json(BOOT_STATE, {'toggle': self._toggle, 'failed': reason, 'display_lost': display_lost})
     history = self._read(self._history_path)
+    if history.get('drawing') == self._boot:
+      del history['drawing']
+    self._marked = False
     if history.get('failed') != self._boot:
       history |= {'toggle': self._toggle, 'tried': self._boot, 'failed': self._boot, 'boots': history.get('boots', 0) + 1}
     _write_json(self._history_path, history | {'reason': reason})
     self.finish()
 
   def finish(self) -> None:
+    self.drawing(False)
     RUNNING.unlink(missing_ok=True)
 
 

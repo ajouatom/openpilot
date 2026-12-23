@@ -221,6 +221,59 @@ def test_a_good_boot_ends_the_streak(device, host):
   assert rs.load_native() is None
 
 
+def die_in(device, host, name):
+  device.reboot(name)
+  assert rs.load_native() == 'host', name
+  host[-1].drawing(True)
+
+
+def test_a_device_that_goes_off_while_drawing_gets_the_legacy_ui_next(device, host):
+  die_in(device, host, 'a')
+  device.reboot('b')
+  assert rs.load_native() is None and rs.load_native() is None
+  assert 'device went off' in device.logs[-1]
+  die_in(device, host, 'c')
+  for name in ('d', 'e', 'f'):
+    device.reboot(name)
+    assert rs.load_native() is None, name
+  device.set_toggle()
+  assert rs.load_native() == 'host'
+
+
+@pytest.mark.parametrize('end', ['gave the display back', 'closed', 'drew long enough'])
+def test_power_loss_after_a_good_end_is_not_a_death(device, host, monkeypatch, end):
+  die_in(device, host, 'a')
+  if end == 'gave the display back':
+    host[-1].drawing(False)
+  elif end == 'closed':
+    host[-1].finish()
+  else:
+    host[-1].tick()
+    monkeypatch.setattr(rs, 'SURVIVED', 0.0)
+    host[-1].tick()
+    host[-1].drawing(True)  # 그 뒤로는 표시하지 않는다
+  device.reboot('b')
+  assert rs.load_native() == 'host'
+
+
+def test_a_long_drive_forgets_an_earlier_death(device, host, monkeypatch):
+  die_in(device, host, 'a')
+  device.reboot('b')
+  assert rs.load_native() is None
+  die_in(device, host, 'c')
+  monkeypatch.setattr(rs, 'SURVIVED', 0.0)
+  host[-1].tick()
+  assert 'deaths' not in json.loads((rs.store() / 'onroad_native.failures.json').read_text())
+
+
+def test_a_ui_crash_while_drawing_is_not_a_device_death(device, host):
+  die_in(device, host, 'a')
+  rs.RUNNING.write_text('0')
+  assert rs.load_native() is None
+  device.reboot('b')
+  assert rs.load_native() == 'host'
+
+
 def test_setting_the_toggle_again_retries_in_the_same_boot(device, host):
   rs.load_native()
   host[0].record('crash')

@@ -22,7 +22,7 @@ third_party/rust/build.sh openpilot/selfdrive/ui/onroad_native libcarrot_onroad.
 python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/carrot_rust/out/onroad_native
 ```
 
-켰는데 기존 화면이 나오면 로그의 `onroad renderer` 줄에 까닭이 있습니다. 한 번 실패하면 그 부팅 동안, 세 부팅을 이어서 실패하면 계속 기존 화면을 씁니다. 켜기 명령을 다시 실행하면 처음부터 시도합니다.
+켰는데 기존 화면이 나오면 로그의 `onroad renderer` 줄에 까닭이 있습니다. 한 번 실패하면 그 부팅 동안, 세 부팅을 이어서 실패하면 계속 기존 화면을 씁니다. 그리기 시작하고 5분 안에 기기가 통째로 꺼지면 다음 부팅은 기존 화면으로, 두 번 이어지면 계속 기존 화면으로 갑니다. 켜기 명령을 다시 실행하면 처음부터 시도합니다.
 
 | 환경 변수 | 뜻 |
 |---|---|

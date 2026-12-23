@@ -135,6 +135,8 @@ def ui(monkeypatch):
   failures = NS(reasons=[], finished=0)
   failures.record = lambda reason, display_lost=False: failures.reasons.append((reason, display_lost))
   failures.finish = lambda: setattr(failures, 'finished', failures.finished + 1)
+  failures.drawing = lambda on: calls.append(f'mark {on}')
+  failures.tick = lambda: None
   params = {'ExperimentalModeConfirmed': True}
   state = NS(started=True, has_longitudinal_control=True, sm={'selfdriveState': NS(experimentalMode=False)},
              params=NS(get_bool=params.get, put_bool=params.__setitem__))
@@ -198,12 +200,12 @@ def test_raylib_draws_offroad_without_touching_the_display(ui):
 def test_native_replaces_raylib_while_driving(ui):
   frames = ui.host().frames(ui.layout)
   assert [next(frames) for _ in range(4)] == [False] * 4
-  assert ui.calls == ['parked', 'start 7'] and ui.layout.ticks == 4
+  assert ui.calls == ['parked', 'mark True', 'start 7'] and ui.layout.ticks == 4
   assert max(ui.library.timeouts) <= 100 and len(ui.library.timeouts) == 4  # 한 틱에 한 번만 깬다
 
   ui.state.started = False
   assert next(frames) is True
-  assert ui.calls == ['parked', 'start 7', 'yield', 'resume', 'raylib']
+  assert ui.calls == ['parked', 'mark True', 'start 7', 'yield', 'mark False', 'resume', 'raylib']
 
 
 def test_events_are_read_even_when_every_tick_runs_late(ui):
@@ -223,7 +225,7 @@ def test_settings_give_the_display_to_raylib_and_closing_takes_it_back(ui, value
   ui.library.events.append((nh.EventKind.SETTINGS, value))
   next(frames)
   assert ui.layout.settings == [toggles]
-  assert next(frames) is True and ui.calls[-3:] == ['yield', 'resume', 'raylib']
+  assert next(frames) is True and ui.calls[-4:] == ['yield', 'mark False', 'resume', 'raylib']
   ui.road.on = True
   assert next(frames) is False and ui.calls.count('start 7') == 2
 
@@ -314,7 +316,7 @@ def test_hung_renderer_ends_the_process_without_touching_raylib(ui):
     next(ui.host().frames(ui.layout))
   ui.library.stop_gate.set()
   assert ui.failures.reasons == [('wait_event failed (-5)', False), ('wait_event failed (-5), and the renderer did not stop', True)]
-  assert ui.calls[:3] == ['parked', 'start 7', 'exit 1'] and 'close_window' not in ui.calls
+  assert ui.calls[1:4] == ['mark True', 'start 7', 'exit 1'] and 'close_window' not in ui.calls
 
 
 def test_closing_with_a_hung_renderer_is_a_failure(ui):
@@ -336,7 +338,7 @@ def test_native_stops_before_the_raylib_window_closes(ui):
   next(frames)
   ui.app.close()
   ui.app.close()
-  assert ui.calls[2:] == ['stop', 'close_window', 'close_window']
+  assert ui.calls[3:] == ['stop', 'close_window', 'close_window']
   assert ui.failures.finished and not ui.failures.reasons
 
 
