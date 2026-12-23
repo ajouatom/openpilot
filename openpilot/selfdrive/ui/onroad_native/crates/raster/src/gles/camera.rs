@@ -7,6 +7,7 @@ use super::{GlesError, Video};
 use crate::Nv12;
 
 const TEXTURE_EXTERNAL: u32 = 0x8D65;
+const EXTERNAL_EXTENSION: &str = "GL_OES_EGL_image_external_essl3";
 const EXTERNAL: &str =
     "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n#define EXTERNAL\n";
 const MEMORY: &str = "#version 300 es\n";
@@ -27,7 +28,10 @@ struct Planes {
 
 impl CameraPass {
     pub fn new(gl: &glow::Context) -> Result<Self, GlesError> {
-        Ok(Self { memory: memory_program(gl)?, external: None, planes: None })
+        // 화면을 넘겨받기 전에 실패를 알고 첫 영상에서 멈칫하지 않게 미리 번역한다.
+        let external = gl.supported_extensions().contains(EXTERNAL_EXTENSION);
+        let external = external.then(|| external_program(gl)).transpose()?;
+        Ok(Self { memory: memory_program(gl)?, external, planes: None })
     }
 
     pub fn draw(
@@ -128,4 +132,22 @@ fn external_program(gl: &glow::Context) -> Result<Program, GlesError> {
 fn camera_program(gl: &glow::Context, head: &str) -> Result<Program, GlesError> {
     let fragment = [head, include_str!("shaders/camera.frag")].concat();
     Program::new(gl, include_str!("shaders/camera.vert"), &fragment)
+}
+
+#[cfg(test)]
+mod tests {
+    use platform::egl::Offscreen;
+
+    use super::*;
+
+    #[test]
+    fn the_dmabuf_shader_is_ready_before_the_first_frame() {
+        let Ok(offscreen) = Offscreen::new() else {
+            eprintln!("건너뜀: 화면 없는 EGL 이 없습니다");
+            return;
+        };
+        let pass = CameraPass::new(offscreen.gl()).unwrap();
+        assert!(pass.external.is_some());
+        pass.delete(offscreen.gl());
+    }
 }

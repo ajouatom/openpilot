@@ -37,21 +37,31 @@ pub(crate) struct Atlas<K, T> {
     slots: HashMap<K, Slot>,
     shelves: Vec<Shelf>,
     uploads: Vec<Upload<T>>,
+    /// 비운 뒤로 자리가 없어 넣지 못한 적이 있는지
+    refused: bool,
 }
 
 impl<K: Eq + Hash, T> Atlas<K, T> {
     pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height, slots: HashMap::new(), shelves: Vec::new(), uploads: Vec::new() }
+        let (slots, shelves, uploads) = (HashMap::new(), Vec::new(), Vec::new());
+        Self { width, height, slots, shelves, uploads, refused: false }
     }
 
     pub fn get(&self, key: &K) -> Option<Slot> {
         self.slots.get(key).copied()
     }
 
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
     /// 그림을 넣고 자리를 돌려준다. `slot`의 `x`·`y`는 여기서 정한다.
     pub fn insert(&mut self, key: K, slot: Slot, texels: Vec<T>) -> Result<Slot, Full> {
         debug_assert_eq!(texels.len(), (slot.width * slot.height) as usize);
-        let (x, y) = if texels.is_empty() { (0, 0) } else { self.place(slot.width, slot.height)? };
+        let place = if texels.is_empty() { Ok((0, 0)) } else { self.place(slot.width, slot.height) };
+        self.refused |= place.is_err();
+        let (x, y) = place?;
         let slot = Slot { x, y, ..slot };
         self.slots.insert(key, slot);
         if !texels.is_empty() {
@@ -65,10 +75,14 @@ impl<K: Eq + Hash, T> Atlas<K, T> {
         self.uploads.drain(..)
     }
 
-    pub fn clear(&mut self) {
-        self.slots.clear();
-        self.shelves.clear();
-        self.uploads.clear();
+    /// 자리가 모자랐던 판만 비운다.
+    pub fn clear_if_refused(&mut self) {
+        if self.refused {
+            self.slots.clear();
+            self.shelves.clear();
+            self.uploads.clear();
+            self.refused = false;
+        }
     }
 
     fn place(&mut self, width: u32, height: u32) -> Result<(u32, u32), Full> {
@@ -132,8 +146,10 @@ mod tests {
         let mut atlas = Atlas::<u32, u8>::new(16, 16);
         assert!(atlas.insert(0, slot(15, 15), vec![0; 225]).is_ok());
         assert_eq!(atlas.insert(1, slot(4, 4), vec![0; 16]), Err(Full));
-        atlas.clear();
+        atlas.clear_if_refused();
         assert!(atlas.insert(1, slot(4, 4), vec![0; 16]).is_ok());
         assert!(atlas.get(&0).is_none());
+        atlas.clear_if_refused();
+        assert!(atlas.get(&1).is_some());
     }
 }

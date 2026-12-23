@@ -5,6 +5,8 @@ use crate::{Cap, Point};
 
 /// 선 하나에 담는 줄의 한계. 도로 선은 40점, 둥근 테두리는 100줄 안팎이다.
 pub(crate) const MAX_ROWS: usize = 192;
+/// 반원 끝 하나의 줄 수
+const MAX_CAP_ROWS: usize = 14;
 pub(crate) type Rows = ArrayVec<[Point; 2], MAX_ROWS>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +70,11 @@ pub(crate) fn stroke_rows(points: &[Point], style: StrokeStyle) -> Rows {
 fn spaced(points: &[Point], style: StrokeStyle) -> ArrayVec<Point, MAX_ROWS> {
     let mut out = ArrayVec::<Point, MAX_ROWS>::new();
     let closing = style.closed.then(|| points.first().copied()).flatten();
+    // 담을 수 있는 줄보다 잘게 나누면 선의 끝이 잘린다. 그때는 간격을 넓힌다.
+    let length: f32 = points.windows(2).map(|pair| (pair[1] - pair[0]).length()).sum();
+    let length = length + closing.zip(points.last()).map_or(0.0, |(first, last)| (first - *last).length());
+    let room = MAX_ROWS.saturating_sub(points.len() + closing.iter().len() + 2 * MAX_CAP_ROWS);
+    let step = style.step.map(|step| step.max(length / room as f32));
     for &point in points.iter().chain(closing.iter()) {
         let Some(&last) = out.last() else {
             out.push(point);
@@ -77,7 +84,7 @@ fn spaced(points: &[Point], style: StrokeStyle) -> ArrayVec<Point, MAX_ROWS> {
         if length < 0.01 {
             continue;
         }
-        let parts = style.step.map_or(1, |step| (length / step).ceil().max(1.0) as usize);
+        let parts = step.map_or(1, |step| (length / step).ceil().max(1.0) as usize);
         for k in 1..=parts {
             let _ = out.try_push(last.mix(point, k as f32 / parts as f32));
         }
@@ -93,7 +100,7 @@ fn push_cap(rows: &mut Rows, end: Point, direction: Option<Point>, half: f32, fi
     let Some(direction) = direction else { return };
     let outward = if first { direction * -1.0 } else { direction };
     let normal = direction.turned();
-    let steps = (half.sqrt() * 1.6).ceil().clamp(3.0, 14.0) as usize;
+    let steps = (half.sqrt() * 1.6).ceil().clamp(3.0, MAX_CAP_ROWS as f32) as usize;
     for i in 0..steps {
         let k = if first { steps - i } else { i + 1 };
         let angle = core::f32::consts::FRAC_PI_2 * k as f32 / steps as f32;
@@ -122,6 +129,18 @@ mod tests {
         let width = |row: [Point; 2]| (row[0] - row[1]).length();
         assert!(width(rows[0]) < 0.01 && width(rows[rows.len() - 1]) < 0.01);
         assert!((rows[0][0].x + 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_fine_step_never_cuts_the_line_short() {
+        for length in [500.0, 1e9] {
+            let points = [Point::new(0.0, 0.0), Point::new(90.0, 0.0), Point::new(length, 0.0)];
+            let rows = stroke_rows(&points, StrokeStyle::round(200.0).step(0.5));
+            assert!(rows.len() < MAX_ROWS);
+            assert!((rows[rows.len() - 1][0].x - length - 100.0).abs() < 1e-3 * length);
+        }
+        let near = [Point::new(0.0, 0.0), Point::new(30.0, 0.0)];
+        assert_eq!(stroke_rows(&near, StrokeStyle::butt(6.0).step(10.0)).len(), 4);
     }
 
     #[test]

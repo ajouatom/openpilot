@@ -27,6 +27,8 @@ pub struct Panel {
     /// 지난 장면. 새 장면이 없으면 다시 깐다
     camera: gles::Video<'static>,
     late: u32,
+    /// 지난 화면에서 빠진 것이 있었음
+    missing: bool,
     screen: Screen,
 }
 
@@ -50,7 +52,7 @@ impl Panel {
         renderer.set_correction(
             correction.map(|value| Correction { matrix: value.matrix, exponent: value.exponent }),
         );
-        Ok(Self { renderer, stage, touch: None, camera: gles::Video::None, late: 0, screen })
+        Ok(Self { renderer, stage, touch: None, camera: gles::Video::None, late: 0, missing: false, screen })
     }
 
     pub fn acquire(&mut self) -> Result<(), Failure> {
@@ -92,7 +94,13 @@ impl Panel {
         let target = Target { framebuffer: None, width, height, turn };
         self.renderer
             .draw(scene, fonts, &mut self.stage, self.camera, target)
-            .map_err(|error| Failure::Gpu.because(error))
+            .map_err(|error| Failure::Gpu.because(error))?;
+        let missing = self.stage.missing();
+        if missing > 0 && !self.missing {
+            eprintln!("carrot_onroad: 글자판이 모자라 {missing}개를 그리지 못했습니다");
+        }
+        self.missing = missing > 0;
+        Ok(())
     }
 
     pub fn show(&mut self) -> Result<bool, Failure> {

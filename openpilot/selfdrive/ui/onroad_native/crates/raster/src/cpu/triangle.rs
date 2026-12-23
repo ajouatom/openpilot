@@ -85,7 +85,7 @@ pub(super) fn draw(
                         color.map(|v| v * keep)
                     }
                 };
-                blend(pixel, over.map(|v| v.clamp(0.0, 1.0)));
+                blend(pixel, over);
                 for (color, step) in color.iter_mut().zip(paint.across) {
                     *color += step;
                 }

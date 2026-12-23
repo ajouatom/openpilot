@@ -32,8 +32,9 @@ impl Canvas {
     }
 }
 
-/// 투명도를 곱한 색을 얹는다.
+/// 투명도를 곱한 색을 얹는다. GPU 처럼 섞기 전에 0 ~ 1 로 자른다.
 fn blend(under: &mut [u8; 4], over: [f32; 4]) {
+    let over = over.map(|v| v.clamp(0.0, 1.0));
     let left = 1.0 - over[3];
     for (under, over) in under.iter_mut().zip(over) {
         *under = (over * 255.0 + *under as f32 * left + 0.5) as u8;

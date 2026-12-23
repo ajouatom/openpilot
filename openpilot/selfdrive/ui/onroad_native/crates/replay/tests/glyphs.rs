@@ -3,14 +3,14 @@
 
 use std::path::Path;
 
-use components::{Frame, Layers, Screen, size};
+use components::{Frame, Layers, Press, Screen};
 use model::{
-    Alert, AlertSize, AlertStatus, Clock, Compute, ComputeState, Device, DeviceStatus, DrivingMode, Lead,
-    Line, Point3, Sides, Signal, SpeedLimits, SpeedOverride, SpeedOverrideKind, TirePressure, TurnGuide,
-    UiSnapshot,
+    Alert, AlertSize, AlertStatus, Clock, Compute, ComputeState, Device, DeviceStatus, DrivingMode,
+    ImpactNotice, Lead, Line, Point3, Sides, Signal, SpeedLimits, SpeedOverride, SpeedOverrideKind,
+    TirePressure, TurnGuide, UiSnapshot,
 };
 use replay::studio::Library;
-use scene::Scene;
+use scene::{Point, Scene};
 
 fn crowded() -> UiSnapshot {
     let mut now = UiSnapshot::default();
@@ -58,25 +58,57 @@ fn crowded() -> UiSnapshot {
     now
 }
 
+/// 붐비는 화면 위에 더 얹거나 바꿔 띄우는 것.
+#[derive(Clone, Copy, Debug)]
+enum Extra {
+    Nothing,
+    Sidebar,
+    FullAlert,
+    Impact,
+}
+
 #[test]
 fn every_letter_of_a_crowded_screen_has_a_place() {
     let library = Library::open(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"))).unwrap();
-    for (device, locale) in [(Device::C3, "ko"), (Device::C3, "zh-CHS"), (Device::C4, "ko")] {
-        let mut screen = Screen::new(device, locale);
+    for (device, locale) in
+        [(Device::C3, "ko"), (Device::C3, "zh-CHS"), (Device::C4, "ko"), (Device::C4, "zh-CHS")]
+    {
         let mut stage = library.stage(device).unwrap();
-        let (mut scene, mut now) = (Scene::default(), crowded());
-        let mut before = 0;
-        for kph in 0..200 {
-            now.car.speed_kph = kph as f32;
-            now.car.set_speed_kph = Some((200 - kph) as f32);
-            now.road.lead.as_mut().unwrap().distance = 10.0 + kph as f32 * 0.7;
-            let frame =
-                Frame { snapshot: &now, time: f64::from(kph) * 0.05, video: None, layers: Layers::default() };
-            screen.compose(frame, library.fonts(), &mut scene);
-            stage.prepare(&scene, library.fonts());
-            assert_eq!(stage.missing(), 0, "{device:?} {locale} {kph} km/h, 글자 {}", scene.glyphs.len());
-            before = before.max(scene.glyphs.len());
+        let mut plain = 0;
+        for extra in [Extra::Nothing, Extra::Sidebar, Extra::FullAlert, Extra::Impact] {
+            let mut screen = Screen::new(device, locale);
+            let (mut scene, mut now) = (Scene::default(), crowded());
+            match extra {
+                Extra::Nothing => {}
+                // C4 에는 사이드바가 없다.
+                Extra::Sidebar if device == Device::C4 => continue,
+                Extra::Sidebar => {
+                    let road = Point::new(1080.0, 700.0);
+                    screen.touch(&now, Press::Down, road);
+                    screen.touch(&now, Press::Up, road);
+                }
+                Extra::FullAlert => now.drive.alert.as_mut().unwrap().size = AlertSize::Full,
+                Extra::Impact => now.shell.impact = Some(ImpactNotice::default()),
+            }
+            let mut most = 0;
+            for kph in 0..200 {
+                now.car.speed_kph = kph as f32;
+                now.car.set_speed_kph = Some((200 - kph) as f32);
+                now.road.lead.as_mut().unwrap().distance = 10.0 + kph as f32 * 0.7;
+                let time = f64::from(kph) * 0.05;
+                let frame = Frame { snapshot: &now, time, video: None, layers: Layers::default() };
+                screen.compose(frame, library.fonts(), &mut scene);
+                stage.prepare(&scene, library.fonts());
+                assert_eq!(stage.missing(), 0, "{device:?} {locale} {extra:?} {kph} km/h");
+                most = most.max(scene.glyphs.len());
+            }
+            match extra {
+                Extra::Nothing => {
+                    assert!(most > 60, "화면이 붐비지 않는다: {device:?} {locale} {most}");
+                    plain = most;
+                }
+                _ => assert_ne!(most, plain, "{device:?} {locale} {extra:?}: 화면이 바뀌지 않았다"),
+            }
         }
-        assert!(before > 60, "화면이 붐비지 않는다: {before}, {:?}", size(device));
     }
 }

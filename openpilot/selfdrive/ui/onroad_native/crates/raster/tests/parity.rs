@@ -1,4 +1,7 @@
 //! 같은 화면을 GPU 와 CPU 로 그려 비교한다. GLES 3 을 쓸 수 없는 곳에서는 건너뛴다.
+//!
+//! 카메라는 메모리로 올린 영상만 견준다. dmabuf 영상은 드라이버가 색을 바꿔 주는데 Mesa 는 밝기 범위를 CPU 쪽과
+//! 다르게 읽고, 기기의 드라이버는 또 다를 수 있어 PC 에서 맞춰 봐야 뜻이 없다.
 
 use std::path::Path;
 
@@ -106,6 +109,20 @@ fn everything(fonts: &Fonts) -> Scene {
     scene
 }
 
+/// 두 그림이 `LIMIT` 안에서 같은지. 아래에 다른 평면이 있을 때를 위해 투명도까지 본다.
+fn assert_close(expected: &Canvas, canvas: &Canvas) {
+    let gap = |(a, b): (&[u8; 4], &[u8; 4])| (0..4).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+    let differences: Vec<u8> = expected.pixels.iter().zip(&canvas.pixels).map(gap).collect();
+    let mean = differences.iter().map(|d| *d as f64).sum::<f64>() / differences.len() as f64;
+    let far = differences.iter().filter(|d| **d > LIMIT.1).count();
+    let worst = differences.iter().max();
+    assert!(
+        mean < LIMIT.0 && far < 60,
+        "평균 {mean:.3}, {} 넘게 다른 px {far}, 가장 큰 차이 {worst:?}",
+        LIMIT.1
+    );
+}
+
 struct Frame {
     y: Vec<u8>,
     uv: Vec<u8>,
@@ -164,21 +181,34 @@ fn gpu_and_cpu_agree() {
         renderer.draw(&scene, &fonts, &mut stage, Video::Memory(video), readback.target()).unwrap();
         readback.read(&mut canvas);
         save("gles.png", &canvas);
-        let differences: Vec<u8> = expected
-            .pixels
-            .iter()
-            .zip(&canvas.pixels)
-            .map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0))
-            .collect();
-        let mean = differences.iter().map(|d| *d as f64).sum::<f64>() / differences.len() as f64;
-        let far = differences.iter().filter(|d| **d > LIMIT.1).count();
-        let worst = differences.iter().max();
-        assert!(
-            mean < LIMIT.0 && far < 60,
-            "평균 {mean:.3}, {} 넘게 다른 px {far}, 가장 큰 차이 {worst:?}",
-            LIMIT.1
-        );
+        assert_close(&expected, &canvas);
     }
+}
+
+/// 바탕이 비치는 화면에 진하기가 1 을 넘는 색(이미 칠한 곳 위라야 드러난다)과 뒤집힌 클립까지 얹는다.
+#[test]
+fn transparency_and_odd_values_agree() {
+    let Some(offscreen) = offscreen() else { return };
+    let fonts = fonts();
+    let mut scene = everything(&fonts);
+    (scene.background, scene.camera) = (Rgba::hex(0x000000).alpha(0.0), None);
+    let mut p = Painter::new(&mut scene);
+    p.fill_rounded(Rect::new(40.0, 40.0, 60.0, 30.0), 8.0, Rgba { a: 1.5, ..ORANGE });
+    p.clip(Some(Rect::new(200.0, 200.0, -80.0, -60.0)));
+    p.fill_rect(Rect::new(0.0, 0.0, 640.0, 320.0), WHITE);
+    p.clip(None);
+    let expected = on_cpu(&scene, &fonts, None);
+    let clear = expected.pixels.iter().filter(|pixel| pixel[3] == 0).count();
+    assert!(clear > 1000 && clear < expected.pixels.len(), "비치는 px {clear}");
+
+    let mut stage = stage();
+    let gl = offscreen.gl().clone();
+    let mut renderer = gles::Renderer::new(gl.clone(), &stage).unwrap();
+    let readback = Readback::new(gl, SIZE.0, SIZE.1).unwrap();
+    let mut canvas = Canvas::default();
+    renderer.draw(&scene, &fonts, &mut stage, Video::None, readback.target()).unwrap();
+    readback.read(&mut canvas);
+    assert_close(&expected, &canvas);
 }
 
 #[test]

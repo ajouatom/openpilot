@@ -87,7 +87,7 @@ impl Library {
         let folder = &options.assets;
         let font = std::fs::read(folder.join("fonts/PretendardVariable.ttf"));
         let font = font.map_err(|error| Failure::Assets.because(error))?;
-        // 저장소에 이미 있는 글꼴이다. 한자처럼 첫 글꼴에 없는 글자가 나올 때만 읽는다.
+        // 저장소에 이미 있는 글꼴이다. 한자처럼 첫 글꼴에 없는 글자가 나올 때 쓴다.
         let shared = folder.join("../../../assets/fonts");
         let fallbacks = ["KaiGenGothicKR-Bold.ttf", "unifont.otf"].map(|name| shared.join(name));
         Ok(Self {

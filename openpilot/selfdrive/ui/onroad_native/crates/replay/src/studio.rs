@@ -148,7 +148,7 @@ impl Difference {
         let mut total = 0u64;
         let mut far = 0usize;
         for (a, b) in a.pixels.iter().zip(&b.pixels) {
-            let gap = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+            let gap = (0..4).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
             total += u64::from(gap);
             far += usize::from(gap > 8);
             out.worst = out.worst.max(gap);

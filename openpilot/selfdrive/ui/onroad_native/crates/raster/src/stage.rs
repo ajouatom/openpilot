@@ -101,9 +101,9 @@ impl Stage {
         self.thin.update(scene);
         self.arrange(scene, fonts);
         if self.missing > 0 {
-            // 오래 쌓인 글자로 자리가 찼다. 지금 화면에 있는 것만 다시 굽는다.
-            self.sprites.clear();
-            self.pictures.clear();
+            // 오래 쌓인 것으로 자리가 찼다. 찬 판만 비우고 지금 화면에 있는 것만 다시 굽는다.
+            self.sprites.clear_if_refused();
+            self.pictures.clear_if_refused();
             self.arrange(scene, fonts);
         }
     }
@@ -130,7 +130,9 @@ impl Stage {
                     continue;
                 }
                 Item::Clip(rect) => {
-                    self.steps.push(Step::Clip(*rect));
+                    // 뒤집힌 네모를 두 그리기가 다르게 읽지 않게 빈 범위로 만든다.
+                    let rect = rect.map(|r| Rect::new(r.x, r.y, r.w.max(0.0), r.h.max(0.0)));
+                    self.steps.push(Step::Clip(rect));
                     continue;
                 }
                 Item::Shape(shape) => {
@@ -350,4 +352,43 @@ fn color(c: Rgba) -> [f32; 4] {
 
 fn source(slot: Slot) -> [f32; 4] {
     [slot.x as f32, slot.y as f32, slot.width as f32, slot.height as f32]
+}
+
+#[cfg(test)]
+mod tests {
+    use scene::{ImageId, Painter, TextStyle};
+
+    use super::*;
+
+    /// 글자 크기를 바꿔 가며 자리를 채운다.
+    #[test]
+    fn a_full_sheet_leaves_the_other_one_alone() {
+        let folder = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+        let font = std::fs::read(folder.join("fonts/PretendardVariable.ttf")).unwrap();
+        let fonts = Fonts::new(font, Vec::new()).unwrap();
+        let mut stage = Stage::new(Assets::load(&folder.join("images")).unwrap(), 536.0);
+        let run = fonts.shape("0123456789", 900);
+        let (mut scene, mut peak, mut cleared) = (Scene::default(), 0, false);
+        for size in 60..90 {
+            scene.begin(536.0, 240.0, Rgba::default());
+            let mut p = Painter::new(&mut scene);
+            p.image(ImageId::Wheel, Point::new(60.0, 60.0), 64.0, 64.0).draw();
+            let style = TextStyle { size: size as f32, color: Rgba::default(), under: None };
+            p.text(900, &style, |put| put(&run, Point::new(0.0, 100.0)));
+            stage.prepare(&scene, &fonts);
+            assert_eq!(stage.missing(), 0);
+            // 그림은 처음 한 번만 굽는다.
+            assert_eq!(stage.pictures.take_uploads().len(), usize::from(size == 60));
+            let baked = stage.sprites.len();
+            (peak, cleared) = (peak.max(baked), cleared || baked < peak);
+        }
+        assert!(cleared, "자리가 모자란 적이 없다: {peak}");
+
+        // 한 화면에도 다 담지 못하면 빠진 수를 한 번만 알린다.
+        scene.begin(536.0, 240.0, Rgba::default());
+        let style = TextStyle { size: 400.0, color: Rgba::default(), under: None };
+        Painter::new(&mut scene).text(900, &style, |put| put(&run, Point::default()));
+        stage.prepare(&scene, &fonts);
+        assert_eq!(stage.missing(), 1);
+    }
 }

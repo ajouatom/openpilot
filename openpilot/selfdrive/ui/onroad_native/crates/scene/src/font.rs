@@ -3,6 +3,8 @@ use core::fmt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size};
@@ -97,8 +99,8 @@ struct Shaped {
     scaler: ScaleContext,
     runs: HashMap<u16, HashMap<Box<str>, Rc<Run>>>,
     count: usize,
-    /// 아직 읽지 않은 대신 쓸 글꼴. 없는 글자가 처음 나올 때 읽는다
-    waiting: Vec<PathBuf>,
+    /// 다른 스레드가 순서대로 읽어 보내는 대신 쓸 글꼴. 없는 글자가 나올 때 꺼낸다
+    waiting: Receiver<Face>,
 }
 
 /// 글꼴과 글자 폭. 한 스레드에서만 쓴다.
@@ -110,15 +112,15 @@ pub struct Fonts {
 impl Fonts {
     /// `fallbacks`는 앞 글꼴에 없는 글자를 찾을 파일이다. 읽지 못하는 파일은 건너뛴다.
     pub fn new(primary: Vec<u8>, fallbacks: Vec<PathBuf>) -> Result<Self, FontError> {
-        let waiting = fallbacks.into_iter().rev().collect();
+        let primary = Face::parse(primary)?;
         Ok(Self {
-            faces: RefCell::new(vec![Rc::new(Face::parse(primary)?)]),
+            faces: RefCell::new(vec![Rc::new(primary)]),
             shaped: RefCell::new(Shaped {
                 shaper: ShapeContext::new(),
                 scaler: ScaleContext::new(),
                 runs: HashMap::new(),
                 count: 0,
-                waiting,
+                waiting: read_ahead(fallbacks),
             }),
         })
     }
@@ -193,10 +195,9 @@ impl Fonts {
             if let Some(face) = found {
                 return face as u8;
             }
-            let Some(path) = self.shaped.borrow_mut().waiting.pop() else { return 0 };
-            if let Some(face) = std::fs::read(path).ok().and_then(|data| Face::parse(data).ok()) {
-                self.faces.borrow_mut().push(Rc::new(face));
-            }
+            // 아직 읽는 중이면 기다린다. 그래야 그려지는 글자가 읽는 빠르기에 따라 달라지지 않는다.
+            let Ok(face) = self.shaped.borrow().waiting.recv() else { return 0 };
+            self.faces.borrow_mut().push(Rc::new(face));
         }
     }
 
@@ -238,6 +239,25 @@ impl Fonts {
     }
 }
 
+/// 큰 파일이라 주행 중에 처음 읽으면 화면이 멈칫한다. 글꼴을 여는 때부터 따로 읽어 둔다.
+fn read_ahead(paths: Vec<PathBuf>) -> Receiver<Face> {
+    let (sender, receiver) = mpsc::channel();
+    let (later, now) = (paths.clone(), sender.clone());
+    if thread::Builder::new().name("fonts".into()).spawn(move || read_all(later, sender)).is_err() {
+        read_all(paths, now);
+    }
+    receiver
+}
+
+fn read_all(paths: Vec<PathBuf>, sender: Sender<Face>) {
+    for path in paths {
+        let Some(face) = std::fs::read(path).ok().and_then(|data| Face::parse(data).ok()) else { continue };
+        if sender.send(face).is_err() {
+            return; // 쓸 쪽이 사라졌다
+        }
+    }
+}
+
 /// 한글은 Latin 으로 둔다. Hangul 로 넘기면 함께 적힌 영문과 숫자의 자간 표가 빠진다.
 fn script_of(text: &str) -> Script {
     text.chars()
@@ -255,9 +275,23 @@ fn script_of(text: &str) -> Script {
 mod tests {
     use super::*;
 
-    fn fonts() -> Fonts {
+    fn with_fallbacks(fallbacks: Vec<PathBuf>) -> Fonts {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/PretendardVariable.ttf");
-        Fonts::new(std::fs::read(path).unwrap(), Vec::new()).unwrap()
+        Fonts::new(std::fs::read(path).unwrap(), fallbacks).unwrap()
+    }
+
+    fn fonts() -> Fonts {
+        with_fallbacks(Vec::new())
+    }
+
+    #[test]
+    fn missing_letters_come_from_the_first_font_that_has_them() {
+        let shared = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../assets/fonts"));
+        let names = ["nothing.ttf", "KaiGenGothicKR-Bold.ttf", "unifont.otf"];
+        // 연 직후에 묻는다. 다 읽기를 기다리고, 읽지 못한 파일은 세지 않는다.
+        let fonts = with_fallbacks(names.map(|name| shared.join(name)).into());
+        let face = |text: &str| fonts.shape(text, 700).glyphs[0].font;
+        assert_eq!([face("漢"), face("가"), face("\u{10ffff}")], [1, 0, 0]);
     }
 
     #[test]
