@@ -24,7 +24,8 @@ pub(in crate::http) async fn setting_profiles(
     #[cfg(unix)]
     return execute(id, move || {
         let files = source.read_files()?;
-        let profiles = Profiles::load(&files, &source.params()?)?;
+        let params = source.params()?;
+        let profiles = Profiles::load(&files, &params)?;
         Ok(profiles.index(source.writer(Writer::Profiles).is_some()))
     })
     .await;

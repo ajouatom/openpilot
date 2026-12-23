@@ -184,7 +184,7 @@ fn unit_indices_compare_only_the_edited_key_and_preserve_hidden_entries() {
     assert_eq!(state.unit_indices().unwrap(), units);
     assert_eq!(
         fs::read_to_string(root.0.join("state/setting_unit_index.json")).unwrap(),
-        r#"{"future":1234567890123456789012345,"units":{"B":3,"Hidden":5}}"#
+        r#"{"future":1234567890123456789012345,"unit_resets":["A"],"units":{"B":3,"Hidden":5}}"#
     );
 }
 

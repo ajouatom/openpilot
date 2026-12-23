@@ -2,6 +2,7 @@
 //! the caller's read, revision check, edit and atomic replacement.
 use carrot_platform::{StateFile, StateFiles};
 use carrot_protocol::ErrorCode::{self, InvalidRequest, NotFound, Unavailable};
+use carrot_protocol::profiles::ProfileGit;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{
     Value,
@@ -98,6 +99,10 @@ fn timestamp(now: SystemTime) -> Result<String, ErrorCode> {
 }
 
 impl Profile {
+    pub(super) fn git(&self) -> Option<ProfileGit> {
+        super::git::read(self.other.get("meta")?)
+    }
+
     fn decode(raw: &RawValue) -> Result<Self, ErrorCode> {
         let mut other = fields(raw)?;
         let id: String = parse(other.remove("id").as_deref().ok_or(Unavailable)?)?;
@@ -202,7 +207,12 @@ impl Store {
             .ok_or(NotFound)
     }
 
-    pub(super) fn create(&mut self, name: &str, values: Values) -> Result<(), ErrorCode> {
+    pub(super) fn create(
+        &mut self,
+        name: &str,
+        values: Values,
+        meta: Value,
+    ) -> Result<(), ErrorCode> {
         if self.profiles.len() >= LIMIT || values.is_empty() {
             return Err(InvalidRequest);
         }
@@ -224,10 +234,7 @@ impl Store {
             updated_at: now,
             raw_values: encode(&values)?,
             values,
-            other: Fields::from([(
-                "meta".into(),
-                to_raw_value(&Fields::new()).map_err(|_| Unavailable)?,
-            )]),
+            other: Fields::from([("meta".into(), to_raw_value(&meta).map_err(|_| Unavailable)?)]),
         });
         Ok(())
     }
@@ -340,16 +347,22 @@ mod tests {
         assert_eq!(timestamp(UNIX_EPOCH).unwrap(), "1970-01-01T00:00:00+00:00");
         with_files(|files| {
             let mut store = Store::read(files).unwrap();
-            assert_eq!(store.create("a", Values::new()), Err(InvalidRequest));
+            assert_eq!(
+                store.create("a", Values::new(), json!({})),
+                Err(InvalidRequest)
+            );
             for name in [" ", "a\nb", &"가".repeat(NAME_LIMIT + 1)] {
-                assert_eq!(store.create(name, values()), Err(InvalidRequest));
+                assert_eq!(store.create(name, values(), json!({})), Err(InvalidRequest));
             }
-            store.create("  City   A  ", values()).unwrap();
+            store.create("  City   A  ", values(), json!({})).unwrap();
             let id = store.profiles[0].id.clone();
             assert_eq!(id.len(), 32);
             assert!(id.bytes().all(|c| c.is_ascii_hexdigit()));
             assert_eq!(&id[12..13], "4");
-            assert_eq!(store.create("city a", values()), Err(InvalidRequest));
+            assert_eq!(
+                store.create("city a", values(), json!({})),
+                Err(InvalidRequest)
+            );
             assert_eq!(store.delete(DEFAULT_ID), Err(InvalidRequest));
             assert_eq!(store.delete("missing"), Err(NotFound));
             assert_eq!(store.update(&id, None, None), Err(InvalidRequest));
@@ -359,12 +372,17 @@ mod tests {
             );
             assert_eq!(store.profiles[0].name, "City A");
             for i in 1..LIMIT {
-                store.create(&i.to_string(), values()).unwrap();
+                store.create(&i.to_string(), values(), json!({})).unwrap();
             }
             assert_eq!(store.update(&id, Some("1"), None), Err(InvalidRequest));
-            assert_eq!(store.create("more", values()), Err(InvalidRequest));
+            assert_eq!(
+                store.create("more", values(), json!({})),
+                Err(InvalidRequest)
+            );
             store.delete(&id).unwrap();
-            store.create(&"가".repeat(NAME_LIMIT), values()).unwrap();
+            store
+                .create(&"가".repeat(NAME_LIMIT), values(), json!({}))
+                .unwrap();
             store.write(files).unwrap();
             assert_eq!(Store::read(files).unwrap().profiles.len(), LIMIT);
         });

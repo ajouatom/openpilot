@@ -1,9 +1,20 @@
 use super::{Fields, StateFile, StateFiles};
 use crate::ReadError;
 use serde_json::value::to_raw_value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ENTRIES: usize = 400;
+// The legacy format omits ×1 from "units". Keep explicit resets separate so
+// another browser's delayed one-time import cannot restore a stale preference.
+const RESETS: &str = "unit_resets";
+
+fn resets(fields: &Fields) -> Result<BTreeSet<String>, ReadError> {
+    match fields.get(RESETS) {
+        None => Ok(BTreeSet::new()),
+        Some(raw) => serde_json::from_str(raw.get()).map_err(|_| ReadError::Malformed),
+    }
+}
+
 // Persist indices, not factors. Keep the order of the legacy UNIT_CYCLE.
 const MAX_INDEX: u8 = (StateFiles::UNIT_CYCLE.len() - 1) as u8;
 
@@ -52,20 +63,74 @@ impl StateFiles {
         if units.get(name).copied().unwrap_or_default() != expected {
             return Err(ReadError::InvalidPatch);
         }
+        let mut defaults = resets(&fields)?;
         if index == 0 {
             units.remove(name);
+            defaults.insert(name.to_owned());
         } else {
+            defaults.remove(name);
             units.insert(name.to_owned(), index);
-            if units.len() > MAX_ENTRIES {
-                return Err(ReadError::TooLarge);
+        }
+        if units.len() > MAX_ENTRIES || defaults.len() > MAX_ENTRIES {
+            return Err(ReadError::TooLarge);
+        }
+        if defaults.is_empty() {
+            fields.remove(RESETS);
+        } else {
+            fields.insert(
+                RESETS.into(),
+                to_raw_value(&defaults).map_err(|_| ReadError::Io)?,
+            );
+        }
+        self.write_units(&units, fields)?;
+        Ok(units)
+    }
+
+    /// Merge under the existing state lock. Repeating a lost request must not
+    /// overwrite a multiplier the owner has already set on another browser.
+    pub fn import_unit_indices(
+        &self,
+        incoming: &mut BTreeMap<String, u8>,
+    ) -> Result<(), ReadError> {
+        let (mut units, fields) = self.unit_fields()?;
+        let before = units.len();
+        let defaults = resets(&fields)?;
+        for (name, &index) in incoming.iter() {
+            if name.is_empty() || name.trim() != name || !(1..=MAX_INDEX).contains(&index) {
+                return Err(ReadError::InvalidPatch);
+            }
+            if !defaults.contains(name) {
+                units.entry(name.clone()).or_insert(index);
             }
         }
+        if units.len() > MAX_ENTRIES {
+            return Err(ReadError::TooLarge);
+        }
+        if units.len() != before {
+            self.write_units(&units, fields)?;
+        }
+        let (saved, fields) = self.unit_fields()?;
+        let defaults = resets(&fields)?;
+        for (name, index) in incoming {
+            *index = match saved.get(name) {
+                Some(&current) => current,
+                None if defaults.contains(name) => 0,
+                None => return Err(ReadError::Io),
+            };
+        }
+        Ok(())
+    }
+
+    fn write_units(
+        &self,
+        units: &BTreeMap<String, u8>,
+        mut fields: Fields,
+    ) -> Result<(), ReadError> {
         fields.insert(
             "units".into(),
-            to_raw_value(&units).map_err(|_| ReadError::Io)?,
+            to_raw_value(units).map_err(|_| ReadError::Io)?,
         );
         let bytes = serde_json::to_vec(&fields).map_err(|_| ReadError::Io)?;
-        self.write(StateFile::UnitIndices, &bytes)?;
-        Ok(units)
+        self.write(StateFile::UnitIndices, &bytes)
     }
 }

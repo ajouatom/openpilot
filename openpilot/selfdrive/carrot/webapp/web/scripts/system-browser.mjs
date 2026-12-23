@@ -17,7 +17,10 @@ export function systemTrial() {
       ipv4: '192.0.2.42', sim_state: 'READY', modem_version: null,
       carrier: 'Trial mobile', technology: 'LTE', state: 'CONNECTED',
     },
-    runtime: { uptime_seconds: 7380, memory_usage_percent: 43, free_space_percent: 68, cpu_temp_c: 51, state: 'live' },
+    runtime: {
+      uptime_seconds: 7380, boot_time: 1767315600,
+      memory_usage_percent: 43, free_space_percent: 68, cpu_temp_c: 51, state: 'live',
+    },
     failed_fields: ['modem_version'],
   };
   return {
@@ -36,6 +39,12 @@ export async function checkUnsupportedSystem(page) {
   const t = labels[await page.locator('html').getAttribute('lang')];
   await page.locator('main').getByText(t.unsupported).waitFor();
   assert.equal(await page.locator('.system-status-bar').count(), 0);
+}
+
+function localBootTime(page, snapshot) {
+  return page.evaluate(seconds => new Date(seconds * 1000).toLocaleString(document.documentElement.lang, {
+    dateStyle: 'medium', timeStyle: 'short',
+  }), snapshot.runtime.boot_time);
 }
 
 async function checkLiveSystem(context, base, snapshot) {
@@ -78,6 +87,8 @@ async function checkLiveSystem(context, base, snapshot) {
     const expect = (id, text) => field(id).getByText(text, { exact: true }).waitFor();
     send({ kind: 'snapshot', seq: 0, cursor: 0, jobs: null, states: [sample(62)] });
     await expect('memory_usage_percent', '62%');
+    const bootTime = await localBootTime(page, snapshot);
+    await expect('boot_time', bootTime);
     await expect('cpu_temp_c', '52.5 °C');
     await expect('device_type', snapshot.identity.device_type);
     assert.ok(await field('free_space_percent').isDisabled());
@@ -97,6 +108,7 @@ async function checkLiveSystem(context, base, snapshot) {
     await socket.close();
     const [, resume] = await second;
     await expect('state', t.unavailable);
+    await expect('boot_time', bootTime);
     assert.ok(await field('memory_usage_percent').isDisabled());
     resume({ kind: 'snapshot', seq: 0, cursor: 0, jobs: null, states: [sample(84)] });
     await expect('memory_usage_percent', '84%');
@@ -145,6 +157,8 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   await bar.getByText(software.version).waitFor();
   await bar.getByText(software.model).waitFor();
   await bar.getByText(t.uptime(2, 3)).waitFor();
+  const bootTime = await localBootTime(page, trial.snapshot);
+  assert.equal(await bar.getByText(bootTime).count(), 0);
   assert.equal(trial.reads, width === 320 ? 2 : 1);
   checkPrivacy(await main.innerText());
   await checkLayout('system');
@@ -152,6 +166,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   await dialog.locator(':focus').waitFor();
   assert.equal(await value('branch'), software.branch);
   assert.equal(await value('carrier'), connectivity.carrier);
+  assert.equal(await row('boot_time').locator('.system-device-info__val').textContent(), bootTime);
   await row('state').getByText(t.live, { exact: true }).waitFor();
   assert.equal(await value('connectivity.state'), connectivity.state);
   assert.match(await value('memory_usage_percent'), /43/);
@@ -179,6 +194,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   await dialog.getByRole('status').filter({ hasText: t.copied }).waitFor();
   const report = await page.evaluate(() => window.trialCopy);
   assert.ok(report.includes(software.branch) && report.includes(connectivity.carrier));
+  assert.ok(report.includes(t.boot_time + ': ' + bootTime));
   for (const key of Object.keys(privateFields)) assert.ok(report.includes(t[key] + ': ••••'), key);
   checkPrivacy(report);
   if (width === 320) {
@@ -203,6 +219,8 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
     await page.reload();
     await bar.click();
     await row('state').getByText(t.stale, { exact: true }).waitFor();
+    assert.equal(await value('boot_time'), t.missing);
+    assert.ok(await row('boot_time').isDisabled());
     assert.ok(await row('memory_usage_percent').isDisabled());
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });

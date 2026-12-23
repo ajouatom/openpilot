@@ -13,10 +13,19 @@ export function settingsTrial(brightness) {
   const nextVersion = () => (++revision).toString(16).padStart(16, '0');
   const versions = Object.fromEntries([brightness.name, ...Object.keys(values)].map(name => [name, nextVersion()]));
   const writes = [];
+  const imports = [];
   return {
-    features: ['update_setting', 'update_setting_unit'], values, units, versions, writes,
+    features: ['update_setting', 'update_setting_unit', 'import_setting_units'], values, units, versions, writes, imports,
     respond(route, path) {
       const request = route.request();
+      if (path === '/api/v1/settings/unit/import') {
+        assert.equal(request.method(), 'POST');
+        const { units: incoming } = request.postDataJSON();
+        imports.push(incoming);
+        if (this.resetImport) return route.fulfill({ json: { units: { AutoTurnControlRightLaneChange: 0 } } });
+        for (const [name, index] of Object.entries(incoming)) units[name] ||= index;
+        return this.loseImport ? route.abort() : route.fulfill({ json: { units: incoming } });
+      }
       assert.equal(request.method(), 'PATCH');
       const data = request.postDataJSON();
       if (path === '/api/v1/settings/unit') {
@@ -110,6 +119,79 @@ export async function checkSettingEditors(page, base, trial, labels, checkAccess
   assert.equal(trial.writes.length, before, 'changing the multiplier must not write a value');
   assert.ok(await save.isDisabled());
   await checkAccessibility();
+  const key = 'carrot.settingUnitIndex.v1';
+  const previous = { [speed]: 3, AutoTurnControlRightLaneChange: '2', OtherCar: 3 };
+  const stored = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+  trial.loseImport = page.viewportSize().width === 320;
+  trial.resetImport = page.viewportSize().width === 844;
+  await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [key, previous]);
+  await page.reload();
+  await multiplier.filter({ hasText: 'x2' }).waitFor();
+  if (trial.loseImport) {
+    assert.deepEqual(await stored(), previous, 'lost receipt preserves the original copy');
+    await page.reload();
+    await multiplier.filter({ hasText: 'x2' }).waitFor();
+  }
+  assert.deepEqual(trial.imports, [{ AutoTurnControlRightLaneChange: 2 }]);
+  assert.deepEqual(await stored(), { OtherCar: 3 });
+  assert.equal(trial.writes.length, before);
   await page.locator('main .cw-number-field__btn').last().click();
   await submit(speed, 83, '51.57 mph');
+}
+
+export async function checkSettingsJson(page, base, labels, checkAccessibility) {
+  const dialog = page.getByRole('dialog');
+  const summary = dialog.locator('summary').filter({ hasText: labels.json });
+  const field = dialog.getByRole('textbox', { name: labels.json });
+  const copy = dialog.getByRole('button', { name: labels.copyJson });
+  const refresh = dialog.getByRole('button', { name: labels.refresh });
+  const path = base + '/api/v1/settings/snapshot';
+  const [response] = await Promise.all([page.waitForResponse(path), summary.press('Enter')]);
+  const snapshot = await response.json();
+  const names = snapshot.categories.flatMap(c => c.groups.flatMap(g => g.sections.flatMap(s => s.items)));
+  const expected = () => JSON.stringify(Object.fromEntries(names.map(k => [k, snapshot.values[k] ?? ''])), null, 2);
+  assert.equal(await field.inputValue(), expected());
+  assert.equal(await field.isEditable(), false);
+  assert.equal(snapshot.values.UseWideCamera, 0);
+  assert.ok(names.includes('NNFF') && names.includes('AutoTurnControlRightLaneChange'));
+  assert.equal(await dialog.evaluate(el => el.scrollWidth > el.clientWidth), false);
+  await checkAccessibility();
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+    path: process.env.CARROT_SCREENSHOTS + '/settings-json-' + page.viewportSize().width + '.png', animations: 'disabled',
+  });
+
+  // Refresh with a changed device value, an unavailable value and a non-catalog key.
+  Object.assign(snapshot.values, { [speed]: 83, SoundLanguageSetting: 'zh-CHS', OutsideCatalog: 42 });
+  delete snapshot.values.NNFF;
+  await page.route(path, route => route.fulfill({ json: snapshot }), { times: 1 });
+  await Promise.all([page.waitForResponse(path), refresh.click()]);
+  await page.waitForFunction(text => document.querySelector('dialog textarea')?.value === text, expected());
+  const missing = names.filter(name => !Object.hasOwn(snapshot.values, name)).length;
+  await dialog.getByText(labels.jsonMissing.replace('{count}', String(missing))).waitFor();
+
+  // Exercise plain HTTP without writing to the host clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.execCommand = command => {
+      const input = document.activeElement;
+      if (command !== 'copy' || !(input instanceof HTMLTextAreaElement)) return false;
+      window.settingsCopied = input.value.slice(input.selectionStart, input.selectionEnd);
+      return true;
+    };
+  });
+  await copy.click();
+  await dialog.getByText(labels.jsonCopied.replace('{count}', String(names.length))).waitFor();
+  assert.equal(await page.evaluate(() => window.settingsCopied), expected());
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await copy.click();
+  await dialog.getByText(labels.jsonManual).waitFor();
+  assert.ok(await field.evaluate(el => el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length));
+  await page.evaluate(() => { delete document.execCommand; delete navigator.clipboard; delete window.settingsCopied; });
+
+  if (page.viewportSize().width === 320) {
+    await page.route(path, route => route.fulfill({ json: {} }), { times: 1 });
+    await refresh.click();
+    await dialog.getByText(labels.jsonFailed).waitFor();
+    assert.equal(await copy.count(), 0, 'failed refresh must discard the stale export');
+  }
 }

@@ -82,7 +82,7 @@ async function exercise(cwd, port, signal) {
       'read_ssh_keys', 'preview_ssh_keys', 'change_ssh_keys',
       'read_mapbox', 'save_mapbox', 'check_mapbox',
       'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream', 'read_preferences', 'update_preferences', 'read_upload_preference', 'reset_upload_preference',
-      'update_setting', 'update_setting_unit',
+      'update_setting', 'update_setting_unit', 'import_setting_units',
       'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
       'setting_profiles', 'preview_setting_profile', 'manage_setting_profile', 'apply_setting_profile',
       'setting_popular_values', 'refresh_setting_popular_values',

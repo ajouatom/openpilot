@@ -90,6 +90,7 @@ async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
     send(&app, delete_default, StatusCode::BAD_REQUEST).await;
     let create = || post(PROFILES, &first, json!({"action":"create","name":"Day"}));
     let saved = send(&app, create(), StatusCode::OK).await;
+    assert!(saved["profiles"][1].get("git").is_none());
     send(&app, create(), StatusCode::CONFLICT).await;
     let id = saved["profiles"][1]["id"].as_str().unwrap();
     let original = preview(&app, id).await;
@@ -142,6 +143,63 @@ async fn edit_only_changes_the_profile_until_selected_values_are_applied() {
 }
 
 #[tokio::test]
+async fn creation_captures_the_public_git_snapshot_only_once() {
+    let root = fixture();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    fs::write(root.join("d/GitBranch"), "feature/야간").unwrap();
+    fs::write(root.join("d/GitCommit"), commit).unwrap();
+    fs::write(
+        root.join("d/GitRemote"),
+        "https://user:private@github.com/demo/project.git?token=private",
+    )
+    .unwrap();
+    let app = host(&root, trial(&root));
+    let first = index(&app).await;
+    let create = post(PROFILES, &first, json!({"action":"create","name":"Day"}));
+    let saved = send(&app, create, StatusCode::OK).await;
+    let git = json!({"branch":"feature/야간","commit":commit,"repository":"https://github.com/demo/project"});
+    assert!(saved["profiles"][0].get("git").is_none());
+    assert_eq!(saved["profiles"][1]["git"], git);
+    assert!(!saved.to_string().contains("private"));
+    let file = root.join("state/setting_profiles.json");
+    let raw = fs::read_to_string(&file).unwrap();
+    assert!(!raw.contains("private"));
+    let stored: Value = serde_json::from_str(&raw).unwrap();
+    let meta = &stored["profiles"][0]["meta"];
+    assert_eq!(meta["branch"], "feature/야간");
+    assert_eq!(meta["commit"], commit);
+    assert_eq!(meta["commit_short"], "0123456");
+    assert_eq!(meta["remote"], "https://github.com/demo/project");
+    assert_eq!(
+        meta["commit_url"],
+        format!("https://github.com/demo/project/commit/{commit}")
+    );
+
+    fs::write(root.join("d/GitBranch"), "other").unwrap();
+    fs::write(root.join("d/GitCommit"), "not-a-commit").unwrap();
+    fs::write(
+        root.join("d/GitRemote"),
+        "https://github.com@example.invalid/demo/project",
+    )
+    .unwrap();
+    let reopened = host(&root, trial(&root));
+    let after = index(&reopened).await;
+    assert_eq!(after["profiles"][1]["git"], git);
+    let id = &after["profiles"][1]["id"];
+    let overwrite = post(PROFILES, &after, json!({"action":"overwrite","id":id}));
+    let replaced = send(&reopened, overwrite, StatusCode::OK).await;
+    assert_eq!(replaced["profiles"][1]["git"], git);
+    let create = post(
+        PROFILES,
+        &replaced,
+        json!({"action":"create","name":"Local"}),
+    );
+    let local = send(&reopened, create, StatusCode::OK).await;
+    assert_eq!(local["profiles"][2]["git"], json!({"branch":"other"}));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn default_application_requires_a_profile_trial_and_current_vehicle() {
     let root = fixture();
     for params in [
@@ -179,11 +237,16 @@ async fn reopen_legacy_profile_and_apply_selected_values() {
     fs::create_dir(root.join("state")).unwrap();
     let file = root.join("state/setting_profiles.json");
     let legacy = json!({"extra":true,"profiles":[{
-        "id":LEGACY,"name":"Old","created_at":"2026-07-20T00:00:00+00:00","meta":{"branch":"old"},
+        "id":LEGACY,"name":"Old","created_at":"2026-07-20T00:00:00+00:00",
+        "meta":{"branch":"old","commit":"abc1234","commit_url":"https://github.com/demo/legacy/commit/abc1234"},
         "values":{(LIGHT):42,(VOLUME):30,"NNFF":1,"LongTuningKf":90,"ModelVSignalDecel":1}
     }]});
     fs::write(&file, legacy.to_string()).unwrap();
     let app = host(&root, trial(&root));
+    assert_eq!(
+        index(&app).await["profiles"][1]["git"],
+        json!({"branch":"old","commit":"abc1234","repository":"https://github.com/demo/legacy"})
+    );
     let old = preview(&app, LEGACY).await;
     assert_eq!(old["values"], json!({(LIGHT):42,(VOLUME):30}));
     let rename = post(
@@ -194,7 +257,7 @@ async fn reopen_legacy_profile_and_apply_selected_values() {
     send(&app, rename, StatusCode::OK).await;
     let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert_eq!(saved["extra"], true);
-    assert_eq!(saved["profiles"][0]["meta"]["branch"], "old");
+    assert_eq!(saved["profiles"][0]["meta"], legacy["profiles"][0]["meta"]);
     assert_eq!(
         saved["profiles"][0]["values"],
         legacy["profiles"][0]["values"]

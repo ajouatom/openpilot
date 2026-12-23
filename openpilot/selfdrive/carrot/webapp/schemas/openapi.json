@@ -2650,7 +2650,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "additionalProperties": {},
+                "propertyNames": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -3446,6 +3450,44 @@
         }
       }
     },
+    "/api/v1/settings/unit/import": {
+      "post": {
+        "tags": [],
+        "operationId": "import_setting_units",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingUnitImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current device indices for the requested keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingUnitImport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/value": {
       "patch": {
         "tags": [],
@@ -3833,7 +3875,7 @@
         "operationId": "heartbeat_status",
         "responses": {
           "200": {
-            "description": "Last registration result and Unix time in seconds",
+            "description": "Last registration result, message code, local IPv4 and Unix time in seconds",
             "content": {
               "application/json": {
                 "schema": {
@@ -7354,12 +7396,25 @@
           }
         }
       },
+      "HeartbeatMessage": {
+        "type": "string",
+        "description": "Public registration messages never contain receiver text or host errors.",
+        "enum": [
+          "registered",
+          "invalid_registration",
+          "request_failed",
+          "rejected",
+          "invalid_response"
+        ]
+      },
       "HeartbeatStatus": {
         "type": "object",
-        "description": "Last completed registration. Both fields are null before the first attempt.",
+        "description": "Last completed registration. All fields are null before the first attempt.",
         "required": [
           "ok",
-          "checked_at"
+          "checked_at",
+          "message",
+          "local_ip"
         ],
         "properties": {
           "checked_at": {
@@ -7369,6 +7424,23 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "local_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cached IPv4 for that attempt. Null if no address was available."
+          },
+          "message": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ok": {
             "type": [
@@ -8499,6 +8571,30 @@
           }
         }
       },
+      "ProfileGit": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public GitHub owner/name only. Never a raw remote or URL."
+          }
+        }
+      },
       "ProfileIndex": {
         "type": "object",
         "required": [
@@ -8540,6 +8636,17 @@
           "matches"
         ],
         "properties": {
+          "git": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProfileGit",
+                "description": "Captured when the profile was created. Omitted if no version was saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -9100,6 +9207,15 @@
             "format": "int64",
             "minimum": 0
           },
+          "elapsed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Device time since file creation. Only present for a recently writing recorder.",
+            "minimum": 0
+          },
           "ext": {
             "type": "string"
           },
@@ -9511,6 +9627,27 @@
             "type": "string"
           }
         }
+      },
+      "SettingUnitImport": {
+        "type": "object",
+        "description": "A one-time browser import. The device always wins on existing keys.",
+        "required": [
+          "units"
+        ],
+        "properties": {
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "SettingUnitPatch": {
         "type": "object",
@@ -10822,6 +10959,15 @@
           "state"
         ],
         "properties": {
+          "boot_time": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "OS boot time in Unix seconds, independent of telemetry and browser time.",
+            "minimum": 0
+          },
           "cpu_temp_c": {
             "type": [
               "number",

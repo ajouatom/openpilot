@@ -3,8 +3,9 @@ use super::*;
 use crate::settings::edit;
 #[cfg(any(unix, feature = "openapi"))]
 use carrot_protocol::settings::SavedSettingUnit;
-use carrot_protocol::settings::SettingUnitPatch;
+use carrot_protocol::settings::{SettingUnitImport, SettingUnitPatch};
 
+pub(in crate::http) const UNIT_IMPORT: &str = "/api/v1/settings/unit/import";
 pub(in crate::http) const SETTING_UNIT: &str = "/api/v1/settings/unit";
 
 #[cfg(unix)]
@@ -75,6 +76,24 @@ impl SettingsSource {
         })
     }
 
+    fn import_units(self, mut incoming: SettingUnitImport) -> Result<SettingUnitImport, ErrorCode> {
+        use carrot_protocol::ErrorCode::{InvalidRequest, Unavailable};
+        let files = self.write_files(Writer::Settings)?;
+        let (snapshot, _) = settings::read(&self.params()?, true).ok_or(Unavailable)?;
+        let units = &mut incoming.units;
+        if units.is_empty()
+            || units.iter().any(|(name, &index)| {
+                index == 0
+                    || usize::from(index) >= StateFiles::UNIT_CYCLE.len()
+                    || !edit::unit_enabled(&snapshot, name)
+            })
+        {
+            return Err(InvalidRequest);
+        }
+        files.import_unit_indices(units).map_err(|_| Unavailable)?;
+        Ok(incoming)
+    }
+
     fn save_unit(self, patch: SettingUnitPatch) -> Result<SavedSettingUnit, ErrorCode> {
         use carrot_protocol::ErrorCode::{Conflict, InvalidRequest, Unavailable};
         let SettingUnitPatch {
@@ -129,4 +148,24 @@ pub(in crate::http) async fn update_setting_unit(
     return execute(id, move || source.save_unit(patch)).await;
     #[cfg(not(unix))]
     unsupported(id, (source, patch))
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = UNIT_IMPORT,
+    request_body = SettingUnitImport, responses(
+    (status = 200, description = "Current device indices for the requested keys", body = SettingUnitImport),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(in crate::http) async fn import_setting_units(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    body: Result<Json<SettingUnitImport>, JsonRejection>,
+) -> Response {
+    let body = match body {
+        Ok(Json(data)) => data,
+        Err(error) => return crate::http::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    return execute(id, move || source.import_units(body)).await;
+    #[cfg(not(unix))]
+    unsupported(id, (source, body))
 }

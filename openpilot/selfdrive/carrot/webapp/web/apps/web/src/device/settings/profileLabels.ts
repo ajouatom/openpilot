@@ -1,6 +1,7 @@
 const ko = {
   title: '설정 프로필', back: '목록으로', add: '추가', create: '현재 설정 저장', name: '프로필 이름',
   defaultName: '기본 프로필', defaultHint: '기본값으로 되돌릴 설정을 선택합니다.', matches: '현재 값과 일치',
+  branch: '브랜치', commit: '커밋', newTab: '새 탭에서 열림',
   actions: '‘{name}’ 더보기', apply: '적용', edit: '옵션 편집', rename: '이름 변경', overwrite: '덮어쓰기', delete: '삭제',
   confirmOverwrite: '‘{name}’에 저장된 값을 현재 기기 설정으로 덮어쓸까요?',
   confirmDelete: '‘{name}’ 프로필을 삭제할까요? 현재 기기 설정은 그대로 유지됩니다.',
@@ -15,6 +16,7 @@ type Copy = Record<keyof typeof ko, string>;
 const en: Copy = {
   title: 'Settings profiles', back: 'Back to list', add: 'Add', create: 'Save current settings', name: 'Profile name',
   defaultName: 'Default profile', defaultHint: 'Choose which settings to reset to their defaults.', matches: 'Matches current values',
+  branch: 'Branch', commit: 'Commit', newTab: 'Opens in a new tab',
   actions: 'More actions for “{name}”', apply: 'Apply', edit: 'Edit options', rename: 'Rename', overwrite: 'Overwrite', delete: 'Delete',
   confirmOverwrite: 'Replace the values saved in “{name}” with the current device settings?',
   confirmDelete: 'Delete “{name}”? Your current device settings will stay the same.',
@@ -28,6 +30,7 @@ const en: Copy = {
 const zh: Copy = {
   title: '设置配置文件', back: '返回列表', add: '添加', create: '保存当前设置', name: '配置文件名称',
   defaultName: '默认配置', defaultHint: '选择要恢复为默认值的设置。', matches: '与当前值一致',
+  branch: '分支', commit: '提交', newTab: '在新标签页中打开',
   actions: '“{name}”的更多操作', apply: '应用', edit: '编辑选项', rename: '重命名', overwrite: '覆盖', delete: '删除',
   confirmOverwrite: '用当前设备设置覆盖“{name}”中已保存的值？',
   confirmDelete: '删除“{name}”？当前设备设置将保持不变。',

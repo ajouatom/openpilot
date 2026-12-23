@@ -30,6 +30,10 @@ pub(super) struct Fragment {
 }
 
 impl Muxer {
+    pub(super) fn initialized(&self) -> bool {
+        self.clock.last_ms.is_some()
+    }
+
     pub(super) fn configure(&mut self, config: &[u8], width: u16, height: u16) -> Result<()> {
         let next = avc::Config::parse(config, width, height).inspect_err(|_| {
             *self = Self::default();

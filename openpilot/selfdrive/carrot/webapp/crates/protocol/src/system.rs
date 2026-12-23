@@ -50,6 +50,8 @@ pub struct SystemConnectivity {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SystemRuntime {
     pub uptime_seconds: Option<u64>,
+    /// OS boot time in Unix seconds, independent of telemetry and browser time.
+    pub boot_time: Option<u64>,
     pub state: DiagnosticState,
     pub memory_usage_percent: Option<i8>,
     pub free_space_percent: Option<f32>,

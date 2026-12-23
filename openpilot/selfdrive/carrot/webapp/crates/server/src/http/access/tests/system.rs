@@ -78,6 +78,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     assert!(empty["identity"]["imei"].is_null());
     assert_eq!(empty["failed_fields"], json!([]));
     assert_eq!(empty["runtime"]["state"], "unavailable");
+    assert!(empty["runtime"]["boot_time"].is_null());
     assert!(!f.0.join("state").exists());
 
     for (name, value) in [
@@ -90,6 +91,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
         ("d/GitCommit", "123456789"),
         ("d/LastUpdateTime", "unrelated"),
         ("proc/uptime", "7380.82 20000.0\n"),
+        ("proc/stat", "cpu 10 0 2\nbtime 1767315600\nprocesses 34\n"),
         ("proc/sys/kernel/random/boot_id", "boot-a\n"),
         ("sys/firmware/devicetree/base/model", "comma tizi\0"),
         (
@@ -124,8 +126,15 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     assert_eq!(status["connectivity"]["ipv4"], "192.0.2.42");
     assert_eq!(status["connectivity"]["sim_state"], "READY");
     assert_eq!(status["runtime"]["uptime_seconds"], 7380);
+    assert_eq!(status["runtime"]["boot_time"], 1767315600);
     assert_eq!(status["failed_fields"], json!([]));
     assert!(!status.to_string().contains("private-fixture"));
+
+    f.write("proc/stat", "btime 0\n");
+    let invalid = read(&app).await;
+    assert!(invalid["runtime"]["boot_time"].is_null());
+    assert_eq!(invalid["runtime"]["uptime_seconds"], 7380);
+    assert_eq!(invalid["failed_fields"], json!(["boot_time"]));
 
     f.write("proc/sys/kernel/random/boot_id", "boot-b");
     f.write("d/Version", "bad\nvalue");
@@ -137,7 +146,13 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     assert!(next["software"]["commit_date"].is_null());
     assert_eq!(
         next["failed_fields"],
-        json!(["version", "commit_date", "last_update", "uptime_seconds"])
+        json!([
+            "version",
+            "commit_date",
+            "last_update",
+            "uptime_seconds",
+            "boot_time"
+        ])
     );
     assert!(!next.to_string().contains("private-fixture"));
     assert_eq!(fs::read_to_string(f.0.join("state/git.json")).unwrap(), "{");

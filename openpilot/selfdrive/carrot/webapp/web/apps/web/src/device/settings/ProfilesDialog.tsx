@@ -3,6 +3,7 @@ import type { ProfileInfo, SettingsSnapshot } from '@carrot/protocol';
 import { ActionMenu, type ActionMenuItem, Badge, Button, Dialog, registerDismissLayer, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { copy } from './labels';
+import { ProfileGit } from './ProfileGit';
 import { profileLabels } from './profileLabels';
 import { createProfileSelection, ProfileOptions } from './ProfileOptions';
 import type { ProfileTools } from './profiles';
@@ -159,6 +160,9 @@ export function ProfilesDialog(props: {
                       <span class="cw-supporting-text">
                         {row.id === builtin ? t().defaultHint : savedTime(row.updated_at, props.locale)}
                       </span>
+                      <Show when={row.id !== builtin && row.git}>{git =>
+                        <ProfileGit git={git()} locale={props.locale} />
+                      }</Show>
                     </div>
                     <Show when={data().can_manage}>
                       <ActionMenu label={menu()} menuLabel={menu()} items={blocked() ? [] : actions(row)} />

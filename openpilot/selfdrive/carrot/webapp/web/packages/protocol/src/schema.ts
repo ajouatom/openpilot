@@ -1193,6 +1193,22 @@ export interface paths {
         patch: operations["update_setting_unit"];
         trace?: never;
     };
+    "/api/v1/settings/unit/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["import_setting_units"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/value": {
         parameters: {
             query?: never;
@@ -2327,10 +2343,18 @@ export interface components {
         Health: {
             server_build_id: string;
         };
-        /** @description Last completed registration. Both fields are null before the first attempt. */
+        /**
+         * @description Public registration messages never contain receiver text or host errors.
+         * @enum {string}
+         */
+        HeartbeatMessage: "registered" | "invalid_registration" | "request_failed" | "rejected" | "invalid_response";
+        /** @description Last completed registration. All fields are null before the first attempt. */
         HeartbeatStatus: {
             /** Format: int64 */
             checked_at: number | null;
+            /** @description Cached IPv4 for that attempt. Null if no address was available. */
+            local_ip: string | null;
+            message: components["schemas"]["HeartbeatMessage"] | null;
             ok: boolean | null;
         };
         HistoryPage: {
@@ -2628,6 +2652,12 @@ export interface components {
                 [key: string]: components["schemas"]["SettingValue"];
             };
         };
+        ProfileGit: {
+            branch?: string | null;
+            commit?: string | null;
+            /** @description Public GitHub owner/name only. Never a raw remote or URL. */
+            repository?: string | null;
+        };
         ProfileIndex: {
             can_manage: boolean;
             limit: number;
@@ -2636,6 +2666,7 @@ export interface components {
             revision: string;
         };
         ProfileInfo: {
+            git?: components["schemas"]["ProfileGit"] | null;
             id: string;
             /** @description True for matching values, not evidence that an apply action ran. */
             matches: boolean;
@@ -2797,6 +2828,11 @@ export interface components {
             active: boolean;
             /** Format: int64 */
             duration_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Device time since file creation. Only present for a recently writing recorder.
+             */
+            elapsed_ms?: number | null;
             ext: string;
             id: string;
             /** Format: int64 */
@@ -2930,6 +2966,12 @@ export interface components {
             en: string;
             ko: string;
             zh: string;
+        };
+        /** @description A one-time browser import. The device always wins on existing keys. */
+        SettingUnitImport: {
+            units: {
+                [key: string]: number;
+            };
         };
         SettingUnitPatch: {
             /** Format: int32 */
@@ -3212,6 +3254,11 @@ export interface components {
             position?: string | null;
         };
         SystemRuntime: {
+            /**
+             * Format: int64
+             * @description OS boot time in Unix seconds, independent of telemetry and browser time.
+             */
+            boot_time?: number | null;
             /**
              * Format: float
              * @description Maximum of available CPU sensor readings, in Celsius.
@@ -5595,7 +5642,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    [key: string]: unknown;
+                };
             };
         };
         responses: {
@@ -6308,6 +6357,39 @@ export interface operations {
             };
         };
     };
+    import_setting_units: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingUnitImport"];
+            };
+        };
+        responses: {
+            /** @description Current device indices for the requested keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUnitImport"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     update_setting: {
         parameters: {
             query?: never;
@@ -6675,7 +6757,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Last registration result and Unix time in seconds */
+            /** @description Last registration result, message code, local IPv4 and Unix time in seconds */
             200: {
                 headers: {
                     [name: string]: unknown;

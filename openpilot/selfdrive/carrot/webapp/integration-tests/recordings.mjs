@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const recordings = 'logs/recordings';
@@ -100,6 +100,7 @@ export async function verifyRecordings(root, host) {
       assert.equal(recording.ext, 'mp4');
       assert.equal(recording.size, clip.length);
       assert.equal(recording.active, false);
+      assert.equal(recording.elapsed_ms, undefined);
     }
     assert.equal(item.modified, modified);
     assert.equal(older.modified, modified - 60);
@@ -111,13 +112,30 @@ export async function verifyRecordings(root, host) {
   // The recorder has written the MP4 header but has not finalized the movie.
   const pending = join(root, 'videos/20231114-221420.mp4');
   const partial = clip.subarray(0, 64);
-  writeFileSync(pending, partial);
   await host('full', async api => {
     assert.ok((await api('capabilities')).supported_features.includes('delete_screen_recording'));
+    const writer = openSync(pending, 'w');
+    try {
+      writeFileSync(writer, partial);
+      const { birthtimeMs } = statSync(pending);
+      const live = await api(recordings + '?offset=0&limit=1');
+      const [current] = live.items;
+      assert.equal(current.active, true);
+      assert.ok(Number.isSafeInteger(current.elapsed_ms) && current.elapsed_ms >= 0);
+      assert.ok(Math.abs(Date.now() - birthtimeMs - current.elapsed_ms) < 2000);
+      const stale = new Date(Date.now() - 30000);
+      utimesSync(pending, stale, stale);
+      const delayed = await api(recordings + '?offset=0&limit=1');
+      assert.equal(delayed.items[0].elapsed_ms, undefined);
+      utimesSync(pending, new Date(), new Date());
+    } finally {
+      closeSync(writer);
+    }
     const before = await api(recordings + '?offset=0&limit=3');
     assert.equal(before.total, 3);
     const [active, item, older] = before.items;
     assert.equal(active.active, true);
+    assert.equal(active.elapsed_ms, undefined, 'an unfinalized file without a writer is not a timer');
     await api(path(active) + '/video', 'GET', undefined, 409);
     await api(path(active), 'DELETE', undefined, 409);
     assert.deepEqual(readFileSync(pending), partial);

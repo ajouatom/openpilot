@@ -33,6 +33,11 @@ impl Params {
     pub fn popular_repo(&self) -> Option<(String, String)> {
         public_repo(&self.popular_text("GitRemote", 2048)?)
     }
+
+    /// Apply the same public repository filter to a saved profile's remote.
+    pub fn public_repo(remote: &str) -> Option<(String, String)> {
+        public_repo(remote)
+    }
 }
 
 /// Rebuild the public GitHub URL from two validated path components. Never

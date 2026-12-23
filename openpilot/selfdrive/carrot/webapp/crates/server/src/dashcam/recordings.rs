@@ -29,6 +29,7 @@ fn recording(item: Entry) -> ScreenRecording {
         size: item.size,
         ext: item.ext,
         active: item.active,
+        elapsed_ms: item.elapsed_ms,
         duration_ms: item.duration_ms,
     }
 }

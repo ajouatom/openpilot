@@ -12,13 +12,13 @@ function percent(value: number | null | undefined) {
   return typeof value === 'number' && value >= 0 && value <= 100 ? value : null;
 }
 
-// Mirror server/system.rs. Uptime comes from the host, independently of deviceState.
+// Mirror server/system.rs. Boot time and uptime come from the host, independently of deviceState.
 function withDiagnostics(snapshot: SystemSnapshot, sample?: StateSample): SystemSnapshot {
-  const { uptime_seconds } = snapshot.runtime;
+  const { boot_time, uptime_seconds } = snapshot.runtime;
   const data = sample?.payload;
   if (!sample || sample.stale || !sample.valid || !data || !('cpuTempC' in data)) {
     const state = !sample ? 'unavailable' : sample.stale ? 'stale' : 'invalid';
-    return { ...snapshot, runtime: { state, uptime_seconds } };
+    return { ...snapshot, runtime: { state, boot_time, uptime_seconds } };
   }
   const temperatures = data.cpuTempC.filter((temp): temp is number => Number.isFinite(temp));
   const identity = snapshot.identity.device_type == null && data.deviceType.trim() && !/\p{Cc}/u.test(data.deviceType)
@@ -26,7 +26,7 @@ function withDiagnostics(snapshot: SystemSnapshot, sample?: StateSample): System
   return {
     ...snapshot, identity,
     runtime: {
-      state: 'live', uptime_seconds,
+      state: 'live', boot_time, uptime_seconds,
       memory_usage_percent: percent(data.memoryUsagePercent),
       free_space_percent: percent(data.freeSpacePercent),
       cpu_temp_c: temperatures.length ? Math.max(...temperatures) : null,
@@ -43,10 +43,12 @@ async function read(signal: AbortSignal) {
   const data = await apiJson('get', path, { signal, timeoutMs: 6000 });
   const runtime = data?.runtime;
   const uptime = runtime?.uptime_seconds;
+  const bootTime = runtime?.boot_time;
   if (!textFields(data?.identity) || !textFields(data.software) || !textFields(data.connectivity)
     || !Array.isArray(data.failed_fields) || !data.failed_fields.every(id => typeof id === 'string')
     || !['live', 'invalid', 'stale', 'unavailable'].includes(runtime?.state)
     || (uptime != null && (!Number.isSafeInteger(uptime) || uptime < 0))
+    || (bootTime != null && (!Number.isSafeInteger(bootTime) || bootTime <= 0 || bootTime > 253_402_300_799))
     || [runtime.memory_usage_percent, runtime.free_space_percent].some(value => value != null && percent(value) == null)
     || (runtime.cpu_temp_c != null && !Number.isFinite(runtime.cpu_temp_c))) {
     throw new Error('Invalid system snapshot');

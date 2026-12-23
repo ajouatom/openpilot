@@ -108,7 +108,20 @@ async function checkIsolation(session, base) {
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /^text\/html/);
   assert.equal(page.headers.get('cache-control'), 'no-store');
-  assert.ok(!(await page.text()).includes(session.pin));
+  const html = await page.text();
+  assert.ok(!html.includes(session.pin));
+  for (const [tag, type] of [['script', 'javascript'], ['link', 'css']]) {
+    const asset = html.match(new RegExp('<' + tag + ' [^>]*(?:src|href)="(/assets/[^"]+)"'))?.[1];
+    assert.ok(asset, tag);
+    const response = await get(origin + asset);
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('content-type').includes(type));
+    assert.ok((await response.arrayBuffer()).byteLength);
+    if (tag === 'script') {
+      assert.equal((await get(base + asset)).status, 404);
+      assert.equal((await get(base + '/support-terminal-assets/' + asset.split('/').at(-1))).status, 404);
+    }
+  }
   for (const path of ['/', '/terminal', '/api/v1/capabilities', '/api/v1/terminal/stream', stream,
     '/support/terminal/' + '0'.repeat(32)]) {
     assert.equal((await get(origin + path, { Origin: origin })).status, 404, path);

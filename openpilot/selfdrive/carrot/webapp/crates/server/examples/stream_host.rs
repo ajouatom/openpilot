@@ -32,7 +32,8 @@ async fn main() -> std::io::Result<()> {
             drive: Some(DriveRelay::loopback(port.parse().unwrap())),
             ..HostSources::default()
         },
-    );
+    )
+    .into_make_service_with_connect_info::<std::net::SocketAddr>();
     println!("http://{addr}");
     let result = tokio::select! {
         result = receive => result,

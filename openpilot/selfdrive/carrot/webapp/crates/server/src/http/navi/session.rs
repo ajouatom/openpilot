@@ -1,7 +1,9 @@
 //! A state socket owns a viewer. A media socket can follow that viewer, never claim it.
+use super::status::{Diagnostics, MapStream};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use serde_json::{Value, json};
 use std::{
+    net::IpAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -92,13 +94,13 @@ struct Inner {
     state: Option<Outlet>,
     media: Option<Outlet>,
     last_state: Option<Instant>,
-    last_map: Option<Instant>,
+    map: MapStream,
     connected: bool,
     guidance: bool,
     route: bool,
     states: u64,
     packets: u64,
-    diagnostic: Option<(Instant, Value)>,
+    diagnostics: Diagnostics,
 }
 
 impl Outlet {
@@ -136,13 +138,12 @@ impl Inner {
         if let Some(media) = self.media.take() {
             media.stop.send_replace(code);
         }
-        self.last_map = None;
+        self.map = MapStream::default();
         if channel == Channel::State {
             if let Some(state) = self.state.take() {
                 state.stop.send_replace(code);
             }
             self.last_state = None;
-            self.diagnostic = None;
         }
     }
 }
@@ -203,7 +204,7 @@ impl NaviHub {
         );
         inner.states += 1;
         if !inner.connected {
-            inner.last_map = None;
+            inner.map = MapStream::default();
         }
         drop(inner);
         self.publish(
@@ -212,16 +213,20 @@ impl NaviHub {
             serial,
         );
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn map_stream(&self, serial: u64, map: MapStream) {
+        let mut inner = self.lock();
+        if inner.demand().media == Some(serial) {
+            inner.map = map;
+        }
+    }
     #[cfg(any(target_os = "linux", test))]
-    pub(super) fn media(&self, serial: u64, frame: Message, map: Option<bool>) {
+    pub(super) fn media(&self, serial: u64, frame: Message) {
         let mut inner = self.lock();
         if inner.demand().media != Some(serial) {
             return;
         }
         inner.packets += 1;
-        if let Some(present) = map {
-            inner.last_map = present.then(Instant::now);
-        }
         drop(inner);
         self.publish(Channel::Media, frame, serial);
     }
@@ -241,30 +246,27 @@ impl NaviHub {
             self.demand.send_replace(inner.demand());
         }
     }
-    pub(super) fn diagnostic(&self, value: Value) {
-        self.lock().diagnostic = Some((Instant::now(), value));
+    pub(super) fn diagnostic(&self, peer: IpAddr, value: Value) {
+        self.lock().diagnostics.record(peer, value);
     }
     pub(super) fn connected(&self) -> bool {
         self.lock().connected()
     }
 
     pub(super) fn status(&self) -> Value {
-        let inner = self.lock();
+        let mut inner = self.lock();
         let demand = inner.demand();
         let age = |stamp: Option<Instant>| stamp.map(|at| at.elapsed().as_millis() as u64);
         let connected = inner.connected();
-        let diagnostics: Vec<_> = inner
-            .diagnostic
-            .iter()
-            .filter(|(at, _)| at.elapsed() < Duration::from_secs(15))
-            .map(|(at, v)| {
-                let mut value = v.clone();
-                value["ageMs"] = json!(at.elapsed().as_millis() as u64);
-                value
-            })
-            .collect();
-        json!({
+        let error = match (inner.online, inner.allowed) {
+            (false, _) => "source_unavailable",
+            (true, false) => "stream_disabled",
+            (true, true) => "",
+        };
+        let diagnostics = inner.diagnostics.snapshot();
+        let mut result = json!({
             "ok": true,
+            "error": error,
             "streamAllowed": inner.allowed && inner.online,
             "readerActive": demand.state && inner.online,
             "stateClients": u8::from(demand.state),
@@ -273,14 +275,17 @@ impl NaviHub {
             "guidanceActive": connected && inner.guidance,
             "routePresent": connected && inner.route,
             "stateFresh": fresh(inner.last_state),
-            "mapFresh": connected && fresh(inner.last_map),
+            "mapFresh": connected && fresh(inner.map.last),
             "stateAgeMs": age(inner.last_state),
-            "mapAgeMs": age(inner.last_map),
+            "mapAgeMs": age(inner.map.last),
+            "mapStream": inner.map.status(),
             "stateMessages": inner.states,
             "mediaMessages": inner.packets,
-            "hudMapProfile": demand.profile,
-            "clientDiagnostics": diagnostics
-        })
+            "hudMapProfile": demand.profile
+        });
+        drop(inner);
+        result["clientDiagnostics"] = diagnostics.into_json();
+        result
     }
 
     fn claim(&self, client: Client) -> Option<Lease> {
@@ -465,11 +470,7 @@ mod tests {
         let owner = hub.claim(state("one", false)).unwrap();
         let subscriber = hub.claim(media("one")).unwrap();
         for _ in 0..=subscriber.rx.max_capacity() {
-            hub.media(
-                subscriber.serial,
-                Message::Binary(Default::default()),
-                Some(true),
-            );
+            hub.media(subscriber.serial, Message::Binary(Default::default()));
         }
         assert_eq!(*subscriber.closed.borrow(), 1013);
         assert!(demand.borrow().state);
@@ -478,5 +479,32 @@ mod tests {
         assert_eq!(*owner.closed.borrow(), 1013);
         assert_eq!(*demand.borrow(), Demand::default());
         assert!(hub.claim(state("two", true)).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejected_frames_and_old_viewers_never_advertise_a_live_map() {
+        use super::super::media::Pipeline;
+        let (hub, demand) = NaviHub::new();
+        hub.source(true, true);
+        let _owner = hub.claim(state("one", false)).unwrap();
+        let _viewer = hub.claim(media("one")).unwrap();
+        let mut pipeline = Pipeline::default();
+        let old = *demand.borrow();
+        let frame = json!({
+            "kind":"render", "name":"map_main", "sessionId":"a", "sequence":2,
+            "messageType":3, "flags":1, "sourceTimestampMillis":550
+        });
+        pipeline.receive(&hub, old, frame.clone(), &[1, 2]);
+        let status = hub.status();
+        let map = &status["mapStream"];
+        assert_eq!(map["frames"], 1);
+        assert_eq!(map["lastSequence"], 2);
+        assert_eq!(map["webPipeline"]["active"], false);
+        assert_eq!(map["webPipeline"]["error"], "missing AVC configuration");
+        assert!(status["mapAgeMs"].is_null());
+        let _next = hub.claim(media("one")).unwrap();
+        pipeline.receive(&hub, old, frame, &[1, 2]);
+        assert_eq!(hub.status()["mapStream"]["frames"], 0);
     }
 }

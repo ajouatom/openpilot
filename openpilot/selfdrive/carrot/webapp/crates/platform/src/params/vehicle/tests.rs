@@ -125,9 +125,28 @@ fn native_lists_are_bounded_deduplicated_and_independent() {
     let trial = Trial::new();
     fs::write(trial.file("SupportedCars"), "Kia EV6\n-\nKia EV6\n").unwrap();
     fs::write(trial.file("SupportedCars_gm"), " GMC Yukon \r\n").unwrap();
-    fs::write(trial.file("SupportedCars_other"), "Other Model").unwrap();
-    fs::write(trial.file("SupportedCars_vw"), b"Bad \xff").unwrap();
+    fs::write(trial.file("SupportedCars_other"), "Other   Model\nKia EV6").unwrap();
+    fs::write(trial.file("SupportedCars_vw"), b"Bad \xff\nVW Golf").unwrap();
+    fs::write(trial.file("SupportedCars_old.bak"), "Backup Only").unwrap();
+    fs::write(trial.file("Unrelated"), "Other Secret").unwrap();
     fs::write(trial.file("SupportedCars_ford"), "Ford X\n".repeat(12000)).unwrap();
-    symlink("SupportedCars_other", trial.file("SupportedCars_toyota")).unwrap();
-    assert_eq!(trial.params().supported_cars(), ["GMC Yukon", "Kia EV6"]);
+    symlink("Unrelated", trial.file("SupportedCars_toyota")).unwrap();
+    symlink("Unrelated", trial.file("SupportedCars_extra")).unwrap();
+    assert_eq!(
+        trial.params().supported_cars(),
+        ["GMC Yukon", "Kia EV6", "Other Model", "VW Golf"]
+    );
+}
+
+#[test]
+fn additional_vehicle_lists_cannot_displace_the_managers_lists() {
+    let trial = Trial::new();
+    for index in 0..=MAX_EXTRA_LISTS {
+        let key = format!("SupportedCars_brand{index}");
+        fs::write(trial.file(&key), format!("Brand {index}")).unwrap();
+    }
+    fs::write(trial.file("SupportedCars_tesla"), "Tesla Model X").unwrap();
+    let names = trial.params().supported_cars();
+    assert_eq!(names.len(), MAX_EXTRA_LISTS + 1);
+    assert!(names.iter().any(|name| name == "Tesla Model X"));
 }

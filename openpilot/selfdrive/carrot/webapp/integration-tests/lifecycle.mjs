@@ -11,7 +11,7 @@ export async function verifyLifecycle(root, host) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     registrations.push({ path: req.url, method: req.method, body: JSON.parse(Buffer.concat(chunks)) });
-    res.end();
+    res.end('private receiver message');
   });
   receiver.listen(0, '127.0.0.1');
   await once(receiver, 'listening');
@@ -32,7 +32,7 @@ export async function verifyLifecycle(root, host) {
           await wait(25);
           result = await api(path);
         }
-        assert.deepEqual(result, { ok: true, checked_at: result.checked_at });
+        assert.deepEqual(result, { ok: true, checked_at: result.checked_at, message: 'registered', local_ip: null });
         assert.ok(Number.isSafeInteger(result.checked_at) && result.checked_at > 0);
         assert.deepEqual(await api(path), result);
       });
@@ -42,6 +42,7 @@ export async function verifyLifecycle(root, host) {
       assert.equal(endpoint, '/heartbeat');
       assert.equal(body.github_id, params.GithubUsername);
       assert.equal(body.version, params.Version);
+      assert.equal(body.local_ip, '0.0.0.0');
       assert.equal(body.is_onroad, false);
     }
   } finally {

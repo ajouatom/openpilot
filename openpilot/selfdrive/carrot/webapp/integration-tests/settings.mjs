@@ -27,6 +27,18 @@ async function verifyUnits(root, api) {
     assert.deepEqual((await api('settings/snapshot')).unit_indices, units);
   }
   await check({ SoundVolumeAdjust: 1 });
+  const migrate = (units, status) => api('settings/unit/import', 'POST', { units }, status);
+  await migrate({ PathOffset: 1, UseWideCamera: 2 }, 400);
+  await migrate({ PathOffset: 6 }, 400);
+  await check({ SoundVolumeAdjust: 1 });
+  const merged = { SoundVolumeAdjust: 1, PathOffset: 3 };
+  assert.deepEqual(await migrate({ SoundVolumeAdjust: 4, PathOffset: 3 }), { units: merged });
+  assert.deepEqual(await migrate({ PathOffset: 4 }), { units: { PathOffset: 3 } });
+  await check(merged);
+  await change(0, 3);
+  // A different browser reset to ×1 while the first browser lost its receipt.
+  assert.deepEqual(await migrate({ PathOffset: 3 }), { units: { PathOffset: 0 } });
+  await check({ SoundVolumeAdjust: 1 });
   await api('settings/unit', 'PATCH', { name: 'UseWideCamera', index: 1, expected_index: 0 }, 400);
   assert.deepEqual(await change(2, 0), { name, index: 2 });
   assert.equal((await change(1, 0, 409)).code, 'CONFLICT');

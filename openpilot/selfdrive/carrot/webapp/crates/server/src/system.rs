@@ -73,6 +73,7 @@ pub(crate) fn snapshot(
                 read(errors, "hardware_serial", files.serial()).flatten();
         }
         data.runtime.uptime_seconds = read(errors, "uptime_seconds", files.uptime_seconds());
+        data.runtime.boot_time = read(errors, "boot_time", files.boot_time());
         data.software.model = read(errors, "model", files.boot_model()).flatten();
     }
     if let Some(network) = network {

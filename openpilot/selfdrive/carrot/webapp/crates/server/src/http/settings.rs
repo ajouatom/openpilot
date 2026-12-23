@@ -415,7 +415,9 @@ impl SettingsSource {
             BACKUP_PREVIOUS | BACKUP_RESTORE => self.writer(Writer::Restore).is_some(),
             PROFILE_APPLY => self.writer(Writer::Profiles).is_some(),
             SETTING_VALUE => self.edit_root().is_some(),
-            SETTING_UNIT => self.writer(Writer::Settings).is_some() && self.state_root.is_some(),
+            SETTING_UNIT | UNIT_IMPORT => {
+                self.writer(Writer::Settings).is_some() && self.state_root.is_some()
+            }
             _ => true,
         }
     }

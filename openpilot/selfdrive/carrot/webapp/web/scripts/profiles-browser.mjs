@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { profileLabels } from '../apps/web/src/device/settings/profileLabels.ts';
 import { optionLabels } from '../apps/web/src/device/settings/profileOptionLabels.ts';
 
+const git = {
+  branch: 'feature/야간#1-long-branch-name-for-a-narrow-phone',
+  commit: '0123456789abcdef0123456789abcdef01234567',
+  repository: 'https://github.com/demo/project',
+};
+
 // Only used by the browser suite. The device entry imports no fixtures.
 export function profileTrial(brightness) {
   const light = brightness.name;
@@ -16,7 +22,9 @@ export function profileTrial(brightness) {
     revision: String(revision), limit: 40, name_limit: 40, can_manage: true,
     profiles: [
       { id: '__default', name: '', updated_at: '', matches: false },
-      { id: 'night', name: 'Night', updated_at: '2026-01-01T00:00:00Z', matches: false },
+      { id: 'night', name: 'Night', updated_at: '2026-01-01T00:00:00Z', matches: false, git },
+      { id: 'local', name: 'Local', updated_at: '', matches: false,
+        git: { branch: 'local-only', repository: 'https://github.com@example.invalid/demo/project' } },
     ],
   });
   const path = '/api/v1/settings/profiles';
@@ -75,6 +83,21 @@ export async function checkProfiles(page, trial, labels, accessibility) {
   };
   await launcher.click();
   await menu('night').waitFor();
+  const links = dialog.getByRole('link');
+  assert.equal(await links.count(), 2);
+  const repo = 'https://github.com/demo/project/';
+  for (const [kind, value, path] of [
+    ['branch', git.branch, 'tree/feature/' + encodeURIComponent(git.branch.split('/')[1])],
+    ['commit', git.commit.slice(0, 7), 'commit/' + git.commit],
+  ]) {
+    const link = dialog.getByRole('link', { name: p[kind] + ' ' + value + ' (' + p.newTab + ')', exact: true });
+    assert.equal(await link.getAttribute('href'), repo + path);
+    assert.equal(await link.getAttribute('target'), '_blank');
+    assert.equal(await link.getAttribute('rel'), 'external noopener noreferrer');
+    assert.equal(await link.getAttribute('referrerpolicy'), 'no-referrer');
+  }
+  assert.ok(await dialog.locator('[data-profile="local"]').getByText('local-only').isVisible());
+  assert.ok(await dialog.locator('[data-profile="night"]').evaluate(row => row.scrollWidth <= row.clientWidth));
   await accessibility();
   await menu('__default').click();
   await page.getByRole('menuitem', { name: p.apply, exact: true }).waitFor();

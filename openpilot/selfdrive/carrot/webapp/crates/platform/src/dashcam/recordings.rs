@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ pub struct Entry {
     pub modified: u64,
     pub size: u64,
     pub active: bool,
+    pub elapsed_ms: Option<u64>,
     pub duration_ms: Option<u64>,
     pub ext: String,
 }
@@ -128,6 +130,26 @@ struct Location {
     entry: Entry,
 }
 
+impl Location {
+    // FFmpeg may have appended frames since the scan. Match the writer's
+    // inode, not its changing size, and never infer a start from mtime.
+    fn elapsed_ms(&self, root: &Path) -> Option<u64> {
+        let folder = Folder::open(root).ok()?;
+        let (_, meta) = folder.dir.open_regular(&self.entry.name).ok()?;
+        if meta.nlink() != 1 || (meta.dev(), meta.ino()) != self.key {
+            return None;
+        }
+        let now = SystemTime::now();
+        let modified = meta.modified().ok()?;
+        let created = meta.created().ok()?;
+        if created > modified || now.duration_since(modified).ok()?.as_secs() >= 10 {
+            return None;
+        }
+        let elapsed = now.duration_since(created).ok()?;
+        elapsed.as_millis().try_into().ok()
+    }
+}
+
 pub struct Recordings {
     roots: Vec<PathBuf>,
     index: HashMap<String, Location>,
@@ -187,6 +209,7 @@ impl Recordings {
                     modified: st.st_mtime.try_into().unwrap_or(0),
                     size: st.st_size as u64,
                     active: false,
+                    elapsed_ms: None,
                     duration_ms: None,
                     ext,
                 };
@@ -239,6 +262,11 @@ impl Recordings {
             .take(limit)
             .map(|row| {
                 let mut entry = row.entry.clone();
+                // Only a visible writer is evidence of an ongoing recording.
+                // An abandoned, unfinalized MP4 below is protected too.
+                if entry.active && entry.ext == "mp4" {
+                    entry.elapsed_ms = row.elapsed_ms(&self.roots[row.root]);
+                }
                 // ffmpeg's ordinary MP4 muxer only appends moov at close.
                 // Treat a change during listing conservatively and keep page offsets stable.
                 if !entry.active && matches!(entry.ext.as_str(), "mp4" | "mov") {

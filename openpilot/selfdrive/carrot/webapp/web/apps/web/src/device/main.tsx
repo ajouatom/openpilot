@@ -269,9 +269,12 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         systemCount={updates.count()} systemCountLabel={pendingLabel()}
         status={
           <Show when={recording.active()}>
-            <span class="app-rec" role="status" aria-label={toolsLabels[locale()].active}>
+            <span class="app-rec">
               <IconRecord class="cw-icon cw-icon--sm" />
-              <span class="app-rec__text">{toolsLabels[locale()].rec}</span>
+              <span class="app-rec__text" role="status" aria-label={toolsLabels[locale()].active}>{toolsLabels[locale()].rec}</span>
+              <Show when={recording.elapsed()}>{elapsed =>
+                <span role="timer" aria-label={toolsLabels[locale()].elapsed}>{elapsed()}</span>
+              }</Show>
             </span>
           </Show>
         }
@@ -295,7 +298,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
                 <DetailHeader title={title()} backLabel={parent().title} back={parent().href} />
               }</Show>
             }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
-              features={settings.capabilities()} tools={settings.tools} profiles={settings.profiles} navigate={nav.navigate}
+              features={settings.capabilities()} tools={settings.tools} catalog={settings.catalog} profiles={settings.profiles} navigate={nav.navigate}
               origin={origin()} restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
           <Show keyed when={dashcam()}>{features =>

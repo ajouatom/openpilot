@@ -19,12 +19,13 @@ async function driveTrial(page, base) {
   const api = base + '/api/v1/';
   const caps = await (await page.request.get(api + 'capabilities')).json();
   caps.supported_features = ['capabilities', 'stream', 'read_preferences', 'update_preferences',
-    'request_recording', 'read_sound_config', 'read_sound_asset'];
+    'request_recording', 'read_screen_recordings', 'read_sound_config', 'read_sound_asset'];
   const prefs = {
     web_language: '', web_sound_enabled: false, web_sound_volume: '1.00',
     vision_display_mode: 'normal', replay_hud_visible: false, replay_insights_tab: 'events',
   };
   const writes = [], requests = [], assets = [], subscriptions = [];
+  let recordingReads = 0;
   await page.route('**/*', route => {
     const req = route.request();
     const url = req.url();
@@ -42,6 +43,16 @@ async function driveTrial(page, base) {
       return route.fulfill({ json: prefs });
     }
     assert.equal(req.method(), 'GET');
+    if (url.startsWith(api + 'logs/recordings?')) {
+      assert.deepEqual(Object.fromEntries(new URL(url).searchParams), { offset: '0', limit: '1' });
+      recordingReads++;
+      // The first lookup races FFmpeg. The next session starts on a different file.
+      const items = recordingReads === 1 ? [] : [{
+        id: 'a1'.repeat(16), name: '20231114-221420.mp4', modified: 1700000040,
+        active: true, ext: 'mp4', size: 65536, elapsed_ms: recordingReads === 2 ? 59250 : 0,
+      }];
+      return route.fulfill({ json: { revision: 'rec', total: items.length, items } });
+    }
     if (url === api + 'capabilities') return route.fulfill({ json: caps });
     if (url === api + 'web-settings') return route.fulfill({ json: prefs });
     if (url === api + 'drive/sound') return route.fulfill({ json: { volume: 1, engage_volume: 1, clips } });
@@ -65,11 +76,12 @@ async function driveTrial(page, base) {
     const send = frame => socket.send(JSON.stringify({ stream_epoch, ...frame }));
     send({ kind: 'hello', protocol_version: caps.protocol_version, server_build_id: caps.server_build_id,
       supported_features: topics });
-    let seq = 0, drive;
-    publish = (recording, alert = 0, { age_ms = 0, warning = false } = {}) => {
+    let seq = 0, drive, deviceMs = 0;
+    publish = (recording, alert = 0, { age_ms = 0, warning = false, advanceMs = 1 } = {}) => {
+      deviceMs += advanceMs;
       const sample = (topic, payload) => ({
         topic, payload, valid: true, stale: payload === null, age_ms: 0, ttl_ms: 15000,
-        source_monotonic_time: String((seq + 1) * 1e6), received_monotonic_ms: seq + 1,
+        source_monotonic_time: String(deviceMs * 1e6), received_monotonic_ms: deviceMs,
       });
       const states = [sample('uiDebug', recording === null ? null : { recording })];
       if (topics.includes('selfdriveState')) {
@@ -84,7 +96,8 @@ async function driveTrial(page, base) {
     };
     publish(false);
   });
-  return { writes, requests, assets, subscriptions, disconnect: () => disconnect(), send: (...args) => publish(...args) };
+  return { writes, requests, assets, subscriptions, recordingReads: () => recordingReads,
+    disconnect: () => disconnect(), send: (...args) => publish(...args) };
 }
 
 const recordButton = '.drive-dock__btn--record';
@@ -112,9 +125,19 @@ async function checkRecording(page, trial) {
   await pressed(false);
   await request('starting');
   assert.equal(await badge.count(), 0, 'a request receipt cannot turn REC on');
+  assert.equal(trial.recordingReads(), 0);
   trial.send(true);
   await pressed(true);
   await badge.waitFor();
+  const lang = await page.locator('html').getAttribute('lang');
+  const timer = badge.getByRole('timer', { name: toolsLabels[lang].elapsed });
+  await timer.filter({ hasText: /^0:59$/ }).waitFor();
+  trial.send(true, 0, { advanceMs: 750 });
+  await timer.filter({ hasText: /^1:00$/ }).waitFor();
+  trial.send(true, 0, { advanceMs: 3600000 });
+  await timer.filter({ hasText: /^1:01:00$/ }).waitFor();
+  assert.equal(trial.recordingReads(), 2, 'fresh samples must not poll the recording catalog');
+  assert.ok(await page.locator('.app-topbar').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await rec.focus();
   await checkAccessibility(page);
   await capture(page, 'recording');
@@ -129,16 +152,16 @@ async function checkRecording(page, trial) {
   await badge.waitFor({ state: 'detached' });
   assert.deepEqual(trial.requests, [{ enabled: true }, { enabled: false }, { enabled: false }]);
   trial.send(true);
-  await badge.waitFor();
+  await timer.filter({ hasText: /^0:00$/ }).waitFor();
   trial.send(null);
   await badge.waitFor({ state: 'detached' });
+  assert.equal(await timer.count(), 0);
   assert.equal(await rec.getAttribute('aria-pressed'), null);
   if (page.viewportSize().width === 320) {
     await request('starting');
     const timeout = page.locator('[data-recording=timeout]');
     await timeout.waitFor();
     assert.equal(await badge.count(), 0);
-    const lang = await page.locator('html').getAttribute('lang');
     await timeout.getByRole('button', { name: toolsLabels[lang].stop, exact: true }).click();
     await page.locator('[data-recording=stopping]').waitFor();
     assert.deepEqual(trial.requests.slice(-2), [{ enabled: true }, { enabled: false }]);

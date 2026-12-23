@@ -1,4 +1,5 @@
 //! Profiles store saved settings separately from the active Params namespace.
+mod git;
 mod store;
 
 use super::{audit, read, valid_setting};
@@ -50,6 +51,7 @@ fn encoded(values: Values) -> BTreeMap<String, Value> {
 /// vehicle and saved file together, including profiles changed by another tab.
 pub(crate) struct Profiles<'a> {
     files: &'a StateFiles,
+    params: &'a Params,
     store: Store,
     data: SettingsSnapshot,
     scope: Option<String>,
@@ -57,7 +59,7 @@ pub(crate) struct Profiles<'a> {
 }
 
 impl<'a> Profiles<'a> {
-    pub(crate) fn load(files: &'a StateFiles, params: &Params) -> Result<Self, ErrorCode> {
+    pub(crate) fn load(files: &'a StateFiles, params: &'a Params) -> Result<Self, ErrorCode> {
         let (data, scope) = read(params, false).ok_or(Unavailable)?;
         let current = data
             .values
@@ -70,6 +72,7 @@ impl<'a> Profiles<'a> {
             .collect();
         Ok(Self {
             files,
+            params,
             store: Store::read(files)?,
             data,
             scope,
@@ -117,6 +120,7 @@ impl<'a> Profiles<'a> {
                     id: p.map_or(DEFAULT_ID, |p| &p.id).to_owned(),
                     name: p.map_or_else(String::new, |p| p.name.clone()),
                     updated_at: p.map_or_else(String::new, |p| p.updated_at.clone()),
+                    git: p.and_then(store::Profile::git),
                     matches: !targets.is_empty() && targets == self.current,
                 }
             })
@@ -166,9 +170,11 @@ impl<'a> Profiles<'a> {
             patch.name.as_deref(),
             patch.values,
         ) {
-            (Create, None, Some(name), None) => {
-                self.store.create(name, encoded(self.current.clone()))?
-            }
+            (Create, None, Some(name), None) => self.store.create(
+                name,
+                encoded(self.current.clone()),
+                git::capture(self.params),
+            )?,
             (Rename, Some(id), Some(name), None) => self.store.update(id, Some(name), None)?,
             (Delete, Some(id), None, None) => self.store.delete(id)?,
             (Overwrite, Some(id), None, None) => {

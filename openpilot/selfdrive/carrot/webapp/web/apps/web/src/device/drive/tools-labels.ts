@@ -1,5 +1,6 @@
 const ko = {
   rec: 'REC', active: '화면 녹화 중', record: '녹화', recording: '녹화 중',
+  elapsed: '녹화 경과 시간',
   start: '녹화 시작', stop: '녹화 중지', unavailable: '녹화 시작 (현재 상태를 알 수 없음)',
   starting: '녹화 시작 확인 중', stopping: '녹화 중지 확인 중',
   refused: '기기가 녹화 요청을 거절했습니다.',
@@ -13,6 +14,7 @@ const ko = {
 type Labels = Record<keyof typeof ko, string>;
 const en: Labels = {
   rec: 'REC', active: 'Screen recording', record: 'Record', recording: 'Recording',
+  elapsed: 'Elapsed recording time',
   start: 'Start recording', stop: 'Stop recording', unavailable: 'Start recording (current status unknown)',
   starting: 'Waiting for recording to start', stopping: 'Waiting for recording to stop',
   refused: 'The device declined the recording request.',
@@ -25,6 +27,7 @@ const en: Labels = {
 };
 const zh: Labels = {
   rec: 'REC', active: '屏幕录制中', record: '录制', recording: '录制中',
+  elapsed: '已录制时长',
   start: '开始录制', stop: '停止录制', unavailable: '开始录制（当前状态未知）',
   starting: '正在等待录制开始', stopping: '正在等待录制停止',
   refused: '设备拒绝了录制请求。', timeout: '设备未能及时确认录制状态。',

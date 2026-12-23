@@ -3,7 +3,7 @@ use super::{Access, Policy, RequestId, failure, invalid_json};
 use axum::{
     Extension, Json, Router,
     extract::{
-        DefaultBodyLimit, RawQuery,
+        ConnectInfo, DefaultBodyLimit, RawQuery,
         rejection::JsonRejection,
         ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
     },
@@ -13,8 +13,10 @@ use axum::{
 };
 use carrot_protocol::ErrorCode;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 
 mod session;
+mod status;
 pub use session::NaviHub;
 use session::{Channel, Client};
 #[cfg(target_os = "linux")]
@@ -88,21 +90,22 @@ pub(super) async fn navi_status(
     Json(hub.status()).into_response()
 }
 
-#[cfg_attr(feature = "openapi", utoipa::path(post, path = NAVI_DIAGNOSTIC, request_body = Object, responses(
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = NAVI_DIAGNOSTIC, request_body = std::collections::BTreeMap<String, serde_json::Value>, responses(
     (status = 200, description = "Stored a transient playback diagnostic", body = Object),
     (status = "default", description = "Invalid or unavailable", body = carrot_protocol::ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn navi_diagnostic(
     Extension(id): Extension<RequestId>,
     Extension(hub): Extension<Option<NaviHub>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     body: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    let Some(hub) = hub else {
+    let (Some(hub), Some(Extension(ConnectInfo(peer)))) = (hub, peer) else {
         return unavailable(id);
     };
     match body {
         Ok(Json(value @ Value::Object(_))) => {
-            hub.diagnostic(value);
+            hub.diagnostic(peer.ip(), value);
             Json(json!({"ok":true})).into_response()
         }
         Ok(_) => failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest),

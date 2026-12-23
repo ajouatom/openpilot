@@ -1,6 +1,6 @@
 //! Host-configured registration. Only the last outcome crosses the HTTP boundary.
 use carrot_platform::{Params, ReadError};
-use carrot_protocol::lifecycle::HeartbeatStatus;
+use carrot_protocol::lifecycle::{HeartbeatMessage, HeartbeatStatus};
 use serde::Serialize;
 use std::{
     net::Ipv4Addr,
@@ -17,7 +17,7 @@ pub struct Heartbeat {
     endpoint: Uri,
     token: String,
     port: u16,
-    last: Mutex<Option<(bool, u64)>>,
+    last: Mutex<HeartbeatStatus>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +65,7 @@ impl Heartbeat {
         let agent = Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
+            .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
             .build()
             .into();
@@ -73,57 +74,62 @@ impl Heartbeat {
             endpoint,
             token,
             port,
-            last: Mutex::new(None),
+            last: Mutex::default(),
         })
     }
 
     /// Called by the host's blocking worker. Never hold the status lock during I/O.
     pub fn tick(&self, params: &Params, local_ip: Option<String>) {
-        let ok = self.send(params, local_ip).is_some();
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((ok, epoch()));
+        let address = local_ip
+            .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
+            .filter(|ip| !ip.is_unspecified());
+        let result = self.send(params, address.unwrap_or(Ipv4Addr::UNSPECIFIED));
+        let status = HeartbeatStatus {
+            ok: Some(result.is_ok()),
+            checked_at: Some(epoch()),
+            message: Some(result.err().unwrap_or(HeartbeatMessage::Registered)),
+            local_ip: address.map(|ip| ip.to_string()),
+        };
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = status;
     }
 
-    fn send(&self, params: &Params, local_ip: Option<String>) -> Option<()> {
+    fn send(&self, params: &Params, local_ip: Ipv4Addr) -> Result<(), HeartbeatMessage> {
+        use HeartbeatMessage::{InvalidRegistration, InvalidResponse, Rejected, RequestFailed};
+
         let version = match params.system_text("Version") {
             Err(ReadError::MissingKey) => None,
-            value => value.ok()?,
+            value => value.map_err(|_| InvalidRegistration)?,
         };
         let body = serde_json::to_vec(&Registration {
-            github_id: params.github_username().ok()?,
+            github_id: params.github_username().map_err(|_| InvalidRegistration)?,
             token: &self.token,
-            local_ip: local_ip
-                .and_then(|ip| ip.parse().ok())
-                .unwrap_or(Ipv4Addr::UNSPECIFIED),
+            local_ip,
             port: self.port,
             version,
-            is_onroad: params.obd_onroad().ok()?,
+            is_onroad: params.obd_onroad().map_err(|_| InvalidRegistration)?,
             ts: epoch(),
         })
-        .ok()?;
+        .map_err(|_| InvalidRegistration)?;
         let mut response = self
             .agent
             .post(self.endpoint.clone())
             .header("Content-Type", "application/json")
             .send(&body)
-            .ok()?;
+            .map_err(|_| RequestFailed)?;
         if !response.status().is_success() {
-            return None;
+            return Err(Rejected);
         }
         response
             .body_mut()
             .with_config()
             .limit(RESPONSE_LIMIT)
             .read_to_vec()
-            .ok()?;
-        Some(())
+            .map_err(|_| InvalidResponse)?;
+        Ok(())
     }
 
     pub fn status(&self) -> HeartbeatStatus {
-        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
-        HeartbeatStatus {
-            ok: last.map(|(ok, _)| ok),
-            checked_at: last.map(|(_, ts)| ts),
-        }
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 

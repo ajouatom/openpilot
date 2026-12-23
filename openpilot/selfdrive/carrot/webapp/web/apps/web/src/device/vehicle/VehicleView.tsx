@@ -4,6 +4,7 @@ import { Button, Dialog, IconCheck, SearchField, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { createVehicleIndex, normalize } from '@/shared/lib/vehicle-search';
 import { PreferenceRow as Row } from '@/shared/ui/preference-row';
+import { VehicleReboot } from '../power';
 import { labels } from './labels';
 import { createVehicleSource } from '@carrot/device-entry';
 import './vehicle.css';
@@ -61,7 +62,7 @@ function VehicleCatalog(props: {
                   }}>
                   <span class="app-sheet-option__copy">
                     <span class="app-sheet-option__title">{vehicle.name}</span>
-                    <span class="app-sheet-option__meta">{vehicle.platform || t().readOnly}</span>
+                    <span class="app-sheet-option__meta">{vehicle.platform || t().unmapped}</span>
                   </span>
                   <Show when={current()}><IconCheck class="cw-icon cw-icon--sm" /></Show>
                 </button>
@@ -85,7 +86,7 @@ function VehicleCatalog(props: {
           <div id={description}>
             <strong>{vehicle.name}</strong>
             <p class="cw-supporting-text">{vehicle.platform}</p>
-            <p>{t().dvPending}</p>
+            <Show when={vehicle.platform !== props.data.fingerprint}><p>{t().dvPending}</p></Show>
           </div>
         </Dialog>
       }</Show>
@@ -121,6 +122,9 @@ export function VehicleView(props: { locale: Locale; features: Capabilities | un
               <span class="system-row__side">{data().fingerprint || t().unavailable}</span>
             </Row>
           </ul>
+          <Show keyed when={source.result() === 'saved' && data().restart_required && data().version}>
+            {_version => <VehicleReboot locale={props.locale} features={props.features} />}
+          </Show>
           <Show when={!data().version}><p class="cw-supporting-text">{t().readOnly}</p></Show>
           <VehicleCatalog locale={props.locale} data={data()} busy={source.busy()} save={source.save} />
         </>

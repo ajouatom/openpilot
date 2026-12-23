@@ -37,7 +37,7 @@ fn unsupported(id: RequestId, _: impl Sized) -> Response {
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = HEARTBEAT_STATUS, responses(
-    (status = 200, description = "Last registration result and Unix time in seconds", body = HeartbeatStatus),
+    (status = 200, description = "Last registration result, message code, local IPv4 and Unix time in seconds", body = HeartbeatStatus),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn heartbeat_status(

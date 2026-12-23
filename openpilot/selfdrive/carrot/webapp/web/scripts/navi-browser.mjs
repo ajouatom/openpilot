@@ -82,6 +82,69 @@ export async function verifyNavi(browser, base, send, clusterHud) {
     assert.equal(await send(command), 'ok', command);
   }
 
+  async function status(path = '/api/carrot_navi/status') {
+    const response = await context.request.get(base + path);
+    assert.equal(response.status(), 200);
+    return response.json();
+  }
+
+  async function legacyReports() {
+    const url = base + '/api/carrot_navi/client_diagnostic';
+    const headers = { Origin: base, 'X-Forwarded-For': '192.0.2.1' };
+    assert.equal((await context.request.post(url, { data: {} })).status(), 403);
+    assert.equal((await context.request.post(url, { headers, data: [] })).status(), 400);
+    assert.equal((await context.request.post(url, { headers, data: { large: 'x'.repeat(8192) } })).status(), 413);
+    const data = { decoderMode: 'legacy', peer: 'spoofed', ageMs: -1 };
+    assert.equal((await context.request.post(url, { headers, data })).status(), 200);
+    const { clientDiagnostics, mapStream } = await status('/api/v1/navi/status');
+    assert.equal(clientDiagnostics.length, 1);
+    assert.equal(clientDiagnostics[0].peer, '127.0.0.1');
+    assert.ok(clientDiagnostics[0].ageMs >= 0);
+    assert.equal(clientDiagnostics[0].decoderMode, 'legacy');
+    assert.equal(mapStream.webPipeline.active, false);
+    const upgrade = {
+      Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+    };
+    for (const channel of ['state?client_id=cavdy-navdy&takeover=1', 'media?client_id=cavdy-navdy&map=1&profile=cavdy_hud']) {
+      const socket = await context.request.get(base + '/ws/carrot_navi/' + channel, { headers: upgrade });
+      assert.equal(socket.status(), 403, 'Origin required before legacy upgrade');
+    }
+  }
+
+  async function reported(playing) {
+    const deadline = Date.now() + 8000;
+    do {
+      const { clientDiagnostics, mapStream } = await status();
+      const report = clientDiagnostics[0];
+      if (report?.mse?.hasFrame === playing && report.mediaPipeline === (playing ? 'server-fmp4' : 'image')) {
+        assert.equal(clientDiagnostics.length, 1, 'latest sample replaces earlier report from this IP');
+        assert.equal(report.peer, '127.0.0.1');
+        assert.equal(report.mediaSocketState, 1);
+        assert.ok(report.ageMs < 15000);
+        assert.equal(mapStream.webPipeline.active, playing);
+        assert.equal(mapStream.configPresent, playing);
+        assert.equal(mapStream.webPipeline.initializationPresent, playing);
+        assert.equal(mapStream.gopFrames, mapStream.webPipeline.gopSegments);
+        if (playing) {
+          assert.equal(report.mse.videoWidth, 160);
+          assert.equal(report.mse.videoHeight, 96);
+          assert.ok(report.mse.totalVideoFrames > 0);
+          assert.equal(mapStream.webPipeline.mode, 'server-fmp4');
+          assert.ok(mapStream.configMessages > 0 && mapStream.frames >= mapStream.keyframes && mapStream.keyframes > 0);
+          assert.ok(mapStream.gopFrames > 0 && mapStream.lastWireBytes > 9 && mapStream.lastSequence > 0);
+          assert.ok(mapStream.lastSourceTimestampMs > 0 && mapStream.keyframeAgeMs >= 0);
+          assert.equal(mapStream.sourceDeltaMs, 100);
+        } else {
+          assert.equal(mapStream.frames, 0);
+        }
+        return;
+      }
+      await delay(100);
+    } while (Date.now() < deadline);
+    assert.fail('expected a browser playback diagnostic in legacy status');
+  }
+
   // Each command advances the fixture clock by 100 ms. Keep a single writer
   // active across tab changes so a new viewer must bootstrap from the host.
   async function publishing(command, check) {
@@ -108,6 +171,7 @@ export async function verifyNavi(browser, base, send, clusterHud) {
       if (new URL(ws.url()).pathname.startsWith('/api/v1/navi/')) sockets.push(ws);
     });
     await streamAllowed(true);
+    await legacyReports();
     await first.goto(base + '/drive');
     await slots('1 0');
     await publishing('state', () => instruction(first).waitFor());
@@ -117,6 +181,7 @@ export async function verifyNavi(browser, base, send, clusterHud) {
       await first.locator('.drive-workspace[data-mode=split][data-orientation=vertical]').waitFor();
       const src = await playing(first);
       assert.match(src, /^blob:/);
+      await reported(true);
       await inspect(first, 'navi-portrait');
       await first.setViewportSize({ width: 1024, height: 620 });
       await first.locator('.drive-workspace[data-mode=split][data-orientation=horizontal]').waitFor();
@@ -139,6 +204,10 @@ export async function verifyNavi(browser, base, send, clusterHud) {
     await publishing('state', async () => {
       await cleared(first);
       await instruction(first).waitFor();
+      const { mapStream, mapFresh } = await status();
+      assert.equal(mapFresh, false);
+      assert.equal(mapStream.webPipeline.active, false);
+      assert.equal(mapStream.gopFrames, 0);
     });
     await publishing('live', () => playing(first));
 
@@ -171,12 +240,16 @@ export async function verifyNavi(browser, base, send, clusterHud) {
     assert.equal(await fallback.evaluate(() => !!(window.ManagedMediaSource || window.MediaSource)), false);
     await slots('1 0');
     await publish('reset');
-    await publishing('live', () => guidance(fallback));
+    await publishing('live', async () => {
+      await guidance(fallback);
+      await reported(false);
+    });
     assert.equal(await fallback.locator(video + '[src]').count(), 0);
     await inspect(fallback, 'navi-fallback');
     // Switching to the cluster releases both queues, including the image-only feed.
     clusterHud(true);
     await streamAllowed(false);
+    assert.equal((await status()).error, 'stream_disabled');
     await slots('0 0');
     await cleared(fallback);
     await fallback.close();

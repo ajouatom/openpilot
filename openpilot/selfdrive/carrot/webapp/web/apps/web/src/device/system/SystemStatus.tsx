@@ -25,9 +25,13 @@ function describe(data: SystemSnapshot, locale: Locale) {
   const seconds = runtime.uptime_seconds;
   const uptime = row('uptime_seconds', seconds == null ? null : seconds < 60
     ? t.seconds(seconds) : t.uptime(Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60));
-  const updated = new Date(Number(software.last_update) * 1000);
-  const lastUpdate = software.last_update && Number.isFinite(updated.getTime())
-    ? updated.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : software.last_update;
+  const dateTime = (timestamp: number) => {
+    const date = new Date(timestamp * 1000);
+    return Number.isFinite(date.getTime())
+      ? date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : null;
+  };
+  const lastUpdate = software.last_update && (dateTime(Number(software.last_update)) ?? software.last_update);
+  const bootTime = runtime.boot_time == null ? null : dateTime(runtime.boot_time);
   const version = row('version', software.version);
   const model = row('model', software.model);
   const summary = [{ ...version, label: t.software }, model, uptime];
@@ -46,7 +50,7 @@ function describe(data: SystemSnapshot, locale: Locale) {
       row('technology', connectivity.technology), row('connectivity.state', connectivity.state),
     ] },
     { id: 'runtime', title: t.runtime, rows: [
-      uptime, row('state', t[runtime.state]),
+      uptime, row('boot_time', bootTime), row('state', t[runtime.state]),
       row('memory_usage_percent', metric(runtime.memory_usage_percent, '%')),
       row('free_space_percent', metric(runtime.free_space_percent, '%')),
       row('cpu_temp_c', metric(runtime.cpu_temp_c, ' °C')),

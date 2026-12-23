@@ -9,6 +9,7 @@ use std::fs;
 const EV6: &str = "Kia EV6 (with HDA II) 2022-24";
 const SONATA: &str = "Hyundai Sonata 2020-23";
 const UNKNOWN: &str = "Unknown Model 2099";
+const DASHCAM: &str = "Tesla Model X (with HW4) 2024";
 
 fn patch(snapshot: &Value, name: &str) -> Request {
     let mut req = request(Method::PATCH, VEHICLE);
@@ -30,7 +31,13 @@ async fn vehicle_selection_requires_a_catalog_match_and_waits_for_the_new_finger
     let fingerprint = dir.join("CarName");
     fs::write(&selected, "MOCK").unwrap();
     fs::write(&fingerprint, "HYUNDAI_SONATA").unwrap();
-    fs::write(dir.join("SupportedCars"), format!("{UNKNOWN}\n{EV6}\n")).unwrap();
+    fs::write(dir.join("SupportedCars"), format!("{EV6}\n")).unwrap();
+    fs::write(
+        dir.join("SupportedCars_other"),
+        format!("{UNKNOWN}\n{EV6}\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("SupportedCars_tesla"), DASHCAM).unwrap();
     let app = |params| {
         router_with_services(
             access(),
@@ -51,6 +58,8 @@ async fn vehicle_selection_requires_a_catalog_match_and_waits_for_the_new_finger
     let find = |name: &str| vehicles.iter().find(|v| v["name"] == name).unwrap();
     assert_eq!(find(EV6)["platform"], "KIA_EV6");
     assert!(find(UNKNOWN)["platform"].is_null());
+    assert!(find(DASHCAM)["platform"].is_null());
+    assert_eq!(vehicles.iter().filter(|v| v["name"] == EV6).count(), 1);
     let view = send(&readonly, read(), StatusCode::OK).await;
     assert!(view["version"].is_null());
     send(
@@ -60,6 +69,7 @@ async fn vehicle_selection_requires_a_catalog_match_and_waits_for_the_new_finger
     )
     .await;
     send(&trial, patch(&initial, UNKNOWN), StatusCode::BAD_REQUEST).await;
+    send(&trial, patch(&initial, DASHCAM), StatusCode::BAD_REQUEST).await;
     assert_eq!(fs::read(&selected).unwrap(), b"MOCK");
 
     let saved = send(&trial, patch(&initial, EV6), StatusCode::OK).await;

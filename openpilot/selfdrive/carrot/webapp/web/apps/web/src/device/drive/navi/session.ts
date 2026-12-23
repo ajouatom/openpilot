@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
+import { reportPlayback } from './diagnostic';
 import { createNaviMedia, supportsMap } from './media';
 
 type Status = 'waiting' | 'connecting' | 'live' | 'replaced' | 'failed';
@@ -18,7 +19,7 @@ const identifier = () => crypto.getRandomValues(new Uint32Array(4)).join('-');
 
 // Keep a single viewer for both slots and both orientations. Only a new
 // foreground entry or a user's explicit action can take another viewer's place.
-export function createNavi(visible: () => boolean) {
+export function createNavi(visible: () => boolean, canReport: () => boolean) {
   const [status, setStatus] = createSignal<Status>('waiting');
   const [guidance, setGuidance] = createSignal<Guidance>();
   const [playing, setPlaying] = createSignal(false);
@@ -32,6 +33,7 @@ export function createNavi(visible: () => boolean) {
   let expiry: number | undefined;
   let retry: number | undefined;
   let mediaRetry: number | undefined;
+  let stopReports: (() => void) | undefined;
   let viewer = '';
   let failures = 0;
   let mediaFailures = 0;
@@ -58,6 +60,8 @@ export function createNavi(visible: () => boolean) {
   }
 
   function releaseMedia() {
+    stopReports?.();
+    stopReports = undefined;
     clearTimeout(mediaRetry);
     media?.close();
     media = undefined;
@@ -128,7 +132,14 @@ export function createNavi(visible: () => boolean) {
       clearTimeout(expiry);
       expiry = window.setTimeout(() => clear('waiting'), remaining);
       setGuidance(next);
-      if (changed) mediaStream();
+      if (changed) {
+        mediaStream();
+        if (canReport()) {
+          stopReports = reportPlayback(video, () => ({
+            map: map(), playing: playing(), socket: media?.readyState ?? -1, retries: mediaFailures,
+          }));
+        }
+      }
       setStatus('live');
     };
     ws.onclose = event => {

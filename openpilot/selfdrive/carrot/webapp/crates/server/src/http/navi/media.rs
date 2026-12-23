@@ -2,6 +2,7 @@ use super::{
     NaviHub,
     fmp4::Muxer,
     session::{Demand, FRESH},
+    status::MapStream,
 };
 use axum::extract::ws::Message;
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ pub(super) struct Pipeline {
     config: Option<(Vec<u8>, u16, u16)>,
     mux: Muxer,
     last: Option<Instant>,
+    stream: MapStream,
 }
 
 impl Pipeline {
@@ -47,11 +49,13 @@ impl Pipeline {
             self.last = None;
             self.viewer = Some(serial);
             self.resume();
+            self.stream = MapStream::default();
+            hub.map_stream(serial, self.stream);
         }
         let clear = meta["present"] == false || meta["messageType"] == 4;
         if meta["kind"] == "image" {
             if clear || meta["messageType"] == 1 {
-                hub.media(serial, wire(&meta, if clear { &[] } else { payload }), None);
+                hub.media(serial, wire(&meta, if clear { &[] } else { payload }));
             }
             return;
         }
@@ -59,14 +63,18 @@ impl Pipeline {
             return;
         }
         self.last = Some(Instant::now());
-        meta["type"] = json!("carrotNaviFmp4");
-        meta["kind"] = json!("fmp4");
         if clear {
             self.config = None;
             self.resume();
+            self.stream.segments = 0;
+            self.stream.last = None;
+            self.stream.error = "";
+            hub.map_stream(serial, self.stream);
+            meta["type"] = json!("carrotNaviFmp4");
+            meta["kind"] = json!("fmp4");
             meta["messageType"] = json!(4);
             meta["present"] = json!(false);
-            hub.media(serial, wire(&meta, &[]), Some(false));
+            hub.media(serial, wire(&meta, &[]));
             return;
         }
         if meta["messageType"] == 2 {
@@ -77,21 +85,37 @@ impl Pipeline {
                     .unwrap_or_default()
             };
             let (width, height) = (dimension("width"), dimension("height"));
-            self.config = self
-                .mux
-                .configure(payload, width, height)
-                .ok()
-                .map(|_| (payload.to_vec(), width, height));
+            self.stream.configs += 1;
+            let result = self.mux.configure(payload, width, height);
+            self.stream.error = result.err().unwrap_or_default();
+            self.config = result.ok().map(|_| (payload.to_vec(), width, height));
+            if !self.mux.initialized() {
+                self.stream.segments = 0;
+                self.stream.last = None;
+            }
+            hub.map_stream(serial, self.stream);
             return;
         }
-        if meta["messageType"] != 3 || self.config.is_none() {
+        if meta["messageType"] != 3 {
             return;
         }
         let ms = meta["sourceTimestampMillis"].as_u64().unwrap_or_default();
         let key = meta["flags"].as_u64().unwrap_or_default() & 1 != 0;
-        let Ok(Some(segment)) = self.mux.push(payload, ms, key) else {
-            return;
+        self.stream.observe(&meta, payload.len(), ms, key);
+        let segment = match self.mux.push(payload, ms, key) {
+            Ok(Some(segment)) => segment,
+            result => {
+                if let Err(error) = result {
+                    self.stream.error = error;
+                    self.stream.segments = 0;
+                    self.stream.last = None;
+                }
+                hub.map_stream(serial, self.stream);
+                return;
+            }
         };
+        meta["type"] = json!("carrotNaviFmp4");
+        meta["kind"] = json!("fmp4");
         if let Some(init) = segment.init {
             let mut header = meta.clone();
             header["messageType"] = json!(2);
@@ -103,13 +127,21 @@ impl Pipeline {
                 header["width"] = json!(w);
                 header["height"] = json!(h);
             }
-            hub.media(serial, wire(&header, &init), None);
+            hub.media(serial, wire(&header, &init));
         }
         meta["durationMs"] = json!(segment.duration_ms);
         meta["frameCount"] = json!(1);
         meta["flags"] = json!(u8::from(segment.keyframe));
         meta["keyframeCount"] = meta["flags"].clone();
-        hub.media(serial, wire(&meta, &segment.data), Some(true));
+        self.stream.segments = if segment.keyframe {
+            1
+        } else {
+            self.stream.segments + 1
+        };
+        self.stream.last = Some(Instant::now());
+        self.stream.error = "";
+        hub.map_stream(serial, self.stream);
+        hub.media(serial, wire(&meta, &segment.data));
     }
 }
 

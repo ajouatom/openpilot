@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { apiJson, supportsFeature, updateSetting, type Capabilities, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { importLegacyUnits } from './importUnits';
 import { createProfileTools } from './profiles';
 import { createSettingsTools, validFavorites } from './tools';
 import type { SaveSetting, SaveUnit } from './SettingEditor';
@@ -60,6 +61,9 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     if (!supportsFeature(capabilities(), 'update_setting_unit')) {
       delete data.unit_indices;
       delete data.unit_cycle;
+    } else if (!snapshot() && supportsFeature(capabilities(), 'import_setting_units')) {
+      await importLegacyUnits(data, signal);
+      signal.throwIfAborted();
     }
     if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
     setSnapshot(data);

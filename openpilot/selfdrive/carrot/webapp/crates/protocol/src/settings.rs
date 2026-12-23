@@ -128,6 +128,14 @@ pub struct SavedSettingUnit {
     pub index: u8,
 }
 
+/// A one-time browser import. The device always wins on existing keys.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingUnitImport {
+    pub units: BTreeMap<String, u8>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SettingText {

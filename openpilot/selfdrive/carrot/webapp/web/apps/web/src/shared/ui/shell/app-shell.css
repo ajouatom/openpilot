@@ -128,6 +128,7 @@
     color: var(--cw-fg-on-danger);
     border-radius: var(--cw-radius-md);
     font-size: var(--cw-text-size-2xs);
+    font-variant-numeric: tabular-nums;
     font-weight: var(--cw-text-weight-bold);
     letter-spacing: var(--cw-text-tracking-wide);
     line-height: var(--cw-text-leading-snug);

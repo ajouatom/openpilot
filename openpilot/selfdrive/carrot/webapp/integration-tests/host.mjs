@@ -185,6 +185,7 @@ async function limited(mode) {
       ['update_preferences', 'PATCH', 'web-settings', { web_language: 'en' }],
       ['save_settings_baseline', 'POST', 'settings/baseline', { expected_revision: audit.revision }],
       ['set_setting_favorite', 'PATCH', 'settings/favorites', { name: brightness, favorite: true }],
+      ['import_setting_units', 'POST', 'settings/unit/import', { units: { PathOffset: 1 } }],
       ['update_setting_unit', 'PATCH', 'settings/unit', { name: 'PathOffset', index: 1, expected_index: 0 }],
       ['manage_setting_profile', 'POST', 'settings/profiles', { expected_revision: profiles.revision, action: 'create', name: 'Test' }],
       ['apply_setting_profile', 'POST', 'settings/profiles/apply', { expected_revision: profiles.revision, id: '__default', keys: [brightness] }],

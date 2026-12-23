@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { deviceApps, inspectOutput } from './outputs.mjs';
 import { checkNavigation } from './navigation-browser.mjs';
-import { settingsTrial, checkSettingEditors } from './settings-browser.mjs';
+import { settingsTrial, checkSettingEditors, checkSettingsJson } from './settings-browser.mjs';
 import { checkSettingRows } from './settings-rows-browser.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
@@ -110,7 +110,7 @@ try {
         if (pathname.startsWith('/api/v1/device/')) return stock.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/popular')) return popular.respond(route, pathname);
         if (pathname.startsWith('/api/v1/settings/profiles')) return profiles.respond(route, pathname);
-        if (pathname === '/api/v1/settings/value' || pathname === '/api/v1/settings/unit') return settings.respond(route, pathname);
+        if (pathname === '/api/v1/settings/value' || pathname === '/api/v1/settings/unit' || pathname === '/api/v1/settings/unit/import') return settings.respond(route, pathname);
         if (pathname === '/api/v1/settings/audit' && request.method() === 'GET') return route.fulfill({ json: audit });
         if (pathname === '/api/v1/settings/baseline' && request.method() === 'POST') {
           assert.deepEqual(request.postDataJSON(), { expected_revision: audit.revision });
@@ -395,13 +395,14 @@ try {
       await saveReference.click();
     }
     await dialog.getByText(labels.same).waitFor();
+    await checkSettingsJson(page, base, labels, checkAccessibility);
     await page.keyboard.press('Escape');
     await page.waitForURL(base + '/settings');
     await page.locator('main .cw-page-head button:focus').waitFor();
     audit.history.push({ name: brightness.name, next: 37, prev: 42, source: 'web_ui', ts: 1700000001 });
     await openAudit.click();
     await dialog.getByText(labels.same).waitFor();
-    await dialog.locator('summary').click();
+    await dialog.locator('summary').filter({ hasText: labels.history }).click();
     await checkAccessibility();
     await dialog.locator('li a').first().click();
     await checkPage('main .cw-number-field');

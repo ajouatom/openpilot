@@ -5,10 +5,12 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { DisclosureRow } from '@/shared/ui/disclosure-row';
 import { copy } from './labels';
 import { catalogLinks, itemTitle, settingValue } from './queries';
+import { SettingsJson } from './SettingsJson';
 import type { SettingsTools } from './tools';
 
 export function AuditDialog(props: {
   snapshot: SettingsSnapshot; locale: Locale; tools: SettingsTools; onClose: () => void;
+  catalog: (signal: AbortSignal) => Promise<SettingsSnapshot>;
 }) {
   const t = () => copy[props.locale];
   const links = createMemo(() => catalogLinks(props.snapshot));
@@ -92,6 +94,7 @@ export function AuditDialog(props: {
           </Show>
         </>
       }</Show>
+      <SettingsJson locale={props.locale} catalog={props.catalog} busy={props.tools.busy()} />
     </Dialog>
   );
 }

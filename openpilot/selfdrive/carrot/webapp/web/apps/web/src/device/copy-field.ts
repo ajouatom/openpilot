@@ -1,6 +1,6 @@
 // HTTP LAN pages cannot rely on the Async Clipboard API. Keep the value
 // selected for the browser's own Copy action when automatic copying fails.
-export function copyField(input: HTMLInputElement, value: string): boolean {
+export function copyField(input: HTMLInputElement | HTMLTextAreaElement, value: string): boolean {
   const previous = document.activeElement;
   input.value = value;
   input.focus();

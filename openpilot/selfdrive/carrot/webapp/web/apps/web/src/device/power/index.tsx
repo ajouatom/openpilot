@@ -1,4 +1,4 @@
-import { createUniqueId, For, Show } from 'solid-js';
+import { createUniqueId, For, onSettled, Show } from 'solid-js';
 import type { Capabilities, PowerAction, PowerPreview, PowerReceipt } from '@carrot/protocol';
 import { Button, Dialog } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
@@ -32,15 +32,11 @@ function Counts(props: { data: PowerPreview | PowerReceipt; t: Labels; locale: L
   );
 }
 
-function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
+function createPowerControls(props: Props & { disabled?: boolean }) {
   const t = () => labels[props.locale];
   const source = createPowerSource(() => props.features);
   const disabled = () => !source.supported() || props.disabled || source.outcome()?.state === 'pending';
   const description = createUniqueId();
-  const resultGroup = () => {
-    const action = source.outcome()?.action;
-    return action && (props.groups.find(group => group.actions.includes(action)) ?? props.groups[0]);
-  };
   let result: HTMLDivElement | undefined;
 
   function confirm() {
@@ -53,6 +49,52 @@ function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
     });
   }
 
+  const Result = () => (
+    <Show when={source.outcome()}>{outcome =>
+      <div ref={result} role="status" class="app-prefs-group" tabindex={-1} data-power-state={outcome().state}>
+        <p><strong>{t().actions[outcome().action][0]}</strong> · {t()[outcome().state]}</p>
+        <Show when={outcome().receipt}>{data => <>
+          <Show when={outcome().state === 'incomplete' && data().requested}><p>{t().requested}</p></Show>
+          <Counts data={data()} t={t()} locale={props.locale} />
+        </>}</Show>
+      </div>
+    }</Show>
+  );
+  const Confirmation = () => (
+    <Show keyed when={source.action()}>{action =>
+      <Dialog open title={t().actions[action][0]} describedBy={description} closeLabel={t().close}
+        onClose={source.cancel} footer={<>
+          <Button onClick={source.cancel}>{t().cancel}</Button>
+          <Show when={source.preview()?.count}>
+            <Button variant="danger" disabled={disabled()} onClick={confirm}>{t().actions[action][1]}</Button>
+          </Show>
+        </>}>
+        <div class="app-prefs-group" id={description}>
+          <p>{t().actions[action][2]}</p>
+          <Show when={!countsItems(action)}><p>{t().disconnect}</p></Show>
+          <Show when={countsItems(action) || action === 'reset_calibration' || action === 'reset_camera_calibration'}><strong>{t().irreversible}</strong></Show>
+          <div role="status" class="app-prefs-group">
+            <Show when={source.preview()} fallback={
+              <p data-power-state={source.error() ?? 'checking'}>{t()[source.error() ?? 'checking']}</p>
+            }>{data => <>
+              <Counts data={data()} t={t()} locale={props.locale} />
+              <Show when={!data().count}><p data-power-state="empty">{t().empty}</p></Show>
+            </>}</Show>
+          </div>
+        </div>
+      </Dialog>
+    }</Show>
+  );
+  return { source, disabled, Result, Confirmation };
+}
+
+function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
+  const t = () => labels[props.locale];
+  const { source, disabled, Result, Confirmation } = createPowerControls(props);
+  const resultGroup = () => {
+    const action = source.outcome()?.action;
+    return action && (props.groups.find(group => group.actions.includes(action)) ?? props.groups[0]);
+  };
   return (
     <div class="app-prefs-sheet">
       <Show when={props.features && !source.supported()}>
@@ -78,43 +120,22 @@ function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
                 );
               }}</For>
             </ul>
-            <Show when={resultGroup() === group && source.outcome()}>{outcome =>
-              <div ref={result} role="status" class="app-prefs-group" tabindex={-1} data-power-state={outcome().state}>
-                <p><strong>{t().actions[outcome().action][0]}</strong> · {t()[outcome().state]}</p>
-                <Show when={outcome().receipt}>{data => <>
-                  <Show when={outcome().state === 'incomplete' && data().requested}><p>{t().requested}</p></Show>
-                  <Counts data={data()} t={t()} locale={props.locale} />
-                </>}</Show>
-              </div>
-            }</Show>
+            <Show when={resultGroup() === group}><Result /></Show>
           </section>
         );
       }}</For>
-      <Show keyed when={source.action()}>{action =>
-        <Dialog open title={t().actions[action][0]} describedBy={description} closeLabel={t().close}
-          onClose={source.cancel} footer={<>
-            <Button onClick={source.cancel}>{t().cancel}</Button>
-            <Show when={source.preview()?.count}>
-              <Button variant="danger" disabled={disabled()} onClick={confirm}>{t().actions[action][1]}</Button>
-            </Show>
-          </>}>
-          <div class="app-prefs-group" id={description}>
-            <p>{t().actions[action][2]}</p>
-            <Show when={!countsItems(action)}><p>{t().disconnect}</p></Show>
-            <Show when={countsItems(action) || action === 'reset_calibration' || action === 'reset_camera_calibration'}><strong>{t().irreversible}</strong></Show>
-            <div role="status" class="app-prefs-group">
-              <Show when={source.preview()} fallback={
-                <p data-power-state={source.error() ?? 'checking'}>{t()[source.error() ?? 'checking']}</p>
-              }>{data => <>
-                <Counts data={data()} t={t()} locale={props.locale} />
-                <Show when={!data().count}><p data-power-state="empty">{t().empty}</p></Show>
-              </>}</Show>
-            </div>
-          </div>
-        </Dialog>
-      }</Show>
+      <Confirmation />
     </div>
   );
+}
+
+export function VehicleReboot(props: Props) {
+  const { source, Result, Confirmation } = createPowerControls(props);
+  onSettled(() => { void source.ask('reboot'); });
+  return <>
+    <Show when={source.outcome()?.action === 'reboot'}><Result /></Show>
+    <Confirmation />
+  </>;
 }
 
 export function PowerView(props: Props) {

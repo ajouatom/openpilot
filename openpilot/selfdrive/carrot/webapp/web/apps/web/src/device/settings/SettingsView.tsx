@@ -18,6 +18,7 @@ import type { SettingsTools } from './tools';
 
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting; saveUnit: SaveUnit;
+  catalog: (signal: AbortSignal) => Promise<SettingsSnapshot>;
   restore?: Restoration;
   origin?: { href: string; title: string };
   features?: Capabilities; profiles: ProfileTools; tools: SettingsTools; navigate: (href: string) => void; closePanel: () => void;
@@ -118,7 +119,7 @@ export function SettingsView(props: {
         <ProfilesDialog tools={props.profiles} locale={props.locale} snapshot={props.snapshot} onClose={props.closePanel} />
       </Show>
       <Show when={audit() && props.tools.enabled()}>
-        <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} onClose={props.closePanel} />
+        <AuditDialog snapshot={props.snapshot} locale={props.locale} tools={props.tools} catalog={props.catalog} onClose={props.closePanel} />
       </Show>
       <Show when={(profiles() && !props.profiles.enabled()) || (audit() && !props.tools.enabled())}>
         <Dialog open backBehavior="route" title={profiles() ? t().profile : t().audit} closeLabel={t().close} onClose={props.closePanel}>

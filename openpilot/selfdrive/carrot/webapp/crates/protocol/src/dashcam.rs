@@ -119,6 +119,9 @@ pub struct ScreenRecording {
     pub size: u64,
     /// The writer is active or hasn't finished the movie yet.
     pub active: bool,
+    /// Device time since file creation. Only present for a recently writing recorder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
 }

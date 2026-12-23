@@ -82,6 +82,18 @@ impl SystemFiles {
         Ok(seconds.as_secs())
     }
 
+    pub fn boot_time(&self) -> Result<u64, ReadError> {
+        let data = Directory::open(&self.root.join("proc"))?.read("stat", 64 * 1024)?;
+        std::str::from_utf8(&data)
+            .map_err(|_| ReadError::Malformed)?
+            .lines()
+            .find_map(|line| line.strip_prefix("btime "))
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            // Unix seconds through year 9999. Never display an unset clock as 1970.
+            .filter(|ts| (1..=253_402_300_799).contains(ts))
+            .ok_or(ReadError::Malformed)
+    }
+
     pub fn boot_id(root: &Path) -> Result<String, ReadError> {
         let mut dir = Directory::open(root)?;
         for child in ["proc", "sys", "kernel", "random"] {

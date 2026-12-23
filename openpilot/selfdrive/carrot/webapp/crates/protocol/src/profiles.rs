@@ -19,8 +19,23 @@ pub struct ProfileInfo {
     pub id: String,
     pub name: String,
     pub updated_at: String,
+    /// Captured when the profile was created. Omitted if no version was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<ProfileGit>,
     /// True for matching values, not evidence that an apply action ran.
     pub matches: bool,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProfileGit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// Canonical HTTPS GitHub repository URL without credentials or query parameters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
 }
 
 #[derive(Serialize)]

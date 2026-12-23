@@ -50,7 +50,7 @@ export function DriveView(props: {
       || (view.mode !== 'area_1' && view.area2 === content);
   }
   const road = createRoad(props.stream, () => canWatch() && shows('vision'));
-  const navi = createNavi(() => canNavigate() && shows('navigation'));
+  const navi = createNavi(() => canNavigate() && shows('navigation'), () => supportsFeature(props.features, 'navi_diagnostic'));
   const canDiagnose = () => supportsFeature(props.features, 'read_camera_status');
   const [panel, setPanel] = createSignal<'layout' | 'sound' | 'destination' | 'camera'>();
   const close = () => setPanel(undefined);

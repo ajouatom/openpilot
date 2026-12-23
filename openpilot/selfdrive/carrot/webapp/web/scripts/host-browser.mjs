@@ -89,6 +89,9 @@ async function backup(page, api) {
     assert.equal((await api('settings/snapshot')).values[name], value);
   }
   await restore(42);
+  const fresh = await download(field('file'));
+  assert.equal(fresh.name, json.name);
+  assert.equal(JSON.parse(fresh.buffer)[name], '42');
   await field('previous').locator('button').click();
   await field('change').waitFor();
   assert.deepEqual(await field('change').locator('td').allInnerTexts(), ['42', '37']);
