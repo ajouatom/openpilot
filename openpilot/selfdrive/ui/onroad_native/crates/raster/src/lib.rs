@@ -4,6 +4,7 @@
 //! [`gles`]는 GPU 로, [`cpu`]는 메모리에 같은 셈으로 칠한다.
 
 mod atlas;
+mod batch;
 pub mod cpu;
 mod distance;
 pub mod gles;

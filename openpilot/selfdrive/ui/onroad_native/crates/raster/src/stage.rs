@@ -1,54 +1,21 @@
 //! 화면 목록을 바로 칠할 수 있는 순서로 바꾼다. 처음 보는 글자와 그림은 여기서 굽는다.
 
 use core::hash::{Hash, Hasher};
-use core::ops::Range;
 use std::collections::hash_map::DefaultHasher;
 
-use bytemuck::{Pod, Zeroable};
 use scene::{
     Fonts, IconItem, ImageItem, Item, PathOp, Point, Rect, Rgba, Scene, ShapeStyle, TextItem, Under,
 };
 
 use crate::atlas::{Atlas, Full, Slot};
+use crate::batch::{Batch, Instance, Paint, Step, kind};
 use crate::image::Assets;
-use crate::math::boldness;
-use crate::sprite::{Baker, Sprite};
+use crate::math::{boldness, glow_reach, soft_reach};
+use crate::sprite::{Baker, INSIDE, Sprite};
 use crate::thin::ThinMap;
 
-/// 네모 하나를 어떻게 칠할지. 숫자는 셰이더와 같다.
-pub(crate) mod kind {
-    pub const FILL: f32 = 0.0;
-    pub const STROKE: f32 = 1.0;
-    pub const SOFT: f32 = 2.0;
-    pub const GLOW: f32 = 3.0;
-    pub const COVER: f32 = 4.0;
-    pub const UNDER: f32 = 5.0;
-    pub const PICTURE: f32 = 6.0;
-    pub const TINT: f32 = 7.0;
-}
-
-/// 화면에 놓을 네모 하나.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-#[repr(C)]
-pub(crate) struct Instance {
-    /// 칠할 범위 x, y, w, h
-    pub rect: [f32; 4],
-    /// 모은 그림에서의 자리 x, y, w, h. 도형이면 모서리 반지름, 선 폭 또는 흐림, 가장자리 여유
-    pub source: [f32; 4],
-    /// 투명도를 곱하지 않은 색
-    pub color: [f32; 4],
-    /// 외곽선 두께, 외곽선 진하기, 그림자 진하기, 그림자 흐림
-    pub under: [f32; 4],
-    /// 종류, 돌린 각도 또는 거리 한계, 그림자 옮김 x, y
-    pub extra: [f32; 4],
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Step {
-    Mesh { indices: Range<u32>, thin: f32, hollow: bool },
-    Instances(Range<u32>),
-    Clip(Option<Rect>),
-}
+/// 8비트 화면에서 한 단계의 절반. 이보다 옅은 것은 칠해도 화면이 바뀌지 않는다.
+const UNSEEN: f32 = 0.5 / 255.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SpriteKey {
@@ -71,6 +38,7 @@ pub struct Stage {
     pub(crate) sprites: Atlas<SpriteKey, [u8; 2]>,
     pub(crate) pictures: Atlas<PictureKey, [u8; 4]>,
     pub(crate) thin: ThinMap,
+    batch: Batch,
     pub(crate) instances: Vec<Instance>,
     pub(crate) steps: Vec<Step>,
     missing: usize,
@@ -78,7 +46,7 @@ pub struct Stage {
 
 /// 큰 화면은 232px 숫자까지 담아야 하고 작은 화면은 100px 이 가장 크다. 한 화면의 글자가 모두 들어가야 한다.
 fn atlas_size(scene_width: f32) -> (u32, u32) {
-    if scene_width > 1000.0 { (2048, 2048) } else { (1024, 512) }
+    if scene_width > 1000.0 { (2048, 1536) } else { (1024, 512) }
 }
 
 impl Stage {
@@ -91,6 +59,7 @@ impl Stage {
             sprites: Atlas::new(w, h),
             pictures: Atlas::new(512, 512),
             thin: ThinMap::default(),
+            batch: Batch::default(),
             instances: Vec::new(),
             steps: Vec::new(),
             missing: 0,
@@ -116,11 +85,14 @@ impl Stage {
 
     /// 자리가 없는 것은 세어 두고 건너뛴다. 하나 때문에 나머지까지 빠지면 안 된다.
     fn arrange(&mut self, scene: &Scene, fonts: &Fonts) {
+        self.batch.clear();
         self.instances.clear();
         self.steps.clear();
         self.missing = 0;
         for item in &scene.items {
-            let first = self.instances.len() as u32;
+            if matches!(item, Item::Mesh(_) | Item::Clip(_)) {
+                self.batch.finish(&mut self.instances, &mut self.steps);
+            }
             let placed = match item {
                 Item::Mesh(mesh) => {
                     self.steps.push(Step::Mesh {
@@ -149,17 +121,8 @@ impl Stage {
                 Item::Image(image) => self.image(image),
             };
             self.missing += usize::from(placed.is_err());
-            self.add_step(first);
         }
-    }
-
-    fn add_step(&mut self, first: u32) {
-        let end = self.instances.len() as u32;
-        match self.steps.last_mut() {
-            Some(Step::Instances(range)) if range.end == first => range.end = end,
-            _ if end > first => self.steps.push(Step::Instances(first..end)),
-            _ => {}
-        }
+        self.batch.finish(&mut self.instances, &mut self.steps);
     }
 
     fn shape(&mut self, shape: &scene::ShapeItem) {
@@ -168,23 +131,34 @@ impl Stage {
             ShapeStyle::Stroke { width } => (kind::STROKE, width, width / 2.0 + 1.0),
             ShapeStyle::Soft { sigma } => (kind::SOFT, sigma, sigma * 3.0),
         };
-        self.instances.push(Instance {
-            rect: array(shape.rect.grown(reach)),
-            source: [shape.radius, amount, reach, 0.0],
-            color: color(shape.color),
-            extra: [kind, 0.0, 0.0, 0.0],
-            ..Instance::default()
-        });
+        let area = shape.rect.grown(reach);
+        self.batch.begin(Paint::Shape);
+        self.batch.push(
+            area,
+            Instance {
+                rect: array(area),
+                color: color(shape.color),
+                source: [shape.radius, amount, reach, 0.0],
+                extra: [kind, 0.0, 0.0, 0.0],
+                ..Instance::default()
+            },
+        );
     }
 
     fn glow(&mut self, glow: &scene::Glow) {
-        let (rx, ry) = (glow.radius_x, glow.radius_y);
-        self.instances.push(Instance {
-            rect: [glow.center.x - rx, glow.center.y - ry, rx * 2.0, ry * 2.0],
-            color: color(glow.color),
-            extra: [kind::GLOW, 0.0, 0.0, 0.0],
-            ..Instance::default()
-        });
+        let reach = glow_reach(UNSEEN / glow.color.a);
+        let (rx, ry) = (glow.radius_x * reach, glow.radius_y * reach);
+        let area = Rect::new(glow.center.x - rx, glow.center.y - ry, rx * 2.0, ry * 2.0);
+        self.batch.begin(Paint::Glow);
+        self.batch.push(
+            area,
+            Instance {
+                rect: array(area),
+                color: color(glow.color),
+                source: [glow.radius_x, glow.radius_y, 0.0, 0.0],
+                ..Instance::default()
+            },
+        );
     }
 
     fn text(&mut self, text: &TextItem, scene: &Scene, fonts: &Fonts) -> Result<(), Full> {
@@ -192,7 +166,8 @@ impl Stage {
         let glyphs = &scene.glyphs[text.glyphs.start as usize..text.glyphs.end as usize];
         // 옆 글자의 외곽선이 앞 글자를 덮지 않게 외곽선을 모두 깐 뒤 글자를 올린다.
         let cover = Layer::Cover { boldness: boldness(text.color) };
-        for layer in text.under.map(Layer::Under).into_iter().chain([cover]) {
+        for layer in text.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
+            self.batch.begin(layer.paint());
             for glyph in glyphs {
                 let key = SpriteKey::Glyph {
                     face: glyph.font,
@@ -224,10 +199,11 @@ impl Stage {
             Some(slot) => slot,
             None => insert(&mut self.sprites, key, self.baker.icon(parts, &scene.icon_ops, spread.into()))?,
         };
-        if let Some(under) = icon.under {
-            self.sprite(slot, icon.origin, icon.color, Layer::Under(under));
+        let cover = Layer::Cover { boldness: 0.0 };
+        for layer in icon.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
+            self.batch.begin(layer.paint());
+            self.sprite(slot, icon.origin, icon.color, layer);
         }
-        self.sprite(slot, icon.origin, icon.color, Layer::Cover { boldness: 0.0 });
         Ok(())
     }
 
@@ -236,24 +212,43 @@ impl Stage {
         if slot.width == 0 {
             return;
         }
-        let rect = [
-            origin.x.round() + slot.left as f32,
-            origin.y.round() + slot.top as f32,
-            slot.width as f32,
-            slot.height as f32,
-        ];
-        let base = Instance { rect, source: source(slot), ..Instance::default() };
-        self.instances.push(match layer {
-            Layer::Cover { boldness } => {
-                Instance { color: color(tint), extra: [kind::COVER, slot.spread, boldness, 0.0], ..base }
-            }
-            Layer::Under(u) => Instance {
-                color: color(u.color),
-                under: [u.outline, u.outline_alpha, u.shadow_alpha, u.shadow_sigma],
-                extra: [kind::UNDER, slot.spread, u.shadow_shift.x.round(), u.shadow_shift.y.round()],
-                ..base
+        let pad = slot.spread;
+        // 판에는 외곽선과 그림자가 닿을 만큼 여유를 두고 굽는다. 칠하지 않는 여유는 네모에서 뺀다.
+        let [left, top, right, bottom] = match layer {
+            Layer::Cover { .. } => [pad; 4],
+            Layer::Under { reach, .. } => reach.map(|reach| (pad - reach).max(0.0)),
+        };
+        let area = Rect::new(
+            origin.x.round() + slot.left as f32 + left,
+            origin.y.round() + slot.top as f32 + top,
+            slot.width as f32 - left - right,
+            slot.height as f32 - top - bottom,
+        );
+        let (x, y) = (slot.x as f32, slot.y as f32);
+        let (at_x, at_y) = (x + left, y + top);
+        let instance = match layer {
+            Layer::Cover { boldness } => Instance {
+                rect: array(area),
+                color: color(tint),
+                source: [at_x, at_y, 0.0, 0.0],
+                extra: [boldness, 0.0, 0.0, 0.0],
+                ..Instance::default()
             },
-        });
+            Layer::Under { style: u, .. } => {
+                let (dx, dy) = (u.shadow_shift.x, u.shadow_shift.y);
+                // 그림자는 옮긴 쪽의 반대편에서만 그림 밖을 읽는다.
+                let end =
+                    |from: f32, size: u32, shift: f32| from + if shift < 0.0 { size as f32 } else { 0.0 };
+                Instance {
+                    rect: array(area),
+                    color: color(u.color),
+                    source: [at_x, at_y, end(x, slot.width, dx), end(y, slot.height, dy)],
+                    under: [u.outline, u.outline_alpha, u.shadow_alpha, u.shadow_sigma],
+                    extra: [slot.spread, dx, dy, 0.0],
+                }
+            }
+        };
+        self.batch.push(area, instance);
     }
 
     fn image(&mut self, item: &ImageItem) -> Result<(), Full> {
@@ -268,6 +263,7 @@ impl Stage {
                 }
             };
             let tint = item.tint.unwrap_or_default().faded(item.alpha);
+            self.batch.begin(Paint::Cover);
             self.sprite(slot, item.center, tint, Layer::Cover { boldness: 0.0 });
             return Ok(());
         }
@@ -287,21 +283,61 @@ impl Stage {
         // 돌리지 않는 그림은 격자에 맞춰 흐려지지 않게 한다.
         let corner =
             if item.rotation == 0.0 { Point::new(corner.x.round(), corner.y.round()) } else { corner };
-        self.instances.push(Instance {
-            rect: [corner.x, corner.y, w, h],
-            source: source(slot),
-            color: color(item.tint.unwrap_or(Rgba::hex(0xffffff)).faded(item.alpha)),
-            extra: [if item.tint.is_some() { kind::TINT } else { kind::PICTURE }, item.rotation, 0.0, 0.0],
-            ..Instance::default()
-        });
+        let rect = Rect::new(corner.x, corner.y, w, h);
+        // 돌린 그림은 어느 쪽으로든 대각선 안에 있다.
+        let reach = w.hypot(h) / 2.0;
+        let turned = Rect::new(item.center.x - reach, item.center.y - reach, reach * 2.0, reach * 2.0);
+        let area = if item.rotation == 0.0 { rect } else { turned };
+        self.batch.begin(Paint::Picture);
+        self.batch.push(
+            area,
+            Instance {
+                rect: array(rect),
+                color: color(item.tint.unwrap_or(Rgba::hex(0xffffff)).faded(item.alpha)),
+                source: [slot.x as f32, slot.y as f32, slot.width as f32, slot.height as f32],
+                extra: [
+                    if item.tint.is_some() { kind::TINT } else { kind::PICTURE },
+                    item.rotation,
+                    0.0,
+                    0.0,
+                ],
+                ..Instance::default()
+            },
+        );
         Ok(())
     }
 }
 
 #[derive(Clone, Copy)]
 enum Layer {
-    Under(Under),
-    Cover { boldness: f32 },
+    /// 그림자를 옮기는 거리는 정수 px 이고, `reach`는 그림의 왼쪽, 위, 오른쪽, 아래로 보이는 데까지의 px 이다
+    Under {
+        style: Under,
+        reach: [f32; 4],
+    },
+    Cover {
+        boldness: f32,
+    },
+}
+
+impl Layer {
+    fn under(style: Under, spread: u8) -> Self {
+        // 거리는 8비트로 담겨 이만큼 틀릴 수 있다.
+        let slack = (f32::from(spread) + INSIDE) / 510.0;
+        let outline = style.outline + slack;
+        let faint = UNSEEN / (style.shadow_alpha * style.color.a);
+        let shadow = outline - 0.5 + style.shadow_sigma * soft_reach(faint);
+        let (dx, dy) = (style.shadow_shift.x.round(), style.shadow_shift.y.round());
+        let style = Under { shadow_shift: Point::new(dx, dy), ..style };
+        Self::Under { style, reach: [-dx, -dy, dx, dy].map(|shift| outline.max(shadow + shift).ceil()) }
+    }
+
+    fn paint(&self) -> Paint {
+        match self {
+            Self::Under { .. } => Paint::Under,
+            Self::Cover { .. } => Paint::Cover,
+        }
+    }
 }
 
 fn insert(atlas: &mut Atlas<SpriteKey, [u8; 2]>, key: SpriteKey, sprite: Sprite) -> Result<Slot, Full> {
@@ -316,12 +352,17 @@ fn insert(atlas: &mut Atlas<SpriteKey, [u8; 2]>, key: SpriteKey, sprite: Sprite)
     atlas.insert(key, slot, sprite.texels)
 }
 
+/// 4 의 배수이고 [`Baker`]가 두를 수 있는 여유를 넘지 않는다.
+const MOST_SPREAD: f32 = 28.0;
+const _: () = assert!(MOST_SPREAD <= crate::distance::FARTHEST);
+
 /// 외곽선과 그림자가 닿는 가장 먼 px. 조금 바뀔 때마다 다시 굽지 않게 넉넉히 올린다.
 fn spread_for(under: Option<Under>) -> u8 {
     let Some(u) = under else { return 0 };
     let shadow = u.shadow_shift.x.abs().max(u.shadow_shift.y.abs()) + u.shadow_sigma * 2.5;
     let reach = u.outline + shadow.max(1.0);
-    ((reach / 4.0).ceil() * 4.0).min(60.0) as u8
+    debug_assert!(reach <= MOST_SPREAD, "그림자가 {reach}px 까지 닿아 잘린다");
+    ((reach / 4.0).ceil() * 4.0).min(MOST_SPREAD) as u8
 }
 
 fn hash_icon(parts: &[scene::IconPart], ops: &[PathOp]) -> u64 {
@@ -350,10 +391,6 @@ fn array(r: Rect) -> [f32; 4] {
 
 fn color(c: Rgba) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
-}
-
-fn source(slot: Slot) -> [f32; 4] {
-    [slot.x as f32, slot.y as f32, slot.width as f32, slot.height as f32]
 }
 
 #[cfg(test)]

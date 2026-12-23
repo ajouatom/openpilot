@@ -2,7 +2,9 @@
 
 mod camera;
 mod correct;
+mod meshes;
 mod program;
+mod quads;
 mod readback;
 mod texture;
 
@@ -10,14 +12,15 @@ use core::fmt;
 use std::rc::Rc;
 
 use glow::HasContext;
-use scene::{Fonts, Rect, Scene, Vertex};
+use scene::{Fonts, Rect, Scene};
 
-use crate::stage::{Instance, Step};
+use crate::batch::Step;
 use crate::{Nv12, Stage};
 use camera::CameraPass;
 use correct::CorrectPass;
 pub use correct::Correction;
-use program::Program;
+use meshes::MeshPass;
+use quads::QuadPass;
 pub use readback::Readback;
 use texture::Texture;
 
@@ -103,57 +106,39 @@ impl Target {
     }
 }
 
-/// 프레임마다 새로 채우는 버퍼들과 그 모양.
-struct Buffers {
-    mesh: glow::VertexArray,
-    vertices: glow::Buffer,
-    indices: glow::Buffer,
-    quads: glow::VertexArray,
-    instances: glow::Buffer,
-    /// 꼭짓점 없이 네모 하나를 그릴 때
-    empty: glow::VertexArray,
-}
+/// 텍스처를 묶어 두는 칸. 카메라는 먼저 그리고 끝나므로 앞의 칸을 잠깐 빌린다.
+const SPRITES: u32 = 0;
+const PICTURES: u32 = 1;
+const THIN: u32 = 2;
 
 pub struct Renderer {
     gl: Rc<glow::Context>,
-    mesh: Program,
-    quad: Program,
     camera: CameraPass,
-    buffers: Buffers,
+    meshes: MeshPass,
+    quads: QuadPass,
     sprites: Texture,
     pictures: Texture,
-    thin: Option<Texture>,
-    thin_version: u64,
+    /// 꼭짓점 없이 번호만으로 그릴 때
+    empty: glow::VertexArray,
+    /// 셰이더들에 지금 들어 있는 행렬
+    matrix: Option<[f32; 9]>,
     correction: Option<Correction>,
     correct: Option<CorrectPass>,
 }
 
-const VERTEX_SIZE: i32 = size_of::<Vertex>() as i32;
-const INSTANCE_SIZE: i32 = size_of::<Instance>() as i32;
-
 impl Renderer {
     /// 컨텍스트를 만든 스레드에서만 부른다. 버릴 때도 같은 컨텍스트가 묶여 있어야 한다.
     pub fn new(gl: Rc<glow::Context>, stage: &Stage) -> Result<Self, GlesError> {
-        let mesh = Program::new(&gl, include_str!("shaders/mesh.vert"), include_str!("shaders/mesh.frag"))?;
-        mesh.sampler(&gl, "u_thin", 0);
-        let quad = Program::new(&gl, include_str!("shaders/quad.vert"), include_str!("shaders/quad.frag"))?;
-        quad.sampler(&gl, "u_sprites", 0);
-        quad.sampler(&gl, "u_pictures", 1);
+        let (sprites, pictures) = (&stage.sprites, &stage.pictures);
         Ok(Self {
-            mesh,
-            quad,
             camera: CameraPass::new(&gl)?,
-            buffers: Buffers::new(&gl)?,
-            sprites: Texture::new(&gl, glow::RG8, stage.sprites.width, stage.sprites.height, glow::NEAREST)?,
-            pictures: Texture::new(
-                &gl,
-                glow::RGBA8,
-                stage.pictures.width,
-                stage.pictures.height,
-                glow::LINEAR,
-            )?,
-            thin: None,
-            thin_version: 0,
+            meshes: MeshPass::new(&gl, THIN)?,
+            quads: QuadPass::new(&gl, SPRITES, PICTURES)?,
+            sprites: Texture::new(&gl, glow::RG8, sprites.width, sprites.height, glow::NEAREST)?,
+            pictures: Texture::new(&gl, glow::RGBA8, pictures.width, pictures.height, glow::LINEAR)?,
+            // SAFETY: 이 컨텍스트가 묶인 스레드이다.
+            empty: unsafe { gl.create_vertex_array() }.map_err(GlesError)?,
+            matrix: None,
             correction: None,
             correct: None,
             gl,
@@ -174,8 +159,8 @@ impl Renderer {
         target: Target,
     ) -> Result<(), GlesError> {
         stage.prepare(scene, fonts);
-        self.upload(scene, stage)?;
         let gl = self.gl.clone();
+        self.upload(&gl, scene, stage)?;
         let screen = target;
         if let Some(value) =
             self.correction.filter(|_| self.correct.as_ref().is_none_or(|c| !c.fits(&screen)))
@@ -184,6 +169,11 @@ impl Renderer {
         }
         let target = self.correct.as_ref().map_or(screen, |correct| correct.target(screen));
         let matrix = target.matrix(scene);
+        if self.matrix != Some(matrix) {
+            self.meshes.set_matrix(&gl, &matrix);
+            self.quads.set_matrix(&gl, &matrix);
+            self.matrix = Some(matrix);
+        }
         // SAFETY: 이 컨텍스트가 묶인 스레드이고, 쓰는 이름은 모두 이 값이 만들어 들고 있는 것이다.
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, target.framebuffer);
@@ -193,29 +183,30 @@ impl Renderer {
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::DITHER);
             gl.disable(glow::BLEND);
+            // 카메라가 화면을 모두 덮어도 지운다. 타일로 그리는 GPU 가 지난 화면을 다시 읽어 오지 않는다.
             let back = match video {
                 Video::Behind => [0.0; 4],
                 _ => scene.background.premultiplied(),
             };
             gl.clear_color(back[0], back[1], back[2], back[3]);
             gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.bind_vertex_array(Some(self.empty));
         }
         if let Some(view) = &scene.camera {
-            // SAFETY: 위와 같다.
-            unsafe { gl.bind_vertex_array(Some(self.buffers.empty)) };
             self.camera.draw(&gl, view, video, &matrix)?;
         }
-        self.draw_steps(scene, stage, &target, &matrix);
+        self.draw_steps(&gl, scene, stage, &target);
         if let Some(correct) = &self.correct {
             // SAFETY: 위와 같다.
-            unsafe { gl.bind_vertex_array(Some(self.buffers.empty)) };
+            unsafe { gl.bind_vertex_array(Some(self.empty)) };
             correct.draw(&screen);
         }
+        // SAFETY: 다음에 그릴 쪽이 우리 배열을 건드리지 않게 푼다.
+        unsafe { gl.bind_vertex_array(None) };
         check(&gl)
     }
 
-    fn upload(&mut self, scene: &Scene, stage: &mut Stage) -> Result<(), GlesError> {
-        let gl = &self.gl;
+    fn upload(&mut self, gl: &glow::Context, scene: &Scene, stage: &mut Stage) -> Result<(), GlesError> {
         for upload in stage.sprites.take_uploads() {
             let s = upload.slot;
             self.sprites.write(gl, [s.x, s.y, s.width, s.height], bytemuck::cast_slice(&upload.texels));
@@ -224,58 +215,14 @@ impl Renderer {
             let s = upload.slot;
             self.pictures.write(gl, [s.x, s.y, s.width, s.height], bytemuck::cast_slice(&upload.texels));
         }
-        let map = &stage.thin;
-        if self.thin_version != map.version {
-            let size = [map.width as u32, map.height as u32];
-            let texture = match self.thin.take() {
-                Some(texture) if texture.size() == size => texture,
-                old => {
-                    if let Some(old) = old {
-                        old.delete(gl);
-                    }
-                    Texture::new(gl, glow::R8, size[0], size[1], glow::LINEAR)?
-                }
-            };
-            texture.write(gl, [0, 0, size[0], size[1]], &map.cells);
-            self.thin = Some(texture);
-            self.thin_version = map.version;
-        }
-        // SAFETY: Vertex 는 repr(C) 이고 빈 칸이 없어(4 + 4 + 8 바이트) 바이트로 읽어도 된다.
-        let vertices = unsafe {
-            core::slice::from_raw_parts(
-                scene.vertices.as_ptr().cast::<u8>(),
-                size_of_val(&scene.vertices[..]),
-            )
-        };
-        // SAFETY: 이 컨텍스트가 묶인 스레드이고 버퍼는 이 값이 들고 있다. 정점 배열을 풀어 두어야
-        // 색인 버퍼를 묶을 때 앞에 쓰던 배열이 바뀌지 않는다.
-        unsafe {
-            gl.bind_vertex_array(None);
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffers.vertices));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, vertices, glow::STREAM_DRAW);
-            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.buffers.indices));
-            gl.buffer_data_u8_slice(
-                glow::ELEMENT_ARRAY_BUFFER,
-                bytemuck::cast_slice(&scene.indices),
-                glow::STREAM_DRAW,
-            );
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffers.instances));
-            gl.buffer_data_u8_slice(
-                glow::ARRAY_BUFFER,
-                bytemuck::cast_slice(&stage.instances),
-                glow::STREAM_DRAW,
-            );
-        }
-        Ok(())
+        self.quads.upload(gl, &stage.instances);
+        self.meshes.upload(gl, scene, &stage.thin)
     }
 
-    fn draw_steps(&self, scene: &Scene, stage: &Stage, target: &Target, matrix: &[f32; 9]) {
-        let gl = &self.gl;
-        self.mesh.use_on(gl);
-        self.mesh.matrix(gl, "u_to_clip", matrix);
-        self.mesh.vec2(gl, "u_size", [scene.width, scene.height]);
-        self.quad.use_on(gl);
-        self.quad.matrix(gl, "u_to_clip", matrix);
+    fn draw_steps(&self, gl: &glow::Context, scene: &Scene, stage: &Stage, target: &Target) {
+        self.sprites.bind(gl, SPRITES);
+        self.pictures.bind(gl, PICTURES);
+        self.meshes.bind_map(gl, THIN);
         // SAFETY: 이 컨텍스트가 묶인 스레드이다.
         unsafe {
             gl.enable(glow::BLEND);
@@ -283,31 +230,8 @@ impl Renderer {
         }
         for step in &stage.steps {
             match step {
-                Step::Mesh { indices, thin, hollow } => {
-                    self.bind_mesh(scene, *thin, *hollow);
-                    let count = (indices.end - indices.start) as i32;
-                    // SAFETY: 색인은 방금 올린 꼭짓점만 가리킨다.
-                    unsafe {
-                        gl.draw_elements(
-                            glow::TRIANGLES,
-                            count,
-                            glow::UNSIGNED_INT,
-                            indices.start as i32 * 4,
-                        );
-                    }
-                }
-                Step::Instances(range) => {
-                    self.bind_instances(range.start as i32 * INSTANCE_SIZE);
-                    // SAFETY: 방금 올린 네모들만 그린다.
-                    unsafe {
-                        gl.draw_arrays_instanced(
-                            glow::TRIANGLE_STRIP,
-                            0,
-                            4,
-                            (range.end - range.start) as i32,
-                        );
-                    }
-                }
+                Step::Mesh { indices, thin, hollow } => self.meshes.draw(gl, scene, indices, *thin, *hollow),
+                Step::Quads { paint, range } => self.quads.draw(gl, *paint, range),
                 Step::Clip(None) => {
                     // SAFETY: 상태만 바꾼다.
                     unsafe { gl.disable(glow::SCISSOR_TEST) };
@@ -322,108 +246,21 @@ impl Renderer {
                 }
             }
         }
-        // SAFETY: 다음에 그릴 쪽이 우리 배열을 건드리지 않게 푼다.
-        unsafe {
-            gl.disable(glow::SCISSOR_TEST);
-            gl.bind_vertex_array(None);
-        }
-    }
-
-    fn bind_mesh(&self, scene: &Scene, thin: f32, hollow: bool) {
-        let gl = &self.gl;
-        self.mesh.use_on(gl);
-        self.mesh.float(gl, "u_strength", thin);
-        let hole = scene.thin.hole.filter(|_| hollow);
-        if let Some(hole) = hole {
-            let (center, r) = (hole.rect.center(), hole.rect);
-            self.mesh.vec4(gl, "u_hole", [center.x, center.y, r.w / 2.0, r.h / 2.0]);
-        }
-        let edge = hole.map_or([0.0; 2], |hole| [hole.radius, scene.thin.hole_strength]);
-        self.mesh.vec2(gl, "u_hole_edge", edge);
-        if let Some(texture) = &self.thin {
-            texture.bind(gl, 0);
-        }
-        // SAFETY: 이 값이 만든 배열이다.
-        unsafe { gl.bind_vertex_array(Some(self.buffers.mesh)) };
-    }
-
-    /// GLES 3.0 에는 첫 네모를 고르는 호출이 없어 읽는 자리를 옮긴다.
-    fn bind_instances(&self, start: i32) {
-        let gl = &self.gl;
-        self.quad.use_on(gl);
-        self.sprites.bind(gl, 0);
-        self.pictures.bind(gl, 1);
-        // SAFETY: 이 값이 만든 배열과 버퍼이고, 속성 자리는 Instance 의 칸과 같다.
-        unsafe {
-            gl.bind_vertex_array(Some(self.buffers.quads));
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffers.instances));
-            for slot in 0..5 {
-                gl.vertex_attrib_pointer_f32(
-                    slot,
-                    4,
-                    glow::FLOAT,
-                    false,
-                    INSTANCE_SIZE,
-                    start + slot as i32 * 16,
-                );
-            }
-        }
+        // SAFETY: 상태만 바꾼다.
+        unsafe { gl.disable(glow::SCISSOR_TEST) };
     }
 }
 
 impl Drop for Renderer {
     fn drop(&mut self) {
         let gl = self.gl.clone();
-        self.mesh.delete(&gl);
-        self.quad.delete(&gl);
         self.camera.delete(&gl);
+        self.meshes.delete(&gl);
+        self.quads.delete(&gl);
         self.sprites.delete(&gl);
         self.pictures.delete(&gl);
-        if let Some(thin) = &self.thin {
-            thin.delete(&gl);
-        }
-        let b = &self.buffers;
         // SAFETY: 이 값이 만든 이름이고 다시 쓰지 않는다.
-        unsafe {
-            for array in [b.mesh, b.quads, b.empty] {
-                gl.delete_vertex_array(array);
-            }
-            for buffer in [b.vertices, b.indices, b.instances] {
-                gl.delete_buffer(buffer);
-            }
-        }
-    }
-}
-
-impl Buffers {
-    fn new(gl: &glow::Context) -> Result<Self, GlesError> {
-        // SAFETY: 이 컨텍스트가 묶인 스레드이다. 속성 자리는 Vertex 의 칸과 같다.
-        unsafe {
-            let array = || gl.create_vertex_array().map_err(GlesError);
-            let buffer = || gl.create_buffer().map_err(GlesError);
-            let out = Self {
-                mesh: array()?,
-                vertices: buffer()?,
-                indices: buffer()?,
-                quads: array()?,
-                instances: buffer()?,
-                empty: array()?,
-            };
-            gl.bind_vertex_array(Some(out.mesh));
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(out.vertices));
-            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(out.indices));
-            gl.enable_vertex_attrib_array(0);
-            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, VERTEX_SIZE, 0);
-            gl.enable_vertex_attrib_array(1);
-            gl.vertex_attrib_pointer_f32(1, 4, glow::UNSIGNED_SHORT, true, VERTEX_SIZE, 8);
-            gl.bind_vertex_array(Some(out.quads));
-            for slot in 0..5 {
-                gl.enable_vertex_attrib_array(slot);
-                gl.vertex_attrib_divisor(slot, 1);
-            }
-            gl.bind_vertex_array(None);
-            Ok(out)
-        }
+        unsafe { gl.delete_vertex_array(self.empty) };
     }
 }
 

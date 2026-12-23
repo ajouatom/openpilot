@@ -12,11 +12,22 @@ const EXTERNAL: &str =
     "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n#define EXTERNAL\n";
 const MEMORY: &str = "#version 300 es\n";
 
+const TONE: &str = "#define TONE\n";
+
 /// 카메라 영상을 까는 단계. dmabuf 와 메모리 영상을 다른 셰이더로 읽고 색 보정은 같다.
 pub(super) struct CameraPass {
-    memory: Program,
-    external: Option<Program>,
+    /// 메모리 영상은 PC 에서만 쓴다. 처음 쓸 때 번역해 기기의 시작을 늦추지 않는다
+    memory: Option<Programs>,
+    external: Option<Programs>,
     planes: Option<Planes>,
+}
+
+/// 영상을 읽는 법 하나에 셰이더 둘.
+struct Programs {
+    /// 감마만
+    plain: Program,
+    /// 채도와 대비까지
+    toned: Program,
 }
 
 /// 올려 둔 밝기와 색.
@@ -30,8 +41,8 @@ impl CameraPass {
     pub fn new(gl: &glow::Context) -> Result<Self, GlesError> {
         // 화면을 넘겨받기 전에 실패를 알고 첫 영상에서 멈칫하지 않게 미리 번역한다.
         let external = gl.supported_extensions().contains(EXTERNAL_EXTENSION);
-        let external = external.then(|| external_program(gl)).transpose()?;
-        Ok(Self { memory: memory_program(gl)?, external, planes: None })
+        let external = external.then(|| Programs::external(gl)).transpose()?;
+        Ok(Self { memory: None, external, planes: None })
     }
 
     pub fn draw(
@@ -48,9 +59,13 @@ impl CameraPass {
                     self.upload(gl, frame)?;
                 }
                 let Some(Planes { textures: [luma, chroma], used }) = &self.planes else { return Ok(()) };
+                let programs = match self.memory.take() {
+                    Some(programs) => programs,
+                    None => Programs::memory(gl)?,
+                };
+                let program = self.memory.insert(programs).pick(view);
                 luma.bind(gl, 0);
                 chroma.bind(gl, 1);
-                let program = &self.memory;
                 program.use_on(gl);
                 let stride = luma.size()[0] as f32;
                 program.vec2(gl, "u_used", [*used, *used]);
@@ -58,24 +73,27 @@ impl CameraPass {
                 program
             }
             Video::External(texture) => {
-                let program = match self.external.take() {
-                    Some(program) => program,
-                    None => external_program(gl)?,
+                let programs = match self.external.take() {
+                    Some(programs) => programs,
+                    None => Programs::external(gl)?,
                 };
+                let program = self.external.insert(programs).pick(view);
                 program.use_on(gl);
                 // SAFETY: 부르는 쪽이 이 컨텍스트에서 만든 외부 텍스처를 준다.
                 unsafe {
                     gl.active_texture(glow::TEXTURE0);
                     gl.bind_texture(TEXTURE_EXTERNAL, Some(texture));
                 }
-                self.external.insert(program)
+                program
             }
         };
         program.matrix(gl, "u_to_clip", matrix);
         let (clip, rect) = (view.clip, view.rect);
         program.vec4(gl, "u_clip", [clip.x, clip.y, clip.w, clip.h]);
         program.vec4(gl, "u_video", [rect.x, rect.y, rect.w, rect.h]);
-        program.vec4(gl, "u_tone", [view.saturation, view.contrast, view.offset, view.brightness]);
+        if is_toned(view) {
+            program.vec4(gl, "u_tone", [view.saturation, view.contrast, view.offset, view.brightness]);
+        }
         program.float(gl, "u_gamma", view.gamma);
         // SAFETY: 꼭짓점 없이 번호만으로 네모를 그린다.
         unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4) };
@@ -107,8 +125,9 @@ impl CameraPass {
     }
 
     pub fn delete(&self, gl: &glow::Context) {
-        for program in [&self.memory].into_iter().chain(&self.external) {
-            program.delete(gl);
+        for programs in self.memory.iter().chain(&self.external) {
+            programs.plain.delete(gl);
+            programs.toned.delete(gl);
         }
         for texture in self.planes.iter().flat_map(|planes| &planes.textures) {
             texture.delete(gl);
@@ -116,22 +135,40 @@ impl CameraPass {
     }
 }
 
-fn memory_program(gl: &glow::Context) -> Result<Program, GlesError> {
-    let program = camera_program(gl, MEMORY)?;
-    program.sampler(gl, "u_luma", 0);
-    program.sampler(gl, "u_chroma", 1);
-    Ok(program)
+impl Programs {
+    fn memory(gl: &glow::Context) -> Result<Self, GlesError> {
+        let out = Self::new(gl, MEMORY)?;
+        for program in [&out.plain, &out.toned] {
+            program.sampler(gl, "u_luma", 0);
+            program.sampler(gl, "u_chroma", 1);
+        }
+        Ok(out)
+    }
+
+    fn external(gl: &glow::Context) -> Result<Self, GlesError> {
+        let out = Self::new(gl, EXTERNAL)?;
+        for program in [&out.plain, &out.toned] {
+            program.sampler(gl, "u_frame", 0);
+        }
+        Ok(out)
+    }
+
+    fn new(gl: &glow::Context, head: &str) -> Result<Self, GlesError> {
+        let program = |tone| {
+            let fragment = [head, tone, include_str!("shaders/camera.frag")];
+            Program::new(gl, &[include_str!("shaders/camera.vert")], &fragment)
+        };
+        Ok(Self { plain: program("")?, toned: program(TONE)? })
+    }
+
+    fn pick(&self, view: &CameraView) -> &Program {
+        if is_toned(view) { &self.toned } else { &self.plain }
+    }
 }
 
-fn external_program(gl: &glow::Context) -> Result<Program, GlesError> {
-    let program = camera_program(gl, EXTERNAL)?;
-    program.sampler(gl, "u_frame", 0);
-    Ok(program)
-}
-
-fn camera_program(gl: &glow::Context, head: &str) -> Result<Program, GlesError> {
-    let fragment = [head, include_str!("shaders/camera.frag")].concat();
-    Program::new(gl, include_str!("shaders/camera.vert"), &fragment)
+/// 감마 말고도 바꿀 것이 있는지.
+fn is_toned(view: &CameraView) -> bool {
+    [view.saturation, view.contrast, view.offset, view.brightness] != [1.0, 1.0, 0.0, 1.0]
 }
 
 #[cfg(test)]

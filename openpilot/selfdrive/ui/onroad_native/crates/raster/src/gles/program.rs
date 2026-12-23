@@ -11,14 +11,15 @@ pub(super) struct Program {
 }
 
 impl Program {
-    pub fn new(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<Self, GlesError> {
+    /// 셰이더는 여러 조각을 이어 하나로 읽는다. 첫 조각이 `#version`으로 시작한다.
+    pub fn new(gl: &glow::Context, vertex: &[&str], fragment: &[&str]) -> Result<Self, GlesError> {
         // SAFETY: 이 컨텍스트가 묶인 스레드이고 만든 이름은 실패하면 바로 지운다.
         unsafe {
             let id = gl.create_program().map_err(GlesError)?;
             let mut shaders = Vec::new();
             let mut failed = None;
             for (kind, source) in [(glow::VERTEX_SHADER, vertex), (glow::FRAGMENT_SHADER, fragment)] {
-                match compile(gl, kind, source) {
+                match compile(gl, kind, &source.concat()) {
                     Ok(shader) => {
                         gl.attach_shader(id, shader);
                         shaders.push(shader);
@@ -62,10 +63,10 @@ impl Program {
     }
 
     /// 텍스처를 읽을 칸을 정한다. 한 번만 하면 된다.
-    pub fn sampler(&self, gl: &glow::Context, name: &str, unit: i32) {
+    pub fn sampler(&self, gl: &glow::Context, name: &str, unit: u32) {
         self.use_on(gl);
         // SAFETY: 위와 같다.
-        unsafe { gl.uniform_1_i32(self.place(name), unit) };
+        unsafe { gl.uniform_1_i32(self.place(name), unit as i32) };
     }
 
     pub fn float(&self, gl: &glow::Context, name: &str, value: f32) {

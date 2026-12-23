@@ -1,9 +1,10 @@
 use super::{Bounds, Canvas, Sheet, blend};
+use crate::batch::{Instance, Paint, kind};
 use crate::math::{bolder, cover, glow, rounded_distance, soft};
 use crate::sprite::Sprite;
-use crate::stage::{Instance, kind};
 
 pub(super) fn draw(
+    paint: Paint,
     quad: &Instance,
     sprites: &Sheet<[u8; 2]>,
     pictures: &Sheet<[u8; 4]>,
@@ -12,8 +13,7 @@ pub(super) fn draw(
 ) {
     let [x, y, w, h] = quad.rect;
     let half = [w / 2.0, h / 2.0];
-    let kind = quad.extra[0];
-    let turn = if kind >= kind::PICTURE { quad.extra[1] } else { 0.0 };
+    let turn = if paint == Paint::Picture { quad.extra[1] } else { 0.0 };
     // 돌린 그림은 어느 쪽으로든 대각선 안에 있다.
     let reach = if turn != 0.0 { [half[0].hypot(half[1]); 2] } else { half };
     let center = [x + half[0], y + half[1]];
@@ -33,22 +33,22 @@ pub(super) fn draw(
                 true => [arm[0] * cos + arm[1] * sin + half[0], arm[1] * cos - arm[0] * sin + half[1]],
                 false => [arm[0] + half[0], arm[1] + half[1]],
             };
-            let alpha = if kind == kind::PICTURE || kind == kind::TINT {
-                let Some(texel) = picture(quad, pictures, local, turn != 0.0) else { continue };
-                if kind == kind::PICTURE {
-                    blend(&mut row[px as usize], texel.map(|v| v * a));
-                    continue;
+            let alpha = match paint {
+                Paint::Shape => shape(quad, arm, half),
+                Paint::Glow => {
+                    let u = [arm[0] / quad.source[0], arm[1] / quad.source[1]];
+                    glow(u[0] * u[0] + u[1] * u[1])
                 }
-                texel[3]
-            } else if kind == kind::COVER {
-                bolder(texel(quad, sprites, local)[0], quad.extra[2])
-            } else if kind == kind::UNDER {
-                under(quad, sprites, local)
-            } else if kind == kind::GLOW {
-                let u = [arm[0] / half[0], arm[1] / half[1]];
-                glow(u[0] * u[0] + u[1] * u[1])
-            } else {
-                shape(quad, arm, half)
+                Paint::Cover => bolder(texel(quad, sprites, local)[0], quad.extra[0]),
+                Paint::Under => under(quad, sprites, local),
+                Paint::Picture => {
+                    let Some(texel) = picture(quad, pictures, local, turn != 0.0) else { continue };
+                    if quad.extra[0] == kind::PICTURE {
+                        blend(&mut row[px as usize], texel.map(|v| v * a));
+                        continue;
+                    }
+                    texel[3]
+                }
             };
             let alpha = alpha * a;
             if alpha > 0.0 {
@@ -80,15 +80,22 @@ fn texel(quad: &Instance, sprites: &Sheet<[u8; 2]>, local: [f32; 2]) -> [f32; 2]
 }
 
 fn under(quad: &Instance, sprites: &Sheet<[u8; 2]>, local: [f32; 2]) -> f32 {
-    let [_, spread, shift_x, shift_y] = quad.extra;
-    let border = |at: [f32; 2]| {
-        let outside = at[0] < 0.0 || at[1] < 0.0 || at[0] >= quad.rect[2] || at[1] >= quad.rect[3];
-        if outside { spread } else { Sprite::decode(texel(quad, sprites, at)[1], spread) }
-    };
+    let [spread, shift_x, shift_y, _] = quad.extra;
+    let border = |at: [f32; 2]| Sprite::decode(texel(quad, sprites, at)[1], spread);
     let [width, outline_alpha, shadow_alpha, sigma] = quad.under;
     let outline = cover(border(local) - width) * outline_alpha;
     let shadow = match shadow_alpha > 0.0 {
-        true => soft(border([local[0] - shift_x, local[1] - shift_y]) - width, sigma) * shadow_alpha,
+        true => {
+            let from = [local[0] - shift_x, local[1] - shift_y];
+            let past = |axis: usize, shift: f32| {
+                let end = quad.source[axis + 2];
+                let at = quad.source[axis] + from[axis];
+                if shift < 0.0 { at > end } else { at < end }
+            };
+            // 그림 밖은 담을 수 있는 가장 먼 거리로 본다.
+            let d = if past(0, shift_x) || past(1, shift_y) { spread } else { border(from) };
+            soft(d - width, sigma) * shadow_alpha
+        }
         false => 0.0,
     };
     1.0 - (1.0 - outline) * (1.0 - shadow)

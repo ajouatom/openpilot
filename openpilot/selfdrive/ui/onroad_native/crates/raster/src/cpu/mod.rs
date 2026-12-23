@@ -6,7 +6,7 @@ mod triangle;
 
 use scene::{Fonts, Rect, Scene};
 
-use crate::stage::Step;
+use crate::batch::Step;
 use crate::{Nv12, Stage};
 use camera::CameraPass;
 use triangle::Keep;
@@ -129,9 +129,9 @@ impl Renderer {
                     let indices = &scene.indices[indices.start as usize..indices.end as usize];
                     triangle::draw(&scene.vertices, indices, &keep, bounds, canvas);
                 }
-                Step::Instances(range) => {
+                Step::Quads { paint, range } => {
                     for instance in &stage.instances[range.start as usize..range.end as usize] {
-                        quad::draw(instance, &self.sprites, &self.pictures, bounds, canvas);
+                        quad::draw(*paint, instance, &self.sprites, &self.pictures, bounds, canvas);
                     }
                 }
             }

@@ -6,6 +6,16 @@ pub(crate) fn soft(d: f32, sigma: f32) -> f32 {
     0.5 * (1.0 - erf(x))
 }
 
+/// `soft`가 `level`보다 옅어지는 거리. 흐림(표준편차)의 몇 배인지로 준다.
+pub(crate) fn soft_reach(level: f32) -> f32 {
+    let (mut near, mut far) = (0.0, 5.0);
+    for _ in 0..7 {
+        let middle = (near + far) / 2.0;
+        if soft(middle, 1.0) > level { near = middle } else { far = middle }
+    }
+    far
+}
+
 /// Abramowitz · Stegun 7.1.27
 fn erf(x: f32) -> f32 {
     let a = x.abs();
@@ -31,15 +41,22 @@ pub(crate) fn boldness(color: Rgba) -> f32 {
     2.4 * (0.299 * color.r + 0.587 * color.g + 0.114 * color.b)
 }
 
-/// 칠해진 정도 `c`를 굵힌다. 0 과 1 은 그대로다. 셰이더의 `bolder`와 같은 식이다.
+/// 칠해진 정도 `c`를 굵힌다. 0 과 1 은 그대로다. `cover.frag`와 같은 식이다.
 pub(crate) fn bolder(c: f32, boldness: f32) -> f32 {
     c * (boldness + 1.0) / (c * boldness + 1.0)
 }
 
+/// 빛의 끝에서 빼는 값. `exp(-4.5)`
+const GLOW_EDGE: f32 = 0.011_108_997;
+
 /// 가운데 1 에서 가장자리 0 으로 떨어지는 빛
 pub(crate) fn glow(u2: f32) -> f32 {
-    const EDGE: f32 = 0.011_108_997;
-    (((-4.5 * u2).exp() - EDGE) / (1.0 - EDGE)).max(0.0)
+    (((-4.5 * u2).exp() - GLOW_EDGE) / (1.0 - GLOW_EDGE)).max(0.0)
+}
+
+/// 빛이 `level`보다 옅어지는 거리. 반지름의 몇 배인지로 준다.
+pub(crate) fn glow_reach(level: f32) -> f32 {
+    ((GLOW_EDGE + (1.0 - GLOW_EDGE) * level.clamp(0.0, 1.0)).ln() / -4.5).max(0.0).sqrt()
 }
 
 #[cfg(test)]
@@ -61,5 +78,14 @@ mod tests {
     #[test]
     fn glow_fades_out_completely() {
         assert!((glow(0.0) - 1.0).abs() < 1e-5 && glow(1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn nothing_is_seen_past_the_reach() {
+        for level in [0.002, 0.005, 0.1] {
+            let (soft_end, glow_end) = (soft_reach(level), glow_reach(level));
+            assert!(soft(soft_end, 1.0) <= level && soft(soft_end - 0.05, 1.0) > level);
+            assert!((glow(glow_end * glow_end) - level).abs() < 1e-4);
+        }
     }
 }

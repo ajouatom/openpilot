@@ -163,12 +163,20 @@ fn offscreen() -> Option<Offscreen> {
 
 #[test]
 fn gpu_and_cpu_agree() {
-    let Some(offscreen) = offscreen() else { return };
     let fonts = fonts();
-    let scene = everything(&fonts);
+    let mut scene = everything(&fonts);
+    compare_both(&scene, &fonts);
+    // 감마만 거는 영상은 다른 셰이더로 칠한다.
+    let camera = scene.camera.as_mut().unwrap();
+    (camera.saturation, camera.contrast, camera.offset, camera.brightness) = (1.0, 1.0, 0.0, 1.0);
+    compare_both(&scene, &fonts);
+}
+
+fn compare_both(scene: &Scene, fonts: &Fonts) {
+    let Some(offscreen) = offscreen() else { return };
     let frame = frame();
     let video = Nv12 { width: 128, height: 80, stride: 160, y: &frame.y, uv: &frame.uv };
-    let expected = on_cpu(&scene, &fonts, Some(video));
+    let expected = on_cpu(scene, fonts, Some(video));
     save("cpu.png", &expected);
 
     let mut stage = stage();
@@ -178,7 +186,7 @@ fn gpu_and_cpu_agree() {
     let mut canvas = Canvas::default();
     // 두 번째에는 구워 둔 것을 다시 쓴다. 결과가 달라지면 안 된다.
     for _ in 0..2 {
-        renderer.draw(&scene, &fonts, &mut stage, Video::Memory(video), readback.target()).unwrap();
+        renderer.draw(scene, fonts, &mut stage, Video::Memory(video), readback.target()).unwrap();
         readback.read(&mut canvas);
         save("gles.png", &canvas);
         assert_close(&expected, &canvas);
