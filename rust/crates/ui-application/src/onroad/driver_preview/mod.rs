@@ -5,6 +5,7 @@ pub mod visibility;
 use crate::{context::Context, state::messages};
 use num_traits::ToPrimitive;
 use openpilot_cereal::log_capnp::driver_monitoring_state::MonitoringPolicy;
+use openpilot_messaging::state::State;
 use openpilot_ui_framework::{
     draw::Draw,
     geometry::{Point, Rect},
@@ -17,6 +18,12 @@ fn sample_fresh(topic: &openpilot_messaging::state::Topic, started_frame: i64, n
         && topic.alive
         && topic.receive_frame > started_frame
         && policy::sample_fresh(now, topic.log_mono_time.to_f64().unwrap_or(0.0) / 1e9)
+}
+
+/// The engine mode (`VirtualShiftTest`) runs. dmonitoringd is off in it.
+fn engine_mode(sm: &State, started_frame: i64, now: f64) -> Result<bool, crate::Error> {
+    Ok(sample_fresh(sm.topic("carState")?, started_frame, now)
+        && messages::car_state(sm)?.get_virtual_gear() > 0)
 }
 
 /// Passive pearl-eye DM character shared by C3 and C4. No camera consumer;
@@ -58,7 +65,7 @@ impl DriverPreview {
                     compact: self.compact,
                     always_on_dm: realtime.always_on_dm,
                     dm_preview_always: realtime.dm_preview_always,
-                    dm_off: realtime.dm_off,
+                    dm_off: realtime.dm_off || engine_mode(&sm.state, ui.started_frame, now)?,
                 },
                 ui.started_frame,
             )
@@ -208,5 +215,44 @@ impl DriverPreview {
             )?;
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+
+    fn car(ms: u64, gear: u8) -> Vec<u8> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_log_mono_time(ms * 1_000_000);
+        event.set_valid(true);
+        event.init_car_state().set_virtual_gear(gear);
+        capnp::serialize::write_message_to_words(&message)
+    }
+
+    /// Owner 12-23: no eyes in the engine mode, although DmPreviewAlways shows them
+    /// everywhere else. They are back once it ends or the car is silent.
+    #[test]
+    fn no_eyes_while_the_engine_mode_runs() -> Result<(), crate::Error> {
+        let mut sm = State::new(&messages::SERVICES, Default::default())?;
+        let eyes = |sm: &State, now| -> Result<bool, crate::Error> {
+            Ok(visibility::visible(visibility::Input {
+                started: true,
+                compact: true,
+                dm_preview_always: true,
+                dm_off: engine_mode(sm, -1, now)?,
+                ..Default::default()
+            }))
+        };
+        assert!(eyes(&sm, 0.9)?);
+        for (ms, gear) in [(1000, 0), (1050, 1), (1100, 8), (1150, 0), (1200, 3)] {
+            let now = ms as f64 / 1000.;
+            sm.update(now, &[car(ms, gear)])?;
+            assert_eq!(eyes(&sm, now)?, gear == 0, "{ms} ms");
+        }
+        assert!(eyes(&sm, 5.)?);
+        Ok(())
     }
 }

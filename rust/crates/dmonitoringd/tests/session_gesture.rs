@@ -6,6 +6,18 @@ use openpilot_params::Params;
 
 const SESSION: &str = "DriverMonitoringSessionDisabled";
 
+/// A carState with this gear of the engine mode, 0 = off.
+fn geared(stamp: u64, gear: u8) -> Vec<u8> {
+    let mut message = capnp::message::Builder::new_default();
+    let mut root = message.init_root::<event::Builder>();
+    root.set_valid(true);
+    root.set_log_mono_time(stamp);
+    let mut car = root.init_car_state();
+    car.set_can_valid(true);
+    car.set_virtual_gear(gear);
+    capnp::serialize::write_message_to_words(&message)
+}
+
 fn cancel(stamp: u64, pressed: bool) -> Vec<u8> {
     let mut message = capnp::message::Builder::new_default();
     let mut root = message.init_root::<event::Builder>();
@@ -86,6 +98,48 @@ fn the_gesture_never_turns_on_a_monitor_that_is_off_in_the_settings() {
     assert_eq!(marker, [None, None]);
     assert_eq!(packets, [true; 20]);
     assert!(!params.get_bool("DriverMonitoringEnabled").unwrap());
+}
+
+/// Owner 12-23: no monitoring in the engine mode. It is on again on the frame after
+/// the mode ends, or once the car has been silent for 0.25 s, and no setting changes.
+#[test]
+fn the_engine_mode_switches_the_monitor_off_only_while_it_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let params = Params::open(root.path(), "d").unwrap();
+    params.put_bool("DriverMonitoringEnabled", true).unwrap();
+    let state = State::new(TOPICS, Options::default()).unwrap();
+    // Per 50 ms frame: the gear that carState shows, or no carState at all.
+    let run = |gears: &[Option<u8>]| -> Vec<bool> {
+        let mut controller = Controller::new(&params).unwrap();
+        (0u64..)
+            .zip(gears)
+            .map(|(frame, gear)| {
+                let stamp = 100_000_000_000 + 50_000_000 * frame;
+                let now = stamp as f64 / 1e9;
+                controller.refresh(&params).unwrap();
+                if let Some(gear) = gear {
+                    controller
+                        .car_packet(&geared(stamp, *gear), now, &params)
+                        .unwrap();
+                }
+                disabled(&controller.prepare_at(&state, now).unwrap().unwrap().bytes)
+            })
+            .collect()
+    };
+    let (off, on) = (Some(0), Some(3));
+    assert_eq!(
+        run(&[off, on, on, on, off, off]),
+        [false, false, true, true, true, false]
+    );
+    assert_eq!(
+        run(&[on, on, None, None, None, None, None, None, None]),
+        [false, true, true, true, true, true, true, false, false]
+    );
+    assert!(params.get_bool("DriverMonitoringEnabled").unwrap());
+    assert_eq!(params.get(SESSION).unwrap(), None);
+    // It never turns on a monitor that is off in the settings.
+    params.put_bool("DriverMonitoringEnabled", false).unwrap();
+    assert_eq!(run(&[off, on, on, off, off, off]), [true; 6]);
 }
 
 #[test]

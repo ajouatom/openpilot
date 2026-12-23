@@ -32,6 +32,10 @@ pub struct Controller {
     /// re-enable gesture never turns on a DM that is off in the settings.
     setting_enabled: bool,
     session_disabled: bool,
+    /// The engine mode (`VirtualShiftTest`) is on in the last fresh carState. The
+    /// driver works the pedal in it: openpilot steers, but it only ever slows the
+    /// car. The owner wants no monitoring there (12-23).
+    engine_mode: bool,
     /// Read the settings on the next frame, not at the two-second cadence.
     settings_due: bool,
     frame: u32,
@@ -205,6 +209,7 @@ impl Controller {
             enabled: setting_enabled && !session_disabled,
             setting_enabled,
             session_disabled,
+            engine_mode: false,
             settings_due: false,
             frame: 0,
             traffic: TrafficContext::default(),
@@ -269,7 +274,7 @@ impl Controller {
         if std::mem::take(&mut self.settings_due) || self.frame.is_multiple_of(40) {
             self.setting_enabled = params.get_bool("DriverMonitoringEnabled")?;
             self.session_disabled = params.get_bool("DriverMonitoringSessionDisabled")?;
-            let enabled = self.setting_enabled && !self.session_disabled;
+            let enabled = self.setting_enabled && !self.session_disabled && !self.engine_mode;
             if enabled && !self.enabled {
                 self.monitoring = DriverMonitoring2::new(
                     params.get_bool("IsRhdDetected")?,
@@ -333,6 +338,7 @@ impl Controller {
             self.automatic.reset_input_stream();
         }
         self.last_fresh = time;
+        self.set_engine_mode(cs.get_virtual_gear() > 0);
         let raw = button_events(cs)?;
         let physical = if self.filter_automatic {
             self.automatic.filter_buttons(time, raw)
@@ -368,6 +374,11 @@ impl Controller {
         );
         Ok(())
     }
+    /// refresh() switches the monitor on the next frame, back on with fresh state.
+    fn set_engine_mode(&mut self, on: bool) {
+        self.settings_due |= on != self.engine_mode;
+        self.engine_mode = on;
+    }
     pub fn prepare(&mut self, state: &State) -> Result<Option<Publication>, Error> {
         self.prepare_at(state, runtime_clock(state))
     }
@@ -380,6 +391,8 @@ impl Controller {
         if now - self.last_fresh >= 0.25 {
             self.cancel.reset_input_stream();
             self.automatic.reset_input_stream();
+            // Without a live car the monitor is on again.
+            self.set_engine_mode(false);
         }
         if self.bluetooth.read(valid && self.enabled, now).is_some() {
             self.inputs.last_response = Some(now);
