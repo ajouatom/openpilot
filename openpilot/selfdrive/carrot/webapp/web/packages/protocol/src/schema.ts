@@ -2655,7 +2655,7 @@ export interface components {
         ProfileGit: {
             branch?: string | null;
             commit?: string | null;
-            /** @description Public GitHub owner/name only. Never a raw remote or URL. */
+            /** @description Canonical HTTPS GitHub repository URL without credentials or query parameters. */
             repository?: string | null;
         };
         ProfileIndex: {
