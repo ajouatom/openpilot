@@ -25,3 +25,6 @@ tools/jetlink/peak_usb/* text eol=lf
 
 # Bundled Rust archives are checked by hash; keep their exact bytes.
 third_party/rust/*.tar.xz -diff -merge -text
+
+# Vendored crates are checked by hash; keep their exact bytes.
+openpilot/selfdrive/ui/onroad_native/vendor/** -text
