@@ -1,5 +1,5 @@
 use arrayvec::{ArrayString, ArrayVec};
-use capnp::{Result, primitive_list, struct_list};
+use capnp::{Result, primitive_list, raw, struct_list};
 use model::{Line, Point3, Sides};
 
 use super::finite;
@@ -75,15 +75,39 @@ impl ParallaxScene {
 }
 
 /// 깨진 점이 있으면 줄 전체를 비운다. 한 점만 빼면 줄이 엉뚱한 곳을 가로지를 수 있다.
-pub(super) fn read_line(into: &mut Line, m: x_y_z_t_data::Reader) -> Result<()> {
-    let (x, y, z) = (m.get_x()?, m.get_y()?, m.get_z()?);
-    let at = |list: primitive_list::Reader<f32>, i| if i < list.len() { list.get(i) } else { 0.0 };
+pub(super) fn read_line<const N: usize>(
+    into: &mut ArrayVec<Point3, N>,
+    m: x_y_z_t_data::Reader,
+) -> Result<()> {
+    let axes = [m.get_x()?, m.get_y()?, m.get_z()?];
     into.clear();
-    if [x, y, z].into_iter().any(has_broken) {
+    if axes.into_iter().any(has_broken) {
         return Ok(());
     }
-    into.extend((0..x.len()).take(into.capacity()).map(|i| Point3 { x: x.get(i), y: at(y, i), z: at(z, i) }));
+    // 모자란 자리는 0 이다.
+    let mut values = [[0.0; N]; 3];
+    for (into, list) in values.iter_mut().zip(axes) {
+        copy_floats(into, list);
+    }
+    let [x, y, z] = values;
+    let points = x.into_iter().zip(y).zip(z).map(|((x, y), z)| Point3 { x, y, z });
+    into.extend(points.take(axes[0].len() as usize));
     Ok(())
+}
+
+fn copy_floats(into: &mut [f32], list: primitive_list::Reader<f32>) {
+    match packed(list) {
+        Some(values) => {
+            into.iter_mut().zip(values).for_each(|(into, value)| *into = f32::from_le_bytes(*value))
+        }
+        None => into.iter_mut().zip(list.iter()).for_each(|(into, value)| *into = value),
+    }
+}
+
+/// 빈틈없이 이어진 목록의 바이트. 하나씩 꺼내면 값마다 범위를 다시 확인해 여러 배 느리다.
+/// 스키마가 바뀌어 사이가 벌어졌거나 비었으면 없다.
+fn packed(list: primitive_list::Reader<'_, f32>) -> Option<&[[u8; 4]]> {
+    (raw::get_list_step_size_in_bits(list) == 32).then(|| raw::get_list_bytes(list).as_chunks().0)
 }
 
 fn read_lines(into: &mut [Line], lines: struct_list::Reader<x_y_z_t_data::Owned>) -> Result<()> {
@@ -103,7 +127,13 @@ fn read_floats<const N: usize>(into: &mut ArrayVec<f32, N>, list: primitive_list
 }
 
 fn has_broken(list: primitive_list::Reader<f32>) -> bool {
-    list.iter().any(|value| finite(value).is_none())
+    match packed(list) {
+        // 중간에 멈추지 않아야 여러 개를 한 번에 견준다.
+        Some(values) => {
+            values.iter().fold(false, |broken, value| broken | !f32::from_le_bytes(*value).is_finite())
+        }
+        None => list.iter().any(|value| !value.is_finite()),
+    }
 }
 
 fn highest(list: primitive_list::Reader<f32>) -> Option<f32> {

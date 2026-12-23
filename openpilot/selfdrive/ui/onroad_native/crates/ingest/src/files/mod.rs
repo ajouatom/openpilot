@@ -11,26 +11,36 @@ mod shell;
 mod signal_light;
 #[cfg(test)]
 mod testing;
+mod watched;
 
 pub use params::Params;
 pub use reader::{FilePaths, FileReader, Now};
 
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
+use std::path::PathBuf;
 
 use serde_json::Value;
+use watched::Watched;
 
 const STATUS_MAX_BYTES: u64 = 64 * 1024;
 
-/// 상태 파일을 읽는다. 없거나 정해 둔 크기를 넘거나 깨졌으면 없는 것으로 친다.
-fn read_json(path: &Path, max_bytes: u64) -> Option<Value> {
-    let mut bytes = Vec::new();
-    File::open(path).ok()?.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > max_bytes {
-        return None;
+/// 다른 프로그램이 새로 쓰는 JSON 상태 파일.
+#[derive(Debug)]
+struct Status(Watched<Option<Value>>);
+
+impl Status {
+    fn new(path: PathBuf, max_bytes: u64) -> Self {
+        Self(Watched::new(path, max_bytes))
     }
-    serde_json::from_slice(&bytes).ok()
+
+    /// 없거나 정해 둔 크기를 넘거나 깨졌으면 없는 것으로 친다.
+    fn read(&mut self) -> Option<&Value> {
+        self.0.look(|bytes| serde_json::from_slice(&bytes).ok()).as_ref()
+    }
+
+    /// 파일은 보지 않고 마지막으로 읽은 것을 준다.
+    fn last(&self) -> Option<&Value> {
+        self.0.last().as_ref()
+    }
 }
 
 /// 적힌 시각에서 얼마나 지났는지(초). 시각이 없거나 앞날이면 없다.

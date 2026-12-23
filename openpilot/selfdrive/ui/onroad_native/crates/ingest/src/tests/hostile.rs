@@ -1,10 +1,12 @@
 //! 깨진 수가 와도 화면 값에는 유한한 수만 나간다.
 
+use capnp::message::{AllocationStrategy, Builder, HeapAllocator};
 use capnp::primitive_list;
+use capnp::serialize::write_message_to_words;
 
-use super::Bench;
+use super::{Bench, encode};
 use crate::Service;
-use crate::log_capnp::{radar_state, x_y_z_t_data};
+use crate::log_capnp::{event, radar_state, x_y_z_t_data};
 
 const BROKEN: [f32; 5] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN];
 
@@ -125,6 +127,44 @@ fn device(bench: &mut Bench, dice: &mut Dice) {
         m.set_free_space_percent(dice.roll());
         dice.fill(m.init_cpu_temp_c(4));
     });
+}
+
+/// 스키마가 넓어져 사이가 벌어진 목록과, 셋 넘게 조각난 메시지도 같은 줄로 읽는다.
+#[test]
+fn unusual_layouts_read_the_same_line() {
+    let path = |bench: &mut Bench| -> Vec<f32> {
+        bench.next().road.path.iter().flat_map(|point| [point.x, point.y, point.z]).collect()
+    };
+    let fill = |e: event::Builder| {
+        let mut line = e.init_model_v2().init_position();
+        line.set_x(&[1.0, 9.0, 2.0, 9.0, 3.0, 9.0][..]).unwrap();
+        line.set_y(&[4.0, 5.0][..]).unwrap();
+    };
+    let mut bench = Bench::driving();
+    let mut bytes = encode(bench.now_ns, true, fill);
+    // 4바이트 여섯 개라는 목록 표시를 8바이트 세 개로 바꾼다.
+    let sizes: Vec<_> =
+        (0..bytes.len() / 8).filter(|i| bytes[i * 8 + 4..][..4] == [6 << 3 | 4, 0, 0, 0]).collect();
+    assert_eq!(sizes.len(), 1);
+    bytes[sizes[0] * 8 + 4] = 3 << 3 | 5;
+    bench.builder.apply(Service::ModelV2, &bytes, bench.now_ns).unwrap();
+    assert_eq!(path(&mut bench), [1.0, 4.0, 0.0, 2.0, 5.0, 0.0, 3.0, 0.0, 0.0]);
+
+    let mut whole = Vec::new();
+    for first_words in [1024, 1] {
+        let pieces = HeapAllocator::new().first_segment_words(first_words);
+        let mut message = Builder::new(pieces.allocation_strategy(AllocationStrategy::FixedSize));
+        let mut root = message.init_root::<event::Builder>();
+        root.set_log_mono_time(bench.now_ns);
+        root.set_valid(true);
+        fill(root);
+        let count = message.get_segments_for_output().len();
+        assert_eq!(count == 1, first_words == 1024);
+        assert!(count == 1 || count > 4, "{count}");
+        bench.builder.apply(Service::ModelV2, &write_message_to_words(&message), bench.now_ns).unwrap();
+        whole.push(path(&mut bench));
+    }
+    assert!(whole[0].len() == 18 && whole[0] == whole[1]);
 }
 
 #[test]

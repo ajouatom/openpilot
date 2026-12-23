@@ -10,7 +10,7 @@ use crate::decode::finite;
 pub(super) fn read(params: &Params) -> Settings {
     let int = |key, default| params.int(key).unwrap_or(default);
     Settings {
-        metric: params.read("IsMetric").is_none_or(|value| value == b"1"),
+        metric: params.look("IsMetric", |value| value == b"1").unwrap_or(true),
         show_device_state: int("ShowDeviceState", 1),
         show_date_time: int("ShowDateTime", 1),
         show_tpms: int("ShowTpms", 1),
@@ -18,7 +18,7 @@ pub(super) fn read(params: &Params) -> Settings {
         show_model_view: int("ShowModelView", 0).clamp(0, 3),
         show_debug_ui: int("ShowDebugUI", 0) > 0,
         show_tire_trajectory: int("CarrotTireTrajectory", 0) > 0,
-        obd_paired: params.read("ObdBleAddress").is_some_and(|address| !address.is_empty()),
+        obd_paired: params.look("ObdBleAddress", |address| !address.is_empty()).unwrap_or(false),
         share_data: params.flag("ShareData"),
     }
 }
@@ -30,8 +30,9 @@ pub(super) fn signal_assist(params: &Params) -> bool {
 
 /// 지난 주행에서 저장한 차의 최대 횡가속도.
 pub(super) fn saved_max_lateral_accel(params: &Params) -> Option<f32> {
-    let bytes = params.read("CarParamsPersistent")?;
-    let message = read_message_from_flat_slice(&mut bytes.as_slice(), ReaderOptions::new()).ok()?;
-    let limit = message.get_root::<car_params::Reader>().ok()?.get_max_lateral_accel();
+    let limit = params.look("CarParamsPersistent", |mut bytes| {
+        let message = read_message_from_flat_slice(&mut bytes, ReaderOptions::new()).ok()?;
+        Some(message.get_root::<car_params::Reader>().ok()?.get_max_lateral_accel())
+    })??;
     finite(limit).filter(|limit| *limit > 0.0)
 }

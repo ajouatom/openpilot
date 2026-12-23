@@ -1,13 +1,25 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::{env, process};
 
+use super::watched::Watched;
+
 /// 설정 저장소. 값 하나가 파일 하나라 그대로 읽는다.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Params {
     dir: PathBuf,
+    values: RefCell<HashMap<String, Watched<Option<Vec<u8>>>>>,
+}
+
+impl Clone for Params {
+    /// 같은 자리를 읽는 새 저장소. 읽어 둔 값은 나누지 않는다.
+    fn clone(&self) -> Self {
+        Self::at(&self.dir)
+    }
 }
 
 impl Params {
@@ -32,11 +44,20 @@ impl Params {
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self { dir: dir.into(), values: RefCell::default() }
     }
 
     pub fn read(&self, key: &str) -> Option<Vec<u8>> {
-        fs::read(self.path(key)).ok()
+        self.look(key, <[u8]>::to_vec)
+    }
+
+    /// 값이 있으면 `see`로 본다.
+    pub(super) fn look<T>(&self, key: &str, see: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        let mut values = self.values.borrow_mut();
+        if !values.contains_key(key) {
+            values.insert(key.to_owned(), Watched::new(self.path(key), u64::MAX));
+        }
+        values.get_mut(key)?.look(Some).as_deref().map(see)
     }
 
     pub(super) fn path(&self, key: &str) -> PathBuf {
@@ -71,11 +92,11 @@ impl Params {
     }
 
     pub fn int(&self, key: &str) -> Option<i32> {
-        String::from_utf8(self.read(key)?).ok()?.trim().parse().ok()
+        self.look(key, |value| str::from_utf8(value).ok()?.trim().parse().ok())?
     }
 
     pub fn flag(&self, key: &str) -> bool {
-        self.read(key).is_some_and(|value| value == b"1")
+        self.look(key, |value| value == b"1").unwrap_or(false)
     }
 }
 

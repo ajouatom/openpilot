@@ -83,6 +83,54 @@ fn messages() {
     assert!(drain(&mut bus).is_empty());
 
     waits_through_other_messages(&mut bus);
+    only_the_awaited_service_wakes(&mut bus);
+    keeps_waking_after_losing_its_place(&mut bus);
+}
+
+/// 부른 스레드가 스스로 잠든 횟수.
+fn naps() -> u64 {
+    let status = fs::read_to_string("/proc/thread-self/status").unwrap();
+    let line = status.lines().find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"));
+    line.unwrap().trim().parse().unwrap()
+}
+
+fn only_the_awaited_service_wakes(bus: &mut Bus) {
+    let busy = thread::spawn(|| {
+        let car = publisher(Service::CarState);
+        for _ in 0..200 {
+            publish(car, b"noise");
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let mut before = naps();
+    // 보내는 쪽이 새로 켜지면 다시 구독해 번호가 새로 매겨진다. 첫 바퀴에 읽은 뒤로는 다시 조용해야 한다.
+    for round in 0..4 {
+        assert!(!bus.wait(Service::ModelV2, Duration::from_millis(40)));
+        let (received, after) = (drain(bus).len(), naps());
+        assert!(round == 0 || (received == 1 && after - before < 10), "{received}개, {}번", after - before);
+        before = after;
+    }
+    busy.join().unwrap();
+}
+
+/// 구독 자리(서비스마다 마흔)가 넘치면 msgq 는 모두 내보낸다. 그 뒤에도 기다리던 것이 오면 깨야 한다.
+fn keeps_waking_after_losing_its_place(bus: &mut Bus) {
+    let model = publisher(Service::ModelV2) as usize;
+    assert!(!bus.wait(Service::ModelV2, Duration::ZERO));
+    let others: Vec<Bus> = (0..41).map(|_| Bus::open().unwrap()).collect();
+    drain(bus);
+    for _ in 0..3 {
+        let late = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            publish(model as *mut Queue, b"model");
+        });
+        let start = Instant::now();
+        assert!(bus.wait(Service::ModelV2, Duration::from_secs(5)));
+        assert!(start.elapsed() < Duration::from_secs(1), "신호를 받지 못했다");
+        late.join().unwrap();
+        assert_eq!(drain(bus), [(Service::ModelV2, b"model".to_vec())]);
+    }
+    drop(others);
 }
 
 /// 다른 서비스가 신호로 계속 깨워도 시간 제한을 지키고, 기다리던 것이 오면 바로 돌아온다.

@@ -1,4 +1,7 @@
 //! msgq 구독. 만든 스레드로만 깨우는 신호가 오므로 렌더 스레드에서 만들고 쓴다.
+//!
+//! 100 Hz 서비스까지 저마다 깨우면 한 장에 서른 번 넘게 깬다. 기다리는 서비스 하나만 깨우고,
+//! 나머지는 큐에 쌓인 것을 그때 함께 읽는다.
 
 use std::ffi::{CString, c_char, c_int};
 use std::io;
@@ -41,7 +44,7 @@ impl Bus {
         Ok(Self { raw, _thread: PhantomData })
     }
 
-    /// 그 서비스의 새 메시지를 기다린다. 다른 서비스가 깨워도 남은 시간만큼 더 기다린다.
+    /// 그 서비스의 새 메시지를 기다린다. 다른 서비스의 소식으로는 돌아오지 않는다.
     pub fn wait(&mut self, service: Service, timeout: Duration) -> bool {
         let timeout_ms = c_int::try_from(timeout.as_millis()).unwrap_or(c_int::MAX);
         // SAFETY: `raw`는 살아 있고, 서비스 번호는 구독한 차례와 같다.

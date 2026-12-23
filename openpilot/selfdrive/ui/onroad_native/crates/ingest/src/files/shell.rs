@@ -4,25 +4,25 @@ use std::path::Path;
 
 use model::{BridgeLink, ImpactNotice, ImpactToken};
 
-use super::{Params, STATUS_MAX_BYTES, age, read_json, text};
+use super::{Params, Status, age, text};
 
-const BRIDGE_MAX_BYTES: u64 = 256;
+pub(super) const BRIDGE_MAX_BYTES: u64 = 256;
 /// 이만큼 소식이 없으면 끊긴 것으로 본다(초).
 const BRIDGE_MAX_AGE: f64 = 2.0;
 
 /// `impact_dashcam.py` `handle_touch`. 이름이 없는 안내에는 답할 수 없어 없는 것으로 친다.
-pub(super) fn impact(memory: &Params, params: &Params) -> Option<ImpactNotice> {
-    let notice = read_json(&memory.path("ImpactDashcamNotice"), STATUS_MAX_BYTES)?;
-    let token = ImpactToken::from(text(&notice, "token")).ok().filter(|token| !token.is_empty())?;
+pub(super) fn impact(notice: &mut Status, params: &Params) -> Option<ImpactNotice> {
+    let token = ImpactToken::from(text(notice.read()?, "token")).ok().filter(|token| !token.is_empty())?;
     Some(ImpactNotice { token, rebooting: params.flag("ImpactDashcamReboot"), blocked: false })
 }
 
 /// `b1_badge.py` `status`. `now`는 파일을 읽은 뒤에 잰다.
-pub(super) fn bridge(enrolled: &Path, status: &Path, now: impl Fn() -> f64) -> Option<BridgeLink> {
+pub(super) fn bridge(enrolled: &Path, status: &mut Status, now: impl Fn() -> f64) -> Option<BridgeLink> {
     enrolled.is_file().then(|| {
-        read_json(status, BRIDGE_MAX_BYTES)
+        status
+            .read()
             .filter(|record| age(record, "time", now()).is_some_and(|age| age < BRIDGE_MAX_AGE))
-            .and_then(|record| bridge_link(text(&record, "state")))
+            .and_then(|record| bridge_link(text(record, "state")))
             .unwrap_or(BridgeLink::Offline)
     })
 }
@@ -51,6 +51,7 @@ pub(super) fn hide_road(params: &Params) -> bool {
 mod tests {
     use std::fs;
 
+    use super::super::STATUS_MAX_BYTES;
     use super::super::testing::Folder;
     use super::*;
 
@@ -58,7 +59,8 @@ mod tests {
     fn a_notice_needs_a_name() {
         let folder = Folder::new("impact");
         let params = Params::at(&folder.0);
-        let read = || impact(&params, &params);
+        let mut notice = Status::new(params.path("ImpactDashcamNotice"), STATUS_MAX_BYTES);
+        let mut read = || impact(&mut notice, &params);
         assert_eq!(read(), None);
         for broken in ["", "[]", "{", "{}", r#"{"token":5}"#, r#"{"token":""}"#] {
             folder.write("ImpactDashcamNotice", broken);
@@ -78,7 +80,8 @@ mod tests {
     fn a_silent_bridge_is_offline() {
         let folder = Folder::new("bridge");
         let (enrolled, status) = (folder.0.join("enrolled"), folder.0.join("status"));
-        let read = |now| bridge(&enrolled, &status, || now);
+        let mut record = Status::new(status.clone(), BRIDGE_MAX_BYTES);
+        let mut read = |now| bridge(&enrolled, &mut record, || now);
         fs::write(&status, r#"{"time":10.0,"state":"ready"}"#).unwrap();
         assert_eq!(read(10.0), None, "등록하지 않았다");
         fs::write(&enrolled, "").unwrap();

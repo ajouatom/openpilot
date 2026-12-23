@@ -20,8 +20,9 @@ pub(crate) use obd::Obd;
 pub(crate) use radar::{LeadCar, LiveTracks, Radar, TrackPoint};
 pub(crate) use vision::{BlindspotSources, VisionResult};
 
-use capnp::message::ReaderOptions;
-use capnp::serialize::read_message_from_flat_slice_no_alloc;
+use arrayvec::ArrayVec;
+use capnp::message::{self, ReaderOptions, ReaderSegments, SegmentArray};
+use capnp::serialize::NoAllocSliceSegments;
 
 use crate::log_capnp::event;
 use crate::service::Service;
@@ -57,6 +58,9 @@ impl From<capnp::NotInSchema> for DecodeError {
         Self::Malformed(error.into())
     }
 }
+
+/// 보통 메시지는 한두 조각이다. 이보다 많으면 펴 두지 않고 읽는다.
+const MAX_PIECES: usize = 4;
 
 pub(crate) struct Header {
     pub logged_ns: u64,
@@ -97,7 +101,22 @@ pub(crate) struct Messages {
 impl Messages {
     /// 한 이벤트를 읽어 그 서비스의 값을 제자리에서 바꾼다.
     pub fn read(&mut self, service: Service, mut bytes: &[u8]) -> Result<Header, DecodeError> {
-        let message = read_message_from_flat_slice_no_alloc(&mut bytes, ReaderOptions::new())?;
+        let options = ReaderOptions::new();
+        let segments = NoAllocSliceSegments::from_slice(&mut bytes, options)?;
+        // 조각이 여럿이면 `segments`는 값을 찾을 때마다 머리를 다시 읽는다. modelV2 가 늘 두 조각이다.
+        if segments.len() <= MAX_PIECES {
+            let pieces = (0..segments.len() as u32).filter_map(|i| segments.get_segment(i));
+            let pieces: ArrayVec<&[u8], MAX_PIECES> = pieces.collect();
+            return self.read_event(service, &message::Reader::new(SegmentArray::new(&pieces), options));
+        }
+        self.read_event(service, &message::Reader::new(segments, options))
+    }
+
+    fn read_event(
+        &mut self,
+        service: Service,
+        message: &message::Reader<impl ReaderSegments>,
+    ) -> Result<Header, DecodeError> {
         let event = message.get_root::<event::Reader>()?;
         self.read_body(service, event)?;
         Ok(Header { logged_ns: event.get_log_mono_time(), valid: event.get_valid() })

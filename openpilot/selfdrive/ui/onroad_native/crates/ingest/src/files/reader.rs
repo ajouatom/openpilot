@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::feedback::{self, Mailbox, Next};
 use super::params::on_device;
 use super::signal_light::{self, SignalMemory};
-use super::{Params, STATUS_MAX_BYTES, compute, indicator, jetlink, read_json, settings, shell};
+use super::{Params, STATUS_MAX_BYTES, Status, compute, indicator, jetlink, settings, shell};
 use crate::inputs::{FileValues, Inputs, SignalLight};
 
 /// 신호 색은 카메라 한 장마다 바뀐다.
@@ -130,13 +130,43 @@ impl Drop for FileReader {
     }
 }
 
+/// 다른 프로그램이 적는 상태 파일들.
+struct Records {
+    indicator: Status,
+    signal: Status,
+    impact: Status,
+    bridge: Status,
+    jetlink: Status,
+    jetlink_model: Status,
+    recovery: Status,
+    delivery: Status,
+}
+
+impl Records {
+    fn new(paths: &FilePaths) -> Self {
+        let memory = |name: &str, max_bytes| Status::new(paths.memory.join(name), max_bytes);
+        Self {
+            indicator: memory("carrot-indicator-display.json", indicator::MAX_BYTES),
+            signal: memory("carrot_signal_display.json", signal_light::MAX_BYTES),
+            impact: Status::new(paths.memory_params.path("ImpactDashcamNotice"), STATUS_MAX_BYTES),
+            bridge: memory("carrot-b1-link.json", shell::BRIDGE_MAX_BYTES),
+            jetlink: memory("carrot-jetlink.json", STATUS_MAX_BYTES),
+            jetlink_model: memory("carrot-jetlink-model.json", STATUS_MAX_BYTES),
+            recovery: memory("carrot-egpu-recovery.json", STATUS_MAX_BYTES),
+            delivery: Status::new(paths.models.join("status.json"), STATUS_MAX_BYTES),
+        }
+    }
+}
+
 /// 저마다의 간격으로 파일을 읽는다.
 struct Sweep {
+    records: Records,
     paths: FilePaths,
+    /// 파일에 적힌 시각과 견줄 때는 반드시 그 파일을 읽은 뒤에 부른다. 먼저 재 두면 그사이에 새로 쓰인
+    /// 파일이 앞날의 것으로 보여 버려진다.
     now: fn() -> Now,
     values: FileValues,
     signal: SignalMemory,
-    indicator: Value,
     indicator_due: f64,
     settings_due: f64,
 }
@@ -144,20 +174,14 @@ struct Sweep {
 impl Sweep {
     fn new(paths: FilePaths, now: fn() -> Now) -> Self {
         Self {
+            records: Records::new(&paths),
             paths,
             now,
             values: FileValues::default(),
             signal: SignalMemory::default(),
-            indicator: Value::Null,
             indicator_due: 0.0,
             settings_due: 0.0,
         }
-    }
-
-    /// 파일에 적힌 시각과 견줄 지금(초). 반드시 그 파일을 읽은 뒤에 부른다. 먼저 재 두면 그사이에 새로 쓰인
-    /// 파일이 앞날의 것으로 보여 버려진다.
-    fn seconds(&self) -> f64 {
-        (self.now)().monotonic_s
     }
 
     /// 화면에 알릴 값이 바뀌었으면 참. 첫 번째는 늘 알린다.
@@ -172,46 +196,45 @@ impl Sweep {
         }
         if at >= self.indicator_due {
             self.indicator_due = at + INDICATOR_EVERY;
-            let path = self.paths.memory.join("carrot-indicator-display.json");
-            self.indicator = read_json(&path, indicator::MAX_BYTES).unwrap_or_default();
+            self.records.indicator.read();
         }
-        // 파일이 그대로여도 유효 시간이 지나면 바로 지운다.
-        self.values.indicator = indicator::parse(&self.indicator, self.seconds());
-        self.values.impact = shell::impact(&self.paths.memory_params, &self.paths.params);
-        self.read_signal();
+        self.values.impact = shell::impact(&mut self.records.impact, &self.paths.params);
+        self.read_lights();
         first || self.values != before
     }
 
     fn read_settings(&mut self) {
-        let params = &self.paths.params;
+        let (params, records, now) = (&self.paths.params, &mut self.records, self.now);
+        let seconds = || now().monotonic_s;
         self.values.settings = settings::read(params);
         self.values.always_on_monitor = params.flag("AlwaysOnDM");
         self.values.record_audio = params.flag("RecordAudio");
         self.values.hide_road = shell::hide_road(params);
-        let bridge = self.paths.memory.join("carrot-b1-link.json");
-        self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &bridge, || self.seconds());
+        self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &mut records.bridge, seconds);
         self.values.saved_max_lateral_accel = settings::saved_max_lateral_accel(params);
         self.values.signal_light.wanted = settings::signal_assist(params);
-        let status = |path: PathBuf| read_json(&path, STATUS_MAX_BYTES).unwrap_or_default();
-        let memory = |name: &str| status(self.paths.memory.join(name));
-        let (link, model) = (memory("carrot-jetlink.json"), memory("carrot-jetlink-model.json"));
-        let jetlink = jetlink::status(&link, &model, self.seconds());
-        let recovery = memory("carrot-egpu-recovery.json");
-        let recovery = compute::recovery(&recovery, self.seconds());
-        let delivery = compute::delivery(&status(self.paths.models.join("status.json")));
+        let link = records.jetlink.read().unwrap_or(&Value::Null);
+        let model = records.jetlink_model.read().unwrap_or(&Value::Null);
+        let jetlink = jetlink::status(link, model, seconds());
+        let recovery = records.recovery.read().and_then(|record| compute::recovery(record, seconds()));
+        let delivery = records.delivery.read().and_then(compute::delivery);
         self.values.compute = compute::choose(compute::EgpuFlags::read(params), delivery, jetlink, recovery);
     }
 
-    fn read_signal(&mut self) {
-        if !self.values.signal_light.wanted {
+    /// 깜빡이 안내와 신호 색. 시각은 시간대까지 셈해 싸지 않으므로 둘 다 읽은 뒤 한 번만 묻는다.
+    fn read_lights(&mut self) {
+        let wanted = self.values.signal_light.wanted;
+        let signal = if wanted { self.records.signal.read() } else { None };
+        let indicator = self.records.indicator.last();
+        let seconds = if wanted || indicator.is_some() { (self.now)().monotonic_s } else { 0.0 };
+        // 파일이 그대로여도 유효 시간이 지나면 바로 지운다.
+        self.values.indicator = indicator.and_then(|record| indicator::parse(record, seconds));
+        if wanted {
+            self.values.signal_light = self.signal.update(signal, seconds);
+        } else {
             self.signal = SignalMemory::default();
             self.values.signal_light = SignalLight::default();
-            return;
         }
-        let path = self.paths.memory.join("carrot_signal_display.json");
-        let record = read_json(&path, signal_light::MAX_BYTES);
-        let now = self.seconds();
-        self.values.signal_light = self.signal.update(record.as_ref(), now);
     }
 }
 

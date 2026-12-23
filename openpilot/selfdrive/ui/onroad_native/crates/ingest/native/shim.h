@@ -31,7 +31,7 @@ struct IngestNow {
 // 실패하면 NULL 이고 까닭은 errno 에 남는다.
 IngestBus *ingest_bus_open(const char *const *names, const size_t *sizes, size_t count);
 void ingest_bus_close(IngestBus *bus);
-// index 번째 구독에 새 메시지가 올 때까지 기다린다. 왔으면 true.
+// index 번째 구독에 새 메시지가 올 때까지 기다린다. 왔으면 true. 마지막에 기다린 구독만 스레드를 깨운다.
 bool ingest_bus_wait(IngestBus *bus, size_t index, int timeout_ms);
 // 가장 새 메시지. 새것이 없으면 NULL. 다음 호출 전까지만 쓸 수 있다.
 const uint8_t *ingest_bus_receive(IngestBus *bus, size_t index, size_t *size);
