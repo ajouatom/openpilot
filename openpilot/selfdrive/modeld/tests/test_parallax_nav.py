@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from openpilot.selfdrive.modeld.parallax import navinput
+from openpilot.selfdrive.modeld.parallax import mapinput, navinput
 from openpilot.selfdrive.modeld.parallax.heads import v4
 from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.tests.test_parallax_v4 import inputs
@@ -14,11 +14,16 @@ SHAPES = {'c1.weight': (16, 3, 4, 4), 'c1.bias': (16,), 'c2.weight': (32, 16, 3,
           'told.bias': (64,), 'told2.weight': (64, 64), 'told2.bias': (64,), 'mix.weight': (128, navinput.FEATURE + 32), 'mix.bias': (128,)}
 
 
-def nav_case(side=1):
-  """a made-up crossing: the route turns off 80 m ahead to the side (1 right, -1 left)"""
+def nav_case(side=1, own_place=False, joined=True):
+  """a made-up crossing: the route turns off 80 m ahead to the side (1 right, -1 left). own_place: for a head with nav.roads_only 2, the car is 3 m
+  beside the route's line, or 40 m from its start when it did not join it yet"""
   line = np.array([[0., -60.], [0., 80.], [side * 900., 80.]])
   roads = np.array([[0., -500.], [0., 500.], [-500., 80.], [500., 80.]]), [0, 2, 4], [175, 135]
-  made = navinput.nav_input(line, 60., [(140., 'turn', side)], roads, 56., 72., 80.)
+  changes, limits = [(140., 'turn', side)], (56., 72., 80.)
+  if own_place:
+    made = mapinput.nav_input(*(((3., -1.), 4., 1.) if joined else ((40., -70.), 300., 0.)), roads, (line, 60. if joined else None, changes, *limits))
+  else:
+    made = navinput.nav_input(line, 60., changes, roads, *limits)
   assert made is not None
   return made
 
@@ -64,11 +69,54 @@ class TestHead(unittest.TestCase):
 
   def test_training_reference(self):
     reference = json.loads(v4.MANIFEST.read_text()).get('nav_reference')
-    if 'nav.out.weight' not in v4.weights():
-      self.skipTest('weights without a map input')
-    assert reference is not None
+    weights = v4.weights()
+    self.assertEqual(weights['nav.roads_only'].item(), 2)
+    self.assertEqual(weights['nav.told.weight'].shape[-1], mapinput.NUMBERS)
+    self.assertEqual(len(reference), 3)
     model = V4Head()
-    for side, cases in zip((1, -1), reference, strict=True):
-      feature = navinput.encode(v4.weights(), *nav_case(side))
-      for case, expected in enumerate(cases):
-        np.testing.assert_allclose(model.predict(*inputs(case), nav=feature), expected, atol=.0002, rtol=.0001)
+    for (side, joined), cases in zip([(1, True), (-1, True), (1, False)], reference, strict=True):
+      feature = mapinput.encode(weights, *nav_case(side, own_place=True, joined=joined))
+      self.assertEqual(feature.shape, (mapinput.FEATURE,))
+      self.assertTrue(np.isfinite(feature).all())
+      self.assertEqual(len(cases), 3)
+      for i, expected in enumerate(cases):
+        np.testing.assert_allclose(model.predict(*inputs(i), nav=feature), expected, atol=.0002, rtol=.0001)
+
+
+class TestPicture(unittest.TestCase):
+  def test_the_picture_is_read(self):
+    """The packaged weights must not ignore the picture: the V4.2.13 ones give the same feature for every picture."""
+    weights = v4.weights()
+    north = np.array([[0., -100.], [0., 500.]]), np.array([0, 2]), np.array([255], np.uint8)
+    features = [mapinput.encode(weights, *mapinput.nav_input((0., 0.), course, 0., north)) for course in (0., 20., 90., 180.)]
+    for i in range(len(features)):
+      for j in range(i):
+        self.assertGreater(np.abs(features[i] - features[j]).max(), 1e-3)
+
+
+class TestRoadsOnly(unittest.TestCase):
+  """The map without a route: the car is at its GPS place, up is its course."""
+  ROADS = np.array([[0., -100.], [0., 500.], [-300., 200.], [300., 200.]]), np.array([0, 2, 4]), np.array([135, 255], np.uint8)  # north; crossing it
+
+  def test_picture(self):
+    picture, numbers = navinput.roads_only((30., 0.), 0., 20., self.ROADS)
+    self.assertFalse(picture[1:].any() or numbers.any())
+    street = np.flatnonzero(picture[0, 180] > 60).mean()  # 30 m to the left
+    self.assertAlmostEqual(street, navinput.PX / 2 - 30 / navinput.M_PER_PX, delta=1)
+    crossing = np.flatnonzero(picture[0, :, 200] > 200).mean()  # 200 m - 20 m ahead
+    self.assertAlmostEqual(crossing, navinput.PX * navinput.CAR_AT - 180 / navinput.M_PER_PX, delta=1)
+    # the same place reached in reverse, facing east
+    picture, _ = navinput.roads_only((40., 20.), 90., -10., self.ROADS)
+    self.assertAlmostEqual(np.flatnonzero(picture[0, :, 100] > 60).mean(), navinput.PX * navinput.CAR_AT + 30 / navinput.M_PER_PX, delta=1)
+
+  def test_no_map(self):
+    self.assertIsNone(navinput.roads_only((0., 0.), None, 0., self.ROADS))
+    self.assertIsNone(navinput.roads_only((0., np.nan), 0., 0., self.ROADS))
+    self.assertIsNone(navinput.roads_only((5e3, 0.), 0., 0., self.ROADS))
+    self.assertIsNone(navinput.roads_only((0., 0.), 0., 0., (np.empty((0, 2)), np.array([0]), np.empty(0, np.uint8))))
+
+  def test_course(self):
+    self.assertIsNone(navinput.hold_course(None, 200., 0.))
+    self.assertEqual(navinput.hold_course(None, 200., 2.), 200.)
+    self.assertEqual(navinput.hold_course(40., 200., 1.5), 40.)
+    self.assertEqual(navinput.hold_course(40., 200., 2., reverse=True), 20.)

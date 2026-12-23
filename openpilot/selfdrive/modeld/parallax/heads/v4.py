@@ -1,4 +1,4 @@
-"""Parallax V4.2.13: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
+"""Parallax V4.2.14: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
 vision grid, the early cells of the history slots, its own motion, the lamps, and a summary and memory made from the mean of the
 vision grid (context/v4.py). Same outputs and plan format as heads.head.Head. The weights file holds the network, the plan head,
 the context statistics and the glimpse sizes, so a new file of the same kind replaces it without code changes; parallax_v4.json
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import navinput
+from .. import mapinput, navinput
 from ..audio import STEPS, read as audio_read
 from .edge import Encoder
 from ..context.indexes import LAMP_CAP_M, LAMP_CAP_S
@@ -38,7 +38,7 @@ LEAD_SCALE = np.array([50., 5., 10., 3.], np.float32)
 LAMP_NEVER = np.zeros(80, np.float32)
 LAMP_NEVER[[74, 77]], LAMP_NEVER[[75, 78]] = np.log1p(LAMP_CAP_S), np.log1p(LAMP_CAP_M)
 
-NAME = "V4.2.13"  # shown on the home screen
+NAME = "V4.2.14"  # shown on the home screen
 # shown in the model settings, a few plain lines written with the head
 DESCRIPTION = ("Does not use the big model's plan: it decides from the camera features, its memory and the blinker.\n" +
                "Does not read the car's own motion: it predicts it from the camera.\n" +
@@ -46,7 +46,7 @@ DESCRIPTION = ("Does not use the big model's plan: it decides from the camera fe
                "Reads the side of the wide camera.\n" +
                "Picks out the strongest spots in the camera features, so one car or person is not averaged away.\n" +
                "Hears the microphone.\n" +
-               "Reads the map of the route when Navigation Alpha is on.\n" +
+               "Reads the map around the car, and the route when there is one, when Navigation Alpha is on.\n" +
                "Remembers the last 6 s of the camera and the blinker.\n" +
                "Sees the blind-spot lights and remembers them as it does the blinker.\n" +
                "Plans its own path 10 s ahead and predicts the blinker and reverse.\n" +
@@ -234,7 +234,7 @@ class V4Head(Head):
     if self.has_audio and audio is not None and audio[1].any():
       root = root + .10 * audio_read(self.params, "audio.", ask, audio[0], audio[1])
     if self.has_nav and nav is not None:
-      root = root + navinput.read(self.params, ask[0], nav)[None]
+      root = root + mapinput.read(self.params, ask[0], nav)[None]
     hidden = None
     have = np.array([t is not None for t in side_tokens]) if self.side is not None and side_tokens is not None else np.zeros(8, bool)
     # no slot with tokens: the head without side cells (exactly)

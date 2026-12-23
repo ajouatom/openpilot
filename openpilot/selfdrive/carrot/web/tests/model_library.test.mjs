@@ -183,6 +183,7 @@ function assertModelCard(editor) {
   assert.deepEqual(metadata.sections[0].items, ['May change lanes or turn by itself', 'Takes the exit from a wrong lane', 'Highway lane wander', 'Still does not stop for walkers']);
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
+  assert.match(card.children[1].textContent, /additional recent drives and driver takeovers/);
   assert.match(card.children[1].textContent, /Parallax without a map/);
   assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
