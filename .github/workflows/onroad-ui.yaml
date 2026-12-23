@@ -48,6 +48,8 @@ jobs:
           persist-credentials: false
       - name: Install Mesa and Cap'n Proto
         run: |
+          # 미러 하나가 멈추면 작업 전체가 매달린다.
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99timeout
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends capnproto clang ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
       - name: Format, lint and test without the network
