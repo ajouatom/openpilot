@@ -63,13 +63,13 @@ impl Alerts {
         let mut margin = (20.0, 18.0);
         let mut signal = false;
         match alert.alert_type.split('/').next().unwrap_or_default() {
-            "preLaneChangeLeft" => {
+            "preLaneChangeLeft" | "parallaxBlinkerLeft" => {
                 side = Some(Side::Left);
                 texture = Some(self.icons[0]);
                 margin = (2.0, 5.0);
                 signal = true;
             }
-            "preLaneChangeRight" => {
+            "preLaneChangeRight" | "parallaxBlinkerRight" => {
                 side = Some(Side::Right);
                 texture = Some(self.icons[1]);
                 margin = (2.0, 5.0);

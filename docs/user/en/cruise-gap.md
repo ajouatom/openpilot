@@ -390,6 +390,8 @@ Select Springbock or Springbock NOO v8 and save mode 1, 2 or 3. Park, switch off
 
 [V4.2.12](https://github.com/commaai/openpilot/commit/31fd80a6fb36eff0122f60e43db8cf3f8b846669) was retrained after V4.2.6 on more drives and driver takeovers, with corrected heading and takeover labels. Training again includes blinker and reverse predictions. Carrot does not show request alerts for these predictions. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbock and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
+On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
+
 ### Parallax highway lane centering (ParallaxLaneAssist)
 
 Enabled by default under Cruise → Carrot Cruise. The setting is read about once per second. Turning it off fades out the centering correction over up to about 0.5 seconds. Existing steering and braking conditions stay in effect. Driver steering and other hard cutoffs still cancel the correction immediately.

@@ -1,3 +1,4 @@
+mod blinker;
 mod case;
 mod icons;
 mod paint;
@@ -25,20 +26,35 @@ pub(crate) fn lane_notice(alert: &Alert) -> bool {
             && matches!(
                 alert.alert_type.split('/').next(),
                 Some(
-                    "preLaneChangeLeft" | "preLaneChangeRight" | "laneChange" | "laneChangeBlocked"
+                    "preLaneChangeLeft"
+                        | "preLaneChangeRight"
+                        | "laneChange"
+                        | "laneChangeBlocked"
+                        | "parallaxBlinkerLeft"
+                        | "parallaxBlinkerRight"
                 )
             ))
 }
 
-// Steering guidance must disappear as soon as withdrawn, including from will_render.
-fn remember(selection: Selection, previous: &mut Option<Alert>) -> Option<Alert> {
+// Steering guidance and the signal notice (`seen`) must disappear as soon as
+// withdrawn, including from will_render.
+fn remember(
+    selection: Selection,
+    seen: Option<Alert>,
+    previous: &mut Option<Alert>,
+) -> Option<Alert> {
     match selection {
         Selection::Current(alert) => {
             *previous = (!alert.steering_notice()).then(|| alert.clone());
             Some(alert)
         }
         Selection::Fallback(alert) => Some(alert),
-        Selection::None => None,
+        Selection::None => {
+            if seen.is_some() {
+                *previous = None;
+            }
+            seen
+        }
     }
 }
 
@@ -86,7 +102,12 @@ impl Alerts {
     }
     pub fn current(&mut self) -> Result<Option<Alert>, Error> {
         let input = Input::read(&self.context)?;
-        Ok(remember(self.policy.select(&input), &mut self.previous))
+        let seen = blinker::seen(&self.context.messages.borrow().state, input.now)?;
+        Ok(remember(
+            self.policy.select(&input),
+            seen,
+            &mut self.previous,
+        ))
     }
     pub fn will_render(&mut self) -> Result<(Option<Alert>, bool), Error> {
         let current = self.current()?;
@@ -145,7 +166,7 @@ mod tests {
                 alert_type: "laneChange/warning".into(),
                 ..Default::default()
             };
-            remember(Selection::Current(lane.clone()), &mut previous);
+            remember(Selection::Current(lane.clone()), None, &mut previous);
             assert_eq!(previous.as_ref(), Some(&lane));
             let notice = Alert {
                 alert_type: format!("{kind}/warning"),
@@ -154,13 +175,39 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                remember(Selection::Current(notice.clone()), &mut previous),
+                remember(Selection::Current(notice.clone()), None, &mut previous),
                 Some(notice)
             );
-            assert!(remember(Selection::None, &mut previous)
+            assert!(remember(Selection::None, None, &mut previous)
                 .or_else(|| previous.clone())
                 .is_none());
         }
+    }
+
+    #[test]
+    fn the_signal_notice_never_replaces_an_alert_and_leaves_without_a_fade() {
+        let named = |kind: &str| Alert {
+            alert_type: kind.into(),
+            size: 1,
+            ..Default::default()
+        };
+        let (alert, seen) = (
+            named("steerSaturated/warning"),
+            named("parallaxBlinkerLeft/warning"),
+        );
+        assert!(lane_notice(&seen));
+        let mut previous = None;
+        for selection in [
+            Selection::Current(alert.clone()),
+            Selection::Fallback(alert.clone()),
+        ] {
+            let shown = remember(selection, Some(seen.clone()), &mut previous);
+            assert_eq!(shown.as_ref(), Some(&alert));
+        }
+        assert_eq!(previous.as_ref(), Some(&alert));
+        let shown = remember(Selection::None, Some(seen.clone()), &mut previous);
+        assert_eq!((shown.as_ref(), previous.as_ref()), (Some(&seen), None));
+        assert_eq!(remember(Selection::None, None, &mut previous), None);
     }
 
     #[test]
