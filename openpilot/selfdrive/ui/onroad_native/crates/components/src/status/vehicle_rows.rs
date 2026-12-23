@@ -6,7 +6,7 @@ use core::fmt::{Arguments, Write};
 
 use arrayvec::{ArrayString, ArrayVec};
 use model::{Obd, ObdProfile, TireReading, UiSnapshot};
-use scene::{Painter, Point, Rgba, TextStyle, Under};
+use scene::{Painter, Point, Rect, Rgba, TextStyle, Under};
 
 use crate::Ui;
 use crate::tokens::{color, font::weight, side_column};
@@ -27,10 +27,13 @@ const WHEELS: [&str; 4] = ["FL", "FR", "RL", "RR"];
 /// 배터리가 낼 수 있는 한도는 지금 값이 아니므로 옅게 둔다.
 const LIMIT_ALPHA: f32 = 0.55;
 const UNIT_ALPHA: f32 = 0.92;
+const PLATE_ALPHA: f32 = 0.67;
 
 /// 값 하나. 색에는 옅기까지 들어 있다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
+    /// 처음 5초와 누른 뒤에만 옆에 적는 이름
+    pub name: &'static str,
     pub value: ArrayString<12>,
     pub unit: &'static str,
     pub size: f32,
@@ -57,23 +60,23 @@ pub fn resolve(now: &UiSnapshot) -> Rows {
 fn battery_rows(obd: &Obd, rows: &mut Rows) {
     let t = side_column::C4;
     if let Some(volt) = obd.pack_voltage.filter(|volt| *volt > 0.0) {
-        push(rows, whole(volt), "V", t.battery);
+        push(rows, "pack voltage", whole(volt), "V", t.battery);
     }
     if let Some(power) = obd.pack_power_kw {
         let regen = power.round_ties_even() < 0.0;
-        let (color, sign, limit) = match regen {
-            true => (t.regen, "-", obd.available_charge_kw),
-            false => (t.battery, "", obd.available_discharge_kw),
+        let (color, sign, name, limit) = match regen {
+            true => (t.regen, "-", "max charge", obd.available_charge_kw),
+            false => (t.battery, "", "max discharge", obd.available_discharge_kw),
         };
-        push(rows, whole(power), "kW", color);
+        push(rows, "power", whole(power), "kW", color);
         if let Some(limit) = limit.filter(|limit| *limit > 0.0) {
             let value = text(format_args!("{sign}{}", limit.round_ties_even() as i32));
             let (color, unit_color) = (color.alpha(LIMIT_ALPHA), t.unit.alpha(LIMIT_ALPHA));
-            rows.push(Row { value, unit: "max", size: SMALL, color, unit_color });
+            rows.push(Row { name, value, unit: "max", size: SMALL, color, unit_color });
         }
     }
     if let Some(heat) = obd.battery_temp_c {
-        push(rows, whole(heat), "°C", t.battery);
+        push(rows, "battery temperature", whole(heat), "°C", t.battery);
     }
 }
 
@@ -83,22 +86,30 @@ fn tire_rows(tires: &[TireReading; 4], rows: &mut Rows) {
     match known().min_by(|a, b| a.0.total_cmp(&b.0)) {
         Some((psi, name)) if psi < LOW_PSI => {
             let value = text(format_args!("{psi:.1}"));
-            rows.push(Row { value, unit: name, size: VALUE, color: t.tire_low, unit_color: t.tire_low });
+            let color = t.tire_low;
+            rows.push(Row {
+                name: "tire pressure",
+                value,
+                unit: name,
+                size: VALUE,
+                color,
+                unit_color: color,
+            });
         }
         _ => {
             if let Some(psi) = average(known().map(|(psi, _)| psi)) {
-                push(rows, text(format_args!("{psi:.1}")), "psi", t.tire);
+                push(rows, "tire pressure", text(format_args!("{psi:.1}")), "psi", t.tire);
             }
         }
     }
     if let Some(heat) = average(tires.iter().filter_map(|tire| tire.temperature_c)) {
-        push(rows, whole(heat as f32), "°C", t.tire);
+        push(rows, "tire temperature", whole(heat as f32), "°C", t.tire);
     }
 }
 
-fn push(rows: &mut Rows, value: ArrayString<12>, unit: &'static str, color: Rgba) {
+fn push(rows: &mut Rows, name: &'static str, value: ArrayString<12>, unit: &'static str, color: Rgba) {
     let unit_color = side_column::C4.unit.alpha(UNIT_ALPHA);
-    rows.push(Row { value, unit, size: VALUE, color, unit_color });
+    rows.push(Row { name, value, unit, size: VALUE, color, unit_color });
 }
 
 /// 기존 화면의 `round` 처럼 딱 절반이면 짝수로 간다.
@@ -118,13 +129,31 @@ fn average(values: impl Iterator<Item = f32>) -> Option<f64> {
     (count > 0).then(|| sum / f64::from(count))
 }
 
-pub fn draw(ui: &Ui<'_>, p: &mut Painter<'_>) {
-    for (index, row) in resolve(ui.now).iter().enumerate() {
+/// `named`면 값의 왼쪽에 이름을 적는다.
+pub fn draw(ui: &Ui<'_>, named: bool, p: &mut Painter<'_>) {
+    let rows = resolve(ui.now);
+    let mut left = RIGHT;
+    for (index, row) in rows.iter().enumerate() {
         let height = row.size * SCALE;
         let baseline = FIRST + PITCH * index as f32 + height * (BASELINE - 0.5);
         let width = draw_text(ui, p, row.unit, Point::new(RIGHT, baseline), UNIT, row.unit_color, Edge::UNIT);
         let right = Point::new(RIGHT - width - 1.0, baseline);
-        draw_text(ui, p, &row.value, right, row.size, row.color, Edge::VALUE);
+        left = left.min(right.x - draw_text(ui, p, &row.value, right, row.size, row.color, Edge::VALUE));
+    }
+    if named && !rows.is_empty() {
+        draw_names(ui, &rows, left - 8.0, p);
+    }
+}
+
+fn draw_names(ui: &Ui<'_>, rows: &Rows, right: f32, p: &mut Painter<'_>) {
+    let widths = rows.iter().map(|row| ui.fonts.shape(row.name, weight::LABEL).width * VALUE * SCALE);
+    let width = widths.fold(0.0, f32::max);
+    let height = PITCH * (rows.len() - 1) as f32 + 34.0;
+    let plate = Rect::new(right - width - 8.0, FIRST - 17.0, width + 14.0, height);
+    p.fill_rounded(plate, height.min(width) * 0.075, color::SCRIM.alpha(PLATE_ALPHA));
+    for (index, row) in rows.iter().enumerate() {
+        let baseline = FIRST + PITCH * index as f32 + VALUE * SCALE * (BASELINE - 0.5);
+        draw_text(ui, p, row.name, Point::new(right, baseline), VALUE, row.color.alpha(1.0), Edge::VALUE);
     }
 }
 

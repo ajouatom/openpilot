@@ -86,6 +86,7 @@ impl Parts {
         let p = &mut Painter::new(scene);
         if let Some(alert) = ui.now.drive.alert.as_ref().filter(|_| is_full_alert(ui.now)) {
             if has(Layer::Alert) {
+                self.alert.forget();
                 safety::alert::draw_full(ui, alert, p);
             }
             return;

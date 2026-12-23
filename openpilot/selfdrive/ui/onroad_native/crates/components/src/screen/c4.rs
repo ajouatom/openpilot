@@ -26,7 +26,12 @@ pub(super) struct Parts {
     gap_bar: drive::gap_bar::GapBar,
     auto_signal: safety::auto_signal::AutoSignal,
     turn_guide: guide::turn_guide::TurnGuide,
-    side_column: status::side_column::SideColumn,
+    pub side_column: status::side_column::SideColumn,
+}
+
+/// `ShowModelView`: 영상과 도로 표시를 그릴지. `mici/onroad/augmented_road_view.py` `_road_view_mode`
+fn view_parts(mode: i32) -> (bool, bool) {
+    (matches!(mode, 0 | 1), matches!(mode, 0 | 2))
 }
 
 type Areas = ArrayVec<Rect, 12>;
@@ -89,10 +94,14 @@ impl Parts {
         self.lead = if ui.now.shell.hide_road {
             None
         } else {
-            self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
+            let (with_video, with_road) = view_parts(ui.now.settings.show_model_view);
+            if with_video {
+                self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
+            }
             let areas =
                 if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, self.lead.as_ref()) };
-            self.road.draw(ui, frame, &layout, projection, &areas, scene)
+            let road = with_road.then(|| self.road.draw(ui, frame, &layout, projection, &areas, scene));
+            road.flatten()
         };
         let p = &mut Painter::new(scene);
         let alert = ui.now.drive.alert.as_ref();
@@ -160,5 +169,35 @@ impl Parts {
         if has(Layer::TurnGuide) {
             self.turn_guide.draw(ui, layout, p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Layers;
+    use crate::road::Eye;
+    use crate::screen::Screen;
+    use crate::ui::testing::fonts;
+    use model::{Device, Line, Point3, UiSnapshot};
+
+    #[test]
+    fn the_view_setting_drops_the_video_or_the_road() {
+        let fonts = fonts();
+        let mut now = UiSnapshot::default();
+        now.drive.started = true;
+        let line: Line = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+        now.road.path = line;
+        let mut drawn = |mode| {
+            now.settings.show_model_view = mode;
+            let mut scene = Scene::default();
+            let frame =
+                Frame { snapshot: &now, time: 1.0, video: Some(Eye::Road), layers: Layers::default() };
+            Screen::new(Device::C4, "ko").compose(frame, &fonts, &mut scene);
+            (scene.camera.is_some(), scene.vertices.len())
+        };
+        let [both, video, road, none] = [0, 1, 2, 3].map(&mut drawn);
+        assert_eq!([both.0, video.0, road.0, none.0], [true, true, false, false]);
+        assert!(both.1 > video.1 && road.1 > none.1, "{both:?} {video:?} {road:?} {none:?}");
     }
 }

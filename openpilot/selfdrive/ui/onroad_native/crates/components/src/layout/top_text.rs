@@ -1,19 +1,21 @@
 //! 위쪽 가운데 글자(상태 줄 · 경고 · 자동 방향지시등 안내)가 끝나는 높이.
 
-use model::AlertSize;
-
+use super::AlertBlock;
 use crate::Ui;
 use crate::tokens::{alert, auto_signal};
 
 /// 자동 방향지시등 안내의 기준선. 경고가 있으면 그 아래로 내려간다.
 pub fn indicator_y(ui: &Ui<'_>) -> f32 {
+    let y = auto_signal::get(ui.device).y;
     match ui.now.drive.alert.as_ref().filter(|_| ui.is_c3()) {
-        None => auto_signal::get(ui.device).y,
-        Some(alert) if alert.size == AlertSize::Mid => auto_signal::c3::Y_UNDER_TWO_LINES,
-        Some(_) => auto_signal::c3::Y_UNDER_ALERT,
+        // 경고와 안내의 사이는 경고가 몇 줄이든 같다.
+        Some(alert) => AlertBlock::new(ui, alert).end() + UNDER_ALERT,
+        None if ui.covered > 0.0 => y.max(ui.covered + UNDER_ALERT),
+        None => y,
     }
 }
 
+const UNDER_ALERT: f32 = auto_signal::c3::Y_UNDER_ALERT - alert::c3::TITLE_Y;
 const STATUS_ROW_END: f32 = 214.0;
 const BELOW: f32 = 30.0;
 const LOWEST: f32 = 580.0;
@@ -22,7 +24,7 @@ const LOWEST: f32 = 580.0;
 pub fn top_text_end(ui: &Ui<'_>) -> f32 {
     let mut end = STATUS_ROW_END;
     if let Some(shown) = &ui.now.drive.alert {
-        end = BELOW + if shown.size == AlertSize::Mid { alert::c3::SUB_Y } else { alert::c3::TITLE_Y };
+        end = BELOW + AlertBlock::new(ui, shown).end();
     }
     if let Some(indicator) = &ui.now.navigation.indicator {
         let two = !indicator.text2.is_empty();

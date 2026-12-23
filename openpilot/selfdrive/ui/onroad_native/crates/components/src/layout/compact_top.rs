@@ -7,7 +7,7 @@ use crate::status::clock;
 use crate::status::compute_badge::{self, Badge};
 use crate::tokens::font::weight;
 use crate::tokens::{compute_badge as badge_tokens, device_status, link_status};
-use crate::{FittedLines, Ui};
+use crate::{FittedLines, Look, Ui};
 
 /// 이보다 좁으면 둘째 줄 글자를 적지 않는다.
 const MIN_LINE: f32 = 40.0;
@@ -39,8 +39,8 @@ pub struct CompactTop {
 impl CompactBadge {
     /// 자리가 좁으면 둘로 나뉜다.
     pub fn lines<'t>(&'t self, ui: &Ui<'_>) -> FittedLines<'t> {
-        let size = badge_tokens::C4.size;
-        ui.fit_lines(&self.badge.label, self.width, size, size).1
+        let t = badge_tokens::C4;
+        ui.fit_lines(&self.badge.label, &Look::text(t.size, self.badge.color).within(self.width), t.size).1
     }
 }
 

@@ -65,7 +65,7 @@ impl SpeedBlock {
         let speed = ui.speed(ui.now.car.speed_kph);
         // 100 근처에서 칸 수가 오락가락하지 않게 99.5 에 넓히고 94.5 아래에서 좁힌다.
         let slots = if memory.three_digits.follow(speed >= 99.5, speed < 94.5) { 3 } else { 2 };
-        let size = if !ui.is_c3() && speed >= 99.5 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
+        let size = if !ui.is_c3() && slots == 3 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
         let digits = |text: &str, size: f32| text.len() as f32 * ui.digit_width(size, weight::VALUE);
         let text = round(speed).to_string();
         let speed = Placed { x, y: speed_y, size, w: digits(&text, size), text, color: speed_t.color };

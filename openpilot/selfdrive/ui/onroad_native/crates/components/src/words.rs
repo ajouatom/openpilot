@@ -47,11 +47,23 @@ const ZH: Words = Words {
     blocked: ("openpilot 无法启动 · 请检查警报", ["无法启动", "请检查警报"]),
 };
 
+const ZH_TW: Words = Words {
+    days: ["日", "一", "二", "三", "四", "五", "六"],
+    modes: ["節能", "安全", "標準", "高速"],
+    hours: "時",
+    minutes: "分",
+    destination: "到達",
+    slow: "減速",
+    standby: ("等待啟動 · 啟動車輛後開始", ["啟動車輛以使用", "openpilot"]),
+    blocked: ("openpilot 無法啟動 · 請檢查警報", ["無法啟動", "請檢查警報"]),
+};
+
 impl Words {
     /// 기기 언어 값(`main_ko`, `zh-CHS`, `en` …)에 맞는 문구. 모르는 언어는 영어다.
     pub fn for_language(language: &str) -> &'static Self {
         let language = language.trim_start_matches("main_");
         match language.get(..2) {
+            _ if language == "zh-CHT" => &ZH_TW,
             Some("ko") => &KO,
             Some("zh") => &ZH,
             _ => &EN,
@@ -82,9 +94,15 @@ mod tests {
 
     #[test]
     fn language_values_of_the_device_are_known() {
-        for (value, words) in
-            [("main_ko", &KO), ("ko", &KO), ("zh-CHS", &ZH), ("en", &EN), ("", &EN), ("th", &EN)]
-        {
+        for (value, words) in [
+            ("main_ko", &KO),
+            ("ko", &KO),
+            ("zh-CHS", &ZH),
+            ("zh-CHT", &ZH_TW),
+            ("en", &EN),
+            ("", &EN),
+            ("th", &EN),
+        ] {
             assert_eq!(Words::for_language(value), words, "{value}");
         }
     }

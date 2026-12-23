@@ -91,9 +91,11 @@ impl Screen {
         let (width, height) = size(self.device);
         scene.begin(width, height, color::CANVAS);
         let ambient = self.ambient.follow(frame.snapshot.light, frame.time);
+        self.touch.watch(frame.snapshot);
         let open = self.touch.sidebar_open;
         let ui = Ui::new(frame.snapshot, self.device, frame.time, ambient, self.words, fonts)
             .beside_sidebar(open)
+            .covered_to(self.impact.covers(frame.snapshot, self.device))
             .speaking(self.language);
         let road = Rect::new(width - ui.whole_width(), 0.0, ui.whole_width(), height);
         scene.base = Transform { dx: road.x, ..Transform::default() };
@@ -130,7 +132,19 @@ impl Screen {
             self.touch.forget();
             return Some(Action::Impact(feedback));
         }
-        self.touch.follow(now, self.device, self.mark, press, at)
+        let action = self.touch.follow(now, self.device, self.mark, press, at);
+        // C4 에서 차량 값이 보이면 첫 탭은 그 이름을 알려주는 데 쓴다.
+        if let (Parts::C4(parts), Some(Action::Tapped)) = (&mut self.parts, action)
+            && parts.side_column.name_rows(now)
+        {
+            return None;
+        }
+        action
+    }
+
+    /// 그리지 않고 쉬는 동안에도 부른다. 주행이 끝나고 새로 시작한 것을 놓치지 않게 한다.
+    pub fn rest(&mut self, now: &UiSnapshot) {
+        self.touch.watch(now);
     }
 
     /// 화면을 놓을 때. 다시 쥐기 전에 뗀 손가락은 알 수 없다.

@@ -94,6 +94,20 @@ impl<T> Stay<T> {
         }
         self.value.as_ref().map(|value| (value, shown))
     }
+
+    /// 매 화면 베끼지 않고 값이 바뀔 때만 담는다.
+    pub fn follow_ref(&mut self, ui: &Ui<'_>, value: Option<&T>) -> Option<(&T, Shown)>
+    where
+        T: Clone + PartialEq,
+    {
+        let shown = self.phase.follow(ui, value.is_some());
+        match value {
+            Some(value) if self.value.as_ref() != Some(value) => self.value = Some(value.clone()),
+            None if shown.k < 0.01 => self.value = None,
+            _ => {}
+        }
+        self.value.as_ref().map(|value| (value, shown))
+    }
 }
 
 /// 값이 바뀐 순간 1 에서 0 으로 식는다. 값이 없어진 것은 바뀐 것으로 보지 않는다.

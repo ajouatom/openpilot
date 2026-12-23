@@ -1,11 +1,12 @@
 //! 경고. 작은 안내, 중간 경고, 전체 화면 경고 세 단계다. 어느 단계도 카메라를 덮지 않는다.
 
-use model::{Alert as Shown, AlertSize};
+use model::Alert as Shown;
 use scene::{Axis, Painter, Point, Rect, Ribbon};
 
+use crate::layout::AlertBlock;
 use crate::state::alert_color;
 use crate::tokens::alert;
-use crate::{Look, Stay, Ui};
+use crate::{Stay, Ui};
 
 #[derive(Debug, Default)]
 pub struct Alert {
@@ -15,61 +16,31 @@ pub struct Alert {
 impl Alert {
     /// C3 의 작은 안내와 중간 경고.
     pub fn draw_wide(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
-        let Some((alert, shown)) = self.shown.follow(ui, ui.now.drive.alert.clone()) else { return };
+        let Some((alert, shown)) = self.shown.follow_ref(ui, ui.now.drive.alert.as_ref()) else { return };
         // 경고는 첫 화면부터 또렷하다.
-        let presence = if shown.on { 1.0 } else { shown.k };
-        let t = alert::get(ui.device);
-        let center = ui.width() / 2.0;
-        let middle = alert.size == AlertSize::Mid;
-        let title = Look::value(if middle { alert::c3::MID_SIZE } else { t.small_size }, alert_color(alert));
-        let place = |look: Look| look.centered().within(alert::c3::MAX_WIDTH).faded(presence);
-        let (first, second) = ui.alert_text(alert);
-        ui.text(p, first, center, alert::c3::TITLE_Y, place(title));
-        if middle && !second.is_empty() {
-            ui.text(p, second, center, alert::c3::SUB_Y, place(Look::text(t.sub_size, t.sub)));
-        }
+        draw_lines(ui, alert, if shown.on { 1.0 } else { shown.k }, p);
+    }
+
+    /// 전체 화면 경고가 대신 떴다. 앞서 사라지던 글자가 뒤에 다시 비치지 않게 한다.
+    pub fn forget(&mut self) {
+        self.shown = Stay::default();
     }
 }
 
 /// C4 의 작은 안내와 중간 경고. 화면이 좁아 다른 글자를 모두 치우고 가운데에 선다.
 pub fn draw_compact(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
-    let t = alert::get(ui.device);
-    let (width, center) = (ui.width(), ui.width() / 2.0);
-    let (first, second) = ui.alert_text(alert);
-    let (size, lines) = ui.fit_lines(first, width - 28.0, t.small_size, alert::c4::MIN_SIZE);
-    let two = lines.second.is_some();
-    let title = Look::value(size, alert_color(alert)).centered().within(width - 24.0);
-    for (line, y) in lines.iter().zip(if two { [112.0, 152.0] } else { [130.0, 0.0] }) {
-        ui.text(p, line, center, y, title);
-    }
-    if !second.is_empty() {
-        let look = Look::text(t.sub_size, t.sub).centered().within(width - 28.0);
-        ui.text(p, second, center, if two { 186.0 } else { 170.0 }, look);
-    }
+    draw_lines(ui, alert, 1.0, p);
 }
 
 /// 가장 높은 단계. 화면을 덮는 대신 네 변을 굵은 색으로 감싼다.
 pub fn draw_full(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
-    let t = alert::get(ui.device);
-    let (width, height, center) = (ui.width(), ui.height(), ui.width() / 2.0);
     draw_frame(ui, alert, p);
-    let (first, second) = ui.alert_text(alert);
-    let title = |size: f32| Look::value(size, t.info).centered();
-    let sub = Look::text(t.sub_size, t.sub).centered();
-    if ui.is_c3() {
-        ui.text(p, first, center, height / 2.0 - 16.0, title(t.full_size).within(width - 180.0));
-        if !second.is_empty() {
-            ui.text(p, second, center, height / 2.0 + 96.0, sub.within(width - 220.0));
-        }
-        return;
-    }
-    let (size, lines) = ui.fit_lines(first, width - 44.0, t.full_size, alert::c4::FULL_MIN_SIZE);
-    let two = lines.second.is_some();
-    for (line, y) in lines.iter().zip(if two { [100.0, 144.0] } else { [122.0, 0.0] }) {
-        ui.text(p, line, center, y, title(size).within(width - 36.0));
-    }
-    if !second.is_empty() {
-        ui.text(p, second, center, if two { 184.0 } else { 166.0 }, sub.within(width - 40.0));
+    draw_lines(ui, alert, 1.0, p);
+}
+
+fn draw_lines(ui: &Ui<'_>, alert: &Shown, alpha: f32, p: &mut Painter<'_>) {
+    for line in AlertBlock::new(ui, alert).lines {
+        ui.text(p, line.text, ui.width() / 2.0, line.y, line.look.faded(alpha));
     }
 }
 
@@ -100,7 +71,7 @@ mod tests {
     use crate::shell::Language;
     use crate::tokens::color;
     use crate::ui::testing::{fonts, ui};
-    use model::{AlertStatus, Device, SystemAlert, UiSnapshot};
+    use model::{AlertSize, AlertStatus, Device, SystemAlert, UiSnapshot};
     use scene::{Item, Scene};
 
     #[test]
@@ -123,6 +94,63 @@ mod tests {
         assert_eq!(count(&now, 0.05), 1);
         assert_eq!(count(&now, 0.5), 0);
         assert_eq!(alert_color(&Shown::default()), color::text::PRIMARY);
+    }
+
+    /// 어떤 언어의 어떤 경고도 끝까지 적히고 화면 안에 들어간다.
+    #[test]
+    fn no_word_of_an_alert_is_ever_cut() {
+        let (fonts, now) = (fonts(), UiSnapshot::default());
+        let words = |text1: &str, text2: &str| (None, text1.to_owned(), text2.to_owned());
+        let mut alerts = vec![
+            words("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled"),
+            words(
+                "Calibration Invalid: Remount Device & Recalibrate",
+                "Remount Device (Pitch: -12.3°, Yaw: 10.4°)",
+            ),
+            words("핸들을 잡아주세요", "운전자 응답없음"),
+        ];
+        for system in [SystemAlert::StartupPending, SystemAlert::TakeControl, SystemAlert::Unresponsive] {
+            alerts.push((Some(system), String::new(), String::new()));
+        }
+        let languages = ["en", "de", "fr", "pt-BR", "es", "tr", "uk", "th", "zh-CHT", "zh-CHS", "ko", "ja"];
+        for (device, open) in [(Device::C3, false), (Device::C3, true), (Device::C4, false)] {
+            for (system, text1, text2) in &alerts {
+                for size in [AlertSize::Small, AlertSize::Mid, AlertSize::Full] {
+                    let alert = Shown {
+                        system: *system,
+                        text1: text1.clone(),
+                        text2: text2.clone(),
+                        size,
+                        ..Shown::default()
+                    };
+                    for code in languages {
+                        let ui = ui(&now, device, 0.0, &fonts)
+                            .beside_sidebar(open)
+                            .speaking(Language::from_code(code));
+                        let block = AlertBlock::new(&ui, &alert);
+                        let (first, second) = ui.alert_text(&alert);
+                        let joined: String = block.lines.iter().map(|line| line.text).collect();
+                        let wanted = match (device, size) {
+                            (Device::C3, AlertSize::Small) => first.to_owned(),
+                            _ => format!("{first}{second}"),
+                        };
+                        assert_eq!(joined.replace(' ', ""), wanted.replace(' ', ""), "{device:?} {code}");
+                        assert!(
+                            block.half_width(&ui) * 2.0 < ui.width() - 20.0,
+                            "{device:?} {code} {joined}"
+                        );
+                        assert!(
+                            block.end() < ui.height() - 8.0,
+                            "{device:?} {code} {joined} {}",
+                            block.end()
+                        );
+                        for line in &block.lines {
+                            assert!(line.look.size > 20.0, "{device:?} {code} {}", line.text);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

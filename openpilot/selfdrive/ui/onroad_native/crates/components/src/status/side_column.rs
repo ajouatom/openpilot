@@ -10,7 +10,7 @@ use crate::tokens::{layout, side_column};
 
 /// 기존 화면은 20 Hz 로 그리며 한 번에 이만큼 따라갔다.
 const RATE: f64 = 20.0;
-const LIGHT_FOLLOW: f32 = 1.0 / 61.0;
+const LIGHT_FOLLOW: f32 = 1.0 / 11.0;
 const BALL_FOLLOW: f32 = 1.0 / 11.0;
 /// 이보다 오래 끊기면 따라가지 않고 바로 지금 값이 된다(걸음)
 const LONGEST: f32 = 12.5;
@@ -18,6 +18,8 @@ const LONGEST: f32 = 12.5;
 const GREEN_SHOWN: f64 = 2.0;
 /// 신호등이 이만큼 옅어지면 신뢰도 공이 자리를 이어받는다
 const LIGHT_GONE: f32 = 0.05;
+/// 차량 값의 이름을 적어 두는 시간(초)
+const NAMED: f64 = 5.0;
 /// 원을 나눈 부챗살 수
 const BALL_ROWS: usize = 64;
 
@@ -86,22 +88,38 @@ fn assist(navigation: &Navigation) -> Option<SignalAssist> {
 pub struct SideColumn {
     last: Option<f64>,
     light: Light,
+    /// 옅어지는 동안 그릴 색. 빨강이 사라질 때 초록으로 보이지 않게 마지막 색을 둔다
+    lit: Light,
     light_alpha: f32,
     /// 초록불로 바뀐 순간. 처음부터 초록이면 이미 지나간 신호로 보고 `None`
     green_since: Option<f64>,
     ball: f32,
+    started: bool,
+    /// 이때까지 차량 값 옆에 이름을 적는다
+    named_until: f64,
 }
 
 impl SideColumn {
+    /// 차량 값의 이름을 켠다. 값이 없거나 이미 켜져 있으면 거짓이고, 그 손길은 원래 할 일을 한다.
+    pub fn name_rows(&mut self, now: &UiSnapshot) -> bool {
+        let time = self.last.unwrap_or(0.0);
+        if time < self.named_until || vehicle_rows::resolve(now).is_empty() {
+            return false;
+        }
+        self.named_until = time + NAMED;
+        true
+    }
+
     pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
         self.follow(ui.now, ui.time);
         let (left, height) = (layout::c4::CONTENT_WIDTH, layout::c4::HEIGHT);
         p.fill_rect(Rect::new(left, 0.0, layout::c4::RAIL_WIDTH, height), side_column::C4.background);
         draw_corners(p);
-        vehicle_rows::draw(ui, p);
+        // 이름은 도로 화면을 덮으므로 경고에는 자리를 내준다.
+        vehicle_rows::draw(ui, ui.time < self.named_until && ui.now.drive.alert.is_none(), p);
         let assist = assist(&ui.now.navigation);
         if self.light_alpha > 0.01 || assist.is_some() {
-            draw_light(p, self.light, self.light_alpha, assist);
+            draw_light(p, self.lit, self.light_alpha, assist);
         }
         if self.light_alpha <= LIGHT_GONE && assist.is_none() {
             draw_confidence(p, self.ball, ball_tone(ui.now, self.ball));
@@ -112,6 +130,11 @@ impl SideColumn {
         let steps = self.last.map(|last| ((time - last) * RATE) as f32);
         let steps = steps.filter(|steps| (-0.5..=LONGEST).contains(steps)).map(|steps| steps.max(0.0));
         self.last = Some(time);
+        // 주행 화면이 새로 보이면 무슨 값인지 한 번 알려준다.
+        if now.drive.started && (steps.is_none() || !self.started) {
+            self.named_until = time + NAMED;
+        }
+        self.started = now.drive.started;
         self.follow_light(Light::resolve(now), time, steps);
         let goal = confidence(now);
         match steps {
@@ -140,9 +163,14 @@ impl SideColumn {
             Light::None => false,
         };
         let goal = f32::from(u8::from(shown));
-        let from = if before == Light::Paused { 0.0 } else { self.light_alpha };
+        if light != Light::None {
+            self.lit = light;
+        }
+        // 켜지는 신호는 바로 보이고 꺼질 때만 옅어진다.
         self.light_alpha = match steps {
-            Some(steps) if light != Light::Paused => approach(from, goal, LIGHT_FOLLOW, steps),
+            Some(steps) if !shown && before != Light::Paused => {
+                approach(self.light_alpha, goal, LIGHT_FOLLOW, steps)
+            }
             _ => goal,
         };
     }
@@ -159,7 +187,6 @@ fn draw_light(p: &mut Painter<'_>, light: Light, alpha: f32, assist: Option<Sign
     let tone = match light {
         Light::Paused => return draw_paused(p, center),
         Light::Red => Tone { top: t.red_top, bottom: t.red_bottom },
-        // 기존 화면은 신호가 사라져 옅어지는 동안에도 초록이다.
         Light::Green | Light::None => Tone { top: t.green_top, bottom: t.green_bottom },
     };
     draw_ball(&mut p.faded(alpha), center, tone);
@@ -306,6 +333,34 @@ mod tests {
         let time = run(&mut column, &now, time, 1.0);
         assert!(column.light_alpha < 0.8);
         run(&mut column, &now, time, 10.0);
+        assert!(column.light_alpha < LIGHT_GONE);
+    }
+
+    #[test]
+    fn row_names_show_once_and_again_when_tapped() {
+        let mut column = SideColumn::default();
+        let mut now = driving(ControlState::Engaged);
+        run(&mut column, &now, 0.0, 6.0);
+        assert!(!column.name_rows(&now), "차량 값이 없으면 홈으로 간다");
+        now.settings.obd_paired = true;
+        now.car.obd = Some(model::Obd { pack_power_kw: Some(5.0), ..Default::default() });
+        now.car.obd.as_mut().unwrap().profile = model::ObdProfile::Electric;
+        assert!(column.name_rows(&now));
+        assert!(!column.name_rows(&now), "이름이 보이는 동안 다시 누르면 홈으로 간다");
+    }
+
+    #[test]
+    fn a_red_shows_at_once_and_never_turns_green_when_lost() {
+        let mut column = SideColumn::default();
+        let mut now = driving(ControlState::Engaged);
+        column.follow(&now, 0.0);
+        now.plan.traffic_state = 1;
+        column.follow(&now, 0.05);
+        assert_eq!((column.lit, column.light_alpha), (Light::Red, 1.0));
+        now.plan.traffic_state = 0;
+        column.follow(&now, 0.1);
+        assert!(column.lit == Light::Red && column.light_alpha < 1.0);
+        run(&mut column, &now, 0.1, 3.0);
         assert!(column.light_alpha < LIGHT_GONE);
     }
 

@@ -80,7 +80,7 @@ impl SideLight {
 /// 옆 차가 뒤에서 다가와 앞으로 빠지듯, 켜질 때 아래에서 차오르고 꺼질 때 위로 빠져나간다.
 fn draw_blindspot(ui: &Ui<'_>, edge: Edge, color: Rgba, shown: Shown, p: &mut Painter<'_>) {
     let t = side_light::get(ui.device);
-    let strength = t.blindspot_alpha * shown.k;
+    let strength = t.blindspot_alpha * shown.presence();
     if strength <= 0.01 {
         return;
     }

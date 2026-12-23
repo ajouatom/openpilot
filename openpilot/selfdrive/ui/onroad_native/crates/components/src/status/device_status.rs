@@ -50,7 +50,7 @@ pub fn resolve(now: &UiSnapshot) -> ArrayVec<Slot, 5> {
     // 기존 화면과 같이 남은 공간이 아니라 쓴 공간의 비율이다.
     let disk = device.free_space_pct.map(|free| Slot {
         name: "DISK",
-        value: whole(100 - round(free), "%"),
+        value: whole(100 - round(free).clamp(0, 100), "%"),
         widest: "88%",
         is_bad: free < t.disk_free,
     });

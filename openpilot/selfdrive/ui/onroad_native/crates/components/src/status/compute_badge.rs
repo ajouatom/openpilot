@@ -2,12 +2,12 @@
 
 use core::f32::consts::{FRAC_PI_2, PI};
 
-use model::{AlertSize, ComputeState};
+use model::ComputeState;
 use scene::{Cap, Painter, Point, Rgba};
 
-use crate::layout::{CarrotCorner, CompactTop, Row, row};
+use crate::layout::{AlertBlock, CarrotCorner, CompactTop, Row, row};
 use crate::tokens::font::weight;
-use crate::tokens::{alert, auto_signal, compute_badge, layout, outline};
+use crate::tokens::{auto_signal, compute_badge, layout, outline};
 use crate::{FittedLines, Look, Stay, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,7 +57,10 @@ fn draw_wide(ui: &Ui<'_>, badge: &Badge, p: &mut Painter<'_>) {
     let right = ui.width() - layout::c3::PAD_X;
     let lead = t.dot * 2.0 + dot_gap;
     let (room, lines) = match center_text_half(ui) {
-        None => (max_width, ui.fit_lines(&badge.label, max_width - lead, t.size, t.size).1),
+        None => {
+            let look = Look::text(t.size, badge.color).within(max_width - lead);
+            (max_width, ui.fit_lines(&badge.label, &look, t.size).1)
+        }
         // 가운데 경고 문구가 먼저다.
         Some(busy) => (
             max_width.min(right - (ui.width() / 2.0 + busy + 40.0)),
@@ -116,14 +119,7 @@ fn draw_dot(ui: &Ui<'_>, badge: &Badge, at: Point, p: &mut Painter<'_>) {
 fn center_text_half(ui: &Ui<'_>) -> Option<f32> {
     let half = |text: &str, size: f32, weight: u16| ui.text_width(text, size, weight) / 2.0;
     let half = if let Some(shown) = &ui.now.drive.alert {
-        let t = alert::C3;
-        let (first, second) = ui.alert_text(shown);
-        match shown.size == AlertSize::Mid {
-            true => {
-                half(first, alert::c3::MID_SIZE, weight::VALUE).max(half(second, t.sub_size, weight::TEXT))
-            }
-            false => half(first, t.small_size, weight::VALUE),
-        }
+        AlertBlock::new(ui, shown).half_width(ui)
     } else {
         let indicator = ui.now.navigation.indicator.as_ref()?;
         let t = auto_signal::C3;
@@ -137,7 +133,7 @@ fn center_text_half(ui: &Ui<'_>) -> Option<f32> {
 mod tests {
     use super::*;
     use crate::ui::testing::{fonts, ui};
-    use model::{Alert, Compute, Device, UiSnapshot};
+    use model::{Alert, AlertSize, Compute, Device, UiSnapshot};
     use scene::Scene;
 
     fn snapshot(label: &str, state: ComputeState) -> UiSnapshot {

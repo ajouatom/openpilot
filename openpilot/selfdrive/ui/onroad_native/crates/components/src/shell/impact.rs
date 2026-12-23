@@ -6,7 +6,7 @@
 use core::fmt::Write;
 
 use arrayvec::ArrayString;
-use model::{ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, UiSnapshot};
+use model::{Device, ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, UiSnapshot};
 use scene::{Painter, Rect, Rgba};
 
 use super::Language;
@@ -27,6 +27,10 @@ const FIRST_LINE: f32 = 5.0;
 const LINE_STEP: f32 = 31.0;
 const LINE_HEIGHT: f32 = 30.0;
 const SIZES: [f32; 3] = [27.0, 23.0, 21.0];
+
+fn scale(device: Device) -> f32 {
+    crate::size(device).0 / DESIGN_WIDTH
+}
 
 /// 안내에 적을 것.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,16 +59,24 @@ impl Impact {
         Some(ImpactFeedback { token: notice.token, reply: ImpactReply::Cancel })
     }
 
+    fn current(&self, now: &UiSnapshot) -> Option<ImpactNotice> {
+        let seen = |notice: &ImpactNotice| !notice.blocked && self.cancelled != Some(notice.token);
+        now.shell.impact.filter(|notice| now.drive.started && seen(notice))
+    }
+
+    /// 안내가 덮는 자리의 아래 끝. 안내가 없으면 0. 그 아래로 경고가 비켜 선다.
+    pub fn covers(&self, now: &UiSnapshot, device: Device) -> f32 {
+        self.current(now).map_or(0.0, |_| (MARGIN + HEIGHT) * scale(device))
+    }
+
     /// 지금 보일 안내. 보이기 시작한 때를 기억한다.
     pub fn resolve(&mut self, now: &UiSnapshot, time: f64) -> Option<Prompt> {
-        let notice = now.shell.impact;
-        let token = notice.map(|notice| notice.token);
+        let token = now.shell.impact.map(|notice| notice.token);
         if token != self.seen {
             self.seen = token;
             self.shown_since = None;
         }
-        let ImpactNotice { rebooting, .. } = notice
-            .filter(|notice| now.drive.started && !notice.blocked && self.cancelled != Some(notice.token))?;
+        let ImpactNotice { rebooting, .. } = self.current(now)?;
         let since = *self.shown_since.get_or_insert(time);
         let left = (COUNTDOWN - (time - since)).ceil().max(0.0) as u32;
         Some(if rebooting { Prompt::Rebooting } else { Prompt::Countdown(left) })
@@ -75,8 +87,8 @@ impl Impact {
         let prompt = self.resolve(ui.now, ui.time);
         self.drawn = self.seen.filter(|_| matches!(prompt, Some(Prompt::Countdown(_))));
         let Some(prompt) = prompt else { return };
-        let (screen, _) = crate::size(ui.device);
-        let k = screen / DESIGN_WIDTH;
+        let k = scale(ui.device);
+        let screen = DESIGN_WIDTH * k;
         let plate = Rect::new(MARGIN * k, MARGIN * k, screen - MARGIN * 2.0 * k, HEIGHT * k);
         p.fill_rounded(plate, plate.h * ROUNDNESS / 2.0, PLATE);
 
@@ -115,7 +127,6 @@ impl Impact {
 mod tests {
     use super::*;
     use crate::ui::testing::{fonts, ui};
-    use model::Device;
     use scene::{Item, Scene};
 
     fn notice(token: &str) -> UiSnapshot {

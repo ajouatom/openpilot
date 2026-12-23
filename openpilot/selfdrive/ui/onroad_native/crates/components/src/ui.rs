@@ -15,6 +15,8 @@ pub struct Ui<'a> {
     pub device: Device,
     /// C3 에서 왼쪽 사이드바가 열려 있음
     beside_sidebar: bool,
+    /// 위쪽을 덮은 안내의 아래 끝. 없으면 0
+    pub covered: f32,
     /// 초. 모든 움직임은 이 값만 본다
     pub time: f64,
     pub drive: DriveState,
@@ -39,6 +41,7 @@ impl<'a> Ui<'a> {
             now,
             device,
             beside_sidebar: false,
+            covered: 0.0,
             time,
             drive: DriveState::of(now),
             calm: is_full_alert(now),
@@ -52,6 +55,11 @@ impl<'a> Ui<'a> {
     /// 사이드바가 열려 그만큼 좁아진 화면.
     pub(crate) fn beside_sidebar(self, open: bool) -> Self {
         Self { beside_sidebar: open, ..self }
+    }
+
+    /// 충격 안내처럼 위쪽을 덮는 것이 있는 화면.
+    pub(crate) fn covered_to(self, bottom: f32) -> Self {
+        Self { covered: bottom, ..self }
     }
 
     pub(crate) fn speaking(self, language: Language) -> Self {
@@ -96,7 +104,7 @@ impl<'a> Ui<'a> {
         if self.now.settings.metric { distance_text(meters) } else { miles_text(meters) }
     }
 
-    /// 경고의 첫 줄과 둘째 줄.
+    /// 경고의 첫 문장과 둘째 문장.
     pub fn alert_text<'t>(&self, alert: &'t Alert) -> (&'t str, &'t str) {
         alert.system.map_or((&alert.text1, &alert.text2), |system| self.language.alert(system))
     }
@@ -114,8 +122,11 @@ pub(crate) mod testing {
     use super::*;
 
     pub fn fonts() -> Fonts {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/PretendardVariable.ttf");
-        Fonts::new(std::fs::read(path).unwrap(), Vec::new()).unwrap()
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let shared = here.join("../../../../assets/fonts");
+        let fallbacks = ["KaiGenGothicKR-Bold.ttf", "unifont.otf"].map(|name| shared.join(name));
+        let primary = std::fs::read(here.join("../../assets/fonts/PretendardVariable.ttf")).unwrap();
+        Fonts::new(primary, fallbacks.into()).unwrap()
     }
 
     /// 밝기와 움직임이 없는 한국어 화면.

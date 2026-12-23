@@ -1,5 +1,6 @@
 //! 여러 컴포넌트가 함께 쓰는 자리. 한 화면에 한 번만 셈한다.
 
+mod alert_block;
 mod carrot_corner;
 mod compact_top;
 mod guide_block;
@@ -10,6 +11,7 @@ mod top_text;
 
 use scene::Rgba;
 
+pub use alert_block::{AlertBlock, AlertLine};
 pub use carrot_corner::CarrotCorner;
 pub use compact_top::{CompactBadge, CompactLine, CompactTop};
 pub use guide_block::{Eta, GuideBlock, TurnBlock, atc_status};

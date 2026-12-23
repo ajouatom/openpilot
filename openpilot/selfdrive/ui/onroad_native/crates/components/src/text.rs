@@ -1,6 +1,7 @@
 //! 글자. 카메라 위에서도 읽히도록 얇은 어두운 외곽선과 옅은 그림자를 함께 그린다.
 //! 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
 
+use arrayvec::ArrayVec;
 use model::Device;
 use scene::{Painter, Point, Rgba, TextStyle, Under};
 
@@ -186,37 +187,52 @@ impl Ui<'_> {
         if look.max_width.is_infinite() || width(text) <= look.max_width {
             return None;
         }
-        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-        let short = |count: usize| format!("{}…", text[..ends[count]].trim_end());
-        let fitting = (1..ends.len()).rev().map(short).find(|text| width(text) <= look.max_width);
-        Some(fitting.unwrap_or_else(|| "…".into()))
+        let room = look.max_width - width("…");
+        let ends: ArrayVec<usize, LONGEST> =
+            text.char_indices().map(|(at, _)| at).skip(1).take(LONGEST).collect();
+        let fitting = ends.partition_point(|end| width(text[..*end].trim_end()) <= room);
+        let end = fitting.checked_sub(1).map_or(0, |last| ends[last]);
+        Some(format!("{}…", text[..end].trim_end()))
     }
 
-    /// 말줄임 대신 먼저 글자를 줄이고, 그래도 길면 두 줄로 나눈다. 크기와 줄들을 준다.
-    pub fn fit_lines<'t>(
-        &self,
-        text: &'t str,
-        max_width: f32,
-        size: f32,
-        min_size: f32,
-    ) -> (f32, FittedLines<'t>) {
-        let unit = self.text_width(text, 1.0, weight::VALUE);
-        let mut fitted = size;
-        while fitted >= min_size {
-            if unit * fitted <= max_width {
-                return (fitted, FittedLines { first: text, second: None });
-            }
-            fitted -= 2.0;
+    /// 말줄임 대신 글자를 `min_size`까지 줄이고, 그래도 길면 두 줄로 나눈다. 두 줄로도 길면 들어갈 때까지 줄인다.
+    /// 줄바꿈이 적힌 글은 거기서 나눈다. 크기와 줄들을 준다. `look`의 크기와 폭에 맞춘다.
+    pub fn fit_lines<'t>(&self, text: &'t str, look: &Look, min_size: f32) -> (f32, FittedLines<'t>) {
+        let unit = |text: &str| self.text_width(text, 1.0, look.weight).max(1e-3);
+        let fitted = look.max_width / unit(text);
+        let written = text.trim_end().find('\n');
+        if fitted >= min_size && written.is_none() {
+            // 몇 글자가 바뀔 때마다 크기가 떨리지 않게 두 칸씩 줄인다.
+            let size = look.size - ((look.size - fitted).max(0.0) / 2.0).ceil() * 2.0;
+            return (size.max(min_size), FittedLines { first: text, second: None });
         }
-        let wider = |(a, b): (&str, &str)| {
-            self.text_width(a, 1.0, weight::VALUE).max(self.text_width(b, 1.0, weight::VALUE))
+        let split = |cuts: &mut dyn Iterator<Item = (usize, usize)>| {
+            cuts.map(|(end, start)| (&text[..end], &text[start..]))
+                .map(|(a, b)| (unit(a).max(unit(b)), a, b))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
         };
-        let halves = text.match_indices(' ').map(|(at, _)| (&text[..at], &text[at + 1..]));
-        let best = halves.min_by(|a, b| wider(*a).total_cmp(&wider(*b)));
-        let (first, second) = best.map_or((text, None), |(a, b)| (a, Some(b)));
-        (min_size, FittedLines { first, second })
+        let words = match written {
+            Some(at) => split(&mut [(at, at + 1)].into_iter()),
+            None => split(&mut text.match_indices(' ').map(|(at, _)| (at, at + 1))),
+        };
+        // 낱말을 쪼개느니 글자를 더 줄인다. 띄어 쓰지 않는 말만 글자 사이에서 나눈다.
+        let readable = |(wide, ..): &(f32, &str, &str)| look.max_width / wide >= min_size * WORD_SHRINK;
+        let best = words.filter(readable).or_else(|| split(&mut breaks(text).map(|at| (at, at))));
+        let Some((wide, first, second)) = best else {
+            return (fitted, FittedLines { first: text, second: None });
+        };
+        (
+            min_size.min(look.max_width / wide),
+            FittedLines { first: first.trim_end(), second: Some(second.trim_start()) },
+        )
     }
 }
+
+/// 낱말을 지키려고 가장 작은 크기에서 더 줄여도 되는 정도
+const WORD_SHRINK: f32 = 0.75;
+
+/// 줄일 때 살펴보는 글자 수. 어느 화면에도 이보다 긴 줄은 들어가지 않는다.
+const LONGEST: usize = 160;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FittedNumber {
@@ -236,6 +252,16 @@ impl<'t> FittedLines<'t> {
     pub fn iter(&self) -> impl Iterator<Item = &'t str> {
         core::iter::once(self.first).chain(self.second)
     }
+}
+
+/// 띄어쓰기 없이도 줄을 바꿀 수 있는 곳. 앞 글자에 붙는 부호와 닫는 문장부호 앞, 뒤 글자에 붙는 모음 뒤는 뺀다.
+fn breaks(text: &str) -> impl Iterator<Item = usize> {
+    let sticks_back = |c: char| matches!(c, '\u{0e30}'..='\u{0e3a}' | '\u{0e45}'..='\u{0e4e}' | '。' | '、' | '，' | '！' | '？' | '.' | ',' | '!' | '?' | ')' | 'ー' | 'っ' | 'ゃ' | 'ゅ' | 'ょ');
+    let sticks_forward = |c: char| matches!(c, '\u{0e40}'..='\u{0e44}' | '(');
+    let pairs = text.char_indices().zip(text.char_indices().skip(1));
+    pairs.filter_map(move |((_, before), (at, after))| {
+        (!sticks_forward(before) && !sticks_back(after)).then_some(at)
+    })
 }
 
 fn letters(text: &str) -> impl Iterator<Item = &str> {
@@ -279,12 +305,37 @@ mod tests {
     }
 
     #[test]
+    fn fitted_lines_always_fit_and_lose_nothing() {
+        let (now, fonts) = (UiSnapshot::default(), fonts());
+        let ui = ui(&now, Device::C4, 0.0, &fonts);
+        let look = Look::value(50.0, color::text::PRIMARY).within(230.0);
+        for text in [
+            "すぐに手動介入してください",
+            "Reprenez immédiatement le contrôle",
+            "가나다라마바사아자차카타파하 가",
+        ] {
+            let (size, lines) = ui.fit_lines(text, &look, 36.0);
+            let joined: String = lines.iter().collect();
+            assert_eq!(joined.replace(' ', ""), text.replace(' ', ""));
+            for line in lines.iter() {
+                assert!(ui.text_width(line, size, look.weight) <= 230.5, "{line}");
+            }
+        }
+        let (_, lines) = ui.fit_lines("SOFORT DIE KONTROLLE ÜBERNEHMEN", &look, 24.0);
+        assert_eq!(lines.first, "SOFORT DIE KONTROLLE");
+        let (_, lines) = ui.fit_lines("교정 중:\n45%", &look, 36.0);
+        assert_eq!((lines.first, lines.second), ("교정 중:", Some("45%")));
+        assert_eq!(breaks("ก็เป").collect::<Vec<_>>(), ["ก็".len()]);
+    }
+
+    #[test]
     fn two_lines_split_evenly() {
         let (now, fonts) = (UiSnapshot::default(), fonts());
         let ui = ui(&now, Device::C4, 0.0, &fonts);
-        let (size, lines) = ui.fit_lines("전방 주시가 필요합니다 핸들을 잡으세요", 240.0, 42.0, 34.0);
-        assert_eq!((size, lines.second.is_some()), (34.0, true));
-        let (size, lines) = ui.fit_lines("짧은 말", 240.0, 42.0, 34.0);
+        let look = Look::value(42.0, color::text::PRIMARY).within(240.0);
+        let (size, lines) = ui.fit_lines("전방 주시가 필요합니다 핸들을 잡으세요", &look, 34.0);
+        assert!(size <= 34.0 && lines.second.is_some());
+        let (size, lines) = ui.fit_lines("짧은 말", &look, 34.0);
         assert_eq!((size, lines.second), (42.0, None));
     }
 }

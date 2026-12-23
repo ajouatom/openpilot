@@ -43,6 +43,7 @@ enum Grip {
 pub(super) struct Touch {
     grip: Option<Grip>,
     pub sidebar_open: bool,
+    started: bool,
 }
 
 /// C3 의 당근 자리. 화면(가로) px 이다.
@@ -59,6 +60,14 @@ impl Mark {
 }
 
 impl Touch {
+    /// 새로 출발하면 사이드바를 닫고 도로만 보여준다. `layouts/main.py`
+    pub fn watch(&mut self, now: &UiSnapshot) {
+        if now.drive.started && !self.started {
+            self.sidebar_open = false;
+        }
+        self.started = now.drive.started;
+    }
+
     /// 지금 누르고 있는 사이드바 버튼.
     pub fn pressed(&self) -> Option<Button> {
         match self.grip {
@@ -75,6 +84,7 @@ impl Touch {
         press: Press,
         at: Point,
     ) -> Option<Action> {
+        self.watch(now);
         let on_mark = mark.is_some_and(|mark| mark.has(at));
         let status = &now.shell.sidebar;
         match (press, self.grip) {
@@ -147,6 +157,21 @@ mod tests {
         assert_eq!(tap(&mut touch, Device::C3, SETTINGS, SETTINGS), Some(Action::Tapped));
         assert!(touch.sidebar_open);
         tap(&mut touch, Device::C3, ROAD, ROAD);
+        assert!(!touch.sidebar_open);
+    }
+
+    #[test]
+    fn a_new_drive_starts_with_the_sidebar_closed() {
+        let mut touch = Touch::default();
+        let mut now = UiSnapshot::default();
+        now.drive.started = true;
+        touch.watch(&now);
+        touch.follow(&now, Device::C3, None, Press::Down, ROAD);
+        touch.follow(&now, Device::C3, None, Press::Up, ROAD);
+        touch.watch(&now);
+        assert!(touch.sidebar_open);
+        touch.watch(&UiSnapshot::default());
+        touch.watch(&now);
         assert!(!touch.sidebar_open);
     }
 
