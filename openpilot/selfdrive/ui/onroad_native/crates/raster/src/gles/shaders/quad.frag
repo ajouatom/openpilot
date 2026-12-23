@@ -59,6 +59,10 @@ float under() {
   return 1.0 - (1.0 - outline) * (1.0 - shadow);
 }
 
+float bolder(float c) {
+  return c * (v_extra.z + 1.0) / (c * v_extra.z + 1.0);
+}
+
 vec4 picture() {
   if (v_extra.y == 0.0) return texelFetch(u_pictures, ivec2(v_source.xy + v_local), 0);
   // 옆 그림이 번지지 않게 가장자리 칸 가운데까지만 읽고, 끝은 부드럽게 지운다.
@@ -72,7 +76,7 @@ void main() {
   float alpha;
   if (kind < 2.5) alpha = shape();
   else if (kind < 3.5) alpha = glow();
-  else if (kind < 4.5) alpha = texelFetch(u_sprites, ivec2(v_source.xy + v_local), 0).r;
+  else if (kind < 4.5) alpha = bolder(texelFetch(u_sprites, ivec2(v_source.xy + v_local), 0).r);
   else if (kind < 5.5) alpha = under();
   else {
     vec4 texel = picture();

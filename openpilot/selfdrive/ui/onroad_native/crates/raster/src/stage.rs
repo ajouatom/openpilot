@@ -11,6 +11,7 @@ use scene::{
 
 use crate::atlas::{Atlas, Full, Slot};
 use crate::image::Assets;
+use crate::math::boldness;
 use crate::sprite::{Baker, Sprite};
 use crate::thin::ThinMap;
 
@@ -190,7 +191,8 @@ impl Stage {
         let spread = spread_for(text.under);
         let glyphs = &scene.glyphs[text.glyphs.start as usize..text.glyphs.end as usize];
         // 옆 글자의 외곽선이 앞 글자를 덮지 않게 외곽선을 모두 깐 뒤 글자를 올린다.
-        for layer in [text.under.map(Layer::Under), Some(Layer::Cover)].into_iter().flatten() {
+        let cover = Layer::Cover { boldness: boldness(text.color) };
+        for layer in text.under.map(Layer::Under).into_iter().chain([cover]) {
             for glyph in glyphs {
                 let key = SpriteKey::Glyph {
                     face: glyph.font,
@@ -225,7 +227,7 @@ impl Stage {
         if let Some(under) = icon.under {
             self.sprite(slot, icon.origin, icon.color, Layer::Under(under));
         }
-        self.sprite(slot, icon.origin, icon.color, Layer::Cover);
+        self.sprite(slot, icon.origin, icon.color, Layer::Cover { boldness: 0.0 });
         Ok(())
     }
 
@@ -242,8 +244,8 @@ impl Stage {
         ];
         let base = Instance { rect, source: source(slot), ..Instance::default() };
         self.instances.push(match layer {
-            Layer::Cover => {
-                Instance { color: color(tint), extra: [kind::COVER, slot.spread, 0.0, 0.0], ..base }
+            Layer::Cover { boldness } => {
+                Instance { color: color(tint), extra: [kind::COVER, slot.spread, boldness, 0.0], ..base }
             }
             Layer::Under(u) => Instance {
                 color: color(u.color),
@@ -266,7 +268,7 @@ impl Stage {
                 }
             };
             let tint = item.tint.unwrap_or_default().faded(item.alpha);
-            self.sprite(slot, item.center, tint, Layer::Cover);
+            self.sprite(slot, item.center, tint, Layer::Cover { boldness: 0.0 });
             return Ok(());
         }
         // 돌린 그림은 다시 읽으며 흐려지므로 두 배로 구워 둔다.
@@ -299,7 +301,7 @@ impl Stage {
 #[derive(Clone, Copy)]
 enum Layer {
     Under(Under),
-    Cover,
+    Cover { boldness: f32 },
 }
 
 fn insert(atlas: &mut Atlas<SpriteKey, [u8; 2]>, key: SpriteKey, sprite: Sprite) -> Result<Slot, Full> {

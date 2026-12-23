@@ -1,5 +1,5 @@
 use super::{Bounds, Canvas, Sheet, blend};
-use crate::math::{cover, glow, rounded_distance, soft};
+use crate::math::{bolder, cover, glow, rounded_distance, soft};
 use crate::sprite::Sprite;
 use crate::stage::{Instance, kind};
 
@@ -41,7 +41,7 @@ pub(super) fn draw(
                 }
                 texel[3]
             } else if kind == kind::COVER {
-                texel(quad, sprites, local)[0]
+                bolder(texel(quad, sprites, local)[0], quad.extra[2])
             } else if kind == kind::UNDER {
                 under(quad, sprites, local)
             } else if kind == kind::GLOW {

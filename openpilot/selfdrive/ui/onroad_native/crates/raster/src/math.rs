@@ -1,3 +1,5 @@
+use scene::Rgba;
+
 /// 흐린 가장자리. `d`는 도형 경계까지의 거리(밖이 양수)이고 셰이더의 `soft`와 같은 식이다.
 pub(crate) fn soft(d: f32, sigma: f32) -> f32 {
     let x = d / (sigma.max(0.01) * core::f32::consts::SQRT_2);
@@ -21,6 +23,17 @@ pub(crate) fn rounded_distance(p: [f32; 2], half: [f32; 2], radius: f32) -> f32 
 
 pub(crate) fn cover(d: f32) -> f32 {
     (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// 글자 가장자리를 얼마나 굵힐지. 브라우저는 밝은 글자의 가장자리를 밝혀 굵어 보이게 하고 디자인도 그 화면으로 정했다.
+/// 검은 글자는 그대로 두고 그 사이는 밝기를 따른다. 디자인 원본과 견주어 맞춘 값이다.
+pub(crate) fn boldness(color: Rgba) -> f32 {
+    2.4 * (0.299 * color.r + 0.587 * color.g + 0.114 * color.b)
+}
+
+/// 칠해진 정도 `c`를 굵힌다. 0 과 1 은 그대로다. 셰이더의 `bolder`와 같은 식이다.
+pub(crate) fn bolder(c: f32, boldness: f32) -> f32 {
+    c * (boldness + 1.0) / (c * boldness + 1.0)
 }
 
 /// 가운데 1 에서 가장자리 0 으로 떨어지는 빛
