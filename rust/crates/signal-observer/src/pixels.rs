@@ -264,6 +264,59 @@ pub fn deep_red(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4]) -> bool {
     excess >= 80 || excess >= 60 && blue >= -10
 }
 
+/// A second red lamp, as bright, behind a dark gap in the same row. A signal head has one
+/// red; the high brake light of a car close ahead (12-21 12:53) and LED signs have several.
+/// Of the lamps `deep_red` was measured on it takes 12 more wrong ones and no signal (36
+/// pictures of 22062); a gap of only 0.6 of the brightness would cost 3 signals, whose own
+/// LEDs show by day.
+pub fn red_row(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4]) -> bool {
+    let h = y2 - y1;
+    let left = (x1 - h).max(0);
+    let Some(row) = rgb.crop([left, y1 + h / 4, x2 + 2 * h, y2 - h / 4]) else {
+        return false;
+    };
+    let width = row.width as usize;
+    // The brightest pixel of each column, and its most red over the other colours.
+    let light = |p: [i32; 3]| p.iter().sum::<i32>();
+    let columns: Vec<_> = (0..width)
+        .map(|x| {
+            let lines = row.data.chunks_exact(3 * width);
+            lines.fold(([0; 3], 0), |(top, red), line| {
+                let p = [0, 1, 2].map(|c| i32::from(line[3 * x + c]));
+                let top = if light(p) > light(top) { p } else { top };
+                (top, red.max(p[0] - p[1].max(p[2])))
+            })
+        })
+        .collect();
+    let sum = |i: usize| light(columns[i].0);
+    let halo = (h / 5).max(1) as usize;
+    // An overexposed lamp is white with a red halo; the left arrow is greener than red, and
+    // the yellow after it has little blue.
+    let lit = |i: usize| {
+        let [r, g, b] = columns[i].0;
+        let near = &columns[i.saturating_sub(halo)..(i + halo + 1).min(width)];
+        r >= 180 && r >= g && g - b < 60 && near.iter().any(|c| c.1 >= 60)
+    };
+    let from = (x1 - left) as usize;
+    let Some(own) = (from..(from + h as usize / 2 + 1).min(width))
+        .filter(|&i| lit(i))
+        .min_by_key(|&i| -sum(i))
+    else {
+        return false;
+    };
+    [1, -1].into_iter().any(|side| {
+        let mut low = sum(own);
+        (1..=h * 8 / 5)
+            .map_while(|d| Some((d, usize::try_from(own as i32 + side * d).ok()?)))
+            .take_while(|&(_, i)| i < width)
+            .any(|(d, i)| {
+                low = low.min(sum(i));
+                let dark = 2 * low <= sum(i).min(sum(own));
+                2 * d >= h && dark && lit(i) && 5 * sum(i) >= 3 * sum(own)
+            })
+    })
+}
+
 /// Pixels of a lit red lamp's halo (the overexposed lamp itself is white), and how far
 /// they lie under the middle row of `area`, summed.
 fn red_halo(rgb: &Rgb, area: [i32; 4]) -> (i32, i32) {
@@ -468,6 +521,36 @@ mod tests {
         let night = include_bytes!("../fixtures/red_night_66x28.rgb");
         assert!(deep_red(&picture(night, 66, 28), [3, 2, 51, 26]));
         assert!(!deep_red(&wall, [40, 2, 60, 14]), "outside the picture");
+    }
+
+    #[test]
+    fn several_reds_in_a_row_are_no_signal() {
+        let picture = |data: &[u8], width: u32, height: u32| Rgb {
+            width,
+            height,
+            data: data.to_vec(),
+        };
+        // The box on one LED of a high brake light, its height and more left around it.
+        let brake = picture(include_bytes!("../fixtures/brake_light_60x16.rgb"), 60, 16);
+        assert!(red_row(&brake, [12, 2, 36, 14]));
+        assert!(deep_red(&brake, [12, 2, 36, 14]));
+        // One LED alone, the others out.
+        let mut one = picture(&brake.data, 60, 16);
+        for line in one.data.chunks_exact_mut(3 * 60) {
+            line[..3 * 12].fill(20);
+            line[3 * 20..].fill(20);
+        }
+        assert!(!red_row(&one, [12, 2, 36, 14]));
+        // 12-19 08:54: the yellow of the left arrow beside the red.
+        let yellow = include_bytes!("../fixtures/red_yellow_day_60x16.rgb");
+        assert!(!red_row(&picture(yellow, 60, 16), [12, 2, 36, 14]));
+        // A signal's red alone and with the left arrow, by night and by day.
+        let night = include_bytes!("../fixtures/red_night_66x28.rgb");
+        assert!(!red_row(&picture(night, 66, 28), [3, 2, 51, 26]));
+        let arrow = include_bytes!("../fixtures/red_arrow_night_56x24.rgb");
+        assert!(!red_row(&picture(arrow, 56, 24), [3, 2, 43, 22]));
+        let day = include_bytes!("../fixtures/red_arrow_day_41x18.rgb");
+        assert!(!red_row(&picture(day, 41, 18), [3, 2, 31, 16]));
     }
 
     /// Heads cut out of the drives of 12-21 and 12-22, their box 3 and 2 px in.

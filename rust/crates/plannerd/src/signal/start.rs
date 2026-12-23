@@ -69,8 +69,9 @@ pub struct Guard {
     cooldown: f64,
     last_override: Option<f64>,
     unrecognized_since: Option<f64>,
-    /// Since when the car has been standing.
+    /// Since when the car has been standing, and since when with a left turn in the model.
     still_since: Option<f64>,
+    left_since: Option<f64>,
     /// Standing with no car ahead: a green now is not for this lane.
     waiting: bool,
     /// Greens it waited through.
@@ -108,6 +109,7 @@ impl Default for Guard {
             last_override: None,
             unrecognized_since: None,
             still_since: None,
+            left_since: None,
             waiting: false,
             greens: Vec::new(),
             arrow: None,
@@ -238,9 +240,10 @@ impl Guard {
     }
     /// The left arrow has been lit for 0.7 s, as long as a green needs, and this car
     /// is there to turn left, which no turn signal has to say: it stood through a
-    /// green of the same head, or the driving model, which sees the lane, wants to go.
-    /// In other lanes the model did not in 100 s of such arrows (12-21..12-23).
-    fn left_arrow(&mut self, model_green: bool) -> bool {
+    /// green of the same head, or the driving model, which sees the lane, expects a left
+    /// turn or wants to go. In other lanes the model did neither while such arrows were
+    /// lit (14 stops, 12-14..12-23).
+    fn left_arrow(&mut self, model_green: bool, left_lane: bool) -> bool {
         self.arrow_wish = self.arrow.is_some() && (self.arrow_wish || model_green);
         self.arrow.as_ref().is_some_and(|a| {
             a.count >= 4
@@ -248,6 +251,7 @@ impl Guard {
                 && self.timestamp - a.last <= LAMP_GAP
                 && (self.arrow_ours
                     || self.arrow_wish
+                    || left_lane
                     || self
                         .greens
                         .iter()
@@ -630,7 +634,12 @@ impl Guard {
         // While the car rolls to its stop the model still goes along with it, in any lane
         // (12-22 23:21, route 6e segment 7).
         let settled = self.still_since.is_some_and(|since| now - since >= 2.);
-        if self.left_arrow(input.model_green && settled) {
+        // Of ten left turns as the first car, without a turn signal, the model expected five
+        // this clearly; at red with an arrow 0.26 to 0.35, in other lanes 0.14 at most.
+        let left = still && input.turn_left >= 0.2;
+        self.left_since = left.then(|| self.left_since.unwrap_or(now));
+        let left_lane = settled && self.left_since.is_some_and(|since| now - since >= 1.);
+        if self.left_arrow(input.model_green && settled, left_lane) {
             // The red beside it is for the other lanes. Whether to go is left to the
             // model and the driver; without the arrow the red counts again.
             self.hold = false;
@@ -714,6 +723,9 @@ pub struct Input {
     /// The driving model wants to go.
     #[serde(default)]
     pub model_green: bool,
+    /// The driving model's probability of a left turn (`desireState[1]`).
+    #[serde(default)]
+    pub turn_left: f64,
 }
 /// Colors in the current camera observation (bit 0 red, bit 1 green), or `None`
 /// without one: detector off, stale, or malformed. `Some(0)` is a camera that
@@ -766,6 +778,7 @@ mod pedal_tests {
             standstill_tap_time: 0.,
             lead: false,
             model_green: false,
+            turn_left: 0.,
             observation: Some(serde_json::json!({
                 "timestamp": now, "frame_id": (now * 1000.) as i64, "session": "road",
                 "tracks": [{"box":[640,250,680,270],"raw":color}]
@@ -873,6 +886,7 @@ mod left_arrow_tests {
         frame: i32,
         lead: bool,
         model_green: bool,
+        turn_left: f64,
         speed: f64,
     }
     impl Stop {
@@ -905,6 +919,7 @@ mod left_arrow_tests {
                         standstill_tap_time: 0.,
                         lead: self.lead,
                         model_green: self.model_green,
+                        turn_left: self.turn_left,
                     })
                 })
                 .collect()
@@ -958,6 +973,27 @@ mod left_arrow_tests {
         let out = stop.see(3., "red", RED);
         assert!(out.iter().all(|d| d.hold && !d.left_arrow));
         assert!(out.iter().any(|d| d.warn));
+    }
+
+    #[test]
+    fn the_model_knows_the_left_turn_lane() {
+        // 12-21 12:43: arrived at the red, the arrow came before any green, and the model
+        // did not want to go in the 8 s until the driver did.
+        let freed = |turn_left: f64, seconds: f64| {
+            let mut stop = Stop::default();
+            stop.see(20., "red", RED);
+            stop.turn_left = turn_left;
+            stop.see(seconds, "red", RED);
+            if seconds < 1. {
+                stop.see(0.1, "arrow", RED);
+                stop.turn_left = 0.;
+            }
+            let out = stop.see(5., "arrow", RED);
+            out.iter().position(|d| d.left_arrow)
+        };
+        assert!((6..=9).contains(&freed(0.28, 5.).unwrap()));
+        assert_eq!(freed(0.14, 5.), None);
+        assert_eq!(freed(0.28, 0.5), None);
     }
 
     #[test]

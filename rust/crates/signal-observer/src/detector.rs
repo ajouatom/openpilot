@@ -25,7 +25,7 @@ pub struct Detection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub horizon_rejected: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dull_rejected: Option<bool>,
+    pub red_rejected: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_arrow: Option<bool>,
 }
@@ -42,7 +42,7 @@ impl Detection {
             red_motion_verified: None,
             green_rejected: None,
             horizon_rejected: None,
-            dull_rejected: None,
+            red_rejected: None,
             left_arrow: None,
         }
     }

@@ -90,6 +90,7 @@ impl CarrotPlanner {
     pub(super) fn signal_policy(&mut self, input: &Input<'_>, suspended: bool) {
         if suspended != self.signal_detection_suspended {
             self.velocity_filter.clear();
+            self.planned_stop.clear();
             self.stop_sign_count = 0;
             self.start_sign_count = 0;
         }
@@ -187,17 +188,17 @@ impl CarrotPlanner {
                 || !self.stopping(),
             lead: input.traffic_lead() && input.radar.lead_one.d_rel < 15.,
             model_green: self.traffic_state == TrafficState::Green,
+            turn_left: input.model.meta.desire_state.get(1).copied().unwrap_or(0.),
         };
         let color = start::observed_color(&request);
         self.signal_observed = color.is_some();
         self.signal_observation_color = color.unwrap_or(0);
         let seen = start::camera_color(context.now, s.observation.as_ref());
         self.camera_looks = seen.is_some();
-        if seen == Some(1) {
-            self.frames_since_camera_red = 0;
-        } else {
-            self.frames_since_camera_red = self.frames_since_camera_red.saturating_add(1);
-        }
+        let since = |frames: u64, now: bool| if now { 0 } else { frames.saturating_add(1) };
+        self.frames_since_camera_red = since(self.frames_since_camera_red, seen == Some(1));
+        let green = seen.is_some_and(|colors| colors & 2 != 0);
+        self.frames_since_camera_green = since(self.frames_since_camera_green, green);
         let mut decision = self.start_guard.update_vehicle(
             &request,
             context.selfdrive_enabled

@@ -2,7 +2,9 @@
 mod road_pixels;
 use crate::{
     detector::{detect_with_buffers, gray_view, roi, DayBuffers, Detection},
-    pixels::{arrow_beside, deep_red, illuminated_green, lamp_evidence_with, red_beside, Rgb},
+    pixels::{
+        arrow_beside, deep_red, illuminated_green, lamp_evidence_with, red_beside, red_row, Rgb,
+    },
 };
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::tracker::{overlap, Frame, Tracker};
@@ -276,7 +278,10 @@ impl Process {
                     d.horizon_rejected = Some(true);
                 } else if raw == "red" && !deep_red(rgb, d.bounds) {
                     d.evidence.raw = "unknown";
-                    d.dull_rejected = Some(true);
+                    d.red_rejected = Some("dull");
+                } else if raw == "red" && red_row(rgb, d.bounds) {
+                    d.evidence.raw = "unknown";
+                    d.red_rejected = Some("row");
                 } else if d.evidence.raw == "green" && red_beside(rgb, d.bounds) {
                     // A red with the left arrow was read green for 6.7 of
                     // 7.5 s at a stop line (12-14 route 3d, segments 52-53).

@@ -14,6 +14,47 @@ pub(super) const GREEN_RELEASE_FRAMES: u64 = 20;
 const PLANNED_STOP: f64 = 0.6;
 /// Frames (20 Hz) for which a red seen by the camera lets 0.7 count.
 const CAMERA_RED_FRAMES: u64 = 20;
+/// Frames after which a green that went out, with no red yet, is a yellow: 0.2 to 3 s.
+const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
+/// Below 30 km/h only the camera begins a stop: it names a red from 60 m on, and the
+/// model alone also stops in car parks, estates and alleys.
+const PLAN_ALONE_SPEED: f64 = 30. / 3.6;
+
+/// Where the driving model has planned to stop over the last half second.
+#[derive(Debug, Default)]
+pub(super) struct PlannedStop {
+    /// Per model frame the distance driven and the planned stop, from where the plan began.
+    points: std::collections::VecDeque<[f64; 2]>,
+}
+impl PlannedStop {
+    const FRAMES: usize = 11;
+    pub(super) fn clear(&mut self) {
+        self.points.clear();
+    }
+    /// The distance to the end of a path that ends in a stop, else `None`.
+    fn observe(&mut self, distance: Option<f64>, travel: f64) {
+        let Some(distance) = distance else {
+            return self.clear();
+        };
+        let driven = self.points.back().map_or(0., |p| p[0] + travel);
+        if self.points.len() == Self::FRAMES {
+            self.points.pop_front();
+        }
+        self.points.push_back([driven, driven + distance]);
+    }
+    fn begun(&self) -> bool {
+        !self.points.is_empty()
+    }
+    /// A light stays where it is; what only slows the car down moves along with it.
+    fn holds(&self) -> bool {
+        match (self.points.front(), self.points.back()) {
+            (Some(a), Some(b)) if self.points.len() == Self::FRAMES => {
+                (b[1] - a[1]).abs() < 0.5 * (b[0] - a[0])
+            }
+            _ => false,
+        }
+    }
+}
 
 impl CarrotPlanner {
     pub(super) fn check_stopping(
@@ -38,6 +79,11 @@ impl CarrotPlanner {
             self.velocity_filter.push(last_v);
         }
         let model_v = self.velocity_filter.mean()?;
+        if self.model_updated {
+            let planned = model_v < 3. || model_v < first_v * PLANNED_STOP;
+            self.planned_stop
+                .observe(planned.then_some(model_x), input.car.v_ego * 0.05);
+        }
         let start = model_v > 5. || model_v > first_v + 2.;
         let speed_kph = input.car.v_ego * 3.6;
         let stop = if speed_kph < 1. {
@@ -60,9 +106,7 @@ impl CarrotPlanner {
                 && (model_v < 3. || model_v < first_v * 0.7)
                 && y.abs() < 5.
                 && !(cruise != 0. && self.x_state == XState::E2eCruise && input.car.a_ego < -1.)
-                && (self.stopping()
-                    || !self
-                        .doubtful_red(input.car, model_v < 3. || model_v < first_v * PLANNED_STOP))
+                && (self.stopping() || !self.doubtful_red(input.car))
         } else {
             false
         };
@@ -88,19 +132,28 @@ impl CarrotPlanner {
     }
 
     /// The model slows down, but not for a light: the camera looks and sees no red, and
-    /// either the model does not plan to stop or the road is one without lights (a turn
-    /// signal says that it ends at one). Only for the entry into a stop.
+    /// the model does not plan to stop at one place, or the car is slow, or the road is one
+    /// without lights (a turn signal says that it ends at one). A green that has just gone
+    /// out is a yellow (12-22 23:49, route 6f segment 2): then the plan counts at once.
+    /// Only for the entry into a stop.
     ///
-    /// 64 stops in 8 h with the cruise on (12-16..12-23). In 32 of them, checked by eye on
-    /// video, 12 had no red: greens, humps, alleys. This rule drops 5 of the 12 and begins
-    /// none of the 19 real ones more than 0.3 s later. A share of 0.45 drops 7, but misses
-    /// a light that had just turned yellow.
-    fn doubtful_red(&self, car: &crate::car_state::CarState, planned: bool) -> bool {
+    /// Measured where the owner drove by hand, 162 km off motorways (11-08..12-23), by what
+    /// the car then did: of 135 places where carrot's rule began a stop, no red came and the
+    /// owner drove on, 30 are left; of 67 red lights one is not begun, at 17 km/h.
+    /// Half of the days alone gives the same numbers for the other half. In 8 h with the
+    /// cruise on every stop at a red is still begun (18), and 4 of 11 wrong ones are left.
+    /// Asking for the camera's red alone would leave about 5, but it named one red only 5 m
+    /// before the line.
+    fn doubtful_red(&self, car: &crate::car_state::CarState) -> bool {
         self.camera_looks
             && self.frames_since_camera_red > CAMERA_RED_FRAMES
             && car.v_ego >= 2.5
             && !(self.paddle.stop || self.paddle.hint || self.paddle.moving_lead)
-            && (!planned || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
+            && !(CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
+                && self.planned_stop.begun())
+            && (car.v_ego < PLAN_ALONE_SPEED
+                || !self.planned_stop.holds()
+                || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
     }
 
     pub(super) fn transition(
