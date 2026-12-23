@@ -1,0 +1,9 @@
+@layer cw.patterns {
+  .terminal-commands :is(code, pre) {
+    margin: 0;
+    font-family: var(--cw-text-family-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+}

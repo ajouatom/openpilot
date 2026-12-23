@@ -11,7 +11,10 @@ use crate::jobs::JobStore;
 use carrot_platform::{WebSettings, WriteError};
 use carrot_protocol::{
     ErrorCode,
-    update::{GitPolicy, GitPolicyPatch, HistoryPage, HistoryRequest, UpdateReport},
+    update::{
+        GitBranch, GitPolicy, GitPolicyPatch, GitRemoteChange, GitRemotes, HistoryPage,
+        HistoryRequest, RemoteBranchRequest, UpdateReport,
+    },
 };
 use std::{
     path::PathBuf,
@@ -71,6 +74,48 @@ pub(crate) fn policy(
 }
 
 impl Updates {
+    pub(crate) async fn remotes(
+        &self,
+        change: Option<GitRemoteChange>,
+    ) -> Result<GitRemotes, ErrorCode> {
+        self.run(&self.operation, move |service| {
+            if let Some(request) = change {
+                let lock = service.lock.as_deref().ok_or(ErrorCode::Unavailable)?;
+                git::save_remote(&service.root, lock, request)?;
+                *service.checked.lock().map_err(|_| ErrorCode::Unavailable)? = None;
+            }
+            git::remotes(&service.root)
+        })
+        .await
+    }
+
+    pub(crate) async fn remote_branches(
+        &self,
+        request: RemoteBranchRequest,
+    ) -> Result<Vec<GitBranch>, ErrorCode> {
+        self.run(&self.operation, move |service| {
+            let list = git::remotes(&service.root)?;
+            if list.revision != request.expected {
+                return Err(ErrorCode::Conflict);
+            }
+            if !list
+                .remotes
+                .iter()
+                .any(|remote| remote.name == request.name)
+            {
+                return Err(ErrorCode::InvalidRequest);
+            }
+            // A remote edit outside our queue may race the transport. Do not
+            // publish its branches or substitute this for an upstream check.
+            let result = git::remote_branches(&service.root, &request.name);
+            if git::remotes(&service.root)?.revision != request.expected {
+                return Err(ErrorCode::Conflict);
+            }
+            result
+        })
+        .await
+    }
+
     pub(crate) fn new(
         root: PathBuf,
         lock: Option<PathBuf>,

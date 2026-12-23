@@ -41,11 +41,22 @@ impl JobStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
+#[serde(rename_all = "snake_case", tag = "action")]
+pub enum JobNotice {
+    SettingsCopied { count: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct Job {
     pub job_id: String,
     /// Correlates the original submission within its server process.
     pub request_id: String,
     pub kind: JobKind,
+    /// Localized by the reader. Contains counts only, never copied values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<JobNotice>,
     pub status: JobStatus,
     pub cancelable: bool,
     pub total: u32,

@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from 'solid-js';
+import { createEffect, createMemo, createSignal } from 'solid-js';
 import type { SupportError, SupportOwnerCommand, SupportOwnerEvent } from '@carrot/protocol';
 
 type Active = Extract<SupportOwnerEvent, { type: 'active' }>;
@@ -15,19 +15,33 @@ function validActive(event: Active) {
       && (item.action === 'status' || item.action === 'size'));
 }
 
-// The owner stream remains attached while the dialog is closed. Leaving the
-// terminal detaches the stream without ending a session or replaying decisions.
-export function createOwner(enabled: () => boolean) {
+// This tab may need a fresh snapshot after reload. Never persist the room,
+// guest address, PIN or a command. A hint alone cannot start a session.
+const hint = 'carrot.support.check';
+function needsCheck() {
+  try { return sessionStorage.getItem(hint) === '1'; } catch { return false; }
+}
+
+export function createOwner(enabled: () => boolean, terminal: () => boolean) {
+  const [watching, setWatching] = createSignal(needsCheck());
+  const attached = createMemo(() => enabled() && (terminal() || watching()));
   const [state, setState] = createSignal<State>('connecting');
   const [active, setActive] = createSignal<Active>();
   const [error, setError] = createSignal<SupportError>();
   const [busy, setBusy] = createSignal(false);
-  const [elapsed, setElapsed] = createSignal(0);
   let socket: WebSocket | undefined;
   let request: SupportOwnerCommand | undefined;
   let received = 0;
-  let tick: number | undefined;
   let watchdog: number | undefined;
+
+  function remember(value: boolean) {
+    if (watching() === value) return;
+    setWatching(value);
+    try {
+      if (value) sessionStorage.setItem(hint, '1');
+      else sessionStorage.removeItem(hint);
+    } catch { /* The in-memory stream works without storage. */ }
+  }
 
   function finish() {
     clearTimeout(watchdog);
@@ -37,7 +51,6 @@ export function createOwner(enabled: () => boolean) {
 
   function disconnect() {
     finish();
-    clearInterval(tick);
     const previous = socket;
     socket = undefined;
     previous?.close();
@@ -47,6 +60,7 @@ export function createOwner(enabled: () => boolean) {
 
   function update(event: SupportOwnerEvent) {
     if (event?.type === 'error') {
+      if (request?.type === 'start' && !active()) remember(false);
       finish();
       setError(event.code);
       if (state() === 'connecting') disconnect();
@@ -54,7 +68,7 @@ export function createOwner(enabled: () => boolean) {
     }
     if (event?.type === 'idle') {
       finish();
-      clearInterval(tick);
+      remember(false);
       setActive(undefined);
       setState('idle');
       setError(undefined);
@@ -68,18 +82,16 @@ export function createOwner(enabled: () => boolean) {
       finish();
     }
     // Only the starting tab receives a PIN. Never carry it into another session.
-    const pin = event.pin ?? (previous?.session_id === event.session_id ? previous.pin : undefined);
+    const pin = terminal() ? event.pin ?? (previous?.session_id === event.session_id ? previous.pin : undefined) : undefined;
+    remember(true);
+    received = Date.now();
     setActive({ ...event, pin });
     setState('active');
     setError(undefined);
-    received = Date.now();
-    setElapsed(0);
-    clearInterval(tick);
-    tick = window.setInterval(() => setElapsed(Math.floor((Date.now() - received) / 1000)), 1000);
   }
 
   function connect() {
-    if (!enabled() || socket) return;
+    if (!attached() || socket) return;
     setState('connecting');
     setError(undefined);
     const url = new URL('/api/v1/support/stream', location.href);
@@ -104,7 +116,8 @@ export function createOwner(enabled: () => boolean) {
     if (request || socket?.readyState !== WebSocket.OPEN) return;
     const snapshot = active();
     if (command.type === 'start') {
-      if (state() !== 'idle') return;
+      if (!terminal() || state() !== 'idle') return;
+      remember(true);
     } else {
       if (!snapshot || command.session_id !== snapshot.session_id) return;
       if (command.type === 'decide') {
@@ -119,12 +132,29 @@ export function createOwner(enabled: () => boolean) {
     try { socket.send(JSON.stringify(command)); } catch { disconnect(); }
   }
 
-  createEffect(enabled, available => {
-    if (available) connect();
-    return disconnect;
+  // Only the terminal opens an idle owner stream. Keep that same socket for
+  // active sessions across menu changes, and detach on stop or page disposal.
+  createEffect(attached, available => {
+    if (!available) return;
+    connect();
+    window.addEventListener('pagehide', disconnect);
+    window.addEventListener('pageshow', connect);
+    window.addEventListener('online', connect);
+    return () => {
+      window.removeEventListener('pagehide', disconnect);
+      window.removeEventListener('pageshow', connect);
+      window.removeEventListener('online', connect);
+      disconnect();
+    };
+  });
+  createEffect(terminal, visible => {
+    if (!visible && active()?.pin) setActive(previous => previous && { ...previous, pin: undefined });
   });
 
-  return { state, active, error, busy, connect, send, left: (seconds: number) => Math.max(0, seconds - elapsed()) };
+  return {
+    state, active, error, busy, connect, send, attached,
+    left: (seconds: number, now: number) => Math.max(0, seconds - Math.max(0, Math.floor((now - received) / 1000))),
+  };
 }
 
 export type Owner = ReturnType<typeof createOwner>;

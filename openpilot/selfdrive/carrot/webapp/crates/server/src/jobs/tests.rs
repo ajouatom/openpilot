@@ -384,6 +384,31 @@ mod disk {
     }
 
     #[test]
+    fn a_copy_notice_is_one_completed_event_and_reopens_in_the_v1_ledger() {
+        let dir = TempDir::new();
+        let store = JobStore::open(&dir.0).unwrap();
+        let (_, mut updates) = store.subscribe().unwrap();
+        let job = store
+            .notice(1, crate::jobs::JobNotice::SettingsCopied { count: 42 })
+            .unwrap();
+        assert_eq!(job.status, JobStatus::Succeeded);
+        assert_eq!(
+            updates.try_recv().unwrap().payload.jobs.as_slice(),
+            std::slice::from_ref(&job)
+        );
+        assert!(updates.try_recv().is_err());
+        drop(store);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.0.join("jobs-v1.json")).unwrap()).unwrap();
+        assert!(raw["entries"][0]["job"].get("notice").is_none());
+        let reopened = JobStore::open(&dir.0).unwrap();
+        assert_eq!(reopened.get(&job.job_id).unwrap(), job);
+        assert_eq!(reopened.snapshot().unwrap().jobs, [job]);
+        reopened.clear_finished().unwrap();
+        assert!(reopened.snapshot().unwrap().jobs.is_empty());
+    }
+
+    #[test]
     fn read_only_captures_active_and_finished_jobs_without_recovery_or_publication() {
         let root = TempDir::new();
         let writer = JobStore::open(&root.0).unwrap();

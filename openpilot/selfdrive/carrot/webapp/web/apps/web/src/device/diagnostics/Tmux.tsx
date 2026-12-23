@@ -1,6 +1,7 @@
 import { Show, createSignal, createUniqueId } from 'solid-js';
-import { apiJson, HttpError, supportsFeature, type TmuxPreview } from '@carrot/protocol';
-import { Button, Dialog, IconSend } from '@carrot/ui';
+import { apiJson, HttpError, readSavedTmux, supportsFeature, type TmuxPreview } from '@carrot/protocol';
+import { Button, Dialog, IconDownload, IconSend } from '@carrot/ui';
+import { downloadText } from '../download';
 import { labels } from './labels';
 import { createAction, Download, Feedback, textOf, type PanelProps } from './shared';
 
@@ -14,25 +15,43 @@ function validOrigin(target: string | null) {
 export function Tmux(props: PanelProps) {
   const t = () => labels[props.locale];
   const action = createAction();
+  const file = createAction();
   const [preview, setPreview] = createSignal<TmuxPreview>();
   const [confirm, setConfirm] = createSignal(false);
   const [saveUsed, setSaveUsed] = createSignal(false);
   const [sendUsed, setSendUsed] = createSignal(false);
   const canSave = () => supportsFeature(props.features, 'save_tmux');
   const canSend = () => supportsFeature(props.features, 'send_tmux');
-  const blocked = () => !!action.busy() || action.result() === 'stale';
+  const canDownload = () => supportsFeature(props.features, 'download_tmux');
+  const busy = () => !!action.busy() || !!file.busy();
+  const blocked = () => busy() || action.result() === 'stale';
   const description = createUniqueId();
   let section: HTMLElement | undefined;
 
   function cancel() {
     if (action.locked() || confirm()) return;
+    if (file.busy()) {
+      file.cancel();
+      requestAnimationFrame(() => section?.querySelector<HTMLButtonElement>('.diag-download-saved')?.focus());
+      return;
+    }
     action.cancel();
     setPreview(undefined);
     requestAnimationFrame(() => section?.querySelector<HTMLButtonElement>('.diag-capture')?.focus());
   }
 
+  function downloadSaved() {
+    if (!canDownload() || busy() || confirm()) return;
+    // Reading the file must not clear a stale preview or consume its ticket.
+    void file.run('readingSaved', readSavedTmux, text => {
+      downloadText('tmux.log', text, 'text/plain');
+      return 'downloadStarted';
+    });
+  }
+
   function capture() {
-    if (action.busy() || preview() || !supportsFeature(props.features, 'capture_tmux')) return;
+    if (busy() || preview() || !supportsFeature(props.features, 'capture_tmux')) return;
+    file.setResult(undefined);
     void action.run('capturing', signal => apiJson('post', '/api/v1/diagnostics/tmux', { signal }), data => {
       textOf(data);
       if (typeof data.ticket !== 'string' || !data.ticket.trim() || !validOrigin(data.target)) throw new HttpError('invalid');
@@ -56,6 +75,7 @@ export function Tmux(props: PanelProps) {
       setSendUsed(true);
     } else {
       if (!canSave() || confirm() || saveUsed()) return;
+      file.setResult(undefined);
       setSaveUsed(true);
     }
     const body = { ticket: snapshot.ticket };
@@ -71,12 +91,12 @@ export function Tmux(props: PanelProps) {
 
   return (
     <section ref={section} class="app-prefs-group" aria-label={t().capture} onKeyDown={e => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (preview() || action.busy())) cancel();
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (preview() || busy())) cancel();
     }}>
       <p class="cw-supporting-text">{t().review}</p>
       <Show when={preview()} fallback={
         <div class="app-prefs-group__actions">
-          <Button size="sm" class="diag-capture" variant="primary" disabled={!!action.busy()} onClick={capture}>{t().capture}</Button>
+          <Button size="sm" class="diag-capture" variant="primary" disabled={busy()} onClick={capture}>{t().capture}</Button>
           <Show when={action.busy()}>
             <Button size="sm" class="diag-cancel" onClick={cancel}>{t().cancel}</Button>
           </Show>
@@ -88,7 +108,7 @@ export function Tmux(props: PanelProps) {
           <Show when={canSave()}>
             <Button size="sm" class="diag-save" disabled={blocked() || saveUsed()} onClick={() => transfer(false)}>{t().save}</Button>
           </Show>
-          <Download text={current().content} locale={props.locale} filename="carrot-tmux.txt" disabled={!!action.busy()} />
+          <Download text={current().content} locale={props.locale} filename="carrot-tmux.txt" label={t().downloadPreview} disabled={busy()} />
           <Show when={canSend()}>
             <Show when={current().target} fallback={<p class="cw-supporting-text">{t().noTarget}</p>}>
               <Button size="sm" class="diag-send" aria-haspopup="dialog" variant="primary"
@@ -97,7 +117,7 @@ export function Tmux(props: PanelProps) {
               </Button>
             </Show>
           </Show>
-          <Button size="sm" class="diag-cancel" variant="ghost" disabled={!!action.busy()} onClick={cancel}>{t().close}</Button>
+          <Button size="sm" class="diag-cancel" variant="ghost" disabled={busy()} onClick={cancel}>{t().close}</Button>
         </div>
         <Show when={confirm() && canSend() && current().target}>
           <Dialog open class="diag-confirm" title={t().confirm} closeLabel={t().close} describedBy={description}
@@ -111,6 +131,17 @@ export function Tmux(props: PanelProps) {
         </Show>
       </>}</Show>
       <Feedback action={action} locale={props.locale} />
+      <Show when={canDownload()}>
+        <div class="app-prefs-group__actions">
+          <Button size="sm" class="diag-download-saved" disabled={busy()} onClick={downloadSaved}>
+            <IconDownload class="cw-icon cw-icon--sm" />{t().downloadSaved}
+          </Button>
+          <Show when={file.busy()}>
+            <Button size="sm" onClick={cancel}>{t().cancel}</Button>
+          </Show>
+        </div>
+        <Feedback action={file} locale={props.locale} />
+      </Show>
     </section>
   );
 }

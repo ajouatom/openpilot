@@ -1,7 +1,7 @@
 import { protocolVersion, type components, type operations } from './schema.ts';
 
 export { protocolVersion };
-export { apiJson, recordingUrl, dashcamFrameUrl, dashcamFileUrl, dashcamDownloadUrl, readDashcamFile, guidePageBlob, navigationPreview, HttpError } from './http.ts';
+export { apiJson, recordingUrl, dashcamFrameUrl, dashcamFileUrl, dashcamDownloadUrl, readDashcamFile, readSavedTmux, guidePageBlob, navigationPreview, HttpError } from './http.ts';
 export { readSoundAsset, readSoundConfig, requestRecording } from './drive.ts';
 export type AssistantRequest = components['schemas']['AssistantRequest'];
 export type AssistantPermissionRequest = components['schemas']['AssistantPermissionRequest'];
@@ -115,6 +115,9 @@ export type GpuStatus = components['schemas']['GpuStatus'];
 export type ModelSelection = components['schemas']['ModelSelection'];
 export type UpdateReport = components['schemas']['UpdateReport'];
 export type UpdateState = components['schemas']['UpdateState'];
+export type GitRemote = components['schemas']['GitRemote'];
+export type GitRemoteChange = components['schemas']['GitRemoteChange'];
+export type GitRemotes = components['schemas']['GitRemotes'];
 export type GitBranch = components['schemas']['GitBranch'];
 export type GitCommit = components['schemas']['GitCommit'];
 export type HistoryRequest = components['schemas']['HistoryRequest'];

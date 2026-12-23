@@ -3,15 +3,20 @@
 mod apply;
 mod command;
 mod history;
+mod remotes;
 mod scratch;
 mod snapshot;
 pub(super) use apply::{apply, verified_checkout};
 pub(super) use history::history;
+pub(super) use remotes::{remotes, save_remote};
 #[cfg(all(target_os = "linux", feature = "candidate"))]
 pub use snapshot::delivery_tree;
 pub(super) use snapshot::{Fingerprint, fingerprint, position, repository_id};
 
-use carrot_protocol::update::{GitBranch, GitCommit, UpdateReport, UpdateState};
+use carrot_protocol::{
+    ErrorCode,
+    update::{GitBranch, GitCommit, UpdateReport, UpdateState},
+};
 use command::Git;
 use std::{
     path::Path,
@@ -19,6 +24,44 @@ use std::{
 };
 
 const REFS: &str = "--format=%(refname)%09%(objectname)%09%(symref)%09%(HEAD)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)";
+
+fn advertised_branches(git: &Git<'_>, remote: &str, hash_len: usize) -> Result<Vec<GitBranch>, ()> {
+    git.remote(&["ls-remote", "--heads", "--", remote])?
+        .lines()
+        .map(|line| {
+            let (hash, name) = line.split_once("\trefs/heads/").ok_or(())?;
+            if hash.len() != hash_len
+                || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+                || name.is_empty()
+                || name.chars().any(char::is_control)
+            {
+                return Err(());
+            }
+            Ok(GitBranch {
+                name: format!("{remote}/{name}"),
+                hash: hash.to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn remote_branches(root: &Path, remote: &str) -> Result<Vec<GitBranch>, ErrorCode> {
+    let (head, _) = position(root).map_err(|_| ErrorCode::Unavailable)?;
+    let git = Git {
+        root,
+        scratch: None,
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    // A name with only a fetch spec or a push URL can still appear in
+    // GitRemotes. Never let Git treat that name as a relative repository.
+    let url = git
+        .local(&["config", "--get", &format!("remote.{remote}.url")])
+        .map_err(|_| ErrorCode::InvalidRequest)?;
+    if url.trim().is_empty() || git.local(&["remote", "get-url", "--", remote]).is_err() {
+        return Err(ErrorCode::InvalidRequest);
+    }
+    advertised_branches(&git, remote, head.len()).map_err(|_| ErrorCode::Unavailable)
+}
 
 pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result<UpdateReport, ()> {
     let head = snapshot.base.head.clone();
@@ -52,6 +95,7 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result
         };
         if let Some(name) = name.strip_prefix("refs/remotes/")
             && symref.is_empty()
+            && !snapshot.unverified.tracking_ref(name)
         {
             report.branches.push(GitBranch {
                 name: name.to_owned(),
@@ -100,27 +144,19 @@ pub(super) fn read(root: &Path, refresh: bool, snapshot: &Fingerprint) -> Result
         }
         return Ok(report);
     };
+    if !refresh && snapshot.unverified.remotes.contains(remote) {
+        report.state = UpdateState::Incomplete;
+        return Ok(report);
+    }
     let name = if refresh {
         if git.local(&["remote", "get-url", "--", remote]).is_err() {
             return Ok(report);
         }
-        let Ok(output) = git.remote(&["ls-remote", "--heads", "--", remote]) else {
+        let Ok(branches) = advertised_branches(&git, remote, report.head.len()) else {
             report.state = UpdateState::Offline;
             return Ok(report);
         };
-        report.branches = output
-            .lines()
-            .map(|line| {
-                let (hash, name) = line.split_once("\trefs/heads/").ok_or(())?;
-                if hash.len() != report.head.len() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(());
-                }
-                Ok(GitBranch {
-                    name: format!("{remote}/{name}"),
-                    hash: hash.to_owned(),
-                })
-            })
-            .collect::<Result<_, ()>>()?;
+        report.branches = branches;
         report.upstream.as_deref().ok_or(())?
     } else {
         upstream.strip_prefix("refs/remotes/").ok_or(())?

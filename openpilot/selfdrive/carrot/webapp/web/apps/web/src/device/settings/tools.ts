@@ -12,6 +12,7 @@ export interface SettingsTools {
   error(): Failure | undefined;
   refresh(): Promise<void>;
   readHistory(): Promise<void>;
+  recordCopy(count: number): void;
   saveBaseline(): Promise<void>;
   setFavorite(name: string, favorite: boolean): Promise<void>;
 }
@@ -95,6 +96,12 @@ export function createSettingsTools(
 
   return {
     enabled, audit, busy: () => busy() || saving(), error, refresh,
+    recordCopy(count) {
+      // Clipboard feedback stays local even if the optional history is offline.
+      if (supportsFeature(features(), 'record_job_notice')) {
+        void apiJson('post', '/api/v1/jobs/notice', { body: { action: 'settings_copied', count } }).catch(() => {});
+      }
+    },
     async readHistory() {
       if (enabled() && !open()) await run();
     },

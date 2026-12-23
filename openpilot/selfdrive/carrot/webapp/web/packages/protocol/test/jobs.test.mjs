@@ -35,3 +35,12 @@ test('future enum values hide history without masking malformed rows', () => {
   assert.equal(read({ kind: 'future' }), null);
   assert.equal(readJobs({ jobs: [{ ...running, status: 'future' }, {}] }), undefined);
 });
+
+test('copy notices are completed counts and never raw clipboard text', () => {
+  const notice = { action: 'settings_copied', count: 42 };
+  const item = { kind: 'diagnostics', status: 'succeeded', succeeded: 1, total: 1, failed: 0, cancelable: false, notice };
+  assert.ok(read(item));
+  assert.equal(read({ ...item, notice: { ...notice, count: 0 } }), undefined);
+  assert.equal(read({ ...item, kind: 'git_update' }), undefined);
+  assert.equal(read({ ...item, notice: { action: 'later' } }), null);
+});

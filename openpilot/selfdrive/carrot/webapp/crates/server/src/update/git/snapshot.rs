@@ -3,6 +3,7 @@
 use super::{Git, REFS};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     os::unix::fs::MetadataExt,
     path::Path,
@@ -20,6 +21,61 @@ pub(super) struct Base {
 pub(in crate::update) struct Fingerprint {
     pub(super) base: Base,
     pub(super) refs: String,
+    pub(super) unverified: Unverified,
+}
+
+/// Address edits deliberately leave tracking refs untouched. Even after a
+/// restart, neither the default namespace nor custom fetch destinations can
+/// vouch for the new address. Only an explicit comparison supplies fresh tips.
+#[derive(PartialEq)]
+pub(super) struct Unverified {
+    pub(super) remotes: HashSet<String>,
+    destinations: Vec<String>,
+}
+
+impl Unverified {
+    fn read(git: &Git<'_>) -> Result<Self, ()> {
+        let config = git.local(&["config", "--null", "--list"])?;
+        let fields = config.split_terminator('\0').filter_map(|entry| {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+            let (name, field) = key.strip_prefix("remote.")?.rsplit_once('.')?;
+            Some((name, field, value))
+        });
+        let remotes: HashSet<_> = fields
+            .clone()
+            .filter(|(_, field, value)| {
+                *field == "carrotrequirecheck" && value.eq_ignore_ascii_case("true")
+            })
+            .map(|(name, _, _)| name.to_owned())
+            .collect();
+        let destinations = fields
+            .filter_map(|(name, field, value)| {
+                if field != "fetch" || !remotes.contains(name) {
+                    return None;
+                }
+                let dest = value.split_once(':')?.1.strip_prefix("refs/remotes/")?;
+                dest.split_once('/')
+                    .is_none_or(|(remote, _)| remote != name)
+                    .then(|| dest.to_owned())
+            })
+            .collect();
+        Ok(Self {
+            remotes,
+            destinations,
+        })
+    }
+
+    pub(super) fn tracking_ref(&self, name: &str) -> bool {
+        name.split_once('/')
+            .is_some_and(|(remote, _)| self.remotes.contains(remote))
+            || self
+                .destinations
+                .iter()
+                .any(|dest| match dest.split_once('*') {
+                    Some((prefix, suffix)) => name.starts_with(prefix) && name.ends_with(suffix),
+                    None => name == dest,
+                })
+    }
 }
 
 pub(in crate::update) fn fingerprint(root: &Path) -> Result<Fingerprint, ()> {
@@ -27,10 +83,11 @@ pub(in crate::update) fn fingerprint(root: &Path) -> Result<Fingerprint, ()> {
     Ok(Fingerprint {
         base: Base::read(&git)?,
         refs: git.local(&["for-each-ref", REFS, "refs/heads", "refs/remotes"])?,
+        unverified: Unverified::read(&git)?,
     })
 }
 
-fn reader(root: &Path) -> Result<Git<'_>, ()> {
+pub(super) fn reader(root: &Path) -> Result<Git<'_>, ()> {
     // Never discover a parent repository if the configured checkout disappears.
     if !root.join(".git").exists() {
         return Err(());

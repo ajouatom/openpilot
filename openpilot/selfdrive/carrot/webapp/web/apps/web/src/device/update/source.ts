@@ -1,7 +1,8 @@
 import { createEffect, createSignal } from 'solid-js';
 import { createHistorySession } from './history-session';
+import { requestRemotes } from './remotes';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type GitBranch, type GitChange, type GitCommit, type GitOutcome,
-  type GitResult, type HistoryPage, type HistoryRequest, type paths, type UpdateReport, type UpdateState } from '@carrot/protocol';
+  type GitRemoteChange, type GitRemotes, type GitResult, type HistoryPage, type HistoryRequest, type paths, type UpdateReport, type UpdateState } from '@carrot/protocol';
 
 const statusPath = '/api/v1/system/update' satisfies keyof paths;
 const checkPath = '/api/v1/system/update/check' satisfies keyof paths;
@@ -50,6 +51,11 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   const supported = () => supportsFeature(features(), 'update_status');
   const canCheck = () => supportsFeature(features(), 'check_update');
   const canApply = () => supportsFeature(features(), 'apply_update');
+  const canListRemotes = () => supportsFeature(features(), 'update_remotes');
+  const canSaveRemote = () => supportsFeature(features(), 'save_update_remote');
+  const canBrowseRemote = () => supportsFeature(features(), 'remote_branches');
+  const [discovered, setDiscovered] = createSignal<{ name: string; branches: GitBranch[] }>();
+  let savingRemote: Promise<GitRemotes> | undefined;
   const paged = () => supportsFeature(features(), 'commit_history');
   const state = () => !supported() ? 'unsupported' : failed() ? 'error' : report()?.state ?? 'loading';
   const historySession = createHistorySession(report, () => features()?.server_build_id, paged);
@@ -81,7 +87,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     return page;
   }
 
-  async function load(mode: 'read' | 'check' | 'refresh', result?: GitOutcome, expected?: GitResult) {
+  async function load(mode: 'read' | 'check' | 'refresh' | 'reconcile', result?: GitOutcome, expected?: GitResult) {
     const remote = mode === 'check';
     const background = mode === 'refresh';
     if (active || !supported() || (remote && !canCheck())) return;
@@ -91,7 +97,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     try {
       // Ordinary status reads bypass the writer. A lost write reply needs a barrier.
       const { signal } = controller;
-      const data = result === 'unknown'
+      const data = result === 'unknown' || mode === 'reconcile'
         ? await apiJson('get', statusPath, { signal, query: { after_change: true }, timeoutMs: 180_000 })
         : remote ? await apiJson('post', checkPath, { signal, timeoutMs: 30_000 })
           : await apiJson('get', statusPath, { signal, timeoutMs: 10_000 });
@@ -100,6 +106,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
         if (expected && (data.head !== expected.head || data.branch !== expected.branch)
           && (result === 'applied' || result === 'unchanged')) result = 'unknown';
         if (background && (report()?.head !== data.head || report()?.branch !== data.branch)) setChange(undefined);
+        setDiscovered(undefined);
         setReport(data);
         setFailed(false);
         return data;
@@ -124,6 +131,58 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     }
   }
 
+  async function listRemotes(signal: AbortSignal) {
+    // A visit to the advanced screen can begin while its previous save is still in flight.
+    if (savingRemote) await savingRemote.catch(() => undefined);
+    signal.throwIfAborted();
+    return requestRemotes(signal);
+  }
+
+  async function browseRemote(name: string, expected: string, signal: AbortSignal) {
+    const data = report();
+    if (!canBrowseRemote() || !data || active || failed()) throw new HttpError('cancelled');
+    const branches = await apiJson('post', '/api/v1/system/update/branches', { body: { name, expected }, signal, timeoutMs: 30_000 });
+    signal.throwIfAborted();
+    if (!Array.isArray(branches) || !branches.every(item => branch(item) && item.name.startsWith(name + '/')
+      && item.name.length > name.length + 1)) throw new HttpError('invalid');
+    if (report() !== data || active || failed()) throw new HttpError('http', 409);
+    setDiscovered({ name, branches });
+  }
+
+  async function saveRemote(body: GitRemoteChange) {
+    if (active || !canSaveRemote()) throw new HttpError('cancelled');
+    const request = savingRemote = updateRemote(body);
+    try {
+      return await request;
+    } finally {
+      if (savingRemote === request) savingRemote = undefined;
+    }
+  }
+
+  async function updateRemote(body: GitRemoteChange) {
+    const controller = active = new AbortController();
+    setBusy(true);
+    setDiscovered(undefined);
+    setReport(undefined);
+    setChange(undefined);
+    setFailed(false);
+    let reconcile = true;
+    try {
+      const saved = await requestRemotes(controller.signal, body);
+      reconcile = false;
+      return saved;
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 400) reconcile = false;
+      throw error;
+    } finally {
+      if (active === controller) {
+        active = undefined;
+        await load(reconcile ? 'reconcile' : 'read');
+        if (!supported()) setBusy(false);
+      }
+    }
+  }
+
   function matchesReport(selection: Selection) {
     const data = report();
     if (!canApply() || !data || failed() || selection.head !== data.head || selection.branch !== data.branch) return false;
@@ -131,8 +190,9 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
       return count() > 0 && data.checked_at != null && data.target === selection.target && data.upstream === selection.name;
     }
     if (selection.action === 'restore') return true;
-    const refs = selection.action === 'resume' ? data.local_branches : data.branches;
-    return !!refs?.some(ref => ref.name === selection.name && ref.hash === selection.target);
+    const matches = (ref: GitBranch) => ref.name === selection.name && ref.hash === selection.target;
+    if (selection.action === 'resume') return !!data.local_branches?.some(matches);
+    return data.branches.some(matches) || !!discovered()?.branches.some(matches);
   }
 
   async function apply(selection: Selection) {
@@ -174,6 +234,8 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     document.addEventListener('visibilitychange', refresh);
     return () => {
       document.removeEventListener('visibilitychange', refresh);
+      savingRemote = undefined;
+      setDiscovered(undefined);
       refreshPending = false;
       active?.abort();
       active = undefined;
@@ -181,6 +243,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   });
 
   return { report, busy, state, count, canCheck, canApply, change, apply, matchesReport, paged, history, historySession, refresh,
+    canListRemotes, canSaveRemote, listRemotes, saveRemote, canBrowseRemote, browseRemote, discovered,
     retry: () => load('read'), check: () => void load('check') };
 }
 

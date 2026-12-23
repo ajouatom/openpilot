@@ -20,6 +20,7 @@ function settingsJson(snapshot: SettingsSnapshot) {
 }
 
 export function SettingsJson(props: {
+  recordCopy: (count: number) => void;
   locale: Locale; catalog: (signal: AbortSignal) => Promise<SettingsSnapshot>; busy: boolean;
 }) {
   const t = () => copy[props.locale];
@@ -54,7 +55,11 @@ export function SettingsJson(props: {
       }>{result =>
         <div class="app-prefs-group">
           <div class="app-prefs-group__actions">
-            <Button size="sm" onClick={() => setFeedback(copyField(field, result().text) ? 'jsonCopied' : 'jsonManual')}>
+            <Button size="sm" onClick={() => {
+              const copied = copyField(field, result().text);
+              setFeedback(copied ? 'jsonCopied' : 'jsonManual');
+              if (copied) props.recordCopy(result().count);
+            }}>
               {t().copyJson}
             </Button>
           </div>

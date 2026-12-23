@@ -19,6 +19,7 @@ openapi = ["dep:utoipa", "carrot-protocol/openapi"]
 axum.workspace = true
 carrot-protocol.workspace = true
 getrandom.workspace = true
+sha2 = "0.10"
 rustix.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -35,7 +36,6 @@ futures-util = "0.3"
 tokio = { workspace = true, features = ["fs", "io-util"] }
 httpdate = "1"
 ring = "0.17"
-sha2 = "0.10"
 subtle = "2"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 

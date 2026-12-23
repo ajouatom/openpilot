@@ -348,11 +348,17 @@ impl SettingsSource {
             #[cfg(unix)]
             super::HEARTBEAT_STATUS => self.heartbeat.is_some(),
             #[cfg(target_os = "linux")]
-            super::TERMINAL_STATUS | super::TERMINAL_STREAM | super::SUPPORT_STREAM => {
-                self.terminal.is_some()
-            }
+            super::TERMINAL_STATUS
+            | super::TERMINAL_COMMANDS
+            | super::TERMINAL_RUN
+            | super::TERMINAL_STREAM
+            | super::SUPPORT_STREAM => self.terminal.is_some(),
             #[cfg(not(target_os = "linux"))]
-            super::TERMINAL_STATUS | super::TERMINAL_STREAM | super::SUPPORT_STREAM => false,
+            super::TERMINAL_STATUS
+            | super::TERMINAL_COMMANDS
+            | super::TERMINAL_RUN
+            | super::TERMINAL_STREAM
+            | super::SUPPORT_STREAM => false,
             #[cfg(unix)]
             super::EGPU_REPORT => self.models.is_some(),
             #[cfg(unix)]
@@ -360,6 +366,7 @@ impl SettingsSource {
             #[cfg(unix)]
             super::DIAGNOSTIC_CONSOLE
             | super::TMUX_CAPTURE
+            | super::TMUX_DOWNLOAD
             | super::TMUX_SAVE
             | super::DEVICE_CLOCK => self.diagnostics.is_some(),
             #[cfg(not(unix))]
@@ -368,6 +375,7 @@ impl SettingsSource {
             | super::TMUX_SEND
             | super::DIAGNOSTIC_CONSOLE
             | super::TMUX_CAPTURE
+            | super::TMUX_DOWNLOAD
             | super::TMUX_SAVE
             | super::DEVICE_CLOCK => false,
             #[cfg(unix)]
@@ -379,7 +387,14 @@ impl SettingsSource {
             #[cfg(unix)]
             super::UPDATE_STATUS | super::COMMIT_HISTORY => self.updates.is_some(),
             #[cfg(unix)]
-            super::CHECK_UPDATE => self.updates.as_ref().is_some_and(|u| u.can_check()),
+            super::UPDATE_REMOTES => self
+                .updates
+                .as_ref()
+                .is_some_and(|u| operation == stringify!(update_remotes) || u.writable()),
+            #[cfg(unix)]
+            super::CHECK_UPDATE | super::REMOTE_BRANCHES => {
+                self.updates.as_ref().is_some_and(|u| u.can_check())
+            }
             #[cfg(unix)]
             super::APPLY_UPDATE => self.updates.as_ref().is_some_and(|u| u.writable()),
             #[cfg(unix)]
@@ -390,6 +405,8 @@ impl SettingsSource {
                 .is_some(),
             #[cfg(not(unix))]
             super::UPDATE_STATUS
+            | super::UPDATE_REMOTES
+            | super::REMOTE_BRANCHES
             | super::CHECK_UPDATE
             | super::COMMIT_HISTORY
             | super::APPLY_UPDATE

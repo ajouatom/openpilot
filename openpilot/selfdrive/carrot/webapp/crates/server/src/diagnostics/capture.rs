@@ -2,7 +2,10 @@
 //! and never fall back to the host. Callers mask raw output before disclosure.
 use crate::cli::read_cli;
 pub(crate) use carrot_platform::transfer::MAX_TMUX_BYTES as MAX_CAPTURE_BYTES;
-use carrot_platform::transfer::{Transfer, save_tmux};
+use carrot_platform::{
+    ReadError,
+    transfer::{Transfer, TransferError, read_tmux, save_tmux},
+};
 use carrot_protocol::{ErrorCode, ErrorCode::Unavailable, diagnostics::DiagnosticCommand};
 use std::{path::PathBuf, process::Command};
 
@@ -91,6 +94,13 @@ impl Capture {
     pub fn save(&self, content: &[u8]) -> Result<(), ErrorCode> {
         save_tmux(&self.media, content).map_err(|_| Unavailable)
     }
+
+    pub fn saved(&self) -> Result<String, ErrorCode> {
+        read_tmux(&self.media).map_err(|error| match error {
+            TransferError::Source(ReadError::MissingFile) => ErrorCode::NotFound,
+            _ => Unavailable,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -139,9 +149,12 @@ mod tests {
             let log = capture.media.join("tmux.log");
             let prior = capture.media.join("prior");
             fs::write(capture.media.join("tmux.txt"), "raw").unwrap();
+            assert_eq!(capture.saved(), Err(ErrorCode::NotFound));
             capture.save(b"first").unwrap();
             fs::hard_link(&log, &prior).unwrap();
+            assert_eq!(capture.saved(), Err(Unavailable));
             capture.save(b"masked").unwrap();
+            assert_eq!(capture.saved().unwrap(), "masked");
             assert_eq!(fs::read(prior).unwrap(), b"first");
             assert_eq!(
                 fs::metadata(&log).unwrap().permissions().mode() & 0o777,
@@ -167,6 +180,7 @@ mod tests {
             assert_eq!(capture.tmux(), Err(Unavailable));
             assert_eq!(capture.console(DiagnosticCommand::Memory), Err(Unavailable));
             assert_eq!(capture.save(b"masked"), Err(Unavailable));
+            assert_eq!(capture.saved(), Err(Unavailable));
             assert_eq!(fs::read(&other).unwrap(), b"untouched");
             assert!(capture.media.join("tmux.log").is_symlink());
         });

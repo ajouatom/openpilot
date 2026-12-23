@@ -54,7 +54,12 @@ impl Terminal {
         host.session
             .as_ref()
             .map(Session::status)
-            .unwrap_or_default()
+            // The old status endpoint advertises its initial geometry before attach.
+            .unwrap_or(Status {
+                cols: 100,
+                rows: 30,
+                ..Status::default()
+            })
     }
 
     pub async fn shutdown(&self) -> io::Result<()> {

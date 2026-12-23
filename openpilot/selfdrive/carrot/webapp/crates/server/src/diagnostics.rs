@@ -57,12 +57,22 @@ impl Diagnostics {
         Ok(DiagnosticDocument { content })
     }
 
-    pub(crate) fn preview(&self, uploads: Option<&Uploads>) -> Result<TmuxPreview, ErrorCode> {
-        let mut latest = self.preview.try_lock().map_err(|_| ErrorCode::Conflict)?;
-        let content = masked(&self.capture.tmux()?);
+    fn tmux_text(raw: &str) -> Result<String, ErrorCode> {
+        let content = masked(raw);
         if content.trim().is_empty() || content.len() > MAX_CAPTURE_BYTES {
             return Err(ErrorCode::Unavailable);
         }
+        Ok(content)
+    }
+
+    pub(crate) fn saved_tmux(&self) -> Result<String, ErrorCode> {
+        // Older device writers may have left unfiltered output in tmux.log.
+        Self::tmux_text(&self.capture.saved()?)
+    }
+
+    pub(crate) fn preview(&self, uploads: Option<&Uploads>) -> Result<TmuxPreview, ErrorCode> {
+        let mut latest = self.preview.try_lock().map_err(|_| ErrorCode::Conflict)?;
+        let content = Self::tmux_text(&self.capture.tmux()?)?;
         let (target, revision) = uploads.and_then(|u| u.tmux_target().ok()).unzip();
         let ticket = crate::confirmation_ticket()?;
         *latest = Some(Preview {

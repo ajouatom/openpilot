@@ -4,7 +4,8 @@
   }
 
   .system-terminal-shell[data-terminal] .system-terminal__meta {
-    flex: 1 0 min-content;
+    flex: 1 0 max-content;
+    max-width: 100%;
   }
 
   .system-terminal-shell[data-terminal] .system-terminal__status {

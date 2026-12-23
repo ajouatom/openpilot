@@ -1,4 +1,5 @@
-//! Repository operations use named refs and pinned commits, never commands or URLs.
+//! Checkout operations use named refs and pinned commits. Only explicit
+//! remote configuration accepts a transport address.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -30,6 +31,43 @@ pub struct GitCommit {
 pub struct GitBranch {
     pub name: String,
     pub hash: String,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitRemote {
+    pub name: String,
+    /// Configured fetch address. Omitted from display for private or unsupported URLs.
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GitRemotes {
+    /// Opaque revision of the checkout's remote configuration.
+    pub revision: String,
+    pub remotes: Vec<GitRemote>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GitRemoteChange {
+    /// Add a missing name or replace the fetch address of an existing one.
+    pub name: String,
+    pub url: String,
+    /// Revision returned when the user reviewed the remote list.
+    pub expected: String,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RemoteBranchRequest {
+    /// A configured name from GitRemotes, never an address or a refspec.
+    pub name: String,
+    /// Revision of the remote list at the time of selection.
+    pub expected: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

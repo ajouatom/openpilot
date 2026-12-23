@@ -721,6 +721,52 @@
         }
       }
     },
+    "/api/v1/diagnostics/tmux/download": {
+      "get": {
+        "tags": [],
+        "operationId": "download_tmux",
+        "responses": {
+          "200": {
+            "description": "Saved tmux.log with sensitive fields masked, at most 256 KiB",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No saved tmux log",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/diagnostics/tmux/save": {
       "post": {
         "tags": [],
@@ -1279,8 +1325,20 @@
     "/api/v1/jobs": {
       "get": {
         "tags": [],
-        "summary": "A full snapshot for both notifications and history, including after reconnect.",
+        "summary": "By default reconnect with a complete snapshot. For previews request a\nprefix, newest first, without affecting the stored or streamed list.",
         "operationId": "list_jobs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of recent entries to return",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Active jobs and recent results",
@@ -1313,6 +1371,44 @@
         "responses": {
           "204": {
             "description": "Finished records cleared"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/notice": {
+      "post": {
+        "tags": [],
+        "operationId": "record_job_notice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Completed browser action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
           },
           "default": {
             "description": "Request failed",
@@ -4180,6 +4276,47 @@
         }
       }
     },
+    "/api/v1/system/update/branches": {
+      "post": {
+        "tags": [],
+        "operationId": "remote_branches",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteBranchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Advertised branches of the selected remote, without changing refs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitBranch"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/update/check": {
       "post": {
         "tags": [],
@@ -4359,13 +4496,153 @@
         }
       }
     },
+    "/api/v1/system/update/remotes": {
+      "get": {
+        "tags": [],
+        "operationId": "update_remotes",
+        "responses": {
+          "200": {
+            "description": "Local Git remote names and displayable fetch addresses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRemotes"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "operationId": "save_update_remote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitRemoteChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved remote configuration without contacting the remote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitRemotes"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The checkout is busy or its remotes have changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/terminal/commands": {
+      "get": {
+        "tags": [],
+        "operationId": "terminal_commands",
+        "responses": {
+          "200": {
+            "description": "Public commands available on this host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalCommands"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/terminal/commands/run": {
+      "post": {
+        "tags": [],
+        "operationId": "run_terminal_command",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminalCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Built-in command output without a shell or PTY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalCommandResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/terminal/status": {
       "get": {
         "tags": [],
         "operationId": "terminal_status",
         "responses": {
           "200": {
-            "description": "Session counts and dimensions without transcript or process identifiers",
+            "description": "Local PTY process, connections, dimensions and history length without transcript",
             "content": {
               "application/json": {
                 "schema": {
@@ -7270,6 +7547,65 @@
           "unknown"
         ]
       },
+      "GitRemote": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Configured fetch address. Omitted from display for private or unsupported URLs."
+          }
+        }
+      },
+      "GitRemoteChange": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "expected"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string",
+            "description": "Revision returned when the user reviewed the remote list."
+          },
+          "name": {
+            "type": "string",
+            "description": "Add a missing name or replace the fetch address of an existing one."
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitRemotes": {
+        "type": "object",
+        "required": [
+          "revision",
+          "remotes"
+        ],
+        "properties": {
+          "remotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitRemote"
+            }
+          },
+          "revision": {
+            "type": "string",
+            "description": "Opaque revision of the checkout's remote configuration."
+          }
+        }
+      },
       "GitResult": {
         "type": "object",
         "required": [
@@ -7676,6 +8012,17 @@
           "kind": {
             "$ref": "#/components/schemas/JobKind"
           },
+          "notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobNotice",
+                "description": "Localized by the reader. Contains counts only, never copied values."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "request_id": {
             "type": "string",
             "description": "Correlates the original submission within its server process."
@@ -7709,6 +8056,30 @@
           "log_upload",
           "git_update",
           "assistant_tools"
+        ]
+      },
+      "JobNotice": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "count",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "settings_copied"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          }
         ]
       },
       "JobSnapshot": {
@@ -9026,6 +9397,24 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteBranchRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "expected"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string",
+            "description": "Revision of the remote list at the time of selection."
+          },
+          "name": {
+            "type": "string",
+            "description": "A configured name from GitRemotes, never an address or a refspec."
           }
         },
         "additionalProperties": false
@@ -11077,6 +11466,89 @@
           }
         }
       },
+      "TerminalCommand": {
+        "type": "object",
+        "required": [
+          "name",
+          "summary",
+          "usage"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "usage": {
+            "type": "string"
+          }
+        }
+      },
+      "TerminalCommandRequest": {
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TerminalCommandResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "rc",
+          "out",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "rc": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "TerminalCommands": {
+        "type": "object",
+        "required": [
+          "ok",
+          "command",
+          "commands"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TerminalCommand"
+            }
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "TerminalControl": {
         "oneOf": [
           {
@@ -11220,7 +11692,10 @@
       "TerminalStatus": {
         "type": "object",
         "required": [
+          "session",
           "alive",
+          "pid",
+          "primary",
           "clients",
           "cols",
           "rows",
@@ -11243,10 +11718,27 @@
             "type": "integer",
             "minimum": 0
           },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Host child process id, including while all local tabs are detached.",
+            "minimum": 0
+          },
+          "primary": {
+            "type": "boolean",
+            "description": "Whether a primary local connection exists for the whole session."
+          },
           "rows": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "session": {
+            "type": "string",
+            "description": "Stable logical PTY name, independent of the host-selected program."
           }
         }
       },

@@ -16,6 +16,7 @@ use std::{
 mod apply;
 mod automatic;
 mod reads;
+mod remotes;
 mod submit;
 
 fn json_request(method: Method, path: &str, body: &Value) -> Request {

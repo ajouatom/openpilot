@@ -1,8 +1,11 @@
+#[cfg(feature = "openapi")]
+use super::dashcam::Binary;
 #[cfg(unix)]
 use super::settings::{execute, respond};
-use super::{RequestId, SettingsSource, failure, invalid_json};
+use super::{Access, Policy, RequestId, SettingsSource, failure, invalid_json};
 use axum::{
-    Extension, Json, extract::rejection::JsonRejection, http::StatusCode, response::Response,
+    Extension, Json, Router, extract::rejection::JsonRejection, http::StatusCode,
+    response::Response, routing::get,
 };
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
@@ -20,9 +23,17 @@ pub(super) const DIAGNOSTIC_REPORT: &str = "/api/v1/diagnostics/report";
 pub(super) const EGPU_REPORT: &str = "/api/v1/diagnostics/egpu";
 pub(super) const DIAGNOSTIC_CONSOLE: &str = "/api/v1/diagnostics/console";
 pub(super) const TMUX_CAPTURE: &str = "/api/v1/diagnostics/tmux";
+pub(super) const TMUX_DOWNLOAD: &str = "/api/v1/diagnostics/tmux/download";
 pub(super) const TMUX_SAVE: &str = "/api/v1/diagnostics/tmux/save";
 pub(super) const TMUX_SEND: &str = "/api/v1/diagnostics/tmux/send";
 pub(super) const DEVICE_CLOCK: &str = "/api/v1/diagnostics/clock";
+
+pub(super) fn legacy_routes(access: &Access) -> Router {
+    Router::new().route(
+        "/download/tmux.log",
+        access.guard(Policy::Read, get(download_tmux)),
+    )
+}
 
 #[cfg(unix)]
 impl SettingsSource {
@@ -145,6 +156,40 @@ pub(super) async fn capture_tmux(
 ) -> Response {
     #[cfg(unix)]
     return execute(id, move || source.tools()?.preview(source.uploads.as_ref())).await;
+    #[cfg(not(unix))]
+    unsupported(id, source)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = TMUX_DOWNLOAD, responses(
+    (status = 200, description = "Saved tmux.log with sensitive fields masked, at most 256 KiB", body = inline(Binary), content_type = "application/octet-stream", headers(("Content-Disposition" = String))),
+    (status = 404, description = "No saved tmux log", body = ApiError, content_type = "application/problem+json"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn download_tmux(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    {
+        use axum::{http::header, response::IntoResponse};
+        let result = tokio::task::spawn_blocking(move || source.tools()?.saved_tmux())
+            .await
+            .unwrap_or(Err(ErrorCode::Unavailable));
+        match result {
+            Ok(content) => (
+                [
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"tmux.log\"",
+                    ),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                content.into_bytes(),
+            )
+                .into_response(),
+            Err(code) => super::settings::request_error(id, code),
+        }
+    }
     #[cfg(not(unix))]
     unsupported(id, source)
 }

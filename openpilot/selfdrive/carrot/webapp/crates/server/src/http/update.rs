@@ -6,12 +6,14 @@ use axum::{
 };
 #[cfg(unix)]
 use axum::{http::StatusCode, response::IntoResponse};
-use carrot_protocol::update::{GitChange, GitPolicyPatch, HistoryRequest};
+use carrot_protocol::update::{
+    GitChange, GitPolicyPatch, GitRemoteChange, HistoryRequest, RemoteBranchRequest,
+};
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
     jobs::Job,
-    update::{GitPolicy, GitResult, HistoryPage, UpdateReport},
+    update::{GitBranch, GitPolicy, GitRemotes, GitResult, HistoryPage, UpdateReport},
 };
 
 pub(super) const UPDATE_STATUS: &str = "/api/v1/system/update";
@@ -20,6 +22,8 @@ pub(super) const COMMIT_HISTORY: &str = "/api/v1/system/update/history";
 pub(super) const APPLY_UPDATE: &str = "/api/v1/system/update/apply";
 pub(super) const SUBMIT_UPDATE: &str = "/api/v1/system/update/jobs";
 pub(super) const UPDATE_POLICY: &str = "/api/v1/system/update/policy";
+pub(super) const UPDATE_REMOTES: &str = "/api/v1/system/update/remotes";
+pub(super) const REMOTE_BRANCHES: &str = "/api/v1/system/update/branches";
 pub(super) const ANDROID_GIT_STATUS: &str = "/api/tools/git_status";
 
 #[cfg(unix)]
@@ -106,6 +110,70 @@ fn unavailable(id: RequestId) -> Response {
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         carrot_protocol::ErrorCode::Unavailable,
     )
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = UPDATE_REMOTES, responses(
+    (status = 200, description = "Local Git remote names and displayable fetch addresses", body = GitRemotes),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn update_remotes(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    #[cfg(unix)]
+    if let Some(service) = source.updates {
+        return super::settings::respond(id, service.remotes(None).await);
+    }
+    #[cfg(not(unix))]
+    let _ = source;
+    unavailable(id)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = UPDATE_REMOTES,
+    request_body = GitRemoteChange, responses(
+    (status = 200, description = "Saved remote configuration without contacting the remote", body = GitRemotes),
+    (status = 409, description = "The checkout is busy or its remotes have changed", body = ApiError, content_type = "application/problem+json"),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn save_update_remote(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<GitRemoteChange>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(request) => request,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    if let Some(service) = source.updates.filter(|u| u.writable()) {
+        return super::settings::respond(id, service.remotes(Some(request)).await);
+    }
+    #[cfg(not(unix))]
+    let _ = (source, request);
+    unavailable(id)
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = REMOTE_BRANCHES,
+    request_body = RemoteBranchRequest, responses(
+    (status = 200, description = "Advertised branches of the selected remote, without changing refs", body = [GitBranch]),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn remote_branches(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+    payload: Result<Json<RemoteBranchRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(request) => request,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    #[cfg(unix)]
+    if let Some(service) = source.updates.filter(|u| u.can_check()) {
+        return super::settings::respond(id, service.remote_branches(request).await);
+    }
+    #[cfg(not(unix))]
+    let _ = (source, request);
+    unavailable(id)
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(post, path = COMMIT_HISTORY,

@@ -6,13 +6,15 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { labels } from './labels';
 
 export type PanelProps = { locale: Locale; features: Capabilities };
-type Stage = 'running' | 'preparing' | 'capturing' | 'saving' | 'sending' | 'checking' | 'syncing';
+type Stage = 'running' | 'preparing' | 'capturing' | 'saving' | 'sending' | 'checking' | 'syncing' | 'readingSaved';
 type Result = 'ready' | 'cleared' | 'cancelled' | 'saved' | 'sent' | 'synced' | 'skipped' | 'zoneOnly'
+  | 'downloadStarted' | 'noSavedLog' | 'savedLogFailed'
   | 'denied' | 'failed' | 'stale' | 'saveUnknown' | 'sendUnknown' | 'syncUnknown' | 'partial' | 'clockFailed' | 'zoneFailed' | 'zoneReview';
 
 function failure(stage: Stage, cause: unknown): Result {
   const status = cause instanceof HttpError ? cause.status : undefined;
   if (status === 403) return 'denied';
+  if (stage === 'readingSaved') return status === 404 ? 'noSavedLog' : 'savedLogFailed';
   if (stage === 'sending' || stage === 'saving') {
     if (status === 409) return 'stale';
     return stage === 'sending' ? 'sendUnknown' : 'saveUnknown';
@@ -58,7 +60,7 @@ export function createAction() {
 export function Feedback(props: { action: ReturnType<typeof createAction>; locale: Locale }) {
   const reason = () => props.action.busy() ?? props.action.result();
   const error = () => !props.action.busy() && !!props.action.result()
-    && !['ready', 'cleared', 'cancelled', 'saved', 'sent', 'synced', 'skipped', 'zoneOnly'].includes(props.action.result() ?? '');
+    && !['ready', 'cleared', 'cancelled', 'saved', 'sent', 'synced', 'skipped', 'zoneOnly', 'downloadStarted'].includes(props.action.result() ?? '');
   return (
     <Show when={reason()}>{message =>
       <p class={message() === 'ready' ? 'cw-visually-hidden' : 'cw-supporting-text'} role={error() ? 'alert' : 'status'} data-reason={message()}>
@@ -74,7 +76,7 @@ export function textOf(data: DiagnosticDocument): string {
   return data.content;
 }
 
-export function Download(props: { locale: Locale; filename: string; text: string; disabled: boolean }) {
+export function Download(props: { locale: Locale; filename: string; text: string; label?: string; disabled: boolean }) {
   const [failed, setFailed] = createSignal(false);
   function download() {
     if (props.disabled) return;
@@ -87,7 +89,7 @@ export function Download(props: { locale: Locale; filename: string; text: string
   }
   return <>
     <Button size="sm" class="diag-download" disabled={props.disabled} onClick={download}>
-      <IconDownload class="cw-icon cw-icon--sm" />{labels[props.locale].download}
+      <IconDownload class="cw-icon cw-icon--sm" />{props.label ?? labels[props.locale].download}
     </Button>
     <Show when={failed()}><p role="alert">{labels[props.locale].downloadFailed}</p></Show>
   </>;

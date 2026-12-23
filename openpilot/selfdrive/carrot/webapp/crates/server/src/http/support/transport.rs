@@ -9,9 +9,9 @@ use axum::{
         RawQuery,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::StatusCode,
+    http::{StatusCode, header},
     middleware,
-    response::Response,
+    response::{IntoResponse, Redirect, Response},
     routing::get,
 };
 use carrot_protocol::{
@@ -244,6 +244,7 @@ impl Host {
         let route = format!("/ws/support_terminal/{id}");
         let app = static_files::guest_routes(&access, &id)
             .ok_or(io::ErrorKind::NotFound)?
+            .route("/", access.guard(Policy::Read, get(guest_root)))
             .route(&route, access.guard(Policy::Stream, get(guest_stream)))
             .layer(Extension(guest))
             .layer(middleware::from_fn(response_headers));
@@ -302,6 +303,23 @@ struct Guest {
     id: String,
     slots: Arc<Semaphore>,
     stopped: watch::Receiver<Option<SupportClose>>,
+}
+
+async fn guest_root(
+    Extension(id): Extension<RequestId>,
+    Extension(guest): Extension<Guest>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if query.is_some() || guest.stopped.borrow().is_some() {
+        return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
+    }
+    // Only this listener knows its guest page. Never redirect to an authority
+    // supplied by the caller or carry credentials in the destination.
+    (
+        [(header::REFERRER_POLICY, "no-referrer")],
+        Redirect::temporary(&format!("/support/terminal/{}", guest.id)),
+    )
+        .into_response()
 }
 
 async fn guest_stream(

@@ -29,6 +29,13 @@ export function readJobs(value: unknown): JobSnapshot | null | undefined {
       || !count(job.failed) || !count(job.succeeded) || job.succeeded + job.failed > job.total
       || !count(job.created_at_ms) || !count(job.updated_at_ms) || job.created_at_ms > job.updated_at_ms
       || !Number.isFinite(new Date(job.updated_at_ms).getTime())) return undefined;
+    if (job.notice !== undefined) {
+      const notice = job.notice;
+      if (!object(notice) || !text(notice.action) || job.kind !== 'diagnostics' || job.status !== 'succeeded' || job.total !== 1)
+        return undefined;
+      if (notice.action !== 'settings_copied') supported = false;
+      else if (!count(notice.count) || !notice.count || notice.count > 0xffff_ffff) return undefined;
+    }
     ids.add(job.job_id);
     const status = jobStatuses.find(s => s === job.status);
     if (!status || !jobKinds.some(k => k === job.kind)) supported = false;

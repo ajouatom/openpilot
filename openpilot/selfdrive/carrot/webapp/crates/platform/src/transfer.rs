@@ -8,10 +8,22 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 pub const MAX_TMUX_BYTES: usize = 256 * 1024;
+const TMUX_LOG: &str = "tmux.log";
 
 /// Publish the already masked preview in the device media directory.
 pub fn save_tmux(root: &Path, content: &[u8]) -> Result<(), TransferError> {
-    save_verified(root, "tmux.log", content, MAX_TMUX_BYTES as u64)
+    save_verified(root, TMUX_LOG, content, MAX_TMUX_BYTES as u64)
+}
+
+/// Only return a complete, stable local file. A hard link could name unrelated data.
+pub fn read_tmux(root: &Path) -> Result<String, TransferError> {
+    let log = Transfer::open(root, TMUX_LOG, MAX_TMUX_BYTES as u64)?;
+    if log.input.metadata()?.nlink() != 1 {
+        return Err(TransferError::Source(ReadError::InvalidPath));
+    }
+    let mut content = Vec::with_capacity(log.total as usize);
+    log.copy_to(&mut content, |_| true)?;
+    String::from_utf8(content).map_err(|_| TransferError::Source(ReadError::Malformed))
 }
 
 /// Save a settings export within the backup decoder's input limit.

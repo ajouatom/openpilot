@@ -6,6 +6,7 @@ import { ReleaseChanges } from '@/shared/ui/update';
 import { Browse, type Panel } from './Browse';
 import { actionCopy, labels } from './labels';
 import { UpdatePolicy } from './policy';
+import { RemoteSettings } from './RemoteSettings';
 import type { Selection, UpdateSource } from './source';
 import { short, version, Versions, type SystemSource } from './Versions';
 import './update.css';
@@ -125,6 +126,9 @@ export function UpdateView(props: {
         </>
       }</Show>
       <Show when={!props.advanced}><UpdatePolicy locale={props.locale} features={props.features} /></Show>
+      <Show when={props.advanced && props.source.canListRemotes()}>
+        <RemoteSettings locale={props.locale} source={props.source} showBranches={() => setPanel('remoteBranches')} />
+      </Show>
     </div>
   );
 }

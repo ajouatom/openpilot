@@ -77,6 +77,10 @@ impl Pty {
         })
     }
 
+    pub(super) fn pid(&self) -> u32 {
+        self.pid.as_raw_nonzero().get() as u32
+    }
+
     pub(super) fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         Ok(tcsetwinsize(self.master.get_ref(), size(cols, rows))?)
     }

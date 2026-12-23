@@ -276,6 +276,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/diagnostics/tmux/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_tmux"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/diagnostics/tmux/save": {
         parameters: {
             query?: never;
@@ -476,7 +492,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A full snapshot for both notifications and history, including after reconnect. */
+        /**
+         * By default reconnect with a complete snapshot. For previews request a
+         *     prefix, newest first, without affecting the stored or streamed list.
+         */
         get: operations["list_jobs"];
         put?: never;
         post?: never;
@@ -531,6 +550,22 @@ export interface paths {
         post?: never;
         /** Delete only completed or interrupted history. Never signal a worker. */
         delete: operations["clear_finished_jobs"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_job_notice"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1502,6 +1537,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/update/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remote_branches"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/update/check": {
         parameters: {
             query?: never;
@@ -1565,6 +1616,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["save_update_policy"];
+        trace?: never;
+    };
+    "/api/v1/system/update/remotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["update_remotes"];
+        put?: never;
+        post: operations["save_update_remote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/terminal/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["terminal_commands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/terminal/commands/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_terminal_command"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/terminal/status": {
@@ -2312,6 +2411,23 @@ export interface components {
          * @enum {string}
          */
         GitRecord: "not_required" | "saved" | "failed" | "unknown";
+        GitRemote: {
+            name: string;
+            /** @description Configured fetch address. Omitted from display for private or unsupported URLs. */
+            url?: string | null;
+        };
+        GitRemoteChange: {
+            /** @description Revision returned when the user reviewed the remote list. */
+            expected: string;
+            /** @description Add a missing name or replace the fetch address of an existing one. */
+            name: string;
+            url: string;
+        };
+        GitRemotes: {
+            remotes: components["schemas"]["GitRemote"][];
+            /** @description Opaque revision of the checkout's remote configuration. */
+            revision: string;
+        };
         GitResult: {
             branch?: string | null;
             /** @description Observed after the operation, including on failure. */
@@ -2412,6 +2528,7 @@ export interface components {
             failed: number;
             job_id: string;
             kind: components["schemas"]["JobKind"];
+            notice?: components["schemas"]["JobNotice"] | null;
             /** @description Correlates the original submission within its server process. */
             request_id: string;
             status: components["schemas"]["JobStatus"];
@@ -2427,6 +2544,12 @@ export interface components {
         };
         /** @enum {string} */
         JobKind: "diagnostics" | "log_upload" | "git_update" | "assistant_tools";
+        JobNotice: {
+            /** @enum {string} */
+            action: "settings_copied";
+            /** Format: int32 */
+            count: number;
+        };
         JobSnapshot: {
             /** @description Full reconnect snapshot in reverse update order. */
             jobs: components["schemas"]["Job"][];
@@ -2782,6 +2905,12 @@ export interface components {
         };
         RecordingRequest: {
             enabled: boolean;
+        };
+        RemoteBranchRequest: {
+            /** @description Revision of the remote list at the time of selection. */
+            expected: string;
+            /** @description A configured name from GitRemotes, never an address or a refspec. */
+            name: string;
         };
         RemoteConfig: {
             enabled: boolean;
@@ -3290,6 +3419,27 @@ export interface components {
             model?: string | null;
             version?: string | null;
         };
+        TerminalCommand: {
+            name: string;
+            summary: string;
+            usage: string;
+        };
+        TerminalCommandRequest: {
+            args?: string[];
+            command: string;
+        };
+        TerminalCommandResult: {
+            error: string;
+            ok: boolean;
+            out: string;
+            /** Format: int32 */
+            rc: number;
+        };
+        TerminalCommands: {
+            command: string;
+            commands: components["schemas"]["TerminalCommand"][];
+            ok: boolean;
+        };
         TerminalControl: {
             /** Format: int32 */
             cols: number;
@@ -3332,8 +3482,17 @@ export interface components {
             /** Format: int32 */
             cols: number;
             history_bytes: number;
+            /**
+             * Format: int32
+             * @description Host child process id, including while all local tabs are detached.
+             */
+            pid: number | null;
+            /** @description Whether a primary local connection exists for the whole session. */
+            primary: boolean;
             /** Format: int32 */
             rows: number;
+            /** @description Stable logical PTY name, independent of the host-selected program. */
+            session: string;
         };
         Tire: {
             /** Format: float */
@@ -4186,6 +4345,45 @@ export interface operations {
             };
         };
     };
+    download_tmux: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved tmux.log with sensitive fields masked, at most 256 KiB */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": Blob;
+                };
+            };
+            /** @description No saved tmux log */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     save_tmux: {
         parameters: {
             query?: never;
@@ -4690,7 +4888,10 @@ export interface operations {
     };
     list_jobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Maximum number of recent entries to return */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4796,6 +4997,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    record_job_notice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobNotice"];
+            };
+        };
+        responses: {
+            /** @description Completed browser action */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
             };
             /** @description Request failed */
             default: {
@@ -7032,6 +7266,39 @@ export interface operations {
             };
         };
     };
+    remote_branches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteBranchRequest"];
+            };
+        };
+        responses: {
+            /** @description Advertised branches of the selected remote, without changing refs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitBranch"][];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     check_update: {
         parameters: {
             query?: never;
@@ -7198,6 +7465,139 @@ export interface operations {
             };
         };
     };
+    update_remotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local Git remote names and displayable fetch addresses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRemotes"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_update_remote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitRemoteChange"];
+            };
+        };
+        responses: {
+            /** @description Saved remote configuration without contacting the remote */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitRemotes"];
+                };
+            };
+            /** @description The checkout is busy or its remotes have changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    terminal_commands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public commands available on this host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCommands"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    run_terminal_command: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Built-in command output without a shell or PTY */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCommandResult"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     terminal_status: {
         parameters: {
             query?: never;
@@ -7207,7 +7607,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session counts and dimensions without transcript or process identifiers */
+            /** @description Local PTY process, connections, dimensions and history length without transcript */
             200: {
                 headers: {
                     [name: string]: unknown;

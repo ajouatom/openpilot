@@ -50,7 +50,7 @@
     font-weight: var(--cw-text-weight-semibold);
   }
 
-  .device-update__summary [tabindex="-1"]:focus-visible {
+  .device-update :is(.device-update__summary, .device-update__remotes) [tabindex="-1"]:focus-visible {
     outline: var(--cw-focus-width) solid var(--cw-focus-ring);
     outline-offset: var(--cw-focus-offset);
   }

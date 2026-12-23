@@ -94,7 +94,7 @@ export function AuditDialog(props: {
           </Show>
         </>
       }</Show>
-      <SettingsJson locale={props.locale} catalog={props.catalog} busy={props.tools.busy()} />
+      <SettingsJson recordCopy={props.tools.recordCopy} locale={props.locale} catalog={props.catalog} busy={props.tools.busy()} />
     </Dialog>
   );
 }

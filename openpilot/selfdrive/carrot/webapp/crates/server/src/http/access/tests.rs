@@ -195,6 +195,30 @@ async fn jobs_share_results_and_separate_cancellation_from_history_removal() {
         })
         .unwrap()
         .job;
+    let post_notice = |body: &str| {
+        let mut req = request(Method::POST, "/api/v1/jobs/notice");
+        req.headers_mut()
+            .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        *req.body_mut() = Body::from(body.to_string());
+        req
+    };
+    for body in [
+        r#"{"action":"settings_copied","count":0}"#,
+        r#"{"action":"settings_copied","count":1,"values":{"example":1}}"#,
+        r#"{"action":"unknown","count":1}"#,
+    ] {
+        send(&app, post_notice(body), StatusCode::BAD_REQUEST).await;
+    }
+    let notice = serde_json::json!({"action":"settings_copied","count":3});
+    let saved = send(&app, post_notice(&notice.to_string()), StatusCode::OK).await;
+    assert_eq!(saved["notice"], notice);
+    let short = send(
+        &app,
+        request(Method::GET, "/api/v1/jobs?limit=1"),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(short["jobs"], serde_json::json!([saved]));
     let key = &job.job_id;
     let path = format!("/api/v1/jobs/{key}");
     let cancel = format!("{path}/cancel");

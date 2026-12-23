@@ -20,7 +20,7 @@ struct Checkout<'a> {
     lock: File,
 }
 
-fn checkout_lock(lock_path: &Path) -> Checked<File> {
+pub(super) fn checkout_lock(lock_path: &Path) -> Checked<File> {
     let fd = open(
         lock_path,
         OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,

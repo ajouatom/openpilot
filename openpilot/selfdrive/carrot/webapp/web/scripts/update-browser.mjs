@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/update/labels.ts';
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
+import { checkRemotes, remoteTrial } from './remote-browser.mjs';
 
 const history = [
   { hash: 'a21bd405'.repeat(5), message: 'Improve camera preview', committed_at: '2026-12-18T00:15:00+09:00' },
@@ -35,12 +36,21 @@ export function updateTrial() {
   const cursor = offset => generation.toString(16).padStart(32, '0') + offset.toString(16).padStart(32, '0');
   let afterChange = false;
   return {
+    remotes: remoteTrial(),
     policy: { auto_update_git_pull: false, auto_update_reboot: 'off' }, policyReads: 0,
     features: ['update_status', 'check_update'], checks: 0, outcome: 'available',
     actions: [], searches: [], policyWrites: [], reads: 0, legacyPages: false, conflict: false,
     async respond(route, pathname) {
       const request = route.request();
       assert.equal(new URL(request.url()).search, afterChange && pathname === path ? '?after_change=true' : '');
+      if (pathname === path + '/remotes') {
+        assert.ok(this.features.includes('update_remotes'));
+        return this.remotes.respond(route, this.features, () => { afterChange = true; }, () => { this.outcome = 'incomplete'; });
+      }
+      if (pathname === path + '/branches') {
+        assert.ok(this.features.includes('remote_branches'));
+        return this.remotes.branches(route);
+      }
       if (pathname === path + '/policy') {
         assert.ok(this.features.includes('update_policy'));
         if (request.method() === 'GET') {
@@ -94,7 +104,7 @@ export function updateTrial() {
         await hold;
         if (outcome === 'applied') {
           head = target;
-          branch = wrongBranch ? 'unexpected' : { install: branch, switch: feature, restore: null, resume: name }[action];
+          branch = wrongBranch ? 'unexpected' : { install: branch, switch: name?.slice(name.indexOf('/') + 1), restore: null, resume: name }[action];
           if (branch) local.set(branch, head);
           this.outcome = branch ? 'current' : 'detached';
           afterChange = !!(loseReply || wrongBranch);
@@ -114,14 +124,14 @@ export function updateTrial() {
       const available = this.outcome === 'available' || this.outcome === 'diverged';
       const preview = available ? changes.slice(check ? 0 : 1) : [];
       const target = preview[0]?.hash ?? head;
-      const unknown = this.outcome === 'offline' || !branch;
+      const unknown = this.outcome === 'offline' || this.outcome === 'incomplete' || !branch;
       const full = this.features.includes('apply_update');
       const version = head === changes[0].hash ? '0.10.3' : '0.10.2';
       return route.fulfill({ json: {
         state: this.outcome, branch, upstream: branch ? 'origin/' + branch : null, head, target: unknown ? null : target,
         version, target_version: unknown ? null : available ? '0.10.3' : version, checked_at: check ? 1797724800 : null,
         pending_count: unknown ? null : preview.length, changes: preview, history: full ? [] : history, shallow: false,
-        branches: [{ name: upstream, hash: available ? target : local.get('system-trial') }, { name: other, hash: history[1].hash }],
+        branches: this.outcome === 'incomplete' ? [] : [{ name: upstream, hash: available ? target : local.get('system-trial') }, { name: other, hash: history[1].hash }],
         local_branches: full ? Array.from(local, ([name, hash]) => ({ name, hash })) : undefined,
       } });
     },
@@ -283,8 +293,10 @@ export async function checkUpdate(page, base, trial, runtime, checkAccessibility
   const activate = button => width === 320 ? button.tap() : button.and(page.locator(':enabled, a[href]')).press('Enter');
   await checkPolicy(page, trial, activate, layout);
   await checkActions(page, trial, t, activate, layout);
+  await checkRemotes(page, trial, activate, layout);
   await page.locator('.cw-page-back[href="/system/update"]').click();
   await page.waitForURL(base + '/system/update');
+  assert.equal(await panel.locator('.device-update__remotes').count(), 0);
   assert.equal(await badge.getAttribute('data-visible'), 'false');
   if (width === 320) {
     trial.features = trial.features.filter(feature => feature !== 'save_update_policy');

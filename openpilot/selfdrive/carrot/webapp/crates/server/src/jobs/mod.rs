@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use carrot_protocol::jobs::{Job, JobKind, JobSnapshot, JobStatus};
+use carrot_protocol::jobs::{Job, JobKind, JobNotice, JobSnapshot, JobStatus};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -68,6 +68,50 @@ struct Entry {
 }
 
 impl Entry {
+    fn new(input: Submission, identity: Option<String>) -> Result<Self, JobError> {
+        let now = now_ms()?;
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|_| JobError::Unavailable)?;
+        let job = Job {
+            job_id: format!("job-{:032x}", u128::from_be_bytes(bytes)),
+            request_id: input.request_id.to_string(),
+            kind: input.kind,
+            notice: None,
+            status: if identity.is_some() {
+                JobStatus::Queued
+            } else {
+                JobStatus::Running
+            },
+            cancelable: input.cancelable
+                && (identity.is_none() || input.kind == JobKind::LogUpload),
+            total: input.total,
+            succeeded: 0,
+            failed: 0,
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        Ok(Entry {
+            key: input.key,
+            initially_cancelable: input.cancelable,
+            identity,
+            receipt: None,
+            job,
+        })
+    }
+
+    // Keep the v1 disk schema. Only expose a known diagnostic receipt, never
+    // raw worker data or the operation identity.
+    fn public_job(&self) -> Job {
+        let mut job = self.job.clone();
+        if job.kind == JobKind::Diagnostics && job.status == JobStatus::Succeeded {
+            job.notice = self
+                .receipt
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+        }
+        job
+    }
+
     fn bound_single(&self) -> bool {
         self.identity.is_some() && self.job.total == 1 && !self.initially_cancelable
     }
@@ -100,7 +144,7 @@ impl History {
 
     fn snapshot(&self) -> JobSnapshot {
         JobSnapshot {
-            jobs: self.entries.iter().map(|e| e.job.clone()).collect(),
+            jobs: self.entries.iter().map(Entry::public_job).collect(),
         }
     }
 
@@ -356,11 +400,43 @@ impl JobStore {
     }
 
     pub fn get(&self, id: &str) -> Result<Job, JobError> {
-        Ok(self.lock()?.history.entry(id)?.job.clone())
+        Ok(self.lock()?.history.entry(id)?.public_job())
     }
 
     pub(crate) fn receipt(&self, id: &str) -> Result<Option<String>, JobError> {
         Ok(self.lock()?.history.entry(id)?.receipt.clone())
+    }
+
+    /// A notice reports a completed browser action. It never enters a worker
+    /// queue, uses an active slot or publishes a fictitious running state.
+    pub(crate) fn notice(&self, request_id: u64, notice: JobNotice) -> Result<Job, JobError> {
+        use sha2::{Digest, Sha256};
+        let receipt = serde_json::to_string(&notice).map_err(|_| JobError::InvalidTransition)?;
+        let input = Submission {
+            request_id,
+            key: getrandom::u64().map_err(|_| JobError::Unavailable)?,
+            kind: JobKind::Diagnostics,
+            total: 1,
+            cancelable: false,
+        };
+        let mut entry = Entry::new(input, Some(format!("{:x}", Sha256::digest(&receipt))))?;
+        entry.job.status = JobStatus::Succeeded;
+        entry.job.succeeded = 1;
+        entry.receipt = Some(receipt);
+        if !entry.valid_receipt() {
+            return Err(JobError::InvalidTransition);
+        }
+        self.change(move |history| {
+            if history.entries.iter().any(|e| e.key == input.key)
+                || history.retired.contains(&input.key)
+            {
+                return Err(JobError::Conflict);
+            }
+            let job = entry.public_job();
+            history.entries.insert(0, entry);
+            history.prune(MAX_FINISHED);
+            Ok(job)
+        })
     }
 
     pub fn submit(&self, input: Submission) -> Result<Submitted, JobError> {
@@ -407,36 +483,9 @@ impl JobStore {
             if history.active_count() >= MAX_ACTIVE {
                 return Err(JobError::Capacity);
             }
-            let now = now_ms()?;
-            let mut bytes = [0; 16];
-            getrandom::fill(&mut bytes).map_err(|_| JobError::Unavailable)?;
-            let job = Job {
-                job_id: format!("job-{:032x}", u128::from_be_bytes(bytes)),
-                request_id: input.request_id.to_string(),
-                kind: input.kind,
-                status: if identity.is_some() {
-                    JobStatus::Queued
-                } else {
-                    JobStatus::Running
-                },
-                cancelable: input.cancelable
-                    && (identity.is_none() || input.kind == JobKind::LogUpload),
-                total: input.total,
-                succeeded: 0,
-                failed: 0,
-                created_at_ms: now,
-                updated_at_ms: now,
-            };
-            history.entries.insert(
-                0,
-                Entry {
-                    key: input.key,
-                    initially_cancelable: input.cancelable,
-                    identity,
-                    receipt: None,
-                    job: job.clone(),
-                },
-            );
+            let entry = Entry::new(input, identity)?;
+            let job = entry.job.clone();
+            history.entries.insert(0, entry);
             Ok(Submitted { job, created: true })
         })
     }

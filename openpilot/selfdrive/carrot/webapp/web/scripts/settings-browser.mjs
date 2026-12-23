@@ -179,13 +179,23 @@ export async function checkSettingsJson(page, base, labels, checkAccessibility) 
       return true;
     };
   });
-  await copy.click();
+  const noticePath = base + '/api/v1/jobs/notice';
+  const notices = [];
+  await page.route(noticePath, route => {
+    assert.equal(route.request().method(), 'POST');
+    notices.push(route.request().postDataJSON());
+    // A lost response cannot cause another write or undo the clipboard action.
+    return route.fulfill({ status: 503 });
+  });
+  await Promise.all([page.waitForResponse(noticePath), copy.click()]);
   await dialog.getByText(labels.jsonCopied.replace('{count}', String(names.length))).waitFor();
   assert.equal(await page.evaluate(() => window.settingsCopied), expected());
   await page.evaluate(() => { document.execCommand = () => false; });
   await copy.click();
   await dialog.getByText(labels.jsonManual).waitFor();
   assert.ok(await field.evaluate(el => el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length));
+  await page.unroute(noticePath);
+  assert.deepEqual(notices, [{ action: 'settings_copied', count: names.length }]);
   await page.evaluate(() => { delete document.execCommand; delete navigator.clipboard; delete window.settingsCopied; });
 
   if (page.viewportSize().width === 320) {

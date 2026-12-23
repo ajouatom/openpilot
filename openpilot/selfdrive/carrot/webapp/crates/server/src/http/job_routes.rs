@@ -3,17 +3,19 @@ use super::{ApiPath, RequestId, failure};
 use crate::jobs::{JobError, JobStore};
 use axum::{
     Extension, Json,
+    extract::{RawQuery, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use carrot_protocol::ErrorCode;
 #[cfg(feature = "openapi")]
 use carrot_protocol::{
     ApiError,
     jobs::{Job, JobSnapshot},
 };
+use carrot_protocol::{ErrorCode, jobs::JobNotice};
 use tokio::task::spawn_blocking;
 
+pub(super) const JOB_NOTICE: &str = "/api/v1/jobs/notice";
 pub(super) const JOBS: &str = "/api/v1/jobs";
 pub(super) const JOB: &str = "/api/v1/jobs/{job_id}";
 pub(super) const CANCEL_JOB: &str = "/api/v1/jobs/{job_id}/cancel";
@@ -37,16 +39,56 @@ async fn respond<T: IntoResponse + Send + 'static>(
     failure(id, status, code)
 }
 
-/// A full snapshot for both notifications and history, including after reconnect.
-#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOBS, responses(
+/// By default reconnect with a complete snapshot. For previews request a
+/// prefix, newest first, without affecting the stored or streamed list.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = JOBS,
+    params(("limit" = Option<usize>, Query, description = "Maximum number of recent entries to return")),
+    responses(
     (status = 200, description = "Active jobs and recent results", body = JobSnapshot),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn list_jobs(
+    RawQuery(query): RawQuery,
     Extension(id): Extension<RequestId>,
     Extension(store): Extension<JobStore>,
 ) -> Response {
-    respond(id, move || store.snapshot().map(Json)).await
+    let limit = match query.as_deref() {
+        None | Some("") => None,
+        Some(value) => match value
+            .strip_prefix("limit=")
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            Some(n) => Some(n.max(1)),
+            None => return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest),
+        },
+    };
+    respond(id, move || {
+        let mut snapshot = store.snapshot()?;
+        if let Some(limit) = limit {
+            snapshot.jobs.truncate(limit);
+        }
+        Ok(Json(snapshot))
+    })
+    .await
+}
+
+#[cfg_attr(feature = "openapi", utoipa::path(post, path = JOB_NOTICE, request_body = JobNotice, responses(
+    (status = 200, description = "Completed browser action", body = Job),
+    (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn record_job_notice(
+    Extension(id): Extension<RequestId>,
+    Extension(store): Extension<JobStore>,
+    body: Result<Json<JobNotice>, JsonRejection>,
+) -> Response {
+    let notice = match body {
+        Ok(Json(JobNotice::SettingsCopied { count: 0 })) => {
+            return failure(id, StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest);
+        }
+        Ok(Json(notice)) => notice,
+        Err(error) => return super::invalid_json(id, error),
+    };
+    respond(id, move || store.notice(id.0, notice).map(Json)).await
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = JOB,

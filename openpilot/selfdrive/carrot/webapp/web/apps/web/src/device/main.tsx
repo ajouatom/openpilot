@@ -45,6 +45,8 @@ import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
 import { ModelsView } from './models';
 import { RecoveryActions } from './terminal/recovery';
+import { createOwner } from './terminal/owner-socket';
+import { OwnerStatus } from './terminal/owner';
 import { TerminalView } from './terminal';
 import { PowerView } from './power';
 import { BackupView } from './backup';
@@ -163,6 +165,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
   const terminal = () => route().page === 'terminal';
+  const owner = createOwner(() => supportsFeature(settings.capabilities(), 'support_stream'), terminal);
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const updates = createUpdateSource(settings.capabilities);
@@ -278,16 +281,17 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             </span>
           </Show>
         }
-        notifications={
+        notifications={<>
+          <OwnerStatus owner={owner} locale={locale()} terminal={terminal()} />
           <Show when={inbox.supported()}>
             <span class="app-topbar__notifications">
               <NotificationButton label={notifications[locale()].title} unread={inbox.unread()} onOpen={() => openNotices()} />
             </span>
           </Show>
-        }
+        </>}
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
         <Show when={terminal() && settings.capabilities()}>{features =>
-          <TerminalView locale={locale()} features={features()} />
+          <TerminalView locale={locale()} features={features()} owner={owner} />
         }</Show>
         <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : terminal() ? 'cw-page terminal-unavailable' : 'cw-page'}>
           <Show when={!terminal() && !driving() && !dashcam()}>

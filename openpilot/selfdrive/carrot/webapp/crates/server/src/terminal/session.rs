@@ -19,6 +19,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
     pub alive: bool,
+    pub pid: Option<u32>,
     pub clients: usize,
     pub cols: u16,
     pub rows: u16,
@@ -34,6 +35,7 @@ pub enum Event {
 /// Subscribing and copying history share the same critical section as publishing.
 /// A byte belongs to either replay or the live stream, even during busy output.
 struct Output {
+    pid: u32,
     history: VecDeque<u8>,
     events: broadcast::Sender<Event>,
     cols: u16,
@@ -41,8 +43,9 @@ struct Output {
 }
 
 impl Output {
-    fn new(cols: u16, rows: u16) -> Self {
+    fn new(pid: u32, cols: u16, rows: u16) -> Self {
         Self {
+            pid,
             history: VecDeque::new(),
             events: broadcast::channel(HISTORY_LIMIT / READ_SIZE).0,
             cols,
@@ -53,6 +56,7 @@ impl Output {
     fn status(&self) -> Status {
         Status {
             alive: true,
+            pid: Some(self.pid),
             clients: self.events.receiver_count(),
             cols: self.cols,
             rows: self.rows,
@@ -92,7 +96,11 @@ impl Output {
 enum Phase {
     Running,
     Stopping,
-    Ended(io::Result<()>),
+    Ended {
+        result: io::Result<()>,
+        cols: u16,
+        rows: u16,
+    },
 }
 
 /// Each generation has distinct channels. Stale handles cannot target a new PTY.
@@ -122,8 +130,10 @@ impl Control {
         // Only the PTY task owns a receiver, held until the child is reaped.
         self.phase.closed().await;
         match &*self.phase.borrow() {
-            Phase::Ended(Ok(())) => Ok(()),
-            Phase::Ended(Err(error)) => Err(error.kind().into()),
+            Phase::Ended { result: Ok(()), .. } => Ok(()),
+            Phase::Ended {
+                result: Err(error), ..
+            } => Err(error.kind().into()),
             _ => Err(io::ErrorKind::BrokenPipe.into()),
         }
     }
@@ -208,7 +218,7 @@ impl Session {
         let (phase, mut stop) = watch::channel(Phase::Running);
         let (requests, rx) = mpsc::channel(8);
         let control = Control { phase, requests };
-        let output = Output::new(cols, rows);
+        let output = Output::new(pty.pid(), cols, rows);
         let attachment = output.subscribe(&control, true);
         let output = Arc::new(Mutex::new(output));
         let session = Self {
@@ -224,8 +234,15 @@ impl Session {
             }
             control.stop();
             let result = pty.shutdown().await;
+            // Keep only the final geometry once the transcript and child are gone.
+            let (cols, rows) = {
+                let output = output.lock().unwrap();
+                (output.cols, output.rows)
+            };
+            control
+                .phase
+                .send_replace(Phase::Ended { result, cols, rows });
             drop(output);
-            control.phase.send_replace(Phase::Ended(result));
             drop(stop);
         });
         Ok((session, attachment))
@@ -241,10 +258,25 @@ impl Session {
     }
 
     pub(super) fn status(&self) -> Status {
-        self.output
-            .upgrade()
-            .map(|output| output.lock().unwrap().status())
-            .unwrap_or_default()
+        if let Some(output) = self.output.upgrade() {
+            let output = output.lock().unwrap();
+            if self.control.running() {
+                return output.status();
+            }
+            return Status {
+                cols: output.cols,
+                rows: output.rows,
+                ..Status::default()
+            };
+        }
+        match &*self.control.phase.borrow() {
+            Phase::Ended { cols, rows, .. } => Status {
+                cols: *cols,
+                rows: *rows,
+                ..Status::default()
+            },
+            _ => Status::default(),
+        }
     }
 
     pub(super) async fn end(&self) -> io::Result<()> {

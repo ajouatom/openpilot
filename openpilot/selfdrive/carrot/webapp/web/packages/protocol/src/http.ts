@@ -204,6 +204,7 @@ const downloads = {
   '/api/v1/logs/recordings/{id}/thumbnail': jpeg,
   '/api/v1/logs/preview/{segment}': { mime: 'image/gif', signature: [71, 73, 70, 56], maxBytes: 2 * 1024 * 1024 },
   '/api/v1/drive/sound/{asset}': { mime: 'audio/wav', signature: [82, 73, 70, 70], maxBytes: 1024 * 1024 },
+  '/api/v1/diagnostics/tmux/download': { mime: 'application/octet-stream', signature: [], maxBytes: 256 * 1024 },
   '/api/v1/device/guide/{page}': { ...png, maxBytes: 4 * 1024 * 1024 },
   '/api/v1/navigation/map.png': { ...png, maxBytes: 1024 * 1024 },
 } satisfies {
@@ -225,6 +226,19 @@ export async function readBlob(response: Response, mime: string | undefined, sig
   if (bytes.length !== length || trailer.some((byte, i) => byte !== bytes[length - trailer.length + i]))
     throw new HttpError('invalid', response.status);
   return new Blob([bytes], { type: mime });
+}
+
+export async function readSavedTmux(signal: AbortSignal): Promise<string> {
+  const blob = await apiBlob('/api/v1/diagnostics/tmux/download', { signal });
+  const data = await blob.arrayBuffer();
+  signal.throwIfAborted();
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+    if (text.trim()) return text;
+  } catch {
+    // A malformed file must not be downloaded as replacement characters.
+  }
+  throw new HttpError('invalid');
 }
 
 export async function guidePageBlob(page: number, signal: AbortSignal): Promise<Blob> {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { commandLabels } from '../apps/web/src/device/terminal/command-labels.ts';
 import { labels } from '../apps/web/src/device/terminal/labels.ts';
 import { checkAccessibility } from './accessibility.mjs';
 
@@ -11,16 +12,41 @@ async function terminalTrial(page, base) {
   const data = await (await page.request.get(capabilities)).json();
   const enabled = ['capabilities'];
   const sessions = [];
+  const runs = [];
+  const commands = ['help', 'web-intro', 'unknown'];
+  if (page.viewportSize().width !== 320) commands.push('vision');
+  let catalogReads = 0;
+  let intro = false;
   let reads = 0;
   await page.route('**/*', route => {
     const request = route.request();
     const url = request.url();
+    if (url === api + 'commands/run') {
+      assert.equal(request.method(), 'POST');
+      const body = request.postDataJSON();
+      runs.push(body);
+      let out = 'carrot help [command]\ncarrot web-intro';
+      if (body.command === 'vision') out = JSON.stringify({ phase: 'running', camera: 'fresh', signaling: true, elapsed_s: 1, events: [] });
+      if (body.command === 'web-intro') {
+        out = intro ? '/intro?preview=1' : '//other.invalid/intro?preview=1';
+        intro = true;
+      }
+      return route.fulfill({ json: { ok: true, rc: 0, out, error: '' } });
+    }
     assert.equal(request.method(), 'GET');
     if (url === capabilities) return route.fulfill({ json: { ...data, supported_features: enabled } });
     if (url === api + 'status') {
       reads++;
-      return route.fulfill({ json: { alive: false, clients: 0, cols: 80, rows: 24, history_bytes: 0 } });
+      return route.fulfill({ json: { session: 'login-shell', alive: false, pid: null, primary: false,
+        clients: 0, cols: 100, rows: 30, history_bytes: 0 } });
     }
+    if (url === api + 'commands') {
+      catalogReads++;
+      if (catalogReads === 1 && !commands.includes('vision')) return route.abort();
+      return route.fulfill({ json: { ok: true, command: 'carrot',
+        commands: commands.map(name => ({ name, usage: 'carrot ' + name, summary: name })) } });
+    }
+    if (url === base + '/intro?preview=1') return route.fulfill({ contentType: 'text/html', body: '<title>Preview</title>' });
     assert.ok(url === base + '/terminal' || url === base + '/system/terminal' || url.startsWith(base + '/assets/'), url);
     return route.continue();
   });
@@ -57,7 +83,7 @@ async function terminalTrial(page, base) {
       session.size = { cols, rows };
     });
   });
-  return { enabled, sessions, reads: () => reads };
+  return { enabled, sessions, reads: () => reads, runs, commands, catalogReads: () => catalogReads };
 }
 
 export async function checkTerminal(parent, base, theme, locale) {
@@ -91,7 +117,7 @@ export async function checkTerminal(parent, base, theme, locale) {
       window.addEventListener('securitypolicyviolation', event => { throw Error(event.violatedDirective); });
     });
     await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
-    const { enabled, sessions, reads } = await terminalTrial(page, base);
+    const { enabled, sessions, reads, runs, commands, catalogReads } = await terminalTrial(page, base);
     await page.route(base + '/api/v1/capabilities', route => route.abort(), { times: 1 });
     await page.goto(base + '/terminal');
     await page.locator('.device-connection[data-state=offline]').waitFor();
@@ -102,7 +128,7 @@ export async function checkTerminal(parent, base, theme, locale) {
     assert.equal(reads(), 0);
     assert.equal(sessions.length, 0);
 
-    enabled.push('terminal_status', 'terminal_stream');
+    enabled.push('terminal_status', 'terminal_stream', 'terminal_commands', 'run_terminal_command');
     await page.goto(base + '/system/terminal');
     await page.waitForURL(base + '/terminal');
     await connected(1);
@@ -111,6 +137,44 @@ export async function checkTerminal(parent, base, theme, locale) {
     const input = page.locator('.terminal-screen .xterm-helper-textarea');
     assert.equal(await input.getAttribute('aria-label'), t.input);
     await inspect('connected');
+    const c = commandLabels[lang];
+    const trigger = page.getByRole('button', { name: c.title, exact: true });
+    const panel = page.getByRole('dialog', { name: c.title, exact: true });
+    const choices = panel.getByRole('combobox', { name: c.choose });
+    const run = panel.getByRole('button', { name: c.run, exact: true });
+    const pickIntro = async () => {
+      await choices.click();
+      await choices.press('Home');
+      await choices.press('ArrowDown');
+      await choices.press('Enter');
+      await panel.locator('code').filter({ hasText: 'carrot web-intro' }).waitFor();
+    };
+    assert.equal(catalogReads(), 0);
+    await trigger.press('Enter');
+    if (!commands.includes('vision')) await panel.getByRole('button', { name: c.retry }).click();
+    await run.click();
+    await panel.locator('pre').filter({ hasText: 'carrot help [command]' }).waitFor();
+    assert.deepEqual(runs.at(-1), { command: 'help', args: [] });
+    await inspect('commands');
+    await choices.click();
+    await panel.getByRole('option', { name: c.help }).waitFor();
+    assert.equal(await panel.getByRole('option').count(), commands.includes('vision') ? 6 : 2);
+    if (commands.includes('vision')) {
+      await panel.getByRole('option', { name: c.status }).click();
+      await run.click();
+      await panel.locator('pre').filter({ hasText: 'fresh' }).waitFor();
+      assert.deepEqual(runs.at(-1), { command: 'vision', args: ['status'] });
+      await inspect('command-output');
+    } else {
+      await choices.press('Escape');
+    }
+    await pickIntro();
+    await run.click();
+    await panel.getByText(c.failed, { exact: true }).waitFor();
+    assert.equal(page.url(), base + '/terminal');
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
     await page.locator('.terminal-recovery-trigger').click();
     const recovery = page.locator('.terminal-recovery-dialog');
     await recovery.waitFor();
@@ -161,6 +225,11 @@ export async function checkTerminal(parent, base, theme, locale) {
     await state('exited');
     assert.equal(sessions[1].ended, true);
     assert.equal(sessions.length, 2);
+    await trigger.click();
+    await pickIntro();
+    await run.click();
+    await page.waitForURL(base + '/intro?preview=1');
+    assert.deepEqual(runs.at(-1), { command: 'web-intro', args: [] });
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

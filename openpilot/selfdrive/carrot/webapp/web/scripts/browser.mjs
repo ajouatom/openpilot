@@ -139,7 +139,7 @@ try {
           if (state === 'incompatible') return route.fulfill({ json: { protocol_version: -1 } });
           if (state === 'trial') {
             const data = await (await route.fetch()).json();
-            data.supported_features.push(...settings.features, 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
+            data.supported_features.push(...settings.features, 'record_job_notice', 'settings_audit', 'save_settings_baseline', 'set_setting_favorite',
               ...profiles.features, ...popular.features, ...stock.features, ...vehicle.features, ...system.features, ...update.features);
             return route.fulfill({ json: data });
           }

@@ -5,7 +5,7 @@ use tokio::time::timeout;
 
 #[test]
 fn replay_keeps_the_exact_tail_and_only_the_slow_reader_lags() {
-    let mut output = Output::new(100, 30);
+    let mut output = Output::new(42, 100, 30);
     let mut slow = output.events.subscribe();
     let mut fast = output.events.subscribe();
     let mut stream = Vec::new();
@@ -33,9 +33,14 @@ fn replay_keeps_the_exact_tail_and_only_the_slow_reader_lags() {
 async fn detach_replay_exit_and_stale_tab_are_scoped_to_one_child() {
     timeout(Duration::from_secs(8), async {
         let terminal = Terminal::new(|| Terminal::command(Path::new("/bin/cat")));
-        assert!(!terminal.status().await.alive);
+        let initial = terminal.status().await;
+        assert!(!initial.alive);
+        assert_eq!(initial.pid, None);
+        assert_eq!((initial.cols, initial.rows), (100, 30));
         let mut first = terminal.attach(80, 24).await.unwrap();
         assert!(first.created);
+        let pid = first.status.pid.unwrap();
+        assert!(pid > 0);
         first.input(b"marker\n".to_vec()).await.unwrap();
         let mut observed = Vec::new();
         while !observed.windows(6).any(|part| part == b"marker") {
@@ -47,6 +52,7 @@ async fn detach_replay_exit_and_stale_tab_are_scoped_to_one_child() {
         drop(first);
         let detached = terminal.status().await;
         assert!(detached.alive);
+        assert_eq!(detached.pid, Some(pid));
         assert_eq!(detached.clients, 0);
 
         let stale = terminal.attach(40, 10).await.unwrap();
@@ -72,7 +78,11 @@ async fn detach_replay_exit_and_stale_tab_are_scoped_to_one_child() {
             );
         }
         assert!(resized);
-        assert!(!terminal.status().await.alive);
+        let ended = terminal.status().await;
+        assert!(!ended.alive);
+        assert_eq!(ended.pid, None);
+        assert_eq!((ended.cols, ended.rows), (20, 200));
+        assert_eq!((ended.clients, ended.history_bytes), (0, 0));
 
         let new = terminal.attach(90, 30).await.unwrap();
         assert!(new.created && new.history.is_empty());

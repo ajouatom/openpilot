@@ -9,7 +9,7 @@ const consolePath = 'diagnostics/console';
 const tmux = 'diagnostics/tmux';
 const clock = 'diagnostics/clock';
 const commands = ['git_status', 'uptime', 'disk', 'memory'];
-const controls = ['run_diagnostic', 'capture_tmux', 'save_tmux', 'send_tmux', 'read_clock', 'sync_clock'];
+const controls = ['run_diagnostic', 'capture_tmux', 'save_tmux', 'download_tmux', 'send_tmux', 'read_clock', 'sync_clock'];
 const start = 1750000000000;
 const token = 'fixture-session-token';
 
@@ -74,7 +74,19 @@ async function checkTransfer(calls, content) {
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), Buffer.from(content));
 }
 
-async function checkTmux(api, dir) {
+async function checkDownload(url, content) {
+  for (const path of ['/api/v1/diagnostics/tmux/download', '/download/tmux.log']) {
+    const response = await fetch(url + path, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(response.headers.get('content-disposition'), 'attachment; filename="tmux.log"');
+    assert.equal(response.headers.get('content-length'), String(Buffer.byteLength(content)));
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(content));
+  }
+}
+
+async function checkTmux(api, url, dir) {
   const calls = [];
   let receiptSize;
   const server = createServer(async (req, res) => {
@@ -111,12 +123,16 @@ async function checkTmux(api, dir) {
     await send(old.ticket, 409);
     await api(tmux + '/send', 'POST', { ticket: plan.ticket, content: 'replacement' }, 400);
     assert.ok(!existsSync(saved));
+    await api(tmux + '/download', 'GET', undefined, 404);
+    const denied = await fetch(url + '/download/tmux.log', { headers: { Origin: 'https://other.invalid' } });
+    assert.equal(denied.status, 403);
 
     // Even if the pane changes, only the approved redacted bytes may leave it.
     writeFileSync(source, 'unapproved');
     const bytes = Buffer.byteLength(plan.content);
     assert.deepEqual(await save(plan.ticket), { sent: false, bytes });
     assert.equal(readFileSync(saved, 'utf8'), plan.content);
+    await checkDownload(url, plan.content);
     assert.deepEqual(calls, []);
     receiptSize = bytes;
     assert.deepEqual(await send(plan.ticket), { sent: true, bytes });
@@ -125,6 +141,7 @@ async function checkTmux(api, dir) {
 
     // HTTP success alone cannot confirm an upload with a mismatched byte count.
     const rejected = await capture('declined-pane');
+    await checkDownload(url, plan.content);
     receiptSize = Buffer.byteLength(rejected.content) + 1;
     const failure = await send(rejected.ticket, 502);
     assert.doesNotMatch(JSON.stringify(failure), /fixture-private|fixture-session-token|declined-pane/);
@@ -135,6 +152,15 @@ async function checkTmux(api, dir) {
     const changed = await capture('stale-endpoint');
     await api(target, 'PATCH', { address: address + '/different', revision: (await api(target)).revision });
     await send(changed.ticket, 409);
+    // Legacy writers can leave unfiltered output. A download must never rewrite it.
+    const legacy = 'older log\ntoken=fixture-private\n';
+    writeFileSync(saved, legacy);
+    await checkDownload(url, 'older log\n[redacted]\n');
+    assert.equal(readFileSync(saved, 'utf8'), legacy);
+    for (const invalid of ['  ', Buffer.from([0xff]), Buffer.alloc(256 * 1024 + 1, 'x')]) {
+      writeFileSync(saved, invalid);
+      await api(tmux + '/download', 'GET', undefined, 503);
+    }
     assert.deepEqual(calls, []);
     const { jobs } = await api('jobs');
     const diagnostics = jobs.filter(job => job.kind === 'diagnostics');
@@ -167,10 +193,11 @@ export async function verifyDiagnostics(root, host) {
     await checkReport(api);
     await api(consolePath, 'POST', { command: 'uptime' }, 503);
     await api(tmux, 'POST', undefined, 503);
+    await api(tmux + '/download', 'GET', undefined, 503);
     await api(clock, 'GET', undefined, 503);
     await api(clock, 'POST', { epoch_ms: start + 60000, timezone: 'UTC' }, 503);
   });
-  await host('full', async api => {
+  await host('full', async (api, url) => {
     const features = (await api('capabilities')).supported_features;
     for (const name of ['diagnostic_report', ...controls]) assert.ok(features.includes(name), name);
     await checkReport(api);
@@ -181,7 +208,7 @@ export async function verifyDiagnostics(root, host) {
       assert.ok(result.content.includes('console-only ' + command));
       assert.doesNotMatch(JSON.stringify(result), /fixture-private/);
     }
-    await checkTmux(api, dir);
+    await checkTmux(api, url, dir);
     await checkClock(api, dir);
   });
 }

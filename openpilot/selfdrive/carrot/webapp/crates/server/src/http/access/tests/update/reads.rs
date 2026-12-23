@@ -1,4 +1,5 @@
 use super::*;
+use crate::http::{REMOTE_BRANCHES, UPDATE_REMOTES};
 use tokio::time::{Duration, sleep, timeout};
 
 impl Fixture {
@@ -108,4 +109,121 @@ async fn changing_only_the_remote_url_invalidates_the_checked_result() {
     assert_eq!(local["target"], local["head"]);
     assert_eq!(local["pending_count"], 0);
     assert_eq!(f.check().await["state"], "offline");
+}
+
+fn browse(list: &Value, name: &str) -> Request {
+    json_request(
+        Method::POST,
+        REMOTE_BRANCHES,
+        &json!({"name":name, "expected":list["revision"]}),
+    )
+}
+
+#[tokio::test]
+async fn browse_only_the_selected_remote_without_changing_upstream_or_tracking_refs() {
+    let f = Fixture::new();
+    let other = f.root.join("second");
+    fs::create_dir_all(other.join("openpilot/common")).unwrap();
+    git(&other, &["init", "-q", "-b", "feature/next"]);
+    commit(&other, "2.0", "another remote");
+    git(
+        &f.repo,
+        &["remote", "add", "other", other.to_str().unwrap()],
+    );
+    git(
+        &f.repo,
+        &["config", "remote.other.carrotRequireCheck", "true"],
+    );
+    git(
+        &f.repo,
+        &[
+            "config",
+            "remote.empty.fetch",
+            "+refs/heads/*:refs/remotes/empty/*",
+        ],
+    );
+    let checked = f.check().await;
+    let list = send(&f.app, request(Method::GET, UPDATE_REMOTES), StatusCode::OK).await;
+    let refs = git(&f.repo, &["show-ref", "--head"]);
+    let config = fs::read(f.repo.join(".git/config")).unwrap();
+    let heads = send(&f.app, browse(&list, "other"), StatusCode::OK).await;
+    assert_eq!(
+        heads,
+        json!([{"name":"other/feature/next", "hash":git(&other, &["rev-parse", "HEAD"])}])
+    );
+    assert_eq!(f.local().await, checked);
+    assert_eq!(git(&f.repo, &["show-ref", "--head"]), refs);
+    assert_eq!(fs::read(f.repo.join(".git/config")).unwrap(), config);
+    assert!(!f.repo.join(".git/FETCH_HEAD").exists());
+    for name in ["empty", "--help", other.to_str().unwrap()] {
+        send(&f.app, browse(&list, name), StatusCode::BAD_REQUEST).await;
+    }
+    fs::rename(&other, f.root.join("gone")).unwrap();
+    send(
+        &f.app,
+        browse(&list, "other"),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    git(&f.repo, &["remote", "set-url", "other", "../changed"]);
+    send(&f.app, browse(&list, "other"), StatusCode::CONFLICT).await;
+}
+
+#[tokio::test]
+async fn remote_change_during_branch_listing_discards_the_result() {
+    let f = Fixture::new();
+    f.pause_upload();
+    let list = send(&f.app, request(Method::GET, UPDATE_REMOTES), StatusCode::OK).await;
+    let query = send(&f.app, browse(&list, "mirror"), StatusCode::CONFLICT);
+    tokio::join!(query, async {
+        f.wait_for_upload().await;
+        assert!(f.local().await["checked_at"].is_null());
+        git(&f.repo, &["remote", "set-url", "mirror", "../elsewhere"]);
+        f.release_upload();
+    });
+}
+
+#[tokio::test]
+async fn marked_remote_requires_fresh_comparison_even_after_restart() {
+    let f = Fixture::new();
+    commit(&f.remote, "1.1", "old tracking tip");
+    git(&f.repo, &["fetch", "--no-write-fetch-head", "mirror"]);
+    git(
+        &f.repo,
+        &[
+            "config",
+            "--add",
+            "remote.mirror.fetch",
+            "+refs/heads/*:refs/remotes/old/*",
+        ],
+    );
+    git(&f.repo, &["update-ref", "refs/remotes/old/stale", "HEAD"]);
+    git(&f.repo, &["update-ref", "refs/remotes/other/keep", "HEAD"]);
+    assert_eq!(f.check().await["state"], "available");
+    git(
+        &f.repo,
+        &["config", "remote.mirror.carrotRequireCheck", "true"],
+    );
+    let local = f.local().await;
+    assert_eq!(local["state"], "incomplete");
+    assert_eq!(local["upstream"], "mirror/release/main");
+    assert!(local["target"].is_null() && local["checked_at"].is_null());
+    assert_eq!(
+        local["branches"],
+        json!([{"name":"other/keep","hash":local["head"]}])
+    );
+    commit(&f.remote, "1.2", "new tip");
+    let verified = f.check().await;
+    assert_eq!(verified["pending_count"], 2);
+    assert_eq!(verified, f.local().await);
+    let restarted = Fixture::router(&f.root, &f.repo, false, JobStore::memory());
+    assert_eq!(
+        send(
+            &restarted,
+            request(Method::GET, UPDATE_STATUS),
+            StatusCode::OK
+        )
+        .await,
+        local
+    );
 }

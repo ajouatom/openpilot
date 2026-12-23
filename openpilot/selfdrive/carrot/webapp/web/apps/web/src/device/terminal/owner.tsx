@@ -1,8 +1,11 @@
 import { For, Show, createEffect, createSignal, createUniqueId } from 'solid-js';
 import type { SupportMode } from '@carrot/protocol';
-import { Button, Dialog, SelectField } from '@carrot/ui';
+import { Button, Dialog, IconTerminal, SelectField } from '@carrot/ui';
 import { supportOptions } from '@/entities/terminal/options';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { ShellCountBadge } from '@/shared/ui/shell';
+// The shared support layout must also load after refreshing a non-terminal page.
+import '@/widgets/terminal/presentation';
 import { copyField } from '../copy-field';
 import { labels } from './labels';
 import { ownerLabels } from './owner-labels';
@@ -17,20 +20,56 @@ function clock(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
 
-export function OwnerEntry(props: Props & { onOpen: () => void }) {
+function supportIndicator(props: Props, terminal: boolean) {
   const t = () => ownerLabels[props.locale];
   const count = () => props.owner.active()?.pending.length ?? 0;
   const caption = () => {
     if (props.owner.state() === 'disconnected') return t().check;
-    if (count()) return t().pending(count());
-    return props.owner.active() ? t().active : t().open;
+    return props.owner.active() ? t().active : terminal ? t().open : t().check;
   };
+  const label = () => count() ? `${caption()} ${t().waiting(count())}` : caption();
+  return { count, caption, label };
+}
+
+export function OwnerEntry(props: Props & { onOpen: () => void }) {
+  // Keep the PTY dimensions stable as requests arrive and leave.
+  const { count, caption, label } = supportIndicator(props, true);
   return (
     <span class="support-open" data-state={props.owner.state()}>
-      <Button class="system-terminal__reconnect" size="sm" aria-haspopup="dialog" onClick={props.onOpen}>
-        <span aria-live="polite">{caption()}</span>
+      <Button class="system-terminal__reconnect" size="sm" aria-haspopup="dialog"
+        title={label()} aria-label={label()} onClick={props.onOpen}>
+        <span>{caption()} </span>
+        <ShellCountBadge class="support-status__count" count={count()} />
       </Button>
+      <span class="cw-visually-hidden" role="status">{label()}</span>
     </span>
+  );
+}
+
+// Return directly to approvals without attaching a PTY or opening a second stream.
+export function OwnerStatus(props: Props & { terminal: boolean }) {
+  const { owner } = props;
+  const { count, caption, label } = supportIndicator(props, false);
+  const [open, setOpen] = createSignal(false);
+  const visible = () => !props.terminal && owner.attached();
+  createEffect(visible, show => {
+    if (show || !open()) return;
+    setOpen(false);
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+  });
+  return (
+    <Show when={visible()}>
+      <Button class="support-status" size="sm" variant={owner.active() ? 'weak' : 'secondary'}
+        title={label()} aria-label={label()} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <IconTerminal class="cw-icon cw-icon--sm" />
+        <span class="support-status__text">{caption()} </span>
+        <ShellCountBadge class="support-status__count" count={count()} />
+      </Button>
+      <span class="cw-visually-hidden" role="status">{label()}</span>
+      <Show when={open()}>
+        <OwnerDialog owner={owner} locale={props.locale} onClose={() => setOpen(false)} />
+      </Show>
+    </Show>
   );
 }
 
@@ -58,10 +97,17 @@ function ActiveSession(props: Props) {
   const { owner } = props;
   const t = () => ownerLabels[props.locale];
   const [feedback, setFeedback] = createSignal<CopyResult>();
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(owner.active, session => {
+    if (!session) return;
+    setNow(Date.now());
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  });
   return (
     <Show when={owner.active()}>{session => <>
       <div class="support-actions">
-        <strong role="timer">{t().left(clock(owner.left(session().expires_in)))}</strong>
+        <strong role="timer">{t().left(clock(owner.left(session().expires_in, now())))}</strong>
         <span role="status">{t().guests(session().guest_count)}</span>
         <span>{t()[session().permission_mode]}</span>
       </div>
@@ -71,7 +117,7 @@ function ActiveSession(props: Props) {
           <For each={session().pending} keyed={item => item.request_id}>{item => {
             const id = item().request_id;
             const sessionId = session().session_id;
-            const seconds = () => owner.left(Math.min(session().expires_in, item().expires_in));
+            const seconds = () => owner.left(Math.min(session().expires_in, item().expires_in), now());
             const decide = (approve: boolean) => owner.send({ type: 'decide', session_id: sessionId, request_id: id, approve });
             return (
               <div class="support-decision" data-request-id={id}>

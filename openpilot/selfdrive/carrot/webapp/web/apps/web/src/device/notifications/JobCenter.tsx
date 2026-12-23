@@ -5,7 +5,8 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { NotificationRow } from '@/shared/ui/notification';
 import { UploadStatus } from '../logs/upload/UploadStatus';
 import { uploadLabels } from '../logs/upload/labels';
-import { labels as menuLabels } from '../menus';
+import { auditHref, labels as menuLabels } from '../menus';
+import { copy as settingsCopy } from '../settings/labels';
 import { labels } from './labels';
 import { active, type JobInbox } from './source';
 
@@ -119,20 +120,22 @@ export function JobCenter(props: {
             <ul class="app-sheet-list">
               <For each={inbox.ids()}>{id => {
                 const job = () => inbox.entries().get(id)!;
-                const target = () => targets[job().kind];
+                const notice = () => job().notice;
+                const target = () => notice() ? { href: auditHref, label: 'audit' as const } : targets[job().kind];
                 const status = () => job().status;
                 const stamp = () => new Date(job().updated_at_ms);
                 const progress = () => active(job()) ? (job().succeeded + job().failed) / job().total : undefined;
                 return (
                   <NotificationRow id={id} status={status()} expanded={expanded() === id}
                     autofocus={id === (props.restore || inbox.ids()[0]) && !inbox.failed()}
-                    title={t().kind[job().kind]} unread={!inbox.read(job())} unreadLabel={t().unread}
+                    title={notice() ? settingsCopy[props.locale].copyJson : t().kind[job().kind]} unread={!inbox.read(job())} unreadLabel={t().unread}
                     onToggle={() => {
                       inbox.mark(job());
                       setExpanded(expanded() === id ? '' : id);
                     }}
                     progress={progress()} progressLabel={t().progress}
-                    body={job().total > 1 ? t().results(job().succeeded, job().failed, job().total) : undefined}
+                    body={notice() ? settingsCopy[props.locale].jsonCopied.replace('{count}', String(notice()!.count))
+                      : job().total > 1 ? t().results(job().succeeded, job().failed, job().total) : undefined}
                     meta={<>
                       <Badge tone={tones[status()]}>{t().status[status()]}</Badge>
                       <time class="cw-supporting-text" datetime={stamp().toISOString()}>{time().format(stamp())}</time>

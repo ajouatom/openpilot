@@ -7,6 +7,14 @@ import { setTimeout as wait } from 'node:timers/promises';
 const status = 'terminal/status';
 const stream = '/api/v1/terminal/stream';
 
+async function legacyStatus(base, expected = 200, origin = base) {
+  const response = await fetch(base + '/api/terminal_pty/status', {
+    headers: { Origin: origin }, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, expected);
+  return response.json();
+}
+
 async function until(label, check) {
   for (let i = 0; i < 200; i++) {
     const result = await check();
@@ -45,10 +53,11 @@ function reaped(pid) {
 export async function verifyTerminal(root, host) {
   const folder = join(root, 'terminal');
   mkdirSync(folder);
-  await host('read', async api => {
+  await host('read', async (api, base) => {
     const { supported_features: features } = await api('capabilities');
     assert.ok(!features.includes('terminal_status') && !features.includes('terminal_stream'));
     await api(status, 'GET', undefined, 503);
+    assert.equal((await legacyStatus(base, 503)).code, 'UNAVAILABLE');
   });
 
   let last;
@@ -59,10 +68,13 @@ export async function verifyTerminal(root, host) {
       const response = await fetch(base + stream, { headers, signal: AbortSignal.timeout(5000) });
       assert.equal(response.status, 403);
     }
-    const idle = await api(status);
-    assert.equal(idle.alive, false);
-    assert.equal(idle.clients, 0);
-    assert.equal(idle.history_bytes, 0);
+    await legacyStatus(base, 403, 'http://other.invalid');
+    const idle = {
+      session: 'login-shell', alive: false, pid: null, primary: false,
+      clients: 0, cols: 100, rows: 30, history_bytes: 0,
+    };
+    assert.deepEqual(await api(status), idle);
+    assert.deepEqual(await legacyStatus(base), { ok: true, ...idle });
 
     const first = await attach(base, 90, 24);
     assert.equal(first.ready.cols, 90);
@@ -72,12 +84,21 @@ export async function verifyTerminal(root, host) {
     first.line('한글');
     await first.text(/echo=한글/);
     first.line('defer');
-    await first.text(/waiting/);
+    await first.text(/waiting\r?\n/);
+    const observer = await attach(base, 90, 24);
     first.socket.close();
+    await until('primary handover', async () => (await api(status)).clients === 1);
+    const remaining = await legacyStatus(base);
+    assert.equal(remaining.primary, true);
+    assert.equal(remaining.pid, first.pid);
+    observer.socket.close();
     await until('detach', async () => (await api(status)).clients === 0);
     const detached = await api(status);
     assert.equal(detached.alive, true);
+    assert.equal(detached.pid, first.pid);
+    assert.equal(detached.primary, false);
     assert.ok(detached.history_bytes > 0);
+    assert.deepEqual(await legacyStatus(base), { ok: true, ...detached });
     writeFileSync(join(folder, 'release'), '');
     await until('background output', async () => (await api(status)).history_bytes > detached.history_bytes);
 
@@ -96,21 +117,28 @@ export async function verifyTerminal(root, host) {
     resumed.line('size');
     await second.text(/size=117x36/);
     second.line('second tab');
-    await resumed.text(/echo=second tab/);
+    await resumed.text(/echo=second tab\r?\n/);
     const live = await api(status);
-    assert.equal(live.cols, 117);
-    assert.equal(live.rows, 36);
+    assert.deepEqual(live, {
+      session: 'login-shell', alive: true, pid: first.pid, primary: true,
+      clients: 2, cols: 117, rows: 36, history_bytes: live.history_bytes,
+    });
+    assert.ok(live.history_bytes > detached.history_bytes);
+    assert.deepEqual(await legacyStatus(base), { ok: true, ...live });
 
     second.control({ type: 'end' });
     await Promise.all([resumed.frame('exit'), second.frame('exit')]);
     await until('session end', async () => !(await api(status)).alive);
     reaped(first.pid);
+    assert.deepEqual(await legacyStatus(base), { ok: true, ...idle, cols: 117, rows: 36 });
     const fresh = await attach(base, 80, 25);
     assert.notEqual(fresh.pid, first.pid);
+    assert.equal((await api(status)).pid, fresh.pid);
     fresh.line('exit');
     await fresh.frame('exit');
     await until('process exit', async () => !(await api(status)).alive);
     reaped(fresh.pid);
+    assert.deepEqual(await api(status), { ...idle, cols: 80, rows: 25 });
 
     // Leave an active socket and child for the host's graceful shutdown.
     last = await attach(base, 80, 25);

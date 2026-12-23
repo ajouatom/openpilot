@@ -1,19 +1,19 @@
 //! The host explicitly supplies the PTY program. A browser can attach to
 //! the shared session, but cannot choose a process, cwd, or environment.
-use super::{RequestId, SettingsSource, failure};
+use super::{Access, Policy, RequestId, SettingsSource, failure};
 use axum::{
-    Extension,
+    Extension, Router,
     extract::{
         RawQuery,
         ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
     },
     http::StatusCode,
     response::Response,
+    routing::get,
 };
 #[cfg(feature = "openapi")]
 use carrot_protocol::ApiError;
 use carrot_protocol::ErrorCode;
-#[cfg(any(target_os = "linux", feature = "openapi"))]
 use carrot_protocol::terminal::TerminalStatus;
 
 pub(super) const TERMINAL_STATUS: &str = "/api/v1/terminal/status";
@@ -22,31 +22,63 @@ pub(super) const TERMINAL_STREAM: &str = "/api/v1/terminal/stream";
 #[cfg(target_os = "linux")]
 pub(super) use linux::TerminalHost;
 
+pub(super) fn legacy_routes(access: &Access) -> Router {
+    Router::new().route(
+        "/api/terminal_pty/status",
+        access.guard(Policy::Read, get(legacy_status)),
+    )
+}
+
+async fn snapshot<T: serde::Serialize>(
+    id: RequestId,
+    source: SettingsSource,
+    encode: impl FnOnce(TerminalStatus) -> T,
+) -> Response {
+    #[cfg(target_os = "linux")]
+    if let Some(host) = source.terminal {
+        let status = host.terminal.status().await;
+        let status = TerminalStatus {
+            session: "login-shell".into(),
+            alive: status.alive,
+            pid: status.pid,
+            // Every subscriber is a local tab eligible to take over on detach.
+            // Support guests only read metadata and never subscribe to the PTY.
+            primary: status.clients > 0,
+            clients: status.clients,
+            cols: status.cols,
+            rows: status.rows,
+            history_bytes: status.history_bytes,
+        };
+        return super::settings::respond(id, Ok(encode(status)));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (source, encode);
+    failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+}
+
+#[derive(serde::Serialize)]
+struct LegacyStatus {
+    ok: bool,
+    #[serde(flatten)]
+    status: TerminalStatus,
+}
+
+async fn legacy_status(
+    Extension(id): Extension<RequestId>,
+    Extension(source): Extension<SettingsSource>,
+) -> Response {
+    snapshot(id, source, |status| LegacyStatus { ok: true, status }).await
+}
+
 #[cfg_attr(feature="openapi", utoipa::path(get, path=TERMINAL_STATUS, responses(
-    (status=200, description="Session counts and dimensions without transcript or process identifiers",body=TerminalStatus),
+    (status=200, description="Local PTY process, connections, dimensions and history length without transcript",body=TerminalStatus),
     (status="default", description="Request failed", body=ApiError,content_type="application/problem+json")
 )))]
 pub(super) async fn terminal_status(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
 ) -> Response {
-    #[cfg(target_os = "linux")]
-    if let Some(host) = source.terminal {
-        let status = host.terminal.status().await;
-        return super::settings::respond(
-            id,
-            Ok(TerminalStatus {
-                alive: status.alive,
-                clients: status.clients,
-                cols: status.cols,
-                rows: status.rows,
-                history_bytes: status.history_bytes,
-            }),
-        );
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = source;
-    failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable)
+    snapshot(id, source, std::convert::identity).await
 }
 
 #[cfg_attr(feature="openapi", utoipa::path(get, path=TERMINAL_STREAM, responses(

@@ -20,6 +20,7 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
   // Use the same instant on both sides even when the request crosses a second boundary.
   const clockEpoch = Math.floor(Date.now() / 1000) * 1000 + 999;
   let restoreClock;
+  let saved;
   let synced = false, attempts = 0;
   const respond = async route => {
     const request = route.request();
@@ -37,7 +38,11 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
       case 'POST tmux/save':
       case 'POST tmux/send':
         assert.deepEqual(request.postDataJSON(), { ticket: capture.ticket });
+        if (action === 'POST tmux/save') saved = capture.content;
         return route.fulfill({ json: { bytes: Buffer.byteLength(capture.content), sent: action.endsWith('/send') } });
+      case 'GET tmux/download':
+        if (!saved) return route.fulfill({ status: 404, json: {} });
+        return route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from(saved) });
       case 'GET clock':
       case 'POST clock': {
         const sync = action === 'POST clock';
@@ -72,8 +77,8 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
   const panel = page.locator('[data-diagnostic]');
   const click = name => panel.locator('.diag-' + name).click();
   const reason = name => panel.locator('[data-reason="' + name + '"]').waitFor();
-  const download = async (filename, content) => {
-    const [file] = await Promise.all([page.waitForEvent('download'), click('download')]);
+  const download = async (filename, content, trigger = () => click('download')) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), trigger()]);
     assert.equal(file.suggestedFilename(), filename);
     assert.equal(await readFile(await file.path(), 'utf8'), content);
   };
@@ -93,7 +98,7 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
     await open('system-console');
     await reason('unsupported');
     assert.deepEqual(calls, []);
-    enabled.push('run_diagnostic', 'diagnostic_report', 'capture_tmux', 'save_tmux', 'send_tmux', 'read_clock', 'sync_clock');
+    enabled.push('run_diagnostic', 'diagnostic_report', 'capture_tmux', 'save_tmux', 'download_tmux', 'send_tmux', 'read_clock', 'sync_clock');
     await page.reload();
     const command = panel.getByRole('combobox');
     for (const key of ['Enter', 'ArrowDown', 'Enter']) await command.press(key);
@@ -109,28 +114,37 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
     assert.deepEqual(calls.splice(0), ['POST console', 'GET report']);
 
     await open('tmux-capture');
+    const savedButton = panel.getByRole('button', { name: /tmux\.log/ });
+    await savedButton.press('Enter');
+    await reason('noSavedLog');
+    await inspect('tmux-missing');
+    assert.deepEqual(calls.splice(0), ['GET tmux/download']);
     await click('capture');
     await panel.locator('.diag-preview').filter({ hasText: capture.content }).waitFor();
     await download('carrot-tmux.txt', capture.content);
     await inspect('tmux');
     await click('save');
     await reason('saved');
+    await download('tmux.log', capture.content, () => savedButton.press('Enter'));
+    await reason('downloadStarted');
     const dialog = page.locator('.diag-confirm');
     await click('send');
     await dialog.filter({ hasText: capture.target }).waitFor();
     await inspect('confirm');
     await dialog.locator('.diag-back').click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(calls, ['POST tmux', 'POST tmux/save'], 'cancel must not send');
+    assert.deepEqual(calls, ['POST tmux', 'POST tmux/save', 'GET tmux/download'], 'cancel must not send');
     await click('send');
     await dialog.locator('.diag-submit').click();
     await reason('sent');
     assert.equal(await panel.locator('.diag-send:enabled').count(), 0);
-    assert.deepEqual(calls.splice(0), ['POST tmux', 'POST tmux/save', 'POST tmux/send']);
+    assert.deepEqual(calls.splice(0), ['POST tmux', 'POST tmux/save', 'GET tmux/download', 'POST tmux/send']);
     if (width === 320) {
       await page.goto(base + home + '?focus=tmux-send');
       await panel.locator('.diag-capture').waitFor();
       assert.deepEqual(calls, [], 'deep links must not capture or send automatically');
+      await download('tmux.log', capture.content, () => savedButton.press('Enter'));
+      assert.deepEqual(calls.splice(0), ['GET tmux/download']);
     }
 
     await open('time-sync');

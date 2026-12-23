@@ -15,6 +15,7 @@ import { prepareSettings, verifySettings } from './settings.mjs';
 import { verifyIntro } from './intro.mjs';
 import { verifyDashcam } from './dashcam.mjs';
 import { verifyLifecycle } from './lifecycle.mjs';
+import { verifyCommands } from './commands.mjs';
 import { verifyTerminal } from './terminal.mjs';
 import { verifySupport } from './support.mjs';
 import { verifyPower } from './power.mjs';
@@ -202,6 +203,7 @@ async function limited(mode) {
       ['apply_update', 'POST', 'system/update/apply', pending],
       ['submit_update', 'POST', 'system/update/jobs', pending],
       ['cancel_job', 'POST', 'jobs/' + active.job_id + '/cancel'],
+      ['record_job_notice', 'POST', 'jobs/notice', { action: 'settings_copied', count: 1 }],
       ['clear_finished_jobs', 'DELETE', 'jobs/finished'],
       ['setting_popular_values', 'GET', 'settings/popular'],
       ['refresh_setting_popular_values', 'POST', 'settings/popular/refresh'],
@@ -265,6 +267,8 @@ try {
   if (process.platform === 'linux') {
     const terminalDir = mkdtempSync(join(dir, 'terminal-'));
     await verifyTerminal(prepareHost(terminalDir), (mode, run) => withHost(mode, run, { directory: terminalDir, graceful: true }));
+    const commandsDir = mkdtempSync(join(dir, 'commands-'));
+    await verifyCommands(prepareHost(commandsDir), (mode, run) => withHost(mode, run, { directory: commandsDir, graceful: true }));
     const supportDir = mkdtempSync(join(dir, 'support-'));
     const supportRoot = prepareHost(supportDir);
     stageStatic(supportDir);

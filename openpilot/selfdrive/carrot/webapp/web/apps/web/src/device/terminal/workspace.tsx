@@ -1,22 +1,24 @@
 import { Show, createEffect, createSignal, createUniqueId, onSettled } from 'solid-js';
-import { Button, Dialog } from '@carrot/ui';
+import { Button, Dialog, IconButton, IconReset } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { TerminalKeys, useTerminalViewport } from '@/widgets/terminal/presentation';
+import { Commands } from './Commands';
+import { commandLabels } from './command-labels';
 import { labels } from './labels';
 import { OwnerDialog, OwnerEntry } from './owner';
-import { createOwner } from './owner-socket';
+import type { Owner } from './owner-socket';
 import { RecoveryActions } from './recovery';
 import { recoveryLabels } from './recovery-labels';
 import { mountSession, type SessionState } from './session';
 import './terminal.css';
 
-export default function Workspace(props: { locale: Locale; support: boolean }) {
+export default function Workspace(props: { locale: Locale; support: boolean; commands: boolean; owner: Owner }) {
   useTerminalViewport();
   const t = () => labels[props.locale];
   const [state, setState] = createSignal<SessionState>('connecting');
   const [ctrl, setCtrl] = createSignal(false);
-  const [dialog, setDialog] = createSignal<'end' | 'support' | 'recovery'>();
-  const owner = createOwner(() => props.support);
+  const [dialog, setDialog] = createSignal<'end' | 'support' | 'recovery' | 'commands'>();
+  const { owner } = props;
   const connected = () => state() === 'connected';
   const hint = createUniqueId();
   const warning = createUniqueId();
@@ -28,7 +30,7 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
     setState(next);
     if (next === 'connected' || next === 'connecting' || next === 'ending') return;
     if (dialog() === 'end') setDialog(undefined);
-    if (dialog() === 'support' || dialog() === 'recovery') return;
+    if (dialog() && dialog() !== 'end') return;
     const active = document.activeElement;
     if (active === document.body || shell.contains(active) || active?.closest('.terminal-dialog')) {
       requestAnimationFrame(() => {
@@ -54,6 +56,10 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
               {t()[state()]}
             </span>
           </div>
+          <Show when={props.commands}>
+            <Button size="sm" class="terminal-commands-trigger system-terminal__reconnect" aria-haspopup="dialog"
+              onClick={() => setDialog('commands')}>{commandLabels[props.locale].title}</Button>
+          </Show>
           <Show when={props.support} fallback={
             <Button size="sm" class="terminal-recovery-trigger system-terminal__reconnect" aria-haspopup="dialog"
               onClick={() => setDialog('recovery')}>{recoveryLabels[props.locale].title}</Button>
@@ -62,8 +68,10 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
           </Show>
           <Button size="sm" class="terminal-end system-terminal__reconnect" aria-haspopup="dialog"
             disabled={!connected()} onClick={() => setDialog('end')}>{t().end}</Button>
-          <Button size="sm" class="terminal-reconnect system-terminal__reconnect"
-            disabled={state() === 'connecting' || state() === 'ending'} onClick={() => session?.connect()}>{t().reconnect}</Button>
+          <IconButton label={t().reconnect} class="terminal-reconnect system-terminal__reconnect"
+            disabled={state() === 'connecting' || state() === 'ending'} onClick={() => session?.connect()}>
+            <IconReset />
+          </IconButton>
         </div>
         <div class="terminal-screen" role="region" aria-label={t().title}>
           <div class="terminal-host" ref={host} />
@@ -71,6 +79,9 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
         </div>
         <TerminalKeys labels={t()} enter={t().enter} connected={connected()} ctrl={ctrl()} onKey={id => session?.key(id)} />
       </div>
+      <Show when={props.commands && dialog() === 'commands'}>
+        <Commands locale={props.locale} onClose={() => setDialog(undefined)} />
+      </Show>
       <Show when={props.support && dialog() === 'support'}>
         <OwnerDialog owner={owner} locale={props.locale} onClose={() => setDialog(undefined)} />
       </Show>

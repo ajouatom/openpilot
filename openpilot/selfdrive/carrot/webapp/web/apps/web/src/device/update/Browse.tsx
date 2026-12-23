@@ -8,7 +8,7 @@ import type { HistorySession } from './history-session';
 import { actionCopy, labels } from './labels';
 import type { Selection, UpdateSource } from './source';
 
-export type Panel = 'branches' | 'history';
+export type Panel = 'branches' | 'history' | 'remoteBranches';
 type BrowseProps = {
   data: UpdateReport; source: UpdateSource; locale: Locale; advanced: boolean;
   panel?: Panel; open: (panel?: Panel) => void;
@@ -40,7 +40,7 @@ function Branches(props: BrowseProps & { local?: boolean }) {
   return (
     <section class={inline() ? 'app-prefs-group' : 'device-update__group'}>
       <Show when={inline()} fallback={
-        <Show when={props.advanced && props.source.canApply()}>
+        <Show when={props.advanced && props.source.canApply() && props.panel !== 'remoteBranches'}>
           <h3 class="cw-section-label">{props.local ? t().local : t().remotes}</h3>
         </Show>
       }>
@@ -71,6 +71,8 @@ function Branches(props: BrowseProps & { local?: boolean }) {
 export function Browse(props: BrowseProps) {
   const t = () => labels[props.locale];
   const resume = () => props.source.canApply() && !props.data.branch;
+  const title = (panel: Panel) => panel === 'remoteBranches'
+    ? [t().branches, props.source.discovered()?.name].filter(Boolean).join(' · ') : t()[panel];
   return (
     <>
       <Show when={resume() && !props.advanced}><Branches {...props} local /></Show>
@@ -87,14 +89,20 @@ export function Browse(props: BrowseProps) {
       </ul>
       <Show when={props.panel}>{open =>
         <Dialog open wide={open() === 'history'} focusableBody class={'maintenance-git--' + open()}
-          title={t()[open()]} closeLabel={t().close} onClose={() => props.open()}>
-          <Show when={open() === 'branches'} fallback={
+          title={title(open())} closeLabel={t().close} onClose={() => props.open()}>
+          <Show when={open() !== 'history'} fallback={
             <Show keyed when={props.source.historySession()}>{session => <History {...props} session={session} />}</Show>
           }>
-            <Show when={props.advanced && props.source.canApply() && (props.data.local_branches?.length || resume())}>
-              <Branches {...props} local />
+            <Show when={open() === 'remoteBranches'} fallback={<>
+              <Show when={props.advanced && props.source.canApply() && (props.data.local_branches?.length || resume())}>
+                <Branches {...props} local />
+              </Show>
+              <Show when={!props.advanced || !resume()}><Branches {...props} /></Show>
+            </>}>
+              <Show when={props.source.discovered()} fallback={<p role="alert">{t().result.conflict}</p>}>{result =>
+                <Branches {...props} data={{ ...props.data, branches: result().branches }} />
+              }</Show>
             </Show>
-            <Show when={!props.advanced || !resume()}><Branches {...props} /></Show>
           </Show>
         </Dialog>
       }</Show>

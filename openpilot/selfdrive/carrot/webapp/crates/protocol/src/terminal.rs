@@ -4,7 +4,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TerminalStatus {
+    /// Stable logical PTY name, independent of the host-selected program.
+    pub session: String,
     pub alive: bool,
+    /// Host child process id, including while all local tabs are detached.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub pid: Option<u32>,
+    /// Whether a primary local connection exists for the whole session.
+    pub primary: bool,
     pub clients: usize,
     pub cols: u16,
     pub rows: u16,

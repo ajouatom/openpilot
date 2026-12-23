@@ -104,6 +104,24 @@ async function stop(owner, session, guest) {
 
 async function checkIsolation(session, base) {
   const { origin, guest_url } = session;
+  const root = await fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+  assert.equal(root.status, 307);
+  assert.ok(root.headers.get('location') === new URL(guest_url).pathname);
+  assert.equal(root.headers.get('cache-control'), 'no-store');
+  assert.equal(root.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(root.headers.get('set-cookie'), null);
+  assert.equal(await root.text(), '');
+  for (const [url, headers, status] of [
+    [origin + '/?pin=123456', {}, 400],
+    [origin, { Origin: base }, 403],
+    [origin, { 'Sec-Fetch-Site': 'cross-site' }, 403],
+    [base + new URL(guest_url).pathname, {}, 404],
+  ]) {
+    const denied = await get(url, headers);
+    assert.equal(denied.status, status);
+    assert.equal(denied.headers.get('location'), null);
+    assert.ok(!(await denied.text()).includes(session.session_id));
+  }
   const page = await get(guest_url);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-type'), /^text\/html/);
@@ -122,7 +140,7 @@ async function checkIsolation(session, base) {
       assert.equal((await get(base + '/support-terminal-assets/' + asset.split('/').at(-1))).status, 404);
     }
   }
-  for (const path of ['/', '/terminal', '/api/v1/capabilities', '/api/v1/terminal/stream', stream,
+  for (const path of ['/terminal', '/api/v1/capabilities', '/api/v1/terminal/stream', stream,
     '/support/terminal/' + '0'.repeat(32)]) {
     assert.equal((await get(origin + path, { Origin: origin })).status, 404, path);
   }
@@ -244,6 +262,7 @@ export async function verifySupport(root, host, browser) {
 
     const next = await begin(owner, base, 'allow_all');
     assert.notEqual(next.session_id, session.session_id);
+    assert.equal((await get(next.origin + new URL(session.guest_url).pathname)).status, 404);
     await owner.denied({ type: 'stop', session_id: session.session_id }, 'conflict');
     await automatic(owner, next, api);
     owner.close();

@@ -149,6 +149,7 @@ fn valid(history: &History) -> bool {
                 .parse::<u64>()
                 .is_ok_and(|id| id.to_string() == job.request_id);
             valid_id
+                && job.notice.is_none()
                 && valid_request
                 && entry
                     .identity

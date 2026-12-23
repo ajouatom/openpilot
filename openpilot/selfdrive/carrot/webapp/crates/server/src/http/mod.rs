@@ -7,6 +7,8 @@ use assistant::*;
 mod backup;
 mod bluetooth;
 mod camera;
+mod commands;
+use commands::*;
 mod dashcam;
 mod diagnostics;
 mod support;
@@ -141,7 +143,7 @@ async fn capabilities(
                 UPLOAD_PREVIEW | UPLOAD_START | UPLOAD_DETAIL | UPLOAD_RETRY => {
                     source.uploads.as_ref().is_some_and(Uploads::can_send)
                 }
-                CANCEL_JOB | FINISHED_JOBS => jobs.writable(),
+                CANCEL_JOB | FINISHED_JOBS | JOB_NOTICE => jobs.writable(),
                 DRIVE_STREAM => drive.is_some(),
                 DASHCAM_ROUTES
                 | DASHCAM_SEGMENTS
@@ -314,6 +316,8 @@ routes!(
     get CAPABILITIES => capabilities: Read,
     get STREAM => stream: Stream,
     get TERMINAL_STATUS => terminal_status: Read,
+    get TERMINAL_COMMANDS => terminal_commands: Read,
+    post TERMINAL_RUN => run_terminal_command: Maintenance,
     get TERMINAL_STREAM => terminal_stream: Stream,
     get SUPPORT_STREAM => support_stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
@@ -376,6 +380,7 @@ routes!(
     post DIAGNOSTIC_CONSOLE => run_diagnostic: Maintenance,
     post TMUX_CAPTURE => capture_tmux: Maintenance,
     post TMUX_SAVE => save_tmux: Maintenance,
+    get TMUX_DOWNLOAD => download_tmux: Read,
     post TMUX_SEND => send_tmux: Maintenance,
     get DEVICE_CLOCK => read_clock: Read,
     post DEVICE_CLOCK => sync_clock: Maintenance,
@@ -390,6 +395,9 @@ routes!(
     patch MODELS => select_model: Maintenance,
     post MODEL_RETRY => retry_model: Maintenance,
     get UPDATE_STATUS => update_status: Read,
+    post REMOTE_BRANCHES => remote_branches: Maintenance,
+    get UPDATE_REMOTES => update_remotes: Read,
+    post UPDATE_REMOTES => save_update_remote: Maintenance,
     post CHECK_UPDATE => check_update: Maintenance,
     post COMMIT_HISTORY => commit_history: Maintenance,
     post APPLY_UPDATE => apply_update: Maintenance,
@@ -419,6 +427,7 @@ routes!(
     get UPLOAD_PREFERENCE => read_upload_preference: Read,
     delete UPLOAD_PREFERENCE => reset_upload_preference: Maintenance,
     get JOBS => list_jobs: Read,
+    post JOB_NOTICE => record_job_notice: Maintenance,
     get JOB => get_job: Read,
     post CANCEL_JOB => cancel_job: Maintenance,
     delete FINISHED_JOBS => clear_finished_jobs: Maintenance,
@@ -651,6 +660,9 @@ fn assemble(
         .map(|relay| Camera::new(telemetry.clone(), relay.port(), video.reports));
     api(access.clone())
         .merge(android::routes(&access))
+        .merge(commands::legacy_routes(&access))
+        .merge(terminal::legacy_routes(&access))
+        .merge(diagnostics::legacy_routes(&access))
         .layer(DefaultBodyLimit::max(4096))
         .merge(vision::routes(&access, video.vision))
         .merge(navi::legacy_routes(&access))
