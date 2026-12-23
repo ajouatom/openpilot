@@ -30,11 +30,10 @@ pub const ATOMIC: u32 = request::<Atomic>(BOTH, 0xbc);
 pub const CLIENT_CAP_ATOMIC: u64 = 3;
 pub const CONNECTED: u32 = 1;
 pub const OBJECT_PLANE: u32 = 0xeeee_eeee;
-pub const FLIP_EVENT: u32 = 0x1;
 pub const ATOMIC_TEST_ONLY: u32 = 0x100;
 pub const ATOMIC_NONBLOCK: u32 = 0x200;
+pub const VBLANK_ABSOLUTE: u32 = 0x0;
 pub const VBLANK_RELATIVE: u32 = 0x1;
-pub const VBLANK_EVENT: u32 = 0x400_0000;
 pub const VBLANK_CRTC_SHIFT: u32 = 1;
 
 #[repr(C)]

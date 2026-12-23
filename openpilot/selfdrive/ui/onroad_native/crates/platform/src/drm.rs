@@ -3,7 +3,6 @@
 
 mod atomic;
 mod card;
-mod event;
 mod flip;
 mod framebuffer;
 mod mode;
@@ -13,7 +12,7 @@ mod raw;
 
 pub use atomic::{Commit, Request};
 pub use card::{Card, CrtcState, PlaneState};
-pub use flip::{Flips, page_flip};
+pub use flip::{Due, page_flip};
 pub use framebuffer::{ABGR8888, Framebuffer, NV12};
 #[cfg(test)]
 pub use mode::Mode;

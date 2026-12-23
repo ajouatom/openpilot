@@ -105,10 +105,10 @@ impl Planes {
         self.request.commit(&self.atomic.0, Commit::Test).map_err(Error::os("plane 두 장 시험"))
     }
 
-    /// 화면에 나가면 `token`으로 알린다. 나간 뒤에 [`Self::settle`]을 부른다.
-    pub fn commit(&mut self, ui: u32, layer: Option<&CameraLayer<'_>>, token: u64) -> Result<(), Error> {
+    /// 걸기만 하고 돌아온다. 화면에 나간 뒤에 [`Self::settle`]을 부른다.
+    pub fn commit(&mut self, ui: u32, layer: Option<&CameraLayer<'_>>) -> Result<(), Error> {
         self.fill(ui, layer)?;
-        self.request.commit(&self.atomic.0, Commit::Event(token)).map_err(Error::os("plane 두 장"))
+        self.request.commit(&self.atomic.0, Commit::Start).map_err(Error::os("plane 두 장"))
     }
 
     /// 방금 건 것이 화면에 나갔다. 앞 카메라 버퍼를 놓는다.

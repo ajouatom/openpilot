@@ -18,8 +18,8 @@ pub struct Request {
 pub enum Commit {
     /// 되는지만 묻는다. 화면은 바뀌지 않는다
     Test,
-    /// 바로 돌아오고, 화면에 나가면 이 번호로 알린다
-    Event(u64),
+    /// 바로 돌아온다. 이벤트를 붙이면 안 되는 까닭은 `flip`에 있다
+    Start,
     /// 끝날 때까지 기다린다
     Wait,
 }
@@ -46,10 +46,10 @@ impl Request {
     }
 
     pub fn commit(&mut self, card: &Card, how: Commit) -> io::Result<()> {
-        let (flags, user_data) = match how {
-            Commit::Test => (raw::ATOMIC_TEST_ONLY, 0),
-            Commit::Event(token) => (raw::ATOMIC_NONBLOCK | raw::FLIP_EVENT, token),
-            Commit::Wait => (0, 0),
+        let flags = match how {
+            Commit::Test => raw::ATOMIC_TEST_ONLY,
+            Commit::Start => raw::ATOMIC_NONBLOCK,
+            Commit::Wait => 0,
         };
         let mut wanted = raw::Atomic {
             flags,
@@ -59,7 +59,7 @@ impl Request {
             properties: self.properties.as_ptr() as u64,
             values: self.values.as_ptr() as u64,
             reserved: 0,
-            user_data,
+            user_data: 0,
         };
         // SAFETY: 네 목록은 적은 개수만큼 길고 커널은 읽기만 한다.
         unsafe { card.call(raw::ATOMIC, &mut wanted) }

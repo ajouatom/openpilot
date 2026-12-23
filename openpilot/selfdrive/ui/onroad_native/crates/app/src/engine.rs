@@ -164,8 +164,10 @@ impl<'a> Display<'a> {
         Ok(())
     }
 
-    /// 한 장을 그린다. 화면에 나갔으면 참이다.
+    /// 한 장을 그린다. 화면에 걸었으면 참이다.
     fn frame(&mut self, feed: &mut Feed, desk: &Desk) -> Result<bool, Failure> {
+        // 기다린 시간은 그린 시간에 넣지 않는다.
+        self.output.settle()?;
         let started = Instant::now();
         self.touch(feed, desk);
         let time = feed.time();

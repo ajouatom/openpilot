@@ -2,7 +2,6 @@
 
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::time::{Duration, Instant};
 
 /// 끊기면 다시 부른다.
 ///
@@ -20,32 +19,6 @@ pub unsafe fn ioctl<T>(fd: BorrowedFd<'_>, request: u32, argument: &mut T) -> io
             return Err(error);
         }
     }
-}
-
-/// 읽을 것이 생길 때까지 `deadline`까지만 기다린다. 시간이 다 되면 거짓.
-pub fn wait_readable(fd: BorrowedFd<'_>, deadline: Instant) -> io::Result<bool> {
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let mut entry = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: 항목 하나를 가리키고, 부르는 동안 살아 있다.
-        let result = unsafe { libc::poll(&mut entry, 1, whole_ms(left)) };
-        match result {
-            0 => return Ok(false),
-            1.. if entry.revents & libc::POLLIN != 0 => return Ok(true),
-            1.. => return Err(io::Error::other("장치가 끊겼습니다")),
-            _ => {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
-        }
-    }
-}
-
-/// 올림한 ms. 내리면 끝나기 직전에 쉬지 않고 돈다.
-fn whole_ms(left: Duration) -> i32 {
-    i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX)
 }
 
 /// 지금 있는 만큼 읽는다. 막히지 않는 fd 에 읽을 것이 없으면 0.
@@ -73,17 +46,12 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     #[test]
-    fn waiting_ends_on_time_or_when_something_arrives() {
+    fn reading_does_not_wait() {
         let (mut near, far) = UnixStream::pair().unwrap();
         far.set_nonblocking(true).unwrap();
-        let start = Instant::now();
-        assert!(!wait_readable(far.as_fd(), start + Duration::from_millis(30)).unwrap());
-        assert!(start.elapsed() >= Duration::from_millis(30));
-
         let mut buffer = [0; 8];
         assert_eq!(read(far.as_fd(), &mut buffer).unwrap(), 0);
         near.write_all(b"abc").unwrap();
-        assert!(wait_readable(far.as_fd(), Instant::now()).unwrap());
         assert_eq!(read(far.as_fd(), &mut buffer).unwrap(), 3);
     }
 

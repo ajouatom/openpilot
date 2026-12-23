@@ -6,7 +6,7 @@ use super::raw;
 use crate::{Error, system};
 
 /// DRM 장치. 받은 fd 를 복제해 들고 있으므로 원래 fd 는 닫지 않는다. 복제해도 같은 파일이라 권한, 버퍼 번호,
-/// 이벤트를 raylib·magic 과 함께 쓴다. 이벤트를 받아 읽는 쪽은 우리뿐이다.
+/// 이벤트를 raylib·magic 과 함께 쓴다. 이벤트를 청하는 쪽은 없다.
 pub struct Card {
     fd: OwnedFd,
 }

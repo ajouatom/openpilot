@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use crate::Error;
 use crate::camera::CameraBuffer;
-use crate::drm::{Card, CrtcState, Flips, Framebuffer, Output, page_flip};
+use crate::drm::{Card, CrtcState, Due, Framebuffer, Output, page_flip};
 use crate::egl::{CameraTexture, Window};
 use crate::gbm::{self, Buffer};
 use crate::panel::Mount;
@@ -65,11 +65,13 @@ pub struct Screen {
     frames: Vec<(Buffer, Framebuffer)>,
     /// 지금 화면에 나가 있는 우리 버퍼
     shown: Option<Buffer>,
+    /// 방금 넘긴 그림이 나갈 때와, 그때까지 화면이 읽고 있을 앞 버퍼
+    due: Option<Due>,
+    leaving: Option<Buffer>,
     camera: CameraTexture,
     window: Window,
     /// 쥐기 전의 화면. 쥐고 있을 때만 있다
     saved: Option<CrtcState>,
-    flips: Flips,
     output: Output,
     mount: Mount,
     card: Rc<Card>,
@@ -88,10 +90,11 @@ impl Screen {
             planes: None,
             frames: Vec::with_capacity(MAX_FRAMES),
             shown: None,
+            due: None,
+            leaving: None,
             camera,
             window,
             saved: None,
-            flips: Flips::default(),
             output,
             mount: Mount::detect(),
             card,
@@ -153,7 +156,22 @@ impl Screen {
         Ok(ability)
     }
 
-    /// 그린 것을 내보내고 화면에 나갈 때까지 기다린다. `layer`는 [`Self::try_camera_plane`]이 된 뒤에만 준다.
+    /// 앞 그림이 화면에 나가기를 기다리고 그 앞의 버퍼를 놓는다. 한 장을 그리기 전에 부른다. 20 Hz 로 그리면 이미 나가
+    /// 있어 기다리지 않는다.
+    pub fn settle(&mut self) -> Result<(), Error> {
+        if let Some(due) = self.due.take() {
+            due.wait(&self.card, &self.output)?;
+            if let Some(planes) = &mut self.planes {
+                planes.settle();
+            }
+        }
+        if let Some(old) = self.leaving.take() {
+            self.window.buffers.release(old);
+        }
+        Ok(())
+    }
+
+    /// 그린 것을 내보낸다. 화면에 나가는 것은 다음 [`Self::settle`]이 기다린다. `layer`는 [`Self::try_camera_plane`]이 된 뒤에만 준다.
     /// 카메라 plane 을 쓰다가 `None`을 주면 카메라만 끈다.
     pub fn present(&mut self, layer: Option<&CameraLayer<'_>>) -> Result<Shown, Error> {
         if self.saved.is_none() {
@@ -162,13 +180,12 @@ impl Screen {
         if self.planes.is_none() && layer.is_some() {
             return Err(Error::new("카메라 plane 을 시험하지 않았습니다"));
         }
+        self.settle()?;
         let Some(buffer) = self.window.finish()? else { return Ok(Shown::Late) };
         let shown = self.register(buffer).and_then(|fb| self.show(fb, layer));
         match shown {
             Ok(true) => {
-                if let Some(old) = self.shown.replace(buffer) {
-                    self.window.buffers.release(old);
-                }
+                self.leaving = self.shown.replace(buffer);
                 Ok(Shown::Yes)
             }
             Ok(false) => {
@@ -185,13 +202,20 @@ impl Screen {
     /// 켰던 plane 을 끄고 쥐기 전의 그림을 다시 건다. 돌아온 뒤에는 화면을 건드리지 않는다.
     pub fn release(&mut self) -> Result<(), Error> {
         let Some(saved) = self.saved else { return Ok(()) };
+        // 화면이 멈췄어도 되돌려 본다. 앞 버퍼는 되돌린 그림이 나간 뒤에 놓는다.
+        let settled = self.settle();
         // plane 을 끄지 못해도 그림은 되돌린다. 등록을 버리면 커널이 카메라 plane 을 끈다.
         let closed =
             self.planes.take().map_or(Ok(()), |planes| planes.close(Some(saved.fb).filter(|fb| *fb != 0)));
-        if saved.mode.is_none() || saved.fb == 0 || self.flip(saved.fb).is_err() {
+        let returned = |screen: &mut Self| screen.flip(saved.fb).and_then(|()| screen.settle());
+        if settled.is_err() || saved.mode.is_none() || saved.fb == 0 || returned(self).is_err() {
             self.output.restore(&self.card, saved)?;
         }
         self.saved = None;
+        self.due = None;
+        if let Some(old) = self.leaving.take() {
+            self.window.buffers.release(old);
+        }
         if let Some(old) = self.shown.take() {
             self.window.buffers.release(old);
         }
@@ -201,9 +225,8 @@ impl Screen {
     /// 새 그림을 건다. 카메라 plane 이 거절됐으면 거짓.
     fn show(&mut self, fb: u32, layer: Option<&CameraLayer<'_>>) -> Result<bool, Error> {
         if let Some(planes) = &mut self.planes {
-            if planes.commit(fb, layer, self.flips.next()).is_ok() {
-                self.flips.wait(&self.card, &self.output)?;
-                planes.settle();
+            if planes.commit(fb, layer).is_ok() {
+                self.due = Some(Due::after_flip(&self.card, &self.output)?);
                 return Ok(true);
             }
             if let Some(planes) = self.planes.take() {
@@ -220,8 +243,9 @@ impl Screen {
     }
 
     fn flip(&mut self, fb: u32) -> Result<(), Error> {
-        page_flip(&self.card, &self.output, fb, self.flips.next())?;
-        self.flips.wait(&self.card, &self.output)
+        page_flip(&self.card, &self.output, fb)?;
+        self.due = Some(Due::after_flip(&self.card, &self.output)?);
+        Ok(())
     }
 
     /// 버퍼의 프레임버퍼 번호. 처음 보는 버퍼면 등록한다.
