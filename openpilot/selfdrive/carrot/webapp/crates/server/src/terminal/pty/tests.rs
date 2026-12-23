@@ -7,8 +7,8 @@ fn fixture(source: &str) -> Pty {
 }
 
 async fn expect(pty: &Pty, suffix: &[u8]) {
+    let mut data = Vec::new();
     timeout(Duration::from_secs(3), async {
-        let mut data = Vec::new();
         let mut buf = [0; 128];
         while !data.ends_with(suffix) {
             let n = pty.read(&mut buf).await.unwrap();
@@ -21,7 +21,7 @@ async fn expect(pty: &Pty, suffix: &[u8]) {
         }
     })
     .await
-    .unwrap();
+    .unwrap_or_else(|_| panic!("PTY timed out waiting for {suffix:?}, received {data:?}"));
 }
 
 #[tokio::test]
@@ -31,8 +31,13 @@ async fn controlling_tty_resizes_interrupts_and_drains_after_exit() {
 import os, signal
 assert os.tcgetpgrp(0) == os.getpid()
 assert os.get_terminal_size() == (90, 24)
-signal.signal(signal.SIGINT, lambda *_: print("interrupted"))
+# Queue Ctrl+C even if it arrives between ready and sigwait. Do not run
+# a Python signal handler concurrently with the blocking input below.
+interrupt = {signal.SIGINT}
+signal.pthread_sigmask(signal.SIG_BLOCK, interrupt)
 print("ready")
+assert signal.sigwait(interrupt) == signal.SIGINT
+print("interrupted")
 assert input() == "resize"
 assert os.get_terminal_size() == (112, 36)
 os.write(1, b"\xffdone")
