@@ -130,6 +130,7 @@ impl CarrotPlanner {
     ) -> bool {
         self.signal_observation_color = 0;
         self.signal_observed = false;
+        self.camera_looks = false;
         self.signal_green_active = false;
         let Some(s) = signals else {
             self.start_decision = None;
@@ -184,10 +185,19 @@ impl CarrotPlanner {
             departure: self.traffic_state == TrafficState::Green
                 || input.traffic_lead()
                 || !self.stopping(),
+            lead: input.traffic_lead() && input.radar.lead_one.d_rel < 15.,
+            model_green: self.traffic_state == TrafficState::Green,
         };
         let color = start::observed_color(&request);
         self.signal_observed = color.is_some();
         self.signal_observation_color = color.unwrap_or(0);
+        let seen = start::camera_color(context.now, s.observation.as_ref());
+        self.camera_looks = seen.is_some();
+        if seen == Some(1) {
+            self.frames_since_camera_red = 0;
+        } else {
+            self.frames_since_camera_red = self.frames_since_camera_red.saturating_add(1);
+        }
         let mut decision = self.start_guard.update_vehicle(
             &request,
             context.selfdrive_enabled
@@ -233,6 +243,11 @@ impl CarrotPlanner {
         }
         if decision.warn {
             self.insert_signal_event(EventName::AudioRefuse);
+        }
+        if decision.arrow_began {
+            // Say it once: the start that may follow at once has the same sound.
+            self.insert_signal_event(EventName::TrafficSignGreen);
+            self.last_event_time = context.now;
         }
         // The inactive handover plan and its MPC input must agree about
         // ownership. The accelerator remains under the driver's control.

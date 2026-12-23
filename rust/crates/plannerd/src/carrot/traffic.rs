@@ -9,6 +9,11 @@ use openpilot_control_policy::math::{interp, maximum, minimum};
 /// dropped the stop and the car accelerated toward the light until the driver
 /// braked (route 00000cb1, three times). A real green still releases, 1 s later.
 pub(super) const GREEN_RELEASE_FRAMES: u64 = 20;
+/// The driving model plans a stop if its end speed is under 3 m/s or this share of the
+/// present speed. carrot's 0.7 also takes a hump, a bend or far tail lamps for a red.
+const PLANNED_STOP: f64 = 0.6;
+/// Frames (20 Hz) for which a red seen by the camera lets 0.7 count.
+const CAMERA_RED_FRAMES: u64 = 20;
 
 impl CarrotPlanner {
     pub(super) fn check_stopping(
@@ -55,6 +60,9 @@ impl CarrotPlanner {
                 && (model_v < 3. || model_v < first_v * 0.7)
                 && y.abs() < 5.
                 && !(cruise != 0. && self.x_state == XState::E2eCruise && input.car.a_ego < -1.)
+                && (self.stopping()
+                    || !self
+                        .doubtful_red(input.car, model_v < 3. || model_v < first_v * PLANNED_STOP))
         } else {
             false
         };
@@ -77,6 +85,22 @@ impl CarrotPlanner {
             TrafficState::Off
         };
         Ok(())
+    }
+
+    /// The model slows down, but not for a light: the camera looks and sees no red, and
+    /// either the model does not plan to stop or the road is one without lights (a turn
+    /// signal says that it ends at one). Only for the entry into a stop.
+    ///
+    /// 64 stops in 8 h with the cruise on (12-16..12-23). In 32 of them, checked by eye on
+    /// video, 12 had no red: greens, humps, alleys. This rule drops 5 of the 12 and begins
+    /// none of the 19 real ones more than 0.3 s later. A share of 0.45 drops 7, but misses
+    /// a light that had just turned yellow.
+    fn doubtful_red(&self, car: &crate::car_state::CarState, planned: bool) -> bool {
+        self.camera_looks
+            && self.frames_since_camera_red > CAMERA_RED_FRAMES
+            && car.v_ego >= 2.5
+            && !(self.paddle.stop || self.paddle.hint || self.paddle.moving_lead)
+            && (!planned || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
     }
 
     pub(super) fn transition(
@@ -123,7 +147,8 @@ impl CarrotPlanner {
                     } else if self.stopping_count == 0
                         && self.traffic_state == TrafficState::Green
                         && !self.carrot_stay_stop
-                        && !car.left_blinker
+                        && (!car.left_blinker
+                            || self.start_decision.as_ref().is_some_and(|d| d.left_arrow))
                         && self.config.traffic_light_mode != 1
                     {
                         self.x_state = XState::E2eCruise;

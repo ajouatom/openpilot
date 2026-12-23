@@ -105,6 +105,9 @@ pub struct CarrotPlanner {
     stop_sign_count: u64,
     /// Camera frames since the model last read a red stop (u64::MAX: none yet).
     frames_since_red: u64,
+    /// The camera helper looks now, also while the driver's gas suspends control.
+    camera_looks: bool,
+    frames_since_camera_red: u64,
     pub comfort_brake: f64,
     pub soft_hold_active: i32,
     pub lane_change_active: bool,
@@ -182,6 +185,8 @@ impl CarrotPlanner {
             start_sign_count: 0,
             stop_sign_count: 0,
             frames_since_red: u64::MAX,
+            camera_looks: false,
+            frames_since_camera_red: u64::MAX,
             comfort_brake: 2.4,
             soft_hold_active: 0,
             lane_change_active: false,
@@ -498,6 +503,62 @@ mod stop_release_tests {
             &mut || 100.,
             &mut || 100.,
         )?;
+        Ok(())
+    }
+
+    /// Places of 12-22 and 12-23, by the model's end speed when carrot saw a red.
+    #[test]
+    fn a_model_that_only_slows_down_begins_no_stop_unless_the_camera_sees_red() -> Result<(), Error>
+    {
+        // (speed, end speed) in m/s: a green with a hump, a green, a real red.
+        let (hump, green, red) = ([11.2, 7.4], [16.2, 9.8], [15.4, 7.3]);
+        let look = |at: [f64; 2], change: &dyn Fn(&mut CarrotPlanner, &mut CarState)| {
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            planner.camera_looks = true;
+            planner.x_state = XState::E2eCruise;
+            let mut model = Model::default();
+            model.position.x = vec![90.; 33];
+            model.position.y = vec![0.; 33];
+            model.velocity.x = at.to_vec();
+            let mut car = CarState {
+                v_ego: at[0],
+                ..CarState::default()
+            };
+            change(&mut planner, &mut car);
+            planner.model_updated = true;
+            let radar = Radar::default();
+            for _ in 0..10 {
+                planner.check_stopping(&observation(&car, &model, &radar), 20., false)?;
+            }
+            Ok::<_, Error>(planner.traffic_state == TrafficState::Red)
+        };
+        let nothing = |_: &mut CarrotPlanner, _: &mut CarState| {};
+        assert!(!look(hump, &nothing)?);
+        assert!(!look(green, &nothing)?);
+        assert!(look(red, &nothing)?);
+        for at in [hump, green] {
+            // The camera sees a red, saw one within the last second, or does not look.
+            assert!(look(at, &|p, _| p.frames_since_camera_red = 20)?);
+            assert!(!look(at, &|p, _| p.frames_since_camera_red = 21)?);
+            assert!(look(at, &|p, _| p.camera_looks = false)?);
+            // A stop that has begun, and the driver's paddle, keep carrot's 0.7.
+            assert!(look(at, &|p, _| p.x_state = XState::E2eStop)?);
+            assert!(look(at, &|p, _| p.paddle.stop = true)?);
+        }
+        // An alley: the model wants to stop at 23 km/h, the road has no limit.
+        let alley = [6.2, 2.5];
+        assert!(look(alley, &nothing)?);
+        assert!(!look(alley, &|_, c| c.navi_without_limit = true)?);
+        assert!(look(alley, &|_, c| {
+            c.navi_without_limit = true;
+            c.left_blinker = true;
+        })?);
+        assert!(look(alley, &|p, c| {
+            c.navi_without_limit = true;
+            p.frames_since_camera_red = 0;
+        })?);
+        // Rolling at walking pace everything counts, as before.
+        assert!(look([2.4, 1.6], &|_, c| c.navi_without_limit = true)?);
         Ok(())
     }
 

@@ -24,6 +24,9 @@ pub struct CarState {
     pub use_lane_line_speed: f64,
     pub v_cruise: f64,
     pub v_cruise_cluster: f64,
+    /// The stock navigation knows this road but no speed limit for it: alleys,
+    /// housing estates. Few of them have a traffic light.
+    pub navi_without_limit: bool,
     /// card still owns a paddle stop (slowing, or handed to a light).
     pub paddle_stop_active: bool,
 }

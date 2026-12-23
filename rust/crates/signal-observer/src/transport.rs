@@ -74,7 +74,11 @@ pub fn start(record: &Value) -> Result<Value, Error> {
         if t.get("age").and_then(Value::as_f64) != Some(0.) {
             raw = "unknown";
         }
-        out.push(json!({"box":field(t,"box")?,"raw":raw,"id":t.get("id"),"seen_red":t.get("seen_red").and_then(Value::as_bool).unwrap_or(false)&&!neural}));
+        let mut lamp = json!({"box":field(t,"box")?,"raw":raw,"id":t.get("id"),"seen_red":t.get("seen_red").and_then(Value::as_bool).unwrap_or(false)&&!neural});
+        if t["evidence"]["left_arrow"] == true && t.get("age").and_then(Value::as_f64) == Some(0.) {
+            lamp["arrow"] = true.into();
+        }
+        out.push(lamp);
     }
     header(record, out)
 }

@@ -2,7 +2,7 @@
 mod road_pixels;
 use crate::{
     detector::{detect_with_buffers, gray_view, roi, DayBuffers, Detection},
-    pixels::{illuminated_green, lamp_evidence_with, red_beside, Rgb},
+    pixels::{arrow_beside, deep_red, illuminated_green, lamp_evidence_with, red_beside, Rgb},
 };
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::tracker::{overlap, Frame, Tracker};
@@ -28,16 +28,24 @@ pub struct Process {
 /// reflections do not: in 89 labelled segments (12-20..12-22) 149 of 158 false
 /// red/green episodes began lower than this and none of 46 real ones.
 const MIN_SIN_ELEVATION: f64 = 0.008727;
+/// A red signal hangs high for its size, a car's red lights and most signs do not:
+/// degrees above the horizon per pixel of the box height. On 25 city drives
+/// (12-14..12-22) 53 of 152 wrong reds at standstill had less and none of 471
+/// signals (the lowest 0.21). On 90 approaches to a red two first saw it later,
+/// 129 and 95 m before the line; at 0.20 a dip in the road would cost 87 m of sight.
+const MIN_RED_DEG_PER_PX: f64 = 0.16;
 /// `down`: the calibrated road's vertical in camera axes (x forward, y right,
 /// z down). Calibration is the camera's mounting angle, so a grade is not in it.
-fn below_horizon(down: [f64; 3], b: [i32; 4]) -> bool {
+fn below_horizon(down: [f64; 3], b: [i32; 4], red: bool) -> bool {
     let ray = [
         1.,
         (f64::from(b[0] + b[2]) / 2. - 672.) / 1141.5,
         (f64::from(b[1] + b[3]) / 2. - 380.) / 1141.5,
     ];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    -dot(down, ray) < MIN_SIN_ELEVATION * dot(ray, ray).sqrt()
+    let for_size = (MIN_RED_DEG_PER_PX * f64::from(b[3] - b[1])).to_radians();
+    let least = if red { for_size.sin() } else { 0. }.max(MIN_SIN_ELEVATION);
+    -dot(down, ray) < least * dot(ray, ray).sqrt()
 }
 fn padding(w: i32, h: i32) -> (i32, i32) {
     (6.max(h / 2), 10.max(w / 5))
@@ -262,9 +270,13 @@ impl Process {
         // image template carries it on. Its box stays, only without a colour.
         if let Some(down) = horizon {
             for d in &mut detections {
-                if d.evidence.raw != "unknown" && below_horizon(down, d.bounds) {
+                let raw = d.evidence.raw;
+                if raw != "unknown" && below_horizon(down, d.bounds, raw == "red") {
                     d.evidence.raw = "unknown";
                     d.horizon_rejected = Some(true);
+                } else if raw == "red" && !deep_red(rgb, d.bounds) {
+                    d.evidence.raw = "unknown";
+                    d.dull_rejected = Some(true);
                 } else if d.evidence.raw == "green" && red_beside(rgb, d.bounds) {
                     // A red with the left arrow was read green for 6.7 of
                     // 7.5 s at a stop line (12-14 route 3d, segments 52-53).
@@ -272,6 +284,13 @@ impl Process {
                     // such a green could release one. The lit lamp is red.
                     d.evidence.raw = "red";
                     d.green_rejected = Some("red_beside");
+                }
+                // Lit for the left-turn lane only; the red stays a red.
+                if d.green_rejected == Some("red_beside")
+                    || (d.evidence.raw == "red" || d.source == "causal_template")
+                        && arrow_beside(rgb, d.bounds, d.evidence.raw == "red")
+                {
+                    d.left_arrow = Some(true);
                 }
             }
         }
@@ -417,12 +436,18 @@ mod tests {
     fn half_a_degree_is_measured_from_the_calibrated_horizon() {
         let at = |x: i32, y: i32| [x - 20, y - 10, x + 20, y + 10];
         // tan(0.5 deg) * 1141.5 = 9.96 px above the principal point.
-        assert!(!below_horizon([0., 0., 1.], at(672, 370)));
-        assert!(below_horizon([0., 0., 1.], at(672, 371)));
+        assert!(!below_horizon([0., 0., 1.], at(672, 370), false));
+        assert!(below_horizon([0., 0., 1.], at(672, 371), false));
         // Camera 1 deg nose down: the horizon is 19.9 px higher in the image.
         let a = 1_f64.to_radians();
         let down = [a.sin(), 0., a.cos()];
-        assert!(!below_horizon(down, at(672, 350)));
-        assert!(below_horizon(down, at(672, 351)));
+        assert!(!below_horizon(down, at(672, 350), false));
+        assert!(below_horizon(down, at(672, 351), false));
+        // A red of 20 px needs 3.2 deg, 63.8 px; one of 6 px a small angle, 19.1 px.
+        assert!(!below_horizon([0., 0., 1.], at(672, 316), true));
+        assert!(below_horizon([0., 0., 1.], at(672, 317), true));
+        let far = |y: i32| [669, y - 3, 675, y + 3];
+        assert!(!below_horizon([0., 0., 1.], far(360), true));
+        assert!(below_horizon([0., 0., 1.], far(361), true));
     }
 }

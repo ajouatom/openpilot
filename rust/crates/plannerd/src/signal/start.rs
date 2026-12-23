@@ -12,6 +12,17 @@ struct Track {
     id: Option<i64>,
     #[serde(default)]
     seen_red: bool,
+    /// The left arrow is lit beside this red.
+    #[serde(default)]
+    arrow: bool,
+}
+/// A lamp the standing car has in view, and for how long.
+#[derive(Clone, Debug)]
+struct Lamp {
+    bounds: [f64; 4],
+    lit: f64,
+    last: f64,
+    count: u64,
 }
 #[derive(Clone, Debug)]
 struct Anchor {
@@ -29,6 +40,12 @@ pub struct Decision {
     pub released: bool,
     pub reason: String,
     pub green_confirmed: bool,
+    /// The left arrow beside the red is lit and this car stands in its lane.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub left_arrow: bool,
+    /// `left_arrow` came on with this decision.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub arrow_began: bool,
     /// A single driver request is not evidence that the light turned green.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub driver_start: bool,
@@ -52,7 +69,19 @@ pub struct Guard {
     cooldown: f64,
     last_override: Option<f64>,
     unrecognized_since: Option<f64>,
+    /// Since when the car has been standing.
+    still_since: Option<f64>,
+    /// Standing with no car ahead: a green now is not for this lane.
+    waiting: bool,
+    /// Greens it waited through.
+    greens: Vec<Lamp>,
+    arrow: Option<Lamp>,
+    /// The model has wanted to go since the arrow is lit; its wish comes and goes.
+    arrow_wish: bool,
+    arrow_ours: bool,
 }
+/// A lamp may be missed in between: a red tracked by its image alone has no arrow.
+const LAMP_GAP: f64 = 0.5;
 /// A stopped-car veto owns only the stop/creep phase, up to 5 km/h.
 pub fn departed_signal_stop(speed: f64) -> bool {
     speed.is_finite() && speed.abs() > 5. / 3.6
@@ -78,6 +107,12 @@ impl Default for Guard {
             cooldown: f64::NEG_INFINITY,
             last_override: None,
             unrecognized_since: None,
+            still_since: None,
+            waiting: false,
+            greens: Vec::new(),
+            arrow: None,
+            arrow_wish: false,
+            arrow_ours: false,
         }
     }
 }
@@ -101,6 +136,36 @@ fn intersection(a: [f64; 4], b: [f64; 4]) -> f64 {
 fn matches(a: [f64; 4], b: [f64; 4]) -> bool {
     let i = intersection(a, b);
     i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i) >= 0.6
+}
+/// The same signal head, whichever of its lamps is lit: a box covers the head.
+fn same_head(a: [f64; 4], b: [f64; 4]) -> bool {
+    let near = |i: usize| {
+        let size = (a[i + 2] - a[i]).max(b[i + 2] - b[i]);
+        ((a[i] + a[i + 2] - b[i] - b[i + 2]) / 2.).abs() <= 0.6 * size
+    };
+    near(0) && near(1)
+}
+impl Lamp {
+    fn see(&mut self, bounds: [f64; 4], ts: f64) {
+        let gap = ts - self.last;
+        if gap > LAMP_GAP {
+            self.lit = 0.;
+            self.count = 0;
+        } else {
+            self.lit += gap;
+        }
+        self.bounds = bounds;
+        self.last = ts;
+        self.count += 1;
+    }
+    fn new(bounds: [f64; 4], ts: f64) -> Self {
+        Self {
+            bounds,
+            lit: 0.,
+            last: ts,
+            count: 1,
+        }
+    }
 }
 fn anchor_matches(b: [f64; 4], id: Option<i64>, t: &Track) -> bool {
     if matches(b, t.bounds) {
@@ -145,6 +210,49 @@ impl Guard {
             a.pending.clear();
             a.count = 0;
         }
+    }
+    fn note_lamps(&mut self, tracks: &[Track], ts: f64) {
+        if let Some(t) = tracks.iter().find(|t| t.arrow) {
+            match &mut self.arrow {
+                Some(lamp) => lamp.see(t.bounds, ts),
+                None => self.arrow = Some(Lamp::new(t.bounds, ts)),
+            }
+        } else if self.arrow.as_ref().is_some_and(|a| ts - a.last > LAMP_GAP) {
+            self.arrow = None;
+        }
+        if !self.waiting {
+            return;
+        }
+        for t in tracks.iter().filter(|t| t.raw == "green") {
+            // Once waited through, a green stays so for this stop.
+            let known = self
+                .greens
+                .iter()
+                .position(|g| same_head(g.bounds, t.bounds));
+            match known {
+                Some(i) if self.greens[i].lit < 2. => self.greens[i].see(t.bounds, ts),
+                None if self.greens.len() < 8 => self.greens.push(Lamp::new(t.bounds, ts)),
+                _ => {}
+            }
+        }
+    }
+    /// The left arrow has been lit for 0.7 s, as long as a green needs, and this car
+    /// is there to turn left, which no turn signal has to say: it stood through a
+    /// green of the same head, or the driving model, which sees the lane, wants to go.
+    /// In other lanes the model did not in 100 s of such arrows (12-21..12-23).
+    fn left_arrow(&mut self, model_green: bool) -> bool {
+        self.arrow_wish = self.arrow.is_some() && (self.arrow_wish || model_green);
+        self.arrow.as_ref().is_some_and(|a| {
+            a.count >= 4
+                && a.lit >= 0.7 - 1e-9
+                && self.timestamp - a.last <= LAMP_GAP
+                && (self.arrow_ours
+                    || self.arrow_wish
+                    || self
+                        .greens
+                        .iter()
+                        .any(|g| g.lit >= 2. && same_head(g.bounds, a.bounds)))
+        })
     }
     fn group(&mut self, tracks: &[Track], ts: f64, gap: f64) -> Option<&'static str> {
         let reds: Vec<_> = tracks.iter().filter(|t| t.raw == "red").collect();
@@ -310,8 +418,10 @@ impl Guard {
                     .get("seen_red")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                arrow: value.get("arrow").and_then(Value::as_bool) == Some(true),
             });
         }
+        self.note_lamps(&tracks, ts);
         // Empty tracks are a valid observation. Invalid boxes are not.
         if unrecognized {
             self.unrecognized_since = if gap <= OBSERVATION_MAX_AGE {
@@ -513,7 +623,28 @@ impl Guard {
             self.reset();
             return decision(false, "moving_no_entry");
         }
+        let still = speed.abs() <= 0.3;
+        self.still_since = still.then(|| self.still_since.unwrap_or(now));
+        self.waiting = still && !input.lead;
         let evidence = self.observe(now, input.observation.as_ref());
+        // While the car rolls to its stop the model still goes along with it, in any lane
+        // (12-22 23:21, route 6e segment 7).
+        let settled = self.still_since.is_some_and(|since| now - since >= 2.);
+        if self.left_arrow(input.model_green && settled) {
+            // The red beside it is for the other lanes. Whether to go is left to the
+            // model and the driver; without the arrow the red counts again.
+            self.hold = false;
+            self.warned = false;
+            self.release_authorized = false;
+            self.green_evidence = false;
+            return Decision {
+                left_arrow: true,
+                arrow_began: !std::mem::replace(&mut self.arrow_ours, true),
+                reason: "left_arrow".into(),
+                ..Decision::default()
+            };
+        }
+        self.arrow_ours = false;
         let tap = input.standstill_tap_time;
         if self.hold
             && tap > 0.
@@ -548,7 +679,8 @@ impl Guard {
             self.warned = false;
             self.release_authorized = true;
         }
-        let warn = self.hold && departure && !self.warned;
+        // Not while an arrow is lit: it may be ours in a moment.
+        let warn = self.hold && departure && !self.warned && self.arrow.is_none();
         self.warned |= warn;
         Decision {
             hold: self.hold,
@@ -560,6 +692,7 @@ impl Guard {
                 && self.green_evidence
                 && !self.hold
                 && (0. ..=OBSERVATION_MAX_AGE).contains(&(now - self.timestamp)),
+            ..Decision::default()
         }
     }
 }
@@ -575,17 +708,28 @@ pub struct Input {
     pub departure: bool,
     #[serde(default)]
     pub standstill_tap_time: f64,
+    /// A car close ahead: then a standstill at a green says nothing about the lane.
+    #[serde(default)]
+    pub lead: bool,
+    /// The driving model wants to go.
+    #[serde(default)]
+    pub model_green: bool,
 }
 /// Colors in the current camera observation (bit 0 red, bit 1 green), or `None`
 /// without one: detector off, stale, or malformed. `Some(0)` is a camera that
 /// looks now and sees neither color.
 pub fn observed_color(input: &Input) -> Option<u8> {
-    if !(input.enabled && input.valid && input.drive && input.now.is_finite()) {
+    if !(input.enabled && input.valid && input.drive) {
         return None;
     }
-    let value = input.observation.as_ref()?;
+    camera_color(input.now, input.observation.as_ref())
+}
+/// The same whatever the state of control: the camera looks on while the driver's gas
+/// suspends it, and what it saw counts at once when the foot lifts.
+pub fn camera_color(now: f64, observation: Option<&Value>) -> Option<u8> {
+    let value = observation?;
     let ts = value.get("timestamp").and_then(super::transport::numeric)?;
-    if !ts.is_finite() || !(0. ..=OBSERVATION_MAX_AGE).contains(&(input.now - ts)) {
+    if !(now.is_finite() && ts.is_finite()) || !(0. ..=OBSERVATION_MAX_AGE).contains(&(now - ts)) {
         return None;
     }
     let tracks = value.get("tracks").and_then(Value::as_array)?;
@@ -620,6 +764,8 @@ mod pedal_tests {
             gas,
             departure: true,
             standstill_tap_time: 0.,
+            lead: false,
+            model_green: false,
             observation: Some(serde_json::json!({
                 "timestamp": now, "frame_id": (now * 1000.) as i64, "session": "road",
                 "tracks": [{"box":[640,250,680,270],"raw":color}]
@@ -709,5 +855,156 @@ mod pedal_tests {
                     .hold
             );
         }
+    }
+}
+
+/// The stop of 12-22 22:43 (route 6c segment 12) and what must stay a red.
+#[cfg(test)]
+mod left_arrow_tests {
+    use super::*;
+    const RED: [f64; 4] = [773., 217., 813., 237.];
+    const GREEN: [f64; 4] = [783., 218., 815., 234.];
+    /// The next junction's head, seen over the same road.
+    const FAR: [f64; 4] = [680., 297., 696., 313.];
+
+    #[derive(Default)]
+    struct Stop {
+        guard: Guard,
+        frame: i32,
+        lead: bool,
+        model_green: bool,
+        speed: f64,
+    }
+    impl Stop {
+        /// One lamp in every camera frame (10 Hz) of `seconds`; "arrow" is a red with one.
+        fn see(&mut self, seconds: f64, lamp: &str, bounds: [f64; 4]) -> Vec<Decision> {
+            (0..(seconds * 10.) as i32)
+                .map(|i| {
+                    self.frame += 1;
+                    let now = 100. + f64::from(self.frame) / 10.;
+                    // "flicker": every other frame follows the red by its image only
+                    let arrow = lamp == "arrow" || lamp == "flicker" && i % 2 == 0;
+                    let raw = match lamp {
+                        "flicker" if !arrow => "unknown",
+                        "arrow" | "flicker" => "red",
+                        other => other,
+                    };
+                    self.guard.update(&Input {
+                        now,
+                        observation: Some(
+                            serde_json::json!({"timestamp": now, "frame_id": self.frame,
+                            "session": "camera", "tracks": [{"box": bounds, "raw": raw, "id": 7,
+                            "seen_red": raw == "red", "arrow": arrow}]}),
+                        ),
+                        enabled: true,
+                        valid: true,
+                        drive: true,
+                        gas: false,
+                        speed: self.speed,
+                        departure: self.model_green,
+                        standstill_tap_time: 0.,
+                        lead: self.lead,
+                        model_green: self.model_green,
+                    })
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_car_that_waited_through_the_green_is_told_of_its_arrow() {
+        for lamp in ["arrow", "flicker"] {
+            let mut stop = Stop::default();
+            assert!(stop.see(8., "green", GREEN).iter().all(|d| !d.hold));
+            assert!(stop.see(2., "unknown", GREEN).iter().all(|d| !d.hold));
+            let out = stop.see(5., lamp, RED);
+            // Red until the arrow is sure, then no hold and no refusal, and one sound.
+            let first = out.iter().position(|d| d.left_arrow).unwrap();
+            assert!((7..=9).contains(&first), "{lamp}: {first}");
+            // A red in every other frame is too little for the hold, not for the arrow.
+            assert_eq!(out[..first].iter().any(|d| d.hold), lamp == "arrow");
+            assert!(out[first..]
+                .iter()
+                .all(|d| d.left_arrow && !d.hold && !d.warn));
+            assert!(out.iter().all(|d| !d.released && !d.green_confirmed));
+            assert_eq!(out.iter().filter(|d| d.arrow_began).count(), 1);
+            // The arrow goes out: the red holds again.
+            let out = stop.see(3., "red", RED);
+            assert!(out[9..].iter().all(|d| d.hold && !d.left_arrow));
+        }
+    }
+
+    #[test]
+    fn the_model_may_want_to_go_with_the_arrow() {
+        // 12-22 23:23 (route 6e segment 9): red all the time, no green before
+        let mut stop = Stop::default();
+        assert!(stop.see(5., "red", RED).last().unwrap().hold);
+        // The wish came with the arrow, for a moment, and was refused with a sound then.
+        stop.model_green = true;
+        let mut out = stop.see(0.2, "arrow", RED);
+        stop.model_green = false;
+        out.extend(stop.see(3., "arrow", RED));
+        let first = out.iter().position(|d| d.left_arrow).unwrap();
+        assert!((7..=9).contains(&first), "{first}");
+        assert!(out[first..].iter().all(|d| d.left_arrow && !d.hold));
+        assert!(out.iter().all(|d| !d.warn));
+        // It does not count for the next arrow.
+        stop.see(3., "red", RED);
+        assert!(stop.see(3., "arrow", RED).iter().all(|d| !d.left_arrow));
+        // A model that wants to go on a plain red is still refused.
+        let mut stop = Stop::default();
+        stop.see(2., "red", RED);
+        stop.model_green = true;
+        let out = stop.see(3., "red", RED);
+        assert!(out.iter().all(|d| d.hold && !d.left_arrow));
+        assert!(out.iter().any(|d| d.warn));
+    }
+
+    #[test]
+    fn an_arrow_for_other_lanes_stays_a_red() {
+        let holds = |stop: &mut Stop| {
+            let out = stop.see(10., "arrow", RED);
+            assert!(out.iter().all(|d| !d.left_arrow && !d.arrow_began));
+            out[3..].iter().all(|d| d.hold)
+        };
+        // Stopped at the red: nothing says that this is the left-turn lane.
+        let mut stop = Stop::default();
+        stop.see(20., "red", RED);
+        assert!(holds(&mut stop));
+        // A green that lit for too short a time, or while a car stood ahead.
+        let mut stop = Stop::default();
+        stop.see(1.5, "green", GREEN);
+        assert!(holds(&mut stop));
+        let mut stop = Stop {
+            lead: true,
+            ..Stop::default()
+        };
+        stop.see(10., "green", GREEN);
+        stop.lead = false;
+        assert!(holds(&mut stop));
+        // The green of the next junction.
+        let mut stop = Stop::default();
+        stop.see(10., "green", FAR);
+        assert!(holds(&mut stop));
+        // The model wants to go on until just after the car came to its stop.
+        let mut stop = Stop::default();
+        (stop.speed, stop.model_green) = (0.8, true);
+        stop.see(3., "arrow", RED);
+        stop.speed = 0.2;
+        stop.see(0.4, "arrow", RED);
+        (stop.speed, stop.model_green) = (0., false);
+        assert!(holds(&mut stop));
+        // A green passed on the way here.
+        let mut stop = Stop {
+            speed: 10.,
+            ..Stop::default()
+        };
+        stop.see(10., "green", GREEN);
+        stop.speed = 0.;
+        assert!(holds(&mut stop));
+        // An arrow of half a second: a red just turning green.
+        let mut stop = Stop::default();
+        stop.see(8., "green", GREEN);
+        assert!(stop.see(0.5, "arrow", RED).iter().all(|d| !d.left_arrow));
     }
 }

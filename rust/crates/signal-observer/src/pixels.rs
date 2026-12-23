@@ -234,17 +234,99 @@ pub fn red_beside(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4]) -> bool {
         (x1 + (x2 - x1) * 35 / 100).min(rgb.width as i32),
         y2.min(rgb.height as i32),
     ];
-    rgb.crop(left).is_some_and(|patch| {
-        let halo = patch
-            .data
-            .chunks_exact(3)
-            .filter(|p| {
-                let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
-                r >= 130 && 5 * g <= 2 * r && 5 * b <= 3 * r
-            })
-            .count();
-        halo as i32 * 4 >= h * h
-    })
+    // In the same row: the high brake light of the car ahead shines up from below a far
+    // green lamp and made it a red (12-14 20:40, route 3f segment 8).
+    let (halo, off) = red_halo(rgb, left);
+    halo * 4 >= h * h && 4 * off.abs() <= halo * h
+}
+
+/// A lit red lamp against the brick, soil and yellow signal housings in sunlight that the
+/// hue test takes for one. In the reddest twentieth of the box's left half red exceeds
+/// both other colours by 60, and by 80 where green exceeds blue: a red LED has none.
+/// In 25 city drives (12-14..12-22) 15 of 22062 pictures of 471 red signals fail, never
+/// three in a row. With MIN_RED_DEG_PER_PX it takes 90 of 152 wrong reds.
+pub fn deep_red(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4]) -> bool {
+    let Some(half) = rgb.crop([x1.max(0), y1.max(0), (x1 + x2) / 2, y2]) else {
+        return false;
+    };
+    let mut pixels: Vec<_> = half
+        .data
+        .chunks_exact(3)
+        .map(|p| {
+            let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
+            (r - g.max(b), b - g)
+        })
+        .collect();
+    let top = (pixels.len() / 20).max(3).min(pixels.len());
+    pixels.sort_unstable_by(|a, b| b.cmp(a));
+    let sum = |f: fn(&(i32, i32)) -> i32| pixels[..top].iter().map(f).sum::<i32>() / top as i32;
+    let (excess, blue) = (sum(|p| p.0), sum(|p| p.1));
+    excess >= 80 || excess >= 60 && blue >= -10
+}
+
+/// Pixels of a lit red lamp's halo (the overexposed lamp itself is white), and how far
+/// they lie under the middle row of `area`, summed.
+fn red_halo(rgb: &Rgb, area: [i32; 4]) -> (i32, i32) {
+    let Some(patch) = rgb.crop(area) else {
+        return (0, 0);
+    };
+    let (width, height) = (patch.width as usize, patch.height as i32);
+    let (mut halo, mut twice) = (0, 0);
+    for (i, p) in patch.data.chunks_exact(3).enumerate() {
+        let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
+        if r >= 130 && 5 * g <= 2 * r && 5 * b <= 3 * r {
+            halo += 1;
+            twice += 2 * (i / width) as i32 + 1 - height;
+        }
+    }
+    (halo, twice / 2)
+}
+
+/// A lit left arrow in the box of a red lamp: the green arrow of a four-lamp head,
+/// about two lamp widths right of the red.
+/// Red lamps at standstill in 114 videos (12-20..12-23) and on the city drives of
+/// 12-14..12-21, day and night, looked at one by one: every arrow has 0.08 or more of
+/// the squared box height, by day as dark as (25, 85, 62). Of the others only LED
+/// signs came near, for moments, and a red that has just turned green.
+/// `red`: lamp_evidence reads the box as red. A box followed only by its image may hold
+/// the green that came after the red (12-23 route 6f segment 36), so there the halo of
+/// the red lamp has to show.
+pub fn arrow_beside(rgb: &Rgb, [x1, y1, x2, y2]: [i32; 4], red: bool) -> bool {
+    let h = y2 - y1;
+    let lamp = [
+        (x1 - h / 2).max(0),
+        y1.max(0),
+        x1 + (x2 - x1) * 42 / 100,
+        y2,
+    ];
+    if !red && red_halo(rgb, lamp).0 * 20 < h * h {
+        return false;
+    }
+    let from = (x1 + (x2 - x1) * 42 / 100).max(0);
+    let to = (x2 + h / 2).min(rgb.width as i32);
+    let Some(patch) = rgb.crop([from, y1.max(0), to, y2.min(rgb.height as i32)]) else {
+        return false;
+    };
+    let (mut n, mut sum, mut left, mut right) = (0, [0; 2], i32::MAX, 0);
+    for (i, p) in patch.data.chunks_exact(3).enumerate() {
+        let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
+        if g >= 60 && g - r >= 25 && 5 * b >= 3 * g && b <= g + 25 {
+            let (x, y) = (
+                (i % patch.width as usize) as i32,
+                (i / patch.width as usize) as i32,
+            );
+            n += 1;
+            sum = [sum[0] + x, sum[1] + y];
+            left = left.min(x);
+            right = right.max(x);
+        }
+    }
+    // twice the distance of the arrow's centre from the box's middle row
+    let off = 2 * (sum[1] + n * y1.max(0)) - n * (y1 + y2 - 1);
+    15 * n >= h * h
+        && 5 * off.abs() <= 2 * n * h
+        && 100 * (right - left + 1) >= 35 * h
+        && sum[0] + n * from <= n * x2
 }
 
 pub fn illuminated_green(rgb: &Rgb, b: [i32; 4]) -> Result<bool, cv::Error> {
@@ -359,5 +441,89 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wall_in_the_sun_is_no_red_lamp() {
+        cv::initialize(1).unwrap();
+        let picture = |data: &[u8], width: u32, height: u32| Rgb {
+            width,
+            height,
+            data: data.to_vec(),
+        };
+        // 12-18 09:07, read as a red for a minute; its box is 3 and 2 px in.
+        let wall = picture(include_bytes!("../fixtures/wall_day_30x16.rgb"), 30, 16);
+        assert_eq!(lamp_evidence(&wall, [3, 2, 27, 14]).unwrap().raw, "red");
+        assert!(!deep_red(&wall, [3, 2, 27, 14]));
+        // 12-15 11:51: a yellow housing, its green lit; read as a red as well.
+        let paint = picture(
+            include_bytes!("../fixtures/yellow_housing_26x14.rgb"),
+            26,
+            14,
+        );
+        assert_eq!(lamp_evidence(&paint, [3, 2, 23, 12]).unwrap().raw, "red");
+        assert!(!deep_red(&paint, [3, 2, 23, 12]));
+        let day = include_bytes!("../fixtures/red_arrow_day_41x18.rgb");
+        assert!(deep_red(&picture(day, 41, 18), [3, 2, 31, 16]));
+        let night = include_bytes!("../fixtures/red_night_66x28.rgb");
+        assert!(deep_red(&picture(night, 66, 28), [3, 2, 51, 26]));
+        assert!(!deep_red(&wall, [40, 2, 60, 14]), "outside the picture");
+    }
+
+    /// Heads cut out of the drives of 12-21 and 12-22, their box 3 and 2 px in.
+    #[test]
+    fn the_left_arrow_is_found_beside_a_red_and_nowhere_else() {
+        let head = |data: &[u8], width: u32, height: u32| Rgb {
+            width,
+            height,
+            data: data.to_vec(),
+        };
+        let night = head(
+            include_bytes!("../fixtures/red_arrow_night_56x24.rgb"),
+            56,
+            24,
+        );
+        let day = head(
+            include_bytes!("../fixtures/red_arrow_day_41x18.rgb"),
+            41,
+            18,
+        );
+        let red = head(include_bytes!("../fixtures/red_night_66x28.rgb"), 66, 28);
+        let sign = head(include_bytes!("../fixtures/led_sign_26x12.rgb"), 26, 12);
+        let night_box = [3, 2, 43, 22];
+        assert!(arrow_beside(&night, night_box, true));
+        assert!(arrow_beside(&day, [3, 2, 31, 16], true));
+        assert!(!arrow_beside(&red, [3, 2, 51, 26], true));
+        assert!(!arrow_beside(&sign, [3, 2, 19, 10], true), "an LED sign");
+        // The arrow in another row, dark, red like the lamp, or outside the picture.
+        assert!(!arrow_beside(&night, [3, 12, 43, 24], true));
+        assert!(!arrow_beside(&night, [90, 2, 130, 22], true));
+        let change = |f: fn([u8; 3]) -> [u8; 3]| {
+            let mut other = Rgb {
+                width: 56,
+                height: 24,
+                data: night.data.clone(),
+            };
+            for p in other.data.chunks_exact_mut(3) {
+                let new = f([p[0], p[1], p[2]]);
+                p.copy_from_slice(&new);
+            }
+            other
+        };
+        let dark = change(|[r, g, b]| [r, g / 4, b / 4]);
+        assert!(!arrow_beside(&dark, night_box, true));
+        assert!(!arrow_beside(
+            &change(|[r, g, b]| [g, r, b]),
+            night_box,
+            true
+        ));
+        // Followed by its image only: the red lamp has to be lit as well.
+        assert!(arrow_beside(&night, night_box, false));
+        let mut green = change(|p| p);
+        for row in green.data.chunks_exact_mut(3 * 56) {
+            row[..3 * 20].fill(15);
+        }
+        assert!(arrow_beside(&green, night_box, true));
+        assert!(!arrow_beside(&green, night_box, false));
     }
 }
