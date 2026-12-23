@@ -1,4 +1,4 @@
-import type { Locale } from '@/shared/lib/shell-copy';
+import type { Locale } from '../../shared/lib/shell-copy/index.ts';
 
 const ko = {
   title: '복구', address: '복구 주소', open: '복구 열기', newTab: '새 탭에서 열림',
