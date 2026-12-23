@@ -33,3 +33,11 @@ test('L03 rejects stale offsets, invalid routes, stalled pages and aborted colle
   controller.abort();
   await assert.rejects(list([segment(0), segment(1)]), { name: 'AbortError' });
 });
+
+test('L01 playback refuses a new revision or length before the first playlist page', async () => {
+  const signal = new AbortController().signal;
+  const opened = { revision: 'one', total: 2, items: [segment(0)] };
+  const changed = { revision: 'two', total: 2, items: [segment(0), segment(1)] };
+  await assert.rejects(wholeRoute(route, signal, async () => changed, opened));
+  await assert.rejects(wholeRoute(route, signal, async () => ({ ...opened, total: 1 }), opened));
+});

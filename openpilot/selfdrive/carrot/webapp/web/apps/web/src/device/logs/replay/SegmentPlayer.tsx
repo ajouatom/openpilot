@@ -1,14 +1,18 @@
-import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import type { PreferencesSource } from '@carrot/device-entry';
 import type { DashcamSegment, DashcamSources } from '@carrot/protocol';
 import { uploadLabels } from '../upload/labels';
 import { downloadLabels } from '../download/labels';
-import { ActionMenu, Button, Dialog, IconButton, IconCollapse, IconDownload, IconExpand, MediaControls, Spinner } from '@carrot/ui';
 import {
-  createPlaybackRate, createPlaybackVisibility, formatLocalDateTime, formatScreenDuration, replayClock,
+  ActionMenu, Button, Dialog, IconButton, IconCollapse, IconDownload, IconExpand, IconReset,
+  IconSkipNext, IconSkipPrevious, MediaControls, SelectField, Spinner,
+} from '@carrot/ui';
+import {
+  createPlaybackRate, createPlaybackVisibility, formatClock, formatLocalDateTime, formatScreenDuration, replayClock,
 } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { preferenceLabels } from '../../preferences/labels';
+import type { Playlist } from '../playlist';
 import type { Labels } from '../labels';
 import { AnalysisPanel } from './AnalysisPanel';
 import { RecordedHud } from './RecordedHud';
@@ -31,13 +35,25 @@ function createAnalysis(sources: () => DashcamSources | undefined) {
     }).catch(() => { if (!request.signal.aborted) setError(true); });
     return () => request.abort();
   });
-  return { result, error };
+  return { result, error, reset: () => { setResult(undefined); setError(false); } };
 }
 
 export function SegmentPlayer(props: {
-  item: DashcamSegment; startMs?: number; download?: () => void; upload?: () => void; t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
+  item: DashcamSegment; playlist?: Playlist; startMs?: number; download?: () => void; upload?: () => void;
+  t: Labels; locale: Locale; source: PreferencesSource; close: () => void;
 }) {
-  const request = new AbortController();
+  const queue = props.playlist;
+  const clips = () => queue?.clips() ?? [];
+  const multiple = () => clips().length > 1;
+  const index = createMemo(() => clips().findIndex(clip => clip.segment === props.item.segment));
+  const counter = () => [index() + 1, clips().length].join(' / ');
+  const options = createMemo(() => clips().map((clip, i) => ({
+    value: clip.segment, label: [i + 1, formatClock(clip.start)].filter(Boolean).join(' · '),
+  })));
+  function step(delta: number) {
+    const target = clips()[index() + delta];
+    if (target) queue?.select(target.segment);
+  }
   const [logs, setLogs] = createSignal<DashcamSources>();
   const [ready, setReady] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
@@ -52,14 +68,19 @@ export function SegmentPlayer(props: {
   const rate = createPlaybackRate(value => { video.playbackRate = value; });
   const hud = () => showHud() ?? props.source.data()?.replay_hud_visible ?? false;
   const tab = () => selectedTab() ?? props.source.data()?.replay_insights_tab ?? 'events';
-  const panel = () => analysis() && !expanded();
+  const panel = () => analysis() && !!logs() && !expanded() && !failed();
   const active = createMemo(() => ready() && !failed() && (hud() || panel()) ? logs() : undefined);
-  const { result, error } = createAnalysis(active);
+  const { result, error, reset } = createAnalysis(active);
   const sample = createMemo(() => {
     const samples = result()?.timeline.samples;
     return active() && samples ? sampleAt(samples, position()) : undefined;
   });
   const title = () => props.item.start ? formatLocalDateTime(props.item.start) : props.t.segment(props.item.index + 1);
+  const heading = () => {
+    if (!props.item.start) return title();
+    const [date, clock] = title().split(' ');
+    return <><span class="log-player__date">{date} </span>{clock}</>;
+  };
   const sync = () => setPosition(Math.round(video.currentTime * 1000));
   const seek = (ms: number) => { video.currentTime = Math.max(0, Math.min(ms, duration())) / 1000; };
   let pending: number | undefined;
@@ -80,10 +101,11 @@ export function SegmentPlayer(props: {
     };
   });
 
-  const fail = () => { if (!request.signal.aborted) setFailed(true); };
+  const fail = () => { setFailed(true); setExpanded(false); };
   const play = () => {
+    const segment = props.item.segment;
     void video.play().catch((reason: DOMException) => {
-      if (reason.name !== 'NotAllowedError' && reason.name !== 'AbortError') fail();
+      if (video.isConnected && props.item.segment === segment && reason.name !== 'NotAllowedError' && reason.name !== 'AbortError') fail();
     });
   };
   const toggle = () => video.paused ? play() : video.pause();
@@ -95,13 +117,23 @@ export function SegmentPlayer(props: {
     } else if (resume) play();
   };
   const { quiet, reveal } = createPlaybackVisibility(() => expanded() && playing() && !failed());
-  onCleanup(() => request.abort());
-  onSettled(() => {
-    void getSources(props.item.segment, request.signal).then(sources => {
+  // Retain the dialog, focus and viewing preferences. A new clip owns its media and timeline.
+  createEffect(() => props.item.segment, segment => {
+    const request = new AbortController();
+    setReady(false);
+    setFailed(false);
+    setPlaying(false);
+    setLogs(undefined);
+    setPosition(0);
+    setDuration(0);
+    reset();
+    resume = false;
+    void getSources(segment, request.signal).then(sources => {
       if (request.signal.aborted) return;
       if (sources.files.some(entry => entry.kind === 'rlog' || entry.kind === 'qlog')) setLogs(sources);
       return attachVideo(video, sources, request.signal);
-    }).catch(fail);
+    }).catch(() => { if (!request.signal.aborted) fail(); });
+    return () => request.abort();
   });
   const action = () => playing() ? props.t.pause : props.t.play;
   const second = () => Math.floor(position() / 1000);
@@ -114,13 +146,25 @@ export function SegmentPlayer(props: {
     }] : []),
   ];
   return (
-    <Dialog open wide title={title()} closeLabel={props.t.close} onClose={props.close}
+    <Dialog open wide title={heading()} closeLabel={props.t.close} onClose={props.close}
       class={['device-logs__player', 'log-player', expanded() && 'log-player--expanded',
         panel() && 'log-player--analysis'].filter(Boolean).join(' ')}
       headerActions={
-        <Show when={logs() && !expanded() && !failed()}>
+        <Show when={!expanded() && (multiple() || queue?.failed() || (logs() && !failed()))}>
           <div class="log-player__tools">
-            <ActionMenu class="log-player__menu" label={props.t.menu} menuLabel={props.t.menu} items={menu()} />
+            <Show when={multiple()}>
+              <SelectField class="log-player__segments" label={props.t.choose + ' · ' + counter()}
+                triggerLabel={counter()} value={props.item.segment} options={options()}
+                onChange={id => queue?.select(id)} />
+            </Show>
+            <Show when={queue?.failed()}>
+              <IconButton label={props.t.segmentError + ' ' + props.t.retry} onClick={() => void queue?.retry()}>
+                <IconReset />
+              </IconButton>
+            </Show>
+            <Show when={logs() && !failed()}>
+              <ActionMenu class="log-player__menu" label={props.t.menu} menuLabel={props.t.menu} items={menu()} />
+            </Show>
           </div>
         </Show>
       }>
@@ -131,6 +175,7 @@ export function SegmentPlayer(props: {
             onTimeUpdate={() => { if (pending === undefined) sync(); }} onSeeked={sync}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={sync}
             onLoadedMetadata={() => {
+              video.playbackRate = rate.value();
               if (props.startMs && video.duration > 0) {
                 video.currentTime = Math.min(video.duration, props.startMs / 1000);
               }
@@ -158,6 +203,14 @@ export function SegmentPlayer(props: {
             disabled={!ready()} playing={playing()} currentTime={position() / 1000} duration={duration() / 1000}
             valueText={formatScreenDuration(second()) + ' / ' + formatScreenDuration(duration() / 1000)}
             onTogglePlay={toggle} onSeekingChange={drag} onSeek={seconds => seek(seconds * 1000)}
+            previous={<Show when={multiple()}>
+              <IconButton class="log-player__previous" label={props.t.previous} disabled={index() <= 0}
+                onClick={() => step(-1)}><IconSkipPrevious /></IconButton>
+            </Show>}
+            next={<Show when={multiple()}>
+              <IconButton class="log-player__next" label={props.t.next} disabled={index() >= clips().length - 1}
+                onClick={() => step(1)}><IconSkipNext /></IconButton>
+            </Show>}
             actions={<>
               <Button size="sm" variant="ghost" class="log-player__rate"
                 aria-label={props.t.speed + ' ' + rate.value() + '×'} onClick={rate.cycle}>{rate.value()}×</Button>

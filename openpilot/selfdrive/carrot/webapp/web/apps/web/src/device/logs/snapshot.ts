@@ -45,10 +45,12 @@ export function segmentId(item: DashcamSegment) {
 
 // Fetch independently of the visible list. Selection, scroll position and
 // newest-first sorting must not change which segments contribute to a trip.
-export async function wholeRoute(route: string, signal: AbortSignal, fetchPage = segmentPage) {
+export async function wholeRoute(
+  route: string, signal: AbortSignal, fetchPage = segmentPage, expected?: Page<DashcamSegment>,
+) {
   const limit = 100;
   const unique = new Map<number, DashcamSegment>();
-  let page: Page<DashcamSegment> | undefined;
+  let page = expected;
   let offset = 0;
   do {
     signal.throwIfAborted();

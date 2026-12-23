@@ -6,6 +6,7 @@ import { checkDownloads, checkExcluded, servePreview } from './download-browser.
 import { checkRecordings, recordingFeatures } from './recordings-browser.mjs';
 import { checkUploads } from './upload-browser.mjs';
 import { checkTrip } from './trip-browser.mjs';
+import { checkRecent } from './recent-browser.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
 const routes = Array.from({ length: 150 }, (_, i) => {
@@ -24,12 +25,14 @@ export async function checkDashcam(page, base) {
   const width = page.viewportSize().width;
   const capabilities = base + '/api/v1/capabilities';
   const api = base + '/api/v1/logs/';
+  let mode = 'ready';
   const features = async route => {
     const data = await (await route.fetch()).json();
     data.supported_features = ['capabilities', ...recordingFeatures, 'read_dashcam_routes', 'read_dashcam_segments',
-      'read_dashcam_recent', 'mark_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
+      'read_dashcam_recent', 'dashcam_thumbnail', 'dashcam_preview', 'read_dashcam_sources', 'read_dashcam_file',
       'preview_dashcam_download', 'download_dashcam',
       'preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'];
+    if (mode !== 'read-only') data.supported_features.push('mark_dashcam_recent');
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
@@ -37,7 +40,6 @@ export async function checkDashcam(page, base) {
   const writes = [], pages = [];
   const playback = playbackFixture(page, id(0));
   let recent = { segment: id(2) };
-  let mode = 'ready';
   const respond = route => {
     const req = route.request();
     const { pathname, searchParams } = new URL(req.url());
@@ -111,9 +113,29 @@ export async function checkDashcam(page, base) {
       path: resolve(process.env.CARROT_SCREENSHOTS, 'dashcam-' + width + '.png'), animations: 'disabled',
     });
     await checkDownloads(page, card, check, trip.route);
-    if (width === 320 || width === 1280) await checkTrip(page, api, card, segments);
-    if (width === 320 || width === 844 || width === 1280) await playback.test(tile(0));
+    if (width === 320 || width === 1280) {
+      await checkTrip(page, api, card, segments);
+      assert.deepEqual(writes, [{ segment: id(0) }], 'trip summary playback changed the recent segment');
+    }
+    if (width === 320 || width === 844 || width === 1280) {
+      await checkRecent(page, api, { segments, tile, marked, writes });
+      await playback.test(tile(0));
+    }
     await checkUploads(page, api, card, check, trip.route);
+    if (width === 844) {
+      mode = 'read-only';
+      recent = { segment: id(2) };
+      const before = writes.length;
+      await page.reload();
+      await card.locator('button.logs-card__toggle').click();
+      await card.locator('[data-segment="' + id(2) + '"][data-recent=true]').waitFor();
+      assert.equal(await card.locator('[data-mark]').count(), 0);
+      await tile(0).locator('button.logs-segment-tile__main').click();
+      await page.waitForFunction(() => document.querySelector('dialog.device-logs__player video')?.readyState >= 2);
+      await page.keyboard.press('Escape');
+      await page.locator('dialog.device-logs__player').waitFor({ state: 'detached' });
+      assert.equal(writes.length, before, 'read-only playback must not mark recent');
+    }
     if (width !== 320) return;
 
     const list = card.locator('.logs-segment-list');

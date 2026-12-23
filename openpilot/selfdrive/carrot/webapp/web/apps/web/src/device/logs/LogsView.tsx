@@ -206,8 +206,10 @@ export function LogsView(props: {
     { value: 'screen', label: menus[props.locale].logsFilterScreen },
   ];
   createEffect(screen, selected => {
-    if (selected) recordings.refresh();
-    else if (!catalog.routeTotal()) catalog.refresh();
+    if (selected) {
+      catalog.playback.close();
+      recordings.refresh();
+    } else if (!catalog.routeTotal()) catalog.refresh();
   });
   const frames = createFrames(props.features);
   const t = () => labels[props.locale];
@@ -275,10 +277,11 @@ function DashcamList(props: View & {
       <Show keyed when={catalog.trip()}>{route =>
         <TripDialog route={route} locale={props.locale} source={props.source} close={catalog.closeTrip} />
       }</Show>
-      <Show keyed when={catalog.player()}>{item =>
-        <SegmentPlayer item={item} locale={props.locale} source={props.source} t={t()} close={catalog.closePlayer}
-          upload={catalog.canUpload ? () => catalog.openUpload(item) : undefined}
-          download={catalog.canDownload ? () => catalog.openDownload(item) : undefined} />
+      <Show when={catalog.playback.item()}>{item =>
+        <SegmentPlayer item={item()} playlist={catalog.playback} locale={props.locale} source={props.source}
+          t={t()} close={catalog.playback.close}
+          upload={catalog.canUpload ? () => catalog.openUpload(item()) : undefined}
+          download={catalog.canDownload ? () => catalog.openDownload(item()) : undefined} />
       }</Show>
       <Show keyed when={catalog.upload()}>{selection =>
         <UploadDialog selection={selection} locale={props.locale} close={catalog.closeUpload} />

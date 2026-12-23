@@ -375,6 +375,18 @@
 
   @container (max-width: 274px) {
     .log-player .cw-media-controls .log-player__save { display: none; }
+
+    /* Keep full-size touch targets. Put speed next to the clock above five actions. */
+    .log-player .cw-media-controls:has(.log-player__previous) {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      column-gap: 0;
+      justify-items: center;
+    }
+
+    .cw-media-controls:has(.log-player__previous) .cw-media-controls__progress { grid-column: span 2; }
+    .cw-media-controls:has(.log-player__previous) .cw-media-controls__time { grid-column: span 2; }
+    .cw-media-controls__row:has(.log-player__previous) { display: contents; }
+    .cw-media-controls__row:has(.log-player__previous) .log-player__rate { grid-area: 1 / 5; }
   }
 
   @media (max-width: 639px), (max-height: 540px) {
