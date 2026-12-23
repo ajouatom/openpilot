@@ -308,6 +308,7 @@
 
   .app-prefs-group {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--cw-space-2);
   }
 

@@ -10,6 +10,7 @@ import { createBridge } from '../../../../../tools/carrot_assistant/bridge.mjs';
 import { createSettingBridge } from '../../../../../tools/carrot_assistant/setting_bridge.mjs';
 import { createToolsBridge, toolActions, toolPanels } from '../../../../../tools/carrot_assistant/tools_bridge.mjs';
 import { createDriveBridge } from '../../../../../tools/carrot_assistant/drive_bridge.mjs';
+import { checkPhoneVoice } from '../web/scripts/voice-browser.mjs';
 import { verifyAssistantExecution } from './assistant-execution.mjs';
 
 const path = 'assistant/connection';
@@ -18,7 +19,7 @@ const roles = ['settings', 'tools', 'drive'];
 const id = () => randomBytes(32).toString('base64url');
 const send = (api, role, body, status) => api('assistant/' + role, 'POST', body, status);
 
-async function permissions(root, api) {
+async function permissions(root, api, base) {
   const runtime = join(root, 'assistant-runtime/status.json');
   const publish = (stationary, age = 0) => writeFileSync(runtime, JSON.stringify({
     stationary, time: Number(process.hrtime.bigint()) / 1e9 - age,
@@ -105,6 +106,7 @@ async function permissions(root, api) {
   await check('drive', { ...command, expires_at: Date.now() + 20_000 }, 400);
   assert.deepEqual(await send(api, 'drive', { action: 'speeds', token: grants.drive }), blocked('speed_unavailable'));
   await verifyAssistantExecution(root, api, grants, publish);
+  await checkPhoneVoice(base, grants);
   publish(false);
   for (const role of ['drive', 'settings']) {
     assert.deepEqual(await send(api, role, { action: 'disable', token: grants[role] }), { status: 'disabled' });
@@ -205,7 +207,7 @@ export async function checkAssistantHost(root, runHost) {
       await request('inspect', 'linked', { label });
       assert.equal(bridge.accountStatus(linkedId).command.status, 'queued');
       // A relay interruption after revoking local permissions can be retried.
-      const tools = await permissions(root, api);
+      const tools = await permissions(root, api, base);
       const owner = createHash('sha256').update(tools).digest('hex');
       const grants = join(root, 'data/state/assistant_tools_grants.json');
       assert.deepEqual(JSON.parse(readFileSync(grants, 'utf8')), { version: 1, grants: { [owner]: base } });

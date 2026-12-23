@@ -2,6 +2,7 @@ import { createMemo, Show } from 'solid-js';
 import { Dialog, SearchField } from '@carrot/ui';
 import type { SettingsSnapshot } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
+import type { PhoneSearch } from './assistant/voice';
 import { LinkList } from './LinkList';
 import { searchSettings } from './settings';
 import { searchMenus, type Menu } from './menus';
@@ -17,11 +18,14 @@ export function MenuList(props: { entries: readonly Menu[]; t: Translate; update
 
 export function MenuSearch(props: {
   locale: Locale; snapshot?: SettingsSnapshot; settingsStatus?: Menu['labelKey'];
-  t: Translate; query: string | undefined; change: (value: string | undefined) => void;
+  t: Translate; query: string | PhoneSearch | undefined; change: (value: string | undefined) => void;
 }) {
   // Keep focused menu links mounted when the asynchronous catalog arrives.
-  const menus = createMemo(() => searchMenus(props.query ?? ''));
-  const results = createMemo(() => props.snapshot ? searchSettings(props.snapshot, props.query ?? '', props.locale) : []);
+  const text = () => typeof props.query === 'object' ? props.query.text : props.query ?? '';
+  // The phone's ordinal must match the visible list until the user edits or closes it.
+  const menus = createMemo(() => typeof props.query === 'object' ? [] : searchMenus(text()));
+  const results = createMemo(() => typeof props.query === 'object' ? props.query.rows
+    : props.snapshot ? searchSettings(props.snapshot, text(), props.locale) : []);
   function keys(event: KeyboardEvent) {
     if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
     const target = event.target;
@@ -43,9 +47,9 @@ export function MenuSearch(props: {
     <Dialog open={props.query !== undefined} title={props.t('paletteTitle')}
       closeLabel={props.t('close')} onClose={() => props.change(undefined)}>
       <div class="app-prefs-group" onKeyDown={keys}>
-        <SearchField autofocus value={props.query ?? ''} onInput={props.change}
+        <SearchField autofocus value={text()} onInput={props.change}
           placeholder={props.t('searchMenus')} ariaLabel={props.t('searchMenus')} clearLabel={props.t('clear')} />
-        <Show when={props.query?.trim()}>
+        <Show when={text().trim()}>
           <Show when={menus().length}><MenuList entries={menus()} t={props.t} /></Show>
           <Show when={results().length}><LinkList entries={results()} /></Show>
           <Show when={!menus().length && !results().length}>

@@ -4,10 +4,6 @@
     overflow-wrap: anywhere;
   }
 
-  .device-ssh .app-prefs-group {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .device-ssh .app-prefs-group__actions {
     gap: var(--cw-space-2);
   }

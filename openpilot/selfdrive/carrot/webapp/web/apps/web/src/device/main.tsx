@@ -10,6 +10,7 @@ import { SshKeysView } from './ssh';
 import { ObdView } from './obd';
 import { BluetoothView } from './bluetooth';
 import { AssistantView } from './assistant';
+import { installVoice, type PhoneSearch } from './assistant/voice';
 import { MapboxView } from './mapbox';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
@@ -50,7 +51,11 @@ import { BackupView } from './backup';
 
 function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof homeEntry>>> }) {
   const [selectedLocale, setLocale] = createSignal<Locale | undefined>(savedLocale());
-  const [query, setQuery] = createSignal<string>();
+  const [query, setQuery] = createSignal<string | PhoneSearch>();
+  const hasTypedQuery = () => {
+    const search = query();
+    return typeof search === 'string' && !!search.trim();
+  };
   const [notice, setNotice] = createSignal<string | null>();
   const closeNotices = () => setNotice(undefined);
   function openNotices(id: string | null = '') {
@@ -129,7 +134,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const mapbox = () => route().href === mapboxHref;
   const navigationDisplay = () => route().path === navigationDisplayPath;
   const needsSettings = () => inSettings() || navigationDisplay();
-  const settings = createSettingsSource(() => needsSettings() || !!query()?.trim(), () => route().href === auditHref);
+  const settings = createSettingsSource(() => needsSettings() || hasTypedQuery(), () => route().href === auditHref);
   const preferences = createPreferences(settings.capabilities);
   const locale = createMemo(() => {
     const lang = vision() && new URLSearchParams(route().href.split('?')[1]).get('lang');
@@ -214,6 +219,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   });
 
   onSettled(() => {
+    const stopVoice = installVoice({ settings, locale, search: query, show: setQuery, navigate: href => nav.navigate(href) });
     function click(event: MouseEvent) {
       if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href^="/"]');
@@ -247,6 +253,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       document.removeEventListener('click', click);
       document.removeEventListener('keydown', key);
       focusLayout?.disconnect();
+      stopVoice();
       nav.dispose();
     };
   });

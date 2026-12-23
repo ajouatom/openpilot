@@ -7,10 +7,6 @@
     overflow-wrap: anywhere;
   }
 
-  .device-mapbox .app-prefs-group {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .device-mapbox .app-prefs-group__actions {
     gap: var(--cw-space-2);
   }

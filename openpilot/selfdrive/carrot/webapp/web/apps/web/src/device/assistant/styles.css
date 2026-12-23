@@ -5,8 +5,7 @@
   }
 
   .assistant-view,
-  .assistant-connection,
-  .assistant-view .app-prefs-group {
+  .assistant-connection {
     grid-template-columns: minmax(0, 1fr);
   }
 

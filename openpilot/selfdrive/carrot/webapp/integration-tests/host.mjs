@@ -273,6 +273,7 @@ try {
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
   const assistantDir = mkdtempSync(join(dir, 'assistant-'));
+  stageStatic(assistantDir);
   await checkAssistantHost(prepareHost(assistantDir), (mode, run) => withHost(mode, run, { directory: assistantDir }));
   const diagDir = mkdtempSync(join(dir, 'diagnostics-'));
   await verifyDiagnostics(prepareHost(diagDir), (mode, run) => withHost(mode, run, { directory: diagDir }));

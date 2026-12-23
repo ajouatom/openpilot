@@ -6,7 +6,6 @@
     overflow-wrap: anywhere;
   }
 
-  .device-backup .app-prefs-group,
   .device-backup__qr {
     grid-template-columns: minmax(0, 1fr);
   }

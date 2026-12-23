@@ -8,10 +8,6 @@
     margin: 0;
   }
 
-  .drive-camera .app-prefs-group {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .drive-camera .cw-btn {
     white-space: normal;
   }

@@ -47,10 +47,15 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
   let visit: AbortController | undefined;
   let writing: Promise<unknown> | undefined;
 
-  async function sync(signal: AbortSignal, options: { timeoutMs?: number } = {}) {
+  async function catalog(signal?: AbortSignal, options: { timeoutMs?: number } = {}) {
     const data = await apiJson('get', path, { signal, ...options });
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (!validSnapshot(data)) throw new Error('Invalid settings snapshot');
+    return data;
+  }
+
+  async function sync(signal: AbortSignal, options?: { timeoutMs?: number }) {
+    const data = await catalog(signal, options);
     if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
     if (!supportsFeature(capabilities(), 'update_setting_unit')) {
       delete data.unit_indices;
@@ -138,5 +143,8 @@ export function createSettingsSource(wanted: () => boolean, auditOpen: () => boo
     setSaving(false);
     return saved;
   };
-  return { capabilities, setCapabilities, snapshot, status, save, saveUnit, tools, profiles };
+  function reload() {
+    if (visit) void refresh(visit);
+  }
+  return { capabilities, setCapabilities, snapshot, status, save, saveUnit, tools, profiles, catalog, reload };
 }
