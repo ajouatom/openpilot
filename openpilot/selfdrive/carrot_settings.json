@@ -111,7 +111,8 @@
             "ScreenOn",
             "RadarCutInLoadShed",
             "ObdBleDongle",
-            "VirtualShiftTest"
+            "VirtualShiftTest",
+            "VirtualShiftFeel"
           ]
         }
       ]
@@ -4162,6 +4163,42 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "VirtualShiftFeel",
+      "title": "가상 변속: 변속 모드(시험중)",
+      "descr": "가상 변속에서 변속을 느끼는 방식. 달리는 중에도 바로 바뀜.\n1: 크루즈 신호를 0.2초 끊음\n2: 올릴 때 0.2초 밀어 주고, 발을 떼고 내릴 때 0.2초 더 감속\n3: 핸들 진동. 레드라인에서도 떨림\n주의: 2는 잠깐 페달보다 더 가속할 수 있고, 3은 차선이탈 경고와 헷갈릴 수 있음.",
+      "related": ["VirtualShiftTest"],
+      "egroup": "START",
+      "etitle": "Virtual gear shift: shift mode (testing)",
+      "edescr": "How a virtual gear shift is felt. Changes at once, also while driving.\n1: Cuts the cruise signal for 0.2 s\n2: Pushes for 0.2 s on an upshift, brakes 0.2 s more on a downshift off the pedal\n3: The steering wheel vibrates, at the redline too\nCaution: 2 may accelerate more than the pedal for a moment, and 3 feels like a lane departure warning.",
+      "cgroup": "启动设置",
+      "ctitle": "虚拟换挡: 换挡模式(测试中)",
+      "cdescr": "虚拟换挡时感受换挡的方式。行驶中也立即生效。\n1: 巡航信号中断 0.2 秒\n2: 升挡时推动 0.2 秒，松开踏板降挡时多减速 0.2 秒\n3: 方向盘振动，红线转速时也会振动\n注意: 2 可能瞬间比踏板加速更多，3 可能与车道偏离警告混淆。",
+      "min": 1,
+      "max": 3,
+      "default": 1,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "변속 모드 1 (짧게 끊기)",
+          "변속 모드 2 (밀어 주기)",
+          "변속 모드 3 (핸들 진동)"
+        ],
+        "en": [
+          "Shift mode 1 (short cut)",
+          "Shift mode 2 (push)",
+          "Shift mode 3 (wheel vibration)"
+        ],
+        "zh": [
+          "换挡模式 1 (短暂中断)",
+          "换挡模式 2 (推动)",
+          "换挡模式 3 (方向盘振动)"
+        ]
+      },
       "risk": "high"
     },
     {

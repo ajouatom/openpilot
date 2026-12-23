@@ -65,7 +65,7 @@ async function shiftPage(lang, state) {
   return Object.assign(web, { all, part: (id) => all(`[data-shift="${id}"]`)[0], listen: (id) => all(`[data-listen="${id}"]`)[0], output: (value) => all('input[name="shift-output"]')[value] });
 }
 const AVANTE = { ratios: [3.714, 2.261, 2.174, 1.621, 0.927, 0.767, 0.878, 0.698], finals: [3.8, 2.714], standard: true };
-const parked = (more) => ({ enabled: false, range: 1, gears: AVANTE, tone: { pops: 50, low: 50, rough: 50 }, sound: 1, output: 0, preview: 0, stationary: true, sounds: SOUNDS, car: NO_CAR, ...more });
+const parked = (more) => ({ enabled: false, feel: 1, range: 1, gears: AVANTE, tone: { pops: 50, low: 50, rough: 50 }, sound: 1, output: 0, preview: 0, stationary: true, sounds: SOUNDS, car: NO_CAR, ...more });
 
 test("the button follows the OBD tool and the page files are loaded", () => {
   const index = read("index.html");
@@ -124,6 +124,14 @@ test("the car speaker without a car leads to the connection instead of being cho
   assert.equal(failed.part("car").textContent, "IONIQ 5 · 연결 안 됨 · 차가 응답하지 않음 (br-connection-page-timeout)");
   const ended = await shiftPage("en", parked({ car: { ...car, name: "", state: "off", error: "lost" } }));
   assert.equal(ended.part("car").textContent, "AA:BB:CC:DD:EE:FF · Not connected · The car ended the connection");
+});
+
+test("the shift mode is picked by its number, also while driving", async () => {
+  const web = await shiftPage("ko", parked({ feel: 2, stationary: false })), feels = web.all('input[name="shift-feel"]');
+  assert.deepEqual(feels.map((input) => [input.value, input.checked]), [["1", false], ["2", true], ["3", false]]);
+  assert.ok(visible(web.dialog()).includes("변속 모드 3 · 핸들 진동"));
+  feels[2].onchange(); await settle();
+  assert.deepEqual(web.asked, [["/api/virtual-shift/feel", { feel: 3 }]]);
 });
 
 test("the rev range and the gearbox of D can be changed, and typing is not lost", async () => {

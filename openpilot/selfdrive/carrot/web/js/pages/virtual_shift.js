@@ -8,7 +8,8 @@
       caution: "시험 기능. 변속할 때 차가 순간 덜컥하고, 켜진 동안 패들로 회생제동을 조절할 수 없음.",
       sound: "엔진 소리", tone: { pops: "팝콘", low: "저음", rough: "거친 소리" }, toneHow: "50이 기본. 팝콘은 세게 밟다 발을 뗄 때만 나고, 에코에서는 안 남.", none: "소리 없음", listen: "▶ 듣기", stop: "■ 멈춤", parked: "듣기는 정차·크루즈 해제 상태에서만 됩니다.",
       output: "소리 나올 곳", comma: "콤마 스피커", carSpeaker: "차 스피커", pickFirst: "먼저 차를 연결하세요.",
-      range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,100~4,500", "일반 1,300~6,000", "스포츠 2,200~6,600"],
+      feel: "변속 모드", feelHow: "달리는 중에도 바로 바뀜. 1과 2는 크루즈가 켜져 있을 때만 느껴짐. 3은 레드라인에서도 떨림.", feels: ["변속 모드 1 · 짧게 끊기", "변속 모드 2 · 밀어 주기", "변속 모드 3 · 핸들 진동"],
+      range: "RPM 영역", rangeHow: "D가 쓰는 회전수. 페달을 깊게 밟을수록 높은 회전수까지 씀. 가상 변속 중 차간 버튼을 길게 눌러도 바뀜.", ranges: ["에코 1,050~4,500", "일반 1,200~6,000", "스포츠 1,800~6,600"],
       gears: "기어비", gear: (n) => `${n}단`, finals: ["종감속 1·2·5·6단", "종감속 3·4·7·8단"], gearsHow: "없는 단은 0. 종감속이 하나인 차는 두 칸에 같은 값.", save: "저장", standard: "아반떼 N 값으로",
       gearsBad: "저장 안 됨. 위 단으로 갈수록 기어비×종감속이 작아져야 하고, 2단 이상이어야 합니다.",
       car: "차 블루투스", carNone: "연결할 차를 고르지 않음", connected: "연결됨", connecting: "연결 중", offline: "연결 안 됨",
@@ -21,7 +22,8 @@
       caution: "Test feature. The car jolts for a moment on a shift, and while the mode is on the paddles cannot set the regen level.",
       sound: "Engine sound", tone: { pops: "Exhaust pops", low: "Bass", rough: "Roughness" }, toneHow: "50 is standard. It pops only when you lift off after a hard pull, and never in Eco.", none: "No sound", listen: "▶ Listen", stop: "■ Stop", parked: "Listening works only while stationary with cruise off.",
       output: "Play through", comma: "comma speaker", carSpeaker: "Car speaker", pickFirst: "Connect the car first.",
-      range: "Rev range", rangeHow: "The revs that D uses. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,100-4,500", "Normal 1,300-6,000", "Sport 2,200-6,600"],
+      feel: "Shift mode", feelHow: "Changes at once, also while driving. 1 and 2 are felt only with cruise on. 3 vibrates at the redline too.", feels: ["Shift mode 1 · short cut", "Shift mode 2 · push", "Shift mode 3 · wheel vibration"],
+      range: "Rev range", rangeHow: "The revs that D uses: the deeper the pedal, the higher. Holding the gap button in the mode changes it too.", ranges: ["Eco 1,050-4,500", "Normal 1,200-6,000", "Sport 1,800-6,600"],
       gears: "Gear ratios", gear: (n) => `Gear ${n}`, finals: ["Final drive 1·2·5·6", "Final drive 3·4·7·8"], gearsHow: "0 for gears the car does not have. With one final drive, enter it twice.", save: "Save", standard: "Back to Avante N",
       gearsBad: "Not saved. Ratio times final drive must get smaller with every gear, and there must be at least 2 gears.",
       car: "Car Bluetooth", carNone: "No car selected", connected: "Connected", connecting: "Connecting", offline: "Not connected",
@@ -34,7 +36,8 @@
       caution: "测试功能。换挡时车辆会瞬间顿挫，模式开启期间无法用拨片调节动能回收。",
       sound: "发动机声音", tone: { pops: "回火声", low: "低音", rough: "粗犷感" }, toneHow: "50 为默认。仅在大力加速后松开踏板时出现回火声，经济模式下没有。", none: "无声音", listen: "▶ 试听", stop: "■ 停止", parked: "仅可在停车且退出巡航时试听。",
       output: "播放位置", comma: "comma 扬声器", carSpeaker: "车载扬声器", pickFirst: "请先连接车辆。",
-      range: "转速范围", rangeHow: "D 使用的转速。模式中长按车距按钮也可切换。", ranges: ["经济 1,100~4,500", "普通 1,300~6,000", "运动 2,200~6,600"],
+      feel: "换挡模式", feelHow: "行驶中也立即生效。1 和 2 仅在巡航开启时有感。3 在红线转速时也会振动。", feels: ["换挡模式 1 · 短暂中断", "换挡模式 2 · 推动", "换挡模式 3 · 方向盘振动"],
+      range: "转速范围", rangeHow: "D 使用的转速。踏板越深，转速越高。模式中长按车距按钮也可切换。", ranges: ["经济 1,050~4,500", "普通 1,200~6,000", "运动 1,800~6,600"],
       gears: "齿比", gear: (n) => `${n} 挡`, finals: ["主减速比 1·2·5·6 挡", "主减速比 3·4·7·8 挡"], gearsHow: "没有的挡位填 0。只有一个主减速比时两格填相同数值。", save: "保存", standard: "恢复 Avante N",
       gearsBad: "未保存。齿比×主减速比必须逐挡减小，且至少有 2 个挡位。",
       car: "车载蓝牙", carNone: "未选择车辆", connected: "已连接", connecting: "连接中", offline: "未连接",
@@ -142,6 +145,7 @@
     for (const input of dialog.querySelectorAll('input[name="shift-sound"]')) input.checked = Number(input.value) === state.sound;
     for (const input of dialog.querySelectorAll('input[name="shift-output"]')) input.checked = Number(input.value) === state.output;
     for (const input of dialog.querySelectorAll('input[name="shift-range"]')) input.checked = Number(input.value) === state.range;
+    for (const input of dialog.querySelectorAll('input[name="shift-feel"]')) input.checked = Number(input.value) === state.feel;
     for (const [key, value] of Object.entries(state.tone)) {
       if (document.activeElement === part(`tone-${key}`) && busy === false) continue;  // under the finger
       part(`tone-${key}`).value = part(`tone-${key}-value`).textContent = String(value);
@@ -180,6 +184,8 @@
     sounds.setAttribute("role", "radiogroup"); sounds.setAttribute("aria-label", t("sound"));
     outputs.setAttribute("role", "radiogroup"); outputs.setAttribute("aria-label", t("output"));
     outputs.append(choice("output", 0, t("comma"), () => pickOutput(0)), choice("output", 1, t("carSpeaker"), () => pickOutput(1)));
+    const feels = el("div"); feels.setAttribute("role", "radiogroup"); feels.setAttribute("aria-label", t("feel"));
+    feels.append(...t("feels").map((label, index) => choice("feel", index + 1, label, () => change("feel", { feel: index + 1 }))));
     const ranges = el("div"); ranges.setAttribute("role", "radiogroup"); ranges.setAttribute("aria-label", t("range"));
     ranges.append(...t("ranges").map((label, range) => choice("range", range, label, () => change("range", { range }))));
     const gearRow = el("div", null, "shift-row"), save = btn(t("save"), () => saveGears(gearFields().map((field) => field.value || "0").join(",")));
@@ -190,6 +196,7 @@
     const unuse = btn(t("unuse"), () => run(() => api("/api/bluetooth/car-forget", {}))); unuse.dataset.shift = "unuse"; unuse.hidden = true;
     carRow.append(connect, unuse);
     dialog.append(head, error, toggle, el("p", t("how"), "shift-note"), el("p", t("caution"), "shift-note shift-caution"),
+      el("h3", t("feel")), feels, el("p", t("feelHow"), "shift-note"),
       el("h3", t("range")), ranges, el("p", t("rangeHow"), "shift-note"), el("h3", t("gears")), gearTable(), el("p", t("gearsHow"), "shift-note"), gearRow,
       el("h3", t("sound")), sounds, toneSliders(), el("p", t("toneHow"), "shift-note"), parked, el("h3", t("output")), outputs, el("h3", t("car")), car, carRow);
     dialog.addEventListener("close", () => clearTimeout(timer));

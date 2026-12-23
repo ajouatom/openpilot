@@ -63,6 +63,8 @@ pub struct ClusterInput<'a> {
     pub lane_hold: [bool; 2],
     /// modelV2.meta.laneChangeDouble.
     pub lane_change_double: bool,
+    /// The steering wheel shakes for a virtual gear shift (`virtual_shift`).
+    pub shake: bool,
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -244,7 +246,8 @@ pub fn messages(
                 .side_radar
                 .apply(&mut data, i.front_radar_side, i.side_leads, i.speed)?;
             super::cluster_extras::ccnc162(&mut data, i.extras)?;
-            if (i.lane_warnings[0] && !i.hud.blinker[0])
+            if i.shake
+                || (i.lane_warnings[0] && !i.hud.blinker[0])
                 || (i.lane_warnings[1] && !i.hud.blinker[1])
             {
                 data.insert("VIBRATE".into(), 1.);

@@ -237,11 +237,11 @@ fn climbs(range: u8, gas: f64) -> Vec<f64> {
 
 #[test]
 fn d_shifts_up_with_the_speed_the_pedal_and_the_range() {
-    // 10% of the pedal, as in traffic: at 1750, 2100 and 3300 rpm. First gear turns
+    // 10% of the pedal, as in traffic: at 1630, 2000 and 3155 rpm. First gear turns
     // faster, or the engine would lug in second.
-    assert_eq!(climbs(0, 0.1), [16., 24., 36., 48., 60., 72., 88.]);
-    assert_eq!(climbs(1, 0.1), [18., 29., 43., 57., 71., 86., 106.]);
-    assert_eq!(climbs(2, 0.1), [28., 46., 67., 90., 112., 136.]);
+    assert_eq!(climbs(0, 0.1), [16., 24., 33., 44., 55., 67., 82.]);
+    assert_eq!(climbs(1, 0.1), [19., 28., 41., 55., 68., 82., 101.]);
+    assert_eq!(climbs(2, 0.1), [27., 44., 64., 86., 107., 130.]);
     // Floored: 4500, 6000 and 6600 rpm.
     assert_eq!(climbs(0, 1.), [38., 63., 91., 123.]);
     assert_eq!(climbs(1, 1.), [51., 84., 122.]);
@@ -252,7 +252,7 @@ fn d_shifts_up_with_the_speed_the_pedal_and_the_range() {
 /// eco (12-23). From second gear on it is now an engine that hums along.
 #[test]
 fn a_gentle_foot_keeps_the_revs_down() {
-    for (range, most) in [(0, 1850.), (1, 2450.)] {
+    for (range, most) in [(0, 2000.), (1, 2600.)] {
         for gas in [0.1, 0.2, 0.3, 0.35] {
             let mut car = Drive::auto(20.);
             (car.range, car.gas) = (range, gas);
@@ -300,8 +300,8 @@ fn a_push_of_the_pedal_shifts_down_and_letting_go_does_not_shift_up() {
     assert_eq!(car.hold(false, false, 1000), []);
     car.kph = 20.;
     assert_eq!(car.hold(false, false, 1), []);
-    car.kph = 16.;
-    assert_eq!(car.hold(false, false, 60), [Press::Drop], "1148 rpm");
+    car.kph = 15.;
+    assert_eq!(car.hold(false, false, 60), [Press::Drop], "1077 rpm");
     // Downhill it does shift up at the redline.
     car.kph = 57.;
     assert_eq!(car.hold(false, false, 60), [Press::Climb]);
@@ -474,7 +474,7 @@ fn the_torque_in_the_log_line_is_the_cars_estimate() {
     }
 }
 
-fn trial(kind: Kind) -> Trial {
+fn trial(kind: Feel) -> Trial {
     Trial {
         kind,
         gearbox: false,
@@ -516,7 +516,7 @@ fn situation(cycle: u16) -> Situation<'static> {
 
 /// The requests of a trial over 2 s and why they ended.
 fn requests(
-    kind: Kind,
+    kind: Feel,
     change: impl Fn(u16, &mut Situation<'static>) -> bool,
 ) -> (Vec<(u16, f64)>, &'static str) {
     let mut trial = trial(kind);
@@ -532,21 +532,26 @@ fn requests(
 }
 
 #[test]
-fn the_trials_ask_for_what_the_specification_says() {
+fn only_the_push_asks_for_something() {
     let calm = |_: u16, _: &mut Situation<'static>| false;
-    assert_eq!(requests(Kind::A, calm), (vec![], "done"));
-    let (push, end) = requests(Kind::B, calm);
-    assert_eq!((push.len(), push[0], end), (40, (41, 0.8), "done"));
-    assert_eq!(push[39], (80, 0.8), "0.4 s right behind the gap");
-    assert_eq!([Kind::A.next(), Kind::B.next()], [Kind::B, Kind::A]);
+    assert_eq!(requests(Feel::Cut, calm), (vec![], "done"));
+    assert_eq!(requests(Feel::Shake, calm), (vec![], "done"));
+    let (push, end) = requests(Feel::Push, calm);
+    assert_eq!((push.len(), push[0], end), (20, (41, 2.), "done"));
+    assert_eq!(push[19], (60, 2.), "0.2 s right behind the gap");
+    let of = |value| Feel::of(value) as u8;
+    assert_eq!(
+        [None, Some(0), Some(1), Some(2), Some(3), Some(9)].map(of),
+        [1, 1, 1, 2, 3, 1]
+    );
 }
 
 #[test]
-fn the_push_asks_for_the_acceleration_from_before_within_limits() {
-    for (accel, asked) in [(-0.4, 0.3), (0.1, 0.3), (0.9, 0.9), (2.4, 1.2)] {
+fn the_push_asks_for_more_than_the_car_does_within_limits() {
+    for (accel, asked) in [(-0.4, 1.5), (0.1, 1.6), (0.4, 1.9), (2.4, 2.)] {
         let mut b = Trial {
             accel,
-            ..trial(Kind::B)
+            ..trial(Feel::Push)
         };
         for cycle in 1..=40 {
             assert_eq!(b.update(&situation(cycle), false, 0), None);
@@ -588,15 +593,15 @@ fn every_limit_ends_the_push_in_its_own_cycle_and_for_good() {
     ];
     for (reason, spoil) in limits {
         // Broken for one cycle only, during the push and already in the gap.
-        for at in [60, 20] {
-            let (push, end) = requests(Kind::B, |cycle, i| {
+        for at in [50, 20] {
+            let (push, end) = requests(Feel::Push, |cycle, i| {
                 if cycle == at {
                     spoil(i);
                 }
                 cycle == at && reason == "redline"
             });
             assert_eq!(end, reason);
-            let expected: Vec<_> = (41..at).map(|cycle| (cycle, 0.8)).collect();
+            let expected: Vec<_> = (41..at).map(|cycle| (cycle, 2.)).collect();
             assert_eq!(push, expected, "{reason} at {at}");
         }
     }
@@ -614,32 +619,32 @@ fn every_limit_ends_the_push_in_its_own_cycle_and_for_good() {
             ..FAR
         }],
     ] {
-        let (push, _) = requests(Kind::B, |_, i| {
+        let (push, _) = requests(Feel::Push, |_, i| {
             i.leads = Some(leads);
             false
         });
-        assert_eq!(push.len(), 40);
+        assert_eq!(push.len(), 20);
     }
 }
 
 #[test]
 fn the_planner_counts_at_the_press_only() {
-    let (push, end) = requests(Kind::B, |cycle, i| {
+    let (push, end) = requests(Feel::Push, |cycle, i| {
         i.planner = if cycle == 1 { -0.01 } else { 1. };
         false
     });
     assert_eq!((push, end), (vec![], "planner"));
     // The shock itself makes aEgo, and with it the target, negative.
-    let (push, _) = requests(Kind::B, |cycle, i| {
+    let (push, _) = requests(Feel::Push, |cycle, i| {
         i.planner = if cycle == 1 { 0. } else { -0.5 };
         false
     });
-    assert_eq!(push.len(), 40);
+    assert_eq!(push.len(), 20);
 }
 
 #[test]
 fn a_long_paddle_press_leaves_no_push_for_later() {
-    let (push, end) = requests(Kind::B, |cycle, i| {
+    let (push, end) = requests(Feel::Push, |cycle, i| {
         i.paddles_up = cycle > 150;
         false
     });
@@ -648,7 +653,7 @@ fn a_long_paddle_press_leaves_no_push_for_later() {
 
 #[test]
 fn the_log_line_tells_what_the_car_did() {
-    let mut a = trial(Kind::A);
+    let mut a = trial(Feel::Cut);
     a.note = "gear=3 kph=60.0 gas=30".into();
     for cycle in 1..=200 {
         let mut i = situation(cycle);
@@ -663,6 +668,6 @@ fn the_log_line_tells_what_the_car_did() {
     }
     assert_eq!(
         a.report(),
-        "trial=A gear=3 kph=60.0 gas=30 accel=+0.80 low=-0.30 later=+0.35 torque=50/-5/40 asked=0 end=done"
+        "trial=Cut gear=3 kph=60.0 gas=30 accel=+0.80 low=-0.30 later=+0.35 torque=50/-5/40 asked=0 end=done"
     );
 }

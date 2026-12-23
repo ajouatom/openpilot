@@ -33,7 +33,18 @@ pub struct AccInput {
     /// VirtualShiftTest: ACCMode 1 with this aReq while the driver is on the gas.
     #[serde(default)]
     pub pedal_request: Option<f64>,
+    /// VirtualShiftTest: so much more braking (m/s2, positive) in this packet only, foot
+    /// off. 0 lets go of it as fast.
+    #[serde(default)]
+    pub drag: Option<f64>,
 }
+
+/// The largest JerkUpperLimit and JerkLowerLimit the message holds, m/s3. The car
+/// follows aReqValue only as fast as these say: to one half in 0.58 s below 2 and in
+/// 0.26 s from 4 on (12-22 and 12-23).
+const JERK_OPEN: f64 = 12.7;
+/// No drag takes a request below this.
+const DRAG_LEAST: f64 = -3.;
 
 pub struct SccState<'a> {
     pub original: Option<&'a Values>,
@@ -278,10 +289,35 @@ pub fn camera_acc(
                 ("StopReq", 0.),
                 ("aReqRaw", accel),
                 ("aReqValue", accel),
+                ("JerkUpperLimit", JERK_OPEN),
+                ("JerkLowerLimit", JERK_OPEN),
             ],
         );
     }
+    // What the next packet goes on from does not know about the drag.
     let value = get(&data, "aReqValue")?;
+    if let Some(drag) = input.drag.filter(|drag| {
+        drag.is_finite()
+            && control_enabled
+            && !(input.gas_override || input.stopping || soft_hold)
+            && !(state.gas || state.brake || state.standstill)
+            && state.drive
+            && state.can_valid
+            && !state.can_timeout
+    }) {
+        if get(&data, "ACCMode")? == 1. && get(&data, "StopReq")? == 0. {
+            let accel = value.min((value - drag.max(0.)).max(DRAG_LEAST));
+            set(
+                &mut data,
+                &[
+                    ("aReqRaw", accel),
+                    ("aReqValue", accel),
+                    ("JerkUpperLimit", JERK_OPEN),
+                    ("JerkLowerLimit", JERK_OPEN),
+                ],
+            );
+        }
+    }
     Ok((
         Some(writer.frame("SCC_CONTROL", input.bus, &data, None)?),
         value,

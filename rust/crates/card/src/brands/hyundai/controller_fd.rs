@@ -222,6 +222,7 @@ pub fn messages(
             extras: &extras,
             lane_hold: [cs.get_navi_roundabout(), cs.get_navi_tunnel()],
             lane_change_double: model.lane_change_double,
+            shake: c.virtual_shift.shake,
         };
         let source = ClusterMessages {
             lfahda: captures.get("lfahda_cluster"),
@@ -308,6 +309,7 @@ pub fn messages(
                 has_lead: model.leads.iter().any(|lead| lead.status),
                 engaging: c.scc_released,
                 pedal_request: c.virtual_shift.request,
+                drag: c.virtual_shift.drag,
             };
             if camera {
                 // Restart hand-over (stock_adopt): send nothing, so panda

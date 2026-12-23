@@ -55,11 +55,15 @@ struct Rig {
     radar: Subscriptions,
     scc: Vec<Scc>,
     buttons: Vec<Type>,
-    /// virtualGear, virtualRpm and virtualShiftTrial of every cycle.
-    shown: Vec<(u8, f32, u8)>,
+    /// virtualGear and virtualRpm of every cycle.
+    shown: Vec<(u8, f32)>,
     /// virtualShiftAuto and virtualShiftRange of the last cycle.
     auto: (bool, u8),
     pause: Vec<bool>,
+    /// The upper jerk limit of every SCC message.
+    jerks: Vec<f64>,
+    /// VIBRATE of every CCNC_0x162.
+    shakes: Vec<bool>,
     /// Panda is asked to keep the paddles from the car: in the last cycle, and in how
     /// many since `clear`.
     hidden: bool,
@@ -100,7 +104,16 @@ impl Rig {
                     (0x2e0, 32),
                 ],
             ),
-            (2, vec![(0x12a, 16), (0xcb, 24), (0x1a0, 32), (0x1e0, 16)]),
+            (
+                2,
+                vec![
+                    (0x12a, 16),
+                    (0xcb, 24),
+                    (0x162, 32),
+                    (0x1a0, 32),
+                    (0x1e0, 16),
+                ],
+            ),
         ];
         let params = Hyundai::parameters(ParamsInput {
             candidate: "HYUNDAI_IONIQ_5_PE",
@@ -150,6 +163,8 @@ impl Rig {
             shown: Vec::new(),
             auto: (false, 0),
             pause: Vec::new(),
+            jerks: Vec::new(),
+            shakes: Vec::new(),
             hidden: false,
             asked: 0,
         };
@@ -235,6 +250,7 @@ impl Rig {
             ("LFA_ALT", 2, vec![]),
             ("LFA", 2, vec![]),
             ("LFAHDA_CLUSTER", 2, vec![]),
+            ("CCNC_0x162", 2, vec![]),
         ] {
             frames.push(self.frame(name, bus, &signals));
         }
@@ -278,11 +294,8 @@ impl Rig {
                 self.buttons.push(event.get_type().unwrap());
             }
         }
-        self.shown.push((
-            cs.get_virtual_gear(),
-            cs.get_virtual_rpm(),
-            cs.get_virtual_shift_trial(),
-        ));
+        self.shown
+            .push((cs.get_virtual_gear(), cs.get_virtual_rpm()));
         self.auto = (cs.get_virtual_shift_auto(), cs.get_virtual_shift_range());
         self.pause.push(cs.get_paddle_pause());
         let mut control = capnp::message::Builder::new_default();
@@ -344,12 +357,17 @@ impl Rig {
         }
         self.asked += u32::from(self.hidden);
         for frame in &output.can {
+            let read = |message: &str, name: &str| {
+                let message = self.writer.packer.dbc.message(message).unwrap();
+                let signal = message.signals.iter().find(|s| s.name == name).unwrap();
+                signal.physical(&signal.raw(&frame.data).unwrap()).unwrap()
+            };
+            if (frame.address, frame.bus) == (0x162, 0) {
+                self.shakes.push(read("CCNC_0x162", "VIBRATE") == 1.);
+            }
             if (frame.address, frame.bus) == (0x1a0, 0) {
-                let read = |name: &str| {
-                    let message = self.writer.packer.dbc.message("SCC_CONTROL").unwrap();
-                    let signal = message.signals.iter().find(|s| s.name == name).unwrap();
-                    signal.physical(&signal.raw(&frame.data).unwrap()).unwrap()
-                };
+                let read = |name: &str| read("SCC_CONTROL", name);
+                self.jerks.push(read("JerkUpperLimit"));
                 self.scc.push(Scc {
                     mode: read("ACCMode") as u8,
                     accel: read("aReqValue").max(read("aReqRaw")),
@@ -371,6 +389,8 @@ impl Rig {
         self.buttons.clear();
         self.shown.clear();
         self.pause.clear();
+        self.jerks.clear();
+        self.shakes.clear();
         self.asked = 0;
     }
 
@@ -410,10 +430,6 @@ impl Rig {
         modes
     }
 
-    fn letter(&self) -> u8 {
-        self.shown.last().unwrap().2
-    }
-
     fn last(&self) -> Scc {
         *self.scc.last().unwrap()
     }
@@ -434,7 +450,7 @@ fn with_the_setting_off_the_paddles_do_what_they_always_did() {
     for paddles in [BOTH, UP, DOWN] {
         car.press(paddles);
     }
-    assert!(car.shown.iter().all(|shown| *shown == (0, 0., 0)));
+    assert!(car.shown.iter().all(|shown| *shown == (0, 0.)));
     assert_eq!(
         car.buttons,
         [Type::PaddleLeft, Type::PaddleRight, Type::PaddleLeft],
@@ -515,10 +531,9 @@ fn every_paddle_opens_the_scc_gap_and_a_refused_shift_only_that() {
         car.clear();
         car.press(paddles);
         assert_eq!(car.shown.last().unwrap().0, gear);
-        assert_eq!(car.letter(), 0, "no trial with the foot off");
         let runs = car.runs();
         let gap = runs.iter().find(|run| run.0 == 0).unwrap();
-        assert!((18..=21).contains(&gap.2), "0.1 s held + 0.3 s: {runs:?}");
+        assert!((9..=12).contains(&gap.2), "0.1 s held + 0.1 s: {runs:?}");
         assert!(sent(car.last().accel, -Gearbox::default().brake(60., gear)));
         assert_eq!(car.modes().last(), Some(&1));
         assert!(car.pause.iter().any(|pause| *pause));
@@ -527,6 +542,14 @@ fn every_paddle_opens_the_scc_gap_and_a_refused_shift_only_that() {
     car.press(DOWN);
     assert_eq!(car.shown.last().unwrap().0, 2, "7078 rpm in first");
     assert_eq!(car.modes(), [1, 0, 1], "the cluster would warn");
+    // A held paddle reads 0 now and then: SCC waits longer.
+    car.clear();
+    car.paddles = DOWN;
+    car.run(50);
+    car.paddles = [false; 2];
+    car.run(100);
+    let gap = car.runs().into_iter().find(|run| run.0 == 0).unwrap();
+    assert!((38..=42).contains(&gap.2), "0.5 s held + 0.3 s: {gap:?}");
     // The other node's press, right behind the wheel's frames: no shift, but the
     // gap it has always opened (route 4d, seg 8).
     car.clear();
@@ -618,7 +641,7 @@ fn a_paddle_cuts_the_cruise_in_the_cycle_it_comes_in() {
 #[test]
 fn the_gear_changes_at_once_and_the_revs_glide_when_the_car_answers() {
     let mut car = Rig::driving();
-    let revs = |gear| Gearbox::default().rpm(60., gear, 0.) as f32;
+    let revs = |gear| Gearbox::default().wheel_rpm(60., gear) as f32;
     car.clear();
     car.press(DOWN);
     let press = car.shown.iter().position(|shown| shown.0 == 3).unwrap();
@@ -645,67 +668,60 @@ fn the_gear_changes_at_once_and_the_revs_glide_when_the_car_answers() {
     assert!(jump.fold(0., f32::max) < 60.);
 }
 
+/// The same upshift from second gear with the foot down and a steady 0.4 m/s2, one feel
+/// after the other: changed while driving, like in Carrot Web.
 #[test]
-fn upshifts_with_the_gas_down_take_turns() {
+fn each_feel_has_its_own_upshift() {
     let mut car = Rig::driving();
     car.press(DOWN);
     car.press(DOWN);
     car.gas = 0.3;
-    // A steady 1.1 m/s2, which is what trial B has to ask for.
-    car.target = 1.1;
+    car.target = 0.4;
     let rise = |car: &mut Rig, cycles: u32| {
         for _ in 0..cycles {
-            car.kph += 1.1 * 3.6 * 0.01;
+            car.kph += 0.4 * 3.6 * 0.01;
             car.cycle();
         }
     };
-    car.kph = 40.;
-    rise(&mut car, 150);
-    assert_eq!(
-        car.last(),
-        Scc {
-            mode: 2,
-            accel: 0.,
-            stop: false
-        }
-    );
-    for (letter, gear, expected) in [
-        (1, 3, &[(2, 0.), (0, 0.), (2, 0.)][..]),
-        (2, 4, &[(2, 0.), (0, 0.), (1, 1.1), (2, 0.)][..]),
-        (1, 5, &[(2, 0.), (0, 0.), (2, 0.)][..]),
+    for (feel, gear, expected) in [
+        ("1", 3, &[2, 0, 2][..]),
+        ("2", 4, &[2, 0, 1, 2]),
+        ("3", 5, &[2, 0, 2]),
+        ("", 6, &[2, 0, 2]),
     ] {
+        car.put("VirtualShiftFeel", feel);
+        car.kph = 50.;
+        rise(&mut car, 150);
+        assert_eq!(car.last().mode, 2);
         car.clear();
         rise(&mut car, 2);
         car.paddles = UP;
         rise(&mut car, 10);
         car.paddles = [false; 2];
-        assert_eq!((car.shown.last().unwrap().0, car.letter()), (gear, letter));
         rise(&mut car, 183);
-        assert_eq!(car.letter(), letter);
-        let runs = car.runs();
-        let shape: Vec<_> = runs.iter().map(|run| run.0).collect();
-        let want: Vec<_> = expected.iter().map(|run| run.0).collect();
-        assert_eq!(shape, want, "{runs:?}");
-        for (run, want) in runs.iter().zip(expected) {
-            assert!((run.1 - want.1).abs() < 0.08, "{runs:?}");
-            match run.0 {
-                1 => assert!((19..=21).contains(&run.2), "0.4 s: {runs:?}"),
-                _ => {}
+        assert_eq!(car.shown.last().unwrap().0, gear);
+        assert_eq!(car.modes(), expected, "{feel}: {:?}", car.runs());
+        let pushed = car.scc.iter().zip(&car.jerks);
+        let pushed: Vec<_> = pushed.filter(|(scc, _)| scc.mode == 1).collect();
+        if feel == "2" {
+            assert!((9..=11).contains(&pushed.len()), "0.2 s: {pushed:?}");
+            for (scc, jerk) in pushed {
+                assert!((scc.accel - 1.9).abs() < 0.08, "{scc:?}");
+                assert!((jerk - 12.7).abs() < 0.01, "{jerk}");
             }
         }
-        rise(&mut car, 20);
-        assert_eq!(car.letter(), 0);
+        let shaken = car.shakes.iter().filter(|shake| **shake).count();
+        assert_eq!(shaken, if feel == "3" { 3 } else { 0 }, "0.15 s: {feel}");
     }
 }
 
-/// Fourth gear, 30% gas, the next upshift is trial B and has begun to push.
+/// Fourth gear, 30% gas, and the push has begun.
 fn pushing() -> Rig {
     let mut car = Rig::driving();
+    car.put("VirtualShiftFeel", "2");
     car.press(DOWN);
     car.gas = 0.3;
     car.target = 0.5;
-    car.run(20);
-    car.press(UP);
     car.run(100);
     car.clear();
     car.paddles = UP;
@@ -715,11 +731,8 @@ fn pushing() -> Rig {
         car.cycle();
         assert!(car.scc.len() < 60);
     }
-    car.run(6);
-    assert!(
-        sent(car.last().accel, 0.3),
-        "at a steady speed the least push"
-    );
+    car.run(4);
+    assert!(sent(car.last().accel, 1.5), "at a steady speed");
     car.clear();
     car
 }
@@ -753,7 +766,7 @@ fn the_push_is_gone_in_the_very_cycle_in_which_a_limit_breaks() {
 }
 
 #[test]
-fn without_a_fresh_radar_state_b_ends_like_a() {
+fn without_a_fresh_radar_state_there_is_no_push() {
     for (leads, pushes) in [
         (Some([None; 2]), true),
         (Some([Some((60., -5.)), None]), true),
@@ -762,23 +775,135 @@ fn without_a_fresh_radar_state_b_ends_like_a() {
         (None, false),                            // radarState stopped
     ] {
         let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", "2");
         car.press(DOWN);
         car.gas = 0.3;
         car.target = 0.5;
-        car.run(20);
-        car.press(UP);
         car.leads = leads;
-        car.run(100);
+        car.run(120);
         car.clear();
         car.press(UP);
         let expected: &[u8] = if pushes { &[2, 0, 1, 2] } else { &[2, 0, 2] };
         assert_eq!(car.modes(), expected, "{leads:?}");
-        assert_eq!(
-            car.letter(),
-            if pushes { 2 } else { 1 },
-            "the screen says A"
-        );
     }
+}
+
+/// Feel 2 with the foot off: a shift down brakes for a moment, and lets go as fast.
+#[test]
+fn a_shift_down_off_the_pedal_drags_for_a_moment() {
+    let lowest = |car: &Rig| car.scc.iter().fold(0_f64, |low, scc| low.min(scc.accel));
+    let open = |car: &Rig| car.jerks.iter().filter(|jerk| **jerk > 12.6).count();
+    let brake = |gear| Gearbox::default().brake(60., gear);
+    let mut car = Rig::driving();
+    car.put("VirtualShiftFeel", "2");
+    car.run(100);
+    car.clear();
+    car.press(DOWN);
+    assert_eq!(car.modes(), [1, 0, 1]);
+    assert!((9..=11).contains(&car.scc.iter().filter(|scc| scc.accel < -1.2).count()));
+    let low = lowest(&car);
+    assert!((-brake(3) - 1.21..-brake(3) - 1.).contains(&low), "{low}");
+    assert!((19..=21).contains(&open(&car)), "0.2 s, and 0.2 s back");
+    assert!(sent(car.last().accel, -brake(3)));
+    // Not for a shift up, a held paddle, a slow car, the brake pedal or the other feels.
+    for (feel, paddles, cycles, kph, brakes) in [
+        ("2", UP, 10, 60., false),
+        ("2", DOWN, 40, 60., false),
+        ("2", DOWN, 10, 18., false),
+        ("2", DOWN, 10, 60., true),
+        ("1", DOWN, 10, 60., false),
+        ("3", DOWN, 10, 60., false),
+    ] {
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        (car.kph, car.brake) = (kph, brakes);
+        car.run(100);
+        car.clear();
+        car.paddles = paddles;
+        car.run(cycles);
+        car.paddles = [false; 2];
+        car.run(140);
+        assert_eq!(open(&car), 0, "{feel} {paddles:?} {cycles} {kph} {brakes}");
+    }
+    // A planner that already brakes hard is not taken below -3.
+    let mut car = Rig::driving();
+    car.put("VirtualShiftFeel", "2");
+    (car.accel, car.target) = (-2.5, -2.5);
+    car.run(200);
+    car.clear();
+    car.press(DOWN);
+    assert!(sent(lowest(&car), -3.), "{}", lowest(&car));
+}
+
+/// Feel 3 at the limiter: the wheel shakes on and off, in P as well, and the needle stays
+/// at the redline.
+#[test]
+fn at_the_limiter_the_wheel_rattles_and_the_needle_stops() {
+    for (feel, rattles) in [("3", true), ("1", false), ("2", false)] {
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        car.press(DOWN);
+        car.press(DOWN);
+        car.gas = 0.8;
+        car.kph = 92.;
+        car.run(200);
+        car.clear();
+        car.kph = 105.;
+        car.run(400);
+        assert_eq!(car.shown.last().unwrap(), &(2, 6700.));
+        assert!(car.shown.iter().all(|shown| shown.1 <= 6700.));
+        let late = &car.shakes[40..];
+        assert_eq!(late.contains(&true), rattles, "{feel}");
+        if rattles {
+            assert!(late
+                .chunks_exact(4)
+                .all(|four| four.iter().filter(|x| **x).count() == 2));
+        }
+    }
+    let mut car = Rig::new("1");
+    car.put("VirtualShiftFeel", "3");
+    car.gear = 0.;
+    car.kph = 0.;
+    car.run(200);
+    car.switch();
+    assert!(!car.shakes[car.shakes.len() - 20..].contains(&true));
+    car.gas = 1.;
+    car.run(150);
+    assert!(car.shakes[car.shakes.len() - 8..].contains(&true));
+}
+
+/// From a stop the needle goes up with the foot, before the car has moved, and stays there
+/// until the wheels turn first gear as fast.
+#[test]
+fn it_pulls_away_with_a_slipping_clutch() {
+    let mut car = Rig::new("1");
+    car.kph = 0.;
+    car.run(200);
+    car.switch();
+    assert_eq!(car.shown.last().unwrap(), &(1, 800.));
+    car.gas = 0.3;
+    car.clear();
+    car.run(60);
+    let rpm = |car: &Rig| f64::from(car.shown.last().unwrap().1);
+    assert!((rpm(&car) - 1704.).abs() < 15., "{}", rpm(&car));
+    let mut slipped = 0;
+    for _ in 0..700 {
+        car.kph += 0.025; // 0.7 m/s2
+        car.cycle();
+        let shown = car.shown.last().unwrap();
+        if shown.0 == 1 && car.kph < 14. {
+            slipped += 1;
+            assert!(
+                (1420. ..1740.).contains(&shown.1),
+                "{} km/h {}",
+                car.kph,
+                shown.1
+            );
+        }
+    }
+    assert!(slipped > 400);
+    let steps = car.shown.windows(2).map(|two| (two[1].1 - two[0].1).abs());
+    assert!(steps.fold(0., f32::max) < 100., "no jump");
 }
 
 #[test]
@@ -806,15 +931,15 @@ fn the_redline_switches_scc_off_until_the_revs_are_down() {
     assert!(car.scc.iter().all(|scc| scc.accel <= 0.));
     assert_eq!(car.last().mode, 1);
     assert!(sent(car.last().accel, -Gearbox::default().brake(94.5, 2)));
-    // Shifting up ends it too. A, then B: neither overlaps with it.
-    for letter in [1, 2] {
+    // Shifting up ends it too, and the push does not overlap with it.
+    for feel in ["1", "2"] {
+        car.put("VirtualShiftFeel", feel);
         car.gas = 0.4;
         assert_eq!(mode_at(&mut car, 94.5), 0);
         car.clear();
         car.press(UP);
-        assert_eq!(car.letter(), letter);
-        let modes: &[u8] = if letter == 1 { &[0, 2] } else { &[0, 1, 2] };
-        assert_eq!(car.modes(), modes, "{letter}");
+        let modes: &[u8] = if feel == "1" { &[0, 2] } else { &[0, 1, 2] };
+        assert_eq!(car.modes(), modes, "{feel}");
         car.gas = 0.;
         car.kph = 80.;
         car.run(150);
@@ -834,7 +959,6 @@ fn without_the_cruise_there_is_only_the_screen() {
     car.press(UP);
     assert_eq!(car.shown.last().unwrap().0, 5);
     assert_eq!(car.modes(), [0]);
-    assert!(car.shown.iter().all(|shown| shown.2 == 0), "no trial");
     // Engaging it later starts the rest.
     car.gas = 0.;
     car.enabled = true;
@@ -887,13 +1011,9 @@ fn leaving_it_brings_the_ordinary_cruise_back() {
         let mut car = Rig::driving();
         car.accel = 0.7;
         leave(&mut car);
-        assert_eq!(*car.shown.last().unwrap(), (0, 0., 0));
+        assert_eq!(*car.shown.last().unwrap(), (0, 0.));
         car.run(200);
-        assert_eq!(
-            *car.shown.last().unwrap(),
-            (0, 0., 0),
-            "never back by itself"
-        );
+        assert_eq!(*car.shown.last().unwrap(), (0, 0.), "never back by itself");
         assert_eq!(car.last().mode, 1);
         assert!(sent(car.last().accel, 0.7));
     }
@@ -932,7 +1052,7 @@ fn it_goes_on_in_park_and_there_the_pedal_revs_the_engine() {
     for gear in [P, N] {
         let mut car = Rig::standing("1", gear);
         car.switch();
-        assert_eq!(*car.shown.last().unwrap(), (1, 800., 0));
+        assert_eq!(*car.shown.last().unwrap(), (1, 800.));
         // Half a pedal: half the way, and it stays there.
         assert!((car.revs(0.5, 150) - 3750.).abs() < 30.);
         assert!((car.revs(0.5, 100) - 3750.).abs() < 30.);
@@ -950,7 +1070,7 @@ fn it_goes_on_in_park_and_there_the_pedal_revs_the_engine() {
         car.press(DOWN);
         assert_eq!(car.shown.last().unwrap().0, 1);
         car.switch();
-        assert_eq!(*car.shown.last().unwrap(), (0, 0., 0));
+        assert_eq!(*car.shown.last().unwrap(), (0, 0.));
     }
 }
 
@@ -968,7 +1088,7 @@ fn it_stays_on_through_the_gears_and_the_revs_never_jump() {
     assert!(car.step() <= 5900. / 17., "{}", car.step());
     car.gear = R;
     car.kph = 10.;
-    assert!((car.revs(0., 200) - Gearbox::default().rpm(10., 1, 0.)).abs() < 20.);
+    assert!((car.revs(0., 200) - Gearbox::default().wheel_rpm(10., 1)).abs() < 20.);
     car.gear = D;
     car.kph = 60.;
     car.run(400);
@@ -1025,10 +1145,17 @@ fn paddle_mode_keeps_single_paddles_until_the_engine_mode_takes_them() {
 /// Every upshift of D is felt, and no paddle moves: only then the cluster warned
 /// (nine of twelve in route 6e seg 8).
 #[test]
-fn d_shifts_up_with_the_same_gap_as_a_paddle() {
-    for enabled in [true, false] {
+fn d_shifts_up_with_the_chosen_feel() {
+    for (enabled, feel) in [
+        (true, "1"),
+        (true, "2"),
+        (true, "3"),
+        (false, "1"),
+        (false, "3"),
+    ] {
         let mut car = Rig::new("1");
         car.enabled = enabled;
+        car.put("VirtualShiftFeel", feel);
         car.switch();
         (car.gas, car.target, car.kph) = (0.3, 0.5, 30.);
         car.run(300);
@@ -1039,18 +1166,33 @@ fn d_shifts_up_with_the_same_gap_as_a_paddle() {
         }
         let mut gears: Vec<_> = car.shown.iter().map(|shown| shown.0).collect();
         gears.dedup();
-        assert_eq!(gears, [3, 4, 5, 6, 7], "2270 rpm at 46, 62, 77 and 93 km/h");
-        assert!(car.shown.iter().all(|shown| shown.2 == 0), "no letter");
+        assert_eq!(gears, [3, 4, 5, 6, 7], "2400 rpm at 49, 65, 82 and 98 km/h");
         assert_eq!(car.buttons, []);
+        let shaken = car.shakes.iter().filter(|shake| **shake).count();
+        assert_eq!(shaken, if feel == "3" { 4 * 3 } else { 0 });
         if !enabled {
             assert_eq!(car.modes(), [0]);
             continue;
         }
-        assert_eq!(car.modes(), [2, 0, 2, 0, 2, 0, 2, 0, 2], "never a request");
-        for run in car.runs().iter().filter(|run| run.0 == 0) {
-            assert!((19..=21).contains(&run.2), "0.4 s: {run:?}");
+        let (between, frames) = match feel {
+            "1" => (0, 9..=11),
+            "2" => (1, 9..=11),
+            _ => {
+                assert_eq!(car.modes(), [2], "the wheel only");
+                continue;
+            }
+        };
+        assert_eq!(car.modes(), [2, between].repeat(5)[..9], "{feel}");
+        let mut runs: Vec<(u8, usize)> = Vec::new();
+        for scc in &car.scc {
+            match runs.last_mut() {
+                Some(last) if last.0 == scc.mode => last.1 += 1,
+                _ => runs.push((scc.mode, 1)),
+            }
         }
-        assert!(car.pause.contains(&true));
+        for run in runs.iter().filter(|run| run.0 == between) {
+            assert!(frames.contains(&run.1), "0.2 s: {run:?}");
+        }
         // Letting go keeps the gear, and SCC stays on.
         car.gas = 0.;
         car.run(100);
@@ -1070,7 +1212,7 @@ fn lifting_the_foot_ends_the_gap_that_d_made() {
     car.switch();
     (car.gas, car.target, car.kph) = (0.3, 0.5, 30.);
     car.run(300);
-    car.kph = 60.; // the next gear above 46 km/h
+    car.kph = 60.; // the next gear above 49 km/h
     car.clear();
     while car.scc.last().is_none_or(|scc| scc.mode != 0) {
         car.cycle();
@@ -1094,14 +1236,14 @@ fn the_gearbox_and_the_revs_of_d_can_be_set_while_driving() {
     car.switch();
     car.press(BOTH);
     let avante = Gearbox::default();
-    assert!((car.revs(0., 1) - avante.rpm(60., 4, 0.)).abs() < 1.);
+    assert!((car.revs(0., 1) - avante.wheel_rpm(60., 4)).abs() < 1.);
     // One final drive, and a fourth gear of 1:1.
     car.put("VirtualShiftGears", "3.6,2.1,1.4,1.0,0.8,0.6,0,0,3.9,3.9");
     let direct = 60. / 3.6 / 1.995 * 60. * 3.9;
     assert!((car.revs(0., 150) - direct).abs() < 1.);
     // Nonsense is the Avante again.
     car.put("VirtualShiftGears", "3.6,2.1");
-    assert!((car.revs(0., 150) - avante.rpm(60., 4, 0.)).abs() < 1.);
+    assert!((car.revs(0., 150) - avante.wheel_rpm(60., 4)).abs() < 1.);
     for (value, range) in [("0", 0), ("2", 2), ("1", 1), ("7", 2), ("x", 1)] {
         car.put("VirtualShiftRange", value);
         car.run(25);

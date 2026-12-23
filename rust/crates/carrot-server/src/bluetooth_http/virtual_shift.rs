@@ -21,6 +21,7 @@ const SOUND: &str = "VirtualShiftSound";
 const OUTPUT: &str = "VirtualShiftOutput";
 const PREVIEW: &str = "EngineSoundPreview";
 const RANGE: &str = "VirtualShiftRange";
+const FEEL: &str = "VirtualShiftFeel";
 const GEARS: &str = "VirtualShiftGears";
 const TONE: &str = "VirtualShiftTone";
 const CAR: &str = "CarAudioAddress";
@@ -36,6 +37,7 @@ pub(super) fn operation(path: &str) -> Option<&str> {
         "/sound",
         "/output",
         "/range",
+        "/feel",
         "/gears",
         "/tone",
         "/preview",
@@ -165,14 +167,22 @@ pub(super) async fn status(service: &Service) -> Result<Value, Failure> {
     let gears = params.and_then(|params| params.get(GEARS).ok().flatten());
     let gears = gears.and_then(|text| Gears::parse(std::str::from_utf8(&text).ok()?));
     let Gears { ratios, finals } = gears.unwrap_or(AVANTE_N);
-    let range = params.and_then(|params| params.get(RANGE).ok().flatten());
-    let range = range.and_then(|text| std::str::from_utf8(&text).ok()?.trim().parse::<u8>().ok());
+    let read = |key: &str| -> Option<u8> {
+        let text = params?.get(key).ok()??;
+        std::str::from_utf8(&text).ok()?.trim().parse().ok()
+    };
+    // As card reads them: anything else is the first feel and the normal range.
+    let (range, feel) = (
+        read(RANGE),
+        read(FEEL).filter(|feel| (1..=3).contains(feel)),
+    );
     let tone = params.and_then(|params| params.get(TONE).ok().flatten());
     let tone = tone.and_then(|text| Tone::parse(std::str::from_utf8(&text).ok()?));
     let Tone { pops, low, rough } = tone.unwrap_or_default();
     super::value(&json!({
         "tone": {"pops": pops, "low": low, "rough": rough},
         "range": range.map_or(1, |range| range.min(2)),
+        "feel": feel.unwrap_or(1),
         "gears": {"ratios": ratios, "finals": finals, "standard": gears.is_none()},
         "enabled": params.is_some_and(|params| params.get_bool(ENABLED).unwrap_or(false)),
         "sound": number(SOUND),
@@ -243,6 +253,7 @@ pub(super) async fn change(
             (OUTPUT, output)
         }
         "/range" => (RANGE, number(body, "range", |range| range <= 2)?),
+        "/feel" => (FEEL, number(body, "feel", |feel| (1..=3).contains(&feel))?),
         "/gears" => (GEARS, gears(body)?),
         "/tone" => {
             let part = |name| number(body, name, |percent| percent <= 100);
@@ -390,6 +401,8 @@ mod tests {
             ),
             ("range", r#"{"range": 2}"#, RANGE, "2"),
             ("range", r#"{"range": 0}"#, RANGE, "0"),
+            ("feel", r#"{"feel": 1}"#, FEEL, "1"),
+            ("feel", r#"{"feel": 3}"#, FEEL, "3"),
             (
                 "gears",
                 r#"{"gears": "3.6,2.1,1.4,1,0.8,0.6,0,0,3.9,3.9"}"#,
@@ -406,6 +419,8 @@ mod tests {
         }
         for (operation, body) in [
             ("range", r#"{"range": 3}"#),
+            ("feel", r#"{"feel": 0}"#),
+            ("feel", r#"{"feel": 4}"#),
             ("tone", r#"{"pops": 20, "low": 101, "rough": 50}"#),
             ("tone", r#"{"pops": 20, "low": 60}"#),
             ("gears", r#"{"gears": "3.6,2.1"}"#),
@@ -535,7 +550,11 @@ mod tests {
         page.stationary(true);
         let status = page.get().await;
         assert_eq!(status["enabled"], false);
-        assert_eq!(status["range"], 1);
+        assert_eq!((&status["range"], &status["feel"]), (&json!(1), &json!(1)));
+        for (stored, feel) in [("3", 3), ("9", 1), ("x", 1), ("2", 2)] {
+            page.params.put(FEEL, stored.as_bytes()).unwrap();
+            assert_eq!(page.get().await["feel"], feel, "{stored}");
+        }
         assert_eq!(status["tone"], json!({"pops": 50, "low": 50, "rough": 50}));
         page.params.put(TONE, b"20,60,0").unwrap();
         let tone = json!({"pops": 20, "low": 60, "rough": 0});

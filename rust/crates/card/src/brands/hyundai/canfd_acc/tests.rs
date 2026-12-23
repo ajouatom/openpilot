@@ -62,6 +62,7 @@ fn input(v_rel: f64) -> AccInput {
         has_lead: true,
         engaging: false,
         pedal_request: None,
+        drag: None,
     }
 }
 fn signal(writer: &CanWriter, frame: &Frame, name: &str) -> f64 {

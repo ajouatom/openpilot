@@ -16,23 +16,35 @@ const ENTRY: f64 = 1800.;
 /// m/s2 rms (317 min of steady requests, 12-16 to 12-22).
 const BRAKE: f64 = 0.2;
 const BRAKE_REDLINE: f64 = 1.3;
-/// How far the slipping clutch lets the engine rev from a stop at full pedal.
-const LAUNCH: f64 = 2200.;
+/// From a stop the clutch slips: the engine goes to `launch` and stays there until the
+/// wheels have caught up. So much above idle at full pedal, and how the pedal counts.
+const LAUNCH: f64 = 2100.;
+const LAUNCH_PEDAL: f64 = 0.7;
+/// The part of those revs that the biting clutch takes, half-way to being closed.
+const BITE: f64 = 0.15;
+/// The clutch gives a little under a push of the pedal, in every gear: rpm for a full
+/// pedal that is held, for one that has just come down, and at most.
+const SLIP: f64 = 100.;
+const SLIP_PUSH: f64 = 1200.;
+const SLIP_MOST: f64 = 350.;
 /// The revs D uses, by `VirtualShiftRange` (eco, normal, sport): where it shifts
-/// down and up, first with a light foot, then with the pedal all the way down.
+/// down and up, first with the foot resting on the pedal, then with `FLOORED`.
 const RANGES: [[[f64; 2]; 2]; 3] = [
-    [[1050., 1750.], [2000., 4500.]],
-    [[1200., 2100.], [3000., 6000.]],
-    [[1800., 3300.], [3900., 6600.]],
+    [[1050., 1600.], [2000., 4500.]],
+    [[1200., 1950.], [3000., 6000.]],
+    [[1800., 3100.], [3900., 6600.]],
 ];
-/// The pedal up to which the foot is light, and the one that counts as all the way
-/// down. This car needs a third of its pedal for 0.6 m/s2 at 35 km/h. Counted from
-/// zero that took eco to 3000 rpm (owner, 12-23: "2500, 3500, however gently").
-const PEDAL: [[f64; 2]; 3] = [[0.3, 1.], [0.2, 0.9], [0.1, 0.8]];
-/// In between the revs rise slowly at first.
-const CURVE: f64 = 1.6;
+/// The pedal that counts as all the way down. In between the revs follow it by its
+/// square: this car needs a third of its pedal for 0.6 m/s2 at 35 km/h. In a straight
+/// line that took eco to 3000 rpm (owner, 12-23: "2500, 3500, however gently").
+const FLOORED: [f64; 3] = [1., 0.9, 0.8];
 /// A shift has to leave this much room (rpm) to the one that would undo it.
 const APART: f64 = 100.;
+
+/// The revs at which the clutch slips from a stop.
+fn launch(gas: f64) -> f64 {
+    IDLE + LAUNCH * gas.clamp(0., 1.).powf(LAUNCH_PEDAL)
+}
 
 /// Engine speed with nothing to turn but itself, in P and N: only the pedal counts.
 pub fn free_rpm(gas: f64) -> f64 {
@@ -65,14 +77,15 @@ impl Gearbox {
         kph / 3.6 / CIRCUMFERENCE * 60. * total
     }
 
-    /// `gas`: accelerator pedal, 0 to 1.
-    pub fn rpm(&self, kph: f64, gear: u8, gas: f64) -> f64 {
-        let rpm = self.wheel_rpm(kph, gear).max(IDLE);
-        if gear == 1 {
-            rpm.max(IDLE + LAUNCH * gas.clamp(0., 1.))
-        } else {
-            rpm
+    /// What the slipping clutch adds to the revs of the wheels. `gas`: accelerator
+    /// pedal, 0 to 1; `push`: how far it is ahead of where it was a moment ago.
+    pub fn slip(&self, kph: f64, gear: u8, gas: f64, push: f64) -> f64 {
+        let (wheels, launch) = (self.wheel_rpm(kph, gear), launch(gas));
+        if gear == 1 && wheels < launch {
+            let way = std::f64::consts::PI * wheels / launch;
+            return (launch * (1. - BITE * way.sin()) - wheels.max(IDLE)).max(0.);
         }
+        (SLIP * gas.clamp(0., 1.) + SLIP_PUSH * push.max(0.)).min(SLIP_MOST)
     }
 
     /// Deceleration of the overrunning engine (m/s2, positive), fading out from 20
@@ -113,9 +126,9 @@ impl Gearbox {
     /// takes. No shift is made that the opposite rule would take back.
     pub fn automatic(&self, kph: f64, gear: u8, pedal: f64, foot: bool, range: u8) -> u8 {
         let range = usize::from(range).min(RANGES.len() - 1);
-        let ([light, floored], [easy, full]) = (RANGES[range], PEDAL[range]);
-        let part = ((pedal - easy) / (full - easy)).clamp(0., 1.).powf(CURVE);
-        let [down, up] = [0, 1].map(|index| light[index] + (floored[index] - light[index]) * part);
+        let [rest, floored] = RANGES[range];
+        let part = (pedal / FLOORED[range]).clamp(0., 1.).powi(2);
+        let [down, up] = [0, 1].map(|index| rest[index] + (floored[index] - rest[index]) * part);
         let rpm = |gear| self.wheel_rpm(kph, gear);
         let climbs = foot && rpm(gear) >= up && rpm(gear + 1) >= down + APART;
         if gear < self.top && (climbs || rpm(gear) >= REDLINE) {
@@ -154,19 +167,51 @@ mod tests {
             let kph = REDLINE / avante().wheel_rpm(1., gear);
             assert!((kph - redline_kph).abs() < 0.6, "{gear}: {kph}");
         }
-        assert!((avante().rpm(60., 3, 0.) - 2957.).abs() < 1.);
-        assert!((avante().rpm(100., 8, 0.) - 1582.).abs() < 1.);
-        assert!((avante().rpm(93.3, 2, 0.) - 6700.).abs() < 10.);
+        assert!((avante().wheel_rpm(60., 3) - 2957.).abs() < 1.);
+        assert!((avante().wheel_rpm(100., 8) - 1582.).abs() < 1.);
+        assert!((avante().wheel_rpm(93.3, 2) - 6700.).abs() < 10.);
     }
 
     #[test]
-    fn it_idles_and_only_first_gear_slips_the_clutch() {
-        assert_eq!(avante().rpm(0., 1, 0.), 800.);
-        assert_eq!(avante().rpm(0., 1, 0.5), 1900.);
-        assert_eq!(avante().rpm(0., 1, 7.), 3000.);
-        assert_eq!(avante().rpm(0., 2, 1.), 800.);
-        // Above the slip the wheels decide.
-        assert_eq!(avante().rpm(40., 1, 1.), avante().wheel_rpm(40., 1));
+    fn from_a_stop_the_clutch_slips_until_the_wheels_have_caught_up() {
+        let revs =
+            |kph: f64, gas| avante().wheel_rpm(kph, 1).max(IDLE) + avante().slip(kph, 1, gas, 0.);
+        assert_eq!(
+            (revs(0., 0.), revs(5., 0.)),
+            (800., 800.),
+            "the foot off: it idles"
+        );
+        for (gas, launch) in [
+            (0.1, 1219.),
+            (0.2, 1481.),
+            (0.5, 2093.),
+            (1., 2900.),
+            (7., 2900.),
+        ] {
+            assert!(
+                (revs(0., gas) - launch).abs() < 1.,
+                "{gas}: {}",
+                revs(0., gas)
+            );
+            // The clutch bites: the engine gives way by a seventh, half-way.
+            let closed = launch / avante().wheel_rpm(1., 1);
+            let least = (0..100)
+                .map(|part| revs(closed * f64::from(part) * 0.01, gas))
+                .fold(f64::MAX, f64::min);
+            assert!((0.84..0.88).contains(&(least / launch)), "{gas}: {least}");
+            // And closed there is no step.
+            assert!((revs(closed * 0.999, gas) - launch).abs() < 8.);
+            assert!((revs(closed * 1.001, gas) - launch).abs() < 110.);
+        }
+    }
+
+    #[test]
+    fn a_push_of_the_pedal_moves_the_needle_before_the_car() {
+        let slip = |gas, push| avante().slip(60., 4, gas, push);
+        assert_eq!((slip(0., 0.), slip(0., -0.5)), (0., 0.));
+        assert_eq!(slip(0.3, 0.), 30.);
+        assert_eq!(slip(0.3, 0.2), 270.);
+        assert_eq!(slip(1., 1.), 350.);
     }
 
     #[test]
