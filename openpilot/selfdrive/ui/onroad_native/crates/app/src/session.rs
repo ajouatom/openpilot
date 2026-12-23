@@ -1,4 +1,4 @@
-//! 파이썬 스레드와 그리는 스레드가 주고받는 것. 기다릴 때는 반드시 제한 시간을 둔다.
+//! 파이썬 스레드와 그리는 스레드가 주고받는 것. 파이썬이 기다릴 때는 반드시 제한 시간을 둔다.
 
 use std::collections::VecDeque;
 use std::os::fd::RawFd;
@@ -94,6 +94,13 @@ impl Desk {
 
     pub fn wanted(&self) -> Wanted {
         self.board().wanted
+    }
+
+    /// 쉬라는 말이 바뀔 때까지, 길어도 `timeout`만큼 잔다.
+    pub fn wait_for_call(&self, timeout: Duration) {
+        let resting = |board: &mut Board| board.wanted == Wanted::Rest;
+        let waited = self.changed.wait_timeout_while(self.board(), timeout, resting);
+        drop(waited.unwrap_or_else(PoisonError::into_inner));
     }
 
     /// 화면을 쥐고 있지 않다.
@@ -259,6 +266,20 @@ mod tests {
             session.draw(-1).unwrap();
             session.rest(SOON).unwrap();
         }
+    }
+
+    #[test]
+    fn a_sleeping_thread_wakes_for_the_first_call_and_for_the_end() {
+        let work = |desk: &Desk| {
+            desk.resting();
+            desk.wait_for_call(Duration::MAX);
+            follow(desk)
+        };
+        let start = Instant::now();
+        Session::open(work).unwrap().draw(-1).unwrap();
+        // 한 번도 부르지 않고 버려도 스레드가 끝나야 돌아온다.
+        drop(Session::open(work).unwrap());
+        assert!(start.elapsed() < SOON);
     }
 
     #[test]

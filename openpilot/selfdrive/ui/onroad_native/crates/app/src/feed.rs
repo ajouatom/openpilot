@@ -6,6 +6,7 @@ use components::Eye;
 use ingest::files::{FilePaths, FileReader};
 use ingest::{Bus, Camera, CameraFrame, CameraStream, Service, SnapshotBuilder};
 use model::{Device, ImpactFeedback, UiSnapshot};
+use platform::clock;
 
 use crate::Failure;
 use crate::output::Video;
@@ -31,23 +32,27 @@ impl Feed {
         })
     }
 
-    /// 다음 주행 모델까지 기다렸다가 쌓인 것을 모두 읽는다. 모델이 왔으면 참.
-    pub fn follow(&mut self) -> bool {
-        let arrived = self.bus.wait(Service::ModelV2, MODEL_TIMEOUT);
-        let now = now_ns();
+    /// 다음 주행 모델까지 기다렸다가 쌓인 것을 모두 읽는다.
+    pub fn follow(&mut self) {
+        self.bus.wait(Service::ModelV2, MODEL_TIMEOUT);
+        self.gather();
+    }
+
+    /// 쌓인 것을 모두 읽는다. 기다리지 않는다.
+    pub fn gather(&mut self) {
+        let now = clock::monotonic_ns();
         // 읽지 못한 메시지는 받지 않은 것이 되어 오래된 값으로 다뤄진다.
         self.bus.drain(|service, bytes| drop(self.builder.apply(service, bytes, now)));
         self.files.poll(self.builder.inputs_mut());
-        arrived
     }
 
     pub fn snapshot(&mut self) -> &UiSnapshot {
-        self.builder.snapshot(now_ns())
+        self.builder.snapshot(clock::monotonic_ns())
     }
 
     /// 움직임이 따르는 시각(초).
     pub fn time(&self) -> f64 {
-        now_ns() as f64 / 1e9
+        clock::monotonic_s()
     }
 
     /// 충격 안내를 띄운 쪽에 답한다. 파일 쓰기는 다른 스레드가 한다.
@@ -58,10 +63,6 @@ impl Feed {
     pub fn set_sky(&mut self, sky: f32) {
         self.builder.inputs_mut().sky = Some(sky);
     }
-}
-
-fn now_ns() -> u64 {
-    (ingest::now().monotonic_s * 1e9) as u64
 }
 
 /// 도로 카메라와 광각 카메라. 바라는 쪽의 첫 장이 올 때까지 보던 것을 둔다.

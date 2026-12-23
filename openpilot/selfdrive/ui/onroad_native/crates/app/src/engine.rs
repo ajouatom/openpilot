@@ -21,8 +21,11 @@ use crate::stats::Stats;
 /// 하늘 밝기는 천천히 바뀐다. 카메라 장면 이만큼마다 한 번 잰다.
 const SKY_EVERY: u32 = 10;
 
-/// 처음 화면을 쥐기 전에는 메시지도 열지 않는다. 이만큼 쉬며 부르기를 기다린다.
-const IDLE: Duration = Duration::from_millis(20);
+/// 쉬는 동안 메시지를 받는 간격. 그릴 때와 같이 20 Hz 다.
+const REST_TICK: Duration = Duration::from_millis(50);
+
+/// 이만큼 쉬었으면 그사이 새로 온 카메라 장면이 있다. 그보다 짧으면 다음 모델과 함께 오는 장면을 기다린다.
+const LONG_REST: Duration = Duration::from_millis(100);
 
 pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
     let library = Library::open(options)?;
@@ -31,6 +34,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
     let mut feed: Option<Feed> = None;
     let mut display: Option<Display<'_>> = None;
     let mut holding = false;
+    let mut released = Instant::now();
     loop {
         match desk.wanted() {
             Wanted::Stop => {
@@ -41,20 +45,26 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                 if let Some(display) = display.as_mut().filter(|_| holding) {
                     display.release()?;
                     holding = false;
+                    released = Instant::now();
                 }
                 desk.resting();
                 let Some(feed) = &mut feed else {
-                    std::thread::sleep(IDLE);
+                    // 처음 화면을 쥐기 전에는 메시지도 열지 않는다.
+                    desk.wait_for_call(Duration::MAX);
                     continue;
                 };
+                // 모델이 아니라 부르기를 기다린다. 화면을 다시 쥘 때 바로 깨어난다.
+                desk.wait_for_call(REST_TICK);
                 // 그리지 않아도 값은 이어서 셈한다. 멈추면 그사이 끝난 주행의 값이 다음 주행의 것으로 보인다.
-                feed.follow();
+                feed.gather();
                 let snapshot = feed.snapshot();
                 if let Some(display) = &mut display {
                     display.rest(snapshot)?;
                 }
             }
             Wanted::Draw(fd) => {
+                // 쉬는 동안에도 이어서 받았으면 가진 값으로 첫 장을 바로 그린다.
+                let ready = !holding && feed.is_some() && released.elapsed() >= LONG_REST;
                 let feed = match &mut feed {
                     Some(feed) => feed,
                     None => feed.insert(Feed::open(options.device)?),
@@ -66,6 +76,15 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                 if !holding {
                     display.output.acquire()?;
                     holding = true;
+                }
+                if ready {
+                    feed.gather();
+                } else {
+                    feed.follow();
+                    // 기다리는 사이 화면을 달라고 했으면 한 장 더 그리지 않고 돌려준다.
+                    if !matches!(desk.wanted(), Wanted::Draw(_)) {
+                        continue;
+                    }
                 }
                 if display.frame(feed, desk)? {
                     desk.drawing();
@@ -147,7 +166,6 @@ impl<'a> Display<'a> {
 
     /// 한 장을 그린다. 화면에 나갔으면 참이다.
     fn frame(&mut self, feed: &mut Feed, desk: &Desk) -> Result<bool, Failure> {
-        feed.follow();
         let started = Instant::now();
         self.touch(feed, desk);
         let time = feed.time();

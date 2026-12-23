@@ -10,6 +10,7 @@ mod error;
 mod gbm;
 pub mod panel;
 pub mod screen;
+pub mod signal;
 mod system;
 pub mod touch;
 

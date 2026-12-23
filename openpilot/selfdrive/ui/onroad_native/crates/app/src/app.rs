@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use model::Device;
+use platform::signal::Undisturbed;
 
 use crate::Failure;
 use crate::engine;
@@ -54,6 +55,8 @@ impl App {
     }
 
     pub fn wait_event(&mut self, timeout: Duration) -> Option<Event> {
+        // 부르는 파이썬 스레드도 메시지를 구독하지만 읽는 것은 돌아간 뒤다.
+        let _quiet = Undisturbed::new();
         self.session.wait_event(timeout)
     }
 

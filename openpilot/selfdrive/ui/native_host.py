@@ -122,6 +122,10 @@ class NativeHost:
 
   def frames(self, layout):
     """gui_app.render() 를 대신한다. 네이티브가 그리는 동안은 20 Hz 로 False 를 낸다."""
+    # ui_state 는 렌더러를 고른 뒤에 만들어져야 해서 파일 맨 위에서 가져올 수 없다.
+    from openpilot.selfdrive.ui.native_road_view import NativeRoadView
+    from openpilot.selfdrive.ui.ui_state import device, ui_state
+    self._road, self._device, self._state = NativeRoadView.current, device, ui_state
     raylib = self._app.render()
     while True:
       if self._should_draw(layout):
@@ -151,12 +155,9 @@ class NativeHost:
     sys.exit(0)
 
   def _should_draw(self, layout) -> bool:
-    from openpilot.selfdrive.ui.native_road_view import NativeRoadView
-    from openpilot.selfdrive.ui.ui_state import device, ui_state
-    return ui_state.started and device.awake and self._app.get_active_widget() is layout and NativeRoadView.current.showing()
+    return self._state.started and self._device.awake and self._app.get_active_widget() is layout and self._road.showing()
 
   def _drive(self, layout, raylib):
-    from openpilot.selfdrive.ui.native_road_view import NativeRoadView
     self._take_display(raylib)
     self._next_tick = time.monotonic()
     while self._should_draw(layout):
@@ -168,10 +169,11 @@ class NativeHost:
         result = self._functions['wait_event'](self._handle, max(0, math.ceil(left * 1000)), ctypes.byref(self._event))
         if result < 0:
           self._fail(f'wait_event failed ({result})')
-        if result > 0:
-          self._handle_event(layout, self._event.kind, self._event.value)
+        if result == 0:
+          break
+        self._handle_event(layout, self._event.kind, self._event.value)
       layout.update_without_render()
-      NativeRoadView.current.save_position()
+      self._road.save_position()
       self._publish_debug()
       yield False
     self._return_display()
@@ -200,7 +202,6 @@ class NativeHost:
       cloudlog.warning('onroad renderer: screen recording is not supported by the native renderer')
 
   def _handle_event(self, layout, kind: int, value: int) -> None:
-    from openpilot.selfdrive.ui.native_road_view import NativeRoadView
     from openpilot.selfdrive.ui.widgets.carrot_web_dialog import CarrotWebDialog
     if kind == EventKind.FAILED:
       self._fail(f'renderer failed ({value})')
@@ -210,11 +211,11 @@ class NativeHost:
     elif kind == EventKind.CARROT_WEB:
       self._app.push_widget(CarrotWebDialog())
     elif kind == EventKind.TOUCHED:
-      NativeRoadView.current.tap()
+      self._road.tap()
     elif kind == EventKind.EXPERIMENTAL:
       _toggle_experimental_mode()
-    elif kind == EventKind.BOOKMARK and NativeRoadView.current.bookmark_callback:
-      NativeRoadView.current.bookmark_callback()
+    elif kind == EventKind.BOOKMARK and self._road.bookmark_callback:
+      self._road.bookmark_callback()
 
   def _keep_awake(self) -> None:
     # device.update() 가 이 목록을 보고 화면 꺼짐과 밝기 시간을 다시 센다.

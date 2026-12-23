@@ -199,11 +199,21 @@ def test_native_replaces_raylib_while_driving(ui):
   frames = ui.host().frames(ui.layout)
   assert [next(frames) for _ in range(4)] == [False] * 4
   assert ui.calls == ['parked', 'start 7'] and ui.layout.ticks == 4
-  assert max(ui.library.timeouts) <= 100
+  assert max(ui.library.timeouts) <= 100 and len(ui.library.timeouts) == 4  # 한 틱에 한 번만 깬다
 
   ui.state.started = False
   assert next(frames) is True
   assert ui.calls == ['parked', 'start 7', 'yield', 'resume', 'raylib']
+
+
+def test_events_are_read_even_when_every_tick_runs_late(ui):
+  ui.layout.update_without_render = lambda: time.sleep(nh.TICK * 2)
+  frames = ui.host().frames(ui.layout)
+  next(frames)
+  for _ in range(3):
+    ui.library.events.append((nh.EventKind.TOUCHED, 0))
+    next(frames)
+  assert ui.road.taps == 3 and not ui.library.events
 
 
 @pytest.mark.parametrize('value, toggles', [(0, False), (1, True)])
