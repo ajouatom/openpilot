@@ -1,10 +1,12 @@
-//! Boot rehearsal only. Both launcher adapters enter here under a private
-//! PID/network namespace. No checkout changes, downloads or device paths.
+//! A single owner verifies, launches and confirms a release. The device
+//! entry never enters the simulation collector or invokes a checkout script.
+mod entry;
 mod readiness;
 mod service;
 mod state;
 mod verify;
 
+use entry::Entry;
 use rustix::{
     fs::{FlockOperation, flock},
     io::{FdFlags, fcntl_setfd},
@@ -15,11 +17,11 @@ use std::{
     fs::{self, File},
     io,
     os::{fd::AsFd, unix::process::CommandExt},
-    process::{self, Command, Stdio},
+    process::{self, Stdio},
 };
 use verify::Verified;
 
-fn isolated() -> io::Result<Store> {
+fn isolated() -> io::Result<std::path::PathBuf> {
     let root = crate::candidate::fixture()?;
     let netns = fs::read_link("/proc/self/ns/net")?;
     let original = env::var_os("CARROT_WEB_ORIGINAL_NETNS")
@@ -32,7 +34,7 @@ fn isolated() -> io::Result<Store> {
     if netns.as_os_str() == original || !links.eq(["lo"]) {
         return Err(io::Error::other("expected a loopback-only trial namespace"));
     }
-    Store::open(root)
+    Ok(root)
 }
 
 fn require_running(package: &Verified) -> io::Result<()> {
@@ -45,7 +47,7 @@ fn require_running(package: &Verified) -> io::Result<()> {
 // Pass the single open lock description across exec using the dedicated
 // owner's otherwise unused stdin. It is closed on exec of every child.
 fn acquire(store: &Store, handoff: bool) -> io::Result<Option<File>> {
-    let path = store.root.join("watch.lock");
+    let path = store.watch.with_extension("lock");
     let lock = if handoff {
         if fs::read_link("/proc/self/fd/0")? != path {
             return Err(io::Error::other("invalid trial lock handoff"));
@@ -66,27 +68,20 @@ fn acquire(store: &Store, handoff: bool) -> io::Result<Option<File>> {
 fn launch(store: &Store, lock: &File, mode: &str, mut slot: Slot) -> io::Result<()> {
     loop {
         let attempt = || -> io::Result<()> {
-            let dir = if slot == Slot::Legacy {
-                store.legacy()?;
-                store.root.join("legacy")
-            } else {
-                let Some(selected) = store.target(slot)? else {
-                    return Ok(());
-                };
-                selected.check(&store.root, slot == Slot::Proposed)?.dir
+            let Some(selected) = store.target(slot)? else {
+                return Ok(());
             };
+            let dir = store.check(&selected, slot)?.dir;
             store.point(&dir)?;
-            let mut command = Command::new(dir.join("carrot-web"));
-            command.stdin(Stdio::from(lock.try_clone()?));
-            if slot != Slot::Legacy {
-                command
-                    .arg0(env::args_os().next().unwrap())
-                    .args(["trial", mode, slot.name()]);
-            }
+            let mut command = store.entry.command(&dir.join("carrot-web"));
+            command
+                .stdin(Stdio::from(lock.try_clone()?))
+                .arg0(env::args_os().next().unwrap())
+                .args([mode, slot.name()]);
             Err(command.exec())
         };
         match attempt() {
-            Err(error) if slot == Slot::Legacy => return Err(error),
+            Err(error) if slot == Slot::Bootstrap => return Err(error),
             Err(error) => eprintln!("trial {slot:?} rejected: {error}"),
             Ok(()) => (),
         }
@@ -98,21 +93,21 @@ async fn run_selected(store: &Store, mode: &str, slot: Slot) -> io::Result<()> {
     let selected = store
         .target(slot)?
         .ok_or_else(|| io::Error::other("missing trial selection"))?;
-    let package = selected.check(&store.root, slot == Slot::Proposed)?;
+    let package = store.check(&selected, slot)?;
     require_running(&package)?;
     if mode == "external" {
-        service::supervise(store, &selected, slot).await
+        service::supervise(store, selected, slot).await
     } else {
-        service::serve(&selected, package, || store.accept(&selected, slot)).await
+        service::serve(store, &selected, package, || store.accept(&selected, slot)).await
     }
 }
 
-pub(super) async fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
-    let store = isolated()?;
+pub(super) async fn run(kind: &str, mut args: impl Iterator<Item = String>) -> io::Result<()> {
+    let store = Entry::open(kind, &mut args)?;
     let args: Vec<_> = args.collect();
     let mode = args.first().map(String::as_str).unwrap_or_default();
-    if mode == "child" && args.len() == 2 {
-        return service::child(&store, &args[1]).await;
+    if mode == "child" && args.len() == 3 {
+        return service::child(&store, Slot::parse(&args[1])?, &args[2]).await;
     }
     if !matches!(mode, "external" | "manager") || args.len() > 2 {
         return Err(io::Error::other("invalid trial entry"));
@@ -121,24 +116,29 @@ pub(super) async fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
         return Ok(());
     };
     if args.len() == 1 {
+        // A stale DHCP address is not a failed release. Preserve the proposal
+        // for a launch with a current lease, before changing any boot record.
+        if let Entry::Device(ip) | Entry::Rehearsal(ip) = store.entry {
+            std::net::UdpSocket::bind((ip, 0))?;
+        }
         return launch(&store, &lock, mode, store.begin()?);
     }
-    let slot = match args[1].as_str() {
-        "proposed" => Slot::Proposed,
-        "good" => Slot::Good,
-        "previous" => Slot::Previous,
-        _ => return Err(io::Error::other("invalid trial slot")),
-    };
-    let pid = store.root.join("watch.pid");
+    let slot = Slot::parse(&args[1])?;
+    let pid = store.watch.with_extension("pid");
+    let owner = format!("{}\n", process::id());
     if mode == "external" {
-        fs::write(&pid, format!("{}\n", process::id()))?;
+        fs::write(&pid, &owner)?;
     }
     let result = run_selected(&store, mode, slot).await;
-    if mode == "external" {
-        fs::remove_file(pid)?;
+    // restart.sh may have removed the diagnostic file during shutdown.
+    if mode == "external" && fs::read_to_string(&pid).is_ok_and(|value| value == owner) {
+        let _ = fs::remove_file(pid);
     }
     if let Err(error) = result {
         eprintln!("trial {slot:?} failed: {error}");
+        if slot == Slot::Bootstrap {
+            return Err(error);
+        }
         return launch(&store, &lock, mode, store.fallback(slot)?);
     }
     Ok(())

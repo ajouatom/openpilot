@@ -101,8 +101,10 @@ async fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
         #[cfg(feature = "candidate")]
-        if args.next_if(|arg| arg == "trial").is_some() {
-            return trial::run(args).await;
+        if let Some(entry) =
+            args.next_if(|arg| matches!(arg.as_str(), "trial" | "device-trial" | "device"))
+        {
+            return trial::run(&entry, args).await;
         }
         #[cfg(feature = "candidate")]
         if args.next_if(|arg| arg == "candidate").is_some() {

@@ -1,13 +1,14 @@
 //! The manager serves in its own PID. In external mode the selected release
 //! supervises a child from that exact directory, never from a mutable link.
 use super::{
-    readiness,
+    Entry, readiness,
     state::{Selection, Slot, Store},
     verify::Verified,
 };
 use crate::{candidate, shutdown, watchdog};
 use std::{
     env, fs, io,
+    net::SocketAddr,
     os::unix::fs::FileTypeExt,
     process::{self, Stdio},
     time::{Duration, Instant},
@@ -34,24 +35,60 @@ fn clear_socket() -> io::Result<()> {
     }
 }
 
+async fn listen(
+    store: &Store,
+    listener: TcpListener,
+    package: &Verified,
+    brightness: bool,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
+    if matches!(store.entry, Entry::Trial) {
+        clear_socket()?;
+        return candidate::serve(listener, Some(package.catalog.clone()), brightness, stop).await;
+    }
+
+    // No writer, audit history, synthetic collector or queue registration on a
+    // device. Report unavailable telemetry until a live source is qualified.
+    use carrot_web::{
+        http::{Access, SettingsRoot, router_with_services},
+        jobs::JobStore,
+    };
+    carrot_web::load_catalog(&package.catalog)?;
+    let jobs = JobStore::read_only(&store.root.join("jobs")).unwrap_or_else(|_| {
+        eprintln!("device job history unavailable, serving an empty snapshot");
+        JobStore::empty_snapshot()
+    });
+    let data = store
+        .root
+        .parent()
+        .ok_or_else(|| io::Error::other("invalid data root"))?;
+    let params = SettingsRoot::read_only(data.join("params"), "d".into());
+    let app = router_with_services(
+        Access::new(listener.local_addr()?),
+        jobs,
+        Some(store.root.clone()),
+        Some(params),
+        Default::default(),
+    );
+    tokio::select! {
+        result = axum::serve(listener, app).into_future() => result,
+        () = stop => Ok(()),
+    }
+}
+
 pub(super) async fn serve(
+    store: &Store,
     selected: &Selection,
     package: Verified,
     ready: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    clear_socket()?;
-    let addr = selected.addr();
+    let addr = SocketAddr::from((store.entry.address(selected.address)?, 7000));
     let listener = TcpListener::bind(addr).await?;
     let stop = shutdown()?;
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
-    let server = candidate::serve(
-        listener,
-        Some(package.catalog),
-        selected.brightness,
-        async {
-            tokio::select! { () = stop => (), _ = cancelled => () }
-        },
-    );
+    let server = listen(store, listener, &package, selected.brightness, async {
+        tokio::select! { () = stop => (), _ = cancelled => () }
+    });
     tokio::pin!(server);
     let checked = tokio::select! {
         result = &mut server => return result,
@@ -66,27 +103,31 @@ pub(super) async fn serve(
     server.await
 }
 
-pub(super) async fn child(store: &Store, selection: &str) -> io::Result<()> {
+pub(super) async fn child(store: &Store, slot: Slot, selection: &str) -> io::Result<()> {
     if env::var_os("CARROT_WEB_WATCHDOG_PID").is_none() {
         return Err(io::Error::other("missing trial supervisor"));
     }
     let selected: Selection = serde_json::from_str(selection)?;
-    let package = selected.check(&store.root, false)?;
+    let package = store.check(&selected, slot)?;
     super::require_running(&package)?;
-    serve(&selected, package, || {
+    serve(store, &selected, package, || {
         println!("{READY}");
         Ok(())
     })
     .await
 }
 
-pub(super) async fn supervise(store: &Store, selected: &Selection, slot: Slot) -> io::Result<()> {
+pub(super) async fn supervise(
+    store: &Store,
+    mut selected: Selection,
+    mut slot: Slot,
+) -> io::Result<()> {
     let stop = shutdown()?;
     tokio::pin!(stop);
     let mut last_failure = None;
     loop {
-        let mut server = Command::new(env::current_exe()?)
-            .args(["trial", "child", &serde_json::to_string(selected)?])
+        let mut server = Command::from(store.entry.command(&env::current_exe()?))
+            .args(["child", slot.name(), &serde_json::to_string(&selected)?])
             .env("CARROT_WEB_WATCHDOG_PID", process::id().to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -96,7 +137,7 @@ pub(super) async fn supervise(store: &Store, selected: &Selection, slot: Slot) -
         let ready = timeout(STARTUP, async {
             while let Some(line) = output.next_line().await? {
                 if line == READY {
-                    return store.accept(selected, slot);
+                    return store.accept(&selected, slot);
                 }
             }
             Err(io::Error::other("trial child did not become ready"))
@@ -109,6 +150,12 @@ pub(super) async fn supervise(store: &Store, selected: &Selection, slot: Slot) -
                     return Err(error);
                 }
             }
+        }
+        // A replacement child belongs to the confirmed release. The checkout
+        // may already have moved while this web process is still running.
+        if slot != Slot::Bootstrap {
+            slot = Slot::Good;
+            selected.brightness = false;
         }
         println!("trial child verified {}", server.id().unwrap());
         tokio::select! {

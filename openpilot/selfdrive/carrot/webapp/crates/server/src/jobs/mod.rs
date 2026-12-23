@@ -248,6 +248,15 @@ impl JobStore {
         self.mode == StorageMode::Durable
     }
 
+    /// A missing or damaged ledger must not prevent offline web recovery.
+    #[cfg(unix)]
+    pub fn empty_snapshot() -> Self {
+        Self {
+            state: Arc::default(),
+            mode: StorageMode::Snapshot,
+        }
+    }
+
     /// Capture the committed ledger once. Leave active jobs untouched and
     /// retain no writer lock or directory handle.
     #[cfg(unix)]

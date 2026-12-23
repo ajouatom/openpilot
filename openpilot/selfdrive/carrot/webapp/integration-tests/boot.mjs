@@ -12,6 +12,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkAccess } from './boot-client.mjs';
+import { exerciseDevice } from './device-boot.mjs';
 
 const [bundle, work] = process.argv.slice(2);
 assert.equal(work, process.env.CARROT_WEB_TRIAL);
@@ -30,7 +31,7 @@ const release = build => local('releases/7000/' + build);
 const read = file => readFileSync(file, 'utf8');
 const put = (file, text) => writeFileSync(file, text, { mode: 0o600 });
 
-for (const dir of ['admitted', 'bootstrap', 'legacy', 'params/d', 'data/state', 'jobs', 'releases/7000']) {
+for (const dir of ['admitted', 'bootstrap/admitted', 'params/d', 'data/state', 'jobs', 'releases/7000']) {
   mkdirSync(local(dir), { recursive: true });
 }
 put(local('params/.lock'), '');
@@ -56,10 +57,13 @@ assert.notEqual(baseline, candidate);
 const sha = JSON.parse(read(join(bundle, 'manifest.json'))).openpilot_commit;
 put(local('checkout'), sha);
 
-// Stand in for the old listener with its actual entry document only.
-copyFileSync('../web/index.html', local('legacy/index.html'));
-copyFileSync('integration-tests/legacy-listener.cjs', local('legacy/carrot-web'));
-chmodSync(local('legacy/carrot-web'), 0o700);
+// Keep the first-boot recovery copy outside ordinary version cleanup.
+const rescue = local('bootstrap/7000');
+cpSync(release(baseline), rescue, { recursive: true });
+for (const suffix of ['', '.json']) {
+  copyFileSync(local('admitted/' + baseline + suffix), local('bootstrap/admitted/' + baseline + suffix));
+}
+put(local('bootstrap/selection.json'), JSON.stringify({ build: baseline, address }));
 
 const publisher = spawn(resolve('out/native/publisher'), [], { cwd: work, stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: publisher.stdout });
@@ -106,19 +110,14 @@ function launch(mode) {
 }
 
 async function ready(owner, build, mode, brightness = false) {
-  await until('not ready: ' + (build ?? 'legacy'), async () => {
+  const dir = build ? release(build) : rescue;
+  await until('not ready: ' + (build ?? 'bootstrap'), async () => {
     assert.ok(!exited(owner));
     if (existsSync(pending) || existsSync(next)) return false;
-    if (!build) {
-      assert.equal(readlinkSync(current), local('legacy'));
-      const r = await fetch(base, { signal: AbortSignal.timeout(500) });
-      assert.equal(await r.text(), read(local('legacy/index.html')));
-      return true;
-    }
-    assert.equal(readlinkSync(current), release(build));
-    const good = JSON.parse(read(stable)).good;
-    assert.deepEqual(good, { build, brightness: false, address });
-    assert.equal(exe(owner.pid), join(release(build), 'carrot-web'));
+    assert.equal(readlinkSync(current), dir);
+    if (build) assert.deepEqual(JSON.parse(read(stable)).good, { build, address });
+    else assert.equal(existsSync(stable), false);
+    assert.equal(exe(owner.pid), join(dir, 'carrot-web'));
     const server = mode === 'external' ? children(owner.pid)[0] : owner.pid;
     assert.equal(exe(server), exe(owner.pid));
     if (mode === 'external') {
@@ -126,13 +125,13 @@ async function ready(owner, build, mode, brightness = false) {
       assert.equal(Number(read(local('watch.pid'))), owner.pid);
       assert.equal(readlinkSync('/proc/' + server + '/fd/0'), '/dev/null');
     }
-    assert.equal(exe(children(server)[0]), join(release(build), 'carrot-collector'));
+    assert.equal(exe(children(server)[0]), join(dir, 'carrot-collector'));
     const r = await fetch(base + '/api/v1/health', { signal: AbortSignal.timeout(500) });
-    if ((await r.json()).server_build_id !== build) return false;
+    if ((await r.json()).server_build_id !== (build ?? baseline)) return false;
     const caps = await fetch(base + '/api/v1/capabilities', { signal: AbortSignal.timeout(500) });
     return (await caps.json()).supported_features.includes('update_setting') === brightness;
   });
-  assert.equal(await reply('slots'), build ? '1 1 1 1 1 1 1 1' : '0 0 0 0 0 0 0 0');
+  assert.equal(await reply('slots'), '1 1 1 1 1 1 1 1');
   assert.equal(spawnSync('flock', ['-n', local('watch.lock'), 'true']).status, 1);
 }
 
@@ -220,10 +219,13 @@ async function exercise() {
     const other = launch('manager');
     assert.deepEqual(await outcome(other), [0, null]);
     await checkAccess(base, candidate, false);
+    // A pull may replace the checkout while the accepted server still runs.
+    put(local('checkout'), 'next checkout');
     const first = children(owner.pid)[0];
     process.kill(first, 'SIGKILL');
     await until('child was not replaced', () => children(owner.pid).some(pid => pid !== first));
     await ready(owner, candidate, 'external');
+    put(local('checkout'), sha);
     process.kill(children(owner.pid)[0], 'SIGKILL');
     await ready(owner, baseline, 'external');
     await checkAccess(base, baseline, false);
@@ -248,7 +250,7 @@ async function exercise() {
   console.log('Boot: abrupt supervisor loss released child, readers and lock');
 
   // Lose both confirmed releases, then repair the files without submitting
-  // another activation. Reboot must keep the legacy listener.
+  // another activation. Reboot must keep the recovery copy.
   for (const build of [candidate, baseline]) renameSync(release(build), release(build) + '.held');
   await cycle('manager', null);
   for (const build of [candidate, baseline]) renameSync(release(build) + '.held', release(build));
@@ -260,6 +262,7 @@ async function exercise() {
 try {
   assert.equal(await reply(), 'ready');
   await exercise();
+  await exerciseDevice({ work, candidate, baseline, catalog, address, reply });
 } finally {
   publisher.stdin.end();
 }

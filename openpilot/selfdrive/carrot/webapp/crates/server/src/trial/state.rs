@@ -1,11 +1,14 @@
 //! Only a verified listener advances the durable good/previous pair. A boot
 //! always starts from that pair unless it can consume a fresh proposal.
-use super::verify::{self, Verified};
+use super::{
+    Entry,
+    verify::{self, Verified},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, Write},
-    net::{Ipv4Addr, SocketAddr},
+    net::Ipv4Addr,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
 };
@@ -19,25 +22,10 @@ const CURRENT: &str = "current-7000";
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     pub build: String,
-    pub address: Ipv4Addr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<Ipv4Addr>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brightness: bool,
-}
-
-impl Selection {
-    pub fn addr(&self) -> SocketAddr {
-        SocketAddr::from((self.address, 7000))
-    }
-
-    pub fn check(&self, root: &Path, proposed: bool) -> io::Result<Verified> {
-        // Only the isolated namespace's documentation subnet is used in this trial.
-        if self.address.octets()[..3] != [192, 0, 2] {
-            return Err(io::Error::other("invalid trial address"));
-        }
-        let checkout = proposed
-            .then(|| fs::read_to_string(root.join("checkout")))
-            .transpose()?;
-        verify::verify(root, &self.build, checkout.as_deref().map(str::trim))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,15 +33,22 @@ pub(super) enum Slot {
     Proposed,
     Good,
     Previous,
-    Legacy,
+    Bootstrap,
 }
 
 impl Slot {
+    pub fn parse(name: &str) -> io::Result<Self> {
+        [Self::Proposed, Self::Good, Self::Previous, Self::Bootstrap]
+            .into_iter()
+            .find(|slot| slot.name() == name)
+            .ok_or_else(|| io::Error::other("invalid boot slot"))
+    }
+
     pub fn fallback(self) -> Self {
         match self {
             Self::Proposed => Self::Good,
             Self::Good => Self::Previous,
-            Self::Previous | Self::Legacy => Self::Legacy,
+            Self::Previous | Self::Bootstrap => Self::Bootstrap,
         }
     }
 
@@ -62,7 +57,7 @@ impl Slot {
             Self::Proposed => "proposed",
             Self::Good => "good",
             Self::Previous => "previous",
-            Self::Legacy => "legacy",
+            Self::Bootstrap => "bootstrap",
         }
     }
 }
@@ -75,12 +70,19 @@ struct Stable {
 
 pub(super) struct Store {
     pub root: PathBuf,
+    pub watch: PathBuf,
+    pub entry: Entry,
     directory: File,
 }
 
 impl Store {
-    pub fn open(root: PathBuf) -> io::Result<Self> {
+    pub fn open(entry: Entry, root: PathBuf, watch: PathBuf) -> io::Result<Self> {
+        if !root.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("invalid boot root"));
+        }
         Ok(Self {
+            entry,
+            watch,
             directory: File::open(&root)?,
             root,
         })
@@ -116,8 +118,26 @@ impl Store {
             Slot::Proposed => Some(serde_json::from_slice(&fs::read(self.root.join(PENDING))?)?),
             Slot::Good => self.stable()?.good,
             Slot::Previous => self.stable()?.previous,
-            Slot::Legacy => None,
+            Slot::Bootstrap => Some(serde_json::from_slice(&fs::read(
+                self.root.join("bootstrap/selection.json"),
+            )?)?),
         })
+    }
+
+    pub fn check(&self, selected: &Selection, slot: Slot) -> io::Result<Verified> {
+        self.entry.address(selected.address)?;
+        if selected.brightness && !(matches!(self.entry, Entry::Trial) && slot == Slot::Proposed) {
+            return Err(io::Error::other("unexpected display grant"));
+        }
+        let checkout = (slot == Slot::Proposed)
+            .then(|| fs::read_to_string(self.root.join("checkout")))
+            .transpose()?;
+        verify::verify(
+            &self.root,
+            &selected.build,
+            checkout.as_deref().map(str::trim),
+            slot == Slot::Bootstrap,
+        )
     }
 
     pub fn point(&self, dir: &Path) -> io::Result<()> {
@@ -128,6 +148,12 @@ impl Store {
     }
 
     pub fn accept(&self, selection: &Selection, slot: Slot) -> io::Result<()> {
+        if slot == Slot::Bootstrap {
+            // Only retire broken history once the independent server is ready.
+            // Never promote the rescue copy into the ordinary release list.
+            remove(&self.root.join(STABLE))?;
+            return self.finish();
+        }
         // The display-write grant belongs to this launch, not the release.
         // Neither a reboot nor rollback can silently re-enable it.
         let mut restored = selection.clone();
@@ -149,11 +175,6 @@ impl Store {
             file.sync_all()?;
             self.replace(&temp, STABLE)?;
         }
-        self.finish()
-    }
-
-    pub fn legacy(&self) -> io::Result<()> {
-        remove(&self.root.join(STABLE))?;
         self.finish()
     }
 

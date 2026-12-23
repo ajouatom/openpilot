@@ -1,4 +1,4 @@
-//! Recheck a V05 package in the private trial fixture. Admission (including
+//! Recheck the regular or recovery package. Admission (including
 //! provenance verification) happens outside the release and the launcher.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -113,15 +113,24 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn verify(root: &Path, build: &str, checkout: Option<&str>) -> io::Result<Verified> {
+pub(super) fn verify(
+    root: &Path,
+    build: &str,
+    checkout: Option<&str>,
+    bootstrap: bool,
+) -> io::Result<Verified> {
     if !valid_id(build) || checkout.is_some_and(|sha| sha != &build[..40]) {
         return Err(io::Error::other("invalid trial build or checkout"));
     }
-    let admitted = root.join("admitted");
-    let releases = root.join("releases");
-    let web = releases.join("7000");
-    let dir = web.join(build);
-    for path in [root, &admitted, &releases, &web, &dir] {
+    let packages = root.join(if bootstrap { "bootstrap" } else { "releases" });
+    let admitted = if bootstrap { &packages } else { root }.join("admitted");
+    let web = packages.join("7000");
+    let dir = if bootstrap {
+        web.clone()
+    } else {
+        web.join(build)
+    };
+    for path in [root, &packages, &admitted, &web, &dir] {
         if !path.symlink_metadata()?.is_dir() {
             return Err(io::Error::other("invalid trial directory"));
         }

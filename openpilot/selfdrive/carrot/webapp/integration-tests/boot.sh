@@ -31,6 +31,7 @@ fi
   [[ $$ == 1 && $(readlink /proc/self/ns/net) != "$netns" && $(readlink /proc/self/ns/mnt) != "$mountns" ]]
   ip link set lo up
   ip addr add 192.0.2.10/32 dev lo
+  ip addr add 192.0.2.12/32 dev lo  # replacement lease, .11 stays unassigned
   mount -t tmpfs -o nodev,nosuid,noexec tmpfs /dev/shm
   prefix=${work##*/}
   install -d -m 700 -o "$uid" -g "$gid" "/dev/shm/msgq_$prefix"
@@ -44,5 +45,5 @@ fi
     CARROT_WEB_ORIGINAL_NETNS="$netns" CARROT_WEB_PORT=7000 CARROT_WEB_TRIAL="$work" \
     CARROT_WEB_PID_FILE="$work/watch.pid" CARROT_WEB_LOCK_FILE="$work/watch.lock" \
     CARROT_WEB_BOOTSTRAP="$work/bootstrap/carrot-web" \
-    timeout -k 5s 120s node integration-tests/boot.mjs "$package" "$work"
+    timeout -k 5s 180s node integration-tests/boot.mjs "$package" "$work"
 ' boot "$package" "$work" "$netns" "$mountns" "$uid" "$gid" "$PATH"
