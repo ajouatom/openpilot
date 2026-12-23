@@ -9963,6 +9963,15 @@
           },
           "valid": {
             "type": "boolean"
+          },
+          "warning_until_age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only on stale selfdriveState when the host confirms loss while enabled.\nDeadline in the same sample-age clock as age_ms. The payload stays null.",
+            "minimum": 0
           }
         }
       },

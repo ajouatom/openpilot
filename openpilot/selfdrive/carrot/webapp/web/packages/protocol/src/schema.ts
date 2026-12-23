@@ -3010,6 +3010,12 @@ export interface components {
             /** Format: int64 */
             ttl_ms: number;
             valid: boolean;
+            /**
+             * Format: int64
+             * @description Only on stale selfdriveState when the host confirms loss while enabled.
+             *     Deadline in the same sample-age clock as age_ms. The payload stays null.
+             */
+            warning_until_age_ms?: number | null;
         };
         /** @enum {string} */
         StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan";

@@ -135,6 +135,10 @@ pub struct StateSample {
     pub ttl_ms: u64,
     pub valid: bool,
     pub stale: bool,
+    /// Only on stale selfdriveState when the host confirms loss while enabled.
+    /// Deadline in the same sample-age clock as age_ms. The payload stays null.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_until_age_ms: Option<u64>,
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub payload: Option<Reading>,
 }

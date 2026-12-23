@@ -75,20 +75,28 @@ function sample(value: unknown): value is StateSample {
     && typeof value.source_monotonic_time === 'string' && /^\d{1,20}$/.test(value.source_monotonic_time)
     && count(value.received_monotonic_ms) && count(value.age_ms) && count(value.ttl_ms) && value.ttl_ms > 0
     && typeof value.valid === 'boolean' && typeof value.stale === 'boolean'
+    && (value.warning_until_age_ms == null || (
+      value.topic === 'selfdriveState' && value.valid && value.stale && value.age_ms > value.ttl_ms
+      && count(value.warning_until_age_ms) && value.warning_until_age_ms > value.age_ms
+      && value.warning_until_age_ms - value.age_ms <= 10_000))
     && (value.valid && !value.stale
       ? reading(value.topic, value.payload, value.source_monotonic_time) : value.payload === null);
 }
 
 // Server clock origins are unrelated to performance.now(). Only advance the reported age by local elapsed time.
 function expiresAt(state: StreamState, item: StateSample) {
-  return state.receivedAtMs + (item.ttl_ms - item.age_ms);
+  const deadline = item.stale ? item.warning_until_age_ms ?? Infinity : item.ttl_ms;
+  return state.receivedAtMs + (deadline - item.age_ms);
 }
 
 export function expireStream(state: StreamState, nowMs: number): StreamState {
   let states = state.states;
   for (const item of Object.values(states)) {
-    if (!item.stale && nowMs >= expiresAt(state, item)) {
-      states = { ...states, [item.topic]: { ...item, stale: true, payload: null } };
+    if (nowMs >= expiresAt(state, item)) {
+      // Only the host can start a loss warning. Local time can only end it.
+      const expired = { ...item, stale: true, payload: null };
+      delete expired.warning_until_age_ms;
+      states = { ...states, [item.topic]: expired };
     }
   }
   return states === state.states ? state : { ...state, states };
@@ -151,6 +159,8 @@ export function reduceStream(previous: StreamState | null, frame: unknown, nowMs
     if (source !== priorSource) continue;
     // A full state can repeat a slow topic. Queued frames must never revive it.
     if (item.received_monotonic_ms !== last.received_monotonic_ms || item.ttl_ms !== last.ttl_ms) return null;
+    if (last.warning_until_age_ms != null && item.warning_until_age_ms != null
+      && last.warning_until_age_ms !== item.warning_until_age_ms) return null;
     const elapsed = Math.floor(nowMs) - Math.floor(previous.receivedAtMs);
     const age_ms = Math.max(item.age_ms, last.age_ms + elapsed);
     states[item.topic] = last.stale ? { ...item, age_ms, stale: true, payload: null } : { ...item, age_ms };
@@ -187,7 +197,7 @@ export function connectStream(onUpdate: (state: StreamState | null) => void,
       state = expireStream(state, now);
       let next = Infinity;
       for (const item of Object.values(state.states)) {
-        if (!item.stale) next = Math.min(next, expiresAt(state, item));
+        next = Math.min(next, expiresAt(state, item));
       }
       if (Number.isFinite(next)) expiry = setTimeout(publish, Math.min(2_147_483_647, Math.ceil(next - now)));
     }

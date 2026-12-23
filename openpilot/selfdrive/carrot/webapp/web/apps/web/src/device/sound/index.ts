@@ -115,7 +115,7 @@ export function createPlayback(opts: Options) {
     }
   }
 
-  async function play(clip: SoundClip, kind: Track['kind']) {
+  async function play(clip: SoundClip, kind: Track['kind'], warning = false) {
     const audio = context;
     if (!audio || !gain || audio.state !== 'running' || document.hidden) return;
     stop();
@@ -134,9 +134,12 @@ export function createPlayback(opts: Options) {
         buffers.set(clip.asset, buffer);
       }
       // A decode can finish before the shared stream publishes its expiry timer.
+      let warningMs: number | undefined;
       if (kind !== 'sample') {
         const reading = live() && readSound(opts.stream(), performance.now());
-        if (!reading || (kind === 'countdown' && reading.countdown === undefined)) return stop();
+        if (!reading || warning !== !!reading.warningMs
+          || (kind === 'countdown' && reading.countdown === undefined)) return stop();
+        warningMs = reading.warningMs;
       }
       if (document.hidden || audio.state !== 'running') return stop();
       const source = audio.createBufferSource();
@@ -150,6 +153,8 @@ export function createPlayback(opts: Options) {
         if (kind === 'sample') stopSample();
       };
       source.start();
+      // Bound the loop on the audio clock even when the main thread is busy.
+      if (warningMs) source.stop(audio.currentTime + warningMs / 1000);
       current.source = source;
       setFailed(false);
     } catch {
@@ -179,7 +184,7 @@ export function createPlayback(opts: Options) {
     if (clips) return { clips, state: opts.stream() };
   }, input => {
     const reading = readSound(input?.state, performance.now());
-    setFresh(!!reading);
+    setFresh(!!reading && !reading.warningMs);
     if (!reading || !input) {
       if (previous) previous = null;
       if (track?.kind !== 'sample') stop();
@@ -196,7 +201,7 @@ export function createPlayback(opts: Options) {
         track.loop = false;
         if (track.source) track.source.loop = false;
       }
-    } else void play(cue.clip, cue.kind);
+    } else void play(cue.clip, cue.kind, !!reading.warningMs);
   });
 
   function sample() {

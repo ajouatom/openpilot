@@ -49,6 +49,27 @@ test('recording and alert samples require typed fields and expire independently'
   }
 });
 
+test('only a bounded server warning can outlive a valid selfdrive payload', () => {
+  const sound = { ...car, topic: 'selfdriveState', ttl_ms: 5000, age_ms: 0,
+    payload: { enabled: true, alert: 0, promptSequence: 0 } };
+  const read = sample => reduceStream(pending, { ...snapshot, states: [sample] }, 0);
+  const local = expireStream(read(sound), 5000);
+  assert.equal(local.states.selfdriveState.payload, null);
+  assert.equal(local.states.selfdriveState.warning_until_age_ms, undefined);
+  const loss = { ...sound, stale: true, payload: null, age_ms: 5001, warning_until_age_ms: 15000 };
+  const confirmed = reduceStream(local, { ...state, states: [loss] }, 5001);
+  assert.equal(confirmed.states.selfdriveState.warning_until_age_ms, 15000);
+  const queued = reduceStream(confirmed, { ...state, seq: 2, states: [loss] }, 14999);
+  assert.equal(queued.states.selfdriveState.age_ms, 14999);
+  assert.equal(expireStream(queued, 15000).states.selfdriveState.warning_until_age_ms, undefined);
+  assert.equal(reduceStream(confirmed, { ...state, seq: 2,
+    states: [{ ...loss, age_ms: 5100, warning_until_age_ms: 15001 }] }, 5100), null);
+  for (const invalid of [{ valid: false }, { stale: false, payload: sound.payload }, { topic: 'carrotMan' },
+    { age_ms: 5000 }, { age_ms: 15000 }, { warning_until_age_ms: 99999 }]) {
+    assert.equal(read({ ...loss, ...invalid }), null);
+  }
+});
+
 test('camera and calibration preserve exact timestamps, status and independent expiry', () => {
   const read = (...states) => reduceStream(pending, { ...snapshot, states }, 0);
   const initial = read(camera, calibration);

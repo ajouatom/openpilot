@@ -140,6 +140,62 @@ async fn drive_tool_subscription_exposes_only_recording_and_sound_fields() {
     assert!(states[2]["payload"].is_null());
 }
 
+#[tokio::test(start_paused = true)]
+async fn loss_warning_tracks_receipt_without_reviving_expired_state() {
+    let topics = [StateTopic::SelfdriveState];
+    let source = Telemetry::new(&topics);
+    let mut view = View::default();
+    let publish = |stamp, lag, valid, enabled| {
+        assert!(source.publish(
+            stamp,
+            stamp + lag,
+            valid,
+            Reading::SelfdriveState {
+                alert: 0,
+                enabled,
+                prompt_sequence: 0
+            },
+        ));
+    };
+    let tick = |ms| tokio::time::advance(Duration::from_millis(ms));
+    let next = |view: &mut View| source.snapshot(&topics, view, false).unwrap().remove(0);
+    assert!(source.snapshot(&topics, &mut view, false).is_none());
+    publish(1, 100_000_000, true, true);
+    assert!(next(&mut view).payload.is_some());
+    tick(4900).await;
+    let expired = next(&mut view);
+    assert!(expired.stale && expired.payload.is_none() && expired.warning_until_age_ms.is_none());
+    tick(100).await;
+    assert!(source.snapshot(&topics, &mut view, false).is_none());
+    tick(1).await;
+    let warning = next(&mut view);
+    assert!(warning.valid && warning.stale && warning.payload.is_none());
+    assert_eq!(warning.warning_until_age_ms, Some(15_100));
+    tick(9998).await;
+    assert!(source.snapshot(&topics, &mut view, false).is_none());
+    let snapshot = source.snapshot(&topics, &mut view, true).unwrap();
+    assert_eq!(snapshot[0].warning_until_age_ms, Some(15_100));
+    tick(1).await;
+    assert!(next(&mut view).warning_until_age_ms.is_none());
+
+    for (stamp, valid, enabled, lag) in [
+        (200_000_000, false, true, 0),
+        (300_000_000, true, false, 0),
+        (400_000_000, true, true, 5_000_000_000),
+    ] {
+        publish(stamp, lag, valid, enabled);
+        tick(5001).await;
+        let sample = next(&mut view);
+        assert!(sample.stale && sample.payload.is_none() && sample.warning_until_age_ms.is_none());
+    }
+    publish(6_000_000_000, 0, true, true);
+    tick(5001).await;
+    assert!(next(&mut view).warning_until_age_ms.is_some());
+    publish(7_000_000_000, 0, true, false);
+    let recovered = next(&mut view);
+    assert!(recovered.payload.is_some() && recovered.warning_until_age_ms.is_none());
+}
+
 #[tokio::test]
 async fn frame_subscription_keeps_nanoseconds_and_reports_calibration_status() {
     let source = Telemetry::new(&[

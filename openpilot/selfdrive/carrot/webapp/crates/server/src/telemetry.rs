@@ -31,6 +31,13 @@ struct Entry {
     reading: Reading,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Fresh,
+    Stale,
+    Warning { until_age_ms: u64 },
+}
+
 impl Entry {
     fn age(&self, now: Instant, boot_ns: Option<u64>) -> Duration {
         match boot_ns {
@@ -41,11 +48,29 @@ impl Entry {
             }
         }
     }
+
+    fn phase(&self, age_ms: u64, ttl_ms: u64) -> Phase {
+        if age_ms < ttl_ms {
+            return Phase::Fresh;
+        }
+        // Legacy web_sound measures silence from receipt. Keep the source TTL
+        // for display and never turn an already expired delivery into an alarm.
+        if self.valid && matches!(self.reading, Reading::SelfdriveState { enabled: true, .. }) {
+            const WARNING_MS: u64 = 10_000;
+            let transit_ms = (self.received_ns - self.source_ns) / 1_000_000;
+            let start = transit_ms + ttl_ms;
+            let until_age_ms = start + WARNING_MS;
+            if transit_ms < ttl_ms && age_ms > start && age_ms < until_age_ms {
+                return Phase::Warning { until_age_ms };
+            }
+        }
+        Phase::Stale
+    }
 }
 
 // Source stamps, not packet counts. Coalescing is independent of delivery sequence.
 #[derive(Default)]
-pub(crate) struct View(Vec<(StateTopic, u64, bool)>);
+pub(crate) struct View(Vec<(StateTopic, u64, Phase)>);
 
 impl Telemetry {
     pub fn new(topics: &[StateTopic]) -> Self {
@@ -161,10 +186,10 @@ impl Telemetry {
                         5000
                     }
                 };
-                Some((topic, entry, age_ms, ttl_ms))
+                Some((topic, entry, age_ms, ttl_ms, entry.phase(age_ms, ttl_ms)))
             })
         };
-        let stamps = || entries().map(|(t, e, age, ttl)| (t, e.source_ns, age >= ttl));
+        let stamps = || entries().map(|(t, e, _, _, phase)| (t, e.source_ns, phase));
         if !force && stamps().eq(view.0.iter().copied()) {
             return None;
         }
@@ -172,8 +197,8 @@ impl Telemetry {
         view.0.extend(stamps());
         Some(
             entries()
-                .map(|(topic, e, age_ms, ttl_ms)| {
-                    let stale = age_ms >= ttl_ms;
+                .map(|(topic, e, age_ms, ttl_ms, phase)| {
+                    let stale = phase != Phase::Fresh;
                     StateSample {
                         topic,
                         source_monotonic_time: e.source_ns.to_string(),
@@ -182,6 +207,10 @@ impl Telemetry {
                         ttl_ms,
                         valid: e.valid,
                         stale,
+                        warning_until_age_ms: match phase {
+                            Phase::Warning { until_age_ms } => Some(until_age_ms),
+                            _ => None,
+                        },
                         payload: (e.valid && !stale).then(|| e.reading.clone()),
                     }
                 })

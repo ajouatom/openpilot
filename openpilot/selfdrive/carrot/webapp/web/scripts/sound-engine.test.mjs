@@ -36,6 +36,23 @@ test('D06 honors prompt edges across coalesced updates and retires one-shots on 
   }
 });
 
+test('D06 limits confirmed signal loss to its remaining time and resets prompt history on recovery', () => {
+  const state = { hello: { stream_epoch: 'A' }, seq: 2, receivedAtMs: 10, states: {
+    selfdriveState: { valid: true, stale: true, payload: null, age_ms: 14500, ttl_ms: 5000, warning_until_age_ms: 15000 },
+    carrotMan: { valid: true, stale: false, payload: { countdown: 2 }, age_ms: 0, ttl_ms: 1000 },
+  } };
+  const warning = readSound(state, 20);
+  assert.equal(warning.warningMs, 490);
+  assert.equal(warning.countdown, undefined);
+  assert.equal(cue(idle, warning).clip.alert, 5);
+  assert.equal(cue(warning, readSound(state, 509)), undefined);
+  assert.equal(readSound(state, 510), undefined);
+  const recovery = { ...idle, seq: 3, prompt: 12, countdown: 2 };
+  assert.equal(cue(warning, recovery), 'stop');
+  assert.equal(cue(warning, { ...recovery, alert: 5 }).clip.alert, 5);
+  assert.equal(cue({ ...idle, alert: 5 }, warning).clip.alert, 5);
+});
+
 test('D06 rechecks both lifetimes at decode time and never invents a missing-state warning', () => {
   const sample = (ttl_ms, payload) => ({ valid: true, stale: false, ttl_ms, age_ms: 10, payload });
   const selfdriveState = sample(100, { alert: 0, enabled: true, promptSequence: 0 });

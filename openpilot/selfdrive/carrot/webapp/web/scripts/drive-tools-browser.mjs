@@ -54,33 +54,37 @@ async function driveTrial(page, base) {
     return route.continue();
   });
 
-  let publish;
+  let publish, disconnect;
   await page.routeWebSocket('**/*', socket => {
     const url = new URL(socket.url());
     assert.equal(url.origin + url.pathname, api.replace('http:', 'ws:') + 'stream');
     const topics = url.searchParams.get('topics').split(',');
     subscriptions.push(topics);
+    disconnect = () => socket.close();
     const stream_epoch = 'drive-' + subscriptions.length;
     const send = frame => socket.send(JSON.stringify({ stream_epoch, ...frame }));
     send({ kind: 'hello', protocol_version: caps.protocol_version, server_build_id: caps.server_build_id,
       supported_features: topics });
-    let seq = 0;
-    publish = (recording, alert = 0) => {
+    let seq = 0, drive;
+    publish = (recording, alert = 0, { age_ms = 0, warning = false } = {}) => {
       const sample = (topic, payload) => ({
         topic, payload, valid: true, stale: payload === null, age_ms: 0, ttl_ms: 15000,
         source_monotonic_time: String((seq + 1) * 1e6), received_monotonic_ms: seq + 1,
       });
       const states = [sample('uiDebug', recording === null ? null : { recording })];
-      if (topics.includes('selfdriveState')) states.push(
-        sample('selfdriveState', { enabled: true, alert, promptSequence: 0 }),
-        sample('carrotMan', { countdown: 0 }),
-      );
+      if (topics.includes('selfdriveState')) {
+        // A timeout refers to the last drive sample, including both timestamps.
+        drive = warning
+          ? { ...drive, stale: true, payload: null, age_ms, warning_until_age_ms: 15000 }
+          : { ...sample('selfdriveState', { enabled: true, alert, promptSequence: 0 }), age_ms, ttl_ms: 5000 };
+        states.push(drive, sample('carrotMan', { countdown: 0 }));
+      }
       send(seq ? { kind: 'state', seq, states } : { kind: 'snapshot', seq, cursor: 0, jobs: null, states });
       seq++;
     };
     publish(false);
   });
-  return { writes, requests, assets, subscriptions, send: (...args) => publish(...args) };
+  return { writes, requests, assets, subscriptions, disconnect: () => disconnect(), send: (...args) => publish(...args) };
 }
 
 const recordButton = '.drive-dock__btn--record';
@@ -156,7 +160,9 @@ async function checkSound(page, trial) {
   await page.locator('[data-playback=off]').waitFor();
   assert.deepEqual(trial.assets, []);
   await toggle.click();
-  await page.locator('[data-playback=ready]').waitFor();
+  const ready = page.locator('[data-playback=ready]');
+  const waiting = page.locator('[data-playback=waiting]');
+  await ready.waitFor();
   await page.locator('main .cw-number-field__readout').click();
   await page.locator('.cw-number-modal__input').fill('65');
   await page.getByRole('button', { name: t.apply, exact: true }).click();
@@ -167,16 +173,48 @@ async function checkSound(page, trial) {
   await checkAccessibility(page);
   assert.ok(await page.evaluate(() => [document.documentElement, document.querySelector('dialog[open] .cw-dialog__body')]
     .every(el => el.scrollWidth <= el.clientWidth + 1)));
-  trial.send(true, 5);
+  // Client expiry alone must stay silent. Only the server can confirm a timeout.
+  trial.send(true, 0, { age_ms: 4500 });
+  await page.locator(recordButton + '[aria-pressed=true]').waitFor({ state: 'attached' });
+  await waiting.waitFor();
+  assert.equal(await page.evaluate(() => window.starts.length), 1);
+  assert.deepEqual(trial.assets, [1]);
+  trial.send(true, 0, { warning: true, age_ms: 5001 });
   await page.waitForFunction(() => window.starts.length === 2);
+  await waiting.waitFor();
+  // A repeat must update the deadline without restarting. Send nothing until it ends.
+  trial.send(false, 0, { warning: true, age_ms: 14000 });
+  await page.locator(recordButton + '[aria-pressed=false]').waitFor({ state: 'attached' });
+  await page.waitForFunction(() => window.starts[1].elapsedMs !== undefined);
+  assert.equal(await page.evaluate(() => window.starts.length), 2);
+
+  trial.send(false);
+  await ready.waitFor();
+  trial.send(false, 0, { warning: true, age_ms: 5001 });
+  await page.waitForFunction(() => window.starts.length === 3);
+  await waiting.waitFor();
+  trial.send(false);
+  await ready.waitFor();
+  await page.waitForFunction(() => window.starts[2].elapsedMs !== undefined);
+  // A socket loss stops a confirmed alarm. The new snapshot is silent.
+  trial.send(false, 0, { warning: true, age_ms: 5001 });
+  await page.waitForFunction(() => window.starts.length === 4);
+  await waiting.waitFor();
+  await trial.disconnect();
+  await page.waitForFunction(() => window.starts[3].elapsedMs !== undefined);
+  await ready.waitFor();
+  assert.equal(await page.evaluate(() => window.starts.length), 4);
+  trial.send(true, 5);
+  await page.waitForFunction(() => window.starts.length === 5);
   const starts = await page.evaluate(() => window.starts);
-  assert.deepEqual(starts.map(s => s.loop), [false, true]);
+  assert.deepEqual(starts.map(s => s.loop), [false, true, true, true, true]);
+  assert.ok(starts[1].elapsedMs >= 900, 'the repeat still had one second of warning left');
   assert.ok(starts.every(s => Math.abs(s.duration - 0.1) < 0.001 && Math.abs(s.gain - 0.65) < 1e-5));
   assert.deepEqual(new Set(trial.assets), new Set([1, 5]));
   await page.locator(recordButton + '[aria-pressed=true]').waitFor({ state: 'attached' });
   await toggle.click();
   await page.locator('[data-playback=off]').waitFor();
-  await page.waitForFunction(() => window.loopStopped);
+  await page.waitForFunction(() => window.starts[4].loopStopped);
   await page.locator(recordButton + '[aria-pressed=false]').waitFor({ state: 'attached' });
   assert.deepEqual(trial.writes, [{ web_sound_enabled: true }, { web_sound_volume: '0.65' }, { web_sound_enabled: false }]);
   await page.keyboard.press('Escape');
@@ -195,17 +233,22 @@ export async function checkDriveTools(parent, base) {
     await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
     await page.addInitScript(() => {
       window.starts = [];
+      const sources = new WeakMap();
       const { start, stop } = AudioBufferSourceNode.prototype;
       const { createGain } = AudioContext.prototype;
       let gain;
       AudioContext.prototype.createGain = function () { return gain = createGain.call(this); };
       AudioBufferSourceNode.prototype.start = function (...args) {
         start.apply(this, args);
-        window.starts.push({ duration: this.buffer.duration, gain: gain.gain.value, loop: this.loop });
+        const entry = { duration: this.buffer.duration, gain: gain.gain.value, loop: this.loop };
+        sources.set(this, entry);
+        const started = performance.now();
+        this.addEventListener('ended', () => { entry.elapsedMs = performance.now() - started; });
+        window.starts.push(entry);
       };
       AudioBufferSourceNode.prototype.stop = function (...args) {
         stop.apply(this, args);
-        if (this.loop) window.loopStopped = true;
+        if (this.loop) sources.get(this).loopStopped = true;
       };
     });
     const trial = await driveTrial(page, base);
@@ -213,7 +256,8 @@ export async function checkDriveTools(parent, base) {
     await checkRecording(page, trial);
     await checkSound(page, trial);
     const drive = ['carState', 'controlsState', 'uiDebug'];
-    assert.deepEqual(trial.subscriptions, [drive, [...drive, 'selfdriveState', 'carrotMan'], drive]);
+    const sound = [...drive, 'selfdriveState', 'carrotMan'];
+    assert.deepEqual(trial.subscriptions, [drive, sound, sound, drive]);
     assert.deepEqual(errors, []);
   } catch (error) {
     await capture(page, 'drive-tools-error');
