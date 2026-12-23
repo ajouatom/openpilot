@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+arrayvec = { version = "0.7", default-features = false, features = ["std"] }
+bytemuck = { version = "1", features = ["derive"] }
+glow = "0.18"
+khronos-egl = { version = "6", default-features = false, features = ["dynamic", "1_5"] }
+png = "0.18"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+skrifa = "0.50"
+swash = { version = "0.2", default-features = false, features = ["std", "scale", "render"] }
+
+model = { path = "crates/model" }
+scene = { path = "crates/scene" }
+components = { path = "crates/components" }
+raster = { path = "crates/raster" }
+platform = { path = "crates/platform" }
+ingest = { path = "crates/ingest" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+strip = "debuginfo"
+codegen-units = 4
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

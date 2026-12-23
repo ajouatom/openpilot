@@ -1,0 +1,51 @@
+//! 여러 컴포넌트가 함께 쓰는 자리. 한 화면에 한 번만 셈한다.
+
+mod carrot_corner;
+mod guide_block;
+mod lane_dock;
+mod speed_block;
+mod top_text;
+
+use scene::Rgba;
+
+pub use carrot_corner::CarrotCorner;
+pub use guide_block::{Eta, GuideBlock, TurnBlock};
+pub use lane_dock::LaneDock;
+pub use speed_block::{GapPlace, MonitorPlace, SpeedBlock, SpeedMemory};
+pub use top_text::{indicator_y, top_text_end};
+
+use crate::Ui;
+
+/// 자리가 정해진 글자. `y`는 기준선이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub text: String,
+    pub color: Rgba,
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub w: f32,
+}
+
+impl Placed {
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+}
+
+/// 한 화면의 자리들.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub speed: SpeedBlock,
+    pub dock: LaneDock,
+    /// C3 에만 있다
+    pub guide: Option<GuideBlock>,
+}
+
+impl Layout {
+    pub(crate) fn new(ui: &Ui<'_>, memory: &mut SpeedMemory) -> Self {
+        let dock = LaneDock::new(ui);
+        let guide = ui.is_c3().then(|| GuideBlock::new(ui, &dock));
+        Self { speed: SpeedBlock::new(ui, memory), dock, guide }
+    }
+}

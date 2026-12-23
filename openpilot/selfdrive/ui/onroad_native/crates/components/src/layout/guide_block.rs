@@ -1,0 +1,190 @@
+//! C3 오른쪽 아래. 표지판이 오른쪽 끝, 신호등이 그 위, 회전 안내가 표지판 왼쪽에 놓인다.
+//! 세 자리 모두 고정이다. 옆 내용이 길어지거나 사라져도 서로 밀지 않는다.
+
+use model::TurnGuide;
+use scene::{Point, Rgba};
+
+use super::LaneDock;
+use crate::state::SpeedLimit;
+use crate::tokens::font::weight;
+use crate::tokens::{layout, speed_limit, traffic_light, turn_guide};
+use crate::{Ui, distance_text};
+
+/// 남은 시간·거리·ATC 상태를 한 줄로 이은 글자.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Eta {
+    pub text: String,
+    pub size: f32,
+    pub w: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnBlock {
+    /// 오른쪽 맞춤 자리
+    pub right: f32,
+    pub max_width: f32,
+    pub distance: String,
+    /// 자릿수가 바뀌어도 화살표가 움직이지 않게 비워 둔 폭
+    pub distance_w: f32,
+    pub road: String,
+    pub eta: Eta,
+    /// ATC 가 취소되었을 때만 주의색
+    pub eta_color: Rgba,
+    pub turn: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GuideBlock {
+    pub turn: Option<TurnBlock>,
+    pub limit: Option<SpeedLimit>,
+    pub sign: Point,
+    pub light: Point,
+    pub base_y: f32,
+}
+
+/// ATC 상태 문구와 색.
+pub fn atc_status(guide: &TurnGuide) -> (&'static str, Rgba) {
+    let t = turn_guide::C3;
+    let kind = guide.atc.to_lowercase();
+    if kind.is_empty() || kind.starts_with("none") {
+        ("V-NAVI", t.color)
+    } else if kind.contains("cancel") {
+        ("ATC 취소", t.caution)
+    } else if kind.contains("prepare") {
+        ("ATC 준비", t.color)
+    } else {
+        ("ATC 작동", t.color)
+    }
+}
+
+impl GuideBlock {
+    pub(super) fn new(ui: &Ui<'_>, dock: &LaneDock) -> Self {
+        let sign = speed_limit::C3;
+        let base_y = ui.height() - layout::c3::BOTTOM;
+        let x = ui.width() - layout::c3::PAD_X - sign.radius;
+        let right = x - sign.radius - turn_guide::c3::GAP;
+        let navigation = &ui.now.navigation;
+        Self {
+            turn: navigation.turn.as_ref().map(|guide| TurnBlock::new(ui, guide, dock, right)),
+            limit: SpeedLimit::of(&navigation.speed_limits),
+            sign: Point::new(x, base_y - speed_limit::c3::LIFT),
+            light: Point::new(x, base_y - traffic_light::C3.lift),
+            base_y,
+        }
+    }
+}
+
+impl TurnBlock {
+    fn new(ui: &Ui<'_>, guide: &TurnGuide, dock: &LaneDock, right: f32) -> Self {
+        let t = turn_guide::C3;
+        let max_width = match dock.count {
+            0 => t.max_width,
+            _ => (right - (ui.width() / 2.0 + dock.width / 2.0 + 28.0)).clamp(320.0, 480.0),
+        };
+        let distance =
+            if guide.turn_distance > 0.0 { distance_text(guide.turn_distance) } else { String::new() };
+        let distance_w = match distance.as_str() {
+            "" => 0.0,
+            text => {
+                let width = |text| ui.number_width(text, t.distance_size, weight::VALUE);
+                width("000m").max(width(text))
+            }
+        };
+        let (status, eta_color) = atc_status(guide);
+        let road = if guide.main_text.is_empty() { &guide.road_name } else { &guide.main_text };
+        Self {
+            right,
+            max_width,
+            distance,
+            distance_w,
+            road: road.clone(),
+            eta: Eta::new(ui, guide, status, max_width),
+            eta_color,
+            turn: guide.turn.max(0),
+        }
+    }
+}
+
+impl Eta {
+    fn new(ui: &Ui<'_>, guide: &TurnGuide, status: &str, max_width: f32) -> Self {
+        const JOIN: &str = "·";
+        let width = |parts: &[String], size: f32| ui.text_width(&parts.join(JOIN), size, weight::TEXT);
+        let timed = guide.goal_seconds > 0.0;
+        let last = if guide.camera_text.is_empty() { status } else { &guide.camera_text };
+        let mut parts: Vec<String> = [
+            timed.then(|| ui.words.duration(guide.goal_seconds)),
+            (guide.goal_distance > 0.0).then(|| distance_text(guide.goal_distance)),
+            Some(last.into()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if timed && parts.len() > 1 {
+            let mut full = parts.clone();
+            full[0] = format!("{}({})", parts[0], arrival(ui, guide.goal_seconds));
+            if width(&full, turn_guide::c3::ETA_MIN) <= max_width {
+                parts = full;
+            }
+        }
+        // 자리가 좁으면 먼저 글자를 조금 줄이고, 그래도 넘칠 때만 덜 중요한 것부터 뺀다.
+        let size = match width(&parts, turn_guide::c3::ETA_SIZE) > max_width {
+            true => turn_guide::c3::ETA_MIN,
+            false => turn_guide::c3::ETA_SIZE,
+        };
+        while parts.len() > 1 && width(&parts, size) > max_width + 2.0 {
+            parts.remove(usize::from(parts.len() > 2));
+        }
+        Self { w: width(&parts, size).min(max_width), text: parts.join(JOIN), size }
+    }
+}
+
+/// 지금 시각 + 남은 시간 = 도착 시각.
+fn arrival(ui: &Ui<'_>, seconds: f32) -> String {
+    let clock = ui.now.clock;
+    let now = u32::from(clock.hour) * 60 + u32::from(clock.minute);
+    let at = (now + (seconds / 60.0).round() as u32) % 1440;
+    format!("{}:{:02}", at / 60, at % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::testing::{fonts, ui};
+    use model::{Device, UiSnapshot};
+
+    fn snapshot() -> UiSnapshot {
+        let mut now = UiSnapshot::default();
+        now.clock.hour = 23;
+        now.clock.minute = 50;
+        now.navigation.turn = Some(TurnGuide {
+            turn_distance: 90.0,
+            goal_distance: 12_300.0,
+            goal_seconds: 1500.0,
+            atc: "turn left prepare".into(),
+            ..TurnGuide::default()
+        });
+        now
+    }
+
+    #[test]
+    fn arrival_wraps_past_midnight() {
+        let (now, fonts) = (snapshot(), fonts());
+        let ui = ui(&now, Device::C3, 0.0, &fonts);
+        let block = GuideBlock::new(&ui, &LaneDock::new(&ui));
+        let eta = block.turn.unwrap().eta;
+        assert!(eta.text.starts_with("25분"), "{}", eta.text);
+        assert!(eta.text.ends_with("ATC 준비"));
+        assert_eq!(arrival(&ui, 1500.0), "0:15");
+    }
+
+    #[test]
+    fn the_arrow_stays_while_the_distance_loses_digits() {
+        let (mut now, fonts) = (snapshot(), fonts());
+        let mut width = |distance| {
+            now.navigation.turn.as_mut().unwrap().turn_distance = distance;
+            let ui = ui(&now, Device::C3, 0.0, &fonts);
+            GuideBlock::new(&ui, &LaneDock::new(&ui)).turn.unwrap().distance_w
+        };
+        assert_eq!(width(120.0), width(9.0));
+    }
+}

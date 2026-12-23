@@ -1,0 +1,120 @@
+use glow::HasContext;
+use scene::CameraView;
+
+use super::program::Program;
+use super::texture::Texture;
+use super::{GlesError, Video};
+use crate::Nv12;
+
+const TEXTURE_EXTERNAL: u32 = 0x8D65;
+const EXTERNAL: &str =
+    "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n#define EXTERNAL\n";
+const MEMORY: &str = "#version 300 es\n";
+
+/// 카메라 영상을 까는 단계. dmabuf 와 메모리 영상을 다른 셰이더로 읽고 색 보정은 같다.
+pub(super) struct CameraPass {
+    memory: Program,
+    external: Option<Program>,
+    planes: Option<[Texture; 2]>,
+}
+
+impl CameraPass {
+    pub fn new(gl: &glow::Context) -> Result<Self, GlesError> {
+        Ok(Self { memory: memory_program(gl)?, external: None, planes: None })
+    }
+
+    pub fn draw(
+        &mut self,
+        gl: &glow::Context,
+        view: &CameraView,
+        video: Video<'_>,
+        matrix: &[f32; 9],
+    ) -> Result<(), GlesError> {
+        let program = match video {
+            Video::None | Video::Behind => return Ok(()),
+            Video::Memory(frame) => {
+                self.upload(gl, frame)?;
+                let program = &self.memory;
+                program.use_on(gl);
+                let stride = frame.stride as f32;
+                let used = frame.width as f32 / stride;
+                program.vec2(gl, "u_used", [used, used]);
+                program.vec2(gl, "u_last", [used - 0.5 / stride, used - 1.0 / stride]);
+                program
+            }
+            Video::External(texture) => {
+                let program = match self.external.take() {
+                    Some(program) => program,
+                    None => external_program(gl)?,
+                };
+                program.use_on(gl);
+                // SAFETY: 부르는 쪽이 이 컨텍스트에서 만든 외부 텍스처를 준다.
+                unsafe {
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(TEXTURE_EXTERNAL, Some(texture));
+                }
+                self.external.insert(program)
+            }
+        };
+        program.matrix(gl, "u_to_clip", matrix);
+        let (clip, rect) = (view.clip, view.rect);
+        program.vec4(gl, "u_clip", [clip.x, clip.y, clip.w, clip.h]);
+        program.vec4(gl, "u_video", [rect.x, rect.y, rect.w, rect.h]);
+        program.vec4(gl, "u_tone", [view.saturation, view.contrast, view.offset, view.brightness]);
+        program.float(gl, "u_gamma", view.gamma);
+        // SAFETY: 꼭짓점 없이 번호만으로 네모를 그린다.
+        unsafe { gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4) };
+        Ok(())
+    }
+
+    fn upload(&mut self, gl: &glow::Context, frame: Nv12<'_>) -> Result<(), GlesError> {
+        let (width, height) = (frame.stride as u32, frame.height as u32);
+        let half = [width / 2, height / 2];
+        if self.planes.as_ref().is_none_or(|[y, _]| y.size() != [width, height]) {
+            for old in self.planes.take().into_iter().flatten() {
+                old.delete(gl);
+            }
+            self.planes = Some([
+                Texture::new(gl, glow::R8, width, height, glow::LINEAR)?,
+                Texture::new(gl, glow::RG8, half[0], half[1], glow::LINEAR)?,
+            ]);
+        }
+        let too_short = || GlesError("영상이 크기보다 짧다".into());
+        let luma = frame.y.get(..(width * height) as usize).ok_or_else(too_short)?;
+        let chroma = frame.uv.get(..(half[0] * half[1] * 2) as usize).ok_or_else(too_short)?;
+        if let Some([y, uv]) = &self.planes {
+            y.write(gl, [0, 0, width, height], luma);
+            uv.write(gl, [0, 0, half[0], half[1]], chroma);
+            y.bind(gl, 0);
+            uv.bind(gl, 1);
+        }
+        Ok(())
+    }
+
+    pub fn delete(&self, gl: &glow::Context) {
+        for program in [&self.memory].into_iter().chain(&self.external) {
+            program.delete(gl);
+        }
+        for texture in self.planes.iter().flatten() {
+            texture.delete(gl);
+        }
+    }
+}
+
+fn memory_program(gl: &glow::Context) -> Result<Program, GlesError> {
+    let program = camera_program(gl, MEMORY)?;
+    program.sampler(gl, "u_luma", 0);
+    program.sampler(gl, "u_chroma", 1);
+    Ok(program)
+}
+
+fn external_program(gl: &glow::Context) -> Result<Program, GlesError> {
+    let program = camera_program(gl, EXTERNAL)?;
+    program.sampler(gl, "u_frame", 0);
+    Ok(program)
+}
+
+fn camera_program(gl: &glow::Context, head: &str) -> Result<Program, GlesError> {
+    let fragment = [head, include_str!("shaders/camera.frag")].concat();
+    Program::new(gl, include_str!("shaders/camera.vert"), &fragment)
+}
