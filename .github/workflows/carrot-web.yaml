@@ -85,7 +85,7 @@ jobs:
       - name: Build and exercise the native server
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest default-jdk-headless libandroid-json-java
+          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest python3-aiohttp default-jdk-headless libandroid-json-java
           rustup show active-toolchain
           rustc -vV
           cc --version
@@ -130,6 +130,17 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      # The host under test must outlive removal of the old web from HEAD.
+      - name: Fetch the fixed pre-migration client for the direct upgrade test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 23e807d05309a4008af7f66e212b035afd755267
+          persist-credentials: false
+          path: legacy-reference
+          sparse-checkout: |
+            openpilot/common
+            openpilot/selfdrive/carrot/server
+            openpilot/selfdrive/carrot/web
       - name: Build and exercise the isolated native candidate
         env:
           CARROT_WEB_BUILD_ID: ${{ github.sha }}-${{ matrix.arch }}-candidate
@@ -152,6 +163,10 @@ jobs:
           node deploy/preflight.mjs --baseline
           bash integration-tests/boot.sh "$CARROT_WEB_TEST_PACKAGE"
           tar -C "$CARROT_WEB_TEST_PACKAGE" -czf "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}.tar.gz" .
+      - name: Exercise offline handoff through the original Git Pull
+        env:
+          CARROT_LEGACY_REPO: ${{ github.workspace }}/legacy-reference
+        run: node --test integration-tests/handoff.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: carrot-web-candidate-${{ env.CARROT_WEB_BUILD_ID }}

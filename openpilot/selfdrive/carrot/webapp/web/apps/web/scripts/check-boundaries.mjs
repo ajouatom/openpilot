@@ -54,7 +54,7 @@ const presentationEntries = new Set([
 for (const file of appModules) {
   const text = modules.get(file);
   const directory = path.relative(SRC, file).split(path.sep)[0];
-  const fileLayer = directory === 'device' ? 'app' : directory;
+  const fileLayer = ['device', 'handoff'].includes(directory) ? 'app' : directory;
   if (!layerRank.has(fileLayer)) {
     if (fileLayer === 'main.tsx') continue; // bootstrap entry point
     errors.push(`${rel(file)}: file is outside FSD layers`);

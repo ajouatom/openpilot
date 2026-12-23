@@ -75,6 +75,8 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
     if files[guest].is_string() {
         folders.extend(["static/support", "static/support/assets"]);
     }
+    // Earlier rollback packages predate the standalone pre-reboot page.
+    let handoff = "handoff.html";
     let mut count = 0;
     // Walk only stageStatic's directories, in parent-first order. Never open
     // a path supplied by the manifest.
@@ -89,6 +91,7 @@ fn inventory(dir: &Path, files: &Value) -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("invalid trial path"))?;
             match name {
                 "manifest.json" => continue,
+                _ if name == handoff && files[handoff].is_string() => {}
                 _ if folders.contains(&name) && entry.file_type()?.is_dir() => continue,
                 _ if required.contains(&name)
                     || name == guest

@@ -36,7 +36,11 @@ mkdirSync(out); // Never mix files from separate runs.
 const files = {};
 for (const [name, input] of [
   ['carrot-web', binary],
-  ...(candidate ? [['carrot-collector', join(release, 'carrot-collector')]] : []),
+  ...(candidate ? [
+    ['carrot-collector', join(release, 'carrot-collector')],
+    // The old server needs this file before reboot. Never expose it from static/.
+    ['handoff.html', 'web/apps/web/dist-handoff/index.html'],
+  ] : []),
   ['tokens.css', join(tokens, 'tokens.css')],
   ['tokens.manifest.json', join(tokens, 'tokens.manifest.json')],
 ]) {

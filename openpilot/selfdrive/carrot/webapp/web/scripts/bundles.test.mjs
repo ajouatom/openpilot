@@ -19,6 +19,17 @@ test('only the device entry can import the protocol, only demos can import fixtu
   }
 });
 
+test('handoff is independent of both web generations and their API clients', () => {
+  const entry = 'apps/web/src/handoff/main.tsx';
+  checkModule('handoff', entry);
+  checkModule('handoff', 'packages/ui/src/Button.tsx');
+  for (const mode of ['device', 'guest', 'demo']) assert.throws(() => checkModule(mode, entry));
+  for (const path of ['apps/web/src/device/main.tsx', 'apps/web/src/main.tsx', 'packages/protocol/src/api.ts',
+    'packages/device-entry/src/discovery.ts', '../web/js/loader.js']) {
+    assert.throws(() => checkModule('handoff', path));
+  }
+});
+
 test('guest entry can share UI but cannot import owner or demo modules', () => {
   for (const path of ['apps/web/src/device/guest.html', 'apps/web/src/device/guest/main.tsx']) {
     checkModule('guest', path);

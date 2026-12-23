@@ -11,7 +11,7 @@ const dir = process.env.CARROT_WEB_TEST_PACKAGE;
 const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json')));
 const arch = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
 
-test('native archive contains only the two binaries, tokens and device pages for this build', () => {
+test('native archive contains only the two binaries, tokens, handoff and device pages for this build', () => {
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   assert.equal(manifest.kind, 'native-read-only');
   assert.equal(manifest.arch, arch);
@@ -24,13 +24,14 @@ test('native archive contains only the two binaries, tokens and device pages for
     const stat = lstatSync(path);
     if (stat.isDirectory() || name === 'manifest.json') continue;
     assert.ok(stat.isFile());
-    assert.match(name, /^(?:carrot-web|carrot-collector|tokens\.css|tokens\.manifest\.json|static\/.+)$/);
+    assert.match(name, /^(?:carrot-web|carrot-collector|handoff\.html|tokens\.css|tokens\.manifest\.json|static\/.+)$/);
     files[name] = digest(path);
   }
   assert.deepEqual(files, manifest.files_sha256);
-  for (const name of ['carrot-web', 'carrot-collector', 'static/index.html', 'static/intro.html', 'tokens.css', 'tokens.manifest.json']) {
+  for (const name of ['carrot-web', 'carrot-collector', 'handoff.html', 'static/index.html', 'static/intro.html', 'tokens.css', 'tokens.manifest.json']) {
     assert.ok(files[name], name);
   }
+  assert.equal(files['handoff.html'], digest('web/apps/web/dist-handoff/index.html'));
   assert.deepEqual(manifest.abi, nativeAbi(dir, arch));
   assert.deepEqual(manifest.cereal, checkCereal());
   assert.deepEqual(manifest.native_sha256, nativeInputs().native_sha256);

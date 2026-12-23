@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const deviceModules = /^(?:packages\/(?:device-entry|protocol)\/|apps\/(?:web|intro)\/src\/device\/)/;
+const handoffModules = /^apps\/web\/src\/handoff\//;
 const guestModules = /^apps\/web\/src\/device\/guest(?:\.html$|\/)/;
 const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
@@ -15,7 +16,9 @@ const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|share
 
 // Examine resolved modules, even if the compiler would discard their exports.
 export function checkModule(mode, path) {
-  if (mode === 'guest') {
+  if (mode === 'handoff') {
+    if (handoffModules.test(path) || shared.test(path)) return;
+  } else if (mode === 'guest') {
     if (guestModules.test(path) || shared.test(path)) return;
   } else if (mode === 'device' && !guestModules.test(path)) {
     // The setup wizard shares only the visual template, never the mock state or router.
@@ -27,14 +30,14 @@ export function checkModule(mode, path) {
     if (path === 'apps/web/src/shared/lib/bluetooth-copy/index.ts' || path === 'apps/web/src/pages/bluetooth/bluetooth.css') return;
     // Only pure menu definitions may cross the two entry points. The demo router stays out.
     if (path === 'apps/web/src/shared/ui/shell-menu/index.ts' || path === 'apps/web/src/shared/navigation/paths.ts') return;
-  } else if (mode === 'demo' && !deviceModules.test(path)) {
+  } else if (mode === 'demo' && !deviceModules.test(path) && !handoffModules.test(path)) {
     return;
   }
   throw new Error('Unexpected ' + mode + ' dependency: ' + path);
 }
 
 export function bundleGuard(mode) {
-  if (!['device', 'demo', 'guest'].includes(mode)) throw new Error('Specify demo, device or guest explicitly');
+  if (!['device', 'demo', 'guest', 'handoff'].includes(mode)) throw new Error('Specify demo, device, guest or handoff explicitly');
   return {
     name: 'carrot-build-boundary',
     apply: 'build',
