@@ -87,7 +87,7 @@ impl Params {
     }
 
     fn remove_obd(&self) -> Result<(), WriteError> {
-        let Self(namespace, _) = self;
+        let Self(namespace, ..) = self;
         unlinkat(&namespace.0, KEY, AtFlags::empty()).map_err(ReadError::from)?;
         namespace.0.sync_all().map_err(ReadError::from)?;
         if self.stored_obd()?.is_some() {

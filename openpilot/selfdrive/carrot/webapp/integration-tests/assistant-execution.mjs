@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createSettingBridge } from '../../../../../tools/carrot_assistant/setting_bridge.mjs';
@@ -150,6 +150,29 @@ async function tools(root, api, grants, publish) {
 
   writeFileSync(join(root, 'params/d/IsEngaged'), '0');
   const reboot = join(root, 'params/d/DoReboot');
+  const camera = join(root, 'params/d/CalibrationParams');
+  const cached = join(root, 'params/d_tmp/CalibrationParams');
+  const torque = join(root, 'params/d/LiveTorqueParameters');
+  mkdirSync(join(root, 'params/d_tmp'));
+  writeFileSync(camera, 'current');
+  writeFileSync(cached, 'pending');
+  writeFileSync(torque, 'learned');
+  const reset = queue('commit', await prepare('reset_calib'));
+  assert.deepEqual([read(camera), read(cached)], ['current', 'pending']);
+  assert.ok(!existsSync(reboot));
+  const reply = await execute(reset);
+  assert.deepEqual(ack(reset, reply), { status: 'requested', action: 'reset_calib' });
+  assert.deepEqual(reply.progress, { count: 3, applied: 3, skipped: 0 });
+  assert.ok(!existsSync(camera) && !existsSync(cached));
+  assert.equal(read(torque), 'learned');
+  assert.ok(!existsSync(join(root, 'params/d/OnroadCycleRequested')));
+  assert.equal(read(reboot), '1');
+
+  // Replaying the commit must not clear a new calibration or request another reboot.
+  unlinkSync(reboot);
+  writeFileSync(camera, 'new');
+  assert.deepEqual(await execute(reset), reply);
+  assert.equal(read(camera), 'new');
   const request = await prepare('reboot');
   assert.ok(!existsSync(reboot));
   assert.equal((await run('commit', request)).result.status, 'requested');

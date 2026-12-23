@@ -50,13 +50,16 @@ pub(super) fn describe(
                 ("Rebuild", "Request a full rebuild and restart."),
                 ("重新构建", "请求完整重建并重启。"),
             ][index],
-            PowerAction::ResetCalibration => [
-                ("보정 초기화", "장착 보정값을 지우고 재부팅을 요청합니다."),
+            PowerAction::ResetCameraCalibration => [
                 (
-                    "Reset calibration",
-                    "Clear calibration data and request a restart.",
+                    "카메라 보정 초기화",
+                    "카메라 보정값만 지우고 재부팅을 요청합니다.",
                 ),
-                ("重置校准", "清除校准数据并请求重启。"),
+                (
+                    "Reset camera calibration",
+                    "Clear only camera calibration data and request a restart.",
+                ),
+                ("重置摄像头校准", "仅清除摄像头校准数据并请求重启。"),
             ][index],
             PowerAction::DeleteVideos | PowerAction::DeleteLogs => {
                 let title = if p.action == PowerAction::DeleteVideos {

@@ -98,6 +98,58 @@ async function checkCompile(root, param, api) {
   unlinkSync(reboot);
 }
 
+async function checkCalibration(root, param, api) {
+  const action = 'reset_camera_calibration';
+  const reboot = param('DoReboot');
+  const cycle = param('OnroadCycleRequested');
+  const camera = param('CalibrationParams');
+  const temp = join(root, 'params/d_tmp');
+  const cached = join(temp, 'CalibrationParams');
+  const siblings = ['LiveTorqueParameters', 'LiveParameters', 'LiveParametersV2', 'LiveDelay'];
+  for (const key of siblings) writeFileSync(param(key), key);
+
+  async function reset(count) {
+    await commit(api, await plan(api, action, count), true);
+    assert.ok(!existsSync(camera) && !existsSync(cached) && !existsSync(cycle));
+    for (const key of siblings) assert.equal(read(param(key)), key);
+    assert.equal(read(reboot), '1');
+    writeFileSync(reboot, '0');
+  }
+
+  writeFileSync(camera, 'current');
+  await reset(2);
+  assert.ok(!existsSync(temp));
+  mkdirSync(temp);
+  writeFileSync(join(temp, 'LiveParameters'), 'cached sibling');
+  writeFileSync(camera, 'current');
+  writeFileSync(cached, 'pending');
+  const { ticket } = await plan(api, action, 3);
+  await conflict(api, apply, { action: 'reset_calibration', ticket });
+  assert.deepEqual([read(camera), read(cached), read(reboot)], ['current', 'pending', '0']);
+
+  const stale = await plan(api, action, 3);
+  writeFileSync(cached, 'changed');
+  await conflict(api, apply, { action, ticket: stale.ticket });
+  assert.deepEqual([read(camera), read(cached), read(reboot)], ['current', 'changed', '0']);
+  await reset(3);
+  writeFileSync(cached, 'pending');
+  await reset(2);
+  await reset(1);
+  assert.equal(read(join(temp, 'LiveParameters')), 'cached sibling');
+
+  // The stock reset clears all five active keys and requests an onroad cycle.
+  writeFileSync(camera, 'current');
+  writeFileSync(cached, 'pending');
+  const learned = ['CalibrationParams', ...siblings];
+  await commit(api, await plan(api, 'reset_calibration', learned.length + 2), true);
+  for (const key of learned) assert.ok(!existsSync(param(key)), key);
+  assert.equal(read(cached), 'pending');
+  assert.equal(read(cycle), '1');
+  assert.equal(read(reboot), '1');
+  writeFileSync(reboot, '0');
+  writeFileSync(cycle, '0');
+}
+
 async function checkRequests(root, param, api) {
   const reboot = param('DoReboot');
   const shutdown = param('DoShutdown');
@@ -122,14 +174,7 @@ async function checkRequests(root, param, api) {
     await conflict(api, apply, { action: name, ticket: request.ticket });
     assert.equal(read(flag), '0');
   }
-  const learned = ['CalibrationParams', 'LiveTorqueParameters', 'LiveParameters', 'LiveParametersV2', 'LiveDelay'];
-  for (const key of learned) writeFileSync(param(key), 'learned');
-  await commit(api, await plan(api, 'reset_calibration', learned.length + 2), true);
-  for (const key of learned) assert.ok(!existsSync(param(key)), key);
-  assert.equal(read(param('OnroadCycleRequested')), '1');
-  assert.equal(read(reboot), '1');
-  writeFileSync(reboot, '0');
-  writeFileSync(param('OnroadCycleRequested'), '0');
+  await checkCalibration(root, param, api);
 
   const marker = join(root, 'data/rebuild_all.request');
   const rebuild = await plan(api, 'rebuild_all', 2);

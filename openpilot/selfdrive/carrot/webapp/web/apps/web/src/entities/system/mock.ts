@@ -1,3 +1,4 @@
+import { cameraReset } from '@/shared/lib/calibration-copy';
 import { systemTaskNames } from './model';
 import type { SystemCatalog } from './types';
 
@@ -744,20 +745,11 @@ export const SYSTEM_MOCK: SystemCatalog = {
           {
             id: 'reset-calibration',
             verb: { ko: '초기화', en: 'Reset', 'zh-Hans': '重置' },
-            title: {
-              ko: '캘리브레이션 초기화',
-              en: 'Reset calibration',
-              'zh-Hans': '重置校准',
-            },
-            description: {
-              ko: '카메라·차량 보정을 초기화하고 다시 보정합니다.',
-              en: 'Clear camera and vehicle calibration, then recalibrate.',
-              'zh-Hans': '清除摄像头和车辆校准，然后重新校准。',
-            },
+            ...cameraReset,
             message: {
-              ko: '캘리브레이션 초기화 (시뮬레이션)',
-              en: 'Calibration reset (simulated)',
-              'zh-Hans': '重置校准（模拟）',
+              ko: '카메라 보정 초기화 (시뮬레이션)',
+              en: 'Camera calibration reset (simulated)',
+              'zh-Hans': '重置摄像头校准（模拟）',
             },
           },
         ],

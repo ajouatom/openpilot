@@ -1,3 +1,4 @@
+import { deviceReset } from '@/shared/lib/calibration-copy';
 import { For, Show, createSignal, onSettled } from 'solid-js';
 import { useSearchParams } from '@solidjs/router';
 import { PreferenceRow as Row } from '@/shared/ui/preference-row';
@@ -233,7 +234,7 @@ export function DeviceSettings() {
         footer={
           <Show when={!detail()}>
             <Button variant="secondary" onClick={() => ask(null)}>{t('cancel')}</Button>
-            <Button variant="primary" onClick={confirm}>{t('settingsProfilesApply')}</Button>
+            <Button variant={prompt() === 'dvRecalibrate' ? 'danger' : 'primary'} onClick={confirm}>{t('settingsProfilesApply')}</Button>
           </Show>
         }
       >
@@ -246,7 +247,7 @@ export function DeviceSettings() {
                     ?.deviceInfo.flatMap((g) => g.rows)
                     .find((row) => row.id === 'mount')?.value[locale()]
                 : t('dvCalibrationReset')
-              : t('dvConfirm', { action: title() })}
+              : prompt() === 'dvRecalibrate' ? deviceReset.description[locale()] : t('dvConfirm', { action: title() })}
         </p>
       </Dialog>
       <Toast message={toast.message()} />

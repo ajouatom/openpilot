@@ -1,3 +1,4 @@
+import { cameraReset, deviceReset } from '../../shared/lib/calibration-copy/index.ts';
 import type { PowerAction } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 
@@ -11,7 +12,8 @@ const ko = {
     compile_restart: ['eGPU 모델 컴파일 및 재부팅', '재부팅', '재부팅 후 모델을 컴파일합니다. eGPU 전원을 켜 두세요.'],
     rebuild_all: ['전체 재빌드', '재빌드', '재부팅 후 openpilot을 다시 빌드합니다. 완료될 때까지 기기를 사용할 수 없습니다.'],
     reset_settings: ['Carrot 설정 초기화', '초기화', '이 차량에서 변경 가능한 Carrot 설정을 기본값으로 되돌립니다. 일부 설정은 재부팅 후 적용됩니다.'],
-    reset_calibration: ['캘리브레이션 초기화', '초기화', '보정값을 지우고 재부팅합니다. 다시 보정해야 합니다.'],
+    reset_camera_calibration: [cameraReset.title.ko, '초기화', cameraReset.description.ko],
+    reset_calibration: [deviceReset.title.ko, '초기화', deviceReset.description.ko],
     delete_videos: ['화면 녹화 삭제', '삭제', '저장된 화면 녹화 파일을 삭제합니다. 대시캠 구간은 유지됩니다.'],
     delete_logs: ['주행 로그와 대시캠 삭제', '삭제', '저장된 주행 로그와 대시캠 구간을 삭제합니다. 화면 녹화는 유지됩니다.'],
   } satisfies Actions,
@@ -39,7 +41,8 @@ export const labels: Record<Locale, Labels> = {
       compile_restart: ['Reboot to compile the eGPU model', 'Reboot', 'The model will compile during startup. Keep the eGPU powered on.'],
       rebuild_all: ['Rebuild all', 'Rebuild', 'Reboot and rebuild openpilot. The device will be unavailable until the build finishes.'],
       reset_settings: ['Reset Carrot settings', 'Reset', 'Restore editable Carrot settings for this vehicle to their defaults. Some changes require a reboot.'],
-      reset_calibration: ['Reset calibration', 'Reset', 'Clear calibration data and reboot. The device will need to recalibrate.'],
+      reset_camera_calibration: [cameraReset.title.en, 'Reset', cameraReset.description.en],
+      reset_calibration: [deviceReset.title.en, 'Reset', deviceReset.description.en],
       delete_videos: ['Delete screen recordings', 'Delete', 'Delete saved screen recordings. Dashcam segments will be kept.'],
       delete_logs: ['Delete drive logs and dashcam segments', 'Delete', 'Delete saved drive logs and dashcam segments. Screen recordings will be kept.'],
     },
@@ -63,7 +66,8 @@ export const labels: Record<Locale, Labels> = {
       compile_restart: ['重启并编译 eGPU 模型', '重启', '设备将在启动时编译模型。请保持 eGPU 供电。'],
       rebuild_all: ['全部重新构建', '重新构建', '重启后重新构建 openpilot。完成前无法使用设备。'],
       reset_settings: ['重置 Carrot 设置', '重置', '将此车辆可更改的 Carrot 设置恢复为默认值。部分设置需重启后生效。'],
-      reset_calibration: ['重置校准', '重置', '清除校准数据并重启。设备需要重新校准。'],
+      reset_camera_calibration: [cameraReset.title['zh-Hans'], '重置', cameraReset.description['zh-Hans']],
+      reset_calibration: [deviceReset.title['zh-Hans'], '重置', deviceReset.description['zh-Hans']],
       delete_videos: ['删除录屏', '删除', '删除已保存的录屏，保留行车记录片段。'],
       delete_logs: ['删除行驶日志和行车记录片段', '删除', '删除已保存的行驶日志和行车记录片段，保留录屏。'],
     },

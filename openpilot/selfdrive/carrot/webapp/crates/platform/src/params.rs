@@ -92,7 +92,9 @@ fn vehicle_from_cp(bytes: &[u8]) -> Option<(String, bool, String)> {
 
 /// A pinned Params namespace and its root (for native locking and staging).
 /// Reopen if the prefix is switched to a new directory.
-pub struct Params(Directory, Directory);
+// Keep the configured prefix distinct from its resolved directory. A legacy
+// sibling of the default namespace must never be used by a different prefix.
+pub struct Params(Directory, Directory, Box<str>);
 
 impl Params {
     /// Supply the Params root and OPENPILOT_PREFIX (normally "d").
@@ -114,7 +116,11 @@ impl Params {
             Err(Errno::INVAL) => directory.child(Path::new(prefix))?,
             Err(error) => return Err(error.into()),
         };
-        Ok(Self(namespace, Directory(directory.0.try_clone()?)))
+        Ok(Self(
+            namespace,
+            Directory(directory.0.try_clone()?),
+            prefix.into(),
+        ))
     }
 
     fn value_with_metadata(

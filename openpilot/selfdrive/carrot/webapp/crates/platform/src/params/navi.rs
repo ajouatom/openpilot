@@ -15,7 +15,7 @@ impl Params {
 
     /// The media producer detects a new request by comparing opaque strings.
     pub fn request_navi_bootstrap(&self) -> Result<(), WriteError> {
-        let Self(namespace, root) = self;
+        let Self(namespace, root, ..) = self;
         let nonce = getrandom::u64().map_err(|_| WriteError::Unavailable)?;
         let _lock = lock(root)?;
         replace(
@@ -28,7 +28,7 @@ impl Params {
     }
 
     pub fn set_navi_hud_profile(&self, active: bool) -> Result<(), WriteError> {
-        let Self(namespace, root) = self;
+        let Self(namespace, root, ..) = self;
         let _lock = lock(root)?;
         let value = if active { "1" } else { "0" };
         replace(root, namespace, "CarrotNaviHudMapProfile", value)?;

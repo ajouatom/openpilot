@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { stockTrial } from './stock-browser.mjs';
+import { labels } from '../apps/web/src/device/power/labels.ts';
 
 export async function checkPower(page, base, checkAccessibility) {
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   const width = page.viewportSize().width;
+  const stock = stockTrial();
+  const device = base + '/api/v1/device/settings';
+  const stockStatus = route => stock.respond(route, new URL(device).pathname);
   const home = base + '/system/danger';
   const capabilities = base + '/api/v1/capabilities';
   const models = base + '/api/v1/system/models';
@@ -80,10 +85,31 @@ export async function checkPower(page, base, checkAccessibility) {
     await page.locator('[data-power-action="reboot"] button:enabled').waitFor();
     assert.deepEqual((await page.locator('[data-power-action]').evaluateAll(rows =>
       rows.map(row => row.dataset.powerAction))).sort(), [
-      'delete_logs', 'delete_videos', 'reboot', 'rebuild_all', 'reset_calibration', 'reset_settings', 'shutdown',
+      'delete_logs', 'delete_videos', 'reboot', 'rebuild_all', 'reset_camera_calibration', 'reset_settings', 'shutdown',
     ]);
     assert.deepEqual(calls, [], 'opening the page must not preview or apply an action');
     await inspect('actions');
+
+    const { actions, irreversible } = labels[await page.locator('html').getAttribute('lang')];
+    async function reset(action, count) {
+      await open(action, count);
+      const [title, , description] = actions[action];
+      await dialog.getByText(title, { exact: true }).waitFor();
+      await dialog.getByText(description, { exact: true }).waitFor();
+      await dialog.getByText(irreversible, { exact: true }).waitFor();
+      await inspect(action);
+      await page.goBack();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(calls, [], 'Back must not execute a reset');
+    }
+    await reset('reset_camera_calibration', 2);
+    enabled.push('get_stock_settings');
+    await page.route(device, stockStatus);
+    await page.goto(base + '/system/device');
+    await button('reset_calibration').waitFor();
+    assert.equal(await button('reset_camera_calibration').count(), 0);
+    await reset('reset_calibration', 7);
+    await page.goto(home);
 
     await open('delete_videos', 37, 2);
     await dialog.locator('[data-power-count="37"]').filter({ hasText: '37' }).waitFor();
@@ -137,6 +163,7 @@ export async function checkPower(page, base, checkAccessibility) {
     assert.deepEqual(calls, [], 'no automatic replay');
   } finally {
     pending?.resolve();
+    await page.unroute(device, stockStatus);
     await page.unroute(models, model);
     await page.unroute(api + '**', respond);
     await page.unroute(capabilities, features);

@@ -8,7 +8,7 @@ impl Params {
     /// flag; only its uiDebug stream can confirm the recording state.
     pub fn request_recording(&self, enabled: bool) -> Result<(), WriteError> {
         const KEY: &str = "ScreenRecord";
-        let Self(namespace, root) = self;
+        let Self(namespace, root, ..) = self;
         let _lock = lock(root)?;
         let value = if enabled { "1" } else { "0" };
         match self.value(KEY, 1) {

@@ -136,6 +136,7 @@ impl Power {
             Action::Shutdown => Kind::Shutdown,
             Action::RebuildAll => Kind::Rebuild,
             Action::ResetCalibration => Kind::Calibration,
+            Action::ResetCameraCalibration => Kind::CameraCalibration,
         };
         match params.setting_int("IsEngaged") {
             Ok(0) => (),

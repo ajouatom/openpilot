@@ -10,9 +10,10 @@ type Props = { locale: Locale; features: Capabilities | undefined };
 type Group = { title?: 'power' | 'restore' | 'remove'; actions: PowerAction[] };
 const groups: Group[] = [
   { title: 'power', actions: ['reboot', 'shutdown'] },
-  { title: 'restore', actions: ['rebuild_all', 'reset_settings', 'reset_calibration'] },
+  { title: 'restore', actions: ['rebuild_all', 'reset_settings', 'reset_camera_calibration'] },
   { title: 'remove', actions: ['delete_videos', 'delete_logs'] },
 ];
+const stock: Group[] = [{ actions: ['reset_calibration'] }];
 const gpu: Group[] = [{ actions: ['compile_restart'] }];
 
 function Counts(props: { data: PowerPreview | PowerReceipt; t: Labels; locale: Locale }) {
@@ -100,7 +101,7 @@ function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
           <div class="app-prefs-group" id={description}>
             <p>{t().actions[action][2]}</p>
             <Show when={!countsItems(action)}><p>{t().disconnect}</p></Show>
-            <Show when={countsItems(action) || action === 'reset_calibration'}><strong>{t().irreversible}</strong></Show>
+            <Show when={countsItems(action) || action === 'reset_calibration' || action === 'reset_camera_calibration'}><strong>{t().irreversible}</strong></Show>
             <div role="status" class="app-prefs-group">
               <Show when={source.preview()} fallback={
                 <p data-power-state={source.error() ?? 'checking'}>{t()[source.error() ?? 'checking']}</p>
@@ -118,6 +119,10 @@ function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
 
 export function PowerView(props: Props) {
   return <Actions groups={groups} locale={props.locale} features={props.features} />;
+}
+
+export function StockCalibrationReset(props: Props & { disabled: boolean }) {
+  return <Actions groups={stock} locale={props.locale} features={props.features} disabled={props.disabled} />;
 }
 
 export function CompileRestart(props: Props & { disabled: boolean }) {

@@ -151,7 +151,7 @@ fn classify(
                 "record_stop" => Tool::Recording(false),
                 "reboot" => Tool::Power(Reboot),
                 "rebuild_all" => Tool::Power(RebuildAll),
-                "reset_calib" => Tool::Power(ResetCalibration),
+                "reset_calib" => Tool::Power(ResetCameraCalibration),
                 "delete_all_videos" => Tool::Power(DeleteVideos),
                 "delete_all_logs" => Tool::Power(DeleteLogs),
                 "send_tmux_log" => Tool::TmuxSave,

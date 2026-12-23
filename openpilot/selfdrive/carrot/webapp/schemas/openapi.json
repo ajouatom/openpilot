@@ -8333,6 +8333,7 @@
           "rebuild_all",
           "reset_settings",
           "reset_calibration",
+          "reset_camera_calibration",
           "delete_videos",
           "delete_logs"
         ]

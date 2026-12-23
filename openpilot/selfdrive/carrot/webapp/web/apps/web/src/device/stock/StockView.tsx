@@ -8,6 +8,7 @@ import { labels as menus, sshKeysHref } from '../menus';
 import { labels, type Labels } from './labels';
 import { createStockSource } from './source';
 import { StockControls } from './StockControls';
+import { StockCalibrationReset } from '../power';
 import { StockDetails } from './StockDetails';
 import './stock.css';
 
@@ -111,6 +112,9 @@ export function StockView(props: {
             </>
           }</Show>
         </ul>
+        <Show when={group() === 'device' && source.snapshot()}>
+          <StockCalibrationReset locale={props.locale} features={props.features} disabled={source.busy()} />
+        </Show>
       </Show>
       <p class={feedback() ? 'cw-supporting-text' : 'cw-visually-hidden'} role="status">{feedback()}</p>
     </section>

@@ -10,7 +10,10 @@ pub enum PowerAction {
     CompileRestart,
     RebuildAll,
     ResetSettings,
+    /// Stock device action, including learned parameters and the onroad cycle.
     ResetCalibration,
+    /// Carrot Tools and assistant action. Keep all driving adaptations.
+    ResetCameraCalibration,
     DeleteVideos,
     DeleteLogs,
 }

@@ -19,8 +19,9 @@ const REBOOT: &str = "DoReboot";
 const SHUTDOWN: &str = "DoShutdown";
 const CYCLE: &str = "OnroadCycleRequested";
 const MARKER: &str = "rebuild_all.request";
+const CAMERA: &str = "CalibrationParams";
 const LEARNED: [&str; 5] = [
-    "CalibrationParams",
+    CAMERA,
     "LiveTorqueParameters",
     "LiveParameters",
     "LiveParametersV2",
@@ -33,6 +34,7 @@ pub enum Kind {
     Shutdown,
     Rebuild,
     Calibration,
+    CameraCalibration,
 }
 
 /// Counts published changes. A manager request does not confirm device execution.
@@ -59,13 +61,62 @@ pub struct Plan<'a> {
 
 struct Snapshot {
     revision: String,
-    remove: Vec<&'static str>,
+    remove: Vec<ResetFiles>,
     rebuild_dir: Option<Directory>,
 }
 
 fn identity(dir: &Directory) -> Result<(u64, u64), ReadError> {
     let meta = dir.0.metadata()?;
     Ok((meta.dev(), meta.ino()))
+}
+
+// Pin each approved directory until unlink and readback have both completed.
+struct ResetFiles {
+    dir: Directory,
+    scope: &'static [&'static str],
+    present: Vec<&'static str>,
+}
+
+impl ResetFiles {
+    fn inspect(
+        dir: Directory,
+        scope: &'static [&'static str],
+        hash: &mut DefaultHasher,
+    ) -> Result<Self, ReadError> {
+        identity(&dir)?.hash(hash);
+        let mut present = Vec::new();
+        for &key in scope {
+            match dir.read_with_metadata(key, 512 * 1024) {
+                Ok((bytes, meta)) => {
+                    (key, version(&meta, &bytes)).hash(hash);
+                    present.push(key);
+                }
+                Err(ReadError::MissingFile) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self {
+            dir,
+            scope,
+            present,
+        })
+    }
+
+    fn clear(self, outcome: &mut Outcome) -> Result<(), WriteError> {
+        for key in self.present {
+            unlinkat(&self.dir.0, key, AtFlags::empty()).map_err(ReadError::from)?;
+            outcome.applied += 1;
+        }
+        self.dir.0.sync_all().map_err(ReadError::from)?;
+        for &key in self.scope {
+            match self.dir.open_regular(key) {
+                Err(ReadError::MissingFile) => (),
+                Ok(_) => return Err(WriteError::Conflict),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn snapshot(params: &Params, data: &Path, kind: Kind) -> Result<Snapshot, WriteError> {
@@ -85,17 +136,26 @@ fn snapshot(params: &Params, data: &Path, kind: Kind) -> Result<Snapshot, WriteE
     }
 
     let mut remove = Vec::new();
-    if kind == Kind::Calibration {
-        for key in LEARNED {
-            match params.value_with_metadata(key, 512 * 1024) {
-                Ok((bytes, meta)) => {
-                    (key, version(&meta, &bytes)).hash(&mut hash);
-                    remove.push(key);
+    if matches!(kind, Kind::Calibration | Kind::CameraCalibration) {
+        let scope: &[&str] = if kind == Kind::Calibration {
+            &LEARNED
+        } else {
+            &[CAMERA]
+        };
+        // Only the original Tools command also covered a separate d_tmp.
+        // Never scan the native .tmp_* directories or follow a sibling link.
+        if kind == Kind::CameraCalibration && params.2.as_ref() == "d" {
+            match params.1.child(Path::new("d_tmp")) {
+                Ok(tmp) if identity(&tmp)? != identity(&params.0)? => {
+                    remove.push(ResetFiles::inspect(tmp, scope, &mut hash)?);
                 }
-                Err(ReadError::MissingKey) => (),
+                Ok(_) | Err(ReadError::MissingFile) => (),
                 Err(error) => return Err(error.into()),
             }
         }
+        let Params(namespace, ..) = params;
+        let pinned = Directory(namespace.0.try_clone().map_err(ReadError::from)?);
+        remove.push(ResetFiles::inspect(pinned, scope, &mut hash)?);
     }
     let rebuild_dir = if kind == Kind::Rebuild {
         let dir = Directory::open(data)?;
@@ -122,7 +182,11 @@ pub fn preview<'a>(params: &'a Params, data: &Path, kind: Kind) -> Result<Plan<'
         data: data.to_owned(),
         kind,
         revision: state.revision,
-        count: state.remove.len() as u32
+        count: state
+            .remove
+            .iter()
+            .map(|files| files.present.len() as u32)
+            .sum::<u32>()
             + match kind {
                 Kind::Rebuild | Kind::Calibration => 2,
                 _ => 1,
@@ -173,7 +237,7 @@ fn publish_flag(params: &Params, flag: Staged<'_>, outcome: &mut Outcome) -> Res
     // The manager can already see the request, even if directory sync fails.
     outcome.applied += 1;
     outcome.requested = matches!(key, REBOOT | SHUTDOWN);
-    let Params(namespace, _) = params;
+    let Params(namespace, ..) = params;
     namespace.0.sync_all()?;
     if params.value(key, 1)? != b"1" {
         return Err(ReadError::Malformed);
@@ -235,22 +299,14 @@ impl Snapshot {
                 REBOOT
             },
         )?;
-        if kind == Kind::Calibration {
-            let cycle = stage_flag(params, CYCLE)?;
-            let Params(namespace, _) = params;
+        let cycle = (kind == Kind::Calibration)
+            .then(|| stage_flag(params, CYCLE))
+            .transpose()?;
+        for files in self.remove {
             ensure_disengaged(params)?;
-            for key in self.remove {
-                unlinkat(&namespace.0, key, AtFlags::empty()).map_err(ReadError::from)?;
-                outcome.applied += 1;
-            }
-            namespace.0.sync_all().map_err(ReadError::from)?;
-            for key in LEARNED {
-                match params.0.open_regular(key) {
-                    Err(ReadError::MissingFile) => (),
-                    Ok(_) => return Err(WriteError::Conflict),
-                    Err(error) => return Err(error.into()),
-                }
-            }
+            files.clear(outcome)?;
+        }
+        if let Some(cycle) = cycle {
             publish_flag(params, cycle, outcome)?;
         }
         if let Some(dir) = self.rebuild_dir {
@@ -332,6 +388,7 @@ mod tests {
             Kind::Shutdown,
             Kind::Rebuild,
             Kind::Calibration,
+            Kind::CameraCalibration,
         ] {
             let f = Fixture::new();
             fs::write(f.key(LEARNED[0]), b"keep").unwrap();
@@ -423,6 +480,40 @@ mod tests {
         for key in [CYCLE, REBOOT] {
             assert_eq!(fs::read(f.key(key)).unwrap(), b"1");
         }
+    }
+
+    #[test]
+    fn camera_reset_respects_the_native_namespace_and_legacy_directory() {
+        let f = Fixture::new();
+        let root = f.data.join("params");
+        let active = root.join(".tmp_native");
+        fs::rename(root.join("d"), &active).unwrap();
+        symlink(&active, root.join("d")).unwrap();
+        let params = Params::open(&root, "d").unwrap();
+        let reset = || preview(&params, &f.data, Kind::CameraCalibration);
+        fs::write(f.key(CAMERA), b"active").unwrap();
+        let old = reset().unwrap();
+        let tmp = root.join("d_tmp");
+        fs::create_dir(&tmp).unwrap();
+        fs::write(tmp.join(CAMERA), b"cached").unwrap();
+        assert_eq!(old.apply().unwrap_err().error, WriteError::Conflict);
+        assert!(!f.key(REBOOT).exists());
+
+        let other = root.join("test");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("IsEngaged"), b"0").unwrap();
+        fs::write(other.join(CAMERA), b"independent").unwrap();
+        let isolated = Params::open(&root, "test").unwrap();
+        let plan = preview(&isolated, &f.data, Kind::CameraCalibration).unwrap();
+        assert_eq!(plan.apply().unwrap().applied, 2);
+        assert_eq!(fs::read(tmp.join(CAMERA)).unwrap(), b"cached");
+        assert_eq!(fs::read(f.key(CAMERA)).unwrap(), b"active");
+
+        fs::rename(&tmp, root.join("old")).unwrap();
+        symlink(root.join("old"), &tmp).unwrap();
+        assert!(matches!(reset(), Err(WriteError::Unavailable)));
+        assert_eq!(fs::read(f.key(CAMERA)).unwrap(), b"active");
+        assert!(!f.key(REBOOT).exists());
     }
 
     #[test]

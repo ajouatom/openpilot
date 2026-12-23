@@ -2579,7 +2579,7 @@ export interface components {
             upload: components["schemas"]["PopularUpload"];
         };
         /** @enum {string} */
-        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "delete_videos" | "delete_logs";
+        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "reset_camera_calibration" | "delete_videos" | "delete_logs";
         PowerConfirmation: {
             action: components["schemas"]["PowerAction"];
             ticket: string;

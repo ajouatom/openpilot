@@ -1,3 +1,4 @@
+import { deviceReset } from '../lib/calibration-copy';
 import { stockKo, stockEn, stockZh } from '../lib/stock-copy';
 
 export const vehicleDepthKo = {
@@ -9,7 +10,7 @@ export const vehicleDepthKo = {
   dvReplace: '현재 차량은 {name}입니다. 선택한 차량으로 변경할까요?',
   dvMakers: '제조사 목록',
   dvMock: '이 브라우저의 모의 기기에만 적용됩니다.',
-  dvRecalibrate: '보정 초기화 후 다시 시작',
+  dvRecalibrate: deviceReset.title['ko'],
   dvPower: '전원 끄기',
   dvPair: '기기 페어링',
   dvCamera: '운전자 카메라 미리보기',
@@ -41,7 +42,7 @@ export const vehicleDepthEn = {
   dvReplace: 'Replace the current vehicle ({name}) with this model?',
   dvMakers: 'All makes',
   dvMock: 'Changes affect only the simulated device in this browser.',
-  dvRecalibrate: 'Reset calibration and restart',
+  dvRecalibrate: deviceReset.title['en'],
   dvPower: 'Power off',
   dvPair: 'Pair device',
   dvCamera: 'Driver camera preview',
@@ -73,7 +74,7 @@ export const vehicleDepthZh = {
   dvReplace: '将当前车辆（{name}）更改为此车型吗？',
   dvMakers: '全部品牌',
   dvMock: '更改仅应用于此浏览器中的模拟设备。',
-  dvRecalibrate: '重置校准并重启',
+  dvRecalibrate: deviceReset.title['zh-Hans'],
   dvPower: '关机',
   dvPair: '配对设备',
   dvCamera: '驾驶员摄像头预览',
