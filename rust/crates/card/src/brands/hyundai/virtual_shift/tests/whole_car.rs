@@ -68,6 +68,23 @@ struct Rig {
     /// many since `clear`.
     hidden: bool,
     asked: u32,
+    limiter: SpeedLimiter,
+    /// cruiseState.nonAdaptive was set in one of the cycles since `clear`.
+    stranger: bool,
+}
+
+/// The car's own speed limiter with panda in front of it.
+#[derive(Default)]
+struct SpeedLimiter {
+    on: bool,
+    /// Cycles in which SCC said cruise, or did not: the car follows 0.2 s later.
+    cruise: (bool, u32),
+    /// Cycles since panda took a press, and until the car answers it.
+    taken: Option<u32>,
+    due: Option<u32>,
+    presses: u32,
+    /// It does not answer the button any more.
+    deaf: bool,
 }
 
 const UP: [bool; 2] = [false, true];
@@ -167,6 +184,8 @@ impl Rig {
             shakes: Vec::new(),
             hidden: false,
             asked: 0,
+            limiter: SpeedLimiter::default(),
+            stranger: false,
         };
         rig.run(400);
         rig
@@ -245,7 +264,6 @@ impl Rig {
             ("MDPS", 0, vec![]),
             ("CRUISE_BUTTONS_ALT", 0, vec![("CLU_SPEED", speed)]),
             ("BLINKERS", 0, vec![]),
-            ("MANUAL_SPEED_LIMIT_ASSIST", 0, vec![]),
             ("SCC_CONTROL", 2, vec![("MainMode_ACC", 1.)]),
             ("LFA_ALT", 2, vec![]),
             ("LFA", 2, vec![]),
@@ -254,6 +272,7 @@ impl Rig {
         ] {
             frames.push(self.frame(name, bus, &signals));
         }
+        frames.push(self.speed_limiter());
         if (self.cycle + self.wheel_phase).is_multiple_of(2) {
             self.counter = (self.counter + 1) % 15;
             let other = Some(self.other).filter(|other| *other != [false; 2]);
@@ -298,6 +317,7 @@ impl Rig {
             .push((cs.get_virtual_gear(), cs.get_virtual_rpm()));
         self.auto = (cs.get_virtual_shift_auto(), cs.get_virtual_shift_range());
         self.pause.push(cs.get_paddle_pause());
+        self.stranger |= cs.get_cruise_state().unwrap().get_non_adaptive();
         let mut control = capnp::message::Builder::new_default();
         let mut cc = control.init_root::<car_control::Builder<'_>>();
         cc.set_enabled(self.enabled);
@@ -348,12 +368,15 @@ impl Rig {
         self.hidden = false;
         for frame in asks {
             // Panda takes it as a request and refuses anything else.
-            assert_eq!(
-                (frame.data[2], frame.data[3]),
-                (0, 0x20),
-                "nothing is pressed"
+            assert!(
+                matches!((frame.data[2], frame.data[3]), (0 | 0x20, 0x20)),
+                "nothing is pressed, or the button of the speed limiter"
             );
             self.hidden = true;
+            if frame.data[2] == 0x20 && self.limiter.taken.is_none_or(|cycles| cycles >= 15) {
+                (self.limiter.taken, self.limiter.due) = (Some(0), Some(7));
+                self.limiter.presses += 1;
+            }
         }
         self.asked += u32::from(self.hidden);
         for frame in &output.can {
@@ -368,6 +391,10 @@ impl Rig {
             if (frame.address, frame.bus) == (0x1a0, 0) {
                 let read = |name: &str| read("SCC_CONTROL", name);
                 self.jerks.push(read("JerkUpperLimit"));
+                let cruise = read("ACCMode") > 0.;
+                if self.limiter.cruise.0 != cruise {
+                    self.limiter.cruise = (cruise, 0);
+                }
                 self.scc.push(Scc {
                     mode: read("ACCMode") as u8,
                     accel: read("aReqValue").max(read("aReqRaw")),
@@ -375,6 +402,35 @@ impl Rig {
                 });
             }
         }
+    }
+
+    /// 0x2E0: the limiter, and 126 for the regen level in cruise.
+    fn speed_limiter(&mut self) -> Frame {
+        let limiter = &mut self.limiter;
+        limiter.cruise.1 += 1;
+        limiter.taken = limiter.taken.map(|cycles| cycles + 1);
+        let (says, cycles) = limiter.cruise;
+        // Out of the cruise 0.2 s after SCC, but taken for in it at once.
+        let cruise = says || cycles < 20;
+        limiter.due = limiter.due.map(|cycles| cycles - 1);
+        if limiter.due == Some(0) {
+            limiter.due = None;
+            limiter.on ^= !cruise && !limiter.deaf;
+        }
+        let on = f64::from(u8::from(limiter.on));
+        let mut frame = self.frame("MANUAL_SPEED_LIMIT_ASSIST", 0, &[("MSLA_ENABLED", on)]);
+        frame.data[13] = if cruise { 126 } else { 80 };
+        let address = [0xe0, 0x02];
+        let crc = frame.data[2..]
+            .iter()
+            .chain(&address)
+            .fold(0_u16, |crc, byte| {
+                (0..8).fold(crc ^ (u16::from(*byte) << 8), |crc, _| {
+                    (crc << 1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 }
+                })
+            });
+        frame.data[..2].copy_from_slice(&(crc ^ 0x9f5b).to_le_bytes());
+        frame
     }
 
     fn run(&mut self, cycles: u32) {
@@ -392,6 +448,8 @@ impl Rig {
         self.jerks.clear();
         self.shakes.clear();
         self.asked = 0;
+        self.limiter.presses = 0;
+        self.stranger = false;
     }
 
     /// Paddles down for 0.1 s, and 1.4 s more.
@@ -922,9 +980,10 @@ fn the_redline_switches_scc_off_until_the_revs_are_down() {
     assert_eq!(mode_at(&mut car, 94.5), 0);
     assert_eq!(mode_at(&mut car, 92.), 0);
     assert_eq!(mode_at(&mut car, 89.5), 2);
-    // The foot off: the engine brakes, with SCC on at once.
+    // The foot off: the engine brakes, with SCC on as soon as the car's limiter is off.
     assert_eq!(mode_at(&mut car, 94.5), 0);
     car.gas = 0.;
+    car.run(30);
     car.clear();
     car.run(100);
     assert!(!car.modes().contains(&0));
@@ -945,6 +1004,82 @@ fn the_redline_switches_scc_off_until_the_revs_are_down() {
         car.run(150);
         car.press(DOWN);
     }
+}
+
+/// The one fuel cut there is. The car's limiter comes on at the redline and goes off with the
+/// shift, the foot, the brake or the mode, and openpilot stays engaged all along.
+#[test]
+fn at_the_redline_the_cars_own_limiter_holds_the_force_back() {
+    for engaged in [true, false] {
+        let at_the_redline = || {
+            let mut car = Rig::driving();
+            car.press(DOWN);
+            car.press(DOWN);
+            car.enabled = engaged;
+            (car.gas, car.kph) = (0.8, 85.);
+            car.run(150);
+            car.clear();
+            // 6320 rpm: with the pedal this deep SCC is off already.
+            car.kph = 88.;
+            car.run(100);
+            assert_eq!((car.last().mode, car.limiter.presses), (0, 0));
+            car.kph = 94.5;
+            car.run(30);
+            assert!(car.limiter.on, "{engaged}");
+            car.run(200);
+            assert_eq!((car.limiter.presses, car.stranger), (1, false));
+            assert_eq!(car.last().mode, 0);
+            car
+        };
+        for end in 0..6 {
+            let mut car = at_the_redline();
+            match end {
+                0 => car.paddles = UP,
+                1 => car.gas = 0.,
+                2 => car.brake = true,
+                3 => car.paddles = BOTH, // held: the mode goes off
+                4 => car.set("0"),       // read once a second
+                _ => car.kph = 89.,
+            }
+            let waits = [0, 0, 0, 60, 100, 0][end];
+            car.run(waits + 30);
+            car.paddles = [false; 2];
+            assert!(!car.limiter.on, "{end}");
+            car.run(200);
+            assert_eq!((car.limiter.on, car.limiter.presses), (false, 2), "{end}");
+            assert!(!car.stranger, "{end}");
+        }
+    }
+    // The foot off: SCC is back as soon as the limiter is off, and after half a second in
+    // any case. In an emergency it does not wait at all.
+    for (deaf, fcw, waits) in [
+        (false, false, 5..30),
+        (true, false, 48..55),
+        (true, true, 0..4),
+    ] {
+        let mut car = Rig::driving();
+        car.press(DOWN);
+        car.press(DOWN);
+        (car.gas, car.kph) = (0.4, 94.5);
+        car.run(150);
+        assert!(car.limiter.on);
+        (car.gas, car.limiter.deaf, car.fcw) = (0., deaf, fcw);
+        car.clear();
+        let cycles = (0..100).find(|_| {
+            car.run(1);
+            car.scc.last().is_some_and(|scc| scc.mode == 1)
+        });
+        assert!(waits.contains(&cycles.unwrap()), "{deaf} {fcw}: {cycles:?}");
+        // A limiter that does not go off again is no longer hidden from openpilot.
+        car.run(400);
+        assert_eq!((car.limiter.on, car.stranger), (deaf, deaf));
+    }
+    // The driver's own limiter is his, and openpilot sees it.
+    let mut car = Rig::new("1");
+    car.limiter.on = true;
+    car.clear();
+    car.run(100);
+    assert_eq!((car.stranger, car.limiter.presses), (true, 0));
 }
 
 #[test]

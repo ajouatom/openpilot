@@ -1,4 +1,4 @@
-// Host test of the production CAN-FD safety hooks: CANFD_HIDE_PADDLES (virtual gears).
+// Host test of the production CAN-FD safety hooks: CANFD_HIDE_PADDLES (virtual gears: hidden paddles, limiter button).
 // Build from the repository root (no NDEBUG: every check is an assert):
 //   gcc -O1 -UNDEBUG -Ipanda/board -Ipanda -Iopendbc_repo/opendbc/safety
 //     opendbc_repo/opendbc/safety/tests/hyundai_canfd_hide_paddles.c -o /tmp/hide-paddles && /tmp/hide-paddles
@@ -65,10 +65,10 @@ static CANPacket_t pressed(uint8_t counter, uint8_t buttons, uint8_t paddles) {
 }
 
 static void init(int param) {
+  timer.CNT = T0;
   CHECK(set_safety_hooks(SAFETY_HYUNDAI_CANFD, param) == 0);
   controls_allowed = false;
   relay_malfunction = false;
-  timer.CNT = T0;
 }
 
 // 0 refused, 1 sent, 3 taken as a request and not sent
@@ -147,6 +147,8 @@ int main(void) {
   init(PE | HIDE);
   CHECK(GET_LEN(&(CANPacket_t){.data_len_code = 13U}) == 32U);
   CHECK(!behind(popup(WARNS, 0), T0, &out));  // no paddle yet
+  CHECK(!behind(wheel(REAL[3], 0), T0, &out));
+  CHECK(!behind(popup(WARNS, 0), T0, &out));  // a wheel frame alone is no paddle
   CHECK(!behind(wheel(REAL[1], 0), T0, &out));  // nobody asked: the car keeps its paddle
   CHECK(!behind(popup(BEFORE, 0), T0 + 100000U, &out));
   memset(&out, 0, sizeof(out));
@@ -186,12 +188,92 @@ int main(void) {
     CHECK(!behind(popup(WARNS, 0), T0 + 1000U, &out));
   }
 
-  // Nothing can be pressed through it: every other 0x1CF of the host on bus 0 is refused and asks for nothing.
+  // The limiter button: one request, or a burst of them, is one press, two wheel frames long, and only that.
+  init(PE | HIDE);
+  CHECK(!behind(wheel(REAL[3], 0), T0, &out));
+  CHECK(tx(pressed(6, 0x20, 0), T0) == 3);
+  CHECK(tx(pressed(7, 0x20, 0), T0 + 20000U) == 3);
+  for (unsigned int i = 0; i < 2U; i++) {
+    CANPacket_t p = pressed((uint8_t)(8U + i), 0, 0);
+    memset(&out, 0, sizeof(out));
+    CHECK(behind(p, T0 + 25000U + (i * 20000U), &out));
+    // the wheel's own frame, counter included, and in it the button as the wheel sends it (20 20 00 .., 12-21 to 12-22)
+    CHECK((out.addr == 0x1CFU) && (out.bus == 0U) && (out.fd == 1U) && (GET_LEN(&out) == 8U));
+    CHECK((out.data[1] == p.data[1]) && (out.data[2] == 0x20U) && (out.data[3] == 0x20U) && (memcmp(&out.data[4], &p.data[4], 4) == 0));
+    CHECK(out.data[0] == hyundai_wheel_checksum(&out));
+    CHECK(tx(pressed(9, 0x20, 0), T0 + 30000U + (i * 20000U)) == 3);
+  }
+  // Held on and on by the host it is let go of all the same, for 0.15 s from the first request on.
+  for (uint32_t late = 65000U; late < 150000U; late += 5000U) {
+    CHECK(tx(pressed(1, 0x20, 0), T0 + late) == 3);
+    CHECK(!behind(pressed(1, 0, 0), T0 + late, &out));
+  }
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 149999U) == 3);
+  CHECK(!behind(pressed(1, 0, 0), T0 + 149999U, &out));
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 150000U) == 3);
+  CHECK(behind(pressed(2, 0, 0), T0 + 150000U, &out) && (out.data[2] == 0x20U));
+  CHECK(behind(pressed(3, 0, 0), T0 + 170000U, &out) && (out.data[2] == 0x20U));
+  CHECK(!behind(pressed(4, 0, 0), T0 + 190000U, &out));
+  // A paddle in the same frames is still hidden, and goes on being hidden after the press.
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 600000U) == 3);
+  CHECK(behind(pressed(5, 0, 0x02), T0 + 600100U, &out) && (out.data[2] == 0x20U) && (out.data[3] == 0x20U));
+  CHECK(behind(pressed(6, 0, 0x08), T0 + 620000U, &out) && (out.data[2] == 0x20U) && (out.data[3] == 0x20U));
+  CHECK(behind(pressed(7, 0, 0x0A), T0 + 640000U, &out) && (out.data[2] == 0U) && (out.data[3] == 0x20U));
+  // The driver at any button ends it, and his own frame stays as it is.
+  for (int buttons = 1; buttons < 256; buttons++) {
+    init(PE | HIDE);
+    CHECK(tx(pressed(1, 0x20, 0), T0) == 3);
+    CHECK(!behind(pressed(2, (uint8_t)buttons, 0), T0 + 1000U, &out));
+    CHECK(!behind(pressed(3, 0, 0), T0 + 21000U, &out));
+  }
+  // Too late, broken, from another side, at a relay fault, after a new start: nothing.
+  init(PE | HIDE);
+  CHECK(tx(pressed(1, 0x20, 0), T0) == 3);
+  CHECK(!behind(pressed(2, 0, 0), T0 + 100000U, &out));
+  CHECK(!behind(pressed(2, 0, 0), T0 + 5000U, &out));
+  init(PE | HIDE);
+  CHECK(tx(pressed(1, 0x20, 0), T0) == 3);
+  CANPacket_t bent = pressed(2, 0, 0);
+  bent.data[0] ^= 1U;
+  CHECK(!behind(bent, T0 + 1000U, &out));
+  CANPacket_t aside = pressed(2, 0, 0);
+  aside.bus = 2;
+  CHECK(!behind(aside, T0 + 1000U, &out));
+  CHECK(behind(pressed(2, 0, 0), T0 + 2000U, &out) && (out.data[2] == 0x20U));
+  relay_malfunction = true;
+  CHECK(!behind(pressed(3, 0, 0), T0 + 22000U, &out));
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 400000U) == 0);
+  init(PE | HIDE);
+  CHECK(!behind(pressed(3, 0, 0), T0 + 1000U, &out));
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 2000U) == 3);  // a new start waits for nothing
+  CHECK(behind(pressed(3, 0, 0), T0 + 3000U, &out));
+  // What is left of a press that came too late, or from before a new start, does not wait for the next plain request.
+  init(PE | HIDE);
+  CHECK(tx(pressed(1, 0x20, 0), T0) == 3);
+  CHECK(!behind(pressed(2, 0, 0), T0 + 100000U, &out));
+  CHECK(tx(pressed(1, 0, 0), T0 + 110000U) == 3);
+  CHECK(!behind(pressed(3, 0, 0), T0 + 120000U, &out));
+  CHECK(tx(pressed(1, 0x20, 0), T0 + 300000U) == 3);
+  init(PE | HIDE);
+  CHECK(tx(pressed(1, 0, 0), T0) == 3);
+  CHECK(!behind(pressed(3, 0, 0), T0 + 1000U, &out));
+  // The first request right after the timer wrapped.
+  init(PE | HIDE);
+  CHECK(tx(pressed(1, 0x20, 0), 0x10U) == 3);
+  CHECK(behind(pressed(2, 0, 0), 0x20U, &out) && (out.data[2] == 0x20U));
+  // Without the flag the request is no request.
+  for (unsigned int i = 0; i < (sizeof(off) / sizeof(off[0])); i++) {
+    init(off[i]);
+    CHECK((tx(pressed(1, 0x20, 0), T0) & 2) == 0);
+    CHECK(!behind(pressed(2, 0, 0), T0 + 1000U, &out));
+  }
+
+  // Nothing else can be pressed through it: every other 0x1CF of the host on bus 0 is refused and asks for nothing.
   init(PE | HIDE);
   controls_allowed = true;
   for (int buttons = 0; buttons < 256; buttons++) {
     for (int paddles = 0; paddles < 16; paddles++) {
-      bool nothing = (buttons == 0) && ((paddles & 0x0A) == 0);
+      bool nothing = ((buttons == 0) || (buttons == 0x20)) && ((paddles & 0x0A) == 0);
       CHECK(tx(pressed(3, buttons, paddles), T0) == (nothing ? 3 : 0));
     }
   }

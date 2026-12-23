@@ -245,12 +245,21 @@ pub fn messages(
         } else {
             canfd_maintenance::fca_warning(&mut c.writer, (config.bus, config.flags, c.frame))?
         });
-        if c.frame.is_multiple_of(2) && config.hide_paddles && state.virtual_shift.hides_paddles() {
-            // A request to panda, which never sends it: nothing is pressed in it.
-            let nothing = values(&[("SET_ME_1", 1.), ("SET_ME_1_", 1.)]);
+        let press = c.virtual_shift.press;
+        if c.frame.is_multiple_of(2)
+            && config.hide_paddles
+            && (press || state.virtual_shift.hides_paddles())
+        {
+            // A request to panda, which never sends it: nothing is pressed in it, or only
+            // the button of the car's speed limiter (`FuelCut`).
+            let request = values(&[
+                ("SET_ME_1", 1.),
+                ("SET_ME_1_", 1.),
+                ("NORMAL_CRUISE_MAIN_BTN", f64::from(u8::from(press))),
+            ]);
             result.push(
                 c.writer
-                    .frame("CRUISE_BUTTONS", config.bus.ecan, &nothing, None)?,
+                    .frame("CRUISE_BUTTONS", config.bus.ecan, &request, None)?,
             );
         }
         // The cycle in which a paddle comes in does not wait for its turn: the car

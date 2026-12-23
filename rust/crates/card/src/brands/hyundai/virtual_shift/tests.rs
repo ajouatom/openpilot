@@ -423,6 +423,8 @@ fn a_repeated_counter_is_never_the_driver() {
         left: false,
         right: false,
         torque: 0,
+        limiter: None,
+        cruise: false,
     };
     let own = |bus, counter: u8, paddles: u8| Frame {
         address: 0x1cf,
@@ -456,6 +458,8 @@ fn the_torque_in_the_log_line_is_the_cars_estimate() {
         left: false,
         right: false,
         torque: 0,
+        limiter: None,
+        cruise: false,
     };
     for (raw, torque) in [(0_u16, 0), (0x014a, 33), (0x3f1a, -23), (0x1fff, 819)] {
         let mut data = vec![0xff; 32];
@@ -649,6 +653,174 @@ fn a_long_paddle_press_leaves_no_push_for_later() {
         false
     });
     assert_eq!((push, end), (vec![], "late"));
+}
+
+/// Panda and the car around the fuel cut. Panda takes the first packet of a press and no
+/// other for 0.15 s. `delay` cycles later the car switches its limiter, but not while it is
+/// in cruise, and 0x2E0 shows it every tenth cycle.
+struct Limiter {
+    cut: FuelCut,
+    wheel: Wheel,
+    on: bool,
+    delay: usize,
+    phase: usize,
+    /// So many presses never arrive.
+    lost: usize,
+    cycle: usize,
+    due: Option<usize>,
+    taken: Option<usize>,
+    presses: usize,
+}
+
+impl Limiter {
+    fn new(delay: usize, phase: usize) -> Self {
+        Self {
+            cut: FuelCut::NEW,
+            wheel: Wheel {
+                bus: 0,
+                counter: None,
+                left: false,
+                right: false,
+                torque: 0,
+                limiter: Some(false),
+                cruise: false,
+            },
+            on: false,
+            delay,
+            phase,
+            lost: 0,
+            cycle: 0,
+            due: None,
+            taken: None,
+            presses: 0,
+        }
+    }
+
+    fn run(&mut self, want: bool, cycles: usize) {
+        for _ in 0..cycles {
+            self.cycle += 1;
+            if self.due == Some(self.cycle) {
+                (self.on, self.due) = (!self.on, None);
+            }
+            if self.cycle % 10 == self.phase {
+                self.wheel.limiter = Some(self.on);
+            }
+            let asks = self.cut.update(want, &self.wheel);
+            let free = self.taken.is_none_or(|taken| self.cycle >= taken + 15);
+            if asks && self.cycle.is_multiple_of(2) && free {
+                self.taken = Some(self.cycle);
+                self.presses += 1;
+                if self.lost > 0 {
+                    self.lost -= 1;
+                } else if !self.wheel.cruise {
+                    self.due = Some(self.cycle + self.delay);
+                }
+            }
+        }
+    }
+
+    /// openpilot takes the limiter for the driver's.
+    fn drivers(&self) -> bool {
+        self.wheel.limiter == Some(true) && !self.cut.ours && self.cut.since >= LATE
+    }
+}
+
+#[test]
+fn one_press_switches_the_limiter_on_and_one_off_again() {
+    for (delay, phase) in (3..=14).flat_map(|delay| (0..10).map(move |phase| (delay, phase))) {
+        let mut car = Limiter::new(delay, phase);
+        car.run(false, 20);
+        assert_eq!(car.presses, 0);
+        for round in 1..=3 {
+            car.run(true, 30);
+            assert!(car.on && car.cut.ours, "{delay} {phase}");
+            car.run(true, 200);
+            assert_eq!((car.on, car.presses), (true, 2 * round - 1));
+            car.run(false, 30);
+            assert!(!car.on, "{delay} {phase}");
+            car.run(false, 200);
+            assert_eq!((car.cut.ours, car.presses), (false, 2 * round));
+        }
+        // However short the redline was: on and off again, never one press alone.
+        for short in 1..60 {
+            let mut car = Limiter::new(delay, phase);
+            car.run(true, short);
+            for _ in 0..150 {
+                car.run(false, 1);
+                assert!(!car.drivers());
+            }
+            assert_eq!(
+                (car.on, car.cut.ours, car.presses),
+                (false, false, 2),
+                "{short}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_limiter_button_waits_until_the_car_is_out_of_the_cruise() {
+    let mut car = Limiter::new(8, 3);
+    car.wheel.cruise = true;
+    car.run(true, 100);
+    assert_eq!(car.presses, 0);
+    car.wheel.cruise = false;
+    car.run(true, 30);
+    assert!(car.on);
+    // A car that says nothing of a limiter gets no press at all.
+    let mut car = Limiter::new(8, 3);
+    car.phase = 99;
+    car.wheel.limiter = None;
+    car.run(true, 300);
+    assert_eq!(car.presses, 0);
+}
+
+#[test]
+fn presses_that_do_nothing_are_repeated_five_times_and_no_more() {
+    let mut car = Limiter::new(8, 3);
+    car.lost = 2;
+    car.run(true, 200);
+    assert_eq!((car.on, car.presses), (true, 3));
+    // It stays on although it should not: openpilot treats it as the driver's then.
+    car.lost = 99;
+    car.run(false, 300);
+    assert_eq!((car.on, car.presses), (true, 8));
+    assert!(car.drivers());
+    car.run(false, 1000);
+    assert_eq!(car.presses, 8);
+    // The driver ends it, and the next redline is a new one.
+    (car.on, car.lost) = (false, 0);
+    car.run(false, 20);
+    car.run(true, 30);
+    assert_eq!((car.on, car.cut.ours, car.presses), (true, true, 9));
+    car.run(false, 100);
+    // It never comes on: five tries at every redline.
+    car.lost = 99;
+    let before = car.presses;
+    car.run(true, 1000);
+    assert_eq!(car.presses, before + 5);
+    car.run(false, 20);
+    car.run(true, 1000);
+    assert_eq!((car.on, car.presses), (false, before + 10));
+}
+
+#[test]
+fn a_limiter_of_the_drivers_own_is_left_alone() {
+    let mut car = Limiter::new(8, 3);
+    (car.on, car.wheel.limiter) = (true, Some(true));
+    for want in [false, true, false] {
+        car.run(want, 200);
+        assert_eq!((car.on, car.presses), (true, 0));
+        assert!(car.drivers());
+    }
+    // He switches ours off while the engine is still at the redline: it comes back once.
+    let mut car = Limiter::new(8, 3);
+    car.run(true, 100);
+    car.on = false;
+    car.run(true, 100);
+    assert_eq!((car.on, car.presses), (true, 2));
+    car.run(false, 100);
+    assert_eq!((car.on, car.presses), (false, 3));
 }
 
 #[test]

@@ -19,15 +19,14 @@
 //!   panda sends each such frame again at once without the paddle (`hides_paddles`),
 //!   and takes a warning that comes all the same back in the same way
 //!   (`CANFD_HIDE_PADDLES`). `controller_fd` still cuts SCC at once.
-//! - Gas down: SCC is off at the redline. That is no fuel cut: with the pedal at 73 to
-//!   100 % the force stayed as it was, four times out of four (12-23).
+//! - Gas down: SCC is off at the redline. That alone is no fuel cut: with the pedal at 73
+//!   to 100 % the force stayed as it was, four times out of four (12-23). `FuelCut` is one.
 //!
-//! Without openpilot engaged there is only the screen, the sound and the shaking wheel.
-//! The mode is
-//! off at start-up and with the setting off. It goes on in any gear and stays on
-//! through all of them: the owner first tried it in P (12-22). In P and N the
-//! pedal revs the engine freely, which the car itself ignores there. A car
-//! without 0x1CF paddles behind a camera SCC never gets past `supported`.
+//! Without openpilot engaged there is only the screen, the sound, the shaking wheel and
+//! the fuel cut. The mode is off at start-up and with the setting off. It goes on in any
+//! gear and stays on through all of them: the owner first tried it in P (12-22). In P and N
+//! the pedal revs the engine freely, which the car itself ignores there. A car without
+//! 0x1CF paddles behind a camera SCC never gets past `supported`.
 use super::{
     config::CarConfig,
     flags as f,
@@ -99,6 +98,26 @@ const RISE: f64 = 100.;
 const FALL: f64 = 45.;
 /// SCC comes back below this once the redline switched it off.
 const REDLINE_OUT: f64 = 6500.;
+/// With the pedal this deep SCC goes off ahead of the redline: it takes no force away
+/// there, and the car is out of the cruise only 0.2 s later (541 times, 12-20 to 12-23).
+/// Before that it does not take the button of its limiter. Rpm, and what holds it.
+const EARLY: [f64; 2] = [6200., 6100.];
+const EARLY_GAS: [f64; 2] = [0.5, 0.4];
+/// Cycles for which panda is asked for one press: three packets, of which it takes the
+/// first it gets. It takes the next press 0.15 s after that one.
+const PRESS: u8 = 6;
+const PRESS_PAUSE: u8 = 16;
+/// The car shows a press within 0.15 s. After this long it did not take it, and a second
+/// one cannot undo a late first one.
+const PATIENCE: u8 = 35;
+/// Presses in a row that changed nothing before it gives up.
+const VAIN: u8 = 5;
+/// The limiter coming on this long after a press is still ours.
+const LATE: u8 = 100;
+/// SCC waits this long with the foot off, long enough for a second press.
+const WAIT: u8 = 50;
+/// The car's limiter knows no lower speed than 30 km/h.
+const LIMIT_KPH: f64 = 32.;
 
 /// The paddles as the steering wheel itself sends them (0x1CF).
 struct Wheel {
@@ -108,6 +127,10 @@ struct Wheel {
     right: bool,
     /// 0x10A MOTOR_TORQUE_ESTIMATE (Nm), only for the log line.
     torque: i16,
+    /// 0x2E0: whether the car's own speed limiter is on, None on a car that does not say,
+    /// and whether the car is in cruise (its regen level reads 126 then).
+    limiter: Option<bool>,
+    cruise: bool,
 }
 
 impl Wheel {
@@ -133,9 +156,81 @@ impl Wheel {
                     let raw = i16::from_le_bytes([data[24], data[25] & 0x3f]) << 2;
                     self.torque = (raw >> 2) / 10;
                 }
+                (0x2e0, data) if data.len() == 32 => {
+                    self.limiter = Some(data[4] & 0x40 != 0);
+                    self.cruise = data[13] == 126;
+                }
                 _ => {}
             }
         }
+    }
+}
+
+/// The fuel cut at the redline: the car's own speed limiter (MSLA). It is the one thing
+/// known to hold the force back against a pressed pedal. Switched on it keeps the car at
+/// the speed of that moment, until the driver floors the pedal. On the wheel the
+/// driving-assist button held down does it, and once more switches it off; here panda
+/// presses it for two frames (`CANFD_HIDE_PADDLES`).
+///
+/// In 29.9 h of logs the car answered all five such presses within 0.1 s, but none of the
+/// seven made while it was in cruise. It never was at its limit in them, so how fast the
+/// force goes is not known yet. A limiter that the driver switched on is left alone.
+struct FuelCut {
+    /// The limiter is on, or about to be, because of this module.
+    ours: bool,
+    /// What the last press is to lead to, until the car has shown it.
+    goal: Option<bool>,
+    /// Cycles since the last press.
+    since: u8,
+    vain: u8,
+}
+
+impl FuelCut {
+    const NEW: Self = Self {
+        ours: false,
+        goal: None,
+        since: u8::MAX,
+        vain: 0,
+    };
+
+    /// `want`: the force has to go. True while panda is to be asked for a press.
+    fn update(&mut self, want: bool, wheel: &Wheel) -> bool {
+        let Some(on) = wheel.limiter else {
+            return false;
+        };
+        self.since = self.since.saturating_add(1);
+        if self.since < PRESS {
+            return true;
+        }
+        self.ours |= on && self.goal.is_none() && !self.ours && self.since < LATE;
+        if let Some(goal) = self.goal {
+            if on == goal && self.since >= PRESS_PAUSE {
+                self.vain = 0;
+            } else if self.since < PATIENCE {
+                return false;
+            } else {
+                self.vain += 1;
+            }
+            self.goal = None;
+        }
+        // Off again, also by the driver, or it never came on.
+        self.ours &= on;
+        if self.vain >= VAIN {
+            // Now it is an ordinary limiter: openpilot lets go, and the driver sees why.
+            self.ours = false;
+        }
+        if !want && !on {
+            self.vain = 0;
+        }
+        let press = if self.ours {
+            !want
+        } else {
+            want && !on && !wheel.cruise && self.vain < VAIN
+        };
+        if press {
+            (self.ours, self.goal, self.since) = (true, Some(!on), 0);
+        }
+        press
     }
 }
 
@@ -462,6 +557,7 @@ struct Trial {
 }
 
 /// What the rest of the car says in this cycle.
+#[derive(Clone, Copy)]
 struct Situation<'a> {
     engaged: bool,
     /// The pedal, 0 to 1. 0 with the foot off.
@@ -565,10 +661,14 @@ pub struct Orders {
     pub drag: Option<f64>,
     /// The steering wheel shakes.
     pub shake: bool,
+    /// Panda presses the button of the car's speed limiter.
+    pub press: bool,
 }
 
 pub struct VirtualShift {
     supported: bool,
+    /// Panda was told at the start that it may press the limiter's button.
+    presses: bool,
     on: bool,
     refresh: u8,
     shifter: Shifter,
@@ -594,7 +694,13 @@ pub struct VirtualShift {
     kph: f64,
     /// openpilot was engaged in the last cycle.
     engaged: bool,
+    /// SCC is off for the redline, or ahead of it. The engine is at the redline.
     redline: bool,
+    early: bool,
+    limited: bool,
+    fuel: FuelCut,
+    /// Cycles for which SCC has waited for the limiter with the foot off.
+    waited: u8,
     trial: Option<Trial>,
     logged: (u8, bool),
 }
@@ -606,6 +712,7 @@ impl VirtualShift {
                 && config.flags & f::CAMERA_SCC != 0
                 && config.longitudinal
                 && config.button_message() == "CRUISE_BUTTONS",
+            presses: config.hide_paddles,
             on: false,
             refresh: 0,
             shifter: Shifter::new(),
@@ -618,6 +725,8 @@ impl VirtualShift {
                 left: false,
                 right: false,
                 torque: 0,
+                limiter: None,
+                cruise: false,
             },
             own_gap: false,
             drag: 0,
@@ -631,6 +740,10 @@ impl VirtualShift {
             kph: 0.,
             engaged: false,
             redline: false,
+            early: false,
+            limited: false,
+            fuel: FuelCut::NEW,
+            waited: 0,
             trial: None,
             logged: (0, false),
         }
@@ -648,6 +761,12 @@ impl VirtualShift {
     /// takes the warning back.
     pub fn hides_paddles(&self) -> bool {
         self.on && (self.active() || self.shifter.both.is_some())
+    }
+
+    /// The car's speed limiter is on, or about to be, as the fuel cut. To openpilot it is
+    /// not the driver's choice of another cruise.
+    pub fn limits(&self) -> bool {
+        self.fuel.ours || self.fuel.since < LATE
     }
 
     /// Deceleration (m/s2, positive) openpilot adds with the foot off.
@@ -692,13 +811,34 @@ impl VirtualShift {
         target + self.away.0 * f64::from(self.away.1.min(MOVE)) / f64::from(MOVE)
     }
 
+    /// SCC comes back once the limiter is off again: in cruise the car does not take the
+    /// button, and it is back in it after 0.11 s (556 times). With the foot off SCC may have
+    /// to brake, so it waits only so long, and not in an emergency. The car's own regen
+    /// brakes until then.
+    fn waits(&mut self, engaged: bool, foot: bool, fcw: bool) -> bool {
+        self.waited = if self.fuel.ours && !foot {
+            self.waited.saturating_add(1)
+        } else {
+            0
+        };
+        engaged && self.fuel.ours && self.waited < WAIT && !fcw
+    }
+
     fn orders(&mut self, i: &Situation<'_>) -> Orders {
         let revs = self.gearbox.wheel_rpm(self.kph, self.shifter.gear);
         self.engaged = i.engaged;
-        self.redline = self.active()
-            && i.engaged
-            && i.gas > 0.
-            && (revs >= engine::REDLINE || (self.redline && revs >= REDLINE_OUT));
+        let foot = self.active() && !self.free && i.gas > 0. && !i.brake;
+        self.limited = foot && (revs >= engine::REDLINE || (self.limited && revs >= REDLINE_OUT));
+        // D shifts up before it gets there.
+        let held = usize::from(self.early);
+        self.early = foot
+            && self.shifter.who != Who::Gearbox
+            && i.gas >= EARLY_GAS[held]
+            && revs >= EARLY[held];
+        let cuts = self.presses && self.limited && self.kph >= LIMIT_KPH && !i.fcw;
+        let press = self.fuel.update(cuts, &self.wheel);
+        self.redline = i.engaged && (self.limited || self.early);
+        let waits = self.waits(i.engaged, foot, i.fcw);
         let (redline, torque) = (self.redline, self.wheel.torque);
         let drags = self.drag > 0 && i.paddles_up;
         self.drag -= u8::from(drags);
@@ -706,13 +846,14 @@ impl VirtualShift {
         let shakes = self.shake > 0 || (self.limiter > 0 && (self.limiter - 1) / RATTLE % 2 == 0);
         self.shake = self.shake.saturating_sub(1);
         Orders {
-            cut: redline,
+            cut: redline || waits,
             drag: (drags && i.engaged && i.gas == 0. && !i.brake).then_some(drag),
             shake: self.feel == Feel::Shake && shakes,
-            request: self
-                .trial
-                .as_mut()
-                .and_then(|trial| trial.update(i, redline, torque)),
+            press,
+            request: self.trial.as_mut().and_then(|trial| {
+                let paddles_up = i.paddles_up && !waits;
+                trial.update(&Situation { paddles_up, ..*i }, redline, torque)
+            }),
         }
     }
 }
@@ -894,10 +1035,43 @@ pub fn orders(
     cc: car_control::Reader<'_>,
     leads: Option<&[Lead]>,
 ) -> Result<Orders, Error> {
-    if !state.virtual_shift.active() {
-        state.virtual_shift.engaged = cc.get_enabled();
-        state.virtual_shift.redline = false;
-        return Ok(Orders::default());
+    let ours = state.virtual_shift.fuel.ours;
+    let orders = situation(state, cc, leads)?;
+    let shift = &state.virtual_shift;
+    if orders.press && shift.fuel.since == 0 || shift.fuel.ours != ours {
+        let line = format!(
+            "limiter={:?} ours={} press={} vain={} kph={:.1} rpm={:.0} torque={}",
+            shift.wheel.limiter,
+            shift.fuel.ours,
+            orders.press,
+            shift.fuel.vain,
+            shift.kph,
+            shift.rpm,
+            shift.wheel.torque,
+        );
+        log(state, &line);
+    }
+    Ok(orders)
+}
+
+fn situation(
+    state: &mut State,
+    cc: car_control::Reader<'_>,
+    leads: Option<&[Lead]>,
+) -> Result<Orders, Error> {
+    let fcw =
+        cc.get_hud_control()?.get_visual_alert()? == car_control::h_u_d_control::VisualAlert::Fcw;
+    let shift = &mut state.virtual_shift;
+    if !shift.active() {
+        shift.engaged = cc.get_enabled();
+        (shift.redline, shift.early, shift.limited) = (false, false, false);
+        // What it switched on goes off again, whatever ended the mode.
+        let press = shift.fuel.update(false, &shift.wheel);
+        return Ok(Orders {
+            press,
+            cut: shift.waits(shift.engaged, false, fcw),
+            ..Orders::default()
+        });
     }
     let cs = state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
     let situation = Situation {
@@ -911,8 +1085,7 @@ pub fn orders(
         kph: state.virtual_shift.kph,
         accel: f64::from(cs.get_a_ego()),
         planner: f64::from(cc.get_actuators()?.get_a_target()),
-        fcw: cc.get_hud_control()?.get_visual_alert()?
-            == car_control::h_u_d_control::VisualAlert::Fcw,
+        fcw,
         leads,
         paddles_up: state.paddle_hold == 0,
     };

@@ -378,9 +378,9 @@ fn update_cluster(
 ) -> Result<(), Error> {
     if state.config.flags & f::EV != 0 {
         if let Some(data) = state.inputs.captured("manual_speed_limit_assist")? {
-            ret.reborrow()
-                .get_cruise_state()?
-                .set_non_adaptive(get(&data, "MSLA_ENABLED")? == 1.);
+            ret.reborrow().get_cruise_state()?.set_non_adaptive(
+                get(&data, "MSLA_ENABLED")? == 1. && !state.virtual_shift.limits(),
+            );
         }
     }
     if state.capabilities.local_time {

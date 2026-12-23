@@ -238,9 +238,14 @@ static bool hyundai_canfd_kick = false;
 // wheel's frame and with the same counter, and both the regen step and the warning followed it. So:
 // 1. While the host asks for it, a wheel frame with a paddle is followed at once by the same frame without the paddle.
 //    The host asks with a 0x1CF on bus 0 in which nothing is pressed. That frame is never sent and every other 0x1CF of
-//    the host on bus 0 is refused, so nothing can be pressed through this. 0.1 s without a request: the paddles are back.
+//    the host on bus 0 is refused, but for the one button of 3. 0.1 s without a request: the paddles are back.
 // 2. The warning itself, byte 5 bit 0 of the car's 0x2B5, is taken back the same way for 1 s after a paddle. It is up for
 //    2 or 3 frames (100 ms apart), at most 0.53 s after the press, and stood for nothing else in 30 h of logs (372 times).
+// 3. The fuel cut at the redline is the car's own speed limiter (MSLA): on, it holds the force back at the speed it was
+//    switched on, until the driver floors the pedal. The wheel's driving-assist button held down is byte 2 bit 5 and
+//    switches it on and off (0x2E0 answers within 0.1 s, 5 of 5). The same request with only this button in it adds it to
+//    the next two wheel frames. The car takes two frames 20 ms apart as one press (12 of 12 of the owner's button device).
+//    Nothing else can be pressed, never for longer, not again for 0.15 s, and not while the driver is at a button.
 // On the classic hyundai models the same bit is PEDAL_INTERCEPTOR, which this model never reads.
 const int HYUNDAI_PARAM_CANFD_HIDE_PADDLES = 8192;
 static bool hyundai_hide_paddles = false;
@@ -251,6 +256,11 @@ static uint32_t hyundai_paddle_us = 0U;
 #define HYUNDAI_HIDE_PADDLES_US 100000U
 #define HYUNDAI_PADDLE_WARNING_US 1000000U
 #define HYUNDAI_PADDLES 0x0AU  // byte 3: right 0x02, left 0x08
+#define HYUNDAI_LIMITER_BUTTON 0x20U  // byte 2
+#define HYUNDAI_LIMITER_FRAMES 2U
+#define HYUNDAI_LIMITER_PAUSE_US 150000U
+static uint8_t hyundai_limiter_frames = 0U;
+static uint32_t hyundai_limiter_us = 0U;
 
 // CRC-8 (0x1D, final 0x97) over bytes 1 to 7 of 0x1CF
 static uint8_t hyundai_wheel_checksum(const CANPacket_t *packet) {
@@ -727,12 +737,17 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   }
 
   if (hyundai_hide_paddles && (addr == 0x1CF) && (GET_BUS(to_send) == 0U)) {
-    const bool nothing = (GET_BYTE(to_send, 2) == 0U) && ((GET_BYTE(to_send, 3) & HYUNDAI_PADDLES) == 0U);
+    const bool limiter = GET_BYTE(to_send, 2) == HYUNDAI_LIMITER_BUTTON;
+    const bool nothing = (limiter || (GET_BYTE(to_send, 2) == 0U)) && ((GET_BYTE(to_send, 3) & HYUNDAI_PADDLES) == 0U);
     const bool accepted = nothing && !relay_malfunction &&
                           tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len);
     if (accepted) {
       hyundai_hide_asked = true;
       hyundai_hide_asked_us = microsecond_timer_get();
+      if (limiter && (get_ts_elapsed(hyundai_hide_asked_us, hyundai_limiter_us) >= HYUNDAI_LIMITER_PAUSE_US)) {
+        hyundai_limiter_us = hyundai_hide_asked_us;
+        hyundai_limiter_frames = HYUNDAI_LIMITER_FRAMES;
+      }
       extern bool safety_tx_buffered_for_fwd;
       safety_tx_buffered_for_fwd = true;
     }
@@ -956,17 +971,24 @@ static bool hyundai_canfd_rx_tx_hook(const CANPacket_t *to_push, CANPacket_t *to
     }
   }
   if (hyundai_hide_paddles && (GET_BUS(to_push) == 0U) && (addr == 0x1CF) && (GET_LEN(to_push) == 8U) &&
-      ((GET_BYTE(to_push, 3) & HYUNDAI_PADDLES) != 0U) && (GET_BYTE(to_push, 0) == hyundai_wheel_checksum(to_push))) {
+      (GET_BYTE(to_push, 0) == hyundai_wheel_checksum(to_push))) {
     const uint32_t now = microsecond_timer_get();
-    hyundai_paddle_seen = true;
-    hyundai_paddle_us = now;
-    if (hyundai_hide_asked && (get_ts_elapsed(now, hyundai_hide_asked_us) < HYUNDAI_HIDE_PADDLES_US)) {
+    const bool paddles = (GET_BYTE(to_push, 3) & HYUNDAI_PADDLES) != 0U;
+    if (paddles) {
+      hyundai_paddle_seen = true;
+      hyundai_paddle_us = now;
+    }
+    if (hyundai_hide_asked && (get_ts_elapsed(now, hyundai_hide_asked_us) >= HYUNDAI_HIDE_PADDLES_US)) {
+      hyundai_hide_asked = false;  // the timer wraps after 71 minutes
+    }
+    const bool limiter = hyundai_hide_asked && (hyundai_limiter_frames > 0U) && (GET_BYTE(to_push, 2) == 0U);
+    hyundai_limiter_frames = limiter ? (uint8_t)(hyundai_limiter_frames - 1U) : 0U;
+    if (hyundai_hide_asked && (paddles || limiter)) {
       canfd_copy_packet(to_send, to_push);
+      to_send->data[2] |= limiter ? HYUNDAI_LIMITER_BUTTON : 0U;
       to_send->data[3] &= (uint8_t)(~HYUNDAI_PADDLES);
       to_send->data[0] = hyundai_wheel_checksum(to_send);
       send = true;
-    } else {
-      hyundai_hide_asked = false;  // the timer wraps after 71 minutes
     }
   }
   if (hyundai_paddle_seen && (GET_BUS(to_push) == 0U) && (addr == 0x2B5)) {
@@ -1113,6 +1135,8 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   hyundai_hide_paddles = GET_FLAG(param, HYUNDAI_PARAM_CANFD_HIDE_PADDLES) && hyundai_camera_scc && hyundai_longitudinal;
   hyundai_hide_asked = false;
   hyundai_paddle_seen = false;
+  hyundai_limiter_frames = 0U;
+  hyundai_limiter_us = microsecond_timer_get() - HYUNDAI_LIMITER_PAUSE_US;
 
   gen_crc_lookup_table_16(0x1021, hyundai_canfd_crc_lut);
   hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
