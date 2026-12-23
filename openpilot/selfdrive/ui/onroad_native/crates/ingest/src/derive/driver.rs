@@ -36,7 +36,7 @@ pub(crate) fn monitor(frame: &Frame, watch: &DriverCameraWatch) -> MonitorState 
     if !fresh(frame, S::DriverMonitoringState) {
         MonitorState::Waiting
     } else if seen.lockout || seen.always_on_lockout {
-        MonitorState::Warning
+        MonitorState::Lockout
     } else if seen.camera_unavailable {
         MonitorState::Wheel
     } else if !fresh(frame, S::DriverStateV2) || !camera_moving {
@@ -47,9 +47,17 @@ pub(crate) fn monitor(frame: &Frame, watch: &DriverCameraWatch) -> MonitorState 
         MonitorState::Warning
     } else if seen.wheel_policy {
         MonitorState::Wheel
-    } else {
+    } else if knows_the_eyes(frame.msg) {
         MonitorState::Tracking
+    } else {
+        MonitorState::EyesUnknown
     }
+}
+
+/// 운전석에 앉은 사람의 눈을 하나라도 알아보았다.
+fn knows_the_eyes(msg: &Messages) -> bool {
+    let eyes = msg.driver_camera.eyes_known;
+    if msg.monitoring.right_hand_drive { eyes.right } else { eyes.left }
 }
 
 fn fresh(frame: &Frame, service: S) -> bool {

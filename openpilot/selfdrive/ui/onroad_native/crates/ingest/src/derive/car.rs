@@ -1,7 +1,7 @@
 use core::fmt::Write;
 
 use arrayvec::ArrayString;
-use model::{Car, ControlState, Drive, DrivingMode, Lateral, Plan, Sides, TirePressure};
+use model::{Car, CarrotCruiseState, ControlState, Drive, DrivingMode, Lateral, Plan, Sides, TirePressure};
 
 use super::Frame;
 use crate::decode::{CarState, Gear};
@@ -32,6 +32,7 @@ pub(crate) fn update(out: &mut Car, frame: &Frame) {
     out.speed_kph = if heard { shown_speed(car, frame.session.cluster_speed) } else { 0.0 };
     out.set_speed_kph = set_speed(frame);
     out.v_ego_mps = car.v_ego;
+    out.lost = !frame.link.alive(S::CarState);
     out.gear = gear_text(car.gear, car.gear_step);
     out.steering_angle_deg = car.steering_angle_deg;
     out.steering_pressed = car.steering_pressed;
@@ -40,6 +41,7 @@ pub(crate) fn update(out: &mut Car, frame: &Frame) {
     out.brake_hold = car.brake_hold;
     out.soft_hold = car.soft_hold;
     out.carrot_cruise = car.carrot_cruise;
+    out.carrot_cruise_state = carrot_cruise(frame);
     out.driving_mode = driving_mode(plan.driving_mode);
     // selfdrived 가 설정(LongitudinalPersonality)을 그대로 실어 보내므로 파일을 따로 읽지 않는다.
     out.gap = frame.link.seen(S::SelfdriveState).then(|| frame.msg.selfdrive.personality as u8 + 1);
@@ -82,12 +84,29 @@ fn gear_text(gear: Gear, step: i16) -> ArrayString<4> {
 }
 
 /// `onroad/hud_renderer.py` `_get_driving_mode_text`
-const fn driving_mode(raw: i32) -> DrivingMode {
+const fn driving_mode(raw: i32) -> Option<DrivingMode> {
     match raw {
-        1 => DrivingMode::Eco,
-        2 => DrivingMode::Safe,
-        4 => DrivingMode::High,
-        _ => DrivingMode::Normal,
+        1 => Some(DrivingMode::Eco),
+        2 => Some(DrivingMode::Safe),
+        3 => Some(DrivingMode::Normal),
+        4 => Some(DrivingMode::High),
+        _ => None,
+    }
+}
+
+/// `mici/onroad/hud_renderer.py` `_get_driving_mode_text_and_color`. 구간 번호는 `car/parallax_auto.py`
+fn carrot_cruise(frame: &Frame) -> CarrotCruiseState {
+    let car = &frame.msg.car;
+    if !frame.link.healthy(S::CarState) || car.brake_hold || car.soft_hold {
+        return CarrotCruiseState::None;
+    }
+    let applied = frame.link.healthy(S::CarControl) && frame.msg.control.carrot_applied;
+    match car.carrot_section {
+        0 if car.carrot_cruise => CarrotCruiseState::Active,
+        // 구간이 정해져도 제어가 받아 쓰기 전에는 작동이 아니다.
+        1 | 3 | 4 | 5 if applied => CarrotCruiseState::Active,
+        1 | 3 | 4 | 5 | 6 => CarrotCruiseState::Waiting,
+        _ => CarrotCruiseState::None,
     }
 }
 

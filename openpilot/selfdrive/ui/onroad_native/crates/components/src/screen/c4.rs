@@ -85,11 +85,15 @@ impl Parts {
     fn draw_body(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, speed: &mut SpeedMemory, scene: &mut Scene) {
         let has = |layer| frame.layers.has(layer);
         let layout = Layout::new(ui, speed);
-        let projection = on_road::projection(ui.now, ui.device);
-        self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
-        let areas =
-            if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, self.lead.as_ref()) };
-        self.lead = self.road.draw(ui, frame, &layout, projection, &areas, scene);
+        let projection = on_road::projection(ui, frame.eye(ui.device));
+        self.lead = if ui.now.shell.hide_road {
+            None
+        } else {
+            self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
+            let areas =
+                if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, self.lead.as_ref()) };
+            self.road.draw(ui, frame, &layout, projection, &areas, scene)
+        };
         let p = &mut Painter::new(scene);
         let alert = ui.now.drive.alert.as_ref();
         if let Some(alert) = alert.filter(|_| is_full_alert(ui.now)) {

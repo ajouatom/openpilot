@@ -238,12 +238,10 @@ impl Fonts {
     }
 }
 
+/// 한글은 Latin 으로 둔다. Hangul 로 넘기면 함께 적힌 영문과 숫자의 자간 표가 빠진다.
 fn script_of(text: &str) -> Script {
     text.chars()
         .find_map(|c| match c {
-            '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7a3}' => {
-                Some(Script::Hangul)
-            }
             '\u{0e00}'..='\u{0e7f}' => Some(Script::Thai),
             '\u{3040}'..='\u{30ff}' => Some(Script::Katakana),
             '\u{4e00}'..='\u{9fff}' => Some(Script::Han),

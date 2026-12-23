@@ -51,7 +51,7 @@ pub const FIELDS: &[Field] = &[
     field("car.soft_hold", |s, f| s.car.soft_hold == f["softHoldActive"]),
     field("car.carrot_cruise", |s, f| s.car.carrot_cruise == f["carrotCruise"]),
     field("car.driving_mode", |s, f| {
-        mode(s.car.driving_mode) == f["drivingMode"] || f["drivingMode"].is_null()
+        s.car.driving_mode.map_or("", mode) == f["drivingMode"] || f["drivingMode"].is_null()
     }),
     field("car.gap", |s, f| s.car.gap.map(i64::from) == f["gap"].as_i64()),
     field("car.tires", tires),
@@ -111,7 +111,7 @@ pub const FIELDS: &[Field] = &[
         };
         f["activeCarrot"].as_i64().map(|raw| raw.clamp(0, 2)) == Some(level)
     }),
-    field("navigation.road_name", |s, f| s.navigation.road_name == f["tbt"]["roadName"]),
+    field("navigation.road_name", |s, f| road_name(&s.navigation.road_name, &f["tbt"]["roadName"])),
     field("navigation.curve", |s, f| {
         near_opt(s.navigation.curve_speed_kph, &f["curveSpeedKph"])
             && s.navigation.curve_is_ramp == f["curveIsRamp"]
@@ -177,6 +177,15 @@ const fn control(state: ControlState) -> &'static str {
         ControlState::Engaged => "engaged",
         ControlState::Override => "override",
     }
+}
+
+/// 기록에는 이름 뒤에 붙은 개발용 글(`60,turn,left`, `route=54.3`)까지 있고, 화면 값에는 이름만 있다.
+fn road_name(mine: &str, theirs: &Value) -> bool {
+    let rest = theirs.as_str().and_then(|text| text.trim().strip_prefix(mine)).map(str::trim_start);
+    rest.is_some_and(|rest| {
+        let next = rest.split_whitespace().next().unwrap_or_default();
+        next.is_empty() || next.starts_with("route=") || next.contains(',')
+    })
 }
 
 const fn mode(mode: DrivingMode) -> &'static str {
@@ -308,7 +317,7 @@ fn turn(s: &UiSnapshot, f: &Value) -> bool {
         && near(mine.goal_seconds, &raw["nGoPosTime"])
         && mine.atc == raw["atcType"]
         && mine.camera_text == raw["sdiDescr"]
-        && mine.road_name == raw["roadName"]
+        && road_name(&mine.road_name, &raw["roadName"])
         && mine.main_text == raw["mainText"]
 }
 

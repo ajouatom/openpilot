@@ -2,6 +2,7 @@ use core::fmt;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
 
 use scene::ImageId;
 
@@ -29,9 +30,10 @@ pub(crate) struct Picture {
     pub pixels: Vec<[u8; 4]>,
 }
 
-/// 화면이 쓰는 그림 파일들. 시작할 때 한 번 읽는다.
+/// 화면이 쓰는 그림 파일들. 시작할 때 한 번 읽고 여러 [`Stage`](crate::Stage)가 함께 쓴다.
+#[derive(Clone)]
 pub struct Assets {
-    pictures: Vec<Picture>,
+    pictures: Arc<[Picture]>,
 }
 
 impl Assets {
@@ -50,11 +52,14 @@ impl Assets {
 
 fn read_png(path: &Path) -> Result<Picture, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info().map_err(|e| e.to_string())?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    // 기존 UI 의 그림에는 색을 표로 적은 것이 있다.
+    decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let mut data = vec![0; reader.output_buffer_size().ok_or("너무 큰 그림")?];
     let info = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
     if (info.color_type, info.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight) {
-        return Err("8비트 RGBA 가 아닙니다".into());
+        return Err("색이 있는 그림이 아닙니다".into());
     }
     let pixels = data.as_chunks::<4>().0.iter().map(|[r, g, b, a]| {
         let on = |v: u8| ((v as u32 * *a as u32 + 127) / 255) as u8;
@@ -195,5 +200,8 @@ mod tests {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/images");
         let assets = Assets::load(Path::new(folder)).unwrap();
         assert_eq!(assets.get(ImageId::WheelLane).width, 256);
+        let settings = assets.get(ImageId::SidebarSettings);
+        assert_eq!((settings.width, settings.height), (169, 104));
+        assert_eq!(settings.pixels[0], [0; 4], "둥근 모서리 밖은 비어 있다");
     }
 }

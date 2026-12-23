@@ -1,4 +1,7 @@
-use model::{AlertSize, AlertStatus, ControlState, DrivingMode, ObdProfile, SpeedOverrideKind};
+use model::{
+    AlertSize, AlertStatus, CarrotCruiseState, ControlState, DrivingMode, ObdProfile, SpeedOverrideKind,
+    SystemAlert,
+};
 
 use super::{Bench, FRAME_NS, encode};
 use crate::car_capnp::car_control::h_u_d_control::VisualAlert;
@@ -104,10 +107,66 @@ fn speed_override_prefers_eco_over_slowdown() {
     let snapshot = bench.next();
     let shown = snapshot.navigation.speed_override.as_ref().unwrap();
     assert_eq!((shown.label.as_str(), shown.kind), ("eco", SpeedOverrideKind::Eco));
-    assert_eq!(snapshot.car.driving_mode, DrivingMode::High);
+    assert_eq!(snapshot.car.driving_mode, Some(DrivingMode::High));
 
     bench.car_state(|mut m| m.set_v_cruise_cluster(255.0));
     assert_eq!(bench.next().navigation.speed_override, None);
+}
+
+#[test]
+fn an_unset_driving_mode_is_unknown() {
+    let mut bench = Bench::driving();
+    assert_eq!(bench.next().car.driving_mode, None);
+    for (raw, shown) in [(3, Some(DrivingMode::Normal)), (1, Some(DrivingMode::Eco)), (0, None), (5, None)] {
+        bench.send(Service::LongitudinalPlan, |e| e.init_longitudinal_plan().set_my_driving_mode(raw));
+        assert_eq!(bench.next().car.driving_mode, shown);
+    }
+}
+
+#[test]
+fn a_silent_car_is_lost() {
+    let mut bench = Bench::driving();
+    bench.car_state(|mut m| m.set_carrot_cruise(1));
+    let car = &bench.next().car;
+    assert_eq!((car.lost, car.carrot_cruise_state), (false, CarrotCruiseState::Active));
+    let car = &bench.after(200_000_000).car;
+    assert_eq!((car.lost, car.carrot_cruise_state), (true, CarrotCruiseState::None));
+    bench.car_state(|_| {});
+    assert!(!bench.next().car.lost);
+}
+
+#[test]
+fn carrot_cruise_is_active_only_when_the_controller_uses_it() {
+    use CarrotCruiseState::{Active, None as Nothing, Waiting};
+    let mut bench = Bench::driving();
+    for (section, cruise, applied, shown) in [
+        (0, 0, true, Nothing),
+        (0, 1, false, Active),
+        (1, 0, false, Waiting),
+        (1, 1, false, Waiting),
+        (1, 0, true, Active),
+        (2, 1, true, Nothing),
+        (3, 0, true, Active),
+        (4, 0, true, Active),
+        (5, 0, false, Waiting),
+        (6, 1, true, Waiting),
+        (7, 0, true, Nothing),
+    ] {
+        bench.car_state(|mut m| {
+            m.set_parallax_auto_state(section);
+            m.set_carrot_cruise(cruise);
+        });
+        bench.send(Service::CarControl, |e| {
+            e.init_car_control().init_actuators().set_parallax_active(applied);
+        });
+        let state = bench.next().car.carrot_cruise_state;
+        assert_eq!(state, shown, "구간 {section}, 켬 {cruise}, 적용 {applied}");
+    }
+    bench.car_state(|mut m| {
+        m.set_parallax_auto_state(6);
+        m.set_brake_hold_active(true);
+    });
+    assert_eq!(bench.next().car.carrot_cruise_state, Nothing);
 }
 
 #[test]
@@ -125,7 +184,7 @@ fn alert_carries_text_and_grade() {
     assert_eq!((alert.text1.as_str(), alert.text2.as_str()), ("둘째 줄만", ""));
     assert_eq!((alert.size, alert.status), (AlertSize::Mid, AlertStatus::UserPrompt));
     assert_eq!(alert.kind, "steerSaturated/warning");
-    assert!(alert.steer_required);
+    assert!(alert.steer_required && alert.system.is_none());
     selfdrive(&mut bench, ss::OpenpilotState::Enabled, true);
     assert_eq!(bench.next().drive.alert, None);
 }
@@ -136,13 +195,15 @@ fn silence_asks_the_driver_to_take_over() {
     assert_eq!(bench.after(4_000_000_000).drive.alert, None);
     let pending = bench.after(2_000_000_000).drive.alert.clone().unwrap();
     assert_eq!((pending.size, pending.status), (AlertSize::Mid, AlertStatus::Normal));
+    assert_eq!(pending.system, Some(SystemAlert::StartupPending));
 
     selfdrive(&mut bench, ss::OpenpilotState::Enabled, true);
     assert_eq!(bench.next().drive.alert, None);
     let urgent = bench.after(5_100_000_000).drive.alert.clone().unwrap();
     assert_eq!((urgent.size, urgent.status), (AlertSize::Full, AlertStatus::Critical));
+    assert_eq!((urgent.system, urgent.text1.as_str()), (Some(SystemAlert::TakeControl), ""));
     let dead = bench.after(10_000_000_000).drive.alert.clone().unwrap();
-    assert_ne!(dead.text1, urgent.text1);
+    assert_eq!(dead.system, Some(SystemAlert::Unresponsive));
 }
 
 #[test]

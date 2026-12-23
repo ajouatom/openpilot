@@ -13,11 +13,42 @@ pub fn round(value: f32) -> i32 {
     (value + 0.5).floor() as i32
 }
 
-/// 999m 까지는 미터, 그 뒤는 소수 한 자리 킬로미터.
+/// 999m 까지는 미터, 그 뒤는 소수 한 자리 킬로미터. 기존 UI 의 파이썬 서식과 같은 값이 나온다.
 pub fn distance_text(meters: f32) -> String {
     match meters {
         m if m < 0.0 || m.is_nan() => String::new(),
         m if m < 1000.0 => format!("{}m", round(m)),
-        m => format!("{:.1}km", m / 1000.0),
+        m => format!("{:.1}km", f64::from(m) / 1000.0),
+    }
+}
+
+/// 1609m 까지는 피트, 그 뒤는 소수 한 자리 마일.
+pub fn miles_text(meters: f32) -> String {
+    match f64::from(meters) {
+        m if m < 0.0 || m.is_nan() => String::new(),
+        m if m < 1609.0 => format!("{}ft", (m * 3.28084) as i32),
+        m => format!("{:.1}mi", m / 1609.344),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distances_match_the_python_format() {
+        for (meters, text) in [
+            (-1.0, ""),
+            (0.4, "0m"),
+            (999.4, "999m"),
+            (1250.0, "1.2km"),
+            (1450.0, "1.4km"),
+            (12345.0, "12.3km"),
+        ] {
+            assert_eq!(distance_text(meters), text);
+        }
+        for (meters, text) in [(100.0, "328ft"), (1608.0, "5275ft"), (3218.7, "2.0mi")] {
+            assert_eq!(miles_text(meters), text);
+        }
     }
 }

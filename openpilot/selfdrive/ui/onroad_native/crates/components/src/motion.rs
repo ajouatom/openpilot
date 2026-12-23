@@ -135,7 +135,9 @@ impl Hold {
     /// `jump`보다 크게 바뀌면 간격을 기다리지 않는다.
     pub fn follow(&mut self, ui: &Ui<'_>, value: f32, interval: f32, jump: f32) -> f32 {
         if let Some((time, held)) = self.last {
-            let dt = (ui.time - time) as f32;
+            let dt = ui.time - time;
+            // 0.2 처럼 f32 로 딱 떨어지지 않는 간격이 한 프레임 밀리지 않게 천분의 일로 맞춘다.
+            let interval = (f64::from(interval) * 1000.0).round() / 1000.0;
             if (0.0..interval).contains(&dt) && (value - held).abs() <= jump {
                 return held;
             }

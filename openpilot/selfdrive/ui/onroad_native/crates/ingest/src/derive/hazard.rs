@@ -1,6 +1,7 @@
 use model::{Blindspot, Sides};
 
 use super::Frame;
+use crate::decode::LeadCar;
 use crate::link::seconds_between;
 use crate::service::Service as S;
 
@@ -8,6 +9,7 @@ use crate::service::Service as S;
 const STOP_OBJECT_DISTANCE: f32 = 3.0;
 const STOP_OBJECT_MAX_AGE: f64 = 0.2;
 const BLINDSPOT_MAX_AGE: f64 = 1.5;
+const LANE_CHANGE_ASSIST_SECONDS: f64 = 3.0;
 
 /// `stop_object.py` `stop_object_visible`
 pub(crate) fn stop_object(frame: &Frame) -> Option<f32> {
@@ -33,13 +35,36 @@ pub(crate) fn blindspot(frame: &Frame) -> Sides<Blindspot> {
         return Sides::default();
     }
     let (oem, vision) = sources(frame);
-    let side = |active: bool, oem, vision| match active {
-        true => Blindspot { oem, vision },
+    let side = |active: bool, oem: bool, vision: bool| match active {
+        // 어디서 왔는지 몰라도 켜진 것은 알린다. 기존 UI 처럼 차량 센서로 본다.
+        true => Blindspot { oem: oem || !vision, vision },
         false => Blindspot::default(),
     };
     Sides::new(
         side(car.blindspot.left, oem.left, vision.left),
         side(car.blindspot.right, oem.right, vision.right),
+    )
+}
+
+/// `onroad/model_renderer.py` `_blind_spot_draw_state_carrot` · `_draw_blind_spot_carrot`
+///
+/// 옆 차가 3초 안에 닿을 거리이고 사각지대에는 없을 때만 초록 장벽을 세운다.
+pub(crate) fn lane_change_assist(frame: &Frame) -> Sides<bool> {
+    let trusted = [S::ModelV2, S::CarState, S::RadarState]
+        .into_iter()
+        .all(|service| frame.link.valid(service) && frame.this_drive(service));
+    if !trusted {
+        return Sides::default();
+    }
+    let (car, beside) = (&frame.msg.car, &frame.msg.radar.beside);
+    let near = f64::from(car.v_ego) * LANE_CHANGE_ASSIST_SECONDS;
+    let side = |blindspot: bool, other: &LeadCar, preparing: bool| {
+        !blindspot && other.present && f64::from(other.distance) < near && preparing
+    };
+    let preparing = frame.msg.model.preparing_lane_change;
+    Sides::new(
+        side(car.blindspot.left, &beside.left, preparing.left),
+        side(car.blindspot.right, &beside.right, preparing.right),
     )
 }
 

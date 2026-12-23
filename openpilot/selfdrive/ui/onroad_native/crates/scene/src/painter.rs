@@ -33,7 +33,8 @@ pub struct Painter<'a> {
 
 impl<'a> Painter<'a> {
     pub fn new(scene: &'a mut Scene) -> Self {
-        Self { scene, to: Transform::default(), alpha: 1.0, thin: 0.0, hollow: false }
+        let to = scene.base;
+        Self { scene, to, alpha: 1.0, thin: 0.0, hollow: false }
     }
 
     fn inner(&mut self) -> Painter<'_> {
@@ -263,12 +264,13 @@ impl<'a> Painter<'a> {
         ImagePainter { painter: self, item }
     }
 
-    /// 도로 그림을 덜어낼 자리를 정한다. 화면 px 이다.
+    /// 도로 그림을 덜어낼 자리를 정한다. 지금 배율이 적용된다.
     pub fn set_thin_areas(&mut self, areas: impl IntoIterator<Item = Rect>, sigma: f32, radius: f32) {
+        let to = self.to;
         let thin = &mut self.scene.thin;
         thin.areas.clear();
         for area in areas {
-            if thin.areas.try_push(area).is_err() {
+            if thin.areas.try_push(to.rect(area)).is_err() {
                 break;
             }
         }

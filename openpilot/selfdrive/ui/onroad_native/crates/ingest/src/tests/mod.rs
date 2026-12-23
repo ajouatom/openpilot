@@ -5,6 +5,7 @@ mod drive;
 mod guide;
 mod monitor;
 mod road;
+mod shell;
 
 use capnp::message::Builder;
 use capnp::serialize::write_message_to_words;

@@ -9,6 +9,7 @@ use crate::car_capnp::car_params;
 pub(super) fn read(params: &Params) -> Settings {
     let int = |key, default| params.int(key).unwrap_or(default);
     Settings {
+        metric: params.read("IsMetric").is_none_or(|value| value == b"1"),
         show_device_state: int("ShowDeviceState", 1),
         show_date_time: int("ShowDateTime", 1),
         show_tpms: int("ShowTpms", 1),

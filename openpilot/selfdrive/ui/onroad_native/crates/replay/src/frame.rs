@@ -3,9 +3,9 @@
 
 use arrayvec::ArrayString;
 use model::{
-    Alert, AlertSize, AlertStatus, Blindspot, Car, Clock, Compute, ComputeState, ControlState, DeviceStatus,
-    Drive, DrivingMode, Lateral, Light, Monitor, MonitorState, Obd, ObdProfile, Plan, RoadSensor, Settings,
-    Sides, TirePressure, TireReading, UiSnapshot, Vehicle, Vision,
+    Alert, AlertSize, AlertStatus, Blindspot, Car, CarrotCruiseState, Clock, Compute, ComputeState,
+    ControlState, DeviceStatus, Drive, DrivingMode, Lateral, Light, Monitor, MonitorState, Obd, ObdProfile,
+    Plan, RoadSensor, Settings, Sides, SystemAlert, TirePressure, TireReading, UiSnapshot, Vehicle, Vision,
 };
 use serde_json::Value;
 
@@ -28,6 +28,7 @@ pub enum Origin {
 /// 주행 내내 바뀌지 않는 값.
 pub struct Trip {
     vehicle: Vehicle,
+    metric: bool,
     show_debug_ui: bool,
     obd_paired: bool,
     clock: Clock,
@@ -37,6 +38,7 @@ impl Trip {
     pub fn new(vehicle: &Value, params: &Value, clock: Clock) -> Self {
         Self {
             vehicle: read_vehicle(vehicle),
+            metric: flag_or(params, "IsMetric", true),
             show_debug_ui: integer_or(&params["ShowDebugUI"], 0) != 0,
             obd_paired: !text(&params["ObdBleAddress"]).is_empty(),
             clock,
@@ -47,7 +49,7 @@ impl Trip {
 pub fn read(raw: &Value, origin: Origin, trip: &Trip) -> UiSnapshot {
     let drive = read_drive(raw, origin);
     UiSnapshot {
-        car: read_car(raw),
+        car: read_car(raw, origin),
         lateral: read_lateral(raw),
         road: read_road(raw, drive.started),
         plan: read_plan(raw),
@@ -63,6 +65,7 @@ pub fn read(raw: &Value, origin: Origin, trip: &Trip) -> UiSnapshot {
         vehicle: trip.vehicle,
         settings: read_settings(raw, trip),
         drive,
+        ..UiSnapshot::default()
     }
 }
 
@@ -129,21 +132,28 @@ fn read_alert(raw: &Value) -> Option<Alert> {
         [first, second] if first.is_empty() => [second, String::new()],
         both => both,
     };
-    if text1.is_empty() {
+    let system = match text(&raw["system"]).as_str() {
+        "startup_pending" => Some(SystemAlert::StartupPending),
+        "take_control" => Some(SystemAlert::TakeControl),
+        "unresponsive" => Some(SystemAlert::Unresponsive),
+        _ => None,
+    };
+    if text1.is_empty() && system.is_none() {
         return None;
     }
     let kind = text(&raw["type"]);
     let steer_required = integer_or(&raw["visual"], 0) == 1 || kind.contains("steerRequired");
-    Some(Alert { text1, text2, size, status, kind, steer_required })
+    Some(Alert { system, text1, text2, size, status, kind, steer_required })
 }
 
-fn read_car(raw: &Value) -> Car {
+fn read_car(raw: &Value, origin: Origin) -> Car {
     let speed_kph = single_or(&raw["speedKph"], 0.0);
     let v_ego = single(&raw["vEgoMps"]).or_else(|| single(&raw["vEgo"]));
     Car {
         speed_kph,
         set_speed_kph: single(&raw["setSpeedKph"]),
         v_ego_mps: v_ego.unwrap_or(speed_kph / 3.6),
+        lost: flag(&raw["carLost"]),
         gear: read_gear(&raw["gear"]),
         steering_angle_deg: single_or(&raw["steeringAngleDeg"], 0.0),
         steering_pressed: flag(&raw["steeringPressed"]),
@@ -152,11 +162,16 @@ fn read_car(raw: &Value) -> Car {
             read_blindspot(&raw["blindspot"]["left"], &raw["leftBlindspot"]),
             read_blindspot(&raw["blindspot"]["right"], &raw["rightBlindspot"]),
         ),
+        lane_change_assist: Sides::new(
+            flag(&raw["laneChangeAssist"]["left"]),
+            flag(&raw["laneChangeAssist"]["right"]),
+        ),
         brake_lights: flag(&raw["brakeLights"]),
         brake_hold: flag(&raw["brakeHoldActive"]),
         soft_hold: flag(&raw["softHoldActive"]),
         carrot_cruise: flag(&raw["carrotCruise"]),
-        driving_mode: read_driving_mode(&raw["drivingMode"]),
+        carrot_cruise_state: read_carrot_cruise(raw),
+        driving_mode: read_driving_mode(&raw["drivingMode"], origin),
         // 막대는 `칸 번호 < 값` 이면 켜지므로 소수는 올린 수와 같다.
         gap: number(&raw["gap"]).map(|gap| gap.ceil() as u8),
         tires: read_tires(&raw["tpms"]),
@@ -192,12 +207,25 @@ fn read_blindspot(raw: &Value, on: &Value) -> Blindspot {
     Blindspot { oem: flag(&raw["oem"]) || (!vision && flag(on)), vision }
 }
 
-fn read_driving_mode(raw: &Value) -> DrivingMode {
+/// 디자인 시스템의 프레임에는 켜졌는지만 있다. 그때는 작동하는 것으로 본다.
+fn read_carrot_cruise(raw: &Value) -> CarrotCruiseState {
+    match text(&raw["carrotCruiseState"]).as_str() {
+        "waiting" => CarrotCruiseState::Waiting,
+        "active" => CarrotCruiseState::Active,
+        "none" => CarrotCruiseState::None,
+        _ if flag(&raw["carrotCruise"]) => CarrotCruiseState::Active,
+        _ => CarrotCruiseState::None,
+    }
+}
+
+/// `normalize.mjs` 는 기록에 없는 모드를 일반으로 채우고, 화면은 모르는 모드를 비워 둔다.
+fn read_driving_mode(raw: &Value, origin: Origin) -> Option<DrivingMode> {
     match text(raw).trim().to_lowercase().as_str() {
-        "1" | "eco" => DrivingMode::Eco,
-        "2" | "safe" => DrivingMode::Safe,
-        "4" | "high" => DrivingMode::High,
-        _ => DrivingMode::Normal,
+        "1" | "eco" => Some(DrivingMode::Eco),
+        "2" | "safe" => Some(DrivingMode::Safe),
+        "3" | "norm" | "normal" => Some(DrivingMode::Normal),
+        "4" | "high" => Some(DrivingMode::High),
+        _ => (origin == Origin::Recording).then_some(DrivingMode::Normal),
     }
 }
 
@@ -256,6 +284,8 @@ fn read_monitor(raw: &Value) -> MonitorState {
     let name = if raw.is_object() { &raw["state"] } else { raw };
     match text(name).trim().to_lowercase().as_str() {
         "tracking" | "face" | "ok" => MonitorState::Tracking,
+        "eyes_unknown" => MonitorState::EyesUnknown,
+        "lockout" => MonitorState::Lockout,
         "warning" | "alert" | "limit" => MonitorState::Warning,
         "wheel" | "hands" => MonitorState::Wheel,
         "waiting" | "check" => MonitorState::Waiting,
@@ -311,6 +341,7 @@ fn read_settings(raw: &Value, trip: &Trip) -> Settings {
     let has_device = number(&device["cpuTempC"]).or_else(|| number(&device["memoryPct"])).is_some();
     let radar = if count_radar(raw) > 0 { 3 } else { 0 };
     Settings {
+        metric: trip.metric,
         show_device_state: integer_or(&raw["showDeviceState"], i32::from(has_device)).clamp(0, 2),
         show_date_time: integer_or(&raw["showDateTime"], 1).clamp(0, 3),
         show_tpms: integer_or(&raw["showTpms"], 1).clamp(0, 3),

@@ -18,7 +18,7 @@ pub struct LaneDock {
 impl LaneDock {
     pub fn new(ui: &Ui<'_>) -> Self {
         let (lane, mode) = (lane_guide::C3, lane_mode::C3);
-        let count = ui.now.navigation.lanes.as_ref().map_or(0, |lanes| usize::from(lanes.count).min(12));
+        let count = ui.now.navigation.lanes.as_ref().map_or(0, |lanes| usize::from(lanes.count).min(16));
         let step = if count > 0 { lane.max_cell.min(lane.max_width / count as f32) } else { 0.0 };
         let floor = ui.height() - lane.bottom;
         Self {

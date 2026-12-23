@@ -17,5 +17,8 @@ raster.workspace = true
 scene.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+ingest.workspace = true
+
 [lints]
 workspace = true

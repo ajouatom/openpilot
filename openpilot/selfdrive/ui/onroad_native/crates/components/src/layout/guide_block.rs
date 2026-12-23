@@ -5,10 +5,10 @@ use model::TurnGuide;
 use scene::{Point, Rgba};
 
 use super::LaneDock;
+use crate::Ui;
 use crate::state::SpeedLimit;
 use crate::tokens::font::weight;
 use crate::tokens::{layout, speed_limit, traffic_light, turn_guide};
-use crate::{Ui, distance_text};
 
 /// 남은 시간·거리·ATC 상태를 한 줄로 이은 글자.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,12 +42,15 @@ pub struct GuideBlock {
     pub base_y: f32,
 }
 
+/// 차량 내비 말고는 알릴 것이 없을 때의 문구.
+const V_NAVI: &str = "V-NAVI";
+
 /// ATC 상태 문구와 색.
 pub fn atc_status(guide: &TurnGuide) -> (&'static str, Rgba) {
     let t = turn_guide::C3;
     let kind = guide.atc.to_lowercase();
     if kind.is_empty() || kind.starts_with("none") {
-        ("V-NAVI", t.color)
+        (V_NAVI, t.color)
     } else if kind.contains("cancel") {
         ("ATC 취소", t.caution)
     } else if kind.contains("prepare") {
@@ -82,7 +85,7 @@ impl TurnBlock {
             _ => (right - (ui.width() / 2.0 + dock.width / 2.0 + 28.0)).clamp(320.0, 480.0),
         };
         let distance =
-            if guide.turn_distance > 0.0 { distance_text(guide.turn_distance) } else { String::new() };
+            if guide.turn_distance > 0.0 { ui.distance(guide.turn_distance) } else { String::new() };
         let distance_w = match distance.as_str() {
             "" => 0.0,
             text => {
@@ -110,11 +113,16 @@ impl Eta {
         const JOIN: &str = "·";
         let width = |parts: &[String], size: f32| ui.text_width(&parts.join(JOIN), size, weight::TEXT);
         let timed = guide.goal_seconds > 0.0;
-        let last = if guide.camera_text.is_empty() { status } else { &guide.camera_text };
+        let has_goal = timed || guide.goal_distance > 0.0;
+        let last = match guide.camera_text.as_str() {
+            // 목적지가 있으면 길 안내 중인 것이 이미 보인다.
+            "" => Some(status).filter(|status| !(has_goal && *status == V_NAVI)),
+            text => Some(text),
+        };
         let mut parts: Vec<String> = [
             timed.then(|| ui.words.duration(guide.goal_seconds)),
-            (guide.goal_distance > 0.0).then(|| distance_text(guide.goal_distance)),
-            Some(last.into()),
+            (guide.goal_distance > 0.0).then(|| ui.distance(guide.goal_distance)),
+            last.map(String::from),
         ]
         .into_iter()
         .flatten()

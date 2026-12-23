@@ -23,9 +23,10 @@ impl Alert {
         let middle = alert.size == AlertSize::Mid;
         let title = Look::value(if middle { alert::c3::MID_SIZE } else { t.small_size }, alert_color(alert));
         let place = |look: Look| look.centered().within(alert::c3::MAX_WIDTH).faded(presence);
-        ui.text(p, &alert.text1, center, alert::c3::TITLE_Y, place(title));
-        if middle && !alert.text2.is_empty() {
-            ui.text(p, &alert.text2, center, alert::c3::SUB_Y, place(Look::text(t.sub_size, t.sub)));
+        let (first, second) = ui.alert_text(alert);
+        ui.text(p, first, center, alert::c3::TITLE_Y, place(title));
+        if middle && !second.is_empty() {
+            ui.text(p, second, center, alert::c3::SUB_Y, place(Look::text(t.sub_size, t.sub)));
         }
     }
 }
@@ -34,15 +35,16 @@ impl Alert {
 pub fn draw_compact(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
     let t = alert::get(ui.device);
     let (width, center) = (ui.width(), ui.width() / 2.0);
-    let (size, lines) = ui.fit_lines(&alert.text1, width - 28.0, t.small_size, alert::c4::MIN_SIZE);
+    let (first, second) = ui.alert_text(alert);
+    let (size, lines) = ui.fit_lines(first, width - 28.0, t.small_size, alert::c4::MIN_SIZE);
     let two = lines.second.is_some();
     let title = Look::value(size, alert_color(alert)).centered().within(width - 24.0);
     for (line, y) in lines.iter().zip(if two { [112.0, 152.0] } else { [130.0, 0.0] }) {
         ui.text(p, line, center, y, title);
     }
-    if !alert.text2.is_empty() {
+    if !second.is_empty() {
         let look = Look::text(t.sub_size, t.sub).centered().within(width - 28.0);
-        ui.text(p, &alert.text2, center, if two { 186.0 } else { 170.0 }, look);
+        ui.text(p, second, center, if two { 186.0 } else { 170.0 }, look);
     }
 }
 
@@ -51,22 +53,23 @@ pub fn draw_full(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
     let t = alert::get(ui.device);
     let (width, height, center) = (ui.width(), ui.height(), ui.width() / 2.0);
     draw_frame(ui, alert, p);
+    let (first, second) = ui.alert_text(alert);
     let title = |size: f32| Look::value(size, t.info).centered();
     let sub = Look::text(t.sub_size, t.sub).centered();
     if ui.is_c3() {
-        ui.text(p, &alert.text1, center, height / 2.0 - 16.0, title(t.full_size).within(width - 180.0));
-        if !alert.text2.is_empty() {
-            ui.text(p, &alert.text2, center, height / 2.0 + 96.0, sub.within(width - 220.0));
+        ui.text(p, first, center, height / 2.0 - 16.0, title(t.full_size).within(width - 180.0));
+        if !second.is_empty() {
+            ui.text(p, second, center, height / 2.0 + 96.0, sub.within(width - 220.0));
         }
         return;
     }
-    let (size, lines) = ui.fit_lines(&alert.text1, width - 44.0, t.full_size, alert::c4::FULL_MIN_SIZE);
+    let (size, lines) = ui.fit_lines(first, width - 44.0, t.full_size, alert::c4::FULL_MIN_SIZE);
     let two = lines.second.is_some();
     for (line, y) in lines.iter().zip(if two { [100.0, 144.0] } else { [122.0, 0.0] }) {
         ui.text(p, line, center, y, title(size).within(width - 36.0));
     }
-    if !alert.text2.is_empty() {
-        ui.text(p, &alert.text2, center, if two { 184.0 } else { 166.0 }, sub.within(width - 40.0));
+    if !second.is_empty() {
+        ui.text(p, second, center, if two { 184.0 } else { 166.0 }, sub.within(width - 40.0));
     }
 }
 
@@ -94,9 +97,10 @@ fn draw_frame(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::Language;
     use crate::tokens::color;
     use crate::ui::testing::{fonts, ui};
-    use model::{AlertStatus, Device, UiSnapshot};
+    use model::{AlertStatus, Device, SystemAlert, UiSnapshot};
     use scene::{Item, Scene};
 
     #[test]
@@ -119,5 +123,18 @@ mod tests {
         assert_eq!(count(&now, 0.05), 1);
         assert_eq!(count(&now, 0.5), 0);
         assert_eq!(alert_color(&Shown::default()), color::text::PRIMARY);
+    }
+
+    #[test]
+    fn a_silent_openpilot_is_told_in_the_language_of_the_device() {
+        let (fonts, now) = (fonts(), UiSnapshot::default());
+        let alert = Shown { system: Some(SystemAlert::TakeControl), ..Shown::default() };
+        let text = |code| {
+            let ui = ui(&now, Device::C3, 0.0, &fonts).speaking(Language::from_code(code));
+            ui.alert_text(&alert).0.to_owned()
+        };
+        assert_eq!(text("main_ko"), "즉시 수동 조작하세요");
+        assert_eq!(text("main_ja"), "すぐに手動介入してください");
+        assert_eq!(text("en"), "TAKE CONTROL IMMEDIATELY");
     }
 }

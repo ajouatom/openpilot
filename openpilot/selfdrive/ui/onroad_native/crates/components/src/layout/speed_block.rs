@@ -62,17 +62,17 @@ impl SpeedBlock {
         let speed_y = baseline - block.row;
         let set_y = speed_y - cap(lift_base) - block.lift;
 
-        let kph = ui.now.car.speed_kph;
+        let speed = ui.speed(ui.now.car.speed_kph);
         // 100 근처에서 칸 수가 오락가락하지 않게 99.5 에 넓히고 94.5 아래에서 좁힌다.
-        let slots = if memory.three_digits.follow(kph >= 99.5, kph < 94.5) { 3 } else { 2 };
-        let size = if !ui.is_c3() && kph >= 99.5 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
+        let slots = if memory.three_digits.follow(speed >= 99.5, speed < 94.5) { 3 } else { 2 };
+        let size = if !ui.is_c3() && speed >= 99.5 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
         let digits = |text: &str, size: f32| text.len() as f32 * ui.digit_width(size, weight::VALUE);
-        let text = round(kph).to_string();
+        let text = round(speed).to_string();
         let speed = Placed { x, y: speed_y, size, w: digits(&text, size), text, color: speed_t.color };
 
         let set_t = tokens::set_speed::get(ui.device);
         let known = state::set_speed(ui.now);
-        let text = known.map_or_else(|| "--".into(), |kph| round(kph).to_string());
+        let text = known.map_or_else(|| "--".into(), |kph| round(ui.speed(kph)).to_string());
         let color = if known.is_some() { ui.drive.color() } else { set_t.off };
         let set_speed = Placed { x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
 

@@ -1,10 +1,10 @@
-use model::{Blindspot, RoadSensor};
+use model::{Blindspot, RoadSensor, Sides};
 
 use super::Bench;
 use crate::Service;
 use crate::car_capnp::radar_data::radar_point::RadarSource;
 use crate::log_capnp::frame_data::ImageSensor;
-use crate::log_capnp::model_data_v2;
+use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2};
 
 const X: [f32; 4] = [0.0, 10.0, 20.0, 60.0];
 
@@ -159,6 +159,76 @@ fn blindspot_names_its_source() {
     });
     assert_eq!(left(&mut bench), Blindspot { oem: true, vision: true });
     assert_eq!(bench.after(600_000_000).car.blindspot.left, Blindspot::default());
+}
+
+/// 옆 차 보조의 조건. 하나씩 바꿔 가며 본다.
+#[derive(Clone, Copy)]
+struct SideCar {
+    state: LaneChangeState,
+    direction: LaneChangeDirection,
+    present: bool,
+    distance: f32,
+    blindspot: bool,
+    radar_valid: bool,
+    car_valid: bool,
+}
+
+const LEFT_CAR: SideCar = SideCar {
+    state: LaneChangeState::PreLaneChange,
+    direction: LaneChangeDirection::Left,
+    present: true,
+    distance: 59.9,
+    blindspot: false,
+    radar_valid: true,
+    car_valid: true,
+};
+
+/// 속도는 20 m/s 라 60 m 안이 가까운 것이다. 왼쪽과 오른쪽에 같은 차를 둔다.
+fn assist(case: SideCar) -> Sides<bool> {
+    let mut bench = Bench::driving();
+    model(&mut bench, |m| {
+        let mut meta = m.init_meta();
+        meta.set_lane_change_state(case.state);
+        meta.set_lane_change_direction(case.direction);
+    });
+    bench.send_marked(Service::CarState, case.car_valid, |e| {
+        let mut m = e.init_car_state();
+        m.set_v_ego(20.0);
+        m.set_left_blindspot(case.blindspot);
+        m.set_right_blindspot(case.blindspot);
+    });
+    bench.send_marked(Service::RadarState, case.radar_valid, |e| {
+        let mut radar = e.init_radar_state();
+        let mut left = radar.reborrow().init_lead_left();
+        left.set_status(case.present);
+        left.set_d_rel(case.distance);
+        let mut right = radar.init_lead_right();
+        right.set_status(case.present);
+        right.set_d_rel(case.distance);
+    });
+    bench.next().car.lane_change_assist
+}
+
+#[test]
+fn lane_change_assist_needs_every_condition() {
+    assert_eq!(assist(LEFT_CAR), Sides::new(true, false));
+    assert_eq!(
+        assist(SideCar { direction: LaneChangeDirection::Right, ..LEFT_CAR }),
+        Sides::new(false, true)
+    );
+    let far = SideCar { distance: 60.0, ..LEFT_CAR };
+    for (name, case) in [
+        ("시간으로 3초 밖", far),
+        ("이미 옮기는 중", SideCar { state: LaneChangeState::LaneChangeStarting, ..LEFT_CAR }),
+        ("바꾸지 않음", SideCar { state: LaneChangeState::Off, ..LEFT_CAR }),
+        ("방향 없음", SideCar { direction: LaneChangeDirection::None, ..LEFT_CAR }),
+        ("옆 차 없음", SideCar { present: false, ..LEFT_CAR }),
+        ("사각지대에 있음", SideCar { blindspot: true, ..LEFT_CAR }),
+        ("레이더 무효", SideCar { radar_valid: false, ..LEFT_CAR }),
+        ("차 무효", SideCar { car_valid: false, ..LEFT_CAR }),
+    ] {
+        assert_eq!(assist(case), Sides::default(), "{name}");
+    }
 }
 
 #[test]

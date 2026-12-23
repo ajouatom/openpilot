@@ -41,6 +41,20 @@ fn navi_source_prefers_the_phone() {
 }
 
 #[test]
+fn developer_text_after_the_road_name_is_not_shown() {
+    let mut bench = Bench::driving();
+    for (sent, shown) in [
+        ("강남대로 route=54.3", "강남대로"),
+        ("Main St 60,turn,slight left route=54.3", "Main St"),
+        ("60,turn,left", ""),
+        ("3.1만세로 1,2길", "3.1만세로 1,2길"),
+    ] {
+        bench.send(Service::CarrotMan, |e| e.init_carrot_man().set_sz_pos_road_name(sent));
+        assert_eq!(bench.next().navigation.road_name, shown);
+    }
+}
+
+#[test]
 fn turn_guide_needs_a_turn_or_a_goal() {
     let mut bench = Bench::driving();
     bench.send(Service::CarrotMan, |e| {

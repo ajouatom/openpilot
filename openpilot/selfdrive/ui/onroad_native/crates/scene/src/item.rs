@@ -2,7 +2,7 @@ use core::ops::Range;
 
 use arrayvec::ArrayVec;
 
-use crate::{IconPart, PathOp, Point, Rect, Rgba};
+use crate::{IconPart, PathOp, Point, Rect, Rgba, Transform};
 
 /// 삼각형 꼭짓점. 색은 투명도를 곱한 16비트 값이다.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -106,12 +106,26 @@ pub enum ImageId {
     WheelCap,
     WheelCritical,
     WheelLane,
+    /// 사이드바의 버튼 그림. 기존 UI 의 파일을 그대로 쓴다
+    SidebarSettings,
+    SidebarCarrotWeb,
+    SidebarMicrophone,
 }
 
 impl ImageId {
-    pub const ALL: [Self; 6] =
-        [Self::Carrot, Self::Experimental, Self::Wheel, Self::WheelCap, Self::WheelCritical, Self::WheelLane];
+    pub const ALL: [Self; 9] = [
+        Self::Carrot,
+        Self::Experimental,
+        Self::Wheel,
+        Self::WheelCap,
+        Self::WheelCritical,
+        Self::WheelLane,
+        Self::SidebarSettings,
+        Self::SidebarCarrotWeb,
+        Self::SidebarMicrophone,
+    ];
 
+    /// `onroad_native/assets/images`에서 본 자리.
     pub const fn file_name(self) -> &'static str {
         match self {
             Self::Carrot => "carrot.png",
@@ -120,6 +134,9 @@ impl ImageId {
             Self::WheelCap => "carrot-wheel-cap.png",
             Self::WheelCritical => "carrot-wheel-critical.png",
             Self::WheelLane => "carrot-wheel-lane.png",
+            Self::SidebarSettings => "../../../../assets/images/button_settings.png",
+            Self::SidebarCarrotWeb => "../../../../assets/icons/carrot_web.png",
+            Self::SidebarMicrophone => "../../../../assets/icons/microphone.png",
         }
     }
 }
@@ -189,6 +206,8 @@ pub struct Scene {
     pub background: Rgba,
     pub camera: Option<CameraView>,
     pub thin: ThinMask,
+    /// 새 [`Painter`](crate::Painter)가 시작하는 자리. 화면 한쪽을 다른 것에 내줄 때 옮긴다
+    pub base: Transform,
     pub items: Vec<Item>,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
@@ -204,6 +223,7 @@ impl Scene {
         self.height = height;
         self.background = background;
         self.camera = None;
+        self.base = Transform::default();
         self.thin.areas.clear();
         self.thin.hole = None;
         self.items.clear();

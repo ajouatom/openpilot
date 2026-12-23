@@ -17,12 +17,13 @@ pub fn resolve(ui: &Ui<'_>) -> Option<(String, Rgba)> {
             ("", _) => "eco",
             (label, _) => label,
         };
-        let text = reason.speed_kph.map_or_else(|| label.into(), |kph| format!("{label} {}", round(kph)));
+        let text =
+            reason.speed_kph.map_or_else(|| label.into(), |kph| format!("{label} {}", round(ui.speed(kph))));
         let slowing = reason.kind == SpeedOverrideKind::Slowdown;
         return Some((text, if slowing { t.caution } else { t.color }));
     }
     let kind = if navigation.curve_is_ramp { "ramp" } else { "curve" };
-    navigation.curve_speed_kph.map(|kph| (format!("{kind} {}", round(kph)), t.caution))
+    navigation.curve_speed_kph.map(|kph| (format!("{kind} {}", round(ui.speed(kph))), t.caution))
 }
 
 #[derive(Debug, Default)]

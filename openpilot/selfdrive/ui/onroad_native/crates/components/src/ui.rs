@@ -1,14 +1,20 @@
-use model::{Device, UiSnapshot};
+use model::{Alert, Device, UiSnapshot};
 use scene::{Fonts, Rgba};
 
+use crate::number::{distance_text, miles_text};
+use crate::shell::{Language, sidebar};
 use crate::state::{DriveState, is_full_alert};
 use crate::tokens::layout;
 use crate::{Ambient, Words};
+
+const MILE_PER_KM: f32 = 0.621_371;
 
 /// 컴포넌트가 보는 한 화면 치의 값. 컴포넌트는 이것과 자기 기억 말고 바깥 상태를 갖지 않는다.
 pub struct Ui<'a> {
     pub now: &'a UiSnapshot,
     pub device: Device,
+    /// C3 에서 왼쪽 사이드바가 열려 있음
+    beside_sidebar: bool,
     /// 초. 모든 움직임은 이 값만 본다
     pub time: f64,
     pub drive: DriveState,
@@ -16,6 +22,7 @@ pub struct Ui<'a> {
     pub calm: bool,
     pub ambient: Ambient,
     pub words: &'static Words,
+    pub language: Language,
     pub fonts: &'a Fonts,
 }
 
@@ -31,13 +38,24 @@ impl<'a> Ui<'a> {
         Self {
             now,
             device,
+            beside_sidebar: false,
             time,
             drive: DriveState::of(now),
             calm: is_full_alert(now),
             ambient,
             words,
+            language: Language::default(),
             fonts,
         }
+    }
+
+    /// 사이드바가 열려 그만큼 좁아진 화면.
+    pub(crate) fn beside_sidebar(self, open: bool) -> Self {
+        Self { beside_sidebar: open, ..self }
+    }
+
+    pub(crate) fn speaking(self, language: Language) -> Self {
+        Self { language, ..self }
     }
 
     pub fn is_c3(&self) -> bool {
@@ -47,8 +65,17 @@ impl<'a> Ui<'a> {
     /// 운전 정보가 놓이는 폭. C4 는 오른쪽 열을 뺀다.
     pub fn width(&self) -> f32 {
         match self.device {
+            Device::C3 if self.beside_sidebar => layout::c3::WIDTH - sidebar::WIDTH,
             Device::C3 => layout::c3::WIDTH,
             Device::C4 => layout::c4::CONTENT_WIDTH,
+        }
+    }
+
+    /// 오른쪽 열까지 넣은 폭.
+    pub(crate) fn whole_width(&self) -> f32 {
+        match self.device {
+            Device::C3 => self.width(),
+            Device::C4 => layout::c4::WIDTH,
         }
     }
 
@@ -57,6 +84,21 @@ impl<'a> Ui<'a> {
             Device::C3 => layout::c3::HEIGHT,
             Device::C4 => layout::c4::HEIGHT,
         }
+    }
+
+    /// 화면에 적는 단위의 속도. 설정에 따라 km/h 이거나 mph 다.
+    pub fn speed(&self, kph: f32) -> f32 {
+        if self.now.settings.metric { kph } else { kph * MILE_PER_KM }
+    }
+
+    /// 안내까지 남은 거리. 설정에 따라 m·km 이거나 ft·mi 다.
+    pub fn distance(&self, meters: f32) -> String {
+        if self.now.settings.metric { distance_text(meters) } else { miles_text(meters) }
+    }
+
+    /// 경고의 첫 줄과 둘째 줄.
+    pub fn alert_text<'t>(&self, alert: &'t Alert) -> (&'t str, &'t str) {
+        alert.system.map_or((&alert.text1, &alert.text2), |system| self.language.alert(system))
     }
 
     /// 밤에 눌러 둔 색. 전체 화면 경고 중에는 누르지 않는다.

@@ -1,6 +1,6 @@
 //! 메시지가 아닌 곳에서 오는 값. 기기에서는 `FileReader`가 채우고, 시험에서는 바로 넣는다.
 
-use model::{AssistColor, Clock, Compute, Indicator, Settings};
+use model::{AssistColor, BridgeLink, Clock, Compute, ImpactNotice, Indicator, Settings};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inputs {
@@ -23,6 +23,12 @@ pub struct FileValues {
     pub signal_light: SignalLight,
     pub indicator: Option<Indicator>,
     pub compute: Option<Compute>,
+    /// 가려야 하는지는 메시지를 보고 정한다
+    pub impact: Option<ImpactNotice>,
+    /// 주행 중 소리도 녹음하도록 설정했다
+    pub record_audio: bool,
+    pub bridge: Option<BridgeLink>,
+    pub hide_road: bool,
 }
 
 /// 신호 보조가 카메라에서 본 색.

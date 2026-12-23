@@ -66,6 +66,15 @@ impl Texture {
         }
     }
 
+    /// 지금 묶인 프레임버퍼가 이 텍스처에 그리게 한다.
+    pub fn attach(&self, gl: &glow::Context) {
+        let id = Some(self.id);
+        // SAFETY: 위와 같다.
+        unsafe {
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, id, 0);
+        }
+    }
+
     pub fn delete(&self, gl: &glow::Context) {
         // SAFETY: 위와 같고 다시 쓰지 않는다.
         unsafe { gl.delete_texture(self.id) };

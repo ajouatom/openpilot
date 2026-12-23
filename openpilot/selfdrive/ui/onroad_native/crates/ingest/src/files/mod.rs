@@ -1,12 +1,16 @@
 //! 다른 프로그램이 파일로 남기는 값. 읽는 일은 화면과 떨어진 스레드가 한다.
 
 mod compute;
+mod feedback;
 mod indicator;
 mod jetlink;
 mod params;
 mod reader;
 mod settings;
+mod shell;
 mod signal_light;
+#[cfg(test)]
+mod testing;
 
 pub use params::Params;
 pub use reader::{FilePaths, FileReader, Now};
@@ -16,6 +20,8 @@ use std::io::Read;
 use std::path::Path;
 
 use serde_json::Value;
+
+const STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// 상태 파일을 읽는다. 없거나 정해 둔 크기를 넘거나 깨졌으면 없는 것으로 친다.
 fn read_json(path: &Path, max_bytes: u64) -> Option<Value> {

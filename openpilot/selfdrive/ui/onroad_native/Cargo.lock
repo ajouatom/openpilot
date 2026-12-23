@@ -299,6 +299,9 @@ version = "0.1.0"
 dependencies = [
  "glow",
  "khronos-egl",
+ "libc",
+ "libloading",
+ "model",
 ]
 
 [[package]]
@@ -364,6 +367,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "components",
+ "ingest",
  "model",
  "platform",
  "png",

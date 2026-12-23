@@ -20,6 +20,10 @@ serde_json.workspace = true
 capnpc = "0.28"
 cc = { version = "1", optional = true }
 
+[[example]]
+name = "publish"
+required-features = ["native"]
+
 [[test]]
 name = "native"
 required-features = ["native"]

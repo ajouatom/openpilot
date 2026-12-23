@@ -1,5 +1,5 @@
 use capnp::{Result, struct_list};
-use model::RoadSensor;
+use model::{Network, RoadSensor, Thermal};
 
 use super::read_three;
 use crate::log_capnp::live_calibration_data::{self, Status};
@@ -13,15 +13,42 @@ pub(crate) struct DeviceState {
     pub memory_pct: i8,
     /// 코어 온도의 평균. 온도를 못 읽으면 없다
     pub cpu_temp_c: Option<f32>,
+    pub network: Network,
+    /// 켤 점의 수 0 ~ 5
+    pub signal: u8,
+    pub thermal: Thermal,
+    /// comma 서버가 마지막으로 답한 단조 시각. 답한 적이 없으면 0
+    pub last_ping_ns: u64,
 }
 
 impl DeviceState {
     pub fn read(&mut self, m: device_state::Reader) -> Result<()> {
+        use device_state::{NetworkType as N, ThermalStatus as T};
         self.started = m.get_started();
         self.free_space_pct = m.get_free_space_percent();
         self.memory_pct = m.get_memory_usage_percent();
         let cores = m.get_cpu_temp_c()?;
         self.cpu_temp_c = (!cores.is_empty()).then(|| cores.iter().sum::<f32>() / cores.len() as f32);
+        self.network = match m.get_network_type() {
+            Ok(N::None) => Network::None,
+            Ok(N::Wifi) => Network::Wifi,
+            Ok(N::Ethernet) => Network::Ethernet,
+            Ok(N::Cell2G) => Network::Cell2G,
+            Ok(N::Cell3G) => Network::Cell3G,
+            Ok(N::Cell4G) => Network::Cell4G,
+            Ok(N::Cell5G) => Network::Cell5G,
+            Err(_) => Network::Unknown,
+        };
+        self.signal = match m.get_network_strength() {
+            Ok(strength) if strength as u8 > 0 => (strength as u8 + 1).min(5),
+            _ => 0,
+        };
+        self.thermal = match m.get_thermal_status() {
+            Ok(T::Green) => Thermal::Good,
+            Ok(T::Yellow) => Thermal::Warm,
+            _ => Thermal::Hot,
+        };
+        self.last_ping_ns = m.get_last_athena_ping_time();
         Ok(())
     }
 }
@@ -30,13 +57,15 @@ impl DeviceState {
 #[derive(Debug, Default)]
 pub(crate) struct Ignition {
     pub on: bool,
+    pub panda_known: bool,
 }
 
 impl Ignition {
     /// 판다가 아직 정해지지 않은 동안은 앞의 값을 그대로 둔다.
     pub fn read(&mut self, pandas: struct_list::Reader<panda_state::Owned>) {
-        let known = pandas.try_get(0).is_some_and(|p| !matches!(p.get_panda_type(), Ok(PandaType::Unknown)));
-        if known {
+        let Some(first) = pandas.try_get(0) else { return };
+        self.panda_known = !matches!(first.get_panda_type(), Ok(PandaType::Unknown));
+        if self.panda_known {
             self.on = pandas.iter().any(|p| p.get_ignition_line() || p.get_ignition_can());
         }
     }

@@ -37,7 +37,7 @@ type Areas = ArrayVec<Rect, 16>;
 fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     let mut areas = Areas::new();
     if is_full_alert(ui.now) {
-        areas.push(Rect::new(380.0, 420.0, 1400.0, 250.0));
+        areas.push(Rect::new(ui.width() / 2.0 - 700.0, 420.0, 1400.0, 250.0));
         return areas;
     }
     areas.extend(layout.speed.areas(ui));
@@ -76,10 +76,13 @@ impl Parts {
             return;
         }
         let layout = Layout::new(ui, speed);
-        let projection = on_road::projection(ui.now, ui.device);
-        self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
-        let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout) };
-        self.road.draw(ui, frame, &layout, projection, &areas, scene);
+        let projection = on_road::projection(ui, frame.eye(ui.device));
+        // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
+        if !ui.now.shell.hide_road {
+            self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
+            let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout) };
+            self.road.draw(ui, frame, &layout, projection, &areas, scene);
+        }
         let p = &mut Painter::new(scene);
         if let Some(alert) = ui.now.drive.alert.as_ref().filter(|_| is_full_alert(ui.now)) {
             if has(Layer::Alert) {

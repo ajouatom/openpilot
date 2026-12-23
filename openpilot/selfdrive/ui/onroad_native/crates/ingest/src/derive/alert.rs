@@ -1,4 +1,4 @@
-use model::{Alert, AlertSize, AlertStatus};
+use model::{Alert, AlertSize, AlertStatus, SystemAlert};
 
 use super::Frame;
 use crate::link::seconds_between;
@@ -16,9 +16,7 @@ const TAKE_CONTROL_FOR: f64 = 10.0;
 enum AlertSource {
     None,
     Message,
-    StartupPending,
-    TakeControl,
-    Unresponsive,
+    System(SystemAlert),
 }
 
 /// `onroad/alert_renderer.py` `get_alert`. 꺼져 있을 때는 레거시가 경고를 그리지 않는다.
@@ -31,11 +29,12 @@ fn source(frame: &Frame) -> AlertSource {
         let driving = seconds_between(frame.link.now_ns(), frame.session.started_ns);
         let silent = frame.link.received_age(S::SelfdriveState);
         if !heard && driving > STARTUP_WAIT {
-            return AlertSource::StartupPending;
+            return AlertSource::System(SystemAlert::StartupPending);
         }
         if heard && silent > LOST_AFTER {
             let urgent = frame.msg.selfdrive.enabled && silent - LOST_AFTER < TAKE_CONTROL_FOR;
-            return if urgent { AlertSource::TakeControl } else { AlertSource::Unresponsive };
+            let alert = if urgent { SystemAlert::TakeControl } else { SystemAlert::Unresponsive };
+            return AlertSource::System(alert);
         }
     }
     let selfdrive = &frame.msg.selfdrive;
@@ -53,17 +52,19 @@ pub(crate) fn update(out: &mut Option<Alert>, frame: &Frame) {
     match source {
         AlertSource::None => {}
         AlertSource::Message => from_message(alert, frame),
-        AlertSource::StartupPending => {
-            fill(alert, "openpilot 사용 불가", "시작 대기 중", AlertSize::Mid, AlertStatus::Normal)
-        }
-        AlertSource::TakeControl => {
-            fill(alert, "즉시 수동 조작하세요", "시스템 응답 없음", AlertSize::Full, AlertStatus::Critical);
-        }
-        // C3 는 중간 크기, C4 는 전체 화면이다. 운전대를 넘기지 않게 큰 쪽을 따른다.
-        AlertSource::Unresponsive => {
-            fill(alert, "시스템 응답 없음", "장치 재시작", AlertSize::Full, AlertStatus::Critical);
-        }
+        AlertSource::System(kind) => from_system(alert, kind),
     }
+}
+
+/// 문구는 화면이 제 언어로 적는다.
+fn from_system(alert: &mut Alert, kind: SystemAlert) {
+    let (size, status) = match kind {
+        SystemAlert::StartupPending => (AlertSize::Mid, AlertStatus::Normal),
+        // 응답 없음은 C3 가 중간 크기, C4 가 전체 화면이다. 운전대를 넘기지 않게 큰 쪽을 따른다.
+        SystemAlert::TakeControl | SystemAlert::Unresponsive => (AlertSize::Full, AlertStatus::Critical),
+    };
+    fill(alert, "", "", size, status);
+    alert.system = Some(kind);
 }
 
 fn from_message(alert: &mut Alert, frame: &Frame) {
@@ -85,6 +86,7 @@ fn from_message(alert: &mut Alert, frame: &Frame) {
 fn fill(alert: &mut Alert, text1: &str, text2: &str, size: AlertSize, status: AlertStatus) {
     set_text(&mut alert.text1, text1);
     set_text(&mut alert.text2, text2);
+    alert.system = None;
     alert.kind.clear();
     alert.size = size;
     alert.status = status;

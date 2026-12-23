@@ -1,11 +1,13 @@
 use crate::{
-    Car, Clock, Compute, DeviceStatus, Drive, Lateral, Light, Monitor, Navigation, Plan, Road, Vehicle,
-    Vision,
+    Car, Clock, Compute, DeviceStatus, Drive, Lateral, Light, Monitor, Navigation, Plan, Road, Shell,
+    Vehicle, Vision,
 };
 
 /// 사용자가 고른 표시 설정. 이름은 기존 Params 와 같다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// 속도를 km/h 로. 아니면 mph
+    pub metric: bool,
     pub show_device_state: i32,
     /// 0 끔 · 1 시각과 날짜 · 2 시각 · 3 날짜
     pub show_date_time: i32,
@@ -22,6 +24,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            metric: true,
             show_device_state: 1,
             show_date_time: 1,
             show_tpms: 1,
@@ -53,4 +56,5 @@ pub struct UiSnapshot {
     pub clock: Clock,
     pub vehicle: Vehicle,
     pub settings: Settings,
+    pub shell: Shell,
 }

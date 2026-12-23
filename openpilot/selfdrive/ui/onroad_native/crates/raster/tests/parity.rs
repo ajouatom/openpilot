@@ -130,15 +130,20 @@ fn save(name: &str, canvas: &Canvas) {
     encoder.write_header().unwrap().write_image_data(canvas.pixels.as_flattened()).unwrap();
 }
 
-#[test]
-fn gpu_and_cpu_agree() {
-    let offscreen = match Offscreen::new() {
-        Ok(offscreen) => offscreen,
+fn offscreen() -> Option<Offscreen> {
+    match Offscreen::new() {
+        Ok(offscreen) => Some(offscreen),
         Err(error) => {
             assert!(std::env::var("CARROT_REQUIRE_GLES").is_err(), "{error}");
-            return eprintln!("GLES 없이 건너뜀: {error}");
+            eprintln!("GLES 없이 건너뜀: {error}");
+            None
         }
-    };
+    }
+}
+
+#[test]
+fn gpu_and_cpu_agree() {
+    let Some(offscreen) = offscreen() else { return };
     let fonts = fonts();
     let scene = everything(&fonts);
     let frame = frame();
@@ -174,4 +179,37 @@ fn drawing_again_gives_the_same_picture() {
     let fonts = fonts();
     let scene = everything(&fonts);
     assert_eq!(on_cpu(&scene, &fonts, None).pixels, on_cpu(&scene, &fonts, None).pixels);
+}
+
+/// 보정한 화면은 보정하지 않은 화면의 각 px 에 식을 건 것과 같다. 패널처럼 돌려 그려도 같아야 한다.
+#[test]
+fn colors_are_corrected_once_over_the_whole_screen() {
+    let Some(offscreen) = offscreen() else { return };
+    let fonts = fonts();
+    let scene = everything(&fonts);
+    let mut stage = stage();
+    let gl = offscreen.gl().clone();
+    let mut renderer = gles::Renderer::new(gl.clone(), &stage).unwrap();
+    let readback = Readback::new(gl, SIZE.1, SIZE.0).unwrap();
+    let target = gles::Target { turn: gles::Turn::Clockwise, ..readback.target() };
+    let mut draw = |correction| {
+        let mut canvas = Canvas::default();
+        renderer.set_correction(correction);
+        renderer.draw(&scene, &fonts, &mut stage, Video::None, target).unwrap();
+        readback.read(&mut canvas);
+        canvas
+    };
+    let matrix = [0.9, 0.02, 0.01, 0.05, 0.85, 0.0, -0.02, 0.1, 1.1];
+    let plain = draw(None);
+    let corrected = draw(Some(gles::Correction { matrix, exponent: 1.0 / 2.0 }));
+    assert_eq!(draw(None).pixels, plain.pixels);
+    let worst = plain.pixels.iter().zip(&corrected.pixels).flat_map(|(from, to)| {
+        let light = [0, 1, 2].map(|c| (from[c] as f32 / 255.0).powf(2.2));
+        [0, 1, 2].map(|row| {
+            let sum: f32 = (0..3).map(|column| matrix[column * 3 + row] * light[column]).sum();
+            let expected = (sum.max(0.0).powf(0.5) * 255.0).min(255.0);
+            (expected - to[row] as f32).abs()
+        })
+    });
+    assert!(worst.fold(0.0, f32::max) < 1.5);
 }

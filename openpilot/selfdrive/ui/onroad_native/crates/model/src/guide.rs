@@ -94,7 +94,8 @@ pub enum ActiveCarrot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Navigation {
     pub signal: Signal,
-    /// 당근 쪽이 따로 본 신호. 카메라 신호가 없을 때 쓴다
+    /// 당근 쪽이 따로 본 신호. 카메라 신호가 없을 때 쓴다.
+    /// 디자인 시스템의 프레임(`trafficStateCarrot`)에만 있고, 기기의 메시지에는 없어 늘 비어 있다
     pub carrot_signal: Signal,
     pub signal_paused: bool,
     pub signal_assist: Option<SignalAssist>,

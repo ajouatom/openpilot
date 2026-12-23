@@ -7,6 +7,8 @@ pub struct Words {
     modes: [&'static str; 4],
     hours: &'static str,
     minutes: &'static str,
+    pub destination: &'static str,
+    pub slow: &'static str,
     /// 한 줄짜리와 두 줄짜리
     pub standby: (&'static str, [&'static str; 2]),
     pub blocked: (&'static str, [&'static str; 2]),
@@ -17,6 +19,8 @@ const KO: Words = Words {
     modes: ["연비", "안전", "일반", "고속"],
     hours: "시간 ",
     minutes: "분",
+    destination: "도착",
+    slow: "감속",
     standby: ("시동 대기 · 차량 시동을 켜면 시작됩니다", ["차량 시동을 켜면", "시작됩니다"]),
     blocked: ("openpilot can't start · 경고를 확인하세요", ["openpilot can't start", "경고를 확인하세요"]),
 };
@@ -26,6 +30,8 @@ const EN: Words = Words {
     modes: ["Eco", "Safe", "Norm", "High"],
     hours: "h ",
     minutes: "m",
+    destination: "DEST",
+    slow: "SLOW",
     standby: ("Start the car to engage openpilot", ["Start the car to", "use openpilot"]),
     blocked: ("openpilot can't start · check alerts", ["openpilot can't start", "check alerts"]),
 };
@@ -35,6 +41,8 @@ const ZH: Words = Words {
     modes: ["节能", "安全", "标准", "高速"],
     hours: "时",
     minutes: "分",
+    destination: "到达",
+    slow: "减速",
     standby: ("等待启动 · 启动车辆后开始", ["启动车辆以使用", "openpilot"]),
     blocked: ("openpilot 无法启动 · 请检查警报", ["无法启动", "请检查警报"]),
 };

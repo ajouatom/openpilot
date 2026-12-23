@@ -71,7 +71,7 @@ fn first_values_fill_leading_frames() {
     let recording = read(json!({}), json!([{ "device": { "cpuTempC": 0 } }, {}, late]));
     let first = &recording.frames[0].snapshot;
     assert_eq!(first.road.path.len(), 2);
-    assert_eq!(first.car.driving_mode, DrivingMode::Safe);
+    assert_eq!(first.car.driving_mode, Some(DrivingMode::Safe));
     assert_eq!(first.device.and_then(|device| device.cpu_temp_c), Some(60.0));
     assert_eq!(first.device.and_then(|device| device.voltage), Some(13.5));
     assert_eq!(first.lateral.steer_ratio, Some(15.0));
@@ -83,7 +83,7 @@ fn late_values_do_not_reach_past_the_limit() {
     let mut frames = vec![json!({}); 7];
     frames.push(json!({ "drivingMode": "eco" }));
     let recording = read(json!({}), json!(frames));
-    assert_eq!(recording.frames[0].snapshot.car.driving_mode, DrivingMode::Normal);
+    assert_eq!(recording.frames[0].snapshot.car.driving_mode, Some(DrivingMode::Normal));
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn old_names_still_work() {
     .snapshot;
     assert_eq!(snapshot.car.v_ego_mps, 12.5);
     assert_eq!(snapshot.plan.follow_distance, Some(24.5));
-    assert_eq!(snapshot.car.driving_mode, DrivingMode::High);
+    assert_eq!(snapshot.car.driving_mode, Some(DrivingMode::High));
     assert_eq!(snapshot.car.gear.as_str(), "R");
     assert_eq!(snapshot.monitor.state, MonitorState::Wheel);
     assert!(snapshot.car.blindspot.right.oem && !snapshot.car.blindspot.left.any());

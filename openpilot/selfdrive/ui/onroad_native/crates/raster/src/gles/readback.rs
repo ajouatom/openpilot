@@ -47,6 +47,12 @@ impl Readback {
         }
     }
 
+    /// 맡긴 그리기가 끝날 때까지 기다린다.
+    pub fn finish(&self) {
+        // SAFETY: 이 컨텍스트가 묶인 스레드이다.
+        unsafe { self.gl.finish() };
+    }
+
     pub fn read(&self, canvas: &mut Canvas) {
         (canvas.width, canvas.height) = (self.width as usize, self.height as usize);
         canvas.pixels.resize(canvas.width * canvas.height, [0; 4]);

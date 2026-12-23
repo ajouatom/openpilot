@@ -122,7 +122,7 @@ impl Messages {
             (Service::CarrotMan, E::CarrotMan(m)) => self.man.read(m?)?,
             (Service::CarrotNavi, E::CarrotNavi(m)) => self.navi.read(m?)?,
             (Service::DriverMonitoringState, E::DriverMonitoringState(m)) => self.monitoring.read(m?)?,
-            (Service::DriverStateV2, E::DriverStateV2(m)) => self.driver_camera.read(m?),
+            (Service::DriverStateV2, E::DriverStateV2(m)) => self.driver_camera.read(m?)?,
             (Service::RoadCameraState, E::RoadCameraState(m)) => self.road_camera.read(m?),
             (Service::WideRoadCameraState, E::WideRoadCameraState(m)) => self.exposure.read(m?),
             (Service::DeviceState, E::DeviceState(m)) => self.device.read(m?)?,

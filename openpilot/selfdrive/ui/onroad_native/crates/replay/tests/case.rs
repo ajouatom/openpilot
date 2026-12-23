@@ -2,7 +2,10 @@
 
 use std::{fs, path::Path};
 
-use model::{Clock, ComputeState, Device, IndicatorStatus, UiSnapshot};
+use model::{
+    CarrotCruiseState, Clock, ComputeState, Device, IndicatorStatus, MonitorState, Sides, SystemAlert,
+    UiSnapshot,
+};
 use replay::Case;
 use serde_json::{Value, json};
 
@@ -73,6 +76,30 @@ fn scene_values_stay_as_drawn() {
     assert_eq!((turn.road_name.as_str(), turn.main_text.as_str()), ("가로수길", "우회전"));
     assert_eq!(snapshot.navigation.indicator.unwrap().status, IndicatorStatus::Confirmed);
     assert_eq!((snapshot.car.v_ego_mps, snapshot.plan.follow_distance), (11.0, Some(20.0)));
+}
+
+#[test]
+fn values_only_the_device_knows_can_be_given() {
+    let snapshot = read_frame(json!({
+        "carLost": true,
+        "carrotCruise": true,
+        "carrotCruiseState": "waiting",
+        "laneChangeAssist": { "right": true },
+        "dm": { "state": "eyes_unknown" },
+        "alert": { "size": 3, "status": 2, "system": "take_control" },
+    }));
+    assert!(snapshot.car.lost && snapshot.settings.metric);
+    assert_eq!(snapshot.car.carrot_cruise_state, CarrotCruiseState::Waiting);
+    assert_eq!(snapshot.car.lane_change_assist, Sides::new(false, true));
+    assert_eq!(snapshot.car.driving_mode, None);
+    assert_eq!(snapshot.monitor.state, MonitorState::EyesUnknown);
+    assert_eq!(snapshot.drive.alert.unwrap().system, Some(SystemAlert::TakeControl));
+
+    let snapshot = read_frame(json!({ "carrotCruise": true, "dm": "lockout" }));
+    assert_eq!(snapshot.car.carrot_cruise_state, CarrotCruiseState::Active);
+    assert_eq!(snapshot.monitor.state, MonitorState::Lockout);
+    let imperial = read(json!({ "params": { "IsMetric": false } })).unwrap();
+    assert!(!imperial.frames[0].snapshot.settings.metric);
 }
 
 #[test]

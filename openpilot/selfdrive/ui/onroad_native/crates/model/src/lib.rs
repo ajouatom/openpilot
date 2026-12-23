@@ -10,18 +10,24 @@ mod device;
 mod drive;
 mod guide;
 mod road;
+mod shell;
 mod snapshot;
 
-pub use car::{Blindspot, Car, DrivingMode, Obd, ObdProfile, TirePressure, TireReading};
+pub use car::{Blindspot, Car, CarrotCruiseState, DrivingMode, Obd, ObdProfile, TirePressure, TireReading};
 pub use device::{Clock, Compute, ComputeState, DeviceStatus, Monitor, MonitorState, Vision};
 pub use drive::{
     Alert, AlertSize, AlertStatus, ControlState, Drive, Lateral, SpeedOverride, SpeedOverrideKind,
+    SystemAlert,
 };
 pub use guide::{
     ActiveCarrot, AssistAction, AssistColor, Indicator, IndicatorStatus, LaneGuide, Navigation, Signal,
     SignalAssist, SpeedLimits, TurnGuide,
 };
 pub use road::{Calibration, Lead, Light, Line, Plan, Point3, RadarTarget, Road, RoadSensor, Vehicle};
+pub use shell::{
+    BridgeLink, ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, Network, ServerLink, Shell,
+    SidebarStatus, Thermal,
+};
 pub use snapshot::{Settings, UiSnapshot};
 
 /// 왼쪽과 오른쪽 한 쌍.

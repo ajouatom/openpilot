@@ -41,8 +41,21 @@ pub enum AlertStatus {
     Critical,
 }
 
+/// openpilot 이 말해 주지 못해 화면이 스스로 띄우는 경고.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemAlert {
+    /// 주행을 시작했는데 openpilot 이 아직 나타나지 않음
+    StartupPending,
+    /// 켜져 있던 openpilot 의 소식이 끊김. 바로 운전대를 잡아야 한다
+    TakeControl,
+    /// 소식이 끊긴 채로 있음. 기기를 다시 켜야 한다
+    Unresponsive,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Alert {
+    /// 있으면 `text1`과 `text2`가 비어 있고, 화면이 제 언어로 적는다
+    pub system: Option<SystemAlert>,
     pub text1: String,
     pub text2: String,
     pub size: AlertSize,

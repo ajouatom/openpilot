@@ -72,11 +72,12 @@ pub struct Stage {
     pub(crate) thin: ThinMap,
     pub(crate) instances: Vec<Instance>,
     pub(crate) steps: Vec<Step>,
+    missing: usize,
 }
 
-/// 큰 화면은 232px 숫자까지 담아야 하고 작은 화면은 100px 이 가장 크다.
+/// 큰 화면은 232px 숫자까지 담아야 하고 작은 화면은 100px 이 가장 크다. 한 화면의 글자가 모두 들어가야 한다.
 fn atlas_size(scene_width: f32) -> (u32, u32) {
-    if scene_width > 1000.0 { (2048, 1024) } else { (1024, 512) }
+    if scene_width > 1000.0 { (2048, 2048) } else { (1024, 512) }
 }
 
 impl Stage {
@@ -91,25 +92,35 @@ impl Stage {
             thin: ThinMap::default(),
             instances: Vec::new(),
             steps: Vec::new(),
+            missing: 0,
         }
     }
 
-    pub(crate) fn prepare(&mut self, scene: &Scene, fonts: &Fonts) {
+    /// 이번 화면에 쓸 글자와 그림을 굽고 그리는 순서를 정한다.
+    pub fn prepare(&mut self, scene: &Scene, fonts: &Fonts) {
         self.thin.update(scene);
-        if self.arrange(scene, fonts).is_err() {
+        self.arrange(scene, fonts);
+        if self.missing > 0 {
             // 오래 쌓인 글자로 자리가 찼다. 지금 화면에 있는 것만 다시 굽는다.
             self.sprites.clear();
             self.pictures.clear();
-            let _ = self.arrange(scene, fonts);
+            self.arrange(scene, fonts);
         }
     }
 
-    fn arrange(&mut self, scene: &Scene, fonts: &Fonts) -> Result<(), Full> {
+    /// 자리가 모자라 이번 화면에서 빠진 것의 수.
+    pub fn missing(&self) -> usize {
+        self.missing
+    }
+
+    /// 자리가 없는 것은 세어 두고 건너뛴다. 하나 때문에 나머지까지 빠지면 안 된다.
+    fn arrange(&mut self, scene: &Scene, fonts: &Fonts) {
         self.instances.clear();
         self.steps.clear();
+        self.missing = 0;
         for item in &scene.items {
             let first = self.instances.len() as u32;
-            match item {
+            let placed = match item {
                 Item::Mesh(mesh) => {
                     self.steps.push(Step::Mesh {
                         indices: mesh.indices.clone(),
@@ -122,15 +133,21 @@ impl Stage {
                     self.steps.push(Step::Clip(*rect));
                     continue;
                 }
-                Item::Shape(shape) => self.shape(shape),
-                Item::Glow(glow) => self.glow(glow),
-                Item::Text(text) => self.text(text, scene, fonts)?,
-                Item::Icon(icon) => self.icon(icon, scene)?,
-                Item::Image(image) => self.image(image)?,
-            }
+                Item::Shape(shape) => {
+                    self.shape(shape);
+                    Ok(())
+                }
+                Item::Glow(glow) => {
+                    self.glow(glow);
+                    Ok(())
+                }
+                Item::Text(text) => self.text(text, scene, fonts),
+                Item::Icon(icon) => self.icon(icon, scene),
+                Item::Image(image) => self.image(image),
+            };
+            self.missing += usize::from(placed.is_err());
             self.add_step(first);
         }
-        Ok(())
     }
 
     fn add_step(&mut self, first: u32) {
@@ -250,12 +267,14 @@ impl Stage {
             self.sprite(slot, item.center, tint, Layer::Cover);
             return Ok(());
         }
-        let key = PictureKey { image: item.image, width, height };
+        // 돌린 그림은 다시 읽으며 흐려지므로 두 배로 구워 둔다.
+        let detail = if item.rotation == 0.0 { 1 } else { 2 };
+        let key = PictureKey { image: item.image, width: width * detail, height: height * detail };
         let slot = match self.pictures.get(&key) {
             Some(slot) => slot,
             None => {
-                let small = self.assets.get(item.image).resized(width.into(), height.into());
-                let slot = Slot { width: width.into(), height: height.into(), ..Slot::default() };
+                let small = self.assets.get(item.image).resized(key.width.into(), key.height.into());
+                let slot = Slot { width: key.width.into(), height: key.height.into(), ..Slot::default() };
                 self.pictures.insert(key, slot, small.pixels)?
             }
         };

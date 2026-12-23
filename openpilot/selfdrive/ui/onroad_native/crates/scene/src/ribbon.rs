@@ -51,6 +51,14 @@ const FEATHER: f32 = 0.5;
 /// 뾰족한 모서리에서 변이 멀리 튀어나가지 않게 막는 한계
 pub(crate) const MITER_LIMIT: f32 = 2.0;
 
+/// 비스듬한 끝에서 변을 `side`만큼, 끝줄을 `end`만큼 옮긴 두 선이 만나는 자리.
+fn corner(normal: Point, side: f32, end: Point) -> Point {
+    let (Some(across), Some(along)) = (normal.unit(), end.unit()) else { return normal * side + end };
+    let (slant, end) = (across.dot(along), end.length());
+    let spread = (1.0 - slant * slant).max(0.03);
+    across * ((side - slant * end) / spread) + along * ((end - slant * side) / spread)
+}
+
 struct Mesher<'a, F> {
     ribbon: Ribbon<'a>,
     to: Transform,
@@ -144,16 +152,17 @@ impl<F: Fn(At) -> Rgba> Mesher<'_, F> {
     fn emit(&self, scene: &mut Scene) -> u32 {
         let count = self.ribbon.rows.len();
         let mut emitted = 0;
+        let coverage = self.length_coverage();
         for row in 0..count {
-            let shift = self.end_shift(row);
-            if let (Some(shift), 0) = (shift, row) {
-                self.push_row(scene, row, shift * -1.0, 0.0);
+            let end = self.end_shift(row);
+            if let (Some([outer, _]), 0) = (end, row) {
+                self.push_row(scene, row, outer, 0.0);
                 emitted += 1;
             }
-            self.push_row(scene, row, shift.unwrap_or_default(), 1.0);
+            self.push_row(scene, row, end.map_or(Point::default(), |[_, inner]| inner), coverage);
             emitted += 1;
-            if let (Some(shift), true) = (shift, row + 1 == count) {
-                self.push_row(scene, row, shift * -1.0, 0.0);
+            if let (Some([outer, _]), true) = (end, row + 1 == count) {
+                self.push_row(scene, row, outer, 0.0);
                 emitted += 1;
             }
         }
@@ -164,8 +173,17 @@ impl<F: Fn(At) -> Rgba> Mesher<'_, F> {
         emitted
     }
 
-    /// 끝 줄을 안쪽으로 반 px 들이는 방향. 부드럽게 하지 않는 줄이면 `None`
-    fn end_shift(&self, row: usize) -> Option<Point> {
+    /// 앞뒤로 1px 보다 짧은 조각은 바깥으로 번진 만큼 옅게 해서 넓이를 지킨다.
+    fn length_coverage(&self) -> f32 {
+        let last = self.ribbon.rows.len() - 1;
+        let ([left, right], [far_left, far_right]) = (self.at(0), self.at(last));
+        let Some(along) = (left - right).unit().filter(|_| self.ribbon.ends == [true; 2]) else { return 1.0 };
+        let length = (far_left.mix(far_right, 0.5) - left.mix(right, 0.5)).dot(along.turned()).abs();
+        if length >= 1.0 { 1.0 } else { 2.0 * length / (length + 1.0) }
+    }
+
+    /// 끝 줄을 바깥으로 반 px 내민 자리와 안쪽으로 들인 자리. 부드럽게 하지 않는 줄이면 `None`
+    fn end_shift(&self, row: usize) -> Option<[Point; 2]> {
         let last = self.ribbon.rows.len() - 1;
         let next = match row {
             0 if self.ribbon.ends[0] => 1,
@@ -176,26 +194,27 @@ impl<F: Fn(At) -> Rgba> Mesher<'_, F> {
         let [next_left, next_right] = self.at(next);
         let inward = (left - right).unit()?.turned();
         let reach = (next_left.mix(next_right, 0.5) - left.mix(right, 0.5)).dot(inward);
-        Some(inward * (reach.signum() * (reach.abs() / 2.0).min(FEATHER)))
+        let inward = inward * reach.signum();
+        Some([inward * -FEATHER, inward * (reach.abs() / 2.0).min(FEATHER)])
     }
 
     fn push_row(&self, scene: &mut Scene, row: usize, shift: Point, coverage: f32) {
         let source = self.ribbon.rows[row];
-        let [left, right] = self.at(row).map(|p| p + shift);
+        let [left, right] = self.at(row);
         let sides = self.ribbon.sides;
         let normal = [0, 1].map(|side| if sides[side] { self.outward(row, side) } else { Point::default() });
         let (inset, coverage) = self.profile(left - right, normal, coverage);
-        let inner = [left - normal[0] * inset[0], right - normal[1] * inset[1]];
+        let inner = [left + corner(normal[0], -inset[0], shift), right + corner(normal[1], -inset[1], shift)];
         let color =
             |u: f32| (self.color)(At { row, u, point: source[0].mix(source[1], u) }).faded(self.alpha);
         if sides[0] {
-            scene.vertices.push(Vertex::new(left + normal[0] * FEATHER, color(0.0), 0.0));
+            scene.vertices.push(Vertex::new(left + corner(normal[0], FEATHER, shift), color(0.0), 0.0));
         }
         for &u in self.ribbon.columns {
             scene.vertices.push(Vertex::new(inner[0].mix(inner[1], u), color(u), coverage));
         }
         if sides[1] {
-            scene.vertices.push(Vertex::new(right + normal[1] * FEATHER, color(1.0), 0.0));
+            scene.vertices.push(Vertex::new(right + corner(normal[1], FEATHER, shift), color(1.0), 0.0));
         }
     }
 

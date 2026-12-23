@@ -87,6 +87,10 @@ impl Links {
         self.rows[service as usize].valid
     }
 
+    pub fn alive(&self, service: Service) -> bool {
+        self.rows[service as usize].alive
+    }
+
     /// 유효하고 살아 있다.
     pub fn healthy(&self, service: Service) -> bool {
         let row = &self.rows[service as usize];

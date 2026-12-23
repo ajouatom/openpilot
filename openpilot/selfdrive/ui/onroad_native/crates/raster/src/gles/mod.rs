@@ -1,6 +1,7 @@
 //! OpenGL ES 3.0 으로 그린다.
 
 mod camera;
+mod correct;
 mod program;
 mod readback;
 mod texture;
@@ -14,6 +15,8 @@ use scene::{Fonts, Rect, Scene, Vertex};
 use crate::stage::{Instance, Step};
 use crate::{Nv12, Stage};
 use camera::CameraPass;
+use correct::CorrectPass;
+pub use correct::Correction;
 use program::Program;
 pub use readback::Readback;
 use texture::Texture;
@@ -121,6 +124,8 @@ pub struct Renderer {
     pictures: Texture,
     thin: Option<Texture>,
     thin_version: u64,
+    correction: Option<Correction>,
+    correct: Option<CorrectPass>,
 }
 
 const VERTEX_SIZE: i32 = size_of::<Vertex>() as i32;
@@ -149,8 +154,15 @@ impl Renderer {
             )?,
             thin: None,
             thin_version: 0,
+            correction: None,
+            correct: None,
             gl,
         })
+    }
+
+    /// 다 그린 화면에 걸 패널 색 보정.
+    pub fn set_correction(&mut self, correction: Option<Correction>) {
+        (self.correction, self.correct) = (correction, None);
     }
 
     pub fn draw(
@@ -164,6 +176,13 @@ impl Renderer {
         stage.prepare(scene, fonts);
         self.upload(scene, stage)?;
         let gl = self.gl.clone();
+        let screen = target;
+        if let Some(value) =
+            self.correction.filter(|_| self.correct.as_ref().is_none_or(|c| !c.fits(&screen)))
+        {
+            self.correct = Some(CorrectPass::new(gl.clone(), value, &screen)?);
+        }
+        let target = self.correct.as_ref().map_or(screen, |correct| correct.target(screen));
         let matrix = target.matrix(scene);
         // SAFETY: 이 컨텍스트가 묶인 스레드이고, 쓰는 이름은 모두 이 값이 만들어 들고 있는 것이다.
         unsafe {
@@ -187,6 +206,11 @@ impl Renderer {
             self.camera.draw(&gl, view, video, &matrix)?;
         }
         self.draw_steps(scene, stage, &target, &matrix);
+        if let Some(correct) = &self.correct {
+            // SAFETY: 위와 같다.
+            unsafe { gl.bind_vertex_array(Some(self.buffers.empty)) };
+            correct.draw(&screen);
+        }
         check(&gl)
     }
 

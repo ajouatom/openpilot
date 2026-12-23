@@ -1,9 +1,12 @@
 //! 도로 위.
 
+mod band;
 pub mod camera;
+mod car_frame;
 pub mod follow_line;
 pub mod lane_line;
 pub mod lead_box;
+mod lead_place;
 pub mod path;
 pub mod phase_label;
 pub mod radar_target;
@@ -19,7 +22,8 @@ use scene::{Lens, Rect, RoadProjection, View};
 
 use crate::layout::Layout;
 use crate::tokens::layout;
-use crate::{Shown, Taken};
+use crate::{Shown, Taken, Ui};
+pub(crate) use band::joined;
 use lead_box::{LeadPlace, LeadText};
 pub use surface::PathSurface;
 use tire_trajectory::Drift;
@@ -43,17 +47,18 @@ pub struct RoadScene<'a> {
     /// 앞차 거리를 적은 자리. 박스를 그린 뒤에 정해진다
     pub lead_text: Option<LeadText>,
     pub drift: Option<Drift>,
+    /// 정지 콘이 가리는 자리. 콘을 그린 뒤에 정해진다
+    pub cone: Option<Rect>,
     /// 다른 글자가 이미 쓰는 자리
     pub taken: Taken,
 }
 
 /// 도로 그림을 놓는 자리.
-pub fn view(device: Device) -> Rect {
-    match device {
-        Device::C3 => {
-            Rect::new(layout::c3::VIEW_X, layout::c3::VIEW_Y, layout::c3::VIEW_WIDTH, layout::c3::VIEW_HEIGHT)
-        }
-        Device::C4 => Rect::new(0.0, 0.0, layout::c4::CONTENT_WIDTH, layout::c4::HEIGHT),
+pub fn view(ui: &Ui<'_>) -> Rect {
+    use layout::c3::{VIEW_HEIGHT, VIEW_WIDTH, VIEW_X, VIEW_Y, WIDTH};
+    match ui.device {
+        Device::C3 => Rect::new(VIEW_X, VIEW_Y, ui.width() - (WIDTH - VIEW_WIDTH), VIEW_HEIGHT),
+        Device::C4 => Rect::new(0.0, 0.0, ui.width(), ui.height()),
     }
 }
 
@@ -65,17 +70,34 @@ pub fn zoom(device: Device) -> f32 {
     }
 }
 
-/// C3 에서 실험 모드로 이보다 느리게 달리면 광각 카메라를 쓴다(m/s).
-const WIDE_CAMERA_BELOW: f32 = 10.0;
-
-/// 지금 보여줄 카메라가 광각인지.
-pub fn uses_wide_camera(now: &UiSnapshot, device: Device) -> bool {
-    device == Device::C3 && now.drive.experimental_mode && now.car.v_ego_mps < WIDE_CAMERA_BELOW
+/// 도로를 보는 두 카메라.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Eye {
+    Road,
+    Wide,
 }
 
-/// 카메라가 달린 자세와 화면 크기로 정한 도로 좌표 변환.
-pub fn projection(now: &UiSnapshot, device: Device) -> RoadProjection {
-    let wide = uses_wide_camera(now, device);
+impl Eye {
+    /// 다음에 보여줄 카메라. 실험 모드로 천천히 달리면 광각이다.
+    /// 두 속도 사이에서는 `shown`(지금 카메라)을 그대로 두어 화면이 오가지 않게 한다.
+    pub fn wanted(now: &UiSnapshot, device: Device, shown: Self) -> Self {
+        let (wide_below, road_above) = match device {
+            Device::C3 => (10.0, 15.0),
+            Device::C4 => (5.0, 10.0),
+        };
+        match now.car.v_ego_mps {
+            _ if !now.drive.experimental_mode => Self::Road,
+            v if v < wide_below => Self::Wide,
+            v if v > road_above => Self::Road,
+            _ => shown,
+        }
+    }
+}
+
+/// 카메라가 달린 자세와 화면 크기로 정한 도로 좌표 변환. `eye`는 지금 깔린 영상의 카메라다.
+pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
+    let (now, device) = (ui.now, ui.device);
+    let wide = eye == Eye::Wide;
     let small_sensor = match now.vehicle.road_sensor {
         RoadSensor::Os04c10 => true,
         RoadSensor::Ar0231 | RoadSensor::Ox03c10 => false,
@@ -91,15 +113,39 @@ pub fn projection(now: &UiSnapshot, device: Device) -> RoadProjection {
     let zoom = match (device, wide) {
         (Device::C3, false) => 1.1,
         (Device::C3, true) => 2.0,
-        (Device::C4, _) => (0.8 + (speed - 10.0) / 100.0).clamp(0.8, 1.0),
+        (Device::C4, true) => 1.05,
+        (Device::C4, false) => (0.8 + (speed - 10.0) / 100.0).clamp(0.8, 1.0),
     };
     let calibration = now.road.calibration;
     RoadProjection::new(View {
         lens,
         zoom,
         shift_y: if device == Device::C4 { 20.0 } else { 0.0 },
-        content: view(device),
+        content: view(ui),
         rpy: calibration.rpy.unwrap_or_default(),
         wide_from_device: calibration.wide_from_device.filter(|_| wide),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_camera_does_not_flip_between_the_two_speeds() {
+        let mut now = UiSnapshot::default();
+        now.drive.experimental_mode = true;
+        let mut eye = Eye::Road;
+        for (speed, expected) in
+            [(20.0, Eye::Road), (12.0, Eye::Road), (9.0, Eye::Wide), (12.0, Eye::Wide), (15.5, Eye::Road)]
+        {
+            now.car.v_ego_mps = speed;
+            eye = Eye::wanted(&now, Device::C3, eye);
+            assert_eq!(eye, expected, "{speed}");
+        }
+        now.car.v_ego_mps = 2.0;
+        assert_eq!(Eye::wanted(&now, Device::C4, Eye::Road), Eye::Wide);
+        now.drive.experimental_mode = false;
+        assert_eq!(Eye::wanted(&now, Device::C3, Eye::Wide), Eye::Road);
+    }
 }

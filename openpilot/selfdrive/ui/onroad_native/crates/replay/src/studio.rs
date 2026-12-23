@@ -3,13 +3,13 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use components::{Frame, Layers, Screen};
+use components::{Action, Eye, Frame, Layers, Press, Screen};
 use model::{Device, UiSnapshot};
 use platform::egl::Offscreen;
 use raster::cpu::{self, Canvas};
 use raster::gles::{self, Readback, Video};
 use raster::{Assets, Nv12, Stage};
-use scene::{Fonts, Scene};
+use scene::{Fonts, Point, Scene};
 
 use crate::{CameraFrame, Result};
 
@@ -28,7 +28,11 @@ impl Library {
         Ok(Self { folder: folder.into(), fonts: Fonts::new(primary, fallbacks.into())? })
     }
 
-    fn stage(&self, device: Device) -> Result<Stage> {
+    pub fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    pub fn stage(&self, device: Device) -> Result<Stage> {
         let assets = Assets::load(&self.folder.join("images"))?;
         Ok(Stage::new(assets, components::size(device).0))
     }
@@ -85,6 +89,11 @@ impl<'a> Studio<'a> {
         })
     }
 
+    /// 글자 판에 자리가 모자라 마지막 그림에서 빠진 것의 수.
+    pub fn missing(&self) -> usize {
+        self.gpu.as_ref().map_or(0, |gpu| gpu.stage.missing()).max(self.cpu.stage.missing())
+    }
+
     pub fn has_gpu(&self) -> bool {
         self.gpu.is_some()
     }
@@ -94,9 +103,15 @@ impl<'a> Studio<'a> {
     }
 
     /// 화면을 정한다. 아직 칠하지 않는다.
-    pub fn compose(&mut self, snapshot: &UiSnapshot, time: f64, has_video: bool, layers: Layers) {
-        let frame = Frame { snapshot, time, has_video, layers };
+    pub fn compose(&mut self, snapshot: &UiSnapshot, time: f64, video: Option<Eye>, layers: Layers) {
+        let frame = Frame { snapshot, time, video, layers };
         self.screen.compose(frame, &self.library.fonts, &mut self.scene);
+    }
+
+    /// 한 곳을 눌렀다 뗀다.
+    pub fn tap(&mut self, snapshot: &UiSnapshot, at: Point) -> Option<Action> {
+        let pressed = self.screen.touch(snapshot, Press::Down, at);
+        self.screen.touch(snapshot, Press::Up, at).or(pressed)
     }
 
     /// 정한 화면을 GPU 로 칠한다. GPU 가 없으면 거짓이다.

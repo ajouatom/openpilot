@@ -33,6 +33,8 @@ pub(crate) struct CarState {
     pub brake_hold: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
+    /// 자동 당근 크루즈가 고른 구간 번호. 뜻은 `car/parallax_auto.py`
+    pub carrot_section: u8,
     pub can_valid: bool,
     pub can_timeout: bool,
     pub blinker: Sides<bool>,
@@ -62,6 +64,7 @@ impl CarState {
         self.brake_hold = m.get_brake_hold_active();
         self.soft_hold = m.get_soft_hold_active() != 0;
         self.carrot_cruise = m.get_carrot_cruise() != 0;
+        self.carrot_section = m.get_parallax_auto_state();
         self.can_valid = m.get_can_valid();
         self.can_timeout = m.get_can_timeout();
         self.blinker = Sides::new(m.get_left_blinker(), m.get_right_blinker());
@@ -99,6 +102,8 @@ pub(crate) struct CarControl {
     pub long_active: bool,
     /// 신호에 서려고 멈춘 물체를 만들어 달라고 한 요청
     pub stop_object_requested: bool,
+    /// 이번 명령에 당근 크루즈의 판단을 썼다
+    pub carrot_applied: bool,
 }
 
 impl CarControl {
@@ -107,6 +112,7 @@ impl CarControl {
         self.lat_active = m.get_lat_active();
         self.long_active = m.get_long_active();
         self.stop_object_requested = m.get_hud_control()?.get_signal_stop_object();
+        self.carrot_applied = m.get_actuators()?.get_parallax_active();
         Ok(())
     }
 }

@@ -1,23 +1,23 @@
 use std::env;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use model::Clock;
+use model::{Clock, ImpactFeedback};
 use serde_json::Value;
 
+use super::feedback::{self, Mailbox, Next};
 use super::params::on_device;
 use super::signal_light::{self, SignalMemory};
-use super::{Params, compute, indicator, jetlink, read_json, settings};
+use super::{Params, STATUS_MAX_BYTES, compute, indicator, jetlink, read_json, settings, shell};
 use crate::inputs::{FileValues, Inputs, SignalLight};
 
 /// 신호 색은 카메라 한 장마다 바뀐다.
 const TICK: Duration = Duration::from_millis(50);
 const INDICATOR_EVERY: f64 = 0.2;
 const SETTINGS_EVERY: f64 = 0.5;
-const STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// 지금 시각. 단조 시계는 다른 프로그램이 파일에 적는 `time.monotonic()`과 같아야 한다.
 #[derive(Clone, Copy, Debug)]
@@ -31,8 +31,12 @@ pub struct FilePaths {
     pub params: Params,
     /// 살아 있는 상태 파일이 놓이는 메모리 폴더
     pub memory: PathBuf,
+    /// 재부팅하면 사라지는 설정 저장소
+    pub memory_params: Params,
     /// eGPU 모델을 받아 두는 폴더
     pub models: PathBuf,
+    /// B1/S3 장치를 등록했으면 있는 파일
+    pub enrolled_bridge: PathBuf,
 }
 
 impl FilePaths {
@@ -43,7 +47,13 @@ impl FilePaths {
             None if on_device() => PathBuf::from("/data/media/0/carrot/models"),
             None => PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".comma/models"),
         };
-        Self { params: Params::open(), memory: PathBuf::from("/dev/shm"), models }
+        Self {
+            params: Params::open(),
+            memory: PathBuf::from("/dev/shm"),
+            memory_params: Params::within(Path::new("/dev/shm/params")),
+            models,
+            enrolled_bridge: PathBuf::from("/data/carrot/b1-monitor.json"),
+        }
     }
 }
 
@@ -58,7 +68,7 @@ pub struct FileReader {
 struct Shared {
     latest: Mutex<FileValues>,
     version: AtomicU64,
-    stop: AtomicBool,
+    mailbox: Mailbox,
 }
 
 impl FileReader {
@@ -67,11 +77,19 @@ impl FileReader {
         let writer = Arc::clone(&shared);
         let thread = thread::Builder::new().name("onroad-files".into()).spawn(move || {
             let mut sweep = Sweep::new(paths);
-            while !writer.stop.load(Ordering::Relaxed) {
-                if sweep.run(now()) {
-                    writer.publish(&sweep.values);
+            let mut due = Instant::now();
+            loop {
+                match writer.mailbox.next(due) {
+                    // 답을 못 쓰면 안내를 띄운 쪽이 재부팅을 그만둔다.
+                    Next::Write(reply) => drop(feedback::write(&sweep.paths.memory_params, &reply)),
+                    Next::Closed => break,
+                    Next::Due => {
+                        if sweep.run(now()) {
+                            writer.publish(&sweep.values);
+                        }
+                        due = Instant::now() + TICK;
+                    }
                 }
-                thread::sleep(TICK);
             }
         })?;
         Ok(Self { shared, taken: 0, thread: Some(thread) })
@@ -88,6 +106,11 @@ impl FileReader {
             self.taken = version;
         }
     }
+
+    /// 충격 안내에 답한다. 파일은 이 스레드가 곧바로 쓰고, 부른 쪽은 기다리지 않는다.
+    pub fn reply(&self, feedback: ImpactFeedback) {
+        self.shared.mailbox.post(feedback);
+    }
 }
 
 impl Shared {
@@ -99,7 +122,7 @@ impl Shared {
 
 impl Drop for FileReader {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.mailbox.close();
         if let Some(thread) = self.thread.take() {
             // 스레드가 죽었어도 화면은 마지막 값으로 끝까지 간다.
             let _ = thread.join();
@@ -146,6 +169,7 @@ impl Sweep {
         }
         // 파일이 그대로여도 유효 시간이 지나면 바로 지운다.
         self.values.indicator = indicator::parse(&self.indicator, at);
+        self.values.impact = shell::impact(&self.paths.memory_params, &self.paths.params);
         self.read_signal(at);
         first || self.values != before
     }
@@ -154,6 +178,10 @@ impl Sweep {
         let params = &self.paths.params;
         self.values.settings = settings::read(params);
         self.values.always_on_monitor = params.flag("AlwaysOnDM");
+        self.values.record_audio = params.flag("RecordAudio");
+        self.values.hide_road = shell::hide_road(params);
+        let bridge = self.paths.memory.join("carrot-b1-link.json");
+        self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &bridge, at);
         self.values.saved_max_lateral_accel = settings::saved_max_lateral_accel(params);
         self.values.signal_light.wanted = settings::signal_assist(params);
         let status = |path: PathBuf| read_json(&path, STATUS_MAX_BYTES).unwrap_or_default();
@@ -179,43 +207,16 @@ impl Sweep {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use capnp::message::Builder;
     use capnp::serialize::write_message_to_words;
-    use model::ComputeState;
+    use model::{ComputeState, ImpactReply, ImpactToken};
 
+    use super::super::testing::Folder;
     use super::*;
     use crate::car_capnp::car_params;
 
     const NOW: Now =
         Now { monotonic_s: 50.0, local: Clock { hour: 9, minute: 5, month: 1, day: 2, weekday: 3 } };
-
-    /// 시험마다 따로 쓰고 지우는 폴더.
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Self {
-            let dir = env::temp_dir().join(format!("onroad-files-{name}-{}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn write(&self, name: &str, value: impl AsRef<[u8]>) {
-            fs::write(self.0.join(name), value).unwrap();
-        }
-
-        fn paths(&self) -> FilePaths {
-            let dir = self.0.clone();
-            FilePaths { params: Params::at(&dir), memory: dir.clone(), models: dir }
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn missing_files_mean_defaults() {
@@ -224,6 +225,7 @@ mod tests {
         assert!(sweep.run(NOW));
         assert_eq!((sweep.values.settings.show_tpms, sweep.values.settings.show_debug_ui), (1, false));
         assert_eq!((&sweep.values.compute, &sweep.values.indicator), (&None, &None));
+        assert!(sweep.values.settings.metric);
         assert!(!sweep.run(NOW), "바뀐 것이 없으면 알리지 않는다");
     }
 
@@ -233,7 +235,9 @@ mod tests {
         let mut car = Builder::new_default();
         car.init_root::<car_params::Builder>().set_max_lateral_accel(2.5);
         folder.write("CarParamsPersistent", write_message_to_words(&car));
-        for (key, value) in [("ShowRadarInfo", "3"), ("ShareData", "1"), ("AlwaysOnDM", "1")] {
+        for (key, value) in
+            [("ShowRadarInfo", "3"), ("ShareData", "1"), ("AlwaysOnDM", "1"), ("IsMetric", "0")]
+        {
             folder.write(key, value);
         }
         for (key, value) in [("ObdBleAddress", "x"), ("UsbGpuPresent", "1"), ("UsbGpuLoading", "1")] {
@@ -243,6 +247,7 @@ mod tests {
         sweep.run(NOW);
         let values = &sweep.values;
         assert_eq!((values.settings.show_radar_info, values.saved_max_lateral_accel), (3, Some(2.5)));
+        assert!(!values.settings.metric);
         assert!(values.settings.share_data && values.settings.obd_paired && values.always_on_monitor);
         assert_eq!(values.compute.as_ref().unwrap().state, ComputeState::Loading);
     }
@@ -263,5 +268,18 @@ mod tests {
         assert_eq!(inputs.files.settings.show_tpms, 2);
         assert_eq!(inputs.files.clock.hour, 9);
         assert!(inputs.recording, "파일에서 오지 않는 값은 건드리지 않는다");
+    }
+
+    #[test]
+    fn an_answer_is_written_even_when_the_screen_closes() {
+        let folder = Folder::new("answer");
+        let paths = FilePaths { memory_params: Params::at(folder.0.join("d")), ..folder.paths() };
+        std::fs::create_dir(folder.0.join("d")).unwrap();
+        let memory = paths.memory_params.clone();
+        let reader = FileReader::spawn(paths, || NOW).unwrap();
+        let token = ImpactToken::from("5").unwrap();
+        reader.reply(ImpactFeedback { token, reply: ImpactReply::Cancel });
+        drop(reader);
+        assert_eq!(memory.read("ImpactDashcamFeedback").unwrap(), br#"{"cancel":true,"token":"5"}"#);
     }
 }

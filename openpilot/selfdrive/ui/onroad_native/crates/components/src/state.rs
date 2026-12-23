@@ -48,8 +48,11 @@ impl DriveState {
     }
 }
 
-/// 조향만 본 상태.
+/// 조향만 본 상태. 차 소식이 끊기면 켜져 있다고 하지 않는다.
 pub fn steer_state(now: &UiSnapshot) -> DriveState {
+    if now.car.lost {
+        return DriveState::Off;
+    }
     match (now.car.steering_pressed, now.drive.lat_active) {
         (true, _) => DriveState::Override,
         (false, true) => DriveState::Engaged,
@@ -59,6 +62,9 @@ pub fn steer_state(now: &UiSnapshot) -> DriveState {
 
 /// 가감속만 본 상태.
 pub fn cruise_state(now: &UiSnapshot) -> DriveState {
+    if now.car.lost {
+        return DriveState::Off;
+    }
     match now.drive.state {
         ControlState::Override => DriveState::Override,
         ControlState::Engaged => DriveState::Engaged,
@@ -123,9 +129,11 @@ pub struct TrafficSignal {
 
 impl TrafficSignal {
     pub fn of(navigation: &Navigation) -> Option<Self> {
-        let signal = match navigation.signal {
-            Signal::None => navigation.carrot_signal,
-            seen => seen,
+        // 둘이 엇갈리면 빨강을 믿는다. 기존 UI 와 같다.
+        let signal = match (navigation.signal, navigation.carrot_signal) {
+            (Signal::Red, _) | (_, Signal::Red) => Signal::Red,
+            (Signal::None, other) => other,
+            (seen, _) => seen,
         };
         let out = Self { signal, paused: navigation.signal_paused, assist: navigation.signal_assist };
         (out.paused || out.signal != Signal::None || out.assist.is_some()).then_some(out)

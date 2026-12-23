@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! replay run   <기록 폴더>... [--out 폴더] [--every 초] [--device c3|c4] [--cpu] [--compare]
-//! replay cases <케이스 폴더> [--only 이름]... [--out 폴더] [--cpu] [--compare]
+//! replay cases <케이스 폴더> [--only 이름]... [--tap x,y] [--out 폴더] [--cpu] [--compare]
 //! ```
 
 #![forbid(unsafe_code)]
@@ -11,15 +11,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use components::{Layer, Layers};
+use components::{Eye, Layer, Layers};
 use model::Device;
 use platform::egl::Offscreen;
 use raster::cpu::Canvas;
 use replay::studio::{Difference, Library, Studio, save_png};
 use replay::{CameraFrame, Case, Recording, Result, Video};
+use scene::Point;
 
 const USAGE: &str = "replay run <기록 폴더>... [--out 폴더] [--every 초] [--device c3|c4] [--cpu] [--compare]
-replay cases <케이스 폴더> [--only 이름]... [--out 폴더] [--cpu] [--compare]";
+replay cases <케이스 폴더> [--only 이름]... [--tap x,y] [--out 폴더] [--cpu] [--compare]";
 
 struct Options {
     folders: Vec<PathBuf>,
@@ -27,6 +28,8 @@ struct Options {
     every: f64,
     device: Device,
     only: Vec<String>,
+    /// 마지막 장면 앞에서 눌렀다 뗄 자리(화면 px)
+    tap: Option<Point>,
     /// CPU 로 그린 것을 저장한다
     cpu: bool,
     /// GPU 와 CPU 결과를 견준다
@@ -41,6 +44,7 @@ impl Options {
             every: 5.0,
             device: Device::C3,
             only: Vec::new(),
+            tap: None,
             cpu: false,
             compare: false,
         };
@@ -50,6 +54,11 @@ impl Options {
                 "--out" => out.out = Some(value()?.into()),
                 "--every" => out.every = value()?.parse()?,
                 "--only" => out.only.push(value()?),
+                "--tap" => {
+                    let text = value()?;
+                    let (x, y) = text.split_once(',').ok_or("--tap 은 x,y 로 적습니다")?;
+                    out.tap = Some(Point::new(x.parse()?, y.parse()?));
+                }
                 "--device" => {
                     out.device = match value()?.as_str() {
                         "c3" => Device::C3,
@@ -125,6 +134,9 @@ fn paint(
             studio.paint_cpu(camera, &mut other);
         }
     }
+    if studio.missing() > 0 {
+        return Err(format!("글자 판이 모자라 {}개가 빠졌습니다", studio.missing()).into());
+    }
     Ok(compare.then(|| Difference::between(canvas, &other)))
 }
 
@@ -177,8 +189,10 @@ fn run_one(
         if let Some(scene) = video.as_mut().and_then(Iterator::next) {
             camera = Some(scene?);
         }
+        // 기록의 영상은 도로 카메라 하나뿐이라 광각을 쓸 장면도 이 카메라에 맞춘다.
+        let eye = Eye::Road;
         let started = Instant::now();
-        studio.compose(&frame.snapshot, frame.time, camera.is_some(), Layers::default());
+        studio.compose(&frame.snapshot, frame.time, camera.as_ref().map(|_| eye), Layers::default());
         composing += started.elapsed();
         let sampled = frame.time >= next;
         let started = Instant::now();
@@ -230,7 +244,15 @@ fn cases(options: &Options, library: &Library, context: Option<&Rc<Offscreen>>) 
             let layers = layers(&case)?;
             let mut studio = Studio::new(library, context, case.device, &case.locale)?;
             for frame in &case.frames {
-                studio.compose(&frame.snapshot, frame.time, case.camera.is_some(), layers);
+                let eye = Eye::wanted(&frame.snapshot, case.device, Eye::Road);
+                studio.compose(&frame.snapshot, frame.time, case.camera.as_ref().map(|_| eye), layers);
+            }
+            if let (Some(at), Some(frame)) = (options.tap, case.frames.last()) {
+                if let Some(action) = studio.tap(&frame.snapshot, at) {
+                    println!("{name}: {action:?}");
+                }
+                let eye = Eye::wanted(&frame.snapshot, case.device, Eye::Road);
+                studio.compose(&frame.snapshot, frame.time, case.camera.as_ref().map(|_| eye), layers);
             }
             let mut canvas = Canvas::default();
             let difference = paint(options, &mut studio, case.camera.as_ref(), &mut canvas, options.compare)?;

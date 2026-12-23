@@ -32,10 +32,24 @@ pub(crate) fn update(out: &mut Navigation, frame: &Frame) {
     };
     out.curve_speed_kph = (man.curve_kph > 0.0 && man.curve_kph < CURVE_NA).then_some(man.curve_kph);
     out.curve_is_ramp = man.curve_is_ramp;
-    set_text(&mut out.road_name, &man.road_name);
+    set_text(&mut out.road_name, road_name(man));
     junction(&mut out.junction, man);
     turn(&mut out.turn, man);
     speed_override(&mut out.speed_override, frame, external);
+}
+
+/// 길 이름만. `carrot_serv.py`는 이름 뒤에 개발용 글(`60,turn,left`, `route=54.3`)을 붙여 보낸다.
+fn road_name(man: &CarrotMan) -> &str {
+    let is_debug = |word: &str| {
+        let limit = word.split_once(',').is_some_and(|(limit, rest)| {
+            !limit.is_empty() && limit.bytes().all(|b| b.is_ascii_digit()) && rest.contains(',')
+        });
+        limit || word.starts_with("route=")
+    };
+    let name = man.road_name.trim();
+    let debug = name.split_whitespace().find(|word| is_debug(word));
+    // `word`는 `name`의 일부라 자리를 바로 셈할 수 있다.
+    debug.map_or(name, |word| name[..word.as_ptr() as usize - name.as_ptr() as usize].trim_end())
 }
 
 /// `carrot/deceleration_source.py` `external_navigation_connected`
@@ -87,7 +101,7 @@ fn turn(out: &mut Option<TurnGuide>, man: &CarrotMan) {
     guide.goal_seconds = man.goal_seconds as f32;
     set_text(&mut guide.atc, &man.atc);
     set_text(&mut guide.camera_text, &man.camera_text);
-    set_text(&mut guide.road_name, &man.road_name);
+    set_text(&mut guide.road_name, road_name(man));
     set_text(&mut guide.main_text, &man.main_text);
 }
 

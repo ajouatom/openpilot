@@ -9,6 +9,7 @@ mod guide;
 mod hazard;
 mod road;
 mod session;
+mod shell;
 mod speed_source;
 
 pub(crate) use driver::DriverCameraWatch;
@@ -46,7 +47,8 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
         car::drive(&mut out.drive, frame);
     }
     alert::update(&mut out.drive.alert, frame);
-    if frame.changed(&[S::CarState, S::ControlsState, S::LongitudinalPlan, S::SelfdriveState]) {
+    if frame.changed(&[S::CarState, S::CarControl, S::ControlsState, S::LongitudinalPlan, S::SelfdriveState])
+    {
         car::update(&mut out.car, frame);
     }
     if frame.changed(&[S::CarOutput, S::ControlsState, S::LiveParameters, S::ModelV2]) {
@@ -55,6 +57,9 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     if frame.changed(&[S::ModelV2, S::LiveCalibration, S::LateralPlan, S::ControlsState, S::CarState]) {
         road::geometry(&mut out.road, frame);
         road::calibration(&mut out.road.calibration, frame);
+    }
+    if frame.changed(&[S::CarState, S::ModelV2, S::RadarState]) {
+        out.car.lane_change_assist = hazard::lane_change_assist(frame);
     }
     if frame.changed(&[S::RadarState]) {
         (out.road.lead, out.road.second_lead) = road::leads(frame);
@@ -71,4 +76,5 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     out.plan = car::plan(frame);
     out.monitor.state = driver::monitor(frame, watch);
     device::update(out, frame);
+    shell::update(&mut out.shell, frame);
 }

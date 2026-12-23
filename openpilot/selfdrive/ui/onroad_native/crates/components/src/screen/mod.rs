@@ -3,14 +3,20 @@
 mod c3;
 mod c4;
 mod road;
+mod touch;
 
-use model::{Device, UiSnapshot};
-use scene::{Fonts, Scene};
+use model::{Device, ImpactFeedback, UiSnapshot};
+use scene::{Fonts, Painter, Point, Rect, Scene, Transform};
 
 use crate::ambient::AmbientFollower;
-use crate::layout::SpeedMemory;
-use crate::tokens::{color, layout};
+use crate::layout::{CarrotCorner, SpeedMemory};
+use crate::road::Eye;
+use crate::shell::impact::Impact;
+use crate::shell::{Language, bridge_badge, sidebar};
+use crate::tokens::{carrot_mark, color, layout};
 use crate::{Layers, Ui, Words};
+pub use touch::{Action, Press};
+use touch::{Mark, Touch};
 
 /// 화면 크기(px).
 pub const fn size(device: Device) -> (f32, f32) {
@@ -26,9 +32,16 @@ pub struct Frame<'a> {
     pub snapshot: &'a UiSnapshot,
     /// 초. 늘 앞으로 간다. 되감으면 움직임을 새로 시작한다
     pub time: f64,
-    /// 카메라 영상이 준비되었는지
-    pub has_video: bool,
+    /// 준비된 영상의 카메라. 카메라를 바꾸는 사이에는 바라는 카메라와 다를 수 있다
+    pub video: Option<Eye>,
     pub layers: Layers,
+}
+
+impl Frame<'_> {
+    /// 도로 좌표를 맞출 카메라.
+    fn eye(&self, device: Device) -> Eye {
+        self.video.unwrap_or_else(|| Eye::wanted(self.snapshot, device, Eye::Road))
+    }
 }
 
 enum Parts {
@@ -43,6 +56,11 @@ pub struct Screen {
     ambient: AmbientFollower,
     speed: SpeedMemory,
     parts: Parts,
+    language: Language,
+    touch: Touch,
+    impact: Impact,
+    /// 마지막으로 그린 당근 자리
+    mark: Option<Mark>,
 }
 
 impl Screen {
@@ -57,6 +75,10 @@ impl Screen {
             ambient: AmbientFollower::default(),
             speed: SpeedMemory::default(),
             parts,
+            language: Language::from_code(language),
+            touch: Touch::default(),
+            impact: Impact::default(),
+            mark: None,
         }
     }
 
@@ -69,11 +91,51 @@ impl Screen {
         let (width, height) = size(self.device);
         scene.begin(width, height, color::CANVAS);
         let ambient = self.ambient.follow(frame.snapshot.light, frame.time);
-        let ui = Ui::new(frame.snapshot, self.device, frame.time, ambient, self.words, fonts);
+        let open = self.touch.sidebar_open;
+        let ui = Ui::new(frame.snapshot, self.device, frame.time, ambient, self.words, fonts)
+            .beside_sidebar(open)
+            .speaking(self.language);
+        let road = Rect::new(width - ui.whole_width(), 0.0, ui.whole_width(), height);
+        scene.base = Transform { dx: road.x, ..Transform::default() };
         match &mut self.parts {
             Parts::C3(parts) => parts.draw(&ui, &frame, &mut self.speed, scene),
             Parts::C4(parts) => parts.draw(&ui, &frame, &mut self.speed, scene),
         }
+        scene.base = Transform::default();
+        self.mark = ui.is_c3().then(|| {
+            let corner = CarrotCorner::new(&ui);
+            Mark { center: Point::new(road.x + corner.x, corner.y), radius: carrot_mark::C3.size / 2.0 }
+        });
+        if frame.layers.picked {
+            return;
+        }
+        let p = &mut Painter::new(scene);
+        if frame.snapshot.drive.started {
+            bridge_badge::draw(&ui, road, p);
+        }
+        if open {
+            sidebar::draw(&ui, self.language, self.touch.pressed(), p);
+        }
+        self.impact.draw(&ui, self.language, p);
+    }
+
+    /// 마지막으로 만든 화면이 정말 나간 뒤에 부른다. `time`은 `CLOCK_MONOTONIC` 초다.
+    pub fn presented(&mut self, time: f64) -> Option<ImpactFeedback> {
+        self.impact.presented(time)
+    }
+
+    /// 손가락 하나가 닿거나 움직이거나 떨어졌다. `at`은 화면 px 이다.
+    pub fn touch(&mut self, now: &UiSnapshot, press: Press, at: Point) -> Option<Action> {
+        if let Some(feedback) = self.impact.touch(now) {
+            self.touch.forget();
+            return Some(Action::Impact(feedback));
+        }
+        self.touch.follow(now, self.device, self.mark, press, at)
+    }
+
+    /// 화면을 놓을 때. 다시 쥐기 전에 뗀 손가락은 알 수 없다.
+    pub fn forget_touch(&mut self) {
+        self.touch.forget();
     }
 }
 
@@ -90,8 +152,7 @@ mod tests {
                 let mut snapshot = UiSnapshot::default();
                 snapshot.drive.started = started;
                 let mut scene = Scene::default();
-                let frame =
-                    Frame { snapshot: &snapshot, time: 1.0, has_video: false, layers: Layers::default() };
+                let frame = Frame { snapshot: &snapshot, time: 1.0, video: None, layers: Layers::default() };
                 Screen::new(device, "ko").compose(frame, &fonts, &mut scene);
                 assert_eq!((scene.width, scene.height), size(device));
             }

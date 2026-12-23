@@ -95,7 +95,8 @@ fn under(quad: &Instance, sprites: &Sheet<[u8; 2]>, local: [f32; 2]) -> f32 {
 }
 
 fn picture(quad: &Instance, pictures: &Sheet<[u8; 4]>, local: [f32; 2], turned: bool) -> Option<[f32; 4]> {
-    let [x, y, w, h] = quad.source;
+    let [x, y, source_w, source_h] = quad.source;
+    let [_, _, w, h] = quad.rect;
     if local[0] < 0.0 || local[1] < 0.0 || local[0] >= w || local[1] >= h {
         return None;
     }
@@ -110,8 +111,8 @@ fn picture(quad: &Instance, pictures: &Sheet<[u8; 4]>, local: [f32; 2], turned: 
         let first = v as usize;
         (start as usize + first, start as usize + (first + 1).min(size as usize - 1), v.fract())
     };
-    let (x0, x1, kx) = split(local[0], w, x);
-    let (y0, y1, ky) = split(local[1], h, y);
+    let (x0, x1, kx) = split(local[0] * source_w / w, source_w, x);
+    let (y0, y1, ky) = split(local[1] * source_h / h, source_h, y);
     let corners = [read(x0, y0), read(x1, y0), read(x0, y1), read(x1, y1)];
     Some([0, 1, 2, 3].map(|c| {
         let top = corners[0][c] * (1.0 - kx) + corners[1][c] * kx;

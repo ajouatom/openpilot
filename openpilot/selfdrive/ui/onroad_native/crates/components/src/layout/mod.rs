@@ -1,16 +1,20 @@
 //! 여러 컴포넌트가 함께 쓰는 자리. 한 화면에 한 번만 셈한다.
 
 mod carrot_corner;
+mod compact_top;
 mod guide_block;
 mod lane_dock;
+mod row;
 mod speed_block;
 mod top_text;
 
 use scene::Rgba;
 
 pub use carrot_corner::CarrotCorner;
-pub use guide_block::{Eta, GuideBlock, TurnBlock};
+pub use compact_top::{CompactBadge, CompactLine, CompactTop};
+pub use guide_block::{Eta, GuideBlock, TurnBlock, atc_status};
 pub use lane_dock::LaneDock;
+pub use row::{Row, row};
 pub use speed_block::{GapPlace, MonitorPlace, SpeedBlock, SpeedMemory};
 pub use top_text::{indicator_y, top_text_end};
 

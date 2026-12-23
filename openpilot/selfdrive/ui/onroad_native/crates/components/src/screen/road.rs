@@ -41,7 +41,7 @@ impl Parts {
     ) {
         if frame.layers.has(Layer::Camera) {
             let area = Rect::new(0.0, 0.0, ui.width(), ui.height());
-            road::camera::draw(ui, projection, area, frame.has_video, &mut p.transformed(zoomed(ui)));
+            road::camera::draw(ui, projection, area, frame.video.is_some(), &mut p.transformed(zoomed(ui)));
         }
         if frame.layers.has(Layer::Scrim) {
             road::scrim::draw(ui, p);
@@ -64,7 +64,7 @@ impl Parts {
             road: &now.road,
             layout,
             projection,
-            view: road::view(ui.device),
+            view: road::view(ui),
             lane_mode: driving && now.road.lane_mode,
             driving: self.driving.follow(ui, driving),
             yielding: now.drive.alert.is_some() && (!ui.is_c3() || is_full_alert(now)),
@@ -72,6 +72,7 @@ impl Parts {
             lead: None,
             lead_text: None,
             drift: None,
+            cone: None,
             taken: Taken::default(),
         };
         road_scene.lead = self.lead.place(ui, &road_scene);
@@ -149,7 +150,7 @@ fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
         return;
     }
     if now.drive.alert.is_some() || now.navigation.indicator.is_some() {
-        scene.taken.add(Rect::new(180.0, 170.0, 1740.0, top_text_end(ui) - 170.0));
+        scene.taken.add(Rect::new(180.0, 170.0, ui.width() - 420.0, top_text_end(ui) - 170.0));
     }
     if now.navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0 || !turn.main_text.is_empty())
     {
