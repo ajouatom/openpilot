@@ -99,17 +99,17 @@ impl Parts {
         if has(Layer::SideLight) {
             self.side_light.draw(ui, p);
         }
-        self.draw_status(ui, frame, p);
+        self.draw_status(ui, frame, &layout, p);
         self.draw_guides(ui, frame, &layout, p);
         if has(Layer::Alert) {
             self.alert.draw_wide(ui, p);
         }
         if has(Layer::AutoSignal) {
-            self.auto_signal.draw(ui, p);
+            self.auto_signal.draw(ui, &layout, p);
         }
     }
 
-    fn draw_status(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, p: &mut Painter<'_>) {
+    fn draw_status(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
         let has = |layer| frame.layers.has(layer);
         if has(Layer::Clock) {
             status::clock::draw(ui, p);
@@ -121,13 +121,13 @@ impl Parts {
             status::tire_pressure::draw(ui, p);
         }
         if has(Layer::DeviceStatus) {
-            self.device_status.draw(ui, p);
+            self.device_status.draw(ui, layout, p);
         }
         if has(Layer::LinkStatus) {
-            self.link_status.draw(ui, p);
+            self.link_status.draw(ui, layout, p);
         }
         if has(Layer::ComputeBadge) {
-            self.compute_badge.draw(ui, p);
+            self.compute_badge.draw(ui, layout, p);
         }
     }
 

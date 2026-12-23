@@ -5,7 +5,7 @@ use core::f32::consts::{FRAC_PI_2, PI};
 use model::ComputeState;
 use scene::{Cap, Painter, Point, Rgba};
 
-use crate::layout::{AlertBlock, CarrotCorner, CompactTop, Row, row};
+use crate::layout::{AlertBlock, CarrotCorner, CompactTop, Layout, Row, row};
 use crate::tokens::font::weight;
 use crate::tokens::{auto_signal, compute_badge, layout, outline};
 use crate::{FittedLines, Look, Stay, Ui};
@@ -41,9 +41,9 @@ pub struct ComputeBadge {
 }
 
 impl ComputeBadge {
-    pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
-        if !ui.is_c3() {
-            draw_compact(ui, p);
+    pub fn draw(&mut self, ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
+        if let Some(top) = &layout.compact_top {
+            draw_compact(ui, top, p);
         } else if let Some((badge, shown)) = self.shown.follow(ui, resolve(ui)) {
             draw_wide(ui, badge, &mut p.faded(shown.presence()));
         }
@@ -78,8 +78,7 @@ fn draw_wide(ui: &Ui<'_>, badge: &Badge, p: &mut Painter<'_>) {
     draw_dot(ui, badge, dot, p);
 }
 
-fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
-    let top = CompactTop::new(ui);
+fn draw_compact(ui: &Ui<'_>, top: &CompactTop, p: &mut Painter<'_>) {
     let Some(place) = &top.badge else { return };
     let look = Look::text(compute_badge::C4.size, place.badge.color).within(place.width);
     draw_lines(ui, place.lines(ui), top.start + compute_badge::c4::TEXT_X, look, p);
@@ -132,6 +131,7 @@ fn center_text_half(ui: &Ui<'_>) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::SpeedMemory;
     use crate::ui::testing::{fonts, ui};
     use model::{Alert, AlertSize, Compute, Device, UiSnapshot};
     use scene::Scene;
@@ -165,7 +165,8 @@ mod tests {
             now.drive.alert = Some(Alert { text1: text.into(), size: AlertSize::Mid, ..Alert::default() });
             let mut scene = Scene::default();
             let ui = ui(&now, Device::C3, 0.0, &fonts);
-            ComputeBadge::default().draw(&ui, &mut Painter::new(&mut scene));
+            let layout = Layout::new(&ui, &mut SpeedMemory::default());
+            ComputeBadge::default().draw(&ui, &layout, &mut Painter::new(&mut scene));
             scene.items.len()
         };
         assert!(count("") > 0);

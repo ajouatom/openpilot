@@ -14,9 +14,16 @@ pub struct Vertex {
 }
 
 impl Vertex {
+    #[inline]
     pub fn new(at: Point, color: Rgba, coverage: f32) -> Self {
-        let color = color.premultiplied().map(|v| ((v * coverage).clamp(0.0, 1.0) * 65535.0 + 0.5) as u16);
+        // 범위를 벗어난 값은 `as`가 0 과 65535 에 맞춘다.
+        let color = color.premultiplied().map(|v| (v * coverage * 65535.0 + 0.5) as u16);
         Self { x: at.x, y: at.y, color }
+    }
+
+    /// 보이지 않는 꼭짓점. 부드러운 가장자리의 바깥쪽 끝이다.
+    pub fn clear(at: Point) -> Self {
+        Self { x: at.x, y: at.y, color: [0; 4] }
     }
 }
 

@@ -132,10 +132,23 @@ impl<'a> Painter<'a> {
     /// 줄마다, 폭 안 자리마다 색이 다른 띠. 색을 묻는 자리는 옮기기 전 좌표다.
     pub fn ribbon(&mut self, ribbon: Ribbon<'_>, color: impl Fn(At) -> Rgba) {
         let first = self.scene.indices.len() as u32;
-        if !self.scene.mesh_ribbon(ribbon, self.to, self.alpha, color) {
+        self.scene.mesh_ribbon(ribbon, self.to, self.alpha, color);
+        self.push_mesh(first);
+    }
+
+    /// 폭 안에서 색이 바뀌지 않는 띠. 색을 줄마다 한 번만 묻는다.
+    pub fn even_ribbon(&mut self, ribbon: Ribbon<'_>, color: impl Fn(usize) -> Rgba) {
+        let first = self.scene.indices.len() as u32;
+        self.scene.mesh_even_ribbon(ribbon, self.to, self.alpha, color);
+        self.push_mesh(first);
+    }
+
+    /// `first`부터 새로 담긴 삼각형을 그린다.
+    fn push_mesh(&mut self, first: u32) {
+        let end = self.scene.indices.len() as u32;
+        if end == first {
             return;
         }
-        let end = self.scene.indices.len() as u32;
         // 이어서 그린 띠는 한 덩어리로 묶어 그리기 호출을 줄인다.
         if let Some(Item::Mesh(last)) = self.scene.items.last_mut()
             && last.indices.end == first
@@ -160,8 +173,7 @@ impl<'a> Painter<'a> {
             true => ribbon.closed(),
             false => ribbon,
         };
-        let middle = |row: usize| rows[row][0].mix(rows[row][1], 0.5);
-        self.ribbon(ribbon, |at| color(middle(at.row)));
+        self.even_ribbon(ribbon, |row| color(rows[row][0].mix(rows[row][1], 0.5)));
     }
 
     /// 색이 한 방향으로 흐르는 네모. `stops`는 자리(0 ~ 1)와 색이다.
@@ -180,7 +192,7 @@ impl<'a> Painter<'a> {
                 }
             })
             .collect();
-        self.ribbon(Ribbon::new(&rows).sides(false, false).ends(false, false), |at| stops[at.row].1);
+        self.even_ribbon(Ribbon::new(&rows).sides(false, false).ends(false, false), |row| stops[row].1);
     }
 
     // 글자와 그림

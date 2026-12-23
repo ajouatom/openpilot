@@ -5,7 +5,7 @@ use model::Point3;
 use scene::{At, Painter, Point, Ribbon, StrokeStyle};
 
 use super::RoadScene;
-use super::band::{Fade, joined};
+use super::band::{Fade, MAX_ROWS, joined};
 use crate::tokens::motion;
 use crate::tokens::road_edge::{self, Tokens};
 use crate::{Ui, far_end, lerp};
@@ -75,17 +75,20 @@ fn draw_edge(
     let far = far_end(line).clamp(10.0, 95.0);
     let points = || line.iter().take_while(|p| p.x <= far).filter(|p| p.x >= 0.0);
     let shifted = |p: &Point3, by: f32| scene.projection.visible(p.x, p.y + outward * by, p.z);
-    let base = || points().filter_map(|p| shifted(p, 0.0));
-    let (Some(near), Some(end)) = (base().next(), base().last()) else { return };
-    let fade = Fade { near: near.y, far: end.y, stops: ALONG };
+    let haze: ArrayVec<_, MAX_ROWS> =
+        points().map(|p| [shifted(p, 0.0), shifted(p, t.reach)]).take(MAX_ROWS).collect();
+    let mut base = haze.iter().filter_map(|[at, _]| *at);
+    let Some(near) = base.next() else { return };
+    let fade = Fade { near: near.y, far: base.next_back().unwrap_or(near).y, stops: ALONG };
     let between =
         |[from, to]: [f32; 2]| fade.split(&joined(points().map(|p| [shifted(p, from), shifted(p, to)])));
 
-    draw_haze(&between([0.0, t.reach]), &fade, strength, t, p);
+    draw_haze(&fade.split(&joined(haze)), &fade, strength, t, p);
     for (sides, color, alpha) in [(UNDER, t.under, t.under_alpha), (CORE, t.color, t.core_alpha)] {
         p.ribbon(Ribbon::new(&between(sides)), |at| color.alpha(alpha * strength * fade.at(at.point.y)));
     }
-    let rim: ArrayVec<Point, 48> = between([RIM; 2]).iter().map(|row| row[0]).collect();
+    let rim = fade.split(&joined(points().map(|p| [shifted(p, RIM); 2])));
+    let rim: ArrayVec<Point, MAX_ROWS> = rim.iter().map(|row| row[0]).collect();
     p.stroke(&rim, StrokeStyle::round(t.rim), |at| t.color.alpha(t.rim_alpha * strength * fade.at(at.y)));
 }
 
@@ -97,12 +100,12 @@ fn draw_haze(
     t: &Tokens,
     p: &mut Painter<'_>,
 ) {
-    let columns: [f32; COLUMNS] = core::array::from_fn(|i| (i as f32 / (COLUMNS - 1) as f32).powf(SPREAD));
     let layers = t.steps as f32;
-    p.ribbon(Ribbon::new(rows).columns(&columns), |At { u, point, .. }| {
-        let covering = (layers * (1.0 - u.powf(1.0 / SPREAD)) + 0.5).clamp(1.0, layers);
+    let columns: [f32; COLUMNS] = core::array::from_fn(|i| (i as f32 / (COLUMNS - 1) as f32).powf(SPREAD));
+    let covering = columns.map(|u| (layers * (1.0 - u.powf(1.0 / SPREAD)) + 0.5).clamp(1.0, layers));
+    p.ribbon(Ribbon::new(rows).columns(&columns), |At { column, point, .. }| {
         let layer = t.fade_alpha * strength * fade.at(point.y);
-        t.color.alpha(1.0 - (1.0 - layer).powf(covering))
+        t.color.alpha(1.0 - (1.0 - layer).powf(covering[column]))
     });
 }
 

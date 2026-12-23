@@ -63,6 +63,11 @@ impl<'a> Wall<'a> {
         ((-w..=w * 2.0).contains(&at.x) && (-h..=h * 2.0).contains(&at.y)).then_some(at)
     }
 
+    /// 가까운 곳부터 바닥과 그 위 `rise` 미터.
+    fn rows(&self, rise: f32) -> ArrayVec<[Option<Point>; 2], 48> {
+        self.distances().map(|d| [self.at(d, 0.0), self.at(d, rise)]).take(48).collect()
+    }
+
     /// 가까운 곳은 촘촘하게 끝까지.
     fn distances(&self) -> impl Iterator<Item = f32> {
         let mut next = Some(self.near);
@@ -118,14 +123,13 @@ impl Along {
 }
 
 /// 바닥에서 위로 사라지는 빛. 높이가 다른 겹들을 한 번에 셈한다.
-fn draw_veil(wall: &Wall<'_>, along: &Along, color: Rgba, shown: f32, t: &Tokens, p: &mut Painter<'_>) {
-    let columns: [f32; COLUMNS] = core::array::from_fn(|i| (i as f32 / (COLUMNS - 1) as f32).powf(SPREAD));
+fn draw_veil(rows: &[[Point; 2]], along: &Along, color: Rgba, shown: f32, t: &Tokens, p: &mut Painter<'_>) {
     let layers = t.steps as f32;
-    let rows = joined(wall.distances().map(|d| [wall.at(d, 0.0), wall.at(d, t.rise)]));
-    p.ribbon(Ribbon::new(&rows).columns(&columns), |At { u, point, .. }| {
-        let covering = (layers * (1.0 - u.powf(1.0 / SPREAD)) + 0.5).clamp(1.0, layers);
+    let columns: [f32; COLUMNS] = core::array::from_fn(|i| (i as f32 / (COLUMNS - 1) as f32).powf(SPREAD));
+    let covering = columns.map(|u| (layers * (1.0 - u.powf(1.0 / SPREAD)) + 0.5).clamp(1.0, layers));
+    p.ribbon(Ribbon::new(rows).columns(&columns), |At { column, point, .. }| {
         let layer = t.veil_alpha * shown * along.at(point);
-        color.alpha(1.0 - (1.0 - layer).powf(covering))
+        color.alpha(1.0 - (1.0 - layer).powf(covering[column]))
     });
 }
 
@@ -138,8 +142,9 @@ fn draw_side(wall: &Wall<'_>, color: Rgba, shown: Shown, t: &Tokens, p: &mut Pai
         |d: f32| (1.0 - ((d - wall.near) / reach).powf(2.2)) * ((front - d) / (0.45 * front)).clamp(0.0, 1.0);
     let Some(along) = Along::new(wall, strength) else { return };
     let presence = shown.presence();
-    draw_veil(wall, &along, color, presence, t, p);
-    let ground: ArrayVec<Point, 48> = wall.distances().filter_map(|d| wall.at(d, 0.0)).take(48).collect();
+    let rows = wall.rows(t.rise);
+    let ground: ArrayVec<Point, 48> = rows.iter().filter_map(|[at, _]| *at).collect();
+    draw_veil(&joined(rows), &along, color, presence, t, p);
     p.stroke(&ground, StrokeStyle::round(t.under_line), |_| t.under.alpha(t.under_alpha * grow * presence));
     p.stroke(&ground, StrokeStyle::round(t.line), |at| color.alpha(along.at(at) * presence));
 }

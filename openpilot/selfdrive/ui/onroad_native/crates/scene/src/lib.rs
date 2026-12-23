@@ -11,6 +11,7 @@ mod font;
 mod geometry;
 mod icon;
 mod item;
+mod mesher;
 mod painter;
 mod projection;
 mod ribbon;

@@ -4,7 +4,7 @@ use arrayvec::ArrayVec;
 use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
-use crate::layout::{Layout, SpeedMemory, indicator_y};
+use crate::layout::{Layout, SpeedMemory};
 use crate::state::is_full_alert;
 use crate::tokens::auto_signal;
 use crate::tokens::font::weight;
@@ -59,7 +59,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout, lead: Option<&on_road::lead_box::Lead
     if let Some(indicator) = navigation.indicator.as_ref().filter(|indicator| !indicator.text1.is_empty()) {
         let t = auto_signal::C4;
         let more = if indicator.text2.is_empty() { 0.0 } else { t.line_gap };
-        areas.push(centered(&indicator.text1, auto_signal::c4::X, indicator_y(ui), t.size, more));
+        areas.push(centered(&indicator.text1, auto_signal::c4::X, layout.top_text.indicator_y, t.size, more));
     }
     if let Some((text, _)) = on_road::phase_label::resolve(ui) {
         let x = on_road::phase_label::center_x(ui, lead);
@@ -121,13 +121,13 @@ impl Parts {
             status::clock::draw(ui, p);
         }
         if has(Layer::DeviceStatus) {
-            self.device_status.draw(ui, p);
+            self.device_status.draw(ui, &layout, p);
         }
         if has(Layer::ComputeBadge) {
-            self.compute_badge.draw(ui, p);
+            self.compute_badge.draw(ui, &layout, p);
         }
         if has(Layer::LinkStatus) {
-            self.link_status.draw(ui, p);
+            self.link_status.draw(ui, &layout, p);
         }
         // 좁은 화면이라 경고가 뜨면 나머지 글자가 자리를 내준다.
         match alert {
@@ -158,7 +158,7 @@ impl Parts {
             self.gap_bar.draw(ui, &layout.speed, p);
         }
         if has(Layer::AutoSignal) {
-            self.auto_signal.draw(ui, p);
+            self.auto_signal.draw(ui, layout, p);
         }
         if has(Layer::PhaseLabel) {
             on_road::phase_label::draw_on_screen(ui, self.lead.as_ref(), p);

@@ -64,12 +64,10 @@ fn draw_fill(
     let t = path::get(ui.device);
     let layers = t.edge_steps as f32;
     let reach = edge(0).min(0.5);
-    let columns: ArrayVec<f32, { SIDE * 2 + 2 }> = (0..=SIDE)
-        .map(|i| reach * i as f32 / SIDE as f32)
-        .chain((0..=SIDE).rev().map(|i| 1.0 - reach * i as f32 / SIDE as f32))
-        .collect();
+    let left = (0..=SIDE).map(|i| reach * i as f32 / SIDE as f32);
+    let columns: ArrayVec<f32, { SIDE * 2 + 2 }> = left.clone().chain(left.rev().map(|u| 1.0 - u)).collect();
     let height = (surface.bottom - surface.top).max(1.0);
-    p.ribbon(Ribbon::new(rows).columns(&columns).ends(false, true), |At { row, u, point }| {
+    p.ribbon(Ribbon::new(rows).columns(&columns).ends(false, true), |At { row, u, point, .. }| {
         let alpha = fill.alpha(((surface.bottom - point.y) / height).clamp(0.0, 1.0));
         let covered = |from_edge: f32| (layers * (1.0 - from_edge / edge(row)) + 0.5).clamp(0.0, layers);
         let clear = (1.0 - alpha * t.edge_alpha).powf(covered(u) + covered(1.0 - u));

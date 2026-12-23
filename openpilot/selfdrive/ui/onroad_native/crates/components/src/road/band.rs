@@ -7,7 +7,7 @@ use scene::{Point, RoadProjection};
 use crate::lerp;
 
 /// 도로 점 40개에 진하기가 꺾이는 줄을 더한 것.
-const MAX_ROWS: usize = 48;
+pub(crate) const MAX_ROWS: usize = 48;
 pub(crate) type Rows = ArrayVec<[Point; 2], MAX_ROWS>;
 
 /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠. 한쪽이라도 화면에서 너무 멀면 그 줄을 버린다.
@@ -63,17 +63,18 @@ impl<const N: usize> Fade<N> {
 
     /// 색은 줄 사이에서 고르게 이어지므로 진하기가 꺾이는 높이마다 줄을 더 넣는다.
     pub fn split(&self, rows: &[[Point; 2]]) -> Rows {
+        let bends = self.stops.map(|(at, _)| lerp(self.near, self.far, at));
         let mut out: Rows = rows.first().copied().into_iter().collect();
         for pair in rows.windows(2) {
             let [from, to] = [pair[0], pair[1]].map(|[a, b]| (a.y + b.y) / 2.0);
-            let mut bends: ArrayVec<f32, N> = self
-                .stops
+            let mut inside: ArrayVec<f32, N> = bends
                 .iter()
-                .map(|(at, _)| (lerp(self.near, self.far, *at) - from) / (to - from))
+                .filter(|y| (from.min(to)..=from.max(to)).contains(y))
+                .map(|y| (y - from) / (to - from))
                 .filter(|k| (0.01..0.99).contains(k))
                 .collect();
-            bends.sort_unstable_by(f32::total_cmp);
-            for k in bends {
+            inside.sort_unstable_by(f32::total_cmp);
+            for k in inside {
                 let _ = out.try_push([pair[0][0].mix(pair[1][0], k), pair[0][1].mix(pair[1][1], k)]);
             }
             let _ = out.try_push(pair[1]);

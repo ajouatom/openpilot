@@ -7,7 +7,7 @@ use model::UiSnapshot;
 use scene::Painter;
 
 use super::clock;
-use crate::layout::{CarrotCorner, CompactTop};
+use crate::layout::{CarrotCorner, CompactTop, Layout};
 use crate::tokens::device_status;
 use crate::tokens::font::weight;
 use crate::{Look, Ui, round};
@@ -81,11 +81,11 @@ fn decimal(value: f32, unit: &str) -> Value {
 pub struct DeviceStatus;
 
 impl DeviceStatus {
-    pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
+    pub fn draw(&mut self, ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
         if ui.is_c3() {
             draw_wide(ui, p);
         } else {
-            draw_compact(ui, p);
+            draw_compact(ui, layout, p);
         }
     }
 }
@@ -116,12 +116,11 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
 }
 
 /// C4 첫 줄의 CPU 와 SR.
-fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
-    if !ui.now.settings.show_debug_ui {
+fn draw_compact(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
+    let Some(CompactTop { start, .. }) = layout.compact_top.filter(|_| ui.now.settings.show_debug_ui) else {
         return;
-    }
+    };
     let t = device_status::C4;
-    let start = CompactTop::new(ui).start;
     let temp = ui.now.device.and_then(|device| device.cpu_temp_c);
     let cpu = with_name("CPU ", temp.map(|temp| whole(round(temp), "")), "--");
     let color = if temp.is_some_and(|temp| temp > t.cpu_limit) { t.danger } else { t.value };

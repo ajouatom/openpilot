@@ -3,7 +3,7 @@
 use model::{ActiveCarrot, UiSnapshot};
 use scene::{Painter, Point};
 
-use crate::layout::CompactTop;
+use crate::layout::Layout;
 use crate::tokens::font::weight;
 use crate::tokens::link_status;
 use crate::{Look, Phase, Shown, Ui, ease_in};
@@ -46,11 +46,11 @@ pub struct LinkStatus {
 }
 
 impl LinkStatus {
-    pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
+    pub fn draw(&mut self, ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
         if ui.is_c3() {
             self.draw_wide(ui, p);
         } else {
-            draw_compact(ui, p);
+            draw_compact(ui, layout, p);
         }
     }
 
@@ -85,9 +85,9 @@ fn draw_link(ui: &Ui<'_>, text: &str, center: f32, width: f32, shown: Shown, p: 
 }
 
 /// C4 둘째 줄에 남는 폭의 글자.
-fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
+fn draw_compact(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
     let t = link_status::C4;
-    if let Some(line) = CompactTop::new(ui).line {
+    if let Some(line) = layout.compact_top.and_then(|top| top.line) {
         ui.text(p, &line.text, line.x, t.y, Look::text(t.size, t.on).within(line.max_width));
     }
 }

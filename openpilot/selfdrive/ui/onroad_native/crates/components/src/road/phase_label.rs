@@ -5,7 +5,6 @@ use scene::{Painter, Rgba};
 use super::RoadScene;
 use super::lead_box::LeadPlace;
 use super::lead_place::bound;
-use crate::layout::top_text_end;
 use crate::tokens::font::weight;
 use crate::tokens::phase_label::{self, c3, c4};
 use crate::{Look, Ui};
@@ -63,7 +62,7 @@ pub fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         return;
     };
     let too_wide = ui.text_width(text, size, weight::TEXT) > lead.half * 2.0 - 40.0;
-    let y = if too_wide && lead.top - 80.0 > top_text_end(ui) {
+    let y = if too_wide && lead.top - 80.0 > scene.layout.top_text.end {
         lead.top - 24.0
     } else {
         lead.y - digits.size * 0.5 - 22.0

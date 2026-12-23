@@ -1,9 +1,9 @@
 //! 글자. 카메라 위에서도 읽히도록 얇은 어두운 외곽선과 옅은 그림자를 함께 그린다.
 //! 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
 
-use arrayvec::ArrayVec;
+use arrayvec::{ArrayString, ArrayVec};
 use model::Device;
-use scene::{Painter, Point, Rgba, TextStyle, Under};
+use scene::{InkBounds, Painter, Point, Rgba, TextStyle, Under};
 
 use crate::tokens::{ambient, color, font::weight, outline, shadow};
 use crate::{Ui, lerp};
@@ -84,18 +84,26 @@ impl Ui<'_> {
     /// 숫자 한 칸의 폭. 모든 숫자를 이 칸 가운데에 그리므로 값이 바뀌어도 옆이 밀리지 않는다.
     pub fn digit_width(&self, size: f32, weight: u16) -> f32 {
         const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-        DIGITS.iter().map(|digit| self.text_width(digit, size, weight)).fold(0.0, f32::max)
+        let mut known = self.digits.borrow_mut();
+        let unit = known.iter().find(|(of, _)| *of == weight).map(|(_, unit)| *unit).unwrap_or_else(|| {
+            let unit = DIGITS.iter().map(|digit| self.text_width(digit, 1.0, weight)).fold(0.0, f32::max);
+            let _ = known.try_push((weight, unit));
+            unit
+        });
+        unit * size
     }
 
-    fn cell(&self, letter: &str, size: f32, weight: u16) -> f32 {
+    /// 글자 하나가 차지하는 칸의 폭. `width`는 그 글자의 폭이다.
+    fn cell(&self, letter: &str, size: f32, weight: u16, width: impl FnOnce() -> f32) -> f32 {
         match letter.as_bytes() {
             [b'0'..=b'9'] => self.digit_width(size, weight),
-            _ => self.text_width(letter, size, weight),
+            _ => width(),
         }
     }
 
     pub fn number_width(&self, text: &str, size: f32, weight: u16) -> f32 {
-        letters(text).map(|letter| self.cell(letter, size, weight)).sum()
+        let width = |letter| self.cell(letter, size, weight, || self.text_width(letter, size, weight));
+        letters(text).map(width).sum()
     }
 
     /// 외곽선 한쪽 두께. 뒤가 하얄수록 조금 두껍다.
@@ -156,14 +164,19 @@ impl Ui<'_> {
     /// 자리가 고정된 숫자. 숫자마다 같은 폭의 칸을 쓴다.
     pub fn number(&self, p: &mut Painter<'_>, text: &str, x: f32, y: f32, look: Look) -> f32 {
         let Look { size, weight, tracking, .. } = look;
-        let width =
-            letters(text).map(|letter| self.cell(letter, size, weight) + tracking).sum::<f32>() - tracking;
+        let cells: ArrayVec<_, MAX_CELLS> = letters(text)
+            .take(MAX_CELLS)
+            .map(|letter| {
+                let run = self.fonts.shape(letter, weight);
+                let cell = self.cell(letter, size, weight, || run.width * size);
+                (run, cell)
+            })
+            .collect();
+        let width = cells.iter().map(|(_, cell)| cell + tracking).sum::<f32>() - tracking;
         let mut left = look.left_of(x, width);
         p.faded(look.alpha).text(weight, &self.style(&look), |put| {
-            for letter in letters(text) {
-                let cell = self.cell(letter, size, weight);
-                let run = self.fonts.shape(letter, weight);
-                put(&run, Point::new(left + (cell - run.width * size) / 2.0, y));
+            for (run, cell) in &cells {
+                put(run, Point::new(left + (cell - run.width * size) / 2.0, y));
                 left += cell + tracking;
             }
         });
@@ -174,7 +187,7 @@ impl Ui<'_> {
     pub fn fitted_number(&self, p: &mut Painter<'_>, text: &str, center: Point, fit: FittedNumber) {
         let run = self.fonts.shape(text, weight::VALUE);
         let size = (fit.max_width / run.width.max(0.01)).min(fit.max_size) * fit.scale;
-        let ink = self.fonts.ink_bounds(&run);
+        let ink = fit.ink;
         let at = Point::new(
             center.x - (ink.left + ink.right) / 2.0 * size,
             center.y - (ink.top + ink.bottom) / 2.0 * size,
@@ -182,7 +195,12 @@ impl Ui<'_> {
         p.text(weight::VALUE, &TextStyle { size, color: fit.color, under: None }, |put| put(&run, at));
     }
 
-    pub(crate) fn shorten(&self, text: &str, look: &Look) -> Option<String> {
+    /// [`Self::fitted_number`]가 쓰는, 숫자가 실제로 칠해지는 범위. 글자 모양을 다시 읽으므로 기억해 두고 쓴다.
+    pub fn number_ink(&self, text: &str) -> InkBounds {
+        self.fonts.ink_bounds(&self.fonts.shape(text, weight::VALUE))
+    }
+
+    pub(crate) fn shorten(&self, text: &str, look: &Look) -> Option<Shortened> {
         let width = |text: &str| self.text_width(text, look.size, look.weight);
         // 폭에 꼭 맞춘 글자가 소수점 끝자리 때문에 잘리지 않게 한다.
         if look.max_width.is_infinite() || width(text) <= look.max_width + 0.1 {
@@ -193,7 +211,10 @@ impl Ui<'_> {
             text.char_indices().map(|(at, _)| at).skip(1).take(LONGEST).collect();
         let fitting = ends.partition_point(|end| width(text[..*end].trim_end()) <= room);
         let end = fitting.checked_sub(1).map_or(0, |last| ends[last]);
-        Some(format!("{}…", text[..end].trim_end()))
+        let mut out = Shortened::new();
+        out.push_str(text[..end].trim_end());
+        out.push('…');
+        Some(out)
     }
 
     /// 말줄임 대신 글자를 `min_size`까지 줄이고, 그래도 길면 두 줄로 나눈다. 두 줄로도 길면 들어갈 때까지 줄인다.
@@ -229,11 +250,16 @@ impl Ui<'_> {
     }
 }
 
+/// 숫자 한 줄의 글자 수. 화면에 나오는 값은 이보다 훨씬 짧다.
+const MAX_CELLS: usize = 24;
+
 /// 낱말을 지키려고 가장 작은 크기에서 더 줄여도 되는 정도
 const WORD_SHRINK: f32 = 0.75;
 
 /// 줄일 때 살펴보는 글자 수. 어느 화면에도 이보다 긴 줄은 들어가지 않는다.
 const LONGEST: usize = 160;
+/// 줄인 글. 글자마다 4 바이트까지 쓰고 `…`가 붙는다
+type Shortened = ArrayString<{ LONGEST * 4 + 4 }>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FittedNumber {
@@ -241,6 +267,7 @@ pub struct FittedNumber {
     pub max_size: f32,
     pub scale: f32,
     pub color: Rgba,
+    pub ink: InkBounds,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

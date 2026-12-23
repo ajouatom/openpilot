@@ -55,6 +55,8 @@ pub struct RoadProjection {
     matrix: [[f32; 3]; 3],
     video: Rect,
     content: Rect,
+    /// 이 밖의 점은 버린다
+    near: Rect,
 }
 
 impl RoadProjection {
@@ -85,6 +87,7 @@ impl RoadProjection {
             matrix: matrix.map(|row| row.map(|v| v as f32)),
             video: Rect::new(left as f32, top as f32, (width * zoom) as f32, (height * zoom) as f32),
             content,
+            near: content.grown(OUTSIDE),
         }
     }
 
@@ -103,6 +106,7 @@ impl RoadProjection {
     }
 
     /// 화면 밖이어도 그대로 돌려준다. 카메라 뒤쪽 점이면 `None`
+    #[inline]
     pub fn project(&self, x: f32, y: f32, z: f32) -> Option<Point> {
         let m = &self.matrix;
         let depth = m[2][0] * x + m[2][1] * y + m[2][2] * z;
@@ -116,9 +120,10 @@ impl RoadProjection {
     }
 
     /// 화면에서 너무 먼 점은 버린다.
+    #[inline]
     pub fn visible(&self, x: f32, y: f32, z: f32) -> Option<Point> {
         self.project(x, y, z).filter(|p| {
-            let c = self.content.grown(OUTSIDE);
+            let c = &self.near;
             p.x >= c.x && p.x <= c.right() && p.y >= c.y && p.y <= c.bottom()
         })
     }

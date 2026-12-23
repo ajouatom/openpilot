@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 
-use crate::ribbon::joint_normal;
+use crate::mesher::joint_normal;
 use crate::{Cap, Point};
 
 /// 선 하나에 담는 줄의 한계. 도로 선은 40점, 둥근 테두리는 100줄 안팎이다.
@@ -49,15 +49,13 @@ pub(crate) fn stroke_rows(points: &[Point], style: StrokeStyle) -> Rows {
     if !style.closed && style.cap == Cap::Round {
         push_cap(&mut rows, points[0], direction(0, 1), half, true);
     }
+    let closing = if style.closed { direction(count - 1, 0) } else { None };
+    let mut before = closing;
     for i in 0..count {
-        let before =
-            if i > 0 { direction(i - 1, i) } else { style.closed.then(|| direction(count - 1, 0)).flatten() };
-        let after = if i + 1 < count {
-            direction(i, i + 1)
-        } else {
-            style.closed.then(|| direction(count - 1, 0)).flatten()
-        };
-        let Some(normal) = joint_normal(before, after) else { continue };
+        let after = if i + 1 < count { direction(i, i + 1) } else { closing };
+        let normal = joint_normal(before, after);
+        before = after;
+        let Some(normal) = normal else { continue };
         let _ = rows.try_push([points[i] + normal * half, points[i] - normal * half]);
     }
     if !style.closed && style.cap == Cap::Round {
@@ -71,10 +69,12 @@ fn spaced(points: &[Point], style: StrokeStyle) -> ArrayVec<Point, MAX_ROWS> {
     let mut out = ArrayVec::<Point, MAX_ROWS>::new();
     let closing = style.closed.then(|| points.first().copied()).flatten();
     // 담을 수 있는 줄보다 잘게 나누면 선의 끝이 잘린다. 그때는 간격을 넓힌다.
-    let length: f32 = points.windows(2).map(|pair| (pair[1] - pair[0]).length()).sum();
-    let length = length + closing.zip(points.last()).map_or(0.0, |(first, last)| (first - *last).length());
-    let room = MAX_ROWS.saturating_sub(points.len() + closing.iter().len() + 2 * MAX_CAP_ROWS);
-    let step = style.step.map(|step| step.max(length / room as f32));
+    let step = style.step.map(|step| {
+        let length: f32 = points.windows(2).map(|pair| (pair[1] - pair[0]).length()).sum();
+        let last = closing.zip(points.last()).map_or(0.0, |(first, last)| (first - *last).length());
+        let room = MAX_ROWS.saturating_sub(points.len() + closing.iter().len() + 2 * MAX_CAP_ROWS);
+        step.max((length + last) / room as f32)
+    });
     for &point in points.iter().chain(closing.iter()) {
         let Some(&last) = out.last() else {
             out.push(point);

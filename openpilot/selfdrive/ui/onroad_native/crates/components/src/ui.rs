@@ -1,6 +1,10 @@
+use core::cell::RefCell;
+
+use arrayvec::ArrayVec;
 use model::{Alert, Device, UiSnapshot};
 use scene::{Fonts, Rgba};
 
+use crate::layout::Row;
 use crate::number::{distance_text, miles_text};
 use crate::shell::{Language, sidebar};
 use crate::state::{DriveState, is_full_alert};
@@ -26,6 +30,8 @@ pub struct Ui<'a> {
     pub words: &'static Words,
     pub language: Language,
     pub fonts: &'a Fonts,
+    /// 이번 화면에서 잰 숫자 칸. 굵기와 글자 크기 1 의 폭이다
+    pub(crate) digits: RefCell<ArrayVec<(u16, f32), 3>>,
 }
 
 impl<'a> Ui<'a> {
@@ -49,6 +55,7 @@ impl<'a> Ui<'a> {
             words,
             language: Language::default(),
             fonts,
+            digits: RefCell::default(),
         }
     }
 
@@ -100,7 +107,7 @@ impl<'a> Ui<'a> {
     }
 
     /// 안내까지 남은 거리. 설정에 따라 m·km 이거나 ft·mi 다.
-    pub fn distance(&self, meters: f32) -> String {
+    pub fn distance(&self, meters: f32) -> Row {
         if self.now.settings.metric { distance_text(meters) } else { miles_text(meters) }
     }
 

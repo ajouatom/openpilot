@@ -1,9 +1,9 @@
 //! 자동 방향지시등 안내. 당근이 방향지시등을 켜려 할 때 준비·요청·확인·종료를 두 줄로 알린다.
 
 use model::{Device, Indicator, IndicatorStatus};
-use scene::{Painter, Rgba};
+use scene::{Painter, Point, Rgba};
 
-use crate::layout::{Row, indicator_y, row};
+use crate::layout::{Layout, Row, row};
 use crate::tokens::auto_signal;
 use crate::{Look, Stay, Ui};
 
@@ -75,25 +75,26 @@ pub struct AutoSignal {
 }
 
 impl AutoSignal {
-    pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
+    pub fn draw(&mut self, ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
+        let y = layout.top_text.indicator_y;
         let now = resolve(ui);
         if !ui.is_c3() {
             if let Some(notice) = now {
-                draw_rows(ui, &notice, auto_signal::c4::X, 1.0, p);
+                draw_rows(ui, &notice, Point::new(auto_signal::c4::X, y), 1.0, p);
             }
             return;
         }
         let Some((notice, shown)) = self.shown.follow(ui, now) else { return };
         // 사라지는 글자가 새로 뜬 경고와 겹치지 않게 한다.
         if shown.on || ui.now.drive.alert.is_none() {
-            draw_rows(ui, notice, ui.width() / 2.0, shown.presence(), p);
+            draw_rows(ui, notice, Point::new(ui.width() / 2.0, y), shown.presence(), p);
         }
     }
 }
 
-fn draw_rows(ui: &Ui<'_>, notice: &Notice, x: f32, alpha: f32, p: &mut Painter<'_>) {
+fn draw_rows(ui: &Ui<'_>, notice: &Notice, at: Point, alpha: f32, p: &mut Painter<'_>) {
     let t = auto_signal::get(ui.device);
-    let y = indicator_y(ui);
+    let Point { x, y } = at;
     let place = |look: Look| look.centered().within(t.max_width).faded(alpha);
     ui.text(p, &notice.title, x, y, place(Look::value(t.size, notice.title_color)));
     if !notice.detail.is_empty() {

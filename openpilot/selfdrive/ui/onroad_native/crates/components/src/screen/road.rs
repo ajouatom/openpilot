@@ -6,7 +6,7 @@
 use scene::{Painter, Rect, RoadProjection, Scene, Transform};
 
 use super::Frame;
-use crate::layout::{Layout, top_text_end};
+use crate::layout::Layout;
 use crate::road::{self, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
 use crate::state::is_full_alert;
@@ -150,7 +150,7 @@ fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
         return;
     }
     if now.drive.alert.is_some() || now.navigation.indicator.is_some() {
-        scene.taken.add(Rect::new(180.0, 170.0, ui.width() - 420.0, top_text_end(ui) - 170.0));
+        scene.taken.add(Rect::new(180.0, 170.0, ui.width() - 420.0, scene.layout.top_text.end - 170.0));
     }
     if now.navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0 || !turn.main_text.is_empty())
     {

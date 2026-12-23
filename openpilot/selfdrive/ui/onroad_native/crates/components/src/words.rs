@@ -1,4 +1,8 @@
+use core::fmt::Write;
+
 use model::DrivingMode;
+
+use crate::layout::Row;
 
 /// 화면 문구. 기능 이름(vturn, cam, APN …)은 번역하지 않고 그대로 쓴다.
 #[derive(Debug, PartialEq, Eq)]
@@ -79,12 +83,14 @@ impl Words {
     }
 
     /// `1시간 5분`처럼. 1분이 안 되면 1분으로 적는다.
-    pub fn duration(&self, seconds: f32) -> String {
+    pub fn duration(&self, seconds: f32) -> Row {
+        let mut out = Row::new();
         let minutes = (seconds / 60.0).round().max(1.0) as u32;
-        match minutes / 60 {
-            0 => format!("{minutes}{}", self.minutes),
-            hours => format!("{hours}{}{}{}", self.hours, minutes % 60, self.minutes),
-        }
+        let _ = match minutes / 60 {
+            0 => write!(out, "{minutes}{}", self.minutes),
+            hours => write!(out, "{hours}{}{}{}", self.hours, minutes % 60, self.minutes),
+        };
+        out
     }
 }
 
@@ -109,8 +115,8 @@ mod tests {
 
     #[test]
     fn durations_read_naturally() {
-        assert_eq!(KO.duration(20.0), "1분");
-        assert_eq!(KO.duration(3900.0), "1시간 5분");
-        assert_eq!(EN.duration(7200.0), "2h 0m");
+        assert_eq!(KO.duration(20.0).as_str(), "1분");
+        assert_eq!(KO.duration(3900.0).as_str(), "1시간 5분");
+        assert_eq!(EN.duration(7200.0).as_str(), "2h 0m");
     }
 }

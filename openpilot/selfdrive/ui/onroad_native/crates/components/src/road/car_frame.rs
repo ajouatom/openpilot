@@ -164,32 +164,41 @@ impl CarFrame {
         let reach = (under_width / 2.0 + sigma * SHADOW_REACH).min(self.radius);
 
         let mut rows = ArrayVec::<[Point; 2], { MAX_SPINES + TAIL * 2 }>::new();
-        // 줄마다 그 자리 선의 진하기와 끊긴 끝에서 벗어난 거리
-        let mut spots = ArrayVec::<(f32, f32), { MAX_SPINES + TAIL * 2 }>::new();
-        let mut push = |spine: &Spine, outward: f32, beyond: f32| {
-            let at = spine.at + shift + Point::new(outward * beyond, 0.0);
-            rows.push([at - spine.inward * reach, at + spine.inward * reach]);
-            spots.push((self.ink_at(spine.at.y), beyond));
-        };
+        // 줄마다 그 자리 선의 진하기와 끊긴 끝에서 벗어난 정도 0 ~ TAIL
+        let mut spots = ArrayVec::<(f32, usize), { MAX_SPINES + TAIL * 2 }>::new();
         let tail = |k: usize| reach * k as f32 / TAIL as f32;
+        let mut push = |spine: &Spine, outward: f32, k: usize| {
+            let at = spine.at + shift + Point::new(outward * tail(k), 0.0);
+            rows.push([at - spine.inward * reach, at + spine.inward * reach]);
+            spots.push((self.ink_at(spine.at.y), k));
+        };
         let ends = outline.first().zip(outline.last()).filter(|_| !closed);
         if let Some((first, _)) = ends {
-            (1..=TAIL).rev().for_each(|k| push(first, 1.0, tail(k)));
+            (1..=TAIL).rev().for_each(|k| push(first, 1.0, k));
         }
-        outline.iter().for_each(|spine| push(spine, 0.0, 0.0));
+        outline.iter().for_each(|spine| push(spine, 0.0, 0));
         if let Some((_, last)) = ends {
-            (1..=TAIL).for_each(|k| push(last, -1.0, tail(k)));
+            (1..=TAIL).for_each(|k| push(last, -1.0, k));
         }
 
         let ribbon = Ribbon::new(&rows).columns(&SHADOW_COLUMNS).sides(false, false).ends(false, false);
         let ribbon = if closed { ribbon.closed() } else { ribbon };
         let dark = self.shadow.color;
+        // 흐림은 선에서 떨어진 거리에만 달려 있어 줄마다 다시 셈하지 않는다.
+        let used = if closed { 0..1 } else { 0..TAIL + 1 };
+        let blurs: ArrayVec<[(f32, f32); SHADOW_COLUMNS.len()], { TAIL + 1 }> = used
+            .map(|k| {
+                SHADOW_COLUMNS.map(|u| {
+                    let far = Point::new(tail(k), (u - 0.5) * 2.0 * reach).length();
+                    let under = if under_alpha > 0.0 { blurred(far, under_width, sigma) } else { 0.0 };
+                    (blurred(far, self.stroke, sigma), dark.a * under_alpha * under)
+                })
+            })
+            .collect();
         p.ribbon(ribbon, |at| {
-            let (ink, beyond) = spots[at.row];
-            let far = beyond.hypot((at.u - 0.5) * 2.0 * reach);
-            let ink = dark.a * ink * blurred(far, self.stroke, sigma);
-            let under = dark.a * under_alpha * blurred(far, under_width, sigma);
-            dark.alpha(1.0 - (1.0 - ink) * (1.0 - under))
+            let (ink, tail) = spots[at.row];
+            let (blur, under) = blurs[tail][at.column];
+            dark.alpha(1.0 - (1.0 - dark.a * ink * blur) * (1.0 - under))
         });
     }
 

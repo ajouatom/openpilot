@@ -1,3 +1,7 @@
+use core::fmt::Write;
+
+use crate::layout::Row;
+
 /// a 에서 b 까지 k 만큼 간 값.
 pub fn lerp(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
@@ -14,21 +18,25 @@ pub fn round(value: f32) -> i32 {
 }
 
 /// 999m 까지는 미터, 그 뒤는 소수 한 자리 킬로미터. 기존 UI 의 파이썬 서식과 같은 값이 나온다.
-pub fn distance_text(meters: f32) -> String {
-    match meters {
-        m if m < 0.0 || m.is_nan() => String::new(),
-        m if m < 1000.0 => format!("{}m", round(m)),
-        m => format!("{:.1}km", f64::from(m) / 1000.0),
-    }
+pub fn distance_text(meters: f32) -> Row {
+    let mut out = Row::new();
+    let _ = match meters {
+        m if m < 0.0 || m.is_nan() => Ok(()),
+        m if m < 1000.0 => write!(out, "{}m", round(m)),
+        m => write!(out, "{:.1}km", f64::from(m) / 1000.0),
+    };
+    out
 }
 
 /// 1609m 까지는 피트, 그 뒤는 소수 한 자리 마일.
-pub fn miles_text(meters: f32) -> String {
-    match f64::from(meters) {
-        m if m < 0.0 || m.is_nan() => String::new(),
-        m if m < 1609.0 => format!("{}ft", (m * 3.28084) as i32),
-        m => format!("{:.1}mi", m / 1609.344),
-    }
+pub fn miles_text(meters: f32) -> Row {
+    let mut out = Row::new();
+    let _ = match f64::from(meters) {
+        m if m < 0.0 || m.is_nan() => Ok(()),
+        m if m < 1609.0 => write!(out, "{}ft", (m * 3.28084) as i32),
+        m => write!(out, "{:.1}mi", m / 1609.344),
+    };
+    out
 }
 
 #[cfg(test)]
@@ -45,10 +53,10 @@ mod tests {
             (1450.0, "1.4km"),
             (12345.0, "12.3km"),
         ] {
-            assert_eq!(distance_text(meters), text);
+            assert_eq!(distance_text(meters).as_str(), text);
         }
         for (meters, text) in [(100.0, "328ft"), (1608.0, "5275ft"), (3218.7, "2.0mi")] {
-            assert_eq!(miles_text(meters), text);
+            assert_eq!(miles_text(meters).as_str(), text);
         }
     }
 }

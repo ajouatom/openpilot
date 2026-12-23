@@ -3,11 +3,13 @@
 //! C3 는 설정속도와 이유 / 현재속도와 세로 차간 막대 / 기어·주행모드·DM 순서다.
 //! C4 는 같은 순서에 차간 막대만 맨 아랫줄로 눕힌다.
 
+use core::fmt::Write;
+
 use arrayvec::ArrayVec;
 use model::MonitorState;
 use scene::Rect;
 
-use super::Placed;
+use super::{Placed, Row, row};
 use crate::tokens::font::weight;
 use crate::tokens::{self, driver_monitor, gap_bar, layout, speed_block};
 use crate::{Latch, Ui, drive, round, safety, state};
@@ -50,6 +52,13 @@ pub struct SpeedBlock {
     pub slots: u8,
 }
 
+/// 반올림한 속도.
+fn whole(speed: f32) -> Row {
+    let mut out = Row::new();
+    let _ = write!(out, "{}", round(speed));
+    out
+}
+
 impl SpeedBlock {
     pub fn new(ui: &Ui<'_>, memory: &mut SpeedMemory) -> Self {
         let block = speed_block::get(ui.device);
@@ -67,12 +76,12 @@ impl SpeedBlock {
         let slots = if memory.three_digits.follow(speed >= 99.5, speed < 94.5) { 3 } else { 2 };
         let size = if !ui.is_c3() && slots == 3 { tokens::speed::c4::SIZE_WIDE } else { speed_t.size };
         let digits = |text: &str, size: f32| text.len() as f32 * ui.digit_width(size, weight::VALUE);
-        let text = round(speed).to_string();
+        let text = whole(speed);
         let speed = Placed { x, y: speed_y, size, w: digits(&text, size), text, color: speed_t.color };
 
         let set_t = tokens::set_speed::get(ui.device);
         let known = state::set_speed(ui.now);
-        let text = known.map_or_else(|| "--".into(), |kph| round(ui.speed(kph)).to_string());
+        let text = known.map_or_else(|| row(["--"]), |kph| whole(ui.speed(kph)));
         let color = if known.is_some() { ui.drive.color() } else { set_t.off };
         let set_speed = Placed { x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
 
@@ -83,7 +92,7 @@ impl SpeedBlock {
             gear => gear,
         };
         let gear = Placed {
-            text: gear.into(),
+            text: row([gear]),
             color: mode_t.gear,
             x,
             y: baseline,
@@ -96,7 +105,7 @@ impl SpeedBlock {
             y: baseline,
             size: mode_t.size,
             w: ui.text_width(text, mode_t.size, weight::TEXT),
-            text: text.into(),
+            text: row([text]),
             color,
         };
 

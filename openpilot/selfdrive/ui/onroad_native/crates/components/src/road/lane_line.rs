@@ -95,19 +95,24 @@ struct Stripe<'a> {
 }
 
 impl Stripe<'_> {
+    /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠.
+    fn band(&self, sides: [f32; 2]) -> Rows {
+        band(self.projection, &self.line, sides, 0.0)
+    }
+
     /// 멀어질수록 옅어지는 띠. 진하기는 `span` 높이를 따라 바뀐다.
-    fn paint(&self, sides: [f32; 2], span: Option<[f32; 2]>, color: Rgba, near: f32, p: &mut Painter<'_>) {
-        let rows = band(self.projection, &self.line, sides, 0.0);
-        let [bottom, top] = span.unwrap_or_else(|| heights(&rows));
+    fn paint(&self, rows: &Rows, span: [f32; 2], color: Rgba, near: f32, p: &mut Painter<'_>) {
+        let [bottom, top] = span;
         let stops = [(0.0, near), (MIDDLE, near * self.t.mid), (1.0, self.t.far)];
         let fade = Fade { near: bottom, far: top, stops };
-        p.ribbon(Ribbon::new(&fade.split(&rows)), |at| color.alpha(fade.at(at.point.y)));
+        p.ribbon(Ribbon::new(&fade.split(rows)), |at| color.alpha(fade.at(at.point.y)));
     }
 
     /// lanemode: 이 차선을 따라 달리는 중이라는 색 띠.
     fn draw_lock(&self, color: Rgba, p: &mut Painter<'_>) {
         let half = self.lane.half * self.t.lock_scale;
-        self.paint([-half, half], None, color, self.t.lock_alpha, p);
+        let rows = self.band([-half, half]);
+        self.paint(&rows, heights(&rows), color, self.t.lock_alpha, p);
     }
 
     fn draw_dashes(&self, p: &mut Painter<'_>) {
@@ -116,21 +121,22 @@ impl Stripe<'_> {
         for dash in dashes(&self.line, self.max_distance, t.dash_offset, t.dash, t.gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
                 let rows = apart(&band(self.projection, &dash, [-half, half], 0.0));
-                p.ribbon(Ribbon::new(&rows), |_| color);
+                p.even_ribbon(Ribbon::new(&rows), |_| color);
             }
         }
     }
 
     fn draw_solid(&self, p: &mut Painter<'_>) {
         let (t, Lane { half, color, strength, .. }) = (self.t, self.lane);
-        let span = Some(heights(&band(self.projection, &self.line, [-half, half], 0.0)));
+        let core = self.band([-half, half]);
+        let span = heights(&core);
         let under = half * t.under_scale;
         let under_alpha = if self.lane.ego { t.under_alpha } else { t.under_alpha_side };
-        self.paint([-under, under], span, t.under, under_alpha, p);
-        self.paint([-half, half], span, color, strength, p);
+        self.paint(&self.band([-under, under]), span, t.under, under_alpha, p);
+        self.paint(&core, span, color, strength, p);
         if self.lane.marking.double {
-            let sides = [-half - t.double_shift, half - t.double_shift];
-            self.paint(sides, span, color, strength * SECOND, p);
+            let second = self.band([-half - t.double_shift, half - t.double_shift]);
+            self.paint(&second, span, color, strength * SECOND, p);
         }
     }
 }

@@ -1,10 +1,13 @@
 //! C3 오른쪽 아래. 표지판이 오른쪽 끝, 신호등이 그 위, 회전 안내가 표지판 왼쪽에 놓인다.
 //! 세 자리 모두 고정이다. 옆 내용이 길어지거나 사라져도 서로 밀지 않는다.
 
+use core::fmt::Write;
+
+use arrayvec::ArrayVec;
 use model::TurnGuide;
 use scene::{Point, Rgba};
 
-use super::LaneDock;
+use super::{LaneDock, Row, row};
 use crate::Ui;
 use crate::state::SpeedLimit;
 use crate::tokens::font::weight;
@@ -13,7 +16,7 @@ use crate::tokens::{layout, speed_limit, traffic_light, turn_guide};
 /// 남은 시간·거리·ATC 상태를 한 줄로 이은 글자.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Eta {
-    pub text: String,
+    pub text: Row,
     pub size: f32,
     pub w: f32,
 }
@@ -23,10 +26,10 @@ pub struct TurnBlock {
     /// 오른쪽 맞춤 자리
     pub right: f32,
     pub max_width: f32,
-    pub distance: String,
+    pub distance: Row,
     /// 자릿수가 바뀌어도 화살표가 움직이지 않게 비워 둔 폭
     pub distance_w: f32,
-    pub road: String,
+    pub road: Row,
     pub eta: Eta,
     /// ATC 가 취소되었을 때만 주의색
     pub eta_color: Rgba,
@@ -48,12 +51,13 @@ const V_NAVI: &str = "V-NAVI";
 /// ATC 상태 문구와 색.
 pub fn atc_status(guide: &TurnGuide) -> (&'static str, Rgba) {
     let t = turn_guide::C3;
-    let kind = guide.atc.to_lowercase();
-    if kind.is_empty() || kind.starts_with("none") {
+    let kind = guide.atc.as_bytes();
+    let has = |word: &[u8]| kind.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word));
+    if kind.is_empty() || kind.get(..4).is_some_and(|head| head.eq_ignore_ascii_case(b"none")) {
         (V_NAVI, t.color)
-    } else if kind.contains("cancel") {
+    } else if has(b"cancel") {
         ("ATC 취소", t.caution)
-    } else if kind.contains("prepare") {
+    } else if has(b"prepare") {
         ("ATC 준비", t.color)
     } else {
         ("ATC 작동", t.color)
@@ -84,8 +88,7 @@ impl TurnBlock {
             0 => t.max_width,
             _ => (right - (ui.width() / 2.0 + dock.width / 2.0 + 28.0)).clamp(320.0, 480.0),
         };
-        let distance =
-            if guide.turn_distance > 0.0 { ui.distance(guide.turn_distance) } else { String::new() };
+        let distance = if guide.turn_distance > 0.0 { ui.distance(guide.turn_distance) } else { Row::new() };
         let distance_w = match distance.as_str() {
             "" => 0.0,
             text => {
@@ -100,7 +103,7 @@ impl TurnBlock {
             max_width,
             distance,
             distance_w,
-            road: road.clone(),
+            road: row([road.as_str()]),
             eta: Eta::new(ui, guide, status, max_width),
             eta_color,
             turn: guide.turn.max(0),
@@ -111,7 +114,10 @@ impl TurnBlock {
 impl Eta {
     fn new(ui: &Ui<'_>, guide: &TurnGuide, status: &str, max_width: f32) -> Self {
         const JOIN: &str = "·";
-        let width = |parts: &[String], size: f32| ui.text_width(&parts.join(JOIN), size, weight::TEXT);
+        let joined = |parts: &[Row]| {
+            row(parts.iter().enumerate().flat_map(|(i, part)| [if i > 0 { JOIN } else { "" }, part]))
+        };
+        let width = |parts: &[Row], size: f32| ui.text_width(&joined(parts), size, weight::TEXT);
         let timed = guide.goal_seconds > 0.0;
         let has_goal = timed || guide.goal_distance > 0.0;
         let last = match guide.camera_text.as_str() {
@@ -119,19 +125,19 @@ impl Eta {
             "" => Some(status).filter(|status| !(has_goal && *status == V_NAVI)),
             text => Some(text),
         };
-        let mut parts: Vec<String> = [
+        let mut parts: ArrayVec<Row, 3> = [
             timed.then(|| ui.words.duration(guide.goal_seconds)),
             (guide.goal_distance > 0.0).then(|| ui.distance(guide.goal_distance)),
-            last.map(String::from),
+            last.map(|text| row([text])),
         ]
         .into_iter()
         .flatten()
         .collect();
         if timed && parts.len() > 1 {
-            let mut full = parts.clone();
-            full[0] = format!("{}({})", parts[0], arrival(ui, guide.goal_seconds));
-            if width(&full, turn_guide::c3::ETA_MIN) <= max_width {
-                parts = full;
+            let short = parts[0];
+            let _ = write!(parts[0], "({})", arrival(ui, guide.goal_seconds));
+            if width(&parts, turn_guide::c3::ETA_MIN) > max_width {
+                parts[0] = short;
             }
         }
         // 자리가 좁으면 먼저 글자를 조금 줄이고, 그래도 넘칠 때만 덜 중요한 것부터 뺀다.
@@ -142,16 +148,18 @@ impl Eta {
         while parts.len() > 1 && width(&parts, size) > max_width + 2.0 {
             parts.remove(usize::from(parts.len() > 2));
         }
-        Self { w: width(&parts, size).min(max_width), text: parts.join(JOIN), size }
+        Self { w: width(&parts, size).min(max_width), text: joined(&parts), size }
     }
 }
 
 /// 지금 시각 + 남은 시간 = 도착 시각.
-fn arrival(ui: &Ui<'_>, seconds: f32) -> String {
+fn arrival(ui: &Ui<'_>, seconds: f32) -> Row {
     let clock = ui.now.clock;
     let now = u32::from(clock.hour) * 60 + u32::from(clock.minute);
     let at = (now + (seconds / 60.0).round() as u32) % 1440;
-    format!("{}:{:02}", at / 60, at % 60)
+    let mut out = Row::new();
+    let _ = write!(out, "{}:{:02}", at / 60, at % 60);
+    out
 }
 
 #[cfg(test)]
@@ -182,7 +190,7 @@ mod tests {
         let eta = block.turn.unwrap().eta;
         assert!(eta.text.starts_with("25분"), "{}", eta.text);
         assert!(eta.text.ends_with("ATC 준비"));
-        assert_eq!(arrival(&ui, 1500.0), "0:15");
+        assert_eq!(arrival(&ui, 1500.0).as_str(), "0:15");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use model::Lead;
 use scene::{Point, Rect};
 
 use super::RoadScene;
-use crate::layout::{SpeedBlock, top_text_end};
+use crate::layout::SpeedBlock;
 use crate::tokens::font::weight;
 use crate::tokens::lead_box::{self, Tokens, c3, c4};
 use crate::tokens::speed;
@@ -94,7 +94,7 @@ fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPl
         let floor = if over_lanes { scene.view.h - c3::FLOOR_OVER_LANES } else { t.floor };
         // 위쪽 글자는 화면 좌표라 도로 좌표로 되돌린다.
         let center = ui.height() / 2.0;
-        let ceiling = (top_text_end(ui) - center) / super::zoom(ui.device) + center;
+        let ceiling = (scene.layout.top_text.end - center) / super::zoom(ui.device) + center;
         return fit_between(raw, floor, ceiling, t);
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;

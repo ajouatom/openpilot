@@ -2,12 +2,12 @@
 
 use scene::{Painter, Point};
 
-use crate::layout::SpeedBlock;
+use crate::layout::{Row, SpeedBlock};
 use crate::{Change, Look, Ui, tokens};
 
 #[derive(Debug, Default)]
 pub struct SetSpeed {
-    changed: Change<String>,
+    changed: Change<Row>,
 }
 
 impl SetSpeed {
@@ -15,7 +15,7 @@ impl SetSpeed {
         let t = tokens::set_speed::get(ui.device);
         let s = &block.set_speed;
         // 값이 바뀐 순간만 잠깐 빛난다.
-        let fresh = self.changed.follow(ui, block.is_set.then(|| s.text.clone()));
+        let fresh = self.changed.follow(ui, block.is_set.then_some(s.text));
         if fresh > 0.0 {
             let center = Point::new(s.x + s.w / 2.0, s.y - s.size * 0.36);
             p.glow(center, s.w * 0.5 + s.size * 0.9, s.size * 0.9, t.on, t.glow_alpha * fresh);

@@ -15,8 +15,11 @@ impl Point {
         self + (to - self) * k
     }
 
+    #[inline]
     pub fn length(self) -> f32 {
-        self.x.hypot(self.y)
+        // `hypot`은 부르는 값이 크다. f32 는 f64 로 셈하면 넘치지 않고 같은 값이 나온다.
+        let (x, y) = (f64::from(self.x), f64::from(self.y));
+        (x * x + y * y).sqrt() as f32
     }
 
     pub fn dot(self, other: Self) -> f32 {
@@ -29,6 +32,7 @@ impl Point {
     }
 
     /// 길이 1. 길이가 없으면 `None`
+    #[inline]
     pub fn unit(self) -> Option<Self> {
         let length = self.length();
         (length > 1e-6).then(|| self * (1.0 / length))
