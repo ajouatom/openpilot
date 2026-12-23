@@ -2,6 +2,7 @@
 //! entry never enters the simulation collector or invokes a checkout script.
 mod entry;
 mod install;
+mod preview;
 mod readiness;
 mod service;
 mod state;

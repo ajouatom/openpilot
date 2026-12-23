@@ -12,6 +12,7 @@ use std::{
 pub(super) struct Verified {
     pub(super) dir: PathBuf,
     pub(super) catalog: PathBuf,
+    pub(super) preview: bool,
 }
 
 pub(super) fn valid_id(id: &str) -> bool {
@@ -185,5 +186,9 @@ pub(super) fn verify(
         check_file(&root.join(settings), false, &inputs[settings])?;
     }
     inventory(&dir, &m["files_sha256"])?;
-    Ok(Verified { dir, catalog })
+    Ok(Verified {
+        dir,
+        catalog,
+        preview: false,
+    })
 }

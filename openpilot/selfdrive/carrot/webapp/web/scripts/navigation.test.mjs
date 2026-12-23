@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recoveryAddress } from '../apps/web/src/device/terminal/recovery-address.ts';
 import { createDeviceNavigation } from '../apps/web/src/device/navigation.ts';
 import { favoritesHref, searchSettings, settingsPage } from '../apps/web/src/device/settings/queries.ts';
 import { currentMenu, parentMenu, searchMenus, topMenu } from '../apps/web/src/device/menus.ts';
@@ -16,12 +15,8 @@ test('CarrotAssist is a diagnostics destination and never carries credentials in
   assert.equal(parentMenu(currentMenu(initial)).href, '/system/diagnostics');
 });
 
-test('recovery uses only the active device host and is discoverable from the terminal', () => {
-  for (const host of ['192.0.2.21', 'carrot.local', '[2001:db8::5]']) {
-    const source = new URL('https://owner:secret@' + host + ':7000/terminal?token=private#guest');
-    assert.equal(recoveryAddress(source), 'http://' + host + ':6999/');
-  }
-  for (const term of ['복구', 'recovery', '恢复', '6999']) {
+test('terminal remains searchable by its localized menu title', () => {
+  for (const term of ['터미널', 'Terminal', '终端']) {
     assert.ok(searchMenus(term).some(item => item.href === '/terminal'));
   }
 });

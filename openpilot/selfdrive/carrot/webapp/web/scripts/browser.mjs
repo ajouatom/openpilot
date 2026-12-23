@@ -32,7 +32,6 @@ import { checkDestination } from './destination-browser.mjs';
 import { checkPower } from './power-browser.mjs';
 import { checkAssistant } from './assistant-browser.mjs';
 import { checkDiagnostics } from './diagnostics-browser.mjs';
-import { checkRecovery } from './recovery-browser.mjs';
 import { checkTerminal } from './terminal-browser.mjs';
 import { checkSshKeys } from './ssh-keys-browser.mjs';
 import { checkObd } from './obd-browser.mjs';
@@ -61,7 +60,6 @@ try {
   assert.match(line, /^listening http:\/\/127\.0\.0\.1:\d+$/);
   const base = line.slice('listening '.length);
   await checkStatic(base, dir, packaged);
-  await checkRecovery(base);
   const files = new Map();
   for (const app of [...deviceApps, 'gallery']) {
     const prefix = '/' + app + '/dist/';

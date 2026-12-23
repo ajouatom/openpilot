@@ -22,7 +22,7 @@ fn device(store: &Store) -> bool {
 // the checkout. Only a freshly proposed version depends on current inputs.
 pub(super) fn retained(store: &Store, build: &str, slot: Slot) -> io::Result<Verified> {
     let recovery = slot == Slot::Bootstrap;
-    let package = verify::verify(&store.root, build, None, recovery)?;
+    let mut package = verify::verify(&store.root, build, None, recovery)?;
     let receipts = if recovery {
         store.root.join("bootstrap/admitted")
     } else {
@@ -34,7 +34,7 @@ pub(super) fn retained(store: &Store, build: &str, slot: Slot) -> io::Result<Ver
         contract::MAX_APPROVAL,
     )?;
     let signature = contract::read(&receipts, &format!("{build}.sig"), 64)?;
-    contract::verify_approval(
+    let format = contract::verify_approval(
         &store.root,
         &approval,
         &signature,
@@ -44,6 +44,7 @@ pub(super) fn retained(store: &Store, build: &str, slot: Slot) -> io::Result<Ver
     if slot == Slot::Proposed {
         contract::check_tree(&repo(store), &approval)?;
     }
+    package.preview = format == 2 && !recovery;
     Ok(package)
 }
 
@@ -85,7 +86,15 @@ pub(super) fn run(store: &Store) -> io::Result<()> {
         stage.publish(false)?;
     } else {
         let package = retained(store, &release.build, Slot::Good)?;
-        if fs::read(package.dir.join("manifest.json"))? != release.manifest {
+        // An identical binary can carry different signed feature grants.
+        // Never queue a delivery against another approval for the same build.
+        if fs::read(package.dir.join("manifest.json"))? != release.manifest
+            || contract::read(
+                &root.join("admitted"),
+                &format!("{}.release", release.build),
+                contract::MAX_APPROVAL,
+            )? != release.approval
+        {
             return Err(io::Error::other("conflicting installed web build"));
         }
     }

@@ -2,7 +2,7 @@ name: Carrot Web preflight
 
 on:
   push:
-    branches: [jominki354/web_token]
+    branches: [jominki354/web_token, 'jominki354/web_token-build']
     paths:
       - '.github/workflows/carrot-web.yaml'
       - 'launch_chffrplus.sh'
@@ -15,13 +15,14 @@ on:
       - 'openpilot/system/hardware/tici/agnos-tici.json'
       - 'openpilot/selfdrive/ui/translations/languages.json'
       - 'scripts/carrot_web_watchdog.sh'
+      - 'openpilot/selfdrive/carrot/carrot_server.py'
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
       - 'tools/carrot_android/src/me/shind0/carrotweb/*.java'
       - 'tools/carrot_assistant/*bridge.mjs'
       - 'tools/carrot_assistant/package*.json'
-      - 'openpilot/selfdrive/carrot/web/index.html'
+      - 'openpilot/selfdrive/carrot/web/src/features/drive/core/content_catalog.json'
       - 'openpilot/selfdrive/carrot_settings.json'
       - 'openpilot/selfdrive/modeld/model_library.py'
       - 'openpilot/selfdrive/modeld/model_catalog/**'

@@ -9,6 +9,7 @@ import {
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkAccess } from './boot-client.mjs';
+import { exercisePreview } from './device-preview.mjs';
 
 const read = path => readFileSync(path, 'utf8');
 const put = (path, data) => writeFileSync(path, data, { mode: 0o600 });
@@ -63,7 +64,7 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
     cwd: work, stdio: 'inherit', timeout: 6000, killSignal: 'SIGKILL',
   });
 
-  async function cycle(mode, dir, inspect = false, ip = address) {
+  async function launch(mode, dir, ip, inspect) {
     const base = 'http://' + ip + ':7000';
     const build = dir === bootstrap ? baseline : candidate;
     const owner = spawn(binary, args(mode, ip), { cwd: work, stdio: 'inherit' });
@@ -91,10 +92,7 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
         assert.equal(exe(server), exe(owner.pid));
       }
       assert.equal(lock(), 1);
-      if (inspect) {
-        assert.equal(runOnce(mode === 'external' ? 'manager' : 'external', ip).status, 0);
-        await checkAccess(base, build, false);
-      }
+      if (inspect) await inspect(base, build);
       assert.deepEqual(children(server), []);
       assert.equal(await reply('slots'), '0 0 0 0 0 0 0 0');
     } finally {
@@ -104,6 +102,13 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
     }
     assert.equal(owner.exitCode, 0);
     assert.equal(lock(), 0);
+  }
+
+  async function cycle(mode, dir, inspect = false, ip = address) {
+    await launch(mode, dir, ip, inspect && (async (base, build) => {
+      assert.equal(runOnce(mode === 'external' ? 'manager' : 'external', ip).status, 0);
+      await checkAccess(base, build, false);
+    }));
     assert.deepEqual(timestamps(), initial);
   }
 
@@ -148,4 +153,9 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
   put(stable, '{');
   await cycle('manager', bootstrap);
   console.log('Device boot: independent first recovery, read-only ownership and failed admission passed');
+
+  await exercisePreview({
+    work, address, catalog, candidate,
+    start: inspect => launch('manager', release(candidate), address, inspect),
+  });
 }

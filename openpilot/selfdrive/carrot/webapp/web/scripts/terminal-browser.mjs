@@ -121,10 +121,11 @@ export async function checkTerminal(parent, base, theme, locale) {
     await page.route(base + '/api/v1/capabilities', route => route.abort(), { times: 1 });
     await page.goto(base + '/terminal');
     await page.locator('.device-connection[data-state=offline]').waitFor();
-    assert.equal(await page.locator('.terminal-recovery-link').getAttribute('href'), 'http://127.0.0.1:6999/');
+    assert.equal(await page.locator('.terminal-unavailable a').count(), 0);
     await page.locator('.device-connection button').click();
     await state('unsupported');
-    await inspect('recovery');
+    assert.equal(await page.locator('[data-terminal=unsupported] :is(a, button, input)').count(), 0);
+    await inspect('unsupported');
     assert.equal(reads(), 0);
     assert.equal(sessions.length, 0);
 
@@ -175,13 +176,9 @@ export async function checkTerminal(parent, base, theme, locale) {
     await page.keyboard.press('Escape');
     await panel.waitFor({ state: 'hidden' });
     assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
-    await page.locator('.terminal-recovery-trigger').click();
-    const recovery = page.locator('.terminal-recovery-dialog');
-    await recovery.waitFor();
-    assert.equal(await recovery.locator('.terminal-recovery-link').getAttribute('href'), 'http://127.0.0.1:6999/');
-    await inspect('recovery-dialog');
-    await page.keyboard.press('Escape');
-    await recovery.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.system-terminal__bar .support-open').count(), 0);
+    assert.equal(await page.locator('.system-terminal__bar [aria-haspopup=dialog]').count(), 2,
+      'Only commands and end session are available without support');
     await connected(1);
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0].input.length, 0);

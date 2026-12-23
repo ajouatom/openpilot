@@ -56,7 +56,6 @@ jobs:
           openpilot/selfdrive/modeld/tests/test_internal_model_warmup.py
           openpilot/selfdrive/modeld/tests/test_precompiled_model.py
           openpilot/selfdrive/modeld/tests/test_precompiled_rejection_retry.py
-          openpilot/selfdrive/carrot/server/tests/test_egpu_model.py
           openpilot/selfdrive/modeld/tests/test_precompiled_runner.py
           openpilot/selfdrive/modeld/tests/test_egpu_output_recovery.py
           openpilot/selfdrive/modeld/tests/test_egpu_recovery.py
@@ -130,13 +129,8 @@ jobs:
           mkdir /tmp/springbock-runtime
           tar -xzf /tmp/springbock-runtime.tar.gz -C /tmp/springbock-runtime
           python -m pytest -c /dev/null --rootdir=. --confcutdir=tools/modeld -q tools/modeld/test_mdm_runtime.py
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-      - name: Check Web model name and generated assets
-        working-directory: openpilot/selfdrive/carrot/web
+      - name: Check Carrot Web model choices against the device catalog
         run: |
-          npm ci
-          node --test tests/model_library.test.mjs tests/egpu_model.test.mjs tests/egpu_model_status.test.mjs
-          npm run build
-          git diff --exit-code
+          OUT_DIR="$RUNNER_TEMP" python -I -B openpilot/selfdrive/carrot/webapp/crates/platform/model_choices.py \
+            openpilot/common/big_model_catalog.py openpilot/selfdrive/modeld/model_library.py
+          test -s "$RUNNER_TEMP/model_choices.rs"

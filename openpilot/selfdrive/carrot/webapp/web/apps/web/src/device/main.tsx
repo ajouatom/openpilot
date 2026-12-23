@@ -44,7 +44,6 @@ import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
 import { ModelsView } from './models';
-import { RecoveryActions } from './terminal/recovery';
 import { createOwner } from './terminal/owner-socket';
 import { OwnerStatus } from './terminal/owner';
 import { TerminalView } from './terminal';
@@ -317,7 +316,6 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            unavailable={<Show when={terminal()}><RecoveryActions locale={locale()} /></Show>}
             hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || assistant() || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />

@@ -83,7 +83,6 @@ export function ConnectionStatus(props: {
   onCapabilities?: (value: Capabilities | undefined) => void;
   hideConnected?: boolean;
   connectedLabel?: string;
-  unavailable?: JSX.Element;
 }) {
   const [state, setState] = createSignal<State>('checking');
   const check = async (initial?: typeof props.initial) => {
@@ -105,7 +104,6 @@ export function ConnectionStatus(props: {
           {messages[props.locale].retry}
         </Button>
       </div>
-      <Show when={state() === 'offline' || state() === 'incompatible'}>{props.unavailable}</Show>
     </Show>
   );
 }

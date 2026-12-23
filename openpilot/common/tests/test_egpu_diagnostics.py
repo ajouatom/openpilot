@@ -107,43 +107,6 @@ def test_kernel_usb_events_survive_large_unrelated_tail(monkeypatch):
   assert 'USB disconnect' not in diag.command_tail(['dmesg'])
 
 
-def test_main_web_capture_upload_file_contains_report(tmp_path, monkeypatch):
-  # Exercise the actual capture function without importing platform-only web/Params dependencies.
-  import os
-  source = Path('openpilot/selfdrive/carrot/server/features/tools/dispatcher.py')
-  tree = ast.parse(source.read_text(encoding='utf-8'))
-  function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'capture_tmux_log_sync')
-  imports = [n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == 'openpilot.common.egpu_diagnostics']
-  function.returns = None
-  path = tmp_path / 'tmux.log'
-  namespace = {'os': os, 'subprocess': SimpleNamespace(run=lambda *a, **kw: SimpleNamespace(returncode=0, stdout='pane', stderr='')),
-               'TMUX_LOG_PATH': str(path)}
-  monkeypatch.setattr(diag, 'collect_report', lambda *a: {'test': 'attached'})
-  exec(compile(ast.Module(body=imports + [function], type_ignores=[]), str(source), 'exec'), namespace)
-  assert namespace['capture_tmux_log_sync']() == (0, '')
-  assert 'pane' in path.read_text() and 'attached' in path.read_text()
-
-
-def test_recovery_capture_uses_standalone_reporter_and_survives_timeout(tmp_path):
-  import os
-  source = Path('openpilot/selfdrive/carrot/recovery/server.py')
-  tree = ast.parse(source.read_text(encoding='utf-8'))
-  function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_capture_tmux_log')
-  calls = []
-  def run(argv, **kwargs):
-    calls.append(argv)
-    if argv[0] == 'tmux':
-      return SimpleNamespace(returncode=0, stdout='recovery pane', stderr='')
-    assert argv[1].endswith('egpu_diagnostics.py') and kwargs['timeout'] == 8
-    raise subprocess.TimeoutExpired(argv, 8)
-  path = tmp_path / 'tmux.log'
-  namespace = {'os': os, 'subprocess': SimpleNamespace(run=run, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired),
-               'REPO_ROOT': Path('openpilot'), 'TMUX_LOG_PATH': str(path)}
-  exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
-  assert namespace['_capture_tmux_log']() == (0, '')
-  assert len(calls) == 2 and path.read_text() == 'recovery pane'
-
-
 @pytest.mark.parametrize('present,compiled,failed,pending,expected', [
   (True, False, False, '', 'egpu_error'),
   (True, True, True, '', 'egpu_error'),

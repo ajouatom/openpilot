@@ -35,7 +35,8 @@ Check 'Package test classes'
 & "$bin/d8.bat" --lib $platform --classpath "$build/app" --min-api 26 --output "$build/dex" "$build/classes.jar"
 Check 'Dex tests'
 # Exercise the real web controls offline. Keep these fixtures out of the app APK.
-$web = Join-Path $PSScriptRoot '../../openpilot/selfdrive/carrot/web'
+if (-not $env:CARROT_LEGACY_REPO) { throw 'Set CARROT_LEGACY_REPO to the pre-migration checkout for the legacy WebView test.' }
+$web = Join-Path $env:CARROT_LEGACY_REPO 'openpilot/selfdrive/carrot/web'
 foreach ($path in @(
   'index.html', 'js/pages/obd_diag.js', 'js/pages/car.js', 'js/pages/branch.js', 'js/pages/setting_device_actions.js',
   'src/features/tools/model_library.js', 'src/features/tools/bluetooth.js', 'src/features/tools/bluetooth_mapping.js',

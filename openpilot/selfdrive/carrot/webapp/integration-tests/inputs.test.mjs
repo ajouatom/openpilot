@@ -12,6 +12,7 @@ test('startup and PC replay dependencies are covered by the push filters', () =>
   const inputs = new Set(workflowInputs());
   for (const path of [
     'launch_chffrplus.sh', 'launch_env.sh', 'restart.sh', 'scripts/carrot_web_watchdog.sh',
+    'openpilot/selfdrive/carrot/carrot_server.py',
     'openpilot/__init__.py', 'openpilot/system/hardware/tici/agnos.py', 'openpilot/system/ui/updater.py',
     'openpilot/system/tests/test_launch_order.py', 'openpilot/system/tests/test_carrot_web_watchdog.py',
     'openpilot/system/camerad/cameras/nv12_info.h', 'third_party/linux/include/v4l2-controls.h',

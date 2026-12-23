@@ -1,7 +1,7 @@
 //! The manager serves in its own PID. In external mode the selected release
 //! supervises a child from that exact directory, never from a mutable link.
 use super::{
-    Entry, readiness,
+    Entry, preview, readiness,
     state::{Selection, Slot, Store},
     verify::Verified,
 };
@@ -40,20 +40,26 @@ async fn listen(
     listener: TcpListener,
     package: &Verified,
     brightness: bool,
-    stop: impl Future<Output = ()>,
+    stop: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     if matches!(store.entry, Entry::Trial) {
         clear_socket()?;
         return candidate::serve(listener, Some(package.catalog.clone()), brightness, stop).await;
     }
 
-    // No writer, audit history, synthetic collector or queue registration on a
-    // device. Report unavailable telemetry until a live source is qualified.
+    carrot_web::load_catalog(&package.catalog)?;
+    if package.preview {
+        let app = preview::router(&store.root, listener.local_addr()?)?;
+        return axum::serve(listener, app)
+            .with_graceful_shutdown(stop)
+            .await;
+    }
+
+    // The ordinary device trial and recovery stay read-only.
     use carrot_web::{
         http::{Access, SettingsRoot, router_with_services},
         jobs::JobStore,
     };
-    carrot_web::load_catalog(&package.catalog)?;
     let jobs = JobStore::read_only(&store.root.join("jobs")).unwrap_or_else(|_| {
         eprintln!("device job history unavailable, serving an empty snapshot");
         JobStore::empty_snapshot()
@@ -87,13 +93,20 @@ pub(super) async fn serve(
     let listener = TcpListener::bind(addr).await?;
     let stop = shutdown()?;
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let mode = if package.preview {
+        readiness::Mode::Preview
+    } else if selected.brightness {
+        readiness::Mode::Brightness
+    } else {
+        readiness::Mode::ReadOnly
+    };
     let server = listen(store, listener, &package, selected.brightness, async {
         tokio::select! { () = stop => (), _ = cancelled => () }
     });
     tokio::pin!(server);
     let checked = tokio::select! {
         result = &mut server => return result,
-        result = readiness::check(addr, &selected.build, &package.dir, selected.brightness) => result,
+        result = readiness::check(addr, &selected.build, &package.dir, mode) => result,
     };
     if let Err(error) = checked.and_then(|()| ready()) {
         // Drop the reader gracefully before another release attempts to attach.

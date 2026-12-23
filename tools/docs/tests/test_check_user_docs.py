@@ -98,15 +98,20 @@ def clear_pr_body(monkeypatch):
 def test_internal_radar_and_web_changes_are_advisory(capsys):
   assert CHECKER.main([
     "--changed-file", "openpilot/selfdrive/carrot/radar_motion/primary.py",
-    "--changed-file", "openpilot/selfdrive/carrot/web/src/features/tools/egpu_model.js",
+    "--changed-file", "openpilot/selfdrive/carrot/webapp/web/apps/web/src/device/models/ModelsView.tsx",
   ]) == 0
   output = capsys.readouterr().out
   assert "Docs review suggested [radar]" in output
   assert "Docs review suggested [carrot-web-pages]" in output
 
 
-def test_settings_still_require_both_languages():
-  changed = ["--changed-file", "openpilot/selfdrive/carrot_settings.json"]
+@pytest.mark.parametrize("path", [
+  "openpilot/selfdrive/carrot_settings.json",
+  "openpilot/selfdrive/carrot/webapp/web/apps/web/src/device/settings/SettingContext.tsx",
+  "openpilot/selfdrive/carrot/webapp/crates/server/src/settings/intro/preset.rs",
+])
+def test_settings_still_require_both_languages(path):
+  changed = ["--changed-file", path]
   assert CHECKER.main(changed) == 1
   changed += ["--changed-file", "docs/user/ko/settings.md"]
   assert CHECKER.main(changed) == 1

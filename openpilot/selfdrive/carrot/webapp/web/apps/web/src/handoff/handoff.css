@@ -60,17 +60,6 @@ p {
   white-space: normal;
 }
 
-a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--cw-size-touch);
-  color: var(--cw-link-fg-default);
-}
-
-a:hover {
-  color: var(--cw-link-fg-hover);
-}
-
 :focus-visible {
   outline: var(--cw-focus-width) solid var(--cw-focus-ring);
   outline-offset: var(--cw-focus-offset);

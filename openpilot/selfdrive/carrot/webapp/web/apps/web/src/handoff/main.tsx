@@ -1,6 +1,6 @@
 import { Button } from '@carrot/ui';
 import { render } from '@solidjs/web';
-import { createSignal, Show } from 'solid-js';
+import { createSignal } from 'solid-js';
 import emblem from '@carrot/brand/assets/icons/favicon-48.png?inline';
 import { messages } from './messages';
 import './handoff.css';
@@ -32,8 +32,6 @@ function updateTheme() {
 }
 updateTheme();
 scheme.addEventListener('change', updateTheme);
-const recovery = new URL('/', location.href);
-recovery.port = '6999';
 
 async function request(path: string, method: 'GET' | 'POST') {
   const controller = new AbortController();
@@ -99,8 +97,5 @@ render(() => (
       <Button class="restart" variant="primary" disabled={sent() || busy()} onClick={restart}>{t.restart}</Button>
       <Button class="check" disabled={busy()} onClick={check}>{t.check}</Button>
     </div>
-    <Show when={state() === 'unavailable'}>
-      <a href={recovery.href}>{t.recovery}</a>
-    </Show>
   </main>
 ), document.getElementById('root')!);

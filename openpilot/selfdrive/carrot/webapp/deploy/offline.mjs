@@ -55,7 +55,7 @@ function inventory(archive, sha256) {
   const tar = gunzipSync(compressed, { maxOutputLength: 128 * 1024 * 1024 });
   // Ask the standard tar reader only for offsets in this bounded buffer.
   // Never extract archive paths, permissions, hard links or symlinks.
-  const index = execFileSync('python3', ['-I', '-c', `
+  const index = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-c', `
 import json, sys, tarfile
 entries = []
 with tarfile.open(fileobj=sys.stdin.buffer, mode='r|') as archive:
@@ -111,7 +111,8 @@ function sourceTree(repo, commit) {
 
 // Only assemble bytes here. The CLI verifies the provenance and binds the
 // source checkout. The isolated rehearsal supplies a synthetic Git tree.
-export function stageOffline(root, archive, { arch, commit, sha256, tree }) {
+export function stageOffline(root, archive, { arch, commit, sha256, tree, format = 1 }) {
+  assert.ok(format === 1 || format === 2);
   assert.match(tree, /^[a-f0-9]{64}$/);
   const files = inventory(archive, sha256);
   stageHandoff(root, archive, { arch, commit, sha256 });
@@ -125,9 +126,13 @@ export function stageOffline(root, archive, { arch, commit, sha256, tree }) {
     writeFileSync(dest, bytes, { flag: 'wx' });
     chmodSync(dest, programs.includes(name) ? 0o755 : 0o644);
   }
+  if (format === 2) {
+    writeFileSync(join(payload, 'build-id'), commit + '\n', { flag: 'wx' });
+    writeFileSync(join(payload, 'selector.sha256'), hash('sha256', files.get('carrot-web')) + '\n', { flag: 'wx' });
+  }
   const release = join(payload, 'release.json');
   writeFileSync(release, JSON.stringify({
-    format: 1, arch, source: commit, manifest_sha256: hash('sha256', files.get('manifest.json')),
+    format, arch, source: commit, manifest_sha256: hash('sha256', files.get('manifest.json')),
     tree_sha256: tree, archive_sha256: sha256,
   }) + '\n', { flag: 'wx' });
   return release;
@@ -135,7 +140,9 @@ export function stageOffline(root, archive, { arch, commit, sha256, tree }) {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  assert.equal(args.length, 9, 'usage: node deploy/offline.mjs NEW_ROOT CHECKOUT ARCHIVE BUNDLE OWNER/REPO FULL_REF COMMIT ARCH SHA256');
+  const format = args[0] === '--device' ? 2 : 1;
+  if (format === 2) args.shift();
+  assert.equal(args.length, 9, 'usage: node deploy/offline.mjs [--device] NEW_ROOT CHECKOUT ARCHIVE BUNDLE OWNER/REPO FULL_REF COMMIT ARCH SHA256');
   const [root, checkout, archive, bundle, project, ref, commit, arch, sha256] = args;
   assert.match(project, /^[\w.-]+\/[\w.-]+$/);
   assert.match(ref, /^refs\/(heads|tags)\/.+$/);
@@ -152,7 +159,7 @@ if (import.meta.main) {
     execFileSync('gh', ['attestation', 'verify', copy, '--bundle', resolve(bundle), '--repo', project,
       '--source-digest', commit, '--source-ref', ref, '--signer-workflow', project + '/.github/workflows/carrot-web.yaml',
       '--deny-self-hosted-runners'], { stdio: ['ignore', 'inherit', 'inherit'] });
-    console.log(stageOffline(root, copy, { arch, commit, sha256, tree: sourceTree(repo, commit) }));
+    console.log(stageOffline(root, copy, { format, arch, commit, sha256, tree: sourceTree(repo, commit) }));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

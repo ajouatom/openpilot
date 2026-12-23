@@ -90,13 +90,14 @@ fn check_device(manifest: &Value) -> io::Result<()> {
     Ok(())
 }
 
+// Both formats bind the same delivery tree. Only a signed format 2 grants live features.
 pub(super) fn verify_approval(
     root: &Path,
     approval: &[u8],
     signature: &[u8],
     manifest: &[u8],
     device: bool,
-) -> io::Result<()> {
+) -> io::Result<u8> {
     if approval.len() > MAX_APPROVAL || signature.len() != 64 || manifest.len() > MAX_MANIFEST {
         return Err(io::Error::other("invalid release metadata size"));
     }
@@ -114,7 +115,7 @@ pub(super) fn verify_approval(
         return Err(io::Error::other("untrusted release signature"));
     }
     let a: Approval = serde_json::from_slice(approval)?;
-    if a.format != 1
+    if !matches!(a.format, 1 | 2)
         || a.arch != ARCH
         || !hex(&a.source, 40)
         || !hex(&a.tree_sha256, 64)
@@ -136,7 +137,7 @@ pub(super) fn verify_approval(
     if device {
         check_device(&m)?;
     }
-    Ok(())
+    Ok(a.format)
 }
 
 fn tree(entries: &[u8]) -> io::Result<(String, HashSet<&[u8]>)> {

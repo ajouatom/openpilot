@@ -1,7 +1,7 @@
 //! Verify the actual listener before accepting a trial release.
 use carrot_platform::BRIGHTNESS_KEY;
 use carrot_protocol::{Capabilities, Health, PROTOCOL_VERSION, settings::SettingValue};
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{Mode as FileMode, OFlags, open, openat};
 use serde::{
     Deserialize,
     de::{DeserializeOwned, IgnoredAny},
@@ -19,12 +19,14 @@ use std::{
 const BUDGET: Duration = Duration::from_secs(2);
 const MAX_PAGE: u64 = 8 * 1024 * 1024;
 
-pub(super) async fn check(
-    addr: SocketAddr,
-    build: &str,
-    dir: &Path,
-    brightness: bool,
-) -> io::Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    ReadOnly,
+    Brightness,
+    Preview,
+}
+
+pub(super) async fn check(addr: SocketAddr, build: &str, dir: &Path, mode: Mode) -> io::Result<()> {
     let probe = Probe {
         addr,
         deadline: Instant::now() + BUDGET,
@@ -32,7 +34,7 @@ pub(super) async fn check(
     let build = build.to_owned();
     let dir = dir.to_owned();
     // The manager can serve the requests on this same current-thread runtime.
-    let task = tokio::task::spawn_blocking(move || probe.verify(&build, &dir, brightness));
+    let task = tokio::task::spawn_blocking(move || probe.verify(&build, &dir, mode));
     tokio::time::timeout(BUDGET, task)
         .await
         .map_err(|_| io::ErrorKind::TimedOut)?
@@ -79,16 +81,16 @@ impl Probe {
         )?)?)
     }
 
-    fn verify(&self, build: &str, dir: &Path, brightness: bool) -> io::Result<()> {
+    fn verify(&self, build: &str, dir: &Path, mode: Mode) -> io::Result<()> {
         let health: Health = self.json("/api/v1/health", 4096)?;
         if health.server_build_id != build {
             return Err(io::Error::other("trial build mismatch"));
         }
         let caps = self.json("/api/v1/capabilities", 16 * 1024)?;
-        check_capabilities(&caps, build, brightness)?;
+        check_capabilities(&caps, build, mode)?;
         self.pages(dir)?;
         let settings: Snapshot = self.json("/api/v1/settings/snapshot", 2 * 1024 * 1024)?;
-        if !settings.usable(brightness) {
+        if !settings.usable(mode) {
             return Err(io::Error::other("trial settings mismatch"));
         }
         let status: Value = self.json("/api/v1/system/status", 64 * 1024)?;
@@ -101,9 +103,18 @@ impl Probe {
 
     fn pages(&self, dir: &Path) -> io::Result<()> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-        let root = open(dir.join("static"), flags | OFlags::DIRECTORY, Mode::empty())?;
+        let root = open(
+            dir.join("static"),
+            flags | OFlags::DIRECTORY,
+            FileMode::empty(),
+        )?;
         for (path, name) in [("/settings", "index.html"), ("/intro", "intro.html")] {
-            let file = File::from(openat(&root, name, flags | OFlags::NOCTTY, Mode::empty())?);
+            let file = File::from(openat(
+                &root,
+                name,
+                flags | OFlags::NOCTTY,
+                FileMode::empty(),
+            )?);
             let meta = file.metadata()?;
             if !meta.is_file() || !(1..=MAX_PAGE).contains(&meta.len()) {
                 return Err(io::Error::other(format!("invalid packaged {name}")));
@@ -120,9 +131,8 @@ impl Probe {
     }
 }
 
-fn check_capabilities(caps: &Capabilities, build: &str, brightness: bool) -> io::Result<()> {
-    // Use the same pinned contract as release verification. Preview is a read
-    // that takes a backup in the POST body. No other POST is needed in a trial.
+fn check_capabilities(caps: &Capabilities, build: &str, mode: Mode) -> io::Result<()> {
+    // Only an explicitly approved preview may advertise device writes.
     let schema: Value = serde_json::from_slice(include_bytes!("../../../../schemas/openapi.json"))?;
     let mut allowed: BTreeSet<_> = schema["paths"]
         .as_object()
@@ -131,15 +141,46 @@ fn check_capabilities(caps: &Capabilities, build: &str, brightness: bool) -> io:
         .filter_map(|route| route["get"]["operationId"].as_str())
         .collect();
     allowed.insert("preview_backup");
-    if brightness {
-        allowed.insert("update_setting");
+    match mode {
+        Mode::ReadOnly => {}
+        Mode::Brightness => {
+            allowed.insert("update_setting");
+        }
+        Mode::Preview => allowed.extend([
+            "remote_branches",
+            "save_update_remote",
+            "check_update",
+            "commit_history",
+            "apply_update",
+            "submit_update",
+            "save_settings_baseline",
+            "set_setting_favorite",
+            "update_setting",
+            "update_setting_unit",
+            "import_setting_units",
+            "update_preferences",
+            "reset_upload_preference",
+            "record_job_notice",
+            "cancel_job",
+            "clear_finished_jobs",
+        ]),
     }
     let has = |name: &str| caps.supported_features.iter().any(|f| f == name);
     if caps.server_build_id != build
         || caps.protocol_version != PROTOCOL_VERSION
         || !has("settings_snapshot")
         || !has("system_status")
-        || has("update_setting") != brightness
+        || has("update_setting") != (mode != Mode::ReadOnly)
+        || (mode == Mode::Preview
+            && ![
+                "update_status",
+                "check_update",
+                "commit_history",
+                "submit_update",
+                "update_preferences",
+            ]
+            .into_iter()
+            .all(has))
         || caps
             .supported_features
             .iter()
@@ -161,14 +202,23 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn usable(&self, brightness: bool) -> bool {
+    fn usable(&self, mode: Mode) -> bool {
+        if mode == Mode::Preview {
+            // An unconfigured car may have a catalog but no values yet.
+            return !self.items.is_empty()
+                && self.values.keys().all(|key| self.items.contains_key(key))
+                && self
+                    .versions
+                    .iter()
+                    .all(|(key, version)| self.items.contains_key(key) && !version.is_empty());
+        }
         if self.can_customize
             || self.values.is_empty()
             || self.values.keys().any(|key| !self.items.contains_key(key))
         {
             return false;
         }
-        if !brightness {
+        if mode == Mode::ReadOnly {
             return self.versions.is_empty();
         }
         self.versions.len() == 1
@@ -199,17 +249,17 @@ fn writable_features_and_individual_versions_must_match_the_trial() {
         "values": { (BRIGHTNESS_KEY): 37 },
     }))
     .unwrap();
-    assert!(check_capabilities(&caps, "test", false).is_ok());
-    assert!(settings.usable(false));
-    assert!(!settings.usable(true));
+    assert!(check_capabilities(&caps, "test", Mode::ReadOnly).is_ok());
+    assert!(settings.usable(Mode::ReadOnly));
+    assert!(!settings.usable(Mode::Brightness));
     caps.supported_features.push("update_setting".into());
     settings.versions.insert(BRIGHTNESS_KEY.into(), "v1".into());
-    assert!(check_capabilities(&caps, "test", true).is_ok());
-    assert!(settings.usable(true));
-    assert!(check_capabilities(&caps, "test", false).is_err());
-    assert!(!settings.usable(false));
+    assert!(check_capabilities(&caps, "test", Mode::Brightness).is_ok());
+    assert!(settings.usable(Mode::Brightness));
+    assert!(check_capabilities(&caps, "test", Mode::ReadOnly).is_err());
+    assert!(!settings.usable(Mode::ReadOnly));
     settings.versions.insert("other".into(), "v2".into());
     caps.supported_features.push("update_preferences".into());
-    assert!(!settings.usable(true));
-    assert!(check_capabilities(&caps, "test", true).is_err());
+    assert!(!settings.usable(Mode::Brightness));
+    assert!(check_capabilities(&caps, "test", Mode::Brightness).is_err());
 }

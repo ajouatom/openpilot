@@ -105,7 +105,8 @@ async function run(browser, width, height, colorScheme, locale, lang, outcome, p
     probe = outcome === 'denied' ? { status: 503, ...ready } : { json: { server_build_id: '  ' } };
     await check.click();
     await state('unavailable');
-    assert.equal(await page.getByRole('link', { name: copy.recovery }).evaluate(link => link.href), 'http://handoff.invalid:6999/');
+    assert.equal(await page.getByRole('link').count(), 0);
+    assert.ok(await check.isEnabled());
     await inspect();
     assert.deepEqual(calls, ['home', 'reboot', 'health']);
   } else {

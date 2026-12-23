@@ -245,18 +245,6 @@ def test_status_reporter_rate_limits_download_updates(monkeypatch, tmp_path: Pat
   assert read_big_model_status(tmp_path)["downloaded_bytes"] == manifest.size
 
 
-def test_web_surface_is_hidden_without_egpu_history_and_restart_is_gated():
-  source = (Path(big_model.__file__).parents[1] / "carrot/server/features/egpu_model.py").read_text(encoding="utf-8")
-  assert 'return {"ok": True, "available": False}' in source
-  assert '"UsbGpuHardwareSeen"' in source
-  assert "if not hardware_seen:" in source
-  assert "hardware_seen or manifest is not None" not in source
-  assert 'payload.get("engaged")' in source
-  assert 'if not usbgpu_present()' in source
-  assert 'check_usbgpu(' not in source
-  assert 'params.put_bool("DoReboot", True)' in source
-
-
 def test_background_download_runs_at_low_cpu_and_io_priority():
   launcher = (Path(big_model.__file__).parents[3] / "launch_chffrplus.sh").read_text(encoding="utf-8")
   update = launcher[launcher.index("function start_big_model_update {"):]

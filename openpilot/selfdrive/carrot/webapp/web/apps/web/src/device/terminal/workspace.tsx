@@ -7,8 +7,6 @@ import { commandLabels } from './command-labels';
 import { labels } from './labels';
 import { OwnerDialog, OwnerEntry } from './owner';
 import type { Owner } from './owner-socket';
-import { RecoveryActions } from './recovery';
-import { recoveryLabels } from './recovery-labels';
 import { mountSession, type SessionState } from './session';
 import './terminal.css';
 
@@ -17,7 +15,7 @@ export default function Workspace(props: { locale: Locale; support: boolean; com
   const t = () => labels[props.locale];
   const [state, setState] = createSignal<SessionState>('connecting');
   const [ctrl, setCtrl] = createSignal(false);
-  const [dialog, setDialog] = createSignal<'end' | 'support' | 'recovery' | 'commands'>();
+  const [dialog, setDialog] = createSignal<'end' | 'support' | 'commands'>();
   const { owner } = props;
   const connected = () => state() === 'connected';
   const hint = createUniqueId();
@@ -60,10 +58,7 @@ export default function Workspace(props: { locale: Locale; support: boolean; com
             <Button size="sm" class="terminal-commands-trigger system-terminal__reconnect" aria-haspopup="dialog"
               onClick={() => setDialog('commands')}>{commandLabels[props.locale].title}</Button>
           </Show>
-          <Show when={props.support} fallback={
-            <Button size="sm" class="terminal-recovery-trigger system-terminal__reconnect" aria-haspopup="dialog"
-              onClick={() => setDialog('recovery')}>{recoveryLabels[props.locale].title}</Button>
-          }>
+          <Show when={props.support}>
             <OwnerEntry owner={owner} locale={props.locale} onOpen={() => setDialog('support')} />
           </Show>
           <Button size="sm" class="terminal-end system-terminal__reconnect" aria-haspopup="dialog"
@@ -84,12 +79,6 @@ export default function Workspace(props: { locale: Locale; support: boolean; com
       </Show>
       <Show when={props.support && dialog() === 'support'}>
         <OwnerDialog owner={owner} locale={props.locale} onClose={() => setDialog(undefined)} />
-      </Show>
-      <Show when={dialog() === 'recovery'}>
-        <Dialog open class="terminal-recovery-dialog" title={recoveryLabels[props.locale].title}
-          closeLabel={t().close} onClose={() => setDialog(undefined)}>
-          <RecoveryActions locale={props.locale} />
-        </Dialog>
       </Show>
       <Show when={dialog() === 'end' && connected()}>
         <Dialog open class="terminal-dialog" title={t().confirm} closeLabel={t().close} describedBy={warning}

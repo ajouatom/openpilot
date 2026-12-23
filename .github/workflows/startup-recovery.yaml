@@ -46,4 +46,4 @@ jobs:
             openpilot/system/tests/test_startup_touch_log.py \
             openpilot/system/tests/test_reboot_sound.py \
             openpilot/system/tests/test_bootstrap_ui.py \
-            openpilot/selfdrive/carrot/server/tests/test_git_config.py
+            openpilot/common/tests/test_git_config.py

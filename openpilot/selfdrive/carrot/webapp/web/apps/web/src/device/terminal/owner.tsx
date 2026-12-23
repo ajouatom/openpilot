@@ -10,7 +10,6 @@ import { copyField } from '../copy-field';
 import { labels } from './labels';
 import { ownerLabels } from './owner-labels';
 import type { Owner } from './owner-socket';
-import { RecoveryActions, RecoveryLink } from './recovery';
 import './owner.css';
 
 type Props = { owner: Owner; locale: Locale };
@@ -174,7 +173,6 @@ export function OwnerDialog(props: Props & { onClose: () => void }) {
 
   return (
     <Dialog open class="support-dialog" title={t().title} closeLabel={labels[props.locale].close} onClose={props.onClose}
-      headerActions={<RecoveryLink locale={props.locale} compact />}
       describedBy={scope} footer={<>
         <Button class="support-close" size="sm" onClick={props.onClose}>{labels[props.locale].close}</Button>
         <Show when={owner.state() === 'disconnected'}>
@@ -219,7 +217,6 @@ export function OwnerDialog(props: Props & { onClose: () => void }) {
         </Show>
         <ActiveSession owner={owner} locale={props.locale} />
       </div>
-      <RecoveryActions locale={props.locale} inSupport />
     </Dialog>
   );
 }

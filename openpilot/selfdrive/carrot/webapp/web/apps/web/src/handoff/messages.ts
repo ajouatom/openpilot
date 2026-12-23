@@ -13,7 +13,6 @@ export const messages = {
     checking: '새 웹에 연결되는지 확인하고 있습니다.',
     rejected: '기기가 다시 시작 요청을 거부했습니다. 기기 상태를 확인한 뒤 다시 시도하세요.',
     unavailable: '새 웹에 연결할 수 없습니다. 기기와 같은 네트워크에 연결한 뒤 다시 확인하세요.',
-    recovery: '복구 페이지 열기',
   },
   en: {
     title: 'Switch to the new Carrot Web',
@@ -27,7 +26,6 @@ export const messages = {
     checking: 'Checking for the new interface…',
     rejected: 'The device rejected the request. Check the device and try again.',
     unavailable: 'Can’t reach the new interface. Connect to the same network as the device and check again.',
-    recovery: 'Open recovery page',
   },
   'zh-Hans': {
     title: '切换到新版 Carrot Web',
@@ -41,6 +39,5 @@ export const messages = {
     checking: '正在检查新版网页的连接状态。',
     rejected: '设备拒绝了请求。请检查设备状态后重试。',
     unavailable: '无法连接新版网页。请连接到与设备相同的网络后重试。',
-    recovery: '打开恢复页面',
   },
 } satisfies Record<DeviceLocale, Record<string, string>>;
