@@ -5,6 +5,8 @@ import { TerminalKeys, useTerminalViewport } from '@/widgets/terminal/presentati
 import { labels } from './labels';
 import { OwnerDialog, OwnerEntry } from './owner';
 import { createOwner } from './owner-socket';
+import { RecoveryActions } from './recovery';
+import { recoveryLabels } from './recovery-labels';
 import { mountSession, type SessionState } from './session';
 import './terminal.css';
 
@@ -13,7 +15,7 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
   const t = () => labels[props.locale];
   const [state, setState] = createSignal<SessionState>('connecting');
   const [ctrl, setCtrl] = createSignal(false);
-  const [dialog, setDialog] = createSignal<'end' | 'support'>();
+  const [dialog, setDialog] = createSignal<'end' | 'support' | 'recovery'>();
   const owner = createOwner(() => props.support);
   const connected = () => state() === 'connected';
   const hint = createUniqueId();
@@ -26,7 +28,7 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
     setState(next);
     if (next === 'connected' || next === 'connecting' || next === 'ending') return;
     if (dialog() === 'end') setDialog(undefined);
-    if (dialog() === 'support') return;
+    if (dialog() === 'support' || dialog() === 'recovery') return;
     const active = document.activeElement;
     if (active === document.body || shell.contains(active) || active?.closest('.terminal-dialog')) {
       requestAnimationFrame(() => {
@@ -52,7 +54,10 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
               {t()[state()]}
             </span>
           </div>
-          <Show when={props.support}>
+          <Show when={props.support} fallback={
+            <Button size="sm" class="terminal-recovery-trigger system-terminal__reconnect" aria-haspopup="dialog"
+              onClick={() => setDialog('recovery')}>{recoveryLabels[props.locale].title}</Button>
+          }>
             <OwnerEntry owner={owner} locale={props.locale} onOpen={() => setDialog('support')} />
           </Show>
           <Button size="sm" class="terminal-end system-terminal__reconnect" aria-haspopup="dialog"
@@ -68,6 +73,12 @@ export default function Workspace(props: { locale: Locale; support: boolean }) {
       </div>
       <Show when={props.support && dialog() === 'support'}>
         <OwnerDialog owner={owner} locale={props.locale} onClose={() => setDialog(undefined)} />
+      </Show>
+      <Show when={dialog() === 'recovery'}>
+        <Dialog open class="terminal-recovery-dialog" title={recoveryLabels[props.locale].title}
+          closeLabel={t().close} onClose={() => setDialog(undefined)}>
+          <RecoveryActions locale={props.locale} />
+        </Dialog>
       </Show>
       <Show when={dialog() === 'end' && connected()}>
         <Dialog open class="terminal-dialog" title={t().confirm} closeLabel={t().close} describedBy={warning}

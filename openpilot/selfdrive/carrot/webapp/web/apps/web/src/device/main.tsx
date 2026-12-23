@@ -42,6 +42,7 @@ import { UpdateView } from './update/UpdateView';
 import { VehicleView } from './vehicle/VehicleView';
 import { VisionView } from './vision';
 import { ModelsView } from './models';
+import { RecoveryActions } from './terminal/recovery';
 import { TerminalView } from './terminal';
 import { PowerView } from './power';
 import { BackupView } from './backup';
@@ -276,7 +277,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         <Show when={terminal() && settings.capabilities()}>{features =>
           <TerminalView locale={locale()} features={features()} />
         }</Show>
-        <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : 'cw-page'}>
+        <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : terminal() ? 'cw-page terminal-unavailable' : 'cw-page'}>
           <Show when={!terminal() && !driving() && !dashcam()}>
             <Show when={currentSettings()} fallback={
               <Show when={parent()} fallback={
@@ -300,6 +301,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               layout={layout} stream={stream} recording={recording} sound={sound} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
+            unavailable={<Show when={terminal()}><RecoveryActions locale={locale()} /></Show>}
             hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || !!tool() || sshKeys() || mapbox() || (needsSettings() && !!settings.snapshot()) || loading()
               || vehicle() || models() || power() || backup() || vision() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />

@@ -1,0 +1,40 @@
+@layer cw.patterns {
+  /* The workspace itself clips overflow, including on short landscape screens. */
+  .cw-page.terminal-unavailable {
+    max-height: 100%;
+    overflow-y: auto;
+    padding: var(--app-main-pad-top) var(--app-main-pad-inline);
+  }
+
+  .cw-page.terminal-unavailable .terminal-recovery {
+    max-width: var(--cw-dialog-max-width);
+  }
+
+  .terminal-recovery,
+  .terminal-recovery-fields {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .terminal-recovery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+  }
+
+  .terminal-recovery-link,
+  .terminal-recovery-actions .cw-btn {
+    min-height: var(--cw-size-touch);
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  @media (pointer: coarse) {
+    .terminal-recovery .terminal-recovery-address {
+      font-size: var(--cw-text-size-md);
+    }
+  }
+}

@@ -3,12 +3,14 @@ import { Spinner } from '@carrot/ui';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { labels } from './labels';
+import { RecoveryActions } from './recovery';
 
 function Unavailable(props: { locale: Locale }) {
   return (
-    <div class="cw-page" data-terminal="unsupported">
+    <div class="cw-page terminal-unavailable" data-terminal="unsupported">
       <h1 class="cw-page-head__title">{labels[props.locale].title}</h1>
       <p role="status">{labels[props.locale].unsupported}</p>
+      <RecoveryActions locale={props.locale} />
     </div>
   );
 }

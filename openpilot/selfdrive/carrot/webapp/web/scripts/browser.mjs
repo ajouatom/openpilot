@@ -30,6 +30,7 @@ import { checkBackup } from './backup-browser.mjs';
 import { checkDestination } from './destination-browser.mjs';
 import { checkPower } from './power-browser.mjs';
 import { checkDiagnostics } from './diagnostics-browser.mjs';
+import { checkRecovery } from './recovery-browser.mjs';
 import { checkTerminal } from './terminal-browser.mjs';
 import { checkSshKeys } from './ssh-keys-browser.mjs';
 import { checkObd } from './obd-browser.mjs';
@@ -75,6 +76,7 @@ try {
   const missing = await fetch(base + '/api/v1/unknown');
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).code, 'NOT_FOUND');
+  await checkRecovery(base);
   const files = new Map();
   for (const app of [...deviceApps, 'gallery']) {
     const prefix = '/' + app + '/dist/';

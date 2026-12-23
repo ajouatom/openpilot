@@ -3,9 +3,11 @@ import type { SupportMode } from '@carrot/protocol';
 import { Button, Dialog, SelectField } from '@carrot/ui';
 import { supportOptions } from '@/entities/terminal/options';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { copyField } from './copy-field';
 import { labels } from './labels';
 import { ownerLabels } from './owner-labels';
 import type { Owner } from './owner-socket';
+import { RecoveryActions, RecoveryLink } from './recovery';
 import './owner.css';
 
 type Props = { owner: Owner; locale: Locale };
@@ -37,14 +39,7 @@ function ShareField(props: {
 }) {
   let input!: HTMLInputElement;
   function copy() {
-    // Plain HTTP may not provide the Async Clipboard API. Leave the field
-    // selected for the native copy command when the browser blocks copying.
-    const previous = document.activeElement;
-    input.focus();
-    input.select();
-    let copied = false;
-    try { copied = document.execCommand('copy'); } catch { /* manual selection */ }
-    if (copied && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    const copied = copyField(input, props.value);
     props.feedback(copied ? (props.kind === 'url' ? 'copiedUrl' : 'copiedPin') : 'manual');
   }
   return (
@@ -133,6 +128,7 @@ export function OwnerDialog(props: Props & { onClose: () => void }) {
 
   return (
     <Dialog open class="support-dialog" title={t().title} closeLabel={labels[props.locale].close} onClose={props.onClose}
+      headerActions={<RecoveryLink locale={props.locale} compact />}
       describedBy={scope} footer={<>
         <Button class="support-close" size="sm" onClick={props.onClose}>{labels[props.locale].close}</Button>
         <Show when={owner.state() === 'disconnected'}>
@@ -177,6 +173,7 @@ export function OwnerDialog(props: Props & { onClose: () => void }) {
         </Show>
         <ActiveSession owner={owner} locale={props.locale} />
       </div>
+      <RecoveryActions locale={props.locale} inSupport />
     </Dialog>
   );
 }

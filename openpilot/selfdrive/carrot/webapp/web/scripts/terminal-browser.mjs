@@ -92,8 +92,13 @@ export async function checkTerminal(parent, base, theme, locale) {
     });
     await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
     const { enabled, sessions, reads } = await terminalTrial(page, base);
+    await page.route(base + '/api/v1/capabilities', route => route.abort(), { times: 1 });
     await page.goto(base + '/terminal');
+    await page.locator('.device-connection[data-state=offline]').waitFor();
+    assert.equal(await page.locator('.terminal-recovery-link').getAttribute('href'), 'http://127.0.0.1:6999/');
+    await page.locator('.device-connection button').click();
     await state('unsupported');
+    await inspect('recovery');
     assert.equal(reads(), 0);
     assert.equal(sessions.length, 0);
 
@@ -106,6 +111,16 @@ export async function checkTerminal(parent, base, theme, locale) {
     const input = page.locator('.terminal-screen .xterm-helper-textarea');
     assert.equal(await input.getAttribute('aria-label'), t.input);
     await inspect('connected');
+    await page.locator('.terminal-recovery-trigger').click();
+    const recovery = page.locator('.terminal-recovery-dialog');
+    await recovery.waitFor();
+    assert.equal(await recovery.locator('.terminal-recovery-link').getAttribute('href'), 'http://127.0.0.1:6999/');
+    await inspect('recovery-dialog');
+    await page.keyboard.press('Escape');
+    await recovery.waitFor({ state: 'hidden' });
+    await connected(1);
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].input.length, 0);
 
     const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length);
     const beforeReconnect = await sheets();

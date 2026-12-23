@@ -4,6 +4,8 @@ import { gitToolsPath } from '../shared/navigation/paths.ts';
 import { deviceGroups } from '../shared/lib/stock-copy/index.ts';
 import { copy } from './settings/labels.ts';
 import { labels as stock } from './stock/labels.ts';
+import { RECOVERY_PORT } from './terminal/recovery-address.ts';
+import { recoveryLabels } from './terminal/recovery-labels.ts';
 import type { DeviceRoute } from './routes';
 export { gitToolsPath };
 
@@ -143,12 +145,13 @@ export function parentMenu(menu: Menu) {
 }
 
 const normalize = (value: string) => value.toLowerCase().replace(/[\s·]/g, '');
+const recoveryNames = [RECOVERY_PORT, ...Object.values(recoveryLabels).map(copy => normalize(copy.title))];
 const index = [...shortcuts, ...menus.filter(item => item.href !== systemNavi)].map(item => ({
   item,
   names: Object.values(labels).map(copy => normalize(copy[item.labelKey]
     + (item.labelKey === 'setupDevice' ? ' ' + copy.setupDeviceDetails : '')
     + (item.href === sshKeysHref ? ' ' + copy.sshLookup : '')
-    + (item.href === visionPath ? ' xiaoge' : ''))),
+    + (item.href === visionPath ? ' xiaoge' : ''))).concat(item.href === '/terminal' ? recoveryNames : []),
 }));
 
 export function searchMenus(search: string) {

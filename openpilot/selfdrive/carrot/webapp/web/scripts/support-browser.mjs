@@ -54,12 +54,17 @@ try {
   const dialog = owner.locator('.support-dialog');
   const start = dialog.locator('.support-start');
   await start.waitFor();
+  const recovery = 'http://127.0.0.1:6999/';
+  const recoveryLink = dialog.locator('.cw-dialog__head .terminal-recovery-link');
+  assert.equal(await recoveryLink.getAttribute('href'), recovery);
   await inspect(owner, 'setup');
   await start.click();
   const link = dialog.locator('.support-url');
   const code = dialog.locator('.support-pin');
   guestURL = await link.inputValue();
   pin = await code.inputValue();
+  assert.ok(await recoveryLink.getAttribute('href') === recovery
+    && await dialog.locator('.terminal-recovery-address').inputValue() === recovery, 'Recovery must remain separate from support');
   assert.ok(/^\d{6}$/.test(pin), 'Expected a six-digit PIN');
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/support\/terminal\/[\w-]+$/.test(guestURL), 'Unexpected guest URL');
   const { origin, pathname } = new URL(guestURL);
