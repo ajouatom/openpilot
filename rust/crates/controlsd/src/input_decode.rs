@@ -248,6 +248,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             relative_speed: f64::from(lead.get_v_rel()),
             radar: lead.get_radar(),
             path: f64::from(lead.get_d_path()),
+            left: f64::from(lead.get_y_rel()),
         },
         lead_two: radar.get_lead_two()?.get_status(),
         cut_in: radar.get_lead_cut_in_risk()?.get_status(),

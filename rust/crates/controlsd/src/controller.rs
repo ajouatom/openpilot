@@ -176,6 +176,8 @@ pub struct Controls {
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
+    /// Not after a car that turns off to the left (see `turnoff.rs`).
+    pub turnoff: crate::turnoff::TurnoffHold,
     pub parallax_steering: ParallaxSteering,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
@@ -240,6 +242,7 @@ impl Controls {
             centering: Centering::default(),
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
+            turnoff: crate::turnoff::TurnoffHold::default(),
             parallax_steering: ParallaxSteering::default(),
             turn_speed,
             calibration: [0.; 3],
@@ -446,11 +449,29 @@ impl Controls {
                 path_x: &model.path_x,
                 path_y: &model.path_y,
             });
+            let lead = &input.radar.lead;
+            let wish = self.turnoff.limit(&crate::turnoff::Sample {
+                allowed: !model.lane_change
+                    && !(cs.steering_pressed && cs.steer_torque > 0.)
+                    && atc_idle
+                    && !cs.blinker
+                    && !model.desire_requested
+                    && keeping_lane(&model.desire),
+                green: input.longitudinal.signal_observation_color & 2 != 0,
+                speed: cs.speed,
+                model_curvature: model.desired_curvature,
+                lead: lead.status.then_some([lead.distance, lead.left]),
+                lane_x: &model.lane_x,
+                left_y: &model.left_y,
+                right_y: &model.right_y,
+                path_x: &model.path_x,
+                path_y: &model.path_y,
+            });
             let turn = if model.lane_change {
-                model.desired_curvature
+                wish
             } else {
                 crate::turn_gain::apply(
-                    model.desired_curvature,
+                    wish,
                     cs.speed,
                     f64::from(params.integer("TurnCurvGain")?) * 0.01,
                 )
@@ -469,6 +490,7 @@ impl Controls {
             self.centering = Centering::default();
             self.lane_change_boost = crate::lane_change_boost::LaneChangeBoost::default();
             self.pocket_hold = crate::pocket_hold::PocketHold::default();
+            self.turnoff = crate::turnoff::TurnoffHold::default();
         }
         let (desired, curvature_limited) =
             drive::clip_curvature(cs.speed, self.desired, new, live.roll)?;

@@ -136,6 +136,8 @@ pub struct Lead {
     pub relative_speed: f64,
     pub radar: bool,
     pub path: f64,
+    /// Metres to the left of the car.
+    pub left: f64,
 }
 #[derive(Default)]
 pub struct Radar {
