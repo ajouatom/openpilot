@@ -4,6 +4,8 @@ import { generateKeyPairSync, hash, sign, verify } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
+import { compressible, verifyVariant } from '../deploy/compression.mjs';
 
 function readPackage(root) {
   const files = new Map();
@@ -20,6 +22,22 @@ function readPackage(root) {
   walk('');
   return files;
 }
+
+test('offline variants require an eligible source and bounded, exact decompression', () => {
+  const name = 'static/assets/log.worker-DvFjX-pb.js';
+  assert.match(name, compressible);
+  for (const other of ['static/index.html', 'static/assets/plain.js', 'static/assets/logo-DvFjX-pb.png',
+    'static/support/guest.html', 'static/assets/../' + name, name + '.br']) {
+    assert.doesNotMatch(other, compressible);
+  }
+  const original = Buffer.alloc(256);
+  const gzip = gzipSync(original);
+  assert.throws(() => verifyVariant(name + '.gz', undefined, gzip), /missing/);
+  assert.throws(() => verifyVariant(name + '.gz', gzip, gzip), /invalid/);
+  assert.throws(() => verifyVariant(name + '.gz', Buffer.alloc(256, 1), gzip), /invalid encoding/);
+  assert.throws(() => verifyVariant(name + '.gz', original.subarray(1), gzip), { code: 'ERR_BUFFER_TOO_LARGE' });
+  assert.throws(() => verifyVariant(name + '.gz', original, Buffer.concat([gzip, Buffer.alloc(1)])), /invalid encoding/);
+});
 
 test('preflight package admission rehearsal', async t => {
   const [arch, machine] = { x64: ['x86_64', 62], arm64: ['aarch64', 183] }[process.arch];
@@ -76,6 +94,21 @@ test('preflight package admission rehearsal', async t => {
   await t.test('exact unpacked budget passes, one byte short fails', () => {
     check(raw, signature);
     assert.throws(() => check(raw, signature, files, budget - 1), { message: 'SPACE' });
+  });
+  await t.test('device and guest scripts, styles and SVGs have smaller, matching representations', () => {
+    for (const [suffix, decode] of [['.gz', gunzipSync], ['.br', brotliDecompressSync]]) {
+      const formats = new Set();
+      for (const [name, bytes] of files) {
+        if (!name.endsWith(suffix)) continue;
+        const source = name.slice(0, -suffix.length);
+        assert.match(source, compressible);
+        const original = files.get(source);
+        assert.ok(original && bytes.length < original.length, name);
+        assert.ok(decode(bytes, { maxOutputLength: original.length }).equals(original), name);
+        formats.add((source.startsWith('static/support/') ? 'guest.' : 'device.') + source.split('.').at(-1));
+      }
+      assert.deepEqual(formats, new Set(['device.js', 'device.css', 'device.svg', 'guest.js', 'guest.css', 'guest.svg']));
+    }
   });
   await t.test('missing signature, wrong signer and altered manifest', () => {
     const other = sign(null, raw, generateKeyPairSync('ed25519').privateKey);

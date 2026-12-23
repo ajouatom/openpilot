@@ -73,7 +73,7 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   const repo = join(work, 'data/openpilot');
   const trust = join(root, 'trust/7000');
   const bootstrap = join(root, 'bootstrap/7000');
-  const { arch, build_id: build } = json(join(bundle, 'manifest.json'));
+  const { arch, build_id: build, files_sha256 } = json(join(bundle, 'manifest.json'));
   const normal = join(root, 'releases/7000', build);
   const next = join(root, 'next-7000.json');
   const stable = join(root, 'stable-7000.json');
@@ -99,7 +99,9 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   writeFileSync(join(trust, 'next.pub'), raw(publicKey));
   const head = git(repo, 'rev-parse', 'HEAD');
   const payload = carrot + '/web_prebuilt/' + arch;
-  for (const path of [payload + '/release.json', payload + '/package/static/intro.html', input]) {
+  const compressed = Object.keys(files_sha256).find(name => name.endsWith('.js.br'));
+  assert.ok(compressed, 'expected a precompressed script in the candidate');
+  for (const path of [payload + '/release.json', payload + '/package/static/intro.html', payload + '/package/' + compressed, input]) {
     appendFileSync(join(repo, path), ' '); // Still valid JSON, different signed bytes.
     commitAll(repo, 'alter ' + path); // A clean HEAD alone is insufficient.
     install(false);

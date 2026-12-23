@@ -4,6 +4,7 @@ use std::{
     hash::{DefaultHasher, Hasher},
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use axum::{
@@ -15,7 +16,9 @@ use axum::{
     routing::{MethodRouter, get},
 };
 
-use super::{Access, Policy, RequestId, not_found};
+use super::{Access, ErrorCode, Policy, RequestId, failure, not_found};
+
+mod encoding;
 
 #[cfg(test)]
 mod tests;
@@ -103,10 +106,10 @@ fn guest_bundle(access: &Access, root: &Path, id: &str) -> Option<Router> {
         return None;
     }
     let mut remaining = MAX_BYTES;
-    let bytes = snapshot(&support, "guest.html", &mut remaining)?;
+    let variants = snapshot(&support, "guest.html", &mut remaining)?;
     let app = Router::new().route(
         &format!("/support/terminal/{id}"),
-        resource(access, bytes, HTML, "no-store"),
+        resource(access, variants, HTML, "no-store"),
     );
     with_assets(app, access, &support, &mut remaining)
 }
@@ -118,16 +121,16 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
     let mut remaining = MAX_BYTES;
     let mut app = Router::new();
     for (name, paths) in [("index.html", WEB), ("intro.html", INTRO)] {
-        let bytes = snapshot(root, name, &mut remaining)?;
+        let variants = snapshot(root, name, &mut remaining)?;
         if name == "index.html" {
             app = app
                 .route("/xiaoge", access.guard(Policy::Read, get(vision_redirect)))
                 .route(
                     "/xiaoge/",
-                    resource(access, bytes.clone(), HTML, "no-store"),
+                    resource(access, variants.clone(), HTML, "no-store"),
                 );
         }
-        let page = resource(access, bytes, HTML, REVALIDATE);
+        let page = resource(access, variants, HTML, REVALIDATE);
         for &path in paths {
             app = app.route(path, page.clone());
             if path != "/" {
@@ -142,10 +145,10 @@ fn bundle(access: &Access, root: &Path) -> Option<Router> {
             "licenses/replay.txt",
             "licenses/terminal.txt",
         ] {
-            let bytes = snapshot(root, license, &mut remaining)?;
+            let variants = snapshot(root, license, &mut remaining)?;
             app = app.route(
                 &format!("/{license}"),
-                resource(access, bytes, "text/plain; charset=utf-8", REVALIDATE),
+                resource(access, variants, "text/plain; charset=utf-8", REVALIDATE),
             );
         }
     }
@@ -175,11 +178,11 @@ fn with_assets(
         };
         if entry.file_type().ok()?.is_file() {
             let path = format!("assets/{name}");
-            let bytes = snapshot(root, &path, remaining)?;
+            let variants = snapshot(root, &path, remaining)?;
             has_script |= name.ends_with(".js");
             app = app.route(
                 &format!("/{path}"),
-                resource(access, bytes, mime, IMMUTABLE),
+                resource(access, variants, mime, IMMUTABLE),
             );
         }
     }
@@ -236,8 +239,34 @@ fn open_file(root: &Path, path: &str) -> io::Result<File> {
         .open(root.join(path))
 }
 
-fn snapshot(root: &Path, name: &str, remaining: &mut usize) -> Option<Bytes> {
-    let mut file = open_file(root, name).ok()?;
+struct Representation {
+    bytes: Bytes,
+    coding: Option<&'static str>,
+    etag: HeaderValue,
+}
+
+// Load only siblings of registered assets. Older packages have no variants.
+// All copies share the same snapshot budget, and none becomes a new route.
+fn snapshot(root: &Path, name: &str, remaining: &mut usize) -> Option<Arc<[Representation]>> {
+    let original = open_file(root, name).ok()?;
+    let mut variants = vec![read_variant(original, None, remaining)?];
+    if name.ends_with(".js") || name.ends_with(".css") || name.ends_with(".svg") {
+        for (extension, coding) in [("gz", "gzip"), ("br", "br")] {
+            match open_file(root, &format!("{name}.{extension}")) {
+                Ok(file) => variants.push(read_variant(file, Some(coding), remaining)?),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(variants.into())
+}
+
+fn read_variant(
+    mut file: File,
+    coding: Option<&'static str>,
+    remaining: &mut usize,
+) -> Option<Representation> {
     let meta = file.metadata().ok()?;
     #[cfg(unix)]
     {
@@ -252,7 +281,15 @@ fn snapshot(root: &Path, name: &str, remaining: &mut usize) -> Option<Bytes> {
     let mut bytes = vec![0; meta.len() as usize];
     file.read_exact(&mut bytes).ok()?;
     *remaining -= bytes.len();
-    Some(bytes.into())
+    // Weak cache validator only. This does not authenticate a release.
+    let mut hash = DefaultHasher::new();
+    hash.write(&bytes);
+    let etag = HeaderValue::from_str(&format!("W/\"{:016x}\"", hash.finish())).unwrap();
+    Some(Representation {
+        bytes: bytes.into(),
+        coding,
+        etag,
+    })
 }
 
 fn identifier(value: &str) -> bool {
@@ -281,14 +318,10 @@ fn asset_type(name: &str) -> Option<&'static str> {
 
 fn resource(
     access: &Access,
-    bytes: Bytes,
+    variants: Arc<[Representation]>,
     mime: &'static str,
     cache: &'static str,
 ) -> MethodRouter {
-    // Weak cache validator only. This does not authenticate a release.
-    let mut hash = DefaultHasher::new();
-    hash.write(&bytes);
-    let etag = HeaderValue::from_str(&format!("W/\"{:016x}\"", hash.finish())).unwrap();
     let route = get(
         move |Extension(id): Extension<RequestId>, req: Request| async move {
             if mime == HTML {
@@ -301,15 +334,29 @@ fn resource(
                     return not_found(Extension(id)).await;
                 }
             }
-            let mut response = if matches_etag(req.headers(), &etag) {
+            let Some(variant) = encoding::select(req.headers(), &variants) else {
+                let mut response =
+                    failure(id, StatusCode::NOT_ACCEPTABLE, ErrorCode::InvalidRequest);
+                response
+                    .headers_mut()
+                    .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+                return response;
+            };
+            let mut response = if matches_etag(req.headers(), &variant.etag) {
                 StatusCode::NOT_MODIFIED.into_response()
             } else {
-                bytes.into_response()
+                variant.bytes.clone().into_response()
             };
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-            headers.insert(header::ETAG, etag);
+            headers.insert(header::ETAG, variant.etag.clone());
+            if variants.len() > 1 {
+                headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            }
+            if let Some(coding) = variant.coding {
+                headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(coding));
+            }
             headers.insert(
                 header::CONTENT_SECURITY_POLICY,
                 HeaderValue::from_static(CSP),

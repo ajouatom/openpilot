@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { compressible, verifyVariant } from './compression.mjs';
 import { stageHandoff } from './handoff.mjs';
 import { digest } from './inputs.mjs';
 
@@ -65,6 +66,7 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode='r|') as archive:
 json.dump(entries, sys.stdout)
 `], { input: tar });
   const files = new Map();
+  const variants = new Map();
   const seen = new Set();
   for (const [path, directory, offset, size] of JSON.parse(index)) {
     assert.ok(!seen.has(path), 'duplicate candidate entry');
@@ -74,7 +76,12 @@ json.dump(entries, sys.stdout)
       continue;
     }
     const name = path.slice(2);
-    assert.ok(path.startsWith('./') && (name === 'manifest.json' || required.includes(name) || name === guest || asset.test(name)),
+    const original = name.replace(/\.(?:gz|br)$/, '');
+    if (original !== name) {
+      assert.match(original, compressible, 'unexpected candidate encoding');
+      variants.set(name, original);
+    }
+    assert.ok(path.startsWith('./') && (name === 'manifest.json' || required.includes(name) || name === guest || asset.test(original)),
       'unexpected candidate file');
     assert.ok(size >= 0 && offset + size <= tar.length, 'truncated candidate');
     files.set(name, tar.subarray(offset, offset + size));
@@ -88,6 +95,7 @@ json.dump(entries, sys.stdout)
   for (const [name, bytes] of files) {
     if (name !== 'manifest.json') assert.equal(hash('sha256', bytes), expected[name], 'wrong digest for ' + name);
   }
+  for (const [name, original] of variants) verifyVariant(name, files.get(original), files.get(name));
   return files;
 }
 

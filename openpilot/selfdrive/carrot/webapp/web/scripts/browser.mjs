@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { basename, join, resolve } from 'node:path';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { checkStatic } from './static-browser.mjs';
 import { stageStatic } from '../../deploy/static.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -59,24 +60,7 @@ try {
   const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(5000) });
   assert.match(line, /^listening http:\/\/127\.0\.0\.1:\d+$/);
   const base = line.slice('listening '.length);
-  for (const file of packaged) {
-    const url = base + file.slice('static'.length);
-    const response = await fetch(url);
-    if (file.startsWith('static/support/')) {
-      assert.equal(response.status, 404, file);
-      assert.equal((await response.json()).code, 'NOT_FOUND');
-      continue;
-    }
-    assert.equal(response.status, 200, file);
-    const etag = response.headers.get('etag');
-    assert.ok(etag);
-    assert.equal(response.headers.get('cache-control'), url.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-    assert.equal((await fetch(url, { headers: { 'If-None-Match': etag } })).status, 304);
-    await response.body.cancel();
-  }
-  const missing = await fetch(base + '/api/v1/unknown');
-  assert.equal(missing.status, 404);
-  assert.equal((await missing.json()).code, 'NOT_FOUND');
+  await checkStatic(base, dir, packaged);
   await checkRecovery(base);
   const files = new Map();
   for (const app of [...deviceApps, 'gallery']) {

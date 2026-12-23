@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { deviceApps, inspectOutput } from '../web/scripts/outputs.mjs';
+import { compressible, verifyVariant } from './compression.mjs';
+
+// Stage several isolated hosts per test run. Avoid Brotli's slow quality 11 default.
+const brotli = { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } };
 
 // Package and browser tests share the same layout beside the executable.
 export function stageStatic(out) {
@@ -21,10 +26,19 @@ export function stageStatic(out) {
   }
   const files = [];
   for (const [name, source] of assets) {
-    const dest = join(out, 'static', name);
+    const path = 'static/' + name;
+    const dest = join(out, path);
+    const original = readFileSync(source);
     mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(source, dest);
-    files.push('static/' + name);
+    writeFileSync(dest, original);
+    files.push(path);
+    if (!compressible.test(path)) continue;
+    for (const [suffix, bytes] of [['.gz', gzipSync(original)], ['.br', brotliCompressSync(original, brotli)]]) {
+      if (bytes.length >= original.length) continue;
+      verifyVariant(path + suffix, original, bytes);
+      writeFileSync(dest + suffix, bytes);
+      files.push(path + suffix);
+    }
   }
   return files;
 }
