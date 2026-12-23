@@ -90,10 +90,13 @@ pub(super) fn run(store: &Store) -> io::Result<()> {
         }
     }
 
-    // Do not schedule a failed trial again on the next boot, even if the
-    // checkout still contains that delivery. A new build is a new request.
+    // After rollback, the confirmed build and the last attempt differ.
+    // Replaying the confirmed build would erase the failed attempt on boot.
     let attempted = root.join(ATTEMPTED);
-    if next.try_exists()? || (attempted.try_exists()? && fs::read(attempted)? == request) {
+    if next.try_exists()?
+        || (attempted.try_exists()? && fs::read(attempted)? == request)
+        || store.target(Slot::Good)? == Some(selection)
+    {
         return Ok(());
     }
     contract::check_tree(&repo, &release.approval)?;

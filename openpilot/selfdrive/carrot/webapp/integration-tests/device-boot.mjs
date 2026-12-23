@@ -15,12 +15,21 @@ const put = (path, data) => writeFileSync(path, data, { mode: 0o600 });
 const exe = pid => readlinkSync('/proc/' + pid + '/exe');
 const children = pid => read('/proc/' + pid + '/task/' + pid + '/children').trim().split(/\s+/).filter(Boolean);
 
+export function prepareDeviceParams(work) {
+  const params = join(work, 'data/params');
+  const values = join(params, '.tmp_ABC123');
+  mkdirSync(values, { recursive: true });
+  symlinkSync(values, join(params, 'd'));
+  put(join(params, '.lock'), '');
+  put(join(values, 'ShowCustomBrightness'), '37');
+  return { params, values };
+}
+
 export async function exerciseDevice({ work, candidate, baseline, catalog, address, reply }) {
   assert.equal(work, process.env.CARROT_WEB_TRIAL);
   assert.match(work, /^\/tmp\/cw-test-[A-Za-z0-9]{8}$/);
   const root = join(work, 'data/carrot');
-  const params = join(work, 'data/params');
-  const values = join(params, '.tmp_ABC123');
+  const { params, values } = prepareDeviceParams(work);
   const bootstrap = join(root, 'bootstrap/7000');
   const release = build => join(root, 'releases/7000', build);
   const next = join(root, 'next-7000.json');
@@ -28,12 +37,9 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
   const stable = join(root, 'stable-7000.json');
   const current = join(root, 'current-7000');
   const select = fields => put(next, JSON.stringify({ build: candidate, ...fields }));
-  for (const path of [values, join(root, 'state'), join(root, 'jobs'), join(root, 'bootstrap/admitted')]) {
+  for (const path of [join(root, 'state'), join(root, 'jobs'), join(root, 'bootstrap/admitted')]) {
     mkdirSync(path, { recursive: true });
   }
-  symlinkSync(values, join(params, 'd'));
-  put(join(params, '.lock'), '');
-  put(join(values, 'ShowCustomBrightness'), '37');
   put(join(root, 'checkout'), candidate.slice(0, 40));
   put(join(root, 'carrot_settings.json'), readFileSync(catalog));
   for (const path of ['releases/7000', 'admitted']) cpSync(join(work, path), join(root, path), { recursive: true });

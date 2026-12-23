@@ -1,38 +1,22 @@
 // Runs under boot.sh, using the actual candidate and an ephemeral approval key.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { once } from 'node:events';
 import {
-  appendFileSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, writeFileSync,
+  appendFileSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { join } from 'node:path';
 import { digest } from '../deploy/inputs.mjs';
-import { stageOffline, treeDigest } from '../deploy/offline.mjs';
-import { checkAccess } from './boot-client.mjs';
-
-const carrot = 'openpilot/selfdrive/carrot';
-const input = carrot + '/webapp/source.txt';
-const json = path => JSON.parse(readFileSync(path, 'utf8'));
-const present = path => !!lstatSync(path, { throwIfNoEntry: false });
-const raw = key => Buffer.from(key.export({ format: 'jwk' }).x, 'base64url');
-const git = (cwd, ...args) => execFileSync('git', [
-  '-c', 'user.name=Offline test', '-c', 'user.email=test@example.invalid', ...args,
-], { cwd, encoding: 'utf8' }).trim();
-function commitAll(repo, message) {
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-qm', message);
-}
+import {
+  carrot, commitAll, createCheckout, deliverArchive, git, input, json, offlineHost, present, raw,
+} from './offline-host.mjs';
 
 function deliver(work, bundle, catalog, repo, privateKey) {
   const source = join(work, 'source');
   const origin = join(work, 'origin.git');
   const older = join(work, 'older');
   const clone = dest => git(work, 'clone', '-q', '--depth=1', 'file://' + origin, dest);
-  git(work, 'init', '-q', '-b', 'main', source);
-  mkdirSync(dirname(join(source, input)), { recursive: true });
-  copyFileSync(catalog, join(source, 'openpilot/selfdrive/carrot_settings.json'));
+  createCheckout(work, source, catalog);
   writeFileSync(join(source, input), 'old');
   commitAll(source, 'original checkout');
   git(work, 'clone', '-q', '--bare', source, origin);
@@ -46,13 +30,7 @@ function deliver(work, bundle, catalog, repo, privateKey) {
   const { arch, openpilot_commit: commit } = json(join(bundle, 'manifest.json'));
   const archive = join(work, 'candidate.tar.gz');
   execFileSync('tar', ['-C', bundle, '-czf', archive, '.']);
-  const staged = join(work, 'delivery');
-  const release = stageOffline(staged, archive, { arch, commit, tree: treeDigest(source), sha256: digest(archive) });
-  writeFileSync(join(dirname(release), 'release.sig'), sign(null, readFileSync(release), privateKey));
-  for (const folder of ['web', 'web_prebuilt']) {
-    renameSync(join(staged, folder), join(source, carrot, folder));
-  }
-  commitAll(source, 'signed delivery');
+  deliverArchive(work, source, { archive, arch, commit }, privateKey);
   git(source, 'push', '-q', origin, 'main');
   git(older, 'pull', '-q', '--ff-only');
   assert.equal(git(older, 'rev-list', '--count', 'HEAD'), '3');
@@ -67,35 +45,11 @@ function deliver(work, bundle, catalog, repo, privateKey) {
 }
 
 export async function exerciseOffline({ work, bundle, address, catalog }) {
-  assert.equal(work, process.env.CARROT_WEB_TRIAL);
-  assert.match(work, /^\/tmp\/cw-test-[A-Za-z0-9]{8}$/);
-  const root = join(work, 'data/carrot');
-  const repo = join(work, 'data/openpilot');
-  const trust = join(root, 'trust/7000');
-  const bootstrap = join(root, 'bootstrap/7000');
   const { arch, build_id: build, files_sha256 } = json(join(bundle, 'manifest.json'));
-  const normal = join(root, 'releases/7000', build);
-  const next = join(root, 'next-7000.json');
-  const stable = join(root, 'stable-7000.json');
-  const attempted = join(root, 'attempted-7000.json');
-  const current = join(root, 'current-7000');
-  const binary = join(work, 'bootstrap/carrot-web');
-  const args = mode => ['device-trial', address, mode];
+  const { root, repo, trust, bootstrap, normal, next, stable, attempted, current, install, boot } =
+    offlineHost(work, address, build);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const older = deliver(work, bundle, catalog, repo, privateKey);
-
-  const installed = () => [bootstrap, normal, next, stable, current, attempted].map(
-    path => lstatSync(path, { bigint: true, throwIfNoEntry: false })?.ctimeNs,
-  );
-  function install(accepted, reason) {
-    const previous = installed();
-    const result = spawnSync(binary, ['device-trial', 'install'], { cwd: work, encoding: 'utf8', timeout: 45000 });
-    assert.ifError(result.error);
-    assert.equal(result.signal, null);
-    assert.equal(result.status === 0, accepted, result.stderr);
-    if (!accepted) assert.deepEqual(installed(), previous);
-    if (reason) assert.match(result.stderr, reason);
-  }
 
   mkdirSync(trust, { recursive: true });
   writeFileSync(join(trust, 'current.pub'), raw(generateKeyPairSync('ed25519').publicKey));
@@ -143,33 +97,6 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   assert.deepEqual(json(next), { build });
   assert.ok(!present(current) && !present(stable));
   assert.notEqual(lstatSync(join(normal, 'carrot-web')).ino, lstatSync(join(bootstrap, 'carrot-web')).ino);
-
-  async function boot(dir) {
-    const base = 'http://' + address + ':7000';
-    const owner = spawn(binary, args('manager'), { cwd: work, stdio: 'inherit' });
-    const exited = once(owner, 'exit');
-    try {
-      const deadline = performance.now() + 15000;
-      for (;;) {
-        assert.equal(owner.exitCode ?? owner.signalCode, null, 'manager exited during boot');
-        assert.ok(performance.now() < deadline, 'failed to boot ' + dir);
-        if (!present(next) && !present(join(root, 'trying-7000.json')) && present(stable) === (dir === normal)
-            && present(current) && readlinkSync(current) === dir) {
-          const health = await fetch(base + '/api/v1/health', { signal: AbortSignal.timeout(500) }).catch(() => null);
-          if (health?.ok && (await health.json()).server_build_id === build) break;
-        }
-        await delay(40);
-      }
-      assert.equal(readlinkSync('/proc/' + owner.pid + '/exe'), join(dir, 'carrot-web'));
-      if (dir === normal) assert.deepEqual(json(stable).good, { build });
-      await checkAccess(base, build, false);
-    } finally {
-      owner.kill('SIGTERM');
-      const timer = setTimeout(() => owner.kill('SIGKILL'), 6000);
-      await exited.finally(() => clearTimeout(timer));
-    }
-    assert.equal(owner.exitCode, 0);
-  }
 
   // The checkout can advance between installation and the next launch.
   // A rejected proposal must not replay on reboot or block a fresh install.
@@ -224,6 +151,11 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   await boot(normal);
   assert.deepEqual(json(attempted), { build: replacement });
   assert.deepEqual(readFileSync(stable), confirmed);
+  const failed = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'switch', '-q', '--detach', head);
+  install(true);
+  assert.ok(!present(next), 'reinstalling the active build must not replace the failed attempt');
+  git(repo, 'switch', '-q', '--detach', failed);
   install(true);
   assert.ok(!present(next), 'a failed launch must not be queued again');
   renameSync(repo, repo + '.offline');

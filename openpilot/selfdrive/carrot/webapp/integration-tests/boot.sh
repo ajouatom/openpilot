@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Exercise both trial entries on port 7000 without exposing a host listener.
 set -euo pipefail
-[[ $# == 1 && $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && ! -e /TICI && ! -e /AGNOS ]]
-package=$(realpath -- "$1")
+[[ $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && ! -e /TICI && ! -e /AGNOS ]]
+if [[ $# == 4 && $1 == --upgrade ]]; then
+  # PC rehearsal using two previously verified Actions archives.
+  [[ -x "$2" && -f "$3" && -f "$4" ]]
+  test_args=(integration-tests/upgrade.mjs "$(realpath -- "$2")" "$(realpath -- "$3")" "$(realpath -- "$4")")
+else
+  [[ $# == 1 && -x "$1/carrot-web" && -x "$1/carrot-collector" && -x "$(dirname "$0")/../out/native/publisher" ]]
+  test_args=(integration-tests/boot.mjs "$(realpath -- "$1")")
+fi
 cd "$(dirname "$0")/.."
-[[ -x "$package/carrot-web" && -x "$package/carrot-collector" && -x out/native/publisher ]]
 
 umask 077
 work=$(mktemp -d /tmp/cw-test-XXXXXXXX)
@@ -26,7 +32,8 @@ if (( EUID != 0 )); then
 fi
 
 "${isolate[@]}" /bin/bash -euc '
-  package=$1 work=$2 netns=$3 mountns=$4 uid=$5 gid=$6
+  work=$1 netns=$2 mountns=$3 uid=$4 gid=$5 tools=$6
+  shift 6
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   [[ $$ == 1 && $(readlink /proc/self/ns/net) != "$netns" && $(readlink /proc/self/ns/mnt) != "$mountns" ]]
   ip link set lo up
@@ -41,9 +48,9 @@ fi
   if (( uid != 0 )); then
     drop+=(--reuid "$uid" --regid "$gid" --clear-groups)
   fi
-  exec "${drop[@]}" env -i PATH="$7" SIMULATION=1 OPENPILOT_PREFIX="$prefix" \
+  exec "${drop[@]}" env -i PATH="$tools" SIMULATION=1 OPENPILOT_PREFIX="$prefix" \
     CARROT_WEB_ORIGINAL_NETNS="$netns" CARROT_WEB_PORT=7000 CARROT_WEB_TRIAL="$work" \
     CARROT_WEB_PID_FILE="$work/watch.pid" CARROT_WEB_LOCK_FILE="$work/watch.lock" \
     CARROT_WEB_BOOTSTRAP="$work/bootstrap/carrot-web" \
-    timeout -k 5s 300s node integration-tests/boot.mjs "$package" "$work"
-' boot "$package" "$work" "$netns" "$mountns" "$uid" "$gid" "$PATH"
+    timeout -k 5s 300s node "$@" "$work"
+' boot "$work" "$netns" "$mountns" "$uid" "$gid" "$PATH" "${test_args[@]}"
