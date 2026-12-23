@@ -42,7 +42,7 @@ typedef struct {
   int32_t value;
 } carrot_onroad_event;
 
-// 1 이벤트 있음, 0 시간 지남, 음수 오류. 그리는 동안 1초쯤 새 화면이 나가지 않으면 FAILED 를 준다. 그래서 그리는
+// 1 이벤트 있음, 0 시간 지남, 음수 오류. 그리는 동안 3초쯤 새 화면이 나가지 않으면 FAILED 를 준다. 그래서 그리는
 // 동안에는 계속 불러야 한다.
 int32_t carrot_onroad_wait_event(void *handle, uint32_t timeout_ms, carrot_onroad_event *out);
 

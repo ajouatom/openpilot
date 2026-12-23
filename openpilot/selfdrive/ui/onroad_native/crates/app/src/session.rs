@@ -54,9 +54,12 @@ struct Board {
 /// 파이썬이 잠시 멈춰도 쌓이는 일이 끝없이 늘지 않게 한다. 넘치면 오래된 것부터 버린다.
 const MAX_EVENTS: usize = 16;
 
-/// 그리는 동안 이만큼 새 화면이 나가지 않으면 멈춘 것으로 본다. GPU 가 한 장 늦거나 카메라가 바뀌는 데 걸리는
-/// 시간보다 넉넉히 길다. 첫 화면은 [`READY_TIMEOUT`]이 따로 본다.
-const STUCK_AFTER: Duration = Duration::from_secs(1);
+/// 그리는 동안 이만큼 새 화면이 나가지 않으면 멈춘 것으로 본다. GPU 가 늦는 것은 `Panel`이 먼저 알아채므로 그보다
+/// 길어야 한다. 첫 화면은 [`READY_TIMEOUT`]이 따로 본다.
+const STUCK_AFTER: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 2500 });
+
+/// 프로세스 전체가 멈췄다 깨어나면 기다리는 쪽이 먼저 돌 수 있다. 그리는 스레드에 이만큼 틈을 주고 다시 본다.
+const SECOND_LOOK: Duration = Duration::from_millis(200);
 
 /// 두 스레드가 함께 보는 판.
 pub struct Desk {
@@ -149,8 +152,14 @@ impl Desk {
 
     /// 드라이버나 소켓에 붙잡힌 스레드는 스스로 실패를 알리지 못하므로 기다리는 쪽이 알아낸다.
     fn stuck(&self) -> bool {
-        let board = self.board();
-        board.state == State::Drawing && board.shown_at.elapsed() >= STUCK_AFTER
+        let silent = || {
+            let board = self.board();
+            board.state == State::Drawing && board.shown_at.elapsed() >= STUCK_AFTER
+        };
+        silent() && {
+            std::thread::sleep(SECOND_LOOK);
+            silent()
+        }
     }
 }
 
