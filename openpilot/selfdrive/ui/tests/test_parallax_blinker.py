@@ -24,7 +24,7 @@ class Messages(dict):
     self.logMonoTime = dict.fromkeys(self, 10_000_000_000)
     self['selfdriveState'].enabled = self['selfdriveState'].active = True
     self['controlsState'].parallaxSteeringActive = True
-    self['modelV2'].parallaxHead = 'V4.2.13'
+    self['modelV2'].parallaxHead = 'V4.2.14'
     self['modelV2'].action.parallaxMode = 2
     self['carState'].vEgo = 20.
     self['carState'].leftBlinker = True

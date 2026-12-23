@@ -4,6 +4,10 @@
 
 ## 2026년 12월 23일
 
+### Jetson Parallax V4.2.14
+
+일반 Springbock과 NOO v8의 Parallax를 업데이트했습니다. 최근 주행과 운전자 개입 사례를 추가로 학습해 조향과 가감속 예측이 달라질 수 있습니다. 당근에서는 Parallax가 지도 없이 작동하며 NOO v8의 경로 입력은 유지됩니다. 갑작스러운 차로 변경과 회전, 잘못된 차로에서의 진출 시도, 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
 ### Jetson Parallax V4.2.13
 
 일반 Springbock과 NOO v8의 Parallax를 업데이트했습니다. 당근에서는 Parallax가 지도 없이 작동하며 NOO v8의 경로 입력은 유지됩니다. 갑작스러운 차로 변경과 회전, 잘못된 차로에서의 진출 시도, 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
