@@ -1,4 +1,4 @@
-//! Live readings and navigation from the packaged collector.
+//! Live readings, navigation and the road video from the packaged collector.
 //!
 //! Every reader takes one of the 40 slots that a msgq queue shares with the
 //! driving processes. The old web's broker read more queues than this one does,
@@ -9,8 +9,16 @@
 //!
 //! It is read when the web starts, so restart the web after writing or removing
 //! it. The recovery copy never reads a queue.
+//!
+//! Carrot Vision's video comes from this web itself. The separate WebRTC service
+//! of earlier versions remains selectable:
+//!
+//!   echo webrtc > /data/carrot/vision-transport
+//!
+//! Manager reads the same file to start that service and its encoder, so reboot
+//! after writing or removing it. Two encoders must never publish the same queue.
 use carrot_platform::Params;
-use carrot_web::{http::NaviHub, telemetry::Telemetry};
+use carrot_web::{RoadHub, http::NaviHub, telemetry::Telemetry};
 use rustix::fs::{Mode, OFlags, open};
 use std::{
     env,
@@ -28,37 +36,63 @@ use tokio::{
     process::Command,
     sync::watch,
     task::JoinSet,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 const SWITCH: &str = "live-queue";
+const TRANSPORT: &str = "vision-transport";
 const CAPTURE: &str = "capture.sock";
 const NAVI: &str = "navi.sock";
+const ROAD: &str = "road.sock";
+const SOCKETS: [&str; 3] = [CAPTURE, NAVI, ROAD];
 const READY: Duration = Duration::from_secs(5);
 /// Closing stdin releases the slots. A kill leaks one per queue, so it is the
 /// last resort and the restarts of one web process are counted.
 const RELEASE: Duration = Duration::from_millis(600);
 const RESTARTS: u32 = 8;
+/// A collector that ran this long and ended by itself has released its slots.
+const HEALTHY: Duration = Duration::from_secs(60);
 
 type Task = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 
-pub(super) fn selected(root: &Path) -> bool {
+fn chosen(root: &Path, file: &str, value: &str) -> bool {
     let read = || -> io::Result<String> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
-        let file = File::from(open(root.join(SWITCH), flags, Mode::empty())?);
+        let file = File::from(open(root.join(file), flags, Mode::empty())?);
         let mut text = String::new();
         file.take(256).read_to_string(&mut text)?;
         Ok(text)
     };
-    !read().is_ok_and(|text| text.trim() == "off")
+    read().is_ok_and(|text| text.trim() == value)
+}
+
+pub(super) fn selected(root: &Path) -> bool {
+    !chosen(root, SWITCH, "off")
+}
+
+/// The owner asked for the separate video service.
+pub(super) fn webrtc(root: &Path) -> bool {
+    chosen(root, TRANSPORT, "webrtc")
+}
+
+/// Carrot Vision's own encoder. It is built with the checkout, and the collector
+/// binds it to this process.
+fn encoder(collector: &Path, repository: &Path) -> Command {
+    let mut command = Command::new(collector);
+    command
+        .args(["--encoder", "./encoderd", "--carrot-vision-road"])
+        .env("MANAGER_DAEMON", "carrot_vision_encoderd")
+        .current_dir(repository.join("openpilot/system/loggerd"));
+    command
 }
 
 /// Sockets are bound before the router exists. Nothing reads a queue until start.
 pub(super) struct Live {
     pub telemetry: Telemetry,
     pub navi: NaviHub,
+    pub road: Option<RoadHub>,
     receive: Task,
-    serve: Task,
+    serve: Vec<(&'static str, Task)>,
     collectors: Collectors,
     stop: watch::Sender<bool>,
 }
@@ -82,7 +116,7 @@ fn private(dir: &Path) -> io::Result<()> {
     {
         return Err(io::Error::other("collector directory is not private"));
     }
-    for name in [CAPTURE, NAVI] {
+    for name in SOCKETS {
         let socket = dir.join(name);
         match fs::symlink_metadata(&socket) {
             Ok(meta) if meta.file_type().is_socket() => fs::remove_file(socket)?,
@@ -94,22 +128,43 @@ fn private(dir: &Path) -> io::Result<()> {
 }
 
 impl Live {
-    pub fn open(dir: PathBuf, params: Params, device: bool) -> io::Result<Self> {
+    /// `repository` is the device's checkout. A rehearsal has none and runs no encoder.
+    pub fn open(
+        dir: PathBuf,
+        params: impl Fn() -> io::Result<Params>,
+        repository: Option<&Path>,
+        webrtc: bool,
+    ) -> io::Result<Self> {
         private(&dir)?;
+        let program = env::current_exe()?.with_file_name("carrot-collector");
         let (telemetry, receive) =
             Telemetry::from_collector(UnixDatagram::bind(dir.join(CAPTURE))?);
         let (stop, signal) = watch::channel(false);
-        let (navi, serve) =
-            NaviHub::supervised(UnixListener::bind(dir.join(NAVI))?, params, signal);
+        let (navi, run) =
+            NaviHub::supervised(UnixListener::bind(dir.join(NAVI))?, params()?, signal);
+        let mut serve: Vec<(_, Task)> = vec![("navigation", Box::pin(run))];
+        let road = if webrtc {
+            None
+        } else {
+            let (road, run) = RoadHub::supervised(
+                UnixListener::bind(dir.join(ROAD))?,
+                params()?,
+                repository.map(|repository| encoder(&program, repository)),
+                stop.subscribe(),
+            );
+            serve.push(("road video", Box::pin(run)));
+            Some(road)
+        };
         Ok(Self {
             telemetry,
             navi,
+            road,
             receive: Box::pin(receive),
-            serve: Box::pin(serve),
+            serve,
             collectors: Collectors {
-                program: env::current_exe()?.with_file_name("carrot-collector"),
+                program,
                 dir,
-                device,
+                device: repository.is_some(),
             },
             stop,
         })
@@ -119,19 +174,25 @@ impl Live {
         let mut tasks = JoinSet::new();
         let dir = self.collectors.dir.clone();
         // The heartbeat is how automatic installs know that the device is up.
-        for (name, modes) in [
+        let mut purposes = vec![
             ("telemetry", &["--reattach", "--manager-state"][..]),
             ("navigation", &["--navi"]),
-        ] {
+        ];
+        if self.road.is_some() {
+            purposes.push(("road video", &["--road"]));
+        }
+        for (name, modes) in purposes {
             let command = self.collectors.command(modes);
             tasks.spawn(keep(name, command, self.stop.subscribe()));
         }
-        // Accepts a new collector after each restart, and undoes its Params request.
-        tasks.spawn(async move {
-            if let Err(error) = self.serve.await {
-                eprintln!("navigation relay stopped: {error}");
-            }
-        });
+        // Each accepts a new collector after a restart, and undoes its Params request.
+        for (name, serve) in self.serve {
+            tasks.spawn(async move {
+                if let Err(error) = serve.await {
+                    eprintln!("{name} relay stopped: {error}");
+                }
+            });
+        }
         let receive = tokio::spawn(self.receive);
         Running {
             stop: self.stop,
@@ -159,7 +220,7 @@ impl Running {
             eprintln!("live readers did not finish in time");
         }
         self.receive.abort();
-        for name in [CAPTURE, NAVI] {
+        for name in SOCKETS {
             let _ = fs::remove_file(self.dir.join(name));
         }
         let _ = fs::remove_dir(&self.dir);
@@ -184,12 +245,23 @@ async fn keep(name: &str, mut command: Command, mut stop: watch::Receiver<bool>)
         // A signal to the web's group must not cut off the release of the slots.
         .process_group(0);
     let mut delay = Duration::from_secs(1);
-    for _ in 0..=RESTARTS {
+    let mut left = RESTARTS;
+    loop {
+        let started = Instant::now();
         match attempt(&mut command, &mut stop).await {
             Ok(None) => return,
-            Ok(Some(status)) => eprintln!("{name} collector exited: {status}"),
+            Ok(Some(status)) => {
+                eprintln!("{name} collector exited: {status}");
+                if status.code().is_some() && started.elapsed() >= HEALTHY {
+                    (delay, left) = (Duration::from_secs(1), RESTARTS);
+                }
+            }
             Err(error) => eprintln!("{name} collector failed: {error}"),
         }
+        if left == 0 {
+            break;
+        }
+        left -= 1;
         tokio::select! {
             _ = stop.wait_for(|stop| *stop) => return,
             () = sleep(delay) => (),
@@ -273,6 +345,9 @@ mod tests {
         drop(std::os::unix::net::UnixDatagram::bind(dir.join(CAPTURE)).unwrap());
         private(&dir).unwrap();
         assert!(!dir.join(CAPTURE).exists());
+        assert!(!webrtc(&root));
+        fs::write(root.join(TRANSPORT), "webrtc\n").unwrap();
+        assert!(webrtc(&root));
         fs::write(dir.join(NAVI), "").unwrap();
         assert!(private(&dir).is_err());
         fs::remove_file(dir.join(NAVI)).unwrap();

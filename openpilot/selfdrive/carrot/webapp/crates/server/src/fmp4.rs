@@ -1,16 +1,22 @@
-//! Single-track, low-latency Carrot Navi video. Each access unit is a complete
-//! picture in decode order (no B-frame reordering) and gets its own moof/mdat.
+//! Single-track, low-latency video for the browser's media source, shared by the
+//! route map and Carrot Vision. Each access unit is a complete picture in decode
+//! order (no B-frame reordering) and gets its own moof/mdat.
 mod avc;
+#[cfg(test)]
+pub(crate) mod samples;
 #[cfg(test)]
 mod tests;
 
 type Result<T> = std::result::Result<T, &'static str>;
-const TIMESCALE: u32 = 90_000;
+pub(crate) const TIMESCALE: u32 = 90_000;
 const TRACK: u32 = 1;
 
+pub(crate) use avc::Config;
+
+/// Follows a source's own millisecond clock on a contiguous timeline.
 #[derive(Default)]
-pub(super) struct Muxer {
-    config: Option<avc::Config>,
+pub(crate) struct Muxer {
+    config: Option<Config>,
     clock: Clock,
 }
 
@@ -21,7 +27,7 @@ struct Clock {
     last_ms: Option<u64>,
 }
 
-pub(super) struct Fragment {
+pub(crate) struct Fragment {
     pub init: Option<Vec<u8>>,
     pub mime: String,
     pub data: Vec<u8>,
@@ -30,12 +36,12 @@ pub(super) struct Fragment {
 }
 
 impl Muxer {
-    pub(super) fn initialized(&self) -> bool {
+    pub(crate) fn initialized(&self) -> bool {
         self.clock.last_ms.is_some()
     }
 
-    pub(super) fn configure(&mut self, config: &[u8], width: u16, height: u16) -> Result<()> {
-        let next = avc::Config::parse(config, width, height).inspect_err(|_| {
+    pub(crate) fn configure(&mut self, config: &[u8], width: u16, height: u16) -> Result<()> {
+        let next = Config::parse(config, width, height).inspect_err(|_| {
             *self = Self::default();
         })?;
         if self.config.as_ref() != Some(&next) {
@@ -45,7 +51,7 @@ impl Muxer {
         Ok(())
     }
 
-    pub(super) fn push(
+    pub(crate) fn push(
         &mut self,
         payload: &[u8],
         source_ms: u64,
@@ -63,32 +69,22 @@ impl Muxer {
         };
         let duration = duration_ms * (TIMESCALE / 1000);
         let sequence = self.clock.sequence.wrapping_add(1);
-        if payload.len() > avc::MAX_FRAME {
-            self.clock = Clock::default();
-            return Err("oversize AVC frame");
-        }
-        let mut data = Mp4(Vec::with_capacity(payload.len() + 128));
-        let moof = data.begin(b"moof");
-        data.fields(b"mfhd", &[0, sequence]);
-        let traf = data.begin(b"traf");
-        data.fields(b"tfhd", &[0x020000, TRACK]); // default-base-is-moof
         let time = self.clock.time;
-        data.fields(b"tfdt", &[1 << 24, (time >> 32) as u32, time as u32]);
-        let flags = if keyframe { 0x02000000 } else { 0x01010000 };
-        let trun = data.0.len();
-        // data offset, sample duration, sample size, sample flags
-        data.fields(b"trun", &[0x701, 1, 0, duration, 0, flags]);
-        data.end(traf);
-        data.end(moof);
-        let mdat = data.begin(b"mdat");
-        let offset = data.0.len();
-        if let Err(error) = config.append_sample(payload, keyframe, &mut data.0) {
-            self.clock = Clock::default();
-            return Err(error);
-        }
-        data.end(mdat);
-        data.patch(trun + 16, offset);
-        data.patch(trun + 24, data.0.len() - offset);
+        let data = match fragment(
+            Vec::new(),
+            config,
+            sequence,
+            time,
+            duration,
+            payload,
+            keyframe,
+        ) {
+            Ok(data) => data,
+            Err(error) => {
+                self.clock = Clock::default();
+                return Err(error);
+            }
+        };
 
         let init = self.clock.last_ms.is_none().then(|| initialization(config));
         self.clock = Clock {
@@ -99,11 +95,46 @@ impl Muxer {
         Ok(Some(Fragment {
             init,
             mime: config.mime.clone(),
-            data: data.0,
+            data,
             duration_ms,
             keyframe,
         }))
     }
+}
+
+/// One picture at an explicit place on the timeline, behind the caller's prefix.
+pub(crate) fn fragment(
+    mut out: Vec<u8>,
+    config: &Config,
+    sequence: u32,
+    time: u64,
+    duration: u32,
+    payload: &[u8],
+    keyframe: bool,
+) -> Result<Vec<u8>> {
+    if payload.len() > avc::MAX_FRAME {
+        return Err("oversize AVC frame");
+    }
+    out.reserve(payload.len() + 256);
+    let mut data = Mp4(out);
+    let moof = data.begin(b"moof");
+    data.fields(b"mfhd", &[0, sequence]);
+    let traf = data.begin(b"traf");
+    data.fields(b"tfhd", &[0x020000, TRACK]); // default-base-is-moof
+    data.fields(b"tfdt", &[1 << 24, (time >> 32) as u32, time as u32]);
+    let flags = if keyframe { 0x02000000 } else { 0x01010000 };
+    let trun = data.0.len();
+    // data offset, sample duration, sample size, sample flags
+    data.fields(b"trun", &[0x701, 1, 0, duration, 0, flags]);
+    data.end(traf);
+    data.end(moof);
+    let mdat = data.begin(b"mdat");
+    let offset = data.0.len();
+    config.append_sample(payload, keyframe, &mut data.0)?;
+    data.end(mdat);
+    data.patch(trun + 16, offset - moof);
+    data.patch(trun + 24, data.0.len() - offset);
+    Ok(data.0)
 }
 
 // All sizes are bounded by the input limits plus one prefix per NAL. Patch
@@ -139,7 +170,7 @@ impl Mp4 {
     }
 }
 
-fn initialization(config: &avc::Config) -> Vec<u8> {
+pub(crate) fn initialization(config: &Config) -> Vec<u8> {
     const MATRIX: &[u32] = &[1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30];
     let width = u32::from(config.width);
     let height = u32::from(config.height);

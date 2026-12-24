@@ -6,7 +6,7 @@ const MAX_CONFIG: usize = 64 * 1024;
 const MAX_UNITS: usize = 4096;
 
 #[derive(PartialEq)]
-pub(super) struct Config {
+pub(crate) struct Config {
     pub width: u16,
     pub height: u16,
     pub record: Vec<u8>,
@@ -21,7 +21,7 @@ enum Framing {
 }
 
 impl Config {
-    pub(super) fn parse(bytes: &[u8], width: u16, height: u16) -> Result<Self> {
+    pub(crate) fn parse(bytes: &[u8], width: u16, height: u16) -> Result<Self> {
         if bytes.is_empty() || bytes.len() > MAX_CONFIG || width == 0 || height == 0 {
             return Err("invalid AVC configuration");
         }

@@ -6,8 +6,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { constants, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { verifyNavi } from './navi-browser.mjs';
 import { startRoad } from './road-browser.mjs';
+import { encodeRoad } from '../../integration-tests/road-pictures.mjs';
 import { chromium } from 'playwright-core';
 import { stageStatic } from '../../deploy/static.mjs';
 import { labels } from '../apps/web/src/device/system/labels.ts';
@@ -33,9 +35,9 @@ function launch(file, args = [], env = process.env) {
   return { child, read };
 }
 
-async function attach(binary = collector) {
+async function attach(binary = collector, ...modes) {
   // The receiver alone ignores late notifications during queue detach.
-  const reader = launch('bash', ['-c', 'trap "" USR2; exec "$1"', 'collector', binary], queueEnv);
+  const reader = launch('bash', ['-c', 'trap "" USR2; exec "$@"', 'collector', binary, ...modes], queueEnv);
   assert.equal(await reader.read(), 'ready');
   return async (crash = false) => {
     const done = once(reader.child, 'exit', { signal: AbortSignal.timeout(5000) });
@@ -59,8 +61,8 @@ try {
   stageStatic(cwd);
   const server = join(cwd, 'stream_host');
   copyFileSync(host, server);
-  const http = launch(server, [String(road.port)]);
-  const base = await http.read();
+  let http = launch(server, [String(road.port)]);
+  let base = await http.read();
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   // Linux may install its own thread signals lazily. Check exactly msgq's SIGUSR2.
   function notificationPolicy(pid) {
@@ -177,12 +179,13 @@ try {
   await page.locator('nav a[href="/drive"]:visible').click();
   const [, active] = await Promise.all([closed, drive]);
   // Keep publishing until the browser observes the short-lived signals together.
-  async function publishing(command, check) {
+  async function publishing(command, check, ms = 25) {
     let running = true;
     const publish = (async () => {
       while (running) {
+        const next = delay(ms);
         await send(command);
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await next;
       }
     })();
     try {
@@ -211,6 +214,49 @@ try {
   await road.verify(browser, base, publishing);
   await detach();
   assert.equal(await send('slots'), empty);
+  // The server's own road video, from the encoder's queue to the readings on the picture.
+  async function verifyRoadVideo() {
+    const stopped = once(http.child, 'exit');
+    http.child.kill();
+    await stopped;
+    for (const name of ['capture.sock', 'navi.sock']) rmSync(join(cwd, name), { force: true });
+    http = launch(server, ['road']);
+    base = await http.read();
+    const size = bytes => {
+      const head = Buffer.alloc(4);
+      head.writeUInt32BE(bytes.length);
+      return head;
+    };
+    writeFileSync(join(cwd, 'road.bin'), Buffer.concat(encodeRoad(964, 604, 3)
+      .flatMap(({ config, data }) => [size(config), config, size(data), data])));
+    assert.equal(await send('video ' + join(cwd, 'road.bin')), 'ready');
+    for (const name of ['CarrotVisionEnabled', 'IsOnroad']) writeFileSync(join(cwd, 'params/d', name), '1');
+    const detach = await attach();
+    const detachRoad = await attach(collector, '--road');
+    const viewers = async expected => {
+      for (let i = 0; i < 100 && await send('viewers') !== expected; i++) await delay(100);
+      assert.equal(await send('viewers'), expected);
+    };
+    await viewers('0');
+    const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 844, height: 390 } });
+    page.setDefaultTimeout(8500);
+    await page.goto(base + '/drive');
+    await publishing('exposure', async () => {
+      await page.locator('.drive-road__start').click();
+      await page.waitForFunction(() => document.querySelector('video.drive-road__video')?.videoWidth === 964);
+      await page.locator('.drive-stage[data-phase=live] .chud-t-speed').filter({ hasText: /^45$/ }).waitFor();
+      await page.waitForFunction(() => Number(document.querySelector('.drive-road__overlay')?.dataset.shapes) >= 7);
+    }, 50);
+    await viewers('1');
+    await page.close();
+    // Nobody watches: the reader leaves the queue, and so does the request to encode.
+    await viewers('0');
+    assert.equal(readFileSync(join(cwd, 'params/d/CarrotVisionActive'), 'utf8'), '0');
+    await detachRoad();
+    await detach();
+    assert.equal(await send('slots'), empty);
+  }
+  await verifyRoadVideo();
   writeFileSync(preferences, JSON.stringify({
     carrot_navi_horizontal_mode: 'split', carrot_navi_vertical_mode: 'split',
   }));
@@ -223,7 +269,7 @@ try {
   await detachNavi();
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
-  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 12 topics, clocks, TTL, restart, slots, signals and shared jobs subscription');
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 12 topics, clocks, TTL, restart, slots, signals, shared jobs subscription and the road video with its readings');
 } finally {
   road.close();
   await browser?.close();

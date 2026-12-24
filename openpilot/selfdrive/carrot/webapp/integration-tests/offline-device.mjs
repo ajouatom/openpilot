@@ -23,7 +23,7 @@ const absent = [
   'assistant_tools', 'assistant_drive', 'assistant_proof', 'assistant_move', 'export_steering_summary',
 ];
 export const live = [
-  'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'create_drive_stream',
+  'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'road_video',
   'read_camera_status', 'control_camera_test', 'create_camera_report',
 ];
 
@@ -149,6 +149,16 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
   });
 
   rmSync(file);
+  // The owner asked for the separate video service. Manager reads the same file.
+  const transport = join(work, 'data/carrot/vision-transport');
+  writeFileSync(transport, 'webrtc\n');
+  await start(async (_, pid) => {
+    const { supported_features } = await client(base)('capabilities');
+    assert.ok(supported_features.includes('create_drive_stream') && !supported_features.includes('road_video'));
+    await until('readers did not join', joined);
+    assert.deepEqual(Object.keys(collectors(pid)).sort(), ['--navi', '--reattach']);
+  });
+  rmSync(transport);
   let last;
   await start(async (_, pid, owner) => {
     const api = client(base);
@@ -156,7 +166,8 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
     for (const name of live) assert.ok(supported_features.includes(name), name);
     await until('readers did not join', joined);
     const first = collectors(pid);
-    assert.deepEqual(Object.keys(first).sort(), ['--navi', '--reattach']);
+    assert.deepEqual(Object.keys(first).sort(), ['--navi', '--reattach', '--road']);
+    assert.ok(!supported_features.includes('create_drive_stream'));
     assert.ok(args(first['--reattach']).includes('--manager-state'));
     await reads();
     assert.equal((await api('navi/status')).ok ?? true, true);
@@ -187,7 +198,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
     await until('readers did not return', joined, 10000);
     await reads();
     last = Object.values(collectors(replacement));
-    assert.equal(last.length, 2);
+    assert.equal(last.length, 3);
 
     // Neither an unfinished request nor an open stream may hold the shutdown.
     const { hostname, port } = new URL(base);
@@ -203,7 +214,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
   await slots(none);
   assert.equal(await reply('manager'), '0');
   assert.ok(!present(sockets));
-  console.log('Device live readers: off switch, default on, both collectors, lost publisher, collector and web crashes, bounded shutdown passed');
+  console.log('Device live readers: off switch, default on, all collectors, the earlier video service, lost publisher, collector and web crashes, bounded shutdown passed');
 }
 
 export function paramTimes(work) {

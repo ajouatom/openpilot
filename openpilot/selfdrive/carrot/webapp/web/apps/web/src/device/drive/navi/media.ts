@@ -1,3 +1,4 @@
+import { openLiveSource, sourceFor } from '../live-source.ts';
 import { decodeMedia } from './wire.ts';
 
 type Callbacks = {
@@ -6,64 +7,30 @@ type Callbacks = {
   failed(): void;
 };
 
-function sourceFor(mime: string) {
-  const { ManagedMediaSource } = globalThis as typeof globalThis & { ManagedMediaSource?: typeof MediaSource };
-  for (const Source of [ManagedMediaSource, globalThis.MediaSource]) {
-    if (Source?.isTypeSupported?.(mime)) return Source;
-  }
-}
-
 export function supportsMap() {
   return !!sourceFor('video/mp4; codecs="avc1.42E01E"');
 }
 
 function startMap(video: HTMLVideoElement, callbacks: Callbacks, mime: string, init: Uint8Array<ArrayBuffer>) {
-  const Source = sourceFor(mime);
-  if (!Source) {
+  const live = openLiveSource(video, mime, {
+    behind: 0.55, limit: 3,
+    failed() { hide(); callbacks.failed(); },
+  });
+  if (!live) {
     callbacks.failed();
     return;
   }
-  let source: MediaSource;
-  let url: string;
-  try {
-    source = new Source();
-    url = URL.createObjectURL(source);
-  } catch {
-    callbacks.failed();
-    return;
-  }
-  const events = new AbortController();
-  const { signal } = events;
-  const queue = [init];
-  let queuedBytes = init.byteLength;
-  let buffer: SourceBuffer | undefined;
+  const { signal } = live;
   let sequence = -1;
   let freshUntil = 0;
   let visible = false;
   let expires: ReturnType<typeof setTimeout> | undefined;
 
   function hide() {
+    clearTimeout(expires);
     if (!visible) return;
     visible = false;
     callbacks.playing(false);
-  }
-
-  function stop() {
-    if (signal.aborted) return;
-    events.abort();
-    clearTimeout(expires);
-    queue.length = 0;
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(url);
-    hide();
-  }
-
-  function fail() {
-    if (signal.aborted) return;
-    stop();
-    callbacks.failed();
   }
 
   function progress() {
@@ -78,72 +45,23 @@ function startMap(video: HTMLVideoElement, callbacks: Callbacks, mime: string, i
     callbacks.playing(true);
   }
 
-  function pump() {
-    if (!buffer || buffer.updating || signal.aborted) return;
-    try {
-      const ranges = buffer.buffered;
-      if (ranges.length) {
-        // A reconnect may start at a nonzero timestamp or leave a gap.
-        const last = ranges.length - 1;
-        const start = ranges.start(last);
-        const end = ranges.end(last);
-        if (!video.seeking && (video.currentTime < start || end - video.currentTime > 3)) {
-          video.currentTime = Math.max(start, end - 0.55);
-        }
-        if (end - ranges.start(0) > 10 && video.currentTime > end - 5) {
-          buffer.remove(0, end - 6);
-          return;
-        }
-      }
-      const next = queue.shift();
-      if (next) {
-        queuedBytes -= next.byteLength;
-        buffer.appendBuffer(next);
-      }
-    } catch {
-      fail();
-    }
-  }
-
-  source.addEventListener('sourceopen', () => {
-    try {
-      buffer = source.addSourceBuffer(mime);
-      buffer.addEventListener('updateend', pump, { signal });
-      buffer.addEventListener('error', fail, { signal });
-      pump();
-    } catch {
-      fail();
-    }
-  }, { signal, once: true });
-  source.addEventListener('sourceclose', fail, { signal });
-  video.addEventListener('error', fail, { signal });
-  video.addEventListener('seeked', pump, { signal });
   video.addEventListener('playing', progress, { signal });
-  // Moving the element to another pane or a system interruption pauses it.
-  video.addEventListener('pause', () => {
-    if (!document.hidden) void video.play().catch(() => { /* The next frame reports the stall. */ });
-  }, { signal });
   video.addEventListener('timeupdate', progress, { signal });
-  video.muted = true;
-  video.playsInline = true;
-  video.autoplay = true;
-  video.controls = false;
-  video.disableRemotePlayback = true;
-  video.src = url;
-  void video.play().catch(fail);
+  live.append(init);
 
-  function append(bytes: Uint8Array<ArrayBuffer>, next: number, keyframe: boolean) {
-    if (signal.aborted || next <= sequence || (sequence < 0 && !keyframe)) return;
-    // Allow a full 90-frame bootstrap GOP. Recover via fresh init on overload.
-    if (queue.length >= 91 || queuedBytes + bytes.byteLength > 12 * 1024 * 1024) return fail();
-    sequence = next;
-    freshUntil = performance.now() + 3000;
-    queuedBytes += bytes.byteLength;
-    queue.push(bytes);
-    pump();
-  }
-
-  return { append, stop };
+  return {
+    append(bytes: Uint8Array<ArrayBuffer>, next: number, keyframe: boolean) {
+      if (signal.aborted || next <= sequence || (sequence < 0 && !keyframe)) return;
+      sequence = next;
+      freshUntil = performance.now() + 3000;
+      live.append(bytes);
+    },
+    stop() {
+      if (signal.aborted) return;
+      live.stop();
+      hide();
+    },
+  };
 }
 
 export function createNaviMedia(video: HTMLVideoElement, callbacks: Callbacks) {

@@ -39,6 +39,7 @@ export {
 } from './vision.ts';
 export type { operations, paths } from './schema.ts';
 export type StreamFrame = components['schemas']['StreamFrame'];
+export type RoadVideoStatus = components['schemas']['RoadVideoStatus'];
 export type StateTopic = components['schemas']['StateTopic'];
 export type StateSample = components['schemas']['StateSample'];
 export type Reading = components['schemas']['Reading'];

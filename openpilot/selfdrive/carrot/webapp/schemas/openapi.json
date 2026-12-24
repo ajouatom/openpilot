@@ -1243,6 +1243,39 @@
         }
       }
     },
+    "/api/v1/drive/video": {
+      "get": {
+        "tags": [],
+        "summary": "Text messages are RoadVideoEvent. The browser answers every message with an\nempty one, which is how a slow or lost browser is noticed.",
+        "description": "Binary messages start with their kind: 1 is a new format, followed by the length\nof its media type, the type and the MP4 initialization. 2 is a key picture and 3\na dependent one, followed by the camera frame ID in network order and one MP4\nfragment. The video time is that frame ID divided by 20.",
+        "operationId": "road_video",
+        "responses": {
+          "101": {
+            "description": "Road video and its status"
+          },
+          "503": {
+            "description": "Too many viewers, or no video source",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [],
@@ -10977,6 +11010,29 @@
           }
         },
         "additionalProperties": false
+      },
+      "RoadVideoEvent": {
+        "type": "object",
+        "description": "The only text message of the road video socket. The server repeats it while it\nhas nothing else to send, so a silent socket is a lost one.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/RoadVideoStatus"
+          }
+        }
+      },
+      "RoadVideoStatus": {
+        "type": "string",
+        "description": "Why the road video of this socket is or is not moving.",
+        "enum": [
+          "disabled",
+          "offroad",
+          "starting",
+          "noCamera",
+          "live"
+        ]
       },
       "SaveBaseline": {
         "type": "object",

@@ -20,8 +20,6 @@ mod status;
 pub use session::NaviHub;
 use session::{Channel, Client};
 #[cfg(target_os = "linux")]
-mod fmp4;
-#[cfg(target_os = "linux")]
 mod media;
 #[cfg(target_os = "linux")]
 mod source;

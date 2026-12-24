@@ -50,7 +50,8 @@ export function DriveView(props: {
   const recordAction = () => recording.active() === undefined ? tools().unavailable
     : recording.active() ? tools().stop : tools().start;
   const [orientation, setOrientation] = createSignal(orientationForSize(window.innerWidth, window.innerHeight));
-  const canWatch = () => supportsFeature(props.features, 'create_drive_stream');
+  const direct = () => supportsFeature(props.features, 'road_video');
+  const canWatch = () => direct() || supportsFeature(props.features, 'create_drive_stream');
   const soundOn = () => !!source.data()?.web_sound_enabled;
   const canNavigate = () => supportsFeature(props.features, 'navi_state') && supportsFeature(props.features, 'navi_media');
   function shows(content: 'vision' | 'navigation') {
@@ -58,7 +59,7 @@ export function DriveView(props: {
     return (view.mode !== 'area_2' && view.area1 === content)
       || (view.mode !== 'area_1' && view.area2 === content);
   }
-  const road = createRoad(props.stream, () => canWatch() && shows('vision'));
+  const road = createRoad(props.stream, () => canWatch() && shows('vision'), direct);
   const navi = createNavi(() => canNavigate() && shows('navigation'), () => supportsFeature(props.features, 'navi_diagnostic'));
   const canDiagnose = () => supportsFeature(props.features, 'read_camera_status');
   const [panel, setPanel] = createSignal<'layout' | 'destination' | 'billing' | 'camera'>();

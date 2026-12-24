@@ -180,6 +180,8 @@ fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     // A phone that leaves the network closes nothing. Accepted connections
     // inherit this, or each of them would hold its descriptor until a restart.
     socket.set_keepalive(true)?;
+    // So do they this. A picture must not wait for the previous one's receipt.
+    socket.set_nodelay(true)?;
     socket.bind(addr)?;
     socket.listen(1024)
 }
@@ -294,10 +296,11 @@ pub(super) async fn supervise(
 }
 
 #[tokio::test]
-async fn a_client_that_left_the_network_is_noticed() {
+async fn a_client_that_left_is_noticed_and_small_messages_do_not_wait() {
     let listener = bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap());
     let (server, _client) = tokio::join!(listener.accept(), client);
     let server = server.unwrap().0.into_std().unwrap();
-    assert!(TcpSocket::from_std_stream(server).keepalive().unwrap());
+    let server = TcpSocket::from_std_stream(server);
+    assert!(server.keepalive().unwrap() && server.nodelay().unwrap());
 }

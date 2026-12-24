@@ -28,6 +28,11 @@ mod native;
 mod navi;
 #[cfg(feature = "native")]
 mod navi_collector;
+#[cfg(feature = "native")]
+mod relay;
+mod road;
+#[cfg(feature = "native")]
+mod road_collector;
 mod scene;
 
 pub use calibration::{Calibration, parse_calibration};
@@ -35,11 +40,16 @@ pub use decode::{DecodeError, Sample, Service, Value, decode};
 #[cfg(feature = "native")]
 pub use manager::ManagerSubscription;
 #[cfg(feature = "native")]
-pub use native::{Poll, ReadError, Subscription, prepare_collector, select_device_queue};
+pub use native::{
+    Poll, ReadError, Subscription, end_with_parent, prepare_collector, select_device_queue,
+};
 #[cfg(feature = "native")]
 pub use navi::{NaviMetadata, NaviService, NaviSubscription};
 #[cfg(feature = "native")]
 pub use navi_collector::run as run_navi_collector;
+pub use road::{RoadHeader, read_road};
+#[cfg(feature = "native")]
+pub use road_collector::run as run_road_collector;
 
 /// One decoded observation per private datagram. Neither handles nor raw cereal
 /// frames cross into the HTTP process. The receiver checks the boot timestamps.
