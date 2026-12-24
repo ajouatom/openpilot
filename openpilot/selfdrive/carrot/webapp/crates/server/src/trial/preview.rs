@@ -2,7 +2,7 @@
 //! connection, runs no program and starts no background work. Every source fails
 //! alone: a missing file, socket or program is that feature's error, never the
 //! web's.
-use super::live::Live;
+use super::live::{self, Live};
 use carrot_platform::{
     Params, SystemFiles, TrainingGuide, dashcam::recordings::Recordings, models::ModelFiles,
 };
@@ -138,9 +138,12 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     // Thumbnail generation is optional. Playback and downloads use the files directly.
     let ffmpeg = carrot_web::ffmpeg(system);
     let live = live.and_then(|runtime| {
-        Params::open(&data.join("params"), "d")
-            .map_err(|_| io::Error::other("Params unavailable"))
-            .and_then(|params| Live::open(runtime, params, on_device))
+        let params = || {
+            Params::open(&data.join("params"), "d")
+                .map_err(|_| io::Error::other("Params unavailable"))
+        };
+        let checkout = on_device.then_some(repository.as_path());
+        Live::open(runtime, params, checkout, live::webrtc(root))
             .inspect_err(|error| eprintln!("live readers are off: {error}"))
             .ok()
     });
@@ -196,11 +199,12 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     } else {
         sources.diagnostics = Some(Diagnostics::trial(root.join("diagnostics")));
     }
-    // A camera session makes carrot_webrtcd join the encoder queues, so it opens
-    // together with the other queue readers.
+    // The video joins an encoder's queue, so it opens together with the other
+    // queue readers. So does carrot_webrtcd, where the owner still asks for it.
     let telemetry = live.as_ref().map(|live| {
         sources.navi = Some(live.navi.clone());
-        sources.drive = Some(DriveRelay::local());
+        sources.road = live.road.clone();
+        sources.drive = live.road.is_none().then(DriveRelay::local);
         sources.reports = report().filter(|_| on_device);
         live.telemetry.clone()
     });

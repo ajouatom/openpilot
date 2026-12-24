@@ -31,6 +31,16 @@ export function RoadVideo(props: {
   const busy = () => road.status() === 'busy';
   const idle = () => road.status() === 'idle';
   const failed = () => !road.active() && !idle() && !busy();
+  // The device says what is missing. The connection stays open and continues by itself.
+  const waits = () => {
+    const status = road.status();
+    return status === 'offroad' || status === 'disabled' || status === 'noCamera' ? status : undefined;
+  };
+  const hint = () => {
+    const reason = waits();
+    if (reason) return t()[`${reason}Hint`];
+    return idle() ? props.hint : failed() && road.status() !== 'unsupported' ? t().hint : undefined;
+  };
   const action = () => road.active() ? t().cancel : busy() ? t().takeover : idle() ? t().start : t().retry;
   createEffect(() => t().live, label => road.video.setAttribute('aria-label', label));
 
@@ -44,8 +54,8 @@ export function RoadVideo(props: {
       </div>
       <Show when={live()} fallback={
         <DriveBlank variant="stage" name={visionName} state={t()[road.status()]}
-          tone={road.active() ? 'connecting' : idle() ? 'idle' : 'unavailable'}
-          hint={idle() ? props.hint : failed() && road.status() !== 'unsupported' ? t().hint : undefined}
+          tone={waits() ? 'idle' : road.active() ? 'connecting' : idle() ? 'idle' : 'unavailable'}
+          hint={hint()}
           action={
             <Show when={road.status() !== 'unsupported'}>
               <Button size="sm" variant={road.active() ? 'secondary' : 'primary'}

@@ -106,10 +106,23 @@ def cluster_hud_active(params: Params) -> bool:
   except Exception:
     return False
 
+CARROT_VISION_TRANSPORT = "/data/carrot/vision-transport"
+
+def carrot_vision_uses_webrtc() -> bool:
+  try:
+    with open(CARROT_VISION_TRANSPORT) as f:
+      return f.read(16).strip() == "webrtc"
+  except OSError:
+    return False
+
+# Carrot Web sends the road video itself and runs its own encoder. These two
+# processes return only on request, then reboot: echo webrtc > /data/carrot/vision-transport
+CARROT_VISION_WEBRTC = carrot_vision_uses_webrtc()
+
 def enable_webrtc(started, params, CP: car.CarParams) -> bool:
   # Cluster HUD and Carrot Vision can consume the road camera concurrently.
   # The web encoder remains idle until a Carrot Vision session requests it.
-  return params.get_bool("CarrotVisionEnabled")
+  return CARROT_VISION_WEBRTC and params.get_bool("CarrotVisionEnabled")
 
 def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HardwareC3xLite")

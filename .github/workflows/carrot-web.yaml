@@ -160,6 +160,11 @@ jobs:
           cargo build --locked -p carrot-web --example trial_host
           npm ci --prefix ../../../../tools/carrot_assistant --ignore-scripts --no-audit --no-fund
           node integration-tests/host.mjs target/debug/examples/trial_host
+      - name: Exercise the road video over failing links
+        if: matrix.part == 'host'
+        run: |
+          cargo build --locked -p carrot-web --example stream_host
+          node web/scripts/road-video-browser.mjs target/debug/examples/stream_host
       - name: Package preflight files
         if: matrix.part == 'package'
         run: |

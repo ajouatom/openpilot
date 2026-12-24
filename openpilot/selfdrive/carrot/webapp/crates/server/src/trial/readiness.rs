@@ -85,6 +85,7 @@ const LIVE_READS: &[&str] = &[
     "navi_state",
     "navi_media",
     "navi_status",
+    "road_video",
     "read_camera_status",
 ];
 const LIVE: &[&str] = &[

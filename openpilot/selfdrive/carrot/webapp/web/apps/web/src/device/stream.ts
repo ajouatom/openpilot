@@ -15,7 +15,7 @@ export function createDeviceStream(features: () => Capabilities | undefined, sys
     if (supportsFeature(caps, 'system_status') && system()) topics.push('deviceState');
     if (driving()) {
       topics.push('carState', 'controlsState');
-      if (supportsFeature(caps, 'create_drive_stream')) topics.push('roadCameraState', 'liveCalibration',
+      if (supportsFeature(caps, 'road_video') || supportsFeature(caps, 'create_drive_stream')) topics.push('roadCameraState', 'liveCalibration',
         // Road overlay and cluster readings drawn over the front video.
         'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'selfdriveState', 'carrotMan', 'deviceState');
     }

@@ -1,6 +1,9 @@
-//! A test observes the existing camera feed and signaling listener only.
+//! A test observes the existing camera feed and the video server only.
 use super::CameraAction;
-use crate::telemetry::{Telemetry, View};
+use crate::{
+    http::RoadHub,
+    telemetry::{Telemetry, View},
+};
 use carrot_protocol::{
     camera::{CameraEvent, CameraPhase, CameraSignal, CameraStatus},
     stream::StateTopic,
@@ -22,10 +25,30 @@ const PERIOD: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_EVENTS: usize = 32;
 
+/// What answers a browser that asks for the road video.
+#[derive(Clone)]
+pub(crate) enum VideoServer {
+    Port(u16),
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Road(RoadHub),
+}
+
+impl VideoServer {
+    async fn answers(&self) -> bool {
+        match self {
+            Self::Port(port) => {
+                let connect = TcpStream::connect((Ipv4Addr::LOCALHOST, *port));
+                matches!(timeout(CONNECT_TIMEOUT, connect).await, Ok(Ok(_)))
+            }
+            Self::Road(hub) => hub.online(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Probe {
     telemetry: Telemetry,
-    port: u16,
+    server: VideoServer,
     session: Arc<Mutex<Session>>,
 }
 
@@ -85,10 +108,10 @@ impl Session {
 }
 
 impl Probe {
-    pub(crate) fn new(telemetry: Telemetry, port: u16) -> Self {
+    pub(crate) fn new(telemetry: Telemetry, server: VideoServer) -> Self {
         Self {
             telemetry,
-            port,
+            server,
             session: Arc::new(Mutex::new(Session {
                 started: Instant::now(),
                 status: CameraStatus {
@@ -112,7 +135,7 @@ impl Probe {
         if action == CameraAction::Status {
             // Idle reads have no effect on the last test or concurrent starts.
             drop(session);
-            let (camera, signaling) = sample(&self.telemetry, self.port).await;
+            let (camera, signaling) = sample(&self.telemetry, &self.server).await;
             let mut session = self.session.lock().await;
             session.advance(false);
             let mut status = session.status.clone();
@@ -124,7 +147,7 @@ impl Probe {
         }
 
         // Serialize the initial, bounded sample so concurrent starts share it.
-        let (camera, signaling) = sample(&self.telemetry, self.port).await;
+        let (camera, signaling) = sample(&self.telemetry, &self.server).await;
         session.started = Instant::now();
         session.status = CameraStatus {
             phase: CameraPhase::Running,
@@ -137,21 +160,26 @@ impl Probe {
         session.worker = Some(tokio::spawn(monitor(
             Arc::downgrade(&self.session),
             self.telemetry.clone(),
-            self.port,
+            self.server.clone(),
             session.started,
         )));
         session.status.clone()
     }
 }
 
-async fn monitor(session: Weak<Mutex<Session>>, telemetry: Telemetry, port: u16, started: Instant) {
+async fn monitor(
+    session: Weak<Mutex<Session>>,
+    telemetry: Telemetry,
+    server: VideoServer,
+    started: Instant,
+) {
     let deadline = started + LIMIT;
     let mut ticks = interval_at(started + PERIOD, PERIOD);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticks.tick().await;
         let result = if Instant::now() < deadline {
-            timeout_at(deadline, sample(&telemetry, port)).await.ok()
+            timeout_at(deadline, sample(&telemetry, &server)).await.ok()
         } else {
             None
         };
@@ -175,15 +203,8 @@ async fn monitor(session: Weak<Mutex<Session>>, telemetry: Telemetry, port: u16,
     }
 }
 
-async fn sample(telemetry: &Telemetry, port: u16) -> (CameraSignal, bool) {
-    let signaling = matches!(
-        timeout(
-            CONNECT_TIMEOUT,
-            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        )
-        .await,
-        Ok(Ok(_))
-    );
+async fn sample(telemetry: &Telemetry, server: &VideoServer) -> (CameraSignal, bool) {
+    let signaling = server.answers().await;
     (camera_signal(telemetry), signaling)
 }
 
@@ -241,7 +262,10 @@ mod tests {
     async fn shared_test_tracks_changes_without_polling_and_stops_once() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let telemetry = Telemetry::new(&[StateTopic::RoadCameraState]);
-        let probe = Probe::new(telemetry.clone(), listener.local_addr().unwrap().port());
+        let probe = Probe::new(
+            telemetry.clone(),
+            VideoServer::Port(listener.local_addr().unwrap().port()),
+        );
         let other = probe.clone();
         let idle = probe.run(CameraAction::Status).await;
         assert!(idle.signaling && idle.events.is_empty());
@@ -274,7 +298,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn worker_expires_without_a_client_and_restart_clears_history() {
-        let probe = Probe::new(Telemetry::default(), 0);
+        let probe = Probe::new(Telemetry::default(), VideoServer::Port(0));
         probe.run(CameraAction::Start).await;
         tokio::task::yield_now().await;
         advance(LIMIT).await;

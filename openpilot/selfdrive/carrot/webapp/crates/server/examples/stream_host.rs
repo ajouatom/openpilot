@@ -1,25 +1,41 @@
 //! Loopback fixture. The ordinary server has no sensor socket or native reader.
+//!
+//!   stream_host <port>          the WebRTC service listens there
+//!   stream_host road [port]     the server sends the road video itself, on this port
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     use carrot_web::{
+        RoadHub,
         http::{Access, DriveRelay, HostSources, NaviHub, SettingsRoot, router_with_sources},
         jobs::JobStore,
         telemetry::Telemetry,
     };
-    use tokio::net::{TcpListener, UnixDatagram};
+    use tokio::net::{TcpListener, UnixDatagram, UnixListener};
 
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let mut args = std::env::args().skip(1);
+    let video = args.next().expect("road, or the port of a WebRTC fixture");
+    let port = args.next().map_or(0, |port| port.parse().unwrap());
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     let socket = UnixDatagram::bind("capture.sock")?;
     let (readings, receive) = Telemetry::from_collector(socket);
-    let port = std::env::args().nth(1).expect("WebRTC fixture port");
     let root = std::env::current_dir()?;
-    let params = carrot_platform::Params::open(&root.join("params"), "d").unwrap();
+    let params = || carrot_platform::Params::open(&root.join("params"), "d").unwrap();
     let (stop, signal) = tokio::sync::watch::channel(false);
     let (navi, collect_navi) =
-        NaviHub::supervised(tokio::net::UnixListener::bind("navi.sock")?, params, signal);
+        NaviHub::supervised(UnixListener::bind("navi.sock")?, params(), signal.clone());
     tokio::pin!(collect_navi);
+    let (road, collect_road) = if video == "road" {
+        let listener = UnixListener::bind("road.sock")?;
+        let (hub, run) = RoadHub::supervised(listener, params(), None, signal);
+        (Some(hub), Some(tokio::spawn(run)))
+    } else {
+        (None, None)
+    };
+    let drive = road
+        .is_none()
+        .then(|| DriveRelay::loopback(video.parse().unwrap()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let app = router_with_sources(
         Access::new(addr),
@@ -29,7 +45,8 @@ async fn main() -> std::io::Result<()> {
         readings,
         HostSources {
             navi: Some(navi),
-            drive: Some(DriveRelay::loopback(port.parse().unwrap())),
+            drive,
+            road,
             ..HostSources::default()
         },
     )
@@ -43,6 +60,9 @@ async fn main() -> std::io::Result<()> {
     };
     stop.send_replace(true);
     collect_navi.await?;
+    if let Some(run) = collect_road {
+        run.await??;
+    }
     result
 }
 

@@ -50,9 +50,9 @@ pub(crate) enum SendError {
 }
 
 impl Camera {
-    pub fn new(telemetry: Telemetry, port: u16, target: Option<ReportTarget>) -> Self {
+    pub fn new(telemetry: Telemetry, server: VideoServer, target: Option<ReportTarget>) -> Self {
         Self {
-            probe: Probe::new(telemetry, port),
+            probe: Probe::new(telemetry, server),
             target,
             previews: Default::default(),
         }
@@ -122,3 +122,4 @@ impl Camera {
 
 #[cfg(unix)]
 pub(crate) use delivery::DeliveryError;
+pub(crate) use probe::VideoServer;

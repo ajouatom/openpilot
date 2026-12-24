@@ -436,6 +436,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drive/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Text messages are RoadVideoEvent. The browser answers every message with an
+         *     empty one, which is how a slow or lost browser is noticed.
+         * @description Binary messages start with their kind: 1 is a new format, followed by the length
+         *     of its media type, the type and the MP4 initialization. 2 is a key picture and 3
+         *     a dependent one, followed by the camera frame ID in network order and one MP4
+         *     fragment. The video time is that frame ID divided by 20.
+         */
+        get: operations["road_video"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -3331,6 +3355,18 @@ export interface components {
             y: number[];
             z: number[];
         };
+        /**
+         * @description The only text message of the road video socket. The server repeats it while it
+         *     has nothing else to send, so a silent socket is a lost one.
+         */
+        RoadVideoEvent: {
+            status: components["schemas"]["RoadVideoStatus"];
+        };
+        /**
+         * @description Why the road video of this socket is or is not moving.
+         * @enum {string}
+         */
+        RoadVideoStatus: "disabled" | "offroad" | "starting" | "noCamera" | "live";
         SaveBaseline: {
             expected_revision: string;
         };
@@ -5271,6 +5307,42 @@ export interface operations {
                 };
             };
             /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    road_video: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Road video and its status */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many viewers, or no video source */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Upgrade refused */
             default: {
                 headers: {
                     [name: string]: unknown;

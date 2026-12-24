@@ -10,6 +10,8 @@ mod dashcam;
 pub use dashcam::media::ffmpeg;
 #[cfg(unix)]
 mod diagnostics;
+#[cfg(target_os = "linux")]
+mod fmp4;
 #[cfg(unix)]
 mod heartbeat;
 pub mod http;
@@ -20,6 +22,10 @@ mod obd;
 mod power;
 #[cfg(target_os = "linux")]
 mod research;
+#[cfg(target_os = "linux")]
+mod road;
+#[cfg(target_os = "linux")]
+pub use road::RoadHub;
 mod settings;
 pub use settings::load_catalog;
 #[cfg(unix)]

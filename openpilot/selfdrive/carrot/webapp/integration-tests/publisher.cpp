@@ -1,7 +1,9 @@
 // PC-only, synthetic writer for the isolated receiver/browser test.
 #include <array>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "cereal/messaging/messaging.h"
 #include "cereal/services.h"
@@ -18,6 +20,62 @@ void fill_line(cereal::XYZTData::Builder line, float y, float z) {
     zs.set(i, z);
   }
 }
+
+using Bytes = std::vector<capnp::byte>;
+
+// A byte count in network order in front of each part.
+Bytes read_part(std::istream &file) {
+  std::array<unsigned char, 4> size{};
+  if (!file.read(reinterpret_cast<char *>(size.data()), size.size())) return {};
+  Bytes part(size[0] << 24 | size[1] << 16 | size[2] << 8 | size[3]);
+  file.read(reinterpret_cast<char *>(part.data()), part.size());
+  return part;
+}
+
+// The road video as the encoder publishes it. The file repeats from its first,
+// complete picture. Only complete pictures have a configuration.
+class Video {
+public:
+  bool open(const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    for (;;) {
+      auto config = read_part(file);
+      auto data = read_part(file);
+      if (data.empty()) break;
+      pictures.emplace_back(std::move(config), std::move(data));
+    }
+    constexpr auto name = "livestreamRoadEncodeData";
+    if (pictures.empty() || !cw::fresh_endpoint(name) ||
+        msgq_new_queue(&queue, name, services.at(name).queue_size) != 0) return false;
+    msgq_init_publisher(&queue);
+    return true;
+  }
+
+  bool send(uint32_t frame) {
+    auto &[config, data] = pictures[count % pictures.size()];
+    MessageBuilder message;
+    auto video = message.initEvent().initLivestreamRoadEncodeData();
+    auto index = video.initIdx();
+    index.setFrameId(frame);
+    index.setEncodeId(count++);
+    index.setFlags(config.empty() ? 0 : 0x8);
+    video.setHeader(kj::arrayPtr(config.data(), config.size()));
+    video.setData(kj::arrayPtr(data.data(), data.size()));
+    video.setWidth(964);
+    video.setHeight(604);
+    auto bytes = message.toBytes();
+    msgq_msg_t out{bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+    return msgq_msg_send(&out, &queue) == static_cast<int>(out.size);
+  }
+
+  uint64_t readers() const { return queue.num_readers->load(); }
+  void close() { if (!pictures.empty()) msgq_close_queue(&queue); }
+
+private:
+  std::vector<std::pair<Bytes, Bytes>> pictures;
+  msgq_queue_t queue{};
+  uint32_t count = 0;
+};
 
 int main() {
   constexpr std::array names{"carState", "controlsState", "deviceState", "roadCameraState",
@@ -40,6 +98,9 @@ int main() {
   msgq_init_publisher(&manager);
   std::cout << "ready" << std::endl;
   uint64_t stamp = 0;
+  // The camera exposure that the readings belong to.
+  uint32_t exposure = 42;
+  Video video;
   for (std::string command; std::getline(std::cin, command);) {
     if (command == "slots") {
       for (auto &q : queues) std::cout << q.num_readers->load() << ' ';
@@ -49,6 +110,20 @@ int main() {
     if (command == "manager") {
       std::cout << manager.num_readers->load() << std::endl;
       continue;
+    }
+    if (command.rfind("video ", 0) == 0) {
+      if (!video.open(command.substr(6))) return 4;
+      std::cout << "ready" << std::endl;
+      continue;
+    }
+    if (command == "viewers") {
+      std::cout << video.readers() << std::endl;
+      continue;
+    }
+    // One picture and the readings of the same exposure.
+    if (command == "exposure") {
+      if (!video.send(++exposure)) return 4;
+      command = "live";
     }
     if (command.rfind("reap ", 0) == 0) {
       // Only the fixture owner may reset its private queues after the supervisor
@@ -98,7 +173,7 @@ int main() {
         temperatures.set(1, 51.5f);
       } else if (i == 3) {
         auto camera = event.initRoadCameraState();
-        camera.setFrameId(stopped ? 0 : 42);
+        camera.setFrameId(stopped ? 0 : exposure);
         camera.setTimestampSof(stamp - 20'000'000ULL);
         camera.setTimestampEof(stamp - 10'000'000ULL);
         camera.setSensor(cereal::FrameData::ImageSensor::OX03C10);
@@ -121,7 +196,7 @@ int main() {
         event.initCarrotMan().setLeftSec(stopped ? 0 : 4);
       } else if (i == 8) {
         auto model = event.initModelV2();
-        model.setFrameId(stopped ? 0 : 42);
+        model.setFrameId(stopped ? 0 : exposure);
         fill_line(model.initPosition(), 0.0f, 0.0f);
         auto lanes = model.initLaneLines(4);
         auto probabilities = model.initLaneLineProbs(4);
@@ -166,4 +241,5 @@ int main() {
   }
   for (auto &q : queues) msgq_close_queue(&q);
   msgq_close_queue(&manager);
+  video.close();
 }

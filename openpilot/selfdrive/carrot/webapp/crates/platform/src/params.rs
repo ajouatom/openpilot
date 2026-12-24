@@ -15,6 +15,7 @@ mod obd;
 mod popular;
 pub mod power;
 mod recording;
+mod road;
 mod ssh;
 mod stock_info;
 pub use stock_info::TrainingGuide;

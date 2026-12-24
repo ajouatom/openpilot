@@ -46,6 +46,7 @@ use crate::dashcam::recordings::RecordingLibrary;
 pub use crate::research::Research;
 use recordings::*;
 use research::*;
+mod road;
 mod settings;
 mod static_files;
 mod stream;
@@ -59,8 +60,8 @@ use upload::*;
 mod vision;
 #[cfg(target_os = "linux")]
 pub use crate::bluetooth::Bluetooth;
-use crate::camera::Camera;
 pub use crate::camera::ReportTarget;
+use crate::camera::{Camera, VideoServer};
 pub use crate::dashcam::Dashcam;
 use crate::jobs::JobStore;
 #[cfg(unix)]
@@ -81,6 +82,8 @@ use models::*;
 pub use navi::NaviHub;
 use navi::*;
 use preferences::*;
+pub use road::RoadHub;
+use road::*;
 pub use settings::SettingsRoot;
 use settings::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,7 +132,7 @@ async fn capabilities(
     Extension(drive): Extension<Option<DriveRelay>>,
     Extension(camera): Extension<Option<Camera>>,
     Extension(logs): Extension<LogSources>,
-    Extension(navi): Extension<Option<NaviHub>>,
+    (Extension(navi), Extension(road)): (Extension<Option<NaviHub>>, Extension<Option<RoadHub>>),
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
@@ -172,6 +175,7 @@ async fn capabilities(
                 CAMERA_TEST | CAMERA_REPORT => camera.is_some(),
                 CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
+                ROAD_VIDEO => road.is_some(),
                 _ => true,
             })
             .filter(|(path, name)| source.supports(path, name))
@@ -278,7 +282,7 @@ macro_rules! routes {
         #[cfg(feature = "openapi")]
         #[derive(utoipa::OpenApi)]
         #[openapi(info(title = "Carrot Web"), paths($($handler),+),
-            components(schemas(carrot_protocol::stream::StreamFrame,
+            components(schemas(carrot_protocol::stream::StreamFrame, carrot_protocol::drive::RoadVideoEvent,
             carrot_protocol::terminal::TerminalControl, carrot_protocol::terminal::TerminalEvent,
             carrot_protocol::support::SupportOwnerCommand, carrot_protocol::support::SupportOwnerEvent,
             carrot_protocol::support::SupportGuestCommand, carrot_protocol::support::SupportGuestEvent)))]
@@ -325,6 +329,7 @@ routes!(
     get TERMINAL_STREAM => terminal_stream: Stream,
     get SUPPORT_STREAM => support_stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
+    get ROAD_VIDEO => road_video: Stream,
     get OBD => obd_status: Read,
     post OBD_WATCH => watch_obd_ecu: Maintenance,
     post OBD_REQUEST => request_obd_read: Maintenance,
@@ -506,8 +511,11 @@ pub struct HostSources {
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
-    /// SDP negotiation with the separately managed road-camera service.
+    /// SDP negotiation with the separately managed road-camera service. Only while
+    /// the owner asks for it instead of `road`.
     pub drive: Option<DriveRelay>,
+    /// Road video that this process sends itself.
+    pub road: Option<RoadHub>,
     /// Optional host-owned Vision report destination.
     pub reports: Option<ReportTarget>,
     pub dashcam: Option<Dashcam>,
@@ -632,6 +640,7 @@ pub fn router_with_maintenance(
             VideoSources {
                 vision: sources.vision,
                 drive: sources.drive,
+                road: sources.road,
                 reports: sources.reports,
                 logs: LogSources {
                     dashcam: sources.dashcam,
@@ -654,6 +663,7 @@ pub fn router_with_maintenance(
 struct VideoSources {
     vision: Option<VisionRelay>,
     drive: Option<DriveRelay>,
+    road: Option<RoadHub>,
     reports: Option<ReportTarget>,
     logs: LogSources,
     navi: Option<NaviHub>,
@@ -667,10 +677,12 @@ fn assemble(
     telemetry: crate::telemetry::Telemetry,
     video: VideoSources,
 ) -> Router {
-    let camera = video
-        .drive
-        .as_ref()
-        .map(|relay| Camera::new(telemetry.clone(), relay.port(), video.reports));
+    let server = match (&video.road, &video.drive) {
+        (Some(road), _) => Some(VideoServer::Road(road.clone())),
+        (None, Some(relay)) => Some(VideoServer::Port(relay.port())),
+        (None, None) => None,
+    };
+    let camera = server.map(|server| Camera::new(telemetry.clone(), server, video.reports));
     api(access.clone())
         .merge(android::routes(&access))
         .merge(commands::legacy_routes(&access))
@@ -683,6 +695,7 @@ fn assemble(
         .layer(Extension(preferences))
         .layer(Extension(source))
         .layer(Extension(video.drive))
+        .layer(Extension(video.road))
         .layer(Extension(camera))
         .layer(Extension(video.logs))
         .layer(Extension(video.navi))
