@@ -69,6 +69,9 @@ fn source_colors(source: LeadSource, t: &Tokens) -> [Rgba; 2] {
     }
 }
 
+/// 주행 방식 글자의 기준선에서 숫자의 기준선까지
+const ABOVE_MODE: f32 = 76.0;
+
 /// 0.1 m 까지 적은 거리.
 pub(super) fn meters_text(meters: f32) -> ArrayString<16> {
     let mut text = ArrayString::new();
@@ -212,7 +215,9 @@ impl LeadBox {
         let inside = self.digits.inside.follow(ui, place.y, c3::DIGIT_INSIDE_AT, c3::DIGIT_INSIDE_OUT);
         let open = self.digits.open.follow(ui, place.y, c3::OPEN_AT, c3::OPEN_OUT);
         let raised = (place.y - c3::DIGIT_INSIDE_RISE).min(c3::DIGIT_INSIDE_MAX);
-        let y = lerp(place.y + size * (0.36 + 0.78 * drop), raised, inside);
+        // 차로 안내가 나오면 주행 방식 글자가 올라온다. 숫자는 늘 그 위에 둔다.
+        let lowest = scene.layout.dock.label_y - scene.view.y - ABOVE_MODE;
+        let y = lerp(place.y + size * (0.36 + 0.78 * drop), raised, inside).min(lowest);
         // 숫자가 거의 다 내려간 뒤에 아래 변을 잇는다.
         let slot = room * (1.0 - share(drop, 0.6, 1.0)) * (1.0 - inside) + c3::OPEN_WIDTH * open;
         Digits { text, place: LeadText { x: place.x, y, size }, width, slot }
