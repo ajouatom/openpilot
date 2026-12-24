@@ -34,8 +34,8 @@ pub(super) struct Parts {
 
 type Areas = ArrayVec<Rect, 16>;
 
-/// 도로 그림을 덜어낼 글자 자리.
-fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
+/// 도로 그림을 덜어낼 글자 자리. `signal_stays`는 놓친 신호가 아직 화면에 남아 있는지다.
+fn hud_areas(ui: &Ui<'_>, layout: &Layout, signal_stays: bool) -> Areas {
     let mut areas = Areas::new();
     if is_full_alert(ui.now) {
         areas.push(Rect::new(ui.width() / 2.0 - 700.0, 420.0, 1400.0, 250.0));
@@ -45,8 +45,8 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     areas.extend(layout.plot.as_ref().map(|plot| plot.area));
     let dock = &layout.dock;
     if dock.count > 0 {
-        let t = lane_guide::C3;
-        let top = ui.height() - t.bottom - t.height - 4.0;
+        // 길을 따라 옆으로 옮기는 것은 넣지 않는다. 자리가 바뀌면 덜어낼 그림을 매번 다시 만들어야 한다.
+        let top = ui.height() - lane_guide::C3.height - 4.0;
         areas.push(Rect::new((ui.width() - dock.width) / 2.0 - 6.0, top, dock.width + 12.0, 200.0));
     }
     let Some(block) = &layout.guide else { return areas };
@@ -56,13 +56,14 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
         let width = (turn.distance_w + glyph).max(road).max(turn.eta.w);
         areas.push(Rect::new(turn.right - width - 24.0, block.base_y - 276.0, width + 24.0, 460.0));
     }
-    if TrafficSignal::of(&ui.now.navigation).is_some() {
+    if signal_stays || TrafficSignal::of(&ui.now.navigation).is_some() {
         let (t, light) = (traffic_light::C3, block.light);
         areas.push(
             Rect::new(light.x - t.width / 2.0, light.y - t.height / 2.0, t.width, t.height).grown(10.0),
         );
     }
-    if block.limit.is_some_and(|limit| limit.camera) {
+    // 표지판 위 글자. 카메라 앞이거나 제한속도를 넘으면 나온다.
+    if block.limit.is_some_and(|limit| limit.camera || ui.now.car.speed_kph > limit.kph as f32) {
         areas.push(Rect::new(block.sign.x - 74.0, block.base_y - 240.0, 148.0, 72.0));
     }
     areas
@@ -83,8 +84,11 @@ impl Parts {
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
         if !ui.now.shell.hide_road {
             self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
-            let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout) };
+            let signal_stays = self.traffic_light.is_shown();
+            let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, signal_stays) };
             self.road.draw(ui, frame, &layout, projection, &areas, scene);
+        } else {
+            self.road.forget_road();
         }
         let p = &mut Painter::new(scene);
         if let Some(alert) = ui.now.drive.alert.as_ref().filter(|_| is_full_alert(ui.now)) {
@@ -161,11 +165,13 @@ impl Parts {
         if has(Layer::GapBar) {
             self.gap_bar.draw(ui, &layout.speed, p);
         }
+        // 길 위에 눕힌 것은 길을 따라 옆으로 옮긴다.
+        let shift = self.road.guide_shift();
         if has(Layer::LaneMode) {
-            self.lane_mode.draw(ui, layout, p);
+            self.lane_mode.draw(ui, layout, shift, p);
         }
         if has(Layer::LaneGuide) {
-            self.lane_guide.draw(ui, layout, p);
+            self.lane_guide.draw(ui, layout, self.road.path_ink(), shift, p);
         }
         if has(Layer::TurnGuide) {
             self.turn_guide.draw(ui, layout, p);

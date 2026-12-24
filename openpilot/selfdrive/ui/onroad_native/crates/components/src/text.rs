@@ -186,7 +186,7 @@ impl Ui<'_> {
     /// 외곽선 없이 도형 안에 꽉 차게 놓는 숫자(표지판). 실제 글자 모양의 가운데를 맞춘다.
     pub fn fitted_number(&self, p: &mut Painter<'_>, text: &str, center: Point, fit: FittedNumber) {
         let run = self.fonts.shape(text, weight::VALUE);
-        let size = (fit.max_width / run.width.max(0.01)).min(fit.max_size) * fit.scale;
+        let size = (fit.max_width / run.width.max(0.01)).min(fit.max_size);
         let ink = fit.ink;
         let at = Point::new(
             center.x - (ink.left + ink.right) / 2.0 * size,
@@ -265,7 +265,6 @@ type Shortened = ArrayString<{ LONGEST * 4 + 4 }>;
 pub struct FittedNumber {
     pub max_width: f32,
     pub max_size: f32,
-    pub scale: f32,
     pub color: Rgba,
     pub ink: InkBounds,
 }

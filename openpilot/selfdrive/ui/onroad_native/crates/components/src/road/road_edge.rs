@@ -54,13 +54,13 @@ impl RoadEdge {
         let t = road_edge::get(ui.device);
         let under_alpha = ui.ambient.under(t.under_alpha);
         for (side, outward) in [-1.0, 1.0].into_iter().enumerate() {
-            let line = &scene.road.edges[side];
-            if line.len() < 2 {
+            let (line, shown) = (&scene.road.edges[side], scene.road.edge_show[side]);
+            if line.len() < 2 || shown <= 0.01 {
                 continue;
             }
             let goal = confidence(scene.road.edge_stds[side], t);
             let strength = self.sides[side].follow(ui.time, goal, t.settle);
-            draw_edge(scene, line, outward, [strength, under_alpha], t, p);
+            draw_edge(scene, line, outward, [strength * shown, under_alpha], t, p);
         }
     }
 }

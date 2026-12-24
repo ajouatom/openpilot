@@ -81,9 +81,29 @@ fn drive(bench: &mut Bench, dice: &mut Dice) {
 }
 
 fn road(bench: &mut Bench, dice: &mut Dice) {
+    let seen_ns = bench.now_ns;
     bench.send(Service::ModelV2, |e| {
         let mut m = e.init_model_v2();
-        dice.line(m.reborrow().init_position());
+        // 이어지는 장면이어야 앞의 선과 섞는다.
+        m.set_timestamp_eof(seen_ns);
+        let moving = |mut axes: x_y_z_t_data::Builder, x: f32| {
+            axes.set_x(&[x; 33][..]).unwrap();
+            axes.set_y(&[0.0; 33][..]).unwrap();
+            axes.set_z(&[0.02; 33][..]).unwrap();
+        };
+        moving(m.reborrow().init_velocity(), dice.roll().min(30.0));
+        moving(m.reborrow().init_orientation_rate(), 0.02);
+        let mut path = m.reborrow().init_position();
+        path.set_t(&[1.0; 33][..]).unwrap();
+        dice.line(path);
+        let mut leads = m.reborrow().init_leads_v3(2);
+        for i in 0..2 {
+            let mut lead = leads.reborrow().get(i);
+            lead.set_prob(dice.roll());
+            dice.fill(lead.reborrow().init_x(6));
+            dice.fill(lead.reborrow().init_y(6));
+            dice.fill(lead.init_x_std(6));
+        }
         let mut lanes = m.reborrow().init_lane_lines(4);
         (0..4).for_each(|i| dice.line(lanes.reborrow().get(i)));
         let mut edges = m.reborrow().init_road_edges(2);
@@ -100,6 +120,13 @@ fn road(bench: &mut Bench, dice: &mut Dice) {
         dice.fill(scene.reborrow().init_lane_line_probs(4));
         dice.fill(scene.init_road_edge_stds(10));
     });
+    bench.send(Service::LivePose, |e| {
+        let mut m = e.init_live_pose();
+        m.set_timestamp(seen_ns);
+        let mut turning = m.init_angular_velocity_device();
+        turning.set_x(dice.roll() * 0.01);
+        turning.set_y(dice.roll() * 0.01);
+    });
     bench.send(Service::LateralPlan, |e| dice.line(e.init_lateral_plan().init_position()));
     bench.send(Service::LiveCalibration, |e| {
         let mut m = e.init_live_calibration();
@@ -109,7 +136,10 @@ fn road(bench: &mut Bench, dice: &mut Dice) {
     });
     bench.send(Service::RadarState, |e| {
         let mut m = e.init_radar_state();
-        dice.lead(m.reborrow().init_lead_one());
+        let mut lead = m.reborrow().init_lead_one();
+        lead.set_radar(true);
+        lead.set_radar_track_id(0);
+        dice.lead(lead);
         dice.lead(m.reborrow().init_lead_two());
         let mut around = m.init_leads_left(8);
         (0..8).for_each(|i| dice.lead(around.reborrow().get(i)));

@@ -66,10 +66,24 @@ pub mod color {
         pub const EDGE: Rgba = Rgba::hex(0xB8B2A7);
         /// 흰 차선
         pub const LANE: Rgba = Rgba::hex(0xF7F5F2);
+        /// 파란 차선
+        pub const LANE_BLUE: Rgba = Rgba::hex(0x4FA3FF);
         /// 노란 차선
         pub const LANE_YELLOW: Rgba = Rgba::hex(0xF5C84C);
         /// 앞차 테두리
         pub const LEAD: Rgba = Rgba::hex(0xF7F5F2);
+        /// 차 레이더(SCC)가 잡은 앞차
+        pub const LEAD_SCC: Rgba = Rgba::hex(0xF4576D);
+        /// 차 레이더(SCC)가 잡은 앞차 · 위쪽
+        pub const LEAD_SCC_TOP: Rgba = Rgba::hex(0xF58A86);
+        /// 레이더 트랙이 잡은 앞차
+        pub const LEAD_TRACK: Rgba = Rgba::hex(0xF5A13C);
+        /// 레이더 트랙이 잡은 앞차 · 위쪽
+        pub const LEAD_TRACK_TOP: Rgba = Rgba::hex(0xF8C577);
+        /// 카메라로만 본 앞차
+        pub const LEAD_VISION: Rgba = Rgba::hex(0x4F9DF7);
+        /// 카메라로만 본 앞차 · 위쪽
+        pub const LEAD_VISION_TOP: Rgba = Rgba::hex(0x86C6F7);
         /// 당근이 달리는 길
         pub const PATH: Rgba = Rgba::hex(0xF58A45);
         /// 꺼진 길
@@ -111,6 +125,8 @@ pub mod color {
 
         /// 값이 없을 때 --
         pub const DIM: Rgba = Rgba::hex(0x9A948A);
+        /// 꺼진 항목. 자리는 지키고 눈에는 띄지 않게 한다
+        pub const OFF: Rgba = Rgba::hex(0x6F6A62);
         /// 값과 핵심 글자
         pub const PRIMARY: Rgba = Rgba::hex(0xF7F5F2);
         /// 이름표와 보조 글자
@@ -717,6 +733,97 @@ pub mod compute_badge {
     }
 }
 
+pub mod curve_wall {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Tokens {
+        /// 꺾는 쪽 화살
+        pub arrow: Rgba,
+        pub arrow_alpha: f32,
+        /// 화살 간격 m
+        pub arrow_step: f32,
+        /// 벽
+        pub color: Rgba,
+        /// 바닥 바탕색
+        pub floor: Rgba,
+        pub floor_alpha: f32,
+        /// 바닥에 벽 색을 섞는 양
+        pub floor_mix: f32,
+        /// 벽이 서기 시작하는 쏠림 m/s²
+        pub from: f32,
+        /// 가장 높을 때 m
+        pub height: f32,
+        /// 벽 아래
+        pub low_alpha: f32,
+        /// 다 설 때까지 더 쏠리는 양 m/s²
+        pub over: f32,
+        /// 이보다 좁게 돌면 교차로로 보고 옅어진다 1/m
+        pub sharpest: f32,
+        /// 다 사라질 때까지 1/m
+        pub sharpest_over: f32,
+        /// 벽 위
+        pub top_alpha: f32,
+    }
+
+    pub const COMMON: Tokens = Tokens {
+        arrow: Rgba::hex(0xF7F5F2),
+        arrow_alpha: 0.62,
+        arrow_step: 7.0,
+        color: Rgba::hex(0xF0384E),
+        floor: Rgba::hex(0xF0823E),
+        floor_alpha: 0.62,
+        floor_mix: 0.75,
+        from: 0.9,
+        height: 1.15,
+        low_alpha: 0.85,
+        over: 1.3,
+        sharpest: 0.011,
+        sharpest_over: 0.006,
+        top_alpha: 0.18,
+    };
+}
+
+pub mod cut_in {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Tokens {
+        /// 길 바탕
+        pub alpha: f32,
+        /// 들어올 차의 길
+        pub color: Rgba,
+        /// 가장자리로 갈수록 한 겹씩 더하는 진하기
+        pub edge_alpha: f32,
+        /// 빛이 흐르는 간격 (초)
+        pub flow: f32,
+        /// 앞으로 흐르는 빛
+        pub flow_alpha: f32,
+        /// 옆에서 앞으로 자라나는 시간 (초)
+        pub grow: f32,
+        /// 테두리와 흐르는 빛에 섞는 색
+        pub light: Rgba,
+        pub light_mix: f32,
+        /// 양쪽 선
+        pub rail_alpha: f32,
+        /// 양쪽 선 반폭. 길 반폭 대비
+        pub rail_half: f32,
+    }
+
+    pub const COMMON: Tokens = Tokens {
+        alpha: 0.34,
+        color: Rgba::hex(0xF5C84C),
+        edge_alpha: 0.15,
+        flow: 1.3,
+        flow_alpha: 0.4,
+        grow: 0.55,
+        light: Rgba::hex(0xF7F5F2),
+        light_mix: 0.55,
+        rail_alpha: 0.95,
+        rail_half: 0.045,
+    };
+}
+
 pub mod device_status {
     use super::*;
 
@@ -731,6 +838,7 @@ pub mod device_status {
         /// 넘으면 빨강 %
         pub memory_limit: f32,
         pub name: Rgba,
+        /// 값이 먼저 읽히게 이름은 한 단계 낮춘다
         pub name_alpha: f32,
         pub size: f32,
         pub value: Rgba,
@@ -743,12 +851,12 @@ pub mod device_status {
         cpu_limit: 80.0,
         danger: Rgba::hex(0xF0384E),
         disk_free: 15.0,
-        gap: 22.0,
+        gap: 24.0,
         memory_limit: 85.0,
         name: Rgba::hex(0xE6E2DA),
-        name_alpha: 0.9,
+        name_alpha: 0.76,
         size: 60.0,
-        value: Rgba::hex(0xE6E2DA),
+        value: Rgba::hex(0xF7F5F2),
         voltage_limit: 11.8,
         y: 114.0,
     };
@@ -760,7 +868,7 @@ pub mod device_status {
         gap: 10.0,
         memory_limit: 85.0,
         name: Rgba::hex(0xE6E2DA),
-        name_alpha: 0.9,
+        name_alpha: 0.76,
         size: 18.0,
         value: Rgba::hex(0xF7F5F2),
         voltage_limit: 11.8,
@@ -833,6 +941,8 @@ pub mod driver_monitor {
         pub caution: Rgba,
         pub color: Rgba,
         pub danger: Rgba,
+        /// 살피지 않을 때
+        pub off: Rgba,
         pub pupil: Rgba,
         pub radius: f32,
         pub under: Rgba,
@@ -844,6 +954,7 @@ pub mod driver_monitor {
         caution: Rgba::hex(0xF5C84C),
         color: Rgba::hex(0xF7F5F2),
         danger: Rgba::hex(0xF0384E),
+        off: Rgba::hex(0x6F6A62),
         pupil: Rgba::hex(0x121110),
         radius: 34.0,
         under: Rgba::hex(0x050504),
@@ -855,6 +966,7 @@ pub mod driver_monitor {
         caution: Rgba::hex(0xF5C84C),
         color: Rgba::hex(0xF7F5F2),
         danger: Rgba::hex(0xF0384E),
+        off: Rgba::hex(0x6F6A62),
         pupil: Rgba::hex(0x121110),
         radius: 15.0,
         under: Rgba::hex(0x050504),
@@ -889,29 +1001,63 @@ pub mod follow_line {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
-        pub alpha: f32,
-        pub color: Rgba,
-        /// 선 반폭 m
+        /// 선 바로 앞 길의 빛
+        pub glow_alpha: f32,
+        /// 빛이 깔리는 길이. 목표 거리 대비
+        pub glow_reach: f32,
+        /// 선 반폭 m. 길 양쪽 선에 닿는다
         pub half: f32,
-        /// 이만큼 벗어날 때까지 움직이지 않는다
-        pub hold: f32,
-        pub size: f32,
-        pub stroke: f32,
+        /// 이만큼 없어야 끈다 (초)
+        pub hide_after: f32,
+        /// 길 색을 밝은 색으로 섞는 정도
+        pub ink_mix: f32,
+        /// 숫자를 바꾸는 간격 (초)
+        pub interval: f32,
+        /// 이보다 크게 바뀌면 바로 m
+        pub jump: f32,
+        /// 이만큼 이어져야 켠다 (초)
+        pub show_after: f32,
+        /// 멀 때 선 굵기
+        pub stroke_far: f32,
+        /// 가까울 때 선 굵기
+        pub stroke_near: f32,
+        /// 거리로 나누면 선 굵기
+        pub stroke_scale: f32,
+        /// 선과 숫자에 섞는 밝은 색
+        pub text: Rgba,
+        /// 숫자와 선 사이
+        pub text_gap: f32,
+        /// 가까울 때 숫자
+        pub text_max: f32,
+        /// 멀 때 숫자
+        pub text_min: f32,
+        /// 선 길이 대비 숫자 크기
+        pub text_scale: f32,
         pub under: Rgba,
         pub under_alpha: f32,
-        pub under_stroke: f32,
+        pub under_grow: f32,
     }
 
     pub const C3: Tokens = Tokens {
-        alpha: 0.92,
-        color: Rgba::hex(0xF7F5F2),
-        half: 0.96,
-        hold: 10.0,
-        size: 48.0,
-        stroke: 7.0,
+        glow_alpha: 0.3,
+        glow_reach: 0.2,
+        half: 0.89,
+        hide_after: 0.8,
+        ink_mix: 0.82,
+        interval: 0.5,
+        jump: 2.0,
+        show_after: 0.4,
+        stroke_far: 5.0,
+        stroke_near: 9.0,
+        stroke_scale: 130.0,
+        text: Rgba::hex(0xF7F5F2),
+        text_gap: 16.0,
+        text_max: 40.0,
+        text_min: 32.0,
+        text_scale: 0.16,
         under: Rgba::hex(0x050504),
-        under_alpha: 0.42,
-        under_stroke: 14.0,
+        under_alpha: 0.38,
+        under_grow: 6.0,
     };
 }
 
@@ -994,48 +1140,67 @@ pub mod lane_guide {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
-        /// 칸 높이 대비 화살표
         pub arrow: f32,
-        pub border: f32,
-        pub bottom: f32,
-        pub cell: Rgba,
-        pub cell_alpha: f32,
+        pub arrow_picked: f32,
         /// 갈 수 없는 차로
-        pub closed: Rgba,
-        pub gap: f32,
-        pub gap_tight: f32,
+        pub closed_alpha: f32,
+        /// 눕히기 전 판 높이
+        pub depth: f32,
+        /// 위 끝 폭 배율
+        pub far: f32,
+        /// 눕힌 뒤 판 높이
+        pub flat: f32,
+        /// 바닥에서 위 끝까지
         pub height: f32,
+        /// 차선과 화살표
+        pub ink: Rgba,
+        /// 판 위아래 여백
+        pub inset: f32,
+        /// 차선 위 끝
+        pub line_far: f32,
+        /// 차선 아래 끝
+        pub line_near: f32,
         pub max_cell: f32,
         pub max_width: f32,
+        /// 아래 끝 폭 배율
+        pub near: f32,
         /// 갈 수 있는 차로
-        pub open: Rgba,
-        pub outline: Rgba,
-        pub outline_alpha: f32,
-        /// 갈 차로 바탕
-        pub pick: Rgba,
-        /// 갈 차로 화살표
-        pub pick_ink: Rgba,
-        pub radius: f32,
+        pub open_alpha: f32,
+        /// 갈 차로 옆선에 흰색을 섞는 양
+        pub pick_edge: f32,
+        /// 갈 차로 위 끝
+        pub pick_far: f32,
+        /// 갈 차로 아래 끝
+        pub pick_near: f32,
+        /// 화살표 그림자
+        pub shade_alpha: f32,
+        pub under: Rgba,
+        /// 차선 밑
+        pub under_alpha: f32,
     }
 
     pub const C3: Tokens = Tokens {
-        arrow: 0.78,
-        border: 3.0,
-        bottom: 14.0,
-        cell: Rgba::hex(0x050504),
-        cell_alpha: 0.62,
-        closed: Rgba::hex(0x6F6A62),
-        gap: 6.0,
-        gap_tight: 4.0,
-        height: 74.0,
-        max_cell: 66.0,
-        max_width: 780.0,
-        open: Rgba::hex(0xF7F5F2),
-        outline: Rgba::hex(0x050504),
-        outline_alpha: 0.8,
-        pick: Rgba::hex(0xF7F5F2),
-        pick_ink: Rgba::hex(0x121110),
-        radius: 10.0,
+        arrow: 78.0,
+        arrow_picked: 86.0,
+        closed_alpha: 0.5,
+        depth: 112.0,
+        far: 0.72,
+        flat: 80.0,
+        height: 84.0,
+        ink: Rgba::hex(0xF7F5F2),
+        inset: 4.0,
+        line_far: 0.35,
+        line_near: 0.75,
+        max_cell: 98.0,
+        max_width: 880.0,
+        near: 0.84,
+        open_alpha: 0.9,
+        pick_edge: 0.75,
+        pick_far: 0.7,
+        pick_near: 0.95,
+        shade_alpha: 0.55,
+        under: Rgba::hex(0x050504),
+        under_alpha: 0.4,
     };
 }
 
@@ -1044,10 +1209,18 @@ pub mod lane_line {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
+        /// 차선 종류가 바뀔 때 섞는 시간 (초)
+        pub blend: f32,
+        /// 버스 전용차로
+        pub blue: Rgba,
         /// 점선 칠 길이 m
         pub dash: f32,
         /// 첫 칠이 시작하는 거리 m. 화면 바닥이 약 6.5 m 라 칠이 바닥에 걸리게 한다
         pub dash_offset: f32,
+        /// 점 표지 칠 길이 m
+        pub dot: f32,
+        /// 점 표지 빈칸 m
+        pub dot_gap: f32,
         /// 겹선 사이 간격 m
         pub double_shift: f32,
         /// 먼 끝 진하기
@@ -1056,7 +1229,7 @@ pub mod lane_line {
         pub gap: f32,
         /// 내 차로 차선 반폭 m
         pub half_ego: f32,
-        /// 내 차로 노란 차선 반폭 m
+        /// 내 차로 노란·파란 차선 반폭 m
         pub half_ego_yellow: f32,
         /// 옆 차로 차선 반폭 m
         pub half_side: f32,
@@ -1086,8 +1259,12 @@ pub mod lane_line {
     }
 
     pub const C3: Tokens = Tokens {
+        blend: 0.35,
+        blue: Rgba::hex(0x4FA3FF),
         dash: 5.2,
         dash_offset: -3.4,
+        dot: 0.5,
+        dot_gap: 1.3,
         double_shift: 0.38,
         far: 0.22,
         gap: 4.2,
@@ -1110,8 +1287,12 @@ pub mod lane_line {
     };
 
     pub const C4: Tokens = Tokens {
+        blend: 0.35,
+        blue: Rgba::hex(0x4FA3FF),
         dash: 5.2,
         dash_offset: 0.0,
+        dot: 0.5,
+        dot_gap: 1.3,
         double_shift: 0.38,
         far: 0.22,
         gap: 4.2,
@@ -1146,29 +1327,51 @@ pub mod lane_mode {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
+        /// 판 안에서 글자 밑줄
+        pub baseline: f32,
         /// 차로 안내가 없을 때 바닥에서
         pub bottom: f32,
+        /// 눕히기 전 판 높이
+        pub depth: f32,
+        /// 위 끝 폭 배율
+        pub far: f32,
         /// 차로 안내 위로 띄우는 폭
         pub gap: f32,
         pub glow_alpha: f32,
-        pub glow_x: f32,
-        pub glow_y: f32,
-        pub off: Rgba,
-        pub off_alpha: f32,
-        pub on: Rgba,
+        /// 번짐 반폭 m
+        pub glow_half: f32,
+        /// 눕힌 뒤 판 높이
+        pub height: f32,
+        pub ink: Rgba,
+        pub light_alpha: f32,
+        /// 막 바뀌었을 때 더 밝게
+        pub light_fresh: f32,
+        /// 불빛 반폭 m
+        pub light_half: f32,
+        /// 선 불빛에 흰색을 섞는 양
+        pub light_mix: f32,
+        /// 아래 끝 폭 배율
+        pub near: f32,
+        /// 눕히기 전 글자 크기
         pub size: f32,
     }
 
     pub const C3: Tokens = Tokens {
-        bottom: 44.0,
-        gap: 16.0,
-        glow_alpha: 0.5,
-        glow_x: 250.0,
-        glow_y: 80.0,
-        off: Rgba::hex(0xE6E2DA),
-        off_alpha: 0.7,
-        on: Rgba::hex(0xF7F5F2),
-        size: 48.0,
+        baseline: 88.0,
+        bottom: 48.0,
+        depth: 124.0,
+        far: 0.86,
+        gap: 12.0,
+        glow_alpha: 0.16,
+        glow_half: 0.075,
+        height: 96.0,
+        ink: Rgba::hex(0xF7F5F2),
+        light_alpha: 0.55,
+        light_fresh: 0.3,
+        light_half: 0.04,
+        light_mix: 0.6,
+        near: 0.96,
+        size: 78.0,
     };
 }
 
@@ -1187,7 +1390,6 @@ pub mod lead_box {
         pub caution_distance: f32,
         /// 주의 충돌 예상 시간 s
         pub caution_time: f32,
-        pub color: Rgba,
         pub danger: Rgba,
         /// 위험 거리 m
         pub danger_distance: f32,
@@ -1200,8 +1402,23 @@ pub mod lead_box {
         pub digit_max: f32,
         /// 아래 변이 내려올 수 있는 끝
         pub floor: f32,
+        pub glow_alpha_max: f32,
+        /// 둘레 선이 번지는 빛
+        pub glow_alpha_min: f32,
+        pub glow_blur_max: f32,
+        pub glow_blur_min: f32,
+        pub glow_line_max: f32,
+        /// 둘레 선 진하기
+        pub glow_line_min: f32,
+        /// 둘레 빛이 한 번 숨쉬는 시간 (초)
+        pub glow_period: f32,
         /// 처음 잡을 때 바깥에서 조이는 폭
         pub grip: f32,
+        /// 박스 안을 옅게 누르는 색
+        pub inner: Rgba,
+        pub inner_bottom: f32,
+        pub inner_mid: f32,
+        pub inner_top: f32,
         /// 카메라 높이 보정 m
         pub lift: f32,
         pub max_half: f32,
@@ -1216,6 +1433,9 @@ pub mod lead_box {
         pub radius: f32,
         /// 반폭 대비 높이
         pub ratio: f32,
+        /// 차 레이더가 잡은 차
+        pub scc: Rgba,
+        pub scc_top: Rgba,
         pub shadow_alpha: f32,
         pub shadow_blur: f32,
         pub shadow_y: f32,
@@ -1223,6 +1443,10 @@ pub mod lead_box {
         pub smoothing: f32,
         pub snap_x: f32,
         pub snap_y: f32,
+        /// 색을 바꾸기 전에 이어져야 하는 시간 (초)
+        pub source_after: f32,
+        /// 색을 섞는 시간 (초)
+        pub source_blend: f32,
         /// 테두리 굵기
         pub stroke: f32,
         pub stroke_bottom: f32,
@@ -1230,16 +1454,17 @@ pub mod lead_box {
         pub stroke_danger: f32,
         pub stroke_mid: f32,
         pub stroke_top: f32,
-        /// 거리 숫자. 위험해도 색을 바꾸지 않는다
+        /// 거리 숫자. 가까우면 주의·위험 색이 된다
         pub text: Rgba,
-        pub tint_mid: f32,
-        /// 박스 안 아래쪽 색
-        pub tint_near: f32,
+        /// 레이더 트랙이 잡은 차
+        pub track: Rgba,
+        pub track_top: Rgba,
         pub under: Rgba,
         /// 테두리 밑 어두운 선
         pub under_alpha: f32,
-        /// 카메라로만 잡은 차
+        /// 카메라로만 본 차
         pub vision: Rgba,
+        pub vision_top: Rgba,
     }
 
     pub const C3: Tokens = Tokens {
@@ -1250,15 +1475,25 @@ pub mod lead_box {
         caution: Rgba::hex(0xF5C84C),
         caution_distance: 11.0,
         caution_time: 6.0,
-        color: Rgba::hex(0xF7F5F2),
         danger: Rgba::hex(0xF0384E),
         danger_distance: 6.5,
         danger_time: 3.0,
         digit_interval: 0.2,
         digit_jump: 3.0,
-        digit_max: 64.0,
-        floor: 940.0,
+        digit_max: 50.0,
+        floor: 975.0,
+        glow_alpha_max: 0.5,
+        glow_alpha_min: 0.22,
+        glow_blur_max: 20.0,
+        glow_blur_min: 10.0,
+        glow_line_max: 0.16,
+        glow_line_min: 0.08,
+        glow_period: 3.6,
         grip: 46.0,
+        inner: Rgba::hex(0x100F0E),
+        inner_bottom: 0.24,
+        inner_mid: 0.12,
+        inner_top: 0.2,
         lift: 1.22,
         max_half: 400.0,
         min_box_height: 110.0,
@@ -1270,23 +1505,28 @@ pub mod lead_box {
         min_y: 200.0,
         radius: 20.0,
         ratio: 1.6,
+        scc: Rgba::hex(0xF4576D),
+        scc_top: Rgba::hex(0xF58A86),
         shadow_alpha: 0.52,
         shadow_blur: 8.0,
         shadow_y: 2.0,
         smoothing: 0.28,
         snap_x: 220.0,
         snap_y: 150.0,
-        stroke: 6.4,
-        stroke_bottom: 0.96,
-        stroke_danger: 9.6,
-        stroke_mid: 0.76,
-        stroke_top: 0.56,
+        source_after: 0.3,
+        source_blend: 0.3,
+        stroke: 4.6,
+        stroke_bottom: 1.0,
+        stroke_danger: 7.0,
+        stroke_mid: 0.92,
+        stroke_top: 0.86,
         text: Rgba::hex(0xF7F5F2),
-        tint_mid: 0.04,
-        tint_near: 0.12,
+        track: Rgba::hex(0xF5A13C),
+        track_top: Rgba::hex(0xF8C577),
         under: Rgba::hex(0x050504),
         under_alpha: 0.42,
-        vision: Rgba::hex(0xE6E2DA),
+        vision: Rgba::hex(0x4F9DF7),
+        vision_top: Rgba::hex(0x86C6F7),
     };
 
     pub const C4: Tokens = Tokens {
@@ -1297,7 +1537,6 @@ pub mod lead_box {
         caution: Rgba::hex(0xF5C84C),
         caution_distance: 11.0,
         caution_time: 6.0,
-        color: Rgba::hex(0xF7F5F2),
         danger: Rgba::hex(0xF0384E),
         danger_distance: 6.5,
         danger_time: 3.0,
@@ -1305,7 +1544,18 @@ pub mod lead_box {
         digit_jump: 3.0,
         digit_max: 34.0,
         floor: 184.0,
+        glow_alpha_max: 0.5,
+        glow_alpha_min: 0.22,
+        glow_blur_max: 8.0,
+        glow_blur_min: 4.0,
+        glow_line_max: 0.16,
+        glow_line_min: 0.08,
+        glow_period: 3.6,
         grip: 14.0,
+        inner: Rgba::hex(0x100F0E),
+        inner_bottom: 0.12,
+        inner_mid: 0.06,
+        inner_top: 0.1,
         lift: 1.04,
         max_half: 190.0,
         min_box_height: 38.0,
@@ -1317,23 +1567,28 @@ pub mod lead_box {
         min_y: 50.0,
         radius: 8.0,
         ratio: 1.6,
+        scc: Rgba::hex(0xF4576D),
+        scc_top: Rgba::hex(0xF58A86),
         shadow_alpha: 0.52,
         shadow_blur: 3.0,
         shadow_y: 1.0,
         smoothing: 0.28,
         snap_x: 79.2,
         snap_y: 54.0,
+        source_after: 0.3,
+        source_blend: 0.3,
         stroke: 2.8,
-        stroke_bottom: 0.96,
+        stroke_bottom: 1.0,
         stroke_danger: 4.0,
-        stroke_mid: 0.76,
-        stroke_top: 0.56,
+        stroke_mid: 0.92,
+        stroke_top: 0.86,
         text: Rgba::hex(0xF7F5F2),
-        tint_mid: 0.04,
-        tint_near: 0.12,
+        track: Rgba::hex(0xF5A13C),
+        track_top: Rgba::hex(0xF8C577),
         under: Rgba::hex(0x050504),
         under_alpha: 0.42,
-        vision: Rgba::hex(0xE6E2DA),
+        vision: Rgba::hex(0x4F9DF7),
+        vision_top: Rgba::hex(0x86C6F7),
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -1347,16 +1602,29 @@ pub mod lead_box {
     pub mod c3 {
         /// 숫자 양옆으로 비우는 폭
         pub const DIGIT_GAP: f32 = 36.0;
-        pub const DIGIT_MIN: f32 = 48.0;
+        /// 박스가 이보다 내려오면 숫자를 안으로 올린다
+        pub const DIGIT_INSIDE_AT: f32 = 905.0;
+        pub const DIGIT_INSIDE_MAX: f32 = 928.0;
+        /// 이보다 올라가야 숫자를 다시 내린다
+        pub const DIGIT_INSIDE_OUT: f32 = 885.0;
+        /// 안으로 올린 숫자와 아래 변 사이
+        pub const DIGIT_INSIDE_RISE: f32 = 26.0;
+        pub const DIGIT_MIN: f32 = 38.0;
         /// 박스 반폭 대비 숫자 크기
-        pub const DIGIT_SCALE: f32 = 0.54;
+        pub const DIGIT_SCALE: f32 = 0.432;
+        /// 바퀴 아래까지 더 내리는 정도. 반폭 대비
+        pub const DROP: f32 = 0.16;
         /// 처음 잡을 때 여유가 이보다 작으면 숫자를 선 아래에 둔다
         pub const DROP_IN: f32 = 60.0;
         /// 선 안에 있던 숫자는 여유가 이보다 작아질 때만 내린다
         pub const DROP_OUT: f32 = 34.0;
         pub const MAX_X: f32 = 1750.0;
-        pub const MAX_Y: f32 = 940.0;
-        pub const UNDER_GROW: f32 = 5.0;
+        pub const MAX_Y: f32 = 975.0;
+        /// 아래 변이 이보다 내려오면 가운데를 비워 주행 방식 글자가 앉는다
+        pub const OPEN_AT: f32 = 938.0;
+        pub const OPEN_OUT: f32 = 925.0;
+        pub const OPEN_WIDTH: f32 = 330.0;
+        pub const UNDER_GROW: f32 = 3.6;
     }
 
     /// C4 에만 있는 값
@@ -1383,9 +1651,8 @@ pub mod link_status {
         pub gap: f32,
         /// 켜지는 순간
         pub glow_alpha: f32,
-        pub off: Rgba,
         /// 꺼진 항목
-        pub off_alpha: f32,
+        pub off: Rgba,
         pub on: Rgba,
         pub size: f32,
         pub y: f32,
@@ -1394,8 +1661,7 @@ pub mod link_status {
     pub const C3: Tokens = Tokens {
         gap: 42.0,
         glow_alpha: 0.42,
-        off: Rgba::hex(0xE6E2DA),
-        off_alpha: 0.65,
+        off: Rgba::hex(0x6F6A62),
         on: Rgba::hex(0xF7F5F2),
         size: 48.0,
         y: 180.0,
@@ -1404,8 +1670,7 @@ pub mod link_status {
     pub const C4: Tokens = Tokens {
         gap: 12.0,
         glow_alpha: 0.42,
-        off: Rgba::hex(0xE6E2DA),
-        off_alpha: 0.65,
+        off: Rgba::hex(0x6F6A62),
         on: Rgba::hex(0xF7F5F2),
         size: 18.0,
         y: 56.0,
@@ -1480,8 +1745,14 @@ pub mod path {
         pub rail_far: f32,
         /// 가장자리 선 · 중간
         pub rail_mid: f32,
+        /// 멀리서 가장 가는 굵기
+        pub rail_min: f32,
         /// 가장자리 선 · 꺼졌을 때
         pub rail_off: f32,
+        /// 가장자리 선 굵기 · 양쪽 선 사이 대비
+        pub rail_slope: f32,
+        /// 먼 끝에서 사라지는 길이. 화면에서 잰다
+        pub rail_vanish: f32,
         /// 켜질 때 앞으로 나아가는 빛
         pub sweep: Rgba,
         /// 지나가는 빛
@@ -1520,7 +1791,10 @@ pub mod path {
         rail: 12.825,
         rail_far: 0.34,
         rail_mid: 0.84,
+        rail_min: 3.2,
         rail_off: 0.72,
+        rail_slope: 0.055,
+        rail_vanish: 90.0,
         sweep: Rgba::hex(0xF3B285),
         sweep_alpha: 0.72,
         sweep_off: Rgba::hex(0xE6E2DA),
@@ -1554,7 +1828,10 @@ pub mod path {
         rail: 4.86,
         rail_far: 0.34,
         rail_mid: 0.84,
+        rail_min: 1.2,
         rail_off: 0.72,
+        rail_slope: 0.055,
+        rail_vanish: 34.0,
         sweep: Rgba::hex(0xF3B285),
         sweep_alpha: 0.72,
         sweep_off: Rgba::hex(0xE6E2DA),
@@ -1594,8 +1871,14 @@ pub mod phase_label {
 
     /// C3 에만 있는 값
     pub mod c3 {
+        /// 문구를 바꾸는 시간 (초)
+        pub const BLEND: f32 = 0.25;
+        /// 이만큼 없어야 끈다 (초)
+        pub const HIDE_AFTER: f32 = 0.8;
         /// 앞차가 없을 때 글자 자리
         pub const REST_Y: f32 = 760.0;
+        /// 이만큼 이어져야 켠다 (초)
+        pub const SHOW_AFTER: f32 = 0.4;
     }
 
     /// C4 에만 있는 값
@@ -2103,11 +2386,17 @@ pub mod speed_limit {
         pub face: Rgba,
         pub ink: Rgba,
         pub label: Rgba,
+        /// 카메라 앞에서 넘은 만큼
+        pub label_camera: Rgba,
+        /// 글자를 표지판 가운데에서 위로 띄우는 거리. 반지름 대비
+        pub label_lift: f32,
         pub label_over: Rgba,
         /// 이만큼 넘으면 켜진다 km/h
         pub over: f32,
-        /// 넘었을 때 숫자 크기
-        pub over_scale: f32,
+        /// 넘은 만큼은 이 간격으로만 바꾼다 (초)
+        pub over_interval: f32,
+        /// 이보다 크게 바뀌면 바로 바꾼다
+        pub over_jump: f32,
         pub radius: f32,
         pub ring: Rgba,
         /// 반지름 대비
@@ -2123,9 +2412,12 @@ pub mod speed_limit {
         face: Rgba::hex(0xF6F4EF),
         ink: Rgba::hex(0x121110),
         label: Rgba::hex(0xF7F5F2),
+        label_camera: Rgba::hex(0xF0384E),
+        label_lift: 1.2,
         label_over: Rgba::hex(0xF5C84C),
         over: 2.0,
-        over_scale: 1.16,
+        over_interval: 0.5,
+        over_jump: 5.0,
         radius: 88.0,
         ring: Rgba::hex(0xA3211E),
         ring_inner: 0.735,
@@ -2139,9 +2431,12 @@ pub mod speed_limit {
         face: Rgba::hex(0xF6F4EF),
         ink: Rgba::hex(0x121110),
         label: Rgba::hex(0xF7F5F2),
+        label_camera: Rgba::hex(0xF0384E),
+        label_lift: 1.2,
         label_over: Rgba::hex(0xF5C84C),
         over: 2.0,
-        over_scale: 1.16,
+        over_interval: 0.5,
+        over_jump: 5.0,
         radius: 29.0,
         ring: Rgba::hex(0xA3211E),
         ring_inner: 0.735,
@@ -2408,7 +2703,7 @@ pub mod tire_pressure {
     pub const C3: Tokens = Tokens {
         bottom_offset: 52.0,
         color: Rgba::hex(0xF7F5F2),
-        empty: Rgba::hex(0x9A948A),
+        empty: Rgba::hex(0x6F6A62),
         gap: 26.0,
         left_reserve: 128.0,
         low: Rgba::hex(0xF0384E),
@@ -2516,21 +2811,22 @@ pub mod traffic_light {
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
         pub amber: Rgba,
-        /// 신호 보조 테두리
-        pub assist_rim_alpha: f32,
-        pub assist_width: f32,
         pub body: Rgba,
         pub body_alpha: f32,
         /// 꺼진 렌즈
         pub dim_alpha: f32,
+        /// 색이 바뀌는 시간 (초)
+        pub fade: f32,
         pub glow: f32,
-        /// 신호가 바뀐 순간
+        /// 켜져 있는 동안 은은한 빛
         pub glow_alpha: f32,
         pub green: Rgba,
         pub height: f32,
         pub lens: f32,
         /// 표지판 위 고정 자리. CAM 글자까지 비켜선다
         pub lift: f32,
+        /// 켜진 렌즈 크기
+        pub lit_scale: f32,
         pub pause: Rgba,
         pub paused_alpha: f32,
         pub red: Rgba,
@@ -2541,23 +2837,30 @@ pub mod traffic_light {
         pub shadow_y: f32,
         pub shine: Rgba,
         pub shine_alpha: f32,
-        pub stale_alpha: f32,
+        /// 초록과 노랑을 받아들이기까지 (초)
+        pub wait_color: f32,
+        /// 색을 놓친 것을 받아들이기까지 (초)
+        pub wait_lost: f32,
+        /// 쉬는 상태를 받아들이기까지 (초)
+        pub wait_pause: f32,
+        /// 빨강을 받아들이기까지 (초)
+        pub wait_red: f32,
         pub width: f32,
     }
 
     pub const C3: Tokens = Tokens {
         amber: Rgba::hex(0xF5C84C),
-        assist_rim_alpha: 0.42,
-        assist_width: 4.5,
         body: Rgba::hex(0x0A0A09),
         body_alpha: 0.92,
         dim_alpha: 0.18,
-        glow: 190.0,
-        glow_alpha: 0.8,
+        fade: 0.3,
+        glow: 118.0,
+        glow_alpha: 0.4,
         green: Rgba::hex(0x42C285),
         height: 148.0,
         lens: 16.5,
         lift: 356.0,
+        lit_scale: 1.1,
         pause: Rgba::hex(0xF7F5F2),
         paused_alpha: 0.68,
         red: Rgba::hex(0xF0384E),
@@ -2568,7 +2871,10 @@ pub mod traffic_light {
         shadow_y: 3.0,
         shine: Rgba::hex(0xFFFFFF),
         shine_alpha: 0.45,
-        stale_alpha: 0.6,
+        wait_color: 0.4,
+        wait_lost: 2.0,
+        wait_pause: 0.5,
+        wait_red: 0.15,
         width: 62.0,
     };
 }

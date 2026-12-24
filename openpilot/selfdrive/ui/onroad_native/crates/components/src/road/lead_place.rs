@@ -53,8 +53,10 @@ fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Optio
         false => Point::new(scene.view.w - c4::MAX_INSET, scene.view.h - c4::MAX_INSET_Y),
     };
     let middle = left.mix(right, 0.5);
-    let y = bound(middle.y, t.min_y, limit.y);
     let half = bound((right.x - left.x).abs() / 2.0, t.min_half, t.max_half);
+    // 바퀴 아래까지 조금 더 내린다.
+    let drop = if ui.is_c3() { half * c3::DROP } else { 0.0 };
+    let y = bound(middle.y + drop, t.min_y, limit.y);
     Some(LeadPlace {
         x: bound(middle.x, t.min_x, limit.x),
         y,
@@ -103,7 +105,7 @@ fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPl
 /// C3: 위쪽 글자와 바닥 사이.
 fn fit_between(raw: LeadPlace, ceiling: f32, t: &Tokens) -> LeadPlace {
     let y = raw.y.min(t.floor);
-    let top = (y - (raw.half * t.ratio).max(t.min_height)).max(ceiling);
+    let top = (y - (raw.half * (t.ratio + c3::DROP)).max(t.min_height)).max(ceiling);
     LeadPlace { y, top: top.min(y - t.min_height), ..raw }
 }
 

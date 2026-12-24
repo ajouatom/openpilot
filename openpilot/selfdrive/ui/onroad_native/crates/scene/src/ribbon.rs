@@ -1,5 +1,6 @@
+use crate::lay::Place;
 use crate::mesher::{Mesher, Strip};
-use crate::{Point, Rgba, Scene, Transform, Vertex};
+use crate::{Point, Rgba, Scene, Vertex};
 
 /// 색을 정할 자리.
 #[derive(Clone, Copy, Debug)]
@@ -55,7 +56,7 @@ impl Scene {
     pub(crate) fn mesh_ribbon(
         &mut self,
         ribbon: Ribbon<'_>,
-        to: Transform,
+        to: Place,
         alpha: f32,
         color: impl Fn(At) -> Rgba,
     ) {
@@ -72,7 +73,7 @@ impl Scene {
     pub(crate) fn mesh_even_ribbon(
         &mut self,
         ribbon: Ribbon<'_>,
-        to: Transform,
+        to: Place,
         alpha: f32,
         color: impl Fn(usize) -> Rgba,
     ) {
@@ -86,13 +87,7 @@ impl Scene {
         });
     }
 
-    fn mesh(
-        &mut self,
-        ribbon: Ribbon<'_>,
-        to: Transform,
-        alpha: f32,
-        paint: impl Fn(&mut Vec<Vertex>, &Strip),
-    ) {
+    fn mesh(&mut self, ribbon: Ribbon<'_>, to: Place, alpha: f32, paint: impl Fn(&mut Vec<Vertex>, &Strip)) {
         if ribbon.rows.len() < 2 || alpha <= 0.0 {
             return;
         }
@@ -162,7 +157,7 @@ mod tests {
             .map(|i| [Point::new(10.0, i as f32 * 10.0), Point::new(10.0 + width, i as f32 * 10.0)])
             .collect();
         let mut scene = Scene::default();
-        scene.mesh_ribbon(Ribbon::new(&rows), Transform::default(), 1.0, |_| Rgba::hex(0xffffff));
+        scene.mesh_ribbon(Ribbon::new(&rows), Place::default(), 1.0, |_| Rgba::hex(0xffffff));
         scene
     }
 
@@ -190,7 +185,7 @@ mod tests {
         let flipped = flip(&rows);
         for rows in [&rows[..], &flipped[..]] {
             let mut scene = Scene::default();
-            scene.mesh_ribbon(Ribbon::new(rows), Transform::default(), 1.0, |_| Rgba::hex(0xffffff));
+            scene.mesh_ribbon(Ribbon::new(rows), Place::default(), 1.0, |_| Rgba::hex(0xffffff));
             assert!((area(&scene) - 72.0).abs() < 1.0);
         }
     }
@@ -205,8 +200,8 @@ mod tests {
         {
             let ribbon = ribbon.columns(&[0.0, 0.3, 1.0]);
             let [mut one, mut two] = [Scene::default(), Scene::default()];
-            one.mesh_ribbon(ribbon, Transform::default(), 0.7, |_| gray);
-            two.mesh_even_ribbon(ribbon, Transform::default(), 0.7, |_| gray);
+            one.mesh_ribbon(ribbon, Place::default(), 0.7, |_| gray);
+            two.mesh_even_ribbon(ribbon, Place::default(), 0.7, |_| gray);
             assert_eq!((&one.vertices, &one.indices), (&two.vertices, &two.indices));
             assert!(one.vertices.iter().all(|v| v.x.is_finite() && v.y.is_finite()));
         }

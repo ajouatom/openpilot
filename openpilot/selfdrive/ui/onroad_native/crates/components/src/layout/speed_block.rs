@@ -148,10 +148,10 @@ impl SpeedBlock {
         })
     }
 
-    /// C3 에서 경고가 없을 때만 이 줄에 선다.
+    /// C3 에서만 이 줄에 선다.
     fn monitor(ui: &Ui<'_>, row_end: f32, row_middle: f32) -> Option<MonitorPlace> {
         let state = ui.now.monitor.state;
-        if !ui.is_c3() || ui.now.drive.alert.is_some() || state == MonitorState::None {
+        if !ui.is_c3() {
             return None;
         }
         let radius = driver_monitor::get(ui.device).radius;

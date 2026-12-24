@@ -4,7 +4,7 @@ use model::{Lead, UiSnapshot};
 use scene::{Painter, Rect};
 
 use super::RoadScene;
-use super::car_frame::{Bottom, CarFrame, Fade};
+use super::car_frame::{Bottom, CarFrame, Fade, Inside};
 use super::lead_box::{LeadPlace, meters_text, shadow};
 use crate::tokens::font::weight;
 use crate::tokens::{lead_box, second_lead::C3 as T};
@@ -43,10 +43,15 @@ fn frame(place: &LeadPlace) -> CarFrame {
     CarFrame {
         rect: Rect::new(place.x - place.half, place.y - height, place.half * 2.0, height),
         color: T.color,
+        light: T.color,
         stroke: T.stroke,
         radius: T.radius,
-        tint: Fade { near: T.tint_near, mid: T.tint_mid, mid_at: 0.45, far: 0.0 },
+        inside: Inside {
+            color: T.color,
+            stops: [(0.0, T.tint_near), (0.45, T.tint_mid), (1.0, 0.0), (1.0, 0.0)],
+        },
         ink: Fade { near: T.stroke_bottom, mid: T.stroke_mid, mid_at: 0.55, far: T.stroke_top },
+        halo: None,
         shadow: shadow(common),
         bottom: Bottom::Plain,
     }

@@ -3,6 +3,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use super::steady::{Scene, fill_model};
 use super::{Bench, FRAME_NS, encode};
 use crate::Service;
 
@@ -54,26 +55,47 @@ fn steady_frames_do_not_allocate() {
                 m.set_alert_text1("시험 경고");
             }),
         ),
-        (
-            Service::ModelV2,
-            encode(0, true, |e| {
-                let mut m = e.init_model_v2();
-                m.reborrow().init_position().set_x(&[0.0; 33][..]).unwrap();
-                m.init_lane_lines(4).get(0).set_x(&[0.0; 33][..]).unwrap();
-            }),
-        ),
     ];
-    let frame = |bench: &mut Bench| {
-        for (service, bytes) in &messages {
+    // 장면이 이어져야 앞의 선과 섞고, 앞차는 사라졌다 나타나야 이어 두는 길까지 지난다.
+    let scenes: Vec<_> = (0..101)
+        .map(|i| {
+            let seen_ns = bench.now_ns + i * FRAME_NS;
+            let scene = Scene { turning: 0.05, soon: Some([30.0, -2.0]), ..Scene::default() };
+            [
+                (Service::ModelV2, encode(0, true, |e| fill_model(e.init_model_v2(), seen_ns, &scene))),
+                (
+                    Service::LivePose,
+                    encode(0, true, |e| {
+                        let mut m = e.init_live_pose();
+                        m.set_timestamp(seen_ns);
+                        m.init_angular_velocity_device().set_y(0.01);
+                    }),
+                ),
+                (
+                    Service::RadarState,
+                    encode(0, true, |e| {
+                        let mut lead = e.init_radar_state().init_lead_one();
+                        lead.set_status(i % 4 == 0);
+                        lead.set_d_rel(40.0);
+                        lead.set_radar(true);
+                        lead.set_radar_track_id(0);
+                    }),
+                ),
+            ]
+        })
+        .collect();
+    let frame = |bench: &mut Bench, i: usize| {
+        for (service, bytes) in messages.iter().chain(&scenes[i]) {
             bench.builder.apply(*service, bytes, bench.now_ns).unwrap();
         }
         let now = bench.after(FRAME_NS);
-        now.navigation.turn.is_some() && now.plot.is_some()
+        let road = !now.road.path.is_empty() && !now.road.curve.lateral.is_empty() && now.road.lead.is_some();
+        road && now.navigation.turn.is_some() && now.plot.is_some()
     };
-    assert!(frame(&mut bench));
+    assert!(frame(&mut bench, 0));
     let before = COUNT.get();
-    for _ in 0..100 {
-        assert!(frame(&mut bench));
+    for i in 1..=100 {
+        assert!(frame(&mut bench, i));
     }
     assert_eq!(COUNT.get() - before, 0);
 }

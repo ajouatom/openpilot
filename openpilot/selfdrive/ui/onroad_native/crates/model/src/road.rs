@@ -17,8 +17,15 @@ pub struct Road {
     /// 왼쪽 옆 차로부터 오른쪽 옆 차로까지 네 줄
     pub lanes: [Line; 4],
     pub lane_probs: [f32; 4],
+    /// 차선마다 지금 보일 정도 0 ~ 1. 나타나고 사라질 때 서서히 바뀐다
+    pub lane_show: [f32; 4],
     pub edges: [Line; 2],
     pub edge_stds: [f32; 2],
+    /// 도로 끝마다 지금 보일 정도 0 ~ 1
+    pub edge_show: [f32; 2],
+    pub curve: Curve,
+    /// 앞으로 끼어들 것으로 보이는 차
+    pub cut_in: Option<CutIn>,
     /// 내 차로 왼쪽·오른쪽 차선의 종류 번호. 모르면 음수
     pub lane_kinds: [i32; 2],
     /// 차선을 보고 달리는 중(lanemode)
@@ -38,8 +45,37 @@ pub struct Lead {
     pub lateral: f32,
     pub relative_speed: Option<f32>,
     pub speed: Option<f32>,
-    /// 레이더가 잡은 차. 아니면 카메라로만 본 차
-    pub radar: bool,
+    pub source: LeadSource,
+}
+
+/// 앞차를 무엇으로 알았는지.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeadSource {
+    /// 카메라로만 본 차
+    #[default]
+    Vision,
+    /// 차에 달린 레이더(SCC)
+    Scc,
+    /// 레이더 트랙
+    Track,
+}
+
+/// 모델이 본 앞길에서 몸이 쏠리는 세기.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Curve {
+    /// 주행을 시작하고 달린 거리(m). 도로에 붙은 그림이 이 값으로 자리를 지킨다
+    pub travelled: f32,
+    /// `travelled`를 내린 1 m 칸부터 앞으로 한 칸씩의 쏠림(m/s²). 오른쪽으로 굽으면 양수. 모르면 비어 있다
+    pub lateral: ArrayVec<f32, 80>,
+}
+
+/// 끼어들기 예고. 쪽과 거리만 안다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CutIn {
+    /// 오른쪽에서 들어온다. 아니면 왼쪽이다
+    pub from_right: bool,
+    /// 내 길에 들어올 자리까지의 거리(m)
+    pub distance: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

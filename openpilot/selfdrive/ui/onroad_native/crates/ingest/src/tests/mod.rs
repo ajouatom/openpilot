@@ -9,6 +9,7 @@ mod monitor;
 mod plot;
 mod road;
 mod shell;
+mod steady;
 
 use capnp::message::Builder;
 use capnp::serialize::write_message_to_words;
