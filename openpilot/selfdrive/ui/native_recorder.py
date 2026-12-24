@@ -89,8 +89,7 @@ def _ended(process: subprocess.Popen) -> bool:
 
 
 def main(library: str, device: str, folder: str, fd: str) -> int:
-  # 주행에 쓰이는 코어와 시간을 뺏지 않는다. 그리는 스레드도 nice 19 로 작은 코어에서 돌아, 남는 시간에만 돌게 해야 비켜 준다.
-  os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+  # 주행에 쓰이는 코어와 시간을 뺏지 않는다. 스케줄러는 UI 가 시작할 때 확인한 SCHED_OTHER 를 그대로 이어받는다.
   os.setpriority(os.PRIO_PROCESS, 0, 19)
   os.sched_setaffinity(0, LITTLE_CORES & set(range(os.cpu_count() or 1)))
   ctypes.CDLL(None).prctl(15, b'screen-recorder', 0, 0, 0)  # PR_SET_NAME
