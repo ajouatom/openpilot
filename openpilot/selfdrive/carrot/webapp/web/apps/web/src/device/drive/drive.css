@@ -122,12 +122,6 @@
     }
   }
 
-  .device-pane .drive-hud__cluster {
-    position: relative;
-    overflow: auto;
-    flex-shrink: 0;
-    margin-inline: var(--cw-drive-empty-state-inset);
-  }
 
   .device-pane .drive-empty-state__state:lang(ko) {
     word-break: keep-all;
@@ -143,7 +137,7 @@
     margin-block-end: calc(var(--cw-size-touch) + var(--cw-space-9));
   }
 
-  /* Same place as an empty pane of its own, but readings can follow below. */
+  /* Same place as an empty pane of its own. */
   .device-pane.drive-stage .drive-empty-state {
     position: static;
     align-self: stretch;
@@ -153,10 +147,6 @@
   @media (max-width: 639px) {
     .device-pane.drive-stage .drive-empty-state {
       margin: var(--cw-drive-empty-state-inset-compact) var(--cw-drive-empty-state-inset-compact) 0;
-    }
-
-    .device-pane .drive-hud__cluster {
-      margin-inline: var(--cw-drive-empty-state-inset-compact);
     }
   }
 

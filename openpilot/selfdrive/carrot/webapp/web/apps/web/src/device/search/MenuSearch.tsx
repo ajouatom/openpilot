@@ -10,6 +10,7 @@ import { labels } from './labels';
 import { searchMenus } from './menus';
 import { categoryIndex, settingIndex, type Result } from './rank';
 import { createRecordSearch } from './records';
+import { settingOf } from '../settings/queries';
 import '../../widgets/command-palette/command-palette.css';
 import './search.css';
 
@@ -108,7 +109,7 @@ export function MenuSearch(props: {
                 <h3 class="cw-section-label palette-section__title">{section.title}</h3>
                 <div class="palette-list">
                   <For each={section.items as Result[]}>{item =>
-                    <a class="palette-item" href={item.href}>
+                    <a class="palette-item" href={item.href} data-reveal={settingOf(item.href)}>
                       <span class="palette-item__copy">
                         <strong>{item.title}</strong>
                         <Show when={item.detail}><span>{item.detail}</span></Show>

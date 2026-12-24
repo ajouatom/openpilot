@@ -51,6 +51,9 @@ let browser;
 try {
   mkdirSync(join(cwd, 'params/d'), { recursive: true });
   mkdirSync(join(cwd, 'data/state'), { recursive: true });
+  // The stopped Vision screen has no readings. The motion panel shows what the stream carries.
+  const preferences = join(cwd, 'data/state/web_settings.json');
+  writeFileSync(preferences, JSON.stringify({ carrot_navi_vertical_area_1: 'drive_insights' }));
   stageStatic(cwd);
   const server = join(cwd, 'stream_host');
   copyFileSync(host, server);
@@ -171,7 +174,6 @@ try {
   const drive = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=' + driving));
   await page.locator('nav a[href="/drive"]:visible').click();
   const [, active] = await Promise.all([closed, drive]);
-  const speed = page.locator('[data-reading=speed]');
   // Keep publishing until the browser observes the short-lived signals together.
   async function publishing(command, check) {
     let running = true;
@@ -190,11 +192,11 @@ try {
   }
   function observe(command, expected) {
     return publishing(command, () => page.waitForFunction(values => Object.entries(values).every(([key, value]) =>
-      (document.querySelector('[data-reading=' + key + ']')?.textContent ?? null) === value), expected));
+      document.querySelector('.drive-insights__metric[data-channel=' + key + 'Series] strong')?.textContent === value), expected));
   }
-  await observe('live', { speed: '45', gear: 'D', cruise: '72 km/h', steering: '15.5 °', acceleration: '-1.25 m/s²' });
-  await speed.waitFor({ state: 'hidden' });
-  await observe('zero', { speed: '0', gear: 'P', cruise: null });
+  await observe('live', { speed: '45 km/h', steer: '15.5 °', gap: '2.6 s' });
+  await page.locator('.drive-insights__metrics').waitFor({ state: 'hidden' });
+  await observe('zero', { speed: '0 km/h', steer: '0 °', gap: '- s' });
   const jobs = page.waitForEvent('websocket', ws => ws.url().endsWith('?topics=jobs'));
   const left = active.waitForEvent('close');
   await page.locator('nav a[href="/logs"]:visible').click();
@@ -203,10 +205,11 @@ try {
   await page.goto(base + '/system?panel=info');
   await field('memory_usage_percent', '0%');
   await page.close();
+  rmSync(preferences);
   await road.verify(browser, base, publishing);
   await detach();
   assert.equal(await send('slots'), empty);
-  writeFileSync(join(cwd, 'data/state/web_settings.json'), JSON.stringify({
+  writeFileSync(preferences, JSON.stringify({
     carrot_navi_horizontal_mode: 'split', carrot_navi_vertical_mode: 'split',
   }));
   const { read: sendNavi } = launch(naviPublisher, [], queueEnv);

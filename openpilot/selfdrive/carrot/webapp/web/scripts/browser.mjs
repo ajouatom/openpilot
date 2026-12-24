@@ -18,6 +18,7 @@ import { deviceApps, inspectOutput } from './outputs.mjs';
 import { checkNavigation } from './navigation-browser.mjs';
 import { settingsTrial, checkRecentChanges, checkSettingEditors, checkSettingHistory, checkSettingsJson } from './settings-browser.mjs';
 import { checkSettingRows } from './settings-rows-browser.mjs';
+import { typeComposed } from './ime.mjs';
 import { profileTrial, checkProfiles } from './profiles-browser.mjs';
 import { popularTrial, checkPopular } from './popular-browser.mjs';
 import { stockTrial, checkStock } from './stock-browser.mjs';
@@ -347,8 +348,15 @@ try {
     await page.goBack();
     await page.waitForURL(base + '/system');
     await openSearch.click();
+    const ime = await page.context().newCDPSession(page);
+    for (const [drafts, text] of [[['ㅎ', '하', '한'], '한'], [['ㄱ', '그', '글'], '글'], [['n', 'ni'], '你'], [['か', 'かn'], '感']]) {
+      await typeComposed(ime, drafts, text);
+    }
+    assert.equal(await dialog.locator('input').inputValue(), '한글你感');
+    await ime.detach();
     await dialog.locator('input').fill('NNFF');
-    await dialog.locator('a[href$="item=NNFF"]').click();
+    await dialog.locator('a[data-reveal=NNFF]').click();
+    // It has no row in any list, so its window opens.
     await checkPage('dialog[open] dd');
     assert.match(page.url(), /item=NNFF$/);
     await page.goBack();

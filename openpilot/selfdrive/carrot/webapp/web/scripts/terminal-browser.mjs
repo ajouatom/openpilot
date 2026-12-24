@@ -6,6 +6,7 @@ import { commandLabels } from '../apps/web/src/device/terminal/command-labels.ts
 import { labels } from '../apps/web/src/device/terminal/labels.ts';
 import { ownerLabels } from '../apps/web/src/device/terminal/owner-labels.ts';
 import { checkAccessibility } from './accessibility.mjs';
+import { typeComposed } from './ime.mjs';
 
 async function terminalTrial(page, base) {
   const api = base + '/api/v1/terminal/';
@@ -85,6 +86,49 @@ async function terminalTrial(page, base) {
     });
   });
   return { enabled, sessions, reads: () => reads, runs, commands, catalogReads: () => catalogReads };
+}
+
+/** What the shell holds after these keys. */
+const typed = session => {
+  let line = '';
+  for (const char of Buffer.concat(session.input.splice(0)).toString()) line = char === '\x7f' ? [...line].slice(0, -1).join('') : line + char;
+  return line;
+};
+
+/** The ways in which keyboard apps and input methods write text. */
+async function compose(page, session) {
+  const before = session.input.splice(0);
+  const cdp = await page.context().newCDPSession(page);
+  const reads = async (expected, how) => {
+    for (let i = 0; i < 40 && !session.input.length; i++) await page.waitForTimeout(25);
+    await page.waitForTimeout(100);
+    assert.equal(typed(session), expected, how);
+  };
+  // Composition events: Android and desktop input methods.
+  for (const [steps, text] of [
+    [['ㅎ', '하', '한'], '한'], [['ㄱ', '그', '글'], '글'], [['n', 'ni', 'nih', 'nihao'], '你好'], [['k', 'か', 'かn', 'かん'], '漢'], [['t', 'to', 'tô'], 'tối'],
+  ]) {
+    await typeComposed(cdp, steps, text);
+    await reads(text, 'composed ' + text);
+  }
+  // Delete and insert without a composition: iOS, and Android keyboards without suggestions.
+  await page.evaluate(() => {
+    for (const step of ['ㅎ', '하', '한', 'ㄱ', '그', '글']) {
+      if (step !== 'ㅎ' && step !== 'ㄱ') document.execCommand('delete');
+      document.execCommand('insertText', false, step);
+    }
+  });
+  await reads('한글', 'replaced letters');
+  // A key that carries the letter itself, as on a Hangul or Cyrillic layout.
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ф', code: 'KeyA', text: 'ф', windowsVirtualKeyCode: 65 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ф', code: 'KeyA', windowsVirtualKeyCode: 65 });
+  await reads('ф', 'a letter key');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 40 && Buffer.concat(session.input).length < 2; i++) await page.waitForTimeout(25);
+  assert.equal(Buffer.concat(session.input.splice(0)).toString(), '\x7f\r');
+  await cdp.detach();
+  session.input.push(...before);
 }
 
 export async function checkTerminal(parent, base, theme, locale) {
@@ -246,6 +290,7 @@ export async function checkTerminal(parent, base, theme, locale) {
     await page.keyboard.insertText('한글');
     await page.keyboard.type('ok');
     await page.keyboard.press('Enter');
+    await compose(page, first);
     await key('ctrl_c').click();
     await toast(t.interrupted);
     const closed = next('close');
