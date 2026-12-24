@@ -18,7 +18,7 @@ use std::collections::HashSet;
 fn pick_side(leads: &[Lead]) -> Option<Lead> {
     leads
         .iter()
-        .filter(|lead| lead.d_rel > 5. && lead.d_path.abs() < 3.5)
+        .filter(|lead| lead.d_rel > 5. && lead.d_path.abs() < 3.5 && lead.v_lead >= -1.0)
         .min_by(|a, b| a.d_rel.total_cmp(&b.d_rel))
         .copied()
 }
@@ -661,5 +661,22 @@ mod tests {
         assert_eq!((left[0].d_rel, left[0].d_path), (12., 3.));
         assert_eq!((center[0].d_rel, center[0].d_path), (10., 0.));
         Ok(())
+    }
+}
+
+#[test]
+fn side_lead_excludes_oncoming_traffic() {
+    let lead = |d_rel, v_lead| Lead {
+        d_rel,
+        v_lead,
+        d_path: 1.,
+        ..Lead::default()
+    };
+    let oncoming = lead(8., -1.01);
+    assert!(pick_side(&[oncoming, lead(12., -20.)]).is_none());
+    for speed in [-1., -0.5, 0., 10.] {
+        let picked = pick_side(&[oncoming, lead(15., speed), lead(25., 5.)]).unwrap();
+        assert_eq!(picked.d_rel, 15.);
+        assert_eq!(picked.v_lead, speed);
     }
 }
