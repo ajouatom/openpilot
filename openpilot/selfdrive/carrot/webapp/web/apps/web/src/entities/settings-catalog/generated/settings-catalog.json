@@ -1,8 +1,8 @@
 {
   "source": {
     "file": "openpilot/selfdrive/carrot_settings.json",
-    "sha256": "4de2f56e138d7e1b63618ee73d73e64868778ee1533e8cc4773a026391b6134f",
-    "commit": "6ef3616d0090a0aeba56c4e24bc4286f892e5bd4"
+    "sha256": "a189b355d6c790b07b6ea60a0b5dddf583a298e20201be22562d11ac6d619d70",
+    "commit": "a0b7c1a9c1ef74342c94bb1106cb4bbd4f565373"
   },
   "categories": [
     {
@@ -8326,16 +8326,16 @@
       "group": "화면",
       "labels": {
         "ko": {
-          "title": "주행화면 선택(0)",
-          "descr": "0: 기존 화면(기본)\n1: 새 화면\n재부팅 후 적용함.\n새 화면에서는 화면 녹화를 할 수 없음. 새 화면을 쓸 수 없으면 기존 화면을 표시함."
+          "title": "온로드 그래픽(0)",
+          "descr": "0: 레거시(기본)\n1: 모던\n재부팅 후 적용함.\n모던에서는 화면 녹화를 할 수 없음. 모던을 쓸 수 없으면 레거시로 표시함."
         },
         "en": {
-          "title": "Driving Screen(0)",
-          "descr": "0: Previous screen (default)\n1: New screen\nReboot required.\nScreen recording is unavailable on the new screen. If the new screen cannot run, the previous one is shown."
+          "title": "Onroad Graphics(0)",
+          "descr": "0: Legacy (default)\n1: Modern\nReboot required.\nScreen recording is unavailable with Modern. If Modern cannot run, Legacy is shown."
         },
         "zh": {
-          "title": "行车画面选择(0)",
-          "descr": "0: 原有画面（默认）\n1: 新画面\n需重启。\n新画面不支持屏幕录制。无法使用新画面时显示原有画面。"
+          "title": "行车图形(0)",
+          "descr": "0: 经典（默认）\n1: 现代\n需重启。\n现代不支持屏幕录制。无法使用现代时显示经典。"
         }
       },
       "min": 0,
@@ -8346,16 +8346,16 @@
       "control": "select",
       "options": {
         "ko": [
-          "0 기존 화면",
-          "1 새 화면"
+          "0 레거시",
+          "1 모던"
         ],
         "en": [
-          "0 Previous screen",
-          "1 New screen"
+          "0 Legacy",
+          "1 Modern"
         ],
         "zh": [
-          "0 原有画面",
-          "1 新画面"
+          "0 经典",
+          "1 现代"
         ]
       },
       "risk": null,

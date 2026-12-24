@@ -24,6 +24,14 @@ include!(concat!(env!("OUT_DIR"), "/model_choices.rs"));
 const EXTERNAL_FILE: &str = "selection.json";
 const INTERNAL_FILE: &str = "internal-selection.json";
 
+/// An unknown selection runs the default, as in big_model_catalog.py.
+pub(crate) fn internal_name(id: &str) -> &'static str {
+    let find = |id| INTERNAL.iter().find(|(key, _)| *key == id);
+    find(id)
+        .or_else(|| find(DEFAULT_INTERNAL))
+        .map_or(DEFAULT_INTERNAL, |(_, name)| name)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelError {
     Conflict,

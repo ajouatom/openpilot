@@ -4,7 +4,7 @@
 //! --reattach      keep running while publishers are absent and rejoin them
 //! --navi          serve navigation frames on demand instead of the telemetry
 //! --device-queue  read the vehicle's own queues, see trial/live.rs
-//! --manager-state add the manager heartbeat, for the isolated tests only
+//! --manager-state add the manager heartbeat to the telemetry
 use cereal_bridge::{
     Capture, MAX_CAPTURE_BYTES, ManagerCapture, ManagerSubscription, ReadError, Service,
     Subscription, Value,
@@ -136,16 +136,32 @@ impl Latest {
 // A manager invalidation must not coalesce into the next valid heartbeat
 // under backpressure. Keep one unsent datagram and leave the rest queued.
 struct Manager {
-    reader: ManagerSubscription,
+    reader: Option<ManagerSubscription>,
     pending: Option<ManagerCapture>,
+    retry: Instant,
 }
 
 impl Manager {
-    fn collect(&mut self, output: &UnixDatagram) -> io::Result<()> {
-        if self.pending.is_none() {
-            self.pending = match self.reader.poll() {
+    fn attach(&mut self) -> Result<(), ReadError> {
+        if self.reader.is_none() && Instant::now() >= self.retry {
+            self.retry = Instant::now() + ABSENT;
+            self.reader = Some(ManagerSubscription::attach()?);
+        }
+        Ok(())
+    }
+
+    fn collect(&mut self, output: &UnixDatagram, reattach: bool) -> io::Result<()> {
+        if self.pending.is_none()
+            && let Some(reader) = &mut self.reader
+        {
+            self.pending = match reader.poll() {
                 Ok(capture) => capture,
                 Err(ReadError::Decode(_)) => Some(ManagerCapture::ManagerLost),
+                Err(_) if reattach => {
+                    self.reader = None;
+                    self.retry = Instant::now() + LOST;
+                    Some(ManagerCapture::ManagerLost)
+                }
                 Err(error) => return Err(io::Error::other(format!("manager queue: {error:?}"))),
             };
         }
@@ -254,10 +270,8 @@ impl Options {
             };
             *flag = true;
         }
-        // The manager heartbeat authorizes automatic installs. Only the isolated
-        // stream test reads it, never the vehicle's queue or a reattaching reader.
-        if options.manager && (options.navi || options.reattach || options.device_queue) {
-            return Err(io::Error::other("the manager queue is for isolated tests"));
+        if options.manager && options.navi {
+            return Err(io::Error::other("the heartbeat belongs to the telemetry"));
         }
         if options.device_queue && !options.navi && !options.reattach {
             return Err(io::Error::other("a device reader must reattach"));
@@ -278,16 +292,12 @@ fn main() -> io::Result<()> {
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
     output.set_nonblocking(true)?;
-    // Neither the benchmark nor the deployed candidate opts in.
-    let mut manager = if options.manager {
-        Some(Manager {
-            reader: ManagerSubscription::attach()
-                .map_err(|error| io::Error::other(format!("manager attach: {error:?}")))?,
-            pending: None,
-        })
-    } else {
-        None
-    };
+    // The benchmark does not opt in.
+    let mut manager = options.manager.then(|| Manager {
+        reader: None,
+        pending: None,
+        retry: Instant::now(),
+    });
     let mut sources = [
         Service::CarState,
         Service::ControlsState,
@@ -314,6 +324,12 @@ fn main() -> io::Result<()> {
         retry: Instant::now(),
     });
     // The isolated tests require every publisher. A device does not.
+    if let Some(manager) = &mut manager {
+        let result = manager.attach();
+        if !options.reattach {
+            result.map_err(|error| io::Error::other(format!("manager attach: {error:?}")))?;
+        }
+    }
     for source in &mut sources {
         let result = source.attach();
         if !options.reattach {
@@ -330,7 +346,10 @@ fn main() -> io::Result<()> {
     let mut prompt = MainPrompt::default();
     while shutdown.recv_timeout(Duration::from_millis(5)) == Err(mpsc::RecvTimeoutError::Timeout) {
         if let Some(manager) = &mut manager {
-            manager.collect(&output)?;
+            if options.reattach {
+                let _ = manager.attach();
+            }
+            manager.collect(&output, options.reattach)?;
         }
         for source in &mut sources {
             if options.reattach {
@@ -354,9 +373,10 @@ fn only_explicit_and_compatible_modes_start() {
     assert!(device.reattach && device.device_queue && !device.manager);
     assert!(parse(&["--navi", "--device-queue"]).is_ok());
     assert!(parse(&["--manager-state"]).unwrap().manager);
+    let web = parse(&["--reattach", "--manager-state", "--device-queue"]).unwrap();
+    assert!(web.manager && web.reattach && web.device_queue);
     for refused in [
         &["--device-queue"][..],
-        &["--manager-state", "--reattach", "--device-queue"],
         &["--manager-state", "--navi"],
         &["--device"],
     ] {

@@ -70,7 +70,7 @@ Unavailable content reports waiting, recovering, unavailable, or unsupported. Ch
 
 ### Starting and stopping a screen recording
 
-The `Record` button on the Drive page toggles the device `ScreenRecord` state. Recording is unavailable while the device shows the new driving screen. To record, set [`CarrotUiRenderer`](settings.md#display) (Driving Screen) to `0` and reboot.
+The `Record` button on the Drive page toggles the device `ScreenRecord` state. Recording is unavailable while Onroad Graphics is set to Modern. To record, set [`CarrotUiRenderer`](settings.md#display) (Onroad Graphics) to `0` and reboot.
 
 1. Select `Record` to start.
 2. Confirm that `REC` appears at the top of the page.

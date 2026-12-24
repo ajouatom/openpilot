@@ -1,9 +1,9 @@
 //! Linux PTY. The host selects the executable and the session validates input.
 use rustix::{
-    fs::{OFlags, fcntl_setfl},
+    fs::{Mode, OFlags, fcntl_setfl, open},
     io::{Errno, retry_on_intr},
     process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid},
-    pty::{OpenptFlags, grantpt, ioctl_tiocgptpeer, openpt, unlockpt},
+    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     termios::{Winsize, tcgetpgrp, tcsetwinsize},
 };
 use std::{
@@ -35,6 +35,12 @@ pub(crate) fn command(program: &Path) -> Command {
     cmd
 }
 
+/// By name, like openpty. The kernel of the comma 3 (4.9) has no TIOCGPTPEER.
+fn peer(master: &OwnedFd) -> io::Result<OwnedFd> {
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    Ok(open(ptsname(master, Vec::new())?, flags, Mode::empty())?)
+}
+
 pub(super) struct Pty {
     master: AsyncFd<OwnedFd>,
     child: Child,
@@ -54,7 +60,7 @@ impl Pty {
         let master = openpt(flags)?;
         grantpt(&master)?;
         unlockpt(&master)?;
-        let slave = ioctl_tiocgptpeer(&master, flags)?;
+        let slave = peer(&master)?;
         tcsetwinsize(&master, size(cols, rows))?;
         fcntl_setfl(&master, OFlags::NONBLOCK)?;
         // OwnedFd keeps the same open descriptor until AsyncFd drops it.

@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web';
 import type { WebPreferences } from '@carrot/protocol';
 import { Button, NumberField, SelectField, Spinner, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { LoadingRows } from '@/shared/ui/loading';
 import { PreferenceRow } from '@/shared/ui/preference-row';
 import { toolsLabels } from '../drive/tools-labels';
 import type { createPlayback } from '../sound';
@@ -30,11 +31,10 @@ function Group(props: Context & {
       <Show when={source.data()}>{data =>
         <ul class="system-list preference-list">{props.children(data, disabled)}</ul>
       }</Show>
+      <Show when={status() === 'loading' && !source.data()}><LoadingRows label={t().loading} rows={2} /></Show>
       <Show when={failed()} fallback={
         <p class="cw-supporting-text" role="status">
-          <Show when={status() === 'loading' || (local() && status() === 'saving')}>
-            <Spinner size="sm" /> {status() === 'loading' ? t().loading : t().saving}
-          </Show>
+          <Show when={local() && status() === 'saving'}><Spinner size="sm" /> {t().saving}</Show>
           <Show when={local() && status() === 'saved'}>{t().saved}</Show>
           <Show when={status() === 'ready' && !source.writable()}>{t().readOnly}</Show>
         </p>

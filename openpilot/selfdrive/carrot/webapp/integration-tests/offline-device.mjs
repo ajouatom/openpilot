@@ -15,7 +15,7 @@ const attached = [
   'run_diagnostic', 'capture_tmux', 'save_tmux', 'send_tmux', 'read_clock', 'sync_clock',
   'obd_status', 'watch_obd_ecu', 'request_obd_read',
 ];
-// Missing files here, fixed device paths, or no decision to open them yet.
+// Missing files here, or fixed device paths.
 const absent = [
   'get_guide_page', 'read_sound_config', 'get_stock_network', 'bluetooth_status', 'change_bluetooth',
   'heartbeat_status', 'setting_popular_values', 'refresh_setting_popular_values',
@@ -122,15 +122,16 @@ async function until(message, predicate, limit = 5000) {
 }
 
 /// The switch, both collectors, a lost publisher, a crashed collector and a crashed web.
-export async function exerciseLive({ work, base, candidate, children, exe, reply, start, client }) {
+export async function exerciseLive({ work, base, children, exe, reply, start, client }) {
   const file = join(work, 'data/carrot/live-queue');
   const sockets = join(work, 'carrot_web_live');
   const slots = async expected => assert.equal(await reply('slots'), expected);
+  const joined = async () => await reply('slots') === all && await reply('manager') === '1';
   const all = '1 1 1 1 1 1 1 1 1 1 1 1';
   const none = '0 0 0 0 0 0 0 0 0 0 0 0';
-  const mode = pid => readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0')[1];
+  const args = pid => readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0').slice(1, -1);
   const collectors = pid => Object.fromEntries(children(pid).filter(child => exe(child).endsWith('/carrot-collector'))
-    .map(child => [mode(child), Number(child)]));
+    .map(child => [args(child)[0], Number(child)]));
   const status = async () => (await client(base)('system/status')).runtime;
   const reads = async () => {
     await reply('live');
@@ -138,33 +139,31 @@ export async function exerciseLive({ work, base, candidate, children, exe, reply
     assert.equal((await status()).memory_usage_percent, 68);
   };
 
-  // Another build, or a value that a person might guess, opens nothing.
-  for (const value of ['1', candidate.replace(/^./, first => first === '0' ? '1' : '0')]) {
-    writeFileSync(file, value);
-    await start(async (_, pid) => {
-      const { supported_features } = await client(base)('capabilities');
-      for (const name of live) assert.ok(!supported_features.includes(name), name);
-      assert.deepEqual(children(pid), []);
-      await slots(none);
-      assert.ok(!present(sockets));
-    });
-  }
+  await start(async (_, pid) => {
+    const { supported_features } = await client(base)('capabilities');
+    for (const name of live) assert.ok(!supported_features.includes(name), name);
+    assert.deepEqual(children(pid), []);
+    await slots(none);
+    assert.equal(await reply('manager'), '0');
+    assert.ok(!present(sockets));
+  });
 
-  writeFileSync(file, candidate + '\n');
+  rmSync(file);
   let last;
   await start(async (_, pid, owner) => {
     const api = client(base);
     const { supported_features } = await api('capabilities');
     for (const name of live) assert.ok(supported_features.includes(name), name);
-    await until('readers did not join', async () => await reply('slots') === all);
+    await until('readers did not join', joined);
     const first = collectors(pid);
     assert.deepEqual(Object.keys(first).sort(), ['--navi', '--reattach']);
+    assert.ok(args(first['--reattach']).includes('--manager-state'));
     await reads();
     assert.equal((await api('navi/status')).ok ?? true, true);
 
     // A publisher that starts again clears its readers. The same process rejoins.
     assert.equal(await reply('reap ' + first['--reattach']), 'reclaimed');
-    await until('readers did not rejoin', async () => await reply('slots') === all);
+    await until('readers did not rejoin', joined);
     assert.deepEqual(collectors(pid), first);
     await reads();
 
@@ -176,7 +175,7 @@ export async function exerciseLive({ work, base, candidate, children, exe, reply
       const next = collectors(pid)['--reattach'];
       return next && next !== first['--reattach'];
     });
-    await until('replacement did not join', async () => await reply('slots') === all);
+    await until('replacement did not join', joined);
     await reads();
 
     // The web itself dies. Its collectors see the closed input and release their slots.
@@ -185,7 +184,7 @@ export async function exerciseLive({ work, base, candidate, children, exe, reply
     await until('orphaned collector', () => !orphans.some(alive));
     await until('web was not replaced', () => children(owner).some(child => child !== pid), 10000);
     const [replacement] = children(owner);
-    await until('readers did not return', async () => await reply('slots') === all, 10000);
+    await until('readers did not return', joined, 10000);
     await reads();
     last = Object.values(collectors(replacement));
     assert.equal(last.length, 2);
@@ -202,9 +201,9 @@ export async function exerciseLive({ work, base, candidate, children, exe, reply
   }, 'external');
   await until('collector outlived the web', () => !last.some(alive));
   await slots(none);
+  assert.equal(await reply('manager'), '0');
   assert.ok(!present(sockets));
-  rmSync(file);
-  console.log('Device live readers: exact selection, both collectors, lost publisher, collector and web crashes, bounded shutdown passed');
+  console.log('Device live readers: off switch, default on, both collectors, lost publisher, collector and web crashes, bounded shutdown passed');
 }
 
 export function paramTimes(work) {

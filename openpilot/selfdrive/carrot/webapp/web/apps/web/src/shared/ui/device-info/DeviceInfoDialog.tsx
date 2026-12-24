@@ -5,6 +5,8 @@ export interface DeviceInfoRow {
   id: string;
   label: string;
   value: string;
+  /** Follows the value in the status bar. Never broken in two. */
+  note?: string;
   mono?: boolean;
   available?: boolean;
   /** Shortened in the text of the whole list, which people paste into support messages. */

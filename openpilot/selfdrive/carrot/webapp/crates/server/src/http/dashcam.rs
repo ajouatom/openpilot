@@ -185,34 +185,10 @@ pub(super) async fn mark_dashcam_recent(
 #[cfg_attr(feature = "openapi", schema(value_type = String, format = Binary))]
 pub(super) struct Binary(pub(super) axum::body::Bytes);
 
-async fn image(ApiPath(id, segment): ApiPath, logs: LogSources, preview: bool) -> Response {
-    let Some(source) = logs.dashcam.as_ref() else {
-        return unavailable(id);
-    };
-    #[cfg(target_os = "linux")]
-    {
-        use crate::dashcam::media::Format;
-        if !logs.media_enabled() {
-            return unavailable(id);
-        }
-        match source.video(segment).await {
-            Ok(video) => {
-                logs.render(
-                    id,
-                    video.file,
-                    if video.mp4 { Format::Mov } else { Format::Ts },
-                    preview,
-                )
-                .await
-            }
-            Err(code) => super::settings::request_error(id, code),
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (source, segment, preview);
-        unavailable(id)
-    }
+#[cfg(target_os = "linux")]
+fn container(mp4: bool) -> crate::dashcam::media::Format {
+    use crate::dashcam::media::Format;
+    if mp4 { Format::Mov } else { Format::Ts }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_THUMBNAIL,
@@ -221,22 +197,59 @@ async fn image(ApiPath(id, segment): ApiPath, logs: LogSources, preview: bool) -
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn dashcam_thumbnail(
-    path: ApiPath,
-    Extension(source): Extension<LogSources>,
+    ApiPath(id, segment): ApiPath,
+    Extension(logs): Extension<LogSources>,
 ) -> Response {
-    image(path, source, false).await
+    let Some(source) = logs.dashcam.as_ref().filter(|_| logs.media_enabled()) else {
+        return unavailable(id);
+    };
+    #[cfg(target_os = "linux")]
+    match source.video(segment).await {
+        Ok(video) => logs.render(id, video.file, container(video.mp4)).await,
+        Err(code) => super::settings::request_error(id, code),
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (source, segment);
+        unavailable(id)
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_PREVIEW,
-    params(("segment" = String, Path)), responses(
-    (status = 200, description = "Animated preview, up to 2 MiB", body = inline(Binary), content_type = "image/gif"),
+    params(("segment" = String, Path), ("Range" = Option<String>, Header)), responses(
+    (status = 200, description = "Two silent seconds of the recording, up to 2 MiB", body = inline(Binary), content_type = "video/mp4"),
+    (status = 206, description = "Single byte range", body = inline(Binary), content_type = "video/mp4", headers(("Content-Range" = String))),
+    (status = 416, description = "Unsatisfiable byte range", headers(("Content-Range" = String))),
     (status = "default", description = "Request failed", body = ApiError, content_type = "application/problem+json")
 )))]
 pub(super) async fn dashcam_preview(
-    path: ApiPath,
-    Extension(source): Extension<LogSources>,
+    ApiPath(id, segment): ApiPath,
+    Extension(logs): Extension<LogSources>,
+    method: Method,
+    headers: HeaderMap,
 ) -> Response {
-    image(path, source, true).await
+    let Some(source) = logs.dashcam.as_ref().filter(|_| logs.media_enabled()) else {
+        return unavailable(id);
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let video = match source.video(segment).await {
+            Ok(video) => video,
+            Err(code) => return super::settings::request_error(id, code),
+        };
+        let clip = match logs.preview(id, video.file, container(video.mp4)).await {
+            Ok(clip) => clip,
+            Err(response) => return response,
+        };
+        super::file_range::serve(clip, "video/mp4", &method, &headers)
+            .await
+            .unwrap_or_else(|_| unavailable(id))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (source, segment, method, headers);
+        unavailable(id)
+    }
 }
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = DASHCAM_VIDEO,

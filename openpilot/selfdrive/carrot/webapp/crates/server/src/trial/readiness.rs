@@ -80,7 +80,7 @@ const PREVIEW: &[&str] = &[
     "run_terminal_command",
 ];
 
-/// Without the owner's selection not even these reads may be offered.
+/// Once the owner has closed the readers, not even these may be offered.
 const LIVE_READS: &[&str] = &[
     "navi_state",
     "navi_media",
@@ -99,7 +99,7 @@ const LIVE: &[&str] = &[
 pub(super) enum Mode {
     ReadOnly,
     Brightness,
-    /// `live` matches the owner's selection in live.rs.
+    /// `live` follows the switch in live.rs.
     Preview {
         live: bool,
     },
@@ -227,7 +227,7 @@ fn check_capabilities(caps: &Capabilities, build: &str, mode: Mode) -> io::Resul
         }
         Mode::Preview { live } => {
             allowed.extend(PREVIEW);
-            // Queue readers and camera sessions need their own selection.
+            // Queue readers and camera sessions have a switch of their own.
             if live {
                 allowed.extend(LIVE);
             } else {
@@ -336,7 +336,7 @@ fn writable_features_and_individual_versions_must_match_the_trial() {
 }
 
 #[test]
-fn every_writer_has_a_decision_and_live_features_need_the_selection() {
+fn every_writer_has_a_decision_and_live_features_follow_their_switch() {
     // Not offered by a device release. Move a name to PREVIEW with its source.
     const HELD: &[&str] = &[
         "assistant_connection",

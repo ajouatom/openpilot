@@ -31,7 +31,8 @@ import { labels as notifications } from './notifications/labels';
 import { infoHref, isSystemHome, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
 import { currentMenu, gitToolsPath, isVision, labels, modelsPath, navigationDisplayPath, parentMenu, submenu, topMenu, visionPath, type Menu } from './menus';
 import { supportsFeature } from '@carrot/protocol';
-import { IconRecord, Spinner } from '@carrot/ui';
+import { IconRecord } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import { createSettingsSource, SettingsStart, SettingsView, settingsTitle } from './settings';
 import { MenuList } from './MenuList';
 import { MenuSearch } from './search';
@@ -198,8 +199,15 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     if (fromIntro()) location.replace('/intro');
     else nav.closePanel();
   };
-  const settingsStart = () => inSettings() && (settings.status() === 'settingsLoading' || settings.status() === 'settingsFailed');
+  const [checked, setChecked] = createSignal(false);
+  // Settings and system pages show the outline of what is coming. After a failed
+  // lookup, the next one keeps its message and its button.
+  const starting = () => !checked() && (inSettings() || route().page === 'system');
+  const settingsStart = () => inSettings() && (starting() || settings.status() === 'settingsLoading' || settings.status() === 'settingsFailed');
   const loading = () => navigationDisplay() && settings.status() === 'settingsLoading';
+  const menuList = () => !driving() && !dashcam() && !models() && !update() && !diagnostics() && submenu(menu()).length > 0;
+  // For pages that appear only with the server's features. The others have their own outline.
+  const outline = () => loading() || (starting() && !inSettings() && !system() && !models() && !menuList());
   const connectionLabel = () => {
     const status = settings.status();
     return needsSettings() && status ? t(status) : undefined;
@@ -341,7 +349,8 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
             hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || diagnostics() || (needsSettings() && !!settings.snapshot()) || settingsStart() || loading()
               || assistant() || models() || power() || backup() || system() || update() || playback()
-              || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()} />
+              || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()}
+              hideChecking={starting()} onChecked={() => setChecked(true)} />
           <Show when={update() && settings.capabilities()}>
             <UpdateView source={updates} systemSource={systemSource} locale={locale()} features={settings.capabilities()} advanced={advanced()} />
           </Show>
@@ -377,11 +386,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={route().path === '/system/device' && settings.capabilities()}>
             <StockView href={route().href} locale={locale()} features={settings.capabilities()} navigate={nav.navigate} changeLocale={changeLocale} />
           </Show>
-          <Show when={loading()}>
-            <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t('settingsLoading')}</p>
-          </Show>
+          <Show when={outline()}><LoadingRows label={navigationDisplay() ? t('settingsLoading') : systemLabels[locale()].loading} /></Show>
           <Show when={system()} fallback={<>
-            <Show when={!driving() && !dashcam() && !models() && !update() && !diagnostics() && submenu(menu()).length}><MenuList entries={submenu(menu())} t={t} /></Show>
+            <Show when={menuList()}><MenuList entries={submenu(menu())} t={t} /></Show>
             <Show when={playback()}>
               <PlaybackPreferences source={preferences} locale={locale()} drive={false} />
             </Show>
@@ -392,7 +399,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <SystemHome locale={locale()} t={t} features={settings.capabilities()} source={systemSource}
               vehicle={vehicles} accelerator={accelerator()}
               updateLabel={updates.count() ? updateLabels[locale()].pendingUpdate : undefined}
-              infoOpen={route().href === infoHref} showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />
+              starting={starting()} infoOpen={route().href === infoHref} showInfo={() => nav.navigate(infoHref)} closeInfo={nav.closePanel} />
             <VehiclePicker open={vehicle() && !!settings.capabilities()} locale={locale()} features={settings.capabilities()}
               source={vehicles} close={closeVehicle} />
           </Show>

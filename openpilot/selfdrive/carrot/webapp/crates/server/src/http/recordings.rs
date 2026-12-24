@@ -61,18 +61,14 @@ impl LogSources {
         id: RequestId,
         file: std::fs::File,
         format: Format,
-        preview: bool,
     ) -> Response {
         let Some(media) = self.media.as_ref() else {
             return unavailable(id);
         };
-        match media.render(file, format, preview).await.map(Binary) {
+        match media.render(file, format, false).await.map(Binary) {
             Ok(Binary(bytes)) => (
                 [
-                    (
-                        header::CONTENT_TYPE,
-                        if preview { "image/gif" } else { "image/jpeg" },
-                    ),
+                    (header::CONTENT_TYPE, "image/jpeg"),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
                     // Finished recordings do not change, so scrolling back stays off the device.
                     (header::CACHE_CONTROL, "private, max-age=3600"),
@@ -82,6 +78,20 @@ impl LogSources {
                 .into_response(),
             Err(error) => media_error(id, error),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn preview(
+        &self,
+        id: RequestId,
+        file: std::fs::File,
+        format: Format,
+    ) -> Result<std::fs::File, Response> {
+        let media = self.media.as_ref().ok_or_else(|| unavailable(id))?;
+        media
+            .preview(file, format)
+            .await
+            .map_err(|error| media_error(id, error))
     }
 
     #[cfg(target_os = "linux")]
@@ -195,7 +205,7 @@ pub(super) async fn screen_recording_thumbnail(
             "hevc" => Format::Hevc,
             _ => return unavailable(id),
         };
-        logs.render(id, file, format, false).await
+        logs.render(id, file, format).await
     }
     #[cfg(not(target_os = "linux"))]
     {

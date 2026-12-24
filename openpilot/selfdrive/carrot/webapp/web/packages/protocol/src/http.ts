@@ -217,7 +217,7 @@ function streamFile<T>(expected: string, size: number, consume: (stream: Readabl
 }
 
 type BinaryRoute = {
-  [P in keyof paths]: P extends typeof fileRoute | typeof downloadRoute | typeof videoRoute | `/api/v1/logs/recordings/{id}/${'video' | 'download'}` ? never :
+  [P in keyof paths]: P extends typeof fileRoute | typeof downloadRoute | typeof videoRoute | '/api/v1/logs/preview/{segment}' | `/api/v1/logs/recordings/{id}/${'video' | 'download'}` ? never :
     paths[P]['get'] extends { responses: { 200: { content: Record<string, Blob> } } } ? P : never
 }[keyof paths];
 const png = { mime: 'image/png' as const, signature: [137, 80, 78, 71, 13, 10, 26, 10] };
@@ -225,7 +225,6 @@ const jpeg = { mime: 'image/jpeg' as const, signature: [255, 216, 255], maxBytes
 const downloads = {
   '/api/v1/logs/thumbnail/{segment}': jpeg,
   '/api/v1/logs/recordings/{id}/thumbnail': jpeg,
-  '/api/v1/logs/preview/{segment}': { mime: 'image/gif', signature: [71, 73, 70, 56], maxBytes: 2 * 1024 * 1024 },
   '/api/v1/drive/sound/{asset}': { mime: 'audio/wav', signature: [82, 73, 70, 70], maxBytes: 1024 * 1024 },
   '/api/v1/diagnostics/tmux/download': { mime: 'application/octet-stream', signature: [], maxBytes: 256 * 1024 },
   '/api/v1/device/guide/{page}': { ...png, maxBytes: 4 * 1024 * 1024 },

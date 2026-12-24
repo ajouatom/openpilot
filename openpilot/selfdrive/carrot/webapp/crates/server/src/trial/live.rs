@@ -1,16 +1,14 @@
-//! Live readings and navigation from the packaged collector. Off unless the
-//! owner selects them for this exact build.
+//! Live readings and navigation from the packaged collector.
 //!
 //! Every reader takes one of the 40 slots that a msgq queue shares with the
-//! driving processes, so the vehicle's queues stay closed until V03 has measured
-//! that effect on a device. The one switch is this file:
+//! driving processes. The old web's broker read more queues than this one does,
+//! and a collector leaves two slots free instead of evicting the others. An owner
+//! can still close the readers with one file:
 //!
-//!   basename "$(readlink /data/carrot/current-7000)" > /data/carrot/live-queue
+//!   echo off > /data/carrot/live-queue
 //!
-//! It holds the running build ID and is read when the web starts. Restart the web
-//! after writing it. Remove it and restart to close the readers again. A missing
-//! or unreadable file, another build and the recovery copy all leave them closed.
-//! The manager queue is never read here, so automatic installs stay off too.
+//! It is read when the web starts, so restart the web after writing or removing
+//! it. The recovery copy never reads a queue.
 use carrot_platform::Params;
 use carrot_web::{http::NaviHub, telemetry::Telemetry};
 use rustix::fs::{Mode, OFlags, open};
@@ -44,18 +42,15 @@ const RESTARTS: u32 = 8;
 
 type Task = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 
-pub(super) fn selected(root: &Path, build: &str) -> bool {
+pub(super) fn selected(root: &Path) -> bool {
     let read = || -> io::Result<String> {
-        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
         let file = File::from(open(root.join(SWITCH), flags, Mode::empty())?);
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::other("not a file"));
-        }
         let mut text = String::new();
         file.take(256).read_to_string(&mut text)?;
         Ok(text)
     };
-    read().is_ok_and(|text| text.trim_end() == build)
+    !read().is_ok_and(|text| text.trim() == "off")
 }
 
 /// Sockets are bound before the router exists. Nothing reads a queue until start.
@@ -123,8 +118,12 @@ impl Live {
     pub fn start(self) -> Running {
         let mut tasks = JoinSet::new();
         let dir = self.collectors.dir.clone();
-        for (name, mode) in [("telemetry", "--reattach"), ("navigation", "--navi")] {
-            let command = self.collectors.command(mode);
+        // The heartbeat is how automatic installs know that the device is up.
+        for (name, modes) in [
+            ("telemetry", &["--reattach", "--manager-state"][..]),
+            ("navigation", &["--navi"]),
+        ] {
+            let command = self.collectors.command(modes);
             tasks.spawn(keep(name, command, self.stop.subscribe()));
         }
         // Accepts a new collector after each restart, and undoes its Params request.
@@ -168,9 +167,9 @@ impl Running {
 }
 
 impl Collectors {
-    fn command(&self, mode: &str) -> Command {
+    fn command(&self, modes: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
-        command.arg(mode).current_dir(&self.dir);
+        command.args(modes).current_dir(&self.dir);
         if self.device {
             command.arg("--device-queue");
         }
@@ -238,7 +237,7 @@ async fn attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::PermissionsExt;
 
     fn fixture() -> PathBuf {
         let id = getrandom::u64().unwrap();
@@ -248,28 +247,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_running_build_id_opens_the_readers() {
+    fn only_an_explicit_off_closes_the_readers() {
         let root = fixture();
         let switch = root.join(SWITCH);
-        assert!(!selected(&root, "build-a"));
+        assert!(selected(&root));
         for (text, expected) in [
-            ("build-a\n", true),
-            ("build-a", true),
-            ("build-b\n", false),
-            ("build-a build-b", false),
-            ("1", false),
-            ("", false),
+            ("off\n", false),
+            ("off", false),
+            ("", true),
+            ("on\n", true),
+            // The build ID that an earlier release asked for.
+            ("0123abcd-aarch64-candidate\n", true),
         ] {
             fs::write(&switch, text).unwrap();
-            assert_eq!(selected(&root, "build-a"), expected, "{text:?}");
+            assert_eq!(selected(&root), expected, "{text:?}");
         }
-        fs::write(root.join("other"), "build-a").unwrap();
-        fs::remove_file(&switch).unwrap();
-        symlink("other", &switch).unwrap();
-        assert!(!selected(&root, "build-a"));
-        fs::remove_file(&switch).unwrap();
-        fs::create_dir(&switch).unwrap();
-        assert!(!selected(&root, "build-a"));
         fs::remove_dir_all(root).unwrap();
     }
 

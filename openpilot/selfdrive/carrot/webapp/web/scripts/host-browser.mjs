@@ -395,12 +395,12 @@ async function preferences(first, second, api) {
   console.log('Host browser passed: layout swap, playback preferences, upload reset and policy merge/conflict');
 }
 
-async function version(page, field, hash, name, number) {
+async function version(page, field, hash, name) {
   const row = page.locator(`dd[data-version="${field}"]`);
   await row.filter({ hasText: hash.slice(0, 9) }).waitFor();
   assert.equal(await row.getAttribute('title'), hash);
   const text = await row.innerText();
-  for (const part of [name, number]) assert.ok(text.includes(part), field + ' expected ' + part + ' in ' + text);
+  assert.ok(text.includes(name), field + ' expected ' + name + ' in ' + text);
 }
 
 async function openVersions(page) {
@@ -424,13 +424,13 @@ async function checkUpdate(page, api) {
   assert.equal(report.target_version, '1.1');
   const pending = updateLabels.ko.pending(report.pending_count);
   const release = page.locator('.maintenance-release');
-  await release.getByText(updateLabels.ko.nextVersion('v1.1'), { exact: true }).waitFor();
+  await release.getByText(updateLabels.ko.nextCommit(report.target.slice(0, 9)), { exact: true }).waitFor();
   await release.getByText(updateLabels.ko.changes(report.pending_count), { exact: true }).waitFor();
   await openVersions(page);
   await page.locator('.device-update__worktree').getByText(updateLabels.ko.worktree(0, 0)).waitFor();
-  await version(page, 'running', report.head, 'release', '1.0');
-  await version(page, 'checkout', report.head, 'release', '1.0');
-  await version(page, 'remote', report.target, 'origin/release', '1.1');
+  await version(page, 'running', report.head, 'release');
+  await version(page, 'checkout', report.head, 'release');
+  await version(page, 'remote', report.target, 'origin/release');
   const build = (await api('capabilities')).server_build_id;
   await page.locator('dd[data-version="build"]').filter({ hasText: build }).waitFor();
   await page.goBack();
@@ -454,7 +454,7 @@ async function verifyBranch(page, api) {
     assert.equal(installed.pending_count, 0);
     const preview = installed.branches.find(row => row.name === 'origin/preview');
     await openVersions(page);
-    await version(page, 'checkout', installed.head, 'release', '1.1');
+    await version(page, 'checkout', installed.head, 'release');
     await page.goBack();
     await page.locator('.device-update__branches').click();
     await page.locator('button.device-update__switch').filter({ hasText: 'preview' }).click();
@@ -462,14 +462,14 @@ async function verifyBranch(page, api) {
     await page.locator('.device-confirm__submit').click();
     await page.locator('.device-update[data-outcome="applied"]').waitFor();
     await openVersions(page);
-    await version(page, 'running', software.commit, 'release', '1.0');
+    await version(page, 'running', software.commit, 'release');
   } else {
     await openVersions(page);
-    await version(page, 'running', software.commit, 'preview', '2.0');
+    await version(page, 'running', software.commit, 'preview');
   }
   const current = await api('system/update');
   assert.equal(current.branch, 'preview');
   assert.equal(current.head === software.commit, phase === 'restart');
-  await version(page, 'checkout', current.head, 'preview', '2.0');
+  await version(page, 'checkout', current.head, 'preview');
   assert.equal(await page.locator('.device-update__mismatch').count(), Number(phase === 'switch'));
 }

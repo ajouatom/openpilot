@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Button, Spinner, Switch } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Capabilities, RemoteDevice } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -116,7 +117,7 @@ export function BluetoothView(props: { locale: Locale; features: Capabilities; o
             <Button size="sm" variant="secondary" onClick={bt.refresh}>{t().refresh}</Button>
           </div>
         }</Show>
-        <Show when={!bt.status() && !bt.error()}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
+        <Show when={!bt.status() && !bt.error()}><LoadingRows label={t().loading} /></Show>
         <Show when={bt.status()}>{status => <>
           <section class="bt-panel bt-stack" aria-label={t().bluetoothRadio}>
             <div class="bt-toggle">

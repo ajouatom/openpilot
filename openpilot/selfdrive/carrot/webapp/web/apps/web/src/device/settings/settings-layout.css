@@ -110,7 +110,8 @@
     box-shadow: var(--cw-shadow-raised);
   }
 
-  .device-settings__skeleton { padding: var(--cw-space-4); }
+  .device-settings__skeleton { display: grid; padding: var(--cw-space-1); }
+  .device-settings__skeleton > * { padding: var(--cw-space-4); }
 
   .device-settings .cw-drill-pane--detail {
     --_detail-top: var(--cw-navigation-appbar-height);
@@ -267,6 +268,14 @@
     .device-settings .cw-drill-pane--primary {
       padding-block-start: var(--app-main-pad-top);
     }
+
+    .page-loading:has(.device-settings) {
+      padding: var(--app-main-pad-top) var(--app-main-pad-inline) 0;
+    }
+
+    /* One list, as on the page that takes its place. */
+    .page-loading .device-settings { height: auto; }
+    .page-loading .device-settings > .device-settings__nav { display: none; }
 
     .device-settings__nav {
       position: static;

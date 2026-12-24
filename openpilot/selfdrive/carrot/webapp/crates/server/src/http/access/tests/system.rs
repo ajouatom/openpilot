@@ -96,7 +96,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
         ("sys/firmware/devicetree/base/model", "comma tizi\0"),
         (
             "models/boot-selection.json",
-            r#"{"boot":"boot-a","selected":"now"}"#,
+            r#"{"boot":"boot-a","selected":"now","internal":"scarab"}"#,
         ),
         ("models/selection.json", r#"{"selected":"pending"}"#),
         (
@@ -117,7 +117,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     let status = read(&app).await;
     assert_eq!(status["software"]["version"], "0.11.0");
     assert_eq!(status["software"]["branch"], "test-branch");
-    assert_eq!(status["software"]["model"], "Active");
+    assert_eq!(status["software"]["model"], "Scarab");
     assert_eq!(status["software"]["last_update"], "1767312000");
     assert_eq!(status["identity"]["hardware_serial"], "SERIAL");
     assert_eq!(status["identity"]["position"], "> 0.3°");
@@ -129,6 +129,17 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     assert_eq!(status["runtime"]["boot_time"], 1767315600);
     assert_eq!(status["failed_fields"], json!([]));
     assert!(!status.to_string().contains("private-fixture"));
+
+    // The external selection counts while its GPU is attached or in use.
+    f.write("d/UsbGpuActive", "1");
+    assert_eq!(read(&app).await["software"]["model"], "Active");
+    f.write("d/UsbGpuActive", "0");
+    f.write("sys/bus/usb/devices/2-1/idVendor", "add1\n");
+    f.write("sys/bus/usb/devices/2-1/idProduct", "0001\n");
+    f.write("sys/bus/usb/devices/2-1/speed", "10000\n");
+    assert_eq!(read(&app).await["software"]["model"], "Scarab");
+    fs::remove_file(f.0.join("d/UsbGpuActive")).unwrap();
+    assert_eq!(read(&app).await["software"]["model"], "Active");
 
     f.write("proc/stat", "btime 0\n");
     let invalid = read(&app).await;

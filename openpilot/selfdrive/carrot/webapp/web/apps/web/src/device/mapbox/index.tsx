@@ -3,7 +3,8 @@ import {
   apiJson, HttpError, supportsFeature, type Capabilities, type MapboxCheck, type MapboxKey,
   type MapboxKeys, type MapboxStatus,
 } from '@carrot/protocol';
-import { Button, Spinner } from '@carrot/ui';
+import { Button } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { systemNavi } from '../menus';
@@ -203,7 +204,7 @@ export function MapboxView(props: Props) {
           <Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>{t().retry}</Button>
         </div>
       </Show>
-      <Show when={!failed() && !keys()}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
+      <Show when={!failed() && !keys()}><LoadingRows label={t().loading} rows={2} /></Show>
       <Show keyed when={keys()}>{data => <>
         <p class="cw-supporting-text">
           <Show when={supportsFeature(props.features, 'check_mapbox')}>{t().hint} </Show>

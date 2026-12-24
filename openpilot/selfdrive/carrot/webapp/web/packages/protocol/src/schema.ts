@@ -5538,7 +5538,9 @@ export interface operations {
     dashcam_preview: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                Range?: string | null;
+            };
             path: {
                 segment: string;
             };
@@ -5546,14 +5548,32 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Animated preview, up to 2 MiB */
+            /** @description Two silent seconds of the recording, up to 2 MiB */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/gif": Blob;
+                    "video/mp4": Blob;
                 };
+            };
+            /** @description Single byte range */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": Blob;
+                };
+            };
+            /** @description Unsatisfiable byte range */
+            416: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request failed */
             default: {

@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js';
 import type { Capabilities, VehicleOption } from '@carrot/protocol';
 import type { createVehicleSource } from '@carrot/device-entry';
-import { Button, Dialog, IconCheck, SearchField, Spinner, Toast } from '@carrot/ui';
+import { Button, Dialog, IconCheck, SearchField, Toast } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { createToast } from '@/shared/lib/toast';
 import { createVehicleIndex, normalize } from '@/shared/lib/vehicle-search';
@@ -122,7 +123,7 @@ function VehicleDialog(props: Props & { notify: (message: string) => void }) {
           </Show>
         </Show>
       </Show>}>
-      <Show when={source.status() === 'loading'}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
+      <Show when={source.status() === 'loading'}><LoadingRows label={t().loading} /></Show>
       <Show when={source.status() === 'unsupported'}><p role="status">{t().unsupported}</p></Show>
       <Show when={source.status() === 'error'}>
         <div class="app-prefs-group__actions">

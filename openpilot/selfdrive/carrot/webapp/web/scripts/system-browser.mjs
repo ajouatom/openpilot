@@ -12,7 +12,7 @@ export function systemTrial() {
     },
     software: {
       version: '0.10.2', branch: 'system-trial', commit: 'acbd0123'.repeat(5),
-      commit_date: '2026-01-01T00:00:00Z', last_update: '1767312000', model: 'Trial model',
+      commit_date: "'1767225600 2026-01-01 09:00:00 +0900'", last_update: '1767312000', model: 'Trial model',
     },
     connectivity: {
       ipv4: '192.0.2.42', sim_state: 'READY', modem_version: null,
@@ -155,7 +155,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
     trial.unavailable = false;
     await main.getByRole('button', { name: t.retry, exact: true }).click();
   }
-  await bar.getByText(software.version).waitFor();
+  await bar.getByText(software.commit.slice(0, 9) + ' (2026-01-01)', { exact: true }).waitFor();
   await bar.getByText(software.model).waitFor();
   await bar.getByText(t.uptime(2, 3)).waitFor();
   const bootTime = await localBootTime(page, trial.snapshot);
@@ -165,10 +165,10 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   const cards = main.locator('.system-card');
   assert.equal(await cards.count(), 3);
   const live = path => main.locator('a[href="/system/' + path + '"] .system-row__side');
-  // Waiting commits take the place of the installed version, as in the menu badge.
+  // Waiting commits take the place of the installed commit, as in the menu badge.
   await live('update').waitFor();
   const pending = await page.locator('nav [aria-description]:visible').evaluateAll(links => links.map(link => link.getAttribute('aria-description')));
-  assert.equal(await live('update').innerText(), pending.length ? updates[lang].pendingUpdate : 'v' + software.version);
+  assert.equal(await live('update').innerText(), pending.length ? updates[lang].pendingUpdate : software.commit.slice(0, 9));
   // One of the readings failed, so the row must not claim the device is fine.
   await live('diagnostics').getByText(t.failedCount(1), { exact: true }).waitFor();
   assert.equal(await live('models').count(), 0, 'an unread accelerator stays blank');

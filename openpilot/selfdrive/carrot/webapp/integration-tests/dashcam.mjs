@@ -163,17 +163,26 @@ async function verifyImages(root, api, url) {
   assert.equal(video.status, 200);
   assert.equal(video.headers.get('content-type'), 'video/mp4');
   assert.deepEqual(Buffer.from(await video.arrayBuffer()), clip);
-  for (const [kind, mime, prefix, suffix] of [
-    ['thumbnail', 'image/jpeg', 'ffd8ff', 'ffd9'], ['preview', 'image/gif', '474946383961', '3b'],
-  ]) {
+  for (const [kind, mime] of [['thumbnail', 'image/jpeg'], ['preview', 'video/mp4']]) {
     const path = 'logs/' + kind + '/';
     const response = await download(url, path + first);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), mime);
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.ok(bytes.length > 100);
-    assert.equal(bytes.toString('hex', 0, prefix.length / 2), prefix);
-    assert.equal(bytes.subarray(-suffix.length / 2).toString('hex'), suffix);
+    if (kind === 'thumbnail') {
+      assert.equal(bytes.toString('hex', 0, 3), 'ffd8ff');
+      assert.equal(bytes.toString('hex', bytes.length - 2), 'ffd9');
+    } else {
+      // Short, silent, and with its metadata first.
+      const boxes = bytes.toString('latin1');
+      assert.equal(boxes.slice(4, 8), 'ftyp');
+      assert.ok(boxes.indexOf('moov') > 0 && boxes.indexOf('moov') < boxes.indexOf('mdat'));
+      assert.ok(boxes.includes('vide') && !boxes.includes('soun'));
+      const range = await download(url, path + first, { headers: { Range: 'bytes=4-7' } });
+      assert.equal(range.status, 206);
+      assert.equal(await range.text(), 'ftyp');
+    }
     await api(path + route + '--1', 'GET', undefined, 404);
   }
   await api('logs/thumbnail/' + tail, 'GET', undefined, 503); // Corrupt TS

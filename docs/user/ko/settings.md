@@ -402,7 +402,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 |---|---|---|
 | 정보 표시 | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보 |
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
-| 밝기·주행화면 | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 새 주행화면과 기존 화면 선택, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
+| 밝기·주행화면 | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 온로드 그래픽(레거시·모던) 선택, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
 | 외부 HUD·화면·카메라 | `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
@@ -430,7 +430,7 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 
 `ShowCustomBrightness=0`은 주변 밝기에 따른 자동 조절입니다. `ShowCameraWithCluster=0`은 외부 HUD 연결 중 본체 카메라를 숨기는 기존 기본 동작이고, `1`은 본체 카메라 영상을 표시합니다. `ClusterHud` 계열은 지원되는 외부 HUD를 연결한 경우에만 사용하세요.
 
-`CarrotUiRenderer`(주행화면 선택)는 `0` 기존 화면(기본), `1` 새 화면을 선택하며 재부팅 후 적용합니다. 주행화면만 바뀌고 홈과 설정 화면은 그대로입니다. 새 화면에서는 화면 녹화를 할 수 없습니다. 새 화면을 시작할 수 없거나 표시 중 멈추면 기존 화면으로 전환합니다. 오류가 세 부팅 연속 발생하거나, 표시를 시작한 지 5분 안에 기기 전원이 꺼지는 일이 두 번 이어지면 계속 기존 화면을 사용합니다. 다시 시도하려면 `0`으로 저장한 뒤 `1`로 바꾸고 재부팅하세요.
+`CarrotUiRenderer`(온로드 그래픽)는 `0` 레거시(기본), `1` 모던을 선택하며 재부팅 후 적용합니다. 주행화면만 바뀌고 홈과 설정 화면은 그대로입니다. 모던에서는 화면 녹화를 할 수 없습니다. 모던을 시작할 수 없거나 표시 중 멈추면 레거시로 전환합니다. 오류가 세 부팅 연속 발생하거나, 표시를 시작한 지 5분 안에 기기 전원이 꺼지는 일이 두 번 이어지면 계속 레거시를 사용합니다. 다시 시도하려면 `0`으로 저장한 뒤 `1`로 바꾸고 재부팅하세요.
 
 `ShowModelView`(주행화면 구성)는 C4에서 `0` 카메라 + 차선·경로, `1` 카메라만, `2` 검은 배경에 차선·경로만, `3` 둘 다 숨김을 선택합니다. 차선·경로 그림에는 앞차 표시도 포함됩니다. 자동 밝기와 100%를 포함한 모든 밝기 설정에서 적용되며, 주행 시작 후 별도의 대기 시간은 없습니다. 주행 중 변경하면 재부팅 없이 약 5초 안에 반영됩니다. 속도·경고·운전자 상태는 계속 표시되고, 카메라 촬영·주행 판단·차량 제어는 바뀌지 않습니다. C3/C3X에는 적용되지 않습니다. 외부 HUD 연결 중 `ShowCameraWithCluster=0`이면 이 선택과 관계없이 본체의 카메라와 차선·경로를 모두 숨깁니다.
 

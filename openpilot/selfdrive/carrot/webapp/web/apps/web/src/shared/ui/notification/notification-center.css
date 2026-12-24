@@ -58,8 +58,9 @@
     border-radius: inherit;
   }
 
+  /* The whole card, so that an open result does not split into two colors. */
   @media (hover: hover) {
-    .notification-center__toggle:hover {
+    .notification-center .app-notification:has(> .notification-center__toggle:hover) {
       background: var(--cw-bg-hover);
     }
   }

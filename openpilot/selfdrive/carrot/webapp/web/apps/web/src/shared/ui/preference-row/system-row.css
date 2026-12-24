@@ -80,6 +80,11 @@
     overflow-wrap: anywhere;
   }
 
+  .system-row__loading {
+    flex: 0 0 auto;
+    inline-size: 4.5rem;
+  }
+
   .system-row__side {
     flex: 0 1 auto;
     color: var(--cw-system-row-side-fg);

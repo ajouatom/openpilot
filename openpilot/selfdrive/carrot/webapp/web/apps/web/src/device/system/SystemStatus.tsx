@@ -1,16 +1,17 @@
 import { createMemo, Show } from 'solid-js';
 import type { SystemSnapshot } from '@carrot/protocol';
-import { Button, Dialog, Spinner } from '@carrot/ui';
+import { Button, Dialog } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { DeviceInfoDialog, DeviceStatusBar, type DeviceInfoGroup, type DeviceInfoRow } from '@/shared/ui/device-info';
-import { short, tag } from '../update/describe';
+import { DeviceInfoDialog, DeviceStatusBar, DeviceStatusSkeleton, type DeviceInfoGroup, type DeviceInfoRow } from '@/shared/ui/device-info';
+import { LoadingRows } from '@/shared/ui/loading';
+import { short } from '../update/describe';
 import { labels } from './labels';
 import type { createSystemSource } from './source';
 
 function describe(data: SystemSnapshot, locale: Locale) {
   const t = labels[locale];
   const { identity, software, connectivity, runtime, failed_fields } = data;
-  type Field = Exclude<keyof typeof identity, 'device_type'> | Exclude<keyof typeof software, 'commit_date'> | keyof typeof connectivity | keyof typeof runtime;
+  type Field = Exclude<keyof typeof identity, 'device_type'> | Exclude<keyof typeof software, 'commit_date' | 'version'> | keyof typeof connectivity | keyof typeof runtime;
   const row = (id: Field, value: string | null | undefined, mono = false): DeviceInfoRow => {
     const failed = id !== 'state' && failed_fields.includes(id);
     const available = !failed && !!value?.trim();
@@ -33,16 +34,18 @@ function describe(data: SystemSnapshot, locale: Locale) {
   };
   const lastUpdate = software.last_update && (dateTime(Number(software.last_update)) ?? software.last_update);
   const bootTime = runtime.boot_time == null ? null : dateTime(runtime.boot_time);
-  const version = row('version', software.version && tag(software.version));
+  const commit = row('commit', software.commit && short(software.commit), true);
+  // Git's own date, without its timestamp and offset.
+  const day = commit.available && software.commit_date?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
   const model = row('model', software.model);
-  const summary = [{ ...version, label: t.software }, model, uptime];
+  const summary = [{ ...commit, label: t.software, note: day ? `(${day})` : undefined }, model, uptime];
   const groups: DeviceInfoGroup[] = [
     { id: 'identity', title: t.identity, rows: [
       row('imei', identity.imei, true), row('dongle_id', identity.dongle_id, true),
       row('hardware_serial', identity.hardware_serial, true), row('position', identity.position),
     ] },
     { id: 'software', title: t.software, rows: [
-      row('branch', software.branch, true), row('commit', software.commit && short(software.commit), true),
+      row('branch', software.branch, true), commit,
       row('last_update', lastUpdate),
     ] },
     { id: 'connectivity', title: t.connectivity, rows: [
@@ -60,6 +63,12 @@ function describe(data: SystemSnapshot, locale: Locale) {
   return { summary, groups };
 }
 
+/** Before the first reading. Also shown while the page still looks for the server. */
+export function StatusSkeleton(props: { locale: Locale }) {
+  const t = () => labels[props.locale];
+  return <DeviceStatusSkeleton loading={t().loading} labels={[t().software, t().model, t().uptime_seconds]} />;
+}
+
 export function SystemStatus(props: {
   locale: Locale; source: ReturnType<typeof createSystemSource>;
   infoOpen: boolean; showInfo: () => void; closeInfo: () => void; copied: (message: string) => void;
@@ -73,7 +82,7 @@ export function SystemStatus(props: {
   const status = () => (
     <>
       <Show when={result() === 'loading'}>
-        <p class="cw-supporting-text" role="status"><Spinner size="sm" /> {t().loading}</p>
+        <Show when={props.infoOpen} fallback={<StatusSkeleton locale={props.locale} />}><LoadingRows label={t().loading} /></Show>
       </Show>
       <Show when={result() === 'unsupported'}>
         <p class="cw-supporting-text" role="status">{t().unsupported}</p>

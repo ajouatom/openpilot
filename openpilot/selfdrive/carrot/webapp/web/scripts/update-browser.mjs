@@ -141,11 +141,10 @@ export function updateTrial() {
       const target = preview[0]?.hash ?? head;
       const unknown = this.outcome === 'offline' || this.outcome === 'incomplete' || !branch;
       const full = this.features.includes('apply_update');
-      const version = head === changes[0].hash ? '0.10.3' : '0.10.2';
       return route.fulfill({ json: {
         state: this.outcome, branch, upstream: branch ? follows.get(branch) ?? 'origin/' + branch : null, head, target: unknown ? null : target,
         blocked: this.blocked, local_commits: this.outcome === 'diverged' ? 1 : undefined,
-        version, target_version: unknown ? null : available ? '0.10.3' : version, checked_at: check ? 1797724800 : null,
+        version: '0.10.2', target_version: unknown ? null : '0.10.2', checked_at: check ? 1797724800 : null,
         pending_count: unknown ? null : preview.length, changes: preview, history: full ? [] : history, shallow: false,
         branches: this.outcome === 'incomplete' ? [] : published(available ? target : undefined),
         local_branches: full ? Array.from(local, ([name, hash]) => ({ name, hash, upstream: follows.get(name) })) : undefined,
@@ -210,11 +209,12 @@ export async function checkUpdate(page, base, trial, runtime, checkAccessibility
     await state('available');
   }
   assert.equal(trial.checks, 0);
-  // The everyday page names versions in words. Hashes and builds are one step away.
+  // The everyday page names commits only. Branches and builds are one step away.
   const release = panel.locator('.maintenance-release');
   const running = panel.locator('[data-version="running"]');
-  await release.getByRole('heading', { name: t.nextVersion('v0.10.3') }).waitFor();
-  await release.getByText(t.version('v0.10.2') + ' · ' + t.restart, { exact: true }).waitFor();
+  // The last reading knows one commit less than the check that follows.
+  await release.getByRole('heading', { name: t.nextCommit(short(changes[1].hash)) }).waitFor();
+  await release.getByText(t.commit(short(history[0].hash)) + ' · ' + t.restart, { exact: true }).waitFor();
   assert.equal(await panel.locator('[data-version]').count(), 0);
   const git = panel.locator('a[href="/system/update/git"]');
   const openGit = async () => {
@@ -325,7 +325,7 @@ export async function checkUpdate(page, base, trial, runtime, checkAccessibility
     }
     if (outcome === 'error') {
       await openGit();
-      await running.filter({ hasText: runtime.snapshot.software.version }).waitFor();
+      await running.filter({ hasText: short(runtime.snapshot.software.commit) }).waitFor();
       assert.equal(await panel.locator('[data-version="checkout"][title], [data-version="remote"][title]').count(), 0);
       await layout('update-git-error');
       await page.goBack();
