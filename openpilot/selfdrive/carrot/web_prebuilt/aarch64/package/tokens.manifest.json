@@ -335,8 +335,8 @@
     },
     {
       "file": "src/components/system.tokens.json",
-      "bytes": 9586,
-      "sha256": "ea23055e5eeef06c2af6872a972c3dc0e5f1bb8928ab53cc548468e3354a8374",
+      "bytes": 9599,
+      "sha256": "066876ddf9424166d9c198b0a6b21b0023695ecda017f425871dfc86bad13766",
       "tokens": 128
     },
     {
@@ -391,8 +391,8 @@
   "outputs": [
     {
       "file": "dist/tokens.css",
-      "bytes": 90593,
-      "sha256": "ee599d49fdc55a5a45e5eef9ddff7ed853edd6ba8f1c52a59186eee9900b2776"
+      "bytes": 90575,
+      "sha256": "bdada4421ab12ac4645fd6fe6bcaac4b51acd4da7eb5ee19656119860ecc6416"
     },
     {
       "file": "dist/tokens.d.ts",
