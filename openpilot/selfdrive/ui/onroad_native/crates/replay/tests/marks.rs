@@ -83,7 +83,8 @@ fn new_marks_are_drawn_on_both_screens() {
                 for frame in 0..=FRAMES {
                     let time = f64::from(frame) * 0.05;
                     let mut now = drive(case.bright, false);
-                    (case.change)(&mut now, time as f32 * now.car.v_ego_mps);
+                    let travelled = time as f32 * now.car.v_ego_mps;
+                    (case.change)(&mut now, travelled);
                     let start = Instant::now();
                     studio.compose(&now, time, Some(Eye::Road), layers);
                     // 처음 몇 장은 자리를 잡느라 느리다.
