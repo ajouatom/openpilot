@@ -206,7 +206,7 @@ mod tests {
         let mut light = TrafficLight::default();
         assert_eq!(after(&mut light, 0.0, 10, |_| Signal::Red), Seen::Red);
         // 한 장씩 빠져도, 1초 놓쳐도 그대로다.
-        let blinking = |i: u32| if i % 2 == 0 { Signal::None } else { Signal::Red };
+        let blinking = |i: u32| if i.is_multiple_of(2) { Signal::None } else { Signal::Red };
         assert_eq!(after(&mut light, 0.5, 40, blinking), Seen::Red);
         assert_eq!(after(&mut light, 2.5, 20, |_| Signal::None), Seen::Red);
         assert_eq!(after(&mut light, 3.5, 6, |_| Signal::Green), Seen::Red);

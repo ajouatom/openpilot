@@ -2,7 +2,7 @@
 //! 따라가는 두 선은 내 앞에서 밝다.
 
 use arrayvec::ArrayVec;
-use scene::{Lay, Painter, Point, Ribbon};
+use scene::{Lay, Painter, Ribbon};
 
 use crate::layout::Layout;
 use crate::road::RoadScene;
