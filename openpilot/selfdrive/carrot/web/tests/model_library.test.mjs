@@ -263,9 +263,11 @@ test('warn before switching to v8, restore on cancel and mark the saved model', 
 
 function assertModelCard(editor) {
   const card = editor.querySelector('details');
-  assert.match(card.querySelector('summary').textContent, /V4\.2\.12 · 87cc950f9617 · Training changes/);
+  assert.match(card.querySelector('summary').textContent, /V4\.2\.14 · 9d7d0728e778 · Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /corrected heading and takeover labels/);
+  assert.match(card.children[1].textContent, /additional recent drives and driver takeovers/);
+  assert.match(card.children[1].textContent, /Parallax without a map/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 
@@ -305,6 +307,6 @@ test('the shared Parallax graph is named after this boot, not always NOO v8', t 
     renderLibrary({ ...data, models, effective, selected: effective }, true, host);
     return editor.children.map(x => x.textContent || '').find(x => x.startsWith('Jetlink host running'));
   };
-  assert.equal(running('springbock'), 'Jetlink host running: Springbock + Parallax V4.2.12 · NOO not supported');
+  assert.equal(running('springbock'), 'Jetlink host running: Springbock + Parallax V4.2.14 · NOO not supported');
   assert.equal(running(V8.id), 'Jetlink host running: Springbock NOO v8 (Jetson) · NOO supported');
 });

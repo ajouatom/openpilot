@@ -199,20 +199,12 @@ mod tests {
         let library = repository_library(storage.path());
         let graph = json(&library, "parallax.json");
         for (key, release, name) in [
-            (
-                "springbock",
-                "parallax-release.json",
-                "Springbock + Parallax V4.2.12",
-            ),
-            (
-                "springbock",
-                "parallax-local.json",
-                "Springbock + Parallax V4.2.12",
-            ),
+            ("springbock", "parallax-release.json", "Springbock +"),
+            ("springbock", "parallax-local.json", "Springbock +"),
             (
                 "springbock-noo-v8",
                 "noo-release.json",
-                "Springbock NOO v8 / Parallax V4.2.12",
+                "Springbock NOO v8 /",
             ),
         ] {
             let release = json(&library, release);
@@ -224,7 +216,8 @@ mod tests {
             )
             .unwrap();
             let model = pick(&library).unwrap();
-            assert_eq!((model.model.as_str(), model.name.as_str()), (key, name));
+            assert_eq!(model.model, key);
+            assert_eq!(model.name, format!("{name} Parallax {HEAD}"));
             assert_eq!(graph["sha256"], model.spec.sha256.as_str());
             assert_eq!(graph["nbytes"], model.spec.nbytes);
             assert_eq!(required_release(&library).unwrap(), release);

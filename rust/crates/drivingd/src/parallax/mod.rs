@@ -735,10 +735,7 @@ mod tests {
         assert_eq!(action.get_parallax_mode(), 2);
         assert_eq!(action.get_parallax_curvature(), 0.002);
         assert!(action.get_parallax_should_stop() && action.get_lane_assist_on());
-        assert_eq!(
-            model.get_parallax_head().unwrap().to_str().unwrap(),
-            "V4.2.12"
-        );
+        assert_eq!(model.get_parallax_head().unwrap().to_str().unwrap(), HEAD);
         assert_eq!(
             model
                 .get_parallax_scene()

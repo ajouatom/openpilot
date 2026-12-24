@@ -99,7 +99,7 @@ mod tests {
         steering: true,
         engaged: [true; 2],
         alert: (AlertSize::None, AudibleAlert::None, VisualAlert::None, ""),
-        head: "V4.2.12",
+        head: openpilot_jetlink::parallax::HEAD,
         action: (2, 0),
         lane_change: LaneChangeState::Off,
         message: (0, true, true, STAMP),

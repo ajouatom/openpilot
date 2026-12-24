@@ -14,15 +14,15 @@ const EN = {
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App runs standard Springbock instead. eGPU does not support either Springbock model yet.",
   no_egpu: "no eGPU support",
   px_changes: "Training changes",
-  px_summary: "Since V4.2.6 the model was retrained on more drives and driver takeovers, with corrected heading and takeover labels. Training again includes blinker and reverse predictions. Carrot does not show request alerts for these predictions. Steering and speed predictions may change. The model reads forward and side camera features together. Parallax steering can use highway lane centering assistance.",
-  px_watch: "Watch for · The model may drift on highways and does not reliably stop for pedestrians.",
+  px_summary: "The model was trained with additional recent drives and driver takeovers. Carrot runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
+  px_watch: "Watch for · The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. It may drift on highways and does not reliably stop for pedestrians.",
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model. Steering and acceleration may change. Road performance is unverified. Select only while parked.",
   orin_label: "Jetson Orin USB · reconnect after parking", orin_default: "Existing connection",
   orin_trial: "trial", orin_pending: "waiting for reconnect",
 
 };
 const V8_ID = "springbock-noo-v8";
-const PARALLAX_NAME = "Springbock + Parallax V4.2.12";
+const PARALLAX_NAME = "Springbock + Parallax V4.2.14";
 function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
 function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
 const ORIN_CHOICES = [
@@ -234,7 +234,7 @@ export function renderLibrary(library, force = false, host = null, egpu = false)
   editor.append(text("p", t("shared")));
   if ([library.selected, library.effective].some(id => id === V8_ID || id === "springbock")) {
     const details = document.createElement("details");
-    details.append(text("summary", `Jetson Parallax V4.2.12 · 87cc950f9617 · ${t("px_changes")}`), text("p", t("px_summary")));
+    details.append(text("summary", `Jetson Parallax V4.2.14 · 9d7d0728e778 · ${t("px_changes")}`), text("p", t("px_summary")));
     editor.append(details, text("p", t("px_watch")));
   }
   if (library.selected === V8_ID || library.effective === V8_ID) {
