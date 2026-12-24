@@ -14,8 +14,10 @@ use super::signal_light::{self, SignalMemory};
 use super::{Params, STATUS_MAX_BYTES, Status, compute, indicator, jetlink, settings, shell};
 use crate::inputs::{FileValues, Inputs, SignalLight};
 
-/// 신호 색은 카메라 한 장마다 바뀐다.
-const TICK: Duration = Duration::from_millis(50);
+/// 신호 색은 카메라 한 장마다 바뀐다. 신호 안내를 켰을 때만 이 간격으로 읽는다.
+const SIGNAL_TICK: Duration = Duration::from_millis(50);
+/// 나머지는 이만큼 늦어도 눈에 띄지 않는다.
+const TICK: Duration = Duration::from_millis(200);
 const INDICATOR_EVERY: f64 = 0.2;
 const SETTINGS_EVERY: f64 = 0.5;
 
@@ -87,7 +89,7 @@ impl FileReader {
                         if sweep.run() {
                             writer.publish(&sweep.values);
                         }
-                        due = Instant::now() + TICK;
+                        due = Instant::now() + sweep.rest();
                     }
                 }
             }
@@ -182,6 +184,11 @@ impl Sweep {
             indicator_due: 0.0,
             settings_due: 0.0,
         }
+    }
+
+    /// 다음에 읽을 때까지 쉬는 시간.
+    fn rest(&self) -> Duration {
+        if self.values.signal_light.wanted { SIGNAL_TICK } else { TICK }
     }
 
     /// 화면에 알릴 값이 바뀌었으면 참. 첫 번째는 늘 알린다.
@@ -283,6 +290,18 @@ mod tests {
         assert!(!values.settings.metric);
         assert!(values.settings.share_data && values.settings.obd_paired && values.always_on_monitor);
         assert_eq!(values.compute.as_ref().unwrap().state, ComputeState::Loading);
+    }
+
+    #[test]
+    fn only_the_signal_guide_needs_every_camera_frame() {
+        let folder = Folder::new("rest");
+        let mut sweep = Sweep::new(folder.paths(), || NOW);
+        sweep.run();
+        assert_eq!(sweep.rest(), TICK);
+        folder.write("SignalAssistMode", "1");
+        let mut sweep = Sweep::new(folder.paths(), || NOW);
+        sweep.run();
+        assert_eq!(sweep.rest(), SIGNAL_TICK);
     }
 
     /// 한 바퀴를 시작한 뒤에 쓰인 파일도 방금 쓰인 것이다.
