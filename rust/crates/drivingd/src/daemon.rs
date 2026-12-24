@@ -449,13 +449,8 @@ pub fn run(
                     height: layout.height,
                     rpy,
                 });
-                let live_route_id = if mode.is_noo_v8() {
-                    openpilot_mapsd::output::route_live(
-                        Path::new(openpilot_mapsd::output::PATH),
-                        (inference_started * 1e9) as u64,
-                    )
-                    .filter(|&(_, live)| live)
-                    .map_or(0, |(id, _)| id)
+                let live_route_id = if mode.is_noo_v8() && turn.route.map {
+                    turn.route.id
                 } else {
                     0
                 };

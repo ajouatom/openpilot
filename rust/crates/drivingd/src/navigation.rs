@@ -34,6 +34,13 @@ struct Instruction<'a> {
     age: f64,
 }
 
+fn arrival_modifier(data: nav_instruction::Reader<'_>) -> Result<Option<&str>, Error> {
+    if data.get_maneuver_distance() == 0. && data.get_maneuver_type()?.to_str() == Ok("turn") {
+        return Ok(data.get_maneuver_modifier()?.to_str().ok());
+    }
+    Ok(None)
+}
+
 fn read_instruction(slot: &mut Option<SubMaster>) -> Result<Option<Instruction<'_>>, Error> {
     let subscriber = match slot {
         Some(subscriber) => subscriber,
@@ -75,6 +82,7 @@ pub struct NavigationInput {
     demand_at: f64,
     params: Option<Params>,
     mode: i64,
+    v8: bool,
     tracker: NavigationInputTracker,
     /// The map's route when the tracker last ran (carrot: navRoute's id),
     /// and whether the model's map showed it.
@@ -110,6 +118,18 @@ impl NavigationInput {
     pub fn mode(&self) -> i64 {
         self.mode
     }
+
+    fn update_mode(&mut self, v8: bool, refresh: bool) {
+        // Switching off v8 must immediately restore N16's command setting.
+        let switched = v8 != self.v8;
+        if switched {
+            self.tracker.reset();
+            self.v8 = v8;
+        }
+        if switched || refresh {
+            self.mode = if v8 { 1 } else { self.read_mode() };
+        }
+    }
 }
 
 impl NavigationInput {
@@ -124,19 +144,19 @@ impl NavigationInput {
         speed: f64,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
     ) -> Result<[f32; NAVIGATION_LEN], Error> {
+        self.map = false;
         if !wanted {
             self.subscriber = None;
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
         let now = crate::clock::monotonic();
-        if now - self.demand_at >= 1. {
+        let refresh = now - self.demand_at >= 1.;
+        if refresh {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
-            self.mode = if v8 { 1 } else { self.read_mode() };
-        } else if v8 {
-            self.mode = 1;
         }
+        self.update_mode(v8, refresh);
         if self.mode == 2 {
             self.subscriber = None;
             self.tracker.reset();
@@ -147,7 +167,20 @@ impl NavigationInput {
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
-        let Some(Instruction { data, now, age }) = read_instruction(&mut self.subscriber)? else {
+        let instruction = read_instruction(&mut self.subscriber)?;
+        // Use one map snapshot for the command, local readout and Jetson.
+        // A live map can still be sent when there is no turn instruction.
+        let map = route_live(
+            Path::new(MAP_PATH),
+            (crate::clock::monotonic() * 1e9) as u64,
+        );
+        let (route, live) = map.map_or((None, false), |(id, live)| (Some(id), live));
+        self.map = live;
+        if route != self.route {
+            self.tracker.reset();
+            self.route = route;
+        }
+        let Some(Instruction { data, now, age }) = instruction else {
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         };
@@ -160,15 +193,6 @@ impl NavigationInput {
                 maneuver.get_modifier()?.to_str().unwrap_or("").to_owned(),
             ));
         }
-        // carrot map_client: a replaced route never inherits a held 0 m turn,
-        // and wide turns hold 0 m longer while the model has a fresh map.
-        let map = route_live(Path::new(MAP_PATH), (now * 1e9) as u64);
-        let (route, map_valid) = map.map_or((None, false), |(id, live)| (Some(id), live));
-        self.map = map_valid;
-        if route != self.route {
-            self.tracker.reset();
-            self.route = route;
-        }
         let maneuvers: Vec<Maneuver> = owned
             .iter()
             .map(|(distance, kind, modifier)| Maneuver {
@@ -177,9 +201,14 @@ impl NavigationInput {
                 modifier,
             })
             .collect();
-        Ok(self
-            .tracker
-            .update(&maneuvers, speed.max(0.) * age, now, speed, map_valid))
+        Ok(self.tracker.update_with_arrival(
+            &maneuvers,
+            arrival_modifier(data)?,
+            speed.max(0.) * age,
+            now,
+            speed,
+            self.map,
+        ))
     }
 }
 
@@ -300,7 +329,40 @@ mod tests {
             })?
             .expect("newly received turn");
             assert_eq!(turn.data.get_maneuver_distance(), distance);
+            assert_eq!(
+                super::arrival_modifier(turn.data)?,
+                (distance == 0.).then_some("left")
+            );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn leaving_v8_restores_the_selected_mode_before_the_next_periodic_read() {
+        let root = tempfile::tempdir().unwrap();
+        let params = super::Params::open(root.path(), "d").unwrap();
+        params.put(super::COMMAND_PARAM, b"0").unwrap();
+        let mut input = super::NavigationInput {
+            params: Some(params),
+            ..Default::default()
+        };
+        input.update_mode(true, false);
+        assert_eq!(input.mode(), 1);
+        input.update_mode(false, false);
+        assert_eq!(input.mode(), 0);
+    }
+
+    #[test]
+    fn a_live_map_can_have_no_turn_and_is_not_reused_when_disabled() -> Result<(), Error> {
+        let mut input = super::NavigationInput {
+            route: Some(42),
+            map: true,
+            ..Default::default()
+        };
+        let route = input.route(&[0.; NAVIGATION_LEN]);
+        assert!(route.map && route.id == 42 && route.active().is_none());
+        let command = input.update(false, false, 5., || unreachable!())?;
+        assert!(!input.route(&command).map);
         Ok(())
     }
 

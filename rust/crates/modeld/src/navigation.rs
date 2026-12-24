@@ -211,6 +211,20 @@ impl NavigationInputTracker {
         speed: f64,
         nav_map_valid: bool,
     ) -> [f32; NAVIGATION_LEN] {
+        self.update_with_arrival(maneuvers, None, traveled, now, speed, nav_map_valid)
+    }
+
+    /// Carrot may count the first maneuver past zero using odometry while
+    /// the instruction itself still reports this turn at 0 m.
+    pub fn update_with_arrival(
+        &mut self,
+        maneuvers: &[Maneuver<'_>],
+        arrival_modifier: Option<&str>,
+        traveled: f64,
+        now: f64,
+        speed: f64,
+        nav_map_valid: bool,
+    ) -> [f32; NAVIGATION_LEN] {
         let mut navigation = [0.; NAVIGATION_LEN];
         let speed = if speed.is_finite() { speed.max(0.) } else { 0. };
         let traveled = if traveled.is_finite() {
@@ -238,9 +252,15 @@ impl NavigationInputTracker {
         let primary = maneuvers.first();
         let raw = primary.map_or(f64::NAN, |m| f64::from(m.distance));
         let limit = f64::from(MAX_NAVIGATION_DISTANCE_M) + traveled;
+        let signed_arrival = raw.is_finite()
+            && raw < 0.
+            && primary.is_some_and(|m| m.kind == "turn" && Some(m.modifier) == arrival_modifier);
         let Some(cmd) = primary
             .and_then(|m| valhalla_type(m.kind, m.modifier))
-            .filter(|&cmd| cmd > 6 && (0. ..=limit).contains(&raw))
+            .filter(|&cmd| {
+                (cmd > 6 && (0. ..=limit).contains(&raw))
+                    || (signed_arrival && CITY_TURN_COMMANDS.contains(&cmd))
+            })
         else {
             self.reset();
             return fallback();
@@ -250,12 +270,16 @@ impl NavigationInputTracker {
             self.clear_zero();
         }
         let rem = raw - traveled;
-        if raw > 0. && rem >= 0. {
+        // Even if the car crossed zero since receipt, a positive distance
+        // confirms the approach for subsequent 0 m reports.
+        if raw > 0. {
             if raw <= ZERO_DIST_APPROACH_MAX_M {
                 (self.pos_cmd, self.pos_dist, self.pos_time) = (Some(cmd), Some(raw), now);
             } else {
                 self.pos_cmd = None;
             }
+        }
+        if raw > 0. && rem >= 0. {
             if raw > 2. {
                 self.clear_zero();
             }
@@ -270,15 +294,12 @@ impl NavigationInputTracker {
                 return upcoming;
             }
         }
-        // Only keep 0 m when the same maneuver genuinely counted down from a
-        // positive distance; a fresh 0 m crossing (0 < raw < traveled) proves
-        // the approach by itself.
-        let fresh_crossing = 0. < raw && raw <= ZERO_DIST_APPROACH_MAX_M;
+        // Only keep 0 m after a positive countdown for this maneuver.
         let approached_before = self.pos_cmd == Some(cmd)
             && self.pos_dist.is_some_and(|d| d <= ZERO_DIST_APPROACH_MAX_M)
             && (self.zero_cmd == Some(cmd)
                 || (0. ..=ZERO_DIST_APPROACH_MAX_AGE_S).contains(&(now - self.pos_time)));
-        if !(fresh_crossing || approached_before) {
+        if !approached_before {
             self.clear_zero();
             return fallback();
         }
@@ -292,8 +313,14 @@ impl NavigationInputTracker {
             self.zero_moving_s += dt;
             self.zero_traveled_m += speed * dt;
         }
+        if signed_arrival {
+            // A packet gap can skip metres. Never lose that distance, even
+            // if a subsequent report steps back towards zero.
+            self.zero_traveled_m = self.zero_traveled_m.max(traveled - raw);
+        }
         // A high-speed straight pass-through never keeps emitting a 0 m city turn.
         if CITY_TURN_COMMANDS.contains(&cmd) && speed > CITY_TURN_ZERO_MAX_SPEED_MS {
+            self.reset();
             return fallback();
         }
         // Tight inner-corner city right turns finish within 20 m; wide left
@@ -311,6 +338,9 @@ impl NavigationInputTracker {
             navigation[cmd] = 1.;
             navigation[NAVIGATION_LEN - 1] = 0.;
             return navigation;
+        }
+        if signed_arrival {
+            self.reset();
         }
         fallback()
     }
@@ -402,6 +432,56 @@ mod tests {
     }
 
     const ZERO: [f32; NAVIGATION_LEN] = [0.; NAVIGATION_LEN];
+
+    #[test]
+    fn signed_city_arrivals_keep_the_current_turn_within_the_existing_limits() {
+        for (side, cmd, next, next_cmd, mapped, limit) in [
+            ("left", 15, "right", 10, true, 35.),
+            ("left", 15, "right", 10, false, 20.),
+            ("right", 10, "left", 15, true, 20.),
+        ] {
+            let mut tracker = NavigationInputTracker::default();
+            let mut report = |t, distance| {
+                tracker.update_with_arrival(
+                    &[turn(side, distance), turn(next, 80.)],
+                    Some(side),
+                    0.1,
+                    t,
+                    8.,
+                    mapped,
+                )
+            };
+            assert_eq!(report(1., -0.1)[next_cmd], 1.); // no approach yet
+            assert_eq!(report(1.05, 0.3)[cmd], 1.);
+            let crossing = report(1.1, -0.07);
+            assert_eq!((crossing[cmd], crossing[46]), (1., 0.));
+            assert_eq!(report(2.1, -15.26)[cmd], 1.);
+            assert_eq!(report(3.1, -limit)[next_cmd], 1.);
+            assert_eq!(report(3.15, -0.2)[next_cmd], 1.);
+        }
+    }
+
+    #[test]
+    fn a_negative_distance_cannot_start_or_revive_a_turn() {
+        for (modifier, speed, now) in [
+            (None, 8., 1.05),
+            (Some("right"), 8., 1.05),
+            (Some("left"), 18., 1.05),
+            (Some("left"), 8., 3.),
+        ] {
+            let mut tracker = NavigationInputTracker::default();
+            tracker.update(&[turn("left", 0.3)], 0., 1., 8., true);
+            let passed = [turn("left", -0.1)];
+            assert_eq!(
+                tracker.update_with_arrival(&passed, modifier, 0., now, speed, true),
+                ZERO
+            );
+            assert_eq!(
+                tracker.update_with_arrival(&passed, Some("left"), 0., now + 0.05, 8., true),
+                ZERO
+            );
+        }
+    }
 
     #[test]
     fn the_tracker_keeps_a_fresh_zero_arrival_and_blocks_a_stuck_zero() {
