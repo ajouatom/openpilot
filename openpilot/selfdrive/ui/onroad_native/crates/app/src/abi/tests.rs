@@ -105,7 +105,7 @@ impl Drop for Handle {
 #[test]
 fn the_whole_thread_draws_and_rests_in_turn() {
     let _prefix = Prefix::new();
-    for follow in [0, 2] {
+    for follow in [0, 1] {
         let handle = Handle::create(follow);
         assert_eq!(handle.frames(), 0, "부르기 전에 그렸다");
         for _ in 0..3 {

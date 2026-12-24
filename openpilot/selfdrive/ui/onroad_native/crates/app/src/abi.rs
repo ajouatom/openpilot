@@ -93,8 +93,8 @@ unsafe fn options(config: &Config) -> Result<Options, Failure> {
             _ => return Err(Failure::Argument),
         },
         follow: match config.follow {
-            0 | 1 => Follow::Camera,
-            2 => Follow::Model,
+            0 | 2 => Follow::Model,
+            1 => Follow::Camera,
             _ => return Err(Failure::Argument),
         },
         assets: Path::new(OsStr::from_bytes(folder.to_bytes())).to_owned(),

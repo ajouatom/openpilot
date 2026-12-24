@@ -27,7 +27,7 @@ python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/car
 | 환경 변수 | 뜻 |
 |---|---|
 | `CARROT_UI_RENDERER=legacy\|native` | 설정보다 먼저 봄 |
-| `CARROT_UI_FOLLOW=camera\|model` | 한 장을 그릴 때. `camera`(기본값)는 카메라 장면이 오면 바로 그리고 선을 차가 움직인 만큼 옮김, `model`은 주행 모델을 기다렸다가 그림 |
+| `CARROT_UI_FOLLOW=camera\|model` | 한 장을 그릴 때. `model`(기본값)은 주행 모델이 끝나면 모델이 본 장면에 그림, `camera`는 카메라 장면이 오면 바로 그리고 선을 차가 움직인 만큼 옮김. 화면이 빨라지지만 GPU 를 먼저 써서 주행 모델이 조금 늦어짐 |
 
 ## 한 프레임
 ```text
