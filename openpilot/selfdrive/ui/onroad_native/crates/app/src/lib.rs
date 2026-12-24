@@ -4,6 +4,7 @@
 
 mod abi;
 mod app;
+mod brightness;
 mod engine;
 mod feed;
 mod output;

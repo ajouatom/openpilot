@@ -52,6 +52,7 @@ pub struct RoadEdge {
 impl RoadEdge {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let t = road_edge::get(ui.device);
+        let under_alpha = ui.ambient.under(t.under_alpha);
         for (side, outward) in [-1.0, 1.0].into_iter().enumerate() {
             let line = &scene.road.edges[side];
             if line.len() < 2 {
@@ -59,7 +60,7 @@ impl RoadEdge {
             }
             let goal = confidence(scene.road.edge_stds[side], t);
             let strength = self.sides[side].follow(ui.time, goal, t.settle);
-            draw_edge(scene, line, outward, strength, t, p);
+            draw_edge(scene, line, outward, [strength, under_alpha], t, p);
         }
     }
 }
@@ -68,7 +69,7 @@ fn draw_edge(
     scene: &RoadScene<'_>,
     line: &[Point3],
     outward: f32,
-    strength: f32,
+    [strength, under_alpha]: [f32; 2],
     t: &Tokens,
     p: &mut Painter<'_>,
 ) {
@@ -84,7 +85,7 @@ fn draw_edge(
         |[from, to]: [f32; 2]| fade.split(&joined(points().map(|p| [shifted(p, from), shifted(p, to)])));
 
     draw_haze(&fade.split(&joined(haze)), &fade, strength, t, p);
-    for (sides, color, alpha) in [(UNDER, t.under, t.under_alpha), (CORE, t.color, t.core_alpha)] {
+    for (sides, color, alpha) in [(UNDER, t.under, under_alpha), (CORE, t.color, t.core_alpha)] {
         p.ribbon(Ribbon::new(&between(sides)), |at| color.alpha(alpha * strength * fade.at(at.point.y)));
     }
     let rim = fade.split(&joined(points().map(|p| [shifted(p, RIM); 2])));

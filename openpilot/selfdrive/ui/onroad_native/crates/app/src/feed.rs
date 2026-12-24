@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use components::Eye;
 use ingest::files::{FilePaths, FileReader};
-use ingest::{Bus, Camera, CameraFrame, CameraStream, Service, SnapshotBuilder};
+use ingest::{Brightness, Bus, Camera, CameraFrame, CameraStream, Service, SnapshotBuilder};
 use model::{Device, ImpactFeedback, UiSnapshot};
 use platform::clock;
 
@@ -65,8 +65,8 @@ impl Feed {
         self.files.reply(feedback);
     }
 
-    pub fn set_sky(&mut self, sky: f32) {
-        self.builder.inputs_mut().sky = Some(sky);
+    pub fn set_brightness(&mut self, brightness: Brightness) {
+        self.builder.inputs_mut().brightness = Some(brightness);
     }
 
     /// 화면에 깔 장면을 찍은 시각. 도로 위 선을 여기에 맞춘다.
@@ -142,35 +142,5 @@ impl Eyes {
             (Some(Eye::Road), Some(frame)) => Video::New(CameraStream::Road, frame),
             (Some(Eye::Wide), Some(frame)) => Video::New(CameraStream::WideRoad, frame),
         }
-    }
-}
-
-/// 영상 위쪽의 평균 밝기 0 ~ 1. 위쪽 글자 뒤가 얼마나 하얀지 알려 준다.
-pub fn sky_brightness(luma: &[u8], width: usize, height: usize, stride: usize) -> Option<f32> {
-    const COLUMNS: usize = 24;
-    const ROWS: usize = 8;
-    let mut total = 0;
-    for row in 0..ROWS {
-        // 위쪽 1/4 에서 고르게 고른다.
-        let y = height * (row * 2 + 1) / (ROWS * 8);
-        for column in 0..COLUMNS {
-            let x = width * (column * 2 + 1) / (COLUMNS * 2);
-            total += u32::from(*luma.get(y * stride + x)?);
-        }
-    }
-    Some(total as f32 / (COLUMNS * ROWS * 255) as f32)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_top_of_the_picture_counts() {
-        let (width, height, stride) = (64, 40, 80);
-        let mut luma = vec![0; stride * height];
-        luma[..stride * height / 4].fill(255);
-        assert_eq!(sky_brightness(&luma, width, height, stride), Some(1.0));
-        assert_eq!(sky_brightness(&luma[..stride], width, height, stride), None);
     }
 }

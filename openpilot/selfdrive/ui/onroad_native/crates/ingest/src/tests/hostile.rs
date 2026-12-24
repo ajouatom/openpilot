@@ -5,7 +5,7 @@ use capnp::primitive_list;
 use capnp::serialize::write_message_to_words;
 
 use super::{Bench, encode};
-use crate::Service;
+use crate::{Brightness, Service};
 use crate::log_capnp::{event, radar_state, x_y_z_t_data};
 
 const BROKEN: [f32; 5] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN];
@@ -171,7 +171,7 @@ fn unusual_layouts_read_the_same_line() {
 fn only_finite_numbers_reach_the_screen() {
     let mut bench = Bench::driving();
     let inputs = bench.builder.inputs_mut();
-    inputs.sky = Some(0.5);
+    inputs.brightness = Some(Brightness { sky: 0.5, ground: 0.5 });
     inputs.files.settings.show_radar_info = 1;
     let mut dice = Dice(1);
     let mut lines = 0;

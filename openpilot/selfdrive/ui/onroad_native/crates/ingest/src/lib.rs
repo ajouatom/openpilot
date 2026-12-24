@@ -25,7 +25,7 @@ pub use camera::{Camera, CameraFrame, CameraStream};
 #[cfg(feature = "native")]
 pub use clock::now;
 pub use decode::DecodeError;
-pub use inputs::{FileValues, Inputs, SignalLight};
+pub use inputs::{Brightness, FileValues, Inputs, SignalLight};
 pub use service::Service;
 #[cfg(feature = "native")]
 pub use signals::block_stop_signals;

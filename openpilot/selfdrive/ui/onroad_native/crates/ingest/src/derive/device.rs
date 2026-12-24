@@ -4,6 +4,7 @@ use model::{
 
 use super::Frame;
 use super::alert::set_text;
+use crate::inputs::Brightness;
 use crate::link::seconds_between;
 use crate::service::Service as S;
 
@@ -46,11 +47,11 @@ fn vehicle(frame: &Frame) -> Vehicle {
     }
 }
 
-/// `ui_state.py` `_update_state` 의 `light_sensor`. 하늘 밝기는 카메라 화면에서 재어 온다.
+/// `ui_state.py` `_update_state` 의 `light_sensor`. 하늘과 바닥의 밝기는 카메라 화면에서 재어 온다.
 fn light(frame: &Frame) -> Option<Light> {
-    let (sky, exposure) = (frame.inputs.sky?, frame.msg.exposure.percent?);
+    let (Brightness { sky, ground }, exposure) = (frame.inputs.brightness?, frame.msg.exposure.percent?);
     let known = frame.link.healthy(S::WideRoadCameraState);
-    known.then_some(Light { sky, exposure })
+    known.then_some(Light { sky, ground, exposure })
 }
 
 /// `vision_status.py` `vision_display_state`

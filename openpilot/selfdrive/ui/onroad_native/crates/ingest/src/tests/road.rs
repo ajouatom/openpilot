@@ -1,7 +1,7 @@
-use model::{Blindspot, RoadSensor, Sides};
+use model::{Blindspot, Light, RoadSensor, Sides};
 
 use super::Bench;
-use crate::Service;
+use crate::{Brightness, Service};
 use crate::car_capnp::radar_data::radar_point::RadarSource;
 use crate::log_capnp::frame_data::ImageSensor;
 use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2, x_y_z_t_data};
@@ -297,7 +297,7 @@ fn light_and_sensor_come_from_the_cameras() {
     });
     let snapshot = bench.next();
     assert_eq!((snapshot.vehicle.road_sensor, snapshot.light), (RoadSensor::Os04c10, None));
-    bench.builder.inputs_mut().sky = Some(0.4);
-    assert_eq!(bench.next().light.unwrap().exposure, 35.0);
+    bench.builder.inputs_mut().brightness = Some(Brightness { sky: 0.4, ground: 0.3 });
+    assert_eq!(bench.next().light, Some(Light { sky: 0.4, ground: 0.3, exposure: 35.0 }));
     assert_eq!(bench.after(600_000_000).light, None);
 }

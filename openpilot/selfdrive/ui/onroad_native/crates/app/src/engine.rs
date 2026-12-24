@@ -14,13 +14,14 @@ use scene::{Fonts, Point, Scene};
 
 use crate::Failure;
 use crate::app::{Follow, Options};
-use crate::feed::{self, Eyes, Feed, sky_brightness};
+use crate::brightness;
+use crate::feed::{self, Eyes, Feed};
 use crate::output::Output;
 use crate::session::{Desk, Event, Wanted};
 use crate::stats::Stats;
 
-/// 하늘 밝기는 천천히 바뀐다. 카메라 장면 이만큼마다 한 번 잰다.
-const SKY_EVERY: u32 = 10;
+/// 밖의 밝기는 천천히 바뀐다. 카메라 장면 이만큼마다 한 번 잰다.
+const BRIGHTNESS_EVERY: u32 = 10;
 
 /// 쉬는 동안 메시지를 받는 간격. 그릴 때와 같이 20 Hz 다.
 const REST_TICK: Duration = Duration::from_millis(50);
@@ -194,10 +195,8 @@ impl<'a> Display<'a> {
             &self.library.fonts,
             &mut self.scene,
         );
-        let sky = frame.as_ref().filter(|frame| frame.frame_id % SKY_EVERY == 0).and_then(|frame| {
-            // SAFETY: 방금 받은 장면이고 바로 읽는다. 겹쳐 쓰이더라도 밝기만 조금 틀린다.
-            sky_brightness(unsafe { frame.pixels() }, frame.width, frame.height, frame.stride)
-        });
+        let due = frame.as_ref().filter(|frame| frame.frame_id % BRIGHTNESS_EVERY == 0);
+        let brightness = due.and_then(|frame| brightness::measure(frame, &self.scene));
         if let (Some(eye), Some(frame)) = (shown, &frame) {
             let before = self.last.replace((eye, frame.frame_id));
             if let Some((_, id)) = before.filter(|(last, _)| *last == eye) {
@@ -213,8 +212,8 @@ impl<'a> Display<'a> {
         if let Some(taken_ns) = taken_ns.filter(|_| visible) {
             self.stats.shown(Duration::from_nanos(clock::monotonic_ns().saturating_sub(taken_ns)));
         }
-        if let Some(sky) = sky {
-            feed.set_sky(sky);
+        if let Some(brightness) = brightness {
+            feed.set_brightness(brightness);
         }
         if let Some(feedback) = self.screen.presented(feed.time()).filter(|_| visible) {
             feed.reply(feedback);

@@ -8,12 +8,19 @@ pub struct Inputs {
     pub device: Device,
     /// 화면을 녹화하는 중. 녹화하는 쪽이 알려 준다
     pub recording: bool,
-    /// 도로 카메라 영상 위쪽의 평균 밝기 0 ~ 1. 카메라를 그리는 쪽이 재어 준다
-    pub sky: Option<f32>,
+    /// 카메라를 그리는 쪽이 재어 준다
+    pub brightness: Option<Brightness>,
     /// 화면에 깔 카메라 장면을 찍은 시각(ns). 모델이 본 것보다 새 장면이면 도로 위 선을 그만큼 옮긴다.
     /// 없으면 모델이 준 자리에 그대로 둔다
     pub shown_ns: Option<u64>,
     pub files: FileValues,
+}
+
+/// 화면에 보이는 카메라 영상의 평균 밝기 0 ~ 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Brightness {
+    pub sky: f32,
+    pub ground: f32,
 }
 
 /// 설정과, 다른 프로그램이 파일로 남기는 상태.

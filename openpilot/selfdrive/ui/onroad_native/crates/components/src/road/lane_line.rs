@@ -8,7 +8,7 @@ use super::band::{Fade, Rows, band, heights};
 use crate::state::DriveState;
 use crate::tokens::lane_line::{self, Tokens};
 use crate::tokens::path;
-use crate::{Ui, dashes, far_end};
+use crate::{Ambient, Ui, dashes, far_end};
 
 /// 중간 진하기를 지키는 자리
 const MIDDLE: f32 = 0.68;
@@ -91,6 +91,7 @@ struct Stripe<'a> {
     projection: &'a RoadProjection,
     line: Line,
     max_distance: f32,
+    ambient: Ambient,
     t: &'a Tokens,
 }
 
@@ -117,7 +118,7 @@ impl Stripe<'_> {
 
     fn draw_dashes(&self, p: &mut Painter<'_>) {
         let (t, lane) = (self.t, &self.lane);
-        let under = (lane.half * t.under_scale, t.under.alpha(t.under_alpha));
+        let under = (lane.half * t.under_scale, t.under.alpha(self.ambient.under(t.under_alpha)));
         for dash in dashes(&self.line, self.max_distance, t.dash_offset, t.dash, t.gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
                 let rows = apart(&band(self.projection, &dash, [-half, half], 0.0));
@@ -131,7 +132,7 @@ impl Stripe<'_> {
         let core = self.band([-half, half]);
         let span = heights(&core);
         let under = half * t.under_scale;
-        let under_alpha = if self.lane.ego { t.under_alpha } else { t.under_alpha_side };
+        let under_alpha = self.ambient.under(if self.lane.ego { t.under_alpha } else { t.under_alpha_side });
         self.paint(&self.band([-under, under]), span, t.under, under_alpha, p);
         self.paint(&core, span, color, strength, p);
         if self.lane.marking.double {
@@ -160,7 +161,8 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
             continue;
         }
         let max_distance = far_end(&line).max(10.0).min(farthest);
-        let stripe = Stripe { lane, projection: &scene.projection, line, max_distance, t };
+        let stripe =
+            Stripe { lane, projection: &scene.projection, line, max_distance, ambient: ui.ambient, t };
         if lane.ego && scene.lane_mode {
             stripe.draw_lock(lock, p);
         }

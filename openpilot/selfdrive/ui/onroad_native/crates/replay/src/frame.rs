@@ -332,8 +332,8 @@ fn read_vision(raw: &Value) -> Option<Vision> {
 }
 
 fn read_light(raw: &Value) -> Option<Light> {
-    raw.is_object()
-        .then(|| Light { sky: single_or(&raw["sky"], 0.0), exposure: single_or(&raw["exposure"], 0.0) })
+    let value = |name| single_or(&raw[name], 0.0);
+    raw.is_object().then(|| Light { sky: value("sky"), ground: value("ground"), exposure: value("exposure") })
 }
 
 fn read_settings(raw: &Value, trip: &Trip) -> Settings {

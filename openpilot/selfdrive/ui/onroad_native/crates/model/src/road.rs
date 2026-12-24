@@ -86,8 +86,10 @@ pub struct Vehicle {
 /// 밖의 밝기.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Light {
-    /// 도로 카메라 영상 위쪽의 평균 밝기 0 ~ 1
+    /// 화면에 보이는 카메라 영상 위쪽의 평균 밝기 0 ~ 1
     pub sky: f32,
+    /// 화면에 보이는 도로 바닥의 평균 밝기 0 ~ 1
+    pub ground: f32,
     /// 광각 카메라 노출값 0 ~ 100
     pub exposure: f32,
 }
