@@ -2,6 +2,7 @@ use super::{
     queue::{Batch, Queue},
     target::{DEFAULT_ORIGIN, Target},
     transport::Client,
+    webhook,
 };
 use crate::{dashcam::Dashcam, jobs::JobStore};
 use carrot_platform::{
@@ -28,13 +29,10 @@ impl UploadConfig {
         let token = env("CARROT_WEB_UPLOAD_TOKEN");
         let managed = env("CARROT_WEB_UPLOAD_URL")
             .or_else(|| token.as_ref().map(|_| DEFAULT_ORIGIN.to_owned()));
-        let webhook = env("CARROT_DISCORD_WEBHOOK_URL")
-            .or_else(|| env("DISCORD_WEBHOOK_URL"))
-            .filter(|url| crate::camera::ReportTarget::discord(url).is_some());
         Self {
             managed,
             token,
-            webhook,
+            webhook: webhook::device(),
             local: false,
         }
     }
@@ -107,10 +105,18 @@ fn metadata(params: &Params) -> Value {
         .upload_identifiers()
         .map(|value| value.filter(|id| Client::valid_id(id)).unwrap_or_default());
     let device = if dongle.is_empty() { &serial } else { &dongle };
+    // The parameter also holds a timestamp, an offset and quotes.
+    let date = text("GitCommitDate");
+    let date: Vec<_> = date
+        .trim_matches(['\'', '"'])
+        .split_whitespace()
+        .skip_while(|part| !part.contains('-'))
+        .take(2)
+        .collect();
     json!({
         "deviceId":device,
         "carName":car,"dongleId":dongle,"serial":serial,
-        "branch":text("GitBranch"),"commit":text("GitCommit"),"commitDate":text("GitCommitDate")
+        "branch":text("GitBranch"),"commit":text("GitCommit"),"commitDate":date.join(" ")
     })
 }
 
@@ -323,6 +329,13 @@ mod tests {
         let meta = metadata(&params);
         assert_eq!(meta["deviceId"], "REGISTERED01");
         assert_eq!(meta["dongleId"], meta["deviceId"]);
+        assert_eq!(meta["commitDate"], "");
+        fs::write(
+            dir.join("GitCommitDate"),
+            "'1767225600 2026-01-01 09:00:00 +0900'",
+        )
+        .unwrap();
+        assert_eq!(metadata(&params)["commitDate"], "2026-01-01 09:00:00");
         fs::remove_dir_all(root).unwrap();
     }
 

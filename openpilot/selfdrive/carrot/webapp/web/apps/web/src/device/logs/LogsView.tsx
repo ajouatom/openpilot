@@ -11,6 +11,7 @@ import { createRecordingCatalog } from './recordings/catalog';
 import { Recordings } from './recordings/Recordings';
 import { SegmentPlayer } from './replay/SegmentPlayer';
 import { TripDialog } from './trip/TripDialog';
+import { TransferDialog } from './upload/TransferDialog';
 import { TransferHistory } from './upload/TransferHistory';
 import { UploadDialog } from './upload/UploadDialog';
 import { uploadLabels } from './upload/labels';
@@ -158,18 +159,21 @@ function DashcamList(props: {
       <Show when={catalog.playback.item()}>{item =>
         <SegmentPlayer item={item()} playlist={catalog.playback} convert={catalog.canConvert} locale={props.locale}
           source={props.source} t={props.t} player={player} message={toast.message()} posters={frames.thumbnail}
-          covered={!!(catalog.upload() || catalog.download())}
+          covered={!!(catalog.upload() || catalog.sent() || catalog.download())}
           upload={catalog.canUpload ? source => catalog.openUpload(source) : undefined}
           download={catalog.canDownload ? source => catalog.openDownload(source) : undefined} />
       }</Show>
       <Show keyed when={catalog.upload()}>{({ source, label, done }) =>
         <UploadDialog selection={source} label={label} locale={props.locale} close={catalog.closeUpload}
-          accepted={(count, target, all) => {
+          accepted={id => {
             catalog.closeUpload();
             done?.();
-            toast.show(uploadLabels[props.locale].started(count, target, all));
+            catalog.openSent(id);
             void props.inbox.refresh();
           }} />
+      }</Show>
+      <Show keyed when={catalog.sent()}>{id =>
+        <TransferDialog id={id} inbox={props.inbox} locale={props.locale} close={catalog.closeSent} />
       }</Show>
       <Show keyed when={catalog.download()}>{({ source, done, single }) =>
         <DownloadDialog selection={source} single={!!single} convert={catalog.canConvert} locale={props.locale}

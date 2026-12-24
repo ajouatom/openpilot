@@ -28,6 +28,7 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
   const canConvert = supportsFeature(features, 'dashcam_video');
   const [download, setDownload] = createSignal<Transfer<SegmentSelection>>();
   const [upload, setUpload] = createSignal<Transfer<UploadSource>>();
+  const [sent, setSent] = createSignal<string>();
   const canUpload = (['preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'] as const)
     .every(feature => supportsFeature(features, feature));
   const [trip, setTrip] = createSignal<DashcamRoute>();
@@ -76,6 +77,8 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
   return {
     canDownload, download, openDownload: (transfer: Transfer<SegmentSelection>) => { setDownload(transfer); }, closeDownload: () => setDownload(undefined),
     canUpload, upload, openUpload: (transfer: Transfer<UploadSource>) => { setUpload(transfer); }, closeUpload: () => setUpload(undefined),
+    /** The transfer that was just started, by its job. */
+    sent, openSent: (id: string) => { setSent(id); }, closeSent: () => setSent(undefined),
     trip, openTrip: setTrip, closeTrip: () => setTrip(undefined),
     canPlay, canConvert, playback, supported, wide, order, setOrder, refresh, segmentsOf,
     routes: routes.items, routeTotal: routes.total, loadingRoutes: routes.loading, routeError: routes.failed,

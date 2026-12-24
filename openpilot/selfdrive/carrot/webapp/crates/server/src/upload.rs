@@ -3,11 +3,15 @@
 #[cfg(unix)]
 mod queue;
 #[cfg(unix)]
+mod report;
+#[cfg(unix)]
 mod service;
 #[cfg(unix)]
 mod target;
 #[cfg(unix)]
 mod transport;
+#[cfg(unix)]
+mod webhook;
 #[cfg(unix)]
 pub use service::UploadConfig;
 #[cfg(unix)]

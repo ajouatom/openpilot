@@ -2,8 +2,10 @@
 //! Only the job ledger survives a restart.
 //! The receiver keeps a file only when it is whole, so a PUT is repeated, never resumed.
 use super::{
+    report::Report,
     service::{UploadConfig, describe},
     transport::{Client, Error},
+    webhook,
 };
 use crate::jobs::{JobError, JobStore, Submission};
 use carrot_platform::dashcam::UploadSegment;
@@ -16,6 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
+    process::Command,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -45,6 +48,7 @@ struct Progress {
     confirmed: Vec<bool>,
     completed: Option<bool>,
     notified: Option<bool>,
+    share_text: Option<String>,
     retry_key: Option<String>,
 }
 
@@ -222,6 +226,7 @@ impl Queue {
             failed,
             completed: progress.completed,
             notified: progress.notified,
+            share_text: progress.share_text.clone(),
             target: attempt.batch.origin.clone(),
             include_all: attempt.batch.include_all,
             segments: attempt.batch.segments.iter().map(|s| describe(s)).collect(),
@@ -424,14 +429,23 @@ impl Attempt {
             let payload = json!({"ok":failed==0,"uploaded":succeeded,"total":total,"target":"web",
                 "deviceId":batch.meta["deviceId"],"meta":batch.meta,"results":results});
             let completed = link.send(false, |client| client.complete(&payload));
-            self.progress
-                .lock()
-                .map_err(|_| JobError::Unavailable)?
-                .completed = Some(completed);
+            let report = {
+                let mut progress = self.progress.lock().map_err(|_| JobError::Unavailable)?;
+                let names = batch.segments.iter().map(|item| item.segment.clone());
+                let report = Report {
+                    address: batch.address.clone(),
+                    meta: batch.meta.clone(),
+                    time: local_time(),
+                    results: names.zip(progress.confirmed.iter().copied()).collect(),
+                };
+                progress.completed = Some(completed);
+                progress.share_text = Some(report.text(usize::MAX));
+                report
+            };
             if active()
                 && let Some(url) = batch.config.webhook()
             {
-                let notified = notify(url, succeeded, total);
+                let notified = webhook::send(url, &report);
                 self.progress
                     .lock()
                     .map_err(|_| JobError::Unavailable)?
@@ -469,20 +483,15 @@ impl Attempt {
     }
 }
 
-// Optional host-configured notification. No paths, device identifiers or session data.
-fn notify(url: &str, succeeded: u32, total: u32) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(12)))
-        .build()
-        .into();
-    let body = json!({"username":"Carrot Dashcam","content":format!("{succeeded}/{total} uploaded"),"allowed_mentions":{"parse":[]},"flags":4});
-    agent
-        .post(url)
-        .header("Content-Type", "application/json")
-        .send(body.to_string().as_bytes())
-        .is_ok_and(|res| res.status().is_success())
+/// As the device's own clock shows it. Rust has no time zones of its own.
+fn local_time() -> String {
+    Command::new("/usr/bin/date")
+        .arg("+%Y-%m-%d %H:%M:%S")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

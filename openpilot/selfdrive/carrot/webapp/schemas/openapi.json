@@ -13692,6 +13692,13 @@
             },
             "description": "What the job sends, in transfer order."
           },
+          "share_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The result as people paste it into the support channel, once the transfer ended."
+          },
           "target": {
             "type": "string"
           },

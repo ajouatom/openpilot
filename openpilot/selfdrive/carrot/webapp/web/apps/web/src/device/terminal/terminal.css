@@ -34,6 +34,11 @@
     overflow-wrap: break-word;
   }
 
+  /* One finger scrolls the history, which only the terminal knows. */
+  .system-terminal-shell[data-terminal] .terminal-screen {
+    touch-action: pinch-zoom;
+  }
+
   .terminal-host {
     width: 100%;
     height: 100%;

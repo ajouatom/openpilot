@@ -7,14 +7,14 @@ import { downloadLabels } from '../download/labels';
 import { fileSize } from '../file-size';
 import { labels } from '../labels';
 import { uploadLabels } from './labels';
-import { host, previewUpload, startUpload, type UploadPlan, type UploadSource } from './session';
+import { previewUpload, startUpload, type UploadPlan, type UploadSource } from './session';
 import { SegmentFiles } from './SegmentFiles';
 import './upload.css';
 
 export function UploadDialog(props: {
   locale: Locale; selection: UploadSource; label?: string; close: () => void;
-  /** The device accepted the job. Its progress belongs to the transfer history. */
-  accepted: (count: number, target: string, all: boolean) => void;
+  /** The device accepted the job and goes on without this page. */
+  accepted: (id: string) => void;
 }) {
   const t = () => uploadLabels[props.locale];
   const logs = () => labels[props.locale];
@@ -56,8 +56,8 @@ export function UploadDialog(props: {
     if (!current?.files || reading() || locked()) return;
     setSending(true);
     try {
-      await startUpload(current);
-      if (!disposed) props.accepted(current.segments.length, host(current.target), current.selection.include_all);
+      const { job_id } = await startUpload(current);
+      if (!disposed) props.accepted(job_id);
     } catch (reason) {
       if (disposed) return;
       setPlan(undefined);

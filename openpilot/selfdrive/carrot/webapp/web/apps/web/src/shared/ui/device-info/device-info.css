@@ -1,7 +1,7 @@
 @layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
 
 @layer cw.patterns {
-  /* Three columns share the available width. */
+  /* A list while the commit and its date do not fit beside the other values, then three columns. */
   .system-status-bar {
     container-type: inline-size;
     display: flex;
@@ -52,7 +52,7 @@
     flex: 1 1 auto;
     min-width: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(max-content, 1fr) repeat(2, minmax(0, 1fr));
     gap: 0;
     margin: 0;
   }
@@ -167,12 +167,13 @@
     min-width: 0;
   }
 
-  @container (width > 18rem) {
+  @container (width > 28rem) {
     .system-status-cell {
       grid-row: span 2;
       grid-template-rows: subgrid;
-      align-items: end;
     }
+
+    .system-status-label { align-self: end; }
   }
 
   .system-status-label {
@@ -215,23 +216,13 @@
     }
   }
 
-  /* A commit and its date need the most room, a localized uptime the least. */
-  @container (max-width: 27rem) {
-    .system-status-strip {
-      grid-template-columns: minmax(0, 11fr) minmax(0, 10fr) minmax(0, 9fr);
-    }
-
-    .system-status-cell + .system-status-cell { padding-inline-start: var(--cw-space-2); }
-    .system-status-cell:not(:last-child) { padding-inline-end: var(--cw-space-1); }
-  }
-
-  @container (max-width: 18rem) {
+  @container (width <= 28rem) {
     .system-status-strip {
       grid-template-columns: minmax(0, 1fr);
     }
 
     .system-status-strip .system-status-cell {
-      grid-template-columns: minmax(0, 1fr) fit-content(68%);
+      grid-template-columns: auto minmax(0, 1fr);
       align-items: baseline;
       gap: var(--cw-space-2);
       padding: var(--cw-space-1) 0;
@@ -244,7 +235,11 @@
 
     .system-status-value { text-align: end; }
 
-    .system-status-label { font-size: var(--cw-text-size-2xs); }
+    .system-status-label {
+      font-size: var(--cw-text-size-2xs);
+      white-space: nowrap;
+    }
+
     .system-status-value { font-size: var(--cw-text-size-xs); }
   }
 }

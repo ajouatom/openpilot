@@ -55,7 +55,7 @@ async function terminalTrial(page, base) {
   // Never forward a socket to a device, even if the page requests an unexpected URL.
   await page.routeWebSocket('**/*', socket => {
     assert.equal(socket.url(), api.replace('http:', 'ws:') + 'stream');
-    const session = { send: frame => socket.send(JSON.stringify(frame)), input: [], events: new EventEmitter(), ended: false };
+    const session = { send: frame => socket.send(JSON.stringify(frame)), print: text => socket.send(Buffer.from(text)), input: [], events: new EventEmitter(), ended: false };
     const index = sessions.push(session);
     socket.onClose(() => session.events.emit('close'));
     socket.onMessage(async message => {
@@ -138,6 +138,31 @@ export async function checkTerminal(parent, base, theme, locale) {
     const input = page.locator('.terminal-screen .xterm-helper-textarea');
     assert.equal(await input.getAttribute('aria-label'), t.input);
     await inspect('connected');
+    if (width === 320) {
+      // A finger moves the history without focusing the terminal, so no keyboard opens.
+      const lines = page.locator('.terminal-screen .xterm-rows');
+      sessions[0].print(Array.from({ length: 200 }, (_, i) => 'line-' + i + '.').join('\r\n'));
+      await lines.filter({ hasText: 'line-199.' }).waitFor();
+      const box = await page.locator('.terminal-screen').boundingBox();
+      const touch = await page.context().newCDPSession(page);
+      const swipe = async (from, to) => {
+        const at = y => [{ x: box.x + box.width / 2, y: box.y + box.height * y }];
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(from) });
+        for (let i = 1; i <= 8; i++) {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(from + (to - from) * i / 8) });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await swipe(0.1, 0.9);
+      await lines.filter({ hasNotText: 'line-199.' }).waitFor();
+      assert.ok(!await input.evaluate(el => el === document.activeElement), 'scrolling opened the keyboard');
+      await inspect('scrolled');
+      for (let i = 0; i < 40 && !(await lines.innerText()).includes('line-199.'); i++) await swipe(0.9, 0.1);
+      await lines.filter({ hasText: 'line-199.' }).waitFor();
+      assert.equal(sessions[0].input.length, 0, 'scrolling the history typed something');
+      sessions[0].print('\x1bccarrot-1\r\n');
+      await connected(1);
+    }
     const c = commandLabels[lang];
     // Support holds the session actions that the bar leaves out.
     const words = ownerLabels[lang];

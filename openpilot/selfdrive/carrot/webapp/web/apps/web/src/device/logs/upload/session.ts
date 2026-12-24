@@ -56,6 +56,7 @@ export async function readUpload(job_id: string, signal: AbortSignal) {
     || (data.bytes_per_second != null && !count(data.bytes_per_second))
     || (data.completed !== undefined && typeof data.completed !== 'boolean')
     || (data.notified !== undefined && typeof data.notified !== 'boolean')
+    || (data.share_text != null && !text(data.share_text))
     || !Array.isArray(data.failed) || !data.failed.every(text)) throw new HttpError('invalid');
   return data;
 }
