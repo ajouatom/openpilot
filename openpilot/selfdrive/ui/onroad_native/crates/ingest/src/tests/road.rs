@@ -1,10 +1,10 @@
 use model::{Blindspot, Light, RoadSensor, Sides};
 
 use super::Bench;
-use crate::{Brightness, Service};
 use crate::car_capnp::radar_data::radar_point::RadarSource;
 use crate::log_capnp::frame_data::ImageSensor;
 use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2, x_y_z_t_data};
+use crate::{Brightness, Service};
 
 const X: [f32; 4] = [0.0, 10.0, 20.0, 60.0];
 

@@ -5,8 +5,8 @@ use capnp::primitive_list;
 use capnp::serialize::write_message_to_words;
 
 use super::{Bench, encode};
-use crate::{Brightness, Service};
 use crate::log_capnp::{event, radar_state, x_y_z_t_data};
+use crate::{Brightness, Service};
 
 const BROKEN: [f32; 5] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN];
 
