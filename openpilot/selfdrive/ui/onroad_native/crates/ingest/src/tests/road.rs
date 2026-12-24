@@ -92,22 +92,25 @@ fn lines_follow_the_scene_on_the_screen() {
 #[test]
 fn parallax_scene_moves_lines_sideways_only() {
     let mut bench = Bench::driving();
-    let scene = |mut m: model_data_v2::Builder, head: &str| {
-        m.set_parallax_head(head);
+    let scene = |m: model_data_v2::Builder, x: &[f32]| {
         let mut scene = m.init_parallax_scene();
-        scene.set_x(&[5.0, 10.0, 20.0, 30.0, 40.0][..]).unwrap();
+        scene.set_x(x).unwrap();
         scene.set_lane_lines_y(&[7.0; 20][..]).unwrap();
         scene.set_road_edges_y(&[9.0; 10][..]).unwrap();
         scene.set_lane_line_probs(&[1.0, 0.5, 0.5, 1.0][..]).unwrap();
         scene.set_road_edge_stds(&[0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.2, 0.2, 0.2, 0.2][..]).unwrap();
     };
-    model(&mut bench, |m| scene(m, "V4.1.0"));
+    model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0, 40.0]));
     let road = &bench.next().road;
     let y: Vec<f32> = road.lanes[1].iter().map(|point| point.y).collect();
     assert_eq!(y, [1.0, 7.0, 7.0, 1.0]);
     assert_eq!((road.edges[0][1].y, road.lane_probs[0], road.edge_stds), (9.0, 1.0, [0.1, 0.2]));
-    model(&mut bench, |m| scene(m, "V9"));
-    assert_eq!(bench.next().road.lanes[1][1].y, 1.0);
+    model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0]));
+    assert_eq!(bench.next().road.lanes[1][1].y, 1.0, "덜 온 값은 쓰지 않는다");
+    model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0, 40.0]));
+    assert_eq!(bench.next().road.lanes[1][1].y, 7.0);
+    model(&mut bench, |_| {});
+    assert_eq!(bench.next().road.lanes[1][1].y, 1.0, "앞서 온 값이 남으면 안 된다");
 }
 
 #[test]

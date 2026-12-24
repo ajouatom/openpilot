@@ -6,9 +6,6 @@ use super::motion::Step;
 use crate::decode::{LeadCar, ParallaxScene, TrackPoint, finite};
 use crate::service::Service as S;
 
-/// 차선을 따로 그려 주는 패럴랙스 모델. `onroad/model_renderer.py`의 목록과 같다.
-const PARALLAX_HEADS: [&str; 6] = ["V4.0.7", "V4.1.0", "V4.1.1", "V4.1.2", "V4.2.0", "V4.2.1"];
-
 /// 화면용 레이더 점을 쓰는 표시 단계.
 const DISPLAY_POINTS_LEVEL: i32 = 3;
 const DISPLAY_MAX_AGE: f64 = 0.2;
@@ -37,9 +34,7 @@ pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
     out.edges.clone_from(&msg.model.edges);
     out.lane_probs = core::array::from_fn(|i| msg.model.lane_probs.get(i).copied().unwrap_or(0.0));
     out.edge_stds = core::array::from_fn(|i| msg.model.edge_stds.get(i).copied().unwrap_or(1.0));
-    if PARALLAX_HEADS.contains(&msg.model.parallax_head.as_str()) {
-        apply_scene(out, &msg.model.scene);
-    }
+    apply_scene(out, &msg.model.scene);
     let step = msg.model.motion.zip(frame.inputs.shown_ns);
     if let Some(step) = step.and_then(|(motion, shown_ns)| Step::until(&motion, shown_ns)) {
         lines(out).for_each(|line| step.apply(line));
@@ -51,6 +46,9 @@ fn lines(road: &mut Road) -> impl Iterator<Item = &mut Line> {
 }
 
 /// `parallax_scene.py` `apply_scene`. 앞뒤 자리와 높이는 두고 좌우만 바꾼다.
+///
+/// 기존 화면은 모델 버전 목록도 보지만, 그 목록은 버전이 오를 때마다 늘어 따로 적으면 조용히 어긋난다.
+/// 차선을 주지 않는 모델은 이 값을 비워 보내므로 값이 다 있는지만 본다.
 fn apply_scene(out: &mut Road, scene: &ParallaxScene) {
     let complete = scene.x.is_full()
         && scene.y.is_full()

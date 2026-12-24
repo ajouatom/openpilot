@@ -1,4 +1,4 @@
-use arrayvec::{ArrayString, ArrayVec};
+use arrayvec::ArrayVec;
 use capnp::{Result, primitive_list, raw, struct_list};
 use model::{Line, Point3, Sides};
 
@@ -41,7 +41,6 @@ pub(crate) struct Model {
     pub steer_override: Option<f32>,
     /// 그쪽으로 차선을 바꾸려고 준비하는 중. 이미 옮기기 시작했으면 거짓이다
     pub preparing_lane_change: Sides<bool>,
-    pub parallax_head: ArrayString<16>,
     pub scene: ParallaxScene,
 }
 
@@ -61,13 +60,7 @@ impl Model {
         let soon = meta.get_disengage_predictions()?;
         self.brake_disengage = highest(soon.get_brake_disengage_probs()?);
         self.steer_override = highest(soon.get_steer_override_probs()?);
-        self.parallax_head.clear();
-        // 아는 이름은 모두 열여섯 글자 안이다. 넘치면 모르는 이름으로 남는다.
-        let _ = self.parallax_head.try_push_str(m.get_parallax_head()?.to_str().unwrap_or_default());
-        if !self.parallax_head.is_empty() {
-            self.scene.read(m.get_parallax_scene()?)?;
-        }
-        Ok(())
+        self.scene.read(m.get_parallax_scene()?)
     }
 }
 

@@ -93,7 +93,6 @@ fn road(bench: &mut Bench, dice: &mut Dice) {
         let mut soon = m.reborrow().init_meta().init_disengage_predictions();
         dice.fill(soon.reborrow().init_brake_disengage_probs(5));
         dice.fill(soon.init_steer_override_probs(5));
-        m.set_parallax_head("V4.1.0");
         let mut scene = m.init_parallax_scene();
         dice.fill(scene.reborrow().init_x(5));
         dice.fill(scene.reborrow().init_lane_lines_y(20));
