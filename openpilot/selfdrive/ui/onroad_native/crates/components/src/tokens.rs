@@ -1007,23 +1007,23 @@ pub mod lane_guide {
     }
 
     pub const C3: Tokens = Tokens {
-        arrow: 0.74,
-        border: 4.0,
+        arrow: 0.78,
+        border: 3.0,
         bottom: 14.0,
         cell: Rgba::hex(0x050504),
         cell_alpha: 0.62,
         closed: Rgba::hex(0x6F6A62),
-        gap: 10.0,
-        gap_tight: 6.0,
-        height: 148.0,
-        max_cell: 124.0,
+        gap: 6.0,
+        gap_tight: 4.0,
+        height: 74.0,
+        max_cell: 66.0,
         max_width: 780.0,
         open: Rgba::hex(0xF7F5F2),
         outline: Rgba::hex(0x050504),
         outline_alpha: 0.8,
         pick: Rgba::hex(0xF7F5F2),
         pick_ink: Rgba::hex(0x121110),
-        radius: 18.0,
+        radius: 10.0,
     };
 }
 
@@ -1149,14 +1149,14 @@ pub mod lane_mode {
 
     pub const C3: Tokens = Tokens {
         bottom: 44.0,
-        gap: 22.0,
+        gap: 16.0,
         glow_alpha: 0.5,
         glow_x: 250.0,
         glow_y: 80.0,
         off: Rgba::hex(0xE6E2DA),
         off_alpha: 0.7,
         on: Rgba::hex(0xF7F5F2),
-        size: 60.0,
+        size: 46.0,
     };
 }
 
@@ -1244,7 +1244,7 @@ pub mod lead_box {
         danger_time: 3.0,
         digit_interval: 0.2,
         digit_jump: 3.0,
-        digit_max: 76.0,
+        digit_max: 64.0,
         floor: 905.0,
         grip: 46.0,
         lift: 1.22,
@@ -1291,7 +1291,7 @@ pub mod lead_box {
         danger_time: 3.0,
         digit_interval: 0.2,
         digit_jump: 3.0,
-        digit_max: 38.0,
+        digit_max: 34.0,
         floor: 184.0,
         grip: 14.0,
         lift: 1.04,
@@ -1335,15 +1335,13 @@ pub mod lead_box {
     pub mod c3 {
         /// 숫자 양옆으로 비우는 폭
         pub const DIGIT_GAP: f32 = 36.0;
-        pub const DIGIT_MIN: f32 = 56.0;
+        pub const DIGIT_MIN: f32 = 48.0;
         /// 박스 반폭 대비 숫자 크기
-        pub const DIGIT_SCALE: f32 = 0.62;
+        pub const DIGIT_SCALE: f32 = 0.54;
         /// 처음 잡을 때 여유가 이보다 작으면 숫자를 선 아래에 둔다
         pub const DROP_IN: f32 = 60.0;
         /// 선 안에 있던 숫자는 여유가 이보다 작아질 때만 내린다
         pub const DROP_OUT: f32 = 34.0;
-        /// 차로 안내가 있을 때 바닥에서 띄우는 폭
-        pub const FLOOR_OVER_LANES: f32 = 236.0;
         pub const MAX_X: f32 = 1750.0;
         pub const MAX_Y: f32 = 940.0;
         pub const UNDER_GROW: f32 = 5.0;
@@ -2580,7 +2578,7 @@ pub mod turn_guide {
         caution: Rgba::hex(0xF5C84C),
         color: Rgba::hex(0xF7F5F2),
         distance_size: 108.0,
-        glyph: 92.0,
+        glyph: 132.0,
         max_width: 620.0,
         sub: Rgba::hex(0xE6E2DA),
     };
@@ -2590,7 +2588,7 @@ pub mod turn_guide {
         caution: Rgba::hex(0xF5C84C),
         color: Rgba::hex(0xF7F5F2),
         distance_size: 44.0,
-        glyph: 44.0,
+        glyph: 50.0,
         max_width: 170.0,
         sub: Rgba::hex(0xE6E2DA),
     };
@@ -2611,8 +2609,8 @@ pub mod turn_guide {
         /// 왼쪽 표지판까지
         pub const GAP: f32 = 32.0;
         /// 그림이 차지하는 폭
-        pub const GLYPH_GAP: f32 = 136.0;
-        pub const GLYPH_LIFT: f32 = 184.0;
+        pub const GLYPH_GAP: f32 = 156.0;
+        pub const GLYPH_LIFT: f32 = 190.0;
         pub const MIN_WIDTH: f32 = 300.0;
         pub const ROAD_LIFT: f32 = 68.0;
         pub const ROAD_SIZE: f32 = 76.0;

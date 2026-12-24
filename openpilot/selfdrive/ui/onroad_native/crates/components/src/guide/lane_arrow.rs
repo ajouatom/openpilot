@@ -15,9 +15,9 @@ const RIGHTWARD: i32 = HALF_RIGHT | RIGHT;
 const UTURN_AND_LEFT: i32 = UTURN | LEFT;
 
 /// 촉 둘레를 살짝 둥글리는 선
-const TIP_EDGE: f32 = 3.0;
+const TIP_EDGE: f32 = 2.0;
 /// 줄기와 촉 사이가 벌어져 보이지 않게 겹치는 길이
-const OVERLAP: f32 = 2.0;
+const OVERLAP: f32 = 1.0;
 
 struct Shape {
     stem: &'static [Point],
@@ -92,8 +92,8 @@ pub(super) fn draw(p: &mut Painter<'_>, code: i32, center: Point, height: f32, c
     let unit = height / 2.0;
     if !is_known(code) {
         // 방향을 모르는 차로는 짧은 가로줄로 남긴다.
-        let dash = Rect::new(center.x - unit * 0.3, center.y - 5.0, unit * 0.6, 10.0);
-        p.fill_rounded(dash, 5.0, color);
+        let dash = Rect::new(center.x - unit * 0.3, center.y - unit * 0.1, unit * 0.6, unit * 0.2);
+        p.fill_rounded(dash, unit * 0.1, color);
         return;
     }
     p.icon(center, color, None, |icon| {

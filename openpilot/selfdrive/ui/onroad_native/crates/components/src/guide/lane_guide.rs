@@ -11,7 +11,7 @@ use crate::{Stay, Ui};
 /// 안내가 고른 차로를 뜻하는 비트
 const PICKED: i32 = 0x80;
 /// 칸이 이보다 넓을 때만 사이를 넉넉히 띄운다
-const WIDE_STEP: f32 = 90.0;
+const WIDE_STEP: f32 = 50.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {

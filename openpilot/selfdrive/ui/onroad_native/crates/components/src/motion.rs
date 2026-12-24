@@ -134,8 +134,12 @@ impl<T: PartialEq> Change<T> {
             self.value = value;
         }
         self.last = Some(time);
-        let Some(since) = self.since.filter(|_| !ui.calm) else { return 0.0 };
-        (1.0 - (time - since) as f32 / motion::CHANGE).clamp(0.0, 1.0).powf(1.5)
+        self.age(ui).map_or(0.0, |age| (1.0 - age / motion::CHANGE).clamp(0.0, 1.0).powf(1.5))
+    }
+
+    /// 마지막으로 바뀐 뒤 지난 시간(초).
+    pub fn age(&self, ui: &Ui<'_>) -> Option<f32> {
+        self.since.filter(|_| !ui.calm).map(|since| (ui.time - since) as f32)
     }
 }
 

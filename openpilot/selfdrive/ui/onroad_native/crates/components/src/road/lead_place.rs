@@ -90,12 +90,11 @@ impl TextEnds {
 /// 글자와 표지판을 피해 앉힌 자리.
 fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPlace {
     if ui.is_c3() {
-        let over_lanes = scene.layout.dock.count > 0;
-        let floor = if over_lanes { scene.view.h - c3::FLOOR_OVER_LANES } else { t.floor };
+        // 아래쪽 안내는 박스 위에 그려진다. 안내가 떴다고 박스를 차에서 떼어 올리지 않는다.
         // 위쪽 글자는 화면 좌표라 도로 좌표로 되돌린다.
         let center = ui.height() / 2.0;
         let ceiling = (scene.layout.top_text.end - center) / super::zoom(ui.device) + center;
-        return fit_between(raw, floor, ceiling, t);
+        return fit_between(raw, t.floor, ceiling, t);
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;
     fit_beside(raw, left, scene.view.w - c4::RIGHT_INSET, t)

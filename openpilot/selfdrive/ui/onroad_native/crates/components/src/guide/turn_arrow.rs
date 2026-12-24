@@ -30,15 +30,23 @@ const fn at(x: f32, y: f32) -> Point {
 }
 
 const TURN: Arrow = Arrow {
-    line: Line::Bent(&[at(0.0, 0.44), at(0.0, -0.02), at(0.18, -0.02)]),
-    tip: at(0.46, -0.02),
+    line: Line::Bent(&[at(-0.28, 0.46), at(-0.28, 0.04), at(-0.245, -0.045), at(-0.16, -0.08), at(0.08, -0.08)]),
+    tip: at(0.42, -0.08),
     toward: at(1.0, 0.0),
-    head: (0.28, 0.24),
+    head: (0.4, 0.3),
 };
-const LANE: Arrow =
-    Arrow { line: Line::Bent(&[at(-0.24, 0.44), at(-0.24, 0.12), at(-0.1, -0.02), at(0.16, -0.02)]), ..TURN };
+/// 옆으로 비켜 그대로 나아간다. 꺾는 회전과 한눈에 갈리게 촉이 위를 본다
+const LANE: Arrow = Arrow {
+    line: Line::Bent(&[at(-0.24, 0.46), at(-0.24, 0.24), at(0.1, 0.0), at(0.1, -0.18)]),
+    tip: at(0.1, -0.5),
+    toward: at(0.0, -1.0),
+    head: (0.38, 0.29),
+};
 const UTURN: Arrow =
-    Arrow { line: Line::Uturn, tip: at(-0.24, 0.44), toward: at(0.0, 1.0), head: (0.26, 0.22) };
+    Arrow { line: Line::Uturn, tip: at(-0.22, 0.46), toward: at(0.0, 1.0), head: (0.34, 0.27) };
+
+/// 그림 크기 대비 줄기 굵기. 멀리서도 방향이 먼저 읽히게 도로 표지만큼 굵다
+const STEM: f32 = 0.2;
 
 /// 회전 번호의 화살표와 좌우(-1 이면 뒤집는다).
 fn arrow(turn: i32) -> Option<(&'static Arrow, f32)> {
@@ -93,7 +101,7 @@ pub(super) fn draw(
 }
 
 fn trace(icon: &mut IconBuilder<'_>, arrow: &Arrow, side: f32, size: f32) {
-    icon.stroke((size * 0.14).max(3.5), Cap::Round, |path| match arrow.line {
+    icon.stroke(size * STEM, Cap::Butt, |path| match arrow.line {
         Line::Bent(points) => {
             for (i, point) in points.iter().enumerate() {
                 let (x, y) = (point.x * side * size, point.y * size);
@@ -101,9 +109,9 @@ fn trace(icon: &mut IconBuilder<'_>, arrow: &Arrow, side: f32, size: f32) {
             }
         }
         Line::Uturn => {
-            path.move_to(0.24 * size, 0.44 * size);
-            path.arc(0.0, -0.06 * size, 0.24 * size, 0.0, -PI);
-            path.line_to(-0.24 * size, 0.2 * size);
+            path.move_to(0.3 * size, 0.46 * size);
+            path.arc(0.04 * size, -0.12 * size, 0.26 * size, 0.0, -PI);
+            path.line_to(-0.22 * size, 0.18 * size);
         }
     });
     let place = |at: Point| Point::new(at.x * side, at.y) * size;
