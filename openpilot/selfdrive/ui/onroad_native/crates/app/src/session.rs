@@ -1,7 +1,7 @@
 //! 파이썬 스레드와 그리는 스레드가 주고받는 것. 파이썬이 기다릴 때는 반드시 제한 시간을 둔다.
 
 use std::collections::VecDeque;
-use std::os::fd::RawFd;
+use std::os::fd::{OwnedFd, RawFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -47,6 +47,8 @@ struct Board {
     state: State,
     events: VecDeque<Event>,
     stats: Stats,
+    /// 아직 전하지 않은 녹화 요청. 안쪽이 `None`이면 끄라는 것이다
+    record: Option<Option<OwnedFd>>,
     /// 마지막으로 화면이 정말 나간 때. `Drawing`일 때만 뜻이 있다
     shown_at: Instant,
 }
@@ -75,6 +77,7 @@ impl Desk {
                 state: State::Loading,
                 events: VecDeque::with_capacity(MAX_EVENTS),
                 stats: Stats::default(),
+                record: None,
                 shown_at: Instant::now(),
             }),
             changed: Condvar::new(),
@@ -101,6 +104,11 @@ impl Desk {
         let resting = |board: &mut Board| board.wanted == Wanted::Rest;
         let waited = self.changed.wait_timeout_while(self.board(), timeout, resting);
         drop(waited.unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// 그사이 온 녹화 요청.
+    pub fn record(&self) -> Option<Option<OwnedFd>> {
+        self.board().record.take()
     }
 
     /// 화면을 쥐고 있지 않다.
@@ -214,6 +222,11 @@ impl Session {
     pub fn rest(&self, timeout: Duration) -> Result<(), Failure> {
         self.desk.change(|board| board.wanted = Wanted::Rest);
         self.desk.wait_for(State::Resting, timeout)
+    }
+
+    /// 다음 화면부터 녹화하거나 그만둔다. 기다리지 않는다.
+    pub fn record(&self, socket: Option<OwnedFd>) {
+        self.desk.board().record = Some(socket);
     }
 
     /// 그리는 스레드가 멈췄으면 [`Failure::Timeout`]으로 실패한 일을 준다.

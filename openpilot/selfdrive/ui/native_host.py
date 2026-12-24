@@ -19,6 +19,7 @@ from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui import native_display
+from openpilot.selfdrive.ui.native_recorder import Recorder
 from openpilot.selfdrive.ui.onroad_native.tools.input_hash import ABI, ROOT, WORKSPACE
 
 TICK = 0.05  # 밝기 필터가 20 Hz 를 가정한다
@@ -29,6 +30,7 @@ PRESENT = {'auto': 0, 'plane': 1, 'composite': 2}
 RASTER = {'auto': 0, 'gles': 1, 'cpu': 2}
 FOLLOW = {'auto': 0, 'camera': 1, 'model': 2}
 DEVICE = {'tici': 1, 'tizi': 1, 'mici': 2}
+RECORDING = ('start_recording', 'stop_recording', 'toggle_recording', 'is_recording')
 
 
 class EventKind(IntEnum):
@@ -61,6 +63,7 @@ SIGNATURES = {
   'start': ([ctypes.c_void_p, ctypes.c_int32], ctypes.c_int32),
   'wait_event': ([ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(Event)], ctypes.c_int32),
   'yield_display': ([ctypes.c_void_p, ctypes.c_uint32], ctypes.c_int32),
+  'record': ([ctypes.c_void_p, ctypes.c_int32], ctypes.c_int32),
   'stats': ([ctypes.c_void_p, ctypes.POINTER(Stats)], ctypes.c_int32),
   'stop': ([ctypes.c_void_p], None),
 }
@@ -104,8 +107,10 @@ class NativeHost:
     self._debug = None
     self._drawn = (0, 0.0)  # 지난번에 알린 장 수와 그린 시간의 합
     self._functions = _load(library)
+    device = DEVICE.get(HARDWARE.get_device_type(), 0)
+    self._recorder = Recorder(library, device, lambda fd: self._functions['record'](self._handle, fd))
 
-    config = Config(ctypes.sizeof(Config), DEVICE.get(HARDWARE.get_device_type(), 0),
+    config = Config(ctypes.sizeof(Config), device,
                     _option('CARROT_UI_PRESENT', PRESENT), _option('CARROT_UI_RASTER', RASTER),
                     _option('CARROT_UI_FOLLOW', FOLLOW), os.fsencode(ROOT / WORKSPACE / 'assets'), multilang.language.encode())
     result = self._functions['create'](ctypes.byref(config), ctypes.byref(self._handle))
@@ -187,29 +192,33 @@ class NativeHost:
     self._return_display()
 
   def _take_display(self, raylib) -> None:
+    recording = self._app.is_recording()
     self._app.stop_recording()
     native_display.pause_raylib(raylib)
-    # raylib 이 그리지 않는 동안 녹화하면 프레임 없는 파일만 남는다. C API 에 녹화가 생길 때까지 거절한다.
-    self._recording_refused = False
-    self._app.start_recording = self._refuse_recording
+    # 녹화 버튼과 Carrot Web 은 gui_app 의 이 함수들만 안다. 네이티브가 그리는 동안에는 네이티브 녹화로 바꿔 끼운다.
+    for name in RECORDING:
+      setattr(self._app, name, getattr(self._recorder, name))
     self._failures.drawing(True)
     result = self._functions['start'](self._handle, self._drm_fd)
     if result != 0:
       self._fail(f'start failed ({result})')
+    if recording:
+      self._recorder.start_recording()
 
   def _return_display(self) -> None:
     self._log_stats()
+    recording = self._recorder.is_recording()
+    self._recorder.stop_recording()
     result = self._functions['yield_display'](self._handle, YIELD_TIMEOUT_MS)
     if result != 0:
       self._fail(f'yield_display failed ({result})')
     self._failures.drawing(False)
-    del self._app.start_recording
+    for name in RECORDING:
+      delattr(self._app, name)
     native_display.resume_raylib()
-
-  def _refuse_recording(self) -> None:
-    if not self._recording_refused:
-      self._recording_refused = True
-      cloudlog.warning('onroad renderer: screen recording is not supported by the native renderer')
+    # 설정을 열어도 녹화는 새 파일로 이어진다.
+    if recording and self._state.started:
+      self._app.start_recording()
 
   def _handle_event(self, layout, kind: int, value: int) -> None:
     from openpilot.selfdrive.ui.widgets.carrot_web_dialog import CarrotWebDialog
@@ -240,10 +249,11 @@ class NativeHost:
       add_services(ui_state.sm, ['driverStateV2', 'driverMonitoringState'])
 
   def _publish_debug(self) -> None:
-    """기존 주행 화면이 내던 uiDebug. Carrot Web 은 이것으로 녹화 중인지 안다. 녹화는 거절하므로 늘 꺼짐이다."""
+    """기존 주행 화면이 내던 uiDebug. Carrot Web 은 이것으로 녹화 중인지 안다."""
     from openpilot.cereal import messaging
     self._debug = self._debug or messaging.PubMaster(['uiDebug'])
     message = messaging.new_message('uiDebug', valid=True)
+    message.uiDebug.recording = self._recorder.is_recording()
     if stats := self._read_stats():
       frames, total = stats.frames, stats.frames * stats.draw_ms_avg
       if frames > self._drawn[0]:

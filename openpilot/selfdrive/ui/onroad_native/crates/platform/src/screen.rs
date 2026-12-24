@@ -14,9 +14,9 @@ use std::os::fd::BorrowedFd;
 use std::rc::Rc;
 
 use crate::Error;
-use crate::camera::CameraBuffer;
-use crate::drm::{Card, CrtcState, Due, Framebuffer, Output, page_flip, vblank_count, wait_vblank};
-use crate::egl::{CameraTexture, Window};
+use crate::camera::{BufferKey, CameraBuffer};
+use crate::drm::{Card, CrtcState, Due, Framebuffer, Output, export, page_flip, vblank_count, wait_vblank};
+use crate::egl::{ImportedTexture, Window};
 use crate::gbm::{self, Buffer};
 use crate::panel::Mount;
 use pace::Pace;
@@ -71,7 +71,9 @@ pub struct Screen {
     due: Option<Due>,
     leaving: Option<Buffer>,
     pace: Pace,
-    camera: CameraTexture,
+    camera: ImportedTexture,
+    /// 화면에 나간 그림을 다시 읽는 텍스처. 녹화할 때만 있다
+    copied: Option<ImportedTexture>,
     window: Window,
     /// 쥐기 전의 화면. 쥐고 있을 때만 있다
     saved: Option<CrtcState>,
@@ -88,7 +90,7 @@ impl Screen {
         let output = Output::find(&card)?;
         let device = gbm::Device::new(card.fd())?;
         let window = Window::new(device, panel(&output), first)?;
-        let camera = window.camera_texture()?;
+        let camera = window.imported_texture()?;
         Ok(Self {
             planes: None,
             frames: Vec::with_capacity(MAX_FRAMES),
@@ -97,6 +99,7 @@ impl Screen {
             leaving: None,
             pace: Pace::new(output.mode.refresh),
             camera,
+            copied: None,
             window,
             saved: None,
             output,
@@ -135,11 +138,29 @@ impl Screen {
         self.camera.show(buffer)
     }
 
+    /// 지금 화면에 나가 있는 그림을 비추는 텍스처. 다음 [`Self::present`] 전에 읽기를 맡긴다. 화면에 거는 방법은 그대로다.
+    /// 메모리의 첫 줄이 패널 맨 위이고, 패널 색 보정까지 끝난 그림이다.
+    pub fn shown_texture(&mut self) -> Result<glow::Texture, Error> {
+        let shown = self.shown.ok_or_else(|| Error::new("아직 그림이 나가지 않았습니다"))?;
+        let copied = match &mut self.copied {
+            Some(copied) => copied,
+            None => self.copied.insert(self.window.imported_texture()?),
+        };
+        // 표면은 버퍼 몇 장을 끝까지 돌려쓰므로 번호가 곧 이름이다.
+        let key = BufferKey { stream: 0, session: 0, index: shown.handle as usize };
+        copied.show_ui(key, panel(&self.output), shown.stride, || export(&self.card, shown.handle))
+    }
+
+    /// [`Self::shown_texture`]를 다 썼다.
+    pub fn forget_shown_texture(&mut self) {
+        self.copied = None;
+    }
+
     /// 카메라 버퍼로 만들어 둔 것을 모두 버린다. 붙들고 있으면 camerad 가 끝나도 버퍼의 메모리가 돌아가지 않는다.
     /// 전에 준 [`Self::camera_texture`]는 더 쓸 수 없다.
     pub fn forget_camera(&mut self) -> Result<(), Error> {
         // 텍스처도 마지막 버퍼를 물고 있어 통째로 바꾼다.
-        self.camera = self.window.camera_texture()?;
+        self.camera = self.window.imported_texture()?;
         Ok(())
     }
 

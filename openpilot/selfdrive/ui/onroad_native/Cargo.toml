@@ -27,6 +27,7 @@ components = { path = "crates/components" }
 raster = { path = "crates/raster" }
 platform = { path = "crates/platform" }
 ingest = { path = "crates/ingest" }
+recorder = { path = "crates/recorder" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

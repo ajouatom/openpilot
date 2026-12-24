@@ -18,6 +18,7 @@ ingest = { workspace = true, features = ["native"] }
 model.workspace = true
 platform.workspace = true
 raster.workspace = true
+recorder.workspace = true
 scene.workspace = true
 
 [lints]

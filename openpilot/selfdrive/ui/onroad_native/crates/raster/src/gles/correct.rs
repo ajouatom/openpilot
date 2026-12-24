@@ -15,8 +15,28 @@ pub struct Correction {
 }
 
 impl Correction {
+    /// 보정한 색 `c`를 되돌리는 값. `pow(matrix * pow(c, exponent), 1 / 2.2)`로 바꾼다. 되돌릴 수 없으면 `None`
+    pub(super) fn inverse(&self) -> Option<Self> {
+        let m = &self.matrix;
+        let minor = |a: usize, b: usize, c: usize, d: usize| m[a] * m[d] - m[b] * m[c];
+        let cofactors = [
+            minor(4, 5, 7, 8),
+            minor(2, 1, 8, 7),
+            minor(1, 2, 4, 5),
+            minor(5, 3, 8, 6),
+            minor(0, 2, 6, 8),
+            minor(2, 0, 5, 3),
+            minor(3, 4, 6, 7),
+            minor(1, 0, 7, 6),
+            minor(0, 1, 3, 4),
+        ];
+        let scale = m[0] * cofactors[0] + m[1] * cofactors[3] + m[2] * cofactors[6];
+        let sound = scale.abs() > 1e-6 && self.exponent > 1e-6;
+        sound.then(|| Self { matrix: cofactors.map(|v| v / scale), exponent: 1.0 / self.exponent })
+    }
+
     /// 셰이더와 같은 식
-    fn apply(&self, color: [f32; 3]) -> [f32; 3] {
+    pub(super) fn apply(&self, color: [f32; 3]) -> [f32; 3] {
         let [r, g, b] = color.map(|c| c.powf(2.2));
         let m = &self.matrix;
         [0, 1, 2].map(|i| (m[i] * r + m[i + 3] * g + m[i + 6] * b).clamp(0.0, 1.0).powf(self.exponent))
@@ -170,6 +190,19 @@ mod tests {
     use super::*;
     use crate::cpu::Canvas;
     use crate::gles::Readback;
+
+    #[test]
+    fn a_correction_can_be_undone() {
+        let value = Correction { matrix: [0.9, 0.1, 0.02, 0.03, 0.8, 0.1, 0.01, -0.1, 1.0], exponent: 0.45 };
+        let undo = value.inverse().unwrap();
+        for color in [[0.2, 0.5, 0.7], [0.6, 0.6, 0.6], [0.7, 0.3, 0.4]] {
+            let c = value.apply(color).map(|v| v.powf(undo.exponent));
+            let m = &undo.matrix;
+            let back = [0, 1, 2].map(|i| (m[i] * c[0] + m[i + 3] * c[1] + m[i + 6] * c[2]).powf(1.0 / 2.2));
+            assert!(color.iter().zip(back).all(|(a, b)| (a - b).abs() < 1e-3), "{color:?} {back:?}");
+        }
+        assert_eq!(Correction { matrix: [0.0; 9], exponent: 1.0 }.inverse(), None);
+    }
 
     /// 기기에 따라 둘 가운데 하나를 쓴다. 어느 쪽이든 같은 색이 나와야 한다.
     #[test]

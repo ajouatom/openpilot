@@ -1,4 +1,4 @@
-use std::os::fd::RawFd;
+use std::os::fd::{OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -70,6 +70,11 @@ impl App {
         // 부르는 파이썬 스레드도 메시지를 구독하지만 읽는 것은 돌아간 뒤다.
         let _quiet = Undisturbed::new();
         self.session.wait_event(timeout)
+    }
+
+    /// 화면에 나간 그림을 `socket`으로도 넘긴다. `None`이면 그만둔다.
+    pub fn record(&mut self, socket: Option<OwnedFd>) {
+        self.session.record(socket);
     }
 
     pub fn stats(&self) -> (Stats, Option<Failure>) {

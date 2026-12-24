@@ -57,7 +57,12 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                     display.release()?;
                     holding = false;
                     released = Instant::now();
+                    if let Some(feed) = &mut feed {
+                        feed.set_recording(false);
+                    }
                 }
+                // 화면을 쥐고 있을 때만 녹화한다. 소켓이 닫혀 저쪽도 끝난다.
+                drop(desk.record());
                 desk.resting();
                 let Some(feed) = &mut feed else {
                     // 처음 화면을 쥐기 전에는 메시지도 열지 않는다.
@@ -239,6 +244,12 @@ impl<'a> Display<'a> {
             let now_ns = clock::monotonic_ns();
             self.stats.shown(Duration::from_nanos(now_ns.saturating_sub(frame.start_ns)));
         }
+        if let Some(socket) = desk.record() {
+            output.record(socket);
+        }
+        // 화면은 이미 나갔다. 여기서 쓰는 시간은 다음 장면을 기다리는 동안이다.
+        output.capture(visible);
+        feed.set_recording(output.recording());
         // 밝기는 천천히 바뀌므로 그림을 내보낸 뒤에 잰다.
         let due = frame.as_ref().filter(|frame| frame.frame_id % BRIGHTNESS_EVERY == 0);
         if let Some(brightness) = due.and_then(|frame| brightness::measure(frame, scene)) {

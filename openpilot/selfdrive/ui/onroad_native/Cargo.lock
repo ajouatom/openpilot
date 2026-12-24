@@ -17,6 +17,7 @@ dependencies = [
  "model",
  "platform",
  "raster",
+ "recorder",
  "scene",
 ]
 
@@ -359,6 +360,14 @@ dependencies = [
  "once_cell",
  "smallvec",
  "yoke",
+]
+
+[[package]]
+name = "recorder"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
 ]
 
 [[package]]

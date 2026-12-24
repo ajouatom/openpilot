@@ -2,6 +2,7 @@
 
 use std::ffi::CString;
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Instant;
@@ -102,6 +103,27 @@ impl Drop for Handle {
     }
 }
 
+/// 이어진 소켓 한 쌍
+fn sockets() -> (OwnedFd, OwnedFd) {
+    let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+    (near.into(), far.into())
+}
+
+#[test]
+fn a_recorder_without_a_chip_or_with_wrong_values_is_an_error() {
+    let (near, _far) = sockets();
+    let folder = CString::new("/nonexistent").unwrap();
+    let run = |fd, device, folder| {
+        // SAFETY: 소켓과 글자는 부르는 동안 살아 있다.
+        unsafe { carrot_onroad_recorder(fd, device, folder) }
+    };
+    let fd = near.as_raw_fd();
+    assert_eq!(run(-1, 1, folder.as_ptr()), Failure::Argument.code());
+    assert_eq!(run(fd, 3, folder.as_ptr()), Failure::Argument.code());
+    assert_eq!(run(fd, 1, ptr::null()), Failure::Argument.code());
+    assert_eq!(run(fd, 1, folder.as_ptr()), Failure::Recording.code());
+}
+
 #[test]
 fn the_whole_thread_draws_and_rests_in_turn() {
     let _prefix = Prefix::new();
@@ -112,6 +134,16 @@ fn the_whole_thread_draws_and_rests_in_turn() {
             handle.draw();
             handle.rest();
         }
+        let (near, far) = sockets();
+        // SAFETY: 아직 멈추지 않은 handle 이고 소켓은 부르는 동안 열려 있다.
+        let record = |fd| unsafe { carrot_onroad_record(handle.0, fd) };
+        assert_eq!(record(near.as_raw_fd()), 0);
+        drop(near);
+        // 메모리에 그릴 때는 녹화하지 않고 소켓을 닫는다. 저쪽은 그것을 보고 끝난다.
+        handle.draw();
+        let mut far = std::os::unix::net::UnixStream::from(far);
+        assert_eq!(std::io::Read::read(&mut far, &mut [0]).unwrap(), 0);
+        assert_eq!(record(-1), 0);
         handle.draw();
         assert!(handle.is_quiet());
     }
