@@ -22,7 +22,7 @@ from importlib.resources import as_file
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
-from openpilot.system.ui.lib import font_atlas
+from openpilot.system.ui.lib import font_atlas, raw_video
 from openpilot.system.ui.lib.display_calibration import display_calibration
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
@@ -352,6 +352,7 @@ class GuiApplication:
     self._record_dir = Path("/data/media/0/videos")
     self._record_max_sec = 60
     self._record_t0 = 0.0
+    self._record_first = None  # When the first picture of this file was drawn.
     self._record_every_n = 3
     self._record_frame_idx = 0
 
@@ -409,28 +410,22 @@ class GuiApplication:
     # 내부 튜닝(원하면 여기만 조절)
     record_quality = 23          # CRF
     record_bitrate = ""          # e.g. "2000k" (원하면 사용)
-    record_speed = 1             # 배속(출력 fps = 입력 fps * speed)
     preset = "ultrafast"
 
     fps = self._target_fps if self._target_fps > 0 else _DEFAULT_FPS
-    # Frames reach ffmpeg only every `_record_every_n` render frames, so the
-    # declared input rate must match that real capture rate; otherwise the
-    # encoded video plays back exactly `_record_every_n` times too fast.
-    capture_fps = fps / max(1, self._record_every_n)
-    output_fps = fps * record_speed
 
     ffmpeg_args = [
       "ffmpeg",
       "-v", "warning",
       "-nostats",
-      "-f", "rawvideo",
-      "-pix_fmt", "rgba",
-      "-s", f"{self._width}x{self._height}",
-      "-r", f"{capture_fps:g}",
+      # Every picture carries its own time. A slow screen or a busy encoder
+      # skips pictures, and at a fixed rate the rest would play too fast.
+      "-f", "matroska",
       "-i", "pipe:0",
       "-vf", "vflip,format=yuv420p",
-      "-r", str(output_fps),
+      "-vsync", "vfr",  # Never encode a picture again to fill a pause.
       "-c:v", "libx264",
+      "-g", "50",
       "-preset", preset,
       "-crf", str(record_quality),
     ]
@@ -446,6 +441,8 @@ class GuiApplication:
 
     self._ffmpeg_proc = subprocess.Popen(ffmpeg_args, stdin=subprocess.PIPE)
     self._ffmpeg_queue = queue.Queue(maxsize=8) # 60 -> 8, 메모리 사용량 줄이기 위해 버퍼 크기 감소
+    self._ffmpeg_queue.put_nowait(raw_video.header(self._width, self._height, fps))
+    self._record_first = None
     self._ffmpeg_stop_event = threading.Event()
     self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
     self._ffmpeg_thread.start()
@@ -969,7 +966,15 @@ class GuiApplication:
           if self._record_frame_idx % self._record_every_n == 0 and self._ffmpeg_queue is not None and not self._ffmpeg_queue.full():
             image = rl.load_image_from_texture(render_texture.texture)
             data_size = image.width * image.height * 4
-            data = bytes(rl.ffi.buffer(image.data, data_size))
+            pixels = rl.ffi.buffer(image.data, data_size)
+            if self._record_enabled:
+              now = time.monotonic()
+              if self._record_first is None:
+                self._record_first = now
+              stamp = raw_video.picture(round((now - self._record_first) * 1000), data_size)
+              data = b''.join((stamp, pixels))
+            else:
+              data = bytes(pixels)
             try:
               self._ffmpeg_queue.put_nowait(data)  # Async write via background thread
             except queue.Full:
