@@ -217,8 +217,6 @@ pub mod motion {
     pub const CHANGE: f32 = 0.9;
     /// 나타나는 첫 프레임의 진하기
     pub const FLOOR: f32 = 0.35;
-    /// 가운데에서 제자리로 날아가는 시간 (초)
-    pub const FLY: f32 = 0.3;
     /// 이보다 오래 끊기면 움직임 없이 끝 상태로 (초)
     pub const GAP: f32 = 0.6;
     /// 사라짐 (초)
@@ -227,12 +225,14 @@ pub mod motion {
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
-    /// 바뀐 값이 가운데에 머무는 시간 (초)
-    pub const REST: f32 = 0.25;
+    /// 커진 숫자가 제 크기로 가라앉는 시간 (초)
+    pub const SETTLE: f32 = 0.4;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
     /// 화면 한 번 갱신. 모든 시간은 이 값의 배수 (초)
     pub const STEP: f32 = 0.05;
+    /// 바뀐 숫자가 커지는 시간 (초)
+    pub const SWELL: f32 = 0.15;
 }
 
 pub mod outline {
@@ -1874,10 +1874,6 @@ pub mod set_speed {
     pub struct Tokens {
         /// 값이 바뀐 순간
         pub flash: Rgba,
-        /// 바뀐 값이 가운데에 뜰 때의 크기
-        pub fly_size: f32,
-        /// 가운데에 뜰 때의 기준선
-        pub fly_y: f32,
         /// 값이 바뀐 순간 번지는 빛
         pub glow_alpha: f32,
         /// 값이 없으면 --
@@ -1885,28 +1881,28 @@ pub mod set_speed {
         pub on: Rgba,
         pub override_: Rgba,
         pub size: f32,
+        /// 바뀐 순간 가장 커졌을 때의 배율
+        pub swell: f32,
     }
 
     pub const C3: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        fly_size: 240.0,
-        fly_y: 660.0,
         glow_alpha: 0.62,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 128.0,
+        swell: 1.4,
     };
 
     pub const C4: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        fly_size: 96.0,
-        fly_y: 146.0,
         glow_alpha: 0.62,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 50.0,
+        swell: 1.4,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
