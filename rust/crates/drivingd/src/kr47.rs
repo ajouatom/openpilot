@@ -1,6 +1,6 @@
 //! KR47 v1 input for a Jetlink graph declaring the kr_lateral_v1 trace.
 //! In mode 2 only, replace the ten reserved recognizer slots with causal
-//! context. A negative final slot distinguishes this from v0 and N16.
+//! context. Slot 46 is -1 for KR47 and 0 when a blocked turn is vetoed.
 //! Nothing in this module writes an actuator, lane-change desire or plan.
 use crate::{bus::Inputs, clock, noo, Error};
 use openpilot_cereal::log_capnp::event;
@@ -21,7 +21,46 @@ pub struct Kr47 {
     generation: String,
     last: Option<(u32, f64)>,
     history: History,
+    turn: TurnPermit,
     pending: bool,
+}
+
+// A pulse can remain in the 132-frame model queue after a cancellation
+// or steering override. Once interrupted, require a new turn request.
+#[derive(Default)]
+struct TurnPermit {
+    last: u8,
+    live: bool,
+}
+
+impl TurnPermit {
+    fn update(&mut self, v: &mut Vector, desire: u8, clear: bool) {
+        let side = match (v[17], v[18]) {
+            (1., 0.) => 1,
+            (0., 1.) => 2,
+            _ => 0,
+        };
+        let continuing = self.live && self.last == desire;
+        self.live =
+            (self.last == 0 || continuing) && clear && side != 0 && desire == side && v[45] == 1.;
+        self.last = desire;
+
+        // On a blocked turn frame the P9 reduction is already zero.
+        // Withhold KR47 opt-in so a recent pulse cannot apply the P10b
+        // refinement. Keep the route, desire queue and history intact.
+        if !self.live && v[30] == 1. && (v[17] > 0. || v[18] > 0.) {
+            v[46] = 0.;
+        }
+    }
+}
+
+fn turn_clear(direction: u8, left: bool, right: bool, signal: u8, signal_lane: bool) -> bool {
+    let unopposed = match direction {
+        1 => !right,
+        2 => !left,
+        _ => false,
+    };
+    unopposed && (signal == 0 || (signal == direction && !signal_lane))
 }
 
 #[derive(Default)]
@@ -169,24 +208,36 @@ impl Kr47 {
             }
         }
         let car = src.car;
-        self.pending = state.topic("carState").is_ok_and(|t| t.fresh(now, 0.10))
+        let valid = state.topic("carState").is_ok_and(|t| t.fresh(now, 0.10))
             && car.get_can_valid()
-            && !car.get_can_timeout()
+            && !car.get_can_timeout();
+        self.pending = valid
             && !car.get_left_blinker()
             && !car.get_right_blinker()
             && !car.get_steering_pressed()
             && desire.desire == 0
             && desire.auto_turn_signal == 0
             && desire.lane_change_state == Change::Off;
-        if !self.pending
-            || !self.last.is_some_and(|(prev, stamp)| {
-                prev.wrapping_add(1) == frame && now > stamp && now - stamp <= 0.145
-            })
-        {
+        let continuous = self.last.is_some_and(|(prev, stamp)| {
+            prev.wrapping_add(1) == frame && now > stamp && now - stamp <= 0.145
+        });
+        if !self.pending || !continuous {
             self.history = History::default();
         }
         self.last = Some((frame, now));
         self.history.fill(v);
+        let clear = continuous
+            && valid
+            && !car.get_steering_pressed()
+            && desire.lane_change_state == Change::Off
+            && turn_clear(
+                desire.desire,
+                car.get_left_blinker(),
+                car.get_right_blinker(),
+                desire.auto_turn_signal,
+                desire.auto_turn_signal_lane_change,
+            );
+        self.turn.update(v, desire.desire, clear);
     }
 
     pub fn commit(&mut self, p: &DrivingPrediction, speed: f32) {
@@ -324,5 +375,70 @@ mod tests {
             [v[18], v[30], v[32], v[33], v[37], v[46]],
             [1., 1., 0., 0., 0., -1.]
         );
+    }
+
+    #[test]
+    fn direction_requires_a_live_turn_and_no_opposing_blinker() {
+        for (side, left, right) in [(1, true, false), (2, false, true)] {
+            assert!(turn_clear(side, false, false, 0, true));
+            assert!(turn_clear(side, left, right, side, false));
+            assert!(!turn_clear(side, right, left, side, false));
+            assert!(!turn_clear(side, true, true, side, false));
+            assert!(!turn_clear(side, left, right, 3 - side, false));
+            assert!(!turn_clear(side, left, right, side, true));
+        }
+        for d in [0, 3, 4, 5, 6, 7, 255] {
+            assert!(!turn_clear(d, false, false, 0, false));
+        }
+    }
+
+    #[test]
+    fn no_rearm_after_a_takeover_gap_or_conflict() {
+        for d in [1, 2] {
+            let mut permit = TurnPermit::default();
+            let mut step = |desire, clear, instr: u8, valid| {
+                let mut v = [0.; NAVIGATION_LEN];
+                v[16 + instr as usize] = 1.;
+                v[30] = 1.;
+                v[45] = valid;
+                v[46] = -1.;
+                let origin = v;
+                permit.update(&mut v, desire, clear);
+                assert_eq!(v[..46], origin[..46]);
+                v[46]
+            };
+            assert_eq!(step(0, true, d, 1.), 0.);
+            assert_eq!(step(d, true, d, 1.), -1.);
+            assert_eq!(step(d, true, d, 1.), -1.);
+            assert_eq!(step(d, false, d, 1.), 0.);
+            assert_eq!(step(d, true, d, 1.), 0.);
+            assert_eq!(step(0, true, d, 1.), 0.);
+            assert_eq!(step(d, true, d, 1.), -1.);
+            assert_eq!(step(d, true, 3 - d, 1.), 0.);
+            assert_eq!(step(d, true, d, 1.), 0.);
+            assert_eq!(step(0, true, d, 1.), 0.);
+            assert_eq!(step(d, true, d, 0.), 0.);
+            assert_eq!(step(d, true, d, 1.), 0.);
+        }
+    }
+
+    #[test]
+    fn inactive_context_and_normal_guidance_keep_the_input() {
+        let mut permit = TurnPermit::default();
+        for instr in 0..8 {
+            for blocked in [0., 1.] {
+                let mut v = [0.; NAVIGATION_LEN];
+                v[16 + instr] = 1.;
+                v[30] = blocked;
+                v[45] = 1.;
+                v[46] = -1.;
+                let mut expected = v;
+                if blocked == 1. && matches!(instr, 1 | 2) {
+                    expected[46] = 0.;
+                }
+                permit.update(&mut v, 0, false);
+                assert_eq!(v, expected);
+            }
+        }
     }
 }

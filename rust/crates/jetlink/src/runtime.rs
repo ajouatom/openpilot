@@ -408,6 +408,10 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
+    /// Use the same NOO encoding during warm-up. History needs a live frame.
+    pub fn kr47_model(&self) -> bool {
+        self.kr47
+    }
     /// Only live frames can supply the approach history for KR47.
     pub fn kr47(&self) -> bool {
         self.kr47 && self.status.decision.source == Source::Jetlink

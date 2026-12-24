@@ -4,7 +4,9 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, noo, noo_aux,
+    indicator, jetlink,
+    navigation::CommandSource,
+    noo, noo_aux,
     parallax::{self, Parallax},
     parameters,
     publication::{Output, Publication, Sources},
@@ -332,7 +334,21 @@ pub fn run(
             [1.0, 0.0]
         };
         let usb_navigation = runtime.usb_navigation_model();
-        // NOO input v0: built at 5 Hz for the log, every frame for NavModelCommand 2.
+        let command_source = if usb_navigation.is_some() {
+            CommandSource::Configured
+        } else if !external.navigation_model() {
+            CommandSource::Disabled
+        } else if external.noo_v8() {
+            CommandSource::NooV8
+        } else if external.kr47_model() {
+            CommandSource::Kr47
+        } else if external.selected_sha() == openpilot_jetlink::jetson_pick::N16_SHA {
+            CommandSource::N16
+        } else {
+            CommandSource::Configured
+        };
+        navigation_input.select(command_source);
+        // Build NOO every frame for mode 2, otherwise only for the 5 Hz log.
         let v_ego = f64::from(sources.car.get_v_ego());
         let noo_now = process::monotonic();
         let rpy = sources
@@ -359,22 +375,12 @@ pub fn run(
                 .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
         }
         let mut navigation = navigation_input
-            .update(
-                usb_navigation.is_some() || external.navigation_model(),
-                external.noo_v8() && usb_navigation.is_none(),
-                v_ego,
-                || match noo_vector {
-                    Some(vector) => noo::without_recognizer(vector),
-                    // The mode can change in update() on the same frame.
-                    None => noo::model_vector(&navi_only()),
-                },
-            )
+            .update(v_ego, || match noo_vector {
+                Some(vector) => noo::without_recognizer(vector),
+                None => noo::model_vector(&navi_only()),
+            })
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
-        if external.kr47()
-            && usb_navigation.is_none()
-            && navigation_input.mode() == 2
-            && !dropped.prepare_only
-        {
+        if command_source == CommandSource::Kr47 && external.kr47() && !dropped.prepare_only {
             kr47.get_or_insert_default().prepare(
                 &mut navigation,
                 &subscribers.state,
