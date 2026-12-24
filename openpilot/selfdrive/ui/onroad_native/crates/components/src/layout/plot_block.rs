@@ -172,7 +172,7 @@ mod tests {
         let monitor = width - driver_monitor::c4::INSET_X - driver_monitor::C4.radius;
         assert!(C4_RAISED.right() < glyph.min(monitor));
         assert!(C4_RAISED.bottom() < turn_guide::c4::DISTANCE_Y - c4.distance_size * 0.75);
-        assert!(C4.y > driver_monitor::c4::Y + driver_monitor::C4.radius);
+        const { assert!(C4.y > driver_monitor::c4::Y + driver_monitor::C4.radius) };
         assert!(C4.right() < width && C4.bottom() < layout::c4::HEIGHT);
     }
 

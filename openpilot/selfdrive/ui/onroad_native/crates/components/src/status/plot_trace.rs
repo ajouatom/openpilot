@@ -120,7 +120,7 @@ impl Trace {
             if let Some(value) = sample[line] {
                 (age, sum, known) = (age + (count - 1 - at) as f32, sum + value, known + 1.0);
             }
-            if (first + at + 1) % group == 0 {
+            if (first + at + 1).is_multiple_of(group) {
                 points.push((known > 0.0).then(|| (age / known, sum / known)));
                 (age, sum, known) = (0.0, 0.0, 0.0);
             }
