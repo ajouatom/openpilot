@@ -53,7 +53,9 @@ try {
   mkdirSync(join(cwd, 'data/state'), { recursive: true });
   // The stopped Vision screen has no readings. The motion panel shows what the stream carries.
   const preferences = join(cwd, 'data/state/web_settings.json');
-  writeFileSync(preferences, JSON.stringify({ carrot_navi_vertical_area_1: 'drive_insights' }));
+  writeFileSync(preferences, JSON.stringify({
+    carrot_navi_vertical_mode: 'area_1', carrot_navi_vertical_area_1: 'drive_insights',
+  }));
   stageStatic(cwd);
   const server = join(cwd, 'stream_host');
   copyFileSync(host, server);

@@ -136,7 +136,7 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
       return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     }), 'the setting is hidden');
   };
-  await page.goto(base + '/system');
+  await page.goto(base + '/drive');
   await search('CarrotCruiseDecel');
   await page.waitForURL(base + '/settings/DRIVING?group=CRUISE');
   await shown(row('CarrotCruiseDecel'));
@@ -148,7 +148,7 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
     path: resolve(process.env.CARROT_SCREENSHOTS, 'settings-found-' + page.viewportSize().width + '.png'),
   });
   await page.goBack();
-  await page.waitForURL(base + '/system');
+  await page.waitForURL(base + '/drive');
   await focused(page.locator('.app-search'));
   await page.goto(base + group);
   await row(parent).waitFor();
