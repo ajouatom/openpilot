@@ -162,7 +162,7 @@ class CapsState(IntEnum):
 
 
 class MiciKeyboard(Widget):
-  def __init__(self, auto_return_to_letters: str = ""):
+  def __init__(self, auto_return_to_letters: str = "", start_numbers: bool = False):
     super().__init__()
     self._auto_return_to_letters = auto_return_to_letters
 
@@ -212,7 +212,7 @@ class MiciKeyboard(Widget):
 
     # set initial keys
     self._current_keys: list[list[Key]] = []
-    self._set_keys(self._lower_keys)
+    self._set_keys(self._special_keys if start_numbers else self._lower_keys)
     self._caps_state = CapsState.LOWER
     self._initialized = False
 
