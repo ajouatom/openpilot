@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onSettled } from 'solid-js';
-import { apiJson, HttpError, supportsFeature, type Capabilities, type paths, type VehiclePatch, type VehicleSnapshot } from '@carrot/protocol';
+import { apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type paths, type VehiclePatch, type VehicleSnapshot } from '@carrot/protocol';
 
 const endpoint = '/api/v1/device/vehicle' satisfies keyof paths;
 type Status = 'loading' | 'ready' | 'unsupported' | 'error';
@@ -30,6 +30,7 @@ async function write(patch: VehiclePatch) {
 
 // Both entry points observe the same device selection. Never infer it from a browser preference.
 let pending: ReturnType<typeof write> | undefined;
+const memory = createMemory<VehicleSnapshot>();
 export function createVehicleSource(features: () => Capabilities | undefined) {
   const [snapshot, setSnapshot] = createSignal<VehicleSnapshot>();
   const [status, setStatus] = createSignal<Status>('loading');
@@ -38,18 +39,23 @@ export function createVehicleSource(features: () => Capabilities | undefined) {
   const [attempt, setAttempt] = createSignal(0);
   const retry = () => setAttempt(n => n + 1);
   let visit: AbortController | undefined;
+  let reads = 0;
 
+  /** Only the latest reading counts. An earlier one may be from before a change. */
   async function refresh(caps: Capabilities, signal: AbortSignal) {
+    const turn = ++reads;
+    const outdated = () => signal.aborted || turn !== reads;
     try {
       if (pending) await pending;
       signal.throwIfAborted();
+      const mark = memory.mark();
       const current = await read(caps, signal);
-      signal.throwIfAborted();
-      setSnapshot(current);
+      if (outdated()) return;
+      setSnapshot(memory.keep(current, mark));
       setStatus('ready');
       return current;
     } catch {
-      if (!signal.aborted) {
+      if (!outdated()) {
         setSnapshot(undefined);
         setStatus('error');
       }
@@ -57,10 +63,11 @@ export function createVehicleSource(features: () => Capabilities | undefined) {
   }
 
   createEffect(() => ({ caps: features(), attempt: attempt() }), ({ caps }) => {
-    setSnapshot(undefined);
+    const kept = caps && memory.recall();
+    setSnapshot(kept);
     setBusy(false);
     setResult(undefined);
-    setStatus('loading');
+    setStatus(kept ? 'ready' : 'loading');
     if (!caps) return;
     if (!supportsFeature(caps, 'vehicle_selection')) {
       setStatus('unsupported');

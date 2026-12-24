@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
-import { apiJson, supportsFeature, updateSetting, type Capabilities, type EditSource, type SettingsSnapshot, type paths } from '@carrot/protocol';
+import { apiJson, createMemory, supportsFeature, updateSetting, type Capabilities, type EditSource, type SettingsSnapshot, type paths } from '@carrot/protocol';
 import { importLegacyUnits } from './importUnits';
 import { createProfileTools } from './profiles';
 import { createSettingsTools, validFavorites, type InLine } from './tools';
@@ -56,7 +56,19 @@ function outcome(edit: Edit, result: Awaited<ReturnType<typeof updateSetting>>, 
   return result.history_failed ? 'historyFailed' : 'saved';
 }
 
+const memory = createMemory<SettingsSnapshot>();
+
+// A new reading must not draw the rows again that did not change.
+function reuse(old: SettingsSnapshot | undefined, next: SettingsSnapshot): SettingsSnapshot {
+  if (!old) return next;
+  const before = Object.entries(old);
+  const kept = before.filter(([key, value]) => JSON.stringify(value) === JSON.stringify(next[key as keyof SettingsSnapshot]));
+  return kept.length === before.length && kept.length === Object.keys(next).length ? old
+    : { ...next, ...Object.fromEntries(kept) };
+}
+
 // One read per visit. Moving within settings or refining a search reuses that read.
+// The next visit starts from the last one while it reads.
 export function createSettingsSource(wanted: () => boolean) {
   const [capabilities, setCapabilities] = createSignal<Capabilities>();
   const [snapshot, setSnapshot] = createSignal<SettingsSnapshot>();
@@ -80,6 +92,7 @@ export function createSettingsSource(wanted: () => boolean) {
   }
 
   async function sync(signal: AbortSignal, options?: { timeoutMs?: number }) {
+    const mark = memory.mark();
     const data = await catalog(signal, options);
     if (!supportsFeature(capabilities(), 'update_setting')) delete data.versions;
     if (!supportsFeature(capabilities(), 'update_setting_unit')) {
@@ -90,7 +103,11 @@ export function createSettingsSource(wanted: () => boolean) {
       signal.throwIfAborted();
     }
     if (!supportsFeature(capabilities(), 'set_setting_favorite')) delete data.can_customize;
-    setSnapshot(data);
+    memory.keep(data, mark);
+    setSnapshot(prev => reuse(prev, data));
+    // A tap that is still waiting for its turn stays on the screen.
+    for (const { name, value } of waiting.values()) show(name, value);
+    for (const [name, index] of units) showUnit(name, index);
     setStatus(undefined);
     return data;
   }
@@ -114,7 +131,8 @@ export function createSettingsSource(wanted: () => boolean) {
   const refresh = (controller: AbortController) => inLine(() => read(controller));
 
   createEffect(() => active() && capabilities(), features => {
-    setSnapshot(undefined);
+    const kept = features ? memory.recall() : undefined;
+    setSnapshot(kept);
     setStatus(undefined);
     if (!features) return;
     if (!supportsFeature(features, 'settings_snapshot')) {
@@ -122,7 +140,7 @@ export function createSettingsSource(wanted: () => boolean) {
       return;
     }
     const controller = visit = new AbortController();
-    setStatus('settingsLoading');
+    if (!kept) setStatus('settingsLoading');
     void refresh(controller);
     return () => {
       profiles.close();
@@ -175,27 +193,30 @@ export function createSettingsSource(wanted: () => boolean) {
         sent.set(name, { edit, result });
       }
       const data = visit && await read(visit, true);
-      for (const { name, value } of waiting.values()) show(name, value);
       for (const { edit, result } of sent.values()) edit.done(outcome(edit, result, data));
     }
     sending = false;
   }
 
+  const units = new Map<string, number>();
+  const showUnit = (name: string, index: number) => setSnapshot(prev => {
+    if (!prev?.unit_indices) return prev;
+    const next = { ...prev.unit_indices };
+    if (index) next[name] = index;
+    else delete next[name];
+    return { ...prev, unit_indices: next };
+  });
+
   const saveUnit: SaveUnit = (name, index, expected) => {
-    const store = (value: number) => setSnapshot(prev => {
-      if (!prev?.unit_indices) return prev;
-      const next = { ...prev.unit_indices };
-      if (value) next[name] = value;
-      else delete next[name];
-      return { ...prev, unit_indices: next };
-    });
     if (!visit || (snapshot()?.unit_indices?.[name] ?? 0) !== expected) return Promise.resolve(false);
-    store(index);
+    units.set(name, index);
+    showUnit(name, index);
     return inLine(async () => {
       const saved = await apiJson('patch', '/api/v1/settings/unit', { body: { name, index, expected_index: expected } })
         .then(saved => saved?.name === name && saved.index === index, () => false);
+      if (units.get(name) === index) units.delete(name);
       if (!saved && visit) {
-        store(expected);
+        showUnit(name, expected);
         await read(visit, true);
       }
       return saved;
@@ -214,5 +235,5 @@ export function createSettingsSource(wanted: () => boolean) {
     if (view) view.addEventListener('abort', reload, { once: true });
     else reload();
   }
-  return { capabilities, setCapabilities, snapshot, status, save, saveUnit, tools, profiles, catalog, reload, trackBatch };
+  return { capabilities, setCapabilities, known: () => !!memory.recall(), snapshot, status, save, saveUnit, tools, profiles, catalog, reload, trackBatch };
 }

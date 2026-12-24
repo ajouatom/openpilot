@@ -41,10 +41,10 @@ export function SettingRowFrame(props: {
         </div>
         <Show when={props.links?.length}>
           <div class="setting-row__detail-links">
-            <For each={props.links}>{link =>
-              <button type="button" class="setting-row__detail-link" data-setting={link.name} aria-haspopup="dialog"
-                onClick={() => props.onOpen(link.name)}>
-                {props.linkLabel} · {link.title}
+            <For each={props.links} keyed={link => link.name}>{link =>
+              <button type="button" class="setting-row__detail-link" data-setting={link().name} aria-haspopup="dialog"
+                onClick={() => props.onOpen(link().name)}>
+                {props.linkLabel} · {link().title}
               </button>
             }</For>
           </div>

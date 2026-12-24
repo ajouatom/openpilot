@@ -1,9 +1,9 @@
 import { createSignal, onCleanup } from 'solid-js';
-import { apiJson, supportsFeature, type Capabilities, type DashcamRoute } from '@carrot/protocol';
+import { apiJson, createMemory, supportsFeature, type Capabilities, type DashcamRoute } from '@carrot/protocol';
 
 import type { UploadSource } from './upload/session';
 import { routeId, type Order, type SegmentSelection } from './snapshot';
-import { createPages } from './pages';
+import { createPages, type PageMemory } from './pages';
 import { createPlaylist } from './playlist';
 import { createRecent } from './recent';
 import { createSegments, type Selection } from './segments';
@@ -11,6 +11,8 @@ import { createSegments, type Selection } from './segments';
 const sortKey = 'cw-logs-segment-sort-v1';
 // The template's card puts segments beside the preview from this width.
 const wideQuery = '(min-width: 900px)';
+
+const memory: Record<Order, PageMemory<DashcamRoute>> = { asc: createMemory(), desc: createMemory() };
 
 function savedOrder(): Order {
   try { return localStorage.getItem(sortKey) === 'desc' ? 'desc' : 'asc'; } catch { return 'asc'; }
@@ -50,7 +52,7 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
     if (!supported) return;
     return routes.load((offset, limit, signal) => apiJson('get', '/api/v1/logs/routes', {
       query: { offset, limit, order: sort() }, signal,
-    }), restart);
+    }), restart, memory[sort()]);
   }
 
   function setOrder(next: Order) {

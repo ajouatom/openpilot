@@ -18,7 +18,7 @@ use axum::{
 
 use super::{Access, ErrorCode, Policy, RequestId, failure, not_found};
 
-mod encoding;
+pub(super) mod encoding;
 
 #[cfg(test)]
 mod tests;

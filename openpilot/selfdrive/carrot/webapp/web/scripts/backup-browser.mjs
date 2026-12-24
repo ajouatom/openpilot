@@ -216,6 +216,8 @@ export async function checkBackup(page, base, checkAccessibility) {
   const respond = async route => {
     const request = route.request();
     assert.ok(!(await request.headerValue('authorization')) && !(await request.headerValue('cookie')));
+    // The page reads its settings ahead of their first visit.
+    if (request.url() === base + '/api/v1/settings/snapshot') return route.fallback();
     if (trial) return trial.respond(route);
     if (request.url() === api) {
       assert.equal(request.method(), 'GET');

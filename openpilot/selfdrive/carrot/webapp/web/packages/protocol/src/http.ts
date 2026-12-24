@@ -1,4 +1,5 @@
 import type { components, paths } from './schema.ts';
+import { forget } from './memory.ts';
 
 type Method = 'get' | 'post' | 'patch' | 'delete';
 type Json<T> = { content: { 'application/json': T } };
@@ -17,6 +18,8 @@ type Problem = components['schemas']['ApiError'];
 type Failure = 'http' | 'invalid' | 'network' | 'cancelled' | 'timeout';
 const defaultTimeoutMs = 5000;
 const maxProblemBytes = 1024 * 1024;
+// The page sends these by itself. They change nothing that a page shows.
+const reports: string[] = ['/api/v1/diagnostics/clock', '/api/v1/navi/client-diagnostic', '/api/v1/drive/diagnostics/report'] satisfies (keyof paths)[];
 
 export class HttpError extends Error {
   readonly kind: Failure;
@@ -52,11 +55,17 @@ export function dashcamFrameUrl(segment: string, kind: 'thumbnail' | 'preview') 
 }
 
 export function send(url: URL, method: Method, body?: unknown, signal = AbortSignal.timeout(defaultTimeoutMs)) {
-  return fetch(url, {
+  const response = fetch(url, {
     method: method.toUpperCase(), signal, mode: 'same-origin', credentials: 'omit',
     cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
+  if (method !== 'get' && !reports.includes(url.pathname)) {
+    forget();
+    // A read can overtake the change that it does not contain yet.
+    void Promise.resolve(response).then(forget, forget);
+  }
+  return response;
 }
 
 // Check the prefix even when split across chunks and never retain more than the limit.

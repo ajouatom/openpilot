@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import {
-  apiJson, supportsFeature, type Capabilities, type paths, type StateSample, type SystemSnapshot,
+  apiJson, createMemory, supportsFeature, type Capabilities, type paths, type StateSample, type SystemSnapshot,
 } from '@carrot/protocol';
 import type { DeviceStream } from '../stream';
 
@@ -56,6 +56,8 @@ async function read(signal: AbortSignal) {
   return data;
 }
 
+const memory = createMemory<SystemSnapshot>();
+
 export function createSystemSource(features: () => Capabilities | undefined, stream: DeviceStream) {
   const [result, setResult] = createSignal<Result>('loading');
   const [attempt, setAttempt] = createSignal(0);
@@ -74,16 +76,17 @@ export function createSystemSource(features: () => Capabilities | undefined, str
       setResult('unsupported');
       return;
     }
-    setResult('loading');
     let timer: number | undefined;
     let controller: AbortController | undefined;
-    let snapshot: SystemSnapshot | undefined;
+    let snapshot = memory.recall();
     let device: StateSample | undefined;
     let mode: 'http' | 'pending' | 'stream' =
       supportsFeature(caps, 'stream') && typeof WebSocket !== 'undefined' ? 'pending' : 'http';
     const publish = () => {
       if (snapshot) setResult(mode === 'http' ? snapshot : withDiagnostics(snapshot, device));
     };
+    if (snapshot) publish();
+    else setResult('loading');
     const pause = () => {
       window.clearTimeout(timer);
       controller?.abort();
@@ -101,9 +104,10 @@ export function createSystemSource(features: () => Capabilities | undefined, str
       const request = new AbortController();
       controller = request;
       try {
+        const mark = memory.mark();
         const data = await read(request.signal);
         request.signal.throwIfAborted();
-        snapshot = data;
+        snapshot = memory.keep(data, mark);
         publish();
         timer = window.setTimeout(refresh, refreshMs);
       } catch {

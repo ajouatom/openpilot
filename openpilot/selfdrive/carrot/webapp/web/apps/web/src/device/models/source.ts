@@ -1,6 +1,6 @@
 import { createEffect, createSignal } from 'solid-js';
 import {
-  apiJson, HttpError, supportsFeature, type Capabilities, type GpuStatus, type ModelChoice,
+  apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type GpuStatus, type ModelChoice,
   type ModelGroup, type ModelSnapshot, type paths,
 } from '@carrot/protocol';
 
@@ -78,6 +78,7 @@ type Panel = keyof typeof delays;
 
 // Returning to this page must wait for an outstanding write, even after changing panels.
 let pending: ReturnType<typeof submit> | undefined;
+const memory = createMemory<ModelSnapshot>();
 
 export function createModelSource(features: () => Capabilities | undefined, panel: () => Panel | undefined) {
   const [snapshot, setSnapshot] = createSignal<ModelSnapshot>();
@@ -124,9 +125,10 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     try {
       if (pending) await pending;
       signal.throwIfAborted();
+      const mark = memory.mark();
       const data = validate(await apiJson('get', models, { signal, timeoutMs: 6000 }));
       signal.throwIfAborted();
-      publish(data);
+      publish(memory.keep(data, mark));
     } catch {
       if (!signal.aborted) {
         setSnapshot(undefined);
@@ -144,8 +146,9 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     setBusy(false);
     // Switching between the two model tabs keeps the last reading while it refreshes.
     if (!caps || shown !== caps) {
-      setSnapshot(undefined);
-      setStatus('loading');
+      const kept = caps && memory.recall();
+      setSnapshot(kept);
+      setStatus(kept ? 'ready' : 'loading');
     }
     shown = caps;
     if (!caps) return;

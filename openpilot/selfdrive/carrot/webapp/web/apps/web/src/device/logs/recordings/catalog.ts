@@ -1,6 +1,6 @@
 import { onCleanup } from 'solid-js';
-import { apiJson, HttpError, type ScreenRecording } from '@carrot/protocol';
-import { createPages } from '../pages';
+import { apiJson, createMemory, HttpError, type ScreenRecording } from '@carrot/protocol';
+import { createPages, type PageMemory } from '../pages';
 import type { Order } from '../snapshot';
 
 export { recordingUrl } from '@carrot/protocol';
@@ -23,6 +23,8 @@ export async function readInfo(id: string, signal: AbortSignal) {
   return info;
 }
 
+const memory: Record<Order, PageMemory<ScreenRecording>> = { asc: createMemory(), desc: createMemory() };
+
 export function createRecordingCatalog(sort: () => Order) {
   const files = createPages(80, recordingId);
   let deleting = false;
@@ -30,7 +32,7 @@ export function createRecordingCatalog(sort: () => Order) {
   onCleanup(() => { disposed = true; });
 
   const load = (restart = false) => files.load((offset, limit, signal) =>
-    apiJson('get', '/api/v1/logs/recordings', { query: { offset, limit, order: sort() }, signal }), restart);
+    apiJson('get', '/api/v1/logs/recordings', { query: { offset, limit, order: sort() }, signal }), restart, memory[sort()]);
 
   async function remove(id: string) {
     if (deleting || !files.items().some(item => item.id === id && !item.active)) throw new HttpError('invalid');
@@ -51,7 +53,7 @@ export function createRecordingCatalog(sort: () => Order) {
 
   return {
     items: files.items, total: files.total, loading: files.loading, failed: files.failed, more: files.more,
-    loaded: () => !!files.page(),
+    loaded: () => !!files.page() && !files.remembered(),
     load: () => { void load(); }, refresh: () => { void load(true); }, remove,
   };
 }
