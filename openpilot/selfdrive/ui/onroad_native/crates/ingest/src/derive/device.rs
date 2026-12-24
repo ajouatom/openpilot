@@ -1,6 +1,6 @@
 use model::{
-    Compute, DeviceStatus, Indicator, IndicatorStatus, Light, Obd, ObdProfile, TireReading, UiSnapshot, Vehicle,
-    Vision,
+    Compute, DeviceStatus, Indicator, IndicatorStatus, Light, Obd, ObdProfile, TireReading, UiSnapshot,
+    Vehicle, Vision,
 };
 
 use super::alert::set_text;
