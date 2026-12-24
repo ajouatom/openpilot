@@ -3173,6 +3173,8 @@ mod pocket_tests {
     #[test]
     fn sport_and_manual_gears_allow_lane_changes_and_turns() {
         let mut helper = DesireHelper::new(false, None);
+        // This case exercises a lever request followed by driver torque.
+        helper.config.need_torque = 1;
         let mut frame = middle_lane(60., "");
         frame.car.drive = false;
         run(&mut helper, &frame, 20);
