@@ -1,11 +1,9 @@
 import os
 import subprocess
-import time
 
 import pytest
 
 from openpilot.system import zone_file as zone
-from openpilot.selfdrive.carrot.server.services.time_sync import sync_system_time_from_browser
 
 
 @pytest.fixture
@@ -29,13 +27,6 @@ def test_migrate_and_repeat(localtime):
   assert localtime.stat().st_ino == inode
   assert zone.install_zone("UTC")
   assert not localtime.is_symlink() and localtime.read_bytes() == zone.zone_path("UTC").read_bytes()
-
-
-def test_web_sync(localtime):
-  localtime.symlink_to(zone.zone_path("Asia/Seoul"))
-  result = sync_system_time_from_browser(int(time.time()*1000), "Asia/Seoul")
-  assert result["ok"] and not result["applied"]
-  assert not localtime.is_symlink() and localtime.is_file()
 
 
 @pytest.mark.parametrize("name", ["", "../etc/passwd", "/etc/passwd", "Asia/../UTC", "zone.tab", "Missing/Bad"])

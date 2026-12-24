@@ -36,7 +36,8 @@ Check 'Dex tests'
 & "$bin/aapt2.exe" link -I $platform --manifest "$build/AndroidManifest.xml" -o "$build/unsigned.apk"
 Check 'Test APK'
 & "$Jdk/bin/jar.exe" uf "$build/unsigned.apk" -C "$build/dex" classes.dex
-$vendors = (Get-Content "$PSScriptRoot/../../openpilot/selfdrive/carrot/web/js/vendor/qrcode-generator.js" -Raw) + "`n" + (Get-Content "$PSScriptRoot/../../openpilot/selfdrive/carrot/web/js/vendor/jsQR.js" -Raw)
+$modules = Join-Path $PSScriptRoot '../../openpilot/selfdrive/carrot/webapp/web/apps/web/node_modules'
+$vendors = (Get-Content "$modules/qrcode-generator/qrcode.js" -Raw) + "`n" + (Get-Content "$modules/jsqr/dist/jsQR.js" -Raw)
 New-Item -ItemType Directory -Force "$build/assets" | Out-Null
 [IO.File]::WriteAllText("$build/assets/vendors.js",$vendors)
 & "$Jdk/bin/jar.exe" uf "$build/unsigned.apk" -C $build assets

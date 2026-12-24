@@ -1,0 +1,6 @@
+# 외부 crate 는 vendor/ 에서만 읽는다. 갱신은 tools/vendor.py
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

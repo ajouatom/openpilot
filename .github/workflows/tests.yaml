@@ -105,8 +105,7 @@ jobs:
       - name: Check startup, locking, recovery and subprocess cleanup
         run: |
           bash -n launch_chffrplus.sh
-          python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/common/tests openpilot/common/tests/test_repo_update.py
-          python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/selfdrive/carrot/server/tests openpilot/selfdrive/carrot/server/tests/test_auto_update.py openpilot/selfdrive/carrot/server/tests/test_git_config.py
+          python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/common/tests openpilot/common/tests/test_repo_update.py openpilot/common/tests/test_git_config.py
           python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/system/tests openpilot/system/tests/test_launch_order.py openpilot/system/tests/test_runtime_helper_imports.py openpilot/system/tests/test_runtime_python_install.py
           python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/system/updated/tests openpilot/system/updated/tests/test_process.py
 
@@ -178,9 +177,7 @@ jobs:
           openpilot/selfdrive/carrot/tests/test_route_turn_preview.py
           openpilot/selfdrive/carrot/tests/test_route_geometry.py
           openpilot/selfdrive/carrot/tests/test_carrot_navi_route_bridge.py
-          openpilot/selfdrive/carrot/server/tests/test_navigation_map.py
-          openpilot/selfdrive/carrot/server/tests/test_web_settings_navigation.py
-          openpilot/selfdrive/carrot/server/tests/test_dashcam_downloads.py
+          openpilot/selfdrive/carrot/tests/test_upload_destination.py
           openpilot/selfdrive/carrot/tests/test_cluster_nav_map.py
           openpilot/selfdrive/navd/tests/test_instruction_serialization.py
       - name: Check passive camera SOF diagnostics
@@ -292,11 +289,11 @@ jobs:
             openpilot/system/tests/test_c3_agnos_manifest.py
 
   model_web:
-    name: Model and Bluetooth web controls
+    name: Carrot Web navigation and settings
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - run: node --test openpilot/selfdrive/carrot/web/tests/bluetooth_mapping.test.mjs openpilot/selfdrive/carrot/web/tests/egpu_model.test.mjs openpilot/selfdrive/carrot/web/tests/viewport_keyboard.test.mjs openpilot/selfdrive/carrot/web/tests/settings_parent_navigation.test.mjs openpilot/selfdrive/carrot/web/tests/settings_units.test.mjs
+      - run: node --test openpilot/selfdrive/carrot/webapp/web/scripts/navigation.test.mjs

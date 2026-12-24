@@ -22,6 +22,7 @@ from importlib.resources import as_file
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
+from openpilot.system.ui.lib import font_atlas
 from openpilot.system.ui.lib.display_calibration import display_calibration
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
@@ -989,6 +990,8 @@ class GuiApplication:
       pass
 
   def font(self, font_weight: FontWeight = FontWeight.NORMAL) -> rl.Font:
+    if font_weight == FontWeight.UNIFONT and font_weight not in self._fonts:
+      return self._load_font(font_weight)
     return self._fonts[font_weight]
 
   def has_font(self, font_weight: FontWeight) -> bool:
@@ -1005,19 +1008,25 @@ class GuiApplication:
   def _load_fonts(self, font_weights: Iterable[FontWeight] | None = None):
     # Bootstrap UIs run before SCons has generated the large multilingual font
     # atlases. Let them load only the small set they actually render.
-    weights = tuple(FontWeight) if font_weights is None else tuple(dict.fromkeys((FontWeight.NORMAL, *font_weights)))
+    # UNIFONT 는 설정의 언어 고르기에서만 쓴다. font() 가 처음 부를 때 읽는다.
+    weights = tuple(fw for fw in FontWeight if fw != FontWeight.UNIFONT) if font_weights is None else \
+              tuple(dict.fromkeys((FontWeight.NORMAL, *font_weights)))
     for fw in weights:
-      fnt_path = FONT_DIR / fw
-      font_path = self._resolve_font_path(fnt_path)
-      if font_path != fnt_path:
-        cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
+      self._load_font(fw)
 
-      font = self._load_font_path(font_path, fw)
-      if fw != FontWeight.UNIFONT and self._font_texture_valid(font):
-        rl.gen_texture_mipmaps(font.texture)
-        rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+  def _load_font(self, fw: FontWeight) -> rl.Font:
+    fnt_path = FONT_DIR / fw
+    font_path = self._resolve_font_path(fnt_path)
+    if font_path != fnt_path:
+      cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
 
-      self._fonts[fw] = font
+    font = self._load_font_path(font_path, fw)
+    if fw != FontWeight.UNIFONT and self._font_texture_valid(font):
+      rl.gen_texture_mipmaps(font.texture)
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+
+    self._fonts[fw] = font
+    return font
 
   def _resolve_font_path(self, fnt_path: Path) -> Path:
     if fnt_path.exists():
@@ -1032,7 +1041,12 @@ class GuiApplication:
 
   def _load_font_path(self, font_path: Path, font_weight: FontWeight) -> rl.Font:
     if font_path.suffix.lower() == ".fnt":
-      return rl.load_font(font_path.as_posix())
+      try:
+        font = font_atlas.load(font_path)
+      except Exception:
+        cloudlog.exception(f"Failed to load font atlas: {font_path}")
+        font = None
+      return font or rl.load_font(font_path.as_posix())
 
     try:
       font_size = 16 if font_weight == FontWeight.UNIFONT else 48 if font_weight == FontWeight.DISPLAY else 200

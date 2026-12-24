@@ -1,0 +1,19 @@
+{
+  "$description": "Drive screen layout dialog component tokens (layout rhythm, 44px touch controls, compact ratio actions; component -> semantic/component references only)",
+  "drive-layout": {
+    "gap": { "$type": "dimension", "$value": "{space.3}" },
+    "gap-compact": { "$type": "dimension", "$value": "{space.2}" },
+    "section-gap": { "$type": "dimension", "$value": "{space.2}" },
+    "section-padding-top": { "$type": "dimension", "$value": "{space.2}" },
+    "body-padding-bottom": { "$type": "dimension", "$value": "{space.4}" },
+    "control-height": { "$type": "dimension", "$value": "{control.height.sm}" },
+    "row-gap-y": { "$type": "dimension", "$value": "{space.2}" },
+    "row-gap-x": { "$type": "dimension", "$value": "{space.3}" },
+    "copy-basis": { "$type": "dimension", "$value": "{space.10}" },
+    "ratio-row-gap": { "$type": "dimension", "$value": "{space.2}" },
+    "ratio-column-gap": { "$type": "dimension", "$value": "{space.4}" },
+    "ratio-actions-gap": { "$type": "dimension", "$value": "{space.2}" },
+    "switch-row-gap": { "$type": "dimension", "$value": "{space.3}" },
+    "field-inline-gap": { "$type": "dimension", "$value": "{space.3}" }
+  }
+}

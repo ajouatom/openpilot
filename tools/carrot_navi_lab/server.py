@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -18,7 +19,10 @@ import av
 
 
 LAB_DIR = Path(__file__).resolve().parent
-ROOT = LAB_DIR.parents[1]
+# This offline lab exercises the previous Web worker protocol.
+if not os.environ.get("CARROT_LEGACY_REPO"):
+  raise RuntimeError("Set CARROT_LEGACY_REPO to a pre-migration checkout for the old navigation lab")
+ROOT = Path(os.environ["CARROT_LEGACY_REPO"]).resolve()
 PROTOCOL_PATH = ROOT / "openpilot/selfdrive/carrot/server/features/carrot_navi/protocol.py"
 WORKER_PATH = ROOT / "openpilot/selfdrive/carrot/web/js/realtime/carrot_navi_worker.js"
 OVERLAY_PATH = ROOT / "openpilot/selfdrive/carrot/web/js/realtime/carrot_navi_overlay.js"

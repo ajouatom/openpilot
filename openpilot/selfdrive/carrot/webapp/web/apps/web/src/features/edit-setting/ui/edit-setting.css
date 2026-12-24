@@ -1,0 +1,78 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .setting-control__readonly {
+    color: var(--cw-fg-muted);
+    font-family: var(--cw-text-family-mono);
+    font-size: var(--cw-text-size-xs);
+  }
+
+  .setting-dialog {
+    display: grid;
+    gap: var(--cw-space-3);
+    min-width: 0;
+  }
+
+  .setting-dialog__meta {
+    overflow-wrap: anywhere;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cw-space-2);
+  }
+
+  .setting-dialog__pid {
+    color: var(--cw-fg-muted);
+    font-family: var(--cw-text-family-mono);
+    font-size: var(--cw-text-size-2xs);
+    overflow-wrap: anywhere;
+  }
+
+  .setting-dialog__child-control {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .setting-dialog__desc {
+    display: grid;
+    gap: var(--cw-space-1);
+    color: var(--cw-dialog-desc-fg);
+    font-size: var(--cw-dialog-desc-size);
+    line-height: var(--cw-dialog-desc-leading);
+    word-break: keep-all;
+  }
+
+  .setting-dialog__desc-line {
+    margin: 0;
+  }
+
+  .setting-guide {
+    margin-block-start: var(--cw-space-3);
+    overflow-wrap: anywhere;
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  .setting-guide summary {
+    cursor: pointer;
+    padding-block: var(--cw-space-2);
+  }
+
+  .setting-guide__link {
+    display: block;
+    width: 100%;
+    min-height: var(--cw-control-height-sm);
+    padding: var(--cw-space-2) 0;
+    text-align: start;
+    color: var(--cw-link-fg-default);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+  }
+
+  .setting-dialog__spacer {
+    flex: 1 1 auto;
+  }
+}

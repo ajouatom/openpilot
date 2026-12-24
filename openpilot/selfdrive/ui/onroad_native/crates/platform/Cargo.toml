@@ -1,0 +1,18 @@
+[package]
+name = "platform"
+description = "화면·EGL·터치·시계"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glow.workspace = true
+khronos-egl.workspace = true
+libc = "0.2"
+libloading = "0.8"
+model.workspace = true
+
+[lints]
+workspace = true

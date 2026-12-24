@@ -1,0 +1,66 @@
+import type { DeviceLocale } from '@carrot/device-entry';
+
+const ko = {
+  title: '터미널 원격 지원',
+  scope: '터미널 상태와 화면 크기만 확인할 수 있습니다.',
+  pin: '소유자가 알려 준 6자리 PIN', join: '참여', joining: '연결 중', leave: '나가기',
+  remaining: '남은 시간', status: '터미널 상태', size: '화면 크기',
+  approve_each: '확인할 때마다 소유자의 승인이 필요합니다.',
+  allow_all: '두 항목 모두 바로 확인할 수 있습니다.',
+  waiting: '다른 게스트가 확인 중입니다. 순서가 오면 버튼이 활성화됩니다.',
+  sending: '요청 중', pending: '소유자 승인 대기 중', approved: '승인됨', rejected: '소유자가 거절했습니다.',
+  expiredRequest: '승인 시간이 지났습니다.', alive: '실행 중', idle: '실행 중인 터미널 없음',
+  clients: '연결 수', dimensions: '열 × 행',
+  invalid: '요청을 처리할 수 없습니다. 입력 내용을 확인하세요.',
+  forbidden: 'PIN이 맞지 않습니다. 소유자에게 확인한 뒤 다시 입력하세요.',
+  denied: '이 요청을 보낼 권한이 없습니다.', conflict: '이전 요청이 끝난 뒤 다시 시도하세요.',
+  busy: '지금은 요청을 처리할 수 없습니다. 잠시 후 다시 시도하세요.',
+  unavailable: '지금은 지원을 이용할 수 없습니다. 소유자에게 세션을 확인해 달라고 하세요.',
+  stopped: '소유자가 지원 세션을 종료했습니다.', expired: '지원 시간이 끝났습니다.',
+  disconnected: '연결이 끊겼습니다. 다시 참여하려면 페이지를 새로고침하세요.',
+  left: '지원 세션에서 나왔습니다.', invalidLink: '지원 주소가 올바르지 않습니다. 소유자에게 새 주소를 요청하세요.',
+};
+
+const en: typeof ko = {
+  title: 'Remote terminal support',
+  scope: 'You can only check the terminal status and screen size.',
+  pin: '6-digit PIN from the owner', join: 'Join', joining: 'Connecting…', leave: 'Leave',
+  remaining: 'Time left', status: 'Terminal status', size: 'Screen size',
+  approve_each: 'The owner must approve each check.',
+  allow_all: 'Both checks run without further approval.',
+  waiting: 'Another guest is running checks. The buttons will become available when it’s your turn.',
+  sending: 'Sending request…', pending: 'Waiting for approval', approved: 'Approved', rejected: 'The owner declined.',
+  expiredRequest: 'The approval window expired.', alive: 'Running', idle: 'No terminal running',
+  clients: 'Connections', dimensions: 'Columns × rows',
+  invalid: 'Could not process the request. Check your input.',
+  forbidden: 'Incorrect PIN. Check with the owner and try again.',
+  denied: 'You don’t have permission to send this request.', conflict: 'Wait for the previous request to finish.',
+  busy: 'The session is busy. Try again shortly.',
+  unavailable: 'Support is unavailable. Ask the owner to check the session.',
+  stopped: 'The owner ended the support session.', expired: 'The support session expired.',
+  disconnected: 'Connection lost. Reload the page to rejoin.',
+  left: 'You left the support session.', invalidLink: 'This support link is invalid. Ask the owner for a new link.',
+};
+
+const zh: typeof ko = {
+  title: '终端远程支持',
+  scope: '你只能查看终端状态和屏幕尺寸。',
+  pin: '设备所有者提供的 6 位 PIN 码', join: '加入', joining: '正在连接', leave: '退出',
+  remaining: '剩余时间', status: '终端状态', size: '屏幕尺寸',
+  approve_each: '每次查看都需设备所有者批准。',
+  allow_all: '这两项都可以直接查看。',
+  waiting: '另一位访客正在查看。轮到你时，按钮会自动启用。',
+  sending: '正在发送请求', pending: '等待设备所有者批准', approved: '已批准', rejected: '设备所有者已拒绝。',
+  expiredRequest: '等待批准已超时。', alive: '运行中', idle: '没有正在运行的终端',
+  clients: '连接数', dimensions: '列 × 行',
+  invalid: '无法处理请求，请检查输入内容。',
+  forbidden: 'PIN 码不正确，请与设备所有者确认后重试。',
+  denied: '你无权发送此请求。', conflict: '请等上一个请求完成后再试。',
+  busy: '会话正忙，请稍后重试。',
+  unavailable: '暂时无法使用远程支持，请联系设备所有者检查会话。',
+  stopped: '设备所有者已结束支持会话。', expired: '支持会话已过期。',
+  disconnected: '连接已断开。请刷新页面重新加入。',
+  left: '你已退出支持会话。', invalidLink: '支持链接无效，请向设备所有者索取新链接。',
+};
+
+export const labels: Record<DeviceLocale, typeof ko> = { ko, en, 'zh-Hans': zh };

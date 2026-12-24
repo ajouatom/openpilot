@@ -20,13 +20,11 @@ CASES = [
    'openpilot.selfdrive.carrot.signal_mode', 'flag_override', 'assert caller.display_requested() is False'),
   ('openpilot/selfdrive/carrot/carrot_man.py', 'CarrotMan', 'make_tmux_data',
    'openpilot.common.egpu_diagnostics', 'append_report', 'assert caller.make_tmux_data(None) is True'),
-  ('openpilot/selfdrive/carrot/server/features/tools/dispatcher.py', None, 'capture_tmux_log_sync',
-   'openpilot.common.egpu_diagnostics', 'append_report', 'assert caller.capture_tmux_log_sync() == (0, "")'),
 ]
 
 
 @pytest.mark.parametrize('replacement', ['missing', 'different_version'])
-@pytest.mark.parametrize('source,cls,method,helper,function,invoke', CASES, ids=['reboot', 'display', 'tmux', 'web_tmux'])
+@pytest.mark.parametrize('source,cls,method,helper,function,invoke', CASES, ids=['reboot', 'display', 'tmux'])
 def test_helper_survives_checkout_change(tmp_path, replacement, source, cls, method, helper, function, invoke):
   source_text = (ROOT / source).read_text(encoding='utf-8')
   if method != 'display_requested':

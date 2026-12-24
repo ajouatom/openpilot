@@ -1,0 +1,41 @@
+{
+  "$description": "@carrot/ui link component tokens (v0 draft; component -> semantic/component references only)",
+  "link": {
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{accent.fg.default}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      }
+    },
+    "underline": {
+      "default": {
+        "$type": "color",
+        "$value": "{accent.fg.default}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "offset": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      }
+    },
+    "font": {
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    }
+  }
+}

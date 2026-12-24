@@ -1,0 +1,27 @@
+{
+  "$description": "@carrot/ui textarea component tokens (multi-line text input for JSON, notes, keys)",
+  "textarea": {
+    "min-height": { "$type": "dimension", "$value": "{control.height.xl}" },
+    "padding-x": { "$type": "dimension", "$value": "{space.4}" },
+    "padding-y": { "$type": "dimension", "$value": "{space.3}" },
+    "bg": {
+      "default": { "$type": "color", "$value": "{bg.inset}" },
+      "disabled": { "$type": "color", "$value": "{bg.disabled}" }
+    },
+    "fg": {
+      "default": { "$type": "color", "$value": "{fg.default}" },
+      "placeholder": { "$type": "color", "$value": "{fg.subtle}" },
+      "disabled": { "$type": "color", "$value": "{fg.subtle}" }
+    },
+    "border": {
+      "default": { "$type": "color", "$value": "{border.strong}" },
+      "hover": { "$type": "color", "$value": "{fg.muted}" },
+      "focus": { "$type": "color", "$value": "{focus.ring}" },
+      "invalid": { "$type": "color", "$value": "{status.danger.fg}" },
+      "width": { "$type": "dimension", "$value": "{border.width.thin}" }
+    },
+    "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+    "font-size": { "$type": "dimension", "$value": "{text.size.sm}" },
+    "leading": { "$type": "number", "$value": "{text.leading.normal}" }
+  }
+}

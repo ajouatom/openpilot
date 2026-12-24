@@ -1,0 +1,66 @@
+@layer cw.patterns {
+  .log-job,
+  .log-send__files ul,
+  .log-job ul {
+    display: grid;
+    min-width: 0;
+    gap: var(--cw-space-2);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .log-job__line {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--cw-space-1);
+  }
+
+  .log-job .cw-btn {
+    justify-self: end;
+  }
+
+  .log-send__files ul,
+  .log-job ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .log-job summary,
+  .log-send__files summary {
+    min-height: var(--cw-size-touch);
+    padding-block: var(--cw-space-3);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    color: var(--cw-accent-fg-default);
+  }
+
+  .log-send__server,
+  .log-send__brief {
+    display: grid;
+    gap: var(--cw-space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .log-send__scope {
+    display: grid;
+    gap: var(--cw-logs-send-targets-gap);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .log-send__legend {
+    padding: 0;
+    margin-bottom: var(--cw-space-1);
+    color: var(--cw-logs-send-legend-fg);
+    font-size: var(--cw-text-size-2xs);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-snug);
+  }
+}

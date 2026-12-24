@@ -1,0 +1,101 @@
+{
+  "$description": "@carrot/ui radio component tokens (v0 draft; component -> semantic/component references only)",
+  "radio": {
+    "circle": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.selection}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.full}"
+      },
+      "bg": {
+        "default": {
+          "$type": "color",
+          "$value": "{bg.surface}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{accent.bg.default}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{bg.disabled}"
+        }
+      },
+      "border": {
+        "default": {
+          "$type": "color",
+          "$value": "{border.strong}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{fg.muted}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{focus.ring}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{border.default}"
+        }
+      },
+      "mark": {
+        "fg": {
+          "$type": "color",
+          "$value": "{fg.on-accent}"
+        }
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      }
+    },
+    "label": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "desc": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.md}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "desc-size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "hit": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.touch}"
+      }
+    },
+    "mark": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.dot}"
+      }
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    }
+  }
+}

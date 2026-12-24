@@ -1,0 +1,25 @@
+{
+  "$description": "@carrot/ui code-block component tokens (terminal, git output, log snippet with copy header)",
+  "code-block": {
+    "bg": { "$type": "color", "$value": "{bg.inset}" },
+    "border": { "$type": "color", "$value": "{border.subtle}" },
+    "border-width": { "$type": "dimension", "$value": "{border.width.thin}" },
+    "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+    "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+    "header": {
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "height": { "$type": "dimension", "$value": "{control.height.xs}" },
+      "padding-x": { "$type": "dimension", "$value": "{space.3}" },
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "border-bottom": { "$type": "color", "$value": "{border.subtle}" }
+    },
+    "body": {
+      "padding": { "$type": "dimension", "$value": "{space.4}" },
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "line-number-fg": { "$type": "color", "$value": "{fg.subtle}" },
+      "font-family": { "$type": "fontFamily", "$value": "{text.family-mono}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.xs}" },
+      "leading": { "$type": "number", "$value": "{text.leading.normal}" }
+    }
+  }
+}

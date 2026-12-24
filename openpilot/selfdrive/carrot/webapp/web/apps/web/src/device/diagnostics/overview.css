@@ -1,0 +1,37 @@
+@layer cw.patterns {
+  .diag-page,
+  .diag-report {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .diag-page {
+    gap: var(--cw-space-3);
+  }
+
+  .diag-report {
+    justify-items: start;
+    overflow-wrap: anywhere;
+  }
+
+  .diag-report > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .diag-report .cw-btn {
+    white-space: normal;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .diag-page .system-row__chevron {
+      transition: transform var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+    }
+  }
+
+  .diag-page .system-row[aria-expanded="true"] .system-row__chevron {
+    transform: rotate(90deg);
+  }
+}

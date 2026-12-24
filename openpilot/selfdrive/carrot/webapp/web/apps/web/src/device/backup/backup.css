@@ -1,0 +1,39 @@
+@layer cw.patterns {
+  .device-backup {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .device-backup [tabindex="-1"]:focus-visible {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  .device-backup__step {
+    display: grid;
+  }
+
+  .device-backup__qr {
+    /* Never too small for another phone to photograph every module. */
+    width: min(100%, max(46dvh, 20rem));
+    justify-self: center;
+  }
+
+  .device-backup summary {
+    padding-block: var(--cw-space-3);
+    cursor: pointer;
+  }
+
+  .device-backup__changes {
+    display: grid;
+    gap: var(--cw-space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .device-backup__changes:empty {
+    display: none;
+  }
+}

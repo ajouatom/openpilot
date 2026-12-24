@@ -1,0 +1,133 @@
+{
+  "$description": "@carrot/ui table component tokens (v0 draft; component -> semantic/component references only)",
+  "table": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.surface}"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.default}"
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.2xl}"
+    },
+    "caption": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "padding-y": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.4}"
+      }
+    },
+    "head": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.semibold}"
+      },
+      "height": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      },
+      "padding-y": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.4}"
+      }
+    },
+    "row": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.surface}"
+      },
+      "bg-hover": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      }
+    },
+    "cell": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "fg-muted": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      },
+      "padding-y": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.4}"
+      }
+    },
+    "empty": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "padding-y": {
+        "$type": "dimension",
+        "$value": "{space.6}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    }
+  }
+}

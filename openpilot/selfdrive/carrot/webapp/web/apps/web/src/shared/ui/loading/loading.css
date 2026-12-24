@@ -1,0 +1,9 @@
+@layer cw.patterns {
+  .page-loading {
+    display: grid;
+    gap: var(--cw-space-3);
+    min-width: 0;
+  }
+
+  .page-loading > [role="status"] { margin: 0; }
+}

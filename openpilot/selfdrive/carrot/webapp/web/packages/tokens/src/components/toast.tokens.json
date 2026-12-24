@@ -1,0 +1,107 @@
+{
+  "$description": "@carrot/ui toast component tokens (v0 draft; component -> semantic/component references only)",
+  "toast": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.raised}"
+    },
+    "fg": {
+      "$type": "color",
+      "$value": "{fg.default}"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.strong}"
+    },
+    "shadow": {
+      "$type": "shadow",
+      "$value": "{shadow.overlay}"
+    },
+    "icon": {
+      "fg": {
+        "$type": "color",
+        "$value": "{status.success.fg}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.md}"
+      }
+    },
+    "action": {
+      "fg": {
+        "$type": "color",
+        "$value": "{accent.fg.default}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.semibold}"
+      },
+      "height": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.lg}"
+      },
+      "bg": {
+        "hover": {
+          "$type": "color",
+          "$value": "{bg.hover}"
+        }
+      }
+    },
+    "message": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      }
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.2xl}"
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.4}"
+    },
+    "padding-y": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "max-width": {
+      "$type": "dimension",
+      "$value": "{layout.toast-max}"
+    }
+  }
+}

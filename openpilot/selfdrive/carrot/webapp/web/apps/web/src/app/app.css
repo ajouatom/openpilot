@@ -1,0 +1,197 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@import '../shared/ui/preference-row/system-row.css';
+
+@layer cw.base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    /* Interactive elements supply their own pressed and keyboard feedback. */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scrollbar-color: var(--cw-scroll-area-thumb-bg) var(--cw-scroll-area-track-bg);
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    scroll-padding-top: calc(var(--cw-navigation-appbar-height) + var(--cw-space-2));
+  }
+
+  @media (max-width: 639px) {
+    html {
+      scroll-padding-bottom: calc(var(--cw-navigation-bottomnav-height) + var(--cw-space-2) + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--cw-bg-canvas);
+    color: var(--cw-fg-default);
+    font-family: var(--cw-text-family);
+    font-size: var(--cw-text-size-md);
+    line-height: var(--cw-text-leading-normal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  dl,
+  dd,
+  dt,
+  ul,
+  ol {
+    margin: 0;
+    padding: 0;
+  }
+
+  ul,
+  ol {
+    list-style: none;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  img,
+  svg {
+    display: block;
+  }
+
+  ::selection {
+    background: var(--cw-selection-bg);
+    color: var(--cw-selection-fg);
+  }
+
+  :focus-visible {
+    outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+    outline-offset: var(--cw-focus-offset);
+  }
+
+  /* Keep focus on the field edge. Editable text remains selectable. */
+  :is(input:not([type='range'], [type='checkbox'], [type='radio']), textarea):focus-visible {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  :where(button, summary, [role='button'], [role='tab'], [role='option'], nav a) {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      /* A nonzero duration here would animate even the default transition-property: all. */
+      transition-duration: var(--cw-motion-duration-instant) !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer cw.patterns {
+  .cw-manual-field:not([hidden]) {
+    display: grid;
+    gap: var(--cw-space-2);
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .cw-manual-field input,
+  .cw-manual-field textarea {
+    min-width: 0;
+    width: 100%;
+    padding: var(--cw-space-2);
+    color: inherit;
+    background: var(--cw-bg-inset);
+    border: var(--cw-border-width-thin) solid var(--cw-border-default);
+    border-radius: var(--cw-radius-md);
+    font: inherit;
+    min-height: var(--cw-size-touch);
+    resize: vertical;
+    user-select: text;
+  }
+
+  .cw-manual-field input:disabled {
+    color: var(--cw-fg-muted);
+  }
+}
+
+/* Shared hierarchy inside each page. Individual sections own their layout. */
+@layer cw.layout {
+  .cw-section-title,
+  .cw-section-label {
+    min-width: 0;
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-sm);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-snug);
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+    text-wrap: pretty;
+  }
+
+  .cw-section-title {
+    font-size: var(--cw-text-size-lg);
+    letter-spacing: var(--cw-text-tracking-tight);
+  }
+
+  .cw-supporting-text {
+    min-width: 0;
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-xs);
+    line-height: var(--cw-text-leading-normal);
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+
+}
+
+@layer cw.utilities {
+  @media (max-width: 639px) {
+    .cw-toast {
+      bottom: calc(var(--cw-navigation-bottomnav-height) + var(--cw-space-4) + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}

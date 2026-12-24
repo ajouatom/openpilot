@@ -1,0 +1,80 @@
+/* Match the product reset only inside examples. The shared components own their styles. */
+@layer cw.base {
+  [data-live-demo] :is(button, input) { color: inherit; font: inherit; }
+  [data-live-demo] button { padding: 0; border: 0; background: none; cursor: pointer; }
+  [data-live-demo] button:disabled { cursor: not-allowed; }
+  [data-live-demo] :is(h2, p) { margin: 0; }
+}
+
+#solid { scroll-margin-top: var(--cw-space-5); }
+
+.live-example {
+  min-width: 0;
+  padding-block: var(--cw-space-5);
+  border-bottom: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.live-example > :is(h2, h3) {
+  scroll-margin-top: calc(2 * var(--cw-layout-appbar) + var(--cw-space-5));
+  margin: 0;
+  font-size: var(--cw-text-size-lg);
+  line-height: var(--cw-text-leading-snug);
+}
+
+.live-example > p {
+  margin-block: var(--cw-space-2);
+  font-size: var(--cw-text-size-sm);
+  color: var(--cw-fg-muted);
+}
+
+.live-example a { color: var(--cw-accent-fg-default); text-underline-offset: var(--cw-space-1); }
+.live-example code { font-family: var(--cw-text-family-mono); }
+.live-example output { color: var(--cw-fg-muted); font-variant-numeric: tabular-nums; }
+
+[data-live-demo], .live-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cw-space-3);
+  min-width: 0;
+}
+
+[data-live-demo] {
+  margin-top: var(--cw-space-4);
+  background: var(--cw-bg-surface);
+  padding: var(--cw-space-4);
+  border-radius: var(--cw-radius-2xl);
+}
+
+.live-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cw-space-3);
+  width: min(100%, var(--cw-layout-form-max));
+}
+
+.live-track {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  background: var(--cw-segmented-bg);
+  border-radius: var(--cw-segmented-radius);
+  padding: var(--cw-space-1);
+}
+
+.live-track > button {
+  position: relative;
+  min-height: var(--cw-size-touch);
+  padding-inline: var(--cw-space-4);
+}
+.live-track > button[aria-pressed="true"] { color: var(--cw-segmented-item-fg-selected); }
+@media (min-width: 820px) {
+  #solid .live-example {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: var(--cw-space-6);
+  }
+  #solid .live-example > * { grid-column: 1; }
+  #solid [data-live-demo] { grid-column: 2; grid-row: 1 / span 3; margin: 0; }
+}

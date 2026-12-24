@@ -1,0 +1,42 @@
+@import '../../../pages/logs/ui/log-transfer.css';
+
+@layer cw.patterns {
+  .log-job,
+  .log-job ul,
+  .log-send__files ul,
+  .log-send__brief,
+  .log-send__scope {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .log-job p,
+  .log-send p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .log-job .cw-btn,
+  .log-send .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* A landscape phone must still show what will be sent without scrolling. */
+  @media (max-height: 540px) and (min-width: 568px) {
+    .log-send .cw-dialog__body {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-content: start;
+      column-gap: var(--cw-space-6);
+    }
+
+    .log-send .cw-dialog__body > * { grid-column: 1; }
+
+    .log-send .cw-dialog__body > .log-send__scope {
+      grid-column: 2;
+      grid-row: 1 / span 4;
+      align-content: start;
+    }
+  }
+}
