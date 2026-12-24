@@ -164,9 +164,10 @@ impl FollowLine {
 
 /// 그 높이에 앞차 박스와 글자, 정지 콘, 화면 아래 글자가 없는지.
 fn is_free(scene: &RoadScene<'_>, y: f32, margin: f32) -> bool {
-    let beside_lead = scene.lead.zip(scene.lead_text).is_none_or(|(place, text)| {
-        y > text.y + BELOW_TEXT + margin || y < place.top - ABOVE_BOX - margin
-    });
+    let beside_lead = scene
+        .lead
+        .zip(scene.lead_text)
+        .is_none_or(|(place, text)| y > text.y + BELOW_TEXT + margin || y < place.top - ABOVE_BOX - margin);
     let beside_cone = scene.cone.is_none_or(|cone| y <= cone.y || y >= cone.bottom());
     beside_lead && beside_cone && y < scene.view.bottom() - BOTTOM
 }
