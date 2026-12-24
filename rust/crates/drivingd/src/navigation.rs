@@ -3,11 +3,14 @@
 //! graph is connected: navInstructionCarrot is invalid without a route and
 //! must not join modeld's ordinary input checks.
 use crate::Error;
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::log_capnp::{event, nav_instruction};
 use openpilot_mapsd::output::{
     changed_image, route_live, DEMAND_PATH, MAP_BYTES, PATH as MAP_PATH,
 };
-use openpilot_messaging::{runtime::SubMaster, state::Options as SubscriberOptions};
+use openpilot_messaging::{
+    runtime::SubMaster,
+    state::{Options as SubscriberOptions, Topic},
+};
 use openpilot_modeld::navigation::{
     odin_log_input, Maneuver, NavigationInputTracker, NAVIGATION_LEN,
 };
@@ -23,6 +26,48 @@ use std::{path::Path, time::Duration};
 /// command moves the plan 1-3 deg, left and right alike), and nav turns at 4 s
 /// went 3.92 -> 3.60 m with desire and 4.11 -> 3.81 m without once zeroed.
 const COMMAND_PARAM: &str = "NavModelCommand";
+const INSTRUCTION: &str = "navInstructionCarrot";
+
+struct Instruction<'a> {
+    data: nav_instruction::Reader<'a>,
+    now: f64,
+    age: f64,
+}
+
+fn read_instruction(slot: &mut Option<SubMaster>) -> Result<Option<Instruction<'_>>, Error> {
+    let subscriber = match slot {
+        Some(subscriber) => subscriber,
+        None => slot.insert(SubMaster::for_runtime(
+            &[INSTRUCTION],
+            SubscriberOptions::default(),
+        )?),
+    };
+    fresh_instruction(|| {
+        subscriber.update(Duration::ZERO)?;
+        Ok(subscriber.state.topic(INSTRUCTION)?)
+    })
+}
+
+fn fresh_instruction<'a>(
+    poll: impl FnOnce() -> Result<&'a Topic, Error>,
+) -> Result<Option<Instruction<'a>>, Error> {
+    let topic = poll()?;
+    // SubMaster stamps newly received messages during update. Sampling earlier
+    // gives every new instruction a negative age and resets the turn tracker.
+    let now = crate::clock::monotonic();
+    let age = now - topic.receive_time;
+    if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
+        return Ok(None);
+    }
+    let event::Which::NavInstructionCarrot(data) = topic.event()?.which()? else {
+        return Ok(None);
+    };
+    Ok(Some(Instruction {
+        data: data?,
+        now,
+        age,
+    }))
+}
 
 #[derive(Default)]
 pub struct NavigationInput {
@@ -102,25 +147,11 @@ impl NavigationInput {
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         }
-        let subscriber = match &mut self.subscriber {
-            Some(subscriber) => subscriber,
-            None => self.subscriber.insert(SubMaster::for_runtime(
-                &["navInstructionCarrot"],
-                SubscriberOptions::default(),
-            )?),
-        };
-        subscriber.update(Duration::ZERO)?;
-        let topic = subscriber.state.topic("navInstructionCarrot")?;
-        let age = now - topic.receive_time;
-        if !topic.seen || !topic.valid || !(0. ..2.).contains(&age) {
-            self.tracker.reset();
-            return Ok([0.; NAVIGATION_LEN]);
-        }
-        let event::Which::NavInstructionCarrot(instruction) = topic.event()?.which()? else {
+        let Some(Instruction { data, now, age }) = read_instruction(&mut self.subscriber)? else {
             self.tracker.reset();
             return Ok([0.; NAVIGATION_LEN]);
         };
-        let maneuvers = instruction?.get_all_maneuvers()?;
+        let maneuvers = data.get_all_maneuvers()?;
         let mut owned = Vec::with_capacity(maneuvers.len() as usize);
         for maneuver in maneuvers.iter() {
             owned.push((
@@ -191,7 +222,7 @@ impl RouteInput {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
         }
-        let Ok(Some(command)) = self.instruction(now) else {
+        let Ok(Some((command, now))) = self.instruction() else {
             self.clear();
             return;
         };
@@ -231,34 +262,62 @@ impl RouteInput {
         self.command = [0.; NAVIGATION_LEN];
     }
 
-    fn instruction(&mut self, now: f64) -> Result<Option<[f32; NAVIGATION_LEN]>, Error> {
-        let subscriber = match &mut self.subscriber {
-            Some(subscriber) => subscriber,
-            None => self.subscriber.insert(SubMaster::for_runtime(
-                &["navInstructionCarrot"],
-                SubscriberOptions::default(),
-            )?),
-        };
-        subscriber.update(Duration::ZERO)?;
-        let topic = subscriber.state.topic("navInstructionCarrot")?;
-        if !topic.seen || !topic.valid || !(0. ..2.).contains(&(now - topic.receive_time)) {
-            return Ok(None);
-        }
-        let event::Which::NavInstructionCarrot(instruction) = topic.event()?.which()? else {
+    fn instruction(&mut self) -> Result<Option<([f32; NAVIGATION_LEN], f64)>, Error> {
+        let Some(Instruction { data, now, .. }) = read_instruction(&mut self.subscriber)? else {
             return Ok(None);
         };
-        let instruction = instruction?;
-        Ok(Some(odin_log_input(
-            instruction.get_maneuver_type()?.to_str().unwrap_or(""),
-            instruction.get_maneuver_modifier()?.to_str().unwrap_or(""),
-            instruction.get_maneuver_distance(),
-        )))
+        let command = odin_log_input(
+            data.get_maneuver_type()?.to_str().unwrap_or(""),
+            data.get_maneuver_modifier()?.to_str().unwrap_or(""),
+            data.get_maneuver_distance(),
+        );
+        Ok(Some((command, now)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RouteInput, NAVIGATION_LEN};
+    use super::{
+        event, fresh_instruction, Error, RouteInput, SubscriberOptions, INSTRUCTION, NAVIGATION_LEN,
+    };
+    use openpilot_messaging::state::State;
+
+    #[test]
+    fn a_turn_received_during_each_poll_is_fresh_on_that_frame() -> Result<(), Error> {
+        let mut state = State::new(&[INSTRUCTION], SubscriberOptions::default())?;
+        for distance in [30., 15., 0.] {
+            let mut msg = capnp::message::Builder::new_default();
+            let mut root = msg.init_root::<event::Builder>();
+            root.set_valid(true);
+            let mut nav = root.init_nav_instruction_carrot();
+            nav.set_maneuver_type("turn");
+            nav.set_maneuver_modifier("left");
+            nav.set_maneuver_distance(distance);
+            let bytes = capnp::serialize::write_message_to_words(&msg);
+            let turn = fresh_instruction(|| {
+                state.update_with_clock(&[bytes], crate::clock::monotonic)?;
+                Ok(state.topic(INSTRUCTION)?)
+            })?
+            .expect("newly received turn");
+            assert_eq!(turn.data.get_maneuver_distance(), distance);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stale_future_and_invalid_instructions_are_still_rejected() -> Result<(), Error> {
+        for (offset, valid) in [(-2., true), (10., true), (0., false)] {
+            let mut state = State::new(&[INSTRUCTION], SubscriberOptions::default())?;
+            let mut msg = capnp::message::Builder::new_default();
+            let mut root = msg.init_root::<event::Builder>();
+            root.set_valid(valid);
+            root.init_nav_instruction_carrot();
+            let bytes = capnp::serialize::write_message_to_words(&msg);
+            state.update(crate::clock::monotonic() + offset, &[bytes])?;
+            assert!(fresh_instruction(|| Ok(state.topic(INSTRUCTION)?))?.is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_lost_route_blanks_the_map_once_and_a_reset_hands_it_over_again() {
