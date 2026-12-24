@@ -4,8 +4,8 @@ use crate::native::Queue;
 use crate::{DecodeError, MAX_FRAME_BYTES, ManagerCapture, ReadError};
 use std::time::Duration;
 
-/// Only attached by the opt-in isolated collector, under the same private
-/// namespace and existing-publisher checks as the telemetry subscriptions.
+/// Attached by a collector that opts in, under the same namespace and
+/// existing-publisher checks as the telemetry subscriptions.
 pub struct ManagerSubscription(Queue);
 
 impl ManagerSubscription {

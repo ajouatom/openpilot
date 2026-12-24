@@ -4,7 +4,7 @@ import { Button, Skeleton, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { LoadingRegion } from '@/shared/ui/loading';
 import { SystemActionRow } from '@/shared/ui/system-row';
-import { joined, short, tag } from './describe';
+import { joined, short } from './describe';
 import { labels, type Purpose } from './labels';
 import { repositoryName } from './remotes';
 import type { RemoteGroup, Selection, UpdateSource } from './source';
@@ -86,12 +86,6 @@ export function BranchChoices(props: BranchesProps) {
     const local = props.data.local_branches?.find(item => item.name === name);
     if (local && local.upstream !== entry.name) return local.upstream ? t().occupied(local.upstream) : t().occupiedAlone;
   };
-  // Only the followed branch has been read far enough to know its version.
-  const version = (entry: GitBranch) => {
-    const value = entry.hash === props.data.target ? props.data.target_version
-      : entry.hash === props.data.head ? props.data.version : undefined;
-    return value && tag(value);
-  };
   // Branches that no remote lists can only be reached here.
   const local = () => {
     if (!props.source.canApply() || props.reset && attached()) return [];
@@ -132,7 +126,7 @@ export function BranchChoices(props: BranchesProps) {
                   const blocked = () => current() ? undefined : occupied(entry, name);
                   return (
                     <SystemActionRow class="device-update__branch device-update__switch" title={name}
-                      detail={blocked() ?? t().tip(joined(version(entry), short(entry.hash)))} status={current() ? t().here : undefined}
+                      detail={blocked() ?? t().tip(short(entry.hash))} status={current() ? t().here : undefined}
                       disabled={locked() || (current() && !props.reset)}
                       onClick={props.source.canApply() && !blocked()
                         ? () => props.choose('switch', entry.hash, entry.name, props.reset ? 'reset' : undefined) : undefined} />

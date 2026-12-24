@@ -1,6 +1,7 @@
 import { Show } from 'solid-js';
 import type { Capabilities } from '@carrot/protocol';
-import { Button, SelectField, Spinner } from '@carrot/ui';
+import { Button, SelectField } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { labels, views, type ReadView, type View } from './labels';
 import { createMonitor } from './monitor';
@@ -30,7 +31,7 @@ export function ObdView(props: { locale: Locale; features: Capabilities }) {
               <Button size="sm" variant="secondary" onClick={monitor.retry}>{t().retry}</Button>
             </div>
           }</Show>
-          <Show when={!error() && !status()}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
+          <Show when={!error() && !status()}><LoadingRows label={t().loading} rows={2} /></Show>
           <Show when={!error() && status() && reason()}>{key => <p role="status" data-obd={key()}>{t()[key()]}</p>}</Show>
           <div class="bt-toolbar">
             <div class="bt-field" data-obd="view">

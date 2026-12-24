@@ -50,6 +50,16 @@ fn read<T>(failed: &mut Vec<String>, field: &str, result: Result<T, ReadError>) 
     }
 }
 
+/// Which of the two boot selections to name. A loading GPU already counts.
+fn boot_model(params: &Params, files: &SystemFiles) -> Result<Option<String>, ReadError> {
+    let flag = |name| params.setting_int(name).ok().map(|value| value == 1);
+    let gpu = match (flag("UsbGpuActive"), flag("UsbGpuLoading")) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (active, _) => active,
+    };
+    files.boot_model(files.external_model(gpu))
+}
+
 pub(crate) fn snapshot(
     params: &Params,
     data_root: Option<&Path>,
@@ -82,7 +92,7 @@ pub(crate) fn snapshot(
         }
         data.runtime.uptime_seconds = read(errors, "uptime_seconds", files.uptime_seconds());
         data.runtime.boot_time = read(errors, "boot_time", files.boot_time());
-        data.software.model = read(errors, "model", files.boot_model()).flatten();
+        data.software.model = read(errors, "model", boot_model(params, files)).flatten();
     }
     if let Some(network) = network {
         data.connectivity.ipv4 = read(errors, "ipv4", network.address()).flatten();
@@ -120,7 +130,7 @@ pub(crate) fn report(
     }
     let mut runtime = SystemRuntime::default();
     if let Some(SystemSource(host)) = host {
-        if let Ok(Some(model)) = host.files.boot_model() {
+        if let Ok(Some(model)) = boot_model(params, &host.files) {
             lines.push(format!("model: {}", crate::diagnostics::masked(&model)));
         }
         runtime.uptime_seconds = host.files.uptime_seconds().ok();

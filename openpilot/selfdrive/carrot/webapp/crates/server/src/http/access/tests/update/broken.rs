@@ -241,11 +241,22 @@ async fn victim() {
 fn kill_everything(server: &mut Child, repo: &Path) {
     let _ = server.kill();
     let _ = server.wait();
-    for process in fs::read_dir("/proc").unwrap().flatten() {
-        let path = process.path();
-        if fs::read_link(path.join("cwd")).is_ok_and(|cwd| cwd.starts_with(repo)) {
-            let pid = process.file_name();
-            let _ = Command::new("kill").arg("-9").arg(pid).status();
+    // A killed process may still finish a write, and one pass can miss a new child.
+    loop {
+        let mut left = false;
+        for process in fs::read_dir("/proc").unwrap().flatten() {
+            if fs::read_link(process.path().join("cwd")).is_ok_and(|cwd| cwd.starts_with(repo)) {
+                left = true;
+                let mut kill = Command::new("kill");
+                let _ = kill
+                    .arg("-9")
+                    .arg(process.file_name())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+        if !left {
+            return;
         }
     }
 }
@@ -313,7 +324,8 @@ async fn a_power_cut_at_any_moment_leaves_a_checkout_that_the_next_start_complet
         let report = send(&app, check, StatusCode::OK).await;
         let head = f.head();
         assert!(head == from || head == target);
-        assert!(f.clean(), "step {step}");
+        let status = git(&f.repo, &["status", "--porcelain"]);
+        assert_eq!(status, "", "step {step}: {:?}", seen);
         if report["state"] != "current" {
             let result = send(&app, apply::post(&install(&report)), StatusCode::OK).await;
             assert_eq!(result["outcome"], "applied", "step {step}");

@@ -8,11 +8,11 @@ import { SystemCard } from '@/shared/ui/system-card';
 import { SystemRowContent } from '@/shared/ui/system-row';
 import { systemGroups, type Menu, type SystemMenuKey } from '../menus';
 import { powerActionCount } from '../power';
-import { tag } from '../update/describe';
+import { short } from '../update/describe';
 import type { Accelerator } from './accelerator';
 import { labels } from './labels';
 import type { createSystemSource } from './source';
-import { SystemStatus } from './SystemStatus';
+import { StatusSkeleton, SystemStatus } from './SystemStatus';
 
 function health(data: SystemSnapshot, locale: Locale) {
   const t = labels[locale];
@@ -24,6 +24,8 @@ export function SystemHome(props: {
   locale: Locale; t: (key: Menu['labelKey']) => string; features: Capabilities | undefined;
   source: ReturnType<typeof createSystemSource>; vehicle: ReturnType<typeof createVehicleSource>;
   accelerator: Accelerator | undefined; updateLabel?: string;
+  /** The page still looks for the server. */
+  starting: boolean;
   infoOpen: boolean; showInfo: () => void; closeInfo: () => void;
 }) {
   const t = () => labels[props.locale];
@@ -36,7 +38,7 @@ export function SystemHome(props: {
   const status = (key: SystemMenuKey) => {
     const data = snapshot();
     switch (key) {
-      case 'update': return props.updateLabel ?? (data && (data.software.version ? tag(data.software.version) : t().missing));
+      case 'update': return props.updateLabel ?? (data && (data.software.commit ? short(data.software.commit) : t().missing));
       case 'models': return props.accelerator && t().accelerator(props.accelerator.kind, props.accelerator.connected);
       case 'diagnostics': return data && health(data, props.locale);
       case 'danger': return t().items(powerActionCount);
@@ -47,9 +49,13 @@ export function SystemHome(props: {
       }
     }
   };
+  const loading = (key: SystemMenuKey) => {
+    if (key === 'appVehicle') return props.starting || props.vehicle.status() === 'loading';
+    return (key === 'update' || key === 'diagnostics') && (props.starting || props.source.result() === 'loading');
+  };
   return (
     <>
-      <Show when={props.features}>
+      <Show when={props.features} fallback={<Show when={props.starting}><StatusSkeleton locale={props.locale} /></Show>}>
         <SystemStatus source={props.source} locale={props.locale} infoOpen={props.infoOpen}
           showInfo={() => { toast.clear(); props.showInfo(); }} closeInfo={props.closeInfo} copied={toast.show} />
       </Show>
@@ -61,7 +67,7 @@ export function SystemHome(props: {
                 <a class={['system-row system-row--link', { 'system-row--vehicle': item.labelKey === 'appVehicle' }]}
                   href={item.href} aria-haspopup={item.labelKey === 'appVehicle' ? 'dialog' : undefined}>
                   <SystemRowContent title={props.t(item.labelKey)} detail={t().details[item.labelKey]}
-                    status={status(item.labelKey)} />
+                    status={status(item.labelKey)} loading={loading(item.labelKey)} />
                 </a>
               </li>
             }</For>

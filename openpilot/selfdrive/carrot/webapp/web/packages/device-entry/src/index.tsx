@@ -82,6 +82,10 @@ export function ConnectionStatus(props: {
   locale: DeviceLocale;
   onCapabilities?: (value: Capabilities | undefined) => void;
   hideConnected?: boolean;
+  /** The page shows placeholders of its own while the server is looked up. */
+  hideChecking?: boolean;
+  /** After each lookup, whatever it found. */
+  onChecked?: () => void;
   connectedLabel?: string;
 }) {
   const [state, setState] = createSignal<State>('checking');
@@ -91,10 +95,11 @@ export function ConnectionStatus(props: {
     const result = initial ?? await discover();
     setState(typeof result === 'string' ? result : 'connected');
     if (typeof result !== 'string') props.onCapabilities?.(result);
+    props.onChecked?.();
   };
   onSettled(() => { void check(props.initial); });
   return (
-    <Show when={!props.hideConnected || state() !== 'connected'}>
+    <Show when={state() === 'connected' ? !props.hideConnected : state() !== 'checking' || !props.hideChecking}>
       <div class="device-connection" data-state={state()}>
         <p role="status" aria-atomic="true">
           <Show when={state() === 'checking'}><Spinner size="sm" /></Show>

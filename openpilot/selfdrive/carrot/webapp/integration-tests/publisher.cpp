@@ -32,12 +32,22 @@ int main() {
     if (msgq_new_queue(&queues[i], name, services.at(name).queue_size) != 0) return 1;
     msgq_init_publisher(&queues[i]);
   }
+  // The heartbeat is a request of its own, so its readers are counted apart.
+  constexpr auto manager_name = "managerState";
+  msgq_queue_t manager{};
+  if (!cw::fresh_endpoint(manager_name) ||
+      msgq_new_queue(&manager, manager_name, services.at(manager_name).queue_size) != 0) return 1;
+  msgq_init_publisher(&manager);
   std::cout << "ready" << std::endl;
   uint64_t stamp = 0;
   for (std::string command; std::getline(std::cin, command);) {
     if (command == "slots") {
       for (auto &q : queues) std::cout << q.num_readers->load() << ' ';
       std::cout << std::endl;
+      continue;
+    }
+    if (command == "manager") {
+      std::cout << manager.num_readers->load() << std::endl;
       continue;
     }
     if (command.rfind("reap ", 0) == 0) {
@@ -48,7 +58,10 @@ int main() {
         if (*q.write_uid != q.write_uid_local || *q.num_readers != 1 ||
             static_cast<uint32_t>(q.read_uids[0]->load()) != pid) return 3;
       }
+      const auto watching = manager.num_readers->load();
+      if (watching > 1 || (watching && static_cast<uint32_t>(manager.read_uids[0]->load()) != pid)) return 3;
       for (auto &q : queues) msgq_init_publisher(&q);
+      msgq_init_publisher(&manager);
       std::cout << "reclaimed" << std::endl;
       continue;
     }
@@ -141,7 +154,16 @@ int main() {
       msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};
       if (msgq_msg_send(&frame, &queues[i]) != static_cast<int>(frame.size)) return 2;
     }
+    MessageBuilder message;
+    auto event = message.initEvent();
+    event.setLogMonoTime(stamp);
+    event.setValid(command != "invalid");
+    event.initManagerState();
+    auto bytes = message.toBytes();
+    msgq_msg_t frame{bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+    if (msgq_msg_send(&frame, &manager) != static_cast<int>(frame.size)) return 2;
     std::cout << stamp << std::endl;
   }
   for (auto &q : queues) msgq_close_queue(&q);
+  msgq_close_queue(&manager);
 }

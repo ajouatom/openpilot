@@ -44,7 +44,6 @@ export async function checkDashcam(page, base) {
     return route.fulfill({ json: data });
   };
   const poster = await readFile(new URL('../apps/web/src/entities/logs/media/road-1.jpg', import.meta.url));
-  const preview = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
   const writes = [], pages = [], frames = new Set();
   let peak = 0;
   const playback = playbackFixture(page, id(0));
@@ -71,7 +70,7 @@ export async function checkDashcam(page, base) {
         return route.fulfill({ contentType: 'image/jpeg', body: poster });
       });
     }
-    if (path.startsWith('preview/')) return route.fulfill({ contentType: 'image/gif', body: preview });
+    if (path.startsWith('preview/')) return route.fulfill({ contentType: 'video/mp4', body: videos().mp4 });
     const offset = Number(searchParams.get('offset'));
     const limit = Number(searchParams.get('limit'));
     assert.ok(Number.isInteger(limit) && limit > 0 && limit <= 100);
@@ -233,10 +232,11 @@ export async function checkDashcam(page, base) {
       // Keyboard focus plays the preview too. Test the pointer on its own.
       await page.evaluate(() => document.activeElement.blur());
       await tile(0).hover();
-      const gif = tile(0).locator('img[data-preview]');
-      await gif.evaluate(img => img.decode());
+      const clip = tile(0).locator('video[data-preview]');
+      await clip.waitFor();
+      await page.waitForFunction(() => document.querySelector('video[data-preview]')?.currentTime > 0.2);
       await page.mouse.move(0, 0);
-      await gif.waitFor({ state: 'detached' });
+      await clip.waitFor({ state: 'detached' });
     }
     await card.evaluate(el => el.scrollIntoView({ block: 'start' }));
     await checkAccessibility(page);

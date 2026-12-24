@@ -96,6 +96,8 @@ export async function exercisePreview({
   mkdirSync(join(root, 'jobs'));
   const ledger = join(root, 'jobs/jobs-v1.json');
   writeFileSync(ledger, '{');
+  // Everything but the last part runs with the queue readers switched off.
+  writeFileSync(join(root, 'live-queue'), 'off\n');
 
   // Pull the delivery into an existing checkout. The test uses a
   // synthetic source tree and preserves the binary's compiled source ID.
@@ -163,10 +165,10 @@ export async function exercisePreview({
     for (const fixture of [media, ...settings]) await fixture.checkRestart(api);
   });
   await exerciseLive({
-    work, base: 'http://' + address + ':7000', candidate, children, exe, reply, start: startLive, client,
+    work, base: 'http://' + address + ':7000', children, exe, reply, start: startLive, client,
   });
-  // The selection names the lost build, not the recovery copy that replaces it.
-  writeFileSync(join(root, 'live-queue'), candidate);
+  // The readers are on by default, but never in the recovery copy.
+  assert.ok(!present(join(root, 'live-queue')));
   writeFileSync(join(normal, 'static/intro.html'), 'damaged');
   await boot(bootstrap, candidate, async base => {
     const api = client(base);

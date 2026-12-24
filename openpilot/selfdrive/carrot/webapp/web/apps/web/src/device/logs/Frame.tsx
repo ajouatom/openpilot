@@ -136,7 +136,7 @@ export function Frame(props: {
       setPreview(false);
       return;
     }
-    // Scrolling a long list past a resting pointer should not request a GIF for each row.
+    // Scrolling a long list past a resting pointer should not request a clip for each row.
     const delay = window.setTimeout(() => setPreview(true), 250);
     return () => window.clearTimeout(delay);
   });
@@ -155,7 +155,7 @@ export function Frame(props: {
           src={dashcamFrameUrl(props.segment, 'thumbnail')} onLoad={() => finish(true)} onError={() => finish(false)} />
       </Show>
       <Show when={preview() && !previewFailed()}>
-        <img class="logs-frame" data-preview={props.segment} alt="" decoding="async"
+        <video class="logs-frame" data-preview={props.segment} muted autoplay loop playsinline disablepictureinpicture
           src={dashcamFrameUrl(props.segment, 'preview')} onError={() => setPreviewFailed(true)} />
       </Show>
     </span>

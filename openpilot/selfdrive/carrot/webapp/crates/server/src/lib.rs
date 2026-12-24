@@ -6,6 +6,8 @@ mod camera;
 #[cfg(unix)]
 mod cli;
 mod dashcam;
+#[cfg(target_os = "linux")]
+pub use dashcam::media::ffmpeg;
 #[cfg(unix)]
 mod diagnostics;
 #[cfg(unix)]

@@ -1,6 +1,7 @@
 import { createEffect, For, Show } from 'solid-js';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import { Button, IconCheck, IconNavigation, SearchField, Spinner } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { mapboxHref } from '../menus';
 import { DestinationMap } from './DestinationMap';
@@ -83,7 +84,7 @@ function Picker(props: ViewProps & { features: Capabilities }) {
         <p>{t().info}</p>
       </details>
       <Show when={state()} fallback={
-        <Show when={picker.loadError()} fallback={<p role="status"><Spinner size="sm" /> {t().loading}</p>}>
+        <Show when={picker.loadError()} fallback={<LoadingRows label={t().loading} />}>
           <div class="app-prefs-group__actions">
             <p role="alert">{t().loadError}</p>
             <Button size="sm" onClick={() => void picker.load()}>{t().retry}</Button>

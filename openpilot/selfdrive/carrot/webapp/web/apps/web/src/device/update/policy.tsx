@@ -1,7 +1,8 @@
 import { createEffect, createSignal, Show } from 'solid-js';
 import { apiJson, HttpError, supportsFeature, type Capabilities, type GitOutcome, type GitPolicy, type GitPolicyPatch, type paths } from '@carrot/protocol';
-import { Button, SelectField, Spinner, Switch } from '@carrot/ui';
+import { Button, SelectField, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
+import { LoadingRows } from '@/shared/ui/loading';
 import { PreferenceRow } from '@/shared/ui/preference-row';
 import { labels } from './labels';
 import { policyLabels } from './policy-labels';
@@ -126,8 +127,8 @@ export function UpdatePolicy(props: { locale: Locale; features: Capabilities | u
             </Button>
           </div>
         </Show>
+        <Show when={status() === 'loading'}><LoadingRows label={t().loading} rows={2} /></Show>
         <p class="cw-supporting-text" role="status">
-          <Show when={status() === 'loading'}><Spinner size="sm" /> {t().loading}</Show>
           <Show when={status() === 'conflict'}>{t().conflict}</Show>
           <Show when={status() === 'ready' && !writable()}>{t().readOnly}</Show>
         </p>

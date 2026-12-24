@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../confirm';
 import { gitToolsPath } from '../menus';
 import { AdvancedGit, type Tool } from './AdvancedGit';
 import { BranchChoices } from './Branches';
-import { createRunning, createSummary, joined, short, tag, type SystemSource } from './describe';
+import { createRunning, createSummary, joined, short, type SystemSource } from './describe';
 import { History } from './History';
 import { JobStatus } from './JobStatus';
 import { actionCopy, labels, type Purpose } from './labels';
@@ -86,9 +86,8 @@ export function UpdateView(props: {
   }
   const copy = (item: Request) => actionCopy(t(), item.change.action, item.change.branch, item.purpose);
   const prompt = (item: Request) => copy(item).prompt + (item.change.keep ? ' ' + t().keep : '');
-  function target({ change: { action, target, name } }: Request) {
-    const next = report()?.target_version;
-    return joined(action === 'install' ? next && tag(next) : name, short(target));
+  function target({ change: { target, name } }: Request) {
+    return joined(name, short(target));
   }
   function submit(item: Request) {
     setRequest(undefined);
@@ -145,9 +144,9 @@ export function UpdateView(props: {
         <Show when={state() !== 'unsupported'}>
           <ul class="system-list maintenance-tools">
             <SystemActionRow class="device-update__branches" title={t().branches} disabled={busy() || !report()}
-              status={report() && (report()!.upstream ?? report()!.branch ?? t().noBranch)} onClick={() => openTool('branches')} />
+              status={report() && (report()!.upstream ?? report()!.branch ?? t().noBranch)} loading={state() === 'loading'} onClick={() => openTool('branches')} />
             <SystemActionRow class="device-update__history" title={t().history} disabled={!report()}
-              status={report() && short(report()!.head)} onClick={() => openTool('history')} />
+              status={report() && short(report()!.head)} loading={state() === 'loading'} onClick={() => openTool('history')} />
             <li>
               <a class="system-row system-row--link" href={gitToolsPath}>
                 <SystemRowContent title={t().advanced} status={repository()} />

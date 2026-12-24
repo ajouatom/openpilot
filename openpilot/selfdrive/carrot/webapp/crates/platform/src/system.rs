@@ -1,6 +1,9 @@
 //! The host supplies the system, model storage and catalog roots. Reads never
 //! initialize storage or accept a filename from an HTTP request.
-use crate::{Directory, ReadError};
+use crate::{
+    Directory, ReadError,
+    models::{ModelFiles, internal_name},
+};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -17,6 +20,7 @@ pub struct SystemFiles {
 struct BootSelection {
     boot: String,
     selected: String,
+    internal: Option<String>,
 }
 #[derive(Deserialize)]
 struct CatalogEntry {
@@ -102,13 +106,48 @@ impl SystemFiles {
         Ok(text(&dir.read("boot_id", 128)?)?.to_owned())
     }
 
+    /// Same rule as modeld's usbgpu_present: the bridge at SuperSpeed.
+    pub fn gpu_present(root: &Path) -> bool {
+        let Ok(devices) = std::fs::read_dir(root.join("sys/bus/usb/devices")) else {
+            return false;
+        };
+        devices.flatten().any(|device| {
+            let read = |name| std::fs::read_to_string(device.path().join(name)).unwrap_or_default();
+            let id = |name| u16::from_str_radix(read(name).trim(), 16).ok();
+            matches!(
+                (id("idVendor"), id("idProduct")),
+                (Some(0xadd1 | 0x3801), Some(0x0001))
+            ) && read("speed")
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|mbps| mbps >= 5000.0)
+        })
+    }
+
+    /// Whether the external model drives, or will. `gpu` is modeld's own flag for
+    /// this drive. Without one, the attached hardware decides.
+    pub fn external_model(&self, gpu: Option<bool>) -> bool {
+        if gpu == Some(true) {
+            return true;
+        }
+        let models = ModelFiles::new(&self.root, &self.models, &self.catalog);
+        models.jetlink().is_some_and(|host| host.active)
+            || gpu.is_none()
+                && (Self::gpu_present(&self.root)
+                    || models.library().is_ok_and(|library| library.jetson_fresh))
+    }
+
     /// boot-selection.json is frozen at launch. Pending preferences can differ.
-    pub fn boot_model(&self) -> Result<Option<String>, ReadError> {
+    pub fn boot_model(&self, external: bool) -> Result<Option<String>, ReadError> {
         let selection = Directory::open(&self.models)?.read("boot-selection.json", 64 * 1024)?;
         let selection: BootSelection =
             serde_json::from_slice(&selection).map_err(|_| ReadError::Malformed)?;
         if selection.boot != Self::boot_id(&self.root)? {
             return Ok(None);
+        }
+        if !external {
+            let name = internal_name(selection.internal.as_deref().unwrap_or_default());
+            return Ok(Some(name.to_owned()));
         }
         let catalog = Directory::open(&self.catalog)?.read("catalog.json", 512 * 1024)?;
         let catalog: BTreeMap<String, CatalogEntry> =
@@ -138,4 +177,25 @@ impl SystemFiles {
             .filter(|ts| *ts > 0)
             .map(|ts| ts.to_string()))
     }
+}
+
+#[test]
+fn a_gpu_counts_only_at_full_speed() {
+    use std::fs;
+    let id = getrandom::u64().unwrap();
+    let system = std::env::temp_dir().join(format!("carrot-usb-{id:016x}"));
+    assert!(!SystemFiles::gpu_present(&system));
+    let device = system.join("sys/bus/usb/devices/2-1");
+    fs::create_dir_all(&device).unwrap();
+    let put = |name, text| fs::write(device.join(name), text).unwrap();
+    put("idVendor", "add1\n");
+    put("idProduct", "0001\n");
+    assert!(!SystemFiles::gpu_present(&system));
+    for (speed, present) in [("480\n", false), ("5000\n", true), ("20000\n", true)] {
+        put("speed", speed);
+        assert_eq!(SystemFiles::gpu_present(&system), present, "{speed}");
+    }
+    put("idVendor", "1d6b\n");
+    assert!(!SystemFiles::gpu_present(&system));
+    fs::remove_dir_all(system).unwrap();
 }

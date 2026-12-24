@@ -412,7 +412,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 |---|---|---|
 | Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | Debug, tire, time, lane, radar, and route information |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
-| Brightness/on-road view | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, new or previous driving screen, camera/model composition, and the on-device camera while the external HUD is connected |
+| Brightness/on-road view | `ShowCustomBrightness`, `CarrotUiRenderer`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, onroad graphics (Legacy or Modern), camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
@@ -438,7 +438,7 @@ An APN label remaining in the `ShowRouteInfo` description refers to route-input 
 
 `ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
 
-`CarrotUiRenderer` (Driving Screen) selects `0` for the previous screen (default) or `1` for the new screen. It applies after a reboot. Only the driving screen changes; Home and Settings stay the same. Screen recording is unavailable on the new screen. If the new screen cannot start or stops responding, the device switches to the previous one. After errors in three consecutive boots, or two consecutive device power losses within five minutes of the screen starting, the previous screen stays in use. To try again, save `0`, change it back to `1`, and reboot.
+`CarrotUiRenderer` (Onroad Graphics) selects `0` for Legacy (default) or `1` for Modern. It applies after a reboot. Only the driving screen changes; Home and Settings stay the same. Screen recording is unavailable with Modern. If Modern cannot start or stops responding, the device switches to Legacy. After errors in three consecutive boots, or two consecutive device power losses within five minutes of the screen starting, Legacy stays in use. To try again, save `0`, change it back to `1`, and reboot.
 
 `ShowModelView` (Driving Screen Layout) selects the C4 view: `0` camera + lanes/path, `1` camera only, `2` lanes/path on a black background, or `3` hide both. Lane/path graphics include lead-vehicle markers. It applies at every brightness setting, including automatic and 100%, with no additional wait after entering driving mode. Changes while driving appear within about five seconds without rebooting. Speed, alerts, and driver status stay visible; camera capture, driving decisions, and vehicle control are unchanged. This setting does not apply to C3/C3X. While an external HUD is connected, `ShowCameraWithCluster=0` hides both the on-device camera and lane/path graphics regardless of this choice.
 

@@ -87,7 +87,7 @@ for marker in ['TICI', 'AGNOS']:
   open(root + '/' + marker, 'w').close()
 refused()
 refused('--device-queue')
-refused('--manager-state', '--reattach', '--device-queue')
+refused('--manager-state', '--device-queue')
 refused('--reattach', '--device-queue', prefix='other')
 idle = start('--reattach')
 assert idle.stdout.readline() == 'ready\n'
@@ -103,10 +103,12 @@ os.rename(missing, missing + '.held')
 with open(crowded, 'r+b') as file:
   header = mmap.mmap(file.fileno(), 8 * 3 * (READERS + 1))
 header[:8] = struct.pack('<Q', READERS - 2)
-child = start('--reattach', '--device-queue')
+child = start('--reattach', '--manager-state', '--device-queue')
 assert child.stdout.readline() == 'ready\n'
 until(lambda: slots() == [1, 1, 1, 1, 1, READERS - 2, 1, 0, 1, 1, 1, 1], 'unexpected readers')
-assert not os.path.exists(missing), 'a reader must never create a queue'
+heartbeat = queue('managerState')
+for name in [missing, heartbeat]:
+  assert not os.path.exists(name), 'a reader must never create a queue'
 send('live')
 seen = {}
 while len(seen) < 6:
@@ -116,11 +118,16 @@ while len(seen) < 6:
 
 header[:8] = struct.pack('<Q', 0)
 os.rename(missing + '.held', missing)
-until(lambda: slots() == [1] * len(services), 'late publishers were not joined')
+os.rename(private + '/managerState', heartbeat)
+until(lambda: slots() == [1] * len(services) and send('manager') == '1', 'late publishers were not joined')
+send('live')
+while 'ManagerState' not in (sample := json.loads(receiver.recv(1 << 18))):
+  pass
+assert sample['ManagerState']['valid']
 assert child.poll() is None
 child.stdin.close()
 assert child.wait(5) == 0
-assert slots() == [0] * len(services)
+assert slots() == [0] * len(services) and send('manager') == '0'
 source.stdin.close()
 assert source.wait(5) == 0
 print('Device queue: explicit selection, vehicle names, absent publisher, spare slots and release passed')

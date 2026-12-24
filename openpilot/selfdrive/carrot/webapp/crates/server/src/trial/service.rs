@@ -195,7 +195,7 @@ pub(super) async fn serve(
     let stop = shutdown()?;
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let (accept, accepted) = oneshot::channel();
-    let live = package.preview && live::selected(&store.root, &selected.build);
+    let live = package.preview && live::selected(&store.root);
     let mode = if package.preview {
         readiness::Mode::Preview { live }
     } else if selected.brightness {

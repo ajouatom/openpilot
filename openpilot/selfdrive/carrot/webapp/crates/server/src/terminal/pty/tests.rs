@@ -45,11 +45,7 @@ os.write(1, b"\xffdone")
     );
     expect(&pty, b"ready\r\n").await;
     // Simulate another owner holding the slave open after the leader exits.
-    let _slave = ioctl_tiocgptpeer(
-        pty.master.get_ref(),
-        OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC,
-    )
-    .unwrap();
+    let _slave = peer(pty.master.get_ref()).unwrap();
     pty.write_all(b"\x03").await.unwrap();
     expect(&pty, b"interrupted\r\n").await;
     pty.resize(112, 36).unwrap();

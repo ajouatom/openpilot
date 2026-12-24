@@ -18,7 +18,6 @@ use carrot_web::{
 use std::{
     env, fs, io,
     net::SocketAddr,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -68,24 +67,6 @@ fn report() -> Option<ReportTarget> {
     .and_then(|url| ReportTarget::discord(&url))
 }
 
-/// Same rule as modeld's usbgpu_present: the bridge at SuperSpeed.
-fn gpu_present(system: &Path) -> bool {
-    let Ok(devices) = fs::read_dir(system.join("sys/bus/usb/devices")) else {
-        return false;
-    };
-    devices.flatten().any(|device| {
-        let read = |name| fs::read_to_string(device.path().join(name)).unwrap_or_default();
-        let id = |name| u16::from_str_radix(read(name).trim(), 16).ok();
-        matches!(
-            (id("idVendor"), id("idProduct")),
-            (Some(0xadd1 | 0x3801), Some(0x0001))
-        ) && read("speed")
-            .trim()
-            .parse::<f64>()
-            .is_ok_and(|mbps| mbps >= 5000.0)
-    })
-}
-
 /// A damaged history, or one from a newer release after a rollback, costs only
 /// the history. Keep the file. One that another process holds is not damaged.
 fn history(ledger: &Path) -> io::Result<JobStore> {
@@ -99,7 +80,7 @@ fn history(ledger: &Path) -> io::Result<JobStore> {
     JobStore::open(ledger).map_err(|_| io::Error::other("preview job store unavailable"))
 }
 
-/// `live` is the private directory for the collector sockets, if selected.
+/// `live` is the private directory for the collector sockets, unless switched off.
 pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::Result<Host> {
     let data = root
         .parent()
@@ -155,13 +136,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| media.join("0/realdata"));
     // Thumbnail generation is optional. Playback and downloads use the files directly.
-    let ffmpeg = ["usr/bin/ffmpeg", "usr/local/bin/ffmpeg"]
-        .map(|path| system.join(path))
-        .into_iter()
-        .find(|path| {
-            path.metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        });
+    let ffmpeg = carrot_web::ffmpeg(system);
     let live = live.and_then(|runtime| {
         Params::open(&data.join("params"), "d")
             .map_err(|_| io::Error::other("Params unavailable"))
@@ -194,7 +169,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         vision: Some(VisionRelay::local()),
         power: Some(Power::new(data.into(), videos, realdata, {
             let system = system.to_owned();
-            move || gpu_present(&system)
+            move || SystemFiles::gpu_present(&system)
         })),
         repository: Some(repository.clone()),
         repository_lock: Some(lock),
@@ -242,26 +217,6 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         maintenance,
         live,
     })
-}
-
-#[test]
-fn a_gpu_counts_only_at_full_speed() {
-    let id = getrandom::u64().unwrap();
-    let system = env::temp_dir().join(format!("carrot-usb-{id:016x}"));
-    assert!(!gpu_present(&system));
-    let device = system.join("sys/bus/usb/devices/2-1");
-    fs::create_dir_all(&device).unwrap();
-    let put = |name, text| fs::write(device.join(name), text).unwrap();
-    put("idVendor", "add1\n");
-    put("idProduct", "0001\n");
-    assert!(!gpu_present(&system));
-    for (speed, present) in [("480\n", false), ("5000\n", true), ("20000\n", true)] {
-        put("speed", speed);
-        assert_eq!(gpu_present(&system), present, "{speed}");
-    }
-    put("idVendor", "1d6b\n");
-    assert!(!gpu_present(&system));
-    fs::remove_dir_all(system).unwrap();
 }
 
 #[test]

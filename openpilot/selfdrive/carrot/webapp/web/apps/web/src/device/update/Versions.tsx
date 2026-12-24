@@ -27,12 +27,12 @@ export function Versions(props: {
         <dl class="device-update__versions">
           <dt>{t().installed}</dt>
           <dd data-version="checkout" title={props.data?.head}>
-            {props.data ? joined(props.data.version, props.data.branch, short(props.data.head)) : unavailable()}
+            {props.data ? joined(props.data.branch, short(props.data.head)) : unavailable()}
           </dd>
           <dt>{t().remote}</dt>
           <dd data-version="remote" title={props.data?.target ?? undefined}>
             {props.data
-              ? joined(props.data.target_version, props.data.upstream, short(props.data.target ?? '') || info().missing)
+              ? joined(props.data.upstream, short(props.data.target ?? '') || info().missing)
               : unavailable()}
           </dd>
           <dt>{t().started}</dt>

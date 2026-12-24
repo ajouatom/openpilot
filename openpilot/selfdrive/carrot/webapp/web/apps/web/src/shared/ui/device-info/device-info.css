@@ -66,6 +66,18 @@
     padding-inline-end: var(--cw-space-2);
   }
 
+  .system-status-bar--loading {
+    pointer-events: none;
+  }
+
+  /* As tall as the value that takes its place. */
+  .system-status-bar--loading .system-status-value {
+    display: flex;
+    align-items: center;
+    height: 1lh;
+    max-width: 8rem;
+  }
+
   .system-device-info {
     display: grid;
     gap: var(--cw-space-4);
@@ -182,6 +194,13 @@
     overflow-wrap: anywhere;
   }
 
+  .system-status-note {
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-xs);
+    font-weight: var(--cw-text-weight-regular);
+    white-space: nowrap;
+  }
+
   @media (min-width: 640px) {
     .system-status-bar {
       padding: var(--cw-space-3) var(--cw-space-4);
@@ -196,10 +215,10 @@
     }
   }
 
-  /* Reserve extra room for localized uptime without breaking the shared baseline. */
+  /* A commit and its date need the most room, a localized uptime the least. */
   @container (max-width: 27rem) {
     .system-status-strip {
-      grid-template-columns: minmax(0, 8fr) repeat(2, minmax(0, 11fr));
+      grid-template-columns: minmax(0, 11fr) minmax(0, 10fr) minmax(0, 9fr);
     }
 
     .system-status-cell + .system-status-cell { padding-inline-start: var(--cw-space-2); }

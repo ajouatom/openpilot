@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { Capabilities, StockNetwork } from '@carrot/protocol';
-import { Button, IconChevronRight, Spinner, SelectField, Switch, Toast } from '@carrot/ui';
+import { Button, IconChevronRight, SelectField, Switch, Toast } from '@carrot/ui';
+import { LoadingRows } from '@/shared/ui/loading';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { deviceGroups } from '@/shared/lib/stock-copy';
 import { createToast } from '@/shared/lib/toast';
@@ -128,7 +129,7 @@ export function StockView(props: {
       <SelectField label={t().dvGroup} value={group()}
         options={deviceGroups.map(({ id, title }) => ({ value: id, label: t()[title] }))}
         onChange={id => props.navigate('/system/device?group=' + id, true)} />
-      <Show when={source.status() === 'loading'}><p role="status"><Spinner size="sm" /> {t().loading}</p></Show>
+      <Show when={source.status() === 'loading'}><LoadingRows label={t().loading} /></Show>
       <Show when={source.status() === 'unsupported'}><p role="status">{t().unsupported}</p></Show>
       <Show when={source.status() === 'error'}>
         <div class="app-prefs-group__actions">
