@@ -25,12 +25,12 @@ mod vehicle;
 pub(super) use stock::*;
 pub(super) use vehicle::*;
 
-use super::{RequestId, access::LocalPeer, failure};
+use super::{RequestId, access::LocalPeer, failure, static_files::encoding};
 use crate::settings;
 use axum::{
     Extension, Json,
     extract::rejection::JsonRejection,
-    http::StatusCode,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 #[cfg(unix)]
@@ -43,7 +43,8 @@ use carrot_protocol::{
     ErrorCode,
     settings::{FavoritePatch, SaveBaseline, SettingPatch, SettingsSnapshot},
 };
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use flate2::{Compression, write::GzEncoder};
+use std::{collections::BTreeSet, io::Write, path::PathBuf, sync::Arc};
 
 pub(super) const SETTINGS_AUDIT: &str = "/api/v1/settings/audit";
 pub(super) const SETTINGS_HISTORY: &str = "/api/v1/settings/history";
@@ -631,13 +632,34 @@ impl SettingsSource {
 pub(super) async fn settings_snapshot(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
+    headers: HeaderMap,
 ) -> Response {
-    match tokio::task::spawn_blocking(move || source.read().map(|data| Json(data).into_response()))
+    let gzip = encoding::gzip(&headers);
+    match tokio::task::spawn_blocking(move || source.read().and_then(|data| catalog(&data, gzip)))
         .await
     {
         Ok(Some(response)) => response,
         _ => failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable),
     }
+}
+
+/// Most of this answer is catalog text. Over Wi-Fi it takes longer to send than to compress.
+fn catalog(data: &SettingsSnapshot, gzip: bool) -> Option<Response> {
+    let vary = (header::VARY, HeaderValue::from_static("accept-encoding"));
+    if !gzip {
+        return Some(([vary], Json(data)).into_response());
+    }
+    let mut encoder = GzEncoder::new(Vec::with_capacity(128 * 1024), Compression::fast());
+    encoder.write_all(&serde_json::to_vec(data).ok()?).ok()?;
+    let headers = [
+        vary,
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        ),
+        (header::CONTENT_ENCODING, HeaderValue::from_static("gzip")),
+    ];
+    Some((headers, encoder.finish().ok()?).into_response())
 }
 
 /// Replace one versioned catalog setting and return its verified stored value.

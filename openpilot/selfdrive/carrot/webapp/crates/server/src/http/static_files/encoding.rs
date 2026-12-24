@@ -63,6 +63,12 @@ impl Preferences {
     }
 }
 
+/// Whether an answer made for this request may be sent as gzip.
+pub(in crate::http) fn gzip(headers: &HeaderMap) -> bool {
+    let prefs = Preferences::parse(headers);
+    prefs.gzip.or(prefs.wildcard).unwrap_or(0) > 0
+}
+
 pub(super) fn select<'a>(
     headers: &HeaderMap,
     available: &'a [Representation],

@@ -134,7 +134,13 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const diagnostics = () => route().path === '/system/diagnostics';
   const navigationDisplay = () => route().path === navigationDisplayPath;
   const needsSettings = () => inSettings() || navigationDisplay();
-  const settings = createSettingsSource(() => needsSettings() || hasTypedQuery());
+  // A finger on the link to the system page. Its readings start before the tap ends.
+  const [towardSystem, setTowardSystem] = createSignal(false);
+  // Settings are the largest answer. Read them before they are opened: once the first
+  // page is there, and when a finger touches a link to them after a change.
+  const [settingsAhead, setSettingsAhead] = createSignal(false);
+  const settings = createSettingsSource(() => needsSettings() || hasTypedQuery() || settingsAhead());
+  const readSettingsAhead = () => { if (!settings.known()) setSettingsAhead(true); };
   const preferences = createPreferences(settings.capabilities);
   const locale = createMemo(() => {
     const lang = vision() && new URLSearchParams(route().href.split('?')[1]).get('lang');
@@ -165,7 +171,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const accelerator = createAccelerator(settings.capabilities);
-  const vehicles = createVehicleSource(createMemo(() => system() ? settings.capabilities() : undefined));
+  const vehicles = createVehicleSource(createMemo(() => system() || towardSystem() ? settings.capabilities() : undefined));
   const updates = createUpdateSource(settings.capabilities);
   const soundEnabled = () => Boolean(preferences.data()?.web_sound_enabled);
   const stream = createDeviceStream(settings.capabilities, () => system() || diagnostics(), driving, soundEnabled);
@@ -178,7 +184,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     volume: () => Number(preferences.data()?.web_sound_volume ?? 0),
   });
   const systemSource = createSystemSource(
-    createMemo(() => system() || update() || diagnostics() ? settings.capabilities() : undefined), stream,
+    createMemo(() => system() || towardSystem() || update() || diagnostics() ? settings.capabilities() : undefined), stream,
   );
   const inbox = createJobInbox(settings.capabilities, stream, noticesOpen, updates.notice, updates.refresh);
   const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
@@ -224,6 +230,18 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   };
 
   createEffect(settings.capabilities, syncClockOnce);
+  createEffect(settings.capabilities, features => {
+    if (!features) return;
+    const timer = window.setTimeout(() => { if (!document.hidden && !driving()) readSettingsAhead(); }, 1500);
+    return () => window.clearTimeout(timer);
+  });
+  createEffect(towardSystem, on => {
+    if (!on) return;
+    const timer = window.setTimeout(() => setTowardSystem(false), 1000);
+    return () => window.clearTimeout(timer);
+  });
+  createEffect(() => settingsAhead() && (!!settings.snapshot() || settings.status() === 'settingsFailed' || settings.status() === 'settingsUnsupported'),
+    done => { if (done) setSettingsAhead(false); });
   // The destination screen is a step of the navigation, and the window is named after the whole.
   const pageTitle = () => destination() ? t('systemNavi') : title();
   createEffect(() => ({ lang: locale(), title: pageTitle() }), value => {
@@ -277,9 +295,17 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       if (document.activeElement === document.body) document.querySelector<HTMLElement>('.app-search')?.focus({ preventScroll: true });
       setQuery('');
     }
+    function press(event: PointerEvent) {
+      const href = event.target instanceof Element && event.target.closest('a[href^="/"]')?.getAttribute('href');
+      if (!href) return;
+      if (href.startsWith('/settings')) readSettingsAhead();
+      else if (href === '/system') setTowardSystem(true);
+    }
+    document.addEventListener('pointerdown', press, { passive: true });
     document.addEventListener('click', click);
     document.addEventListener('keydown', key);
     return () => {
+      document.removeEventListener('pointerdown', press);
       document.removeEventListener('click', click);
       document.removeEventListener('keydown', key);
       focusLayout?.disconnect();

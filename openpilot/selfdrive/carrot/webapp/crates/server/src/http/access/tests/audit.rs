@@ -242,3 +242,36 @@ async fn undo_is_a_recorded_versioned_write_and_a_damaged_log_recovers_once() {
     assert_eq!(recorded["check"]["reason"], Value::Null);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn settings_are_compressed_for_browsers_that_accept_it() {
+    use std::io::Read;
+    let root = std::env::temp_dir().join(format!("cw-gzip-{}", getrandom::u64().unwrap()));
+    fs::create_dir_all(root.join("d")).unwrap();
+    fs::write(root.join("d").join(KEY), "37").unwrap();
+    let app = host(&root, false);
+    let plain = send(&app, request(Method::GET, SETTINGS), StatusCode::OK).await;
+    for (accept, coded) in [("gzip, deflate", true), ("gzip;q=0", false), ("br", false)] {
+        let mut req = request(Method::GET, SETTINGS);
+        req.headers_mut()
+            .insert(header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(headers.contains_key(header::CONTENT_ENCODING), coded);
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let mut text = Vec::new();
+        if coded {
+            let mut decoder = flate2::read::GzDecoder::new(&body[..]);
+            decoder.read_to_end(&mut text).unwrap();
+            assert!(body.len() * 2 < text.len());
+        } else {
+            text = body.to_vec();
+        }
+        assert_eq!(serde_json::from_slice::<Value>(&text).unwrap(), plain);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -99,7 +99,9 @@ export function SettingsLayout(props: {
     if (!closed || name) return;
     // The window returns focus to the row that opened it. After a direct link or a search there is none.
     const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== document.body || props.restore?.search || document.querySelector('dialog[open]')) return;
+      // This frame can come before the browser takes the focus out of the closed window.
+      const focused = document.activeElement !== document.body && !document.activeElement?.closest('dialog:not([open])');
+      if (focused || props.restore?.search || document.querySelector('dialog[open]')) return;
       const id = '[data-setting="' + CSS.escape(closed) + '"]';
       const row = detail.querySelector<HTMLElement>(id + ' .setting-row__main, .setting-row__detail-link' + id);
       if (!row) return detail.focus({ preventScroll: true });

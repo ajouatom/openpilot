@@ -1,6 +1,6 @@
 import { createEffect, createSignal } from 'solid-js';
 import {
-  apiJson, HttpError, supportsFeature, type Capabilities, type paths, type StockControl, type StockNetwork,
+  apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type paths, type StockControl, type StockNetwork,
   type StockPatch, type StockSnapshot,
 } from '@carrot/protocol';
 
@@ -64,6 +64,8 @@ async function write(patch: StockPatch): Promise<StockControl | Exclude<Feedback
 
 // A visit can end before a submitted change finishes. The next one must read after that request.
 let pending: ReturnType<typeof write> | undefined;
+const settingsMemory = createMemory<StockSnapshot>();
+const networkMemory = createMemory<StockNetwork>();
 
 export function createStockSource(features: () => Capabilities | undefined, group: () => string) {
   const [snapshot, setSnapshot] = createSignal<StockSnapshot>();
@@ -75,6 +77,7 @@ export function createStockSource(features: () => Capabilities | undefined, grou
   const canRescan = () => supportsFeature(features(), 'refresh_stock_network');
   let visit: AbortController | undefined;
   let timer: number | undefined;
+  let reads = 0;
 
   // Keep the list readable between passes. A single missed reading is retried,
   // a second one must not leave an old list looking current.
@@ -101,6 +104,7 @@ export function createStockSource(features: () => Capabilities | undefined, grou
     if (!canRescan() || busy() || status() !== 'ready' || !network() || !signal || signal.aborted) return;
     setBusy(true);
     setResult(undefined);
+    reads++;
     try {
       const data = await readNetwork(signal, true);
       if (signal.aborted) return;
@@ -113,32 +117,39 @@ export function createStockSource(features: () => Capabilities | undefined, grou
     follow(signal);
   }
 
+  /** Only the latest reading counts. An earlier one may be from before a change. */
   async function refresh(caps: Capabilities, wifi: boolean, signal: AbortSignal) {
+    const turn = ++reads;
+    const outdated = () => signal.aborted || turn !== reads;
     try {
       if (pending) await pending;
       signal.throwIfAborted();
       if (wifi) {
+        const mark = networkMemory.mark();
         const data = await readNetwork(signal);
-        signal.throwIfAborted();
-        setNetwork(data);
+        if (outdated()) return;
+        setNetwork(networkMemory.keep(data, mark));
         follow(signal);
       } else {
+        const mark = settingsMemory.mark();
         const data = await readSettings(caps, signal);
-        signal.throwIfAborted();
-        setSnapshot(data);
+        if (outdated()) return;
+        setSnapshot(settingsMemory.keep(data, mark));
       }
       setStatus('ready');
     } catch {
-      if (!signal.aborted) setStatus('error');
+      if (!outdated()) setStatus('error');
     }
   }
 
   createEffect(() => ({ caps: features(), wifi: group() === 'network', attempt: attempt() }), ({ caps, wifi }) => {
+    const network = caps && wifi ? networkMemory.recall() : undefined;
+    const settings = caps && !wifi ? settingsMemory.recall() : undefined;
     setResult(undefined);
-    setNetwork(undefined);
-    setSnapshot(undefined);
+    setNetwork(network);
+    setSnapshot(settings);
     setBusy(false);
-    setStatus('loading');
+    setStatus(network || settings ? 'ready' : 'loading');
     if (!caps) return;
     if (!supportsFeature(caps, wifi ? 'get_stock_network' : 'get_stock_settings')) {
       setStatus('unsupported');
