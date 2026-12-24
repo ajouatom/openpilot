@@ -41,6 +41,10 @@ pub(crate) struct Model {
     pub steer_override: Option<f32>,
     /// 그쪽으로 차선을 바꾸려고 준비하는 중. 이미 옮기기 시작했으면 거짓이다
     pub preparing_lane_change: Sides<bool>,
+    /// 차선 변경을 준비하거나 옮기는 중
+    pub changing_lane: bool,
+    /// 패럴랙스가 이 장면의 조향까지 정했다
+    pub parallax_steers: bool,
     pub scene: ParallaxScene,
 }
 
@@ -53,6 +57,7 @@ impl Model {
         read_floats(&mut self.lane_probs, m.get_lane_line_probs()?, 0.0);
         read_floats(&mut self.edge_stds, m.get_road_edge_stds()?, 1.0);
         let meta = m.get_meta()?;
+        self.changing_lane = meta.get_lane_change_state() != Ok(LaneChangeState::Off);
         let preparing = meta.get_lane_change_state() == Ok(LaneChangeState::PreLaneChange);
         let toward = |side| preparing && meta.get_lane_change_direction() == Ok(side);
         self.preparing_lane_change =
@@ -60,8 +65,16 @@ impl Model {
         let soon = meta.get_disengage_predictions()?;
         self.brake_disengage = highest(soon.get_brake_disengage_probs()?);
         self.steer_override = highest(soon.get_steer_override_probs()?);
+        let action = m.get_action()?;
+        self.parallax_steers = !m.get_parallax_head()?.is_empty()
+            && uses_steering(action.get_parallax_mode(), action.get_parallax_section());
         self.scene.read(m.get_parallax_scene()?)
     }
+}
+
+/// `controls/lib/carrot_cruise.py` `uses_steering`. 구간 번호는 `car/parallax_auto.py`
+const fn uses_steering(mode: u8, section: u8) -> bool {
+    mode == 2 || (mode == 3 && matches!(section, 1 | 3))
 }
 
 impl ParallaxScene {

@@ -1,6 +1,6 @@
 use model::{Alert, AlertSize, AlertStatus, Device, SystemAlert};
 
-use super::Frame;
+use super::{Frame, blinker};
 use crate::link::seconds_between;
 use crate::service::Service as S;
 
@@ -39,7 +39,11 @@ fn source(frame: &Frame) -> AlertSource {
     }
     let selfdrive = &frame.msg.selfdrive;
     let has_text = !selfdrive.alert_text1.is_empty() || !selfdrive.alert_text2.is_empty();
-    if heard && selfdrive.alert_size != 0 && has_text { AlertSource::Message } else { AlertSource::None }
+    if heard && selfdrive.alert_size != 0 && has_text {
+        return AlertSource::Message;
+    }
+    let blocked = blinker::notice(frame) == Some(blinker::Notice::Blocked);
+    if blocked { AlertSource::System(SystemAlert::Blindspot) } else { AlertSource::None }
 }
 
 pub(crate) fn update(out: &mut Option<Alert>, frame: &Frame) {
@@ -61,6 +65,7 @@ fn from_system(alert: &mut Alert, kind: SystemAlert, device: Device) {
     let (size, status) = match kind {
         SystemAlert::StartupPending => (AlertSize::Mid, AlertStatus::Normal),
         SystemAlert::TakeControl => (AlertSize::Full, AlertStatus::Critical),
+        SystemAlert::Blindspot => (AlertSize::Small, AlertStatus::UserPrompt),
         SystemAlert::Unresponsive => match device {
             Device::C3 => (AlertSize::Mid, AlertStatus::Normal),
             Device::C4 => (AlertSize::Full, AlertStatus::Critical),

@@ -3,7 +3,7 @@ use model::{AlertStatus, Line};
 
 use super::model::read_line;
 use super::{finite, read_text};
-use crate::car_capnp::car_control::h_u_d_control::VisualAlert;
+use crate::car_capnp::car_control::h_u_d_control::{AudibleAlert, VisualAlert};
 use crate::log_capnp::{
     controls_state, lateral_plan, live_parameters_data, longitudinal_plan, selfdrive_state,
 };
@@ -16,6 +16,8 @@ pub(crate) struct ControlsState {
     pub v_cruise: f32,
     pub active_lane_line: bool,
     pub angle_control: bool,
+    /// 패럴랙스가 고른 조향을 쓰는 중
+    pub parallax_steering: bool,
 }
 
 impl ControlsState {
@@ -25,6 +27,7 @@ impl ControlsState {
         self.desired_curvature = finite(m.get_desired_curvature());
         self.v_cruise = finite(m.get_deprecated().get_v_cruise()).unwrap_or_default();
         self.active_lane_line = m.get_active_lane_line();
+        self.parallax_steering = m.get_parallax_steering_active();
         self.angle_control = matches!(m.get_lateral_control_state().which()?, Which::AngleState(_));
         Ok(())
     }
@@ -35,6 +38,7 @@ pub(crate) struct SelfdriveState {
     /// 켜지기 직전이거나 운전자가 개입하는 중
     pub overriding: bool,
     pub enabled: bool,
+    pub active: bool,
     pub engageable: bool,
     pub experimental_mode: bool,
     /// 차간 성향 번호. 0 부터
@@ -46,6 +50,8 @@ pub(crate) struct SelfdriveState {
     pub alert_text1: String,
     pub alert_text2: String,
     pub steer_required: bool,
+    /// 소리나 계기판으로도 알리는 것이 없다
+    pub quiet: bool,
 }
 
 impl SelfdriveState {
@@ -53,6 +59,7 @@ impl SelfdriveState {
         use selfdrive_state::OpenpilotState as S;
         self.overriding = matches!(m.get_state()?, S::PreEnabled | S::Overriding);
         self.enabled = m.get_enabled();
+        self.active = m.get_active();
         self.engageable = m.get_engageable();
         self.experimental_mode = m.get_experimental_mode();
         self.personality = m.get_personality()? as u16;
@@ -62,7 +69,9 @@ impl SelfdriveState {
             selfdrive_state::AlertStatus::UserPrompt => AlertStatus::UserPrompt,
             selfdrive_state::AlertStatus::Critical => AlertStatus::Critical,
         };
-        self.steer_required = m.get_alert_hud_visual() == Ok(VisualAlert::SteerRequired);
+        let (visual, sound) = (m.get_alert_hud_visual(), m.get_alert_sound());
+        self.steer_required = visual == Ok(VisualAlert::SteerRequired);
+        self.quiet = visual == Ok(VisualAlert::None) && sound == Ok(AudibleAlert::None);
         read_text(&mut self.alert_kind, m.get_alert_type()?);
         read_text(&mut self.alert_text1, m.get_alert_text1()?);
         read_text(&mut self.alert_text2, m.get_alert_text2()?);

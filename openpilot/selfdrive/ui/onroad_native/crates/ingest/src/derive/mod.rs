@@ -2,6 +2,7 @@
 //! 함수마다 어느 레거시 함수의 뜻을 옮겼는지 적는다. 경로는 `openpilot/selfdrive/ui` 기준이다.
 
 mod alert;
+mod blinker;
 mod car;
 mod device;
 mod driver;

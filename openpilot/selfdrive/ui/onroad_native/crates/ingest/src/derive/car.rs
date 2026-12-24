@@ -43,7 +43,6 @@ pub(crate) fn update(out: &mut Car, frame: &Frame) {
     out.brake_lights = car.brake_lights;
     out.brake_hold = car.brake_hold;
     out.soft_hold = car.soft_hold;
-    out.carrot_cruise = car.carrot_cruise;
     out.carrot_cruise_state = carrot_cruise(frame);
     out.driving_mode = driving_mode(plan.driving_mode);
     // selfdrived 가 설정(LongitudinalPersonality)을 그대로 실어 보내므로 파일을 따로 읽지 않는다.

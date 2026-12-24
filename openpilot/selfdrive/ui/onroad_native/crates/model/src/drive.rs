@@ -50,6 +50,8 @@ pub enum SystemAlert {
     TakeControl,
     /// 소식이 끊긴 채로 있음. 기기를 다시 켜야 한다
     Unresponsive,
+    /// 방향지시등을 켠 쪽 사각지대에 차가 있음
+    Blindspot,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
