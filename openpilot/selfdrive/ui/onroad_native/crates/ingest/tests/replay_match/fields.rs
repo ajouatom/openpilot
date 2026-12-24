@@ -1,6 +1,6 @@
 use model::{
-    ActiveCarrot, AlertSize, AlertStatus, AssistAction, Blindspot, ControlState, DrivingMode, Lead, Line,
-    Signal, SpeedOverrideKind, UiSnapshot,
+    ActiveCarrot, AlertSize, AlertStatus, AssistAction, Blindspot, ControlState, DrivingMode, Lead,
+    LeadSource, Line, Signal, SpeedOverrideKind, UiSnapshot,
 };
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ const fn field(name: &'static str, same: fn(&UiSnapshot, &Value) -> bool) -> Fie
     Field { name, floor: 100.0, same }
 }
 
-/// 추출기가 레거시와 다르게 어림한 값. `valid`가 거짓인 메시지도 그대로 쓴다.
+/// 기록과 늘 같지는 않은 값. 추출기가 레거시와 다르게 어림했거나(`valid`가 거짓인 메시지도 그대로 쓴다) 떨림을 줄인 것이다.
 const fn loose(name: &'static str, floor: f64, same: fn(&UiSnapshot, &Value) -> bool) -> Field {
     Field { name, floor, same }
 }
@@ -69,19 +69,24 @@ pub const FIELDS: &[Field] = &[
     field("lateral.steer_override", |s, f| {
         near_opt(s.lateral.steer_override, &f["disengageProbs"]["steerOverride"])
     }),
-    field("road.path", |s, f| line(&s.road.path, &f["path"])),
-    field("road.lanes", |s, f| lines(&s.road.lanes, &f["laneLines"])),
-    field("road.lane_probs", |s, f| {
-        s.road.path.is_empty() || floats(&s.road.lane_probs, &f["laneLineProbs"])
+    // 떨림을 줄인 선은 기록의 선을 뒤따라간다. 차선을 바꾸거나 크게 돌 때만 벌어지므로 가까운 곳이 대체로 겹치는지 본다.
+    loose("road.path", 92.0, |s, f| line(&s.road.path, &f["path"], 0.5)),
+    loose("road.lanes", 95.0, |s, f| lines(&s.road.lanes, &f["laneLines"], 0.5)),
+    loose("road.lane_probs", 98.0, |s, f| {
+        let theirs = f["laneLineProbs"].as_array().expect("숫자 목록");
+        let close = |(mine, theirs): (&f32, &Value)| within(*mine, theirs, 0.3);
+        s.road.path.is_empty() || s.road.lane_probs.iter().zip(theirs).all(close)
     }),
-    field("road.edges", |s, f| lines(&s.road.edges, &f["roadEdges"])),
+    // 도로 끝은 모델이 두 자리를 오가며 튀는 일이 잦아 일부러 따라가지 않는다.
+    loose("road.edges", 80.0, |s, f| lines(&s.road.edges, &f["roadEdges"], 1.0)),
     field("road.edge_stds", |s, f| s.road.path.is_empty() || floats(&s.road.edge_stds, &f["roadEdgeStds"])),
     field("road.lane_kinds", |s, f| {
         s.road.lane_kinds[0] == f["leftLaneLine"] && s.road.lane_kinds[1] == f["rightLaneLine"]
     }),
     field("road.lane_mode", |s, f| s.road.lane_mode == f["activeLaneLine"]),
-    loose("road.lead", 99.9, |s, f| lead(s.road.lead, &f["leadOne"])),
-    field("road.second_lead", |s, f| lead(s.road.second_lead, &f["leadTwo"])),
+    // 놓친 앞차를 0.4초 이어 두므로 기록에 없는 앞차가 잠깐씩 더 있다.
+    loose("road.lead", 97.0, |s, f| lead(s.road.lead, &f["leadOne"], true)),
+    field("road.second_lead", |s, f| lead(s.road.second_lead, &f["leadTwo"], false)),
     field("road.radar", radar),
     field("road.stop_object", stop_object),
     loose("road.calibration", 99.5, calibration),
@@ -158,7 +163,11 @@ impl Tally {
 
 /// 추출기는 소수 둘째나 셋째, 넷째 자리에서 반올림한다.
 fn near(mine: f32, theirs: &Value) -> bool {
-    theirs.as_f64().is_some_and(|theirs| (f64::from(mine) - theirs).abs() < 0.0051)
+    within(mine, theirs, 0.0051)
+}
+
+fn within(mine: f32, theirs: &Value, gap: f64) -> bool {
+    theirs.as_f64().is_some_and(|theirs| (f64::from(mine) - theirs).abs() < gap)
 }
 
 /// 그 메시지를 아직 받지 못한 프레임은 견줄 값이 없다.
@@ -248,24 +257,30 @@ fn floats(mine: &[f32], theirs: &Value) -> bool {
     mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(mine, theirs)| near(*mine, theirs))
 }
 
-fn line(mine: &Line, theirs: &Value) -> bool {
+/// 앞뒤 자리는 같고, 30 m 안의 좌우와 높이는 `gap`(m)보다 가깝다.
+fn line(mine: &Line, theirs: &Value, gap: f64) -> bool {
     let theirs = theirs.as_array().expect("점 목록");
     mine.len() == theirs.len()
-        && mine.iter().zip(theirs).all(|(mine, theirs)| floats(&[mine.x, mine.y, mine.z], theirs))
+        && mine.iter().zip(theirs).all(|(mine, theirs)| {
+            let close = within(mine.y, &theirs[1], gap) && within(mine.z, &theirs[2], gap);
+            near(mine.x, &theirs[0]) && (close || mine.x > 30.0)
+        })
 }
 
-fn lines(mine: &[Line], theirs: &Value) -> bool {
+fn lines(mine: &[Line], theirs: &Value, gap: f64) -> bool {
     let theirs = theirs.as_array().expect("선 목록");
-    mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(mine, theirs)| line(mine, theirs))
+    mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(mine, theirs)| line(mine, theirs, gap))
 }
 
-fn lead(mine: Option<Lead>, raw: &Value) -> bool {
+/// `borrows_side`면 옆 자리를 모르는(0) 레이더의 앞차에 카메라가 본 자리를 넣은 것이라 옆 자리는 견주지 않는다.
+fn lead(mine: Option<Lead>, raw: &Value, borrows_side: bool) -> bool {
     mine.map_or(raw.is_null(), |mine| {
+        let borrowed = borrows_side && raw["radar"] == true && raw["yRel"].as_f64() == Some(0.0);
         near(mine.distance, &raw["dRel"])
-            && near(mine.lateral, &raw["yRel"])
+            && (borrowed || near(mine.lateral, &raw["yRel"]))
             && near_opt(mine.relative_speed, &raw["vRel"])
             && near_opt(mine.speed, &raw["vLeadK"])
-            && mine.radar == raw["radar"]
+            && (mine.source != LeadSource::Vision) == raw["radar"]
     })
 }
 

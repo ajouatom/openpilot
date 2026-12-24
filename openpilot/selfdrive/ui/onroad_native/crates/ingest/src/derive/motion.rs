@@ -1,4 +1,5 @@
-//! 모델이 본 장면보다 나중에 찍은 장면 위에 선을 그릴 때, 그사이 차가 움직인 만큼 선을 옮긴다.
+//! 두 장면 사이에 차가 움직인 만큼 도로 위 선을 옮긴다.
+//! 모델이 본 장면보다 나중에 찍은 장면 위에 그릴 때와, 앞 모델의 선을 새 모델의 선과 섞을 때 쓴다.
 
 use model::{Line, Point3};
 
@@ -11,6 +12,7 @@ const LONGEST: f64 = 0.25;
 pub(super) struct Step {
     turn: [[f32; 3]; 3],
     moved: [f32; 3],
+    pub seconds: f32,
 }
 
 impl Step {
@@ -20,8 +22,18 @@ impl Step {
         if seconds <= 0.0 || seconds > LONGEST {
             return None;
         }
-        let over = |rates: [f32; 3]| rates.map(|rate| rate * seconds as f32);
-        Some(Self { turn: rotation(over(motion.turning)), moved: over(motion.velocity) })
+        Some(Self::over(motion.velocity, motion.turning, seconds as f32))
+    }
+
+    /// 그 속도(m/s)와 돌기(rad/s)로 `seconds` 동안.
+    pub fn over(velocity: [f32; 3], turning: [f32; 3], seconds: f32) -> Self {
+        let over = |rates: [f32; 3]| rates.map(|rate| rate * seconds);
+        Self { turn: rotation(over(turning)), moved: over(velocity), seconds }
+    }
+
+    /// 앞으로 나아간 거리(m). 뒤로 간 것은 치지 않는다.
+    pub fn ahead(&self) -> f32 {
+        self.moved[0].max(0.0)
     }
 
     pub fn apply(&self, line: &mut Line) {

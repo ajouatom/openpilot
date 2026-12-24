@@ -4,8 +4,8 @@ use components::state::{self, DriveState, SpeedLimit, TrafficSignal};
 use components::status::{device_status, link_status};
 use components::{Layer, Screen, tokens};
 use model::{
-    AlertSize, AlertStatus, AssistAction, AssistColor, Blindspot, Device, Signal, SpeedOverrideKind,
-    UiSnapshot,
+    AlertSize, AlertStatus, AssistAction, AssistColor, Blindspot, Device, LeadSource, Signal,
+    SpeedOverrideKind, UiSnapshot,
 };
 use scene::{Item, Rgba, ShapeStyle};
 use serde_json::{Map, Value, json};
@@ -83,7 +83,9 @@ impl Reader {
             out.insert("alert_text".into(), json!([text(0), text(1)]));
         }
         self.sides(now, out);
-        let monitor = self.sight.lines(now, Layer::DriverMonitor);
+        // 살피지 않을 때 어둡게 남는 이름은 상태가 아니다.
+        let mut monitor = self.sight.lines(now, Layer::DriverMonitor);
+        monitor.retain(|line| line.text != "DM");
         out.insert("driver_monitor".into(), text_at(&monitor, 0));
         out.insert("stop_object".into(), json!(self.sight.is_drawn(now, Layer::StopCone)));
     }
@@ -161,7 +163,8 @@ impl Reader {
         out.insert("follow_distance".into(), text(Layer::FollowLine));
         out.insert("follow_line".into(), json!(self.sight.is_drawn(now, Layer::FollowLine)));
         out.insert("lead".into(), json!(self.sight.is_drawn(now, Layer::LeadBox)));
-        out.insert("lead_radar".into(), json!(state::lead(now).map(|lead| lead.radar)));
+        let by_radar = state::lead(now).map(|lead| lead.source != LeadSource::Vision);
+        out.insert("lead_radar".into(), json!(by_radar));
         out.insert("lead_two".into(), json!(self.sight.is_drawn(now, Layer::SecondLead)));
     }
 
@@ -183,12 +186,14 @@ impl Reader {
         out.insert("junction".into(), text_at(&self.sight.lines(now, Layer::JunctionBadge), 0));
 
         self.sight.draw(&mut self.limit, now, time, Layer::SpeedLimit);
-        let sign = self.sight.read_lines();
-        let limit = SpeedLimit::of(&now.navigation.speed_limits).filter(|_| !sign.is_empty());
-        let digits: String =
-            (sign.iter().filter(|line| line.text != "CAM")).map(|line| line.text.as_str()).collect();
-        let red = (sign.iter().find(|line| line.text != "CAM"))
-            .is_some_and(|line| !same_ink(line.color, tokens::speed_limit::C3.ink));
+        // 표지판의 숫자와, 그 위에 적는 `CAM` · `+11` · `CAM +11`.
+        let lines = self.sight.read_lines().into_iter();
+        let (digits, labels): (Vec<Line>, Vec<Line>) =
+            lines.partition(|line| line.text.chars().all(|c| c.is_ascii_digit()));
+        let limit = SpeedLimit::of(&now.navigation.speed_limits).filter(|_| !digits.is_empty());
+        let digits: String = digits.into_iter().map(|line| line.text).collect();
+        // 넘으면 넘은 만큼을 적는다. 사라지는 중인 것은 이미 넘지 않은 것이다.
+        let red = labels.iter().any(|line| line.text.contains('+') && line.color.a > 0.5);
         out.insert(
             "speed_limit".into(),
             limit.map_or(Value::Null, |limit| json!([digits, if limit.camera { "camera" } else { "road" }])),
@@ -240,23 +245,18 @@ impl Reader {
 
     /// 차로마다 `R` 가야 할 차로, `A` 갈 수 있는 차로, `-` 갈 수 없는 차로.
     fn lanes(&mut self, now: &UiSnapshot) -> Option<String> {
-        let t = tokens::lane_guide::C3;
-        let mut out = String::new();
-        for item in &self.sight.settled(now, Layer::LaneGuide).items {
-            match item {
-                Item::Shape(cell) if same_ink(cell.color, t.pick) => {
-                    // 고른 칸은 테두리를 먼저 깔아 두 번 그려진다.
-                    out.pop();
-                    out.push('R');
-                }
-                Item::Shape(cell) if same_ink(cell.color, t.cell) => out.push('-'),
-                Item::Icon(arrow) if same_ink(arrow.color, t.open) => {
-                    out.pop();
-                    out.push('A');
-                }
-                _ => {}
-            }
-        }
+        // 화살표마다 그림자를 먼저 깐다. 화살표는 모두 같은 색이고 진하기만 다르다.
+        let arrows = self.sight.settled(now, Layer::LaneGuide).items.iter().filter_map(|item| match item {
+            Item::Icon(arrow) if same_ink(arrow.color, tokens::lane_guide::C3.ink) => Some(arrow.color.a),
+            _ => None,
+        });
+        let out: String = arrows
+            .map(|alpha| match alpha {
+                _ if alpha > 0.99 => 'R',
+                _ if alpha > 0.7 => 'A',
+                _ => '-',
+            })
+            .collect();
         (!out.is_empty()).then_some(out)
     }
 

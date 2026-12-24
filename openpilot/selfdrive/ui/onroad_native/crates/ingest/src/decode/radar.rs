@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 use capnp::{Result, struct_list};
-use model::Sides;
+use model::{LeadSource, Sides};
 
 use super::finite;
 use crate::car_capnp::radar_data::{self, radar_point::RadarSource};
@@ -14,7 +14,7 @@ pub(crate) struct LeadCar {
     pub relative_speed: Option<f32>,
     pub speed: Option<f32>,
     pub lateral_speed: Option<f32>,
-    pub radar: bool,
+    pub source: LeadSource,
 }
 
 impl LeadCar {
@@ -27,8 +27,17 @@ impl LeadCar {
             relative_speed: finite(m.get_v_rel()),
             speed: finite(m.get_v_lead_k()),
             lateral_speed: finite(m.get_v_lat()),
-            radar: m.get_radar(),
+            source: lead_source(m.get_radar(), m.get_radar_track_id()),
         })
+    }
+}
+
+/// 차에 달린 레이더(SCC)는 늘 0 번이고 1 번부터가 레이더 트랙이다. `opendbc/car/hyundai/radar_interface.py`
+const fn lead_source(radar: bool, track_id: i32) -> LeadSource {
+    match track_id {
+        0 if radar => LeadSource::Scc,
+        1.. if radar => LeadSource::Track,
+        _ => LeadSource::Vision,
     }
 }
 

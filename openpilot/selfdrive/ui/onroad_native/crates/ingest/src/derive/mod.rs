@@ -14,9 +14,11 @@ mod road;
 mod session;
 mod shell;
 mod speed_source;
+mod steady;
 
 pub(crate) use driver::DriverCameraWatch;
 pub(crate) use session::Session;
+pub(crate) use steady::Steady;
 
 use crate::decode::Messages;
 use crate::inputs::Inputs;
@@ -44,7 +46,7 @@ impl Frame<'_> {
 }
 
 /// 바뀐 것만 다시 셈한다. 나이를 따지는 값은 메시지가 없어도 바뀌므로 늘 본다.
-pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWatch) {
+pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWatch, steady: &Steady) {
     if frame.changed(&[S::SelfdriveState, S::DeviceState, S::PandaStates, S::CarControl, S::LongitudinalPlan])
     {
         car::drive(&mut out.drive, frame);
@@ -59,16 +61,18 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     }
     // 선은 깔린 장면에 맞춰 옮기므로 장면이 바뀌면 메시지가 없어도 다시 셈한다.
     if frame.inputs.shown_ns.is_some()
-        || frame.changed(&[S::ModelV2, S::LiveCalibration, S::LateralPlan, S::ControlsState, S::CarState])
+        || frame.changed(&[S::ModelV2, S::LiveCalibration, S::ControlsState, S::CarState])
     {
-        road::geometry(&mut out.road, frame);
+        road::geometry(&mut out.road, frame, steady);
         road::calibration(&mut out.road.calibration, frame);
     }
     if frame.changed(&[S::CarState, S::ModelV2, S::RadarState]) {
         out.car.lane_change_assist = hazard::lane_change_assist(frame);
     }
-    if frame.changed(&[S::RadarState]) {
-        (out.road.lead, out.road.second_lead) = road::leads(frame);
+    // 놓친 앞차는 모델이 올 때마다 이어 간다.
+    if frame.changed(&[S::RadarState, S::ModelV2]) {
+        out.road.lead = steady.lead();
+        out.road.second_lead = road::radar_lead(frame, &frame.msg.radar.lead_two);
     }
     road::radar_targets(&mut out.road.radar, frame);
     out.road.stop_object = hazard::stop_object(frame);

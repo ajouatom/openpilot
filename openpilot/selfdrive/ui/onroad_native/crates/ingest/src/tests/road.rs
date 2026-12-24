@@ -1,4 +1,4 @@
-use model::{Blindspot, Light, RoadSensor, Sides};
+use model::{Blindspot, LeadSource, Light, RoadSensor, Sides};
 
 use super::Bench;
 use crate::car_capnp::radar_data::radar_point::RadarSource;
@@ -55,6 +55,8 @@ fn lane_mode_draws_the_lateral_plan() {
         let mut path = e.init_lateral_plan().init_position();
         path.set_x(&[0.0, 5.0][..]).unwrap();
     });
+    // 선은 모델이 새로 올 때만 바뀐다.
+    model(&mut bench, |_| {});
     assert_eq!(bench.next().road.path.len(), 2);
 }
 
@@ -123,12 +125,13 @@ fn leads_need_a_valid_radar() {
             lead.set_d_rel(30.0);
             lead.set_v_lead_k(18.0);
             lead.set_radar(true);
+            lead.set_radar_track_id(0);
         });
     };
     radar(&mut bench, true);
     let road = &bench.next().road;
     let lead = road.lead.unwrap();
-    assert_eq!((lead.distance, lead.speed, lead.radar), (30.0, Some(18.0), true));
+    assert_eq!((lead.distance, lead.speed, lead.source), (30.0, Some(18.0), LeadSource::Scc));
     assert_eq!(road.second_lead, None);
     radar(&mut bench, false);
     assert_eq!(bench.next().road.lead, None);
