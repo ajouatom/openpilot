@@ -31,7 +31,7 @@ impl Drop for Prefix {
 struct Handle(*mut c_void);
 
 impl Handle {
-    fn create() -> Self {
+    fn create(follow: u32) -> Self {
         let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets");
         assert!(Path::new(assets).is_dir());
         let (assets, locale) = (CString::new(assets).unwrap(), CString::new("main_ko").unwrap());
@@ -40,6 +40,7 @@ impl Handle {
             device: 1,
             present: 0,
             raster: 2,
+            follow,
             assets_dir: assets.as_ptr(),
             locale: locale.as_ptr(),
         };
@@ -96,12 +97,14 @@ impl Drop for Handle {
 #[test]
 fn the_whole_thread_draws_and_rests_in_turn() {
     let _prefix = Prefix::new();
-    let handle = Handle::create();
-    assert_eq!(handle.frames(), 0, "부르기 전에 그렸다");
-    for _ in 0..3 {
+    for follow in [0, 2] {
+        let handle = Handle::create(follow);
+        assert_eq!(handle.frames(), 0, "부르기 전에 그렸다");
+        for _ in 0..3 {
+            handle.draw();
+            handle.rest();
+        }
         handle.draw();
-        handle.rest();
+        assert!(handle.is_quiet());
     }
-    handle.draw();
-    assert!(handle.is_quiet());
 }

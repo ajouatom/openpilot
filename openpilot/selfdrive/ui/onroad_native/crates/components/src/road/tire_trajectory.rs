@@ -29,7 +29,10 @@ pub struct Drift {
 impl Drift {
     /// 양쪽 차선까지의 거리로 셈한다.
     pub fn of(road: &Road, t: &Tokens) -> Self {
-        let distance = |index: usize| road.lanes[index].first().map_or(t.lane_width / 2.0, |p| p.y.abs());
+        let distance = |index: usize| {
+            let lane = &road.lanes[index];
+            if lane.is_empty() { t.lane_width / 2.0 } else { point_at(lane, 0.0).y.abs() }
+        };
         let trust = |index: usize| road.lane_probs[index];
         let (mut left, mut right) = (distance(1), distance(2));
         if trust(1) < TRUSTED && trust(2) > TRUSTED {

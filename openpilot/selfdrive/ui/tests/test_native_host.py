@@ -39,7 +39,7 @@ FAKE_LIBRARY = """
 static int32_t option(const char *name) { const char *v = getenv(name); return v ? atoi(v) : 0; }
 uint32_t carrot_onroad_abi_version(void) { return ABI; }
 int32_t carrot_onroad_create(const carrot_onroad_config *c, void **handle) {
-  if (c->size != sizeof(*c) || c->device != 1 || c->present != 2 || c->raster != 1) return -10;
+  if (c->size != sizeof(*c) || c->device != 1 || c->present != 2 || c->raster != 1 || c->follow != 2) return -10;
   if (!strstr(c->assets_dir, "onroad_native") || strcmp(c->locale, "ko")) return -11;
   *handle = malloc(1);
   return option("FAKE_CREATE");
@@ -411,6 +411,7 @@ def compiled(ui, tmp_path, monkeypatch):
   monkeypatch.setattr(nh, '_load', ui.load)
   monkeypatch.setenv('CARROT_UI_PRESENT', 'composite')
   monkeypatch.setenv('CARROT_UI_RASTER', 'gles')
+  monkeypatch.setenv('CARROT_UI_FOLLOW', 'model')
   return build
 
 
@@ -425,7 +426,7 @@ def test_real_library_matches_the_header(ui, compiled):
 
 
 def test_other_abi_missing_functions_and_broken_files_are_refused(ui, compiled, tmp_path, monkeypatch):
-  with pytest.raises(RuntimeError, match='ABI 99, expected 1'):
+  with pytest.raises(RuntimeError, match=f'ABI 99, expected {nh.ABI}'):
     nh.NativeHost(compiled('-DABI=99'), ui.failures)
   with pytest.raises(AttributeError):
     nh.NativeHost(compiled('-Dcarrot_onroad_stats=other_name', '-g'), ui.failures)

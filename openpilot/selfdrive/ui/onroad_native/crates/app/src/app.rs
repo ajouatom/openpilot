@@ -26,11 +26,21 @@ pub enum Raster {
     Cpu,
 }
 
+/// 무엇이 올 때마다 한 장을 그릴지.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follow {
+    /// 카메라 장면. 가장 빨리 보인다. 모델이 앞 장면에서 본 선은 차가 움직인 만큼 옮겨 그리고, 화면에 고르게 내보낸다
+    Camera,
+    /// 주행 모델. 모델이 본 바로 그 장면에 선을 그린다. 영상이 모델의 계산만큼 늦다
+    Model,
+}
+
 #[derive(Clone, Debug)]
 pub struct Options {
     pub device: Device,
     pub present: Present,
     pub raster: Raster,
+    pub follow: Follow,
     pub assets: PathBuf,
     pub locale: String,
 }

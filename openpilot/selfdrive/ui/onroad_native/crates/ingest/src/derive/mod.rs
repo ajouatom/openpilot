@@ -7,6 +7,7 @@ mod device;
 mod driver;
 mod guide;
 mod hazard;
+mod motion;
 mod road;
 mod session;
 mod shell;
@@ -54,7 +55,10 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     if frame.changed(&[S::CarOutput, S::ControlsState, S::LiveParameters, S::ModelV2]) {
         out.lateral = car::lateral(frame);
     }
-    if frame.changed(&[S::ModelV2, S::LiveCalibration, S::LateralPlan, S::ControlsState, S::CarState]) {
+    // 선은 깔린 장면에 맞춰 옮기므로 장면이 바뀌면 메시지가 없어도 다시 셈한다.
+    if frame.inputs.shown_ns.is_some()
+        || frame.changed(&[S::ModelV2, S::LiveCalibration, S::LateralPlan, S::ControlsState, S::CarState])
+    {
         road::geometry(&mut out.road, frame);
         road::calibration(&mut out.road.calibration, frame);
     }

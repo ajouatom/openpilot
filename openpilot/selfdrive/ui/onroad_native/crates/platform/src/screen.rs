@@ -6,6 +6,7 @@
 //! - 합성: 카메라까지 한 장에 그려 기본 plane 의 페이지를 넘긴다. raylib 과 같은 길이라 늘 된다.
 //! - plane 두 장: 카메라 버퍼를 아래 plane 에 바로 걸고 투명한 UI 를 위에 얹는다. 시험해 본 뒤에만 쓴다.
 
+mod pace;
 mod placement;
 mod planes;
 
@@ -14,10 +15,11 @@ use std::rc::Rc;
 
 use crate::Error;
 use crate::camera::CameraBuffer;
-use crate::drm::{Card, CrtcState, Due, Framebuffer, Output, page_flip};
+use crate::drm::{Card, CrtcState, Due, Framebuffer, Output, page_flip, vblank_count, wait_vblank};
 use crate::egl::{CameraTexture, Window};
 use crate::gbm::{self, Buffer};
 use crate::panel::Mount;
+use pace::Pace;
 use planes::Planes;
 
 /// 화면(가로) px 의 네모.
@@ -68,6 +70,8 @@ pub struct Screen {
     /// 방금 넘긴 그림이 나갈 때와, 그때까지 화면이 읽고 있을 앞 버퍼
     due: Option<Due>,
     leaving: Option<Buffer>,
+    /// 고르게 내보낼 때만 있다
+    pace: Option<Pace>,
     camera: CameraTexture,
     window: Window,
     /// 쥐기 전의 화면. 쥐고 있을 때만 있다
@@ -92,6 +96,7 @@ impl Screen {
             shown: None,
             due: None,
             leaving: None,
+            pace: None,
             camera,
             window,
             saved: None,
@@ -99,6 +104,11 @@ impl Screen {
             mount: Mount::detect(),
             card,
         })
+    }
+
+    /// 1초에 `fps`장씩 올 그림을 고르게 내보낸다. 일찍 온 그림은 [`Self::present`]가 길어도 한 vblank 붙든다.
+    pub fn keep_even(&mut self, fps: u32) {
+        self.pace = Some(Pace::new(self.output.mode.refresh, fps));
     }
 
     /// 그릴 때 쓰는 GL. 이것으로 만든 것은 `Screen`보다 먼저 버린다.
@@ -182,7 +192,10 @@ impl Screen {
         }
         self.settle()?;
         let Some(buffer) = self.window.finish()? else { return Ok(Shown::Late) };
-        let shown = self.register(buffer).and_then(|fb| self.show(fb, layer));
+        let shown = self.register(buffer).and_then(|fb| {
+            self.hold()?;
+            self.show(fb, layer)
+        });
         match shown {
             Ok(true) => {
                 self.leaving = self.shown.replace(buffer);
@@ -222,11 +235,30 @@ impl Screen {
         closed
     }
 
+    /// 앞 그림이 아직 덜 머물렀으면 기다린다.
+    fn hold(&mut self) -> Result<(), Error> {
+        let Some(pace) = &mut self.pace else { return Ok(()) };
+        match pace.hold(vblank_count(&self.card, &self.output)?) {
+            Some(goal) => wait_vblank(&self.card, &self.output, goal),
+            None => Ok(()),
+        }
+    }
+
+    /// 넘김을 건 바로 뒤에 부른다.
+    fn flipped(&mut self) -> Result<(), Error> {
+        let now = vblank_count(&self.card, &self.output)?;
+        self.due = Some(Due::after(now));
+        if let Some(pace) = &mut self.pace {
+            pace.flipped(now);
+        }
+        Ok(())
+    }
+
     /// 새 그림을 건다. 카메라 plane 이 거절됐으면 거짓.
     fn show(&mut self, fb: u32, layer: Option<&CameraLayer<'_>>) -> Result<bool, Error> {
         if let Some(planes) = &mut self.planes {
             if planes.commit(fb, layer).is_ok() {
-                self.due = Some(Due::after_flip(&self.card, &self.output)?);
+                self.flipped()?;
                 return Ok(true);
             }
             if let Some(planes) = self.planes.take() {
@@ -244,8 +276,7 @@ impl Screen {
 
     fn flip(&mut self, fb: u32) -> Result<(), Error> {
         page_flip(&self.card, &self.output, fb)?;
-        self.due = Some(Due::after_flip(&self.card, &self.output)?);
-        Ok(())
+        self.flipped()
     }
 
     /// 버퍼의 프레임버퍼 번호. 처음 보는 버퍼면 등록한다.

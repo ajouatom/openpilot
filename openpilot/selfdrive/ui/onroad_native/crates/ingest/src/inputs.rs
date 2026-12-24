@@ -10,6 +10,9 @@ pub struct Inputs {
     pub recording: bool,
     /// 도로 카메라 영상 위쪽의 평균 밝기 0 ~ 1. 카메라를 그리는 쪽이 재어 준다
     pub sky: Option<f32>,
+    /// 화면에 깔 카메라 장면을 찍은 시각(ns). 모델이 본 것보다 새 장면이면 도로 위 선을 그만큼 옮긴다.
+    /// 없으면 모델이 준 자리에 그대로 둔다
+    pub shown_ns: Option<u64>,
     pub files: FileValues,
 }
 

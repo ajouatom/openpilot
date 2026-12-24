@@ -15,8 +15,23 @@ pub(crate) struct ParallaxScene {
     pub edge_stds: ArrayVec<f32, 10>,
 }
 
+/// 모델이 본 장면을 찍은 순간과 그때 차의 움직임. 축은 [`Point3`]와 같다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Motion {
+    pub seen_ns: u64,
+    /// m/s
+    pub velocity: [f32; 3],
+    /// 구르기 · 숙이기 · 돌기(rad/s)
+    pub turning: [f32; 3],
+}
+
+/// 차가 낼 수 없는 움직임은 깨진 값이다.
+const MAX_SPEED: f32 = 100.0;
+const MAX_TURNING: f32 = 3.0;
+
 #[derive(Debug, Default)]
 pub(crate) struct Model {
+    pub motion: Option<Motion>,
     pub path: Line,
     pub lanes: [Line; 4],
     pub lane_probs: ArrayVec<f32, 4>,
@@ -32,6 +47,7 @@ pub(crate) struct Model {
 
 impl Model {
     pub fn read(&mut self, m: model_data_v2::Reader) -> Result<()> {
+        self.motion = read_motion(m)?;
         read_line(&mut self.path, m.get_position()?)?;
         read_lines(&mut self.lanes, m.get_lane_lines()?)?;
         read_lines(&mut self.edges, m.get_road_edges()?)?;
@@ -72,6 +88,20 @@ impl ParallaxScene {
         read_floats(&mut self.edge_stds, stds, 1.0);
         Ok(())
     }
+}
+
+fn read_motion(m: model_data_v2::Reader) -> Result<Option<Motion>> {
+    let velocity = read_start(m.get_velocity()?, MAX_SPEED)?;
+    let turning = read_start(m.get_orientation_rate()?, MAX_TURNING)?;
+    let seen_ns = m.get_timestamp_eof();
+    Ok(velocity.zip(turning).map(|(velocity, turning)| Motion { seen_ns, velocity, turning }))
+}
+
+/// 모델이 장면을 본 순간의 값. 하나라도 없거나 `limit`를 넘으면 없다.
+fn read_start(m: x_y_z_t_data::Reader, limit: f32) -> Result<Option<[f32; 3]>> {
+    let first = |axis: primitive_list::Reader<f32>| axis.iter().next().filter(|value| value.abs() <= limit);
+    let (x, y, z) = (first(m.get_x()?), first(m.get_y()?), first(m.get_z()?));
+    Ok(x.zip(y).zip(z).map(|((x, y), z)| [x, y, z]))
 }
 
 /// 깨진 점이 있으면 줄 전체를 비운다. 한 점만 빼면 줄이 엉뚱한 곳을 가로지를 수 있다.

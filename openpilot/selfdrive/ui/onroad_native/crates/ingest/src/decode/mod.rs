@@ -14,7 +14,7 @@ pub(crate) use car::{CarControl, CarOutput, CarParams, CarState, Gear};
 pub(crate) use control::{ControlsState, LateralPlan, LiveParameters, LongitudinalPlan, SelfdriveState};
 pub(crate) use device::{Calibration, DeviceState, Exposure, Gps, Ignition, Peripheral, RoadCamera};
 pub(crate) use driver::{DriverCamera, DriverMonitoring};
-pub(crate) use model::{Model, ParallaxScene};
+pub(crate) use model::{Model, Motion, ParallaxScene};
 pub(crate) use navigation::{CarrotMan, CarrotNavi};
 pub(crate) use obd::Obd;
 pub(crate) use radar::{LeadCar, LiveTracks, Radar, TrackPoint};

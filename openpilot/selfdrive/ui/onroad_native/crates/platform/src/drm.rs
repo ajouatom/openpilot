@@ -12,7 +12,7 @@ mod raw;
 
 pub use atomic::{Commit, Request};
 pub use card::{Card, CrtcState, PlaneState};
-pub use flip::{Due, page_flip};
+pub use flip::{Due, page_flip, vblank_count, wait_vblank};
 pub use framebuffer::{ABGR8888, Framebuffer, NV12};
 #[cfg(test)]
 pub use mode::Mode;

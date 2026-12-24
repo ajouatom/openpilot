@@ -4,7 +4,7 @@ use super::Bench;
 use crate::Service;
 use crate::car_capnp::radar_data::radar_point::RadarSource;
 use crate::log_capnp::frame_data::ImageSensor;
-use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2};
+use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2, x_y_z_t_data};
 
 const X: [f32; 4] = [0.0, 10.0, 20.0, 60.0];
 
@@ -56,6 +56,37 @@ fn lane_mode_draws_the_lateral_plan() {
         path.set_x(&[0.0, 5.0][..]).unwrap();
     });
     assert_eq!(bench.next().road.path.len(), 2);
+}
+
+#[test]
+fn lines_follow_the_scene_on_the_screen() {
+    let mut bench = Bench::driving();
+    let seen_ns = bench.now_ns;
+    let drive = |mut m: model_data_v2::Builder, speed: f32| {
+        m.set_timestamp_eof(seen_ns);
+        let start = |mut axes: x_y_z_t_data::Builder, x: f32| {
+            axes.set_x(&[x][..]).unwrap();
+            axes.set_y(&[0.0][..]).unwrap();
+            axes.set_z(&[0.0][..]).unwrap();
+        };
+        start(m.reborrow().init_velocity(), speed);
+        start(m.init_orientation_rate(), 0.0);
+    };
+    model(&mut bench, |m| drive(m, 20.0));
+    let mut far_ends = |shown_ns| {
+        bench.builder.inputs_mut().shown_ns = shown_ns;
+        let road = &bench.next().road;
+        [&road.path, &road.lanes[2], &road.edges[1]].map(|line| line[3].x)
+    };
+    assert_eq!(far_ends(None), [60.0; 3]);
+    assert_eq!(far_ends(Some(seen_ns)), [60.0; 3]);
+    // 같은 모델로 여러 번 그려도 처음 자리에서 옮긴다.
+    for _ in 0..3 {
+        assert_eq!(far_ends(Some(seen_ns + 50_000_000)), [59.0; 3]);
+    }
+    model(&mut bench, |m| drive(m, 1e9));
+    bench.builder.inputs_mut().shown_ns = Some(seen_ns + 50_000_000);
+    assert_eq!(bench.next().road.path[3].x, 60.0, "차가 낼 수 없는 속도다");
 }
 
 #[test]

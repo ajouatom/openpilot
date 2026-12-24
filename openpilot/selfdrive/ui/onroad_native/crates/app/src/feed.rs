@@ -11,8 +11,8 @@ use platform::clock;
 use crate::Failure;
 use crate::output::Video;
 
-/// 주행 모델은 20 Hz 로 온다. 끊겨도 이만큼 뒤에는 그려서 경고가 늦지 않게 한다.
-const MODEL_TIMEOUT: Duration = Duration::from_millis(100);
+/// 카메라 장면도 주행 모델도 20 Hz 로 온다. 끊겨도 이만큼 뒤에는 그려서 경고가 늦지 않게 한다.
+pub const TIMEOUT: Duration = Duration::from_millis(100);
 
 pub struct Feed {
     bus: Bus,
@@ -34,7 +34,7 @@ impl Feed {
 
     /// 다음 주행 모델까지 기다렸다가 쌓인 것을 모두 읽는다.
     pub fn follow(&mut self) {
-        self.bus.wait(Service::ModelV2, MODEL_TIMEOUT);
+        self.bus.wait(Service::ModelV2, TIMEOUT);
         self.gather();
     }
 
@@ -50,6 +50,11 @@ impl Feed {
         self.builder.snapshot(clock::monotonic_ns())
     }
 
+    /// 마지막으로 정한 값. 새로 받은 것은 아직 들어 있지 않다.
+    pub fn last(&self) -> &UiSnapshot {
+        self.builder.last()
+    }
+
     /// 움직임이 따르는 시각(초).
     pub fn time(&self) -> f64 {
         clock::monotonic_s()
@@ -62,6 +67,11 @@ impl Feed {
 
     pub fn set_sky(&mut self, sky: f32) {
         self.builder.inputs_mut().sky = Some(sky);
+    }
+
+    /// 화면에 깔 장면을 찍은 시각. 도로 위 선을 여기에 맞춘다.
+    pub fn set_shown(&mut self, shown_ns: Option<u64>) {
+        self.builder.inputs_mut().shown_ns = shown_ns;
     }
 }
 
@@ -79,9 +89,23 @@ impl Eyes {
         Self { road: Camera::open(CameraStream::Road), wide: None, shown: None }
     }
 
-    /// 지금 깔 영상의 카메라와, 새로 왔으면 그 장면.
-    pub fn look(&mut self, now: &UiSnapshot, device: Device) -> (Option<Eye>, Option<CameraFrame<'_>>) {
-        let wanted = Eye::wanted(now, device, self.shown.unwrap_or(Eye::Road));
+    /// 보던 카메라가 이어져 있어 다음 장면을 기다릴 수 있다.
+    pub fn linked(&self) -> bool {
+        match self.shown {
+            Some(Eye::Wide) => self.wide.as_ref().is_some_and(Camera::connected),
+            Some(Eye::Road) | None => self.road.connected(),
+        }
+    }
+
+    /// 지금 깔 영상의 카메라와, 새로 왔으면 그 장면. 새 장면이 없으면 `wait`까지 기다린다.
+    pub fn look(
+        &mut self,
+        now: &UiSnapshot,
+        device: Device,
+        wait: Duration,
+    ) -> (Option<Eye>, Option<CameraFrame<'_>>) {
+        let shown = self.shown.unwrap_or(Eye::Road);
+        let wanted = Eye::wanted(now, device, shown);
         let wide = match wanted {
             Eye::Wide => Some(self.wide.get_or_insert_with(|| Camera::open(CameraStream::WideRoad))),
             Eye::Road => self.wide.as_mut(),
@@ -90,13 +114,19 @@ impl Eyes {
             (Eye::Wide, Some(wide)) => (wide, Some(&mut self.road)),
             (_, wide) => (&mut self.road, wide),
         };
-        if let Some(frame) = camera.receive(Duration::ZERO) {
+        // 바라는 카메라가 아직 없을 수 있어(광각이 꺼진 차도 있다) 바뀔 때까지는 보던 것을 기다린다.
+        let (before, wait) = match other.filter(|_| shown != wanted) {
+            Some(other) => (other.receive(wait), Duration::ZERO),
+            None => (None, wait),
+        };
+        if let Some(frame) = camera.receive(wait) {
             self.shown = Some(wanted);
             return (self.shown, Some(frame));
         }
-        // 바라는 카메라가 아직 없으면(광각이 꺼진 차도 있다) 보던 것을 계속 받는다.
-        let before = self.shown.filter(|shown| *shown != wanted).and(other);
-        (self.shown, before.and_then(|camera| camera.receive(Duration::ZERO)))
+        if before.is_some() {
+            self.shown = Some(shown);
+        }
+        (self.shown, before)
     }
 
     /// 화면을 놓는다. 연결은 두고 깔린 영상만 잊는다. 다시 그릴 때는 새로 온 장면부터 깐다.

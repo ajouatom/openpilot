@@ -1,7 +1,7 @@
 """네이티브 온로드(libcarrot_onroad.so)를 켜고, raylib 과 화면을 주고받고, 끈다.
 
 켜고 끄는 방법과 고르는 순서는 renderer_select.py 에 있다. 개발용 환경 변수:
-  CARROT_UI_PRESENT=auto|plane|composite   CARROT_UI_RASTER=auto|gles|cpu
+  CARROT_UI_PRESENT=auto|plane|composite   CARROT_UI_RASTER=auto|gles|cpu   CARROT_UI_FOLLOW=auto|camera|model
 
 주행 화면이 보이는 동안 raylib 은 멈추고 메인 스레드는 20 Hz 로 이벤트와 ui_state 만 돌린다. 설정이나 대화상자가
 열리면 화면을 돌려받아 raylib 이 그린다. 그리는 중에 실패하면 기록하고 예외로 끝낸다. manager 가 UI 를 다시 띄우면
@@ -26,6 +26,7 @@ YIELD_TIMEOUT_MS = 1500  # 느린 한 장 때문에 기존 UI 로 가지 않을 
 STOP_TIMEOUT = 2.0
 PRESENT = {'auto': 0, 'plane': 1, 'composite': 2}
 RASTER = {'auto': 0, 'gles': 1, 'cpu': 2}
+FOLLOW = {'auto': 0, 'camera': 1, 'model': 2}
 DEVICE = {'tici': 1, 'tizi': 1, 'mici': 2}
 
 
@@ -40,7 +41,7 @@ class EventKind(IntEnum):
 
 class Config(ctypes.Structure):
   _fields_ = [('size', ctypes.c_uint32), ('device', ctypes.c_uint32), ('present', ctypes.c_uint32), ('raster', ctypes.c_uint32),
-              ('assets_dir', ctypes.c_char_p), ('locale', ctypes.c_char_p)]
+              ('follow', ctypes.c_uint32), ('assets_dir', ctypes.c_char_p), ('locale', ctypes.c_char_p)]
 
 
 class Event(ctypes.Structure):
@@ -104,7 +105,7 @@ class NativeHost:
 
     config = Config(ctypes.sizeof(Config), DEVICE.get(HARDWARE.get_device_type(), 0),
                     _option('CARROT_UI_PRESENT', PRESENT), _option('CARROT_UI_RASTER', RASTER),
-                    os.fsencode(ROOT / WORKSPACE / 'assets'), multilang.language.encode())
+                    _option('CARROT_UI_FOLLOW', FOLLOW), os.fsencode(ROOT / WORKSPACE / 'assets'), multilang.language.encode())
     result = self._functions['create'](ctypes.byref(config), ctypes.byref(self._handle))
     if result != 0 or not self._handle:
       raise RuntimeError(f'create failed ({result})')

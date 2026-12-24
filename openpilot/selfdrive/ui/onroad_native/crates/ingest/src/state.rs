@@ -51,6 +51,11 @@ impl SnapshotBuilder {
         &mut self.inputs
     }
 
+    /// 마지막으로 정한 값.
+    pub fn last(&self) -> &UiSnapshot {
+        &self.snapshot
+    }
+
     /// 지금까지 받은 것으로 이번 프레임의 값을 정한다.
     pub fn snapshot(&mut self, now_ns: u64) -> &UiSnapshot {
         self.links.check(now_ns);

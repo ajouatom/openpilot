@@ -27,6 +27,7 @@ python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/car
 | 환경 변수 | 뜻 |
 |---|---|
 | `CARROT_UI_RENDERER=legacy\|native` | 설정보다 먼저 봄 |
+| `CARROT_UI_FOLLOW=camera\|model` | 한 장을 그릴 때. `camera`(기본값)는 카메라 장면이 오면 바로 그리고 선을 차가 움직인 만큼 옮김, `model`은 주행 모델을 기다렸다가 그림 |
 
 ## 한 프레임
 ```text
@@ -44,6 +45,8 @@ python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/car
 | `raster` | `scene`을 GLES 3으로 그림. CPU 판은 비교와 예비용 |
 | `app` | 그리는 스레드와 C API(`include/carrot_onroad.h`) |
 | `replay` | 주행 기록을 그림으로 만드는 PC 도구 |
+
+카메라 장면이 오면 바로 그립니다. 주행 모델은 그 장면을 약 35ms 뒤에 읽어 내므로, 이때 가진 선은 앞 장면에서 본 것입니다. `ingest`가 두 장면 사이에 차가 움직인 만큼 선을 옮기고, `platform`이 장면마다 화면에 머무는 시간을 50ms로 맞춥니다(일찍 온 그림을 길어도 17ms 붙듦).
 
 아래 crate는 위 crate를 모릅니다. `unsafe`는 `platform`, `ingest`, `raster`, `app`에만 둡니다. 둘 다 시험이 검사합니다.
 

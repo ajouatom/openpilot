@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define CARROT_ONROAD_ABI 1
+#define CARROT_ONROAD_ABI 2
 
 uint32_t carrot_onroad_abi_version(void);
 
@@ -17,6 +17,7 @@ typedef struct {
   uint32_t device;   // 0 자동, 1 C3, 2 C4
   uint32_t present;  // 0 자동, 1 평면, 2 합성
   uint32_t raster;   // 0 자동, 1 GLES, 2 CPU
+  uint32_t follow;   // 한 장을 그릴 때. 0 자동(카메라), 1 카메라 장면마다, 2 주행 모델마다
   const char *assets_dir;
   const char *locale;
 } carrot_onroad_config;

@@ -10,10 +10,10 @@ use std::time::Duration;
 use model::Device;
 
 use crate::Failure;
-use crate::app::{App, Options, Present, Raster};
+use crate::app::{App, Follow, Options, Present, Raster};
 use crate::session::Event;
 
-const ABI: u32 = 1;
+const ABI: u32 = 2;
 
 #[repr(C)]
 pub struct Config {
@@ -21,6 +21,7 @@ pub struct Config {
     device: u32,
     present: u32,
     raster: u32,
+    follow: u32,
     assets_dir: *const c_char,
     locale: *const c_char,
 }
@@ -87,6 +88,11 @@ unsafe fn options(config: &Config) -> Result<Options, Failure> {
             0 => Raster::Auto,
             1 => Raster::Gles,
             2 => Raster::Cpu,
+            _ => return Err(Failure::Argument),
+        },
+        follow: match config.follow {
+            0 | 1 => Follow::Camera,
+            2 => Follow::Model,
             _ => return Err(Failure::Argument),
         },
         assets: Path::new(OsStr::from_bytes(folder.to_bytes())).to_owned(),

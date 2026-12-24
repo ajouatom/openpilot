@@ -15,16 +15,24 @@ const VBLANKS: u32 = 2;
 pub struct Due(u32);
 
 impl Due {
-    /// 넘김을 건 바로 뒤에 부른다.
-    pub fn after_flip(card: &Card, output: &Output) -> Result<Self, Error> {
-        let now = vblank(card, output, raw::VBLANK_RELATIVE, 0)?;
-        Ok(Self(now.wrapping_add(VBLANKS)))
+    /// `flipped`번째 vblank 에 넘김을 걸었다.
+    pub fn after(flipped: u32) -> Self {
+        Self(flipped.wrapping_add(VBLANKS))
     }
 
-    /// 그 vblank 까지 기다린다. 지났으면 바로 돌아온다. 화면이 멈췄으면 커널이 3초 뒤에 실패로 돌려준다.
     pub fn wait(self, card: &Card, output: &Output) -> Result<(), Error> {
-        vblank(card, output, raw::VBLANK_ABSOLUTE, self.0).map(|_| ())
+        wait_vblank(card, output, self.0)
     }
+}
+
+/// 지금까지 지나간 vblank 의 수. 넘치면 0 부터 다시 센다.
+pub fn vblank_count(card: &Card, output: &Output) -> Result<u32, Error> {
+    vblank(card, output, raw::VBLANK_RELATIVE, 0)
+}
+
+/// 그 vblank 까지 기다린다. 지났으면 바로 돌아온다. 화면이 멈췄으면 커널이 3초 뒤에 실패로 돌려준다.
+pub fn wait_vblank(card: &Card, output: &Output, sequence: u32) -> Result<(), Error> {
+    vblank(card, output, raw::VBLANK_ABSOLUTE, sequence).map(|_| ())
 }
 
 /// `sequence`번째 vblank 를 기다리고, 돌아온 때의 번호를 준다.

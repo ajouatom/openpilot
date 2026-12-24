@@ -81,12 +81,12 @@ def test_missing_input_is_named(repo, name):
 
 def test_manifest_contents(repo, built):
   manifest = json.loads((built / ih.MANIFEST).read_text())
-  assert manifest == {'schema': 1, 'abi': 1, 'arch': 'aarch64', 'rust': '1.94.1', 'inputs': ih.input_hash(repo, 'aarch64'),
+  assert manifest == {'schema': 1, 'abi': ih.ABI, 'arch': 'aarch64', 'rust': '1.94.1', 'inputs': ih.input_hash(repo, 'aarch64'),
                       'files': {ih.LIBRARY: ih.file_hash(built / ih.LIBRARY)}}
   assert ih.check(built, manifest['inputs'], repo, 'aarch64') == built / ih.LIBRARY
 
 
-@pytest.mark.parametrize('key, value', [('schema', 2), ('abi', 2), ('arch', 'x86_64'), ('rust', '1.0'), ('inputs', 'old'), ('files', {}), ('files', None)])
+@pytest.mark.parametrize('key, value', [('schema', 2), ('abi', 0), ('arch', 'x86_64'), ('rust', '1.0'), ('inputs', 'old'), ('files', {}), ('files', None)])
 def test_check_rejects_a_different_manifest(repo, built, key, value):
   path = built / ih.MANIFEST
   path.write_text(json.dumps(json.loads(path.read_text()) | {key: value}))

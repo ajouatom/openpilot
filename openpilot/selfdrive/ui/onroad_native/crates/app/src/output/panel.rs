@@ -13,10 +13,13 @@ use scene::{Fonts, Scene};
 
 use super::Video;
 use crate::Failure;
-use crate::app::{Options, Present};
+use crate::app::{Follow, Options, Present};
 
 /// GPU 가 이만큼 잇달아 제때 끝내지 못하면 멈춘 것으로 본다. 한 번에 0.1초까지 기다린다.
 const MAX_LATE: u32 = 10;
+
+/// 도로 카메라가 1초에 보내는 장면의 수.
+const CAMERA_FPS: u32 = 20;
 
 /// 칸의 순서대로 버려진다. GL 로 만든 것이 먼저, 화면이 맨 마지막이어야 한다.
 pub struct Panel {
@@ -45,7 +48,10 @@ impl Panel {
         }
         // SAFETY: 파이썬이 부르는 동안 열어 둔 fd 이다. `Screen`은 복제해서 쓴다.
         let drm = unsafe { BorrowedFd::borrow_raw(drm_fd) };
-        let screen = Screen::open(drm).map_err(|error| Failure::Display.because(error))?;
+        let mut screen = Screen::open(drm).map_err(|error| Failure::Display.because(error))?;
+        if options.follow == Follow::Camera {
+            screen.keep_even(CAMERA_FPS);
+        }
         let stage = Stage::new(assets.clone(), components::size(options.device).0);
         let mut renderer =
             Renderer::new(Rc::clone(screen.gl()), &stage).map_err(|error| Failure::Gpu.because(error))?;

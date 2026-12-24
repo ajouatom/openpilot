@@ -2,6 +2,7 @@ use arrayvec::ArrayVec;
 use model::{Calibration, Lead, Line, RadarTarget, Road};
 
 use super::Frame;
+use super::motion::Step;
 use crate::decode::{LeadCar, ParallaxScene, TrackPoint, finite};
 use crate::service::Service as S;
 
@@ -27,7 +28,7 @@ pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
     out.lane_kinds = if link.seen(S::CarState) { msg.car.lane_kinds } else { [-1; 2] };
     out.lane_mode = msg.controls.active_lane_line;
     if !ready {
-        clear_lines(out);
+        lines(out).for_each(Line::clear);
         return;
     }
     let use_lane_path = out.lane_mode && link.valid(S::LateralPlan);
@@ -39,11 +40,14 @@ pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
     if PARALLAX_HEADS.contains(&msg.model.parallax_head.as_str()) {
         apply_scene(out, &msg.model.scene);
     }
+    let step = msg.model.motion.zip(frame.inputs.shown_ns);
+    if let Some(step) = step.and_then(|(motion, shown_ns)| Step::until(&motion, shown_ns)) {
+        lines(out).for_each(|line| step.apply(line));
+    }
 }
 
-fn clear_lines(out: &mut Road) {
-    out.path.clear();
-    out.lanes.iter_mut().chain(&mut out.edges).for_each(Line::clear);
+fn lines(road: &mut Road) -> impl Iterator<Item = &mut Line> {
+    core::iter::once(&mut road.path).chain(&mut road.lanes).chain(&mut road.edges)
 }
 
 /// `parallax_scene.py` `apply_scene`. 앞뒤 자리와 높이는 두고 좌우만 바꾼다.

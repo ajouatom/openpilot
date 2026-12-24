@@ -1,4 +1,4 @@
-//! 그리는 스레드의 한 바퀴: 모델을 기다리고, 값을 정하고, 화면을 만들어 내보낸다.
+//! 그리는 스레드의 한 바퀴: 카메라 장면을 기다리고, 값을 정하고, 화면을 만들어 내보낸다.
 
 use std::os::fd::RawFd;
 use std::path::Path;
@@ -12,8 +12,8 @@ use raster::Assets;
 use scene::{Fonts, Point, Scene};
 
 use crate::Failure;
-use crate::app::Options;
-use crate::feed::{Eyes, Feed, sky_brightness};
+use crate::app::{Follow, Options};
+use crate::feed::{self, Eyes, Feed, sky_brightness};
 use crate::output::Output;
 use crate::session::{Desk, Event, Wanted};
 use crate::stats::Stats;
@@ -24,7 +24,7 @@ const SKY_EVERY: u32 = 10;
 /// 쉬는 동안 메시지를 받는 간격. 그릴 때와 같이 20 Hz 다.
 const REST_TICK: Duration = Duration::from_millis(50);
 
-/// 이만큼 쉬었으면 그사이 새로 온 카메라 장면이 있다. 그보다 짧으면 다음 모델과 함께 오는 장면을 기다린다.
+/// 이만큼 쉬었으면 그사이 새로 온 카메라 장면이 있다. 그보다 짧으면 다음 장면을 기다린다.
 const LONG_REST: Duration = Duration::from_millis(100);
 
 pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
@@ -53,7 +53,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                     desk.wait_for_call(Duration::MAX);
                     continue;
                 };
-                // 모델이 아니라 부르기를 기다린다. 화면을 다시 쥘 때 바로 깨어난다.
+                // 장면이 아니라 부르기를 기다린다. 화면을 다시 쥘 때 바로 깨어난다.
                 desk.wait_for_call(REST_TICK);
                 // 그리지 않아도 값은 이어서 셈한다. 멈추면 그사이 끝난 주행의 값이 다음 주행의 것으로 보인다.
                 feed.gather();
@@ -64,7 +64,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
             }
             Wanted::Draw(fd) => {
                 // 쉬는 동안에도 이어서 받았으면 가진 값으로 첫 장을 바로 그린다.
-                let ready = !holding && feed.is_some() && released.elapsed() >= LONG_REST;
+                let at_once = !holding && feed.is_some() && released.elapsed() >= LONG_REST;
                 let feed = match &mut feed {
                     Some(feed) => feed,
                     None => feed.insert(Feed::open(options.device)?),
@@ -77,16 +77,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                     display.output.acquire()?;
                     holding = true;
                 }
-                if ready {
-                    feed.gather();
-                } else {
-                    feed.follow();
-                    // 기다리는 사이 화면을 달라고 했으면 한 장 더 그리지 않고 돌려준다.
-                    if !matches!(desk.wanted(), Wanted::Draw(_)) {
-                        continue;
-                    }
-                }
-                if display.frame(feed, desk)? {
+                if display.frame(feed, desk, at_once)? {
                     desk.drawing();
                 }
             }
@@ -123,6 +114,7 @@ impl Library {
 /// 화면과 GPU, 화면의 기억. 화면을 돌려준 뒤에도 들고 있어 다시 그릴 때 바로 시작한다.
 struct Display<'a> {
     library: &'a Library,
+    follow: Follow,
     screen: Screen,
     scene: Scene,
     eyes: Option<Eyes>,
@@ -135,6 +127,7 @@ impl<'a> Display<'a> {
     fn open(fd: RawFd, options: &Options, library: &'a Library) -> Result<Self, Failure> {
         Ok(Self {
             library,
+            follow: options.follow,
             screen: Screen::new(options.device, &options.locale),
             scene: Scene::default(),
             eyes: None,
@@ -164,16 +157,37 @@ impl<'a> Display<'a> {
         Ok(())
     }
 
-    /// 한 장을 그린다. 화면에 걸었으면 참이다.
-    fn frame(&mut self, feed: &mut Feed, desk: &Desk) -> Result<bool, Failure> {
-        // 기다린 시간은 그린 시간에 넣지 않는다.
+    /// 다음 장면을 기다려 한 장을 그린다. `at_once`면 기다리지 않고 가진 것으로 그린다. 화면에 걸었으면 참이다.
+    fn frame(&mut self, feed: &mut Feed, desk: &Desk, at_once: bool) -> Result<bool, Failure> {
         self.output.settle()?;
+        let by_camera = self.follow == Follow::Camera;
+        let eyes = self.eyes.get_or_insert_with(Eyes::open);
+        let wait = if at_once {
+            Duration::ZERO
+        } else if by_camera && eyes.linked() {
+            feed::TIMEOUT
+        } else {
+            // 카메라가 없어도 모델을 따라 계속 그려 경고가 멈추지 않게 한다.
+            feed.follow();
+            Duration::ZERO
+        };
+        let (shown, frame) = eyes.look(feed.last(), self.screen.device(), wait);
+        // 기다리는 사이 화면을 달라고 했으면 한 장 더 그리지 않고 돌려준다.
+        if !matches!(desk.wanted(), Wanted::Draw(_)) {
+            return Ok(false);
+        }
+        // 기다린 시간은 그린 시간에 넣지 않는다.
         let started = Instant::now();
-        self.touch(feed, desk);
+        feed.gather();
+        match (shown, &frame) {
+            (Some(_), Some(frame)) if by_camera => feed.set_shown(Some(frame.end_ns)),
+            // 지난 장면을 다시 깐다.
+            (Some(_), _) => {}
+            (None, _) => feed.set_shown(None),
+        }
+        touch(&mut self.screen, &mut self.output, feed, desk);
         let time = feed.time();
         let snapshot = feed.snapshot();
-        let eyes = self.eyes.get_or_insert_with(Eyes::open);
-        let (shown, frame) = eyes.look(snapshot, self.screen.device());
         self.screen.compose(
             Frame { snapshot, time, video: shown, layers: Layers::default() },
             &self.library.fonts,
@@ -201,30 +215,29 @@ impl<'a> Display<'a> {
         }
         Ok(visible)
     }
+}
 
-    fn touch(&mut self, feed: &mut Feed, desk: &Desk) {
-        let screen = &mut self.screen;
-        self.output.touches(|touch| {
-            let press = match touch.phase {
-                Phase::Down => Press::Down,
-                Phase::Move => Press::Move,
-                Phase::Up => Press::Up,
-            };
-            // 버튼은 첫 손가락만 본다. 충격 안내는 어느 손가락이든 취소한다.
-            let first = touch.finger == 0;
-            let snapshot = feed.snapshot();
-            if !first && snapshot.shell.impact.is_none() {
-                return;
-            }
-            let [x, y] = touch.at;
-            match screen.touch(snapshot, press, Point::new(x, y)) {
-                None => {}
-                Some(Action::Settings { toggles }) => desk.send(Event::Settings { toggles }),
-                Some(Action::CarrotWeb) => desk.send(Event::CarrotWeb),
-                Some(Action::Experimental) => desk.send(Event::Experimental),
-                Some(Action::Tapped) => desk.send(Event::Touched),
-                Some(Action::Impact(feedback)) => feed.reply(feedback),
-            }
-        });
-    }
+fn touch(screen: &mut Screen, output: &mut Output, feed: &mut Feed, desk: &Desk) {
+    output.touches(|touch| {
+        let press = match touch.phase {
+            Phase::Down => Press::Down,
+            Phase::Move => Press::Move,
+            Phase::Up => Press::Up,
+        };
+        // 버튼은 첫 손가락만 본다. 충격 안내는 어느 손가락이든 취소한다.
+        let first = touch.finger == 0;
+        let snapshot = feed.snapshot();
+        if !first && snapshot.shell.impact.is_none() {
+            return;
+        }
+        let [x, y] = touch.at;
+        match screen.touch(snapshot, press, Point::new(x, y)) {
+            None => {}
+            Some(Action::Settings { toggles }) => desk.send(Event::Settings { toggles }),
+            Some(Action::CarrotWeb) => desk.send(Event::CarrotWeb),
+            Some(Action::Experimental) => desk.send(Event::Experimental),
+            Some(Action::Tapped) => desk.send(Event::Touched),
+            Some(Action::Impact(feedback)) => feed.reply(feedback),
+        }
+    });
 }
