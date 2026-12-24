@@ -192,9 +192,8 @@ mod tests {
         for device in [Device::C3, Device::C4] {
             let mut now = UiSnapshot::default();
             now.drive.started = true;
-            let draw = |now: &UiSnapshot, layers| {
-                drawn(&mut Screen::new(device, "ko"), &fonts, now, 1.0, layers)
-            };
+            let draw =
+                |now: &UiSnapshot, layers| drawn(&mut Screen::new(device, "ko"), &fonts, now, 1.0, layers);
             assert!(draw(&now, Layers::only([Layer::Plot])).items.is_empty());
             let all = Layers::default();
             assert_eq!(draw(&now, all).items, draw(&now, all.without([Layer::Plot])).items);
