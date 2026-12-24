@@ -58,7 +58,7 @@ impl Picture<'_> {
 /// `length`로 늘인 영상에서 `at`만큼 들어간 자리의 px 번호. 영상 밖이면 없다.
 fn pixel(at: f32, length: f32, pixels: usize) -> Option<usize> {
     let share = at / length;
-    (0.0..1.0).contains(&share).then(|| (share * pixels as f32) as usize)
+    (0.0..1.0).contains(&share).then_some((share * pixels as f32) as usize)
 }
 
 #[cfg(test)]
