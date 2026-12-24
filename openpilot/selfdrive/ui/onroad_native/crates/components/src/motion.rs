@@ -165,6 +165,79 @@ impl Hold {
     }
 }
 
+/// 떨리는 값을 한 번 걸러 받아들이고, 바뀔 때는 앞 값과 서서히 섞는다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settled<T> {
+    pub value: T,
+    /// 바로 앞 값. 바뀐 적이 없으면 `value`와 같다
+    pub from: T,
+    /// `from`에서 `value`로 얼마나 옮겨 왔나 0 ~ 1
+    pub k: f32,
+}
+
+impl<T: PartialEq> Settled<T> {
+    /// 앞 값과 새 값이 겹치지 않는 섞기. 앞의 것이 다 물러난 뒤 새 것이 나온다. `value`가 지금 보일 정도다.
+    pub fn in_turn(&self, value: T) -> f32 {
+        match (value == self.value, value == self.from) {
+            (true, true) => 1.0,
+            (true, false) => (self.k * 2.0 - 1.0).clamp(0.0, 1.0),
+            (false, true) => (1.0 - self.k * 2.0).clamp(0.0, 1.0),
+            (false, false) => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Settling<T> {
+    shown: Settled<T>,
+    want: T,
+    /// `want`가 이어진 시간(초)
+    run: f32,
+    time: f64,
+}
+
+/// [`Settled`]의 기억.
+#[derive(Clone, Copy, Debug)]
+pub struct Settle<T> {
+    now: Option<Settling<T>>,
+}
+
+impl<T> Default for Settle<T> {
+    fn default() -> Self {
+        Self { now: None }
+    }
+}
+
+impl<T: Copy + PartialEq> Settle<T> {
+    /// 새 값이 `wait(새 값)`초 이어져야 받아들이고 `fade`초에 걸쳐 섞는다.
+    pub fn follow(&mut self, ui: &Ui<'_>, value: T, wait: impl FnOnce(T) -> f32, fade: f32) -> Settled<T> {
+        self.at(ui.time, value, wait, fade)
+    }
+
+    /// 지금 보이는 값.
+    pub fn value(&self) -> Option<T> {
+        self.now.map(|now| now.shown.value)
+    }
+
+    fn at(&mut self, time: f64, value: T, wait: impl FnOnce(T) -> f32, fade: f32) -> Settled<T> {
+        let Some(mut now) = self.now.filter(|now| !jumped(time - now.time)) else {
+            let shown = Settled { value, from: value, k: 1.0 };
+            self.now = Some(Settling { shown, want: value, run: 0.0, time });
+            return shown;
+        };
+        let dt = (time - now.time).max(0.0) as f32;
+        now.shown.k = (now.shown.k + dt / fade.max(1e-3)).min(1.0);
+        now.run = if value == now.want { now.run + dt } else { 0.0 };
+        (now.want, now.time) = (value, time);
+        // 프레임 간격을 더해 가며 재므로 딱 떨어지는 시간이 한 프레임 밀리지 않게 조금 봐준다.
+        if value != now.shown.value && now.run >= wait(value) - 1e-3 {
+            now.shown = Settled { value, from: now.shown.value, k: 0.0 };
+        }
+        self.now = Some(now);
+        now.shown
+    }
+}
+
 /// `on`에서 켜지고 `off`에서만 꺼진다. 순간순간 흔들리는 조건을 붙잡아 둔다.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Latch(bool);
@@ -207,6 +280,23 @@ mod tests {
         assert_eq!(phase.at(2.0, false, true), Shown { on: true, k: 1.0, flow: None });
         // 되감았을 때도 같다.
         assert_eq!(phase.at(1.0, false, false), Shown { on: false, k: 0.0, flow: None });
+    }
+
+    #[test]
+    fn a_new_value_has_to_last_before_it_is_shown() {
+        let mut settle = Settle::default();
+        let mut at = |time: f64, value: u8| settle.at(time, value, |_| 0.4, 0.2);
+        assert_eq!(at(0.0, 1), Settled { value: 1, from: 1, k: 1.0 });
+        // 잠깐 튄 값은 처음부터 다시 센다.
+        for (time, value) in [(0.1, 2), (0.3, 2), (0.4, 1), (0.5, 2), (0.7, 2)] {
+            assert_eq!(at(time, value).value, 1, "{time}");
+        }
+        assert_eq!(at(0.9, 2), Settled { value: 2, from: 1, k: 0.0 });
+        let middle = at(1.0, 2);
+        assert!((middle.k - 0.5).abs() < 1e-3 && middle.in_turn(1) < 1e-3 && middle.in_turn(2) < 1e-3);
+        assert_eq!(at(1.2, 2).k, 1.0);
+        // 되감거나 오래 끊기면 바로 그 값이다.
+        assert_eq!(at(3.0, 3), Settled { value: 3, from: 3, k: 1.0 });
     }
 
     #[test]

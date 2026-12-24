@@ -23,7 +23,9 @@ pub use guide::{
     ActiveCarrot, AssistAction, AssistColor, Indicator, IndicatorStatus, LaneGuide, Navigation, Signal,
     SignalAssist, SpeedLimits, TurnGuide,
 };
-pub use road::{Calibration, Lead, Light, Line, Plan, Point3, RadarTarget, Road, RoadSensor, Vehicle};
+pub use road::{
+    Calibration, Curve, CutIn, Lead, LeadSource, Light, Line, Plan, Point3, RadarTarget, Road, RoadSensor, Vehicle,
+};
 pub use shell::{
     BridgeLink, ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, Network, ServerLink, Shell,
     SidebarStatus, Thermal,
