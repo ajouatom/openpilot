@@ -1,4 +1,4 @@
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::rc::Rc;
 
 use super::card::Card;
@@ -62,6 +62,15 @@ impl Framebuffer {
         unsafe { card.call(raw::ADD_FB2, &mut wanted) }.map_err(Error::os("프레임버퍼 등록"))?;
         Ok(Self { card: card.clone(), id: wanted.id })
     }
+}
+
+/// 우리가 그린 버퍼를 다른 곳에서도 읽을 수 있는 dmabuf 로 꺼낸다.
+pub fn export(card: &Card, handle: u32) -> Result<OwnedFd, Error> {
+    let mut wanted = raw::PrimeHandle { handle, flags: raw::CLOSE_ON_EXEC, fd: -1 };
+    // SAFETY: 값만 주고받는다.
+    unsafe { card.call(raw::PRIME_HANDLE_TO_FD, &mut wanted) }.map_err(Error::os("그린 버퍼 꺼내기"))?;
+    // SAFETY: 커널이 방금 만들어 준 fd 이고 갖는 것은 이 값뿐이다.
+    Ok(unsafe { OwnedFd::from_raw_fd(wanted.fd) })
 }
 
 impl Drop for Framebuffer {

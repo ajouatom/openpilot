@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define CARROT_ONROAD_ABI 2
+#define CARROT_ONROAD_ABI 3
 
 uint32_t carrot_onroad_abi_version(void);
 
@@ -63,6 +63,13 @@ typedef struct {
 } carrot_onroad_stats_t;
 
 int32_t carrot_onroad_stats(void *handle, carrot_onroad_stats_t *out);
+
+// 화면에 나간 그림을 이 소켓(유닉스 SEQPACKET)으로 이어진 녹화 프로세스에 넘긴다. -1 은 끝. 소켓은 복제해서 쓰므로 부른
+// 쪽이 닫는다. 화면을 돌려주거나 녹화에 문제가 생기면 저절로 끝나고 소켓이 닫힌다. 화면은 그대로 그린다.
+int32_t carrot_onroad_record(void *handle, int32_t socket);
+
+// 녹화 프로세스가 부른다. handle 이 필요 없다. 소켓이 닫힐 때까지 folder 에 1분짜리 mp4 를 적고 돌아온다. device 는 1 C3, 2 C4.
+int32_t carrot_onroad_recorder(int32_t socket, uint32_t device, const char *folder);
 
 // 화면을 쥐고 있으면 돌려주고, 멈추고, 해제한다. handle 은 더 쓰지 않는다. 그리는 스레드가 멈춰 있으면 돌아오지 않는다.
 void carrot_onroad_stop(void *handle);

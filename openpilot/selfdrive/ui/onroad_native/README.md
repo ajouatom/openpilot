@@ -43,14 +43,24 @@ python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/car
 | `components` | 화면 요소. 요소마다 파일 하나, `resolve`(무엇을)와 `draw`(어떻게) |
 | `scene` | 그림 목록, 글자 배치, 도로 투영 |
 | `raster` | `scene`을 GLES 3으로 그림. CPU 판은 비교와 예비용 |
+| `recorder` | 녹화 프로세스. 화면에서 받은 그림을 하드웨어로 압축해 mp4로 적음 |
 | `app` | 그리는 스레드와 C API(`include/carrot_onroad.h`) |
 | `replay` | 주행 기록을 그림으로 만드는 PC 도구 |
 
 카메라 장면이 오면 바로 그립니다. 주행 모델은 그 장면을 약 35ms 뒤에 읽어 내므로, 이때 가진 선은 앞 장면에서 본 것입니다. `ingest`가 두 장면 사이에 차가 움직인 만큼 선을 옮기고, `platform`이 장면마다 화면에 머무는 시간을 50ms로 맞춥니다(일찍 온 그림을 길어도 17ms 붙듦).
 
-아래 crate는 위 crate를 모릅니다. `unsafe`는 `platform`, `ingest`, `raster`, `app`에만 둡니다. 둘 다 시험이 검사합니다.
+아래 crate는 위 crate를 모릅니다. `unsafe`는 `platform`, `ingest`, `raster`, `recorder`, `app`에만 둡니다. 둘 다 시험이 검사합니다.
 
 기존 UI와 만나는 곳은 `selfdrive/ui/`의 `renderer_select.py`(고르기), `native_host.py`(넘기고 받기), `native_display.py`(화면 되돌리기)입니다.
+
+## 화면 녹화
+```text
+화면에 나간 그림 → GPU가 줄여서 NV12로 → 다음 장면 때 공유 메모리로 → 녹화 프로세스 → 압축 칩 → 1분짜리 mp4
+```
+
+녹화 버튼과 Carrot Web은 그대로 쓰고, 네이티브가 그리는 동안에만 `native_recorder.py`가 기존 녹화를 대신합니다. 파일은 `/data/media/0/videos`에 C3 1440×720, C4 1072×480으로 생깁니다. 그리는 스레드는 GPU도 녹화도 기다리지 않고, 늦으면 영상에서 그 장만 빠집니다. 장마다 화면에 나간 시각을 적어 배속은 늘 1배입니다. 녹화 프로세스는 녹화할 때만 뜨고 작은 코어의 남는 시간에만 돕니다. 실패해도 녹화만 꺼집니다.
+
+기기에서 아직 확인하지 않았습니다. 남은 공간이 2GB보다 적으면 녹화하지 않습니다. 까닭은 로그의 `screen recorder` 줄에 있습니다.
 
 ## 고치고 시험하기
 리눅스(WSL 포함)에서 `capnproto`, `clang`, `ffmpeg`, Mesa EGL·GLES가 필요합니다.

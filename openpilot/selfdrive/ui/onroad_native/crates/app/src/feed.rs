@@ -69,6 +69,10 @@ impl Feed {
         self.builder.inputs_mut().brightness = Some(brightness);
     }
 
+    pub fn set_recording(&mut self, recording: bool) {
+        self.builder.inputs_mut().recording = recording;
+    }
+
     /// 화면에 깔 장면을 찍은 시각. 도로 위 선을 여기에 맞춘다.
     pub fn set_shown(&mut self, shown_ns: Option<u64>) {
         self.builder.inputs_mut().shown_ns = shown_ns;

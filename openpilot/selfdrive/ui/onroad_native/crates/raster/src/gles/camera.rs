@@ -6,11 +6,11 @@ use super::texture::Texture;
 use super::{GlesError, Video};
 use crate::Nv12;
 
-const TEXTURE_EXTERNAL: u32 = 0x8D65;
+pub(super) const TEXTURE_EXTERNAL: u32 = 0x8D65;
 const EXTERNAL_EXTENSION: &str = "GL_OES_EGL_image_external_essl3";
-const EXTERNAL: &str =
+pub(super) const EXTERNAL: &str =
     "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n#define EXTERNAL\n";
-const MEMORY: &str = "#version 300 es\n";
+pub(super) const MEMORY: &str = "#version 300 es\n";
 
 const TONE: &str = "#define TONE\n";
 

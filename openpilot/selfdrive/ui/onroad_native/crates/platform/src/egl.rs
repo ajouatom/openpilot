@@ -10,7 +10,7 @@ use khronos_egl as egl;
 use libloading::Library;
 
 use crate::Error;
-pub(crate) use image::CameraTexture;
+pub(crate) use image::ImportedTexture;
 pub(crate) use window::Window;
 
 pub(crate) type Api = egl::DynamicInstance<egl::EGL1_4>;
@@ -60,8 +60,8 @@ impl Offscreen {
 impl Drop for Offscreen {
     fn drop(&mut self) {
         let _ = self.egl.make_current(self.display, None, None, None);
+        // 디스플레이는 프로세스 전체가 함께 쓴다. 끝내면 다른 스레드의 것도 못 쓰게 되므로 우리 것만 버린다.
         let _ = self.egl.destroy_context(self.display, self.context);
-        let _ = self.egl.terminate(self.display);
     }
 }
 

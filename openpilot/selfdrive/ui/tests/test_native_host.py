@@ -1,5 +1,6 @@
 import ctypes
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -30,8 +31,10 @@ def load(name):
 
 nh = load('native_host')
 FAKE_LIBRARY = """
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "carrot_onroad.h"
 #ifndef ABI
 #define ABI CARROT_ONROAD_ABI
@@ -52,6 +55,14 @@ int32_t carrot_onroad_stats(void *h, carrot_onroad_stats_t *s) {
   s->frames = 1ull << 40; s->dropped = 3; s->draw_ms_avg = 1.5f; s->draw_ms_max = 2.5f; s->last_error = -4;
   s->uneven = 5; s->delay_ms_avg = 32.5f;
   return 0;
+}
+int32_t carrot_onroad_record(void *h, int32_t fd) { return h && fd >= -1 ? 0 : -1; }
+int32_t carrot_onroad_recorder(int32_t fd, uint32_t device, const char *folder) {
+  char byte;
+  if (device != 1 || strcmp(folder, "/data/media/0/videos")) return -1;
+  while (read(fd, &byte, 1) > 0) {}
+  fputs("one file", stderr);
+  return option("FAKE_RECORDER");
 }
 void carrot_onroad_stop(void *h) { free(h); }
 """
@@ -81,6 +92,7 @@ class App:
   def push_widget(self, widget): self.stack.append(widget)
   def start_recording(self): self.recording = True
   def stop_recording(self): self.recording = False
+  def is_recording(self): return self.recording
   def big_ui(self): return True
   def close(self): self.calls.append('close_window')
 
@@ -118,6 +130,10 @@ class Library:
     self.calls.append('yield')
     return self.results.get('yield_display', 0)
 
+  def record(self, handle, fd):
+    self.calls.append('record')
+    return self.results.get('record', 0)
+
   def stats(self, handle, stats):
     stats._obj.frames, stats._obj.draw_ms_avg = self.drawn.pop(0) if self.drawn else (0, 0.0)
     return self.results.get('stats', 0)
@@ -126,6 +142,16 @@ class Library:
     if self.stop_gate:
       self.stop_gate.wait(5)
     self.calls.append('stop')
+
+
+class FakeRecorder:
+  def __init__(self, library, device, connect):
+    self.on = False
+
+  def start_recording(self): self.on = True
+  def stop_recording(self): self.on = False
+  def toggle_recording(self): self.on = not self.on
+  def is_recording(self): return self.on
 
 
 @pytest.fixture
@@ -178,6 +204,7 @@ def ui(monkeypatch):
   monkeypatch.setattr(nh, 'cloudlog', NS(**dict.fromkeys(('info', 'warning', 'error', 'exception'), lambda m: None)))
   monkeypatch.setattr(nh, 'native_display', NS(open_drm=lambda: 7, pause_raylib=pause, resume_raylib=resume))
   monkeypatch.setattr(nh.signal, 'signal', lambda *args: None)
+  monkeypatch.setattr(nh, 'Recorder', FakeRecorder)
   monkeypatch.setattr(nh, 'TICK', 0.005)
   monkeypatch.setattr(nh, 'STOP_TIMEOUT', 0.05)
 
@@ -266,27 +293,44 @@ def test_experimental_mode_keeps_the_legacy_conditions(ui, confirmed, longitudin
   assert 'ExperimentalMode' not in ui.params
 
 
-def test_recording_is_refused_only_while_native_draws(ui):
+def test_recording_follows_whoever_draws(ui):
   ui.app.start_recording()
-  frames = ui.host().frames(ui.layout)
+  host = ui.host()
+  frames = host.frames(ui.layout)
   next(frames)
-  assert not ui.app.recording
+  assert not ui.app.recording and host._recorder.on and ui.app.is_recording()  # 기존 녹화는 끝내고 이어받는다
+  ui.app.toggle_recording()
+  assert not ui.app.is_recording()
   ui.app.start_recording()
   assert not ui.app.recording
   ui.road.on = False
   next(frames)
+  assert ui.app.recording and not host._recorder.on
+  ui.app.stop_recording()
+  ui.road.on = True
+  next(frames)
+  assert not ui.app.is_recording()
+
+
+def test_recording_ends_with_the_drive(ui):
+  host = ui.host()
+  frames = host.frames(ui.layout)
+  next(frames)
   ui.app.start_recording()
-  assert ui.app.recording
+  ui.state.started = False
+  next(frames)
+  assert not ui.app.recording and not host._recorder.on
 
 
-def test_ui_debug_keeps_flowing_and_says_not_recording(ui):
+def test_ui_debug_keeps_flowing_and_says_whether_it_records(ui):
   ui.library.drawn = [(2, 4.0), (4, 5.0), (4, 5.0)]
   frames = ui.host().frames(ui.layout)
   for _ in range(3):
     next(frames)
+    ui.app.start_recording()
   assert [name for name, _ in ui.sent] == ['uiDebug'] * 3
   assert [message.drawTimeMillis for _, message in ui.sent] == [4.0, 6.0, 0.0]
-  assert not any(message.recording for _, message in ui.sent)
+  assert [message.recording for _, message in ui.sent] == [False, True, True]
 
 
 @pytest.mark.parametrize('results, events, reason', [
@@ -434,7 +478,77 @@ def test_real_library_matches_the_header(ui, compiled):
   assert host._functions['stats'](host._handle, ctypes.byref(stats)) == 0
   assert (stats.frames, stats.dropped, stats.draw_ms_avg, stats.draw_ms_max, stats.last_error) == (1 << 40, 3, 1.5, 2.5, -4)
   assert (stats.uneven, stats.delay_ms_avg) == (5, 32.5)
+  assert host._functions['record'](host._handle, -1) == 0 and host._functions['record'](None, 3) == -1
   host.close()
+
+
+@pytest.fixture
+def recorder(monkeypatch):
+  if sys.platform != 'linux':
+    pytest.skip('needs Linux')
+  from openpilot.selfdrive.ui import native_recorder
+  said, kept = [], []
+  log = NS(info=said.append, error=said.append)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=log))
+
+  def connect(fd):
+    # 네이티브처럼 복제해서 쥐고 있다가 그만두라면 닫는다.
+    while kept:
+      os.close(kept.pop())
+    if fd >= 0:
+      kept.append(os.dup(fd))
+    return 0
+
+  def make(code=None, library=Path('lib.so')):
+    made = native_recorder.Recorder(library, 1, connect)
+    if code:
+      made._command = [sys.executable, '-c', code]
+    return made
+  yield NS(make=make, said=said)
+  connect(-1)
+
+
+def wait(done):
+  limit = time.monotonic() + 20
+  while not done():
+    assert time.monotonic() < limit
+    time.sleep(0.005)
+
+
+def test_the_recorder_process_lives_as_long_as_the_recording(recorder, compiled):
+  made = recorder.make(library=compiled())
+  for _ in range(2):  # 화면 쪽은 매 틱 부른다
+    made.start_recording()
+    process = made._process
+  assert made.is_recording() and process is not None
+  made.stop_recording()
+  assert not made.is_recording() and process in made._closing
+  made.start_recording()  # 앞의 파일을 마무리하는 동안에도 새로 시작한다
+  assert made.is_recording() and made._process is not process
+  made.toggle_recording()
+  wait(lambda: made.is_recording() or not made._closing)
+  assert recorder.said == ['screen recorder: exit 0: one file'] * 2
+
+
+def test_a_recorder_that_dies_is_not_started_again_until_turned_off(recorder):
+  made = recorder.make('import sys; sys.exit("no chip")')
+  made.start_recording()
+  wait(lambda: not made.is_recording())
+  assert recorder.said == ['screen recorder: exit 1: no chip', 'screen recorder: ended by itself']
+  made.start_recording()
+  assert not made.is_recording() and len(recorder.said) == 2
+  made.stop_recording()
+  made.start_recording()
+  assert made._process is not None
+  made.stop_recording()
+
+
+def test_a_refused_connection_gives_up(recorder):
+  made = recorder.make('import sys; sys.stdin.read()')
+  made._connect = lambda fd: -1
+  made.start_recording()
+  assert not made.is_recording() and made._broken
+  wait(lambda: made.is_recording() or not made._closing)
 
 
 def test_other_abi_missing_functions_and_broken_files_are_refused(ui, compiled, tmp_path, monkeypatch):

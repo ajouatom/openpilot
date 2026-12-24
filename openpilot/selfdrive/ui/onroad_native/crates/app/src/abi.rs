@@ -1,6 +1,7 @@
 //! `include/carrot_onroad.h`의 구현. 패닉은 여기서 멈추고 오류 값이 된다.
 
 use std::ffi::{CStr, OsStr, c_char, c_void};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -11,9 +12,10 @@ use model::Device;
 
 use crate::Failure;
 use crate::app::{App, Follow, Options, Present, Raster};
+use crate::record;
 use crate::session::Event;
 
-const ABI: u32 = 2;
+const ABI: u32 = 3;
 
 #[repr(C)]
 pub struct Config {
@@ -196,6 +198,49 @@ pub unsafe extern "C" fn carrot_onroad_stats(handle: *mut c_void, out: *mut Stat
         // SAFETY: 크기를 확인한 쓸 수 있는 자리다.
         unsafe { out.write(written) };
         Ok(0)
+    })
+}
+
+/// 빌린 소켓의 복제. 음수면 `None`
+///
+/// # Safety
+/// `socket`이 음수가 아니면 부르는 동안 열려 있어야 한다.
+unsafe fn socket(socket: i32) -> Result<Option<OwnedFd>, Failure> {
+    if socket < 0 {
+        return Ok(None);
+    }
+    // SAFETY: 부르는 쪽의 약속이다.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(socket) };
+    borrowed.try_clone_to_owned().map(Some).map_err(|error| Failure::Argument.because(error))
+}
+
+/// # Safety
+/// `handle`은 `create`가 준 것이어야 한다. `fd`가 음수가 아니면 부르는 동안 열려 있어야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn carrot_onroad_record(handle: *mut c_void, fd: i32) -> i32 {
+    guarded(|| {
+        // SAFETY: 부르는 쪽의 약속이다.
+        let (app, socket) = unsafe { (app(handle)?, socket(fd)?) };
+        app.record(socket);
+        Ok(0)
+    })
+}
+
+/// # Safety
+/// `fd`는 부르는 동안 열려 있고 `folder`는 0 으로 끝나는 글자여야 한다.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn carrot_onroad_recorder(fd: i32, device: u32, folder: *const c_char) -> i32 {
+    guarded(|| {
+        // SAFETY: 부르는 쪽의 약속이다.
+        let (socket, folder) = unsafe { (socket(fd)?, text(folder)) };
+        let device = match device {
+            1 => Device::C3,
+            2 => Device::C4,
+            _ => return Err(Failure::Argument),
+        };
+        let (Some(socket), Some(folder)) = (socket, folder) else { return Err(Failure::Argument) };
+        let plan = record::plan(device, Path::new(OsStr::from_bytes(folder.to_bytes())));
+        recorder::run(socket, &plan).map(|()| 0).map_err(|error| Failure::Recording.because(error))
     })
 }
 

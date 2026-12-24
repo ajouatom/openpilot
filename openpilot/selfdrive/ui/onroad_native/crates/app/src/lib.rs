@@ -8,6 +8,7 @@ mod brightness;
 mod engine;
 mod feed;
 mod output;
+mod record;
 mod session;
 mod stats;
 
@@ -28,6 +29,8 @@ pub enum Failure {
     Display = 7,
     /// GPU 로 그리지 못했다
     Gpu = 8,
+    /// 녹화하지 못했다. 녹화 프로세스에서만 난다
+    Recording = 9,
 }
 
 impl Failure {
