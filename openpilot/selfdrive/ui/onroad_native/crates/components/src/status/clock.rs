@@ -5,6 +5,7 @@ use core::fmt::Write;
 use scene::{Painter, Point};
 
 use crate::layout::Row;
+use crate::tokens::clock::Tokens;
 use crate::tokens::font::weight;
 use crate::tokens::{clock, layout};
 use crate::{Look, Ui};
@@ -30,6 +31,27 @@ fn date_text(ui: &Ui<'_>) -> Row {
     out
 }
 
+/// 시각과 날짜를 한 덩어리로 맞춘 것.
+struct Fit {
+    /// 첫 숫자를 왼쪽 끝에 붙이려고 시각을 당기는 폭
+    slack: f32,
+    /// 시각과 폭이 같아지는 날짜의 크기
+    date_size: f32,
+    width: f32,
+}
+
+/// 분이 바뀌어도 움직이지 않는다. 시각의 폭은 숫자 칸으로 재고 날짜의 크기는 날이 바뀔 때만 달라진다.
+fn fit(ui: &Ui<'_>, t: &Tokens, time_weight: u16) -> Fit {
+    let (time, date) = (ui.now.clock.hm(), date_text(ui));
+    let first = ui.text_width(&time[..1], t.size, time_weight);
+    let slack = (ui.digit_width(t.size, time_weight) - first) / 2.0;
+    let tracking = t.tracking * (time.len() - 1) as f32;
+    let width = ui.number_width(&time, t.size, time_weight) + tracking - slack;
+    let date_width = |size: f32| ui.text_width(&date, size, weight::TEXT);
+    let date_size = (t.date_size * width / date_width(t.date_size)).clamp(t.date_min, t.date_max);
+    Fit { slack, date_size, width: width.max(date_width(date_size)) }
+}
+
 pub fn draw(ui: &Ui<'_>, p: &mut Painter<'_>) {
     if ui.is_c3() {
         draw_wide(ui, p);
@@ -49,46 +71,40 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let t = clock::C3;
     let x = layout::c3::PAD_X;
     let parts = resolve(ui);
+    let both = (parts.time && parts.date).then(|| fit(ui, &t, weight::TEXT));
     if parts.time {
         let look = Look::text(t.size, t.color).tracking(t.tracking);
-        let width = ui.number(p, &ui.now.clock.hm(), x, t.y, look);
+        let slack = both.as_ref().map_or(0.0, |fit| fit.slack);
+        let width = ui.number(p, &ui.now.clock.hm(), x - slack, t.y, look);
         if ui.now.recording {
             p.fill_circle(Point::new(x + width + clock::c3::DOT_GAP, t.dot_y), t.dot, t.recording);
         }
     }
     if parts.date {
-        let y = if parts.time { t.date_y } else { clock::c3::DATE_ONLY_Y };
-        ui.text(p, &date_text(ui), x + 2.0, y, Look::text(t.date_size, t.color));
-    }
-}
-
-/// C4 에서 고른 것에 따라 정한 크기. 하나만 보이면 크게 적는다.
-struct CompactSizes {
-    time: f32,
-    date: f32,
-}
-
-fn compact_sizes(parts: Parts) -> CompactSizes {
-    match parts.time && parts.date {
-        true => CompactSizes { time: clock::C4.size, date: clock::C4.date_size },
-        false => CompactSizes { time: clock::c4::SIZE_ALONE, date: clock::c4::DATE_SIZE_ALONE },
+        let (y, size) = both.map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
+        ui.text(p, &date_text(ui), x + 2.0, y, Look::text(size, t.color));
     }
 }
 
 fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let t = clock::C4;
-    let parts = resolve(ui);
-    let sizes = compact_sizes(parts);
-    let (time_y, date_y) = match parts.time && parts.date {
-        true => (t.y, t.date_y),
-        false => (clock::c4::Y_ALONE, clock::c4::DATE_YALONE),
+    let x = clock::c4::X;
+    let time = |p: &mut Painter<'_>, x: f32, y: f32, size: f32| {
+        ui.number(p, &ui.now.clock.hm(), x, y, Look::value(size, t.color).tracking(t.tracking));
     };
-    if parts.time {
-        let look = Look::value(sizes.time, t.color).tracking(t.tracking);
-        ui.number(p, &ui.now.clock.hm(), clock::c4::X, time_y, look);
-    }
-    if parts.date {
-        ui.text(p, &date_text(ui), clock::c4::X, date_y, Look::text(sizes.date, t.color));
+    let date = |p: &mut Painter<'_>, y: f32, size: f32| {
+        ui.text(p, &date_text(ui), x, y, Look::text(size, t.color));
+    };
+    // 하나만 보이면 크게 적는다.
+    match resolve(ui) {
+        Parts { time: true, date: true } => {
+            let fit = fit(ui, &t, weight::VALUE);
+            time(p, x - fit.slack, t.y, t.size);
+            date(p, t.date_y, fit.date_size);
+        }
+        Parts { time: true, date: false } => time(p, x, clock::c4::Y_ALONE, clock::c4::SIZE_ALONE),
+        Parts { time: false, date: true } => date(p, clock::c4::DATE_YALONE, clock::c4::DATE_SIZE_ALONE),
+        Parts { time: false, date: false } => {}
     }
     if ui.now.recording {
         p.fill_circle(Point::new(clock::c4::DOT_X, t.dot_y), t.dot, t.recording);
@@ -97,17 +113,18 @@ fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
 
 /// C4 에서 시각과 날짜가 끝나는 x. 옆 글자는 여기서 시작한다.
 pub fn compact_end(ui: &Ui<'_>) -> f32 {
-    let parts = resolve(ui);
-    let sizes = compact_sizes(parts);
-    let mut width = 0.0f32;
-    if parts.time {
-        let text = ui.now.clock.hm();
-        let tracking = clock::C4.tracking * (text.len() - 1) as f32;
-        width = ui.number_width(&text, sizes.time, weight::VALUE) + tracking;
-    }
-    if parts.date {
-        width = width.max(ui.text_width(&date_text(ui), sizes.date, weight::TEXT));
-    }
+    let width = match resolve(ui) {
+        Parts { time: true, date: true } => fit(ui, &clock::C4, weight::VALUE).width,
+        Parts { time: true, date: false } => {
+            let text = ui.now.clock.hm();
+            let tracking = clock::C4.tracking * (text.len() - 1) as f32;
+            ui.number_width(&text, clock::c4::SIZE_ALONE, weight::VALUE) + tracking
+        }
+        Parts { time: false, date: true } => {
+            ui.text_width(&date_text(ui), clock::c4::DATE_SIZE_ALONE, weight::TEXT)
+        }
+        Parts { time: false, date: false } => 0.0,
+    };
     clock::c4::X + width
 }
 
@@ -138,6 +155,26 @@ mod tests {
     fn the_date_is_padded_and_has_the_weekday() {
         let (now, fonts) = (snapshot(1), fonts());
         assert_eq!(date_text(&ui(&now, Device::C3, 0.0, &fonts)).as_str(), "03-07(토)");
+    }
+
+    /// 날짜가 시각과 같은 폭이고, 분이 바뀌어도 둘 다 움직이지 않는다.
+    #[test]
+    fn time_and_date_share_both_edges() {
+        let (mut now, fonts) = (snapshot(1), fonts());
+        for (device, t, time_weight) in
+            [(Device::C3, clock::C3, weight::TEXT), (Device::C4, clock::C4, weight::VALUE)]
+        {
+            let mut seen = Vec::new();
+            for minute in [0, 11, 48] {
+                now.clock.minute = minute;
+                let ui = ui(&now, device, 0.0, &fonts);
+                let fit = fit(&ui, &t, time_weight);
+                let date = ui.text_width(&date_text(&ui), fit.date_size, weight::TEXT);
+                assert!((date - fit.width).abs() < 0.5, "{device:?} {date} {}", fit.width);
+                seen.push((fit.slack, fit.date_size));
+            }
+            assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
+        }
     }
 
     #[test]

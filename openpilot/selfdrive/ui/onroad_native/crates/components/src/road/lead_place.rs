@@ -90,19 +90,19 @@ impl TextEnds {
 /// 글자와 표지판을 피해 앉힌 자리.
 fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPlace {
     if ui.is_c3() {
-        // 아래쪽 안내는 박스 위에 그려진다. 안내가 떴다고 박스를 차에서 떼어 올리지 않는다.
+        // 아래쪽 안내는 박스 위에 그려지므로 피하지 않고 그 뒤로 들어간다.
         // 위쪽 글자는 화면 좌표라 도로 좌표로 되돌린다.
         let center = ui.height() / 2.0;
         let ceiling = (scene.layout.top_text.end - center) / super::zoom(ui.device) + center;
-        return fit_between(raw, t.floor, ceiling, t);
+        return fit_between(raw, ceiling, t);
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;
     fit_beside(raw, left, scene.view.w - c4::RIGHT_INSET, t)
 }
 
 /// C3: 위쪽 글자와 바닥 사이.
-fn fit_between(raw: LeadPlace, floor: f32, ceiling: f32, t: &Tokens) -> LeadPlace {
-    let y = raw.y.min(floor);
+fn fit_between(raw: LeadPlace, ceiling: f32, t: &Tokens) -> LeadPlace {
+    let y = raw.y.min(t.floor);
     let top = (y - (raw.half * t.ratio).max(t.min_height)).max(ceiling);
     LeadPlace { y, top: top.min(y - t.min_height), ..raw }
 }
@@ -232,10 +232,10 @@ mod tests {
     #[test]
     fn the_box_stays_between_text_and_floor() {
         let t = &lead_box::C3;
-        let tall = LeadPlace { y: 930.0, half: 400.0, ..PLACE };
-        let placed = fit_between(tall, 784.0, 230.0, t);
-        assert_eq!((placed.y, placed.top), (784.0, 230.0));
-        let squeezed = fit_between(LeadPlace { y: 300.0, ..PLACE }, 905.0, 280.0, t);
+        let tall = LeadPlace { y: 1000.0, half: 400.0, ..PLACE };
+        let placed = fit_between(tall, 330.0, t);
+        assert_eq!((placed.y, placed.top), (t.floor, 330.0));
+        let squeezed = fit_between(LeadPlace { y: 300.0, ..PLACE }, 280.0, t);
         assert_eq!(squeezed.top, 300.0 - t.min_height);
     }
 

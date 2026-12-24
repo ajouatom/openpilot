@@ -217,6 +217,8 @@ pub mod motion {
     pub const CHANGE: f32 = 0.9;
     /// 나타나는 첫 프레임의 진하기
     pub const FLOOR: f32 = 0.35;
+    /// 가운데에서 제자리로 날아가는 시간 (초)
+    pub const FLY: f32 = 0.3;
     /// 이보다 오래 끊기면 움직임 없이 끝 상태로 (초)
     pub const GAP: f32 = 0.6;
     /// 사라짐 (초)
@@ -225,6 +227,8 @@ pub mod motion {
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
+    /// 바뀐 값이 가운데에 머무는 시간 (초)
+    pub const REST: f32 = 0.25;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
     /// 화면 한 번 갱신. 모든 시간은 이 값의 배수 (초)
@@ -582,6 +586,10 @@ pub mod clock {
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
         pub color: Rgba,
+        /// 시각과 폭을 맞출 때 날짜의 가장 큰 크기
+        pub date_max: f32,
+        /// 시각과 폭을 맞출 때 날짜의 가장 작은 크기
+        pub date_min: f32,
         pub date_size: f32,
         pub date_y: f32,
         pub dot: f32,
@@ -595,8 +603,10 @@ pub mod clock {
 
     pub const C3: Tokens = Tokens {
         color: Rgba::hex(0xF7F5F2),
+        date_max: 72.0,
+        date_min: 48.0,
         date_size: 60.0,
-        date_y: 196.0,
+        date_y: 200.0,
         dot: 12.0,
         dot_y: 90.0,
         recording: Rgba::hex(0xF0384E),
@@ -607,6 +617,8 @@ pub mod clock {
 
     pub const C4: Tokens = Tokens {
         color: Rgba::hex(0xF7F5F2),
+        date_max: 24.0,
+        date_min: 18.0,
         date_size: 20.0,
         date_y: 58.0,
         dot: 5.0,
@@ -1156,7 +1168,7 @@ pub mod lane_mode {
         off: Rgba::hex(0xE6E2DA),
         off_alpha: 0.7,
         on: Rgba::hex(0xF7F5F2),
-        size: 46.0,
+        size: 48.0,
     };
 }
 
@@ -1245,7 +1257,7 @@ pub mod lead_box {
         digit_interval: 0.2,
         digit_jump: 3.0,
         digit_max: 64.0,
-        floor: 905.0,
+        floor: 940.0,
         grip: 46.0,
         lift: 1.22,
         max_half: 400.0,
@@ -1862,6 +1874,10 @@ pub mod set_speed {
     pub struct Tokens {
         /// 값이 바뀐 순간
         pub flash: Rgba,
+        /// 바뀐 값이 가운데에 뜰 때의 크기
+        pub fly_size: f32,
+        /// 가운데에 뜰 때의 기준선
+        pub fly_y: f32,
         /// 값이 바뀐 순간 번지는 빛
         pub glow_alpha: f32,
         /// 값이 없으면 --
@@ -1873,6 +1889,8 @@ pub mod set_speed {
 
     pub const C3: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
+        fly_size: 240.0,
+        fly_y: 660.0,
         glow_alpha: 0.62,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
@@ -1882,6 +1900,8 @@ pub mod set_speed {
 
     pub const C4: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
+        fly_size: 96.0,
+        fly_y: 146.0,
         glow_alpha: 0.62,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
@@ -2610,7 +2630,7 @@ pub mod turn_guide {
         pub const GAP: f32 = 32.0;
         /// 그림이 차지하는 폭
         pub const GLYPH_GAP: f32 = 156.0;
-        pub const GLYPH_LIFT: f32 = 190.0;
+        pub const GLYPH_LIFT: f32 = 202.0;
         pub const MIN_WIDTH: f32 = 300.0;
         pub const ROAD_LIFT: f32 = 68.0;
         pub const ROAD_SIZE: f32 = 76.0;

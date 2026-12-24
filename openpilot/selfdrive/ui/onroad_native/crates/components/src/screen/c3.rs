@@ -54,7 +54,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
         let road = ui.text_width(&turn.road, turn_guide::c3::ROAD_SIZE, weight::TEXT).min(turn.max_width);
         let glyph = if turn.turn > 0 { turn_guide::c3::GLYPH_GAP } else { 0.0 };
         let width = (turn.distance_w + glyph).max(road).max(turn.eta.w);
-        areas.push(Rect::new(turn.right - width - 24.0, block.base_y - 248.0, width + 24.0, 432.0));
+        areas.push(Rect::new(turn.right - width - 24.0, block.base_y - 276.0, width + 24.0, 460.0));
     }
     if TrafficSignal::of(&ui.now.navigation).is_some() {
         let (t, light) = (traffic_light::C3, block.light);
