@@ -57,13 +57,13 @@ const EN: Words = Words {
     standby: ("Start the car to engage openpilot", ["Start the car to", "use openpilot"]),
     blocked: ("openpilot can't start · check alerts", ["openpilot can't start", "check alerts"]),
     plots: [
-        PlotWords { title: "Acceleration", lines: ["Actual", "Plan", "Cmd"] },
+        PlotWords { title: "Acceleration", lines: ["Real", "Plan", "Cmd"] },
         PlotWords { title: "Speed · accel", lines: ["Plan", "Speed", "Accel"] },
         PlotWords { title: "Model in 10 s", lines: ["Dist", "Speed", "Now"] },
         PlotWords { title: "Lead · closing", lines: ["Plan", "Lead", "Δv"] },
         PlotWords { title: "Lead · jerk", lines: ["Ego", "Lead", "Jerk"] },
-        PlotWords { title: "Lat accel ×10", lines: ["Actual", "Target", "Output"] },
-        PlotWords { title: "Steer·off×10", lines: ["Actual", "Target", "Offset"] },
+        PlotWords { title: "Lat accel ×10", lines: ["Real", "Goal", "Out"] },
+        PlotWords { title: "Steer·off×10", lines: ["Real", "Goal", "Off"] },
         PlotWords { title: "Curv ×10000", lines: ["Cmd", "", ""] },
     ],
 };

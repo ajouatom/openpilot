@@ -146,7 +146,7 @@ mod tests {
                     let scale = ui.number_width("000", block.size, weight::TEXT);
                     let title = ui.text_width(block.words.title, block.size, weight::TEXT);
                     assert!(title + scale < block.area.w, "{language} {device:?} {mode}: {title}");
-                    let least = if ui.is_c3() { 280.0 } else { 36.0 };
+                    let least = if ui.is_c3() { 280.0 } else { 40.0 };
                     assert!(block.curve.w > least, "{language} {device:?} {mode}: {}", block.curve.w);
                 }
             }
