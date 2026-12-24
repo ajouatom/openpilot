@@ -17,6 +17,8 @@ engine and the build in flight for the life of the process.
 """
 from __future__ import annotations
 
+import ctypes
+import gc
 import json
 import logging
 import os
@@ -122,6 +124,19 @@ class Request:
     EngineCache._validate_sha256(self.sha256)
     if self.nbytes < 0 or self.frame_skip <= 0:
       raise ValueError('invalid model size or frame skip')
+
+
+def _release_memory() -> None:
+  """Hand what a build or an engine left on the heap back to the system.
+
+  The Jetson's GPU allocates from the same 8 GB. After an in-process LS2 build
+  the next three loads all ran out of memory while this process held 4 GB.
+  """
+  gc.collect()
+  try:
+    ctypes.CDLL(None).malloc_trim(0)
+  except (AttributeError, OSError, TypeError):
+    pass  # glibc only
 
 
 class EngineHost:
@@ -388,6 +403,7 @@ class EngineHost:
   def _run(self, job: Job, req: Request, entry: CacheEntry, model_path: Path,
            spec: ModelSpec | None) -> None:
     engine = None
+    failure = None
     try:
       # One engine resident at a time: a build needs the memory, and two 1.7 GB
       # engines do not fit in 8 GB even for a moment.
@@ -418,7 +434,7 @@ class EngineHost:
       loaded = self._warm(engine, spec)
       engine = None   # owned by `loaded` from here
       with self.lock:
-        self.loaded = loaded
+        self.loaded, loaded = loaded, None  # a queued job can unload it before _run returns
         job.state, job.detail = 'ready', ''
       self.cache.remember_loaded(req.sha256, req.frame_skip)
       self._progress('load', 1.0, 'ready', force=True)
@@ -427,10 +443,16 @@ class EngineHost:
       log.exception("engine preparation failed")
       if engine is not None:
         engine.close()
-      with self.lock:
-        job.state, job.detail = 'failed', f'{type(e).__name__}: {e}'
-      self._progress('failed', 1.0, job.detail, force=True)
+        engine = None
+      failure = f'{type(e).__name__}: {e}'
     finally:
+      if failure is not None:
+        # Drop the exception traceback before collecting build and warm-up
+        # allocations. Keep the job busy until the next load can use the heap.
+        _release_memory()
+        with self.lock:
+          job.state, job.detail = 'failed', failure
+        self._progress('failed', 1.0, job.detail, force=True)
       session = self.session
       if session is not None:
         self._serve_pending(job, session)
@@ -458,6 +480,7 @@ class EngineHost:
       self._progress('parse', 0.0, 'reading model metadata', force=True)
       spec = self._derive_spec(model_path, req.frame_skip)
     self._build(model_path, entry.path, {'spec': spec.to_dict()})
+    _release_memory()
     # Offroad the clock can be behind every plan on disk, so the one just
     # written has to be protected from the sweep.
     self.cache.prune(protect=entry.path)
@@ -508,6 +531,8 @@ class EngineHost:
     if loaded is not None:
       loaded.engine.close()
       log.info("engine %s unloaded", loaded.sha256[:16])
+      loaded = None
+      _release_memory()
       self.emit('engine', self.snapshot())
 
   def close(self) -> None:
@@ -714,6 +739,8 @@ class Session:
       'sleep_after': self.host.sleep_after,
     }
     if info.get('backend') == 'trt':
+      # inventory() excludes incompatible plans that still count toward pruning.
+      resp['cached_artifact_count'] = self.host.cache.artifact_count()
       # What the comma logged before there were backends. Kept for one
       # release, and only where it is true.
       resp['trt_version'] = info['runtime_version']
