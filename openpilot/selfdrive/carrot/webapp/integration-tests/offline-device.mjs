@@ -157,7 +157,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
     assert.ok(supported_features.includes('create_drive_stream') && !supported_features.includes('road_video'));
     await until('readers did not join', joined);
     assert.deepEqual(Object.keys(collectors(pid)).sort(), ['--navi', '--reattach']);
-  });
+  }, 'external');
   rmSync(transport);
   let last;
   await start(async (_, pid, owner) => {
