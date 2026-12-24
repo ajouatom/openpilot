@@ -1,0 +1,102 @@
+@layer cw.patterns {
+  .system-action-groups,
+  .system-action-group {
+    display: grid;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .system-action-groups {
+    gap: var(--cw-space-5);
+  }
+
+  .system-action-group .system-row + .system-row {
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+
+  .system-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-system-stack-gap);
+    align-items: start;
+    min-width: 0;
+  }
+
+  .system-card {
+    min-width: 0;
+    padding: var(--cw-system-card-padding);
+    background: var(--cw-system-card-bg);
+    border: var(--cw-border-width-thin) solid var(--cw-system-card-border);
+    border-radius: var(--cw-system-card-radius);
+    box-shadow: var(--cw-system-card-shadow);
+  }
+
+  .system-card__title {
+    padding: var(--cw-space-2) var(--cw-system-card-title-padding-x);
+  }
+
+  .system-card__list {
+    display: grid;
+    gap: var(--cw-system-card-list-gap);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Keep short version numbers and device names intact before wrapping copy. */
+  .system-card__list .system-row--link .system-row__side {
+    flex-shrink: 0;
+    max-inline-size: 40%;
+    word-break: keep-all;
+  }
+
+  @media (min-width: 960px) {
+    .system-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--cw-system-layout-gap);
+      align-items: stretch;
+    }
+
+    .system-card--setup {
+      grid-column: 1 / -1;
+    }
+
+    .system-card--setup .system-card__list {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--cw-system-layout-gap);
+    }
+  }
+
+  .system-card--setup .system-row--vehicle .system-row__desc { display: none; }
+
+  @media (max-width: 559px), (min-width: 960px) {
+    .system-row--vehicle {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-content: center;
+      row-gap: var(--cw-space-1);
+    }
+
+    .system-row--vehicle .system-row__side {
+      grid-column: 1;
+      text-align: start;
+      color: var(--cw-fg-default);
+      font-size: var(--cw-text-size-sm);
+    }
+
+    .system-row--vehicle .system-row__chevron {
+      grid-column: 2;
+      grid-row: 1 / 3;
+    }
+  }
+
+  @media (max-width: 479px) {
+    .system-row--action {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+    }
+  }
+}

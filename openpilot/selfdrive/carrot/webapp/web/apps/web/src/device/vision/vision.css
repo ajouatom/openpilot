@@ -1,0 +1,94 @@
+@layer cw.patterns {
+  .device-vision,
+  .device-vision__group,
+  .device-vision__workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-vision {
+    container-type: inline-size;
+  }
+
+  .device-vision__results {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--cw-space-2);
+  }
+
+  .device-vision__results > div {
+    display: grid;
+    align-content: start;
+    gap: var(--cw-space-1);
+  }
+
+  .device-vision__camera {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--cw-space-1);
+    --cw-segmented-item-padding-x: var(--cw-space-1);
+  }
+
+  .device-vision__camera .cw-segmented__item {
+    min-height: var(--cw-size-touch);
+  }
+
+  .device-vision__scene,
+  .device-vision__empty {
+    position: relative;
+    overflow: hidden;
+    background: var(--cw-bg-inset);
+    border-radius: var(--cw-system-row-radius);
+  }
+
+  .device-vision__empty {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 2;
+    padding: var(--cw-space-3);
+    text-align: center;
+  }
+
+  .device-vision__scene img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .device-vision__scene svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .device-vision__scene polygon {
+    fill: var(--cw-accent-bg-default);
+    fill-opacity: 0.25;
+    stroke: var(--cw-accent-bg-default);
+    stroke-width: 3;
+  }
+
+  .device-vision__json {
+    font-family: var(--cw-text-family-mono);
+  }
+
+  @container (min-width: 720px) {
+    .device-vision__workspace {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      grid-template-rows: auto 1fr;
+      align-items: start;
+      gap: var(--cw-system-layout-gap);
+    }
+
+    .device-vision__preview {
+      grid-area: 1 / 1 / 3 / 2;
+    }
+  }
+}

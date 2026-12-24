@@ -19,13 +19,8 @@ def permission(yes=True, logging=True):
 
 
 def test_explicit_permission():
-  from openpilot.selfdrive.carrot.server.services.params import filter_param_backup_values
-  from openpilot.selfdrive.carrot.server.services.assistant_settings import DENIED_SETTINGS
-
   assert all(not r.opted_in(p) for p in (permission(False), permission(True, False), permission("1"), None))
   assert r.opted_in(permission())
-  assert filter_param_backup_values({'CarrotResearchMode': True}) == {}
-  assert 'CarrotResearchMode' in DENIED_SETTINGS
   catalog = json.loads((Path(__file__).parents[2] / 'carrot_settings.json').read_bytes())
   (item,) = [p for p in catalog['params'] if p['name'] == 'CarrotResearchMode']
   assert item['default'] == 0 and item['control'] == 'toggle'

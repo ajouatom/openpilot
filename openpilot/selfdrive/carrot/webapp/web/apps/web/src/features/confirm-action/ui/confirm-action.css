@@ -1,0 +1,9 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .confirm-action__message {
+    margin: 0;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}

@@ -11,6 +11,7 @@ from cluster_models import GitBranchStatus
 
 GIT_STATUS_REFRESH_SECONDS = 60.0
 GIT_COMMAND_TIMEOUT_SECONDS = 4.0
+TIMED_OUT = 124
 
 
 def drop_git_worker_realtime_priority() -> None:
@@ -114,16 +115,19 @@ class GitBranchStatusProvider:
         if remote_name is None or remote_branch is None:
             return GitBranchStatus(branch, "missing", "원격 설정 없음")
 
-        remote_exists = self._remote_branch_exists(remote_name, remote_branch)
-        if remote_exists is False:
+        tip = self._remote_tip(remote_name, remote_branch)
+        if tip == "":
             return GitBranchStatus(branch, "missing", "원격에서 삭제됨")
-        if remote_exists is None:
+        if tip is None:
             return GitBranchStatus(branch, "unknown", "원격 확인 실패")
 
-        behind_count = self._behind_count(remote_name, remote_branch)
-        if behind_count is None:
+        # The count needs the new commits. Only an update downloads them.
+        result = self._git("rev-list", "--count", f"HEAD..{tip}", timeout_s=1.0)
+        if result.returncode == TIMED_OUT:
             return GitBranchStatus(branch, "unknown", "pull 확인 실패")
-        if behind_count > 0:
+        if result.returncode != 0:
+            return GitBranchStatus(branch, "pull", "git pull 가능")
+        if (behind_count := int(result.stdout)) > 0:
             return GitBranchStatus(branch, "pull", f"git pull 가능 +{behind_count}")
         return GitBranchStatus(branch, "ok")
 
@@ -159,41 +163,19 @@ class GitBranchStatusProvider:
             return []
         return [line.strip() for line in remotes_result.stdout.splitlines() if line.strip()]
 
-    def _remote_branch_exists(self, remote_name: str, remote_branch: str) -> bool | None:
+    def _remote_tip(self, remote_name: str, remote_branch: str) -> str | None:
+        """Read only. A fetch here competes with an update for the same checkout, and one
+        cut off by the time limit leaves its unfinished download on the disk every minute."""
         result = self._git(
             "ls-remote",
             "--exit-code",
-            "--heads",
             remote_name,
-            remote_branch,
+            f"refs/heads/{remote_branch}",
             timeout_s=self.command_timeout_s,
         )
-        if result.returncode == 0:
-            return True
         if result.returncode == 2:
-            return False
-        return None
-
-    def _behind_count(self, remote_name: str, remote_branch: str) -> int | None:
-        tracking_ref = f"refs/remotes/{remote_name}/{remote_branch}"
-        fetch_result = self._git(
-            "fetch",
-            "--quiet",
-            "--prune",
-            remote_name,
-            f"+refs/heads/{remote_branch}:{tracking_ref}",
-            timeout_s=self.command_timeout_s,
-        )
-        if fetch_result.returncode != 0:
-            return None
-
-        result = self._git("rev-list", "--count", f"HEAD..{tracking_ref}", timeout_s=1.0)
-        if result.returncode != 0:
-            return None
-        try:
-            return max(0, int(result.stdout.strip()))
-        except ValueError:
-            return None
+            return ""
+        return result.stdout.split("\t")[0] if result.returncode == 0 else None
 
     def _git(self, *args: str, timeout_s: float) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
@@ -211,4 +193,4 @@ class GitBranchStatusProvider:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return subprocess.CompletedProcess(args, returncode=124, stdout="", stderr=str(exc))
+            return subprocess.CompletedProcess(args, returncode=TIMED_OUT, stdout="", stderr=str(exc))

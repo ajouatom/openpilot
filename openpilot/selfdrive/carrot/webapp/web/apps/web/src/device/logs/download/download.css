@@ -1,0 +1,39 @@
+@layer cw.patterns {
+  .log-download__scope {
+    display: grid;
+    gap: var(--cw-logs-send-targets-gap);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .log-download__scope legend {
+    padding: 0;
+    margin-bottom: var(--cw-space-1);
+    color: var(--cw-logs-send-legend-fg);
+    font-size: var(--cw-text-size-2xs);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-snug);
+  }
+
+  .log-download summary {
+    min-height: var(--cw-size-touch);
+    padding-block: var(--cw-space-3);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    color: var(--cw-accent-fg-default);
+  }
+
+  .log-download .cw-supporting-text {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .log-download__single .cw-btn {
+    margin: var(--cw-space-1);
+    min-height: var(--cw-size-touch);
+    white-space: normal;
+  }
+}

@@ -1,0 +1,13 @@
+@layer cw.patterns {
+  .device-confirm__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-dialog-gap);
+  }
+
+  .device-confirm__message {
+    margin: 0;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}

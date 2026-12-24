@@ -1,0 +1,221 @@
+@layer cw.patterns {
+  .drive-empty-state .live-drive-start {
+    pointer-events: auto;
+    flex: none;
+  }
+
+  .live-drive-pane-start {
+    position: absolute;
+    z-index: 2;
+    inset-block-end: calc(var(--cw-size-touch) + var(--cw-space-10));
+    align-self: center;
+  }
+
+  @container drive-lobby (max-width: 22rem) or (max-height: 12rem) {
+    .drive-empty-state .live-drive-start {
+      width: var(--cw-size-touch);
+      padding-inline: 0;
+    }
+    .live-drive-start > span { display: none; }
+  }
+
+  .live-drive-bar {
+    position: relative;
+    z-index: 3;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-1);
+    min-width: 0;
+    padding: var(--cw-space-1) var(--cw-space-2);
+    background: var(--cw-bg-surface);
+    color: var(--cw-fg-default);
+    border-bottom: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  .live-drive-view {
+    min-width: 0;
+    width: min(15rem, 100%);
+    margin-inline-end: auto;
+  }
+
+  .live-drive-bar .live-drive-diagnostics {
+    flex: none;
+    padding-inline: var(--cw-space-2);
+    white-space: nowrap;
+  }
+
+  .live-drive-dialog .cw-dialog__body { gap: var(--cw-space-3); }
+  .live-drive-dialog :is(h3, p, dl, dd), .live-map-wait p { margin: 0; }
+  .live-drive-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .live-drive-setting .cw-select { width: auto; max-width: 100%; }
+  .live-drive-readings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    overflow-wrap: anywhere;
+    font-size: var(--cw-text-size-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .live-drive-readings dt { color: var(--cw-fg-muted); }
+  .live-drive-readings dd { text-align: end; }
+  .live-drive-video {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+  }
+
+  .drive-stage[data-display-mode="fit"] .live-drive-video { object-fit: contain; }
+  .drive-stage[data-display-mode="crop"] .live-drive-video { transform: scale(1.25); }
+  .live-drive-fallback {
+    position: absolute;
+    inset-inline: var(--cw-space-5);
+    top: 50%;
+    text-align: center;
+    color: var(--cw-hud-text);
+    background: var(--cw-drive-dock-bg);
+    font-size: var(--cw-text-size-xs);
+  }
+
+  .drive-workspace[data-demo] :is(.drive-navi, .drive-mapbox) {
+    container: live-navi / size;
+    isolation: isolate;
+  }
+
+  .drive-workspace .drive-navi__map {
+    background: color-mix(in oklab, var(--cw-bg-surface), var(--cw-fg-muted) 19%);
+  }
+
+  .drive-navi__map > svg { width: 100%; height: 100%; display: block; }
+  .drive-navi__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+  }
+
+  .live-map-wait a, .live-drive-dialog a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--cw-size-touch);
+    color: var(--cw-accent-fg-default);
+    font-size: var(--cw-text-size-xs);
+    text-decoration: underline;
+    text-underline-offset: var(--cw-space-1);
+  }
+
+  .live-map-wait {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--cw-space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .drive-workspace :is(.drive-navi, .drive-mapbox):not(.drive-pane--empty, [data-map-status="ready"]) {
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    padding: var(--cw-space-3) var(--cw-space-3) calc(var(--cw-size-touch) + var(--cw-space-8));
+    gap: var(--cw-space-3);
+  }
+
+  .live-chart-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    align-items: center;
+    gap: var(--cw-space-2);
+  }
+
+  .drive-insights__chart { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .drive-insights__chart strong { font-variant-numeric: tabular-nums; }
+  .drive-insights__chart .drive-insights__svg { max-height: 30dvh; }
+  .live-chart-scrub {
+    width: 100%;
+    min-width: 0;
+    height: var(--cw-size-touch);
+    margin: 0;
+    accent-color: var(--cw-accent-bg-default);
+  }
+
+  @container live-navi (max-height: 23rem) or (max-width: 16rem) {
+    .drive-workspace .drive-navi__guidance {
+      inset: var(--cw-space-2) auto auto var(--cw-space-2);
+      padding: var(--cw-space-2);
+      gap: var(--cw-space-2);
+      width: fit-content;
+      max-width: calc(100% - var(--cw-space-4));
+    }
+    .drive-workspace .drive-navi__maneuver { display: none; }
+    .drive-workspace .drive-navi__instruction { font-size: var(--cw-text-size-sm); }
+  }
+
+  @container live-navi (max-height: 16rem) or (max-width: 16rem) {
+    .drive-navi__guidance .drive-pane__eyebrow { display: none; }
+  }
+
+  @container live-navi (max-height: 10rem) or (max-width: 12rem) {
+    .drive-navi__guidance .drive-navi__eta { display: none; }
+    .drive-navi__guidance .drive-navi__instruction {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @media (max-width: 479px) {
+    /* Display mode remains available in the diagnostics dialog. */
+    .live-drive-bar { padding-inline: var(--cw-space-1); }
+    .live-drive-bar .live-drive-display { display: none; }
+    .live-drive-bar .live-drive-view { flex: 1; }
+    .live-drive-view .cw-select { padding-inline: var(--cw-space-2); gap: var(--cw-space-1); }
+  }
+
+  @media (max-width: 359px) {
+    .live-drive-diagnostics .cw-icon { display: none; }
+    .live-drive-bar .live-drive-diagnostics {
+      flex: 0 1 auto;
+      padding-inline: var(--cw-space-1);
+      white-space: normal;
+      word-break: normal;
+      text-wrap: balance;
+    }
+    .live-drive-bar .live-drive-view {
+      min-width: calc(var(--cw-size-touch) * 2 + var(--cw-space-2));
+    }
+    .live-drive-view .cw-select { padding-inline: var(--cw-space-1); }
+  }
+
+  @media (max-height: 350px) {
+    .live-drive-bar { padding-block: 0; }
+  }
+
+  @media (max-width: 419px), (max-height: 350px) {
+    .drive-workspace[data-demo] .drive-dock-handle {
+      min-width: var(--cw-size-touch);
+      padding-inline: var(--cw-space-2);
+    }
+    .drive-workspace[data-demo] .drive-dock-handle__label { display: none; }
+    .drive-workspace[data-demo] .drive-dock-handle__pill { padding-inline: var(--cw-space-2); }
+  }
+
+  @container drive-lobby (max-width: 19rem) and (max-height: 12rem) {
+    .drive-empty-state__row { column-gap: var(--cw-space-1); }
+  }
+
+  @container chud (max-height: 9rem) {
+    .drive-stage .chud .chud-zone--bl { transform: scale(.68); transform-origin: bottom left; }
+  }
+}

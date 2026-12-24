@@ -8,8 +8,8 @@ to one recovery screen. Each command's output is retained in
 `/tmp/carrot_startup_failure.log` (bounded to 64 KiB); the original exit status
 survives the output-capture pipeline. Build spinners close even on exceptions.
 
-The recovery screen shows Korean first, English underneath, the recovery address
-on port 6999, a short error excerpt and a large **Git pull 후 재부팅 / Git pull &
+The recovery screen shows Korean first, English underneath, the device IP
+when available, a short error excerpt and a large **Git pull 후 재부팅 / Git pull &
 reboot** action. It uses Raylib and selected TTF glyphs without importing Params,
 cereal, the normal application framework or vehicle models. C3/C3X and C4 use
 their respective display dimensions. The display is awakened when available.

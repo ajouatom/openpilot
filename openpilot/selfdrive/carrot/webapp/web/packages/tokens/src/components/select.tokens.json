@@ -1,0 +1,99 @@
+{
+  "$description": "@carrot/ui select component tokens (v0 draft; component -> semantic/component references only)",
+  "select": {
+    "bg": {
+      "default": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      }
+    },
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      }
+    },
+    "border": {
+      "default": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "icon": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      },
+      "inset": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.xl}"
+    },
+    "height": {
+      "md": {
+        "$type": "dimension",
+        "$value": "{control.height.md}"
+      },
+      "sm": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      },
+      "lg": {
+        "$type": "dimension",
+        "$value": "{control.height.lg}"
+      }
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "font": {
+      "family": {
+        "$type": "fontFamily",
+        "$value": "{text.family}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.md}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.normal}"
+      }
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "padding-inline-end": {
+      "$type": "dimension",
+      "$value": "{space.8}"
+    }
+  }
+}

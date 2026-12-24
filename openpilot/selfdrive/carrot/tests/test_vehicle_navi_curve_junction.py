@@ -146,21 +146,16 @@ def test_segment_padding_keeps_route_but_not_receipt_age(monkeypatch, fingerprin
   assert not ret.vehicleNaviCurveRouteActive and ret.vehicleNaviCurveRouteState == 3
 
 
-def test_compact_state_carrot_man_schema_synced_across_python_cpp_js():
+def test_compact_state_carrot_man_schema_synced_across_python_cpp():
   cpp_text = (REPO_ROOT / "openpilot" / "selfdrive" / "carrot" / "realtime" / "compact_state_native.cc").read_text()
-  js_text = (REPO_ROOT / "openpilot" / "selfdrive" / "carrot" / "web" / "js" / "realtime" / "vision_compact.js").read_text()
 
   cpp_match = re.search(r"void encode_carrot_man\([^\)]*\)\s*\{(.*?)\n\}", cpp_text, re.DOTALL)
   assert cpp_match is not None
   cpp_fields = re.findall(r'append_(\w+)\(out,\s*value,\s*"([^"]+)"\)', cpp_match.group(1))
   cpp_norm = [(name, typ) for typ, name in cpp_fields]
 
-  js_match = re.search(r'\[\s*5\s*,\s*\["carrotMan"\s*,\s*\[(.*?)\]\s*\]\s*\]', js_text, re.DOTALL)
-  assert js_match is not None
-  js_fields = re.findall(r'\["([^"]+)"\s*,\s*"([^"]+)"\]', js_match.group(1))
-
   py_fields = list(SERVICE_SCHEMAS["carrotMan"][1])
-  assert py_fields == cpp_norm == js_fields
+  assert py_fields == cpp_norm
   assert ("vehicleNaviCurveCurrentSpeed", "f32") in py_fields
   assert ("vehicleNaviCurveIsRamp", "bool") in py_fields
   assert ("vehicleNaviJunctionType", "u8") in py_fields

@@ -1,0 +1,18 @@
+[package]
+name = "carrot-protocol"
+version = "1.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+openapi = ["dep:utoipa"]
+
+[dependencies]
+serde.workspace = true
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,36 @@
+@layer cw.patterns {
+  .stock-panel {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+  }
+
+  .stock-panel .system-row__side {
+    flex-basis: 45%;
+  }
+
+  .stock-panel__bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-2);
+  }
+
+  .stock-document {
+    display: grid;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  .stock-document > * { margin: 0; }
+  .stock-document h3 { font-size: var(--cw-text-size-lg); }
+  .stock-document h4 {
+    margin-top: var(--cw-space-2);
+    font-size: var(--cw-text-size-md);
+  }
+  .stock-document h5 { font-size: inherit; }
+}

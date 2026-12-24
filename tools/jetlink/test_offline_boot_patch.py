@@ -146,7 +146,6 @@ def test_retired_hold_cannot_strand_updated_comma():
     text = (root / name).read_text(encoding='utf-8')
     assert 'JETSON_UPDATE_PENDING' not in text and 'wait_for_legacy_update' not in text
   assert 'wait_for_boot_update' in (root / 'openpilot/selfdrive/modeld/jetlink/daemon.py').read_text(encoding='utf-8')
-  assert 'jetsonUpdateCard' not in (root / 'openpilot/selfdrive/carrot/web/index.html').read_text(encoding='utf-8')
 
 
 @pytest.fixture

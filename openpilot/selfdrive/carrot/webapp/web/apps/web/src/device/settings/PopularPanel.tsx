@@ -1,0 +1,100 @@
+import { createEffect, createMemo, createSignal, Show } from 'solid-js';
+import { Button, IconReset, Spinner } from '@carrot/ui';
+import type { SettingsSnapshot } from '@carrot/protocol';
+import type { Locale } from '@/shared/lib/shell-copy';
+import { PopularRows } from '@/shared/ui/setting-detail';
+import { copy } from './labels';
+import { popularCopy } from './popularLabels';
+import { popularValues } from './popular';
+import { settingValue } from './queries';
+
+type Result = Awaited<ReturnType<typeof popularValues>>;
+
+export function PopularPanel(props: {
+  name: string; locale: Locale; snapshot: SettingsSnapshot; canRefresh: boolean;
+  current: number | string | undefined; select?: (value: number | string) => void;
+}) {
+  const t = () => popularCopy[props.locale];
+  const common = () => copy[props.locale];
+  const [result, setResult] = createSignal<Result>();
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal(false);
+  const name = createMemo(() => props.name);
+  const number = (count: number) => count.toLocaleString(props.locale);
+  const format = (value: number | string) => settingValue(props.snapshot, props.name, props.locale, value);
+  let pending: AbortController | undefined;
+
+  async function load(manual: boolean) {
+    if (pending) return;
+    const controller = pending = new AbortController();
+    setBusy(true);
+    setError(false);
+    try {
+      const data = await popularValues(props.name, manual, controller.signal);
+      if (pending !== controller) return;
+      setResult(data);
+    } catch {
+      if (pending === controller) {
+        setResult(undefined);
+        setError(true);
+      }
+    } finally {
+      if (pending === controller) {
+        pending = undefined;
+        setBusy(false);
+      }
+    }
+  }
+
+  createEffect(name, () => {
+    setResult(undefined);
+    void load(false);
+    return () => { pending?.abort(); pending = undefined; };
+  });
+
+  const message = () => {
+    if (error()) return t().unavailable;
+    const data = result();
+    if (!data) return '';
+    if (data.status === 'no_vehicle') return t().noVehicle;
+    if (data.status === 'unavailable') return t().unavailable;
+    if (data.status === 'stale') return t().stale;
+    return data.entry ? '' : t().empty;
+  };
+  const send = () => !!result() && result()?.upload !== 'disabled';
+
+  return (
+    <section class="setting-context-block" aria-label={t().title} aria-busy={busy() ? 'true' : 'false'}>
+      <div class="setting-context-block__head">
+        <span class="setting-context-block__name">{t().title}</span>
+        <span class="setting-context-block__sub">{t().common}</span>
+      </div>
+      <div class={busy() || message() || result()?.upload === 'failed' || result()?.upload === 'uploaded'
+        ? 'cw-supporting-text' : 'cw-visually-hidden'} role="status">
+        <Show when={!busy()} fallback={common().loading}>
+          {message()}
+          <Show when={!error() && result()?.upload === 'failed'}> {t().rejected}</Show>
+          <Show when={!error() && result()?.upload === 'uploaded'}> {t().shared}</Show>
+        </Show>
+      </div>
+      <Show when={result()?.entry}>{entry => <>
+        <span class="cw-supporting-text">{t().sample.replace('{count}', number(entry().sample))}</span>
+        <PopularRows rows={entry().top_values} current={props.current}
+          currentLabel={t().active} formatValue={format}
+          formatCount={count => t().count.replace('{count}', number(count))}
+          onSelect={!busy() ? props.select : undefined} />
+      </>}</Show>
+      <Show when={result()?.fetchedAt}>{time =>
+        <span class="setting-context-block__foot">{t().fetched.replace('{time}', new Date(time() * 1000).toLocaleString(props.locale))}</span>
+      }</Show>
+      <Show when={props.canRefresh && result()?.status !== 'no_vehicle'}>
+        <div class="app-prefs-group__actions">
+          <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void load(!!result())}>
+            <Show when={busy()} fallback={<IconReset />}><Spinner size="sm" /></Show>
+            {send() ? t().share : t().refresh}
+          </Button>
+        </div>
+      </Show>
+    </section>
+  );
+}

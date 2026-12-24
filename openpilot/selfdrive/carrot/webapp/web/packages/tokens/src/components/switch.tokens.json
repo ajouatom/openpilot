@@ -1,0 +1,71 @@
+{
+  "$description": "@carrot/ui switch component tokens (v0 draft; component -> semantic/component references only)",
+  "switch": {
+    "track": {
+      "bg": {
+        "off": {
+          "$type": "color",
+          "$value": "{border.strong}"
+        },
+        "on": {
+          "$type": "color",
+          "$value": "{accent.bg.default}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{bg.disabled}"
+        }
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.xl}"
+      },
+      "width": {
+        "$type": "dimension",
+        "$value": "{size.switch.width}"
+      },
+      "height": {
+        "$type": "dimension",
+        "$value": "{size.switch.height}"
+      }
+    },
+    "thumb": {
+      "bg": {
+        "off": {
+          "$type": "color",
+          "$value": "{control.thumb}"
+        },
+        "on": {
+          "$type": "color",
+          "$value": "{control.thumb}"
+        }
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.full}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.switch.thumb}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "hit": {
+      "height": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      }
+    },
+    "disabled": {
+      "opacity": {
+        "$type": "number",
+        "$value": "{state.disabled.opacity}"
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+@import '@carrot/tokens/tokens.css';
+@import '@carrot/ui/styles.css';
+
+body {
+  margin: 0;
+  background: var(--cw-bg-canvas);
+  color: var(--cw-fg-default);
+  font-family: var(--cw-text-family);
+  font-size: var(--cw-text-size-md);
+  line-height: var(--cw-text-leading-normal);
+}
+
+#root {
+  display: grid;
+  place-items: center;
+  min-block-size: 100dvh;
+  box-sizing: border-box;
+  padding: var(--cw-space-5);
+}
+
+main {
+  display: grid;
+  inline-size: min(100%, var(--cw-layout-badge-max));
+  min-inline-size: 0;
+  justify-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  gap: var(--cw-space-3);
+}
+
+:lang(ko) {
+  word-break: keep-all;
+}
+
+h1 {
+  margin: var(--cw-space-2) 0 0;
+  font-size: var(--cw-text-size-xl);
+  line-height: var(--cw-text-leading-snug);
+  font-weight: var(--cw-text-weight-bold);
+  letter-spacing: var(--cw-text-tracking-tight);
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+  color: var(--cw-fg-muted);
+  text-wrap: pretty;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  inline-size: 100%;
+  gap: var(--cw-space-3);
+  margin-block-start: var(--cw-space-3);
+}
+
+.actions button {
+  flex: 1 1 auto;
+  white-space: normal;
+}
+
+:focus-visible {
+  outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+  outline-offset: var(--cw-focus-offset);
+}

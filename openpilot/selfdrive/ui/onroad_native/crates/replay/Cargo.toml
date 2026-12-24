@@ -1,0 +1,24 @@
+[package]
+name = "replay"
+description = "주행 기록을 이미지로 그리는 PC 도구"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec.workspace = true
+components.workspace = true
+model.workspace = true
+platform.workspace = true
+png.workspace = true
+raster.workspace = true
+scene.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ingest.workspace = true
+
+[lints]
+workspace = true

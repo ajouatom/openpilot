@@ -1,0 +1,69 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .logs-header__main {
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+
+  .logs-tools--busy .cw-action-menu__trigger {
+    color: var(--cw-accent-fg-default);
+    background: var(--cw-bg-inset);
+  }
+
+  @media (max-width: 420px) {
+    .logs-header,
+    .logs-header__main {
+      gap: var(--cw-space-1);
+    }
+
+    :lang(en).logs-header__meta {
+      position: absolute;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .logs-tabs .cw-segmented__item {
+      padding-inline: var(--cw-space-2);
+    }
+  }
+
+  @media (max-width: 359px) {
+    .logs-header__meta {
+      position: absolute;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  @media (max-width: 309px) {
+    .logs-header__title {
+      font-size: var(--cw-text-size-lg);
+    }
+
+    .logs-tabs .cw-segmented__item {
+      padding-inline: var(--cw-space-1);
+      font-size: var(--cw-text-size-2xs);
+    }
+  }
+
+  /* Header right cluster: compact dashcam/recording switcher, aligned like the Settings profile slot. */
+  .logs-header__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--cw-logs-tabbar-gap);
+    min-width: 0;
+  }
+
+  .logs-tabbar {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .logs-tabs .cw-segmented__item {
+    min-height: var(--cw-logs-control-height);
+  }
+}

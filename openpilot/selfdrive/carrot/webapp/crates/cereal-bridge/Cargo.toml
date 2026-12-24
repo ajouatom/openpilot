@@ -1,0 +1,38 @@
+[package]
+name = "cereal-bridge"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+native = ["dep:cc", "dep:serde_json"]
+
+[[example]]
+name = "spike"
+required-features = ["native"]
+
+[[bin]]
+name = "carrot-collector"
+required-features = ["native"]
+
+[[example]]
+name = "navi_collector"
+required-features = ["native"]
+
+[dependencies]
+capnp.workspace = true
+carrot-protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[build-dependencies]
+capnpc.workspace = true
+cc = { workspace = true, optional = true }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unsafe_code = "deny"

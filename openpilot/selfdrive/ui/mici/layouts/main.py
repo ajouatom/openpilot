@@ -3,7 +3,11 @@ import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
 from openpilot.selfdrive.ui.mici.layouts.settings.settings import SettingsLayout
 from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import MiciOffroadAlerts
-from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+from openpilot.selfdrive.ui.renderer_select import native_active
+if native_active():
+  from openpilot.selfdrive.ui.native_road_view import NativeRoadView as AugmentedRoadView
+else:
+  from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.b1_badge import draw as draw_b1_badge
@@ -147,6 +151,14 @@ class MiciMainLayout(Scroller):
 
     self._handle_carrot_record_cmd(ui_state.sm)
 
+  def update_without_render(self):
+    # 네이티브가 주행 화면을 그리는 동안 _render 대신 돈다
+    self._handle_transitions()
+    self._handle_carrot_record_cmd(ui_state.sm)
+
+  def open_settings_from_road(self, toggles: bool):
+    gui_app.push_widget(self._settings_layout)
+
   def _handle_transitions(self):
     # Don't pop if onboarding
     if gui_app.widget_in_stack(self._onboarding_window):
@@ -174,7 +186,8 @@ class MiciMainLayout(Scroller):
         cluster_hud_connected,
         ui_state.show_camera_with_cluster,
       )
-      effective_plot_mode = 0 if cluster_hud_connected else show_plot_mode
+      # 그래프는 네이티브 모드에서 구독하지 않는 메시지를 쓴다
+      effective_plot_mode = 0 if cluster_hud_connected or native_active() else show_plot_mode
       if effective_plot_mode != self._show_plot_mode:
         self._show_plot_mode = effective_plot_mode
         if self._show_plot_mode > 0:

@@ -6,7 +6,7 @@ source "$DIR/launch_env.sh"
 
 function disable_automatic_git_maintenance {
   # Git fetch/pull can otherwise leave a detached repack running into a drive.
-  # Inherit this policy in recovery, web, manager and their Git/submodule workers
+  # Inherit this policy in web, manager and their Git/submodule workers
   # without changing .git/config (which would invalidate the staging overlay).
   local config_count="${GIT_CONFIG_COUNT:-0}"
   local option
@@ -171,7 +171,7 @@ function show_agnos_update_failure {
   local reason="$1"
   local message
 
-  printf -v message 'AGNOS update paused.\n\n%s\n\nOpen the recovery address shown above (port 6999).\nLog: /data/agnos-updater-ui.log\n\nTap Reboot to try the updater again.' "$reason"
+  printf -v message 'AGNOS update paused.\n\n%s\n\nLog: /data/agnos-updater-ui.log\n\nTap Reboot to try the updater again.' "$reason"
   printf '%s\n' "$message"
   python3 "$DIR/openpilot/system/ui/text.py" "$message" || true
 }
@@ -245,54 +245,18 @@ function agnos_init {
   fi
 }
 
-function start_carrot_recovery {
-  local recovery_script="$DIR/openpilot/selfdrive/carrot/recovery/server.py"
-  local py_bin
-
-  [ -f "$recovery_script" ] || return
-  py_bin="$(command -v python3 || command -v python || true)"
-  [ -n "$py_bin" ] || return
-
-  if command -v pgrep >/dev/null 2>&1 && pgrep -f "openpilot/selfdrive/carrot/recovery/server.py" >/dev/null 2>&1; then
-    return
-  fi
-
-  echo "Starting carrot recovery server on 6999."
-  (cd "$DIR" && "$py_bin" "$recovery_script" --port 6999 >> /tmp/carrot_recovery.log 2>&1 &)
-}
-
 function start_carrot_web {
   [ "$CARROT_WEB_EXTERNAL" = "1" ] || return
 
   local watchdog_script="$DIR/scripts/carrot_web_watchdog.sh"
-  local pid_file="${CARROT_WEB_PID_FILE:-/tmp/carrot_web_watchdog.pid}"
-  local py_bin
-
   [ -f "$watchdog_script" ] || return
 
-  # The watchdog survives tmux/openpilot restarts. The pid file can be lost or
-  # replaced while that old process is still alive, so also check the process
-  # table before starting another watchdog.
-  if command -v pgrep >/dev/null 2>&1 && pgrep -f '[c]arrot_web_watchdog[.]sh' >/dev/null 2>&1; then
-    return
-  fi
-
-  if [ -f "$pid_file" ]; then
-    local old_pid
-    old_pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" >/dev/null 2>&1; then
-      return
-    fi
-  fi
-
-  py_bin="$(command -v python3 || command -v python || true)"
-  [ -n "$py_bin" ] || return
-
+  # Only the watchdog's exclusive lock decides ownership, including concurrent launches.
   echo "Starting external carrot web server on 7000."
   if command -v setsid >/dev/null 2>&1; then
-    setsid bash "$watchdog_script" "$DIR" "$py_bin" >> /tmp/carrot_server.log 2>&1 &
+    setsid bash "$watchdog_script" "$DIR" >> /tmp/carrot_server.log 2>&1 &
   else
-    bash "$watchdog_script" "$DIR" "$py_bin" >> /tmp/carrot_server.log 2>&1 &
+    bash "$watchdog_script" "$DIR" >> /tmp/carrot_server.log 2>&1 &
   fi
 }
 
@@ -658,10 +622,9 @@ function show_startup_failure {
   exec 9>&-
   unset CARROT_BOOT_LOCK_FD
   export CARROT_STARTUP_RECOVERY=1
-  start_carrot_recovery
   while true; do
     python3 "$DIR/openpilot/system/ui/startup_recovery.py" --reason "$reason" --log /tmp/carrot_startup_failure.log
-    echo "Recovery display stopped; checking for a fix without graphics. Web recovery remains on port 6999."
+    echo "Recovery display stopped; checking for a fix without graphics."
     python3 -m openpilot.common.startup_recovery --repo "$DIR"
     sleep 30
   done
@@ -669,20 +632,31 @@ function show_startup_failure {
 
 function launch {
   # Protect the checkout throughout bootstrap, SCons and manager initialization.
-  # The manager releases this inherited flock after init; background web/recovery
-  # servers must not inherit it. Never delete the lock file itself.
+  # The manager releases this inherited flock after init; the background web
+  # server must not inherit it. Never delete the lock file itself.
   export CARROT_REPO_LOCK_PATH="${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}"
   exec 9>"$CARROT_REPO_LOCK_PATH"
   if ! flock -w 300 9; then
     echo "Another repository operation is still running; launch deferred."
     exec 9>&-
-    start_carrot_recovery
     while true; do sleep 1; done
   fi
   export CARROT_BOOT_LOCK_FD=9
   # The launcher owns startup failure display, including Python import errors.
   export CARROT_STARTUP_RECOVERY=1
   cleanup_stale_git_lfs_hooks
+  # Before anything is built from half old and half new files. This launcher may
+  # be one of them, so start the finished one, at most once per boot.
+  if [ -z "${CARROT_UPDATE_FINISHED:-}" ]; then
+    local finished=0
+    bash "$DIR/scripts/finish_update.sh" "$DIR" || finished=$?
+    if [ "$finished" = 10 ]; then
+      export CARROT_UPDATE_FINISHED=1
+      unset AGNOS_VERSION
+      cd "$DIR"
+      exec "$DIR/launch_chffrplus.sh"
+    fi
+  fi
 
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
@@ -724,7 +698,7 @@ function launch {
   mkdir -p "$PYDEPS"
   export PYTHONPATH="$PYDEPS:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
-  # Keep recovery access available even when an OS update or source build fails.
+  # Keep SSH access available even when an OS update or source build fails.
   if [ ! -f /data/params/d/GithubSshKeys ]; then
     echo -n openpilot > /data/params/d/GithubUsername
     cat /usr/comma/setup_keys > /data/params/d/GithubSshKeys
@@ -732,11 +706,6 @@ function launch {
   if [ "$(cat /data/params/d/SshEnabled 2>/dev/null)" != "1" ]; then
     echo -n 1 > /data/params/d/SshEnabled
   fi
-  (
-    exec 9>&-
-    unset CARROT_BOOT_LOCK_FD
-    start_carrot_recovery
-  )
 
   # hardware specific init
   if [ -f /AGNOS ]; then
