@@ -20,10 +20,14 @@ pub struct DrivingPrediction {
     pub direct_curvature: Option<f32>,
     /// NOO auxiliary head (`noo_aux` slice, 17 raw values) when the model has one.
     pub noo_aux: Option<[f32; NOO_AUX_LEN]>,
+    /// Optional lateral trace, for comparing the input and resulting request in the log.
+    pub kr_lateral: Option<[f32; KR_LATERAL_LEN]>,
 }
 
 /// Width of the `noo_aux` output slice (training PC `noo/train_noo_aux.py` OUTS).
 pub const NOO_AUX_LEN: usize = 17;
+pub const KR_LATERAL_LEN: usize = 10;
+pub const KR_LATERAL: &str = "kr_lateral_v1";
 
 /// Lateral acceleration and acceleration, the first two action values.
 /// Cheddar returns four; carrot's modeld reads `action[0,0]` and `action[0,1]`.
@@ -71,6 +75,10 @@ impl DrivingPrediction {
             } else {
                 None
             },
+            kr_lateral: raw
+                .has(KR_LATERAL)
+                .then(|| raw.array(KR_LATERAL))
+                .transpose()?,
             noo_aux: if raw.has("noo_aux") {
                 Some(raw.array::<NOO_AUX_LEN>("noo_aux")?)
             } else {
@@ -166,6 +174,7 @@ mod cheddar_tests {
         assert_eq!(prediction.direct_action, Some([0.25, -0.5]));
         assert_eq!(prediction.plan[1][0], 3.0);
         assert_eq!(prediction.noo_aux, None);
+        assert!(prediction.kr_lateral.is_none());
     }
 
     #[test]
@@ -179,6 +188,11 @@ mod cheddar_tests {
             DrivingPrediction::parse(&RawOutputs::new(&values, &slices).unwrap()).unwrap();
         let aux = prediction.noo_aux.unwrap();
         assert_eq!((aux[0], aux[16]), (2.5, -1.0));
+        values.extend_from_slice(&[0.125; 10]);
+        slices.insert(KR_LATERAL.to_owned(), [2597, 2607]);
+        let p = DrivingPrediction::parse(&RawOutputs::new(&values, &slices).unwrap()).unwrap();
+        assert_eq!(p.kr_lateral, Some([0.125; 10]));
+        assert_eq!(p.noo_aux, Some(aux));
         slices.insert("noo_aux".to_owned(), [2580, 2590]);
         assert!(DrivingPrediction::parse(&RawOutputs::new(&values, &slices).unwrap()).is_err());
     }

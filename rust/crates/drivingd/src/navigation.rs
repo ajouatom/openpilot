@@ -17,11 +17,18 @@ use openpilot_modeld::navigation::{
 use openpilot_params::Params;
 use std::{path::Path, time::Duration};
 
-/// `NavModelCommand`: 1 sends the next maneuver as carrot always does, a
-/// fresh 0 m arrival held briefly (`NavigationInputTracker`); 2 the NOO input
-/// v0 (`crate::noo`, only for models trained on it); 0 (md's default, from the
-/// N16 replay evaluation) leaves the command half zero and only the map
-/// (mapsd) carries the route.
+/// A 47-value input alone says nothing about its encoding. Use the graph's
+/// contract when known. Keep the stored setting for other graphs and USB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandSource {
+    #[default]
+    Disabled,
+    Configured,
+    N16,
+    NooV8,
+    Kr47,
+}
+
 /// Replays of 117 held-out drives: N16 reads the 47 floats as noise (each
 /// command moves the plan 1-3 deg, left and right alike), and nav turns at 4 s
 /// went 3.92 -> 3.60 m with desire and 4.11 -> 3.81 m without once zeroed.
@@ -82,7 +89,7 @@ pub struct NavigationInput {
     demand_at: f64,
     params: Option<Params>,
     mode: i64,
-    v8: bool,
+    source: CommandSource,
     tracker: NavigationInputTracker,
     /// The map's route when the tracker last ran (carrot: navRoute's id),
     /// and whether the model's map showed it.
@@ -98,7 +105,7 @@ impl NavigationInput {
         self.params
             .as_ref()
             .and_then(|params| params.get(COMMAND_PARAM).ok().flatten())
-            .map_or(1, |value| {
+            .map_or(0, |value| {
                 String::from_utf8_lossy(&value)
                     .trim()
                     .parse()
@@ -114,49 +121,48 @@ impl NavigationInput {
         openpilot_parallax::noo::Route::read(command, id, self.map)
     }
 
-    /// The `NavModelCommand` last read (0 before the first navigation frame).
+    /// Effective encoding for this frame, including automatic selections.
     pub fn mode(&self) -> i64 {
         self.mode
     }
 
-    fn update_mode(&mut self, v8: bool, refresh: bool) {
-        // Switching off v8 must immediately restore N16's command setting.
-        let switched = v8 != self.v8;
+    fn update_mode(&mut self, source: CommandSource, refresh: bool) {
+        let switched = self.source != source;
         if switched {
             self.tracker.reset();
-            self.v8 = v8;
+            self.route = None;
+            self.subscriber = None;
+            self.source = source;
         }
         if switched || refresh {
-            self.mode = if v8 { 1 } else { self.read_mode() };
+            self.mode = match source {
+                CommandSource::Disabled | CommandSource::N16 => 0,
+                CommandSource::NooV8 => 1,
+                CommandSource::Kr47 => 2,
+                CommandSource::Configured => self.read_mode(),
+            };
         }
     }
-}
 
-impl NavigationInput {
-    /// Zeros unless `wanted` and a fresh (< 2 s) valid instruction exists;
-    /// with `NavModelCommand` 2 the NOO vector `noo` gives it instead.
-    /// Springbock NOO v8 (`v8`) turns only by carrot's own command, so it
-    /// gets that whatever the setting, which is N16's.
-    pub fn update(
-        &mut self,
-        wanted: bool,
-        v8: bool,
-        speed: f64,
-        noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
-    ) -> Result<[f32; NAVIGATION_LEN], Error> {
+    /// Select the input before sampling navigation or writing the 5 Hz log.
+    /// The command can change on any frame, including during the 1 s poll period.
+    pub fn select(&mut self, source: CommandSource) {
         self.map = false;
-        if !wanted {
-            self.subscriber = None;
-            self.tracker.reset();
-            return Ok([0.; NAVIGATION_LEN]);
-        }
         let now = crate::clock::monotonic();
-        let refresh = now - self.demand_at >= 1.;
+        let refresh = source != CommandSource::Disabled && now - self.demand_at >= 1.;
         if refresh {
             self.demand_at = now;
             let _ = std::fs::write(DEMAND_PATH, b"1");
         }
-        self.update_mode(v8, refresh);
+        self.update_mode(source, refresh);
+    }
+
+    /// Build the selected command. KR47 adds accepted history after this step.
+    pub fn update(
+        &mut self,
+        speed: f64,
+        noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
+    ) -> Result<[f32; NAVIGATION_LEN], Error> {
         if self.mode == 2 {
             self.subscriber = None;
             self.tracker.reset();
@@ -307,7 +313,8 @@ impl RouteInput {
 #[cfg(test)]
 mod tests {
     use super::{
-        event, fresh_instruction, Error, RouteInput, SubscriberOptions, INSTRUCTION, NAVIGATION_LEN,
+        event, fresh_instruction, CommandSource, Error, RouteInput, SubscriberOptions, INSTRUCTION,
+        NAVIGATION_LEN,
     };
     use openpilot_messaging::state::State;
 
@@ -338,18 +345,50 @@ mod tests {
     }
 
     #[test]
-    fn leaving_v8_restores_the_selected_mode_before_the_next_periodic_read() {
+    fn automatic_encodings_switch_immediately_and_keep_the_saved_mode() {
+        use CommandSource::*;
         let root = tempfile::tempdir().unwrap();
         let params = super::Params::open(root.path(), "d").unwrap();
-        params.put(super::COMMAND_PARAM, b"0").unwrap();
         let mut input = super::NavigationInput {
             params: Some(params),
             ..Default::default()
         };
-        input.update_mode(true, false);
-        assert_eq!(input.mode(), 1);
-        input.update_mode(false, false);
-        assert_eq!(input.mode(), 0);
+        for stored in [0, 1, 2] {
+            input
+                .params
+                .as_ref()
+                .unwrap()
+                .put(super::COMMAND_PARAM, stored.to_string().as_bytes())
+                .unwrap();
+            for (source, expected) in [
+                (Kr47, 2),
+                (NooV8, 1),
+                (N16, 0),
+                (Configured, stored),
+                (Kr47, 2),
+                (Disabled, 0),
+                (Configured, stored),
+            ] {
+                for refresh in [false, true] {
+                    input.update_mode(source, refresh);
+                    assert_eq!(input.mode(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kr47_uses_the_current_noo_input_then_n16_clears_it() -> Result<(), Error> {
+        let mut input = super::NavigationInput::default();
+        let mut v = [0.; NAVIGATION_LEN];
+        v[17] = 1.;
+        v[45] = 1.;
+        v[46] = 1.;
+        input.update_mode(CommandSource::Kr47, false);
+        assert_eq!(input.update(8., || v)?, v);
+        input.update_mode(CommandSource::N16, false);
+        assert_eq!(input.update(8., || unreachable!())?, [0.; NAVIGATION_LEN]);
+        Ok(())
     }
 
     #[test]
@@ -361,7 +400,8 @@ mod tests {
         };
         let route = input.route(&[0.; NAVIGATION_LEN]);
         assert!(route.map && route.id == 42 && route.active().is_none());
-        let command = input.update(false, false, 5., || unreachable!())?;
+        input.select(CommandSource::Disabled);
+        let command = input.update(5., || unreachable!())?;
         assert!(!input.route(&command).map);
         Ok(())
     }

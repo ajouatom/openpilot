@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod indicator;
 pub mod internal_model;
 pub mod jetlink;
+pub mod kr47;
 pub mod navigation;
 pub mod noo;
 pub mod noo_aux;

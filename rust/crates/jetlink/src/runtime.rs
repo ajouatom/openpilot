@@ -188,6 +188,7 @@ pub struct Runtime {
     /// It is Springbock with Parallax's camera features / with NOO v8 too.
     parallax_model: bool,
     noo_v8: bool,
+    kr47: bool,
     /// Negotiated Jetson-hosted Parallax/NOO v8 v2 wire mode, if any.
     host_parallax: Option<crate::parallax_wire::Mode>,
     /// The last collected frame's outputs, for a Parallax graph.
@@ -243,6 +244,7 @@ impl Runtime {
             navigation_model: false,
             parallax_model: false,
             noo_v8: false,
+            kr47: false,
             host_parallax: None,
             row: None,
             speed: SpeedGate::default(),
@@ -292,6 +294,7 @@ impl Runtime {
         self.status.decision = self.transition.update(false, self.controls, Outcome::Lost);
         self.cancel();
         self.model = None;
+        self.kr47 = false;
         self.row = None;
         self.identity = None;
         self.abandoned = true;
@@ -322,6 +325,18 @@ impl Runtime {
                     || self
                         .host_parallax
                         .is_some_and(crate::parallax_wire::Mode::is_noo_v8);
+                // A named slice is a versioned opt-in, independent of the
+                // filename. Do not inject history into N16 or NOO v8.
+                let spec = &model.client.session.spec;
+                self.kr47 = self.navigation_model
+                    && !self.parallax_model
+                    && !self.noo_v8
+                    && spec
+                        .range(openpilot_modeld::prediction::KR_LATERAL)
+                        .is_ok_and(|[a, b]| b - a == openpilot_modeld::prediction::KR_LATERAL_LEN)
+                    && spec
+                        .range("noo_aux")
+                        .is_ok_and(|[a, b]| b - a == openpilot_modeld::prediction::NOO_AUX_LEN);
                 self.speed.clear();
                 match model.client.cancel_handle() {
                     Ok(handle) => self.cancel = Some(handle),
@@ -392,6 +407,14 @@ impl Runtime {
     /// Whether frames should carry N16 navigation inputs.
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
+    }
+    /// Use the same NOO encoding during warm-up. History needs a live frame.
+    pub fn kr47_model(&self) -> bool {
+        self.kr47
+    }
+    /// Only live frames can supply the approach history for KR47.
+    pub fn kr47(&self) -> bool {
+        self.kr47 && self.status.decision.source == Source::Jetlink
     }
     /// Whether the connected graph returns Parallax's camera features.
     pub fn parallax_model(&self) -> bool {

@@ -4,7 +4,9 @@ use openpilot_desire::{command::CommandReader, helper::DesireHelper};
 use openpilot_driving_modeld::{
     bus::{self, Inputs},
     diagnostics::{thread_cpu, FrameTiming},
-    indicator, jetlink, noo, noo_aux,
+    indicator, jetlink,
+    navigation::CommandSource,
+    noo, noo_aux,
     parallax::{self, Parallax},
     parameters,
     publication::{Output, Publication, Sources},
@@ -217,6 +219,7 @@ pub fn run(
     ));
     let mut frame_count = 0u64;
     let mut noo_aux_filter = noo_aux::Filter::default();
+    let mut kr47: Option<openpilot_driving_modeld::kr47::Kr47> = None;
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
@@ -331,7 +334,21 @@ pub fn run(
             [1.0, 0.0]
         };
         let usb_navigation = runtime.usb_navigation_model();
-        // NOO input v0: built at 5 Hz for the log, every frame for NavModelCommand 2.
+        let command_source = if usb_navigation.is_some() {
+            CommandSource::Configured
+        } else if !external.navigation_model() {
+            CommandSource::Disabled
+        } else if external.noo_v8() {
+            CommandSource::NooV8
+        } else if external.kr47_model() {
+            CommandSource::Kr47
+        } else if external.selected_sha() == openpilot_jetlink::jetson_pick::N16_SHA {
+            CommandSource::N16
+        } else {
+            CommandSource::Configured
+        };
+        navigation_input.select(command_source);
+        // Build NOO every frame for mode 2, otherwise only for the 5 Hz log.
         let v_ego = f64::from(sources.car.get_v_ego());
         let noo_now = process::monotonic();
         let rpy = sources
@@ -358,17 +375,24 @@ pub fn run(
                 .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
         }
         let mut navigation = navigation_input
-            .update(
-                usb_navigation.is_some() || external.navigation_model(),
-                external.noo_v8() && usb_navigation.is_none(),
-                v_ego,
-                || match noo_vector {
-                    Some(vector) => noo::without_recognizer(vector),
-                    // The mode can change in update() on the same frame.
-                    None => noo::model_vector(&navi_only()),
-                },
-            )
+            .update(v_ego, || match noo_vector {
+                Some(vector) => noo::without_recognizer(vector),
+                None => noo::model_vector(&navi_only()),
+            })
             .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
+        if command_source == CommandSource::Kr47 && external.kr47() && !dropped.prepare_only {
+            kr47.get_or_insert_default().prepare(
+                &mut navigation,
+                &subscribers.state,
+                &sources,
+                &publication.desire,
+                frame.metadata.frame_id,
+                &external.status.generation,
+                noo_now,
+            );
+        } else {
+            kr47 = None;
+        }
         if let (true, Some(inputs), Some(vector)) =
             (noo_log, noo_inputs.as_ref(), noo_vector.as_ref())
         {
@@ -588,6 +612,7 @@ pub fn run(
         if let Some(prediction) = prediction {
             // Use the current lines for desire, but commit the filter only once
             // this frame has passed the same publication deadline as modelV2.
+            let policy_trace = prediction.kr_lateral.as_ref().map(|t| (t, &navigation));
             let mut noo_line_block = [false; 2];
             let pending_aux = prediction.noo_aux.as_ref().map(|aux| {
                 let aux_now = process::monotonic();
@@ -678,13 +703,23 @@ pub fn run(
                 }
                 publishers.send(
                     "nooAux",
-                    &noo_aux::message(aux, &out, frame.metadata.frame_id, mono_ns, boot_ns)?,
+                    &noo_aux::message(
+                        aux,
+                        &out,
+                        frame.metadata.frame_id,
+                        mono_ns,
+                        boot_ns,
+                        policy_trace,
+                    )?,
                 )?;
             }
             fresh = fresh && external.valid_at_publish();
             // A Jetlink frame may expire while publication is built.
             model_valid &= fresh;
             if model_valid {
+                if let Some(kr) = kr47.as_mut() {
+                    kr.commit(&prediction, sources.car.get_v_ego());
+                }
                 noo_aux_filter.lane_change(
                     match publication.desire.lane_change_state {
                         openpilot_desire::types::State::Off => 0,
@@ -738,6 +773,9 @@ pub fn run(
                 usb_selection::published(&params)?;
                 usb_first_publication = false;
             }
+        }
+        if !model_valid || !external.kr47() {
+            kr47 = None;
         }
         if !runtime.uses_usb() {
             if let Some(active_recovery) = &mut recovery {

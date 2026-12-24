@@ -308,6 +308,12 @@ struct NooAux @0x80ae746ee2596b11 {
 	# and its age in seconds (NaN when not used).
 	visionLight @30 :Int8;
 	visionAge @31 :Float32;
+	# Optional KR47 v1 diagnostic tail, keyed by frameId. Empty for other models.
+	# Original / final lateral acceleration, reduction fraction, command gate,
+	# path departure, lane reacquisition, lead evidence, continuation, route valid, version.
+	krLateral @32 :List(Float32);
+	# The 47 floats supplied to this inference. The separate nooInput v0 is unchanged.
+	krNavigation @33 :List(Float32);
 }
 
 # plannerd stop-line decision from `nooAux` (NooSignalStop 1).

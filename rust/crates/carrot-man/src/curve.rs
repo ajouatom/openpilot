@@ -3,8 +3,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub const NO_LIMIT_KPH: f64 = 250.;
-/// Fastest descent (m/s2) of the published curve target.
+/// Normal descent of the speed target (m/s²), not a brake command.
 pub const FALL_RATE: f64 = 1.5;
+/// Extra target descent only for a sustained sharp bend ahead.
+const APPROACH_EXTRA_RATE: f64 = 1.5;
+const CONFIRM_SECONDS: f64 = 0.20;
+// Use the same definition of corner entry and lateral budget as vision_hold.
+pub(crate) const HOLD_MIN_LAT: f64 = 1.0;
+pub(crate) const HOLD_BUDGET_RATIO: f64 = 1.4;
 /// Lateral acceleration (m/s2) a curve is taken at, divided by
 /// AutoCurveSpeedFactor.
 pub const LATERAL_BUDGET: f64 = 1.9;
@@ -49,6 +55,8 @@ pub struct CurveSpeed {
     pub curve_kph: f64,
     pub distance: f64,
     pub direction: f64,
+    #[serde(skip)]
+    pub sharp_approach: bool,
 }
 
 impl Default for CurveSpeed {
@@ -58,6 +66,7 @@ impl Default for CurveSpeed {
             curve_kph: NO_LIMIT_KPH,
             distance: 0.,
             direction: 1.,
+            sharp_approach: false,
         }
     }
 }
@@ -161,9 +170,19 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
                 curve_kph: NO_LIMIT_KPH.min(curve_ms * 3.6 / ratio),
                 distance: distance[i],
                 direction: 1_f64.copysign(curve),
+                sharp_approach: false,
             };
         }
     }
+    // The raw approach already includes a distance allowance. Only help the
+    // published target catch up on the approach, never at or inside the bend.
+    // At unchanged speed, lateral demand scales with (ego / curve speed)².
+    let ego_kph = v_ego * 3.6 / ratio;
+    best.sharp_approach = v_ego >= 40. / 3.6
+        && best.distance >= 1.5 * v_ego
+        && best.approach_kph < ego_kph
+        && ego_kph.powi(2) > HOLD_BUDGET_RATIO * best.curve_kph.powi(2)
+        && path_bend(model).is_some_and(|(now, _)| now.abs() * v_ego.powi(2) < HOLD_MIN_LAT);
     found.then_some(best)
 }
 
@@ -206,6 +225,9 @@ pub struct VisionCurveSpeed {
     pub ego_kph: Option<f64>,
     #[serde(skip)]
     last_model_nanos: Option<u64>,
+    /// First fresh observation and direction of this uninterrupted approach.
+    #[serde(skip)]
+    approach_since: Option<(f64, f64)>,
 }
 
 impl Default for VisionCurveSpeed {
@@ -220,6 +242,7 @@ impl Default for VisionCurveSpeed {
             output: NO_LIMIT_KPH,
             ego_kph: None,
             last_model_nanos: None,
+            approach_since: None,
         }
     }
 }
@@ -255,11 +278,12 @@ impl VisionCurveSpeed {
     /// The model sees a far curve as gentler than it is and sharpens it as the
     /// car closes in, so the raw target fell in steps of 7-10 m/s2 just before
     /// the curve (route 00000cb1), which the planner followed as a hard, late
-    /// brake. The published target descends from the current speed at most
-    /// FALL_RATE; it still rises at once.
+    /// brake. Keep the normal slope for isolated changes. On a sustained
+    /// approach the normal slope alone can leave the target 10 km/h high.
     fn update_frame(&mut self, result: Option<CurveSpeed>, now: f64, fresh: bool) -> f64 {
         let previous = self.last_time;
         self.target_frame(result, now, fresh);
+        let approach = self.confirmed_approach(result, now, fresh);
         let target = self.speed;
         let dt = previous.map_or(0., |p| (now - p).clamp(0., 0.2));
         self.output = match self.ego_kph.filter(|v| v.is_finite()) {
@@ -268,12 +292,52 @@ impl VisionCurveSpeed {
                 if target >= from {
                     target
                 } else {
-                    target.max(from - FALL_RATE * 3.6 * dt)
+                    let normal = target.max(from - FALL_RATE * 3.6 * dt);
+                    // Close only the gap seen throughout the confirmation
+                    // window. Taper over 0.5 s and never bank missed ticks.
+                    let gap = (normal - approach.unwrap_or(NO_LIMIT_KPH)).max(0.);
+                    let extra = (gap / 0.5).min(APPROACH_EXTRA_RATE * 3.6) * dt.min(0.05);
+                    target.max(normal - extra)
                 }
             }
             _ => target,
         };
         self.output * self.direction
+    }
+
+    fn confirmed_approach(
+        &mut self,
+        result: Option<CurveSpeed>,
+        now: f64,
+        fresh: bool,
+    ) -> Option<f64> {
+        let Some(bend) = result.filter(|r| {
+            r.sharp_approach
+                && r.approach_kph.is_finite()
+                && now.is_finite()
+                && self.ego_kph.is_some_and(f64::is_finite)
+        }) else {
+            self.approach_since = None;
+            return None;
+        };
+        if !fresh {
+            return None;
+        }
+        let since = match self.approach_since {
+            Some((start, side)) if side == bend.direction && self.geometry.len() > 1 => start,
+            _ => now,
+        };
+        self.approach_since = Some((since, bend.direction));
+        let recent = self.geometry.iter().rev().take_while(|(t, _)| *t >= since);
+        // A single very low reading must not increase the extra descent.
+        let mut highest = bend.approach_kph;
+        for (index, &(time, kph)) in recent.enumerate() {
+            highest = highest.max(kph);
+            if index >= 2 && now - time >= CONFIRM_SECONDS - 1e-9 {
+                return Some(highest);
+            }
+        }
+        None
     }
 
     fn target_frame(&mut self, result: Option<CurveSpeed>, now: f64, fresh: bool) -> f64 {
@@ -313,7 +377,7 @@ impl VisionCurveSpeed {
                 && self
                     .geometry
                     .front()
-                    .is_some_and(|(first, _)| now - first >= 0.20 - 1e-9);
+                    .is_some_and(|(first, _)| now - first >= CONFIRM_SECONDS - 1e-9);
             if result.approach_kph <= self.speed {
                 self.speed = result.approach_kph;
                 self.direction = result.direction;
@@ -370,7 +434,82 @@ mod tests {
             curve_kph: kph,
             distance: 50.,
             direction: 1.,
+            sharp_approach: false,
         })
+    }
+
+    #[test]
+    fn catch_up_only_before_a_sharp_bend_at_speed() {
+        let mut path = bend_path(0., 0.014);
+        path.x = (0..33).map(|i| 5. * f64::from(i)).collect();
+        let input = super::CurveInput {
+            v_ego: 18.,
+            sensitivity: 1.,
+            lower_limit_kph: 25.,
+            speed_ratio: 0.96,
+            a_ego: 0.,
+        };
+        let eligible =
+            |path: &ModelPath, input| super::curve_speed(path, input).unwrap().sharp_approach;
+        assert!(eligible(&path, input));
+        let mut slow = input;
+        slow.v_ego = 10.;
+        assert!(!eligible(&path, slow));
+        path.yaw_rate[..3].fill(0.08);
+        assert!(!eligible(&path, input), "already turning");
+        path.yaw_rate[..3].fill(0.);
+        path.x.iter_mut().for_each(|x| *x *= 0.3);
+        assert!(!eligible(&path, input), "bend too close");
+        path.yaw_rate.fill(0.);
+        assert!(!eligible(&path, input));
+    }
+
+    #[test]
+    fn approach_requires_consistent_fresh_frames_and_caps_each_step() {
+        let mut vision = VisionCurveSpeed {
+            ego_kph: Some(67.),
+            ..Default::default()
+        };
+        let mut bend = curve(55.).unwrap();
+        bend.sharp_approach = true;
+        let mut step = |time, stamp, bend| {
+            let before = vision.output.min(70.);
+            let after = vision.update_nanos(bend, time, Some(stamp)).abs();
+            before - after
+        };
+        let normal = FALL_RATE * 3.6 * 0.05;
+        let extra = super::APPROACH_EXTRA_RATE * 3.6 * 0.05;
+        assert_eq!(step(0., 1, Some(bend)), 0.);
+        for i in 1..=3 {
+            assert!((step(f64::from(i) * 0.05, i as u64 + 1, Some(bend)) - normal).abs() < 1e-9);
+        }
+        assert!((step(0.20, 5, Some(bend)) - normal - extra).abs() < 1e-9);
+        assert!(
+            (step(0.25, 5, Some(bend)) - normal).abs() < 1e-9,
+            "duplicate"
+        );
+        bend.direction = -1.;
+        assert!((step(0.30, 6, Some(bend)) - normal).abs() < 1e-9);
+        assert!((step(0.35, 7, None) - normal).abs() < 1e-9);
+        assert!((step(0.40, 8, Some(bend)) - normal).abs() < 1e-9);
+        assert!((step(0.65, 9, Some(bend)) - 4. * normal).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_lower_frame_does_not_accelerate_the_ramp() {
+        let mut vision = VisionCurveSpeed {
+            ego_kph: Some(67.),
+            ..Default::default()
+        };
+        let mut bend = curve(64.).unwrap();
+        bend.curve_kph = 50.;
+        bend.sharp_approach = true;
+        for i in 0..=5 {
+            vision.update(Some(bend), f64::from(i) * 0.05, None);
+        }
+        bend.approach_kph = 42.;
+        let after = vision.update(Some(bend), 0.30, None);
+        assert!((after - (64. - FALL_RATE * 3.6 * 0.05)).abs() < 1e-9);
     }
 
     #[test]
