@@ -16,6 +16,9 @@ pub(crate) use window::Window;
 pub(crate) type Api = egl::DynamicInstance<egl::EGL1_4>;
 
 const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
+// EGL_IMG_context_priority
+const CONTEXT_PRIORITY_LEVEL: egl::Int = 0x3100;
+const CONTEXT_PRIORITY_HIGH: egl::Int = 0x3101;
 
 pub(crate) fn failed(what: &'static str) -> impl Fn(egl::Error) -> Error {
     move |error| Error::new(format!("{what}: {error}"))
@@ -43,7 +46,7 @@ impl Offscreen {
         // SAFETY: 방금 EGL 이 준 디스플레이이다.
         let display = unsafe { egl::Display::from_ptr(raw) };
         egl.initialize(display).map_err(failed("EGL 시작"))?;
-        let context = create_context(&egl, display, None)?;
+        let context = create_context(&egl, display, None, false)?;
         egl.make_current(display, None, None, Some(context)).map_err(failed("EGL 묶기"))?;
         let gl = Rc::new(load_gl(&egl));
         Ok(Self { egl, display, context, gl })
@@ -68,11 +71,13 @@ fn load() -> Result<Api, Error> {
     unsafe { Api::load_required() }.map_err(|e| Error::new(format!("libEGL: {e}")))
 }
 
-/// GLES 3 컨텍스트. `config`가 없으면 화면에 붙이지 않는 것으로 만든다.
+/// GLES 3 컨텍스트. `config`가 없으면 화면에 붙이지 않는 것으로 만든다. `first`면 GPU 가 다른 일을 하던 중에도 먼저
+/// 그린다.
 pub(crate) fn create_context(
     egl: &Api,
     display: egl::Display,
     config: Option<egl::Config>,
+    first: bool,
 ) -> Result<egl::Context, Error> {
     egl.bind_api(egl::OPENGL_ES_API).map_err(failed("GLES 고르기"))?;
     let config = match config {
@@ -85,6 +90,11 @@ pub(crate) fn create_context(
                 .ok_or_else(|| Error::new("GLES 3 을 지원하지 않습니다"))?
         }
     };
+    // C3 의 드라이버는 이 확장을 목록에 적지 않지만 들어준다. 묻지 않고 바라되, 거절하면 보통으로 만든다.
+    let wanted = [egl::CONTEXT_CLIENT_VERSION, 3, CONTEXT_PRIORITY_LEVEL, CONTEXT_PRIORITY_HIGH, egl::NONE];
+    if first && let Ok(context) = egl.create_context(display, config, None, &wanted) {
+        return Ok(context);
+    }
     egl.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE])
         .map_err(failed("EGL 컨텍스트"))
 }

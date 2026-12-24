@@ -26,7 +26,7 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub fn new(device: Rc<gbm::Device>, size: [u32; 2]) -> Result<Self, Error> {
+    pub fn new(device: Rc<gbm::Device>, size: [u32; 2], first: bool) -> Result<Self, Error> {
         let egl = load()?;
         // SAFETY: 살아 있는 GBM 장치이고, 이 값이 디스플레이보다 오래 들고 있는다.
         let display = unsafe { egl.get_display(device.as_ptr()) };
@@ -34,7 +34,7 @@ impl Window {
         // 켜지지 않은 디스플레이는 물어보면 실패한다.
         let owns_display = egl.query_string(Some(display), egl::VERSION).is_err();
         egl.initialize(display).map_err(failed("EGL 시작"))?;
-        let built = Self::build(&egl, display, &device, size);
+        let built = Self::build(&egl, display, &device, size, first);
         match built {
             Ok((context, window, buffers)) => {
                 let gl = Rc::new(load_gl(&egl));
@@ -54,6 +54,7 @@ impl Window {
         display: egl::Display,
         device: &Rc<gbm::Device>,
         size: [u32; 2],
+        first: bool,
     ) -> Result<(egl::Context, egl::Surface, gbm::Surface), Error> {
         egl.bind_api(egl::OPENGL_ES_API).map_err(failed("GLES 고르기"))?;
         let config = choose_config(egl, display)?;
@@ -61,7 +62,7 @@ impl Window {
         // SAFETY: 살아 있는 GBM 표면이고 EGL 표면보다 늦게 버려진다.
         let window = unsafe { egl.create_window_surface(display, config, buffers.as_ptr(), None) }
             .map_err(failed("EGL 표면"))?;
-        let context = create_context(egl, display, Some(config)).inspect_err(|_| {
+        let context = create_context(egl, display, Some(config), first).inspect_err(|_| {
             let _ = egl.destroy_surface(display, window);
         })?;
         if let Err(error) = egl.make_current(display, Some(window), Some(window), Some(context)) {

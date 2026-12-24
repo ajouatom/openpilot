@@ -45,10 +45,9 @@ impl Panel {
         }
         // SAFETY: 파이썬이 부르는 동안 열어 둔 fd 이다. `Screen`은 복제해서 쓴다.
         let drm = unsafe { BorrowedFd::borrow_raw(drm_fd) };
-        let mut screen = Screen::open(drm).map_err(|error| Failure::Display.because(error))?;
-        if options.follow == Follow::Camera {
-            screen.keep_even();
-        }
+        // 카메라 장면이 올 때는 주행 모델이 GPU 를 쓰는 중이라, 차례를 기다리면 모델이 끝난 뒤에야 나간다.
+        let first = options.follow == Follow::Camera;
+        let screen = Screen::open(drm, first).map_err(|error| Failure::Display.because(error))?;
         let stage = Stage::new(assets.clone(), components::size(options.device).0);
         let mut renderer =
             Renderer::new(Rc::clone(screen.gl()), &stage).map_err(|error| Failure::Gpu.because(error))?;

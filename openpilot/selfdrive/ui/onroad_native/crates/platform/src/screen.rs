@@ -82,12 +82,12 @@ pub struct Screen {
 
 impl Screen {
     /// 그릴 준비만 한다. 화면은 아직 바뀌지 않는다. `drm`은 복제해 쓰므로 닫지 않는다.
-    /// 만든 스레드에서만 쓴다.
-    pub fn open(drm: BorrowedFd<'_>) -> Result<Self, Error> {
+    /// 만든 스레드에서만 쓴다. `first`면 GPU 가 다른 일을 하던 중에도 이 그림을 먼저 그린다.
+    pub fn open(drm: BorrowedFd<'_>, first: bool) -> Result<Self, Error> {
         let card = Rc::new(Card::new(drm)?);
         let output = Output::find(&card)?;
         let device = gbm::Device::new(card.fd())?;
-        let window = Window::new(device, panel(&output))?;
+        let window = Window::new(device, panel(&output), first)?;
         let camera = window.camera_texture()?;
         Ok(Self {
             planes: None,
@@ -103,11 +103,6 @@ impl Screen {
             mount: Mount::detect(),
             card,
         })
-    }
-
-    /// 카메라 장면마다 고르게 머물게 한다. 일찍 온 그림은 [`Self::present`]가 길어도 한 vblank 붙든다.
-    pub fn keep_even(&mut self) {
-        self.pace.even = true;
     }
 
     /// 지금까지 고르게 머물지 못한 그림의 수.

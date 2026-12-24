@@ -16,8 +16,6 @@ pub(super) struct Pace {
     /// 앞 그림을 건 vblank
     last: Option<u32>,
     held: u32,
-    /// 거짓이면 붙들지 않고 재기만 한다
-    pub even: bool,
     /// 고르게 머물지 못한 그림의 수
     pub uneven: u64,
 }
@@ -26,14 +24,11 @@ impl Pace {
     /// `refresh`는 화면이 1초에 바뀌는 수다.
     pub fn new(refresh: u32) -> Self {
         let every = (refresh + CAMERA_FPS / 2) / CAMERA_FPS;
-        Self { every, last: None, held: 0, even: false, uneven: 0 }
+        Self { every, last: None, held: 0, uneven: 0 }
     }
 
     /// `now`번째 vblank 에 다 그린 그림을 걸 vblank. 바로 걸어도 되면 없다.
     pub fn hold(&mut self, now: u32) -> Option<u32> {
-        if !self.even {
-            return None;
-        }
         let goal = self.last?.wrapping_add(self.every);
         if goal.wrapping_sub(now) != 1 || self.held == MAX_HELD {
             self.held = 0;
@@ -60,7 +55,7 @@ mod tests {
 
     /// 다 그린 때의 vblank 를 차례로 주면 그림마다 머문 vblank 수를 준다.
     fn stays(ready: impl IntoIterator<Item = u32>) -> Vec<u32> {
-        let mut pace = Pace { even: true, ..Pace::new(60) };
+        let mut pace = Pace::new(60);
         let shown: Vec<u32> = ready
             .into_iter()
             .map(|now| {
@@ -100,16 +95,15 @@ mod tests {
 
     #[test]
     fn a_slow_panel_never_waits() {
-        let mut pace = Pace { even: true, ..Pace::new(30) };
+        let mut pace = Pace::new(30);
         pace.flipped(10);
         assert_eq!(pace.hold(12), None);
     }
 
     #[test]
-    fn uneven_pictures_are_counted_without_holding() {
+    fn uneven_pictures_are_counted() {
         let mut pace = Pace::new(60);
         for now in [0, 3, 5, 9] {
-            assert_eq!(pace.hold(now), None);
             pace.flipped(now);
         }
         pace.stop();
