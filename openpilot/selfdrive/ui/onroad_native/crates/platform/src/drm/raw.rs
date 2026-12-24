@@ -12,6 +12,7 @@ const BOTH: u32 = 3;
 pub const GEM_CLOSE: u32 = request::<GemClose>(WRITE, 0x09);
 pub const SET_CLIENT_CAP: u32 = request::<ClientCap>(WRITE, 0x0d);
 pub const AUTH_MAGIC: u32 = request::<u32>(WRITE, 0x11);
+pub const PRIME_HANDLE_TO_FD: u32 = request::<PrimeHandle>(BOTH, 0x2d);
 pub const PRIME_FD_TO_HANDLE: u32 = request::<PrimeHandle>(BOTH, 0x2e);
 pub const WAIT_VBLANK: u32 = request::<WaitVblank>(BOTH, 0x3a);
 pub const GET_RESOURCES: u32 = request::<Resources>(BOTH, 0xa0);
@@ -49,6 +50,9 @@ pub struct ClientCap {
     pub capability: u64,
     pub value: u64,
 }
+
+/// `PRIME_HANDLE_TO_FD`의 `flags`. 자식 프로세스에 넘어가지 않게 한다
+pub const CLOSE_ON_EXEC: u32 = libc::O_CLOEXEC as u32;
 
 #[repr(C)]
 #[derive(Default)]
@@ -215,6 +219,7 @@ mod tests {
             ADD_FB2,
             ATOMIC,
             SET_CLIENT_CAP,
+            PRIME_HANDLE_TO_FD,
             PRIME_FD_TO_HANDLE,
             GEM_CLOSE,
             WAIT_VBLANK,
@@ -234,6 +239,7 @@ mod tests {
             0xc068_64b8,
             0xc038_64bc,
             0x4010_640d,
+            0xc00c_642d,
             0xc00c_642e,
             0x4008_6409,
             0xc018_643a,

@@ -1,6 +1,6 @@
 """주행 화면을 기존 raylib UI 와 새 네이티브 온로드 중 무엇이 그릴지 UI 를 시작할 때 한 번 정한다.
 
-환경 변수 CARROT_UI_RENDERER=legacy|native 가 Param CarrotUiRenderer(0 기존, 1 네이티브, 기본값 1)보다 앞선다. 모르는 값은 기존 UI.
+환경 변수 CARROT_UI_RENDERER=legacy|native 가 Param CarrotUiRenderer(0 기존, 1 네이티브, 기본값 0)보다 앞선다. 모르는 값은 기존 UI.
 
 터미널에서 켜고 끄기 (/data/openpilot 에서):
   켜기  python3 -c "from openpilot.common.params import Params; Params().put_int('CarrotUiRenderer', 1)"

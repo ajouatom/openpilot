@@ -1,6 +1,7 @@
 //! OpenGL ES 3.0 으로 그린다.
 
 mod camera;
+mod copy;
 mod correct;
 mod meshes;
 mod program;
@@ -17,6 +18,7 @@ use scene::{Fonts, Rect, Scene};
 use crate::batch::Step;
 use crate::{Nv12, Stage};
 use camera::CameraPass;
+pub use copy::{Nv12Layout, Picture, ScreenCopy};
 use correct::CorrectPass;
 pub use correct::Correction;
 use meshes::MeshPass;

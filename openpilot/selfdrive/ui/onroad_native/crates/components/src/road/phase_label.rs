@@ -27,9 +27,6 @@ pub fn resolve(ui: &Ui<'_>) -> Option<(&'static str, Rgba)> {
     if !ui.is_c3() {
         return None;
     }
-    if car.carrot_cruise {
-        return Some(("CARROT", t.color));
-    }
     if !ui.now.drive.engaged {
         return None;
     }
@@ -100,8 +97,6 @@ mod tests {
         now.car.v_ego_mps = 1.0;
         assert_eq!(text(&now, Device::C3), Some("Signal slowing"));
         assert_eq!(text(&now, Device::C4), None);
-        now.car.carrot_cruise = true;
-        assert_eq!(text(&now, Device::C3), Some("CARROT"));
         now.car.soft_hold = true;
         assert_eq!(text(&now, Device::C4), Some("SOFTHOLD"));
         now.car.brake_hold = true;

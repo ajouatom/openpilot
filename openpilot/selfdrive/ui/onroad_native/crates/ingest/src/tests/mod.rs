@@ -1,6 +1,7 @@
 //! 만든 메시지로 해석부터 화면 값까지 한 번에 본다.
 
 mod allocation;
+mod blinker;
 mod drive;
 mod guide;
 mod hostile;

@@ -7,8 +7,8 @@ use khronos_egl as egl;
 
 use super::{Api, extension};
 use crate::Error;
-use crate::camera::{BufferCache, CameraBuffer};
-use crate::drm::NV12;
+use crate::camera::{BufferCache, BufferKey, CameraBuffer};
+use crate::drm::{ABGR8888, NV12};
 
 const TEXTURE_EXTERNAL: u32 = 0x8D65;
 const LINUX_DMA_BUF: egl::Enum = 0x3270;
@@ -25,8 +25,8 @@ type CreateImage =
 type DestroyImage = extern "system" fn(egl::EGLDisplay, *mut c_void) -> egl::Boolean;
 type TargetTexture = extern "system" fn(u32, *mut c_void);
 
-/// 카메라 버퍼를 복사 없이 읽는 텍스처. 버퍼마다 EGLImage 를 한 번 만들어 두고 바꿔 끼운다.
-pub(crate) struct CameraTexture {
+/// dmabuf 를 복사 없이 읽는 텍스처. 버퍼마다 EGLImage 를 한 번 만들어 두고 바꿔 끼운다.
+pub(crate) struct ImportedTexture {
     gl: Rc<glow::Context>,
     display: egl::Display,
     create: CreateImage,
@@ -50,7 +50,7 @@ impl Drop for Image {
     }
 }
 
-impl CameraTexture {
+impl ImportedTexture {
     /// 컨텍스트가 묶인 스레드에서 부르고, 버릴 때도 묶여 있어야 한다.
     pub fn new(egl: &Api, display: egl::Display, gl: Rc<glow::Context>) -> Result<Self, Error> {
         // SAFETY: EGL_KHR_image_base 와 GL_OES_EGL_image 가 정한 모양과 같다.
@@ -80,8 +80,38 @@ impl CameraTexture {
 
     /// 이 버퍼를 비추는 텍스처. 다음에 부를 때까지 쓴다. 내용이 바뀐 것을 GPU 가 알도록 매번 다시 끼운다.
     pub fn show(&mut self, buffer: &CameraBuffer<'_>) -> Result<glow::Texture, Error> {
+        self.attach(buffer.key, || {
+            let fd = buffer.fd.try_clone_to_owned().map_err(Error::os("카메라 fd 복제"))?;
+            let attributes = camera_attributes(buffer, fd.as_raw_fd());
+            Ok((fd, attributes.into()))
+        })
+    }
+
+    /// 우리가 그린 버퍼를 비추는 텍스처. `key`가 처음이면 `export`로 꺼낸다.
+    pub fn show_ui(
+        &mut self,
+        key: BufferKey,
+        size: [u32; 2],
+        stride: u32,
+        export: impl FnOnce() -> Result<OwnedFd, Error>,
+    ) -> Result<glow::Texture, Error> {
+        self.attach(key, || {
+            let fd = export()?;
+            let attributes = ui_attributes(size, stride, fd.as_raw_fd());
+            Ok((fd, attributes.into()))
+        })
+    }
+
+    fn attach(
+        &mut self,
+        key: BufferKey,
+        describe: impl FnOnce() -> Result<(OwnedFd, Vec<egl::Int>), Error>,
+    ) -> Result<glow::Texture, Error> {
         let (create, destroy, display) = (self.create, self.destroy, self.display);
-        let image = self.images.get(buffer.key, || import(create, destroy, display, buffer))?;
+        let image = self.images.get(key, || {
+            let (fd, attributes) = describe()?;
+            import(create, destroy, display, fd, &attributes)
+        })?;
         // SAFETY: 컨텍스트가 묶인 스레드이고 이미지는 살아 있다.
         unsafe { self.gl.bind_texture(TEXTURE_EXTERNAL, Some(self.texture)) };
         (self.target)(TEXTURE_EXTERNAL, image.raw);
@@ -89,7 +119,7 @@ impl CameraTexture {
     }
 }
 
-impl Drop for CameraTexture {
+impl Drop for ImportedTexture {
     fn drop(&mut self) {
         // SAFETY: 이 값이 만든 텍스처이고 다시 쓰지 않는다.
         unsafe { self.gl.delete_texture(self.texture) };
@@ -100,19 +130,37 @@ fn import(
     create: CreateImage,
     destroy: DestroyImage,
     display: egl::Display,
-    buffer: &CameraBuffer<'_>,
+    fd: OwnedFd,
+    attributes: &[egl::Int],
 ) -> Result<Image, Error> {
-    let fd = buffer.fd.try_clone_to_owned().map_err(Error::os("카메라 fd 복제"))?;
-    let attributes = attributes(buffer, fd.as_raw_fd());
     let no_context = core::ptr::null_mut();
     let raw = create(display.as_ptr(), no_context, LINUX_DMA_BUF, core::ptr::null_mut(), attributes.as_ptr());
     if raw.is_null() {
-        return Err(Error::new("카메라 버퍼를 텍스처로 쓰지 못했습니다"));
+        return Err(Error::new("버퍼를 텍스처로 쓰지 못했습니다"));
     }
     Ok(Image { raw, display, destroy, _fd: fd })
 }
 
-fn attributes(buffer: &CameraBuffer<'_>, fd: i32) -> [egl::Int; 19] {
+fn ui_attributes([width, height]: [u32; 2], stride: u32, fd: i32) -> [egl::Int; 13] {
+    let [width, height, stride] = [width, height, stride].map(|value| value as egl::Int);
+    [
+        egl::WIDTH,
+        width,
+        egl::HEIGHT,
+        height,
+        LINUX_DRM_FOURCC,
+        ABGR8888 as egl::Int,
+        PLANE0_FD,
+        fd,
+        PLANE0_OFFSET,
+        0,
+        PLANE0_PITCH,
+        stride,
+        egl::NONE,
+    ]
+}
+
+fn camera_attributes(buffer: &CameraBuffer<'_>, fd: i32) -> [egl::Int; 19] {
     let [width, height, stride, uv_offset] =
         [buffer.width, buffer.height, buffer.stride, buffer.uv_offset].map(|value| value as egl::Int);
     [
@@ -141,7 +189,6 @@ fn attributes(buffer: &CameraBuffer<'_>, fd: i32) -> [egl::Int; 19] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::BufferKey;
     use crate::egl::Offscreen;
     use std::fs::File;
     use std::io::Write;
@@ -214,7 +261,7 @@ void main() { color = texture(camera, vec2(0.5)); }";
             return;
         };
         let gl = offscreen.gl();
-        let mut camera = CameraTexture::new(&offscreen.egl, offscreen.display, gl.clone()).unwrap();
+        let mut camera = ImportedTexture::new(&offscreen.egl, offscreen.display, gl.clone()).unwrap();
         let (gray, red) = (frame(126, [128, 128]), frame(81, [90, 240]));
         let texture = camera.show(&buffer(&gray, 1)).unwrap();
         let [r, g, b, _] = sample(gl, texture);
@@ -222,5 +269,26 @@ void main() { color = texture(camera, vec2(0.5)); }";
         let texture = camera.show(&buffer(&red, 2)).unwrap();
         let [r, g, b, _] = sample(gl, texture);
         assert!(r > 200 && g < 60 && b < 60, "{r} {g} {b}");
+    }
+
+    #[test]
+    fn a_drawn_buffer_is_exported_once_and_keeps_its_colors() {
+        let Ok(offscreen) = Offscreen::new() else {
+            eprintln!("건너뜀: 화면 없는 EGL 이 없습니다");
+            return;
+        };
+        let mut drawn = ImportedTexture::new(&offscreen.egl, offscreen.display, offscreen.gl().clone()).unwrap();
+        // SAFETY: 이름은 0 으로 끝나고, 받은 fd 는 File 하나만 갖는다.
+        let mut file = unsafe { File::from_raw_fd(libc::memfd_create(c"ui".as_ptr(), 0)) };
+        file.write_all(&[200, 100, 50, 255].repeat((SIZE[0] * SIZE[1]) as usize)).unwrap();
+        let key = BufferKey { stream: 0, session: 0, index: 3 };
+        for _ in 0..2 {
+            let export = || Ok(OwnedFd::from(file.try_clone().unwrap()));
+            let texture = drawn.show_ui(key, SIZE, SIZE[0] * 4, export).unwrap();
+            assert_eq!(sample(offscreen.gl(), texture), [200, 100, 50, 255]);
+        }
+        drawn.show_ui(key, SIZE, SIZE[0] * 4, || panic!("이미 꺼냈다")).unwrap();
+        let other = BufferKey { index: 4, ..key };
+        assert!(drawn.show_ui(other, SIZE, SIZE[0] * 4, || Err(Error::new("없음"))).is_err());
     }
 }

@@ -1,9 +1,10 @@
 use model::{
-    Compute, DeviceStatus, Indicator, Light, Obd, ObdProfile, TireReading, UiSnapshot, Vehicle, Vision,
+    Compute, DeviceStatus, Indicator, IndicatorStatus, Light, Obd, ObdProfile, TireReading, UiSnapshot,
+    Vehicle, Vision,
 };
 
-use super::Frame;
 use super::alert::set_text;
+use super::{Frame, blinker};
 use crate::inputs::Brightness;
 use crate::link::seconds_between;
 use crate::service::Service as S;
@@ -24,7 +25,7 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame) {
     out.clock = inputs.files.clock;
     out.settings = inputs.files.settings;
     copy_compute(&mut out.compute, inputs.files.compute.as_ref());
-    copy_indicator(&mut out.navigation.indicator, inputs.files.indicator.as_ref());
+    indicator(&mut out.navigation.indicator, frame);
 }
 
 /// `onroad/hud_renderer.py` `_update_device_info`
@@ -98,7 +99,18 @@ fn copy_compute(out: &mut Option<Compute>, from: Option<&Compute>) {
     }
 }
 
-fn copy_indicator(out: &mut Option<Indicator>, from: Option<&Indicator>) {
+/// 자동 방향지시등 안내. 비어 있는 동안에는 운전자가 켠 방향지시등을 알아봤다고 적는다.
+/// 기존 C4 는 경고로 띄우지만, 여기서는 경고가 속도를 치우므로 도는 내내 속도가 사라진다.
+fn indicator(out: &mut Option<Indicator>, frame: &Frame) {
+    let from = frame.inputs.files.indicator.as_ref();
+    let is_free = from.is_none_or(|from| from.text1.is_empty());
+    if is_free && blinker::notice(frame) == Some(blinker::Notice::Seen) {
+        let out = out.get_or_insert_default();
+        set_text(&mut out.text1, "Blinker seen");
+        out.text2.clear();
+        out.status = IndicatorStatus::Pending;
+        return;
+    }
     if out.as_ref() != from {
         *out = from.cloned();
     }

@@ -871,6 +871,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
+  parallaxSteeringActive @68 :Bool; # lateral selection only, independent of longitudinal trim
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -1065,6 +1066,19 @@ struct ModelDataV2 {
 
   # Retain the V4.1.3 schema for recorded logs. V4.1.2 does not publish these predictions.
   modelRequests @29 :ModelRequests;
+  nooReadout @30 :NooReadout;
+
+  # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
+  # turn/curb merge has already run. These are not unmodified stock outputs.
+  struct NooReadout {
+    present @0 :Bool;
+    baseBefore @1 :Float32;
+    baseAfter @2 :Float32;
+    baseActive @3 :Bool;
+    parallaxBefore @4 :Float32;
+    parallaxAfter @5 :Float32; # before highway lane assist
+    parallaxActive @6 :Bool; # readout applied, not controls acceptance
+  }
 
   struct ModelRequests {
     t @0 :List(Float32);  # horizons, seconds from the frame
@@ -1211,6 +1225,8 @@ struct ModelDataV2 {
     parallaxCurvature @6 :Float32;
     parallaxShouldStop @7 :Bool;
     parallaxSection @8 :UInt8; # echo the selected mode 3 section to reject late replies
+    headCurvature @9 :Float32; # Parallax steering candidate before highway lane centering
+    laneAssistOn @10 :Bool; # driver preference, independent of eligibility or fade
   }
 
   deprecated :group {

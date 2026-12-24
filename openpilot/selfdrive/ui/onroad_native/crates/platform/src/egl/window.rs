@@ -3,7 +3,7 @@ use std::rc::Rc;
 use glow::HasContext;
 use khronos_egl as egl;
 
-use super::{Api, CameraTexture, create_context, failed, load, load_gl};
+use super::{Api, ImportedTexture, create_context, failed, load, load_gl};
 use crate::Error;
 use crate::drm::ABGR8888;
 use crate::gbm;
@@ -77,8 +77,8 @@ impl Window {
         &self.gl
     }
 
-    pub fn camera_texture(&self) -> Result<CameraTexture, Error> {
-        CameraTexture::new(&self.egl, self.display, self.gl.clone())
+    pub fn imported_texture(&self) -> Result<ImportedTexture, Error> {
+        ImportedTexture::new(&self.egl, self.display, self.gl.clone())
     }
 
     /// 그리기를 마치고 GPU 가 끝낼 때까지 기다린다. 제때 끝나지 않으면 버퍼를 돌려주고 `None`.

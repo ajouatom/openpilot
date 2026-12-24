@@ -53,7 +53,6 @@ pub struct Car {
     pub brake_lights: bool,
     pub brake_hold: bool,
     pub soft_hold: bool,
-    pub carrot_cruise: bool,
     pub carrot_cruise_state: CarrotCruiseState,
     /// 아직 정해지지 않았으면 없다
     pub driving_mode: Option<DrivingMode>,

@@ -49,7 +49,6 @@ pub const FIELDS: &[Field] = &[
     field("car.brake_lights", |s, f| s.car.brake_lights == f["brakeLights"]),
     field("car.brake_hold", |s, f| s.car.brake_hold == f["brakeHoldActive"]),
     field("car.soft_hold", |s, f| s.car.soft_hold == f["softHoldActive"]),
-    field("car.carrot_cruise", |s, f| s.car.carrot_cruise == f["carrotCruise"]),
     field("car.driving_mode", |s, f| {
         s.car.driving_mode.map_or("", mode) == f["drivingMode"] || f["drivingMode"].is_null()
     }),

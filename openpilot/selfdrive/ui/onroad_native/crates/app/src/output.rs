@@ -3,7 +3,7 @@
 mod memory;
 mod panel;
 
-use std::os::fd::RawFd;
+use std::os::fd::{OwnedFd, RawFd};
 
 use ingest::{CameraFrame, CameraStream};
 use platform::color;
@@ -96,6 +96,27 @@ impl Output {
                 Ok(true)
             }
             Self::Panel(panel) => panel.show(),
+        }
+    }
+
+    /// 화면에 나간 그림을 이 소켓으로도 넘긴다. `None`이면 그만둔다. PC 에서는 녹화하지 않는다.
+    pub fn record(&mut self, socket: Option<OwnedFd>) {
+        if let Self::Panel(panel) = self {
+            panel.record(socket);
+        }
+    }
+
+    /// 녹화 중이면 방금 나간 그림을 옮긴다. 기다리지 않고, 잘못되면 녹화만 그만둔다.
+    pub fn capture(&mut self, visible: bool) {
+        if let Self::Panel(panel) = self {
+            panel.capture(visible);
+        }
+    }
+
+    pub fn recording(&self) -> bool {
+        match self {
+            Self::Memory(_) => false,
+            Self::Panel(panel) => panel.recording(),
         }
     }
 

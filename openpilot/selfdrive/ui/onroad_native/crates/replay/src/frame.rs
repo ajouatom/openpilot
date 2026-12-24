@@ -136,6 +136,7 @@ fn read_alert(raw: &Value) -> Option<Alert> {
         "startup_pending" => Some(SystemAlert::StartupPending),
         "take_control" => Some(SystemAlert::TakeControl),
         "unresponsive" => Some(SystemAlert::Unresponsive),
+        "blindspot" => Some(SystemAlert::Blindspot),
         _ => None,
     };
     if text1.is_empty() && system.is_none() {
@@ -169,7 +170,6 @@ fn read_car(raw: &Value, origin: Origin) -> Car {
         brake_lights: flag(&raw["brakeLights"]),
         brake_hold: flag(&raw["brakeHoldActive"]),
         soft_hold: flag(&raw["softHoldActive"]),
-        carrot_cruise: flag(&raw["carrotCruise"]),
         carrot_cruise_state: read_carrot_cruise(raw),
         driving_mode: read_driving_mode(&raw["drivingMode"], origin),
         // 막대는 `칸 번호 < 값` 이면 켜지므로 소수는 올린 수와 같다.

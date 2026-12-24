@@ -1,4 +1,4 @@
-use std::os::fd::{BorrowedFd, RawFd};
+use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::rc::Rc;
 
 use ingest::{CameraFrame, CameraStream};
@@ -14,12 +14,16 @@ use scene::{Fonts, Scene};
 use super::Video;
 use crate::Failure;
 use crate::app::{Follow, Options, Present};
+use crate::record::Capture;
 
 /// GPU 가 이만큼 잇달아 제때 끝내지 못하면 멈춘 것으로 본다. 한 번에 0.1초까지 기다린다.
 const MAX_LATE: u32 = 10;
 
 /// 칸의 순서대로 버려진다. GL 로 만든 것이 먼저, 화면이 맨 마지막이어야 한다.
 pub struct Panel {
+    capture: Option<Capture>,
+    /// 화면에 건 색 보정. 녹화에는 되돌린 색을 적는다
+    correction: Option<Correction>,
     renderer: Renderer,
     stage: Stage,
     /// 화면을 쥐고 있는 동안만 연다
@@ -51,10 +55,20 @@ impl Panel {
         let stage = Stage::new(assets.clone(), components::size(options.device).0);
         let mut renderer =
             Renderer::new(Rc::clone(screen.gl()), &stage).map_err(|error| Failure::Gpu.because(error))?;
-        renderer.set_correction(
-            correction.map(|value| Correction { matrix: value.matrix, exponent: value.exponent }),
-        );
-        Ok(Self { renderer, stage, touch: None, camera: gles::Video::None, late: 0, missing: false, screen })
+        let correction =
+            correction.map(|value| Correction { matrix: value.matrix, exponent: value.exponent });
+        renderer.set_correction(correction);
+        Ok(Self {
+            capture: None,
+            correction,
+            renderer,
+            stage,
+            touch: None,
+            camera: gles::Video::None,
+            late: 0,
+            missing: false,
+            screen,
+        })
     }
 
     pub fn acquire(&mut self) -> Result<(), Failure> {
@@ -69,6 +83,7 @@ impl Panel {
 
     pub fn release(&mut self) -> Result<(), Failure> {
         self.touch = None;
+        self.record(None);
         // 쉬는 동안 카메라 버퍼가 바뀔 수 있다.
         self.camera = gles::Video::None;
         self.screen.release().map_err(|error| Failure::Display.because(error))
@@ -100,11 +115,7 @@ impl Panel {
             Video::None => self.camera = gles::Video::None,
         }
         let [width, height] = self.screen.panel_size().map(|v| v as i32);
-        let turn = match self.screen.mount() {
-            Mount::Clockwise => Turn::Clockwise,
-            Mount::Counterclockwise => Turn::Counterclockwise,
-        };
-        let target = Target { framebuffer: None, width, height, turn };
+        let target = Target { framebuffer: None, width, height, turn: self.turn() };
         self.renderer
             .paint(scene, &self.stage, self.camera, target)
             .map_err(|error| Failure::Gpu.because(error))
@@ -117,6 +128,34 @@ impl Panel {
             return Err(Failure::Gpu.because("GPU 가 그리기를 끝내지 못합니다"));
         }
         Ok(shown == Shown::Yes)
+    }
+
+    fn turn(&self) -> Turn {
+        match self.screen.mount() {
+            Mount::Clockwise => Turn::Clockwise,
+            Mount::Counterclockwise => Turn::Counterclockwise,
+        }
+    }
+
+    pub fn record(&mut self, socket: Option<OwnedFd>) {
+        if let Some(capture) = self.capture.take() {
+            eprintln!("carrot_onroad: 녹화를 마칩니다. {capture}");
+            drop(capture);
+            self.screen.forget_shown_texture();
+        }
+        self.capture = socket.map(|socket| Capture::new(socket, self.turn(), self.correction));
+    }
+
+    pub fn capture(&mut self, visible: bool) {
+        let Some(capture) = &mut self.capture else { return };
+        if let Err(error) = capture.frame(&mut self.screen, visible) {
+            eprintln!("carrot_onroad: 녹화를 그만둡니다: {error}");
+            self.record(None);
+        }
+    }
+
+    pub fn recording(&self) -> bool {
+        self.capture.as_ref().is_some_and(Capture::ready)
     }
 
     pub fn uneven(&self) -> u64 {

@@ -10,7 +10,7 @@ use khronos_egl as egl;
 use libloading::Library;
 
 use crate::Error;
-pub(crate) use image::CameraTexture;
+pub(crate) use image::ImportedTexture;
 pub(crate) use window::Window;
 
 pub(crate) type Api = egl::DynamicInstance<egl::EGL1_4>;

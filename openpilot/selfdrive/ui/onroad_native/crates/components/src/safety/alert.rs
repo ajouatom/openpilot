@@ -109,7 +109,12 @@ mod tests {
             ),
             words("핸들을 잡아주세요", "운전자 응답없음"),
         ];
-        for system in [SystemAlert::StartupPending, SystemAlert::TakeControl, SystemAlert::Unresponsive] {
+        for system in [
+            SystemAlert::StartupPending,
+            SystemAlert::TakeControl,
+            SystemAlert::Unresponsive,
+            SystemAlert::Blindspot,
+        ] {
             alerts.push((Some(system), String::new(), String::new()));
         }
         let languages = ["en", "de", "fr", "pt-BR", "es", "tr", "uk", "th", "zh-CHT", "zh-CHS", "ko", "ja"];
