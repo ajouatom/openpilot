@@ -299,7 +299,7 @@ def write_library(folder, inputs, rust='1.94.1'):
   library = folder / input_hash.LIBRARY
   library.write_bytes(b'library')
   (folder / input_hash.MANIFEST).write_text(json.dumps({
-    'schema': 1, 'abi': 1, 'arch': platform.machine(), 'rust': rust, 'inputs': inputs,
+    'schema': 1, 'abi': input_hash.ABI, 'arch': platform.machine(), 'rust': rust, 'inputs': inputs,
     'files': {input_hash.LIBRARY: input_hash.file_hash(library)}}))
   return library
 

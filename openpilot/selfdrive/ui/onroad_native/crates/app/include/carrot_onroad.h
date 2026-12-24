@@ -58,6 +58,8 @@ typedef struct {
   float draw_ms_avg;
   float draw_ms_max;
   int32_t last_error;
+  uint64_t uneven;     // 화면에 50ms 머물지 못한 장면의 수
+  float delay_ms_avg;  // 장면을 찍기 시작해서 화면에 걸기까지. 보이는 것은 그다음 vblank 다
 } carrot_onroad_stats_t;
 
 int32_t carrot_onroad_stats(void *handle, carrot_onroad_stats_t *out);

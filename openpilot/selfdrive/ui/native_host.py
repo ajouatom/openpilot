@@ -22,6 +22,7 @@ from openpilot.selfdrive.ui import native_display
 from openpilot.selfdrive.ui.onroad_native.tools.input_hash import ABI, ROOT, WORKSPACE
 
 TICK = 0.05  # 밝기 필터가 20 Hz 를 가정한다
+LOG_EVERY = 60.0
 YIELD_TIMEOUT_MS = 1500  # 느린 한 장 때문에 기존 UI 로 가지 않을 만큼 길게
 STOP_TIMEOUT = 2.0
 PRESENT = {'auto': 0, 'plane': 1, 'composite': 2}
@@ -50,7 +51,8 @@ class Event(ctypes.Structure):
 
 class Stats(ctypes.Structure):
   _fields_ = [('size', ctypes.c_uint32), ('frames', ctypes.c_uint64), ('dropped', ctypes.c_uint64),
-              ('draw_ms_avg', ctypes.c_float), ('draw_ms_max', ctypes.c_float), ('last_error', ctypes.c_int32)]
+              ('draw_ms_avg', ctypes.c_float), ('draw_ms_max', ctypes.c_float), ('last_error', ctypes.c_int32),
+              ('uneven', ctypes.c_uint64), ('delay_ms_avg', ctypes.c_float)]
 
 
 SIGNATURES = {
@@ -161,6 +163,7 @@ class NativeHost:
   def _drive(self, layout, raylib):
     self._take_display(raylib)
     self._next_tick = time.monotonic()
+    log_at = self._next_tick + LOG_EVERY
     while self._should_draw(layout):
       self._app.mouse_events.clear()
       self._next_tick = max(self._next_tick + TICK, time.monotonic())
@@ -177,6 +180,9 @@ class NativeHost:
       self._road.save_position()
       self._publish_debug()
       self._failures.tick()
+      if self._next_tick >= log_at:
+        log_at += LOG_EVERY
+        self._log_stats()
       yield False
     self._return_display()
 
@@ -252,7 +258,7 @@ class NativeHost:
   def _log_stats(self) -> None:
     if stats := self._read_stats():
       cloudlog.info(f'onroad renderer: frames={stats.frames} dropped={stats.dropped} draw_ms_avg={stats.draw_ms_avg:.2f} ' +
-                    f'draw_ms_max={stats.draw_ms_max:.2f} last_error={stats.last_error}')
+                    f'draw_ms_max={stats.draw_ms_max:.2f} uneven={stats.uneven} delay_ms_avg={stats.delay_ms_avg:.1f} last_error={stats.last_error}')
 
   def _fail(self, reason: str) -> None:
     cloudlog.error(f'onroad renderer: {reason}, restarting with the legacy UI')

@@ -40,6 +40,8 @@ pub struct StatsOut {
     draw_ms_avg: f32,
     draw_ms_max: f32,
     last_error: i32,
+    uneven: u64,
+    delay_ms_avg: f32,
 }
 
 /// 패닉이 C 로 넘어가지 않게 한다.
@@ -188,6 +190,8 @@ pub unsafe extern "C" fn carrot_onroad_stats(handle: *mut c_void, out: *mut Stat
             draw_ms_avg: stats.average_ms(),
             draw_ms_max: stats.longest_ms(),
             last_error: failure.map_or(0, Failure::code),
+            uneven: stats.uneven,
+            delay_ms_avg: stats.delay_ms(),
         };
         // SAFETY: 크기를 확인한 쓸 수 있는 자리다.
         unsafe { out.write(written) };

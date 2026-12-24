@@ -70,8 +70,7 @@ pub struct Screen {
     /// 방금 넘긴 그림이 나갈 때와, 그때까지 화면이 읽고 있을 앞 버퍼
     due: Option<Due>,
     leaving: Option<Buffer>,
-    /// 고르게 내보낼 때만 있다
-    pace: Option<Pace>,
+    pace: Pace,
     camera: CameraTexture,
     window: Window,
     /// 쥐기 전의 화면. 쥐고 있을 때만 있다
@@ -96,7 +95,7 @@ impl Screen {
             shown: None,
             due: None,
             leaving: None,
-            pace: None,
+            pace: Pace::new(output.mode.refresh),
             camera,
             window,
             saved: None,
@@ -106,9 +105,14 @@ impl Screen {
         })
     }
 
-    /// 1초에 `fps`장씩 올 그림을 고르게 내보낸다. 일찍 온 그림은 [`Self::present`]가 길어도 한 vblank 붙든다.
-    pub fn keep_even(&mut self, fps: u32) {
-        self.pace = Some(Pace::new(self.output.mode.refresh, fps));
+    /// 카메라 장면마다 고르게 머물게 한다. 일찍 온 그림은 [`Self::present`]가 길어도 한 vblank 붙든다.
+    pub fn keep_even(&mut self) {
+        self.pace.even = true;
+    }
+
+    /// 지금까지 고르게 머물지 못한 그림의 수.
+    pub fn uneven(&self) -> u64 {
+        self.pace.uneven
     }
 
     /// 그릴 때 쓰는 GL. 이것으로 만든 것은 `Screen`보다 먼저 버린다.
@@ -226,6 +230,7 @@ impl Screen {
         }
         self.saved = None;
         self.due = None;
+        self.pace.stop();
         if let Some(old) = self.leaving.take() {
             self.window.buffers.release(old);
         }
@@ -237,8 +242,7 @@ impl Screen {
 
     /// 앞 그림이 아직 덜 머물렀으면 기다린다.
     fn hold(&mut self) -> Result<(), Error> {
-        let Some(pace) = &mut self.pace else { return Ok(()) };
-        match pace.hold(vblank_count(&self.card, &self.output)?) {
+        match self.pace.hold(vblank_count(&self.card, &self.output)?) {
             Some(goal) => wait_vblank(&self.card, &self.output, goal),
             None => Ok(()),
         }
@@ -248,9 +252,7 @@ impl Screen {
     fn flipped(&mut self) -> Result<(), Error> {
         let now = vblank_count(&self.card, &self.output)?;
         self.due = Some(Due::after(now));
-        if let Some(pace) = &mut self.pace {
-            pace.flipped(now);
-        }
+        self.pace.flipped(now);
         Ok(())
     }
 

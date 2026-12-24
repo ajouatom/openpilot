@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use components::{Action, Eye, Frame, Layers, Press, Screen};
 use model::UiSnapshot;
+use platform::clock;
 use platform::color::{self, Correction};
 use platform::touch::Phase;
 use raster::Assets;
@@ -203,10 +204,15 @@ impl<'a> Display<'a> {
                 self.stats.dropped += u64::from(frame.frame_id.saturating_sub(id.saturating_add(1)));
             }
         }
+        let taken_ns = frame.as_ref().map(|frame| frame.start_ns);
         self.output.paint(&self.scene, &self.library.fonts, Eyes::video(shown, frame))?;
         self.stats.add(started.elapsed());
         desk.keep_stats(self.stats);
         let visible = self.output.show()?;
+        self.stats.uneven = self.output.uneven();
+        if let Some(taken_ns) = taken_ns.filter(|_| visible) {
+            self.stats.shown(Duration::from_nanos(clock::monotonic_ns().saturating_sub(taken_ns)));
+        }
         if let Some(sky) = sky {
             feed.set_sky(sky);
         }

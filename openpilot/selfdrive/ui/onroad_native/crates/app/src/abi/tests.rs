@@ -52,8 +52,16 @@ impl Handle {
 
     fn frames(&self) -> u64 {
         let size = size_of::<StatsOut>() as u32;
-        let mut stats =
-            StatsOut { size, frames: 0, dropped: 0, draw_ms_avg: 0.0, draw_ms_max: 0.0, last_error: 0 };
+        let mut stats = StatsOut {
+            size,
+            frames: 0,
+            dropped: 0,
+            draw_ms_avg: 0.0,
+            draw_ms_max: 0.0,
+            last_error: 0,
+            uneven: 0,
+            delay_ms_avg: 0.0,
+        };
         // SAFETY: 아직 멈추지 않은 handle 이다.
         assert_eq!(unsafe { carrot_onroad_stats(self.0, &mut stats) }, 0);
         assert_eq!(stats.last_error, 0);

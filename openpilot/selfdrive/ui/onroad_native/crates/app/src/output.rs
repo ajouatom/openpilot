@@ -99,6 +99,14 @@ impl Output {
         }
     }
 
+    /// 화면에 고르게 머물지 못한 그림의 수.
+    pub fn uneven(&self) -> u64 {
+        match self {
+            Self::Memory(_) => 0,
+            Self::Panel(panel) => panel.uneven(),
+        }
+    }
+
     /// 그사이 들어온 터치.
     pub fn touches(&mut self, each: impl FnMut(Touch)) {
         if let Self::Panel(panel) = self {

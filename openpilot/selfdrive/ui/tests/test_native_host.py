@@ -50,6 +50,7 @@ int32_t carrot_onroad_yield_display(void *h, uint32_t ms) { return 0; }
 int32_t carrot_onroad_stats(void *h, carrot_onroad_stats_t *s) {
   if (s->size != sizeof(*s)) return -1;
   s->frames = 1ull << 40; s->dropped = 3; s->draw_ms_avg = 1.5f; s->draw_ms_max = 2.5f; s->last_error = -4;
+  s->uneven = 5; s->delay_ms_avg = 32.5f;
   return 0;
 }
 void carrot_onroad_stop(void *h) { free(h); }
@@ -378,6 +379,16 @@ def test_create_or_drm_failure_leaves_raylib_untouched(ui, monkeypatch):
   assert ui.app.close == close and ui.calls == ['stop']
 
 
+def test_the_drawing_record_is_logged_while_driving(ui, monkeypatch):
+  lines = []
+  monkeypatch.setattr(nh.cloudlog, 'info', lines.append)
+  monkeypatch.setattr(nh, 'LOG_EVERY', 0.0)
+  frames = ui.host().frames(ui.layout)
+  next(frames)
+  next(frames)
+  assert len(lines) == 2 and 'uneven=0' in lines[0]
+
+
 def test_driver_camera_subscribes_once_when_opened(ui, monkeypatch):
   added = []
 
@@ -422,6 +433,7 @@ def test_real_library_matches_the_header(ui, compiled):
   stats = nh.Stats(size=ctypes.sizeof(nh.Stats))
   assert host._functions['stats'](host._handle, ctypes.byref(stats)) == 0
   assert (stats.frames, stats.dropped, stats.draw_ms_avg, stats.draw_ms_max, stats.last_error) == (1 << 40, 3, 1.5, 2.5, -4)
+  assert (stats.uneven, stats.delay_ms_avg) == (5, 32.5)
   host.close()
 
 
