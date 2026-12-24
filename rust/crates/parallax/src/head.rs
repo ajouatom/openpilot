@@ -1,4 +1,4 @@
-//! heads/v4.py V4.2.1. The motion mask is all zero, so that branch is
+//! heads/v4.py V4.2.6. The motion mask is all zero, so that branch is
 //! constant. Missing or masked audio contributes exactly zero.
 use crate::{
     cells::{PastFrame, PastTable, Pose, CELLS, COMPONENTS, SPATIAL, WIDTH},

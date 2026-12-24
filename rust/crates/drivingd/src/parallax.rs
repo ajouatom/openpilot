@@ -122,6 +122,8 @@ pub struct Parallax {
     alone: Readout,
     both: Readout,
     lane: LaneAssist,
+    /// `ParallaxLaneAssist`, read with the mode once a second.
+    lane_on: bool,
     mode: u8,
     mode_at: f64,
     /// This frame, when the head may read it.
@@ -152,6 +154,7 @@ impl Parallax {
             alone: Readout::default(),
             both: Readout::default(),
             lane: LaneAssist::default(),
+            lane_on: true,
             mode: 0,
             mode_at: f64::NEG_INFINITY,
             sample: None,
@@ -193,6 +196,11 @@ impl Parallax {
                 }
             }
             (self.mode, self.mode_at) = (next, now);
+            // On unless the driver switched it off.
+            self.lane_on = !matches!(
+                params.get("ParallaxLaneAssist").ok().flatten().as_deref(),
+                Some(b"0")
+            );
         }
         self.controls.update(Duration::ZERO)?;
         // SubMaster stamps packets during update. The inference start can
@@ -500,6 +508,7 @@ impl Parallax {
                 right: &right,
                 probability: f64::from(prediction.lane_prob[3].max(prediction.lane_prob[5])),
             }),
+            self.lane_on,
         );
         if let Some(pred) = request {
             let (accel, own_curvature, should_stop) = match pred {

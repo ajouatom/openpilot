@@ -167,6 +167,8 @@ pub struct Controls {
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
+    /// When an admitted Parallax request steers (see `parallax.rs`).
+    pub parallax_steering: crate::parallax::Steering,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
@@ -229,6 +231,7 @@ impl Controls {
             centering_learnt: None,
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
+            parallax_steering: crate::parallax::Steering::default(),
             turn_speed,
             calibration: [0.; 3],
             pose: None,
@@ -313,6 +316,7 @@ impl Controls {
             cs.cruise * (1. / 3.6),
         )?;
         let parallax = crate::parallax::candidate(input, loc_active, params)?;
+        let parallax_steers = self.parallax_steering.select(input, parallax, lateral);
         let [accel, target, jerk] =
             self.longitudinal
                 .update(&self.config, params, loc_active, input, parallax, limits)?;
@@ -327,10 +331,12 @@ impl Controls {
         // (aim, smoothing time constant applied to it)
         let (aim, filter) = if !lateral || !finite_target {
             (self.curvature, None)
-        } else if let Some(request) = parallax.filter(|request| request.steers()) {
+        } else if let Some(request) = parallax.filter(|_| parallax_steers) {
             // Parallax steers in place of the model and of every correction
             // of the model's curvature; the limits below still apply.
-            (request.curvature, None)
+            let aim =
+                crate::parallax::Steering::target(input, request.curvature, self.desired, 0.01);
+            (aim, None)
         } else if lane_ready && (meb || requested) {
             let (delay, tau) = lane_timing(
                 params.float("LatSmoothSec")?,
@@ -448,7 +454,6 @@ impl Controls {
             Some(tau) => smooth(aim, self.desired, tau),
             None => aim,
         };
-        let parallax_steers = lateral && parallax.is_some_and(|request| request.steers());
         if !lateral || requested || meb || !model_current || parallax_steers {
             self.centering = Centering::default();
             self.centering_strength.pause();

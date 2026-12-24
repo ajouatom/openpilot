@@ -375,9 +375,13 @@ Experimental assistance with the supported Jetlink Springbock base or Springbock
 
 With `LfaButtonMode` set to 2, a short LFA press toggles Carrot cruise in modes 1 and 2. Mode 3 starts off each session. A short press toggles automatic selection between off and standby. This does not engage cruise or release a stop. Curve assistance requires `TurnSpeedControlMode` 1 or 2.
 
-Requests require drive gear, calibration, valid inputs and active control permissions. Pedals, soft hold or a response taking 50 ms or longer from inference start prevent their use. Audio is processed locally on the comma. Missing audio is optional and `CARROT_PARALLAX_AUDIO=0` disables it. The displayed lane and lead predictions are separate from MPC inputs.
+Requests require drive gear, calibration, valid inputs and active control permissions. Pedals, soft hold or a response taking 50 ms or longer from inference start prevent their use. Standard steering takes over while the driver steers, during a lane change and for up to 6 seconds after a turn while the wheel unwinds. At highway speeds, small steering corrections are smoothed. Audio is processed locally on the comma. Missing audio is optional and `CARROT_PARALLAX_AUDIO=0` disables it. The displayed lane and lead predictions are separate from MPC inputs.
 
 Normal ACC tracks leads through MPC using radar state. The model lead trajectory setting has been removed. Experimental mode retains its separate model acceleration logic. The developer supplies the NOO graphs for offline evaluation.
+
+### Parallax highway lane centering (`ParallaxLaneAssist`)
+
+Enabled by default under Cruise → Carrot Cruise. At highway speeds, while Parallax steering is in use, lane lines move the car slightly towards the centre of the lane. The setting is read about once per second. Turning it off fades out the centering correction over up to about 0.5 seconds. Existing steering and braking conditions stay in effect. Driver steering, a lane change and other hard cutoffs still cancel the correction immediately.
 
 ### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
 

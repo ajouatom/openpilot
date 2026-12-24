@@ -1,4 +1,4 @@
-//! Parallax V4.2.1 (carrot-wip `openpilot/selfdrive/modeld/parallax`): a small
+//! Parallax V4.2.6 (carrot-wip `openpilot/selfdrive/modeld/parallax`): a small
 //! head on the camera features of Springbock that gives its own acceleration,
 //! curvature and path from what it sees and remembers. And carrot's
 //! "Springbock NOO v8" steps after the networks (`noo`).
@@ -13,7 +13,7 @@ pub mod side;
 pub use context::{Context, Forecast, Motion};
 pub use math::Error;
 
-pub const NAME: &str = "V4.2.1";
+pub const NAME: &str = "V4.2.6";
 pub const MIN_ACCEL: f32 = -3.5;
 pub const MAX_ACCEL: f32 = 2.;
 

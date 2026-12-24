@@ -1,15 +1,15 @@
-//! Jetlink v2 wire contract for upstream Jetson Parallax V4.2.2 + Springbock NOO v8
+//! Jetlink v2 wire contract for upstream Jetson Parallax V4.2.6 + Springbock NOO v8
 //! (`third_party/jetlink/jetlink/parallax_wire.py`).
 use crate::{model_spec::ModelSpec, Error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const STANDARD_CAPABILITY: &str = "carrot_parallax_v422_bsd";
-pub const NOO_CAPABILITY: &str = "carrot_springbock_noo_v8_px422_bsd";
+pub const STANDARD_CAPABILITY: &str = "carrot_parallax_v426_bsd";
+pub const NOO_CAPABILITY: &str = "carrot_springbock_noo_v8_px426_bsd";
 pub const MODEL_SHA: &str = "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
 pub const SPEC_SHA: &str = "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
-pub const HEAD_NAME: &str = "V4.2.2";
+pub const HEAD_NAME: &str = "V4.2.6";
 
 pub const BASE_SCALARS: usize = 12;
 pub const HEADER: usize = 10;
