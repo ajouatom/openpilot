@@ -72,6 +72,11 @@ impl<'a> Bend<'a> {
         smooth((x - START) / 4.2) * self.tip(x)
     }
 
+    /// 바로 앞에서는 화살이 크게 일그러져 보인다. 벽보다 먼저 사라진다.
+    fn arrow_fade(&self, x: f32) -> f32 {
+        smooth((x - 6.5) / 4.0) * self.tip(x + 1.0)
+    }
+
     /// 벽을 나누는 자리. 내 차 기준으로 고정한다. 도로에 붙이면 나눈 자리가 지나가며 벽이 일렁인다.
     fn distances(&self) -> ArrayVec<f32, MAX_ROWS> {
         let mut out = ArrayVec::new();
@@ -155,7 +160,7 @@ fn paint(bend: &Bend<'_>, at: impl Fn(f32, f32, f32) -> Option<Point>, p: &mut P
             let rows = [row(0.0, low), row(1.0, (low + high) / 2.0), row(0.0, high)];
             let [Some(a), Some(b), Some(c)] = rows else { continue };
             let shown = share(power, 0.2, 0.45);
-            let alpha = T.arrow_alpha * power * smooth(shown) * bend.fade(x + 1.0);
+            let alpha = T.arrow_alpha * power * smooth(shown) * bend.arrow_fade(x);
             p.even_ribbon(Ribbon::new(&[a, b, c]), |_| T.arrow.alpha(alpha));
         }
     }
