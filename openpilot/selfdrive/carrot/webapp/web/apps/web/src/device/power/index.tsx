@@ -13,7 +13,7 @@ type Group = { title?: 'power' | 'restore' | 'remove'; actions: PowerAction[] };
 const groups: Group[] = [
   { title: 'power', actions: ['reboot', 'shutdown'] },
   { title: 'restore', actions: ['rebuild_all', 'reset_settings', 'reset_camera_calibration'] },
-  { title: 'remove', actions: ['delete_videos', 'delete_logs'] },
+  { title: 'remove', actions: ['delete_videos', 'delete_logs', 'uninstall'] },
 ];
 export const powerActionCount = groups.reduce((count, group) => count + group.actions.length, 0);
 
@@ -35,10 +35,14 @@ function Counts(props: { data: PowerPreview | PowerReceipt; t: Labels; locale: L
   );
 }
 
-function createPowerControls(props: Props & { disabled?: boolean; subject?: string }) {
+/** Neither of these destroys anything. */
+const harmless = (action: PowerAction) => action === 'compile_restart' || action === 'restart_gpu';
+
+function createPowerControls(props: Props & { disabled?: (action?: PowerAction) => boolean; subject?: string }) {
   const t = () => labels[props.locale];
   const source = createPowerSource(() => props.features);
-  const disabled = () => !source.supported() || props.disabled || source.outcome()?.state === 'pending';
+  const disabled = (action = source.action()) =>
+    !source.supported() || !!props.disabled?.(action) || source.outcome()?.state === 'pending';
   let result: HTMLDivElement | undefined;
 
   function confirm() {
@@ -74,9 +78,9 @@ function createPowerControls(props: Props & { disabled?: boolean; subject?: stri
   );
   const Confirmation = () => (
     <Show keyed when={source.action()}>{action =>
-      <ConfirmDialog title={t().actions[action][0]} lead={action === 'compile_restart' ? props.subject : undefined}
-        variant={action === 'compile_restart' ? 'primary' : 'danger'}
-        body={t().actions[action][2] + (action === 'compile_restart' ? '' : ' ' + t().irreversible)}
+      <ConfirmDialog title={t().actions[action][0]} lead={harmless(action) ? props.subject : undefined}
+        variant={harmless(action) ? 'primary' : 'danger'}
+        body={t().actions[action][2] + (harmless(action) ? '' : ' ' + t().irreversible)}
         confirmLabel={t().actions[action][1]} cancelLabel={t().cancel} closeLabel={t().close}
         disabled={disabled() || !source.preview()?.count} onConfirm={confirm} onClose={source.cancel}>
         <div role="status" class="app-prefs-group power-check">
@@ -84,7 +88,9 @@ function createPowerControls(props: Props & { disabled?: boolean; subject?: stri
             <Show when={source.error()}>{key => <p data-power-state={key()}>{t()[key()]}</p>}</Show>
           }>{data => <>
             <Counts data={data()} t={t()} locale={props.locale} />
-            <Show when={!data().count}><p data-power-state="empty">{t().empty}</p></Show>
+            <Show when={!data().count}>
+              <p data-power-state="empty">{action === 'restart_gpu' ? t().noGpu : t().empty}</p>
+            </Show>
           </>}</Show>
         </div>
       </ConfirmDialog>
@@ -93,7 +99,7 @@ function createPowerControls(props: Props & { disabled?: boolean; subject?: stri
   return { source, disabled, summary, Result, Confirmation };
 }
 
-function Actions(props: Props & { groups: Group[]; disabled?: boolean }) {
+function Actions(props: Props & { groups: Group[] }) {
   const t = () => labels[props.locale];
   const { source, disabled, summary, Result, Confirmation } = createPowerControls(props);
   const toast = createToast();
@@ -172,7 +178,9 @@ export function createStockPower(props: Props & { disabled: boolean }) {
   const toast = createToast();
   const description = createUniqueId();
   const disabled = () => !source.supported() || props.disabled || source.outcome()?.state === 'pending';
-  const title = (action: PowerAction) => action === 'reboot' ? t().restart : t().actions[action][0];
+  const title = (action: PowerAction) =>
+    action === 'reboot' ? t().restart : action === 'uninstall' ? t().uninstall : t().actions[action][0];
+  const destroys = (action: PowerAction) => action === 'reset_calibration' || action === 'uninstall';
   const problem = () => {
     const state = source.outcome()?.state;
     return state && state !== 'pending' && state !== 'requested' && state !== 'complete' ? state : undefined;
@@ -183,8 +191,8 @@ export function createStockPower(props: Props & { disabled: boolean }) {
       ? t().sent.replace('{action}', title(outcome.action)) : undefined;
   }, message => { if (message) toast.show(message); });
 
-  const Rows = () => (
-    <For each={['reboot', 'reset_calibration', 'shutdown'] as const}>{action =>
+  const Rows = (rows: { actions: PowerAction[] }) => (
+    <For each={rows.actions}>{action =>
       <li data-power-action={action}>
         <button type="button" class="system-row system-row--button" aria-haspopup="dialog" disabled={disabled()}
           onClick={() => void source.ask(action)}>
@@ -204,11 +212,11 @@ export function createStockPower(props: Props & { disabled: boolean }) {
         <Dialog open title={title(action)} describedBy={description} closeLabel={t().close} onClose={source.cancel}
           footer={<>
             <Button variant="secondary" onClick={source.cancel}>{t().cancel}</Button>
-            <Button variant={action === 'reset_calibration' ? 'danger' : 'primary'}
+            <Button variant={destroys(action) ? 'danger' : 'primary'}
               disabled={disabled() || !source.preview()?.count} onClick={source.confirm}>{t().apply}</Button>
           </>}>
           <p id={description}>
-            {action === 'reset_calibration' ? t().actions[action][2] : t().run.replace('{action}', title(action))}
+            {destroys(action) ? t().actions[action][2] : t().run.replace('{action}', title(action))}
           </p>
           <Show when={source.error() ?? (source.preview()?.count === 0 ? 'empty' as const : undefined)}>{state =>
             <p role="alert" data-power-state={state()}>{t()[state()]}</p>
@@ -221,13 +229,17 @@ export function createStockPower(props: Props & { disabled: boolean }) {
   return { Rows, Status };
 }
 
-export function CompileRestart(props: Props & { subject: string; disabled: boolean }) {
+export function GpuActions(props: Props & { subject: string; disabled: (action?: PowerAction) => boolean }) {
   const { source, disabled, Result, Confirmation } = createPowerControls(props);
   return <>
     <Show when={source.supported()}>
-      <div class="system-actions" data-power-action="compile_restart">
-        <Button aria-haspopup="dialog" disabled={disabled()}
-          onClick={() => void source.ask('compile_restart')}>{labels[props.locale].actions.compile_restart[0]}</Button>
+      <div class="system-actions">
+        <For each={['compile_restart', 'restart_gpu'] as const}>{action =>
+          <span data-power-action={action}>
+            <Button aria-haspopup="dialog" disabled={disabled(action)}
+              onClick={() => void source.ask(action)}>{labels[props.locale].actions[action][0]}</Button>
+          </span>
+        }</For>
       </div>
     </Show>
     <Result />

@@ -1,9 +1,9 @@
 export const maxBackupSize = 1024 * 1024;
 
-async function drawQr(text: string) {
+async function drawQr(text: string, mode: 'Alphanumeric' | 'Byte' = 'Alphanumeric') {
   const { default: qrcode } = await import('qrcode-generator');
   const qr = qrcode(0, 'L');
-  qr.addData(text, 'Alphanumeric');
+  qr.addData(text, mode);
   qr.make();
   const count = qr.getModuleCount();
   const scale = 6;
@@ -27,8 +27,8 @@ export async function renderQr(text: string) {
   return (await drawQr(text)).toDataURL('image/png');
 }
 
-export async function renderQrBlob(text: string) {
-  const canvas = await drawQr(text);
+export async function renderQrBlob(text: string, mode?: 'Alphanumeric' | 'Byte') {
+  const canvas = await drawQr(text, mode);
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('backupImage')), 'image/png'));
 }

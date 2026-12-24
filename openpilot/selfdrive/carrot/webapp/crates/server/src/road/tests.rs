@@ -1,4 +1,4 @@
-use super::{RoadHub, SILENCE, Viewer};
+use super::{Camera, RoadHub, SILENCE, Viewer};
 use crate::fmp4::samples::{CONFIG, DELTA, IDR};
 use carrot_platform::Params;
 use carrot_protocol::drive::RoadVideoStatus;
@@ -22,11 +22,19 @@ struct Vehicle {
 
 impl Vehicle {
     fn new(encoder: Option<&str>) -> Self {
+        Self::with(Camera::Road, encoder)
+    }
+
+    fn with(camera: Camera, encoder: Option<&str>) -> Self {
         let id = getrandom::u64().unwrap();
         let root = std::env::temp_dir().join(format!("carrot-road-{id:016x}"));
         fs::create_dir_all(root.join("params/d")).unwrap();
         fs::write(root.join("params/.lock"), "").unwrap();
         let listener = UnixListener::bind(root.join("road.sock")).unwrap();
+        if camera == Camera::Cabin {
+            // As an earlier web left it when it was killed.
+            fs::write(root.join("params/d/IsDriverViewEnabled"), "1").unwrap();
+        }
         let params = Params::open(&root.join("params"), "d").unwrap();
         let (stop, signal) = watch::channel(false);
         let command = encoder.map(|script| {
@@ -34,7 +42,7 @@ impl Vehicle {
             command.args(["-c", script]).current_dir(&root);
             command
         });
-        let (hub, run) = RoadHub::supervised(listener, params, command, signal);
+        let (hub, run) = RoadHub::run(camera, listener, params, command, signal);
         Self {
             root,
             hub,
@@ -54,6 +62,10 @@ impl Vehicle {
 
     fn encoding(&self) -> bool {
         fs::read_to_string(self.root.join("params/d/CarrotVisionActive")).is_ok_and(|v| v == "1")
+    }
+
+    fn driver_view(&self) -> bool {
+        fs::read_to_string(self.root.join("params/d/IsDriverViewEnabled")).is_ok_and(|v| v == "1")
     }
 
     async fn collector(&self) -> UnixStream {
@@ -191,9 +203,58 @@ async fn the_encoder_starts_with_a_viewer_returns_after_a_crash_and_ends_with_th
 
 #[tokio::test]
 async fn the_number_of_viewers_is_bounded_and_a_place_is_free_again() {
-    let hub = RoadHub::new();
+    let hub = RoadHub::new(Camera::Road);
     let mut viewers: Vec<_> = std::iter::from_fn(|| hub.join()).collect();
     assert_eq!(viewers.len(), super::MAX_VIEWERS);
     viewers.pop();
     assert!(hub.join().is_some());
+}
+
+#[tokio::test]
+async fn the_driver_camera_never_keeps_a_car_from_driving() {
+    let vehicle = Vehicle::with(Camera::Cabin, None);
+    until("a leftover is cleared", || !vehicle.driver_view()).await;
+    // The device's own screen may ask, and nobody watches here.
+    vehicle.set("IsDriverViewEnabled", "1");
+    let mut wanted = vehicle.hub.wanted();
+    assert!(!*wanted.borrow_and_update());
+    sleep(Duration::from_millis(100)).await;
+    assert!(vehicle.driver_view());
+
+    let mut viewer = vehicle.hub.join().unwrap();
+    until("starting", || {
+        viewer.status() == RoadVideoStatus::Starting && *wanted.borrow()
+    })
+    .await;
+    assert!(vehicle.driver_view());
+    let mut collector = vehicle.collector().await;
+    assert_eq!(collector.read_u8().await.unwrap(), 1);
+    picture(&mut collector, 100, true).await;
+    until("live", || viewer.status() == RoadVideoStatus::Live).await;
+    assert_eq!(kinds(&mut viewer), [1, 2]);
+
+    // The collector sees the ignition while the driving software still waits.
+    collector.write_all(&[0; 8]).await.unwrap();
+    until("ignition", || viewer.status() == RoadVideoStatus::Onroad).await;
+    assert!(!vehicle.driver_view());
+    until("the reader ends", || !*wanted.borrow()).await;
+    vehicle.set("IsOnroad", "1");
+    drop(viewer);
+    let viewer = vehicle.hub.join().unwrap();
+    sleep(Duration::from_millis(1200)).await;
+    assert!(viewer.status() == RoadVideoStatus::Onroad && !vehicle.driver_view());
+    drop(viewer);
+
+    // A phone that vanishes ends it as well, and so does a web that stops.
+    vehicle.set("IsOnroad", "0");
+    sleep(super::run::LINGER + Duration::from_millis(1500)).await;
+    let viewer = vehicle.hub.join().unwrap();
+    until("asked again", || vehicle.driver_view()).await;
+    drop(viewer);
+    until("nobody watches", || !vehicle.driver_view()).await;
+    let _viewer = vehicle.hub.join().unwrap();
+    until("asked once more", || vehicle.driver_view()).await;
+    vehicle.stop.send_replace(true);
+    until("the web stops", || !vehicle.driver_view()).await;
+    vehicle.finish().await;
 }

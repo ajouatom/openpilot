@@ -1,7 +1,8 @@
 //! Loopback fixture. The ordinary server has no sensor socket or native reader.
 //!
 //!   stream_host <port>          the WebRTC service listens there
-//!   stream_host road [port]     the server sends the road video itself, on this port
+//!   stream_host road [port]     the server sends the road video and the driver
+//!                               camera itself, on this port
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
@@ -26,13 +27,18 @@ async fn main() -> std::io::Result<()> {
     let (navi, collect_navi) =
         NaviHub::supervised(UnixListener::bind("navi.sock")?, params(), signal.clone());
     tokio::pin!(collect_navi);
-    let (road, collect_road) = if video == "road" {
+    let mut cameras = tokio::task::JoinSet::new();
+    let (mut road, mut cabin) = (None, None);
+    if video == "road" {
         let listener = UnixListener::bind("road.sock")?;
-        let (hub, run) = RoadHub::supervised(listener, params(), None, signal);
-        (Some(hub), Some(tokio::spawn(run)))
-    } else {
-        (None, None)
-    };
+        let (hub, run) = RoadHub::supervised(listener, params(), None, signal.clone());
+        road = Some(hub);
+        cameras.spawn(run);
+        let listener = UnixListener::bind("cabin.sock")?;
+        let (hub, run) = RoadHub::cabin(listener, params(), None, signal);
+        cabin = Some(hub);
+        cameras.spawn(run);
+    }
     let drive = road
         .is_none()
         .then(|| DriveRelay::loopback(video.parse().unwrap()));
@@ -47,6 +53,7 @@ async fn main() -> std::io::Result<()> {
             navi: Some(navi),
             drive,
             road,
+            cabin,
             ..HostSources::default()
         },
     )
@@ -60,8 +67,8 @@ async fn main() -> std::io::Result<()> {
     };
     stop.send_replace(true);
     collect_navi.await?;
-    if let Some(run) = collect_road {
-        run.await??;
+    while let Some(run) = cameras.join_next().await {
+        run??;
     }
     result
 }

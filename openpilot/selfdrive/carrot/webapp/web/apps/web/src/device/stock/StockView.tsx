@@ -156,6 +156,7 @@ export function StockView(props: {
               <Show when={group() === 'software'}>
                 <Info keys={software} data={data().software} t={t()} locale={props.locale} />
                 <LinkRow href="/system/update" title={t().update} />
+                <power.Rows actions={['uninstall']} />
               </Show>
               <Show when={group() === 'developer'}>
                 <LinkRow href={sshKeysHref} title={t().sshKeys} />
@@ -164,13 +165,13 @@ export function StockView(props: {
                 <StockControls group={id} controls={data().controls} t={t()} save={save} />
               }</Show>
               <Show when={group() === 'device'}>
-                <power.Rows />
-                <StockDetails data={data()} t={t()} />
+                <power.Rows actions={['reboot', 'reset_calibration', 'shutdown']} />
+                <StockDetails data={data()} t={t()} locale={props.locale} features={props.features} />
               </Show>
             </>
           }</Show>
         </ul>
-        <Show when={group() === 'device' && source.snapshot()}>
+        <Show when={(group() === 'device' || group() === 'software') && source.snapshot()}>
           <power.Status />
         </Show>
       </Show>

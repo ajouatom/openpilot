@@ -18,6 +18,8 @@ pub mod http;
 pub mod jobs;
 #[cfg(target_os = "linux")]
 mod obd;
+#[cfg(target_os = "linux")]
+mod pairing;
 #[cfg(unix)]
 mod power;
 #[cfg(target_os = "linux")]

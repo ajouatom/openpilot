@@ -10,7 +10,7 @@ queue=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
 route=2026-01-01--00-00-00
 segment="$work/$route--0"
 mkdir "$segment"
-trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration,uiDebug,selfdriveState,carrotMan,modelV2,radarState,carControl,longitudinalPlan,managerState,carrotNavi,carrotNaviMedia,livestreamRoadEncodeData,qRoadEncodeData} "$work"/{reader,replay,publisher,navi_publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
+trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration,uiDebug,selfdriveState,carrotMan,modelV2,radarState,carControl,longitudinalPlan,managerState,carrotNavi,carrotNaviMedia,livestreamRoadEncodeData,qRoadEncodeData,livestreamDriverEncodeData,pandaStates} "$work"/{reader,replay,publisher,navi_publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
 capnp_include=$(python3 -c 'import capnproto; print(capnproto.INCLUDE_DIR)')
 capnp_lib=$(python3 -c 'import capnproto; print(capnproto.LIB_DIR)')
 cereal="$root/openpilot/cereal"

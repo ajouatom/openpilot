@@ -32,10 +32,12 @@ Bytes read_part(std::istream &file) {
   return part;
 }
 
-// The road video as the encoder publishes it. The file repeats from its first,
+// A camera as its encoder publishes it. The file repeats from its first,
 // complete picture. Only complete pictures have a configuration.
 class Video {
 public:
+  explicit Video(const char *name, bool cabin = false) : name(name), cabin(cabin) {}
+
   bool open(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     for (;;) {
@@ -44,7 +46,6 @@ public:
       if (data.empty()) break;
       pictures.emplace_back(std::move(config), std::move(data));
     }
-    constexpr auto name = "livestreamRoadEncodeData";
     if (pictures.empty() || !cw::fresh_endpoint(name) ||
         msgq_new_queue(&queue, name, services.at(name).queue_size) != 0) return false;
     msgq_init_publisher(&queue);
@@ -54,7 +55,8 @@ public:
   bool send(uint32_t frame) {
     auto &[config, data] = pictures[count % pictures.size()];
     MessageBuilder message;
-    auto video = message.initEvent().initLivestreamRoadEncodeData();
+    auto event = message.initEvent();
+    auto video = cabin ? event.initLivestreamDriverEncodeData() : event.initLivestreamRoadEncodeData();
     auto index = video.initIdx();
     index.setFrameId(frame);
     index.setEncodeId(count++);
@@ -72,6 +74,8 @@ public:
   void close() { if (!pictures.empty()) msgq_close_queue(&queue); }
 
 private:
+  const char *name;
+  bool cabin;
   std::vector<std::pair<Bytes, Bytes>> pictures;
   msgq_queue_t queue{};
   uint32_t count = 0;
@@ -100,7 +104,11 @@ int main() {
   uint64_t stamp = 0;
   // The camera exposure that the readings belong to.
   uint32_t exposure = 42;
-  Video video;
+  Video video("livestreamRoadEncodeData");
+  Video cabin("livestreamDriverEncodeData", true);
+  // Opened with the driver camera, whose reader also watches the ignition.
+  constexpr auto panda_name = "pandaStates";
+  msgq_queue_t panda{};
   for (std::string command; std::getline(std::cin, command);) {
     if (command == "slots") {
       for (auto &q : queues) std::cout << q.num_readers->load() << ' ';
@@ -114,6 +122,30 @@ int main() {
     if (command.rfind("video ", 0) == 0) {
       if (!video.open(command.substr(6))) return 4;
       std::cout << "ready" << std::endl;
+      continue;
+    }
+    if (command.rfind("cabin ", 0) == 0) {
+      if (!cw::fresh_endpoint(panda_name) ||
+          msgq_new_queue(&panda, panda_name, services.at(panda_name).queue_size) != 0) return 1;
+      msgq_init_publisher(&panda);
+      if (!cabin.open(command.substr(6))) return 4;
+      std::cout << "ready" << std::endl;
+      continue;
+    }
+    if (command == "cabin-viewers") {
+      std::cout << cabin.readers() << ' ' << panda.num_readers->load() << std::endl;
+      continue;
+    }
+    // One picture of a parked car, or of one that is switched on.
+    if (command == "parked" || command == "ignition") {
+      MessageBuilder message;
+      auto state = message.initEvent().initPandaStates(1)[0];
+      state.setPandaType(cereal::PandaState::PandaType::TRES);
+      state.setIgnitionLine(command == "ignition");
+      auto bytes = message.toBytes();
+      msgq_msg_t out{bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+      if (msgq_msg_send(&out, &panda) != static_cast<int>(out.size) || !cabin.send(++exposure)) return 4;
+      std::cout << "sent" << std::endl;
       continue;
     }
     if (command == "viewers") {
@@ -242,4 +274,5 @@ int main() {
   for (auto &q : queues) msgq_close_queue(&q);
   msgq_close_queue(&manager);
   video.close();
+  cabin.close();
 }

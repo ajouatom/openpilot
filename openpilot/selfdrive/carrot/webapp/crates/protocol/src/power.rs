@@ -16,6 +16,10 @@ pub enum PowerAction {
     ResetCameraCalibration,
     DeleteVideos,
     DeleteLogs,
+    /// Factory reset. The device asks again on its own screen after the reboot.
+    Uninstall,
+    /// Restart the external computer's link, or give a failed USB GPU another chance.
+    RestartGpu,
 }
 
 #[derive(Deserialize)]

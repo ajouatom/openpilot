@@ -9,6 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { roadCopy } from '../apps/web/src/device/drive/road-copy.ts';
+import { labels } from '../apps/web/src/device/stock/labels.ts';
+import { stockTrial } from './stock-browser.mjs';
 
 const vehicle = fileURLToPath(new URL('../../integration-tests/road-vehicle.mjs', import.meta.url));
 const t = roadCopy.ko;
@@ -130,6 +132,71 @@ async function start(viewer) {
   await viewer.page.locator('.drive-road__start').click();
 }
 
+/** The driver camera on the device page. It must never keep the car from driving. */
+async function checkCabin() {
+  const texts = labels.ko;
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR' });
+  await context.addInitScript(() => {
+    const later = window.setTimeout;
+    // Three minutes pass quickly where the check asks for it.
+    window.setTimeout = (run, ms, ...rest) => later(run, ms === 180000 && window.hurry ? 1500 : ms, ...rest);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => errors.push(error.message));
+  const stock = stockTrial();
+  await page.route('**/api/v1/device/**', route => stock.respond(route, new URL(route.request().url()).pathname));
+  await page.route('**/api/v1/capabilities', async route => {
+    const data = await (await route.fetch()).json();
+    return route.fulfill({ json: { ...data, supported_features: [...data.supported_features, 'get_stock_settings'] } });
+  });
+  await page.goto('http://127.0.0.1:' + target + '/system/device');
+  const row = page.locator('[data-device-action="camera"] button.system-row');
+  const state = value => page.locator('[data-driver-camera="' + value + '"]').waitFor();
+  const requested = async value => {
+    const started = performance.now();
+    while (await car('read', 'IsDriverViewEnabled') !== value) {
+      assert.ok(performance.now() - started < 8000, 'driver view stays ' + value);
+      await delay(50);
+    }
+    return Math.round(performance.now() - started);
+  };
+  assert.notEqual(await car('read', 'IsDriverViewEnabled'), '1');
+  const started = performance.now();
+  await row.click();
+  await state('live');
+  results.cabin = Math.round(performance.now() - started);
+  await requested('1');
+  const video = page.locator('.driver-camera__video');
+  assert.equal(await video.evaluate(el => getComputedStyle(el).transform), 'matrix(-1, 0, 0, 1, 0, 0)', 'mirrored');
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({ path: process.env.CARROT_SCREENSHOTS + '/cabin.png' });
+  // The driving software still waits for the camera when the driver starts the car.
+  await car('ignition');
+  results['cabin ignition'] = await requested('0');
+  assert.ok(results['cabin ignition'] < 1500);
+  await state('onroad');
+  await page.getByText(texts.cameraOnroad, { exact: true }).waitFor();
+  await car('param', 'IsOnroad', '1');
+  await delay(1500);
+  await car('param', 'IsOnroad', '0');
+  await state('live');
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  results['cabin closed'] = await requested('0');
+  // A page that somebody forgot ends by itself.
+  await page.evaluate(() => { window.hurry = true; });
+  await row.click();
+  await state('live');
+  await state('idle');
+  await requested('0');
+  await page.evaluate(() => { window.hurry = false; });
+  await page.getByRole('button', { name: texts.cameraAgain, exact: true }).click();
+  await state('live');
+  // The phone is gone without a word.
+  await context.close();
+  await requested('0');
+}
+
 /** A failure of the link alone. Everything returns by itself and in time. */
 async function fail(name, down, ms, up, limit) {
   const viewer = await openViewer();
@@ -228,12 +295,14 @@ try {
   // The camera is released soon after the last viewer left.
   for (let i = 0; i < 80 && await car('demand'); i++) await delay(100);
   assert.equal(await car('demand'), 0);
+  await car('param', 'IsOnroad', '0');
+  await checkCabin();
   assert.deepEqual(errors, []);
   console.log('Road video passed. Milliseconds until a new picture was on screen:', JSON.stringify(results));
 } catch (error) {
   console.error('so far', JSON.stringify(results), errors);
   for (const page of browser?.contexts().flatMap(context => context.pages()) ?? []) {
-    console.error(await page.locator('.drive-stage').innerText().catch(() => 'closed'), await page.evaluate(() => window.seen.frames.at(-1)));
+    console.error(await page.locator('.drive-stage').innerText().catch(() => 'closed'), await page.evaluate(() => window.seen?.frames.at(-1)));
   }
   throw error;
 } finally {

@@ -4,7 +4,7 @@ import { Button, ProgressBar } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DisclosureRow } from '@/shared/ui/disclosure-row';
 import { downloadText } from '../download';
-import { CompileRestart } from '../power';
+import { GpuActions } from '../power';
 import type { Labels } from './labels';
 import { chosen, size } from './presentation';
 import { retryKey, type ModelSource } from './source';
@@ -174,8 +174,10 @@ export function GpuPanel(props: {
                 <p class="cw-supporting-text">{props.t.notReady}</p>
               </Show>
             </Show>
-            <CompileRestart locale={props.locale} features={props.features} subject={model()}
-              disabled={props.source.busy() || !status().seen || status().blocked || status().retry_pending} />
+            <GpuActions locale={props.locale} features={props.features} subject={model()}
+              disabled={action => props.source.busy() || (action === 'restart_gpu'
+                ? !status().seen && !props.data.jetlink || !!props.data.jetlink?.update
+                : !status().seen || status().blocked || status().retry_pending)} />
           </section>
         );
       }}</Show>

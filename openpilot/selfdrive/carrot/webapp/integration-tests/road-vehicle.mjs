@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +22,8 @@ let host;
 let port;
 let collector;
 let demand = 0;
+// The driver camera has a reader of its own, which also sees the ignition.
+const cabin = { width: 964, height: 604, pictures: streams[0].pictures, count: 0, demand: 0 };
 let frame = 1000;
 let damage = 0;
 let running = true;
@@ -38,7 +40,17 @@ function connectCollector() {
   });
 }
 
-function send(stream, small) {
+function connectCabin() {
+  const socket = cabin.socket = connect(join(dir, 'cabin.sock'));
+  socket.on('data', bytes => { cabin.demand = bytes.at(-1); });
+  socket.on('error', () => {});
+  socket.on('close', () => {
+    cabin.demand = 0;
+    setTimeout(() => { if (running) connectCabin(); }, 200);
+  });
+}
+
+function send(stream, small, socket = collector) {
   const { config, data } = stream.pictures[stream.count % stream.pictures.length];
   const head = Buffer.alloc(14);
   head[0] = small;
@@ -56,7 +68,7 @@ function send(stream, small) {
   const sizes = Buffer.alloc(8);
   sizes.writeUInt32BE(head.length + config.length, 0);
   sizes.writeUInt32BE(body.length, 4);
-  collector.write(Buffer.concat([sizes, head, config, body]));
+  socket.write(Buffer.concat([sizes, head, config, body]));
 }
 
 // Encoders run whether or not anybody reads. A reader joins in the middle.
@@ -70,11 +82,13 @@ function tick() {
     if (demand > small) send(stream, small);
     stream.count++;
   });
+  if (cabin.demand) send(cabin, 0, cabin.socket);
+  cabin.count++;
   setTimeout(tick, Math.max(0, begun + ++ticks * 50 - performance.now()));
 }
 
 async function startHost() {
-  for (const name of ['capture.sock', 'navi.sock', 'road.sock']) rmSync(join(dir, name), { force: true });
+  for (const name of ['capture.sock', 'navi.sock', 'road.sock', 'cabin.sock']) rmSync(join(dir, name), { force: true });
   host = spawn(join(dir, 'stream_host'), ['road', ...port ? [port] : []], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
   const [line] = await once(createInterface({ input: host.stdout }), 'line', { signal: AbortSignal.timeout(10000) });
   port = new URL(line).port;
@@ -91,6 +105,10 @@ async function stopHost() {
 const param = (name, value) => writeFileSync(join(dir, 'params/d', name), value);
 const commands = {
   param,
+  read(name) {
+    try { return readFileSync(join(dir, 'params/d', name), 'utf8'); } catch { return null; }
+  },
+  ignition() { cabin.socket.write(Buffer.alloc(8)); },
   frame: () => frame,
   demand: () => demand,
   camera(vision, small) { [streams[0].on, streams[1].on] = [vision, small]; },
@@ -111,6 +129,7 @@ try {
   copyFileSync(process.argv[2], join(dir, 'stream_host'));
   console.log(await startHost());
   connectCollector();
+  connectCabin();
   tick();
   for await (const line of createInterface({ input: process.stdin })) {
     const [name, ...args] = JSON.parse(line);
@@ -120,6 +139,7 @@ try {
 } finally {
   running = false;
   collector?.destroy();
+  cabin.socket?.destroy();
   await stopHost();
   rmSync(dir, { recursive: true, force: true });
 }

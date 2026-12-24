@@ -15,6 +15,13 @@ const ko = {
   update: '업데이트 확인과 설치', sshKeys: 'SSH 키 관리', noDocument: '이 기기의 인증 문서가 웹에 없습니다.',
   pitch: '피치', yaw: '요', uncalibrated: '보정 전', calibrated: '보정 완료', invalidCalibration: '보정 오류',
   recalibrating: '재보정 중',
+  dvPair: '기기 페어링', dvCamera: '운전자 카메라 미리보기',
+  cameraNote: '시동이 꺼져 있을 때만 볼 수 있습니다. 미리보기 중에 시동을 켜면 바로 끝나고, 3분이 지나도 끝납니다.',
+  cameraOnroad: '시동이 켜져 있어 볼 수 없습니다.', cameraEnded: '미리보기를 마쳤습니다.', cameraAgain: '다시 보기',
+  pairLoading: '페어링 코드를 만드는 중입니다.', pairDisabled: '이 기기는 comma connect를 쓰지 않도록 설정되어 있어 페어링할 수 없습니다.',
+  pairPaired: '이미 페어링된 기기입니다.', pairUnregistered: '기기가 아직 comma에 등록되지 않았습니다. 인터넷에 연결한 뒤 다시 시도하세요.',
+  pairError: '페어링 코드를 만들지 못했습니다.', pairScan: '스마트폰에서 connect.comma.ai의 기기 추가를 누르고 이 QR 코드를 스캔하세요.',
+  pairOpen: '링크 열기', pairNote: '1시간 동안 쓸 수 있습니다. 이 코드를 가진 사람은 기기를 자기 계정에 등록할 수 있으니 공유하지 마세요.',
 };
 export type Labels = typeof ko;
 const en: Labels = {
@@ -31,6 +38,13 @@ const en: Labels = {
   update: 'Check for and install updates', sshKeys: 'Manage SSH keys', noDocument: 'No certification document is available for this device.',
   pitch: 'Pitch', yaw: 'Yaw', uncalibrated: 'Uncalibrated', calibrated: 'Calibrated', invalidCalibration: 'Invalid calibration',
   recalibrating: 'Recalibrating',
+  dvPair: 'Pair device', dvCamera: 'Driver camera preview',
+  cameraNote: 'Available only while the car is off. The preview ends as soon as you start the car, or after 3 minutes.',
+  cameraOnroad: 'Not available while the car is on.', cameraEnded: 'The preview has ended.', cameraAgain: 'Watch again',
+  pairLoading: 'Creating a pairing code…', pairDisabled: 'comma connect is turned off on this device, so it cannot be paired.',
+  pairPaired: 'This device is already paired.', pairUnregistered: 'This device is not registered with comma yet. Connect it to the internet and try again.',
+  pairError: 'Could not create a pairing code.', pairScan: 'On your phone, open connect.comma.ai, choose to add a device, and scan this QR code.',
+  pairOpen: 'Open link', pairNote: 'Valid for one hour. Anyone with this code can add the device to their own account, so do not share it.',
 };
 const zh: Labels = {
   ...copy['zh-Hans'], ...stockZh, apply: '应用', unavailable: '暂无数据',
@@ -46,5 +60,12 @@ const zh: Labels = {
   update: '检查并安装更新', sshKeys: '管理 SSH 密钥', noDocument: '此设备没有可显示的认证文件。',
   pitch: '俯仰角', yaw: '偏航角', uncalibrated: '未校准', calibrated: '已校准', invalidCalibration: '校准无效',
   recalibrating: '正在重新校准',
+  dvPair: '配对设备', dvCamera: '驾驶员摄像头预览',
+  cameraNote: '仅在车辆熄火时可用。预览期间启动车辆会立即结束，超过 3 分钟也会结束。',
+  cameraOnroad: '车辆启动时无法查看。', cameraEnded: '预览已结束。', cameraAgain: '再次查看',
+  pairLoading: '正在生成配对码…', pairDisabled: '此设备已关闭 comma connect，无法配对。',
+  pairPaired: '此设备已配对。', pairUnregistered: '此设备尚未在 comma 注册。请连接互联网后重试。',
+  pairError: '无法生成配对码。', pairScan: '在手机上打开 connect.comma.ai，选择添加设备，然后扫描此二维码。',
+  pairOpen: '打开链接', pairNote: '一小时内有效。持有此码的人可以将设备添加到自己的账户，请勿分享。',
 };
 export const labels = { ko, en, 'zh-Hans': zh };

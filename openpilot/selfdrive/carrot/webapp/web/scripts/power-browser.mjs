@@ -86,11 +86,12 @@ export async function checkPower(page, base, checkAccessibility) {
     assert.deepEqual((await page.locator('[data-power-action]').evaluateAll(rows =>
       rows.map(row => row.dataset.powerAction))).sort(), [
       'delete_logs', 'delete_videos', 'reboot', 'rebuild_all', 'reset_camera_calibration', 'reset_settings', 'shutdown',
+      'uninstall',
     ]);
     assert.deepEqual(calls, [], 'opening the page must not preview or apply an action');
     await inspect('actions');
 
-    const { actions, irreversible } = labels[await page.locator('html').getAttribute('lang')];
+    const { actions, irreversible, noGpu } = labels[await page.locator('html').getAttribute('lang')];
     async function reset(action, count, warning) {
       await open(action, count);
       const [title, , description] = actions[action];
@@ -103,6 +104,7 @@ export async function checkPower(page, base, checkAccessibility) {
       assert.deepEqual(calls, [], 'Back must not execute a reset');
     }
     await reset('reset_camera_calibration', 2, irreversible);
+    await reset('uninstall', 1, irreversible);
     enabled.push('get_stock_settings');
     await page.route(device, stockStatus);
     await page.goto(base + '/system/device');
@@ -111,6 +113,13 @@ export async function checkPower(page, base, checkAccessibility) {
       rows.map(row => row.dataset.powerAction)), ['reboot', 'reset_calibration', 'shutdown']);
     assert.equal(await button('reset_camera_calibration').count(), 0);
     await reset('reset_calibration', 7);
+    await page.goto(base + '/system/device?group=software');
+    await open('uninstall', 1);
+    await dialog.getByText(actions.uninstall[2], { exact: true }).waitFor();
+    await inspect('uninstall-row');
+    await page.goBack();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(calls, [], 'Back must not remove anything');
     await page.goto(home);
 
     await open('delete_videos', 37, 2);
@@ -161,6 +170,16 @@ export async function checkPower(page, base, checkAccessibility) {
     await confirm.click();
     await result('requested');
     await inspect('gpu');
+    await open('restart_gpu', 0);
+    await dialog.getByText(noGpu, { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await open('restart_gpu', 1);
+    await dialog.getByText(actions.restart_gpu[2], { exact: true }).waitFor();
+    await inspect('gpu-restart');
+    receipt = { json: { action: 'restart_gpu', count: 1, skipped: 0, applied: 1, requested: true } };
+    await confirm.click();
+    await result('requested');
     await page.goto(home); // Stop model polling before removing the local handlers.
     assert.deepEqual(calls, [], 'no automatic replay');
   } finally {

@@ -41,6 +41,8 @@ pub enum RoadVideoStatus {
     Disabled,
     /// The ignition is off. The video starts by itself with the next drive.
     Offroad,
+    /// The driver camera only: the car is on, so the driving software needs it.
+    Onroad,
     Starting,
     /// The vehicle is on, but no camera picture has arrived for a while.
     NoCamera,

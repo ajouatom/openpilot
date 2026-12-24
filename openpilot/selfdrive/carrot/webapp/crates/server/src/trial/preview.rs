@@ -9,8 +9,8 @@ use carrot_platform::{
 use carrot_web::{
     http::{
         Access, Bluetooth, Dashcam, Diagnostics, DriveRelay, Heartbeat, HostSources, Maintenance,
-        NetworkSource, Obd, PopularConfig, Power, ReportTarget, Research, SettingsRoot, Terminal,
-        UploadConfig, VisionRelay, router_with_maintenance,
+        NetworkSource, Obd, Pairing, PopularConfig, Power, ReportTarget, Research, SettingsRoot,
+        Terminal, UploadConfig, VisionRelay, router_with_maintenance,
     },
     jobs::JobStore,
     system::SystemSource,
@@ -182,9 +182,12 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         // These reach fixed system paths, the system bus or an outside address.
         // A rehearsal must never find them on the machine that runs it.
         sources.network = Some(NetworkSource::wlan0());
+        sources.power = sources.power.map(Power::with_services);
         // The launcher's own interpreter, which has the controller's packages.
         sources.bluetooth = Some(Bluetooth::device("python3".into(), repository.clone()));
         sources.research = Some(Research::new("python3".into(), repository.clone()));
+        let connect = env::var_os("COMMA_CONNECT_ENABLED").is_some_and(|value| value == "1");
+        sources.pairing = Some(Pairing::new("python3".into(), repository.clone(), connect));
         // Stopping Maintenance ends its session.
         sources.terminal = Some(Terminal::login_shell(repository.clone(), addr));
         sources.diagnostics = Some(Diagnostics::device(repository, media));
@@ -204,6 +207,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     let telemetry = live.as_ref().map(|live| {
         sources.navi = Some(live.navi.clone());
         sources.road = live.road.clone();
+        sources.cabin = Some(live.cabin.clone());
         sources.drive = live.road.is_none().then(DriveRelay::local);
         sources.reports = report().filter(|_| on_device);
         live.telemetry.clone()

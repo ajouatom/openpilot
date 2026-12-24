@@ -1,6 +1,6 @@
 //! One encoded road picture between the collector and the HTTP process.
 use crate::decode::read_bounded_frame;
-use crate::log_capnp::event;
+use crate::log_capnp::{event, panda_state::PandaType};
 use crate::{DecodeError, MAX_FRAME_BYTES};
 
 // The video encoder's own flag for a picture that needs no earlier one.
@@ -60,6 +60,7 @@ pub fn read_road<T>(
     let event = message.get_root::<event::Reader<'_>>()?;
     let (small, video) = match event.which().map_err(|_| DecodeError::WrongService)? {
         event::LivestreamRoadEncodeData(video) => (false, video?),
+        event::LivestreamDriverEncodeData(video) => (false, video?),
         event::QRoadEncodeData(video) => (true, video?),
         _ => return Err(DecodeError::WrongService),
     };
@@ -82,9 +83,45 @@ pub fn read_road<T>(
     Ok(receive(header, config, data))
 }
 
+/// Whether the car is on. The driving software waits while the driver camera is
+/// shown, so its own state cannot tell.
+pub fn read_ignition(bytes: &[u8]) -> Result<bool, DecodeError> {
+    let message = read_bounded_frame(bytes, MAX_FRAME_BYTES)?;
+    let event = message.get_root::<event::Reader<'_>>()?;
+    let Ok(event::PandaStates(pandas)) = event.which() else {
+        return Err(DecodeError::WrongService);
+    };
+    Ok(pandas?.iter().any(|panda| {
+        !matches!(panda.get_panda_type(), Ok(PandaType::Unknown))
+            && (panda.get_ignition_line() || panda.get_ignition_can())
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignition_comes_from_a_known_panda_on_either_line() {
+        for (kind, line, can, expected) in [
+            (PandaType::Tres, false, false, false),
+            (PandaType::Tres, true, false, true),
+            (PandaType::Dos, false, true, true),
+            (PandaType::Unknown, true, true, false),
+        ] {
+            let mut message = capnp::message::Builder::new_default();
+            let mut panda = message
+                .init_root::<event::Builder<'_>>()
+                .init_panda_states(1)
+                .get(0);
+            panda.set_panda_type(kind);
+            panda.set_ignition_line(line);
+            panda.set_ignition_can(can);
+            let bytes = capnp::serialize::write_message_to_words(&message);
+            assert_eq!(read_ignition(&bytes).unwrap(), expected);
+        }
+        assert!(read_ignition(&picture(false, KEY, b"sps", b"slice")).is_err());
+    }
 
     fn picture(small: bool, flags: u32, config: &[u8], data: &[u8]) -> Vec<u8> {
         let mut message = capnp::message::Builder::new_default();

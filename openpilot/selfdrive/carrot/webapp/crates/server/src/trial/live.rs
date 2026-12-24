@@ -44,7 +44,8 @@ const TRANSPORT: &str = "vision-transport";
 const CAPTURE: &str = "capture.sock";
 const NAVI: &str = "navi.sock";
 const ROAD: &str = "road.sock";
-const SOCKETS: [&str; 3] = [CAPTURE, NAVI, ROAD];
+const CABIN: &str = "cabin.sock";
+const SOCKETS: [&str; 4] = [CAPTURE, NAVI, ROAD, CABIN];
 const READY: Duration = Duration::from_secs(5);
 /// Closing stdin releases the slots. A kill leaks one per queue, so it is the
 /// last resort and the restarts of one web process are counted.
@@ -75,13 +76,13 @@ pub(super) fn webrtc(root: &Path) -> bool {
     chosen(root, TRANSPORT, "webrtc")
 }
 
-/// Carrot Vision's own encoder. It is built with the checkout, and the collector
+/// An encoder of the web itself. It is built with the checkout, and the collector
 /// binds it to this process.
-fn encoder(collector: &Path, repository: &Path) -> Command {
+fn encoder(collector: &Path, repository: &Path, mode: &str, name: &str) -> Command {
     let mut command = Command::new(collector);
     command
-        .args(["--encoder", "./encoderd", "--carrot-vision-road"])
-        .env("MANAGER_DAEMON", "carrot_vision_encoderd")
+        .args(["--encoder", "./encoderd", mode])
+        .env("MANAGER_DAEMON", name)
         .current_dir(repository.join("openpilot/system/loggerd"));
     command
 }
@@ -91,6 +92,8 @@ pub(super) struct Live {
     pub telemetry: Telemetry,
     pub navi: NaviHub,
     pub road: Option<RoadHub>,
+    /// The driver camera, only while the car is off.
+    pub cabin: RoadHub,
     receive: Task,
     serve: Vec<(&'static str, Task)>,
     collectors: Collectors,
@@ -149,16 +152,32 @@ impl Live {
             let (road, run) = RoadHub::supervised(
                 UnixListener::bind(dir.join(ROAD))?,
                 params()?,
-                repository.map(|repository| encoder(&program, repository)),
+                repository.map(|repository| {
+                    encoder(
+                        &program,
+                        repository,
+                        "--carrot-vision-road",
+                        "carrot_vision_encoderd",
+                    )
+                }),
                 stop.subscribe(),
             );
             serve.push(("road video", Box::pin(run)));
             Some(road)
         };
+        let (cabin, run) = RoadHub::cabin(
+            UnixListener::bind(dir.join(CABIN))?,
+            params()?,
+            repository
+                .map(|repository| encoder(&program, repository, "--stream", "stream_encoderd")),
+            stop.subscribe(),
+        );
+        serve.push(("driver camera", Box::pin(run)));
         Ok(Self {
             telemetry,
             navi,
             road,
+            cabin,
             receive: Box::pin(receive),
             serve,
             collectors: Collectors {
@@ -182,9 +201,16 @@ impl Live {
             purposes.push(("road video", &["--road"]));
         }
         for (name, modes) in purposes {
-            let command = self.collectors.command(modes);
-            tasks.spawn(keep(name, command, self.stop.subscribe()));
+            let mut command = self.collectors.command(modes);
+            let stop = self.stop.subscribe();
+            tasks.spawn(async move { keep(name, &mut command, stop).await });
         }
+        tasks.spawn(on_demand(
+            "driver camera",
+            self.collectors.command(&["--cabin"]),
+            self.cabin.wanted(),
+            self.stop.subscribe(),
+        ));
         // Each accepts a new collector after a restart, and undoes its Params request.
         for (name, serve) in self.serve {
             tasks.spawn(async move {
@@ -238,7 +264,40 @@ impl Collectors {
     }
 }
 
-async fn keep(name: &str, mut command: Command, mut stop: watch::Receiver<bool>) {
+/// Runs the collector only while its pictures are wanted.
+async fn on_demand(
+    name: &str,
+    mut command: Command,
+    mut wanted: watch::Receiver<bool>,
+    mut stop: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            _ = stop.wait_for(|stop| *stop) => return,
+            asked = wanted.wait_for(|wanted| *wanted) => if asked.is_err() { return },
+        }
+        let (idle, signal) = watch::channel(false);
+        let run = keep(name, &mut command, signal);
+        tokio::pin!(run);
+        let unwanted = async {
+            tokio::select! {
+                _ = stop.wait_for(|stop| *stop) => (),
+                _ = wanted.wait_for(|wanted| !*wanted) => (),
+            }
+        };
+        tokio::pin!(unwanted);
+        tokio::select! {
+            // It gave up. The next viewer may try again.
+            () = &mut run => unwanted.await,
+            () = &mut unwanted => {
+                idle.send_replace(true);
+                run.await;
+            }
+        }
+    }
+}
+
+async fn keep(name: &str, command: &mut Command, mut stop: watch::Receiver<bool>) {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -248,7 +307,7 @@ async fn keep(name: &str, mut command: Command, mut stop: watch::Receiver<bool>)
     let mut left = RESTARTS;
     loop {
         let started = Instant::now();
-        match attempt(&mut command, &mut stop).await {
+        match attempt(command, &mut stop).await {
             Ok(None) => return,
             Ok(Some(status)) => {
                 eprintln!("{name} collector exited: {status}");
@@ -365,7 +424,7 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]).current_dir(&root);
         let (stop, signal) = watch::channel(false);
-        let task = tokio::spawn(async move { keep("test", command, signal).await });
+        let task = tokio::spawn(async move { keep("test", &mut command, signal).await });
         let log = root.join("log");
         let lines = || fs::read_to_string(&log).unwrap_or_default();
         for _ in 0..100 {
@@ -388,7 +447,44 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_missing_program_is_retried_only_a_bounded_number_of_times() {
         let (_stop, signal) = watch::channel(false);
-        let command = Command::new("/nonexistent/carrot-collector");
-        keep("test", command, signal).await;
+        let mut command = Command::new("/nonexistent/carrot-collector");
+        keep("test", &mut command, signal).await;
+    }
+
+    #[tokio::test]
+    async fn the_cabin_collector_runs_only_while_it_is_wanted() {
+        let root = fixture();
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "echo start >> log; echo ready; cat; echo end >> log"])
+            .current_dir(&root);
+        let (stop, signal) = watch::channel(false);
+        let (wanted, demand) = watch::channel(false);
+        let task = tokio::spawn(on_demand("test", command, demand, signal));
+        let log = root.join("log");
+        let reaches = async |expected: &str| {
+            for _ in 0..100 {
+                if fs::read_to_string(&log).unwrap_or_default() == expected {
+                    return true;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+            false
+        };
+        sleep(Duration::from_millis(100)).await;
+        assert!(!log.exists());
+        wanted.send_replace(true);
+        assert!(reaches("start\n").await);
+        wanted.send_replace(false);
+        assert!(reaches("start\nend\n").await);
+        wanted.send_replace(true);
+        assert!(reaches("start\nend\nstart\n").await);
+        stop.send_replace(true);
+        timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(reaches("start\nend\nstart\nend\n").await);
+        fs::remove_dir_all(root).unwrap();
     }
 }

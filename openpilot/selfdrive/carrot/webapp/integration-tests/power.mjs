@@ -105,6 +105,27 @@ async function checkCompile(root, param, api) {
   unlinkSync(reboot);
 }
 
+async function checkGpu(root, param, api) {
+  const action = 'restart_gpu';
+  const cycle = param('OnroadCycleRequested');
+  const failed = param('UsbGpuStartupFailed');
+  writeFileSync(join(root, 'power/gpu-present'), '1');
+  writeFileSync(param('UsbGpuPresent'), '1');
+  // Without the ignition nothing runs on a USB GPU.
+  await plan(api, action, 0);
+  writeFileSync(param('IsOnroad'), '1');
+  writeFileSync(failed, '1');
+  await commit(api, await plan(api, action, 2), true);
+  assert.equal(read(cycle), '1');
+  assert.ok(!existsSync(failed));
+  assert.equal(read(param('DoReboot')), '0');
+  unlinkSync(cycle);
+  writeFileSync(param('IsEngaged'), '1');
+  await conflict(api, preview, { action });
+  writeFileSync(param('IsEngaged'), '0');
+  writeFileSync(param('IsOnroad'), '0');
+}
+
 async function checkCalibration(root, param, api) {
   const action = 'reset_camera_calibration';
   const reboot = param('DoReboot');
@@ -173,7 +194,7 @@ async function checkRequests(root, param, api) {
   assert.ok(!existsSync(reboot) && !existsSync(shutdown));
 
   // Only this fixture stands in for manager and clears consumed requests.
-  for (const [name, flag] of [['reboot', reboot], ['shutdown', shutdown]]) {
+  for (const [name, flag] of [['reboot', reboot], ['shutdown', shutdown], ['uninstall', param('DoUninstall')]]) {
     const request = await plan(api, name, 1);
     await commit(api, request, true);
     assert.equal(read(flag), '1');
@@ -181,6 +202,7 @@ async function checkRequests(root, param, api) {
     await conflict(api, apply, { action: name, ticket: request.ticket });
     assert.equal(read(flag), '0');
   }
+  await checkGpu(root, param, api);
   await checkCalibration(root, param, api);
 
   const marker = join(root, 'data/rebuild_all.request');
