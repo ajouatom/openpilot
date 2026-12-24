@@ -283,6 +283,11 @@ impl Drop for Renderer {
     }
 }
 
+/// 쌓인 GL 오류를 버린다. 녹화처럼 없어도 되는 일이 남긴 오류가 화면의 오류로 보이지 않게 한다.
+pub fn forget_errors(gl: &glow::Context) {
+    let _ = check(gl);
+}
+
 /// 쌓인 GL 오류를 모두 꺼내고, 있었으면 첫 번째를 알린다.
 fn check(gl: &glow::Context) -> Result<(), GlesError> {
     // SAFETY: 이 컨텍스트가 묶인 스레드이다.

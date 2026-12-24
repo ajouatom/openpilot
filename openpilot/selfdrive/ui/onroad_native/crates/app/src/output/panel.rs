@@ -142,6 +142,7 @@ impl Panel {
             eprintln!("carrot_onroad: 녹화를 마칩니다. {capture}");
             drop(capture);
             self.screen.forget_shown_texture();
+            gles::forget_errors(self.screen.gl());
         }
         self.capture = socket.map(|socket| Capture::new(socket, self.turn(), self.correction));
     }

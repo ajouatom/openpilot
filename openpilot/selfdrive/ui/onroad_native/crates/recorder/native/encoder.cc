@@ -63,8 +63,12 @@ struct IonBuffer {
     fd = shared.fd;
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (data == MAP_FAILED) perror("screen recorder: mmap");
-    return data != MAP_FAILED;
+    if (data == MAP_FAILED) {
+      perror("screen recorder: mmap");
+      return false;
+    }
+    memset(data, 0, size);
+    return true;
   }
 
   bool sync(unsigned int command) {

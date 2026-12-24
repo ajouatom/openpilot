@@ -67,15 +67,15 @@ pub fn stream(folder: &Path, frames: usize) -> Vec<Vec<u8>> {
 
 /// 파일을 끝까지 풀어 보고, 장마다의 시각(초)과 머문 시간을 준다.
 pub fn times(path: &Path) -> Vec<[f64; 2]> {
+    describe(path);
     let path = path.to_str().unwrap();
-    output("ffmpeg", &["-v", "error", "-xerror", "-i", path, "-f", "null", "-"]);
     let entries = ["-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path];
     let found = output("ffprobe", &[&["-v", "error"][..], &entries].concat());
     let number = |text: &str| text.parse::<f64>().unwrap();
     found.lines().map(|line| line.split_once(',').unwrap()).map(|(a, b)| [number(a), number(b)]).collect()
 }
 
-/// 푼 그림의 수와 파일이 말하는 것들.
+/// 끝까지 풀어 본 그림의 수와 파일이 말하는 것들.
 pub fn describe(path: &Path) -> String {
     let what = "stream=codec_name,profile,width,height,color_space,color_range,nb_read_frames";
     let path = path.to_str().unwrap();
