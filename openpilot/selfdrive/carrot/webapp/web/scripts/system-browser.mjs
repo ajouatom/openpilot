@@ -158,6 +158,15 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   await bar.getByText(software.commit.slice(0, 9) + ' (2026-01-01)', { exact: true }).waitFor();
   await bar.getByText(software.model).waitFor();
   await bar.getByText(t.uptime(2, 3)).waitFor();
+  // The date leaves no gap beside the shorter values. Narrower screens list them.
+  const viewport = page.viewportSize();
+  for (const size of width === 320 ? [360, 390, 430, 560] : [width]) {
+    await page.setViewportSize({ ...viewport, width: size });
+    const heights = await bar.locator('.system-status-value').evaluateAll(items => items.map(item => item.offsetHeight));
+    assert.equal(new Set(heights).size, 1, 'status values at ' + size + 'px: ' + heights);
+    if (size === 390) await checkLayout('system-phone');
+  }
+  await page.setViewportSize(viewport);
   const bootTime = await localBootTime(page, trial.snapshot);
   assert.equal(await bar.getByText(bootTime).count(), 0);
   assert.equal(trial.reads - earlier, width === 320 ? 2 : 1);

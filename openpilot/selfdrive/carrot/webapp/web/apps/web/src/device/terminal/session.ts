@@ -2,6 +2,8 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { TerminalKey } from '@/widgets/terminal/presentation';
 import { openTerminal } from './socket';
+import { touchScroll } from './touch-scroll';
+import { acceptText, writesText } from './typing';
 import '@xterm/xterm/css/xterm.css';
 
 export type SessionState = 'connecting' | 'connected' | 'detached' | 'disconnected' | 'ending' | 'exited';
@@ -103,19 +105,9 @@ export function mountSession(host: HTMLElement, hint: string, options: {
     input.enterKeyHint = 'send';
     input.autocomplete = 'off';
     input.addEventListener('focus', resize);
-    // With screen reader mode on, xterm handles key and composition events
-    // but leaves direct insertText events (e.g. a soft keyboard) to the host.
-    let typing = false;
-    input.addEventListener('keydown', () => { typing = true; });
-    input.addEventListener('keyup', () => { typing = false; });
-    input.addEventListener('blur', () => { typing = false; });
-    input.addEventListener('input', event => {
-      if (!typing && event instanceof InputEvent && !event.isComposing && event.inputType === 'insertText' && event.data) {
-        current.input(event.data);
-      }
-    });
+    acceptText(current, current.element!);
     current.attachCustomKeyEventHandler(event => {
-      if (event.isComposing || event.keyCode === 229) return true;
+      if (writesText(event)) return false;
       if (event.key === 'Tab' && event.shiftKey) return false;
       if (event.type === 'keydown' && event.key === 'F6') {
         event.preventDefault();
@@ -178,7 +170,17 @@ export function mountSession(host: HTMLElement, hint: string, options: {
     socket?.end();
   }
 
+  function scroll(lines: number) {
+    if (terminal.buffer.active.type === 'normal') return terminal.scrollLines(lines);
+    // A full-screen program keeps its own position. Let xterm tell it, as for a wheel.
+    const target = host.querySelector('.xterm-screen');
+    for (let i = Math.abs(lines); i > 0; i--) target?.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: Math.sign(lines), deltaMode: WheelEvent.DOM_DELTA_LINE, bubbles: true, cancelable: true,
+    }));
+  }
+
   connect();
+  const releaseTouch = touchScroll(screen, () => (host.querySelector('.xterm-screen')?.clientHeight ?? 0) / terminal.rows, scroll);
   const size = new ResizeObserver(resize);
   size.observe(screen, { box: 'border-box' });
   const syncTheme = () => { terminal.options.theme = theme(style); };
@@ -196,6 +198,7 @@ export function mountSession(host: HTMLElement, hint: string, options: {
       contrast.removeEventListener('change', syncTheme);
       appearance.disconnect();
       size.disconnect();
+      releaseTouch();
       socket?.dispose();
       socket = undefined;
       terminal.dispose();

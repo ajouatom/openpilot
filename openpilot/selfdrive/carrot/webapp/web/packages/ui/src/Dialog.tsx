@@ -1,4 +1,4 @@
-import { Show, createEffect, createUniqueId } from 'solid-js';
+import { Show, createEffect, createMemo, createUniqueId } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { IconButton } from './IconButton';
 import { IconClose } from './icons';
@@ -30,9 +30,12 @@ export interface DialogProps {
 export function Dialog(props: DialogProps) {
   let ref: HTMLDialogElement | undefined;
   const titleId = createUniqueId();
+  // A host may work `open` out from a value that changes while the dialog stays open, such as
+  // the text of a search. Closing and opening again would end the word that is being typed.
+  const open = createMemo(() => props.open);
 
   createEffect(
-    () => props.open,
+    open,
     (open) => {
       const el = ref;
       if (!el) return;

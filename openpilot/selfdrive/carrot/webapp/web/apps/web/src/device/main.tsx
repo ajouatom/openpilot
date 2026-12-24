@@ -34,6 +34,7 @@ import { supportsFeature } from '@carrot/protocol';
 import { IconRecord } from '@carrot/ui';
 import { LoadingRows } from '@/shared/ui/loading';
 import { createSettingsSource, SettingsStart, SettingsView, settingsTitle } from './settings';
+import { listOf } from './settings/queries';
 import { MenuList } from './MenuList';
 import { MenuSearch } from './search';
 import { StockView } from './stock/StockView';
@@ -73,6 +74,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     else nav.navigate(href);
   }
   const [settingsRestore, setSettingsRestore] = createSignal<Restoration>();
+  const [foundSetting, setFoundSetting] = createSignal<string>();
   const [headerStatus, setHeaderStatus] = createSignal<string>();
   const [diagnosticsRestored, setDiagnosticsRestored] = createSignal(false);
   let focusLayout: ResizeObserver | undefined;
@@ -253,7 +255,10 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       event.preventDefault();
       const search = query() !== undefined;
       setQuery(undefined);
-      const href = link.pathname + link.search;
+      // A setting found by search shows in its list, where it can be changed right away.
+      const setting = link.dataset.reveal ? link.pathname + link.search : undefined;
+      const href = setting ? listOf(setting) : link.pathname + link.search;
+      setFoundSetting(setting);
       if (back) nav.back(href);
       else nav.navigate(href, false, search);
     }
@@ -335,6 +340,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               }</Show>
             }>{data => <SettingsView snapshot={data()} href={route().href} locale={locale()} save={settings.save} saveUnit={settings.saveUnit}
               features={settings.capabilities()} tools={settings.tools} catalog={settings.catalog} profiles={settings.profiles} navigate={nav.navigate}
+              found={foundSetting()} onFound={() => setFoundSetting(undefined)}
               restore={settingsRestore()} closePanel={nav.closePanel} />}</Show>
           </Show>
           <Show keyed when={dashcam()}>{features =>

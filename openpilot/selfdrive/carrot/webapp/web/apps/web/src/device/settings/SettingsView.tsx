@@ -15,7 +15,7 @@ import { ProfilesDialog } from './ProfilesDialog';
 import { profileLabels, profileName } from './profileLabels';
 import type { ProfileTools } from './profiles';
 import { createProfileEdits, ProfileView } from './ProfileView';
-import { catalogLinks, descriptionLines, itemTitle, listOf, profileHref, profileOf, settingsPage, visibleSettingsCount } from './queries';
+import { catalogLinks, descriptionLines, itemTitle, listOf, profileHref, profileOf, settingOf, settingsPage, visibleSettingsCount } from './queries';
 import { SettingDialog } from './SettingDialog';
 import { SettingRows } from './SettingRows';
 import { createCompactLayout, SettingsLayout } from './SettingsLayout';
@@ -27,6 +27,8 @@ type Panel = 'profiles' | 'audit';
 export function SettingsView(props: {
   snapshot: SettingsSnapshot; href: string; locale: Locale; save: SaveSetting; saveUnit: SaveUnit;
   catalog: (signal: AbortSignal) => Promise<SettingsSnapshot>; restore?: Restoration;
+  /** A setting found by search, by its address. Show it in its list. */
+  found?: string; onFound: () => void;
   features?: Capabilities; profiles: ProfileTools; tools: SettingsTools;
   navigate: (href: string, replace?: boolean) => void; closePanel: () => void;
 }) {
@@ -52,7 +54,7 @@ export function SettingsView(props: {
   });
 
   const profileId = createMemo(() => profileOf(props.href));
-  const item = createMemo(() => new URLSearchParams(props.href.split('?')[1]).get('item') ?? undefined);
+  const item = createMemo(() => settingOf(props.href));
   const list = createMemo(() => link(props.href) ? '/settings' : listOf(props.href));
   createEffect(list, () => { edits.clear(); });
   const open = (name: string) => {
@@ -98,6 +100,19 @@ export function SettingsView(props: {
   // Keep the departing group visible during a mobile slide back to the index.
   const page = createMemo<ReturnType<typeof settingsPage>>(previous =>
     compact() && !route().back && previous?.group ? previous : route());
+  const found = createMemo(() => props.found && listOf(props.found) === props.href ? settingOf(props.found) : undefined);
+  createEffect(() => {
+    const name = found();
+    if (!name) return;
+    const listed = listPage().sections.some(section => section.rows.some(row =>
+      row.name === name || row.children?.some(child => child.name === name)));
+    return listed ? undefined : props.found;
+  }, href => {
+    // Some settings have no row anywhere. Their window is the only place to change them.
+    if (!href) return;
+    props.onFound();
+    props.navigate(href, true);
+  });
   const count = createMemo(() => visibleSettingsCount(props.snapshot));
   const counted = (n: number) => t().settingCount.replace('{count}', String(n));
   const profileLabel = () => {
@@ -111,6 +126,7 @@ export function SettingsView(props: {
     <>
       <SettingsLayout snapshot={props.snapshot} locale={props.locale} href={list()} compact={compact()}
         group={profileId() ? undefined : listPage().group} restore={props.restore} opened={item() && !target()?.unavailable ? item() : undefined}
+        found={found()} onFound={props.onFound}
         title={profileId() ? profile.name || t().profile : page().title} open={!!profileId() || !!route().back}
         select={href => props.navigate(href)} header={
           <>

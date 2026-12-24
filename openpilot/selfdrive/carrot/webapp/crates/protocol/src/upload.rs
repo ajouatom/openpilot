@@ -109,6 +109,9 @@ pub struct UploadDetails {
     pub completed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notified: Option<bool>,
+    /// The result as people paste it into the support channel, once the transfer ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_text: Option<String>,
     pub failed: Vec<String>,
     pub retryable: bool,
     #[serde(default)]

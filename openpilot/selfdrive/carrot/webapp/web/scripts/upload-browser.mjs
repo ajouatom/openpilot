@@ -19,6 +19,7 @@ export async function checkUploads(page, api, card, check, route) {
   const previews = [], writes = [], keys = new Set();
   const transfers = [];
   let finish = false, canceled = false;
+  const share_text = '# Carrot Dashcam Upload\n### Result\n- ' + segment(0) + ' OK\n- ' + segment(2) + ' FAILED';
   const respond = request => {
     const req = request.request();
     const path = req.url().slice((target + '/api/v1/').length);
@@ -28,10 +29,10 @@ export async function checkUploads(page, api, card, check, route) {
       const details = {
         'logs/upload/71': finish
           ? { job: job('71', 'partial_failure', 2, 1, 1), bytes: 4096, total_bytes: 8192,
-            failed: [segment(2)], retryable: true, completed: false }
+            failed: [segment(2)], retryable: true, completed: false, notified: true, share_text }
           : { job: job('71', 'running', 2, 1), bytes: 4096, bytes_per_second: 2048, total_bytes: 8192 },
         'logs/upload/72': { job: job('72', 'succeeded', 1, 1), bytes: 4096, total_bytes: 4096,
-          completed: true, notified: false },
+          completed: true, notified: false, share_text },
         'logs/upload/73': { job: job('73', canceled ? 'canceled' : 'running', 5), bytes: 0, total_bytes: 10240 },
       }[path];
       assert.ok(details, path);
@@ -76,11 +77,16 @@ export async function checkUploads(page, api, card, check, route) {
   const send = dialog.locator('.cw-dialog__foot .cw-btn--primary');
   const summary = dialog.locator('.log-send__summary');
   const history = page.locator('dialog.log-jobs');
-  const toast = page.locator('.cw-toast[data-open=true]');
+  const single = page.locator('dialog.log-upload-details');
   const status = (id, state) => history.locator(`.log-job[data-upload-id="${id}"][data-status="${state}"]`);
   const command = async name => {
     await page.locator('.logs-tools .cw-action-menu__trigger').click();
     await page.getByRole('menuitem', { name }).click();
+  };
+  // The new transfer opens by itself. Closing it leaves the device at work.
+  const leave = async () => {
+    await page.keyboard.press('Escape');
+    await single.waitFor({ state: 'detached' });
   };
   const open = async () => {
     await command(/^(전송 기록|Transfers|传输记录)$/);
@@ -92,7 +98,7 @@ export async function checkUploads(page, api, card, check, route) {
   };
   const inspect = async name => {
     await checkAccessibility(page);
-    assert.ok(await page.locator('dialog.log-send, dialog.log-jobs').evaluate(el => [el, el.querySelector('.cw-dialog__body'), el.querySelector('.cw-dialog__foot')]
+    assert.ok(await page.locator('dialog:is(.log-send, .log-jobs, .log-upload-details)').evaluate(el => [el, el.querySelector('.cw-dialog__body'), el.querySelector('.cw-dialog__foot')]
       .every(node => node.scrollWidth <= node.clientWidth + 1)), 'upload dialog horizontal overflow');
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, name + '-' + page.viewportSize().width + '.png'), animations: 'disabled',
@@ -124,9 +130,21 @@ export async function checkUploads(page, api, card, check, route) {
     assert.deepEqual(writes, []);
     await inspect('upload');
     await send.click();
-    // The device owns an accepted transfer: the dialog and the checks are done, the history follows it.
+    // The device owns an accepted transfer: the dialog and the checks are done, its own window follows it.
     await dialog.waitFor({ state: 'detached' });
-    await toast.filter({ hasText: new URL(target).host }).waitFor();
+    await single.locator('.log-job[data-status=running]').getByText(new URL(target).host).waitFor();
+    assert.equal(await single.locator('.log-job__share').count(), 0, 'nothing to share before the end');
+    await inspect('upload-started');
+    finish = true;
+    const report = single.locator('.log-job__share textarea');
+    await report.waitFor();
+    assert.equal(await report.inputValue(), share_text);
+    await single.locator('[data-notified=true]').waitFor();
+    await single.locator('.log-job__copy').click();
+    await single.getByRole('status').filter({ hasText: /^(복사했습니다\.|Copied\.|已复制。)$/ }).waitFor();
+    await inspect('upload-result');
+    await leave();
+    finish = false;
     assert.ok(!await check(0).isChecked() && !await check(2).isChecked());
     await page.locator('.logs-tools--busy').waitFor();
     await open();
@@ -137,6 +155,7 @@ export async function checkUploads(page, api, card, check, route) {
     await inspect('upload-running');
     finish = true;
     const partial = status('71', 'partial_failure');
+    assert.ok(!await partial.locator('.log-job__share textarea').isVisible(), 'the list keeps each report closed');
     await partial.locator('.log-job__failed summary').click();
     await partial.locator('.log-job__failed').getByText(segment(2), { exact: true }).waitFor();
     assert.deepEqual(await partial.locator('details:not(.log-job__failed) li bdi').allTextContents(), [segment(0), segment(2)]);
@@ -154,6 +173,8 @@ export async function checkUploads(page, api, card, check, route) {
     assert.deepEqual(previews[2], recent);
     await send.click();
     await dialog.waitFor({ state: 'detached' });
+    await single.locator('[data-upload-id="73"]').waitFor();
+    await leave();
     await open();
     await status('73', 'running').locator('.log-job__cancel').click();
     await status('73', 'canceled').waitFor();

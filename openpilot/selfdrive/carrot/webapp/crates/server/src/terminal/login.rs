@@ -12,9 +12,11 @@ use std::{
 const SHELL: &str = "/bin/bash";
 const USER: &str = "comma";
 /// Greet like an SSH login, open the checkout and hand over to the login shell.
+/// The browser always sends UTF-8, so the shell must not split letters into bytes.
 /// Arguments: folder, this program, the listening origin.
 const START: &str = r#"( run-parts /etc/update-motd.d 2>/dev/null || cat /run/motd.dynamic 2>/dev/null )
 cd -- "$1" 2>/dev/null
+[ "$(locale charmap 2>/dev/null)" = UTF-8 ] || { unset LC_ALL; export LC_CTYPE=C.UTF-8; }
 export CARROT_WEB_BIN="$2" CARROT_WEB_ORIGIN="$3"
 carrot() { "$CARROT_WEB_BIN" "$@"; }
 export -f carrot

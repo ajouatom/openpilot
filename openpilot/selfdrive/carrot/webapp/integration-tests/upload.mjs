@@ -190,6 +190,7 @@ async function exercise(root, api, receiver, other) {
   assert.equal(canceled.job.succeeded, 0);
   assert.equal(canceled.retryable, true);
   assert.equal(canceled.bytes_per_second, undefined);
+  assert.equal(canceled.share_text, undefined);
   assert.equal(receiver.calls.length, 2);
   assert.ok(receiver.calls[1].path.startsWith('PUT '));
   receiver.calls.length = 0;
@@ -226,7 +227,13 @@ async function exercise(root, api, receiver, other) {
   assert.equal(done.target, address);
   assert.equal(done.completed, true);
   assert.equal(done.notified, false);
-  assert.deepEqual(receiver.notifications, ['1/1 uploaded', '1/2 uploaded', '1/1 uploaded']);
+  assert.deepEqual(receiver.notifications, [sent, partial, done].map(item => item.share_text));
+  const base = address + '/routes/MOCK%20' + device + '/';
+  const lines = partial.share_text.split('\n');
+  assert.equal(lines[0], '# Carrot Dashcam Upload');
+  assert.match(lines[2], /^- Time: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+  assert.equal(lines[3], '- Path: ' + base);
+  assert.deepEqual(lines.slice(-3), ['### Result', `- [${first} OK · Open](${base}${first})`, `- ${last} FAILED`]);
   assert.equal(done.total_bytes, 4);
   assert.equal(checkTransfer(root, receiver, [logOnly]).uploaded, 1);
   assert.deepEqual(other.calls, []);

@@ -10,6 +10,7 @@ import { downloadLabels } from '../download/labels';
 import { labels as logLabels } from '../labels';
 import { uploadLabels } from './labels';
 import { SegmentFiles } from './SegmentFiles';
+import { ShareReport } from './ShareReport';
 import { cancelUpload, host, readUpload, retryUpload } from './session';
 import './upload.css';
 
@@ -137,16 +138,22 @@ export function UploadStatus(props: {
               <span>{t().result(job().succeeded, job().total)}</span>
               <span><Show when={rate()}>{speed => <><bdi dir="ltr">{speed()}</bdi> · </>}</Show>{percent()}%</span>
             </div>
+            <Show when={active(job()) && !props.onRetried}><p class="cw-supporting-text">{t().keeps}</p></Show>
             <Show when={segments().length}><SegmentFiles label={t().list} items={segments()} /></Show>
             <Show when={failed()}><span role="alert">{t().failedHint}</span></Show>
             <Show when={data().completed === false}><p data-completed="false">{t().incomplete}</p></Show>
-            <Show when={data().notified === false}><p data-notified="false">{t().notifyFailed}</p></Show>
+            <Show when={data().notified !== undefined}>
+              <p data-notified={String(data().notified)}>{data().notified ? t().notified : t().notifyFailed}</p>
+            </Show>
             <Show when={data().failed.length && data().failed.length < job().total}>
               <details class="log-job__failed">
                 <summary>{t().failed} ({data().failed.length})</summary>
                 <ul><For each={data().failed}>{name => <li><bdi>{name}</bdi></li>}</For></ul>
               </details>
             </Show>
+            <Show when={!active(job()) && data().share_text}>{text =>
+              <ShareReport text={text()} locale={props.locale} open={!props.onRetried} />
+            }</Show>
             <Show when={props.canCancel && job().cancelable}>
               <Button size="sm" class="log-job__cancel" disabled={busy() || !!unknown()} onClick={() => void change('cancel')}>
                 {t().cancel}

@@ -122,7 +122,7 @@
       "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
       "padding": { "$type": "dimension", "$value": "{space.4}" },
       "gap": { "$type": "dimension", "$value": "{space.3}" },
-      "font-size": { "$type": "dimension", "$value": "{text.size.xs}" },
+      "font-size": { "$type": "dimension", "$value": { "value": 12, "unit": "px" } },
       "line-height": { "$type": "number", "$value": "{text.leading.normal}" },
       "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
       "bar-gap": { "$type": "dimension", "$value": "{space.3}" },

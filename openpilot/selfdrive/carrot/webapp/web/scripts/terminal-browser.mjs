@@ -6,6 +6,7 @@ import { commandLabels } from '../apps/web/src/device/terminal/command-labels.ts
 import { labels } from '../apps/web/src/device/terminal/labels.ts';
 import { ownerLabels } from '../apps/web/src/device/terminal/owner-labels.ts';
 import { checkAccessibility } from './accessibility.mjs';
+import { typeComposed } from './ime.mjs';
 
 async function terminalTrial(page, base) {
   const api = base + '/api/v1/terminal/';
@@ -55,7 +56,7 @@ async function terminalTrial(page, base) {
   // Never forward a socket to a device, even if the page requests an unexpected URL.
   await page.routeWebSocket('**/*', socket => {
     assert.equal(socket.url(), api.replace('http:', 'ws:') + 'stream');
-    const session = { send: frame => socket.send(JSON.stringify(frame)), input: [], events: new EventEmitter(), ended: false };
+    const session = { send: frame => socket.send(JSON.stringify(frame)), print: text => socket.send(Buffer.from(text)), input: [], events: new EventEmitter(), ended: false };
     const index = sessions.push(session);
     socket.onClose(() => session.events.emit('close'));
     socket.onMessage(async message => {
@@ -85,6 +86,49 @@ async function terminalTrial(page, base) {
     });
   });
   return { enabled, sessions, reads: () => reads, runs, commands, catalogReads: () => catalogReads };
+}
+
+/** What the shell holds after these keys. */
+const typed = session => {
+  let line = '';
+  for (const char of Buffer.concat(session.input.splice(0)).toString()) line = char === '\x7f' ? [...line].slice(0, -1).join('') : line + char;
+  return line;
+};
+
+/** The ways in which keyboard apps and input methods write text. */
+async function compose(page, session) {
+  const before = session.input.splice(0);
+  const cdp = await page.context().newCDPSession(page);
+  const reads = async (expected, how) => {
+    for (let i = 0; i < 40 && !session.input.length; i++) await page.waitForTimeout(25);
+    await page.waitForTimeout(100);
+    assert.equal(typed(session), expected, how);
+  };
+  // Composition events: Android and desktop input methods.
+  for (const [steps, text] of [
+    [['ㅎ', '하', '한'], '한'], [['ㄱ', '그', '글'], '글'], [['n', 'ni', 'nih', 'nihao'], '你好'], [['k', 'か', 'かn', 'かん'], '漢'], [['t', 'to', 'tô'], 'tối'],
+  ]) {
+    await typeComposed(cdp, steps, text);
+    await reads(text, 'composed ' + text);
+  }
+  // Delete and insert without a composition: iOS, and Android keyboards without suggestions.
+  await page.evaluate(() => {
+    for (const step of ['ㅎ', '하', '한', 'ㄱ', '그', '글']) {
+      if (step !== 'ㅎ' && step !== 'ㄱ') document.execCommand('delete');
+      document.execCommand('insertText', false, step);
+    }
+  });
+  await reads('한글', 'replaced letters');
+  // A key that carries the letter itself, as on a Hangul or Cyrillic layout.
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ф', code: 'KeyA', text: 'ф', windowsVirtualKeyCode: 65 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ф', code: 'KeyA', windowsVirtualKeyCode: 65 });
+  await reads('ф', 'a letter key');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 40 && Buffer.concat(session.input).length < 2; i++) await page.waitForTimeout(25);
+  assert.equal(Buffer.concat(session.input.splice(0)).toString(), '\x7f\r');
+  await cdp.detach();
+  session.input.push(...before);
 }
 
 export async function checkTerminal(parent, base, theme, locale) {
@@ -138,6 +182,31 @@ export async function checkTerminal(parent, base, theme, locale) {
     const input = page.locator('.terminal-screen .xterm-helper-textarea');
     assert.equal(await input.getAttribute('aria-label'), t.input);
     await inspect('connected');
+    if (width === 320) {
+      // A finger moves the history without focusing the terminal, so no keyboard opens.
+      const lines = page.locator('.terminal-screen .xterm-rows');
+      sessions[0].print(Array.from({ length: 200 }, (_, i) => 'line-' + i + '.').join('\r\n'));
+      await lines.filter({ hasText: 'line-199.' }).waitFor();
+      const box = await page.locator('.terminal-screen').boundingBox();
+      const touch = await page.context().newCDPSession(page);
+      const swipe = async (from, to) => {
+        const at = y => [{ x: box.x + box.width / 2, y: box.y + box.height * y }];
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(from) });
+        for (let i = 1; i <= 8; i++) {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(from + (to - from) * i / 8) });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await swipe(0.1, 0.9);
+      await lines.filter({ hasNotText: 'line-199.' }).waitFor();
+      assert.ok(!await input.evaluate(el => el === document.activeElement), 'scrolling opened the keyboard');
+      await inspect('scrolled');
+      for (let i = 0; i < 40 && !(await lines.innerText()).includes('line-199.'); i++) await swipe(0.9, 0.1);
+      await lines.filter({ hasText: 'line-199.' }).waitFor();
+      assert.equal(sessions[0].input.length, 0, 'scrolling the history typed something');
+      sessions[0].print('\x1bccarrot-1\r\n');
+      await connected(1);
+    }
     const c = commandLabels[lang];
     // Support holds the session actions that the bar leaves out.
     const words = ownerLabels[lang];
@@ -221,6 +290,7 @@ export async function checkTerminal(parent, base, theme, locale) {
     await page.keyboard.insertText('한글');
     await page.keyboard.type('ok');
     await page.keyboard.press('Enter');
+    await compose(page, first);
     await key('ctrl_c').click();
     await toast(t.interrupted);
     const closed = next('close');

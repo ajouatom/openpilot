@@ -121,22 +121,40 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
   await starred();
   await page.getByText(labels.emptyFavorites).waitFor();
 
-  // A search result can have exactly the same href as a visible row link.
+  // Search leads to the setting in its list, from another page and from the list itself.
+  const search = async name => {
+    await page.locator('.app-search').click();
+    await dialog.locator('input').fill(name);
+    await dialog.locator('a[data-reveal="' + name + '"]').click();
+  };
+  const shown = async target => {
+    await target.and(page.locator('[data-flash]')).waitFor();
+    await dialog.waitFor({ state: 'hidden' });
+    await focused(target.and(page.locator('button')).or(target.locator('.setting-row__main')));
+    assert.ok(await target.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), 'the setting is hidden');
+  };
+  await page.goto(base + '/drive');
+  await search('CarrotCruiseDecel');
+  await page.waitForURL(base + '/settings/DRIVING?group=CRUISE');
+  await shown(row('CarrotCruiseDecel'));
+  await row('CarrotCruiseDecel').evaluate(node => node.getAnimations().forEach(blink => {
+    blink.pause();
+    blink.currentTime = 300;
+  }));
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+    path: resolve(process.env.CARROT_SCREENSHOTS, 'settings-found-' + page.viewportSize().width + '.png'),
+  });
+  await page.goBack();
+  await page.waitForURL(base + '/drive');
+  await focused(page.locator('.app-search'));
   await page.goto(base + group);
   await row(parent).waitFor();
-  await page.locator('.app-search').click();
-  await dialog.locator('input').fill(child);
-  const result = group + '&item=' + child;
-  await dialog.locator('a[href="' + result + '"]').click();
-  await page.waitForURL(base + result);
-  await page.goBack();
-  await page.waitForURL(base + group);
-  await focused(page.locator('.app-search'));
-  await page.goForward();
-  await page.waitForURL(base + result);
-  await close.click();
-  await page.waitForURL(base + group);
-  await focused(page.locator('.app-search'));
+  await search(child);
+  await shown(row(parent).locator('button.setting-row__detail-link[data-setting="' + child + '"]'));
+  assert.equal(page.url(), base + group);
 
   await page.goto(base + '/settings/DRIVING?group=CRUISE');
   const late = row('CarrotCruiseDecel').locator('.setting-row__main');

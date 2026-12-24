@@ -341,6 +341,12 @@
     }
   }
 
+  /* The setting a search led to. */
+  .device-settings [data-flash] {
+    --_flash: color-mix(in oklab, var(--cw-accent-bg-default) 28%, transparent);
+    animation: setting-flash calc(2 * var(--cw-motion-duration-nav)) var(--cw-motion-ease-standard) 3;
+  }
+
   @media (max-width: 639px) {
     .device-settings {
       height: calc(100dvh - var(--cw-navigation-appbar-height) - var(--_app-bottom-inset));
@@ -348,7 +354,12 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .device-settings [data-flash] { animation: none; background-color: var(--_flash); }
     .device-settings__group:active,
     .device-settings__group:hover .device-settings__chevron { transform: none; }
   }
+}
+
+@keyframes setting-flash {
+  50% { background-color: var(--_flash); }
 }

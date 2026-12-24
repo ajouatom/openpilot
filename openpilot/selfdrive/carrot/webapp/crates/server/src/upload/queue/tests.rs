@@ -155,6 +155,9 @@ fn a_failed_file_is_sent_once_more_and_never_a_third_time() {
     }
     // Only confirmed files count as sent.
     assert_eq!(batch.sent(), 8);
+    let progress = batch.attempt.progress.lock().unwrap();
+    let report = progress.share_text.as_deref().unwrap();
+    assert!(report.ends_with(&format!("--2)\n- {ROUTE}--1 FAILED")));
 }
 
 #[test]

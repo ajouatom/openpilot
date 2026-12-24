@@ -4,7 +4,9 @@ use rustix::{
     io::{Errno, retry_on_intr},
     process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcgetpgrp, tcsetwinsize},
+    termios::{
+        InputModes, OptionalActions, Winsize, tcgetattr, tcgetpgrp, tcsetattr, tcsetwinsize,
+    },
 };
 use std::{
     io,
@@ -62,6 +64,10 @@ impl Pty {
         unlockpt(&master)?;
         let slave = peer(&master)?;
         tcsetwinsize(&master, size(cols, rows))?;
+        // Backspace erases a whole letter, not one byte of it.
+        let mut modes = tcgetattr(&slave)?;
+        modes.input_modes |= InputModes::IUTF8;
+        tcsetattr(&slave, OptionalActions::Now, &modes)?;
         fcntl_setfl(&master, OFlags::NONBLOCK)?;
         // OwnedFd keeps the same open descriptor until AsyncFd drops it.
         // Tokio 1.54 only offers unsafe register() as the replacement.

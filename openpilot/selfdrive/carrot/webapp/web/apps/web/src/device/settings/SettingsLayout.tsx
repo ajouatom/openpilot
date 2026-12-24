@@ -27,12 +27,28 @@ function reveal(pane: HTMLElement, target: HTMLElement) {
   else if (row.bottom > bounds.bottom) pane.scrollTop += row.bottom - bounds.bottom;
 }
 
+const flashMs = 2000;
+
+/** Bring a row to the middle of the screen and blink it. */
+function point(pane: HTMLElement, target: HTMLElement) {
+  const { top, height } = target.getBoundingClientRect();
+  const bounds = pane.getBoundingClientRect();
+  const scrolls = pane.scrollHeight > pane.clientHeight && getComputedStyle(pane).overflowY !== 'visible';
+  if (scrolls) pane.scrollTop += top + height / 2 - bounds.top - bounds.height / 2;
+  else window.scrollBy({ top: top + height / 2 - window.innerHeight / 2, behavior: 'instant' });
+  target.dataset.flash = '';
+  setTimeout(() => { delete target.dataset.flash; }, flashMs);
+}
+
 export function SettingsLayout(props: {
   snapshot: SettingsSnapshot; locale: Locale; compact: boolean; restore?: Restoration;
   /** The page under any window, and the group it shows. */
   href: string; group?: string; title: string; open: boolean;
   /** The setting whose window is open over this list. */
-  opened?: string; select: (href: string) => void; header: JSX.Element; children: JSX.Element;
+  opened?: string;
+  /** The setting that a search led to. */
+  found?: string; onFound: () => void;
+  select: (href: string) => void; header: JSX.Element; children: JSX.Element;
 }) {
   const index = createMemo(() => settingsPage(props.snapshot, '/settings', props.locale).sections);
   const drill = () => props.compact && props.open;
@@ -89,6 +105,21 @@ export function SettingsLayout(props: {
       if (!row) return detail.focus({ preventScroll: true });
       row.focus({ preventScroll: true });
       row.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  createEffect(() => props.found, name => {
+    if (!name) return;
+    // After the frame in which the shell and the list place their own focus.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const id = '[data-setting="' + CSS.escape(name) + '"]';
+        const target = detail.querySelector<HTMLElement>(id);
+        props.onFound();
+        if (!target) return;
+        point(detail, target);
+        (target.querySelector<HTMLElement>('.setting-row__main') ?? target).focus({ preventScroll: true });
+      });
     });
     return () => cancelAnimationFrame(frame);
   });

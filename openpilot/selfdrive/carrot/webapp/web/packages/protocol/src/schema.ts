@@ -4010,6 +4010,8 @@ export interface components {
             retryable: boolean;
             /** @description What the job sends, in transfer order. */
             segments?: components["schemas"]["UploadSegmentInfo"][];
+            /** @description The result as people paste it into the support channel, once the transfer ended. */
+            share_text?: string | null;
             target: string;
             /** Format: int64 */
             total_bytes: number;

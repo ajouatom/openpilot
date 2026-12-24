@@ -1595,7 +1595,7 @@
   --cw-system-terminal-radius: var(--cw-radius-2xl);
   --cw-system-terminal-padding: var(--cw-space-4);
   --cw-system-terminal-gap: var(--cw-space-3);
-  --cw-system-terminal-font-size: var(--cw-text-size-xs);
+  --cw-system-terminal-font-size: 12px;
   --cw-system-terminal-line-height: var(--cw-text-leading-normal);
   --cw-system-terminal-shadow: var(--cw-shadow-raised);
   --cw-system-terminal-bar-gap: var(--cw-space-3);

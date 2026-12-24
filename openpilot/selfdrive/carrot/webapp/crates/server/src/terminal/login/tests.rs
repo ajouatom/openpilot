@@ -69,6 +69,14 @@ async fn login_shell_starts_on_attach_and_takes_its_jobs_with_it() {
         "function"
     );
 
+    // Each keyboard step of a syllable replaces the one before it.
+    let hangul = "printf '\\nword=%s\\n' ㅎ\x7f하\x7f한글ㄱ\x7f";
+    assert_eq!(answer(&mut tab, hangul, "word").await, "한글");
+    // Also where the terminal itself edits the line.
+    let ask = r#"printf '\nask=1\n'; read -r word; printf '\nplain=%s\n' "$word""#;
+    answer(&mut tab, ask, "ask").await;
+    assert_eq!(answer(&mut tab, "ㅎ\x7f하\x7f한", "plain").await, "한");
+
     tab.input(b"cd next\r".to_vec()).await.unwrap();
     let next = folder.join("next");
     timeout(WAIT, async {

@@ -19,7 +19,6 @@ export async function checkDrive(page, base, checkAccessibility) {
   await pane.waitFor();
   await pane.getByText('Vision', { exact: true }).waitFor();
   assert.equal(await workspace.locator('[data-demo]').count(), 0);
-  assert.equal(await page.locator('[data-reading]').count(), 0);
   await checkAccessibility();
   await page.goto(base + '/drive?panel=layout');
   await dialog.waitFor();

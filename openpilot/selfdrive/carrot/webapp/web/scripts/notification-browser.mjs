@@ -36,11 +36,15 @@ function notificationTrial() {
         if (pathname === '/api/v1/capabilities') {
           // Exercise the HTTP fallback without changing other pages' real stream capabilities.
           const data = await (await route.fetch()).json();
-          data.supported_features = ['capabilities', 'system_status', 'update_status', 'list_jobs', 'get_job'];
+          data.supported_features = ['capabilities', 'system_status', 'update_status', 'list_jobs', 'get_job', 'read_log_upload'];
           if (!this.readOnly) data.supported_features.push('cancel_job', 'clear_finished_jobs');
           return route.fulfill({ json: data });
         }
         if (pathname === '/api/v1/system/update') return route.fulfill({ json: this.update });
+        if (pathname === '/api/v1/logs/upload/' + longId) return route.fulfill({ json: {
+          job: jobs.find(job => job.job_id === longId), target: 'https://upload.invalid', bytes: 1024, total_bytes: 2048,
+          completed: true, notified: true, share_text: '# Carrot Dashcam Upload', failed: [], retryable: false, include_all: false, segments: [],
+        } });
         if (pathname !== path) return route.fallback();
         assert.equal(search, '');
         if (this.wait) await this.wait;
@@ -148,10 +152,13 @@ export async function checkNotifications(page, base, checkAccessibility) {
     await row(longId).getByText(t.status.partial_failure).waitFor();
     await row(longId).getByText(t.results(2, 1, 3)).waitFor();
     assert.equal(await row(longId).evaluate(el => el.scrollWidth > el.clientWidth), false);
-    await row(longId).locator('.notification-result__open').click();
-    await page.waitForURL(base + '/logs');
-    await page.goBack();
-    await reopen();
+    // A transfer opens its own result. The logs page alone would show nothing new.
+    assert.equal(await row(longId).locator('.notification-result__open').count(), 0);
+    await row(longId).locator('.notification-result__upload').click();
+    const transfer = page.locator('dialog.log-upload-details');
+    await transfer.locator('.log-job__share textarea').waitFor();
+    await page.keyboard.press('Escape');
+    await transfer.waitFor({ state: 'detached' });
     await dialog.locator('.notification-center__read-all').click();
     await page.locator('.app-notifications__count[data-visible="false"]').waitFor({ state: 'attached' });
     assert.equal(await dialog.locator('li[data-read="true"]').count(), initial.jobs.length);

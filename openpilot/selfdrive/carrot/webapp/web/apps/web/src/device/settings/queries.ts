@@ -68,6 +68,9 @@ export function relatedSettings(snapshot: SettingsSnapshot, name: string, locale
   });
 }
 
+/** The setting whose window the address opens. */
+export const settingOf = (href: string) => new URLSearchParams(href.split('?')[1]).get('item') ?? undefined;
+
 /** The page under a setting's own window. */
 export const listOf = (href: string) => href.replace(/[?&]item=[^&]*/, '');
 
