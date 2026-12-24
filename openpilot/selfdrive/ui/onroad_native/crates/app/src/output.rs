@@ -73,14 +73,6 @@ impl Output {
         }
     }
 
-    /// 앞 그림이 화면에 나가기를 기다린다. 한 장을 그리기 전에 부른다.
-    pub fn settle(&mut self) -> Result<(), Failure> {
-        match self {
-            Self::Memory(_) => Ok(()),
-            Self::Panel(panel) => panel.settle(),
-        }
-    }
-
     pub fn paint(&mut self, scene: &Scene, fonts: &Fonts, video: Video<'_>) -> Result<(), Failure> {
         match self {
             Self::Memory(memory) => memory.paint(scene, fonts, video),

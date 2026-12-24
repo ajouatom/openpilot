@@ -165,9 +165,8 @@ impl Screen {
         Ok(ability)
     }
 
-    /// 앞 그림이 화면에 나가기를 기다리고 그 앞의 버퍼를 놓는다. 한 장을 그리기 전에 부른다. 20 Hz 로 그리면 이미 나가
-    /// 있어 기다리지 않는다.
-    pub fn settle(&mut self) -> Result<(), Error> {
+    /// 앞 그림이 화면에 나가기를 기다리고 그 앞의 버퍼를 놓는다. 넘김은 한 번에 하나만 걸 수 있다.
+    fn settle(&mut self) -> Result<(), Error> {
         if let Some(due) = self.due.take() {
             due.wait(&self.card, &self.output)?;
             if let Some(planes) = &mut self.planes {
@@ -180,7 +179,7 @@ impl Screen {
         Ok(())
     }
 
-    /// 그린 것을 내보낸다. 화면에 나가는 것은 다음 [`Self::settle`]이 기다린다. `layer`는 [`Self::try_camera_plane`]이 된 뒤에만 준다.
+    /// 그린 것을 내보낸다. 화면에 나가는 것은 다음에 부를 때 기다린다. `layer`는 [`Self::try_camera_plane`]이 된 뒤에만 준다.
     /// 카메라 plane 을 쓰다가 `None`을 주면 카메라만 끈다.
     pub fn present(&mut self, layer: Option<&CameraLayer<'_>>) -> Result<Shown, Error> {
         if self.saved.is_none() {
@@ -189,9 +188,10 @@ impl Screen {
         if self.planes.is_none() && layer.is_some() {
             return Err(Error::new("카메라 plane 을 시험하지 않았습니다"));
         }
-        self.settle()?;
+        // 앞 그림이 나가기를 기다리는 것은 다 그린 뒤다. 그리는 버퍼는 셋이라 먼저 그려도 화면이 읽는 것과 겹치지 않는다.
         let Some(buffer) = self.window.finish()? else { return Ok(Shown::Late) };
         let shown = self.register(buffer).and_then(|fb| {
+            self.settle()?;
             self.hold()?;
             self.show(fb, layer)
         });

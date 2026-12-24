@@ -161,7 +161,6 @@ impl<'a> Display<'a> {
 
     /// 다음 장면을 기다려 한 장을 그린다. `at_once`면 기다리지 않고 가진 것으로 그린다. 화면에 걸었으면 참이다.
     fn frame(&mut self, feed: &mut Feed, desk: &Desk, at_once: bool) -> Result<bool, Failure> {
-        self.output.settle()?;
         let by_camera = self.follow == Follow::Camera;
         let eyes = self.eyes.get_or_insert_with(Eyes::open);
         let wait = if at_once {
