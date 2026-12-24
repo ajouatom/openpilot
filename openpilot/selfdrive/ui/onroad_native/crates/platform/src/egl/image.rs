@@ -277,7 +277,8 @@ void main() { color = texture(camera, vec2(0.5)); }";
             eprintln!("건너뜀: 화면 없는 EGL 이 없습니다");
             return;
         };
-        let mut drawn = ImportedTexture::new(&offscreen.egl, offscreen.display, offscreen.gl().clone()).unwrap();
+        let mut drawn =
+            ImportedTexture::new(&offscreen.egl, offscreen.display, offscreen.gl().clone()).unwrap();
         // SAFETY: 이름은 0 으로 끝나고, 받은 fd 는 File 하나만 갖는다.
         let mut file = unsafe { File::from_raw_fd(libc::memfd_create(c"ui".as_ptr(), 0)) };
         file.write_all(&[200, 100, 50, 255].repeat((SIZE[0] * SIZE[1]) as usize)).unwrap();

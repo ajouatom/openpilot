@@ -59,7 +59,8 @@ impl Recording {
         // 칩이 장 앞에 푸는 법을 다시 붙여도 된다.
         self.configure(stream);
         let key = units(stream).any(|(kind, _)| kind == NalKind::Key);
-        if key && self.writer.as_ref().is_some_and(|writer| at_us.saturating_sub(writer.start_us) >= FILE_US) {
+        if key && self.writer.as_ref().is_some_and(|writer| at_us.saturating_sub(writer.start_us) >= FILE_US)
+        {
             if let Some(writer) = self.writer.take() {
                 writer.finish(Some(at_us))?;
             }

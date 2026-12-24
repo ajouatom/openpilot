@@ -21,7 +21,8 @@ impl Folder {
     /// 안에 있는 mp4. 이름 차례다
     pub fn videos(&self) -> Vec<PathBuf> {
         let all = fs::read_dir(&self.0).unwrap().map(|entry| entry.unwrap().path());
-        let mut found: Vec<_> = all.filter(|path| path.extension().is_some_and(|kind| kind == "mp4")).collect();
+        let mut found: Vec<_> =
+            all.filter(|path| path.extension().is_some_and(|kind| kind == "mp4")).collect();
         found.sort_by_key(|path| (path.file_stem().unwrap().len(), path.clone()));
         found
     }
@@ -52,7 +53,8 @@ pub fn stream(folder: &Path, frames: usize) -> Vec<Vec<u8>> {
     let (group, path) = (GROUP.to_string(), path.to_str().unwrap());
     // 장마다 앞에 경계 표시(AUD)를 넣어 나눌 수 있게 한다.
     let encode = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "high", "-bf", "0"];
-    let group = ["-g", &group, "-keyint_min", &group, "-sc_threshold", "0", "-x264-params", "aud=1:threads=1"];
+    let group =
+        ["-g", &group, "-keyint_min", &group, "-sc_threshold", "0", "-x264-params", "aud=1:threads=1"];
     let mut arguments = vec!["-v", "error", "-y", "-f", "lavfi", "-i", &source, "-frames:v", &frames];
     arguments.extend(encode.iter().chain(&group).chain(&["-f", "h264", path]));
     output("ffmpeg", &arguments);

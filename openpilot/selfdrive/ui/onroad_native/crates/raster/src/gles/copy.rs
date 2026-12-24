@@ -109,16 +109,8 @@ impl ScreenCopy {
             gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, layout.bytes() as i32, glow::STREAM_READ);
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             let empty = gl.create_vertex_array().map_err(GlesError)?;
-            let copy = Self {
-                gl: gl.clone(),
-                program,
-                layout,
-                texture,
-                framebuffer,
-                buffer,
-                empty,
-                pending: None,
-            };
+            let copy =
+                Self { gl: gl.clone(), program, layout, texture, framebuffer, buffer, empty, pending: None };
             (copy, status)
         };
         if status != glow::FRAMEBUFFER_COMPLETE {
@@ -187,8 +179,7 @@ impl ScreenCopy {
         unsafe {
             gl.delete_sync(fence);
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(self.buffer));
-            let mapped =
-                gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, bytes as i32, glow::MAP_READ_BIT);
+            let mapped = gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, bytes as i32, glow::MAP_READ_BIT);
             if !mapped.is_null() {
                 give(core::slice::from_raw_parts(mapped, bytes), at_ns);
                 gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);

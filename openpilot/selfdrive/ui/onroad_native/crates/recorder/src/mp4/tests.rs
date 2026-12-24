@@ -63,7 +63,8 @@ fn a_file_cut_off_by_losing_power_still_plays() {
     // 적다 만 조각이 뒤에 있어도 앞은 읽힌다.
     let whole = fs::read(path).unwrap();
     fs::write(path, &whole[..whole.len() - 100]).unwrap();
-    let count = ["-v", "quiet", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"];
+    let count =
+        ["-v", "quiet", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"];
     let found = run("ffprobe", &[&count[..], &[path.to_str().unwrap()]].concat());
     let count: usize = String::from_utf8(found.stdout).unwrap().trim().parse().unwrap();
     assert!(count >= GROUP, "{count}");

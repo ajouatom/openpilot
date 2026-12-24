@@ -49,7 +49,8 @@ mod tests {
 
     #[test]
     fn splits_on_both_kinds_of_start_codes() {
-        let stream = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x09, 0xF0, 0, 0, 1, 0x65, 0, 4, 0, 0];
+        let stream =
+            [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x09, 0xF0, 0, 0, 1, 0x65, 0, 4, 0, 0];
         let found: Vec<_> = units(&stream).collect();
         let wanted: [(NalKind, &[u8]); 4] = [
             (NalKind::Sps, &[0x67, 1, 2]),

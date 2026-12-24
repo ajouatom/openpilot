@@ -10,7 +10,8 @@ use super::*;
 use crate::testing::{Folder, SIZE, describe, stream, times};
 use crate::{Layout, Link};
 
-const LAYOUT: Layout = Layout { width: SIZE[0], height: SIZE[1], stride: 384, uv_offset: 384 * 160, len: 100_000 };
+const LAYOUT: Layout =
+    Layout { width: SIZE[0], height: SIZE[1], stride: 384, uv_offset: 384 * 160, len: 100_000 };
 
 /// 받은 그림 대신 미리 압축해 둔 장을 차례로 내놓는다.
 struct Fake {
