@@ -90,6 +90,8 @@ fn draw_scale(ui: &Ui<'_>, block: &PlotBlock, trace: &Trace, zero: f32, p: &mut 
         ui.number(p, &text, curve.x, y, look);
     }
     let width = if ui.is_c3() { 3.0 } else { 1.0 };
+    // 1px 선이 두 줄로 번지지 않게 px 가운데에 놓는다.
+    let zero = zero.floor() + 0.5;
     let ends = [Point::new(curve.x, zero), Point::new(curve.right(), zero)];
     let under = ui.outline_color(outline::ALPHA * 0.6);
     p.stroke(&ends, StrokeStyle::butt(width * 2.6), |_| under);
@@ -142,7 +144,7 @@ mod tests {
     use super::*;
     use crate::ui::testing::fonts;
     use crate::{Frame, Layer, Layers, Screen};
-    use model::{Alert, AlertSize, Device, PlotSample, UiSnapshot};
+    use model::{Alert, AlertSize, Device, Lead, PlotSample, Point3, UiSnapshot};
     use scene::{Fonts, Scene};
 
     #[test]
@@ -205,6 +207,24 @@ mod tests {
             now.plot = Some(PlotSample { mode: 1, values: [Some(0.5), None, Some(-1.0)] });
             assert!(!is_blank(&draw(&now, Layers::only([Layer::Plot]))));
         }
+    }
+
+    #[test]
+    fn the_lead_distance_steps_aside_on_the_small_screen() {
+        let fonts = fonts();
+        let mut now = UiSnapshot::default();
+        now.drive.started = true;
+        now.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+        now.road.lead = Some(Lead { distance: 32.0, ..Lead::default() });
+        let mut right = |plot| {
+            now.plot = plot;
+            let layers = Layers::only([Layer::LeadBox]);
+            let scene = drawn(&mut Screen::new(Device::C4, "ko"), &fonts, &now, 1.0, layers);
+            scene.glyphs.iter().map(|glyph| glyph.x).fold(0.0, f32::max)
+        };
+        let alone = right(None);
+        let beside = right(Some(PlotSample { mode: 1, ..PlotSample::default() }));
+        assert!(alone > 0.0 && beside < alone, "{alone} {beside}");
     }
 
     #[test]

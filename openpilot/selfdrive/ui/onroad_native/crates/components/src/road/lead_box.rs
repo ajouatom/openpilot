@@ -10,9 +10,10 @@ use super::RoadScene;
 use super::car_frame::{Bottom, CarFrame, Fade, Shadow};
 pub use super::lead_place::LeadPlace;
 use super::lead_place::{LeadFollower, RESTART, TextEnds};
+use crate::layout::PlotBlock;
 use crate::tokens::font::weight;
 use crate::tokens::lead_box::{self, Tokens, c3, c4};
-use crate::tokens::{color, road_layer, turn_guide};
+use crate::tokens::{color, metric, road_layer, turn_guide};
 use crate::{Hold, Look, Phase, Shown, Ui, round, share, state};
 
 /// 앞차 거리 숫자의 가운데와 기준선.
@@ -215,11 +216,18 @@ pub(super) fn shadow(t: &Tokens) -> Shadow {
     Shadow { color: color::SCRIM.alpha(t.shadow_alpha), blur: t.shadow_blur, shift: t.shadow_y }
 }
 
+/// 숫자와 그래프 사이
+const TEXT_GAP: f32 = 6.0;
 /// 숫자가 이보다 낮으면 오른쪽 아래 회전 안내와 같은 줄이다
 const TURN_ROW: f32 = 184.0;
 
-/// C4: 숫자는 왼쪽 속도 묶음과 오른쪽 회전 안내 사이에 둔다.
+/// C4: 숫자는 왼쪽 속도 묶음과 오른쪽 회전 안내 사이에 둔다. 디버그 그래프를 켰으면 그 왼쪽에 머문다.
 fn compact_digit_x(ui: &Ui<'_>, scene: &RoadScene<'_>, x: f32, y: f32, width: f32) -> f32 {
+    let beside = |plot: &&PlotBlock| {
+        plot.area.y < y && plot.area.bottom() > y - lead_box::C4.digit_max * metric::CAP_RATIO
+    };
+    let graph = scene.layout.plot.as_ref().filter(beside);
+    let x = graph.map_or(x, |plot| x.min(plot.area.x - TEXT_GAP - width / 2.0));
     let x = x.max(TextEnds::new(ui, &scene.layout.speed).all + width / 2.0);
     if y <= TURN_ROW {
         return x.min(scene.view.w);

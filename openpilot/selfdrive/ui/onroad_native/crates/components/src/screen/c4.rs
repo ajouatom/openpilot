@@ -48,8 +48,8 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout, lead: Option<&on_road::lead_box::Lead
     if ui.now.drive.alert.is_some() {
         return areas;
     }
+    // 디버그 그래프는 넣지 않는다. 가까운 앞차 박스와 겹치면 박스까지 옅어진다.
     areas.extend(layout.speed.areas(ui));
-    areas.extend(layout.plot.as_ref().map(|plot| plot.area));
     let navigation = &ui.now.navigation;
     if navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0) {
         areas.push(Rect::new(width - 140.0, height - 104.0, 180.0, 150.0));

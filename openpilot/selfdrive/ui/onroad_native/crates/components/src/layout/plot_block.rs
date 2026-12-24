@@ -10,10 +10,10 @@ use crate::{PlotWords, Ui, road, safety};
 
 /// 날짜와 분기 배지 사이의 왼쪽. 가운데 차로와 앞차를 비켜 간다.
 const C3: Rect = Rect::new(64.0, 250.0, 636.0, 298.0);
-/// 앞차 거리의 오른쪽 아래. 회전 안내가 없으면 비어 있다.
+/// 앞차 거리의 오른쪽. 회전 안내가 없으면 비어 있다.
 const C4: Rect = Rect::new(292.0, 141.0, 174.0, 90.0);
-/// 회전 안내가 있으면 그 위, 화살표와 DM 의 왼쪽
-const C4_RAISED: Rect = Rect::new(250.0, 93.0, 161.0, 90.0);
+/// 회전 안내가 있으면 그 위. 앞차 거리보다 높고 화살표와 DM 의 왼쪽이다
+const C4_RAISED: Rect = Rect::new(250.0, 80.0, 161.0, 90.0);
 
 /// 값이 차지하는 칸. 다섯 자리를 넘는 값은 소수점 아래를 줄인다.
 const WIDEST_VALUE: &str = "-0.00";
@@ -47,14 +47,15 @@ impl PlotBlock {
     }
 
     fn within(ui: &Ui<'_>, words: &'static PlotWords, area: Rect) -> Self {
-        let (size, head, foot, gap) = match ui.device {
-            Device::C3 => (c3::TAG, 56.0, 48.0, 14.0),
-            Device::C4 => (c4::TAG, 20.0, 18.0, 5.0),
+        // `apart`는 지금 값의 점과 숫자 사이다.
+        let (size, head, foot, gap, apart) = match ui.device {
+            Device::C3 => (c3::TAG, 56.0, 48.0, 14.0, 28.0),
+            Device::C4 => (c4::TAG, 20.0, 18.0, 5.0, 8.0),
         };
         let names = words.lines.iter().map(|name| ui.text_width(name, size, weight::TEXT));
         let name_x = area.right() - names.fold(0.0, f32::max);
         let value_right = name_x - gap;
-        let right = value_right - ui.number_width(WIDEST_VALUE, size, weight::VALUE) - gap;
+        let right = value_right - ui.number_width(WIDEST_VALUE, size, weight::VALUE) - apart;
         let curve = Rect::new(area.x, area.y + head, right - area.x, area.h - head - foot);
         Self { words, area, curve, size, value_right, name_x }
     }
