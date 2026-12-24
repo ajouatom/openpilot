@@ -30,7 +30,11 @@ class Recorder:
     # 저절로 끝났으면 껐다 켤 때까지 다시 띄우지 않는다. 그사이 화면 쪽이 ScreenRecord 를 끔으로 되돌린다.
     if self.is_recording() or self._broken:
       return
-    near, far = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+      near, far = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    except OSError as e:
+      self._give_up(f'cannot start: {e}')
+      return
     with near, far:
       try:
         self._process = subprocess.Popen([*self._command, str(far.fileno())], pass_fds=[far.fileno()],
@@ -85,8 +89,8 @@ def _ended(process: subprocess.Popen) -> bool:
 
 
 def main(library: str, device: str, folder: str, fd: str) -> int:
-  # 주행에 쓰이는 코어와 시간을 뺏지 않는다. UI 에서 이어받은 것을 그대로 두지 않는다.
-  os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+  # 주행에 쓰이는 코어와 시간을 뺏지 않는다. 그리는 스레드도 nice 19 로 작은 코어에서 돌아, 남는 시간에만 돌게 해야 비켜 준다.
+  os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
   os.setpriority(os.PRIO_PROCESS, 0, 19)
   os.sched_setaffinity(0, LITTLE_CORES & set(range(os.cpu_count() or 1)))
   ctypes.CDLL(None).prctl(15, b'screen-recorder', 0, 0, 0)  # PR_SET_NAME
