@@ -32,9 +32,9 @@ impl Feed {
         })
     }
 
-    /// 다음 주행 모델까지 기다렸다가 쌓인 것을 모두 읽는다.
-    pub fn follow(&mut self) {
-        self.bus.wait(Service::ModelV2, TIMEOUT);
+    /// 다음 주행 모델까지, 길어도 `timeout`만큼 기다렸다가 쌓인 것을 모두 읽는다.
+    pub fn follow(&mut self, timeout: Duration) {
+        self.bus.wait(Service::ModelV2, timeout);
         self.gather();
     }
 

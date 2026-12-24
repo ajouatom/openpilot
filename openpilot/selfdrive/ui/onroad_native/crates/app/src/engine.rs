@@ -23,6 +23,15 @@ use crate::stats::Stats;
 /// 밖의 밝기는 천천히 바뀐다. 카메라 장면 이만큼마다 한 번 잰다.
 const BRIGHTNESS_EVERY: u32 = 10;
 
+/// 카메라 장면 사이의 시간.
+const CAMERA_PERIOD: Duration = Duration::from_millis(50);
+
+/// 모델 결과가 늦어도 다음 장면이 오기 이만큼 전에는 화면을 만들기 시작한다.
+const LEAD: Duration = Duration::from_millis(8);
+
+/// 찍은 때가 이보다 덜 다르면 미리 만든 화면을 그대로 쓴다. 시속 100 km 에서 6 cm 다.
+const SAME_MOMENT: Duration = Duration::from_millis(2);
+
 /// 쉬는 동안 메시지를 받는 간격. 그릴 때와 같이 20 Hz 다.
 const REST_TICK: Duration = Duration::from_millis(50);
 
@@ -76,7 +85,7 @@ pub fn run(desk: &Desk, options: &Options) -> Result<(), Failure> {
                     None => display.insert(Display::open(fd, options, &library)?),
                 };
                 if !holding {
-                    display.output.acquire()?;
+                    display.easel.output.acquire()?;
                     holding = true;
                 }
                 if display.frame(feed, desk, at_once)? {
@@ -115,25 +124,33 @@ impl Library {
 
 /// 화면과 GPU, 화면의 기억. 화면을 돌려준 뒤에도 들고 있어 다시 그릴 때 바로 시작한다.
 struct Display<'a> {
-    library: &'a Library,
     follow: Follow,
-    screen: Screen,
-    scene: Scene,
+    easel: Easel<'a>,
     eyes: Option<Eyes>,
-    output: Output,
     stats: Stats,
-    last: Option<(Eye, u32)>,
+    last: Option<Seen>,
+}
+
+/// 마지막으로 받은 카메라 장면.
+#[derive(Clone, Copy)]
+struct Seen {
+    eye: Eye,
+    id: u32,
+    end_ns: u64,
+    at: Instant,
 }
 
 impl<'a> Display<'a> {
     fn open(fd: RawFd, options: &Options, library: &'a Library) -> Result<Self, Failure> {
         Ok(Self {
-            library,
             follow: options.follow,
-            screen: Screen::new(options.device, &options.locale),
-            scene: Scene::default(),
+            easel: Easel {
+                library,
+                screen: Screen::new(options.device, &options.locale),
+                scene: Scene::default(),
+                output: Output::open(fd, options, &library.assets, library.correction)?,
+            },
             eyes: None,
-            output: Output::open(fd, options, &library.assets, library.correction)?,
             stats: Stats::default(),
             last: None,
         })
@@ -141,20 +158,20 @@ impl<'a> Display<'a> {
 
     /// 화면을 돌려준다. 카메라 연결은 [`rest`](Self::rest)가 주행이 끝난 것을 보고 놓는다.
     fn release(&mut self) -> Result<(), Failure> {
-        self.screen.forget_touch();
+        self.easel.screen.forget_touch();
         if let Some(eyes) = &mut self.eyes {
             eyes.close();
         }
         self.last = None;
-        self.output.release()
+        self.easel.output.release()
     }
 
     /// 쉬는 동안의 한 바퀴.
     fn rest(&mut self, now: &UiSnapshot) -> Result<(), Failure> {
-        self.screen.rest(now);
+        self.easel.screen.rest(now);
         // 연결할 때마다 msgq 의 구독 자리를 하나씩 쓰므로 주행 중에는 두고 다시 쓴다.
         if !now.drive.started && self.eyes.take().is_some() {
-            self.output.forget_camera()?;
+            self.easel.output.forget_camera()?;
         }
         Ok(())
     }
@@ -163,29 +180,88 @@ impl<'a> Display<'a> {
     fn frame(&mut self, feed: &mut Feed, desk: &Desk, at_once: bool) -> Result<bool, Failure> {
         let by_camera = self.follow == Follow::Camera;
         let eyes = self.eyes.get_or_insert_with(Eyes::open);
+        let (mut spent, mut ready) = (Duration::ZERO, None);
         let wait = if at_once {
             Duration::ZERO
         } else if by_camera && eyes.linked() {
+            // 다음 장면은 늘 50 ms 뒤에 찍힌다. 그 장면에 맞춰 미리 만들어 두고, 오면 영상만 깔아 바로 내보낸다.
+            if let Some(last) = self.last {
+                let left = (last.at + CAMERA_PERIOD - LEAD).saturating_duration_since(Instant::now());
+                feed.follow(left);
+                let started = Instant::now();
+                let end_ns = last.end_ns + CAMERA_PERIOD.as_nanos() as u64;
+                feed.set_shown(Some(end_ns));
+                self.easel.arrange(feed, desk, Some(last.eye))?;
+                ready = Some((last.eye, end_ns));
+                spent = started.elapsed();
+            }
             feed::TIMEOUT
         } else {
             // 카메라가 없어도 모델을 따라 계속 그려 경고가 멈추지 않게 한다.
-            feed.follow();
+            feed.follow(feed::TIMEOUT);
             Duration::ZERO
         };
-        let (shown, frame) = eyes.look(feed.last(), self.screen.device(), wait);
+        let (shown, frame) = eyes.look(feed.last(), self.easel.screen.device(), wait);
         // 기다리는 사이 화면을 달라고 했으면 한 장 더 그리지 않고 돌려준다.
         if !matches!(desk.wanted(), Wanted::Draw(_)) {
             return Ok(false);
         }
         // 기다린 시간은 그린 시간에 넣지 않는다.
         let started = Instant::now();
-        feed.gather();
-        match (shown, &frame) {
-            (Some(_), Some(frame)) if by_camera => feed.set_shown(Some(frame.end_ns)),
-            // 지난 장면을 다시 깐다.
-            (Some(_), _) => {}
-            (None, _) => feed.set_shown(None),
+        let expected = |(eye, end_ns): (Eye, u64)| {
+            let apart = frame.map(|frame| frame.end_ns.abs_diff(end_ns));
+            shown == Some(eye) && apart.is_some_and(|ns| Duration::from_nanos(ns) < SAME_MOMENT)
+        };
+        if !ready.is_some_and(expected) {
+            feed.gather();
+            match (shown, &frame) {
+                (Some(_), Some(frame)) if by_camera => feed.set_shown(Some(frame.end_ns)),
+                // 지난 장면을 다시 깐다.
+                (Some(_), _) if by_camera => feed.set_shown(self.last.map(|last| last.end_ns)),
+                (Some(_), _) => {}
+                (None, _) => feed.set_shown(None),
+            }
+            self.easel.arrange(feed, desk, shown)?;
         }
+        if let (Some(eye), Some(frame)) = (shown, &frame) {
+            let seen = Seen { eye, id: frame.frame_id, end_ns: frame.end_ns, at: started };
+            if let Some(before) = self.last.replace(seen).filter(|before| before.eye == eye) {
+                self.stats.dropped += u64::from(seen.id.saturating_sub(before.id.saturating_add(1)));
+            }
+        }
+        let Easel { library, screen, scene, output } = &mut self.easel;
+        output.paint(scene, &library.fonts, Eyes::video(shown, frame))?;
+        self.stats.add(spent + started.elapsed());
+        desk.keep_stats(self.stats);
+        let visible = output.show()?;
+        self.stats.uneven = output.uneven();
+        if let Some(frame) = frame.as_ref().filter(|_| visible) {
+            let now_ns = clock::monotonic_ns();
+            self.stats.shown(Duration::from_nanos(now_ns.saturating_sub(frame.start_ns)));
+        }
+        // 밝기는 천천히 바뀌므로 그림을 내보낸 뒤에 잰다.
+        let due = frame.as_ref().filter(|frame| frame.frame_id % BRIGHTNESS_EVERY == 0);
+        if let Some(brightness) = due.and_then(|frame| brightness::measure(frame, scene)) {
+            feed.set_brightness(brightness);
+        }
+        if let Some(feedback) = screen.presented(feed.time()).filter(|_| visible) {
+            feed.reply(feedback);
+        }
+        Ok(visible)
+    }
+}
+
+/// 화면을 만들어 올려놓는 곳.
+struct Easel<'a> {
+    library: &'a Library,
+    screen: Screen,
+    scene: Scene,
+    output: Output,
+}
+
+impl Easel<'_> {
+    /// 지금 값으로 화면을 만들어 GPU 에 올려 둔다. 영상은 아직 없어도 되고, `shown`은 그 영상을 찍을 카메라다.
+    fn arrange(&mut self, feed: &mut Feed, desk: &Desk, shown: Option<Eye>) -> Result<(), Failure> {
         touch(&mut self.screen, &mut self.output, feed, desk);
         let time = feed.time();
         let snapshot = feed.snapshot();
@@ -194,30 +270,7 @@ impl<'a> Display<'a> {
             &self.library.fonts,
             &mut self.scene,
         );
-        let due = frame.as_ref().filter(|frame| frame.frame_id % BRIGHTNESS_EVERY == 0);
-        let brightness = due.and_then(|frame| brightness::measure(frame, &self.scene));
-        if let (Some(eye), Some(frame)) = (shown, &frame) {
-            let before = self.last.replace((eye, frame.frame_id));
-            if let Some((_, id)) = before.filter(|(last, _)| *last == eye) {
-                self.stats.dropped += u64::from(frame.frame_id.saturating_sub(id.saturating_add(1)));
-            }
-        }
-        let taken_ns = frame.as_ref().map(|frame| frame.start_ns);
-        self.output.paint(&self.scene, &self.library.fonts, Eyes::video(shown, frame))?;
-        self.stats.add(started.elapsed());
-        desk.keep_stats(self.stats);
-        let visible = self.output.show()?;
-        self.stats.uneven = self.output.uneven();
-        if let Some(taken_ns) = taken_ns.filter(|_| visible) {
-            self.stats.shown(Duration::from_nanos(clock::monotonic_ns().saturating_sub(taken_ns)));
-        }
-        if let Some(brightness) = brightness {
-            feed.set_brightness(brightness);
-        }
-        if let Some(feedback) = self.screen.presented(feed.time()).filter(|_| visible) {
-            feed.reply(feedback);
-        }
-        Ok(visible)
+        self.output.load(&self.scene, &self.library.fonts)
     }
 }
 

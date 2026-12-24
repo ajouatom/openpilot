@@ -73,10 +73,18 @@ impl Output {
         }
     }
 
+    /// 영상을 기다리지 않고 할 수 있는 일을 해 둔다. 그 뒤에 같은 `scene`으로 [`paint`](Self::paint)를 부른다.
+    pub fn load(&mut self, scene: &Scene, fonts: &Fonts) -> Result<(), Failure> {
+        match self {
+            Self::Memory(_) => Ok(()),
+            Self::Panel(panel) => panel.load(scene, fonts),
+        }
+    }
+
     pub fn paint(&mut self, scene: &Scene, fonts: &Fonts, video: Video<'_>) -> Result<(), Failure> {
         match self {
             Self::Memory(memory) => memory.paint(scene, fonts, video),
-            Self::Panel(panel) => panel.paint(scene, fonts, video),
+            Self::Panel(panel) => panel.paint(scene, video),
         }
     }
 

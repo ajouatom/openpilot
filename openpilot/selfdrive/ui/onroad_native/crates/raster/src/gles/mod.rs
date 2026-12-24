@@ -158,9 +158,26 @@ impl Renderer {
         video: Video<'_>,
         target: Target,
     ) -> Result<(), GlesError> {
+        self.load(scene, fonts, stage)?;
+        self.paint(scene, stage, video, target)
+    }
+
+    /// 영상 말고 그릴 것을 모두 GPU 에 올려 둔다.
+    pub fn load(&mut self, scene: &Scene, fonts: &Fonts, stage: &mut Stage) -> Result<(), GlesError> {
         stage.prepare(scene, fonts);
         let gl = self.gl.clone();
-        self.upload(&gl, scene, stage)?;
+        self.upload(&gl, scene, stage)
+    }
+
+    /// 마지막으로 올려 둔 것을 영상 위에 그린다. `scene`과 `stage`는 그때의 것 그대로여야 한다.
+    pub fn paint(
+        &mut self,
+        scene: &Scene,
+        stage: &Stage,
+        video: Video<'_>,
+        target: Target,
+    ) -> Result<(), GlesError> {
+        let gl = self.gl.clone();
         let screen = target;
         if let Some(value) =
             self.correction.filter(|_| self.correct.as_ref().is_none_or(|c| !c.fits(&screen)))

@@ -79,7 +79,18 @@ impl Panel {
         self.screen.forget_camera().map_err(|error| Failure::Gpu.because(error))
     }
 
-    pub fn paint(&mut self, scene: &Scene, fonts: &Fonts, video: Video<'_>) -> Result<(), Failure> {
+    /// 영상 말고 그릴 것을 GPU 에 올려 둔다.
+    pub fn load(&mut self, scene: &Scene, fonts: &Fonts) -> Result<(), Failure> {
+        self.renderer.load(scene, fonts, &mut self.stage).map_err(|error| Failure::Gpu.because(error))?;
+        let missing = self.stage.missing();
+        if missing > 0 && !self.missing {
+            eprintln!("carrot_onroad: 글자판이 모자라 {missing}개를 그리지 못했습니다");
+        }
+        self.missing = missing > 0;
+        Ok(())
+    }
+
+    pub fn paint(&mut self, scene: &Scene, video: Video<'_>) -> Result<(), Failure> {
         match video {
             Video::New(stream, frame) => {
                 let texture = self.screen.camera_texture(&buffer(stream, &frame));
@@ -95,14 +106,8 @@ impl Panel {
         };
         let target = Target { framebuffer: None, width, height, turn };
         self.renderer
-            .draw(scene, fonts, &mut self.stage, self.camera, target)
-            .map_err(|error| Failure::Gpu.because(error))?;
-        let missing = self.stage.missing();
-        if missing > 0 && !self.missing {
-            eprintln!("carrot_onroad: 글자판이 모자라 {missing}개를 그리지 못했습니다");
-        }
-        self.missing = missing > 0;
-        Ok(())
+            .paint(scene, &self.stage, self.camera, target)
+            .map_err(|error| Failure::Gpu.because(error))
     }
 
     pub fn show(&mut self) -> Result<bool, Failure> {
