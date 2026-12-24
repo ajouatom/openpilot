@@ -533,6 +533,10 @@ pub fn message(
     frame_id: u32,
     mono_ns: u64,
     sample_boot_ns: u64,
+    policy: Option<(
+        &[f32; openpilot_modeld::prediction::KR_LATERAL_LEN],
+        &[f32; openpilot_modeld::navigation::NAVIGATION_LEN],
+    )>,
 ) -> Result<Vec<u8>, Error> {
     let mut message = capnp::message::Builder::new_default();
     let mut event = message.init_root::<event::Builder>();
@@ -544,6 +548,16 @@ pub fn message(
     let mut raw = m.reborrow().init_raw(NOO_AUX_LEN as u32);
     for (i, &x) in aux.iter().enumerate() {
         raw.set(i as u32, x);
+    }
+    if let Some((metrics, navigation)) = policy {
+        let mut trace = m.reborrow().init_kr_lateral(metrics.len() as u32);
+        for (i, &x) in metrics.iter().enumerate() {
+            trace.set(i as u32, x);
+        }
+        let mut vector = m.reborrow().init_kr_navigation(navigation.len() as u32);
+        for (i, &x) in navigation.iter().enumerate() {
+            vector.set(i as u32, x);
+        }
     }
     m.set_sample_boot_time(sample_boot_ns);
     m.set_light(out.light);
@@ -974,7 +988,7 @@ mod tests {
         assert!(!out.valid);
         assert_eq!(out.light, NONE);
         assert_eq!(out.line_block, before.line_block);
-        let bytes = message(&bad, &out, 8, 12, 14).unwrap();
+        let bytes = message(&bad, &out, 8, 12, 14, None).unwrap();
         let reader =
             capnp::serialize::read_message(&mut bytes.as_slice(), Default::default()).unwrap();
         assert!(!reader.get_root::<event::Reader>().unwrap().get_valid());
@@ -988,7 +1002,7 @@ mod tests {
         let a = aux(GREEN, false, None);
         let mut f = Filter::default();
         let out = f.update(&a, 3., 1.);
-        let bytes = message(&a, &out, 7, 11, 13).unwrap();
+        let bytes = message(&a, &out, 7, 11, 13, Some((&[0.25; 10], &[-1.; 47]))).unwrap();
         let reader =
             capnp::serialize::read_message(&mut bytes.as_slice(), Default::default()).unwrap();
         let e = reader.get_root::<event::Reader>().unwrap();
@@ -1001,6 +1015,8 @@ mod tests {
             (7, 13, GREEN)
         );
         assert_eq!(m.get_raw().unwrap().len(), NOO_AUX_LEN as u32);
+        assert_eq!(m.get_kr_lateral().unwrap().get(1), 0.25);
+        assert_eq!(m.get_kr_navigation().unwrap().get(46), -1.);
         assert!(m.get_stop_line_distance().is_nan());
     }
 
