@@ -8,7 +8,7 @@ const ko = {
   unsupported: '이 서버에서는 업데이트 조회를 지원하지 않습니다.',
   check: '업데이트 확인', recheck: '다시 확인', checking: '업데이트 확인 중',
   version: (v: string) => `현재 버전 ${v}`, unknownVersion: '현재 버전을 확인할 수 없습니다.',
-  pendingUpdate: '업데이트 가능', nextVersion: (v: string) => `${v} 업데이트 가능`, restart: '재부팅하면 적용됩니다.',
+  pendingUpdate: '업데이트 가능', nextVersion: (v: string) => `${v} 업데이트 가능`, restart: '재부팅하면 적용됩니다.', rebootNow: '지금 재부팅',
   // Shown under the version. A cached comparison never claims to be current.
   state: {
     current: '최신 버전입니다.', ahead: '기기에만 있는 커밋이 있습니다. 새 업데이트는 없습니다.',
@@ -78,7 +78,7 @@ const en: typeof ko = {
   unsupported: 'This server does not support update status.',
   check: 'Check for updates', recheck: 'Recheck', checking: 'Checking for updates',
   version: v => `Current version ${v}`, unknownVersion: 'Current version unknown',
-  pendingUpdate: 'Update available', nextVersion: v => `Update available · ${v}`, restart: 'Restart to apply.',
+  pendingUpdate: 'Update available', nextVersion: v => `Update available · ${v}`, restart: 'Restart to apply.', rebootNow: 'Restart now',
   state: {
     current: 'Up to date.', ahead: 'This device has its own commits. No new update is available.',
     diverged: 'This device has its own commits.',
@@ -147,7 +147,7 @@ const zh: typeof ko = {
   unsupported: '此服务器不支持查询更新状态。',
   check: '检查更新', recheck: '重新检查', checking: '正在检查更新',
   version: v => `当前版本 ${v}`, unknownVersion: '无法确认当前版本。',
-  pendingUpdate: '有可用更新', nextVersion: v => `可更新至 ${v}`, restart: '重启后生效。',
+  pendingUpdate: '有可用更新', nextVersion: v => `可更新至 ${v}`, restart: '重启后生效。', rebootNow: '立即重启',
   state: {
     current: '已是最新版本。', ahead: '设备上有自己的提交，没有新的更新。',
     diverged: '此设备上有仅存在于本机的提交。',

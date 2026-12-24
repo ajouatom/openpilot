@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { labels as powerLabels } from '../apps/web/src/device/power/labels.ts';
 import { labels } from '../apps/web/src/device/update/labels.ts';
 import { policyLabels } from '../apps/web/src/device/update/policy-labels.ts';
 import { checkRemotes, remoteTrial } from './remote-browser.mjs';
@@ -431,6 +432,62 @@ async function checkPolicy(page, trial, activate, layout) {
   trial.blocked = undefined;
 }
 
+/** The change runs after a restart. The driver starts it here, and nothing restarts by itself. */
+async function checkReboot(page, trial, t, activate, layout) {
+  const { origin } = new URL(page.url());
+  const power = powerLabels[await page.locator('html').getAttribute('lang')];
+  const api = origin + '/api/v1/system/power/';
+  const ticket = 'f'.repeat(32);
+  const plan = { action: 'reboot', count: 1, skipped: 0 };
+  const calls = [];
+  let refuse = true;
+  const respond = route => {
+    const request = route.request();
+    const step = request.url().slice(api.length);
+    calls.push(step);
+    assert.deepEqual(request.postDataJSON(), step === 'preview' ? { action: 'reboot' } : { action: 'reboot', ticket });
+    if (step === 'preview') return route.fulfill({ json: { ...plan, ticket } });
+    if (refuse) return route.fulfill({ status: 409, json: { code: 'CONFLICT' } });
+    return route.fulfill({ json: { ...plan, applied: 1, requested: true } });
+  };
+  await page.route(api + '**', respond);
+  trial.features.push('preview_power', 'apply_power');
+  await page.reload();
+  const button = page.locator('.device-update__reboot');
+  const dialog = page.locator('dialog.device-update__reboot-confirm[open]');
+  const submit = dialog.locator('.device-confirm__submit');
+  await page.locator('.maintenance-release').getByText(t.restart).waitFor();
+  assert.equal(await button.innerText(), t.rebootNow);
+  await layout('update-reboot');
+  await activate(button);
+  await submit.and(page.locator(':enabled')).waitFor();
+  await layout('update-reboot-confirm');
+  await activate(dialog.locator('.device-confirm__cancel'));
+  await dialog.waitFor({ state: 'hidden' });
+  await button.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(calls, ['preview'], 'closing the question restarts nothing');
+  // A refused request stays with its reason, and asking again is a new request.
+  await activate(button);
+  await activate(submit);
+  await dialog.getByText(power.conflict).waitFor();
+  assert.ok(await submit.isDisabled());
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  refuse = false;
+  // The Git tools change files too, so the same button waits there.
+  await activate(page.locator('main a[href="/system/update/git"]'));
+  await page.locator('.device-update__sync').waitFor();
+  await layout('update-git-reboot');
+  await activate(button);
+  await activate(submit);
+  await dialog.waitFor({ state: 'hidden' });
+  await page.locator('.cw-toast[data-open=true]').filter({ hasText: power.actions.reboot[2] }).waitFor();
+  assert.deepEqual(calls, ['preview', 'preview', 'apply', 'preview', 'apply']);
+  await page.unroute(api + '**', respond);
+  await page.goBack();
+  await button.waitFor();
+}
+
 async function checkActions(page, trial, t, activate, layout) {
   const panel = page.locator('.device-update');
   const confirm = page.locator('dialog.device-update__confirm');
@@ -561,6 +618,7 @@ async function checkActions(page, trial, t, activate, layout) {
   await panel.locator('.maintenance-release').getByText(t.changes(changes.length), { exact: true }).waitFor();
   await panel.getByText(changes[0].message).waitFor();
   await layout('update-applied');
+  await checkReboot(page, trial, t, activate, layout);
 
   const branches = panel.locator('.device-update__branches');
   const rows = page.getByRole('dialog').locator('.device-update__branch');
@@ -662,6 +720,10 @@ async function checkActions(page, trial, t, activate, layout) {
   // Returning to a branch becomes the main action next to the check.
   await panel.getByText(t.state.detached).waitFor();
   await check.waitFor();
+  // Three buttons fit beside or below each other. The toast would cover them.
+  await page.locator('.cw-toast[data-open=true]').waitFor({ state: 'detached' });
+  await panel.locator('.device-update__reboot').waitFor();
+  await layout('update-reboot-detached');
   await activate(panel.locator('.device-update__back'));
   await rows.first().waitFor();
   await layout('update-detached');

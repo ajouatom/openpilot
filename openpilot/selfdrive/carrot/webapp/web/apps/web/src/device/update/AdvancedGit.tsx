@@ -1,5 +1,6 @@
 import { createEffect, createSignal, Show } from 'solid-js';
 import type { Capabilities } from '@carrot/protocol';
+import { Button } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { SystemActionRow } from '@/shared/ui/system-row';
 import { ConfirmDialog } from '../confirm';
@@ -18,6 +19,8 @@ export function AdvancedGit(props: {
   locale: Locale; features: Capabilities | undefined; repository?: string; open: (tool: Tool) => void;
   /** No tool dialog is open, so this page reports a task itself. */
   idle: boolean; notify: (text: string) => void;
+  /** Defined while the installed version waits for a restart. */
+  reboot?: () => void;
 }) {
   const { report, busy, checking, state, change, check, cancelCheck, canApply, canCheck, canListRemotes } = props.source;
   const t = () => labels[props.locale];
@@ -54,6 +57,15 @@ export function AdvancedGit(props: {
         <h2 class="cw-section-title">{report()?.upstream ?? report()?.branch ?? (report() ? t().noBranch : props.summary.title())}</h2>
         <Show when={props.source.canReadWorktree()}><Worktree source={props.source} locale={props.locale} /></Show>
       </div>
+      <Show when={props.reboot}>
+        <ul class="system-list">
+          <li class="system-row system-row--action">
+            <span class="system-row__copy cw-supporting-text">{t().restart}</span>
+            <Button variant="primary" size="sm" class="device-update__reboot" disabled={busy()}
+              aria-haspopup="dialog" onClick={() => props.reboot?.()}>{t().rebootNow}</Button>
+          </li>
+        </ul>
+      </Show>
       <Show when={state() !== 'unsupported'}>
         <ul class="system-list maintenance-tools">
           <SystemActionRow class="device-update__repository" title={t().repository} status={props.repository}

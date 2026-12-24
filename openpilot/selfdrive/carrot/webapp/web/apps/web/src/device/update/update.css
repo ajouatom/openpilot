@@ -11,6 +11,17 @@
     display: none;
   }
 
+  /* On a narrow card a third button gets its own line. */
+  @container (max-width: 34rem) {
+    .device-update .system-actions:has(> :nth-child(3)) {
+      flex-wrap: wrap;
+    }
+
+    .device-update .system-actions:has(> :nth-child(3)) > .device-update__reboot {
+      flex-basis: 100%;
+    }
+  }
+
   .device-update__details {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

@@ -10,6 +10,8 @@ export function ReleaseCard(props: {
   source: UpdateSource; summary: Summary; locale: Locale;
   /** Defined while the verified target can be installed as shown. */
   install?: () => void; retryInstall: () => void; goBack?: () => void;
+  /** Defined while the installed version waits for a restart. */
+  reboot?: () => void;
 }) {
   const { report, busy, checking, state, change, canCheck, checkFailed, check, cancelCheck, reread, dismiss } = props.source;
   const t = () => labels[props.locale];
@@ -30,7 +32,7 @@ export function ReleaseCard(props: {
     return data?.target && data.changes.length && state() !== 'error'
       ? { before: data.head, after: data.target, count: data.pending_count ?? data.changes.length, commits: data.changes } : undefined;
   };
-  const primary = () => !props.install && !props.goBack;
+  const primary = () => !props.install && !props.goBack && !props.reboot;
 
   // The pressed button is disabled or replaced while it works.
   createEffect(() => [props.summary.working(), busy(), failed()], () => {
@@ -79,8 +81,12 @@ export function ReleaseCard(props: {
                 aria-haspopup="dialog" onClick={() => props.install?.()}>{t().install}</Button>
             </Show>
             <Show when={props.goBack}>
-              <Button variant="primary" size="sm" class="device-update__back" disabled={busy()}
+              <Button variant={props.reboot ? 'secondary' : 'primary'} size="sm" class="device-update__back" disabled={busy()}
                 aria-haspopup="dialog" onClick={() => props.goBack?.()}>{t().back}</Button>
+            </Show>
+            <Show when={props.reboot}>
+              <Button variant={props.install ? 'secondary' : 'primary'} size="sm" class="device-update__reboot" disabled={busy()}
+                aria-haspopup="dialog" onClick={() => props.reboot?.()}>{t().rebootNow}</Button>
             </Show>
           </Show>
         </div>

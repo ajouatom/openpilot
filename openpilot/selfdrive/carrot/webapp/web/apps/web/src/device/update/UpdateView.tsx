@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Show } from 'solid-js';
 import { Dialog, Toast } from '@carrot/ui';
-import type { Capabilities } from '@carrot/protocol';
+import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { createToast } from '@/shared/lib/toast';
 import { SystemActionRow, SystemRowContent } from '@/shared/ui/system-row';
@@ -13,6 +13,7 @@ import { History } from './History';
 import { JobStatus } from './JobStatus';
 import { actionCopy, labels, type Purpose } from './labels';
 import { UpdatePolicy } from './policy';
+import { RebootDialog } from './RebootDialog';
 import { ReleaseCard } from './ReleaseCard';
 import { repositoryName } from './remotes';
 import { RemoteSettings } from './RemoteSettings';
@@ -32,12 +33,15 @@ export function UpdateView(props: {
   const toast = createToast();
   const [tool, setTool] = createSignal<Tool>();
   const [request, setRequest] = createSignal<Request>();
+  const [rebooting, setRebooting] = createSignal(false);
   // The change sent from the open tool. Its result belongs in that dialog.
   const [sent, setSent] = createSignal<Request>();
   let root: HTMLDivElement | undefined;
 
   const installable = () => canApply() && props.source.pending() && report()?.checked_at != null;
   const detached = () => canApply() && state() === 'detached';
+  const reboot = () => running().restart && supportsFeature(props.features, 'preview_power')
+    && supportsFeature(props.features, 'apply_power') ? () => setRebooting(true) : undefined;
   const repository = () => {
     const list = remotes()?.remotes;
     const remote = list?.find(item => item.name === (report()?.upstream?.split('/')[0] ?? 'origin')) ?? list?.[0];
@@ -137,7 +141,7 @@ export function UpdateView(props: {
       <Show when={props.advanced} fallback={<>
         <ReleaseCard source={props.source} summary={summary} locale={props.locale}
           install={installable() ? () => install() : undefined} retryInstall={() => void retryInstall()}
-          goBack={detached() ? () => openTool('branches') : undefined} />
+          goBack={detached() ? () => openTool('branches') : undefined} reboot={reboot()} />
         <Show when={state() !== 'unsupported'}>
           <ul class="system-list maintenance-tools">
             <SystemActionRow class="device-update__branches" title={t().branches} disabled={busy() || !report()}
@@ -155,7 +159,7 @@ export function UpdateView(props: {
       </>}>
         <AdvancedGit source={props.source} systemSource={props.systemSource} running={running} summary={summary}
           locale={props.locale} features={props.features} repository={repository()} open={openTool}
-          idle={!tool()} notify={toast.show} />
+          idle={!tool()} notify={toast.show} reboot={reboot()} />
       </Show>
       <Show when={tool()}>{open =>
         <Dialog open wide={open() === 'history'} focusableBody={open() === 'history'}
@@ -194,6 +198,9 @@ export function UpdateView(props: {
           <Show when={!props.source.matchesReport(item.change)}><p role="alert">{t().result.conflict}</p></Show>
         </ConfirmDialog>
       }</Show>
+      <Show when={rebooting()}>
+        <RebootDialog locale={props.locale} features={props.features} notify={toast.show} onClose={() => setRebooting(false)} />
+      </Show>
       <Toast message={toast.message()} />
     </div>
   );
