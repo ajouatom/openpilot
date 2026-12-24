@@ -1,4 +1,4 @@
-//! 차선. 실선·점선·겹선·노란선을 실제 도로와 같게 그린다.
+//! 차선. 실선·점선·겹선·점 표지와 그 색을 실제 도로와 같게 그린다.
 
 use model::Line;
 use scene::{Painter, Point, Rgba, Ribbon, RoadProjection};
@@ -8,28 +8,64 @@ use super::band::{Fade, Rows, band, heights};
 use crate::state::DriveState;
 use crate::tokens::lane_line::{self, Tokens};
 use crate::tokens::path;
-use crate::{Ambient, Ui, dashes, far_end};
+use crate::{Ambient, Settle, Ui, dashes, far_end};
 
 /// 중간 진하기를 지키는 자리
 const MIDDLE: f32 = 0.68;
-/// 겹선 둘째 줄의 진하기
+/// 겹선 바깥 줄의 진하기
 const SECOND: f32 = 0.98;
+/// 종류를 모르는 차선
+const UNKNOWN: i32 = -1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ink {
+    #[default]
+    White,
+    Yellow,
+    /// 버스 전용차로
+    Blue,
+}
+
+/// 겹선이면 내 차 쪽 줄의 모양이다. 바깥 줄은 늘 실선이다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Solid,
+    Dashed,
+    /// 점 표지
+    Dots,
+}
 
 /// 차선 하나의 칠.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Marking {
-    pub yellow: bool,
-    pub dashed: bool,
+    pub ink: Ink,
+    pub shape: Shape,
     pub double: bool,
 }
 
 impl Marking {
-    /// 종류 번호: 20 이상 노랑, 끝자리 0 점선, 왼쪽만 끝자리 4 겹선. 모르면 흰 실선
-    pub fn of(kind: i32, left: bool) -> Self {
+    /// 차선 종류 번호(`leftLaneLine`·`rightLaneLine`). 음수면 종류를 몰라 흰 실선이다.
+    ///
+    /// 끝자리: 0 점선 · 1 실선 · 2 모름 · 3 도로 끝 · 4 겹선(안쪽 실선) · 5 겹선(안쪽 점선) · 6 겹선(안쪽 모름) ·
+    /// 7 점 표지 · 8 방호벽. 앞자리: 1 흰색 · 2 노란색 · 3 파란색
+    pub fn of(kind: i32) -> Self {
         if kind < 0 {
             return Self::default();
         }
-        Self { yellow: kind >= 20, dashed: kind % 10 == 0, double: left && kind % 10 == 4 }
+        Self {
+            ink: match kind / 10 {
+                2 => Ink::Yellow,
+                3 => Ink::Blue,
+                _ => Ink::White,
+            },
+            shape: match kind % 10 {
+                0 | 5 => Shape::Dashed,
+                7 => Shape::Dots,
+                _ => Shape::Solid,
+            },
+            double: matches!(kind % 10, 4..=6),
+        }
     }
 }
 
@@ -45,30 +81,26 @@ pub struct Lane {
     pub strength: f32,
 }
 
-/// `index`는 왼쪽 옆 차로부터 센 줄 번호다. 모델이 자신 없으면 `None`
-pub fn resolve(probability: f32, kinds: [i32; 2], index: usize, t: &Tokens) -> Option<Lane> {
-    if probability < t.min_probability {
-        return None;
-    }
-    let (ego, marking) = match index {
-        1 => (true, Marking::of(kinds[0], true)),
-        2 => (true, Marking::of(kinds[1], false)),
-        // 옆 차로는 종류를 알 수 없다.
-        _ => (false, Marking::default()),
-    };
-    let half = match (ego, marking.yellow) {
+/// 옆 차로는 종류를 알 수 없어 `kind`를 보지 않는다.
+pub fn resolve(probability: f32, kind: i32, ego: bool, t: &Tokens) -> Lane {
+    let marking = if ego { Marking::of(kind) } else { Marking::default() };
+    let half = match (ego, marking.ink) {
         (false, _) => t.half_side,
-        (true, true) => t.half_ego_yellow,
-        (true, false) => t.half_ego,
+        (true, Ink::White) => t.half_ego,
+        (true, Ink::Yellow | Ink::Blue) => t.half_ego_yellow,
     };
     let side = if ego { 1.0 } else { t.side_strength };
-    Some(Lane {
+    Lane {
         marking,
         ego,
-        color: if marking.yellow { t.yellow } else { t.white },
+        color: match marking.ink {
+            Ink::White => t.white,
+            Ink::Yellow => t.yellow,
+            Ink::Blue => t.blue,
+        },
         half,
         strength: (side * (0.86 + 0.14 * probability)).clamp(0.78, 1.0) * t.strength,
-    })
+    }
 }
 
 /// 먼 점선 조각은 몇 px 뿐이라, 끝에서 1px 안에 든 가운데 줄이 부드러운 끝과 겹쳐 반짝인다. 그런 줄을 뺀다.
@@ -88,8 +120,12 @@ fn apart(rows: &[[Point; 2]]) -> Rows {
 /// 차선 하나를 그리는 데 드는 것.
 struct Stripe<'a> {
     lane: Lane,
+    /// 지금 보일 정도 0 ~ 1
+    shown: f32,
+    /// 내 차 반대쪽. 왼쪽 -1, 오른쪽 1
+    outward: f32,
     projection: &'a RoadProjection,
-    line: Line,
+    line: &'a Line,
     max_distance: f32,
     ambient: Ambient,
     t: &'a Tokens,
@@ -98,7 +134,7 @@ struct Stripe<'a> {
 impl Stripe<'_> {
     /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠.
     fn band(&self, sides: [f32; 2]) -> Rows {
-        band(self.projection, &self.line, sides, 0.0)
+        band(self.projection, self.line, sides, 0.0)
     }
 
     /// 멀어질수록 옅어지는 띠. 진하기는 `span` 높이를 따라 바뀐다.
@@ -116,10 +152,18 @@ impl Stripe<'_> {
         self.paint(&rows, heights(&rows), color, self.t.lock_alpha, p);
     }
 
-    fn draw_dashes(&self, p: &mut Painter<'_>) {
-        let (t, lane) = (self.t, &self.lane);
+    /// 겹선의 바깥 줄. 내 차 반대쪽에 선다.
+    fn draw_outer(&self, p: &mut Painter<'_>) {
+        let (half, shift) = (self.lane.half, self.outward * self.t.double_shift);
+        let rows = self.band([shift - half, shift + half]);
+        self.paint(&rows, heights(&rows), self.lane.color, self.lane.strength * SECOND, p);
+    }
+
+    /// 끊어진 칠. `parts`는 첫 칠의 자리, 칠, 빈칸의 길이(m)다.
+    fn draw_dashes(&self, parts: [f32; 3], p: &mut Painter<'_>) {
+        let (t, lane, [offset, dash, gap]) = (self.t, &self.lane, parts);
         let under = (lane.half * t.under_scale, t.under.alpha(self.ambient.under(t.under_alpha)));
-        for dash in dashes(&self.line, self.max_distance, t.dash_offset, t.dash, t.gap) {
+        for dash in dashes(self.line, self.max_distance, offset, dash, gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
                 let rows = apart(&band(self.projection, &dash, [-half, half], 0.0));
                 p.even_ribbon(Ribbon::new(&rows), |_| color);
@@ -135,41 +179,73 @@ impl Stripe<'_> {
         let under_alpha = self.ambient.under(if self.lane.ego { t.under_alpha } else { t.under_alpha_side });
         self.paint(&self.band([-under, under]), span, t.under, under_alpha, p);
         self.paint(&core, span, color, strength, p);
+    }
+
+    /// `lock`은 lanemode 일 때의 색 띠다.
+    fn draw(&self, lock: Option<Rgba>, p: &mut Painter<'_>) {
+        let p = &mut p.faded(self.shown);
+        if let Some(lock) = lock.filter(|_| self.lane.ego) {
+            self.draw_lock(lock, p);
+        }
         if self.lane.marking.double {
-            let second = self.band([-half - t.double_shift, half - t.double_shift]);
-            self.paint(&second, span, color, strength * SECOND, p);
+            self.draw_outer(p);
+        }
+        let t = self.t;
+        match self.lane.marking.shape {
+            Shape::Solid => self.draw_solid(p),
+            Shape::Dashed => self.draw_dashes([t.dash_offset, t.dash, t.gap], p),
+            Shape::Dots => self.draw_dashes([0.0, t.dot, t.dot_gap], p),
         }
     }
 }
 
-pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
-    let (t, colors, road) = (lane_line::get(ui.device), path::get(ui.device), scene.road);
-    if road.lanes[0].len() < 2 {
-        return;
-    }
-    let farthest = far_end(&road.lanes[0]).clamp(10.0, 95.0);
-    let lock = match ui.drive {
-        _ if ui.now.car.brake_lights => colors.brake,
-        DriveState::Override => colors.override_,
-        _ => colors.on,
-    };
-    for (index, source) in road.lanes.iter().enumerate() {
-        let Some(lane) = resolve(road.lane_probs[index], road.lane_kinds, index, t) else { continue };
-        let line: Line =
-            source.iter().filter(|p| p.x >= t.near_distance && p.x <= farthest).copied().collect();
-        if line.len() < 2 {
-            continue;
+#[derive(Debug, Default)]
+pub struct LaneLine {
+    /// 내 차로 왼쪽·오른쪽 차선의 종류
+    kinds: [Settle<i32>; 2],
+}
+
+impl LaneLine {
+    pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
+        let (t, colors, road) = (lane_line::get(ui.device), path::get(ui.device), scene.road);
+        if road.lanes[0].len() < 2 {
+            return;
         }
-        let max_distance = far_end(&line).max(10.0).min(farthest);
-        let stripe =
-            Stripe { lane, projection: &scene.projection, line, max_distance, ambient: ui.ambient, t };
-        if lane.ego && scene.lane_mode {
-            stripe.draw_lock(lock, p);
-        }
-        if lane.marking.dashed {
-            stripe.draw_dashes(p);
-        } else {
-            stripe.draw_solid(p);
+        let farthest = far_end(&road.lanes[0]).clamp(10.0, 95.0);
+        let lock = match ui.drive {
+            _ if ui.now.car.brake_lights => colors.brake,
+            DriveState::Override => colors.override_,
+            _ => colors.on,
+        };
+        for (index, source) in road.lanes.iter().enumerate() {
+            let shown = road.lane_show[index];
+            let line: Line =
+                source.iter().filter(|p| p.x >= t.near_distance && p.x <= farthest).copied().collect();
+            if shown <= 0.0 || line.len() < 2 {
+                continue;
+            }
+            let side = index.wrapping_sub(1);
+            // 종류가 바뀌면 옛 모양이 물러나며 새 모양이 나온다.
+            let paints = match self.kinds.get_mut(side) {
+                Some(kind) => {
+                    let turn = kind.follow(ui, road.lane_kinds[side], |_| 0.0, t.blend);
+                    [(turn.from, 1.0 - turn.k), (turn.value, turn.k)]
+                }
+                None => [(UNKNOWN, 0.0), (UNKNOWN, 1.0)],
+            };
+            for (kind, part) in paints.into_iter().filter(|(_, part)| *part > 0.0) {
+                let stripe = Stripe {
+                    lane: resolve(road.lane_probs[index], kind, side < 2, t),
+                    shown: shown * part,
+                    outward: if index < 2 { -1.0 } else { 1.0 },
+                    projection: &scene.projection,
+                    line: &line,
+                    max_distance: far_end(&line).max(10.0).min(farthest),
+                    ambient: ui.ambient,
+                    t,
+                };
+                stripe.draw(scene.lane_mode.then_some(lock), p);
+            }
         }
     }
 }
@@ -182,28 +258,36 @@ mod tests {
 
     #[test]
     fn kind_numbers_become_real_markings() {
-        let marking = |yellow, dashed, double| Marking { yellow, dashed, double };
-        for (kind, left, expected) in [
-            (-1, true, marking(false, false, false)),
-            (0, true, marking(false, true, false)),
-            (10, false, marking(false, true, false)),
-            (11, true, marking(false, false, false)),
-            (20, true, marking(true, true, false)),
-            (21, false, marking(true, false, false)),
-            (24, true, marking(true, false, true)),
-            (24, false, marking(true, false, false)),
+        use Ink::*;
+        use Shape::*;
+        for (kind, ink, shape, double) in [
+            (-1, White, Solid, false),
+            (0, White, Dashed, false),
+            (10, White, Dashed, false),
+            (11, White, Solid, false),
+            (12, White, Solid, false),
+            (13, White, Solid, false),
+            (17, White, Dots, false),
+            (18, White, Solid, false),
+            (20, Yellow, Dashed, false),
+            (24, Yellow, Solid, true),
+            (25, Yellow, Dashed, true),
+            (26, Yellow, Solid, true),
+            (30, Blue, Dashed, false),
+            (31, Blue, Solid, false),
         ] {
-            assert_eq!(Marking::of(kind, left), expected, "{kind} {left}");
+            assert_eq!(Marking::of(kind), Marking { ink, shape, double }, "{kind}");
         }
     }
 
     #[test]
     fn side_lanes_are_thin_white_solid_lines() {
-        let lane = resolve(1.0, [20, 20], 0, T).unwrap();
+        let lane = resolve(1.0, 20, false, T);
         assert_eq!((lane.marking, lane.ego, lane.half), (Marking::default(), false, T.half_side));
         assert!((lane.strength - 0.88 * T.strength).abs() < 1e-6);
-        let ego = resolve(1.0, [20, 20], 1, T).unwrap();
+        let ego = resolve(1.0, 20, true, T);
         assert_eq!((ego.color, ego.half, ego.strength), (T.yellow, T.half_ego_yellow, T.strength));
+        assert_eq!(resolve(1.0, 31, true, T).color, T.blue);
     }
 
     #[test]
@@ -213,11 +297,5 @@ mod tests {
         assert_eq!(ys(&[row(9.0), row(8.5), row(6.0), row(3.2), row(3.0)]), [9.0, 6.0, 3.0]);
         assert_eq!(ys(&[row(9.0), row(8.9)]), [9.0, 8.9]);
         assert!(ys(&[]).is_empty());
-    }
-
-    #[test]
-    fn an_unsure_lane_is_hidden() {
-        assert!(resolve(0.24, [0, 0], 1, T).is_none());
-        assert!(resolve(0.25, [0, 0], 1, T).is_some());
     }
 }

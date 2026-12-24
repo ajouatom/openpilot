@@ -10,8 +10,8 @@ use raster::cpu::{self, Canvas};
 use raster::gles::{self, Readback, Video};
 use raster::{Assets, Nv12, Stage};
 use scene::{
-    Axis, CameraView, Cap, Fonts, ImageId, Painter, Point, Rect, Rgba, Ribbon, Scene, StrokeStyle, TextStyle,
-    Transform, Under,
+    Axis, CameraView, Cap, Fonts, ImageId, Lay, Painter, Point, Rect, Rgba, Ribbon, Scene, StrokeStyle,
+    TextStyle, Transform, Under,
 };
 
 const SIZE: (usize, usize) = (640, 320);
@@ -98,6 +98,16 @@ fn everything(fonts: &Fonts) -> Scene {
             i.quad_to(0.0, -40.0, 30.0, 20.0);
         });
         icon.fill(|i| i.circle(0.0, 10.0, 9.0));
+    });
+    let lay = Lay { middle: 400.0, top: 200.0, depth: 124.0, height: 96.0, far: 0.7, near: 0.96 };
+    let mut laid = p.laid(lay);
+    laid.stroke(&[Point::new(-60.0, 4.0), Point::new(-60.0, 120.0)], StrokeStyle::butt(3.0), |_| ORANGE);
+    laid.text(900, &style, |put| put(&run, Point::new(-120.0, 88.0)));
+    laid.icon(Point::new(90.0, 60.0), WHITE, Some(under()), |icon| {
+        icon.stroke(8.0, Cap::Butt, |i| {
+            i.move_to(-20.0, 30.0);
+            i.line_to(10.0, -30.0);
+        });
     });
     p.image(ImageId::Wheel, Point::new(60.0, 180.0), 64.0, 64.0).draw();
     p.image(ImageId::Wheel, Point::new(140.0, 180.0), 64.0, 64.0).rotated(0.7).draw();

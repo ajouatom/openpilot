@@ -1,4 +1,4 @@
-//! GPS·NAVI·ROUTE·APN. 네 항목은 늘 같은 자리에 있고 켜진 것만 밝아진다.
+//! GPS·NAVI·ROUTE·APN. 네 항목은 늘 같은 자리에 있고 켜진 것만 밝다. 꺼진 것은 어둡게 남는다.
 
 use model::{ActiveCarrot, UiSnapshot};
 use scene::{Painter, Point};
@@ -77,7 +77,7 @@ fn draw_link(ui: &Ui<'_>, text: &str, center: f32, width: f32, shown: Shown, p: 
         p.glow(at, radius, link_status::c3::GLOW_Y, t.on, t.glow_alpha * (1.0 - ease_in(flow)));
     }
     if shown.k < 0.99 {
-        ui.text(p, text, center, t.y, Look::text(t.size, t.off.alpha(t.off_alpha)).centered());
+        ui.text(p, text, center, t.y, Look::text(t.size, t.off).centered());
     }
     if shown.k > 0.01 {
         ui.text(p, text, center, t.y, Look::text(t.size, t.on).centered().faded(shown.k));

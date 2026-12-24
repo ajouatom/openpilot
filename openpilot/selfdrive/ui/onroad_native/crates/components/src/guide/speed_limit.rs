@@ -1,4 +1,4 @@
-//! 제한속도. 실제 표지판 모양이고, 넘으면 판 전체가 진한 빨강으로 바뀐다. 깜박이지 않는다.
+//! 제한속도. 표지판은 늘 같은 모양이고, 넘으면 위에 넘은 만큼을 적는다. 깜박이지 않는다.
 
 use core::fmt::Write;
 
@@ -8,7 +8,7 @@ use scene::{InkBounds, Painter, Point, Rect};
 use crate::layout::Layout;
 use crate::state::SpeedLimit as Limit;
 use crate::tokens::{color, speed_limit};
-use crate::{FittedNumber, Look, Ui, round};
+use crate::{FittedNumber, Hold, Look, Stay, Ui, round};
 
 /// 이보다 오래 표지판이 없었으면 넘은 기억을 잊는다(초).
 const MEMORY: f64 = 0.5;
@@ -42,9 +42,27 @@ fn resolve(ui: &Ui<'_>, layout: &Layout) -> Option<(Limit, Point)> {
     }
 }
 
+/// 제한속도를 넘은 만큼.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Extra {
+    by: i32,
+    camera: bool,
+}
+
+impl Extra {
+    fn text(self) -> ArrayString<20> {
+        let mut out = ArrayString::new();
+        // 스무 칸이면 어떤 수도 들어간다.
+        let _ = write!(out, "{}+{}", if self.camera { "CAM " } else { "" }, self.by);
+        out
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SpeedLimit {
     over: Over,
+    extra: Hold,
+    label: Stay<Extra>,
     /// 마지막으로 적은 숫자와 그 칠해지는 범위
     ink: Option<(i32, InkBounds)>,
 }
@@ -55,24 +73,45 @@ impl SpeedLimit {
         let t = speed_limit::get(ui.device);
         let shown = round(ui.speed(limit.kph as f32));
         let over = self.over.follow(shown, ui.speed(ui.now.car.speed_kph), t.over, ui.time);
-        self.draw_sign(ui, p, shown, over, center);
-        if limit.camera && ui.is_c3() {
-            let color = if over { t.label_over } else { t.label };
-            let look = Look::value(speed_limit::c3::LABEL_SIZE, color).centered();
-            ui.text(p, "CAM", center.x, center.y - t.radius * 1.24, look);
+        self.draw_sign(ui, p, shown, center);
+        if ui.is_c3() {
+            let at = Point::new(center.x, center.y - t.radius * t.label_lift);
+            self.draw_label(ui, p, shown, over, limit.camera, at);
         }
     }
 
-    fn draw_sign(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>, limit: i32, over: bool, center: Point) {
+    /// 표지판 위 글자. 카메라 앞이면 `CAM`, 넘으면 넘은 만큼을 붙인다.
+    fn draw_label(
+        &mut self,
+        ui: &Ui<'_>,
+        p: &mut Painter<'_>,
+        limit: i32,
+        over: bool,
+        camera: bool,
+        at: Point,
+    ) {
+        let t = speed_limit::get(ui.device);
+        let look = |color| Look::value(speed_limit::c3::LABEL_SIZE, color).centered();
+        let by = (round(ui.speed(ui.now.car.speed_kph)) - limit) as f32;
+        let by = round(self.extra.follow(ui, by, t.over_interval, t.over_jump));
+        let extra = (over && by > 0).then_some(Extra { by, camera });
+        let label = self.label.follow(ui, extra).filter(|(_, shown)| shown.presence() > 0.01);
+        if let Some((extra, shown)) = label {
+            let color = if extra.camera { t.label_camera } else { t.label_over };
+            ui.text(p, &extra.text(), at.x, at.y, look(color).faded(shown.presence()));
+        } else if camera {
+            ui.text(p, "CAM", at.x, at.y, look(t.label));
+        }
+    }
+
+    fn draw_sign(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>, limit: i32, center: Point) {
         let t = speed_limit::get(ui.device);
         let (r, face) = (t.radius, ui.ink(t.face));
         let plate = Rect::new(center.x - r, center.y - r, r * 2.0, r * 2.0);
         p.soft_shadow(plate, r, r * 0.03, r * 0.16, color::SCRIM.alpha(t.shadow_alpha));
         p.fill_circle(center, r, face);
         p.fill_circle(center, r * t.ring_outer, t.ring);
-        if !over {
-            p.fill_circle(center, r * t.ring_inner, face);
-        }
+        p.fill_circle(center, r * t.ring_inner, face);
         let mut digits = ArrayString::<12>::new();
         if write!(digits, "{limit}").is_err() {
             return;
@@ -83,13 +122,7 @@ impl SpeedLimit {
         };
         self.ink = Some((limit, ink));
         let wide = if digits.len() > 2 { t.digit_width3 } else { t.digit_width };
-        let fit = FittedNumber {
-            max_width: r * wide,
-            max_size: r * t.digit_width,
-            scale: if over { t.over_scale } else { 1.0 },
-            color: if over { face } else { t.ink },
-            ink,
-        };
+        let fit = FittedNumber { max_width: r * wide, max_size: r * t.digit_width, color: t.ink, ink };
         ui.fitted_number(p, &digits, center, fit);
     }
 }
@@ -121,6 +154,12 @@ mod tests {
         assert!(!over.follow(70, 71.0, MARGIN, 0.05));
         assert!(over.follow(70, 73.0, MARGIN, 0.1));
         assert!(!over.follow(70, 71.0, MARGIN, 0.7));
+    }
+
+    #[test]
+    fn the_label_tells_how_much_over() {
+        assert_eq!(Extra { by: 11, camera: false }.text().as_str(), "+11");
+        assert_eq!(Extra { by: 7, camera: true }.text().as_str(), "CAM +7");
     }
 
     #[test]

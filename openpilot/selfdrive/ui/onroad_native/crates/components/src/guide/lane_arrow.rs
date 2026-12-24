@@ -1,7 +1,7 @@
 //! 차로 화살표 모양. 방향마다 줄기와 촉을 굵게 그려 작은 칸에서도 뭉개지지 않는다.
 //! 좌표는 칸 가운데가 0, 위가 -1 이고 왼쪽 화살표는 오른쪽 것을 뒤집어 쓴다.
 
-use scene::{Cap, IconBuilder, Painter, Point, Rect, Rgba};
+use scene::{Cap, IconBuilder, Painter, Point, Rgba};
 
 const UTURN: i32 = 1;
 const LEFT: i32 = 2;
@@ -92,8 +92,12 @@ pub(super) fn draw(p: &mut Painter<'_>, code: i32, center: Point, height: f32, c
     let unit = height / 2.0;
     if !is_known(code) {
         // 방향을 모르는 차로는 짧은 가로줄로 남긴다.
-        let dash = Rect::new(center.x - unit * 0.3, center.y - unit * 0.1, unit * 0.6, unit * 0.2);
-        p.fill_rounded(dash, unit * 0.1, color);
+        p.icon(center, color, None, |icon| {
+            icon.stroke(unit * 0.2, Cap::Round, |path| {
+                path.move_to(unit * -0.2, 0.0);
+                path.line_to(unit * 0.2, 0.0);
+            });
+        });
         return;
     }
     p.icon(center, color, None, |icon| {
@@ -172,7 +176,9 @@ mod tests {
     #[test]
     fn an_unknown_code_is_a_short_dash() {
         for code in [-1, 0, 0x40, 0x48] {
-            assert!(matches!(&drawn(code).items[..], [Item::Shape(_)]), "{code}");
+            let scene = drawn(code);
+            assert!(matches!(&scene.items[..], [Item::Icon(_)]) && scene.icon_ops.len() == 2, "{code}");
+            assert_eq!(reach(&scene), (-10.0, 10.0));
         }
     }
 }
