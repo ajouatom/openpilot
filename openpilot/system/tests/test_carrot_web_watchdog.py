@@ -226,6 +226,8 @@ trap 'exit 0' INT TERM
 export CARROT_WEB_EXTERNAL=1
 while true; do
   "$2" -m openpilot.selfdrive.carrot.carrot_server --host 0.0.0.0 --port 7000
+  # The lock of a killed program is not free at once.
+  ( /bin/sleep 0.7 & )
   sleep 2
 done
 """

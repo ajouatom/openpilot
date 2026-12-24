@@ -4,6 +4,7 @@
 //! --reattach      keep running while publishers are absent and rejoin them
 //! --navi          serve navigation frames on demand instead of the telemetry
 //! --road          serve road pictures on demand instead of the telemetry
+//! --cabin         the same for the driver camera, with the ignition
 //! --device-queue  read the vehicle's own queues, see trial/live.rs
 //! --manager-state add the manager heartbeat to the telemetry
 //!
@@ -257,6 +258,7 @@ impl Source {
 struct Options {
     navi: bool,
     road: bool,
+    cabin: bool,
     manager: bool,
     reattach: bool,
     device_queue: bool,
@@ -269,6 +271,7 @@ impl Options {
             let flag = match arg.as_str() {
                 "--navi" => &mut options.navi,
                 "--road" => &mut options.road,
+                "--cabin" => &mut options.cabin,
                 "--manager-state" => &mut options.manager,
                 "--reattach" => &mut options.reattach,
                 "--device-queue" => &mut options.device_queue,
@@ -276,8 +279,9 @@ impl Options {
             };
             *flag = true;
         }
-        let demand = options.navi || options.road;
-        if options.manager && demand || options.navi && options.road {
+        let purposes = [options.navi, options.road, options.cabin, options.manager];
+        let demand = options.navi || options.road || options.cabin;
+        if purposes.into_iter().filter(|&set| set).count() > 1 {
             return Err(io::Error::other("one collector serves one purpose"));
         }
         if options.device_queue && !demand && !options.reattach {
@@ -322,8 +326,8 @@ fn main() -> io::Result<()> {
     if options.navi {
         return cereal_bridge::run_navi_collector();
     }
-    if options.road {
-        return cereal_bridge::run_road_collector();
+    if options.road || options.cabin {
+        return cereal_bridge::run_road_collector(options.cabin);
     }
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
@@ -413,8 +417,10 @@ fn only_explicit_and_compatible_modes_start() {
     assert!(web.manager && web.reattach && web.device_queue);
     let road = parse(&["--road", "--device-queue"]).unwrap();
     assert!(road.road && road.device_queue && !road.navi);
+    assert!(parse(&["--cabin", "--device-queue"]).unwrap().cabin);
     for refused in [
         &["--device-queue"][..],
+        &["--cabin", "--road"],
         &["--manager-state", "--navi"],
         &["--navi", "--road"],
         &["--device"],

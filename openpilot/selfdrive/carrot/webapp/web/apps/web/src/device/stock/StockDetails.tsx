@@ -1,9 +1,12 @@
 import { createSignal, For, Show } from 'solid-js';
 import declaration from '@artwork/offroad/fcc.html?raw';
-import { guidePageBlob, type StockSnapshot } from '@carrot/protocol';
+import { guidePageBlob, supportsFeature, type Capabilities, type StockSnapshot } from '@carrot/protocol';
 import { Dialog, IconChevronRight } from '@carrot/ui';
 import { TrainingGuide } from '@/shared/ui/training-guide';
+import type { Locale } from '@/shared/lib/shell-copy';
+import { DriverCamera } from './DriverCamera';
 import type { Labels } from './labels';
+import { Pairing } from './Pairing';
 
 type Calibration = NonNullable<StockSnapshot['calibration']>;
 
@@ -41,12 +44,13 @@ function RegulatoryText() {
   );
 }
 
-export function StockDetails(props: { data: StockSnapshot; t: Labels }) {
-  const [detail, show] = createSignal<'guide' | 'status' | 'regulatory'>();
+export function StockDetails(props: { data: StockSnapshot; t: Labels; locale: Locale; features: Capabilities | undefined }) {
+  const [detail, show] = createSignal<'guide' | 'status' | 'regulatory' | 'pair' | 'camera'>();
   // The bundled declaration covers this device only.
   const certified = () => props.data.identity.DeviceType?.trim().toLowerCase() === 'tici';
-  const trigger = (title: string, open: () => void) => (
-    <button type="button" class="system-row system-row--button" aria-haspopup="dialog" onClick={open}>
+  const trigger = (title: string, open: () => void, feature?: 'pair_device' | 'driver_camera') => (
+    <button type="button" class="system-row system-row--button" aria-haspopup="dialog"
+      disabled={feature !== undefined && !supportsFeature(props.features, feature)} onClick={open}>
       <span class="system-row__copy"><strong class="system-row__title">{title}</strong></span>
       <IconChevronRight class="cw-icon cw-icon--sm" aria-hidden="true" />
     </button>
@@ -77,6 +81,14 @@ export function StockDetails(props: { data: StockSnapshot; t: Labels }) {
             <Show when={certified()} fallback={<p>{props.t.noDocument}</p>}><RegulatoryText /></Show>
           </Dialog>
         </Show>
+      </li>
+      <li data-device-action="pair">
+        {trigger(props.t.dvPair, () => show('pair'), 'pair_device')}
+        <Show when={detail() === 'pair'}><Pairing t={props.t} close={() => show(undefined)} /></Show>
+      </li>
+      <li data-device-action="camera">
+        {trigger(props.t.dvCamera, () => show('camera'), 'driver_camera')}
+        <Show when={detail() === 'camera'}><DriverCamera t={props.t} locale={props.locale} close={() => show(undefined)} /></Show>
       </li>
     </>
   );

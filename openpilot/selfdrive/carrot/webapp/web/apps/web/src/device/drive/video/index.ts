@@ -20,13 +20,13 @@ const stuckPictures = 15;
 const at = (values: number[], attempt: number) => values[Math.min(attempt, values.length - 1)];
 
 /**
- * Keeps one road video going until stop(). Whatever ends a connection, the next one
+ * Keeps one camera video going until stop(). Whatever ends a connection, the next one
  * starts by itself, and the picture stays while that takes only a moment.
  */
 export function createRoadLink(video: HTMLVideoElement, callbacks: {
   status(state: LinkStatus): void;
   frame(id: number | undefined): void;
-}) {
+}, path = '/api/v1/drive/video') {
   let running = false;
   let socket: WebSocket | undefined;
   let attempts = 0;
@@ -107,7 +107,7 @@ export function createRoadLink(video: HTMLVideoElement, callbacks: {
 
   function connect() {
     drop();
-    const url = new URL('/api/v1/drive/video', location.href);
+    const url = new URL(path, location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     let ws: WebSocket;
     try { ws = new WebSocket(url); } catch { return lost(); }

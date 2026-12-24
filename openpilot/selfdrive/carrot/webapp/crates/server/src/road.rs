@@ -1,4 +1,5 @@
-//! Carrot Vision: the road video for any number of browsers.
+//! Carrot Vision: the road video for any number of browsers. The preview of the
+//! driver camera takes the same way while the car is off.
 //!
 //! The collector reads the encoder's queue, this process prepares each picture
 //! once, and a viewer is one WebSocket with a position in the shared window. The
@@ -19,8 +20,6 @@ use window::{Cursor, Window};
 
 /// Without a picture for this long, a stream counts as silent.
 const SILENCE: Duration = Duration::from_secs(2);
-/// A cold encoder needs a moment. After this the camera is reported.
-const PATIENCE: Duration = Duration::from_secs(8);
 const MAX_VIEWERS: usize = 8;
 
 #[derive(Default)]
@@ -32,10 +31,34 @@ struct State {
     blocked: Option<RoadVideoStatus>,
     /// The moment from which a picture can be expected.
     since: Option<Instant>,
+    /// The car was switched on while somebody watched.
+    ignition: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Camera {
+    Road,
+    /// The driver camera. Manager starts the cameras for it first.
+    Cabin,
+}
+
+impl Camera {
+    /// A cold encoder needs a moment. After this the camera is reported.
+    fn patience(self) -> Duration {
+        Duration::from_secs(if self == Self::Road { 8 } else { 15 })
+    }
+
+    /// An encoder without pictures is restarted, less often each time.
+    fn stuck(self) -> Duration {
+        Duration::from_secs(if self == Self::Road { 5 } else { 20 })
+    }
 }
 
 struct Shared {
+    camera: Camera,
     state: Mutex<State>,
+    /// Pictures are needed at this moment.
+    wanted: watch::Sender<bool>,
     viewers: watch::Sender<usize>,
     changed: watch::Sender<()>,
 }
@@ -44,9 +67,11 @@ struct Shared {
 pub struct RoadHub(Arc<Shared>);
 
 impl RoadHub {
-    fn new() -> Self {
+    fn new(camera: Camera) -> Self {
         Self(Arc::new(Shared {
+            camera,
             state: Mutex::default(),
+            wanted: watch::Sender::new(false),
             viewers: watch::Sender::new(0),
             changed: watch::Sender::new(()),
         }))
@@ -64,6 +89,11 @@ impl RoadHub {
 
     pub(crate) fn online(&self) -> bool {
         self.state().online
+    }
+
+    /// For a collector that runs only while somebody watches.
+    pub fn wanted(&self) -> watch::Receiver<bool> {
+        self.0.wanted.subscribe()
     }
 
     /// Nothing from Carrot Vision's own encoder for this long, although expected.
@@ -91,7 +121,7 @@ impl RoadHub {
 }
 
 impl State {
-    fn status(&self) -> RoadVideoStatus {
+    fn status(&self, patience: Duration) -> RoadVideoStatus {
         if let Some(blocked) = self.blocked {
             return blocked;
         }
@@ -100,7 +130,7 @@ impl State {
             return RoadVideoStatus::Live;
         }
         match self.since.max(shown) {
-            Some(at) if at.elapsed() >= PATIENCE => RoadVideoStatus::NoCamera,
+            Some(at) if at.elapsed() >= patience => RoadVideoStatus::NoCamera,
             _ => RoadVideoStatus::Starting,
         }
     }
@@ -115,7 +145,7 @@ pub(crate) struct Viewer {
 
 impl Viewer {
     pub fn status(&self) -> RoadVideoStatus {
-        self.hub.state().status()
+        self.hub.state().status(self.hub.0.camera.patience())
     }
 
     pub fn next(&mut self) -> Option<Bytes> {

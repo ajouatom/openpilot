@@ -38,12 +38,16 @@ mod obd;
 #[cfg(target_os = "linux")]
 pub use crate::obd::Obd;
 use obd::*;
+mod pairing;
 mod preferences;
 mod recordings;
 mod research;
 use crate::dashcam::recordings::RecordingLibrary;
 #[cfg(target_os = "linux")]
+pub use crate::pairing::Pairing;
+#[cfg(target_os = "linux")]
 pub use crate::research::Research;
+use pairing::*;
 use recordings::*;
 use research::*;
 mod road;
@@ -132,7 +136,11 @@ async fn capabilities(
     Extension(drive): Extension<Option<DriveRelay>>,
     Extension(camera): Extension<Option<Camera>>,
     Extension(logs): Extension<LogSources>,
-    (Extension(navi), Extension(road)): (Extension<Option<NaviHub>>, Extension<Option<RoadHub>>),
+    (Extension(navi), Extension(road), Extension(Cabin(cabin))): (
+        Extension<Option<NaviHub>>,
+        Extension<Option<RoadHub>>,
+        Extension<Cabin>,
+    ),
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
@@ -176,6 +184,7 @@ async fn capabilities(
                 CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
                 ROAD_VIDEO => road.is_some(),
+                DRIVER_CAMERA => cabin.is_some(),
                 _ => true,
             })
             .filter(|(path, name)| source.supports(path, name))
@@ -330,6 +339,8 @@ routes!(
     get SUPPORT_STREAM => support_stream: Stream,
     post DRIVE_STREAM => create_drive_stream: Maintenance,
     get ROAD_VIDEO => road_video: Stream,
+    get DRIVER_CAMERA => driver_camera: Stream,
+    post PAIRING => pair_device: Maintenance,
     get OBD => obd_status: Read,
     post OBD_WATCH => watch_obd_ecu: Maintenance,
     post OBD_REQUEST => request_obd_read: Maintenance,
@@ -508,6 +519,8 @@ pub struct HostSources {
     /// Runs the checkout's own exporter. Needs consent and an ignition that is off.
     #[cfg(target_os = "linux")]
     pub research: Option<Research>,
+    #[cfg(target_os = "linux")]
+    pub pairing: Option<Pairing>,
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
@@ -516,6 +529,8 @@ pub struct HostSources {
     pub drive: Option<DriveRelay>,
     /// Road video that this process sends itself.
     pub road: Option<RoadHub>,
+    /// The driver camera while the car is off.
+    pub cabin: Option<RoadHub>,
     /// Optional host-owned Vision report destination.
     pub reports: Option<ReportTarget>,
     pub dashcam: Option<Dashcam>,
@@ -597,6 +612,7 @@ pub fn router_with_maintenance(
         source.terminal = sources.terminal.map(TerminalHost::new);
         source.obd = sources.obd;
         source.research = sources.research.map(std::sync::Arc::new);
+        source.pairing = sources.pairing.map(std::sync::Arc::new);
     }
     source.system = sources.system;
     source.diagnostics = sources.diagnostics.map(std::sync::Arc::new);
@@ -641,6 +657,7 @@ pub fn router_with_maintenance(
                 vision: sources.vision,
                 drive: sources.drive,
                 road: sources.road,
+                cabin: sources.cabin,
                 reports: sources.reports,
                 logs: LogSources {
                     dashcam: sources.dashcam,
@@ -664,6 +681,7 @@ struct VideoSources {
     vision: Option<VisionRelay>,
     drive: Option<DriveRelay>,
     road: Option<RoadHub>,
+    cabin: Option<RoadHub>,
     reports: Option<ReportTarget>,
     logs: LogSources,
     navi: Option<NaviHub>,
@@ -696,6 +714,7 @@ fn assemble(
         .layer(Extension(source))
         .layer(Extension(video.drive))
         .layer(Extension(video.road))
+        .layer(Extension(Cabin(video.cabin)))
         .layer(Extension(camera))
         .layer(Extension(video.logs))
         .layer(Extension(video.navi))

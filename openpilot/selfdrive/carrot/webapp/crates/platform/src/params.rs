@@ -248,6 +248,14 @@ impl Params {
             .ok_or(ReadError::Malformed)
     }
 
+    /// The ID that comma's service gave this device.
+    pub fn registered(&self) -> Option<String> {
+        let id = String::from_utf8(self.value("DongleId", MAX_SETTING_INT).ok()?).ok()?;
+        let id = id.trim();
+        let plain = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        (plain && id != "UnregisteredDevice").then(|| id.to_owned())
+    }
+
     pub fn is_metric(&self) -> Result<bool, ReadError> {
         match self.value("IsMetric", 32)?.as_slice() {
             b"0" => Ok(false),

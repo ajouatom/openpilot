@@ -4220,6 +4220,38 @@
         }
       }
     },
+    "/api/v1/system/driver-camera/video": {
+      "get": {
+        "tags": [],
+        "summary": "The driver camera while the car is off, in the same form as the road video. The\ncameras run only while somebody watches, and the car cannot start driving until\nthey stop. Switching the car on ends the preview first.",
+        "operationId": "driver_camera",
+        "responses": {
+          "101": {
+            "description": "Driver camera video and its status"
+          },
+          "503": {
+            "description": "Too many viewers, or no video source",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/heartbeat": {
       "get": {
         "tags": [],
@@ -4333,6 +4365,35 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pairing": {
+      "post": {
+        "tags": [],
+        "summary": "The same link as the QR code on the device's own pairing screen.",
+        "operationId": "pair_device",
+        "responses": {
+          "200": {
+            "description": "A link to claim the device, or why there is none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairing"
                 }
               }
             }
@@ -8049,6 +8110,74 @@
           }
         }
       },
+      "DevicePairing": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "comma Connect is turned off on this device.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "disabled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "paired"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The device has no Dongle ID yet.",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unregistered"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Whoever opens the link within the hour can claim the device.",
+            "required": [
+              "url",
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready"
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Pairing with comma Connect."
+      },
       "DiagnosticCommand": {
         "type": "string",
         "enum": [
@@ -9977,7 +10106,9 @@
           "reset_calibration",
           "reset_camera_calibration",
           "delete_videos",
-          "delete_logs"
+          "delete_logs",
+          "uninstall",
+          "restart_gpu"
         ]
       },
       "PowerConfirmation": {
@@ -11029,6 +11160,7 @@
         "enum": [
           "disabled",
           "offroad",
+          "onroad",
           "starting",
           "noCamera",
           "live"

@@ -59,7 +59,8 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
         service != "modelV2" && service != "radarState" && service != "carControl" &&
         service != "longitudinalPlan" && service != "roadCameraState" && service != "liveCalibration" && service != "managerState" &&
         service != "carrotNavi" && service != "carrotNaviMedia" &&
-        service != "livestreamRoadEncodeData" && service != "qRoadEncodeData") return nullptr;
+        service != "livestreamRoadEncodeData" && service != "qRoadEncodeData" &&
+        service != "livestreamDriverEncodeData" && service != "pandaStates") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
     if (!sub->attached->attach(name, found->second.queue_size)) return nullptr;
   } else {

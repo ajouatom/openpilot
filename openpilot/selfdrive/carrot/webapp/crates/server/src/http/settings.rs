@@ -189,6 +189,8 @@ pub(super) struct SettingsSource {
     pub(super) obd: Option<super::Obd>,
     #[cfg(target_os = "linux")]
     pub(super) research: Option<Arc<super::Research>>,
+    #[cfg(target_os = "linux")]
+    pub(super) pairing: Option<Arc<super::Pairing>>,
     pub(super) uploads: Option<crate::upload::Uploads>,
     #[cfg(unix)]
     pub(super) assistant: Option<super::AssistantRelay>,
@@ -244,6 +246,8 @@ impl SettingsSource {
             obd: None,
             #[cfg(target_os = "linux")]
             research: None,
+            #[cfg(target_os = "linux")]
+            pairing: None,
             uploads: None,
             #[cfg(unix)]
             assistant: None,
@@ -308,8 +312,14 @@ impl SettingsSource {
             }
             #[cfg(target_os = "linux")]
             super::STEERING_SUMMARY => self.research.is_some() && self.root.is_some(),
+            #[cfg(target_os = "linux")]
+            super::PAIRING => self.pairing.is_some() && self.root.is_some(),
             #[cfg(not(target_os = "linux"))]
-            super::OBD | super::OBD_WATCH | super::OBD_REQUEST | super::STEERING_SUMMARY => false,
+            super::OBD
+            | super::OBD_WATCH
+            | super::OBD_REQUEST
+            | super::STEERING_SUMMARY
+            | super::PAIRING => false,
             #[cfg(unix)]
             POWER_PREVIEW | POWER_APPLY => self.power.is_some() && self.root.is_some(),
             #[cfg(not(unix))]

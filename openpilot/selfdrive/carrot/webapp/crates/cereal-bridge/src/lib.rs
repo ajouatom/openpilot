@@ -47,7 +47,7 @@ pub use native::{
 pub use navi::{NaviMetadata, NaviService, NaviSubscription};
 #[cfg(feature = "native")]
 pub use navi_collector::run as run_navi_collector;
-pub use road::{RoadHeader, read_road};
+pub use road::{RoadHeader, read_ignition, read_road};
 #[cfg(feature = "native")]
 pub use road_collector::run as run_road_collector;
 

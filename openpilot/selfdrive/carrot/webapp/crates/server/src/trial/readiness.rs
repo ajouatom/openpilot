@@ -71,6 +71,7 @@ const PREVIEW: &[&str] = &[
     "save_tmux",
     "send_tmux",
     "sync_clock",
+    "pair_device",
     "refresh_setting_popular_values",
     "change_bluetooth",
     "watch_obd_ecu",
@@ -86,6 +87,7 @@ const LIVE_READS: &[&str] = &[
     "navi_media",
     "navi_status",
     "road_video",
+    "driver_camera",
     "read_camera_status",
 ];
 const LIVE: &[&str] = &[

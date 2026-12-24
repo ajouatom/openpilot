@@ -1,4 +1,4 @@
-//! Carrot Vision over the web's own port. Any number of browsers can watch, and
+//! Carrot Vision and the driver camera over the web's own port. Any number of browsers can watch, and
 //! each connection stands alone: it can end and return at any moment.
 use super::{RequestId, failure};
 use axum::{
@@ -22,6 +22,10 @@ impl RoadHub {
 }
 
 pub(super) const ROAD_VIDEO: &str = "/api/v1/drive/video";
+pub(super) const DRIVER_CAMERA: &str = "/api/v1/system/driver-camera/video";
+
+#[derive(Clone)]
+pub(super) struct Cabin(pub Option<RoadHub>);
 
 /// Text messages are RoadVideoEvent. The browser answers every message with an
 /// empty one, which is how a slow or lost browser is noticed.
@@ -38,6 +42,30 @@ pub(super) const ROAD_VIDEO: &str = "/api/v1/drive/video";
 pub(super) async fn road_video(
     Extension(id): Extension<RequestId>,
     Extension(hub): Extension<Option<RoadHub>>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    watch(id, hub, ws)
+}
+
+/// The driver camera while the car is off, in the same form as the road video. The
+/// cameras run only while somebody watches, and the car cannot start driving until
+/// they stop. Switching the car on ends the preview first.
+#[cfg_attr(feature = "openapi", utoipa::path(get, path = DRIVER_CAMERA, responses(
+    (status = 101, description = "Driver camera video and its status"),
+    (status = 503, description = "Too many viewers, or no video source", body = carrot_protocol::ApiError, content_type = "application/problem+json"),
+    (status = "default", description = "Upgrade refused", body = carrot_protocol::ApiError, content_type = "application/problem+json")
+)))]
+pub(super) async fn driver_camera(
+    Extension(id): Extension<RequestId>,
+    Extension(Cabin(hub)): Extension<Cabin>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    watch(id, hub, ws)
+}
+
+fn watch(
+    id: RequestId,
+    hub: Option<RoadHub>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let Ok(ws) = ws else {

@@ -1,5 +1,5 @@
 //! Keeps the encoder and the collector going exactly as long as they are needed.
-use super::{RoadHub, SILENCE};
+use super::{Camera, RoadHub, SILENCE};
 use carrot_platform::Params;
 use carrot_protocol::drive::RoadVideoStatus;
 use cereal_bridge::{MAX_FRAME_BYTES, RoadHeader};
@@ -21,11 +21,9 @@ use tokio::{
 /// Settings and ignition are plain files, read only while somebody watches.
 const CHECK: Duration = Duration::from_secs(1);
 /// A phone that reconnects finds the video still running.
-const LINGER: Duration = Duration::from_secs(5);
+pub(super) const LINGER: Duration = Duration::from_secs(5);
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 const LAST_DELAY: Duration = Duration::from_secs(30);
-/// An encoder without pictures is restarted, less often each time.
-const STUCK: Duration = Duration::from_secs(5);
 const LAST_STUCK: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_millis(500);
 const MAX_CONFIG: usize = 64 * 1024;
@@ -34,20 +32,29 @@ const MAX_CONFIG: usize = 64 * 1024;
 struct Plan {
     /// Read the queues.
     watch: bool,
-    /// Have an encoder. It stays for the rest of the drive once it was needed.
+    /// Have an encoder. Carrot Vision's stays for the rest of the drive.
     encode: bool,
 }
 
 /// Only blocking workers hold this. A write in flight cannot be cancelled, so the
 /// last one waits for it here and turns the encoder off again.
 struct Switch {
+    camera: Camera,
     params: Params,
+    /// The car was seen on. From there on the driving software's own state counts.
+    ignition: bool,
+    /// This process asked for the driver camera. The device's screen can, too.
+    mine: bool,
     closed: bool,
 }
 
 impl Switch {
-    fn check(&mut self, watched: bool) -> Option<RoadVideoStatus> {
-        let blocked = if !self.params.road_enabled() {
+    fn check(&mut self, watched: bool, ignition: bool) -> Option<RoadVideoStatus> {
+        let blocked = if self.camera == Camera::Cabin {
+            let parked = self.params.obd_onroad() == Ok(false);
+            self.ignition = watched && parked && (self.ignition || ignition);
+            (self.ignition || !parked).then_some(RoadVideoStatus::Onroad)
+        } else if !self.params.road_enabled() {
             Some(RoadVideoStatus::Disabled)
         } else if !self.params.obd_onroad().unwrap_or(false) {
             Some(RoadVideoStatus::Offroad)
@@ -56,9 +63,24 @@ impl Switch {
         };
         if !self.closed {
             // Failed writes are repeated by the next check.
-            let _ = self.params.set_road_active(watched && blocked.is_none());
+            self.set(watched && blocked.is_none());
         }
         blocked
+    }
+
+    fn set(&mut self, active: bool) {
+        match self.camera {
+            Camera::Road => {
+                let _ = self.params.set_road_active(active);
+            }
+            Camera::Cabin if active || self.mine => {
+                self.mine |= active;
+                if self.params.set_driver_view(active).is_ok() {
+                    self.mine = active;
+                }
+            }
+            Camera::Cabin => (),
+        }
     }
 }
 
@@ -70,15 +92,46 @@ impl RoadHub {
         listener: UnixListener,
         params: Params,
         encoder: Option<Command>,
+        stop: watch::Receiver<bool>,
+    ) -> (Self, impl Future<Output = io::Result<()>>) {
+        Self::run(Camera::Road, listener, params, encoder, stop)
+    }
+
+    /// The driver camera, only while the car is off. The collector has to run
+    /// while `wanted` is true.
+    pub fn cabin(
+        listener: UnixListener,
+        params: Params,
+        encoder: Option<Command>,
+        stop: watch::Receiver<bool>,
+    ) -> (Self, impl Future<Output = io::Result<()>>) {
+        Self::run(Camera::Cabin, listener, params, encoder, stop)
+    }
+
+    pub(super) fn run(
+        camera: Camera,
+        listener: UnixListener,
+        params: Params,
+        encoder: Option<Command>,
         mut stop: watch::Receiver<bool>,
     ) -> (Self, impl Future<Output = io::Result<()>>) {
-        let hub = Self::new();
+        let hub = Self::new(camera);
         let service = hub.clone();
         let run = async move {
             let switch = Arc::new(Mutex::new(Switch {
+                camera,
                 params,
+                ignition: false,
+                // A web that died here left the camera on, and the car cannot
+                // drive with it. Turn it off before anything else.
+                mine: true,
                 closed: false,
             }));
+            if camera == Camera::Cabin {
+                let switch = switch.clone();
+                let off = move || switch.lock().expect("road switch").set(false);
+                let _ = tokio::task::spawn_blocking(off).await;
+            }
             let plan = watch::Sender::new(Plan::default());
             let encoder = keep(&service, encoder, plan.subscribe());
             tokio::pin!(encoder);
@@ -99,7 +152,7 @@ impl RoadHub {
             tokio::task::spawn_blocking(move || {
                 let mut switch = switch.lock().expect("road switch");
                 switch.closed = true;
-                let _ = switch.params.set_road_active(false);
+                switch.set(false);
             })
             .await?;
             Ok(())
@@ -117,14 +170,18 @@ async fn decide(hub: &RoadHub, switch: &Arc<Mutex<Switch>>, plan: &watch::Sender
         }
         let watched = left.is_some_and(|at| at.elapsed() < LINGER);
         let switch = switch.clone();
-        let check = move || switch.lock().expect("road switch").check(watched);
+        let ignition = std::mem::take(&mut hub.state().ignition);
+        let check = move || {
+            let mut switch = switch.lock().expect("road switch");
+            switch.check(watched, ignition)
+        };
         let blocked = tokio::task::spawn_blocking(check)
             .await
-            .unwrap_or(Some(RoadVideoStatus::Offroad));
+            .unwrap_or(Some(RoadVideoStatus::NoCamera));
         let before = *plan.borrow();
         let next = Plan {
             watch: watched && blocked.is_none(),
-            encode: blocked.is_none() && (watched || before.encode),
+            encode: blocked.is_none() && (watched || before.encode && hub.0.camera == Camera::Road),
         };
         hub.update(|state| {
             if next.watch != before.watch {
@@ -136,6 +193,7 @@ async fn decide(hub: &RoadHub, switch: &Arc<Mutex<Switch>>, plan: &watch::Sender
         });
         if next != before {
             plan.send_replace(next);
+            hub.0.wanted.send_replace(next.watch);
         }
         let pause = async {
             if watched || next.encode {
@@ -209,6 +267,10 @@ async fn collect(
         loop {
             let len = read.read_u32().await? as usize;
             let size = read.read_u32().await? as usize;
+            if (len, size) == (0, 0) && hub.0.camera == Camera::Cabin {
+                hub.state().ignition = true;
+                continue;
+            }
             if len > MAX_CONFIG || size > MAX_FRAME_BYTES {
                 return Err(io::ErrorKind::InvalidData.into());
             }
@@ -240,7 +302,8 @@ async fn keep(hub: &RoadHub, encoder: Option<Command>, mut plan: watch::Receiver
         .process_group(0)
         .kill_on_drop(true);
     let mut delay = FIRST_DELAY;
-    let mut patience = STUCK;
+    let normal = hub.0.camera.stuck();
+    let mut patience = normal;
     loop {
         if plan.wait_for(|plan| plan.encode).await.is_err() {
             return;
@@ -252,8 +315,8 @@ async fn keep(hub: &RoadHub, encoder: Option<Command>, mut plan: watch::Receiver
                     let mut limit = patience;
                     loop {
                         sleep(CHECK).await;
-                        if !hub.vision_silent(STUCK) {
-                            limit = STUCK;
+                        if !hub.vision_silent(normal) {
+                            limit = normal;
                         } else if hub.online()
                             && hub.vision_silent(limit)
                             && started.elapsed() >= limit
@@ -269,7 +332,7 @@ async fn keep(hub: &RoadHub, encoder: Option<Command>, mut plan: watch::Receiver
                     },
                     () = async { let _ = plan.wait_for(|plan| !plan.encode).await; } => {
                         terminate(&mut child).await;
-                        (delay, patience) = (FIRST_DELAY, STUCK);
+                        (delay, patience) = (FIRST_DELAY, normal);
                         continue;
                     }
                     limit = stuck => {
@@ -282,7 +345,7 @@ async fn keep(hub: &RoadHub, encoder: Option<Command>, mut plan: watch::Receiver
             Err(error) => eprintln!("road encoder did not start: {error}"),
         }
         if started.elapsed() > 2 * LAST_STUCK {
-            (delay, patience) = (FIRST_DELAY, STUCK);
+            (delay, patience) = (FIRST_DELAY, normal);
         }
         sleep(delay).await;
         delay = (delay * 2).min(LAST_DELAY);

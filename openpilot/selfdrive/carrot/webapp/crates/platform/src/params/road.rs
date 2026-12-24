@@ -4,6 +4,7 @@ use super::{
 };
 
 const ACTIVE: &str = "CarrotVisionActive";
+const DRIVER_VIEW: &str = "IsDriverViewEnabled";
 
 impl Params {
     /// The owner's Carrot Vision switch. Absent is off, as in manager.
@@ -14,12 +15,22 @@ impl Params {
     /// The road encoder checks this before every picture. Manager clears it at
     /// startup and when the ignition goes off, so compare with the stored value.
     pub fn set_road_active(&self, active: bool) -> Result<(), WriteError> {
-        if (self.setting_int(ACTIVE) == Ok(1)) == active {
+        self.switch(ACTIVE, active)
+    }
+
+    /// Manager runs the cameras while this is set, and the car cannot start driving
+    /// until it is cleared again. The device's own preview uses the same key.
+    pub fn set_driver_view(&self, active: bool) -> Result<(), WriteError> {
+        self.switch(DRIVER_VIEW, active)
+    }
+
+    fn switch(&self, key: &str, active: bool) -> Result<(), WriteError> {
+        if (self.setting_int(key) == Ok(1)) == active {
             return Ok(());
         }
         let Self(namespace, root, ..) = self;
         let _lock = lock(root)?;
-        replace(root, namespace, ACTIVE, if active { "1" } else { "0" })?;
+        replace(root, namespace, key, if active { "1" } else { "0" })?;
         Ok(())
     }
 }

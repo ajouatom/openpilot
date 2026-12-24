@@ -17,7 +17,9 @@ use std::{
 
 const REBOOT: &str = "DoReboot";
 const SHUTDOWN: &str = "DoShutdown";
+const UNINSTALL: &str = "DoUninstall";
 const CYCLE: &str = "OnroadCycleRequested";
+const GPU_FAILED: &str = "UsbGpuStartupFailed";
 const MARKER: &str = "rebuild_all.request";
 const CAMERA: &str = "CalibrationParams";
 const LEARNED: [&str; 5] = [
@@ -35,6 +37,10 @@ pub enum Kind {
     Rebuild,
     Calibration,
     CameraCalibration,
+    /// The launcher asks once more on the device's screen before it erases anything.
+    Uninstall,
+    /// The driving processes start again and give a failed USB GPU another chance.
+    GpuCycle,
 }
 
 /// Counts published changes. A manager request does not confirm device execution.
@@ -122,9 +128,9 @@ impl ResetFiles {
 fn snapshot(params: &Params, data: &Path, kind: Kind) -> Result<Snapshot, WriteError> {
     let mut hash = DefaultHasher::new();
     (kind, identity(&params.0)?).hash(&mut hash);
-    for key in [REBOOT, SHUTDOWN, "DoUninstall"]
+    for key in [REBOOT, SHUTDOWN, UNINSTALL]
         .into_iter()
-        .chain((kind == Kind::Calibration).then_some(CYCLE))
+        .chain(matches!(kind, Kind::Calibration | Kind::GpuCycle).then_some(CYCLE))
     {
         match params.value_with_metadata(key, 1) {
             Err(ReadError::MissingKey) => None,
@@ -136,12 +142,13 @@ fn snapshot(params: &Params, data: &Path, kind: Kind) -> Result<Snapshot, WriteE
     }
 
     let mut remove = Vec::new();
-    if matches!(kind, Kind::Calibration | Kind::CameraCalibration) {
-        let scope: &[&str] = if kind == Kind::Calibration {
-            &LEARNED
-        } else {
-            &[CAMERA]
-        };
+    let scope: &[&str] = match kind {
+        Kind::Calibration => &LEARNED,
+        Kind::CameraCalibration => &[CAMERA],
+        Kind::GpuCycle => &[GPU_FAILED],
+        _ => &[],
+    };
+    if !scope.is_empty() {
         // Only the original Tools command also covered a separate d_tmp.
         // Never scan the native .tmp_* directories or follow a sibling link.
         if kind == Kind::CameraCalibration && params.2.as_ref() == "d" {
@@ -231,12 +238,17 @@ fn stage_flag<'a>(params: &'a Params, key: &'static str) -> Result<Staged<'a>, R
     Ok(staged)
 }
 
-fn publish_flag(params: &Params, flag: Staged<'_>, outcome: &mut Outcome) -> Result<(), ReadError> {
+fn publish_flag(
+    params: &Params,
+    flag: Staged<'_>,
+    last: bool,
+    outcome: &mut Outcome,
+) -> Result<(), ReadError> {
     let key = flag.name;
     flag.move_to(&params.0)?;
     // The manager can already see the request, even if directory sync fails.
     outcome.applied += 1;
-    outcome.requested = matches!(key, REBOOT | SHUTDOWN);
+    outcome.requested = last;
     let Params(namespace, ..) = params;
     namespace.0.sync_all()?;
     if params.value(key, 1)? != b"1" {
@@ -293,10 +305,11 @@ impl Snapshot {
         // Prepare all Params writes before touching learned data or the launcher.
         let action = stage_flag(
             params,
-            if kind == Kind::Shutdown {
-                SHUTDOWN
-            } else {
-                REBOOT
+            match kind {
+                Kind::Shutdown => SHUTDOWN,
+                Kind::Uninstall => UNINSTALL,
+                Kind::GpuCycle => CYCLE,
+                _ => REBOOT,
             },
         )?;
         let cycle = (kind == Kind::Calibration)
@@ -307,13 +320,13 @@ impl Snapshot {
             files.clear(outcome)?;
         }
         if let Some(cycle) = cycle {
-            publish_flag(params, cycle, outcome)?;
+            publish_flag(params, cycle, false, outcome)?;
         }
         if let Some(dir) = self.rebuild_dir {
             publish_marker(&dir, params, outcome)?;
         }
         ensure_disengaged(params)?;
-        publish_flag(params, action, outcome)?;
+        publish_flag(params, action, true, outcome)?;
         Ok(())
     }
 }
@@ -361,6 +374,7 @@ mod tests {
         for (kind, key, other) in [
             (Kind::Reboot, REBOOT, SHUTDOWN),
             (Kind::Shutdown, SHUTDOWN, REBOOT),
+            (Kind::Uninstall, UNINSTALL, REBOOT),
         ] {
             let f = Fixture::new();
             fs::write(f.key(key), b"0").unwrap();
@@ -389,6 +403,8 @@ mod tests {
             Kind::Rebuild,
             Kind::Calibration,
             Kind::CameraCalibration,
+            Kind::Uninstall,
+            Kind::GpuCycle,
         ] {
             let f = Fixture::new();
             fs::write(f.key(LEARNED[0]), b"keep").unwrap();
@@ -414,7 +430,9 @@ mod tests {
                 );
             }
             assert_eq!(fs::read(f.key(LEARNED[0])).unwrap(), b"keep");
-            assert!(!f.key(CYCLE).exists() && !f.key(REBOOT).exists() && !f.key(SHUTDOWN).exists());
+            for key in [CYCLE, REBOOT, SHUTDOWN, UNINSTALL] {
+                assert!(!f.key(key).exists());
+            }
             assert!(!f.data.join(MARKER).exists());
         }
     }
@@ -480,6 +498,31 @@ mod tests {
         for key in [CYCLE, REBOOT] {
             assert_eq!(fs::read(f.key(key)).unwrap(), b"1");
         }
+    }
+
+    #[test]
+    fn a_failed_gpu_gets_another_chance_without_a_reboot() {
+        let f = Fixture::new();
+        fs::write(f.key(CYCLE), b"0").unwrap();
+        fs::write(f.key(GPU_FAILED), b"1").unwrap();
+        fs::write(f.key(CAMERA), b"keep").unwrap();
+        let plan = f.plan(Kind::GpuCycle);
+        assert_eq!(plan.count(), 2);
+        assert_eq!(
+            plan.apply().unwrap(),
+            Outcome {
+                applied: 2,
+                requested: true
+            }
+        );
+        assert!(!f.key(GPU_FAILED).exists() && !f.key(REBOOT).exists());
+        assert_eq!(fs::read(f.key(CYCLE)).unwrap(), b"1");
+        assert_eq!(fs::read(f.key(CAMERA)).unwrap(), b"keep");
+        // The first request is still open.
+        assert!(matches!(
+            preview(&f.params, &f.data, Kind::GpuCycle),
+            Err(WriteError::Conflict)
+        ));
     }
 
     #[test]

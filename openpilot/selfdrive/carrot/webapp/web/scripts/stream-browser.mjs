@@ -253,6 +253,36 @@ try {
     await viewers('0');
     assert.equal(readFileSync(join(cwd, 'params/d/CarrotVisionActive'), 'utf8'), '0');
     await detachRoad();
+
+    // The driver camera of a parked car, until its ignition is on.
+    writeFileSync(join(cwd, 'params/d/IsOnroad'), '0');
+    assert.equal(await send('cabin ' + join(cwd, 'road.bin')), 'ready');
+    const detachCabin = await attach(collector, '--cabin');
+    const events = [];
+    const kinds = new Set();
+    const watcher = new WebSocket(base.replace('http', 'ws') + '/api/v1/system/driver-camera/video', { headers: { Origin: base } });
+    watcher.binaryType = 'arraybuffer';
+    watcher.onmessage = ({ data }) => {
+      watcher.send('');
+      if (typeof data === 'string') events.push(JSON.parse(data).status);
+      else kinds.add(new Uint8Array(data)[0]);
+    };
+    const reaches = async (command, status, pictures = 0) => {
+      for (let i = 0; i < 160 && (events.at(-1) !== status || kinds.size < pictures); i++) {
+        await send(command);
+        await delay(50);
+      }
+      assert.equal(events.at(-1), status);
+    };
+    const view = () => readFileSync(join(cwd, 'params/d/IsDriverViewEnabled'), 'utf8');
+    await reaches('parked', 'live', 3);
+    assert.deepEqual([...kinds].sort(), [1, 2, 3]);
+    assert.equal(view(), '1');
+    assert.equal(await send('cabin-viewers'), '1 1');
+    await reaches('ignition', 'onroad');
+    assert.equal(view(), '0');
+    watcher.close();
+    await detachCabin();
     await detach();
     assert.equal(await send('slots'), empty);
   }
@@ -269,7 +299,7 @@ try {
   await detachNavi();
   assert.deepEqual(notificationPolicy(http.child.pid), original);
   assert.deepEqual(errors, []);
-  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 12 topics, clocks, TTL, restart, slots, signals, shared jobs subscription and the road video with its readings');
+  console.log('Isolated msgq → collector → HTTP/WS → Chromium passed: 12 topics, clocks, TTL, restart, slots, signals, shared jobs subscription, the road video with its readings, and the driver camera');
 } finally {
   road.close();
   await browser?.close();

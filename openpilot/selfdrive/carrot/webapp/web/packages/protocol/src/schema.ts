@@ -1466,6 +1466,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/driver-camera/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The driver camera while the car is off, in the same form as the road video. The
+         *     cameras run only while somebody watches, and the car cannot start driving until
+         *     they stop. Switching the car on ends the preview first.
+         */
+        get: operations["driver_camera"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/heartbeat": {
         parameters: {
             query?: never;
@@ -1508,6 +1529,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["retry_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The same link as the QR code on the device's own pairing screen. */
+        post: operations["pair_device"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2547,6 +2585,21 @@ export interface components {
             key_configured: boolean;
             revision: string;
         };
+        /** @description Pairing with comma Connect. */
+        DevicePairing: {
+            /** @enum {string} */
+            state: "disabled";
+        } | {
+            /** @enum {string} */
+            state: "paired";
+        } | {
+            /** @enum {string} */
+            state: "unregistered";
+        } | {
+            /** @enum {string} */
+            state: "ready";
+            url: string;
+        };
         /** @enum {string} */
         DiagnosticCommand: "git_status" | "git_branch" | "git_log" | "git_diff" | "uptime" | "disk" | "memory";
         DiagnosticDocument: {
@@ -3049,7 +3102,7 @@ export interface components {
             upload: components["schemas"]["PopularUpload"];
         };
         /** @enum {string} */
-        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "reset_camera_calibration" | "delete_videos" | "delete_logs";
+        PowerAction: "reboot" | "shutdown" | "compile_restart" | "rebuild_all" | "reset_settings" | "reset_calibration" | "reset_camera_calibration" | "delete_videos" | "delete_logs" | "uninstall" | "restart_gpu";
         PowerConfirmation: {
             action: components["schemas"]["PowerAction"];
             ticket: string;
@@ -3366,7 +3419,7 @@ export interface components {
          * @description Why the road video of this socket is or is not moving.
          * @enum {string}
          */
-        RoadVideoStatus: "disabled" | "offroad" | "starting" | "noCamera" | "live";
+        RoadVideoStatus: "disabled" | "offroad" | "onroad" | "starting" | "noCamera" | "live";
         SaveBaseline: {
             expected_revision: string;
         };
@@ -7660,6 +7713,42 @@ export interface operations {
             };
         };
     };
+    driver_camera: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Driver camera video and its status */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many viewers, or no video source */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Upgrade refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     heartbeat_status: {
         parameters: {
             query?: never;
@@ -7771,6 +7860,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelSnapshot"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    pair_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A link to claim the device, or why there is none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevicePairing"];
                 };
             };
             /** @description Request failed */

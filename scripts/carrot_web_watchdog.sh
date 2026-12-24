@@ -106,6 +106,9 @@ replace_legacy() {
       done
       kill -KILL "$child" 2>/dev/null || :
     done
+    # A killed program can hold the lock a moment longer. The selector would take it
+    # for a second owner and end for good.
+    flock -w 5 "$lock" true || :
   done
 }
 

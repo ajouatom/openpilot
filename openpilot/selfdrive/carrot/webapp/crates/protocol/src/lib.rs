@@ -14,6 +14,7 @@ pub mod lifecycle;
 pub mod mapbox;
 pub mod models;
 pub mod obd;
+pub mod pairing;
 pub mod popular;
 pub mod power;
 pub mod preferences;

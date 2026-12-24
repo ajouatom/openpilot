@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { labels } from '../apps/web/src/device/stock/labels.ts';
 
+const jsQR = createRequire(new URL('../apps/web/package.json', import.meta.url))('jsqr');
 const device = '/api/v1/device/';
 const version = '0000000000000001';
 
@@ -27,7 +29,7 @@ export function stockTrial() {
   };
   const calls = [];
   return {
-    features: ['get_stock_settings', 'update_stock_setting', 'get_stock_network', 'refresh_stock_network', 'get_guide_page'],
+    features: ['get_stock_settings', 'update_stock_setting', 'get_stock_network', 'refresh_stock_network', 'get_guide_page', 'pair_device'],
     signal: 75,
     calls,
     nextGuide: {},
@@ -173,6 +175,52 @@ export async function checkStock(page, base, trial, checkAccessibility) {
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(page.url(), url);
   assert.ok(await regulatory.evaluate(el => el === document.activeElement));
+  // Pairing follows the device's own screen. The camera needs a live reader.
+  assert.ok(await panel.getByRole('button', { name: t.dvCamera, exact: true }).isDisabled());
+  const pairing = base + '/api/v1/system/pairing';
+  let answer;
+  const pair = route => {
+    assert.equal(route.request().method(), 'POST');
+    return route.fulfill(answer);
+  };
+  await page.route(pairing, pair);
+  const pairRow = panel.getByRole('button', { name: t.dvPair, exact: true });
+  for (const [reply, text] of [
+    [{ json: { state: 'disabled' } }, t.pairDisabled],
+    [{ json: { state: 'paired' } }, t.pairPaired],
+    [{ json: { state: 'unregistered' } }, t.pairUnregistered],
+    [{ json: { state: 'ready', url: 'javascript:void 0' } }, t.pairError],
+    [{ status: 503 }, t.pairError],
+  ]) {
+    answer = reply;
+    await pairRow.click();
+    await dialog.getByText(text, { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('img').count(), 0);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  // As long as a real RS256 token.
+  const link = 'https://connect.comma.ai/?pair=' + ['h'.repeat(36), 'Pa-y_1'.repeat(24), 'sIg9'.repeat(85) + 'xy'].join('.');
+  answer = { json: { state: 'ready', url: link } };
+  await pairRow.click();
+  const code = dialog.getByRole('img', { name: t.dvPair, exact: true });
+  await code.evaluate(img => img.decode());
+  assert.equal(await dialog.getByRole('link', { name: t.pairOpen, exact: true }).getAttribute('href'), link);
+  const { data, width, height } = await code.evaluate(img => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return { data: Array.from(pixels.data), width: pixels.width, height: pixels.height };
+  });
+  assert.equal(jsQR(Uint8ClampedArray.from(data), width, height)?.data, link);
+  await checkLayout();
+  if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
+    path: resolve(process.env.CARROT_SCREENSHOTS, 'pairing-' + page.viewportSize().width + '.png'),
+  });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.unroute(pairing, pair);
   assert.ok(!trial.calls.includes('GET network'));
   trial.identity.DeviceType = 'mici';
   await page.reload();

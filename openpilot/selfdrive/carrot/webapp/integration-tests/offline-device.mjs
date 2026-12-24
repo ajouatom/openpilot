@@ -21,9 +21,10 @@ const absent = [
   'heartbeat_status', 'setting_popular_values', 'refresh_setting_popular_values',
   'terminal_status', 'terminal_stream', 'run_terminal_command', 'assistant_connection', 'assistant_settings',
   'assistant_tools', 'assistant_drive', 'assistant_proof', 'assistant_move', 'export_steering_summary',
+  'pair_device',
 ];
 export const live = [
-  'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'road_video',
+  'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'road_video', 'driver_camera',
   'read_camera_status', 'control_camera_test', 'create_camera_report',
 ];
 
