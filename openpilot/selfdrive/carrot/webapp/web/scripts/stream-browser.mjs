@@ -267,15 +267,15 @@ try {
       if (typeof data === 'string') events.push(JSON.parse(data).status);
       else kinds.add(new Uint8Array(data)[0]);
     };
-    const reaches = async (command, status) => {
-      for (let i = 0; i < 160 && events.at(-1) !== status; i++) {
+    const reaches = async (command, status, pictures = 0) => {
+      for (let i = 0; i < 160 && (events.at(-1) !== status || kinds.size < pictures); i++) {
         await send(command);
         await delay(50);
       }
       assert.equal(events.at(-1), status);
     };
     const view = () => readFileSync(join(cwd, 'params/d/IsDriverViewEnabled'), 'utf8');
-    await reaches('parked', 'live');
+    await reaches('parked', 'live', 3);
     assert.deepEqual([...kinds].sort(), [1, 2, 3]);
     assert.equal(view(), '1');
     assert.equal(await send('cabin-viewers'), '1 1');

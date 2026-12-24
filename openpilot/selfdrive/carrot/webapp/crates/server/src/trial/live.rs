@@ -273,6 +273,8 @@ async fn on_demand(
 ) {
     loop {
         tokio::select! {
+            // The pictures may still be wanted when the web stops.
+            biased;
             _ = stop.wait_for(|stop| *stop) => return,
             asked = wanted.wait_for(|wanted| *wanted) => if asked.is_err() { return },
         }
