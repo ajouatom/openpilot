@@ -5,6 +5,7 @@ mod carrot_corner;
 mod compact_top;
 mod guide_block;
 mod lane_dock;
+mod plot_block;
 mod row;
 mod speed_block;
 mod top_text;
@@ -16,6 +17,7 @@ pub use carrot_corner::CarrotCorner;
 pub use compact_top::{CompactBadge, CompactLine, CompactTop};
 pub use guide_block::{Eta, GuideBlock, TurnBlock, atc_status};
 pub use lane_dock::LaneDock;
+pub use plot_block::PlotBlock;
 pub use row::{Row, row};
 pub use speed_block::{GapPlace, MonitorPlace, SpeedBlock, SpeedMemory};
 pub use top_text::TopText;
@@ -49,6 +51,8 @@ pub struct Layout {
     /// C4 에만 있다
     pub compact_top: Option<CompactTop>,
     pub top_text: TopText,
+    /// 디버그 그래프를 켰고 놓을 자리가 있을 때만 있다
+    pub plot: Option<PlotBlock>,
 }
 
 impl Layout {
@@ -56,6 +60,8 @@ impl Layout {
         let dock = LaneDock::new(ui);
         let guide = ui.is_c3().then(|| GuideBlock::new(ui, &dock));
         let compact_top = (!ui.is_c3()).then(|| CompactTop::new(ui));
-        Self { speed: SpeedBlock::new(ui, memory), dock, guide, compact_top, top_text: TopText::new(ui) }
+        let top_text = TopText::new(ui);
+        let plot = PlotBlock::new(ui, &top_text);
+        Self { speed: SpeedBlock::new(ui, memory), dock, guide, compact_top, top_text, plot }
     }
 }

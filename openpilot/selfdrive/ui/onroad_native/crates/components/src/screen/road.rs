@@ -3,7 +3,7 @@
 //! 도로 경계 · 차선 · 경로 · 타이어 궤적 → BSD → 정지 콘 → 앞차 → 주행 상태 문구 → 레이더 → TF → 앞앞차 → 쏠림 눈금.
 //! 글자끼리는 먼저 그린 쪽이 자리를 갖는다.
 
-use scene::{Painter, Rect, RoadProjection, Scene, Transform};
+use scene::{Painter, Point, Rect, RoadProjection, Scene, Transform};
 
 use super::Frame;
 use crate::layout::Layout;
@@ -144,6 +144,11 @@ impl Parts {
 /// 화면 글자가 이미 쓰는 자리. 도로 위 글자는 여기를 피한다.
 fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
     let (view, now) = (scene.view, ui.now);
+    if let Some(plot) = &scene.layout.plot {
+        // 그래프의 자리는 화면 좌표라 도로 좌표로 되돌린다.
+        let (center, k) = (Point::new(ui.width() / 2.0, ui.height() / 2.0), road::zoom(ui.device));
+        scene.taken.add(Transform::around(center, 1.0 / k).rect(plot.area));
+    }
     if !ui.is_c3() {
         scene.taken.add(Rect::new(0.0, 0.0, 150.0, 138.0));
         scene.taken.add(Rect::new(view.w - 84.0, 0.0, 84.0, 80.0));

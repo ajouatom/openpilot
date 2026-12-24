@@ -42,9 +42,13 @@ fn bridge_link(state: &str) -> Option<BridgeLink> {
     })
 }
 
+pub(super) fn cluster_connected(params: &Params) -> bool {
+    params.flag("ClusterHudConnected")
+}
+
 /// `layouts/main.py` · `mici/layouts/main.py`. 클러스터가 도로를 맡고, 여기에도 보이라고 하지 않았다.
 pub(super) fn hide_road(params: &Params) -> bool {
-    params.flag("ClusterHudConnected") && params.int("ShowCameraWithCluster") != Some(1)
+    cluster_connected(params) && params.int("ShowCameraWithCluster") != Some(1)
 }
 
 #[cfg(test)]
@@ -103,6 +107,7 @@ mod tests {
         assert!(hide_road(&params));
         folder.write("ShowCameraWithCluster", "1");
         assert!(!hide_road(&params));
+        assert!(cluster_connected(&params), "도로를 보여도 이어진 것은 이어진 것이다");
         folder.write("ShowCameraWithCluster", "0");
         assert!(hide_road(&params));
     }

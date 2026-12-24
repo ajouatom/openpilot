@@ -17,6 +17,7 @@ pub(super) fn read(params: &Params) -> Settings {
         show_radar_info: int("ShowRadarInfo", 1),
         show_model_view: int("ShowModelView", 0).clamp(0, 3),
         show_debug_ui: int("ShowDebugUI", 0) > 0,
+        show_plot_mode: int("ShowPlotMode", 0),
         show_tire_trajectory: int("CarrotTireTrajectory", 0) > 0,
         obd_paired: params.look("ObdBleAddress", |address| !address.is_empty()).unwrap_or(false),
         share_data: params.flag("ShareData"),

@@ -19,6 +19,7 @@ pub(super) struct Parts {
     device_status: status::device_status::DeviceStatus,
     link_status: status::link_status::LinkStatus,
     compute_badge: status::compute_badge::ComputeBadge,
+    plot: status::plot::Plot,
     set_speed: drive::set_speed::SetSpeed,
     speed_reason: drive::speed_reason::SpeedReason,
     gap_bar: drive::gap_bar::GapBar,
@@ -41,6 +42,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
         return areas;
     }
     areas.extend(layout.speed.areas(ui));
+    areas.extend(layout.plot.as_ref().map(|plot| plot.area));
     let dock = &layout.dock;
     if dock.count > 0 {
         let t = lane_guide::C3;
@@ -75,6 +77,7 @@ impl Parts {
             }
             return;
         }
+        self.plot.follow(ui);
         let layout = Layout::new(ui, speed);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
@@ -128,6 +131,9 @@ impl Parts {
         }
         if has(Layer::ComputeBadge) {
             self.compute_badge.draw(ui, layout, p);
+        }
+        if has(Layer::Plot) {
+            self.plot.draw(ui, layout, p);
         }
     }
 

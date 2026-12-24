@@ -7,6 +7,7 @@ mod driver;
 mod model;
 mod navigation;
 mod obd;
+mod plot;
 mod radar;
 mod vision;
 
@@ -17,6 +18,7 @@ pub(crate) use driver::{DriverCamera, DriverMonitoring};
 pub(crate) use model::{Model, Motion, ParallaxScene};
 pub(crate) use navigation::{CarrotMan, CarrotNavi};
 pub(crate) use obd::Obd;
+pub(crate) use plot::Plot;
 pub(crate) use radar::{LeadCar, LiveTracks, Radar, TrackPoint};
 pub(crate) use vision::{BlindspotSources, VisionResult};
 
@@ -96,6 +98,8 @@ pub(crate) struct Messages {
     pub obd: Obd,
     pub vision: VisionResult,
     pub blindspot: BlindspotSources,
+    /// 디버그 그래프를 켰을 때만 채운다
+    pub plot: Plot,
 }
 
 impl Messages {
@@ -119,6 +123,7 @@ impl Messages {
     ) -> Result<Header, DecodeError> {
         let event = message.get_root::<event::Reader>()?;
         self.read_body(service, event)?;
+        self.plot.read(service, event)?;
         Ok(Header { logged_ns: event.get_log_mono_time(), valid: event.get_valid() })
     }
 

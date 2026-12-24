@@ -20,6 +20,7 @@ pub(super) struct Parts {
     device_status: status::device_status::DeviceStatus,
     link_status: status::link_status::LinkStatus,
     compute_badge: status::compute_badge::ComputeBadge,
+    plot: status::plot::Plot,
     speed_limit: guide::speed_limit::SpeedLimit,
     set_speed: drive::set_speed::SetSpeed,
     speed_reason: drive::speed_reason::SpeedReason,
@@ -48,6 +49,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout, lead: Option<&on_road::lead_box::Lead
         return areas;
     }
     areas.extend(layout.speed.areas(ui));
+    areas.extend(layout.plot.as_ref().map(|plot| plot.area));
     let navigation = &ui.now.navigation;
     if navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0) {
         areas.push(Rect::new(width - 140.0, height - 104.0, 180.0, 150.0));
@@ -89,6 +91,7 @@ impl Parts {
 
     fn draw_body(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, speed: &mut SpeedMemory, scene: &mut Scene) {
         let has = |layer| frame.layers.has(layer);
+        self.plot.follow(ui);
         let layout = Layout::new(ui, speed);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         self.lead = if ui.now.shell.hide_road {
@@ -139,6 +142,9 @@ impl Parts {
 
     fn draw_guides(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
         let has = |layer| frame.layers.has(layer);
+        if has(Layer::Plot) {
+            self.plot.draw(ui, layout, p);
+        }
         if has(Layer::SpeedLimit) {
             self.speed_limit.draw(ui, layout, p);
         }

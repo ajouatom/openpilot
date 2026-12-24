@@ -37,12 +37,13 @@ pub enum Layer {
     LinkStatus,
     TirePressure,
     ComputeBadge,
+    Plot,
     SideColumn,
     Standby,
 }
 
 impl Layer {
-    pub const ALL: [(Self, &'static str); 37] = [
+    pub const ALL: [(Self, &'static str); 38] = [
         (Self::Camera, "camera"),
         (Self::Scrim, "scrim"),
         (Self::RoadEdge, "road-edge"),
@@ -78,6 +79,7 @@ impl Layer {
         (Self::LinkStatus, "link-status"),
         (Self::TirePressure, "tire-pressure"),
         (Self::ComputeBadge, "compute-badge"),
+        (Self::Plot, "plot"),
         (Self::SideColumn, "side-column"),
         (Self::Standby, "standby"),
     ];

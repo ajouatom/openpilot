@@ -28,7 +28,7 @@ pub use shell::{
     BridgeLink, ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, Network, ServerLink, Shell,
     SidebarStatus, Thermal,
 };
-pub use snapshot::{Settings, UiSnapshot};
+pub use snapshot::{PlotSample, Settings, UiSnapshot};
 
 /// 왼쪽과 오른쪽 한 쌍.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

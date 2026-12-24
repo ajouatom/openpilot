@@ -16,6 +16,16 @@ pub struct Inputs {
     pub files: FileValues,
 }
 
+impl Inputs {
+    /// 그릴 디버그 그래프. 0 이면 끈 것이다. C4 는 클러스터가 이어지면 쉰다. `mici/onroad/debug_plot.py` `effective_plot_mode`
+    pub(crate) fn plot_mode(&self) -> i32 {
+        match self.device {
+            Device::C4 if self.files.cluster_connected => 0,
+            Device::C3 | Device::C4 => self.files.settings.show_plot_mode,
+        }
+    }
+}
+
 /// 화면에 보이는 카메라 영상의 평균 밝기 0 ~ 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Brightness {
@@ -41,6 +51,8 @@ pub struct FileValues {
     pub record_audio: bool,
     pub bridge: Option<BridgeLink>,
     pub hide_road: bool,
+    /// 클러스터 화면이 이어져 있다
+    pub cluster_connected: bool,
 }
 
 /// 신호 보조가 카메라에서 본 색.

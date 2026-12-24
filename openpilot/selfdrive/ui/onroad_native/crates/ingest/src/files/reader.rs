@@ -217,6 +217,7 @@ impl Sweep {
         self.values.always_on_monitor = params.flag("AlwaysOnDM");
         self.values.record_audio = params.flag("RecordAudio");
         self.values.hide_road = shell::hide_road(params);
+        self.values.cluster_connected = shell::cluster_connected(params);
         self.values.bridge = shell::bridge(&self.paths.enrolled_bridge, &mut records.bridge, seconds);
         self.values.saved_max_lateral_accel = settings::saved_max_lateral_accel(params);
         self.values.signal_light.wanted = settings::signal_assist(params);

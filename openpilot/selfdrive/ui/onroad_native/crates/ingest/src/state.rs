@@ -59,6 +59,7 @@ impl SnapshotBuilder {
     /// 지금까지 받은 것으로 이번 프레임의 값을 정한다.
     pub fn snapshot(&mut self, now_ns: u64) -> &UiSnapshot {
         self.links.check(now_ns);
+        self.messages.plot.choose(self.inputs.plot_mode());
         self.session.update(&self.messages, &self.links);
         self.driver_camera.update(&self.messages, &self.links);
         let frame =

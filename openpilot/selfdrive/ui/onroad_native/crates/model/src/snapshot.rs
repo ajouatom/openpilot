@@ -17,6 +17,8 @@ pub struct Settings {
     /// C4: 0 영상과 도로 표시 · 1 영상만 · 2 도로 표시만 · 3 둘 다 없음
     pub show_model_view: i32,
     pub show_debug_ui: bool,
+    /// 디버그 그래프. 0 끔 · 1 ~ 8 그래프의 종류
+    pub show_plot_mode: i32,
     pub show_tire_trajectory: bool,
     /// OBD 장치를 골라 둠
     pub obd_paired: bool,
@@ -33,11 +35,21 @@ impl Default for Settings {
             show_radar_info: 0,
             show_model_view: 0,
             show_debug_ui: true,
+            show_plot_mode: 0,
             show_tire_trajectory: false,
             obd_paired: false,
             share_data: false,
         }
     }
+}
+
+/// 디버그 그래프에 한 번에 더하는 값.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlotSample {
+    /// 설정 `ShowPlotMode`의 1 ~ 8
+    pub mode: i32,
+    /// 지금 모르는 값은 비운다. 줄의 뜻은 그래프마다 다르다
+    pub values: [Option<f32>; 3],
 }
 
 /// 한 순간의 차와 길과 기기. 화면은 이것과 시각만 보고 그린다.
@@ -60,4 +72,6 @@ pub struct UiSnapshot {
     pub vehicle: Vehicle,
     pub settings: Settings,
     pub shell: Shell,
+    /// 디버그 그래프를 켰을 때만 있다
+    pub plot: Option<PlotSample>,
 }

@@ -60,9 +60,9 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked --offline -- -D warnings
           cargo test --workspace --locked --offline
-      # 지어낸 그림뿐이다. GPU 와 CPU 가 어디에서 다른지 볼 때 쓴다.
+      # 지어낸 그림뿐이다. GPU 와 CPU 가 어디에서 다른지, 디버그 그래프가 어떻게 보이는지 볼 때 쓴다.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: always()
         with:
           name: test-images-${{ matrix.arch }}
           path: test-images

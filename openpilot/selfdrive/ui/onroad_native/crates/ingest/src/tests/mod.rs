@@ -5,6 +5,7 @@ mod drive;
 mod guide;
 mod hostile;
 mod monitor;
+mod plot;
 mod road;
 mod shell;
 

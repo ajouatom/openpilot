@@ -348,6 +348,8 @@ fn read_settings(raw: &Value, trip: &Trip) -> Settings {
         show_radar_info: integer_or(&raw["showRadarInfo"], radar).clamp(0, 3),
         show_model_view: integer_or(&raw["showModelView"], 0).clamp(0, 3),
         show_debug_ui: trip.show_debug_ui,
+        // 기록한 프레임에는 그래프에 그릴 값이 없다.
+        show_plot_mode: 0,
         show_tire_trajectory: flag(&raw["tireTrajectory"]),
         obd_paired: trip.obd_paired,
         share_data: flag(&raw["shareData"]),

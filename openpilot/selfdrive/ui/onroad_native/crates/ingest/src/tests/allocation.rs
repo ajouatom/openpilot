@@ -32,6 +32,7 @@ static ALLOCATOR: Counting = Counting;
 #[test]
 fn steady_frames_do_not_allocate() {
     let mut bench = Bench::driving();
+    bench.builder.inputs_mut().files.settings.show_plot_mode = 3;
     let messages = [
         (
             Service::CarrotMan,
@@ -66,7 +67,8 @@ fn steady_frames_do_not_allocate() {
         for (service, bytes) in &messages {
             bench.builder.apply(*service, bytes, bench.now_ns).unwrap();
         }
-        bench.after(FRAME_NS).navigation.turn.is_some()
+        let now = bench.after(FRAME_NS);
+        now.navigation.turn.is_some() && now.plot.is_some()
     };
     assert!(frame(&mut bench));
     let before = COUNT.get();

@@ -8,6 +8,7 @@ mod driver;
 mod guide;
 mod hazard;
 mod motion;
+mod plot;
 mod road;
 mod session;
 mod shell;
@@ -81,4 +82,5 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     out.monitor.state = driver::monitor(frame, watch);
     device::update(out, frame);
     shell::update(&mut out.shell, frame);
+    out.plot = plot::sample(frame);
 }
