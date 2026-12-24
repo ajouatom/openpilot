@@ -186,6 +186,11 @@ mod tests {
         scene
     }
 
+    /// 도로 그림은 비어 있어도 오려 낼 자리를 남긴다.
+    fn is_blank(scene: &Scene) -> bool {
+        scene.vertices.is_empty() && scene.glyphs.is_empty()
+    }
+
     #[test]
     fn a_graph_that_is_off_draws_nothing() {
         let fonts = fonts();
@@ -194,11 +199,11 @@ mod tests {
             now.drive.started = true;
             let draw =
                 |now: &UiSnapshot, layers| drawn(&mut Screen::new(device, "ko"), &fonts, now, 1.0, layers);
-            assert!(draw(&now, Layers::only([Layer::Plot])).items.is_empty());
+            assert!(is_blank(&draw(&now, Layers::only([Layer::Plot]))));
             let all = Layers::default();
             assert_eq!(draw(&now, all).items, draw(&now, all.without([Layer::Plot])).items);
             now.plot = Some(PlotSample { mode: 1, values: [Some(0.5), None, Some(-1.0)] });
-            assert!(!draw(&now, Layers::only([Layer::Plot])).items.is_empty());
+            assert!(!is_blank(&draw(&now, Layers::only([Layer::Plot]))));
         }
     }
 
@@ -214,7 +219,7 @@ mod tests {
             now.drive.alert = Some(Alert { size: AlertSize::Full, ..Alert::default() });
             for frame in 0..40 {
                 let time = f64::from(frame) * 0.05;
-                assert!(drawn(&mut screen, &fonts, &now, time, layers).items.is_empty());
+                assert!(is_blank(&drawn(&mut screen, &fonts, &now, time, layers)));
             }
             now.drive.alert = None;
             let shown = drawn(&mut screen, &fonts, &now, 2.0, layers);

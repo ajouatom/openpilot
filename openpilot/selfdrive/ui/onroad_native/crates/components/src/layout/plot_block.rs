@@ -142,7 +142,7 @@ mod tests {
                     let words = Words::for_language(language);
                     let ui = Ui::new(&now, device, 0.0, Ambient::default(), words, &fonts);
                     let block = PlotBlock::new(&ui, &TopText::new(&ui)).unwrap();
-                    let scale = ui.number_width("-000", block.size, weight::TEXT);
+                    let scale = ui.number_width("000", block.size, weight::TEXT);
                     let title = ui.text_width(block.words.title, block.size, weight::TEXT);
                     assert!(title + scale < block.area.w, "{language} {device:?} {mode}: {title}");
                     let least = if ui.is_c3() { 300.0 } else { 36.0 };

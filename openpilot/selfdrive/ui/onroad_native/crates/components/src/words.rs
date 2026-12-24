@@ -60,11 +60,11 @@ const EN: Words = Words {
         PlotWords { title: "Acceleration", lines: ["Actual", "Plan", "Cmd"] },
         PlotWords { title: "Speed · accel", lines: ["Plan", "Speed", "Accel"] },
         PlotWords { title: "Model in 10 s", lines: ["Dist", "Speed", "Now"] },
-        PlotWords { title: "Lead · closing", lines: ["Plan", "Lead", "Δ Speed"] },
+        PlotWords { title: "Lead · closing", lines: ["Plan", "Lead", "Δv"] },
         PlotWords { title: "Lead · jerk", lines: ["Ego", "Lead", "Jerk"] },
         PlotWords { title: "Lat accel ×10", lines: ["Actual", "Target", "Output"] },
-        PlotWords { title: "Steer·offset×10", lines: ["Actual", "Target", "Offset"] },
-        PlotWords { title: "Curve ×10000", lines: ["Cmd", "", ""] },
+        PlotWords { title: "Steer·off×10", lines: ["Actual", "Target", "Offset"] },
+        PlotWords { title: "Curv ×10000", lines: ["Cmd", "", ""] },
     ],
 };
 
