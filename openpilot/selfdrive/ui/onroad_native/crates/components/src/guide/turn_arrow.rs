@@ -30,7 +30,7 @@ const fn at(x: f32, y: f32) -> Point {
 }
 
 const TURN: Arrow = Arrow {
-    line: Line::Bent(&[at(-0.28, 0.46), at(-0.28, 0.04), at(-0.245, -0.045), at(-0.16, -0.08), at(0.08, -0.08)]),
+    line: Line::Bent(&[at(-0.28, 0.46), at(-0.28, 0.02), at(-0.18, -0.08), at(0.08, -0.08)]),
     tip: at(0.42, -0.08),
     toward: at(1.0, 0.0),
     head: (0.4, 0.3),
