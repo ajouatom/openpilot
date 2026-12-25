@@ -55,6 +55,15 @@ const CHANGE_AHEAD_PROB: f64 = 0.08;
 const CHANGE_CENTRE_S: f64 = 0.5;
 /// where the road edge bends to the left; into a queue it runs straight on.
 const CHANGE_BEND_M: f64 = -3.;
+/// Bold: with a lane beside it the car still turns, from the outer of two
+/// turning lanes, when it slows this much with the lever held and is not steered
+/// towards that lane. Not where the lanes go on or the road opens to the right.
+const BESIDE_HOLD_S: f64 = 0.75;
+const BESIDE_DELTA_KPH: f64 = -2.;
+const BESIDE_ROOM_M: std::ops::RangeInclusive<f64> = 3.0..=TURN_ROOM_M;
+const BESIDE_NEAR_M: f64 = 1.25;
+const BESIDE_SHIFT_M: f64 = 0.15;
+const BESIDE_EDGE_M: f64 = 1.5;
 /// A line this sure without slowing: the turning lane may only begin here.
 const LINE_SURE: f64 = 0.5;
 
@@ -452,6 +461,24 @@ impl TurnIntent {
                     && delta <= -2.
                     && edge_far <= CHANGE_BEND_M
                     && near >= NEAR_M);
+        // Slowing for the junction in the outer of two turning lanes.
+        let beside = lane
+            && matches!(f.phase, State::Off | State::PreLaneChange)
+            && f.desire == 0
+            && active
+            && !latch.turned
+            && angle.abs() < STEER_DEG
+            && (MIN_KPH..=CENTRE_MAX_KPH).contains(&speed)
+            && latch.window.len() >= WINDOW_MIN
+            && hold >= BESIDE_HOLD_S
+            && delta <= BESIDE_DELTA_KPH
+            && BESIDE_ROOM_M.contains(&room)
+            && near >= BESIDE_NEAR_M
+            && edge_far <= BESIDE_EDGE_M
+            && latch
+                .nears
+                .iter()
+                .all(|&(_, before)| before - near < BESIDE_SHIFT_M);
         // Being steered over the white line.
         let shifting = white
             && !opens
@@ -508,15 +535,19 @@ impl TurnIntent {
         // B: after a lane change, a fast start or a long hold, the bend or the slowing for it.
         let slow_approach = speed <= 22. && delta <= -1.5 && stable >= 1.2 && angle.abs() <= 15.;
         let staged = room_ok && (yaw >= 12. || slow_approach);
-        let holds = over_change || base && if long { staged } else { direct };
+        let holds = over_change || beside || base && if long { staged } else { direct };
         latch.count = if holds {
             latch.count.saturating_add(1)
         } else {
             0
         };
-        let needed = if long && !over_change { 5 } else { 3 };
+        let needed = if long && !over_change && !beside {
+            5
+        } else {
+            3
+        };
         let candidate = !latch.emitted && latch.count >= needed;
-        // Refused in a lane change it is not spent; taken, the desire says so.
+        // Refused with a lane change it is not spent; taken, the desire says so.
         latch.emitted |= candidate && f.phase == State::Off || left && f.desire == direction;
         let status = if latch.emitted {
             Status::Emitted
@@ -855,7 +886,8 @@ mod tests {
         };
         assert_eq!(decided(60, at(21, 5.)), [16]);
         assert!(decided(60, at(21, 7.)).is_empty());
-        assert!(decided(60, at(11, 5.)).is_empty());
+        assert_eq!(decided(60, at(21, 1.4)), [16]);
+        assert!(decided(60, at(11, 1.4)).is_empty());
         // Slowing beside it counts up to 50 km/h.
         let slowing = |i: usize| {
             (
@@ -961,6 +993,43 @@ mod tests {
         };
         assert_eq!(decided(30, at(0.01)), [held(0) + 2]);
         assert!(decided(30, at(0.04)).is_empty());
+    }
+
+    #[test]
+    fn slowing_beside_a_lane_is_the_outer_turning_lane() {
+        // 32 km/h, 3 km/h less every second, a lane change waiting.
+        let outer = |i: usize| {
+            let mut f = left(with_speed(frame(i), 32. - 0.15 * i as f64), 4.5);
+            f.phase = State::PreLaneChange;
+            f
+        };
+        let first = |at: &dyn Fn(usize) -> (Frame, Left)| decided(40, at).first().copied();
+        let held = (0..).find(|&i| t(i) - t(0) >= BESIDE_HOLD_S).unwrap();
+        assert_eq!(first(&|i| (outer(i), MARKED)), Some(held + 2));
+        // Not slowing, more lanes, a road that opens to the right.
+        assert_eq!(first(&|i| (with_speed(outer(i), 30.), MARKED)), None);
+        assert_eq!(first(&|i| (left(outer(i), 8.), MARKED)), None);
+        let right = Left {
+            edge_far: 4.,
+            ..MARKED
+        };
+        assert_eq!(first(&|i| (outer(i), right)), None);
+        // Steered towards that lane, 1 cm a frame and then 2 cm.
+        let towards = |i: usize, step: f64| {
+            let mut f = outer(i);
+            f.lines[0] = -(2.2 - step * i as f64);
+            f.edges[0] = f.lines[0] - 4.5;
+            f
+        };
+        assert!(first(&|i| (towards(i, 0.005), MARKED)).is_some());
+        assert_eq!(first(&|i| (towards(i, 0.02), MARKED)), None);
+        // On the right nothing changes.
+        let mirrored = |i: usize| {
+            let mut f = with_speed(frame(i), 32. - 0.15 * i as f64);
+            f.phase = State::PreLaneChange;
+            (f, MARKED)
+        };
+        assert_eq!(first(&mirrored), None);
     }
 
     #[test]
