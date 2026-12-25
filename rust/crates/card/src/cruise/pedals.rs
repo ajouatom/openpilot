@@ -135,9 +135,6 @@ impl CruiseCarrot {
                 && self.s._gas_pressed_count < self.s._gas_tok_timer
                 && !self.s.speedcam_gas_tok_consumed;
             self.s._gas_pressed_count = (self.s._gas_pressed_count - 1).min(-1);
-            if self.s._gas_pressed_count < -1 {
-                self.s._gas_tok = false;
-            }
         }
         if cs.get_brake_pressed() {
             self.s._cruise_ready = false;
@@ -160,11 +157,7 @@ impl CruiseCarrot {
             } else {
                 0
             };
-            self.s._soft_hold_active = if available && self.s._soft_hold_count > 60 {
-                1
-            } else {
-                0
-            };
+            self.s._soft_hold_active = i16::from(self.s._soft_hold_count > 60);
         } else {
             self.s._soft_hold_count = 0;
             self.s._brake_pressed_count = (self.s._brake_pressed_count - 1).min(-1);

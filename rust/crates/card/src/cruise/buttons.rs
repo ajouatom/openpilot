@@ -490,8 +490,6 @@ impl CruiseCarrot {
             speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
         } else if [0, 1].contains(&self.s._cruise_button_mode) {
             speed = button_speed;
-        } else if self.s.v_ego_kph_set < 1. {
-            self.s.carrot_cruise_active = true;
         } else if self.s.v_ego_kph_set > self.s._cruise_speed_min
             && speed.value > self.s.v_ego_kph_set
         {
