@@ -12,7 +12,8 @@
 //! - A paddle opens the gap it always did: ACCMode 0 while it is down and a moment
 //!   on (`paddle_hold`). The car falls back to its own regen and is caught again.
 //!   That needs i-PEDAL. Not while openpilot has to brake (`brakes`): then the paddles
-//!   only shift, and a shift down is felt as a moment of more braking.
+//!   only shift, and a shift down is felt as a moment of more braking. The planner goes
+//!   on in the gap, and the gap ends as soon as it wants the brakes.
 //! - `VirtualShiftFeel` picks how a shift is felt, for D's upshifts too: `Feel`.
 //! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
 //!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
@@ -78,10 +79,8 @@ const TAP_GAP: u8 = 10;
 /// a lane departure (0.15 to 3.7 s). At the redline it does so on and off.
 const SHAKE: u8 = 15;
 const RATTLE: u16 = 10;
-/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes, and how
-/// far beyond aEgo the target has to be in a gap: there the reset planner repeats aEgo.
+/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes.
 const NEED: f64 = -0.5;
-const BEYOND: f64 = 0.2;
 /// More braking for a shift down with the foot off (m/s2), for how long, and how long
 /// the jerk limits stay open to let go of it.
 const DRAG: f64 = 1.2;
@@ -958,8 +957,8 @@ pub fn update(
     let drags = shift.feel == Feel::Push || shift.feel == Feel::Cut && shift.brakes;
     if press == Press::Down && !foot && kph > DRAG_KPH && drags {
         shift.drag = DRAG_CYCLES + DRAG_BACK;
-    } else if shift.shifter.left.held || shift.shifter.right.held {
-        shift.drag = 0; // much too late
+    } else if press != Press::None || shift.shifter.left.held || shift.shifter.right.held {
+        shift.drag = 0; // much too late, or that of an earlier press
     }
     shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
     if gear > 0 && !shift.own_gap && state.paddle == 0 && shift.shifter.tapped() {
@@ -1080,10 +1079,8 @@ fn situation(
     let actuators = cc.get_actuators()?;
     let planner = f64::from(actuators.get_a_target());
     let shift = &mut state.virtual_shift;
-    // The target too: accel follows it late, and is 0 in a gap.
-    let wants = f64::from(actuators.get_accel()) < NEED
-        || planner < NEED
-            && (state.paddle_hold == 0 || planner < f64::from(cs.get_a_ego()) - BEYOND);
+    // The target too: accel follows it late.
+    let wants = f64::from(actuators.get_accel()) < NEED || planner < NEED;
     shift.brakes = cc.get_enabled()
         && !cs.get_gas_pressed()
         && !cs.get_brake_pressed()

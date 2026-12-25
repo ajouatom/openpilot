@@ -3,6 +3,9 @@ use openpilot_cereal::car_capnp::car_control::actuators::LongControlState;
 use openpilot_control_policy::math::clip;
 use std::collections::VecDeque;
 
+/// Above this speed (m/s) Carrot cruise and the engine mode never push.
+pub const CARROT_SPEED: f64 = 10. / 3.6;
+
 #[derive(Debug)]
 pub struct HyundaiJerk {
     pub jerk: f64,
@@ -133,7 +136,7 @@ impl HyundaiJerk {
             && !i.parallax
             && !i.soft_hold
             && !i.stopping
-            && i.speed > 10. / 3.6
+            && i.speed > CARROT_SPEED
         {
             if decel < 0. {
                 if i.target_accel > -0.1 || i.accel > -0.1 {

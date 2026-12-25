@@ -313,7 +313,14 @@ impl Rig {
             .get_root_as_reader::<car_state::Reader<'_>>()
             .unwrap();
         let foot = before.get_gas_pressed();
-        let active = self.enabled && !foot && !before.get_paddle_pause();
+        let paused = before.get_paddle_pause();
+        let active = self.enabled && !foot && !paused;
+        // A paused planner starts anew in every cycle: it repeats what the car does.
+        let target = if paused {
+            before.get_a_ego()
+        } else {
+            self.target as f32
+        };
         let packets = [Packet {
             mono_time: self.now,
             frames,
@@ -346,7 +353,7 @@ impl Rig {
             VisualAlert::None
         });
         let mut actuators = cc.init_actuators();
-        actuators.set_a_target(self.target as f32);
+        actuators.set_a_target(target);
         actuators.set_parallax_active(self.parallax);
         actuators.set_accel(if active { self.accel as f32 } else { 0. });
         actuators.set_long_control_state(match (active, self.stopping) {
@@ -531,6 +538,7 @@ fn with_the_setting_off_the_paddles_do_what_they_always_did() {
         "both together count as the left one"
     );
     assert_eq!(car.modes(), [1, 0, 1, 0, 1, 0, 1]);
+    assert!(car.pause.contains(&true));
     assert!(sent(car.last().accel, 0.8), "the planner may push");
 }
 
@@ -615,7 +623,7 @@ fn every_paddle_opens_the_scc_gap_and_a_refused_shift_only_that() {
         assert!((9..=12).contains(&gap.2), "0.1 s held + 0.1 s: {runs:?}");
         assert!(sent(car.last().accel, -Gearbox::default().brake(60., gear)));
         assert_eq!(car.modes().last(), Some(&1));
-        assert!(car.pause.iter().any(|pause| *pause));
+        assert!(!car.pause.contains(&true), "the planner goes on");
     }
     car.clear();
     car.press(DOWN);
@@ -999,35 +1007,53 @@ fn only_what_the_planner_wants_keeps_the_brakes_on() {
     }
 }
 
-/// The gap resets the planner, and then its target is what the car does already: with the
-/// engine brake that is beyond `NEED` with nothing ahead (73 seg 1, 77 seg 195).
+/// The car in front brakes when the paddle is down already. Paused, the planner did not say
+/// so in any of 2,401 cycles in the gaps of 12-22 to 12-24.
 #[test]
-fn a_gap_ends_for_braking_that_the_car_does_not_do_yet() {
-    for (target, ends) in [(-0.8, false), (-2., true)] {
+fn a_gap_ends_once_braking_is_wanted() {
+    for (accel, target, fcw) in [(-2., -2., false), (-0.3, -0.7, false), (0., 0., true)] {
         let mut car = Rig::driving();
-        let slow = |car: &mut Rig, cycles: u32| {
-            for _ in 0..cycles {
-                car.kph -= 0.8 * 3.6 * 0.01;
-                car.cycle();
-            }
-        };
-        slow(&mut car, 100);
         car.clear();
         car.paddles = DOWN;
-        slow(&mut car, 3);
-        assert_eq!(car.last().mode, 0);
-        car.target = target;
-        slow(&mut car, 3);
-        assert_eq!(car.last().mode, u8::from(ends));
-        assert_eq!(car.hyundai.state.paddle_gap(), !ends);
-        slow(&mut car, 4);
+        car.run(20);
+        assert_eq!(car.modes(), [1, 0]);
+        (car.accel, car.target, car.fcw) = (accel, target, fcw);
+        car.run(4);
+        assert_eq!(car.last().mode, 1, "{accel} {target} {fcw}");
+        car.run(40);
         car.paddles = [false; 2];
-        slow(&mut car, 50);
+        car.run(100);
         assert_eq!(car.modes(), [1, 0, 1]);
-        let gap = car.runs().into_iter().find(|run| run.0 == 0).unwrap().2;
-        let expected = if ends { 1..=3 } else { 9..=12 };
-        assert!(expected.contains(&gap), "{target}: {gap}");
+        assert!(!car.pause.contains(&true));
     }
+    // Below 10 km/h the cruise may push, also in the engine mode.
+    let mut car = Rig::driving();
+    car.kph = 8.;
+    car.run(200);
+    car.clear();
+    car.press(DOWN);
+    assert!(car.pause.contains(&true));
+}
+
+/// Route 73 seg 9, 36.9 s: two shifts down within 0.26 s, and braking was wanted only at
+/// the first. The rest of its drag came behind the gap of the second.
+#[test]
+fn the_next_press_ends_the_drag_of_the_last_one() {
+    let mut car = Rig::driving();
+    car.wanting(-0.6, -0.6, false);
+    car.paddles = DOWN;
+    car.run(10);
+    car.paddles = [false; 2];
+    car.run(16);
+    assert!(car.jerks.iter().any(|jerk| *jerk > 12.6), "a drag");
+    (car.accel, car.target) = (-0.4, -0.4);
+    car.paddles = DOWN;
+    car.run(10);
+    car.clear();
+    car.paddles = [false; 2];
+    car.run(100);
+    assert_eq!(car.modes(), [0, 1]);
+    assert!(car.jerks.iter().all(|jerk| *jerk < 12.6));
 }
 
 #[test]
