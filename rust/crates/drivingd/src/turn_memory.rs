@@ -2,6 +2,8 @@
 //! turned. The model sees a request only as one pulse, which leaves its
 //! memory after 100 policy runs (5 s); right turns that had only just begun
 //! by then were steered back to the left (12-21 evening drive, three times).
+//! A turn the driver has begun by hand enters that memory as an old request:
+//! a new one makes the model drop the turn it follows and plan a wider one.
 //! No new desire edge is sent to DesireHelper, the indicators or remote models.
 use crate::{bus::Inputs, indicator::yaw_rate};
 use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
@@ -15,6 +17,10 @@ pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
 /// Place in the queue before the graph shifts it by one: it lands in the oldest
 /// of the 25 bins, where the model saw the pulse on the last run before it left.
 const HOLD_AT: usize = 4;
+/// The same for a turn begun by hand: 85 runs (4.3 s) old, then held like any
+/// other. Replay of ten turns with the wheel at 20 to 60 deg: nine followed the
+/// hand sooner and none later; entered new, five to nine fell behind it.
+const HAND_AT: usize = 15;
 /// The turn has begun: this much wheel, or this much planned heading 3.9 s
 /// ahead, toward it for `START_RUNS` runs. Of the eight requests longer than
 /// 5 s on the drives of 12-21 18:10 and 12-22 08:01 only the three that
@@ -52,30 +58,44 @@ pub(super) struct TurnMemory {
     held_m: f64,
     against: u8,
     missed: u8,
+    /// This latch's turn by hand has entered the memory.
+    entered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
     Unchanged,
+    /// A turn begun by hand, in place of this run's pulse.
+    Enter(u8),
+    /// A later edge of the same latch: no pulse at all.
+    Skip,
     Retain(u8),
     Release,
 }
 
 impl Change {
     pub fn queue(self) -> Option<[u8; BYTES]> {
-        // Nothing else can be in the queue: any other desire within the last
-        // 100 runs would have ended this turn. Release before the normal graph
-        // shift, so a new real edge is preserved.
+        // Nothing else can be in the queue while a turn is held: any other
+        // desire within the last 100 runs would have ended it. A turn by hand
+        // replaces a lane change still in there. Release before the normal
+        // graph shift, so a new real edge is preserved.
         let mut bytes = [0; BYTES];
+        let mut put = |at: usize, side: u8| {
+            let start = (at * CHANNELS + usize::from(side)) * 4;
+            bytes[start..start + 4].copy_from_slice(&1_f32.to_ne_bytes());
+        };
         match self {
-            Self::Unchanged => return None,
-            Self::Retain(side) => {
-                let start = (HOLD_AT * CHANNELS + usize::from(side)) * 4;
-                bytes[start..start + 4].copy_from_slice(&1_f32.to_ne_bytes());
-            }
+            Self::Unchanged | Self::Skip => return None,
+            Self::Retain(side) => put(HOLD_AT, side),
+            Self::Enter(side) => put(HAND_AT, side),
             Self::Release => (),
         }
         Some(bytes)
+    }
+
+    /// This run must not feed the edge's own, new pulse.
+    pub fn drops_pulse(self) -> bool {
+        matches!(self, Self::Enter(_) | Self::Skip)
     }
 }
 
@@ -96,6 +116,8 @@ pub(super) struct Frame {
     /// The policy runs, so the graph shifts its queue.
     pub runs: bool,
     pub intent: Intent,
+    /// The latch's turn was begun by hand.
+    pub by_hand: bool,
     pub against: bool,
     pub speed: f64,
     /// Degrees toward the turn.
@@ -107,7 +129,10 @@ pub(super) struct Frame {
 impl TurnMemory {
     fn cancel(&mut self) -> Change {
         let was_holding = self.holding;
-        *self = Self::default();
+        *self = Self {
+            entered: self.entered,
+            ..Self::default()
+        };
         if was_holding {
             Change::Release
         } else {
@@ -128,6 +153,18 @@ impl TurnMemory {
     }
 
     pub fn before(&mut self, f: &Frame) -> Change {
+        let again = f.by_hand && self.entered;
+        self.entered = f.by_hand && (again || f.edge);
+        if f.by_hand && f.edge {
+            self.cancel();
+            if again {
+                return Change::Skip;
+            }
+            self.direction = f.desire;
+            self.last_time = Some(f.now);
+            self.ticks = WINDOW - HAND_AT + usize::from(f.runs);
+            return Change::Enter(f.desire);
+        }
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
             return self.cancel();
         }
@@ -176,7 +213,7 @@ impl TurnMemory {
         let entry = self.missed == 0 && self.begun >= START_RUNS;
         if self.turned >= TURNED_DEG
             || self.held_m >= MAX_HOLD_M
-            || f.speed > MAX_SPEED
+            || (f.speed > MAX_SPEED && !f.by_hand)
             || self.missed > MAX_MISSED
             || !(self.holding || entry)
         {
@@ -241,7 +278,8 @@ pub(super) fn frame(
         });
     let turn = helper.lever_turn
         && helper.gates.turn_allowed
-        && !helper.blinker_ignore
+        // Torque against a waiting lane change, before the turn by hand.
+        && (!helper.blinker_ignore || helper.turn_by_hand)
         && helper.lane_change_state == State::Off
         && car.get_turn_signal_driver_valid()
         && car.get_turn_signal_driver_direction() == side
@@ -263,6 +301,7 @@ pub(super) fn frame(
             (true, true) => Intent::Turn,
             (true, false) => Intent::Ended,
         },
+        by_hand: helper.turn_by_hand,
         against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
         speed,
         wheel: if side == 1 { wheel } else { -wheel },
@@ -282,6 +321,7 @@ mod tests {
         edge: false,
         runs: true,
         intent: Intent::Turn,
+        by_hand: false,
         against: false,
         speed: 2.,
         wheel: 14.,
@@ -333,6 +373,86 @@ mod tests {
         }
         // No request, no hold.
         assert_eq!(Drive::default().run(200, RIGHT), Change::Unchanged);
+    }
+
+    #[test]
+    fn a_turn_begun_by_hand_enters_old_once_per_latch() {
+        for side in [1, 2] {
+            let hand = Frame {
+                desire: side,
+                by_hand: true,
+                ..RIGHT
+            };
+            let edge = Frame { edge: true, ..hand };
+            let fast = Frame {
+                speed: 11.,
+                yaw_rate: Some(0.),
+                ..hand
+            };
+            let mut m = Drive::default();
+            let change = m.run(1, edge);
+            assert_eq!(change, Change::Enter(side));
+            assert!(change.drops_pulse());
+            let cells: Vec<f32> = change
+                .queue()
+                .unwrap()
+                .chunks_exact(4)
+                .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+                .collect();
+            assert_eq!(cells.iter().sum::<f32>(), 1.);
+            assert_eq!(cells[HAND_AT * CHANNELS + usize::from(side)], 1.);
+            // Held on from the oldest bin, at any speed, until 20 deg are turned.
+            assert_eq!(m.run(HAND_AT - 1, fast), Change::Unchanged);
+            assert_eq!(m.run(20, fast), Change::Retain(side));
+            let left = if side == 1 { -1. } else { 1. };
+            let turning = Frame {
+                yaw_rate: Some(left * 10.1_f64.to_radians()),
+                ..hand
+            };
+            assert_eq!(m.run(39, turning), Change::Retain(side));
+            assert_eq!(m.run(1, turning), Change::Release);
+            assert_eq!(m.run(50, hand), Change::Unchanged);
+            // Steering assist drops out in the turn and comes back.
+            assert_eq!(m.run(20, Frame { desire: 0, ..hand }), Change::Unchanged);
+            let again = m.run(1, edge);
+            assert_eq!((again, again.queue()), (Change::Skip, None));
+            assert!(again.drops_pulse());
+            assert_eq!(m.run(150, hand), Change::Unchanged);
+            // The next latch is a new one; a normal edge keeps its own pulse.
+            assert_eq!(m.run(1, Frame { desire: 0, ..RIGHT }), Change::Unchanged);
+            assert_eq!(m.run(1, edge), Change::Enter(side));
+            let normal = m.run(
+                1,
+                Frame {
+                    by_hand: false,
+                    ..edge
+                },
+            );
+            assert!(!normal.drops_pulse());
+            // Torque against the turn or the lever ends it early.
+            for (runs, f) in [
+                (
+                    5,
+                    Frame {
+                        against: true,
+                        ..hand
+                    },
+                ),
+                (
+                    1,
+                    Frame {
+                        intent: Intent::Ended,
+                        ..hand
+                    },
+                ),
+            ] {
+                let mut m = Drive::default();
+                m.run(1, edge);
+                assert_eq!(m.run(HAND_AT + 1, hand), Change::Retain(side));
+                assert_eq!(m.run(runs, f), Change::Release);
+                assert_eq!(m.run(50, hand), Change::Unchanged);
+            }
+        }
     }
 
     /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at

@@ -159,6 +159,14 @@ pub struct DesireHelper {
     /// direction (1 left, 2 right) and modelV2 time, for the next update.
     #[serde(skip)]
     pub turn_intent: Option<(u8, f64)>,
+    /// That candidate is a turn begun by hand (`hand_turn`): it also replaces
+    /// a lane change to that side.
+    #[serde(skip)]
+    pub hand_turn: bool,
+    /// The latch's forced turn came from such a candidate, until the lever
+    /// leaves the detent: `turn_memory` enters it as a turn under way.
+    #[serde(skip)]
+    pub turn_by_hand: bool,
     /// What the last update did with it; None when there was none.
     #[serde(skip)]
     pub turn_intent_take: Option<Take>,
@@ -265,6 +273,8 @@ impl Default for DesireHelper {
             assistant: crate::indicator::assistant::AssistantLane::default(),
             gates: Gates::default(),
             turn_intent: None,
+            hand_turn: false,
+            turn_by_hand: false,
             turn_intent_take: None,
         }
     }
@@ -801,6 +811,7 @@ impl DesireHelper {
         self.gates = Gates::default();
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
+        let by_hand = std::mem::take(&mut self.hand_turn);
         self.turn_intent_take = None;
         input.validate()?;
         self.frame = self.frame.wrapping_add(1);
@@ -1203,8 +1214,8 @@ impl DesireHelper {
             Take::decide(
                 self.config.lever_turn_intent,
                 latched,
-                // On the left the detector itself tells a turn from a lane change
-                // that waits or runs.
+                // On the left the detectors themselves tell a turn from a lane
+                // change that waits or runs.
                 self.lane_change_state == State::Off || direction == 1,
                 self.gates,
                 lever_turn,
@@ -1212,9 +1223,11 @@ impl DesireHelper {
         });
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
-            self.lane_change_state = State::Off;
             self.lever_forced_turn.force();
+            // The driver turns out of a left change that waits or runs.
+            self.lane_change_state = State::Off;
         }
+        self.turn_by_hand = lever == LEVER_LATCHED && (self.turn_by_hand || (applied && by_hand));
         let forced_turn = forced_turn || applied;
         if blocked {
             self.lane_change_state = State::Off;
