@@ -8,9 +8,8 @@ use scene::{Lay, Painter, Point, Rect, Rgba, Ribbon};
 
 use super::RoadScene;
 use super::band::{Fade, band};
-use super::lead_box::LeadText;
 use crate::tokens::tire_trajectory::{self, Tokens};
-use crate::tokens::{color, layout, path};
+use crate::tokens::{color, path};
 use crate::{Look, Stay, Ui, lerp, point_at};
 
 /// 이보다 낮으면 그 차선을 믿지 않고 반대쪽에서 셈한다
@@ -132,7 +131,7 @@ const GAUGE_FADE: f32 = 80.0;
 pub fn draw_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
     use tire_trajectory::c3::{LABEL_ALPHA, LABEL_BASE, LABEL_DEPTH, LABEL_HEIGHT, LABEL_SIZE};
     let Some(drift) = scene.drift.filter(|_| ui.is_c3()) else { return };
-    let Some((spot, shown)) = claim_gauge(ui, scene) else { return };
+    let Some((spot, shown)) = claim_gauge(scene) else { return };
     // 위아래 폭이 같아 길을 따라 옮겨 다녀도 글자를 새로 굽지 않는다.
     let lay = Lay {
         middle: (spot.x + spot.w / 2.0).round(),
@@ -149,22 +148,17 @@ pub fn draw_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
 }
 
 /// 글자 자리와 보일 정도.
-fn claim_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
+fn claim_gauge(scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
     let (view, dock) = (scene.view, &scene.layout.dock);
     let wanted = view.h - GAUGE_UP;
     let lowest = dock.label_y - view.y - if dock.count > 0 { 76.0 } else { 92.0 };
-    let below = |text: LeadText| match scene.lead.filter(|_| ui.is_tight()) {
-        Some(lead) => text.y.max(lead.y),
-        None => text.y,
-    };
-    let y = scene.lead_text.map_or(wanted, |text| wanted.max(below(text) + 62.0));
+    let y = scene.lead_text.map_or(wanted, |lead| wanted.max(lead.y + 62.0));
     if y > lowest + 4.0 {
         return None;
     }
     let bottom = y.min(lowest) + 22.0;
     let x = middle_at(&scene.surface.as_ref()?.rows, bottom)?;
-    let last = GAUGE_ENDS[1] + (ui.room.width - layout::c3::WIDTH);
-    let inside = 1.0 - (GAUGE_ENDS[0] - x).max(x - last).max(0.0) / GAUGE_FADE;
+    let inside = 1.0 - (GAUGE_ENDS[0] - x).max(x - GAUGE_ENDS[1]).max(0.0) / GAUGE_FADE;
     // 차선을 넘는 동안에는 재는 차선이 바뀌어 숫자가 튄다.
     let shown = inside * (1.0 - scene.leaving);
     if shown <= 0.0 {
@@ -172,7 +166,7 @@ fn claim_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
     }
     let height = tire_trajectory::c3::LABEL_HEIGHT;
     let rect = Rect::new(x - GAUGE_ROOM / 2.0, bottom - height, GAUGE_ROOM, height);
-    Some((scene.taken.claim(rect, 8.0, ui.near_bottom(680.0), lowest, 1.0)?, shown))
+    Some((scene.taken.claim(rect, 8.0, 680.0, lowest, 1.0)?, shown))
 }
 
 /// 화면 높이 `y`에서 길 한가운데의 x. 길보다 아래나 위면 가까운 끝이다.

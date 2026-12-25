@@ -61,12 +61,6 @@ fn check_bytes(path: &Path, expected: &Value) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn executable(name: &Path) -> bool {
-    ["carrot-web", "carrot-collector", "carrot-vision"]
-        .iter()
-        .any(|program| name == Path::new(program))
-}
-
 /// The modes of a package in a checkout do not count, its copy gets its own.
 pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Result<Vec<PathBuf>> {
     let required = [
@@ -89,8 +83,6 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
     }
     // Earlier rollback packages predate the standalone pre-reboot page.
     let handoff = "handoff.html";
-    // And those from before Carrot Vision's own program.
-    let vision = "carrot-vision";
     let mut paths = Vec::new();
     // Walk only stageStatic's directories, in parent-first order. Never open
     // a path supplied by the manifest.
@@ -105,7 +97,7 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
                 .ok_or_else(|| io::Error::other("invalid trial path"))?;
             match name {
                 "manifest.json" => continue,
-                _ if [handoff, vision].contains(&name) && files[name].is_string() => {}
+                _ if name == handoff && files[handoff].is_string() => {}
                 _ if folders.contains(&name) && entry.file_type()?.is_dir() => continue,
                 _ if required.contains(&name)
                     || name == guest
@@ -113,7 +105,8 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
                 _ => return Err(io::Error::other("unexpected trial entry")),
             }
             if installed {
-                check_file(&path, executable(Path::new(name)), &files[name])?;
+                let executable = matches!(name, "carrot-web" | "carrot-collector");
+                check_file(&path, executable, &files[name])?;
             } else if entry.file_type()?.is_file() {
                 check_bytes(&path, &files[name])?;
             } else {
@@ -246,7 +239,6 @@ pub(super) mod tests {
         for name in [
             "carrot-web",
             "carrot-collector",
-            "carrot-vision",
             "handoff.html",
             "tokens.css",
             "tokens.manifest.json",

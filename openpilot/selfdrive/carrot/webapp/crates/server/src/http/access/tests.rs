@@ -12,6 +12,7 @@ use tower::ServiceExt;
 mod assistant;
 #[cfg(unix)]
 mod audit;
+mod drive;
 #[cfg(unix)]
 mod popular;
 #[cfg(unix)]

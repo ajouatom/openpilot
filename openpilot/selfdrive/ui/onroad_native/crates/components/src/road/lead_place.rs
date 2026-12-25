@@ -5,12 +5,10 @@ use model::Lead;
 use scene::{Point, Rect};
 
 use super::RoadScene;
-use super::lead_tight::beside_words;
 use crate::layout::SpeedBlock;
-use crate::screen::road::from_screen;
 use crate::tokens::font::weight;
 use crate::tokens::lead_box::{self, Tokens, c3, c4};
-use crate::tokens::{junction_badge, layout, speed};
+use crate::tokens::speed;
 use crate::{Ui, lerp, point_at};
 
 /// 앞차를 감싼 네 변.
@@ -30,7 +28,7 @@ impl LeadPlace {
         Rect::new(self.x - self.half, self.top, self.half * 2.0, self.y - self.top)
     }
 
-    pub(super) fn mix(self, to: Self, k: f32) -> Self {
+    fn mix(self, to: Self, k: f32) -> Self {
         Self {
             x: lerp(self.x, to.x, k),
             y: lerp(self.y, to.y, k),
@@ -45,27 +43,22 @@ pub(super) fn bound(value: f32, low: f32, high: f32) -> f32 {
     value.min(high).max(low)
 }
 
-/// 좁은 화면에서 박스와 화면 끝 사이
-const EDGE_GAP: f32 = 24.0;
-
 /// 카메라에 보이는 차 뒷면. 아주 가까워 바닥이 화면 아래로 나가도 화면 안에 머문다.
 fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Option<LeadPlace> {
     let z = point_at(&scene.road.path, lead.distance).z + t.lift;
     let side = |shift: f32| scene.projection.project(lead.distance, shift - lead.lateral, z);
     let (left, right) = (side(-t.car_half)?, side(t.car_half)?);
     let limit = match ui.is_c3() {
-        true => Point::new(ui.across(c3::MAX_X), ui.near_bottom(c3::MAX_Y)),
+        true => Point::new(c3::MAX_X, c3::MAX_Y),
         false => Point::new(scene.view.w - c4::MAX_INSET, scene.view.h - c4::MAX_INSET_Y),
     };
     let middle = left.mix(right, 0.5);
-    let widest = t.max_half * super::cover(ui, scene.view) as f32;
-    let half = bound((right.x - left.x).abs() / 2.0, t.min_half, widest);
+    let half = bound((right.x - left.x).abs() / 2.0, t.min_half, t.max_half);
     // 바퀴 아래까지 조금 더 내린다.
     let drop = if ui.is_c3() { half * c3::DROP } else { 0.0 };
     let y = bound(middle.y + drop, t.min_y, limit.y);
     Some(LeadPlace {
-        // 좁은 화면에서는 가운데를 옮기지 않고 넘친 쪽 변만 들인다.
-        x: if ui.is_tight() { middle.x } else { bound(middle.x, ui.across(t.min_x), limit.x) },
+        x: bound(middle.x, t.min_x, limit.x),
         y,
         half,
         top: bound(y - half * t.ratio, t.min_top, y - t.min_height),
@@ -103,42 +96,17 @@ fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPl
         // 위쪽 글자와 신호등은 화면 좌표라 도로 좌표로 되돌린다.
         let center = ui.height() / 2.0;
         let ceiling = (scene.layout.road_top - center) / super::zoom(ui.device) + center;
-        let place = fit_between(raw, ceiling, floor(ui, t), t);
-        if !ui.is_tight() {
-            return place;
-        }
-        return beside_words(ui, scene, fit_edges(ui, place, t), ceiling, t);
+        return fit_between(raw, ceiling, t);
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;
     fit_beside(raw, left, scene.view.w - c4::RIGHT_INSET, t)
 }
 
 /// C3: 위쪽 글자와 바닥 사이.
-pub(super) fn fit_between(raw: LeadPlace, ceiling: f32, floor: f32, t: &Tokens) -> LeadPlace {
-    let y = raw.y.min(floor);
+fn fit_between(raw: LeadPlace, ceiling: f32, t: &Tokens) -> LeadPlace {
+    let y = raw.y.min(t.floor);
     let top = (y - (raw.half * (t.ratio + c3::DROP)).max(t.min_height)).max(ceiling);
     LeadPlace { y, top: top.min(y - t.min_height), ..raw }
-}
-
-/// 아랫변이 내려갈 수 있는 한계. 위아래로 긴 화면에서는 아래 글자 위에서 멈춘다.
-fn floor(ui: &Ui<'_>, t: &Tokens) -> f32 {
-    let badge = junction_badge::C3;
-    let words = ui.foot() - layout::c3::BOTTOM - badge.lift - badge.size;
-    let floor = ui.near_bottom(t.floor);
-    if ui.height() > ui.width() {
-        floor.min(from_screen(ui, Rect::new(0.0, words, 0.0, 0.0)).y - EDGE_GAP)
-    } else {
-        floor
-    }
-}
-
-/// 화면의 양 끝 사이.
-fn fit_edges(ui: &Ui<'_>, place: LeadPlace, t: &Tokens) -> LeadPlace {
-    let screen = from_screen(ui, Rect::new(0.0, 0.0, ui.width(), ui.height()));
-    let (low, high) = (screen.x + EDGE_GAP, screen.right() - EDGE_GAP);
-    let left = bound(place.x - place.half, low, high - t.min_half * 2.0);
-    let right = bound(place.x + place.half, left + t.min_half * 2.0, high);
-    LeadPlace { x: (left + right) / 2.0, half: (right - left) / 2.0, ..place }
 }
 
 /// C4: 왼쪽 숫자와 오른쪽 표지판 사이.
@@ -267,9 +235,9 @@ mod tests {
     fn the_box_stays_between_text_and_floor() {
         let t = &lead_box::C3;
         let tall = LeadPlace { y: 1000.0, half: 400.0, ..PLACE };
-        let placed = fit_between(tall, 330.0, t.floor, t);
+        let placed = fit_between(tall, 330.0, t);
         assert_eq!((placed.y, placed.top), (t.floor, 330.0));
-        let squeezed = fit_between(LeadPlace { y: 300.0, ..PLACE }, 280.0, t.floor, t);
+        let squeezed = fit_between(LeadPlace { y: 300.0, ..PLACE }, 280.0, t);
         assert_eq!(squeezed.top, 300.0 - t.min_height);
     }
 

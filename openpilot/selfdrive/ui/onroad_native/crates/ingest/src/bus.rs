@@ -19,7 +19,6 @@ struct RawBus {
 unsafe extern "C" {
     fn ingest_bus_open(names: *const *const c_char, sizes: *const usize, count: usize) -> *mut RawBus;
     fn ingest_bus_close(bus: *mut RawBus);
-    fn ingest_bus_leave(bus: *mut RawBus);
     fn ingest_bus_wait(bus: *mut RawBus, index: usize, timeout_ms: c_int) -> bool;
     fn ingest_bus_receive(bus: *mut RawBus, index: usize, size: *mut usize) -> *const u8;
 }
@@ -64,13 +63,6 @@ impl Bus {
             // SAFETY: 심이 따로 복사해 둔 `size`바이트이고, 다음 `receive`까지 그대로다.
             each(service, unsafe { std::slice::from_raw_parts(data, size) });
         }
-    }
-
-    /// 구독 자리를 돌려주고 닫는다. 그냥 버리면 자리는 보내는 쪽이 다시 켜질 때까지 남는다. 마흔이 차면 msgq 가
-    /// 모두를 내보내므로, 주행 중에 여러 번 켜고 끄는 프로그램은 이것으로 닫는다.
-    pub fn leave(self) {
-        // SAFETY: `raw`는 살아 있다. 이어서 `drop`이 닫는다.
-        unsafe { ingest_bus_leave(self.raw.as_ptr()) }
     }
 }
 

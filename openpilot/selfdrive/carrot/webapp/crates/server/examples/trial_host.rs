@@ -4,7 +4,10 @@
 async fn main() -> std::io::Result<()> {
     use carrot_protocol::jobs::JobKind;
     use carrot_web::{
-        http::{Access, Dashcam, HostSources, SettingsRoot, VisionRelay, router_with_maintenance},
+        http::{
+            Access, Dashcam, DriveRelay, HostSources, ReportTarget, SettingsRoot, VisionRelay,
+            router_with_maintenance,
+        },
         jobs::{JobStore, Submission},
     };
     use std::{env, io};
@@ -175,6 +178,8 @@ async fn main() -> std::io::Result<()> {
         dashcam,
         uploads: full.then(|| carrot_web::http::UploadConfig::loopback(port("upload-notice-port"))),
         vision,
+        drive: port("camera-port").map(DriveRelay::loopback),
+        reports: port("report-port").map(ReportTarget::loopback),
         models: Some(carrot_platform::models::ModelFiles::new(
             &root,
             &root.join("models"),
