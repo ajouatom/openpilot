@@ -96,6 +96,12 @@ impl CruiseCarrot {
     fn float(&self, key: &str) -> Result<f64, Error> {
         Ok(settings_float::read(&self.params, key)?)
     }
+    /// SpeedFromPCM: the set speed is that of the car's own cruise.
+    fn car_owns_set_speed(&self) -> bool {
+        self.pcm_cruise
+            && (self.s.speed_from_pcm == 1
+                || (self.s.speed_from_pcm == 3 && self.brand == "toyota"))
+    }
     fn add_log(&mut self, log: &str) {
         if log.is_empty() {
             self.s._log_timer = (self.s._log_timer - 1).max(0);
@@ -294,16 +300,14 @@ impl CruiseCarrot {
                 }
                 speed = Number::float(self.s.stock_adopt_kph);
             }
-            if !self.pcm_cruise {
-                self.s.v_cruise_kph =
-                    speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
-                self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
-            } else if self.s.speed_from_pcm == 1
-                || (self.s.speed_from_pcm == 3 && self.brand == "toyota")
-            {
+            if self.car_owns_set_speed() {
                 self.s.v_cruise_kph = Number::float(f64::from(cruise.get_speed()) * 3.6);
                 self.s.v_cruise_cluster_kph =
                     Number::float(f64::from(cruise.get_speed_cluster()) * 3.6);
+            } else if !self.pcm_cruise {
+                self.s.v_cruise_kph =
+                    speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
+                self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
             } else {
                 if let Some([value, _]) = pcm_speed {
                     speed = Number::float(value);
