@@ -182,6 +182,9 @@ export async function checkTerminal(parent, base, theme, locale) {
     const input = page.locator('.terminal-screen .xterm-helper-textarea');
     assert.equal(await input.getAttribute('aria-label'), t.input);
     await inspect('connected');
+    // The letters are as large as in the previous web, at each screen width.
+    const letters = () => page.locator('.terminal-screen .xterm-rows').evaluate(el => getComputedStyle(el).fontSize);
+    assert.equal(await letters(), width <= 380 ? '11px' : width <= 640 ? '12px' : '13px');
     if (width === 320) {
       // A finger moves the history without focusing the terminal, so no keyboard opens.
       const lines = page.locator('.terminal-screen .xterm-rows');
@@ -283,6 +286,7 @@ export async function checkTerminal(parent, base, theme, locale) {
       const resized = next('columns');
       await page.setViewportSize({ width: 640, height: 800 });
       assert.ok((await resized)[0] < before);
+      assert.equal(await letters(), '12px');
       await page.setViewportSize(parent.viewportSize());
     }
     await input.focus();

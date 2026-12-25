@@ -391,9 +391,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={destination()}>
             <DestinationView locale={locale()} features={settings.capabilities()} />
           </Show>
-          <Show when={mount() && settings.capabilities()}>
-            <MountView locale={locale()} stream={stream} onStatus={setHeaderStatus} />
-          </Show>
+          <Show when={mount() && settings.capabilities()}>{features =>
+            <MountView locale={locale()} features={features()} stream={stream} onStatus={setHeaderStatus} />
+          }</Show>
           <Show when={obd() && settings.capabilities()}>{features =>
             <ObdView locale={locale()} features={features()} />
           }</Show>

@@ -8,8 +8,11 @@ export type MountLevel = 'good' | 'bad' | 'unknown';
 export interface MountZone { up: number; down: number; yaw: number; roll: number; best: number }
 export interface MountCheck {
   axis: MountAxis;
-  /** Degrees left to the best place. */
-  amount: number | null;
+  /** The angle now and where the device points. Zero points nowhere. */
+  angle: number | null;
+  points?: MountWay;
+  /** Degrees left to the best place and the way to turn. */
+  amount: number;
   way: MountWay;
   level: MountLevel;
   close: boolean;
@@ -27,25 +30,29 @@ const EDGE = 0.3; // A value must come this far inside before it counts as good 
 const CLOSE = 0.3; // Nothing more to turn within this.
 const WAYS: Record<MountAxis, [MountWay, MountWay]> = { pitch: ['Down', 'Up'], roll: ['Cw', 'Ccw'], yaw: ['Left', 'Right'] };
 
-/** Values that are not trusted keep their numbers without a verdict. */
-export function checkMount(seen: MountReading, zone: MountZone, trusted: boolean, before: MountCheck[] = []): MountCheck[] {
+const tenth = (value: number) => Math.round(Math.abs(value) * 10) / 10;
+
+/** `doubt` is how far the pitch may be off, and a value that close to a limit gets no verdict.
+ *  Null trusts nothing: the numbers stay without a verdict. */
+export function checkMount(seen: MountReading, zone: MountZone, doubt: number | null, before: MountCheck[] = []): MountCheck[] {
   const range = { pitch: [-zone.up, zone.down], roll: [-zone.roll, zone.roll], yaw: [-zone.yaw, zone.yaw] };
   return mountAxes.map((axis, index) => {
     const value = seen[axis];
-    const gap = value === null ? 0 : value - (axis === 'pitch' ? zone.best : 0);
-    const way = WAYS[axis][gap > 0 ? 1 : 0];
-    if (value === null) return { axis, amount: null, way, level: 'unknown', close: false };
-    const amount = Math.round(Math.abs(gap) * 10) / 10;
-    if (!trusted) return { axis, amount, way, level: 'unknown', close: false };
+    if (value === null) return { axis, angle: null, amount: 0, way: WAYS[axis][0], level: 'unknown', close: false };
+    const angle = tenth(value), points = angle ? WAYS[axis][value > 0 ? 0 : 1] : undefined;
+    const gap = value - (axis === 'pitch' ? zone.best : 0), amount = tenth(gap), way = WAYS[axis][gap > 0 ? 1 : 0];
+    const check = { axis, angle, points, amount, way };
+    if (doubt === null) return { ...check, level: 'unknown', close: false };
     const last = before[index];
-    const keep = last?.level === 'good' ? 0 : EDGE;
-    const inside = value >= range[axis][0] + keep - 1e-6 && value <= range[axis][1] - keep + 1e-6;
-    return { axis, amount, way, level: inside ? 'good' : 'bad', close: amount <= CLOSE + (last?.close ? 0.2 : 0) };
+    const spare = axis === 'pitch' ? doubt : 0, keep = last?.level === 'good' ? 0 : EDGE;
+    const within = (by: number) => value >= range[axis][0] + by - 1e-6 && value <= range[axis][1] - by + 1e-6;
+    const level = within(spare + keep) ? 'good' : spare && within(0) ? 'unknown' : 'bad';
+    return { ...check, level, close: level === 'good' && amount <= CLOSE + (last?.close ? 0.2 : 0) };
   });
 }
 
 export function mountLevel(checks: MountCheck[]): MountLevel {
-  const known = checks.filter(check => check.level !== 'unknown');
-  if (!known.length) return 'unknown';
-  return known.every(check => check.level === 'good') ? 'good' : 'bad';
+  if (checks.some(check => check.level === 'bad')) return 'bad';
+  // The others may be missing until the car has driven. That does not hold up the mounting.
+  return checks[mountAxes.indexOf('pitch')].level;
 }

@@ -37,10 +37,14 @@ test('each device and camera has its own limits and best place', () => {
   assert.deepEqual(mountZone('tici', 'ar0231'), { up: 5.2, down: 9.7, yaw: 3.96, roll: 2, best: 4.9 });
   assert.equal(mountZone('tizi', 'os04c10').best, 2.3);
   assert.deepEqual(mountZone('mici'), { up: 8.2, down: 12.7, yaw: 3.96, roll: 2, best: 3.6 });
-  const [pitch, roll, yaw] = checkMount({ pitch: 12, roll: -1, yaw: null }, mountZone(), true);
-  assert.deepEqual([pitch.amount, pitch.way, pitch.level], [7.1, 'Up', 'bad']);
-  assert.deepEqual([roll.amount, roll.way, roll.level], [1, 'Cw', 'good']);
-  assert.deepEqual([yaw.amount, yaw.level], [null, 'unknown']);
+  const [pitch, roll, yaw] = checkMount({ pitch: 12, roll: -1, yaw: null }, mountZone(), 0);
+  assert.deepEqual([pitch.angle, pitch.points, pitch.amount, pitch.way, pitch.level], [12, 'Down', 7.1, 'Up', 'bad']);
+  assert.deepEqual([roll.angle, roll.points, roll.level], [1, 'Ccw', 'good']);
+  assert.deepEqual([yaw.angle, yaw.level], [null, 'unknown']);
+  // What the device's own screen calls up 1.5° and 0.0° is within the limits and points nowhere sideways.
+  const saved = checkMount({ pitch: -1.53, roll: 0, yaw: -0.04 }, mountZone(), 0);
+  assert.deepEqual(saved.map(check => [check.angle, check.points, check.level]),
+    [[1.5, 'Up', 'good'], [0, undefined, 'good'], [0, undefined, 'good']]);
 });
 
 test('a first installation uses gravity with narrower limits and never guesses left or right', () => {
@@ -51,8 +55,9 @@ test('a first installation uses gravity with narrower limits and never guesses l
   assert.equal(state.seen.yaw, null);
   near(state.zone.down, 5.7);
   assert.equal(state.level, 'good');
-  // Within the limits of the device, but not after the error of a parked car.
-  assert.equal(run(4, {}, [8, 0.5]).level, 'bad');
+  // Within the limits of the device, but not surely so in a parked car.
+  assert.equal(run(4, {}, [8, 0.5]).level, 'unknown');
+  assert.equal(run(4, {}, [10.5, 0.5]).level, 'bad');
 });
 
 test('a learned angle cancels the slope until the device leaves its place', () => {
@@ -73,6 +78,22 @@ test('a learned angle cancels the slope until the device leaves its place', () =
   assert.equal(state.note, 'live');
   assert.deepEqual([state.seen.pitch, state.seen.yaw], [4.4, -0.5]);
   assert.equal(run(4, { speedMps: 0 }, [2, 0.4]).seen.yaw, -0.5);
+});
+
+test('a learned angle shows at once and stays through a stop', () => {
+  const run = car({ learned: { pitch: -1.5, yaw: 0 } });
+  let state = run(0.2, {}, [-1.8, 0]);
+  assert.deepEqual([state.note, state.seen.pitch, state.level], ['live', -1.5, 'good']);
+  run(10, { speedMps: 15 }, [-1, 0]);
+  state = run(0.2, { speedMps: 0 }, [-3, 0]);
+  assert.deepEqual([state.note, state.seen.pitch], ['live', -1.5]);
+});
+
+test('the rounded angle that was saved is no new calibration', () => {
+  const run = car({ learned: { pitch: 1.5, yaw: 0 } });
+  run(4, {}, [1.5, 0]);
+  assert.equal(run(5, {}, [4.5, 0]).note, 'moved');
+  assert.equal(run(1, { learned: { pitch: 1.54, yaw: -0.04 } }, [4.5, 0]).note, 'moved');
 });
 
 test('a learned angle far from what gravity says is not used', () => {

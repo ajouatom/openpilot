@@ -9,7 +9,10 @@ const radians = degrees => degrees * Math.PI / 180;
 export async function streamMount(page, base, car) {
   const caps = await (await page.request.get(base + '/api/v1/capabilities')).json();
   await page.route('**/api/v1/capabilities', route => route.fulfill({
-    json: { ...caps, supported_features: ['capabilities', 'stream'] },
+    json: { ...caps, supported_features: ['capabilities', 'stream', 'get_stock_settings'] },
+  }));
+  await page.route('**/api/v1/device/settings', route => route.fulfill({
+    json: { identity: {}, software: {}, controls: [], guide_pages: 0, calibration: car.saved ?? null },
   }));
   const open = new Set();
   let ticks = 1000;
@@ -23,7 +26,7 @@ export async function streamMount(page, base, car) {
       ...car.started && car.device !== 'pc' ? [
         state('carState', 1000, { vEgo: car.speed }),
         state('roadCameraState', 1000, { frameId: ticks, timestampSof: String(ms), timestampEof: String(ms + 1), sensor: 'ox03c10' }),
-        state('liveCalibration', 2500, { calibrated: !!car.learned, rpyCalib: [0, ...(car.learned ?? [0, 0]).map(radians)] }),
+        ...car.learned !== null ? [state('liveCalibration', 2500, { calibrated: !!car.learned, rpyCalib: [0, ...(car.learned ?? [0, 0]).map(radians)] })] : [],
         state('accelerometer', 1000, { shake: 0.2, acceleration:
           [-9.81 * Math.sin(p), -9.81 * Math.cos(p) * Math.sin(r), -9.81 * Math.cos(p) * Math.cos(r)] }),
       ] : [],
@@ -66,14 +69,15 @@ export async function checkMount(context, base, inspect, axe) {
     await page.locator('.mount-stage[data-ready]').waitFor();
     await note('parked');
     await meta(t.bad);
-    await words('pitch', t.more(t.Up, '7.1'));
-    await words('roll', t.more(t.Ccw, '5.0'));
+    await words('pitch', t.now(t.Down, '12.0') + ', ' + t.turn(t.Up, '7.1'));
+    await words('roll', t.now(t.Cw, '5.0') + ', ' + t.turn(t.Ccw, '5.0'));
     await axis('yaw', 'unknown');
     // A real device moves the picture itself. The sample control stays away.
     assert.equal(await page.locator('.mount-pad').count(), 0);
     Object.assign(car, { pitch: 4.9, roll: 0 });
     await meta(t.good);
-    await words('pitch', t.done);
+    await words('pitch', t.now(t.Down, '4.9') + ', ' + t.fits);
+    assert.equal(await page.locator('.mount-tag:visible').count(), 0);
     await inspect(page);
     const { innerWidth: width } = await page.evaluate(() => ({ innerWidth }));
     const layout = await page.evaluate(() => {
@@ -89,7 +93,15 @@ export async function checkMount(context, base, inspect, axe) {
     Object.assign(car, { speed: 15, learned: [4.5, 5] });
     await note('live');
     await axis('yaw', 'bad');
-    await words('yaw', t.more(t.Right, '5.0'));
+    await words('yaw', t.now(t.Left, '5.0') + ', ' + t.turn(t.Right, '5.0'));
+    // Right after the ignition only the saved calibration is there. It matches the device's own screen.
+    Object.assign(car, { speed: 0, pitch: -1.8, learned: null, saved: { status: 'calibrated', pitch: -1.5, yaw: 0 } });
+    await page.reload();
+    await note('live');
+    await words('pitch', t.now(t.Up, '1.5') + ', ' + t.fits);
+    await words('yaw', t.now(undefined, '0.0') + ', ' + t.fits);
+    assert.equal(await page.locator('.mount-readings [data-axis="yaw"] .mount-icon').count(), 0);
+    await meta(t.good);
     car.started = false;
     await note('off');
     await meta(t.unknown);
@@ -98,7 +110,7 @@ export async function checkMount(context, base, inspect, axe) {
     const pad = page.locator('.mount-pad');
     await pad.focus();
     for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowUp');
-    await words('pitch', t.done);
+    await words('pitch', t.now(t.Down, '4.9') + ', ' + t.fits);
     await axis('roll', 'bad');
     await inspect(page);
     await page.locator('main .cw-page-back').click();

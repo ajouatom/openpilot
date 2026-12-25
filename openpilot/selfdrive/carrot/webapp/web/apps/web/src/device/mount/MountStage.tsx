@@ -27,7 +27,7 @@ export function MountStage(props: { source: MountSource; t: (typeof labels)['ko'
       <div aria-hidden="true">
         <For each={mountAxes}>{axis => (
           <span class="mount-tag" ref={el => { tags[axis] = el; }} hidden={!drawn() || check(axis).level !== 'bad'}>
-            <WayIcon check={check(axis)} />{check(axis).amount?.toFixed(1)}°
+            <WayIcon way={check(axis).way} />{check(axis).amount.toFixed(1)}°
           </span>
         )}</For>
       </div>

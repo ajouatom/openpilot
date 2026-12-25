@@ -1,4 +1,5 @@
 import { createEffect } from 'solid-js';
+import type { Capabilities } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import type { DeviceStream } from '../stream';
 import { labels } from './labels';
@@ -7,9 +8,9 @@ import { MountStage } from './MountStage';
 import { createMountSource } from './source';
 import './mount.css';
 
-export function MountView(props: { locale: Locale; stream: DeviceStream; onStatus: (text?: string) => void }) {
+export function MountView(props: { locale: Locale; features: Capabilities; stream: DeviceStream; onStatus: (text?: string) => void }) {
   const t = () => labels[props.locale];
-  const source = createMountSource(() => props.stream());
+  const source = createMountSource(() => props.stream(), () => props.features);
   createEffect(() => t()[source.state().level], text => {
     props.onStatus(text);
     return () => props.onStatus(undefined);

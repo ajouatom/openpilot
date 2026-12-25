@@ -1,4 +1,39 @@
 @layer cw.patterns {
+  /* The letters, rows and buttons keep the sizes of the previous web. */
+  .system-terminal-shell[data-terminal] {
+    --cw-system-terminal-font-size: 13px;
+    --cw-system-terminal-line-height: 1.25;
+    --cw-system-terminal-status-size: 11px;
+    --cw-system-terminal-path-size: 11px;
+    --cw-system-terminal-reconnect-size: 13px;
+    --cw-system-terminal-reconnect-min-height: 36px;
+    --cw-system-terminal-key-size: 13px;
+    --cw-system-terminal-key-min-height: 36px;
+    --cw-system-terminal-key-padding-x: 13px;
+  }
+
+  @media (max-width: 640px) {
+    .system-terminal-shell[data-terminal] {
+      --cw-system-terminal-font-size: 12px;
+      --cw-system-terminal-reconnect-size: 11px;
+      --cw-system-terminal-reconnect-min-height: 32px;
+      --cw-system-terminal-reconnect-padding-x: 9px;
+      --cw-system-terminal-key-size: 12px;
+      --cw-system-terminal-key-min-height: 34px;
+      --cw-system-terminal-key-padding-x: 10px;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .system-terminal-shell[data-terminal] {
+      --cw-system-terminal-font-size: 11px;
+    }
+  }
+
+  .system-terminal-shell[data-terminal] .terminal-screen {
+    padding: var(--cw-space-2);
+  }
+
   .system-terminal-shell[data-terminal] .system-terminal__bar {
     flex-wrap: wrap;
   }

@@ -30,6 +30,12 @@ function theme(style: CSSStyleDeclaration) {
   };
 }
 
+/** The stylesheet sets the letters for each screen width. */
+function letters(style: CSSStyleDeclaration) {
+  const fontSize = Number.parseFloat(style.fontSize);
+  return { fontFamily: style.fontFamily, fontSize, lineHeight: Number.parseFloat(style.lineHeight) / fontSize };
+}
+
 export function mountSession(host: HTMLElement, hint: string, options: {
   labels: () => InputLabels;
   state: (value: SessionState) => void;
@@ -64,6 +70,8 @@ export function mountSession(host: HTMLElement, hint: string, options: {
   // The PTY is shared. Reflect a peer's geometry without replying with our
   // own size until this viewport changes or someone types here.
   function resize() {
+    const { fontSize } = letters(style);
+    if (terminal.options.fontSize !== fontSize) terminal.options.fontSize = fontSize;
     const size = fit.proposeDimensions();
     if (!size) return;
     const cols = Math.max(20, Math.min(400, size.cols));
@@ -89,9 +97,7 @@ export function mountSession(host: HTMLElement, hint: string, options: {
     terminal?.dispose();
     const current = terminal = new Terminal({
       disableStdin: true, screenReaderMode: true, cursorInactiveStyle: 'none',
-      theme: theme(style), minimumContrastRatio: 4.5, fontFamily: style.fontFamily,
-      fontSize: Number.parseFloat(style.fontSize),
-      lineHeight: Number.parseFloat(style.lineHeight) / Number.parseFloat(style.fontSize),
+      theme: theme(style), minimumContrastRatio: 4.5, ...letters(style),
     });
     fit = new FitAddon();
     current.loadAddon(fit);
