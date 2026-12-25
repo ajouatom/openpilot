@@ -3,6 +3,9 @@
 //! memory after 100 policy runs (5 s); right turns that had only just begun
 //! by then were steered back to the left (12-21 evening drive, three times).
 //! No new desire edge is sent to DesireHelper, the indicators or remote models.
+//! `lane_move` tells it of a lane change by hand after the turn in the same way.
+mod lane_move;
+
 use crate::{bus::Inputs, indicator::yaw_rate};
 use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
 use openpilot_desire::{helper::DesireHelper, types::State};
@@ -15,6 +18,11 @@ pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
 /// Place in the queue before the graph shifts it by one: it lands in the oldest
 /// of the 25 bins, where the model saw the pulse on the last run before it left.
 const HOLD_AT: usize = 4;
+/// A lane change by hand is told of as begun 1 s ago, which it has: replayed, the model
+/// finishes it up to 1 s sooner than one begun now.
+const BEGUN_AT: usize = WINDOW - 21;
+/// `Desire::LaneChangeLeft`; right is the next one.
+const LANE_CHANGE: u8 = 3;
 /// The turn has begun: this much wheel, or this much planned heading 3.9 s
 /// ahead, toward it for `START_RUNS` runs. Of the eight requests longer than
 /// 5 s on the drives of 12-21 18:10 and 12-22 08:01 only the three that
@@ -52,12 +60,18 @@ pub(super) struct TurnMemory {
     held_m: f64,
     against: u8,
     missed: u8,
+    lane: lane_move::LaneMove,
+    view: Option<lane_move::View>,
+    /// The side whose lane change the model has been told of.
+    lane_side: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
     Unchanged,
     Retain(u8),
+    /// A lane change begun 1 s ago, and nothing else.
+    Pulse(u8),
     Release,
 }
 
@@ -67,14 +81,14 @@ impl Change {
         // 100 runs would have ended this turn. Release before the normal graph
         // shift, so a new real edge is preserved.
         let mut bytes = [0; BYTES];
-        match self {
+        let (at, desire) = match self {
             Self::Unchanged => return None,
-            Self::Retain(side) => {
-                let start = (HOLD_AT * CHANNELS + usize::from(side)) * 4;
-                bytes[start..start + 4].copy_from_slice(&1_f32.to_ne_bytes());
-            }
-            Self::Release => (),
-        }
+            Self::Retain(side) => (HOLD_AT, side),
+            Self::Pulse(desire) => (BEGUN_AT, desire),
+            Self::Release => return Some(bytes),
+        };
+        let start = (at * CHANNELS + usize::from(desire)) * 4;
+        bytes[start..start + 4].copy_from_slice(&1_f32.to_ne_bytes());
         Some(bytes)
     }
 }
@@ -102,12 +116,19 @@ pub(super) struct Frame {
     pub wheel: f64,
     /// rad/s, right positive.
     pub yaw_rate: Option<f64>,
+    /// For a lane change by hand: None where something is asked of the model.
+    pub car: Option<lane_move::Car>,
 }
 
 impl TurnMemory {
     fn cancel(&mut self) -> Change {
         let was_holding = self.holding;
-        *self = Self::default();
+        *self = Self {
+            lane: std::mem::take(&mut self.lane),
+            view: self.view,
+            lane_side: self.lane_side,
+            ..Self::default()
+        };
         if was_holding {
             Change::Release
         } else {
@@ -124,10 +145,37 @@ impl TurnMemory {
     }
 
     pub fn holding(&self) -> bool {
-        self.holding
+        self.holding || self.lane_side.is_some()
     }
 
     pub fn before(&mut self, f: &Frame) -> Change {
+        let turn = self.turn(f);
+        let lane = self.lane(f);
+        // They exclude each other: a lane change is only told of without a request.
+        if turn == Change::Unchanged {
+            lane
+        } else {
+            turn
+        }
+    }
+
+    fn lane(&mut self, f: &Frame) -> Change {
+        let side = self.lane.update(f.now, f.car.as_ref(), self.view.as_ref());
+        match (self.lane_side, side) {
+            // A pulse on a dropped camera frame never reaches the model.
+            (None, Some(side)) if f.runs => {
+                self.lane_side = Some(side);
+                Change::Pulse(LANE_CHANGE + side as u8)
+            }
+            (Some(told), now) if now != Some(told) => {
+                self.lane_side = None;
+                Change::Release
+            }
+            _ => Change::Unchanged,
+        }
+    }
+
+    fn turn(&mut self, f: &Frame) -> Change {
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
             return self.cancel();
         }
@@ -188,11 +236,15 @@ impl TurnMemory {
 
     /// The published model, or None when it was not valid.
     pub fn observe(&mut self, model: Option<event::Reader<'_>>) {
-        let heading = model.filter(|m| m.get_valid()).and_then(|m| {
+        let model = model.filter(|m| m.get_valid()).and_then(|m| {
             let event::ModelV2(data) = m.which().ok()? else {
                 return None;
             };
-            let z = data.ok()?.get_orientation().ok()?.get_z().ok()?;
+            data.ok()
+        });
+        self.view = model.and_then(view);
+        let heading = model.and_then(|m| {
+            let z = m.get_orientation().ok()?.get_z().ok()?;
             Some(f64::from(z.try_get(20)?).to_degrees())
         });
         self.heading = heading.filter(|h| h.is_finite()).unwrap_or(0.) * self.sign();
@@ -200,9 +252,12 @@ impl TurnMemory {
 
     /// `turnMemory` log event, written when a hold starts or ends.
     pub fn fields(&self, holding: bool) -> Fields {
+        let direction = self
+            .lane_side
+            .map_or(self.direction, |side| LANE_CHANGE + side as u8);
         [
             ("holding", Value::Bool(holding)),
-            ("direction", Value::Integer(self.direction.into())),
+            ("direction", Value::Integer(direction.into())),
             ("runs", Value::Integer(self.ticks as i128)),
             ("turned_deg", Value::Float(self.turned)),
             ("held_m", Value::Float(self.held_m)),
@@ -211,6 +266,29 @@ impl TurnMemory {
         .map(|(name, value)| (name.to_owned(), value))
         .collect()
     }
+}
+
+fn view(model: openpilot_cereal::log_capnp::model_data_v2::Reader<'_>) -> Option<lane_move::View> {
+    let (lines, edges) = (model.get_lane_lines().ok()?, model.get_road_edges().ok()?);
+    let probs = model.get_lane_line_probs().ok()?;
+    if lines.len() < 4 || edges.len() < 2 {
+        return None;
+    }
+    // Model y and heading are right positive.
+    let beside = |line: openpilot_cereal::log_capnp::x_y_z_t_data::Reader<'_>| {
+        Some(f64::from(line.get_y().ok()?.try_get(0)?))
+    };
+    let view = lane_move::View {
+        line: [-beside(lines.get(1))?, beside(lines.get(2))?],
+        prob: [probs.try_get(1)?.into(), probs.try_get(2)?.into()],
+        edge: [-beside(edges.get(0))?, beside(edges.get(1))?],
+        heading: -f64::from(model.get_orientation().ok()?.get_z().ok()?.try_get(16)?).to_degrees(),
+    };
+    [view.line, view.prob, view.edge, [view.heading; 2]]
+        .iter()
+        .flatten()
+        .all(|value| value.is_finite())
+        .then_some(view)
 }
 
 /// `fresh`: the camera frame is recent and calibrated.
@@ -239,6 +317,25 @@ pub(super) fn frame(
                 t.valid && t.alive && (0.0..=0.060).contains(&(now - t.log_mono_time as f64 * 1e-9))
             })
         });
+    let command = inputs
+        .control
+        .get_actuators()
+        .map_or(f64::NAN, |a| f64::from(a.get_steering_angle_deg()));
+    // As in `DesireHelper`: a current observation of the car's camera, or none.
+    let stamp = car.get_lane_line_info_mono_time() as f64 * 1e-9;
+    let seen = stamp > 0. && (0.0..0.35).contains(&(now - stamp));
+    let lines = [car.get_left_lane_line(), car.get_right_lane_line()];
+    let move_car = known
+        && command.is_finite()
+        && side == 0
+        && helper.lane_change_state == State::Off
+        && car.get_gear_shifter() == Ok(GearShifter::Drive)
+        && !car.get_vehicle_sensors_invalid()
+        && !car.get_steer_fault_temporary()
+        && !car.get_steer_fault_permanent()
+        && car.get_lat_enabled()
+        && inputs.control.get_lat_active()
+        && !car.get_trailer_connected();
     let turn = helper.lever_turn
         && helper.gates.turn_allowed
         && !helper.blinker_ignore
@@ -267,6 +364,16 @@ pub(super) fn frame(
         speed,
         wheel: if side == 1 { wheel } else { -wheel },
         yaw_rate: yaw_rate(topics, now).ok().flatten(),
+        car: move_car.then(|| lane_move::Car {
+            speed,
+            wheel,
+            command,
+            torque: torque.into(),
+            beside: [car.get_left_blindspot(), car.get_right_blindspot()],
+            lamp: [car.get_left_blinker(), car.get_right_blinker()],
+            dashed: lines.map(|line| seen && line == 10),
+            yellow: lines.map(|line| (20..30).contains(&line)),
+        }),
     }
 }
 
@@ -286,6 +393,7 @@ mod tests {
         speed: 2.,
         wheel: 14.,
         yaw_rate: Some(0.),
+        car: None,
     };
 
     /// A memory on a 20 Hz clock of its own.
@@ -434,6 +542,87 @@ mod tests {
         assert_eq!(m.run(1, yaw(-10.1)), Change::Release);
     }
 
+    /// Left turn done, the driver takes the lane on the right.
+    fn moving() -> (Drive, Frame) {
+        let car = |wheel, torque| {
+            Some(lane_move::Car {
+                speed: 12.,
+                wheel,
+                command: 20.,
+                torque,
+                dashed: [true; 2],
+                ..Default::default()
+            })
+        };
+        let f = |car| Frame {
+            desire: 0,
+            intent: Intent::Ended,
+            car,
+            ..RIGHT
+        };
+        let mut m = Drive::default();
+        m.m.view = Some(lane_move::View {
+            line: [1.6, 1.4],
+            prob: [0.1, 0.6],
+            edge: [9., 6.],
+            heading: 3.,
+        });
+        assert_eq!(m.run(20, f(car(90., 0.))), Change::Unchanged);
+        (m, f(car(-3., -300.)))
+    }
+
+    fn nearer(m: &mut Drive, f: Frame) -> Change {
+        let view = m.m.view.as_mut().unwrap();
+        view.line = [view.line[0] + 0.025, view.line[1] - 0.025];
+        m.run(1, f)
+    }
+
+    #[test]
+    fn the_model_is_told_once_of_a_lane_change_by_hand_and_forgets_it_after_the_line() {
+        let (mut m, f) = moving();
+        let changes: Vec<_> = (0..40).map(|_| nearer(&mut m, f)).collect();
+        let told = changes
+            .iter()
+            .position(|c| *c != Change::Unchanged)
+            .unwrap();
+        assert_eq!(changes[told], Change::Pulse(4));
+        assert_eq!(
+            changes.iter().filter(|c| **c != Change::Unchanged).count(),
+            1
+        );
+        assert!(m.m.holding());
+        assert_eq!(m.m.fields(true)["direction"], Value::Integer(4));
+        let q = changes[told].queue().unwrap();
+        let at = q.chunks_exact(4).position(|b| b == 1_f32.to_ne_bytes());
+        assert_eq!(at, Some(BEGUN_AT * CHANNELS + 4));
+        // The model draws the lines of the new lane.
+        m.m.view.as_mut().unwrap().line = [0.4, 2.6];
+        assert_eq!(m.run(1, f), Change::Release);
+        assert!(!m.m.holding());
+    }
+
+    #[test]
+    fn a_request_takes_the_queue_over_from_a_lane_change_by_hand() {
+        let (mut m, f) = moving();
+        while nearer(&mut m, f) == Change::Unchanged {}
+        // As `frame` has it: nothing by hand while something is asked for.
+        let edge = Frame {
+            edge: true,
+            ..RIGHT
+        };
+        assert_eq!(m.run(1, edge), Change::Release);
+        assert_eq!((m.m.direction, m.m.ticks), (2, 1));
+        assert_eq!(m.run(WINDOW - 1, RIGHT), Change::Unchanged);
+        assert_eq!(m.run(1, RIGHT), Change::Retain(2));
+        // A pulse waits for a run that reaches the model.
+        let (mut m, f) = moving();
+        let dropped = Frame { runs: false, ..f };
+        for _ in 0..30 {
+            assert_eq!(nearer(&mut m, dropped), Change::Unchanged);
+        }
+        assert_eq!(nearer(&mut m, f), Change::Pulse(4));
+    }
+
     fn message(build: impl FnOnce(event::Builder<'_>)) -> Vec<u8> {
         let mut message = Builder::new_default();
         let mut root = message.init_root::<event::Builder<'_>>();
@@ -461,8 +650,17 @@ mod tests {
                     car.set_steering_angle_deg(left * 30.);
                     car.set_steering_pressed(true);
                     car.set_steering_torque(if against { -300. } else { 300. } * left);
+                    car.set_left_blindspot(side == 1);
+                    car.set_right_blinker(side == 1);
+                    car.set_left_lane_line(if side == 1 { 10 } else { 21 });
+                    car.set_right_lane_line(11);
+                    car.set_lane_line_info_mono_time(9_990_000_000);
                 });
-                let control = message(|root| root.init_car_control().set_lat_active(true));
+                let control = message(|root| {
+                    let mut control = root.init_car_control();
+                    control.set_lat_active(true);
+                    control.init_actuators().set_steering_angle_deg(left * 12.);
+                });
                 let pose = message(|root| {
                     let mut pose = root.init_live_pose();
                     pose.set_inputs_o_k(true);
@@ -488,6 +686,23 @@ mod tests {
                 assert_eq!(at(&helper, 10.07).intent, Intent::Unknown);
                 helper.lever_turn = false;
                 assert_eq!(at(&helper, 10.02).intent, Intent::Ended);
+                assert_eq!(f.car, None);
+                helper.desire = 0;
+                let car = at(&helper, 10.02).car.unwrap();
+                let expected = lane_move::Car {
+                    speed: 2.,
+                    wheel: f64::from(left) * 30.,
+                    command: f64::from(left) * 12.,
+                    torque: f64::from(if against { -300. * left } else { 300. * left }),
+                    beside: [side == 1, false],
+                    lamp: [false, side == 1],
+                    dashed: [side == 1, false],
+                    yellow: [side == 2, false],
+                };
+                assert_eq!(car, expected);
+                assert_eq!(at(&helper, 10.07).car, None);
+                helper.lane_change_state = State::Starting;
+                assert_eq!(at(&helper, 10.02).car, None);
             }
         }
         Ok(())
@@ -515,6 +730,39 @@ mod tests {
             m.observe(Some(message.get_root_as_reader()?));
             assert_eq!(m.heading.abs(), 0.);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_lines_are_read_from_the_car_outward() -> Result<(), Error> {
+        let mut message = Builder::new_default();
+        let mut root = message.init_root::<event::Builder<'_>>();
+        root.set_valid(true);
+        let mut model = root.init_model_v2();
+        let mut z = [0_f32; 33];
+        z[16] = -4_f32.to_radians();
+        model.reborrow().init_orientation().set_z(&z[..])?;
+        model.set_lane_line_probs(&[0.1_f32, 0.2, 0.3, 0.4][..])?;
+        for (i, y) in [-5_f32, -1.8, 1.2, 4.].into_iter().enumerate() {
+            let mut lines = model.reborrow().get_lane_lines()?;
+            if lines.is_empty() {
+                lines = model.reborrow().init_lane_lines(4);
+            }
+            lines.get(i as u32).set_y(&[y][..])?;
+        }
+        let mut edges = model.reborrow().init_road_edges(2);
+        edges.reborrow().get(0).set_y(&[-6_f32][..])?;
+        edges.get(1).set_y(&[5_f32][..])?;
+        let mut m = TurnMemory::default();
+        m.observe(Some(message.get_root_as_reader()?));
+        let seen = m.view.unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-5;
+        assert!(close(seen.line[0], 1.8) && close(seen.line[1], 1.2));
+        assert!(close(seen.prob[0], 0.2) && close(seen.prob[1], 0.3));
+        assert_eq!(seen.edge, [6., 5.]);
+        assert!(close(seen.heading, 4.));
+        m.observe(None);
+        assert_eq!(m.view, None);
         Ok(())
     }
 
