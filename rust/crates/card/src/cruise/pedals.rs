@@ -220,10 +220,16 @@ impl CruiseCarrot {
     ) -> Result<Number, Error> {
         let ego = Number::int(self.s.v_ego_kph_set);
         let v = f64::from(cs.get_v_ego());
+        let blinker = cs.get_left_blinker() || cs.get_right_blinker();
+        // While the planner speeds up, a request does not wait for a cancel
+        // timer that still runs.
+        let timer = if self.s.a_target > 0. {
+            CancelTimer::Bypass
+        } else {
+            CancelTimer::Immediate
+        };
         if !enabled {
             self.s._paddle_resume_kph = 0.;
-        }
-        if !enabled {
             if self.s._brake_pressed_count == -1 && self.s._soft_hold_active > 0 {
                 self.s._soft_hold_active = 2;
                 self.control(
@@ -255,17 +261,7 @@ impl CruiseCarrot {
         } else if self.s._gas_pressed_count == -1 {
             if 0. < self.s.d_rel && self.s.d_rel < v * 0.8 {
                 if v < 1. {
-                    self.control(
-                        1,
-                        if self.s.a_target > 0. {
-                            CancelTimer::Bypass
-                        } else {
-                            CancelTimer::Immediate
-                        },
-                        "Cruise on (safe speed)",
-                        false,
-                        false,
-                    );
+                    self.control(1, timer, "Cruise on (safe speed)", false, false);
                 } else {
                     self.control(
                         -1,
@@ -292,40 +288,19 @@ impl CruiseCarrot {
                     false,
                     false,
                 );
-            } else if !cs.get_left_blinker()
-                && !cs.get_right_blinker()
+            } else if !blinker
                 && !self.s.disengage_on_accelerator
                 && ego.value >= self.s.auto_gas_tok_speed
                 && !enabled
             {
                 speed = ego.min(speed);
-                self.control(
-                    1,
-                    if self.s.a_target > 0. {
-                        CancelTimer::Bypass
-                    } else {
-                        CancelTimer::Immediate
-                    },
-                    "Cruise on (gas pressed)",
-                    false,
-                    false,
-                );
+                self.control(1, timer, "Cruise on (gas pressed)", false, false);
             }
         } else if self.s._brake_pressed_count == -1 && self.s._soft_hold_active == 0 {
-            if !cs.get_left_blinker() && !cs.get_right_blinker() {
+            if !blinker {
                 if ego.value > self.s.auto_gas_tok_speed {
                     speed = ego;
-                    self.control(
-                        1,
-                        if self.s.a_target > 0. {
-                            CancelTimer::Bypass
-                        } else {
-                            CancelTimer::Immediate
-                        },
-                        "Cruise on (speed)",
-                        false,
-                        false,
-                    );
+                    self.control(1, timer, "Cruise on (speed)", false, false);
                 } else if cs.get_steering_angle_deg().abs() < 20. {
                     if [3, 5].contains(&self.s.x_state) {
                         if self.s.x_state == 3 {
@@ -354,68 +329,10 @@ impl CruiseCarrot {
                 }
             }
         } else if self.s._brake_pressed_count < 0 && self.s._gas_pressed_count < 0 {
-            if !enabled {
-                if self.s.d_rel > 0. && v > 0.02 {
-                    let safe = self.s.d_rel - v.powi(2) / 3. - self.s.v_rel.powi(2) / 3.;
-                    if cs.get_steering_angle_deg().abs() <= 70. {
-                        if safe < 4. {
-                            self.control(1, CancelTimer::Bypass, "Cruise on (fcw)", false, false);
-                        } else if self.s.d_rel < self.s.cruise_on_dist {
-                            self.control(
-                                1,
-                                CancelTimer::Immediate,
-                                "Cruise on (fcw dist)",
-                                false,
-                                false,
-                            );
-                        } else if self.lead_preview && self.s._activate_cruise == 0 {
-                            self.control(
-                                1,
-                                CancelTimer::Immediate,
-                                "Cruise on (lead preview)",
-                                false,
-                                false,
-                            );
-                        } else {
-                            self.add_log(&format!(
-                                "leadCar d={:.1},v={:.1},{v:.1}, {safe:.1}",
-                                self.s.d_rel, self.s.v_rel
-                            ));
-                        }
-                    }
-                }
-                if !cs.get_left_blinker() && !cs.get_right_blinker() {
-                    if self.s.desired_speed < ego.value {
-                        self.control(
-                            1,
-                            CancelTimer::Bypass,
-                            "Cruise on (desired speed)",
-                            false,
-                            false,
-                        );
-                    }
-                    if self.s._cruise_ready {
-                        if self.s.x_state == 3 {
-                            self.control(
-                                1,
-                                CancelTimer::Immediate,
-                                "Cruise on (traffic sign)",
-                                false,
-                                false,
-                            );
-                        } else if self.s.d_rel > 0. {
-                            self.control(
-                                1,
-                                CancelTimer::Immediate,
-                                "Cruise on (lead car)",
-                                false,
-                                false,
-                            );
-                        }
-                    }
-                }
-            } else {
+            if enabled {
                 speed = self.hand_off_paddle_stop(speed, v);
+            } else {
+                self.engage_without_pedals(cs, v);
             }
         }
         if self.s._gas_pressed_count > self.s._gas_tok_timer {
@@ -448,6 +365,71 @@ impl CruiseCarrot {
         }
         Ok(self.auto_speed_up(speed))
     }
+
+    /// The cruise is off and neither pedal is down: a closing lead, a lower speed
+    /// that navigation wants or, after "Cruise off & Ready", a light or any lead
+    /// switches it on.
+    fn engage_without_pedals(&mut self, cs: car_state::Reader<'_>, v: f64) {
+        if self.s.d_rel > 0. && v > 0.02 && cs.get_steering_angle_deg().abs() <= 70. {
+            let safe = self.s.d_rel - v.powi(2) / 3. - self.s.v_rel.powi(2) / 3.;
+            if safe < 4. {
+                self.control(1, CancelTimer::Bypass, "Cruise on (fcw)", false, false);
+            } else if self.s.d_rel < self.s.cruise_on_dist {
+                self.control(
+                    1,
+                    CancelTimer::Immediate,
+                    "Cruise on (fcw dist)",
+                    false,
+                    false,
+                );
+            } else if self.lead_preview && self.s._activate_cruise == 0 {
+                self.control(
+                    1,
+                    CancelTimer::Immediate,
+                    "Cruise on (lead preview)",
+                    false,
+                    false,
+                );
+            } else {
+                self.add_log(&format!(
+                    "leadCar d={:.1},v={:.1},{v:.1}, {safe:.1}",
+                    self.s.d_rel, self.s.v_rel
+                ));
+            }
+        }
+        if cs.get_left_blinker() || cs.get_right_blinker() {
+            return;
+        }
+        if self.s.desired_speed < self.s.v_ego_kph_set {
+            self.control(
+                1,
+                CancelTimer::Bypass,
+                "Cruise on (desired speed)",
+                false,
+                false,
+            );
+        }
+        if self.s._cruise_ready {
+            if self.s.x_state == 3 {
+                self.control(
+                    1,
+                    CancelTimer::Immediate,
+                    "Cruise on (traffic sign)",
+                    false,
+                    false,
+                );
+            } else if self.s.d_rel > 0. {
+                self.control(
+                    1,
+                    CancelTimer::Immediate,
+                    "Cruise on (lead car)",
+                    false,
+                    false,
+                );
+            }
+        }
+    }
+
     pub(super) fn auto_speed_up(&mut self, mut speed: Number) -> Number {
         if !self.s._pause_auto_speed_up && self.s.apply_model_speed != 0. {
             let model = self.s.model_v_kph * self.s.apply_model_speed.abs();
