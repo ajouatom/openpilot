@@ -32,15 +32,18 @@ const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
 
 /// `Left::score` this high for `SURE_RUNS` frames asks. Over 100 h, with every
-/// drive scored by a model that had not seen it: 142 of 174 left turns in time
+/// drive scored by a model that had not seen it: 140 of 174 left turns in time
 /// and 4 wrong requests in 1349 lever uses. The rules, which the right lever
 /// keeps: 99 and 31 (06_dev/fp_first_20261225/turns).
 const SURE: f64 = 0.7;
 const SURE_RUNS: u32 = 6;
-/// Sooner once the model's plan or the wheel goes left. Below `BENT_ONLY_KPH`
-/// only then: slow, the model follows a wrong request most readily, and a right
+/// Sooner once the model's plan or the wheel goes left, if the score is a little
+/// surer: from `SURE` on, the short wait brought 28 more wrong requests of an
+/// imagined lever for 2 more turns in time. Below `BENT_ONLY_KPH` only once it
+/// goes left: slow, the model follows a wrong request most readily, and a right
 /// one that comes late still turns the car (`turn_memory` enters it old).
 const BENT_RUNS: u32 = 2;
+const BENT_SURE: f64 = 0.75;
 const BENT_PLAN_DEG: f64 = 8.;
 const BENT_WHEEL_DEG: f64 = 6.;
 const BENT_ONLY_KPH: f64 = 15.;
@@ -409,9 +412,10 @@ impl TurnIntent {
         } else {
             0
         };
+        let bent = |left: Left| left.plan_deg >= BENT_PLAN_DEG || angle >= BENT_WHEEL_DEG;
         let needed = match left {
-            Some(left) if left.plan_deg >= BENT_PLAN_DEG || angle >= BENT_WHEEL_DEG => BENT_RUNS,
-            Some(_) if speed < BENT_ONLY_KPH => u32::MAX,
+            Some(left) if bent(left) && left.score >= BENT_SURE => BENT_RUNS,
+            Some(left) if !bent(left) && speed < BENT_ONLY_KPH => u32::MAX,
             Some(_) => SURE_RUNS,
             None if long => 5,
             None => 3,
@@ -800,6 +804,26 @@ mod tests {
             (with_speed(frame(i), 30.), left)
         };
         assert_eq!(first(20, bent).0, Some(1));
+    }
+
+    #[test]
+    fn the_short_wait_needs_a_surer_score() {
+        for kph in [10., 30.] {
+            let bent = |score: fn(usize) -> f64| {
+                first(20, |i| {
+                    let left = Left {
+                        score: score(i),
+                        plan_deg: 9.,
+                        ..TURN
+                    };
+                    (with_speed(frame(i), kph), left)
+                })
+            };
+            assert_eq!(bent(|_| 0.72).0, Some(5), "{kph}");
+            assert_eq!(bent(|_| 0.8).0, Some(1), "{kph}");
+            // Only the frame that asks has to be that sure.
+            assert_eq!(bent(|i| if i < 3 { 0.72 } else { 0.8 }).0, Some(3));
+        }
     }
 
     #[test]
