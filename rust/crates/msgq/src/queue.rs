@@ -27,7 +27,7 @@ pub(crate) enum PublisherMode {
 
 pub(crate) enum Kind {
     Publisher(PublisherMode),
-    Subscriber { conflate: bool },
+    Subscriber { conflate: bool, notify: bool },
 }
 
 enum Role {
@@ -122,20 +122,30 @@ fn install_signal_handler() -> Result<(), Error> {
 }
 
 fn notify_reader(tid: u32) {
+    // An empty slot, or a reader that never waits for this queue.
+    if tid == 0 {
+        return;
+    }
     // SAFETY: tkill takes scalar arguments; stale/empty reader IDs are expected
     // and its failure is intentionally ignored, matching original notification semantics.
     unsafe { libc::syscall(libc::SYS_tkill, libc::c_long::from(tid), libc::SIGUSR2) };
 }
 
-fn uid() -> Result<u64, Error> {
+/// Without `notify` the thread ID half is zero, and publishers do not signal it.
+fn uid(notify: bool) -> Result<u64, Error> {
     let mut random = [0; 4];
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut random))
         .map_err(|error| Error::Io("read msgq registration entropy", error))?;
+    // A whole uid of zero marks an evicted slot.
+    let random = u64::from(u32::from_ne_bytes(random).max(1)) << 32;
+    if !notify {
+        return Ok(random);
+    }
     // SAFETY: gettid has no pointer arguments and identifies the calling thread.
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     let tid = u32::try_from(tid).map_err(|_| Error::last("read thread ID"))?;
-    Ok((u64::from(u32::from_ne_bytes(random)) << 32) | u64::from(tid))
+    Ok(random | u64::from(tid))
 }
 
 fn validate_file(file: &File, length: u64) -> Result<(), Error> {
@@ -199,18 +209,20 @@ impl Queue {
             capacity + HEADER_BYTES,
             env::var_os("MSGQ_PREALLOC").is_some(),
         )?;
-        let uid = uid()?;
         let role = match kind {
             Kind::Publisher(mode) => {
+                let uid = uid(true)?;
                 mapping.memory()?.initialize_publisher(uid);
                 if matches!(mode, PublisherMode::Transient) {
                     drop(lock.take());
                 }
                 Role::Publisher(uid)
             }
-            Kind::Subscriber { conflate } => {
-                Role::Subscriber(mapping.memory()?.register(uid, conflate, notify_reader)?)
-            }
+            Kind::Subscriber { conflate, notify } => Role::Subscriber(mapping.memory()?.register(
+                uid(notify)?,
+                conflate,
+                notify_reader,
+            )?),
         };
         Ok(Self {
             mapping,
@@ -251,7 +263,7 @@ impl Queue {
 
     fn reregister(&mut self, reader: Reader) -> Result<(), Error> {
         self.role = Role::Subscriber(self.mapping.memory()?.register(
-            uid()?,
+            uid(reader.notified())?,
             reader.conflated(),
             notify_reader,
         )?);
@@ -317,7 +329,7 @@ mod tests {
     #[test]
     fn notification_after_empty_check_does_not_wait_for_timeout() {
         super::install_signal_handler().unwrap();
-        let tid = u32::try_from(super::uid().unwrap() & u64::from(u32::MAX)).unwrap();
+        let tid = u32::try_from(super::uid(true).unwrap() & u64::from(u32::MAX)).unwrap();
         let started = std::time::Instant::now();
         let mut checks = 0;
         super::poll(200, || {
@@ -331,6 +343,17 @@ mod tests {
         })
         .unwrap();
         assert!(started.elapsed() < std::time::Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_silent_uid_names_no_thread_and_is_never_the_evicted_mark() {
+        let silent = super::uid(false).unwrap();
+        assert_eq!(silent & u64::from(u32::MAX), 0);
+        assert_ne!(silent, 0);
+        // SAFETY: gettid has no arguments.
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+        let uid = super::uid(true).unwrap();
+        assert_eq!(uid & u64::from(u32::MAX), u64::try_from(tid).unwrap());
     }
 
     #[test]
