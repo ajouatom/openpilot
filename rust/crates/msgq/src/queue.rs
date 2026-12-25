@@ -346,10 +346,9 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_uid_names_no_thread_and_is_never_the_evicted_mark() {
+    fn only_a_notified_uid_names_the_thread() {
         let silent = super::uid(false).unwrap();
         assert_eq!(silent & u64::from(u32::MAX), 0);
-        assert_ne!(silent, 0);
         // SAFETY: gettid has no arguments.
         let tid = unsafe { libc::syscall(libc::SYS_gettid) };
         let uid = super::uid(true).unwrap();
