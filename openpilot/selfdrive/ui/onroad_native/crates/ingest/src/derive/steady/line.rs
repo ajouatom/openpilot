@@ -67,9 +67,10 @@ fn carry(line: &mut Line, step: &Step) -> Option<f32> {
     line.last().map(|point| point.x).filter(|reach| *reach > SHORTEST)
 }
 
-/// 화면 옆으로 벗어난 정도. 1이면 보이지 않는 자리다. 크게 굽은 길의 먼 점은 모델도 어림한 것이라 이어 보지 않는다.
-fn unseen(point: &Point3) -> f32 {
-    smooth((point.y.abs() / point.x.max(1.0) - 0.45) / 0.15)
+/// 굽어서 화면 옆으로 벗어난 정도. 1이면 보이지 않는 자리다.
+/// 크게 굽은 길의 먼 점은 모델도 어림한 것이라 이어 보지 않는다.
+fn unseen(line: &Line, i: usize) -> f32 {
+    smooth(((line[i].y - line[0].y).abs() / line[i].x.max(1.0) - 0.45) / 0.15)
 }
 
 /// `i`번째 점에서 옆으로 잰 거리를 직각으로 잰 거리로 바꾸는 배수.
@@ -89,7 +90,7 @@ fn bending(line: &Line, i: usize, gap: f32) -> f32 {
 fn mean_gap(new: &Line, guess: &Line, from: f32, to: f32) -> f32 {
     let (mut sum, mut count) = (0.0, 0.0_f32);
     for (i, (point, guess)) in new.iter().zip(guess).enumerate() {
-        if point.x > from && point.x < to && unseen(point) < 1.0 {
+        if point.x > from && point.x < to && unseen(new, i) < 1.0 {
             sum += (point.y - guess.y) * upright(new, i);
             count += 1.0;
         }
@@ -140,8 +141,7 @@ impl Strand {
         let mix = |(i, (point, guess)): (usize, (&Point3, &Point3))| {
             let gap = point.y - guess.y;
             let beyond = if point.x > reach { 0.6 } else { 0.0 };
-            let aside = if point.x > 3.0 { unseen(point) } else { 0.0 };
-            let share = gain.max(beyond).max(most * bending(new, i, gap)).max(aside);
+            let share = gain.max(beyond).max(most * bending(new, i, gap)).max(unseen(new, i));
             let rise = (point.z - guess.z) * (share * 0.6).max(CALM);
             Point3 { x: point.x, y: guess.y + gap * share, z: guess.z + rise }
         };
@@ -227,7 +227,7 @@ impl Edge {
             let most = (0.25 + point.x.max(0.0) * 0.02) / upright(new, i);
             let gap = point.y - guess.y;
             let bent = if jumped { 0.0 } else { 0.75 * bending(new, i, gap) };
-            let share = bent.max(if point.x > 3.0 { unseen(point) } else { 0.0 });
+            let share = bent.max(unseen(new, i));
             let calm = gap.clamp(-most, most) * gain;
             let rise = (point.z - guess.z).clamp(-0.3, 0.3) * CALM;
             Point3 { x: point.x, y: guess.y + calm + (gap - calm) * share, z: guess.z + rise }
