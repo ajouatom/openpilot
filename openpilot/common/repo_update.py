@@ -94,24 +94,30 @@ def git_process_running() -> bool:
 def recover_stale_index_lock(repo_dir: str) -> bool:
   """Called under repo_lock, before starting any child Git command.
 
-  Only index.lock is recoverable here. Ref/config locks need explicit diagnosis.
-  Age alone is never evidence that an index lock is abandoned.
+  Only index.lock and shallow.lock are recoverable here. Ref/config locks need explicit diagnosis.
+  Age alone is never evidence that a lock is abandoned.
   """
+  # A depth-1 fetch killed at its timeout or by a power cut leaves shallow.lock, and every later one then fails.
+  removed = [_recover_stale_lock(repo_dir, name) for name in ("index.lock", "shallow.lock")]
+  return any(removed)
+
+
+def _recover_stale_lock(repo_dir: str, name: str) -> bool:
   result = subprocess.run(
-    ["git", "rev-parse", "--path-format=absolute", "--git-path", "index.lock"], cwd=repo_dir,
+    ["git", "rev-parse", "--path-format=absolute", "--git-path", name], cwd=repo_dir,
     capture_output=True, text=True, timeout=10, **child_lock_kwargs(),
   )
   if result.returncode:
-    raise RuntimeError(result.stderr.strip() or "Unable to locate Git index lock")
+    raise RuntimeError(result.stderr.strip() or f"Unable to locate Git {name}")
   path = Path(repo_dir) / result.stdout.strip()
   try:
     before = path.lstat()
   except FileNotFoundError:
     return False
   if not stat.S_ISREG(before.st_mode):
-    raise RepoBusyError("Git index lock is not a regular file; manual inspection required.")
+    raise RepoBusyError(f"Git {name} is not a regular file; manual inspection required.")
   if time.time() - before.st_mtime < STALE_INDEX_SECONDS or git_process_running():  # noqa: TID251 -- filesystem mtime is wall-clock time
-    raise RepoBusyError("Git index is in use; waiting before retrying.")
+    raise RepoBusyError(f"Git {name} is in use; waiting before retrying.")
   time.sleep(0.1)
   try:
     after = path.lstat()
@@ -120,9 +126,9 @@ def recover_stale_index_lock(repo_dir: str) -> bool:
   if (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (
     after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size
   ) or git_process_running():
-    raise RepoBusyError("Git index lock changed or Git is running; retry later.")
+    raise RepoBusyError(f"Git {name} changed or Git is running; retry later.")
   path.unlink()
-  print("[repo_update] removed abandoned index.lock after checking Git processes", flush=True)
+  print(f"[repo_update] removed abandoned {name} after checking Git processes", flush=True)
   return True
 
 

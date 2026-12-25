@@ -181,6 +181,7 @@ The EV values were checked on an Ioniq 5 PE. Other cars read the OBD standard (M
 - `git sync`: synchronize with the remote branch; local work may be cleaned up.
 - `git reset`: move or reset code changes to a selected reference.
 - `git log`: inspect commits and choose a commit or branch.
+- A freshly installed device holds one version only, and `git pull` downloads just the newest one. The badge then shows 1 for a new version, whatever its number of commits, and after an update `git log` lists only the current version.
 - `change branch`: choose a local or remote branch.
 - `reset repo`: forcibly reset repository remotes and branch state.
 

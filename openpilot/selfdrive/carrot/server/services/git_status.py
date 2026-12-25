@@ -108,9 +108,20 @@ async def _read_status() -> dict[str, Any]:
 
   fetch_rc = 0
   fetch_out = ""
+  tip = ""
   if remote and remote_branch:
-    refspec = f"+refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}"
-    fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, refspec], timeout=FETCH_TIMEOUT)
+    source = f"refs/heads/{remote_branch}"
+    if await _git_text(["rev-parse", "--is-shallow-repository"]) == "true":
+      # A shallow clone only asks for the newest version; the update downloads it (git_config.py). A download cut at
+      # FETCH_TIMEOUT started over at every check: 350 MB an hour at a phone hotspot's 1.2 MB/s, never done (12-25).
+      fetch_rc, fetch_out = await _git(["ls-remote", "--exit-code", "--heads", remote, source], timeout=FETCH_TIMEOUT)
+      if fetch_rc == 0:
+        tip = fetch_out.partition(f"\t{source}")[0].rsplit(maxsplit=1)[-1]
+        # Write .git as a fetch does: launch_chffrplus.sh installs the system updater's copy over a checkout left untouched.
+        await _git(["fetch", "--quiet", ".", "HEAD"])
+      fetch_out = fetch_out or f"couldn't find remote ref {source}"
+    else:
+      fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, f"+{source}:refs/remotes/{remote}/{remote_branch}"], timeout=FETCH_TIMEOUT)
 
   if not upstream:
     return {
@@ -129,14 +140,16 @@ async def _read_status() -> dict[str, Any]:
       "fetch_error": fetch_out if fetch_rc != 0 else "",
     }
 
-  rc, counts = await _git(["rev-list", "--left-right", "--count", f"HEAD...{upstream}"])
+  rc, counts = await _git(["rev-list", "--left-right", "--count", f"HEAD...{tip or upstream}"])
+  if rc == 128 and tip:
+    rc, counts = 0, "0 1"  # a new version that is not here yet
   if rc != 0:
     return _error_state(counts or "failed to compare git refs", branch=branch, upstream=upstream)
 
   parts = counts.split()
   ahead = int(parts[0]) if len(parts) > 0 and parts[0].isdigit() else 0
   behind = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-  target_head = await _git_text(["rev-parse", upstream])
+  target_head = tip or await _git_text(["rev-parse", upstream])
 
   return {
     "available": fetch_rc == 0,

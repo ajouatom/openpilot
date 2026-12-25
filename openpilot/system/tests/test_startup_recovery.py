@@ -16,8 +16,8 @@ def git(repo, *args):
   return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture
-def checkouts(tmp_path, monkeypatch):
+@pytest.fixture(params=[[], ['--depth=1']], ids=['full', 'shallow'])
+def checkouts(tmp_path, monkeypatch, request):
   remote, author, device = (tmp_path / name for name in ('remote', 'author', 'device'))
   subprocess.run(['git', 'init', '--bare', '-b', 'main', str(remote)], check=True, capture_output=True)
   subprocess.run(['git', 'clone', str(remote), str(author)], check=True, capture_output=True)
@@ -27,7 +27,7 @@ def checkouts(tmp_path, monkeypatch):
   git(author, 'add', 'source.txt')
   git(author, 'commit', '-m', 'initial')
   git(author, 'push', '-u', 'origin', 'main')
-  subprocess.run(['git', 'clone', str(remote), str(device)], check=True, capture_output=True)
+  subprocess.run(['git', 'clone', *request.param, remote.as_uri(), str(device)], check=True, capture_output=True)
   (author / 'source.txt').write_text('fixed\n')
   git(author, 'commit', '-am', 'fix startup')
   git(author, 'push')

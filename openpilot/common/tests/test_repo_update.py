@@ -18,16 +18,17 @@ def repo(tmp_path, monkeypatch):
   return tmp_path
 
 
-def old_lock(repo):
-  path = repo / ".git/index.lock"
+def old_lock(repo, name="index.lock"):
+  path = repo / ".git" / name
   path.write_bytes(b"unfinished index")
   old = time.time() - 600  # noqa: TID251 -- set a filesystem mtime
   os.utime(path, (old, old))
   return path
 
 
-def test_orphaned_index_is_recovered_without_touching_index_or_other_locks(repo):
-  lock = old_lock(repo)
+@pytest.mark.parametrize("name", ["index.lock", "shallow.lock"])
+def test_orphaned_index_is_recovered_without_touching_index_or_other_locks(repo, name):
+  lock = old_lock(repo, name)
   index = repo / ".git/index"
   index.write_bytes(b"existing index")
   other = repo / ".git/config.lock"

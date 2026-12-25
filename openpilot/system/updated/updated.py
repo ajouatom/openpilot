@@ -403,7 +403,9 @@ class Updater:
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
     branch = self.target_branch
-    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
+    # A shallow clone gets the new version alone: without depth a line it merged brings its whole history.
+    shallow = run(["git", "rev-parse", "--is-shallow-repository"], OVERLAY_MERGED).strip() == "true"
+    git_fetch_output = run(["git", "fetch", *(["--no-tags", "--depth=1"] if shallow else []), "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
 
     cloudlog.info("git reset in progress")
