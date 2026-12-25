@@ -10,7 +10,6 @@ use scene::{Rect, Rgba};
 use crate::motion::jumped;
 use crate::safety::figures::CardFigure;
 use crate::state::alert_color;
-use crate::tokens::font::weight;
 use crate::tokens::{alert, auto_signal, layout, motion, notice_card};
 use crate::{Look, Phase, Ui, ease_out, lerp, safety};
 
