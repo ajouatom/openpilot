@@ -8,15 +8,18 @@ import { sourceGroups, workflowInputs } from '../deploy/inputs.mjs';
 
 const workflow = '.github/workflows/carrot-web.yaml';
 
-test('startup and PC replay dependencies are covered by the push filters', () => {
+test('startup, PC replay and Carrot Vision dependencies are covered by the push filters', () => {
   const inputs = new Set(workflowInputs());
   for (const path of [
     'launch_chffrplus.sh', 'launch_env.sh', 'restart.sh', 'scripts/carrot_web_watchdog.sh',
     'openpilot/selfdrive/carrot/carrot_server.py',
     'openpilot/__init__.py', 'openpilot/system/hardware/tici/agnos.py', 'openpilot/system/ui/updater.py',
     'openpilot/system/tests/test_launch_order.py', 'openpilot/system/tests/test_carrot_web_watchdog.py',
-    'openpilot/system/camerad/cameras/nv12_info.h', 'third_party/linux/include/v4l2-controls.h',
+    'openpilot/system/camerad/cameras/nv12_info.h', 'third_party/linux/include/**',
     'openpilot/system/hardware/base.h', 'openpilot/system/hardware/hw.h', 'openpilot/system/hardware/pc/hardware.h',
+    'openpilot/selfdrive/carrot/vision/**', 'openpilot/selfdrive/ui/onroad_native/Cargo.toml',
+    ...['components', 'ingest', 'model', 'raster', 'recorder', 'scene', 'webgl']
+      .map(name => 'openpilot/selfdrive/ui/onroad_native/crates/' + name + '/**'),
     'SConstruct', '**/SConscript', 'rednose_repo/site_scons/site_tools/rednose_filter.py',
   ]) assert.ok(inputs.has(path), 'missing workflow input: ' + path);
 });

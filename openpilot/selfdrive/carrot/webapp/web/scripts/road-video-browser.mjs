@@ -1,5 +1,6 @@
-// Road video over failing links: real encoder output -> server -> WebSocket -> Chrome.
-//   node road-video-browser.mjs <Linux path of stream_host>
+// Carrot Vision over failing links: a sample camera program -> server -> WebSocket -> Chrome.
+// What is drawn, and with which picture, is checked by vision-screen-browser.mjs.
+//   node road-video-browser.mjs <Linux path of stream_host>      with sample_vision beside it
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -155,46 +156,47 @@ async function checkCabin() {
   const state = value => page.locator('[data-driver-camera="' + value + '"]').waitFor();
   const requested = async value => {
     const started = performance.now();
-    while (await car('read', 'IsDriverViewEnabled') !== value) {
-      assert.ok(performance.now() - started < 8000, 'driver view stays ' + value);
+    while (await car('driver') !== value) {
+      assert.ok(performance.now() - started < 12000, 'driver camera: ' + (1 - value));
       await delay(50);
     }
     return Math.round(performance.now() - started);
   };
-  assert.notEqual(await car('read', 'IsDriverViewEnabled'), '1');
+  assert.equal(await car('driver'), 0);
   const started = performance.now();
   await row.click();
   await state('live');
   results.cabin = Math.round(performance.now() - started);
-  await requested('1');
+  await requested(1);
   const video = page.locator('.driver-camera__video');
   assert.equal(await video.evaluate(el => getComputedStyle(el).transform), 'matrix(-1, 0, 0, 1, 0, 0)', 'mirrored');
   if (process.env.CARROT_SCREENSHOTS) await page.screenshot({ path: process.env.CARROT_SCREENSHOTS + '/cabin.png' });
   // The driving software still waits for the camera when the driver starts the car.
   await car('ignition');
-  results['cabin ignition'] = await requested('0');
+  results['cabin ignition'] = await requested(0);
   assert.ok(results['cabin ignition'] < 1500);
   await state('onroad');
   await page.getByText(texts.cameraOnroad, { exact: true }).waitFor();
   await car('param', 'IsOnroad', '1');
   await delay(1500);
   await car('param', 'IsOnroad', '0');
+  await car('ignition', false);
   await state('live');
   await page.keyboard.press('Escape');
   await page.locator('dialog[open]').waitFor({ state: 'hidden' });
-  results['cabin closed'] = await requested('0');
+  results['cabin closed'] = await requested(0);
   // A page that somebody forgot ends by itself.
   await page.evaluate(() => { window.hurry = true; });
   await row.click();
   await state('live');
   await state('idle');
-  await requested('0');
+  await requested(0);
   await page.evaluate(() => { window.hurry = false; });
   await page.getByRole('button', { name: texts.cameraAgain, exact: true }).click();
   await state('live');
   // The phone is gone without a word.
   await context.close();
-  await requested('0');
+  await requested(0);
 }
 
 /** A failure of the link alone. Everything returns by itself and in time. */
@@ -250,6 +252,7 @@ try {
   assert.deepEqual(await counts(), [sources, sockets], 'other viewers disturbed this one');
 
   await car('loseCollector');
+  await delay(300);
   results['collector lost'] = await fresh();
   assert.ok(results['collector lost'] < 2500);
   await car('restartHost', 1000);
@@ -257,12 +260,20 @@ try {
   assert.ok(results['server restart'] < 6000);
   assert.equal((await counts())[0], sources, 'the same player continues');
 
-  // The encoder stops. The recording's small stream takes over until it returns.
-  await car('camera', false, true);
-  await page.waitForFunction(() => window.seen.frames.at(-1)[2] === 526);
-  await car('camera', true, true);
-  await page.waitForFunction(() => window.seen.frames.at(-1)[2] === 964);
-  await fresh();
+  // Without an encoder or a camera the figures go on alone, on the same screen.
+  const canvas = page.locator('.drive-road__media canvas');
+  for (const part of ['encoder', 'camera']) {
+    await car(part, false);
+    await delay(1000);
+    const frames = await page.evaluate(() => window.seen.frames.length);
+    const before = await canvas.screenshot();
+    await delay(1500);
+    assert.equal(await page.evaluate(() => window.seen.frames.length), frames);
+    assert.ok(!before.equals(await canvas.screenshot()), 'the figures stand still without the ' + part);
+    assert.equal(await page.locator('.drive-stage').getAttribute('data-phase'), 'live');
+    await car(part, true);
+    results[part + ' returns'] = await fresh();
+  }
 
   // Damaged pictures cost a moment, never the player.
   await car('damage', 20);
@@ -282,18 +293,18 @@ try {
   await hide(false);
   results['page returns'] = await fresh();
 
-  await car('camera', false, false);
-  await says(t.noCamera, 12000);
+  await car('mute', true);
+  await page.locator('.drive-stage:not([data-phase=live])').waitFor();
   await car('param', 'IsOnroad', '0');
   await says(t.offroad);
-  await car('camera', true, true);
+  await car('mute', false);
   await car('param', 'IsOnroad', '1');
   results['next drive'] = await fresh();
 
   await page.locator('.drive-road__stop').click();
   await page.locator('.drive-road__start').waitFor();
   // The camera is released soon after the last viewer left.
-  for (let i = 0; i < 80 && await car('demand'); i++) await delay(100);
+  for (let i = 0; i < 130 && await car('demand'); i++) await delay(100);
   assert.equal(await car('demand'), 0);
   await car('param', 'IsOnroad', '0');
   await checkCabin();

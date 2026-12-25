@@ -1,121 +1,76 @@
 import { createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
-import type { DeviceStream } from '../stream';
-import { createFrameSync } from './frame-sync';
-import { createRoadSession, type RoadStatus as SessionStatus } from './rtc';
-import { offer } from './signaling';
-import { createRoadLink, type LinkStatus } from './video';
+import type { Locale } from '@/shared/lib/shell-copy';
+import { createOnroadCanvas, type DisplayMode } from './screen';
+import { createFeed, type FeedStatus } from './video';
+import { rate } from './video/scenes';
 
-export type RoadStatus = SessionStatus | LinkStatus;
-/** Nothing runs until the user asks again. Every other state continues by itself. */
-const ended: readonly RoadStatus[] = ['idle', 'busy', 'refused', 'timeout', 'failed', 'stalled', 'unsupported'];
+export type RoadStatus = FeedStatus;
 
-// One owner per drive view. Swapping slots moves the same video element, so
-// an orientation change or a fullscreen toggle cannot replace a live video.
-// `direct` is the web's own video. Without it the separate WebRTC service answers.
-export function createRoad(stream: DeviceStream, visible: () => boolean, direct: () => boolean) {
+// One owner per drive view. Swapping slots moves the same elements, so an orientation
+// change or a fullscreen toggle cannot replace a live video.
+export function createRoad(visible: () => boolean, locale: () => Locale, display: () => DisplayMode) {
   const [status, setStatus] = createSignal<RoadStatus>('idle');
-  const sync = createFrameSync();
-  const [hud, setHud] = createSignal<ReturnType<typeof sync.match>>();
+  const [active, setActive] = createSignal(false);
+  const [away, setAway] = createSignal(document.hidden);
+  /** The picture on screen comes from the camera, not only from the values. */
+  const [filmed, setFilmed] = createSignal(false);
+  const canvas = createOnroadCanvas(locale, display);
   const video = document.createElement('video');
-  video.className = 'live-drive-video drive-road__video';
+  video.className = 'drive-road__video';
   video.muted = true;
   video.playsInline = true;
-  let expiry: number | undefined;
-  let resume = false;
-  let channel: BroadcastChannel | undefined;
 
-  function refresh() {
-    clearTimeout(expiry);
-    const now = performance.now();
-    const next = sync.match(now);
-    setHud(next);
-    // An old exposure must disappear even when telemetry continues and the
-    // compositor has stopped producing frames.
-    if (next) expiry = window.setTimeout(refresh, Math.ceil(next.expires - now));
-  }
+  const feed = createFeed(video, {
+    path: '/api/v1/drive/video',
+    status: setStatus,
+    painter: {
+      state: canvas.state,
+      paint({ scenes, video: picture }) {
+        let current: boolean | undefined;
+        const drawn = canvas.use(screen => {
+          for (const { values, frame, wide } of scenes) {
+            if (values) current = screen.step(values, frame / rate, { wide, video: picture });
+          }
+          if (current) screen.draw(picture ? video : undefined);
+        });
+        setFilmed(picture);
+        return current === false ? 'outdated' : drawn && current ? 'drawn' : 'skipped';
+      },
+      reset() { canvas.use(screen => screen.reset()); },
+    },
+  });
 
-  function report(state: RoadStatus) {
-    if (state !== 'live') {
-      clearTimeout(expiry);
-      sync.reset();
-      setHud(undefined);
+  createEffect(() => !active() || !visible() ? 'off' : away() ? 'paused' : 'on', state => {
+    canvas.run(state === 'on');
+    if (state === 'on') feed.start();
+    else if (state === 'paused') feed.pause();
+    else {
+      feed.stop();
+      canvas.close();
     }
-    setStatus(state);
-  }
-
-  const link = createRoadLink(video, {
-    status: report,
-    // The video names its pictures itself.
-    frame(id) {
-      if (id !== undefined) sync.mapping(id, id);
-      sync.frame(id);
-      refresh();
-    },
-  });
-  const session = createRoadSession(video, {
-    async offer(sdp, id, takeover, signal) {
-      const answer = await offer(sdp, id, takeover, signal);
-      if (!signal.aborted) channel?.postMessage('start');
-      return answer;
-    },
-    status: report,
-    mapping(id, rtp) { sync.mapping(id, rtp); refresh(); },
-    frame(rtp) { sync.frame(rtp); refresh(); },
-  });
-  const active = () => !ended.includes(status());
-  let linked = false;
-
-  function release() {
-    if (linked) link.stop();
-    else session.stop();
-  }
-
-  function stop() {
-    resume = false;
-    release();
-  }
-
-  function start(takeover = false) {
-    if (!visible() || document.hidden) return;
-    linked = direct();
-    if (linked) link.start();
-    else session.start(takeover);
-  }
-
-  createEffect(visible, shown => { if (!shown) stop(); });
-  createEffect(() => active() ? stream() : undefined, state => {
-    sync.receive(state);
-    refresh();
   });
 
   onSettled(() => {
-    function visibility() {
-      if (document.hidden) {
-        resume = active();
-        if (resume) release();
-      } else if (resume) {
-        resume = false;
-        start();
-      }
-    }
-    try {
-      channel = new BroadcastChannel('carrot-drive-video');
-      // A second tab taking the shared device session must not trigger a
-      // reconnect loop in the previous viewer.
-      channel.onmessage = event => { if (event.data === 'start' && !linked) stop(); };
-    } catch { /* The daemon still arbitrates ownership. */ }
-    document.addEventListener('visibilitychange', visibility);
-    // A page that the browser brings back becomes visible again and continues.
-    const leave = () => linked ? release() : stop();
+    const look = () => setAway(document.hidden);
+    const leave = () => setAway(true);
+    document.addEventListener('visibilitychange', look);
+    // An open socket would keep the browser from bringing this page back quickly.
     window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', look);
     return () => {
-      channel?.close();
-      document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('visibilitychange', look);
       window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', look);
     };
   });
-  onCleanup(stop);
-  return { status, active, start, stop, hud, video };
+  onCleanup(feed.stop);
+  return {
+    status, active, video, canvas, filmed, display,
+    /** Only the bare video can be shown. */
+    bare: () => canvas.state() === 'failed',
+    start() { setActive(true); },
+    stop() { setActive(false); },
+  };
 }
 
 export type Road = ReturnType<typeof createRoad>;

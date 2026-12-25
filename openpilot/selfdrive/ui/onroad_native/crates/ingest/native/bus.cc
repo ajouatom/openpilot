@@ -86,6 +86,16 @@ void ingest_bus_close(IngestBus *bus) {
   delete bus;
 }
 
+void ingest_bus_leave(IngestBus *bus) {
+  for (msgq_queue_t &queue : bus->queues) {
+    uint64_t held = queue.read_uid_local;
+    // 이미 내보내졌으면 그 자리는 남의 것이다.
+    if (!queue.read_uids[queue.reader_id]->compare_exchange_strong(held, 0)) continue;
+    uint64_t count = queue.reader_id + 1;
+    queue.num_readers->compare_exchange_strong(count, count - 1);
+  }
+}
+
 bool ingest_bus_wait(IngestBus *bus, size_t index, int timeout_ms) {
   msgq_queue_t &queue = bus->queues[index];
   if (bus->awaited != &queue) {

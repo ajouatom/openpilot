@@ -74,12 +74,23 @@
     object-fit: contain;
   }
 
+  .log-player__drawn {
+    position: absolute;
+    inset: 0;
+    background: var(--cw-stage-bg);
+  }
+
+  .log-player__drawn:not([data-drawn]) { visibility: hidden; }
+
   .log-player__surface {
     cursor: pointer;
     outline-offset: calc(-1 * var(--cw-focus-width));
   }
 
-  .log-player__loading { position: relative; }
+  .log-player__loading {
+    position: relative;
+    z-index: 1;
+  }
 
   .log-player .cw-media-controls {
     flex: none;
@@ -470,10 +481,6 @@
   .log-player--expanded:has([data-idle]):not(:has(:focus-visible)) :is(.cw-dialog__head, .cw-media-controls) {
     opacity: 0;
     pointer-events: none;
-  }
-
-  .log-player--expanded:is(:has(:focus-visible), :not(:has([data-idle]))) .replay-hud {
-    inset-block: var(--_player-head) var(--_player-controls);
   }
 
   .log-player--expanded .log-player__viewport {

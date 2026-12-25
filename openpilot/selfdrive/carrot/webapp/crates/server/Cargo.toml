@@ -40,11 +40,13 @@ subtle = "2"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+wire.workspace = true
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 rustix = { workspace = true, features = ["process", "thread", "time", "pty", "termios"] }
 tokio = { workspace = true, features = ["process", "io-util"] }
 
 [dev-dependencies]
+model.workspace = true
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
 tokio = { workspace = true, features = ["test-util"] }

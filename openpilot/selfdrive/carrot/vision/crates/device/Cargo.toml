@@ -1,0 +1,23 @@
+[package]
+name = "device"
+description = "카메라와 메시지를 받아 브라우저로 갈 장면과 값을 만드는 프로그램"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "carrot-vision"
+path = "src/main.rs"
+
+[dependencies]
+components.workspace = true
+ingest = { workspace = true, features = ["native"] }
+libc.workspace = true
+model.workspace = true
+recorder.workspace = true
+wire.workspace = true
+
+[lints]
+workspace = true

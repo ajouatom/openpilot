@@ -487,6 +487,8 @@ async function checkReboot(page, trial, t, activate, layout) {
   assert.deepEqual(calls, ['preview', 'preview', 'apply', 'preview', 'apply']);
   await page.unroute(api + '**', respond);
   await page.goBack();
+  // The page gives the focus back to the row that was used. A key pressed before that goes to the wrong place.
+  await page.locator('main a[href="/system/update/git"]:focus').waitFor();
   await button.waitFor();
 }
 

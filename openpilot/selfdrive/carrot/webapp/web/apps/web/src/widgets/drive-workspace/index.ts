@@ -4,7 +4,5 @@ export { DriveEmptyState } from './DriveEmptyState';
 export type { DriveEmptyStateProps, DriveEmptyTone } from './DriveEmptyState';
 export { DriveHud } from './DriveHud';
 export type { DriveHudProps } from './DriveHud';
-export { ReplayHud } from './ReplayHud';
-export type { ReplayHudProps } from './ReplayHud';
 export { DriveRoad, DriveScene } from './DriveScene';
 export type { DriveSceneProps } from './DriveScene';
