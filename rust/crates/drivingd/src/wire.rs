@@ -150,6 +150,7 @@ pub fn desire_input(
             controlled_access_road: car.get_vehicle_navi_controlled_access_road()
                 || car.get_navi_motorway()
                 || car.get_vehicle_navi_curve_road_allowed(),
+            motorway_or_ramp: car.get_vehicle_navi_curve_road_allowed(),
             junction_type: car.get_vehicle_navi_junction_type(),
             junction_side: car.get_vehicle_navi_junction_side(),
             junction_distance: car.get_vehicle_navi_junction_distance().into(),
@@ -252,6 +253,44 @@ mod tests {
         }
     }
 
+    /// `desire_input` of this carState, the other messages empty.
+    fn input_of(car: &Builder<capnp::message::HeapAllocator>) -> Input {
+        let mut model = Builder::new_default();
+        let mut md = model.init_root::<model_data_v2::Builder<'_>>();
+        md.reborrow().init_lane_lines(4);
+        md.reborrow().init_road_edges(2);
+        md.reborrow().init_lane_line_probs(4);
+        md.init_meta().init_desire_state(8);
+        let mut navigation = Builder::new_default();
+        navigation.init_root::<carrot_man::Builder<'_>>();
+        let mut radar = Builder::new_default();
+        radar.init_root::<radar_state::Builder<'_>>();
+        desire_input(
+            car.get_root_as_reader().unwrap(),
+            model.get_root_as_reader().unwrap(),
+            navigation.get_root_as_reader().unwrap(),
+            radar.get_root_as_reader().unwrap(),
+            true,
+            Indicator::default(),
+        )
+        .unwrap()
+    }
+
+    /// The route's road class alone may be an ordinary two-way road: only the
+    /// stock link class opens a yellow line.
+    #[test]
+    fn a_motorway_or_ramp_needs_the_stock_link_class() {
+        for (route_class, link_class) in [(true, false), (false, true)] {
+            let mut car = Builder::new_default();
+            let mut cs = car.init_root::<car_state::Builder<'_>>();
+            cs.set_vehicle_navi_controlled_access_road(route_class);
+            cs.set_vehicle_navi_curve_road_allowed(link_class);
+            let atc = input_of(&car).atc;
+            assert!(atc.controlled_access_road);
+            assert_eq!(atc.motorway_or_ramp, link_class);
+        }
+    }
+
     /// joongyu01/carrot-wip-dev desire_helper.py `_process_sides`: each
     /// side's front-corner and rear-corner distance and its vision BSD.
     #[test]
@@ -263,25 +302,7 @@ mod tests {
         cs.set_left_rear_long_dist(3.);
         cs.set_right_rear_long_dist(4.);
         cs.set_right_blindspot_onnx(true);
-        let mut model = Builder::new_default();
-        let mut md = model.init_root::<model_data_v2::Builder<'_>>();
-        md.reborrow().init_lane_lines(4);
-        md.reborrow().init_road_edges(2);
-        md.reborrow().init_lane_line_probs(4);
-        md.init_meta().init_desire_state(8);
-        let mut navigation = Builder::new_default();
-        navigation.init_root::<carrot_man::Builder<'_>>();
-        let mut radar = Builder::new_default();
-        radar.init_root::<radar_state::Builder<'_>>();
-        let input = desire_input(
-            car.get_root_as_reader().unwrap(),
-            model.get_root_as_reader().unwrap(),
-            navigation.get_root_as_reader().unwrap(),
-            radar.get_root_as_reader().unwrap(),
-            true,
-            Indicator::default(),
-        )
-        .unwrap();
+        let input = input_of(&car);
         assert_eq!(input.car.long_dist, [1., 2.]);
         assert_eq!(input.car.rear_long_dist, [3., 4.]);
         assert_eq!(input.car.blindspot_vision, [false, true]);

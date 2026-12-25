@@ -42,6 +42,10 @@ pub struct Atc {
     pub right_rear_blocked: bool,
     /// vehicleNaviControlledAccessRoad, naviMotorway or vehicleNaviCurveRoadAllowed.
     pub controlled_access_road: bool,
+    /// vehicleNaviCurveRoadAllowed: the stock link class is a motorway or its
+    /// IC/JC ramp. The flag above can also come from the route's road class,
+    /// which a two-way road may share. The driver's change reads this one too.
+    pub motorway_or_ramp: bool,
     /// vehicleNaviJunctionType/Side/Distance: the stock junction pointer.
     pub junction_type: u8,
     pub junction_side: u8,
@@ -60,6 +64,7 @@ impl Default for Atc {
             rear_inputs_available: false,
             right_rear_blocked: true,
             controlled_access_road: false,
+            motorway_or_ramp: false,
             junction_type: 0,
             junction_side: 0,
             junction_distance: 0.0,

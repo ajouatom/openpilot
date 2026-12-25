@@ -215,9 +215,11 @@ The BSD classifier preserves the annotated area's aspect ratio by padding it to 
 
 | Value | Behavior |
 |---:|---|
-| `0` | Use lane-color information supplied by the vehicle and block yellow markings |
+| `0` | Use lane-color information supplied by the vehicle and block yellow markings (motorway and ramp exception below) |
 | `1` | Judge using broken/solid marking types |
 | `2` | Judge using marking types, but allow driver steering torque to override a solid-line block |
+
+At night on a motorway the stock camera can read a white line as yellow for seconds. With `0`, a yellow marking therefore does not block the driver's lane change where the stock navigation's road class is a motorway or its IC/JC ramp, the model sees a lane beyond the line, and there is no car or BSD warning (until 2 s after it goes off) on that side. The real yellow line beside the median does not read as dashed, so a yellow marking that is not dashed (solid or double) is crossed only once the lane beyond it has been in view for more than 60 m (an emergency bay is about 40 m). ATC still crosses a yellow marking there only with the driver's steering torque toward it. On every other road yellow markings block as before. The model can take a wide shoulder for a lane, so check that it is a lane before you signal.
 
 ATC has no extra one-second wait after detecting a solid line. When a new lane opens on the right, `0` blocks yellow markings but can allow an automatic lane change at a white solid line or a marking of unknown color if other conditions are met. Both `1` and `2` block automatic starts at solid lines. When the marking becomes dashed, ATC still checks the marking and surrounding traffic for about 0.2 seconds.
 

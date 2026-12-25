@@ -23,6 +23,9 @@ use serde::Serialize;
 /// Within this distance of an explicit turn, a waiting ATC request belongs to
 /// the turn classifier.
 const TURN_FIRST_M: f64 = 40.;
+/// A lane seen for this long a stretch is not an emergency bay beside lane 1
+/// (43 m, 3a/31) or a gap in the median (26 m, 77/107).
+const NOT_A_BAY_M: f64 = 60.;
 /// desireLog during a lane change: did the model's lines show the car cross?
 const CROSSED: &str = "CROSSED=";
 
@@ -793,7 +796,19 @@ impl DesireHelper {
             let line_allowed = if self.config.line_check >= 1 {
                 matches!(side.lane_line_info_mod, 0 | 5)
             } else {
+                // On a motorway or its ramp the stock camera reads white lines as
+                // yellow for seconds (77/226): a lane seen beyond the line, with no
+                // car beside, outweighs its colour. The median's own yellow line
+                // does not read dashed there (0.1 of 6403 s), so at any other
+                // one the lane has to be longer than a bay.
+                let seen_m = side.lane_exist_count.counter as f64 * DT * input.car.v_ego;
+                let dashed = matches!(side.lane_line_info_mod, 0 | 5);
                 side.lane_line_info_raw.div_euclid(10) != 2
+                    || (input.atc.motorway_or_ramp
+                        && side.lane_available
+                        && seen_m > if dashed { 0. } else { NOT_A_BAY_M }
+                        && side.bsd_hold_counter == 0
+                        && !side.side_object_detected)
             };
             side.compute_available(line_allowed, self.config.bsd < 0);
             side.update_triggers();
@@ -1486,12 +1501,15 @@ impl DesireHelper {
                                     can_start = false;
                                 }
                                 // Automatic ATC never starts beside the car's own
-                                // BSD or into an earlier exit. Right ATC across an
-                                // OEM-typed line needs the dashed confirmation on a
-                                // dashed line and fresh inputs on any other; raw 0
-                                // (no OEM lane type) keeps the geometry admission.
+                                // BSD, into an earlier exit or across a yellow line.
+                                // Right ATC across an OEM-typed line needs the dashed
+                                // confirmation on a dashed line and fresh inputs on
+                                // any other; raw 0 (no OEM lane type) keeps the
+                                // geometry admission.
                                 if can_start && atc_only && !torque {
-                                    can_start = !earlier_exit && !input.atc.blindspot_oem[target];
+                                    can_start = !earlier_exit
+                                        && !input.atc.blindspot_oem[target]
+                                        && side.lane_line_info_raw.div_euclid(10) != 2;
                                     if right_atc && side.lane_line_info_raw != 0 {
                                         can_start &= if matches!(side.lane_line_info_mod, 0 | 5) {
                                             dashed_ready
@@ -2664,6 +2682,114 @@ mod atc_tests {
         }
     }
 
+    /// 77/226 2026-12-24: on the motorway the stock camera read the white left
+    /// line as yellow and the driver's lever waited 3.4 s. There a lane seen
+    /// beyond the line outweighs the colour; a centre line on any other road,
+    /// lane 1's shoulder (its edge 2.8 m away) and a 2 m strip still block, and
+    /// so does an emergency bay (3a/31: seen for 43 m) beyond a line not dashed.
+    #[test]
+    fn a_yellow_line_yields_to_a_lane_seen_beyond_it_on_a_motorway_only() {
+        for mode in [0, 1, 2] {
+            for line in [11, 20, 21, 22, 24, 25, 26] {
+                for motorway in [true, false] {
+                    for beyond in ["lane", "bay", "shoulder", "strip"] {
+                        let mut d = Drive::road();
+                        d.configure(|c| c.line_check = mode);
+                        d.input.atc.motorway_or_ramp = motorway;
+                        d.input.atc.controlled_access_road = true;
+                        d.input.car.left_lane_line = line;
+                        match beyond {
+                            "shoulder" => {
+                                d.input.model.lane_line_probs[0] = 0.;
+                                d.input.model.road_edges[0] = vec![-4.6; N];
+                            }
+                            "strip" => d.input.model.lane_lines[0] = vec![-3.8; N],
+                            "bay" => {
+                                d.input.model.lane_line_probs[0] = 0.;
+                                d.step(10);
+                                d.input.model.lane_line_probs[0] = 1.;
+                            }
+                            _ => {}
+                        }
+                        // 1 m a frame
+                        d.step(30);
+                        d.input.car.left_blinker = true;
+                        let bay = beyond == "bay" && matches!(line, 20 | 25);
+                        let starts = if mode == 0 {
+                            line == 11 || (motorway && (beyond == "lane" || bay))
+                        } else {
+                            matches!(line % 10, 0 | 5)
+                        };
+                        let expected = if starts {
+                            State::Starting
+                        } else {
+                            State::PreLaneChange
+                        };
+                        let why = format!("mode {mode} line {line} {motorway} {beyond}");
+                        assert_eq!(d.step(10), expected, "{why}");
+                        assert!(!d.input.car.steering_pressed);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 77/167 2026-12-24: the driver pushed left while a truck was passing there.
+    /// At a white line the push overrides the blind spot, and with
+    /// LaneChangeNeedTorque 1 a car beside too; at a yellow one the change waits
+    /// until the side is clear.
+    #[test]
+    fn a_car_beside_keeps_a_yellow_line_shut_on_a_motorway() {
+        for need_torque in [0, 1] {
+            for bsd in [true, false] {
+                for line in [21, 25] {
+                    let mut d = Drive::road();
+                    d.configure(|c| c.need_torque = need_torque);
+                    d.input.atc.motorway_or_ramp = true;
+                    d.input.car.left_lane_line = line;
+                    d.input.car.left_blindspot = bsd;
+                    d.input.leads[0].status = !bsd;
+                    d.input.leads[0].d_rel = 3.;
+                    d.step(30);
+                    d.input.car.left_blinker = true;
+                    d.input.car.steering_pressed = true;
+                    d.input.car.steering_torque = 400.;
+                    let why = format!("need_torque {need_torque} bsd {bsd} line {line}");
+                    assert_eq!(d.step(40), State::PreLaneChange, "{why}");
+                    d.input.car.left_blindspot = false;
+                    d.input.leads[0].status = false;
+                    assert_eq!(d.step(45), State::Starting, "{why}");
+                }
+            }
+        }
+    }
+
+    /// The motorway exception is the driver's: ATC's own start still waits at a
+    /// yellow line, also at a lane opening. A push toward it is the driver's.
+    #[test]
+    fn atc_waits_at_a_yellow_line_on_a_motorway_until_the_driver_pushes() {
+        for motorway in [true, false] {
+            for line in [21, 25] {
+                let why = format!("{motorway} {line}");
+                let mut d = Drive::new();
+                d.input.atc.motorway_or_ramp = motorway;
+                d.open_right_lane(0, line);
+                d.input.model.road_edges[1] = vec![5.6; N];
+                assert_eq!(d.step(80), State::PreLaneChange, "{why}");
+                assert!(d.helper.right.lane_appeared && d.helper.auto_lane_change_enable);
+                assert_eq!(d.helper.right.lane_change_available, motorway, "{why}");
+                d.input.car.steering_pressed = true;
+                d.input.car.steering_torque = -400.;
+                let expected = if motorway {
+                    State::Starting
+                } else {
+                    State::PreLaneChange
+                };
+                assert_eq!(d.step(2), expected, "{why}");
+            }
+        }
+    }
+
     /// carrot-wip 44540dd5e: a new lane admits the next change only after the
     /// previous one crossed its line.
     #[test]
@@ -3681,6 +3807,15 @@ mod remote_lane_tests {
     fn a_remote_lane_change_below_lane_change_speed_is_not_taken() {
         let (started, turned, _) = press(&input(20.));
         assert!(!started && !turned);
+    }
+
+    #[test]
+    fn a_remote_lane_change_passes_a_misread_yellow_line_as_the_drivers_does() {
+        let mut road = input(60.);
+        road.car.left_lane_line = 25;
+        assert!(!press(&road).0, "a centre line");
+        road.atc.motorway_or_ramp = true;
+        assert!(press(&road).0, "a motorway with a lane beyond the line");
     }
 
     #[test]
