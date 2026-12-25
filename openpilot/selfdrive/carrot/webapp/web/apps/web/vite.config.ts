@@ -50,6 +50,8 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@': here('./src'),
         '@artwork': here('../../../../../assets'),
+        '@onroad': here('../../../../../ui/onroad_native/assets'),
+        '@vision': here('../../../../vision/out'),
       },
     },
     build: {

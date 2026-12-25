@@ -139,7 +139,7 @@ impl Telemetry {
             {
                 return false;
             }
-            reading if !reading.is_drawable() => return false,
+            reading if !reading.is_finite() => return false,
             _ => {}
         }
         let mut slots = self.slots.lock().unwrap();
@@ -179,13 +179,8 @@ impl Telemetry {
                 // Ten periods for periodic sensors. UI and CarrotMan have no
                 // declared rate. Keep the web sound selfdrive timeout at 5s.
                 let ttl_ms = match topic {
-                    StateTopic::CarState | StateTopic::ControlsState | StateTopic::CarControl => {
-                        100
-                    }
-                    StateTopic::RoadCameraState
-                    | StateTopic::ModelV2
-                    | StateTopic::RadarState
-                    | StateTopic::LongitudinalPlan => 500,
+                    StateTopic::CarState => 100,
+                    StateTopic::RoadCameraState | StateTopic::RadarState => 500,
                     StateTopic::LiveCalibration => 2500,
                     StateTopic::UiDebug | StateTopic::CarrotMan | StateTopic::Accelerometer => 1000,
                     StateTopic::DeviceState | StateTopic::ObdData | StateTopic::SelfdriveState => {

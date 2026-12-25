@@ -13,6 +13,7 @@ use crate::tokens::font::weight;
 use crate::{Look, Ui, round};
 
 type Value = ArrayString<16>;
+type Slots = ArrayVec<Slot, 5>;
 
 /// 이름과 값 한 칸.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,7 +27,7 @@ pub struct Slot {
 }
 
 /// 왼쪽부터 보이는 순서. 없는 값은 칸도 없다.
-pub fn resolve(now: &UiSnapshot) -> ArrayVec<Slot, 5> {
+pub fn resolve(now: &UiSnapshot) -> Slots {
     let t = device_status::C3;
     let device = now.device.unwrap_or_default();
     let ratio = now.lateral.steer_ratio.map(|ratio| Slot {
@@ -90,6 +91,17 @@ impl DeviceStatus {
     }
 }
 
+/// 좁은 화면에 남길 칸. 중요한 것부터 고르고, 하나만 남으면 모두 뺀다.
+fn pick(slots: Slots, room: f32, width: impl Fn(&Slot) -> f32) -> Slots {
+    let rank = |slot: &Slot| ["CPU", "MEM", "DISK", "VOLT", "SR"].iter().position(|name| *name == slot.name);
+    let taken = |last: usize| -> Slots {
+        slots.iter().filter(|slot| rank(slot).is_some_and(|rank| rank <= last)).copied().collect()
+    };
+    let fits = |some: &Slots| some.iter().map(&width).sum::<f32>() <= room;
+    let most = (0..slots.capacity()).rev().map(taken).find(fits).unwrap_or_default();
+    if most.len() > 1 || most.len() == slots.len() { most } else { Slots::new() }
+}
+
 /// 당근 왼쪽에서 시작해 왼쪽으로 늘어놓는다. 사이드바가 열려 자리가 모자라면 먼 칸부터 뺀다.
 fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
     if ui.now.device.is_none() || ui.now.settings.show_device_state <= 0 {
@@ -98,8 +110,18 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let t = device_status::C3;
     let (name_size, name_gap) = (device_status::c3::NAME_SIZE, device_status::c3::NAME_GAP);
     let mut x = CarrotCorner::new(ui).left_edge - device_status::c3::CARROT_GAP;
-    let end = clock::wide_end(ui);
-    for slot in resolve(ui.now).iter().rev() {
+    let end = match clock::wide_area(ui) {
+        Some(clock) if ui.is_tight() => clock.right() + t.gap,
+        _ => clock::wide_end(ui),
+    };
+    let mut slots = resolve(ui.now);
+    if ui.is_tight() {
+        slots = pick(slots, x - end + t.gap, |slot| {
+            let name = ui.text_width(slot.name, name_size, weight::LABEL);
+            ui.number_width(slot.widest, t.size, weight::TEXT) + name_gap + name + t.gap
+        });
+    }
+    for slot in slots.iter().rev() {
         let (value, name) =
             if slot.is_bad { (t.danger, t.danger) } else { (t.value, t.name.alpha(t.name_alpha)) };
         let value_width = ui.number_width(slot.widest, t.size, weight::TEXT);
@@ -158,6 +180,25 @@ mod tests {
         });
         let expected = [("SR", "15.2"), ("CPU", "80°"), ("MEM", "85%"), ("DISK", "85%"), ("VOLT", "11.8V")];
         assert_eq!(shown, expected.map(|(name, value)| (name, value.to_owned(), false)));
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_the_cpu_first_and_never_a_single_value() {
+        let mut now = UiSnapshot { device: Some(Values::default()), ..UiSnapshot::default() };
+        now.lateral.steer_ratio = Some(15.0);
+        now.device = Some(Values {
+            cpu_temp_c: Some(60.0),
+            memory_pct: Some(50.0),
+            free_space_pct: Some(50.0),
+            voltage: Some(13.0),
+        });
+        let names = |room: f32| -> Vec<_> {
+            pick(resolve(&now), room, |_| 100.0).iter().map(|slot| slot.name).collect()
+        };
+        assert_eq!(names(500.0), ["SR", "CPU", "MEM", "DISK", "VOLT"]);
+        assert_eq!(names(420.0), ["CPU", "MEM", "DISK", "VOLT"]);
+        assert_eq!(names(200.0), ["CPU", "MEM"]);
+        assert!(names(199.0).is_empty());
     }
 
     #[test]

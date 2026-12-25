@@ -6,18 +6,25 @@ use super::texture::Texture;
 use super::{GlesError, Video};
 use crate::Nv12;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) const TEXTURE_EXTERNAL: u32 = 0x8D65;
+#[cfg(not(target_arch = "wasm32"))]
 const EXTERNAL_EXTENSION: &str = "GL_OES_EGL_image_external_essl3";
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) const EXTERNAL: &str =
     "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n#define EXTERNAL\n";
 pub(super) const MEMORY: &str = "#version 300 es\n";
+const TEXTURE: &str = "#version 300 es\n#define PICTURE\n";
 
 const TONE: &str = "#define TONE\n";
 
-/// 카메라 영상을 까는 단계. dmabuf 와 메모리 영상을 다른 셰이더로 읽고 색 보정은 같다.
+/// 카메라 영상을 까는 단계. dmabuf, 메모리 영상, 보통의 텍스처를 다른 셰이더로 읽고 색 보정은 같다.
 pub(super) struct CameraPass {
     /// 메모리 영상은 PC 에서만 쓴다. 처음 쓸 때 번역해 기기의 시작을 늦추지 않는다
     memory: Option<Programs>,
+    /// 브라우저의 영상. 거기서만 미리 번역한다
+    texture: Option<Programs>,
+    #[cfg(not(target_arch = "wasm32"))]
     external: Option<Programs>,
     planes: Option<Planes>,
 }
@@ -40,9 +47,15 @@ struct Planes {
 impl CameraPass {
     pub fn new(gl: &glow::Context) -> Result<Self, GlesError> {
         // 화면을 넘겨받기 전에 실패를 알고 첫 영상에서 멈칫하지 않게 미리 번역한다.
+        #[cfg(not(target_arch = "wasm32"))]
         let external = gl.supported_extensions().contains(EXTERNAL_EXTENSION);
-        let external = external.then(|| Programs::external(gl)).transpose()?;
-        Ok(Self { memory: None, external, planes: None })
+        Ok(Self {
+            memory: None,
+            texture: cfg!(target_arch = "wasm32").then(|| Programs::texture(gl)).transpose()?,
+            #[cfg(not(target_arch = "wasm32"))]
+            external: external.then(|| Programs::external(gl)).transpose()?,
+            planes: None,
+        })
     }
 
     pub fn draw(
@@ -72,6 +85,21 @@ impl CameraPass {
                 program.vec2(gl, "u_last", [used - 0.5 / stride, used - 1.0 / stride]);
                 program
             }
+            Video::Texture(texture) => {
+                let programs = match self.texture.take() {
+                    Some(programs) => programs,
+                    None => Programs::texture(gl)?,
+                };
+                let program = self.texture.insert(programs).pick(view);
+                program.use_on(gl);
+                // SAFETY: 부르는 쪽이 이 컨텍스트에서 만든 텍스처를 준다.
+                unsafe {
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                }
+                program
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Video::External(texture) => {
                 let programs = match self.external.take() {
                     Some(programs) => programs,
@@ -125,7 +153,11 @@ impl CameraPass {
     }
 
     pub fn delete(&self, gl: &glow::Context) {
-        for programs in self.memory.iter().chain(&self.external) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let external = &self.external;
+        #[cfg(target_arch = "wasm32")]
+        let external = &None;
+        for programs in self.memory.iter().chain(&self.texture).chain(external) {
             programs.plain.delete(gl);
             programs.toned.delete(gl);
         }
@@ -145,8 +177,18 @@ impl Programs {
         Ok(out)
     }
 
+    fn texture(gl: &glow::Context) -> Result<Self, GlesError> {
+        Self::whole(gl, TEXTURE)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn external(gl: &glow::Context) -> Result<Self, GlesError> {
-        let out = Self::new(gl, EXTERNAL)?;
+        Self::whole(gl, EXTERNAL)
+    }
+
+    /// 색이 다 된 텍스처 하나를 읽는 셰이더.
+    fn whole(gl: &glow::Context, head: &str) -> Result<Self, GlesError> {
+        let out = Self::new(gl, head)?;
         for program in [&out.plain, &out.toned] {
             program.sampler(gl, "u_frame", 0);
         }

@@ -1,6 +1,6 @@
 use core::fmt;
-use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, Cursor, Seek};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::sync::Arc;
 
@@ -37,11 +37,22 @@ pub struct Assets {
 }
 
 impl Assets {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(folder: &Path) -> Result<Self, AssetsError> {
-        let read = |image: ImageId| {
-            let file = image.file_name();
-            read_png(&folder.join(file)).map_err(|reason| AssetsError { file, reason })
-        };
+        Self::read(|image| {
+            let file = std::fs::File::open(folder.join(image.file_name())).map_err(|e| e.to_string())?;
+            read_png(std::io::BufReader::new(file))
+        })
+    }
+
+    /// 이미 메모리에 있는 PNG 파일들. `file`은 그림마다 한 번 부른다.
+    pub fn from_bytes<'a>(file: impl Fn(ImageId) -> &'a [u8]) -> Result<Self, AssetsError> {
+        Self::read(|image| read_png(Cursor::new(file(image))))
+    }
+
+    fn read(picture: impl Fn(ImageId) -> Result<Picture, String>) -> Result<Self, AssetsError> {
+        let read =
+            |image: ImageId| picture(image).map_err(|reason| AssetsError { file: image.file_name(), reason });
         Ok(Self { pictures: ImageId::ALL.into_iter().map(read).collect::<Result<_, _>>()? })
     }
 
@@ -50,9 +61,8 @@ impl Assets {
     }
 }
 
-fn read_png(path: &Path) -> Result<Picture, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let mut decoder = png::Decoder::new(BufReader::new(file));
+fn read_png(file: impl BufRead + Seek) -> Result<Picture, String> {
+    let mut decoder = png::Decoder::new(file);
     // 기존 UI 의 그림에는 색을 표로 적은 것이 있다.
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;

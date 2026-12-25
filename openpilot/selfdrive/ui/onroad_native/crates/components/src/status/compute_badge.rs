@@ -50,12 +50,20 @@ impl ComputeBadge {
     }
 }
 
+/// 좁은 화면에서 가운데로 남겨 두는 반폭
+const CENTER_HALF: f32 = 240.0;
+
 /// C3: 당근 바로 아래. 짧으면 당근 가운데에 맞추고 길면 오른쪽 끝에서 왼쪽으로 늘어난다. `busy`는 가운데 알림 카드의 반폭이다.
 fn draw_wide(ui: &Ui<'_>, badge: &Badge, busy: f32, p: &mut Painter<'_>) {
     let t = compute_badge::C3;
     let (dot_gap, max_width) = (compute_badge::c3::DOT_GAP, compute_badge::c3::MAX_WIDTH);
     let right = ui.width() - layout::c3::PAD_X;
     let lead = t.dot * 2.0 + dot_gap;
+    // 좁은 화면에서는 가운데 신호등과 앞차를 비켜 간다.
+    let max_width = match ui.is_tight() {
+        true => max_width.min(right - (ui.width() / 2.0 + CENTER_HALF)),
+        false => max_width,
+    };
     let (room, lines) = match busy > 0.0 {
         false => {
             let look = Look::text(t.size, badge.color).within(max_width - lead);

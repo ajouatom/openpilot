@@ -34,9 +34,8 @@ const MAX_TEXT: usize = 32 * 1024;
 const WRITE_LIMIT: Duration = Duration::from_millis(750);
 const PERIOD: Duration = Duration::from_millis(50);
 pub(super) const HEARTBEAT: Duration = Duration::from_secs(15);
-const TOPICS: [(&str, StateTopic); 14] = [
+const TOPICS: [(&str, StateTopic); 10] = [
     ("carState", StateTopic::CarState),
-    ("controlsState", StateTopic::ControlsState),
     ("deviceState", StateTopic::DeviceState),
     ("obdData", StateTopic::ObdData),
     ("roadCameraState", StateTopic::RoadCameraState),
@@ -44,10 +43,7 @@ const TOPICS: [(&str, StateTopic); 14] = [
     ("uiDebug", StateTopic::UiDebug),
     ("selfdriveState", StateTopic::SelfdriveState),
     ("carrotMan", StateTopic::CarrotMan),
-    ("modelV2", StateTopic::ModelV2),
     ("radarState", StateTopic::RadarState),
-    ("carControl", StateTopic::CarControl),
-    ("longitudinalPlan", StateTopic::LongitudinalPlan),
     ("accelerometer", StateTopic::Accelerometer),
 ];
 

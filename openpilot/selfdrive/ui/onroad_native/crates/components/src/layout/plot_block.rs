@@ -9,7 +9,7 @@ use crate::tokens::layout::c3::PAD_X;
 use crate::{PlotWords, Ui, road};
 
 /// 날짜와 분기 배지 사이의 왼쪽. 가운데 차로와 앞차를 비켜 간다.
-const C3: Rect = Rect::new(PAD_X, 250.0, 636.0, 298.0);
+pub(super) const C3: Rect = Rect::new(PAD_X, 250.0, 636.0, 298.0);
 /// 앞차 거리의 오른쪽. 회전 안내가 없으면 비어 있다.
 const C4: Rect = Rect::new(292.0, 141.0, 174.0, 90.0);
 /// 회전 안내가 있으면 그 위. 앞차 거리보다 높고 화살표와 DM 의 왼쪽이다

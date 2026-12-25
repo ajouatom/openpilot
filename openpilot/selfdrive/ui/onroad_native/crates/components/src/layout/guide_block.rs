@@ -5,10 +5,11 @@ use core::fmt::Write;
 
 use arrayvec::ArrayVec;
 use model::TurnGuide;
-use scene::{Point, Rgba};
+use scene::{Point, Rect, Rgba};
 
-use super::{LaneDock, Row, row};
+use super::{LaneDock, Row, SpeedBlock, row};
 use crate::Ui;
+use crate::screen::road::farthest_shift;
 use crate::state::SpeedLimit;
 use crate::tokens::font::weight;
 use crate::tokens::{layout, speed_limit, turn_guide};
@@ -34,6 +35,8 @@ pub struct TurnBlock {
     /// ATC 가 취소되었을 때만 주의색
     pub eta_color: Rgba,
     pub turn: i32,
+    /// 화살표와 거리의 크기. 좁아서 속도에 닿을 때만 1 보다 작다
+    pub scale: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,25 +67,42 @@ pub fn atc_status(guide: &TurnGuide) -> (&'static str, Rgba) {
 }
 
 impl GuideBlock {
-    pub(super) fn new(ui: &Ui<'_>, dock: &LaneDock) -> Self {
+    pub(super) fn new(ui: &Ui<'_>, dock: &LaneDock, speed: &SpeedBlock) -> Self {
         let sign = speed_limit::C3;
-        let base_y = ui.height() - layout::c3::BOTTOM;
+        let base_y = ui.foot() - layout::c3::BOTTOM;
         let x = ui.width() - layout::c3::PAD_X - sign.radius;
         let right = x - sign.radius - turn_guide::c3::GAP;
         let navigation = &ui.now.navigation;
         Self {
-            turn: navigation.turn.as_ref().map(|guide| TurnBlock::new(ui, guide, dock, right)),
+            turn: navigation.turn.as_ref().map(|guide| TurnBlock::new(ui, guide, dock, speed, right)),
             limit: SpeedLimit::of(&navigation.speed_limits),
             sign: Point::new(x, base_y - speed_limit::c3::LIFT),
             base_y,
         }
     }
+
+    /// 회전 안내가 쓰는 자리.
+    pub fn turn_area(&self, ui: &Ui<'_>) -> Option<Rect> {
+        let turn = self.turn.as_ref()?;
+        let road = ui.text_width(&turn.road, turn_guide::c3::ROAD_SIZE, weight::TEXT).min(turn.max_width);
+        let glyph = if turn.turn > 0 { turn_guide::c3::GLYPH_GAP * turn.scale } else { 0.0 };
+        let width = (turn.distance_w + glyph).max(road).max(turn.eta.w);
+        Some(Rect::new(turn.right - width - 24.0, self.base_y - 276.0, width + 24.0, 460.0))
+    }
 }
 
+/// 좁은 화면에서 속도 묶음과 회전 안내 사이
+const APART: f32 = 28.0;
+
 impl TurnBlock {
-    fn new(ui: &Ui<'_>, guide: &TurnGuide, dock: &LaneDock, right: f32) -> Self {
+    fn new(ui: &Ui<'_>, guide: &TurnGuide, dock: &LaneDock, speed: &SpeedBlock, right: f32) -> Self {
         let t = turn_guide::C3;
+        let room = right - speed.reserved(ui).right() - APART;
+        // 차로 안내를 함께 둘 수 있으면 길 이름을 줄인다.
+        let beside = right - (ui.width() / 2.0 + dock.width / 2.0 + farthest_shift(ui) + 40.0);
         let max_width = match dock.count {
+            1.. if ui.is_tight() && beside >= 320.0 => beside.min(480.0),
+            _ if ui.is_tight() => t.max_width.min(room),
             0 => t.max_width,
             _ => (right - (ui.width() / 2.0 + dock.width / 2.0 + 28.0)).clamp(320.0, 480.0),
         };
@@ -94,17 +114,24 @@ impl TurnBlock {
                 width("000m").max(width(text))
             }
         };
+        let needed = distance_w + if guide.turn > 0 { turn_guide::c3::GLYPH_GAP } else { 0.0 };
+        let scale = if ui.is_tight() && needed > room { room / needed } else { 1.0 };
         let (status, eta_color) = atc_status(guide);
         let road = if guide.main_text.is_empty() { &guide.road_name } else { &guide.main_text };
         Self {
             right,
             max_width,
             distance,
-            distance_w,
+            distance_w: distance_w * scale,
             road: row([road.as_str()]),
-            eta: Eta::new(ui, guide, status, max_width),
+            // 좁은 화면에서는 바닥 줄을 차로 안내에 내준다.
+            eta: match ui.is_tight() && dock.count > 0 {
+                true => Eta::default(),
+                false => Eta::new(ui, guide, status, max_width),
+            },
             eta_color,
             turn: guide.turn.max(0),
+            scale,
         }
     }
 }
@@ -180,12 +207,16 @@ mod tests {
         now
     }
 
+    fn guide_of(ui: &Ui<'_>) -> GuideBlock {
+        GuideBlock::new(ui, &LaneDock::new(ui), &SpeedBlock::new(ui, &mut Default::default(), false))
+    }
+
     #[test]
     fn arrival_wraps_past_midnight() {
         let (now, fonts) = (snapshot(), fonts());
         let ui = ui(&now, Device::C3, 0.0, &fonts);
-        let block = GuideBlock::new(&ui, &LaneDock::new(&ui));
-        let eta = block.turn.unwrap().eta;
+        let eta_of = |ui: &Ui<'_>| guide_of(ui).turn.unwrap().eta;
+        let eta = eta_of(&ui);
         assert!(eta.text.starts_with("25분"), "{}", eta.text);
         assert!(eta.text.ends_with("ATC 준비"));
         assert_eq!(arrival(&ui, 1500.0).as_str(), "0:15");
@@ -197,7 +228,7 @@ mod tests {
         let mut width = |distance| {
             now.navigation.turn.as_mut().unwrap().turn_distance = distance;
             let ui = ui(&now, Device::C3, 0.0, &fonts);
-            GuideBlock::new(&ui, &LaneDock::new(&ui)).turn.unwrap().distance_w
+            guide_of(&ui).turn.unwrap().distance_w
         };
         assert_eq!(width(120.0), width(9.0));
     }

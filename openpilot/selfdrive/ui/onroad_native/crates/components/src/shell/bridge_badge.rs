@@ -42,7 +42,7 @@ fn resolve(link: BridgeLink) -> (&'static str, Rgba) {
 /// `road`는 도로 화면이 놓인 자리다. C3 에서 사이드바가 열리면 그만큼 오른쪽으로 좁아진다.
 /// `cards`는 도로 화면에서 알림 카드가 덮은 자리다. 겹치면 자리를 내준다.
 pub fn draw(ui: &Ui<'_>, road: Rect, mut cards: impl Iterator<Item = Rect>, p: &mut Painter<'_>) {
-    let Some(link) = ui.now.shell.bridge else { return };
+    let Some(link) = ui.now.shell.bridge.filter(|_| !ui.is_tight()) else { return };
     let (text, color) = resolve(link);
     let size = if ui.is_c3() { SIZE_C3 } else { SIZE_C4 };
     let width = size * WIDTH;

@@ -1,7 +1,7 @@
 //! GPS·NAVI·ROUTE·APN. 네 항목은 늘 같은 자리에 있고 켜진 것만 밝다. 꺼진 것은 어둡게 남는다.
 
 use model::{ActiveCarrot, UiSnapshot};
-use scene::{Painter, Point};
+use scene::{Painter, Point, Rect};
 
 use crate::layout::Layout;
 use crate::tokens::font::weight;
@@ -57,16 +57,29 @@ impl LinkStatus {
     fn draw_wide(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
         let t = link_status::C3;
         let links = resolve(ui.now);
-        let widths = links.map(|link| {
-            link.forms.iter().map(|form| ui.text_width(form, t.size, weight::TEXT)).fold(0.0, f32::max)
-        });
-        let total = widths.iter().sum::<f32>() + t.gap * (COUNT - 1) as f32;
+        let widths = widths(ui, &links);
+        let total = total(&widths);
         let mut x = (ui.width() - total) / 2.0;
         for ((link, width), phase) in links.iter().zip(widths).zip(&mut self.links) {
             draw_link(ui, link.text, x + width / 2.0, width, phase.follow(ui, link.is_on), p);
             x += width + t.gap;
         }
     }
+}
+
+fn widths(ui: &Ui<'_>, links: &[Link; COUNT]) -> [f32; COUNT] {
+    let width = |form: &&str| ui.text_width(form, link_status::C3.size, weight::TEXT);
+    links.map(|link| link.forms.iter().map(width).fold(0.0, f32::max))
+}
+
+fn total(widths: &[f32; COUNT]) -> f32 {
+    widths.iter().sum::<f32>() + link_status::C3.gap * (COUNT - 1) as f32
+}
+
+/// C3 에서 네 항목이 쓰는 자리.
+pub(crate) fn wide_area(ui: &Ui<'_>) -> Rect {
+    let (t, width) = (link_status::C3, total(&widths(ui, &resolve(ui.now))));
+    Rect::new((ui.width() - width) / 2.0, t.y - t.size * 0.75, width, t.size)
 }
 
 fn draw_link(ui: &Ui<'_>, text: &str, center: f32, width: f32, shown: Shown, p: &mut Painter<'_>) {
