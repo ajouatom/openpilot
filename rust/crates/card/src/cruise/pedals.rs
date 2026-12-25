@@ -414,36 +414,8 @@ impl CruiseCarrot {
                         }
                     }
                 }
-            } else if self.s._paddle_decel_active {
-                // joongyu01: every paddle stop (any PaddleMode, the Bluetooth
-                // paddleDecel, SET- while ready) is handed to the
-                // traffic-light stop (xState 3 slowing, 5 stopped) or to a
-                // (nearly) stopped lead and keeps the driver's set speed; a
-                // moving lead must not cancel the driver's stop request.
-                if matches!(self.s.x_state, 3 | 5) || (self.s.d_rel > 0. && v + self.s.v_rel < 1.) {
-                    self.s._paddle_decel_active = false;
-                    if v > 0.5 {
-                        // Still rolling: hold the current speed into the
-                        // stop; the set speed returns once stopped.
-                        self.s._paddle_resume_kph = speed.value;
-                        self.s._paddle_resume_cnt = 0;
-                        speed = ego;
-                    }
-                }
-            } else if self.s._paddle_resume_kph > 0. {
-                // Give the set speed back once stopped, or when the light has
-                // not asked for a stop for 1 s (green before we stopped).
-                self.s._paddle_resume_cnt = if matches!(self.s.x_state, 3 | 5) {
-                    0
-                } else {
-                    self.s._paddle_resume_cnt + 1
-                };
-                if v < 0.1 || self.s._paddle_resume_cnt > 100 {
-                    if self.s._paddle_resume_kph > speed.value {
-                        speed = Number::int(self.s._paddle_resume_kph);
-                    }
-                    self.s._paddle_resume_kph = 0.;
-                }
+            } else {
+                speed = self.hand_off_paddle_stop(speed, v);
             }
         }
         if self.s._gas_pressed_count > self.s._gas_tok_timer {

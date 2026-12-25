@@ -83,6 +83,41 @@ impl CruiseCarrot {
         speed
     }
 
+    /// joongyu01: every paddle stop (any PaddleMode, the Bluetooth paddleDecel,
+    /// SET- while ready) is handed to the traffic-light stop (xState 3 slowing,
+    /// 5 stopped) or to a (nearly) stopped lead and keeps the driver's set
+    /// speed; a moving lead must not cancel the driver's stop request.
+    pub(super) fn hand_off_paddle_stop(&mut self, mut speed: Number, v: f64) -> Number {
+        let light = matches!(self.s.x_state, 3 | 5);
+        if self.s._paddle_decel_active {
+            if light || (self.s.d_rel > 0. && v + self.s.v_rel < 1.) {
+                self.s._paddle_decel_active = false;
+                if v > 0.5 {
+                    // Still rolling: hold the current speed into the stop; the
+                    // set speed returns once stopped.
+                    self.s._paddle_resume_kph = speed.value;
+                    self.s._paddle_resume_cnt = 0;
+                    speed = Number::int(self.s.v_ego_kph_set);
+                }
+            }
+        } else if self.s._paddle_resume_kph > 0. {
+            // Give the set speed back once stopped, or when the light has not
+            // asked for a stop for 1 s (green before we stopped).
+            self.s._paddle_resume_cnt = if light {
+                0
+            } else {
+                self.s._paddle_resume_cnt + 1
+            };
+            if v < 0.1 || self.s._paddle_resume_cnt > 100 {
+                if self.s._paddle_resume_kph > speed.value {
+                    speed = Number::int(self.s._paddle_resume_kph);
+                }
+                self.s._paddle_resume_kph = 0.;
+            }
+        }
+        speed
+    }
+
     /// End of `update_v_cruise`: the set speed in use while engaged, for a
     /// later RES+ engage. A paddle stop holds a lower hand-off speed; its
     /// set speed is the one to come back to.
