@@ -84,7 +84,8 @@ private:
 int main() {
   constexpr std::array names{"carState", "controlsState", "deviceState", "roadCameraState",
                              "liveCalibration", "uiDebug", "selfdriveState", "carrotMan",
-                             "modelV2", "radarState", "carControl", "longitudinalPlan"};
+                             "modelV2", "radarState", "carControl", "longitudinalPlan",
+                             "accelerometer"};
   std::array<msgq_queue_t, names.size()> queues{};
   for (auto name : names) {
     if (!cw::fresh_endpoint(name)) return 1;
@@ -254,8 +255,16 @@ int main() {
         auto control = event.initCarControl();
         control.setLatActive(!stopped);
         control.setLongActive(!stopped);
-      } else {
+      } else if (i == 11) {
         event.initLongitudinalPlan().setCruiseTarget(stopped ? 0.0f : 80.0f);
+      } else {
+        // The axes of the chip. The device leans a little forward.
+        auto sensor = event.initAccelerometer();
+        sensor.setTimestamp(stamp);
+        auto force = sensor.initAcceleration().initV(3);
+        force.set(0, 9.75f);
+        force.set(1, 0.0f);
+        force.set(2, stopped ? 0.0f : 0.5f);
       }
       auto bytes = message.toBytes();
       msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};

@@ -3999,7 +3999,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, jobs. Omit for all.",
+            "description": "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, accelerometer, jobs. Omit for all.",
             "required": false,
             "schema": {
               "type": "string"
@@ -10712,6 +10712,10 @@
                 "type": "boolean",
                 "description": "True only for LiveCalibrationData.Status.calibrated."
               },
+              "outOfRange": {
+                "type": "boolean",
+                "description": "True for a finished calibration beyond the model's limits. Omitted otherwise."
+              },
               "rpyCalib": {
                 "type": "array",
                 "items": {
@@ -10953,6 +10957,31 @@
                 "format": "int32",
                 "description": "1 red, 2 green, 0 none.",
                 "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "How the device leans. Averaged over about 100 ms.",
+            "required": [
+              "acceleration",
+              "shake"
+            ],
+            "properties": {
+              "acceleration": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "description": "Specific force forward, right and down of the device, in m/s².",
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "shake": {
+                "type": "number",
+                "format": "float",
+                "description": "Largest change of one axis within the average."
               }
             }
           }
@@ -12253,7 +12282,8 @@
           "modelV2",
           "radarState",
           "carControl",
-          "longitudinalPlan"
+          "longitudinalPlan",
+          "accelerometer"
         ]
       },
       "SteeringSummary": {

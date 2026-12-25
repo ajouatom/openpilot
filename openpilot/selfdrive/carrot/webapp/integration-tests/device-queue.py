@@ -12,7 +12,7 @@ import time
 collector, publisher, work = sys.argv[1:]
 services = ['carState', 'controlsState', 'deviceState', 'roadCameraState',
             'liveCalibration', 'uiDebug', 'selfdriveState', 'carrotMan',
-            'modelV2', 'radarState', 'carControl', 'longitudinalPlan']
+            'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'accelerometer']
 assert os.getpid() == 1 and not os.path.exists('/TICI')
 
 
@@ -105,7 +105,7 @@ with open(crowded, 'r+b') as file:
 header[:8] = struct.pack('<Q', READERS - 2)
 child = start('--reattach', '--manager-state', '--device-queue')
 assert child.stdout.readline() == 'ready\n'
-until(lambda: slots() == [1, 1, 1, 1, 1, READERS - 2, 1, 0, 1, 1, 1, 1], 'unexpected readers')
+until(lambda: slots() == [1, 1, 1, 1, 1, READERS - 2, 1, 0, 1, 1, 1, 1, 1], 'unexpected readers')
 heartbeat = queue('managerState')
 for name in [missing, heartbeat]:
   assert not os.path.exists(name), 'a reader must never create a queue'

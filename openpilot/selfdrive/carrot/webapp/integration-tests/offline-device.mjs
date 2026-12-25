@@ -128,8 +128,8 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
   const sockets = join(work, 'carrot_web_live');
   const slots = async expected => assert.equal(await reply('slots'), expected);
   const joined = async () => await reply('slots') === all && await reply('manager') === '1';
-  const all = '1 1 1 1 1 1 1 1 1 1 1 1';
-  const none = '0 0 0 0 0 0 0 0 0 0 0 0';
+  const all = '1 1 1 1 1 1 1 1 1 1 1 1 1';
+  const none = '0 0 0 0 0 0 0 0 0 0 0 0 0';
   const args = pid => readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0').slice(1, -1);
   const collectors = pid => Object.fromEntries(children(pid).filter(child => exe(child).endsWith('/carrot-collector'))
     .map(child => [args(child)[0], Number(child)]));

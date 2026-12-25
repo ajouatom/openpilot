@@ -187,7 +187,7 @@ impl Telemetry {
                     | StateTopic::RadarState
                     | StateTopic::LongitudinalPlan => 500,
                     StateTopic::LiveCalibration => 2500,
-                    StateTopic::UiDebug | StateTopic::CarrotMan => 1000,
+                    StateTopic::UiDebug | StateTopic::CarrotMan | StateTopic::Accelerometer => 1000,
                     StateTopic::DeviceState | StateTopic::ObdData | StateTopic::SelfdriveState => {
                         5000
                     }

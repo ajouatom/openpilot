@@ -7,7 +7,8 @@ import { jobKinds, jobStatuses } from '../src/schema.ts';
 const hello = {
   kind: 'hello', protocol_version: protocolVersion, stream_epoch: 'A', server_build_id: 'test',
   supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
-    'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'jobs', 'future'],
+    'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan',
+    'accelerometer', 'jobs', 'future'],
 };
 const car = {
   topic: 'carState', valid: true, stale: false, payload: { vEgo: 12.5 },
@@ -62,7 +63,8 @@ test('road, radar and cluster samples are complete or refused, and an older host
   const vehicle = { payload: { vEgo: 12.5, cluster } };
   const plan = { topic: 'longitudinalPlan', payload: { drivingMode: 3, trafficLight: 1, cruiseTargetKph: 90 } };
   const control = { topic: 'carControl', payload: { latActive: true, longActive: false } };
-  for (const sample of [model, radar, vehicle, plan, control]) {
+  const lean = { topic: 'accelerometer', payload: { acceleration: [-0.5, 0, -9.75], shake: 0.1 } };
+  for (const sample of [model, radar, vehicle, plan, control, lean]) {
     const topic = sample.topic ?? 'carState';
     const result = read(sample);
     assert.deepEqual(result.states[topic].payload, sample.payload);
@@ -73,7 +75,7 @@ test('road, radar and cluster samples are complete or refused, and an older host
     [model, { laneLines: Array(5).fill(line), laneLineProbs: Array(5).fill(1) }], [model, { lead: { prob: 1 } }],
     [radar, { leadOne: { ...track, dRel: NaN } }], [radar, { tracks: Array(25).fill(track) }], [radar, { leadTwo: undefined }],
     [vehicle, { cluster: { ...cluster, tiresPsi: [1] } }], [vehicle, { cluster: { ...cluster, brakeLights: null } }],
-    [plan, { trafficLight: 3 }], [control, { longActive: null }],
+    [plan, { trafficLight: 3 }], [lean, { acceleration: [0, 1] }], [lean, { shake: null }], [control, { longActive: null }],
   ]) assert.equal(read({ ...sample, payload: { ...sample.payload, ...bad } }), null);
   assert.equal(read({}).states.carState.payload.cluster, undefined);
 });

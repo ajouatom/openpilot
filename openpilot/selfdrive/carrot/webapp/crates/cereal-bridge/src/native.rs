@@ -99,6 +99,7 @@ impl Service {
             Self::RadarState => c"radarState",
             Self::CarControl => c"carControl",
             Self::LongitudinalPlan => c"longitudinalPlan",
+            Self::Accelerometer => c"accelerometer",
         }
     }
 }

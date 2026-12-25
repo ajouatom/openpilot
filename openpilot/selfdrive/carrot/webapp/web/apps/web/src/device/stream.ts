@@ -6,7 +6,7 @@ type Subscription = { build: string; topics: StreamTopic[] };
 
 /** One owner for the tab. Only a new build or a change of topics needs a new socket. */
 export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean,
-  driving: () => boolean, soundEnabled: () => boolean): DeviceStream {
+  driving: () => boolean, soundEnabled: () => boolean, mounting: () => boolean): DeviceStream {
   const subscription = createMemo<Subscription | undefined>(previous => {
     const caps = features();
     if (!caps || !supportsFeature(caps, 'stream') || typeof WebSocket === 'undefined') return;
@@ -19,6 +19,8 @@ export function createDeviceStream(features: () => Capabilities | undefined, sys
         // Road overlay and cluster readings drawn over the front video.
         'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'selfdriveState', 'carrotMan', 'deviceState');
     }
+    // The lean of the device, what it learned while driving, and what decides its limits.
+    if (mounting()) topics.push('accelerometer', 'liveCalibration', 'carState', 'roadCameraState', 'deviceState');
     // Recorder state belongs to the shell. Audio is opt-in, including outside Drive.
     if (supportsFeature(caps, 'request_recording')) topics.push('uiDebug');
     if (supportsFeature(caps, 'read_sound_config') && supportsFeature(caps, 'read_sound_asset') && soundEnabled()) {

@@ -12,8 +12,9 @@ impl Telemetry {
         socket: UnixDatagram,
     ) -> (Self, impl Future<Output = std::io::Result<()>>) {
         use StateTopic::{
-            CarControl, CarState, CarrotMan, ControlsState, DeviceState, LiveCalibration,
-            LongitudinalPlan, ModelV2, RadarState, RoadCameraState, SelfdriveState, UiDebug,
+            Accelerometer, CarControl, CarState, CarrotMan, ControlsState, DeviceState,
+            LiveCalibration, LongitudinalPlan, ModelV2, RadarState, RoadCameraState,
+            SelfdriveState, UiDebug,
         };
         let stream = Self {
             boot_ns: Some(|| {
@@ -33,6 +34,7 @@ impl Telemetry {
                 RadarState,
                 CarControl,
                 LongitudinalPlan,
+                Accelerometer,
             ])
         };
         (stream.clone(), stream.receive(socket))
@@ -143,10 +145,19 @@ impl Telemetry {
             },
             Value::LiveCalibration {
                 calibrated,
+                out_of_range,
                 rpy_calib,
             } => Reading::LiveCalibration {
                 calibrated,
+                out_of_range,
                 rpy_calib,
+            },
+            Value::Accelerometer {
+                acceleration,
+                shake,
+            } => Reading::Accelerometer {
+                acceleration,
+                shake,
             },
             Value::Device {
                 memory_usage_percent,
@@ -271,6 +282,7 @@ mod tests {
             true,
             Value::LiveCalibration {
                 calibrated: true,
+                out_of_range: false,
                 rpy_calib: [0.; 3],
             }
         )));
@@ -291,6 +303,7 @@ mod tests {
             delayed[1].payload,
             Some(Reading::LiveCalibration {
                 calibrated: true,
+                out_of_range: false,
                 rpy_calib: [0.; 3],
             })
         );

@@ -34,7 +34,7 @@ const MAX_TEXT: usize = 32 * 1024;
 const WRITE_LIMIT: Duration = Duration::from_millis(750);
 const PERIOD: Duration = Duration::from_millis(50);
 pub(super) const HEARTBEAT: Duration = Duration::from_secs(15);
-const TOPICS: [(&str, StateTopic); 13] = [
+const TOPICS: [(&str, StateTopic); 14] = [
     ("carState", StateTopic::CarState),
     ("controlsState", StateTopic::ControlsState),
     ("deviceState", StateTopic::DeviceState),
@@ -48,6 +48,7 @@ const TOPICS: [(&str, StateTopic); 13] = [
     ("radarState", StateTopic::RadarState),
     ("carControl", StateTopic::CarControl),
     ("longitudinalPlan", StateTopic::LongitudinalPlan),
+    ("accelerometer", StateTopic::Accelerometer),
 ];
 
 #[derive(Clone)]
@@ -108,7 +109,7 @@ impl Subscription {
 /// Subscribe once per connection. The hello lists available sources. A snapshot
 /// follows hello or gap. The browser reopens the socket to change topics.
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = STREAM,
-    params(("topics" = Option<String>, Query, description = "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, jobs. Omit for all.")),
+    params(("topics" = Option<String>, Query, description = "Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, accelerometer, jobs. Omit for all.")),
     responses(
         (status = 101, description = "WebSocket upgraded. Server sends JSON StreamFrame messages."),
         (status = "default", description = "Upgrade refused", body = ApiError, content_type = "application/problem+json")

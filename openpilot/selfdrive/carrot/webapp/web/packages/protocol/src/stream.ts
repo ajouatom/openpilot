@@ -6,7 +6,8 @@ import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.
 export type StreamTopic = StateTopic | 'jobs';
 const allTopics: readonly StreamTopic[] = [
   'carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
-  'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'jobs',
+  'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan',
+  'accelerometer', 'jobs',
 ];
 const maxBytes = 32 * 1024;
 const silenceMs = 45_000; // Three missed 15 s heartbeats.
@@ -95,7 +96,8 @@ function reading(topic: string, p: unknown, sourceNs: string): boolean {
         && (p.sensor == null || typeof p.sensor === 'string');
     case 'liveCalibration':
       return typeof p.calibrated === 'boolean' && Array.isArray(p.rpyCalib) && p.rpyCalib.length === 3
-        && p.rpyCalib.every(angle);
+        && p.rpyCalib.every(angle) && (p.outOfRange === undefined || typeof p.outOfRange === 'boolean');
+    case 'accelerometer': return finites(p.acceleration, 3) && finite(p.shake);
     case 'deviceState':
       return sensor(p.memoryUsagePercent) && sensor(p.freeSpacePercent) && Array.isArray(p.cpuTempC)
         && p.cpuTempC.every(sensor) && typeof p.deviceType === 'string' && typeof p.started === 'boolean';

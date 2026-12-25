@@ -24,6 +24,8 @@ use std::{
 
 // Keep quiet sources fresh without forwarding every draw and control cycle.
 const REFRESH: Duration = Duration::from_millis(250);
+// The sensor runs at 104 Hz. A page that shows its tilt needs a tenth of that.
+const TILT: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct MainPrompt {
@@ -82,12 +84,56 @@ impl MainPrompt {
     }
 }
 
+/// Merges sensor samples that wait for the next datagram into their mean.
+#[derive(Default)]
+struct Merged {
+    count: f32,
+    low: [f32; 3],
+    high: [f32; 3],
+}
+
+impl Merged {
+    fn add(&mut self, waiting: Option<&Capture>, next: &mut Capture) {
+        let valid = next.sample.valid;
+        let Value::Accelerometer {
+            acceleration,
+            shake,
+        } = &mut next.sample.value
+        else {
+            return;
+        };
+        let mean = match waiting.map(|capture| &capture.sample) {
+            Some(sample) if sample.valid && valid => match &sample.value {
+                Value::Accelerometer { acceleration, .. } => *acceleration,
+                _ => return,
+            },
+            _ => {
+                *self = Self {
+                    count: 1.,
+                    low: *acceleration,
+                    high: *acceleration,
+                };
+                return;
+            }
+        };
+        self.count += 1.;
+        for axis in 0..3 {
+            let value = acceleration[axis];
+            self.low[axis] = self.low[axis].min(value);
+            self.high[axis] = self.high[axis].max(value);
+            *shake = shake.max(self.high[axis] - self.low[axis]);
+            acceleration[axis] = mean[axis] + (value - mean[axis]) / self.count;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Latest {
     source_ns: u64,
     pending: Option<Capture>,
     last_sent: Option<(Instant, bool, Value)>,
     refresh: Option<Duration>,
+    merged: Merged,
 }
 
 impl Latest {
@@ -98,6 +144,7 @@ impl Latest {
         }
         self.source_ns = stamp;
         prompt.observe(&mut next);
+        self.merged.add(self.pending.as_ref(), &mut next);
         self.pending = Some(next);
     }
 
@@ -110,6 +157,12 @@ impl Latest {
             && sent.elapsed() < self.refresh.unwrap_or(REFRESH)
             && *valid == sample.valid
             && (!sample.valid || *value == sample.value)
+        {
+            return Ok(());
+        }
+        if let (Some((sent, true, _)), true, Value::Accelerometer { .. }) =
+            (&self.last_sent, sample.valid, &sample.value)
+            && sent.elapsed() < TILT
         {
             return Ok(());
         }
@@ -126,6 +179,7 @@ impl Latest {
                         | Value::SelfdriveState { .. }
                         | Value::CarrotMan { .. }
                         | Value::Plan { .. }
+                        | Value::Accelerometer { .. }
                 ) {
                     self.last_sent = Some((Instant::now(), sample.valid, sample.value.clone()));
                 }
@@ -351,6 +405,7 @@ fn main() -> io::Result<()> {
         Service::RadarState,
         Service::CarControl,
         Service::LongitudinalPlan,
+        Service::Accelerometer,
     ]
     .map(|service| Source {
         service,
@@ -573,4 +628,63 @@ fn a_full_socket_keeps_the_final_invalidation() {
     let len = rx.recv(&mut bytes).unwrap();
     let last: Capture = serde_json::from_slice(&bytes[..len]).unwrap();
     assert!(!last.sample.valid && last.received_ns == 4 && latest.pending.is_none());
+}
+
+#[test]
+fn sensor_samples_merge_into_a_mean_and_its_shake_until_the_next_datagram() {
+    let (tx, rx) = UnixDatagram::pair().unwrap();
+    rx.set_nonblocking(true).unwrap();
+    let mut latest = Latest::default();
+    let mut prompt = MainPrompt::default();
+    let offer = |latest: &mut Latest, prompt: &mut MainPrompt, time, forward, valid| {
+        latest.offer(
+            Capture {
+                received_ns: time,
+                sample: cereal_bridge::Sample {
+                    log_mono_time: time,
+                    valid,
+                    value: Value::Accelerometer {
+                        acceleration: [forward, 0., -9.75],
+                        shake: 0.,
+                    },
+                },
+            },
+            prompt,
+        );
+        latest.flush(&tx).unwrap();
+    };
+    let read = || {
+        let mut bytes = [0; MAX_CAPTURE_BYTES];
+        let count = rx.recv(&mut bytes).ok()?;
+        let capture: Capture = serde_json::from_slice(&bytes[..count]).unwrap();
+        let Value::Accelerometer {
+            acceleration,
+            shake,
+        } = capture.sample.value
+        else {
+            panic!()
+        };
+        Some((
+            capture.received_ns,
+            capture.sample.valid,
+            acceleration[0],
+            shake,
+        ))
+    };
+    // The first sample is shown at once. The rest wait and arrive as one.
+    offer(&mut latest, &mut prompt, 1, 4., true);
+    assert_eq!(read(), Some((1, true, 4., 0.)));
+    for (time, forward) in [(2, 1.), (3, 2.), (4, 3.)] {
+        offer(&mut latest, &mut prompt, time, forward, true);
+        assert_eq!(read(), None);
+    }
+    latest.last_sent.as_mut().unwrap().0 -= TILT;
+    latest.flush(&tx).unwrap();
+    assert_eq!(read(), Some((4, true, 2., 2.)));
+    // A failure is not averaged away, and nothing before it is kept.
+    offer(&mut latest, &mut prompt, 5, 1., true);
+    offer(&mut latest, &mut prompt, 6, 9., false);
+    assert_eq!(read(), Some((6, false, 9., 0.)));
+    offer(&mut latest, &mut prompt, 7, 5., true);
+    assert_eq!(read(), Some((7, true, 5., 0.)));
 }

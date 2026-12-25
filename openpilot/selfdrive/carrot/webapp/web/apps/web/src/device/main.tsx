@@ -6,6 +6,7 @@ import { ConnectionStatus, createPreferences, createVehicleSource, defaultLocale
 import { PlaybackPreferences, UploadPreference } from './preferences';
 import { NavigationDisplay } from './preferences/NavigationDisplay';
 import { DiagnosticsView, syncClockOnce } from './diagnostics';
+import { MountView } from './mount';
 import { ObdView } from './obd';
 import { BluetoothView } from './bluetooth';
 import { AssistantView } from './assistant';
@@ -128,6 +129,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const models = () => route().path === modelsPath;
   const backup = () => route().path === '/system/backup';
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
+  const mount = () => route().path === '/system/diagnostics/mount';
   const obd = () => route().path === '/system/diagnostics/obd';
   const bluetooth = () => route().path === '/system/diagnostics/bluetooth';
   const assistant = () => route().path === '/system/diagnostics/assistant';
@@ -174,7 +176,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const vehicles = createVehicleSource(createMemo(() => system() || towardSystem() ? settings.capabilities() : undefined));
   const updates = createUpdateSource(settings.capabilities);
   const soundEnabled = () => Boolean(preferences.data()?.web_sound_enabled);
-  const stream = createDeviceStream(settings.capabilities, () => system() || diagnostics(), driving, soundEnabled);
+  const stream = createDeviceStream(settings.capabilities, () => system() || diagnostics(), driving, soundEnabled, mount);
   const recording = createRecording(settings.capabilities, stream);
   const sound = createPlayback({
     stream, enabled: soundEnabled,
@@ -349,7 +351,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         <Show when={terminal() && settings.capabilities()}>{features =>
           <TerminalView locale={locale()} features={features()} owner={owner} />
         }</Show>
-        <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : terminal() ? 'cw-page terminal-unavailable' : 'cw-page'}>
+        <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : terminal() ? 'cw-page terminal-unavailable' : mount() ? 'cw-page mount-shell' : 'cw-page'}>
           <Show when={settingsStart()}>
             <SettingsStart failed={settings.status() === 'settingsFailed'} locale={locale()} loading={t('settingsLoading')} error={t('settingsFailed')} retry={settings.reload} />
           </Show>
@@ -379,7 +381,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               link={new URLSearchParams(route().href.split('?')[1]).get('panel')} takeLink={() => nav.navigate('/drive', true)} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={terminal() || driving() || !!dashcam() || destination() || obd() || bluetooth() || diagnostics() || (needsSettings() && !!settings.snapshot()) || settingsStart() || loading()
+            hideConnected={terminal() || driving() || !!dashcam() || destination() || mount() || obd() || bluetooth() || diagnostics() || (needsSettings() && !!settings.snapshot()) || settingsStart() || loading()
               || assistant() || models() || power() || backup() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()}
               hideChecking={starting()} onChecked={() => setChecked(true)} />
@@ -388,6 +390,9 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           </Show>
           <Show when={destination()}>
             <DestinationView locale={locale()} features={settings.capabilities()} />
+          </Show>
+          <Show when={mount() && settings.capabilities()}>
+            <MountView locale={locale()} stream={stream} onStatus={setHeaderStatus} />
           </Show>
           <Show when={obd() && settings.capabilities()}>{features =>
             <ObdView locale={locale()} features={features()} />

@@ -75,7 +75,7 @@ try {
   const original = notificationPolicy(http.child.pid);
   const { read: send } = launch(publisher, [], queueEnv);
   assert.equal(await send(), 'ready');
-  const [taken, empty] = ['1', '0'].map(count => Array(12).fill(count).join(' '));
+  const [taken, empty] = ['1', '0'].map(count => Array(13).fill(count).join(' '));
   let detach = await attach();
   assert.equal(await send('slots'), taken);
 
@@ -97,7 +97,7 @@ try {
   await field('state', t.unavailable);
   // Observe all topics from a second client without changing the app's own subscription.
   const nativeTopics = ['carState', 'controlsState', 'deviceState', 'roadCameraState', 'liveCalibration',
-    'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan'];
+    'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'accelerometer'];
   const features = await page.evaluate(names => new Promise((resolve, reject) => {
     const stream = new WebSocket('/api/v1/stream?topics=' + names.join(','));
     let supported;
@@ -145,6 +145,7 @@ try {
     { leadOne: { dRel: 32, yRel: 0.5, vLead: 12, vLat: 0, radar: true, trackId: 7 }, leadTwo: null, tracks: [] });
   assert.deepEqual(live.find(s => s.topic === 'carControl')?.payload, { latActive: true, longActive: true });
   assert.equal(live.find(s => s.topic === 'longitudinalPlan')?.payload.cruiseTargetKph, 80);
+  assert.deepEqual(live.find(s => s.topic === 'accelerometer')?.payload, { acceleration: [-0.5, -0, -9.75], shake: 0 });
   assert.ok(frames.every(s => BigInt(s.source_monotonic_time) <= BigInt(stamp)));
   assert.ok(frames.every(s => s.valid && !s.stale || s.payload === null));
   const runtime = async () => (await (await page.request.get(base + '/api/v1/system/status')).json()).runtime;
