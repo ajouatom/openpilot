@@ -1203,13 +1203,16 @@ impl DesireHelper {
             Take::decide(
                 self.config.lever_turn_intent,
                 latched,
-                self.lane_change_state == State::Off,
+                // On the left the detector itself tells a turn from a lane change
+                // that waits or runs.
+                self.lane_change_state == State::Off || direction == 1,
                 self.gates,
                 lever_turn,
             )
         });
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
+            self.lane_change_state = State::Off;
             self.lever_forced_turn.force();
         }
         let forced_turn = forced_turn || applied;
@@ -1916,6 +1919,29 @@ mod lever_turn_tests {
                 drive.states
             });
             assert_eq!(with, without, "{take:?}");
+        }
+    }
+
+    #[test]
+    fn a_left_candidate_takes_over_from_a_lane_change() {
+        let mut left = latched();
+        (left.car.right_blinker, left.car.left_blinker) = (false, true);
+        left.car.turn_signal_driver_direction = 1;
+        for state in [
+            crate::types::State::PreLaneChange,
+            crate::types::State::Starting,
+            crate::types::State::Finishing,
+        ] {
+            let mut drive = Drive::new(true);
+            drive.run(&left, 10);
+            drive.helper.lane_change_state = state;
+            drive.helper.lane_change_direction = 1;
+            drive.helper.turn_intent = Some((1, drive.now));
+            drive.step(&left);
+            assert_eq!(drive.helper.turn_intent_take, Some(Take::Applied));
+            assert_eq!((drive.helper.desire, drive.helper.lever_turn), (1, true));
+            drive.run(&left, 20);
+            assert_eq!(drive.helper.desire, 1);
         }
     }
 
