@@ -7,10 +7,10 @@ use crate::{json_fields::set, Value};
 
 pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
     context.progress("fetch --all --prune --no-tags", 1, 2)?;
-    // The list reads branches only. Fetching the upstream carrot remote's new
-    // tags took 208 s on a device (2026-11-27), past the 180 s limit, and the
-    // whole list failed: tags are skipped, and a slow or failed fetch still
-    // lists the refs already fetched.
+    // Only this device's own branches are fetched. Fetching every branch of the
+    // remotes was cut at the 180 s limit (GBs, 2026-12-21) and listed nothing
+    // but the current one. Tags are skipped, and a slow or failed fetch still
+    // lists the branches.
     let fetch = match context
         .fetch_all(&["git", "fetch", "--all", "--prune", "--no-tags"], 180)
         .await
@@ -49,8 +49,10 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
             false,
         )
         .await?;
-    // Shallow clone: foreign branches are not fetched; list the server's.
-    let remote = context.shallow_remote_refs().await?.unwrap_or(remote);
+    // Other branches are not fetched; list the server's, or the ones already
+    // here when it cannot be asked.
+    let server = context.server_refs().await?;
+    let remote = if server.code == 0 { server } else { remote };
     if context.streaming() && (!local.output.is_empty() || !remote.output.is_empty()) {
         context.append("\n$ git refs\n")?;
         if !local.output.is_empty() {

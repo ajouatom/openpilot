@@ -356,11 +356,19 @@ impl CarrotServ {
             }
         };
         let mode = self.settings.turn_speed_mode;
-        let vision_cap = if matches!(mode, 1 | 2) {
+        let mut vision_cap = if matches!(mode, 1 | 2) {
             input.vision_speed.abs().max(curve_floor)
         } else {
             f64::INFINITY
         };
+        if let Some(car) = car {
+            let leaving = self.path_exit.update(input.path_bend, car.v_ego);
+            if leaving || vision_hold(input.path_bend, car.v_ego, self.settings.curve_factor) {
+                vision_cap = vision_cap.max(cluster_kph(car));
+            }
+        } else {
+            self.path_exit = PathExit::default();
+        }
         let route_speed = (input.route_speed * self.settings.map_turn_factor).max(curve_floor);
         let use_route =
             (mode == 2 && self.nav.x_turn_distance.abs() < 500.) || matches!(mode, 3 | 4);
@@ -542,6 +550,61 @@ impl CarrotServ {
 }
 
 /// The ego speed in the speed targets' units (cluster km/h).
+/// The model path unwinding past a curve's apex: its curvature now has fallen
+/// below 0.8 of the curve's peak and 1-3 s ahead it stays under 0.6 of now (an
+/// S-bend's second half keeps it closed); above 0.9 the curve tightens again.
+/// 1.0 m/s2 of lateral acceleration makes a curve, under 0.5 it is over.
+/// From bin9208 9bd918cb3.
+#[derive(Clone, Debug, Default)]
+pub struct PathExit {
+    peak: f64,
+    open: bool,
+}
+impl PathExit {
+    pub fn update(&mut self, bend: Option<(f64, f64)>, v_ego: f64) -> bool {
+        let Some((now, ahead)) = bend.filter(|(n, a)| n.is_finite() && a.is_finite()) else {
+            *self = Self::default();
+            return false;
+        };
+        let now = now.abs();
+        let lateral = now * v_ego.max(0.).powi(2);
+        if !lateral.is_finite() || lateral < 0.5 {
+            *self = Self::default();
+            return false;
+        }
+        self.peak = self.peak.max(now);
+        if ahead > 0.9 * now {
+            self.open = false;
+        } else if lateral >= HOLD_MIN_LAT && ahead <= 0.6 * now && now <= 0.8 * self.peak {
+            self.open = true;
+        }
+        self.open
+    }
+}
+
+/// In a curve the vision limit asks for no less than the present speed while
+/// the sharpest point within about 3 s stays under 1.4 of the curve's lateral
+/// budget, 2.5 m/s2 at most. The car reaches a curve above the curve speed, so
+/// carrot's rule kept braking in it and past its apex: on 20 curves the owner
+/// drove with cruise it asked 14 times for more than 3 km/h less after the
+/// apex. By hand the owner takes curves at 2.1-2.3 m/s2 (median, 40-110 km/h).
+/// A curve that gets sharper than the bound still brakes. From bin9208
+/// 779ca69ec.
+fn vision_hold(bend: Option<(f64, f64)>, v_ego: f64, factor: f64) -> bool {
+    let Some((now, ahead)) = bend.filter(|(n, a)| n.is_finite() && a.is_finite()) else {
+        return false;
+    };
+    if !v_ego.is_finite() || v_ego <= 0. || !factor.is_finite() || factor <= 0. {
+        return false;
+    }
+    let squared = v_ego * v_ego;
+    let budget = crate::curve::LATERAL_BUDGET / factor.clamp(0.5, 3.);
+    now.abs() * squared >= HOLD_MIN_LAT
+        && now.abs().max(ahead.abs()) * squared <= (budget * 1.4).min(HOLD_MAX_LAT)
+}
+const HOLD_MIN_LAT: f64 = 1.0;
+const HOLD_MAX_LAT: f64 = 2.5;
+
 fn cluster_kph(car: &super::types::CarState) -> f64 {
     let ratio = if car.v_clu_ratio > 0.5 && car.v_clu_ratio <= 1.2 {
         car.v_clu_ratio
@@ -587,6 +650,7 @@ mod camera_tests {
             selfdrive_alive: true,
             distance_traveled: 0.,
             vision_speed: 250.,
+            path_bend: None,
             route_speed: 250.,
             gps: Default::default(),
             nav_instruction: None,
@@ -638,6 +702,7 @@ mod camera_tests {
             selfdrive_alive: true,
             distance_traveled: traveled,
             vision_speed: 250.,
+            path_bend: None,
             route_speed: 250.,
             gps: Default::default(),
             nav_instruction: None,
@@ -954,6 +1019,7 @@ mod camera_target_tests {
             selfdrive_alive: true,
             distance_traveled: 0.,
             vision_speed: 250.,
+            path_bend: None,
             route_speed: 250.,
             gps: GpsInput::default(),
             nav_instruction: None,
@@ -1090,5 +1156,35 @@ mod camera_target_tests {
             ..CarState::default()
         };
         assert_eq!(desired(0., false, &car), (100., "hda_section".to_owned()));
+    }
+}
+
+#[cfg(test)]
+mod curve_hold_tests {
+    use super::{vision_hold, PathExit};
+
+    #[test]
+    fn in_a_curve_the_vision_limit_holds_the_speed_up_to_the_lateral_bound() {
+        let v = 70. / 3.6;
+        let k = |lateral: f64| lateral / (v * v);
+        assert!(vision_hold(Some((k(1.6), k(2.2))), v, 1.));
+        assert!(vision_hold(Some((k(-1.6), k(2.2))), v, 1.), "either side");
+        assert!(!vision_hold(Some((k(1.6), k(2.6))), v, 1.), "sharper ahead");
+        assert!(!vision_hold(Some((k(0.8), k(2.0))), v, 1.), "not in it yet");
+        assert!(!vision_hold(Some((k(1.6), k(2.2))), v, 1.25), "less budget");
+        assert!(!vision_hold(None, v, 1.));
+        assert!(!vision_hold(Some((f64::NAN, 0.)), v, 1.));
+    }
+
+    #[test]
+    fn the_exit_opens_past_the_apex_and_closes_for_the_next_bend() {
+        let v = 60. / 3.6;
+        let mut exit = PathExit::default();
+        assert!(!exit.update(Some((0.004, 0.009)), v), "tightening");
+        assert!(!exit.update(Some((0.009, 0.008)), v), "at the apex");
+        assert!(exit.update(Some((0.007, 0.003)), v), "unwinding");
+        assert!(!exit.update(Some((0.005, 0.006)), v), "S-bend");
+        assert!(!exit.update(Some((0.001, 0.)), v), "straight");
+        assert!(!exit.update(None, v));
     }
 }

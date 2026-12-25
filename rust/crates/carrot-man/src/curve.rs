@@ -3,10 +3,25 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub const NO_LIMIT_KPH: f64 = 250.;
-/// curve_speed.py RESPONSE_TIME (s), APPROACH_DECEL (m/s2), APPROACH_JERK (m/s3).
+/// Lateral acceleration (m/s2) a curve is taken at, divided by AutoCurveSpeedFactor.
+pub const LATERAL_BUDGET: f64 = 1.9;
+/// curve_speed.py RESPONSE_TIME (s), APPROACH_DECEL (m/s2), APPROACH_JERK (m/s3):
+/// the distance kept for the response, 1.6-2.4 s of travel.
 const RESPONSE_TIME: f64 = 1.;
-const APPROACH_DECEL: f64 = 1.;
+const RESPONSE_DECEL: f64 = 1.;
 const APPROACH_JERK: f64 = 0.8;
+/// Deceleration (m/s2) of the approach itself. The planner follows a falling
+/// target late, so at carrot's 1.0 the rest of the slowing came in the curve.
+const APPROACH_DECEL: f64 = 0.8;
+
+/// The model reads a far curve gentler than it is: against the curvature then
+/// driven, 0.97 at 30-50 m, 0.92 at 50-75 m, 0.88 at 75-100 m, 0.86 beyond
+/// (bin9208 779ca69ec, 64k points of four cars). On 31k frames of the owner's
+/// drives with no curve in the next 8 s this asks for no slowing that carrot's
+/// rule does not ask for (6 frames each).
+fn far_scale(distance: f64) -> f64 {
+    1. + 0.15 * ((distance - 30.) / 70.).clamp(0., 1.)
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ModelPath {
@@ -101,7 +116,7 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
     let curvature: Vec<_> = (0..end)
         .map(|i| {
             if valid[i] {
-                model.yaw_rate[i] / model.velocity[i]
+                model.yaw_rate[i] / model.velocity[i] * far_scale(distance[i])
             } else {
                 0.
             }
@@ -110,10 +125,10 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
     let max_distance = 180_f64.min(30_f64.max(v_ego * 6.));
     // Time to unwind acceleration and build gentle braking, plus the
     // controller's response (1.6-2.4 s); the planner still enforces jerk.
-    let response_time = RESPONSE_TIME + (a_ego.max(0.) + APPROACH_DECEL) / (2. * APPROACH_JERK);
+    let response_time = RESPONSE_TIME + (a_ego.max(0.) + RESPONSE_DECEL) / (2. * APPROACH_JERK);
     let response_distance = v_ego * response_time;
     let floor = lower_limit_kph.max(5.) * ratio / 3.6;
-    let lateral_budget = 1.9 / sensitivity.clamp(0.5, 3.);
+    let lateral_budget = LATERAL_BUDGET / sensitivity.clamp(0.5, 3.);
     let mut best = CurveSpeed::default();
     let mut found = false;
     for i in 0..end {
@@ -145,6 +160,26 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
         }
     }
     found.then_some(best)
+}
+
+/// The model path's bend, 1/m: its curvature now (median of the first three
+/// points) and the largest |curvature| 1-3 s ahead (points 10..=17, 0.98-2.82
+/// s). Points slower than 3 m/s count as straight; None while the path itself
+/// is slow or malformed.
+pub fn path_bend(model: &ModelPath) -> Option<(f64, f64)> {
+    if model.velocity.len() != 33 || model.yaw_rate.len() != 33 {
+        return None;
+    }
+    let curvature = |i: usize| {
+        let (v, r) = (model.velocity[i], model.yaw_rate[i]);
+        (v.is_finite() && r.is_finite() && v >= 3.).then(|| r / v)
+    };
+    let mut now = [curvature(0)?, curvature(1)?, curvature(2)?];
+    now.sort_by(f64::total_cmp);
+    let ahead = (10..=17)
+        .map(|i| curvature(i).map_or(0., f64::abs))
+        .fold(0., f64::max);
+    Some((now[1], ahead))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -267,7 +302,9 @@ impl VisionCurveSpeed {
 #[cfg(test)]
 mod tests {
     //! Scenarios from carrot tests/test_curve_speed.py.
-    use super::{curve_speed, CurveInput, CurveSpeed, ModelPath, VisionCurveSpeed, NO_LIMIT_KPH};
+    use super::{
+        curve_speed, path_bend, CurveInput, CurveSpeed, ModelPath, VisionCurveSpeed, NO_LIMIT_KPH,
+    };
 
     const N: usize = 33;
 
@@ -319,8 +356,9 @@ mod tests {
                         input(ego / 3.6),
                     )
                     .unwrap();
-                    assert!((r.curve_kph - expected).abs() < 1e-9);
-                    assert!((r.approach_kph - expected).abs() < 1e-9);
+                    // Points past 30 m count as slightly sharper (far_scale).
+                    assert!(r.curve_kph <= expected + 1e-9 && r.curve_kph > 0.985 * expected);
+                    assert!(r.approach_kph <= expected + 1e-9 && r.approach_kph >= r.curve_kph);
                     assert_eq!(r.direction, direction);
                 }
             }
@@ -335,7 +373,11 @@ mod tests {
             .collect();
         assert!(results[0].approach_kph < results[1].approach_kph);
         assert!(results[1].approach_kph < results[2].approach_kph);
-        assert!(results.iter().all(|r| r.curve_kph == results[0].curve_kph));
+        // A far curve counts as up to 15 % tighter than the model draws it.
+        for (r, scale) in results.iter().zip([1., 1. + 0.15 / 7., 1.15]) {
+            assert!(r.curve_kph <= results[0].curve_kph);
+            assert!(r.curve_kph >= results[0].curve_kph / f64::sqrt(scale) - 0.35);
+        }
         for r in &results {
             let required = ((r.approach_kph / 3.6).powi(2) - (r.curve_kph / 3.6).powi(2))
                 / (2. * r.distance.max(0.001));
@@ -397,6 +439,19 @@ mod tests {
         };
         let tight = curve_speed(&model(15., 0.2, 0.), floor).unwrap();
         assert!((tight.curve_kph - 35.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_path_bend_reads_the_curvature_now_and_the_largest_ahead() {
+        let mut path = model(15., 0.01, 0.);
+        for rate in &mut path.yaw_rate[10..] {
+            *rate = -0.004 * 15.;
+        }
+        let (now, ahead) = path_bend(&path).unwrap();
+        assert!((now - 0.01).abs() < 1e-9 && (ahead - 0.004).abs() < 1e-9);
+        path.velocity[1] = 2.;
+        assert!(path_bend(&path).is_none(), "the car itself too slow");
+        assert!(path_bend(&ModelPath::default()).is_none());
     }
 
     #[test]

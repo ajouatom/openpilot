@@ -169,18 +169,6 @@ fn acquire(config: &Config) -> Result<File, Failure> {
     recover(config, &lock)?;
     Ok(lock)
 }
-pub(super) fn capture(
-    config: &Config,
-    argv: &[&str],
-    timeout: u64,
-) -> Result<process::Completed, Failure> {
-    let lock = acquire(config)?;
-    Ok(process::capture(
-        &process::request(config, argv, &config.repository),
-        timeout,
-        Some(lock.as_fd()),
-    )?)
-}
 fn status(status: std::process::ExitStatus) -> i32 {
     status
         .code()
@@ -283,9 +271,9 @@ fn native_action(
     value: Option<&str>,
     lock: &File,
 ) -> Result<i32, Error> {
-    // On a shallow clone only what is staged is fetched, a tip not here yet at
+    // Only what is staged is fetched, on a shallow clone a tip not here yet at
     // depth 1: without depth a tip that merged another line brought its whole
-    // history and the fetch timed out (12-15). A full clone is unchanged.
+    // history and the fetch timed out (12-15).
     let repository = git_config::Repository {
         directory: &config.repository,
         launcher: &config.launcher,
@@ -328,7 +316,7 @@ fn native_action(
     }
     let branch = value.strip_prefix("origin/").unwrap_or(value);
     checked_git(config, &["check-ref-format", "--branch", branch], lock)?;
-    // Shallow clone: the fetch above brought no other branch. Origin's tip is
+    // The fetch above brought no other branch. Origin's tip is
     // what is staged, also over a local branch of that name.
     let fetch = git_config::fetch_branch_commands(&repository, "origin", branch, true);
     steps(config, fetch, lock)?;

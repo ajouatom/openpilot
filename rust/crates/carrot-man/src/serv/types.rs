@@ -327,6 +327,9 @@ pub struct TickInput {
     pub selfdrive_alive: bool,
     pub distance_traveled: f64,
     pub vision_speed: f64,
+    /// `curve::path_bend` of the model path `vision_speed` was read from.
+    #[serde(default)]
+    pub path_bend: Option<(f64, f64)>,
     pub route_speed: f64,
     pub gps: GpsInput,
     #[serde(default)]

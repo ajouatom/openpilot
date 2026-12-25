@@ -30,7 +30,7 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
         if fetched.code != 0 {
             return context.result(fetched, None);
         }
-        // Shallow clone: the fetch above no longer brings foreign branches.
+        // The fetch above does not bring foreign branches.
         // Fetch the one to stage, also over a local branch of that name: the
         // remote's tip is what is staged.
         let fetched = context.fetch_branch(remote, local, true).await?;
