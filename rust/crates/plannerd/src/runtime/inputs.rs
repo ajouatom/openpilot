@@ -277,6 +277,55 @@ mod tests {
     }
 
     #[test]
+    fn the_rolling_car_reads_the_slope_and_both_limits_of_the_road() -> Result<(), Error> {
+        use openpilot_cereal::log_capnp::event;
+        use openpilot_messaging::state::{Options, State};
+
+        let message = |valid: bool, fill: &dyn Fn(event::Builder<'_>)| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_valid(valid);
+            fill(root);
+            capnp::serialize::write_message_to_words(&message)
+        };
+        let options = Options {
+            simulation: true,
+            ..Options::default()
+        };
+        let mut state = State::new(&crate::runtime::SERVICES, options)?;
+        let navigation = message(true, &|root| {
+            let mut navigation = root.init_carrot_man();
+            navigation.set_desired_speed(107);
+            navigation.set_n_road_limit_speed(100);
+        });
+        state.update(1., &[navigation])?;
+        // Roll, pitch and yaw; downhill is negative.
+        for (now, angles, valid, pitch) in [
+            (1.01, &[0.1, -0.05, 0.2][..], true, Some(-0.05_f32)),
+            (1.02, &[0.1, -0.05, 0.2], false, None),
+            (1.03, &[], true, None),
+        ] {
+            let control = message(valid, &|root| {
+                root.init_car_control()
+                    .set_orientation_n_e_d(angles)
+                    .unwrap();
+            });
+            state.update(now, &[control])?;
+            let views = Views(&state);
+            let decoded = Decoded::read(&views)?;
+            let radar = Radar::default();
+            let input = decoded.longitudinal(&views, &radar, true)?;
+            assert_eq!(input.pitch, pitch.map(f64::from));
+            let navigation = input.carrot.navigation.unwrap();
+            assert_eq!(
+                (navigation.desired_speed, navigation.road_limit),
+                (107., 100.)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_can_timeout_invalidates_even_a_nominally_valid_vehicle() -> Result<(), Error> {
         use openpilot_cereal::car_capnp::car_state;
 
