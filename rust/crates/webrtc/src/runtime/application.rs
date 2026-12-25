@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 impl Application {
     pub(super) fn new(profile: Profile, network: Network) -> Result<Self, Error> {
@@ -23,6 +23,7 @@ impl Application {
             debug: profile.debug,
             network,
             streams: RefCell::new(Vec::new()),
+            added: Notify::new(),
             stream_lock: Mutex::new(()),
             publishers: RefCell::new(Publishers::default()),
             params: if profile.carrot {
@@ -135,6 +136,7 @@ impl Application {
             value: Mutex::new(session),
         });
         self.streams.borrow_mut().push(Rc::clone(&session));
+        self.added.notify_one();
         self.sync_active();
         let answer = session.value.lock().await.answer(&self.network).await;
         match answer {
@@ -158,6 +160,9 @@ impl Application {
         let mut buffer = vec![0_u8; 65_536].into_boxed_slice();
         let mut prune = Instant::now();
         loop {
+            while self.streams.borrow().is_empty() {
+                self.added.notified().await;
+            }
             interval.tick().await;
             let should_prune = prune.elapsed() >= Duration::from_secs(1);
             if should_prune {
@@ -198,5 +203,48 @@ impl Application {
         }
         self.streams.borrow_mut().clear();
         self.set_active(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    const OFFER: &str = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:abcd\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\na=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\n";
+
+    /// Only `maintain` starts a session's transport and drops a closed one.
+    #[tokio::test]
+    async fn each_new_session_wakes_idle_maintenance() -> Result<(), Error> {
+        let app = Application::new(
+            Profile {
+                carrot: false,
+                debug: false,
+            },
+            Network::owned(vec![Ipv4Addr::LOCALHOST.into()], None),
+        )?;
+        let request = serde_json::json!({"sdp": OFFER, "cameras": []}).to_string();
+        let remote = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+        let sessions = async {
+            for _ in 0..2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                assert_eq!(app.stream(&request, remote).await.status(), StatusCode::OK);
+                let session = Rc::clone(&app.streams.borrow()[0]);
+                while !session.value.lock().await.peers[0].active {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                session.value.lock().await.close().await;
+                while !app.streams.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+        };
+        tokio::select! {
+            () = app.maintain() => {}
+            done = tokio::time::timeout(Duration::from_secs(5), sessions) => {
+                assert!(done.is_ok(), "maintenance slept through a session");
+            }
+        }
+        Ok(())
     }
 }
