@@ -1,20 +1,22 @@
-//! 앞차 박스. 앞차를 네 변으로 감싸고 거리를 0.1 m 까지 적는다. 위험은 색과 굵기로 함께 알린다.
+//! 앞차 박스. 앞차를 네 변으로 감싸고 거리를 0.1 m 까지 적는다. 테두리 색은 무엇으로 잡은 차인지,
+//! 숫자 색과 테두리 굵기는 얼마나 위험한지 알린다.
 
+use core::f64::consts::TAU;
 use core::fmt::Write;
 
 use arrayvec::ArrayString;
-use model::Lead;
+use model::{Lead, LeadSource};
 use scene::{Painter, Rect, Rgba};
 
 use super::RoadScene;
-use super::car_frame::{Bottom, CarFrame, Fade, Shadow};
+use super::car_frame::{Bottom, CarFrame, Fade, Halo, Inside, Shadow};
 pub use super::lead_place::LeadPlace;
 use super::lead_place::{LeadFollower, RESTART, TextEnds};
 use crate::layout::PlotBlock;
 use crate::tokens::font::weight;
 use crate::tokens::lead_box::{self, Tokens, c3, c4};
 use crate::tokens::{color, metric, road_layer, turn_guide};
-use crate::{Hold, Look, Phase, Shown, Ui, round, share, state};
+use crate::{Hold, Latch, Look, Phase, Settle, Shown, Ui, lerp, round, share, state};
 
 /// 앞차 거리 숫자의 가운데와 기준선.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -48,23 +50,27 @@ impl LeadLevel {
         }
     }
 
-    fn color(self, lead: &Lead, t: &Tokens) -> Rgba {
+    /// 거리 숫자의 색.
+    fn color(self, t: &Tokens) -> Rgba {
         match self {
-            Self::Danger => t.danger,
+            Self::Danger => t.danger.mix(t.text, 0.25),
             Self::Caution => t.caution,
-            Self::Normal if lead.radar => t.color,
-            Self::Normal => t.vision,
+            Self::Normal => t.text,
         }
     }
 }
 
-/// 보여줄 앞차의 단계와 색. 디자인 원본은 1.2m 안의 앞차를 빼지만, 가까울수록 필요하므로 기존 UI 처럼 끝까지 보여 준다.
-pub fn resolve(ui: &Ui<'_>) -> Option<(LeadLevel, Rgba)> {
-    let t = lead_box::get(ui.device);
-    let lead = state::lead(ui.now)?;
-    let level = LeadLevel::of(lead, ui.now.car.v_ego_mps, t);
-    Some((level, level.color(lead, t)))
+/// 테두리 아래쪽과 위쪽의 색. 기존 UI 와 같은 갈래로 나눈다.
+fn source_colors(source: LeadSource, t: &Tokens) -> [Rgba; 2] {
+    match source {
+        LeadSource::Vision => [t.vision, t.vision_top],
+        LeadSource::Scc => [t.scc, t.scc_top],
+        LeadSource::Track => [t.track, t.track_top],
+    }
 }
+
+/// 주행 방식 글자의 기준선에서 숫자의 기준선까지
+const ABOVE_MODE: f32 = 76.0;
 
 /// 0.1 m 까지 적은 거리.
 pub(super) fn meters_text(meters: f32) -> ArrayString<16> {
@@ -108,13 +114,39 @@ impl DigitDrop {
     }
 }
 
+/// 박스가 화면 아래로 내려왔는지. 켜질 때와 꺼질 때의 높이가 달라 오가지 않는다.
+#[derive(Clone, Copy, Debug, Default)]
+struct Low {
+    on: Latch,
+    phase: Phase,
+}
+
+impl Low {
+    /// 내려온 정도 0 ~ 1.
+    fn follow(&mut self, ui: &Ui<'_>, y: f32, on: f32, off: f32) -> f32 {
+        let low = self.on.follow(y > on, y <= off);
+        self.phase.follow(ui, low).k
+    }
+}
+
+/// C3 숫자가 앉을 자리의 기억.
+#[derive(Clone, Copy, Debug, Default)]
+struct DigitPlace {
+    drop: DigitDrop,
+    /// 숫자를 박스 안으로 올린다
+    inside: Low,
+    /// 아래 변 가운데를 비워 주행 방식 글자가 앉게 한다
+    open: Low,
+}
+
 #[derive(Debug, Default)]
 pub struct LeadBox {
     follower: LeadFollower,
     lock: Phase,
     shown: Shown,
-    drop: DigitDrop,
+    digits: DigitPlace,
     meters: Hold,
+    source: Settle<LeadSource>,
 }
 
 /// 거리 숫자와 그 자리.
@@ -145,21 +177,24 @@ impl LeadBox {
     }
 
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
-        let (Some(place), Some(lead), Some((level, color))) = (scene.lead, state::lead(ui.now), resolve(ui))
-        else {
-            return;
-        };
+        // 디자인 원본은 1.2m 안의 앞차를 빼지만, 가까울수록 필요하므로 기존 UI 처럼 끝까지 보여 준다.
+        let (Some(place), Some(lead)) = (scene.lead, state::lead(ui.now)) else { return };
+        let t = lead_box::get(ui.device);
+        let level = LeadLevel::of(lead, ui.now.car.v_ego_mps, t);
+        let source = self.source.follow(ui, lead.source, |_| t.source_after, t.source_blend);
         let digits = self.digits(ui, scene, &place, lead.distance);
         scene.lead_text = Some(digits.place);
         scene.taken.add(digits.area());
         if scene.yielding {
             return;
         }
-        let frame = self.frame(ui, &place, level, color, digits.slot);
+        let (from, to) = (source_colors(source.from, t), source_colors(source.value, t));
+        let colors = [from[0].mix(to[0], source.k), from[1].mix(to[1], source.k)];
+        let frame = self.frame(ui, &place, level, colors, digits.slot);
         let mut thinned = p.thinned(road_layer::get(ui.device).lead, false);
         frame.draw(&mut thinned.faded(self.shown.presence()));
         let LeadText { x, y, size } = digits.place;
-        ui.number(p, &digits.text, x, y, Look::value(size, lead_box::get(ui.device).text).centered());
+        ui.number(p, &digits.text, x, y, Look::value(size, level.color(t)).centered());
     }
 
     fn digits(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, place: &LeadPlace, distance: f32) -> Digits {
@@ -174,14 +209,28 @@ impl LeadBox {
         }
         let size = round((place.half * c3::DIGIT_SCALE).clamp(c3::DIGIT_MIN, t.digit_max)) as f32;
         let width = ui.number_width(&text, size, weight::VALUE);
-        let drop = self.drop.follow(ui.time, place.half - (width + c3::DIGIT_GAP) / 2.0);
-        let y = place.y + size * (0.36 + 0.78 * drop);
+        let room = width + c3::DIGIT_GAP;
+        let drop = self.digits.drop.follow(ui.time, place.half - room / 2.0);
+        // 바로 앞에 서면 아래 변이 화면 아래 글자와 겹친다. 그때는 숫자를 박스 안으로 올린다.
+        let inside = self.digits.inside.follow(ui, place.y, c3::DIGIT_INSIDE_AT, c3::DIGIT_INSIDE_OUT);
+        let open = self.digits.open.follow(ui, place.y, c3::OPEN_AT, c3::OPEN_OUT);
+        let raised = (place.y - c3::DIGIT_INSIDE_RISE).min(c3::DIGIT_INSIDE_MAX);
+        // 차로 안내가 나오면 주행 방식 글자가 올라온다. 숫자는 늘 그 위에 둔다.
+        let lowest = scene.layout.dock.label_y - scene.view.y - ABOVE_MODE;
+        let y = lerp(place.y + size * (0.36 + 0.78 * drop), raised, inside).min(lowest);
         // 숫자가 거의 다 내려간 뒤에 아래 변을 잇는다.
-        let slot = (width + c3::DIGIT_GAP) * (1.0 - share(drop, 0.6, 1.0));
+        let slot = room * (1.0 - share(drop, 0.6, 1.0)) * (1.0 - inside) + c3::OPEN_WIDTH * open;
         Digits { text, place: LeadText { x: place.x, y, size }, width, slot }
     }
 
-    fn frame(&self, ui: &Ui<'_>, place: &LeadPlace, level: LeadLevel, color: Rgba, slot: f32) -> CarFrame {
+    fn frame(
+        &self,
+        ui: &Ui<'_>,
+        place: &LeadPlace,
+        level: LeadLevel,
+        [color, light]: [Rgba; 2],
+        slot: f32,
+    ) -> CarFrame {
         let t = lead_box::get(ui.device);
         let danger = level == LeadLevel::Danger;
         // 처음 잡을 때 바깥에서 한 번 조인다.
@@ -201,13 +250,34 @@ impl LeadBox {
         CarFrame {
             rect: Rect::new(place.x - half, place.y - height, half * 2.0, height),
             color,
+            light,
             stroke: if danger { t.stroke_danger } else { t.stroke },
             radius: t.radius,
-            tint: Fade { near: t.tint_near, mid: t.tint_mid, mid_at: 0.45, far: 0.0 },
-            ink: Fade { near: t.stroke_bottom, mid: t.stroke_mid, mid_at: 0.55, far: t.stroke_top },
+            // 앞차로 눈이 가게 안쪽만 살짝 누른다. 테두리에 가까울수록 조금 더 진하다.
+            inside: Inside {
+                color: t.inner,
+                stops: [(0.0, t.inner_bottom), (0.35, t.inner_mid), (0.65, t.inner_mid), (1.0, t.inner_top)],
+            },
+            ink: Fade { near: t.stroke_bottom, mid: t.stroke_mid, mid_at: 0.45, far: t.stroke_top },
+            // 숨쉬는 것은 둘레의 빛뿐이다. 선과 숫자는 그대로라 깜박여 보이지 않는다. 위험하면 켜진 채로 있다.
+            halo: Some(halo(if danger { 1.0 } else { breath(ui.time, t.glow_period) }, t)),
             shadow: shadow(t),
             bottom,
         }
+    }
+}
+
+/// 천천히 커졌다 작아지는 정도 0 ~ 1.
+fn breath(time: f64, period: f32) -> f32 {
+    (0.5 - 0.5 * (time / f64::from(period) * TAU).cos()) as f32
+}
+
+fn halo(breath: f32, t: &Tokens) -> Halo {
+    Halo {
+        width: t.stroke + 1.0,
+        line: lerp(t.glow_line_min, t.glow_line_max, breath),
+        glow: lerp(t.glow_alpha_min, t.glow_alpha_max, breath),
+        blur: lerp(t.glow_blur_min, t.glow_blur_max, breath),
     }
 }
 
@@ -264,17 +334,38 @@ mod tests {
     }
 
     #[test]
-    fn a_car_seen_only_by_the_camera_is_dimmer() {
-        let fonts = fonts();
-        let mut now = UiSnapshot::default();
-        let color = |now: &UiSnapshot| resolve(&ui(now, Device::C3, 0.0, &fonts)).map(|(_, color)| color);
-        assert_eq!(color(&now), None);
-        now.road.lead = Some(Lead { distance: 40.0, ..Lead::default() });
-        assert_eq!(color(&now), Some(lead_box::C3.vision));
-        now.road.lead = Some(Lead { distance: 40.0, radar: true, ..Lead::default() });
-        assert_eq!(color(&now), Some(lead_box::C3.color));
-        now.road.lead = Some(Lead { distance: 1.0, ..Lead::default() });
-        assert_eq!(color(&now), Some(lead_box::C3.danger));
+    fn the_source_picks_the_frame_and_the_danger_picks_the_digits() {
+        let t = &lead_box::C3;
+        assert_eq!(source_colors(LeadSource::Vision, t)[0], t.vision);
+        assert_eq!(source_colors(LeadSource::Scc, t), [t.scc, t.scc_top]);
+        assert_eq!(source_colors(LeadSource::Track, t)[1], t.track_top);
+        assert_eq!((LeadLevel::Normal.color(t), LeadLevel::Caution.color(t)), (t.text, t.caution));
+        assert_ne!(LeadLevel::Danger.color(t), t.text);
+    }
+
+    #[test]
+    fn a_source_that_flickers_does_not_change_the_color() {
+        let (now, fonts, t) = (UiSnapshot::default(), fonts(), &lead_box::C3);
+        let mut memory = Settle::default();
+        let mut at = |time: f64, source| {
+            let ui = ui(&now, Device::C3, time, &fonts);
+            memory.follow(&ui, source, |_| t.source_after, t.source_blend)
+        };
+        assert_eq!(at(1.0, LeadSource::Scc).value, LeadSource::Scc);
+        assert_eq!(at(1.1, LeadSource::Vision).value, LeadSource::Scc);
+        assert_eq!(at(1.2, LeadSource::Scc).value, LeadSource::Scc);
+        for time in [1.3, 1.45] {
+            assert_eq!(at(time, LeadSource::Vision).value, LeadSource::Scc);
+        }
+        let turned = at(1.65, LeadSource::Vision);
+        assert_eq!((turned.value, turned.from, turned.k), (LeadSource::Vision, LeadSource::Scc, 0.0));
+    }
+
+    #[test]
+    fn the_halo_breathes_once_a_period() {
+        for (time, expected) in [(0.0, 0.0), (1.8, 1.0), (3.6, 0.0), (5.4, 1.0)] {
+            assert!((breath(time, 3.6) - expected).abs() < 1e-4, "{time}");
+        }
     }
 
     #[test]

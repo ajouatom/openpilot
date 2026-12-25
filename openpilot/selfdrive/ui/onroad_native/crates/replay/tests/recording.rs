@@ -1,6 +1,6 @@
 //! 주행 기록 읽기. 모두 지어낸 값이다.
 
-use model::{ControlState, DrivingMode, MonitorState, RoadSensor};
+use model::{ControlState, CutIn, DrivingMode, LeadSource, MonitorState, RoadSensor};
 use replay::{Frame, Recording};
 use serde_json::{Value, json};
 
@@ -93,6 +93,44 @@ fn far_points_are_cut_after_the_limit() {
     assert_eq!(road.path.last().map(|point| point.x), Some(120.0));
     assert_eq!(road.path.len(), 7);
     assert_eq!(road.lanes.each_ref().map(|lane| lane.len()), [0, 7, 0, 0]);
+}
+
+#[test]
+fn lines_say_how_much_to_show() {
+    let road = read_one(json!({ "laneLineProbs": [0.1, 0.9, 0.25, null] })).snapshot.road;
+    assert_eq!((road.lane_show, road.edge_show), ([0.0, 1.0, 1.0, 1.0], [1.0; 2]));
+    let road = read_one(json!({
+        "laneLineProbs": [0.1, 0.9, 0.9, 0.9], "laneShow": [0.5, 0, 7, null], "edgeShow": [0.25, -1],
+    }));
+    let road = road.snapshot.road;
+    assert_eq!((road.lane_show, road.edge_show), ([0.5, 0.0, 1.0, 1.0], [0.25, 0.0]));
+}
+
+#[test]
+fn the_road_ahead_is_read() {
+    let road = read_one(json!({
+        "curve": { "travelled": 12.5, "lateral": vec![1.5; 200] }, "cutIn": { "side": 1, "distance": 24 },
+    }));
+    let road = road.snapshot.road;
+    assert_eq!((road.curve.travelled, road.curve.lateral.len(), road.curve.lateral[79]), (12.5, 80, 1.5));
+    assert_eq!(road.cut_in, Some(CutIn { from_right: true, distance: 24.0 }));
+    for nothing in [json!(null), json!({ "side": 0, "distance": 9 }), json!({ "side": -1 })] {
+        let road = read_one(json!({ "cutIn": nothing })).snapshot.road;
+        assert!(road.cut_in.is_none() && road.curve.lateral.is_empty());
+    }
+}
+
+#[test]
+fn a_lead_says_who_measured_it() {
+    let source = |radar: bool, id: Value| {
+        let lead = json!({ "dRel": 30, "radar": radar, "radarTrackId": id });
+        read_one(json!({ "leadOne": lead })).snapshot.road.lead.unwrap().source
+    };
+    assert_eq!(source(true, json!(null)), LeadSource::Scc);
+    assert_eq!(source(true, json!(0)), LeadSource::Scc);
+    assert_eq!(source(true, json!(12)), LeadSource::Track);
+    assert_eq!(source(false, json!(12)), LeadSource::Vision);
+    assert_eq!(source(true, json!(-1)), LeadSource::Vision);
 }
 
 #[test]

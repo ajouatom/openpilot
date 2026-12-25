@@ -5,6 +5,7 @@ use core::f32::consts::FRAC_1_SQRT_2;
 use arrayvec::ArrayVec;
 use scene::{Painter, Point, Rect, Rgba, Ribbon, StrokeStyle};
 
+use super::band;
 use crate::lerp;
 
 /// 가까운 쪽(아래)에서 먼 쪽(위)으로 옅어지는 진하기.
@@ -35,6 +36,26 @@ pub(super) struct Shadow {
     pub shift: f32,
 }
 
+/// 네 변 안쪽에 깔리는 옅은 색.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Inside {
+    pub color: Rgba,
+    /// 아래 0, 위 1 인 자리와 그 진하기
+    pub stops: [(f32, f32); 4],
+}
+
+/// 테두리 둘레의 옅은 빛. 테두리 밑에 한 겹 더 그은 선이 바깥으로 번진다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Halo {
+    pub width: f32,
+    /// 선의 진하기
+    pub line: f32,
+    /// 선에서 번지는 빛의 비율
+    pub glow: f32,
+    /// canvas 의 shadowBlur 처럼 화면 px 다
+    pub blur: f32,
+}
+
 /// 아래 변의 모양.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Bottom {
@@ -52,11 +73,14 @@ pub(super) enum Bottom {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CarFrame {
     pub rect: Rect,
+    /// 테두리 아래쪽과 위쪽의 색
     pub color: Rgba,
+    pub light: Rgba,
     pub stroke: f32,
     pub radius: f32,
-    pub tint: Fade,
+    pub inside: Inside,
     pub ink: Fade,
+    pub halo: Option<Halo>,
     pub shadow: Shadow,
     pub bottom: Bottom,
 }
@@ -68,6 +92,7 @@ const SHADOW_REACH: f32 = 2.6;
 /// 끊긴 끝 밖으로 그림자를 나누는 수
 const TAIL: usize = 4;
 const SHADOW_COLUMNS: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+const HALO_COLUMNS: [f32; 7] = [0.0, 0.18, 0.34, 0.5, 0.66, 0.82, 1.0];
 
 /// 모서리가 휘는 정도. 원본 canvas 의 `arcTo`와 `quadraticCurveTo`다.
 #[derive(Clone, Copy)]
@@ -138,18 +163,46 @@ impl CarFrame {
         (out, closed)
     }
 
-    fn draw_tint(&self, p: &mut Painter<'_>) {
+    fn color_at(&self, y: f32) -> Rgba {
+        self.color.mix(self.light, self.height_share(y).clamp(0.0, 1.0)).alpha(self.ink_at(y))
+    }
+
+    fn draw_inside(&self, p: &mut Painter<'_>) {
         let Rect { x: left, y: top, w, h } = self.rect;
         let (bottom, r) = (top + h, self.radius.min(w / 2.0).min(h / 2.0));
         let mut side = Outline::new();
         let at = Point::new;
         push_corner(&mut side, at(left + r, top), at(left, top), at(left, top + r), Bend::Quad);
-        side.push(Spine { at: at(left, bottom - h * self.tint.mid_at), inward: Point::default() });
         push_corner(&mut side, at(left, bottom - r), at(left, bottom), at(left + r, bottom), Bend::Quad);
         let mirrored = |point: Point| Point::new(left * 2.0 + w - point.x, point.y);
         let rows: ArrayVec<[Point; 2], MAX_SPINES> =
             side.iter().map(|spine| [spine.at, mirrored(spine.at)]).collect();
-        p.ribbon(Ribbon::new(&rows), |at| self.color.alpha(self.tint.at(self.height_share(at.point.y))));
+        let fade = band::Fade { near: bottom, far: top, stops: self.inside.stops };
+        let rows = fade.split(&rows);
+        p.even_ribbon(Ribbon::new(&rows), |row| self.inside.color.alpha(fade.at(rows[row][0].y)));
+    }
+
+    /// 아래 변을 비웠어도 빛은 끊기지 않고 한 바퀴 돈다.
+    fn draw_halo(&self, halo: &Halo, p: &mut Painter<'_>) {
+        let bottom = match self.bottom {
+            Bottom::Slot { under, grow, .. } => Bottom::Slot { width: 0.0, under, grow },
+            other => other,
+        };
+        let (outline, _) = Self { bottom, ..*self }.outline();
+        let sigma = halo.blur / 2.0 / p.transform().scale;
+        let reach = (halo.width / 2.0 + sigma * SHADOW_REACH).min(self.radius);
+        let rows: ArrayVec<[Point; 2], MAX_SPINES> = outline
+            .iter()
+            .map(|Spine { at, inward }| [*at - *inward * reach, *at + *inward * reach])
+            .collect();
+        let glow = HALO_COLUMNS.map(|u| {
+            let far = (u - 0.5).abs() * 2.0 * reach;
+            self.color.alpha(halo.line * halo.glow * blurred(far, halo.width, sigma))
+        });
+        let ribbon = Ribbon::new(&rows).columns(&HALO_COLUMNS).sides(false, false).closed();
+        p.ribbon(ribbon, |at| glow[at.column]);
+        let points: ArrayVec<Point, MAX_SPINES> = outline.iter().map(|spine| spine.at).collect();
+        p.stroke(&points, StrokeStyle::round(halo.width).closed(), |_| self.color.alpha(halo.line));
     }
 
     /// 테두리 선만의 그림자. 안쪽을 채우지 않아 차가 어두워지지 않는다.
@@ -203,7 +256,10 @@ impl CarFrame {
     }
 
     pub fn draw(&self, p: &mut Painter<'_>) {
-        self.draw_tint(p);
+        self.draw_inside(p);
+        if let Some(halo) = &self.halo {
+            self.draw_halo(halo, p);
+        }
         let (outline, closed) = self.outline();
         self.draw_shadow(&outline, closed, p);
         let points: ArrayVec<Point, MAX_SPINES> = outline.iter().map(|spine| spine.at).collect();
@@ -214,7 +270,7 @@ impl CarFrame {
         if let Bottom::Slot { under, grow, .. } = self.bottom {
             p.stroke(&points, style(self.stroke + grow), |_| under);
         }
-        p.stroke(&points, style(self.stroke), |at| self.color.alpha(self.ink_at(at.y)));
+        p.stroke(&points, style(self.stroke), |at| self.color_at(at.y));
         if let Bottom::Bar(thick) = self.bottom {
             self.draw_bar(thick, p);
         }
@@ -244,10 +300,12 @@ mod tests {
         CarFrame {
             rect: Rect::new(100.0, 100.0, 300.0, 200.0),
             color: Rgba::hex(0xffffff),
+            light: Rgba::hex(0),
             stroke: 6.0,
             radius: 20.0,
-            tint: fade,
+            inside: Inside { color: Rgba::hex(0), stops: [(0.0, 0.2), (0.4, 0.1), (0.6, 0.1), (1.0, 0.2)] },
             ink: fade,
+            halo: None,
             shadow: Shadow { color: Rgba::hex(0), blur: 8.0, shift: 2.0 },
             bottom,
         }
@@ -284,6 +342,13 @@ mod tests {
                 assert!(inner.y > y && inner.y < frame.rect.bottom());
             }
         }
+    }
+
+    #[test]
+    fn the_line_changes_color_from_the_bottom_to_the_top() {
+        let frame = frame(Bottom::Plain);
+        let ink = [300.0, 200.0, 100.0].map(|y| frame.color_at(y)).map(|color| (color.r, color.a));
+        assert_eq!(ink, [(1.0, 1.0), (0.5, 0.5), (0.0, 0.0)]);
     }
 
     #[test]

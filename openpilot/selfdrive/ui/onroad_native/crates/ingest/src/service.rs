@@ -44,6 +44,7 @@ services! {
     LateralPlan "lateralPlan" 20.0 SMALL;
     LiveParameters "liveParameters" 20.0 SMALL;
     LiveCalibration "liveCalibration" 4.0 SMALL;
+    LivePose "livePose" 20.0 SMALL;
     RadarState "radarState" 20.0 SMALL;
     LiveTracks "liveTracks" 20.0 SMALL;
     CarrotMan "carrotMan" 0.0 SMALL;

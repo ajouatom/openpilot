@@ -1,9 +1,11 @@
 use crate::item::{
     CameraView, Glow, ImageItem, Item, MeshItem, RoundRect, ShapeItem, ShapeStyle, TextItem, Under,
 };
+use crate::lay::Place;
 use crate::stroke::stroke_rows;
 use crate::{
-    At, Glyph, IconBuilder, IconItem, ImageId, Point, Rect, Rgba, Ribbon, Run, Scene, StrokeStyle, Transform,
+    At, Glyph, IconBuilder, IconItem, ImageId, Lay, Point, Rect, Rgba, Ribbon, Run, Scene, StrokeStyle,
+    Transform,
 };
 
 /// 색이 흐르는 방향.
@@ -26,6 +28,7 @@ pub struct TextStyle {
 pub struct Painter<'a> {
     scene: &'a mut Scene,
     to: Transform,
+    lay: Option<Lay>,
     alpha: f32,
     thin: f32,
     hollow: bool,
@@ -34,11 +37,12 @@ pub struct Painter<'a> {
 impl<'a> Painter<'a> {
     pub fn new(scene: &'a mut Scene) -> Self {
         let to = scene.base;
-        Self { scene, to, alpha: 1.0, thin: 0.0, hollow: false }
+        Self { scene, to, lay: None, alpha: 1.0, thin: 0.0, hollow: false }
     }
 
     fn inner(&mut self) -> Painter<'_> {
-        Painter { scene: self.scene, to: self.to, alpha: self.alpha, thin: self.thin, hollow: self.hollow }
+        let Self { to, lay, alpha, thin, hollow, .. } = *self;
+        Painter { scene: self.scene, to, lay, alpha, thin, hollow }
     }
 
     /// 안에서 그리는 것 전체를 옮기고 키운다.
@@ -56,6 +60,17 @@ impl<'a> Painter<'a> {
     /// 안에서 그리는 띠를 글자 자리에서 `strength`만큼 덜어낸다. `hollow`면 앞차 박스 안도 비운다.
     pub fn thinned(&mut self, strength: f32, hollow: bool) -> Painter<'_> {
         Painter { thin: strength, hollow, ..self.inner() }
+    }
+
+    /// 안에서 그리는 것을 길 위에 눕힌다. 글자, 작은 그림, 띠와 선만 눕힐 수 있다.
+    pub fn laid(&mut self, lay: Lay) -> Painter<'_> {
+        debug_assert!(self.lay.is_none(), "눕힌 판 안에 또 눕힐 수 없다");
+        let lay = Some(lay.inside(self.to));
+        Painter { to: Transform::default(), lay, ..self.inner() }
+    }
+
+    fn place(&self) -> Place {
+        Place { to: self.to, lay: self.lay }
     }
 
     pub fn transform(&self) -> Transform {
@@ -76,6 +91,7 @@ impl<'a> Painter<'a> {
     // 도형
 
     fn shape(&mut self, rect: Rect, radius: f32, color: Rgba, style: ShapeStyle) {
+        debug_assert!(self.lay.is_none(), "도형은 눕힐 수 없다");
         let color = color.faded(self.alpha);
         if color.a <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
@@ -114,6 +130,7 @@ impl<'a> Painter<'a> {
 
     /// 화면의 모든 빛이 이 한 가지 모양을 쓴다.
     pub fn glow(&mut self, center: Point, radius_x: f32, radius_y: f32, color: Rgba, strength: f32) {
+        debug_assert!(self.lay.is_none(), "빛은 눕힐 수 없다");
         let strength = strength * self.alpha;
         if strength < 0.004 {
             return;
@@ -132,14 +149,14 @@ impl<'a> Painter<'a> {
     /// 줄마다, 폭 안 자리마다 색이 다른 띠. 색을 묻는 자리는 옮기기 전 좌표다.
     pub fn ribbon(&mut self, ribbon: Ribbon<'_>, color: impl Fn(At) -> Rgba) {
         let first = self.scene.indices.len() as u32;
-        self.scene.mesh_ribbon(ribbon, self.to, self.alpha, color);
+        self.scene.mesh_ribbon(ribbon, self.place(), self.alpha, color);
         self.push_mesh(first);
     }
 
     /// 폭 안에서 색이 바뀌지 않는 띠. 색을 줄마다 한 번만 묻는다.
     pub fn even_ribbon(&mut self, ribbon: Ribbon<'_>, color: impl Fn(usize) -> Rgba) {
         let first = self.scene.indices.len() as u32;
-        self.scene.mesh_even_ribbon(ribbon, self.to, self.alpha, color);
+        self.scene.mesh_even_ribbon(ribbon, self.place(), self.alpha, color);
         self.push_mesh(first);
     }
 
@@ -198,7 +215,7 @@ impl<'a> Painter<'a> {
     // 글자와 그림
 
     fn scaled_under(&self, under: Option<Under>) -> Option<Under> {
-        let k = self.to.scale;
+        let k = self.to.scale * self.lay.map_or(1.0, |lay| lay.scale());
         under.map(|u| Under {
             outline: u.outline * k,
             outline_alpha: u.outline_alpha * self.alpha,
@@ -236,6 +253,7 @@ impl<'a> Painter<'a> {
             weight,
             color: style.color.faded(self.alpha),
             under: self.scaled_under(style.under),
+            lay: self.lay,
         }));
     }
 
@@ -259,10 +277,12 @@ impl<'a> Painter<'a> {
             origin: self.to.point(origin),
             color: color.faded(self.alpha),
             under: self.scaled_under(under),
+            lay: self.lay,
         }));
     }
 
     pub fn image(&mut self, image: ImageId, center: Point, width: f32, height: f32) -> ImagePainter<'_, 'a> {
+        debug_assert!(self.lay.is_none(), "그림 파일은 눕힐 수 없다");
         let item = ImageItem {
             image,
             center: self.to.point(center),
@@ -366,5 +386,16 @@ mod tests {
         p.faded(0.5).faded(0.5).fill_circle(Point::default(), 4.0, WHITE);
         let Item::Shape(shape) = &scene.items[0] else { panic!("shape expected") };
         assert_eq!(shape.color.a, 0.25);
+    }
+
+    #[test]
+    fn a_laid_line_follows_the_board() {
+        let lay = Lay { middle: 100.0, top: 40.0, depth: 100.0, height: 50.0, far: 0.5, near: 1.0 };
+        let mut scene = Scene::default();
+        let rows = [0.0, 100.0].map(|y| [Point::new(20.0, y), Point::new(40.0, y)]);
+        let ribbon = Ribbon::new(&rows).sides(false, false).ends(false, false);
+        Painter::new(&mut scene).laid(lay).even_ribbon(ribbon, |_| WHITE);
+        let at: Vec<_> = scene.vertices.iter().map(|v| (v.x, v.y)).collect();
+        assert_eq!(at, [(110.0, 40.0), (120.0, 40.0), (120.0, 90.0), (140.0, 90.0)]);
     }
 }

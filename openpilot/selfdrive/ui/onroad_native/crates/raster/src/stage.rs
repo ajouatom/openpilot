@@ -4,14 +4,15 @@ use core::hash::{Hash, Hasher};
 use std::collections::hash_map::DefaultHasher;
 
 use scene::{
-    Fonts, IconItem, ImageItem, Item, PathOp, Point, Rect, Rgba, Scene, ShapeStyle, TextItem, Under,
+    Fonts, IconItem, ImageItem, Item, Lay, PathOp, Point, Rect, Rgba, Scene, ShapeStyle, Slant, TextItem,
+    Under,
 };
 
 use crate::atlas::{Atlas, Full, Slot};
 use crate::batch::{Batch, Instance, Paint, Step, kind};
 use crate::image::Assets;
 use crate::math::{boldness, glow_reach, soft_reach};
-use crate::sprite::{Baker, INSIDE, Sprite};
+use crate::sprite::{Baker, INSIDE, Letter, Sprite};
 use crate::thin::ThinMap;
 
 /// 8비트 화면에서 한 단계의 절반. 이보다 옅은 것은 칠해도 화면이 바뀌지 않는다.
@@ -19,7 +20,7 @@ const UNSEEN: f32 = 0.5 / 255.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SpriteKey {
-    Glyph { face: u8, id: u16, size: u32, weight: u16, spread: u8 },
+    Glyph { face: u8, id: u16, size: u32, weight: u16, slant: Option<[u32; 4]>, spread: u8 },
     Icon { shape: u64, spread: u8 },
     Shadow { image: scene::ImageId, width: u16, height: u16, sigma: u16 },
 }
@@ -169,23 +170,25 @@ impl Stage {
         for layer in text.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
             self.batch.begin(layer.paint());
             for glyph in glyphs {
+                let (origin, slant) = laid(text.lay, Point::new(glyph.x, glyph.y));
                 let key = SpriteKey::Glyph {
                     face: glyph.font,
                     id: glyph.id,
                     size: (text.size * 64.0).round() as u32,
                     weight: text.weight,
+                    slant: slant.map(|slant| slant.bits()),
                     spread,
                 };
                 let slot = match self.sprites.get(&key) {
                     Some(slot) => slot,
                     None => {
                         let size = (text.size * 64.0).round() / 64.0;
-                        let sprite =
-                            self.baker.glyph(fonts, glyph.font, glyph.id, size, text.weight, spread.into());
+                        let letter = Letter { face: glyph.font, id: glyph.id, size, weight: text.weight };
+                        let sprite = self.baker.glyph(fonts, letter, slant, spread.into());
                         insert(&mut self.sprites, key, sprite)?
                     }
                 };
-                self.sprite(slot, Point::new(glyph.x, glyph.y), text.color, layer);
+                self.sprite(slot, origin, text.color, layer);
             }
         }
         Ok(())
@@ -194,15 +197,19 @@ impl Stage {
     fn icon(&mut self, icon: &IconItem, scene: &Scene) -> Result<(), Full> {
         let spread = spread_for(icon.under);
         let parts = &scene.icon_parts[icon.parts.start as usize..icon.parts.end as usize];
-        let key = SpriteKey::Icon { shape: hash_icon(parts, &scene.icon_ops), spread };
+        let (origin, slant) = laid(icon.lay, icon.origin);
+        let key = SpriteKey::Icon { shape: hash_icon(parts, &scene.icon_ops, slant), spread };
         let slot = match self.sprites.get(&key) {
             Some(slot) => slot,
-            None => insert(&mut self.sprites, key, self.baker.icon(parts, &scene.icon_ops, spread.into()))?,
+            None => {
+                let sprite = self.baker.icon(parts, &scene.icon_ops, slant, spread.into());
+                insert(&mut self.sprites, key, sprite)?
+            }
         };
         let cover = Layer::Cover { boldness: 0.0 };
         for layer in icon.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
             self.batch.begin(layer.paint());
-            self.sprite(slot, icon.origin, icon.color, layer);
+            self.sprite(slot, origin, icon.color, layer);
         }
         Ok(())
     }
@@ -365,10 +372,16 @@ fn spread_for(under: Option<Under>) -> u8 {
     ((reach / 4.0).ceil() * 4.0).min(MOST_SPREAD) as u8
 }
 
-fn hash_icon(parts: &[scene::IconPart], ops: &[PathOp]) -> u64 {
+/// 화면에서의 원점과, 눕힌 판 위라면 거기서 기우는 모양.
+fn laid(lay: Option<Lay>, at: Point) -> (Point, Option<Slant>) {
+    lay.map_or((at, None), |lay| (lay.point(at), Some(lay.slant(at))))
+}
+
+fn hash_icon(parts: &[scene::IconPart], ops: &[PathOp], slant: Option<Slant>) -> u64 {
     // 1/16 px 보다 작은 차이는 같은 그림으로 본다.
     let near = |v: f32| (v * 16.0).round() as i32;
     let mut hash = DefaultHasher::new();
+    slant.map(|slant| slant.bits()).hash(&mut hash);
     let point = |hash: &mut DefaultHasher, p: Point| (near(p.x), near(p.y)).hash(hash);
     for part in parts {
         part.stroke.map(|(width, cap)| (near(width), cap == scene::Cap::Round)).hash(&mut hash);

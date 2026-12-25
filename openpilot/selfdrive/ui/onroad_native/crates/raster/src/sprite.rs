@@ -1,7 +1,7 @@
-use scene::{Cap, Fonts, IconPart, PathOp};
+use scene::{Cap, Fonts, IconPart, PathOp, Slant};
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::{self, Command, Fill, Join, Mask, Stroke};
+use swash::zeno::{self, Command, Fill, Join, Mask, PathData, Stroke, Vector};
 
 use crate::distance::{self, Coverage, Distance};
 
@@ -50,6 +50,15 @@ impl Sprite {
     }
 }
 
+/// 글자 하나의 모양.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Letter {
+    pub face: u8,
+    pub id: u16,
+    pub size: f32,
+    pub weight: u16,
+}
+
 pub(crate) struct Baker {
     context: ScaleContext,
     distance: Distance,
@@ -68,7 +77,11 @@ impl Baker {
         }
     }
 
-    pub fn glyph(&mut self, fonts: &Fonts, face: u8, id: u16, size: f32, weight: u16, spread: f32) -> Sprite {
+    pub fn glyph(&mut self, fonts: &Fonts, letter: Letter, slant: Option<Slant>, spread: f32) -> Sprite {
+        if let Some(slant) = slant {
+            return self.laid_glyph(fonts, letter, slant, spread);
+        }
+        let Letter { face, id, size, weight } = letter;
         let Self { context, image, .. } = self;
         image.clear();
         let drawn = fonts.with_face(face, |font| {
@@ -84,11 +97,29 @@ impl Baker {
         Sprite::new(&mut self.distance, coverage, at.left, -at.top, spread)
     }
 
+    /// 윤곽을 기울인 뒤에 칠한다. 구운 그림을 늘이고 줄이는 것보다 또렷하다.
+    fn laid_glyph(&mut self, fonts: &Fonts, letter: Letter, slant: Slant, spread: f32) -> Sprite {
+        let Letter { face, id, size, weight } = letter;
+        let context = &mut self.context;
+        let outline = fonts.with_face(face, |font| {
+            let mut scaler = context.builder(font).size(size).variations(&[("wght", weight as f32)]).build();
+            scaler.scale_outline(id)
+        });
+        let Some(outline) = outline else { return Sprite::default() };
+        self.commands.clear();
+        // 글꼴은 위쪽이 양수다.
+        let put = |p: Vector| tilt(slant, Vector::new(p.x, -p.y));
+        self.commands.extend(outline.path().commands().map(|command| moved(command, put)));
+        let (cells, at) = Mask::new(&self.commands[..]).render();
+        let coverage = Coverage { cells: &cells, width: at.width as usize, height: at.height as usize };
+        Sprite::new(&mut self.distance, coverage, at.left, at.top, spread)
+    }
+
     /// 그림을 이루는 선과 면을 겹쳐 한 장으로 굽는다.
-    pub fn icon(&mut self, parts: &[IconPart], ops: &[PathOp], spread: f32) -> Sprite {
+    pub fn icon(&mut self, parts: &[IconPart], ops: &[PathOp], slant: Option<Slant>, spread: f32) -> Sprite {
         let layers: Vec<_> = parts
             .iter()
-            .map(|part| self.icon_part(part, ops))
+            .map(|part| self.icon_part(part, ops, slant))
             .filter(|(_, at)| at.width > 0 && at.height > 0)
             .collect();
         let edge = |pick: fn(&zeno::Placement) -> i32| layers.iter().map(move |(_, at)| pick(at));
@@ -115,9 +146,14 @@ impl Baker {
         Sprite::new(&mut self.distance, coverage, left, top, spread)
     }
 
-    fn icon_part(&mut self, part: &IconPart, ops: &[PathOp]) -> (Vec<u8>, zeno::Placement) {
+    fn icon_part(
+        &mut self,
+        part: &IconPart,
+        ops: &[PathOp],
+        slant: Option<Slant>,
+    ) -> (Vec<u8>, zeno::Placement) {
         self.commands.clear();
-        let at = |p: scene::Point| zeno::Vector::new(p.x, p.y);
+        let at = |p: scene::Point| Vector::new(p.x, p.y);
         self.commands.extend(ops[part.ops.start as usize..part.ops.end as usize].iter().map(
             |op| match *op {
                 PathOp::Move(p) => Command::MoveTo(at(p)),
@@ -127,15 +163,43 @@ impl Baker {
                 PathOp::Close => Command::Close,
             },
         ));
-        let mut mask = Mask::new(&self.commands[..]);
-        match part.stroke {
-            Some((width, cap)) => {
-                let cap = if cap == Cap::Round { zeno::Cap::Round } else { zeno::Cap::Butt };
-                mask.style(*Stroke::new(width).cap(cap).join(Join::Round))
+        let mut stroke = part.stroke.map(|(width, cap)| {
+            let cap = if cap == Cap::Round { zeno::Cap::Round } else { zeno::Cap::Butt };
+            *Stroke::new(width).cap(cap).join(Join::Round)
+        });
+        if let Some(slant) = slant {
+            // 선은 굵기까지 함께 눕도록 먼저 면으로 바꾼다.
+            if let Some(stroke) = stroke.take() {
+                let mut outline = Vec::new();
+                zeno::apply(&self.commands[..], stroke, None, &mut outline);
+                self.commands = outline;
             }
+            for command in &mut self.commands {
+                *command = moved(*command, |p| tilt(slant, p));
+            }
+        }
+        let mut mask = Mask::new(&self.commands[..]);
+        match stroke {
+            Some(stroke) => mask.style(stroke),
             None => mask.style(Fill::NonZero),
         };
         mask.render()
+    }
+}
+
+fn tilt(slant: Slant, p: Vector) -> Vector {
+    let p = slant.point(scene::Point::new(p.x, p.y));
+    Vector::new(p.x, p.y)
+}
+
+/// 윤곽의 점마다 `to`를 적용한다.
+fn moved(command: Command, to: impl Fn(Vector) -> Vector) -> Command {
+    match command {
+        Command::MoveTo(p) => Command::MoveTo(to(p)),
+        Command::LineTo(p) => Command::LineTo(to(p)),
+        Command::QuadTo(c, p) => Command::QuadTo(to(c), to(p)),
+        Command::CurveTo(a, b, p) => Command::CurveTo(to(a), to(b), to(p)),
+        Command::Close => Command::Close,
     }
 }
 
@@ -147,7 +211,7 @@ mod tests {
     fn icon(trace: impl FnOnce(&mut scene::IconBuilder<'_>)) -> Sprite {
         let mut scene = Scene::default();
         Painter::new(&mut scene).icon(Point::default(), Rgba::hex(0), None, trace);
-        Baker::new().icon(&scene.icon_parts, &scene.icon_ops, 6.0)
+        Baker::new().icon(&scene.icon_parts, &scene.icon_ops, None, 6.0)
     }
 
     fn painted(sprite: &Sprite) -> f32 {
@@ -163,6 +227,37 @@ mod tests {
         });
         assert_eq!(painted(&one), painted(&two));
         assert!((painted(&one) - 314.16).abs() < 2.0);
+    }
+
+    /// 기울이지 않고 줄이기만 하는 모양.
+    fn shrunk(wide: f32, flat: f32) -> Option<Slant> {
+        Some(Slant { wide, taper: 0.0, lean: 0.0, flat })
+    }
+
+    #[test]
+    fn a_laid_glyph_starts_from_the_same_outline() {
+        let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/PretendardVariable.ttf");
+        let fonts = Fonts::new(std::fs::read(font).unwrap(), Vec::new()).unwrap();
+        let glyph = fonts.shape("e", 900).glyphs[0];
+        let letter = Letter { face: glyph.font, id: glyph.id, size: 78.0, weight: 900 };
+        let bake = |slant| Baker::new().glyph(&fonts, letter, slant, 0.0);
+        let (plain, same, half) = (bake(None), bake(shrunk(1.0, 1.0)), bake(shrunk(0.5, 0.5)));
+        assert!((plain.left - same.left).abs() <= 1 && (plain.top - same.top).abs() <= 1);
+        assert!((painted(&same) / painted(&plain) - 1.0).abs() < 0.02);
+        assert!((painted(&half) / painted(&plain) - 0.25).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_laid_line_gets_thinner_too() {
+        let mut scene = Scene::default();
+        Painter::new(&mut scene).icon(Point::default(), Rgba::hex(0), None, |i| {
+            i.stroke(20.0, Cap::Butt, |p| {
+                p.move_to(-40.0, 0.0);
+                p.line_to(40.0, 0.0);
+            });
+        });
+        let laid = Baker::new().icon(&scene.icon_parts, &scene.icon_ops, shrunk(1.0, 0.5), 0.0);
+        assert_eq!((laid.width, laid.height), (80, 10));
     }
 
     #[test]

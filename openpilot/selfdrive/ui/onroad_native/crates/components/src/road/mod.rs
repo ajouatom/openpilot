@@ -3,6 +3,8 @@
 mod band;
 pub mod camera;
 mod car_frame;
+pub mod curve_wall;
+pub mod cut_in;
 pub mod follow_line;
 pub mod lane_line;
 pub mod lead_box;
@@ -18,14 +20,16 @@ mod surface;
 pub mod tire_trajectory;
 
 use model::{Device, Road, RoadSensor, UiSnapshot};
-use scene::{Lens, Rect, RoadProjection, View};
+use scene::{Lens, Point, Rect, Rgba, RoadProjection, View};
 
 use crate::layout::Layout;
-use crate::tokens::layout;
-use crate::{Shown, Taken, Ui};
+use crate::state::DriveState;
+use crate::tokens::{layout, path as path_tokens};
+use crate::{Shown, Taken, Ui, point_at};
 pub(crate) use band::joined;
 use lead_box::{LeadPlace, LeadText};
 pub use surface::PathSurface;
+pub(crate) use surface::Reach;
 use tire_trajectory::Drift;
 
 /// 도로 컴포넌트가 함께 쓰는 한 화면의 장면. 앞에 그린 컴포넌트가 뒤에 그릴 쪽에 자리를 알린다.
@@ -41,6 +45,8 @@ pub struct RoadScene<'a> {
     pub driving: Shown,
     /// 경고 문구와 겹칠 자리라 도로 위 표시가 물러난다. 경로·차선·BSD 는 남는다
     pub yielding: bool,
+    /// 앞차에 맞춰 다듬은 길이 뻗는 거리(m)
+    pub reach: f32,
     pub surface: Option<PathSurface>,
     /// 앞차 박스 자리. 앞차가 없으면 `None`
     pub lead: Option<LeadPlace>,
@@ -51,6 +57,24 @@ pub struct RoadScene<'a> {
     pub cone: Option<Rect>,
     /// 다른 글자가 이미 쓰는 자리
     pub taken: Taken,
+}
+
+impl RoadScene<'_> {
+    /// 경로를 따라 `x` 미터 앞에서 옆으로 `side`, 바닥에서 위로 `height` 미터인 점. 화면 밖이어도 돌려준다.
+    pub(crate) fn on_path(&self, x: f32, side: f32, height: f32) -> Option<Point> {
+        let middle = point_at(&self.road.path, x);
+        self.projection.project(x, middle.y + side, middle.z + path_tokens::C3.lift - height)
+    }
+
+    /// 지금 길 색. 길이 당근색이면 길 위 표시도 당근색이고, 꺼져 있으면 함께 회색이 된다.
+    pub(crate) fn path_ink(&self, ui: &Ui<'_>) -> Rgba {
+        let t = path_tokens::get(ui.device);
+        match ui.drive {
+            _ if ui.now.car.brake_lights => t.brake,
+            DriveState::Override => t.override_,
+            _ => t.off.mix(t.on, self.driving.k),
+        }
+    }
 }
 
 /// 도로 그림을 놓는 자리.

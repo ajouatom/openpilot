@@ -45,7 +45,7 @@ fn crowded() -> UiSnapshot {
     let line = |y: f32| (0..33).map(|i| Point3 { x: i as f32 * 3.0, y, z: 1.2 }).collect::<Line>();
     now.road.path = line(0.0);
     now.road.lanes = [line(-5.4), line(-1.8), line(1.8), line(5.4)];
-    now.road.lane_probs = [1.0; 4];
+    (now.road.lane_probs, now.road.lane_show) = ([1.0; 4], [1.0; 4]);
     now.road.lead = Some(Lead { distance: 34.5, ..Lead::default() });
     now.device = Some(DeviceStatus {
         cpu_temp_c: Some(63.7),

@@ -3,7 +3,7 @@
 use model::UiSnapshot;
 
 use crate::decode::{DecodeError, Messages};
-use crate::derive::{self, DriverCameraWatch, Frame, Session};
+use crate::derive::{self, DriverCameraWatch, Frame, Session, Steady};
 use crate::inputs::Inputs;
 use crate::link::Links;
 use crate::service::Service;
@@ -18,6 +18,7 @@ pub struct SnapshotBuilder {
     inputs: Inputs,
     session: Session,
     driver_camera: DriverCameraWatch,
+    steady: Steady,
     snapshot: UiSnapshot,
 }
 
@@ -35,6 +36,7 @@ impl SnapshotBuilder {
             inputs: Inputs::default(),
             session: Session::default(),
             driver_camera: DriverCameraWatch::default(),
+            steady: Steady::default(),
             snapshot: UiSnapshot::default(),
         }
     }
@@ -64,7 +66,8 @@ impl SnapshotBuilder {
         self.driver_camera.update(&self.messages, &self.links);
         let frame =
             Frame { msg: &self.messages, link: &self.links, inputs: &self.inputs, session: &self.session };
-        derive::update(&mut self.snapshot, &frame, &self.driver_camera);
+        self.steady.update(&frame);
+        derive::update(&mut self.snapshot, &frame, &self.driver_camera, &self.steady);
         self.links.finish_frame();
         &self.snapshot
     }

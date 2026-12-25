@@ -1,6 +1,7 @@
 //! 띠의 줄마다 꼭짓점이 놓일 자리. 색은 모른다.
 
-use crate::{Point, Ribbon, Transform, Vertex};
+use crate::lay::Place;
+use crate::{Point, Ribbon, Vertex};
 
 const FEATHER: f32 = 0.5;
 /// 뾰족한 모서리에서 변이 멀리 튀어나가지 않게 막는 한계
@@ -59,7 +60,7 @@ pub(crate) struct Strip {
 /// 줄을 차례로 지나며 변의 자리를 정한다.
 pub(crate) struct Mesher<'a> {
     ribbon: Ribbon<'a>,
-    to: Transform,
+    to: Place,
     /// 왼쪽 변의 바깥쪽 부호
     turn: f32,
     /// 앞뒤로 짧은 조각의 옅기
@@ -70,7 +71,7 @@ pub(crate) struct Mesher<'a> {
 }
 
 impl<'a> Mesher<'a> {
-    pub fn new(ribbon: Ribbon<'a>, to: Transform) -> Self {
+    pub fn new(ribbon: Ribbon<'a>, to: Place) -> Self {
         let turn = if ribbon.sides == [false; 2] { 1.0 } else { turning(ribbon.rows) };
         let mut out =
             Self { ribbon, to, turn, coverage: 1.0, here: [Point::default(); 2], arriving: [None; 2] };

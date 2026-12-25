@@ -20,7 +20,7 @@ pub fn word(state: MonitorState) -> &'static str {
         MonitorState::Lockout => "DM LIMIT",
         MonitorState::Wheel => "DM HANDS",
         MonitorState::Waiting => "DM CHECK",
-        MonitorState::None => "",
+        MonitorState::None => "DM",
     }
 }
 
@@ -43,15 +43,15 @@ pub struct Shown {
     pub word_color: Rgba,
 }
 
-/// 경고 문구가 떠 있는 동안에는 자리를 내준다.
+/// 살피지 않을 때도 같은 자리에 어둡게 남는다. C4 는 좁아서 경고 문구가 떠 있는 동안 자리를 내준다.
 pub fn resolve(ui: &Ui<'_>) -> Option<Shown> {
     let t = driver_monitor::get(ui.device);
     let state = ui.now.monitor.state;
-    if ui.now.drive.alert.is_some() {
+    if !ui.is_c3() && ui.now.drive.alert.is_some() {
         return None;
     }
     let (figure, color, word_color) = match state {
-        MonitorState::None => return None,
+        MonitorState::None => (Figure::Eye { looking: false }, t.off, t.off),
         MonitorState::Warning | MonitorState::Lockout => (Figure::ClosedEye, t.danger, t.danger),
         MonitorState::Wheel => (Figure::Wheel, t.caution, t.caution),
         MonitorState::Tracking => (Figure::Eye { looking: false }, t.color, t.word),
@@ -103,11 +103,12 @@ fn draw_figure(ui: &Ui<'_>, shown: &Shown, at: Point, r: f32, p: &mut Painter<'_
                 icon.fill(|path| trace_lids(path, r));
                 icon.stroke(edge * 2.0, Cap::Round, |path| trace_lids(path, r));
             });
-            p.icon(at, calm, None, |icon| icon.fill(|path| trace_lids(path, r)));
+            let lid = ui.ink(shown.color);
+            p.icon(at, lid, None, |icon| icon.fill(|path| trace_lids(path, r)));
             let sweep = if looking { (ui.time * 1.6).sin() as f32 } else { 0.0 };
             let x = at.x + sweep * r * 0.3;
             p.fill_circle(Point::new(x, at.y), r * 0.4, t.pupil);
-            p.fill_circle(Point::new(x + r * 0.13, at.y - r * 0.13), r * 0.12, calm);
+            p.fill_circle(Point::new(x + r * 0.13, at.y - r * 0.13), r * 0.12, lid);
         }
     }
 }
@@ -163,36 +164,38 @@ mod tests {
     use crate::ui::testing::{fonts, ui};
     use model::{Alert, Device, UiSnapshot};
 
-    fn shown(state: MonitorState, alert: Option<Alert>) -> Option<Shown> {
+    fn shown(state: MonitorState, device: Device, alert: Option<Alert>) -> Option<Shown> {
         let mut now = UiSnapshot::default();
         now.monitor.state = state;
         now.drive.alert = alert;
         let fonts = fonts();
-        let seen = [Device::C3, Device::C4].map(|device| resolve(&ui(&now, device, 0.0, &fonts)));
-        assert_eq!(seen[0], seen[1]);
-        seen[0]
+        resolve(&ui(&now, device, 0.0, &fonts))
     }
 
     #[test]
     fn every_state_has_its_own_figure_word_and_color() {
         use MonitorState::{None as Nothing, Searching, Tracking, Waiting, Warning, Wheel};
-        let (calm, word) = (color::text::PRIMARY, driver_monitor::C3.word);
+        let (calm, word, off) = (color::text::PRIMARY, driver_monitor::C3.word, color::text::OFF);
         for (state, expected) in [
-            (Nothing, None),
-            (Tracking, Some((Figure::Eye { looking: false }, "DM FACE", calm, word))),
-            (Searching, Some((Figure::Eye { looking: true }, "DM FACE?", calm, word))),
-            (Waiting, Some((Figure::Eye { looking: true }, "DM CHECK", calm, word))),
-            (Wheel, Some((Figure::Wheel, "DM HANDS", color::status::CAUTION, color::status::CAUTION))),
-            (Warning, Some((Figure::ClosedEye, "DM ALERT", color::status::DANGER, color::status::DANGER))),
+            (Nothing, (Figure::Eye { looking: false }, "DM", off, off)),
+            (Tracking, (Figure::Eye { looking: false }, "DM FACE", calm, word)),
+            (Searching, (Figure::Eye { looking: true }, "DM FACE?", calm, word)),
+            (Waiting, (Figure::Eye { looking: true }, "DM CHECK", calm, word)),
+            (Wheel, (Figure::Wheel, "DM HANDS", color::status::CAUTION, color::status::CAUTION)),
+            (Warning, (Figure::ClosedEye, "DM ALERT", color::status::DANGER, color::status::DANGER)),
         ] {
-            let expected =
-                expected.map(|(figure, word, color, word_color)| Shown { figure, word, color, word_color });
-            assert_eq!(shown(state, None), expected, "{state:?}");
+            let (figure, word, color, word_color) = expected;
+            let expected = Some(Shown { figure, word, color, word_color });
+            for device in [Device::C3, Device::C4] {
+                assert_eq!(shown(state, device, None), expected, "{state:?}");
+            }
         }
     }
 
     #[test]
-    fn an_alert_takes_the_place() {
-        assert_eq!(shown(MonitorState::Warning, Some(Alert::default())), None);
+    fn an_alert_takes_the_place_only_on_the_small_screen() {
+        let shown = |device| shown(MonitorState::Warning, device, Some(Alert::default()));
+        assert!(shown(Device::C3).is_some());
+        assert_eq!(shown(Device::C4), None);
     }
 }

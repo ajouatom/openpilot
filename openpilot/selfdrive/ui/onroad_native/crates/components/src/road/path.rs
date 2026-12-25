@@ -3,11 +3,12 @@
 use core::f32::consts::PI;
 
 use arrayvec::ArrayVec;
-use scene::{At, Painter, Point, Rgba, Ribbon, StrokeStyle};
+use scene::{At, Painter, Point, Rgba, Ribbon};
 
 use super::{PathSurface, RoadScene};
 use crate::state::DriveState;
-use crate::tokens::{lane_line, path};
+use crate::tokens::lane_line;
+use crate::tokens::path::{self, Tokens};
 use crate::{Ui, ease_out, lerp};
 
 /// 한쪽 가장자리에서 나누는 자리 수
@@ -138,6 +139,67 @@ fn finely(rows: &[[Point; 2]], gap: f32) -> Vec<[Point; 2]> {
     out
 }
 
+/// 도로 점 40개에 사라지기 시작하는 자리를 더한 것.
+const RAIL_ROWS: usize = 41;
+
+/// 가장자리 선 위의 한 자리.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    at: Point,
+    /// 선의 반폭 px
+    half: f32,
+    /// 먼 끝까지 화면에서 남은 길이 px
+    rest: f32,
+}
+
+impl Spot {
+    fn mix(self, to: Self, k: f32) -> Self {
+        Self {
+            at: self.at.mix(to.at, k),
+            half: lerp(self.half, to.half, k),
+            rest: lerp(self.rest, to.rest, k),
+        }
+    }
+}
+
+/// 가장자리 선 하나의 줄과 줄마다 보이는 정도.
+#[derive(Debug, Default)]
+struct Rail {
+    rows: ArrayVec<[Point; 2], RAIL_ROWS>,
+    seen: ArrayVec<f32, RAIL_ROWS>,
+}
+
+impl Rail {
+    /// 멀수록 가늘어지고 먼 끝에서 사라진다. 굵기가 같으면 먼 끝에서 두 선이 붙어 뭉툭하다.
+    fn new(rows: &[[Point; 2]], side: usize, t: &Tokens) -> Self {
+        let length: f32 = rows.windows(2).map(|pair| (pair[1][side] - pair[0][side]).length()).sum();
+        let vanish = t.rail_vanish.min(length).max(1.0);
+        let mut spots = ArrayVec::<Spot, RAIL_ROWS>::new();
+        let mut rest = length;
+        for row in rows {
+            let gap = (row[1] - row[0]).length();
+            let half = (gap * t.rail_slope).max(t.rail_min).min(t.rail) / 2.0;
+            if let Some(last) = spots.last() {
+                rest -= (row[side] - last.at).length();
+            }
+            let spot = Spot { at: row[side], half, rest };
+            // 사라지기 시작하는 자리에 줄을 하나 넣는다.
+            if let Some(last) = spots.last().copied().filter(|last| last.rest > vanish && rest < vanish) {
+                let _ = spots.try_push(last.mix(spot, (last.rest - vanish) / (last.rest - rest)));
+            }
+            let _ = spots.try_push(spot);
+        }
+        let mut out = Self::default();
+        for (i, spot) in spots.iter().enumerate() {
+            let (before, after) = (spots[i.saturating_sub(1)], spots[(i + 1).min(spots.len() - 1)]);
+            let across = (after.at - before.at).unit().unwrap_or_default().turned() * spot.half;
+            out.rows.push([spot.at + across, spot.at - across]);
+            out.seen.push((spot.rest / vanish).clamp(0.0, 1.0));
+        }
+        out
+    }
+}
+
 pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let Some(surface) = &scene.surface else { return };
     let t = path::get(ui.device);
@@ -158,15 +220,45 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let strength = if ui.drive.is_driving() { 1.0 } else { t.rail_off };
     let height = (surface.bottom - surface.top).max(1.0);
     for side in 0..2 {
-        let points: ArrayVec<Point, 40> = surface.rows.iter().map(|row| row[side]).collect();
-        p.stroke(&points, StrokeStyle::round(t.rail), |point| {
-            let u = ((surface.bottom - point.y) / height).clamp(0.0, 1.0);
-            let near = strength * lerp(1.0, t.rail_mid, u / 0.75);
-            rail.alpha(if u < 0.75 {
-                near
+        let line = Rail::new(&surface.rows, side, t);
+        p.even_ribbon(Ribbon::new(&line.rows), |row| {
+            let y = line.rows[row][0].mix(line.rows[row][1], 0.5).y;
+            let u = ((surface.bottom - y) / height).clamp(0.0, 1.0);
+            let alpha = if u < 0.75 {
+                strength * lerp(1.0, t.rail_mid, u / 0.75)
             } else {
                 lerp(strength * t.rail_mid, t.rail_far, (u - 0.75) / 0.25)
-            })
+            };
+            rail.alpha(alpha * line.seen[row])
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rail_gets_thinner_and_vanishes_at_the_far_end() {
+        let t = &path::C3;
+        // 위로 갈수록 좁아지는 길. 왼쪽 변은 똑바로 선다.
+        let rows: Vec<[Point; 2]> = (0..=6u8)
+            .map(|i| f32::from(i) * 50.0)
+            .map(|up| [Point::new(0.0, 300.0 - up), Point::new(310.0 - up, 300.0 - up)])
+            .collect();
+        let rail = Rail::new(&rows, 0, t);
+        assert_eq!(rail.rows.len(), rows.len() + 1);
+        let width = |row: usize| (rail.rows[row][0] - rail.rows[row][1]).length();
+        assert!((width(0) - t.rail).abs() < 1e-3);
+        assert!((width(rows.len()) - t.rail_min).abs() < 1e-3);
+        let solid = rail.seen.iter().filter(|seen| **seen > 0.999).count();
+        assert_eq!((solid, rail.seen.last().copied()), (rail.seen.len() - 2, Some(0.0)));
+    }
+
+    #[test]
+    fn a_rail_shorter_than_the_vanishing_part_still_starts_solid() {
+        let rows = [310.0, 290.0].map(|y| [Point::new(0.0, y), Point::new(100.0, y)]);
+        let rail = Rail::new(&rows, 1, &path::C3);
+        assert_eq!(rail.seen[..], [1.0, 0.0]);
     }
 }

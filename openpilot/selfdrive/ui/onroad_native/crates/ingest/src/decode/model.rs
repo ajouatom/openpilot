@@ -25,9 +25,32 @@ pub(crate) struct Motion {
     pub turning: [f32; 3],
 }
 
+/// 앞길의 한 자리에서 몸이 쏠리는 세기.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Lean {
+    /// 카메라에서 앞으로(m)
+    pub x: f32,
+    /// m/s². 오른쪽으로 굽으면 양수
+    pub lateral: f32,
+}
+
+/// 모델이 본 앞차 하나. 축은 [`Point3`]와 같다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SeenLead {
+    pub probability: f32,
+    pub x: f32,
+    pub y: f32,
+    /// `x`의 오차(m)
+    pub x_std: f32,
+}
+
 /// 차가 낼 수 없는 움직임은 깨진 값이다.
 const MAX_SPEED: f32 = 100.0;
-const MAX_TURNING: f32 = 3.0;
+pub(super) const MAX_TURNING: f32 = 3.0;
+const MAX_LEAN: f32 = 30.0;
+/// 한 줄로 내다보는 점의 수와, 쏠림을 믿고 쓰는 시간(초)
+const HORIZON: usize = 33;
+const LEAN_SECONDS: f32 = 6.5;
 
 #[derive(Debug, Default)]
 pub(crate) struct Model {
@@ -37,6 +60,10 @@ pub(crate) struct Model {
     pub lane_probs: ArrayVec<f32, 4>,
     pub edges: [Line; 2],
     pub edge_stds: ArrayVec<f32, 2>,
+    /// 가까운 곳부터. 6.5초 앞까지만 있다
+    pub leans: ArrayVec<Lean, HORIZON>,
+    /// 지금의 앞차와 2초 뒤에 앞차일 차
+    pub leads: [Option<SeenLead>; 2],
     pub brake_disengage: Option<f32>,
     pub steer_override: Option<f32>,
     /// 그쪽으로 차선을 바꾸려고 준비하는 중. 이미 옮기기 시작했으면 거짓이다
@@ -56,6 +83,11 @@ impl Model {
         read_lines(&mut self.edges, m.get_road_edges()?)?;
         read_floats(&mut self.lane_probs, m.get_lane_line_probs()?, 0.0);
         read_floats(&mut self.edge_stds, m.get_road_edge_stds()?, 1.0);
+        read_leans(&mut self.leans, m)?;
+        let leads = m.get_leads_v3()?;
+        for (i, lead) in self.leads.iter_mut().enumerate() {
+            *lead = leads.try_get(i as u32).map(read_lead).transpose()?.flatten();
+        }
         let meta = m.get_meta()?;
         self.changing_lane = meta.get_lane_change_state() != Ok(LaneChangeState::Off);
         let preparing = meta.get_lane_change_state() == Ok(LaneChangeState::PreLaneChange);
@@ -108,6 +140,37 @@ fn read_start(m: x_y_z_t_data::Reader, limit: f32) -> Result<Option<[f32; 3]>> {
     let first = |axis: primitive_list::Reader<f32>| axis.iter().next().filter(|value| value.abs() <= limit);
     let (x, y, z) = (first(m.get_x()?), first(m.get_y()?), first(m.get_z()?));
     Ok(x.zip(y).zip(z).map(|((x, y), z)| [x, y, z]))
+}
+
+/// 개수가 다르거나 깨진 수가 있으면 비워 둔다.
+fn read_leans(into: &mut ArrayVec<Lean, HORIZON>, m: model_data_v2::Reader) -> Result<()> {
+    let position = m.get_position()?;
+    let (speed, turning) = (m.get_velocity()?.get_x()?, m.get_orientation_rate()?.get_z()?);
+    let lists = [position.get_t()?, position.get_x()?, speed, turning];
+    into.clear();
+    if lists.into_iter().any(|list| list.len() as usize != HORIZON || has_broken(list)) {
+        return Ok(());
+    }
+    let mut values = [[0.0; HORIZON]; 4];
+    for (into, list) in values.iter_mut().zip(lists) {
+        copy_floats(into, list);
+    }
+    let [seconds, x, speed, turning] = values;
+    let near = seconds.iter().take_while(|seconds| **seconds <= LEAN_SECONDS).count();
+    let leans = x.into_iter().zip(speed).zip(turning);
+    into.extend(leans.map(|((x, speed), turning)| Lean { x, lateral: speed * turning }).take(near));
+    if into.iter().any(|lean| lean.lateral.abs() > MAX_LEAN) {
+        into.clear();
+    }
+    Ok(())
+}
+
+/// 때마다의 값 가운데 첫 자리만 쓴다. 하나라도 없거나 깨졌으면 없는 차다.
+fn read_lead(m: model_data_v2::lead_data_v3::Reader) -> Result<Option<SeenLead>> {
+    let first = |list: primitive_list::Reader<f32>| list.iter().next().and_then(finite);
+    let (x, y, x_std) = (first(m.get_x()?), first(m.get_y()?), first(m.get_x_std()?));
+    let place = x.zip(y).zip(x_std).zip(finite(m.get_prob()));
+    Ok(place.map(|(((x, y), x_std), probability)| SeenLead { probability, x, y, x_std }))
 }
 
 /// 깨진 점이 있으면 줄 전체를 비운다. 한 점만 빼면 줄이 엉뚱한 곳을 가로지를 수 있다.

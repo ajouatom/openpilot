@@ -2,7 +2,7 @@ use core::ops::Range;
 
 use arrayvec::ArrayVec;
 
-use crate::{IconPart, PathOp, Point, Rect, Rgba, Transform};
+use crate::{IconPart, Lay, PathOp, Point, Rect, Rgba, Transform};
 
 /// 삼각형 꼭짓점. 색은 투명도를 곱한 16비트 값이다.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -78,7 +78,7 @@ pub struct Under {
     pub shadow_sigma: f32,
 }
 
-/// 글자 하나. 자리는 화면 px 이고 기준선 왼쪽 끝이다.
+/// 글자 하나. 자리는 화면 px 이고 기준선 왼쪽 끝이다. 눕힌 글자면 판 위의 자리다.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
     pub font: u8,
@@ -94,15 +94,18 @@ pub struct TextItem {
     pub weight: u16,
     pub color: Rgba,
     pub under: Option<Under>,
+    pub lay: Option<Lay>,
 }
 
 /// 작은 그림. 모양이 같으면 `raster`가 한 번만 굽는다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IconItem {
     pub parts: Range<u32>,
+    /// 눕힌 그림이면 판 위의 자리다
     pub origin: Point,
     pub color: Rgba,
     pub under: Option<Under>,
+    pub lay: Option<Lay>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

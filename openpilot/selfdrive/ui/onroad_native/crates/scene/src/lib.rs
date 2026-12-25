@@ -11,6 +11,7 @@ mod font;
 mod geometry;
 mod icon;
 mod item;
+mod lay;
 mod mesher;
 mod painter;
 mod projection;
@@ -25,6 +26,7 @@ pub use item::{
     CameraView, Glow, Glyph, IconItem, ImageId, ImageItem, Item, MeshItem, RoundRect, Scene, ShapeItem,
     ShapeStyle, TextItem, ThinMask, Under, Vertex,
 };
+pub use lay::{Lay, Slant};
 pub use painter::{Axis, Painter, TextStyle};
 pub use projection::{Lens, RoadProjection, View};
 pub use ribbon::{At, Ribbon};

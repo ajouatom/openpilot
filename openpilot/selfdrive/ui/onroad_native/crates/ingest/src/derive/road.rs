@@ -3,6 +3,7 @@ use model::{Calibration, Lead, Line, RadarTarget, Road};
 
 use super::Frame;
 use super::motion::Step;
+use super::steady::Steady;
 use crate::decode::{LeadCar, ParallaxScene, TrackPoint, finite};
 use crate::service::Service as S;
 
@@ -15,8 +16,8 @@ const DISPLAY_MAX_DISTANCE: f32 = (4095.0 - 160.0) / 16.0;
 const DISPLAY_MAX_LATERAL: f32 = 2048.0 * 0.015;
 const TRACK_ID_LIMIT: u64 = 1 << 31;
 
-/// `onroad/model_renderer.py` `_render` · `_update_raw_points` · `_update_path_carrot`
-pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
+/// `onroad/model_renderer.py` `_render` · `_update_path_carrot`
+pub(crate) fn geometry(out: &mut Road, frame: &Frame, steady: &Steady) {
     let (msg, link) = (frame.msg, frame.link);
     let ready = frame.this_drive(S::LiveCalibration)
         && frame.this_drive(S::ModelV2)
@@ -26,19 +27,40 @@ pub(crate) fn geometry(out: &mut Road, frame: &Frame) {
     out.lane_mode = msg.controls.active_lane_line;
     if !ready {
         lines(out).for_each(Line::clear);
+        out.curve.lateral.clear();
+        out.cut_in = None;
         return;
     }
-    let use_lane_path = out.lane_mode && link.valid(S::LateralPlan);
-    out.path.clone_from(if use_lane_path { &msg.lateral_plan.path } else { &msg.model.path });
-    out.lanes.clone_from(&msg.model.lanes);
-    out.edges.clone_from(&msg.model.edges);
-    out.lane_probs = core::array::from_fn(|i| msg.model.lane_probs.get(i).copied().unwrap_or(0.0));
-    out.edge_stds = core::array::from_fn(|i| msg.model.edge_stds.get(i).copied().unwrap_or(1.0));
-    apply_scene(out, &msg.model.scene);
     let step = msg.model.motion.zip(frame.inputs.shown_ns);
-    if let Some(step) = step.and_then(|(motion, shown_ns)| Step::until(&motion, shown_ns)) {
+    let step = step.and_then(|(motion, shown_ns)| Step::until(&motion, shown_ns));
+    steady.fill(out, step.as_ref().map_or(0.0, Step::ahead));
+    if let Some(step) = step {
         lines(out).for_each(|line| step.apply(line));
     }
+}
+
+/// 이번 모델이 본 도로. 패럴랙스가 고친 좌우까지 넣은 것이다.
+pub(super) struct Seen {
+    pub path: Line,
+    pub lanes: [Line; 4],
+    pub lane_probs: [f32; 4],
+    pub edges: [Line; 2],
+    pub edge_stds: [f32; 2],
+}
+
+/// `onroad/model_renderer.py` `_update_raw_points`
+pub(super) fn seen(frame: &Frame) -> Seen {
+    let (msg, model) = (frame.msg, &frame.msg.model);
+    let use_lane_path = msg.controls.active_lane_line && frame.link.valid(S::LateralPlan);
+    let mut seen = Seen {
+        path: if use_lane_path { msg.lateral_plan.path.clone() } else { model.path.clone() },
+        lanes: model.lanes.clone(),
+        lane_probs: core::array::from_fn(|i| model.lane_probs.get(i).copied().unwrap_or(0.0)),
+        edges: model.edges.clone(),
+        edge_stds: core::array::from_fn(|i| model.edge_stds.get(i).copied().unwrap_or(1.0)),
+    };
+    apply_scene(&mut seen, &model.scene);
+    seen
 }
 
 fn lines(road: &mut Road) -> impl Iterator<Item = &mut Line> {
@@ -49,7 +71,7 @@ fn lines(road: &mut Road) -> impl Iterator<Item = &mut Line> {
 ///
 /// 기존 화면은 모델 버전 목록도 보지만, 그 목록은 버전이 오를 때마다 늘어 따로 적으면 조용히 어긋난다.
 /// 차선을 주지 않는 모델은 이 값을 비워 보내므로 값이 다 있는지만 본다.
-fn apply_scene(out: &mut Road, scene: &ParallaxScene) {
+fn apply_scene(out: &mut Seen, scene: &ParallaxScene) {
     let complete = scene.x.is_full()
         && scene.y.is_full()
         && scene.lane_probs.is_full()
@@ -91,20 +113,15 @@ pub(crate) fn calibration(out: &mut Calibration, frame: &Frame) {
 }
 
 /// `onroad/model_renderer.py` `_update_leads`
-pub(crate) fn leads(frame: &Frame) -> (Option<Lead>, Option<Lead>) {
-    if !frame.link.valid(S::RadarState) || !frame.this_drive(S::RadarState) {
-        return (None, None);
-    }
-    let lead = |car: &LeadCar| {
-        car.present.then_some(Lead {
-            distance: car.distance,
-            lateral: car.lateral,
-            relative_speed: car.relative_speed,
-            speed: car.speed,
-            radar: car.radar,
-        })
-    };
-    (lead(&frame.msg.radar.lead_one), lead(&frame.msg.radar.lead_two))
+pub(super) fn radar_lead(frame: &Frame, car: &LeadCar) -> Option<Lead> {
+    let usable = frame.link.valid(S::RadarState) && frame.this_drive(S::RadarState);
+    (usable && car.present).then_some(Lead {
+        distance: car.distance,
+        lateral: car.lateral,
+        relative_speed: car.relative_speed,
+        speed: car.speed,
+        source: car.source,
+    })
 }
 
 /// `onroad/model_renderer.py` `_draw_radar_info`. 표시 단계가 0 이면 셈하지 않는다.

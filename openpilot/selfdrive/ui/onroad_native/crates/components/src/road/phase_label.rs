@@ -7,7 +7,7 @@ use super::lead_box::LeadPlace;
 use super::lead_place::bound;
 use crate::tokens::font::weight;
 use crate::tokens::phase_label::{self, c3, c4};
-use crate::{Look, Ui};
+use crate::{Look, Settle, Ui};
 
 /// 신호 상태가 이 값 이상이면 신호를 놓친 것이다.
 const SIGNAL_LOST: i32 = 1000;
@@ -48,11 +48,36 @@ fn signal_text(ui: &Ui<'_>) -> &'static str {
     }
 }
 
-/// C3: 앞차가 있으면 박스 안쪽 거리 위에, 없으면 도로 가운데에 적는다.
-pub fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
-    let Some((text, color)) = resolve(ui).filter(|_| ui.is_c3() && scene.road.path.len() >= 3) else {
-        return;
-    };
+type Label = (&'static str, Rgba);
+
+/// C3 도로 위 문구의 기억. 상태 값이 짧게 오락가락해도 문구는 깜박이지 않는다.
+#[derive(Debug, Default)]
+pub struct PhaseLabel {
+    label: Settle<Option<Label>>,
+}
+
+impl PhaseLabel {
+    pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
+        if !ui.is_c3() {
+            return;
+        }
+        let Some((label, seen)) = self.follow(ui, resolve(ui)) else { return };
+        if scene.road.path.len() >= 3 {
+            draw_on_road(ui, scene, label, &mut p.faded(seen));
+        }
+    }
+
+    /// 지금 적을 문구와 보일 정도. 앞의 문구가 다 물러난 뒤 새 문구가 나온다.
+    fn follow(&mut self, ui: &Ui<'_>, label: Option<Label>) -> Option<(Label, f32)> {
+        let wait = |label: Option<Label>| if label.is_some() { c3::SHOW_AFTER } else { c3::HIDE_AFTER };
+        let turn = self.label.follow(ui, label, wait, c3::BLEND);
+        let using = if turn.k < 0.5 { turn.from } else { turn.value };
+        using.map(|label| (label, turn.in_turn(using)))
+    }
+}
+
+/// 앞차가 있으면 박스 안쪽 거리 위에, 없으면 도로 가운데에 적는다.
+fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mut Painter<'_>) {
     let (size, view) = (phase_label::C3.size, scene.view);
     let Some((lead, digits)) = scene.lead.zip(scene.lead_text) else {
         ui.text(p, text, view.center().x, c3::REST_Y, Look::value(size, color).centered());
@@ -101,6 +126,29 @@ mod tests {
         assert_eq!(text(&now, Device::C4), Some("SOFTHOLD"));
         now.car.brake_hold = true;
         assert_eq!(text(&now, Device::C3), Some("AUTOHOLD"));
+    }
+
+    #[test]
+    fn a_label_waits_before_it_comes_and_goes() {
+        let (now, fonts) = (UiSnapshot::default(), fonts());
+        let mut label = PhaseLabel::default();
+        let ready = Some(("Signal Ready", phase_label::C3.caution));
+        let mut at = |time: f64, want| {
+            let shown = label.follow(&ui(&now, Device::C3, time, &fonts), want);
+            shown.map(|((text, _), seen)| (text, seen))
+        };
+        // 짧게 나온 것은 처음부터 다시 센다.
+        for (time, want) in
+            [(1.0, None), (1.1, ready), (1.3, ready), (1.4, None), (1.5, ready), (1.8, ready), (1.95, ready)]
+        {
+            assert_eq!(at(time, want), None, "{time}");
+        }
+        // 잠깐 끊겨도 남는다.
+        for (time, want) in [(2.25, ready), (2.3, None), (2.8, None)] {
+            assert_eq!(at(time, want), Some(("Signal Ready", 1.0)), "{time}");
+        }
+        assert!(at(3.15, None).is_some());
+        assert_eq!(at(3.45, None), None);
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod model;
 mod navigation;
 mod obd;
 mod plot;
+mod pose;
 mod radar;
 mod vision;
 
@@ -15,10 +16,11 @@ pub(crate) use car::{CarControl, CarOutput, CarParams, CarState, Gear};
 pub(crate) use control::{ControlsState, LateralPlan, LiveParameters, LongitudinalPlan, SelfdriveState};
 pub(crate) use device::{Calibration, DeviceState, Exposure, Gps, Ignition, Peripheral, RoadCamera};
 pub(crate) use driver::{DriverCamera, DriverMonitoring};
-pub(crate) use model::{Model, Motion, ParallaxScene};
+pub(crate) use model::{Lean, Model, Motion, ParallaxScene, SeenLead};
 pub(crate) use navigation::{CarrotMan, CarrotNavi};
 pub(crate) use obd::Obd;
 pub(crate) use plot::Plot;
+pub(crate) use pose::Pose;
 pub(crate) use radar::{LeadCar, LiveTracks, Radar, TrackPoint};
 pub(crate) use vision::{BlindspotSources, VisionResult};
 
@@ -83,6 +85,7 @@ pub(crate) struct Messages {
     pub lateral_plan: LateralPlan,
     pub live_parameters: LiveParameters,
     pub calibration: Calibration,
+    pub pose: Pose,
     pub radar: Radar,
     pub tracks: LiveTracks,
     pub man: CarrotMan,
@@ -141,6 +144,7 @@ impl Messages {
             (Service::LateralPlan, E::LateralPlan(m)) => self.lateral_plan.read(m?)?,
             (Service::LiveParameters, E::LiveParameters(m)) => self.live_parameters.read(m?),
             (Service::LiveCalibration, E::LiveCalibration(m)) => self.calibration.read(m?)?,
+            (Service::LivePose, E::LivePose(m)) => self.pose.read(m?)?,
             (Service::RadarState, E::RadarState(m)) => self.radar.read(m?)?,
             (Service::LiveTracks, E::LiveTracks(m)) => self.tracks.read(m?)?,
             (Service::CarrotMan, E::CarrotMan(m)) => self.man.read(m?)?,
@@ -197,7 +201,8 @@ pub(crate) fn service_of(event: event::Reader) -> Option<Service> {
         ModelV2 => ModelV2, CarState => CarState, CarControl => CarControl, CarOutput => CarOutput,
         CarParams => CarParams, ControlsState => ControlsState, SelfdriveState => SelfdriveState,
         LongitudinalPlan => LongitudinalPlan, LateralPlan => LateralPlan, LiveParameters => LiveParameters,
-        LiveCalibration => LiveCalibration, RadarState => RadarState, LiveTracks => LiveTracks,
+        LiveCalibration => LiveCalibration, LivePose => LivePose, RadarState => RadarState,
+        LiveTracks => LiveTracks,
         CarrotMan => CarrotMan, CarrotNavi => CarrotNavi, DriverMonitoringState => DriverMonitoringState,
         DriverStateV2 => DriverStateV2, RoadCameraState => RoadCameraState,
         WideRoadCameraState => WideRoadCameraState, DeviceState => DeviceState, PandaStates => PandaStates,

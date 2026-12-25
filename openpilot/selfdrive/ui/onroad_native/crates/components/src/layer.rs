@@ -7,6 +7,8 @@ pub enum Layer {
     RoadEdge,
     LaneLine,
     Path,
+    CurveWall,
+    CutIn,
     TireTrajectory,
     LeadBox,
     SecondLead,
@@ -43,12 +45,14 @@ pub enum Layer {
 }
 
 impl Layer {
-    pub const ALL: [(Self, &'static str); 38] = [
+    pub const ALL: [(Self, &'static str); 40] = [
         (Self::Camera, "camera"),
         (Self::Scrim, "scrim"),
         (Self::RoadEdge, "road-edge"),
         (Self::LaneLine, "lane-line"),
         (Self::Path, "path"),
+        (Self::CurveWall, "curve-wall"),
+        (Self::CutIn, "cut-in"),
         (Self::TireTrajectory, "tire-trajectory"),
         (Self::LeadBox, "lead-box"),
         (Self::SecondLead, "second-lead"),
