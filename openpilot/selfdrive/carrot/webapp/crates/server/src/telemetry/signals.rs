@@ -122,6 +122,7 @@ async fn reboot_inputs_expire_independently_and_never_infer_park_or_offroad() {
         enabled,
         alert: 0,
         prompt_sequence: 0,
+        gap: None,
     };
     let device = |started| Reading::Device {
         started,
@@ -150,6 +151,8 @@ async fn reboot_inputs_expire_independently_and_never_infer_park_or_offroad() {
             v_ego: None,
             a_ego: None,
             steering_angle_deg: None,
+            cruise_speed_mps: None,
+            cluster: None,
         }
     ));
     assert!(stream.publish(3, 3, true, device(false)));

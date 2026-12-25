@@ -1,16 +1,11 @@
-//! OpenGL ES 3.0 으로 그린다. 브라우저에서는 WebGL2 이다.
-//!
-//! 화면 보정, 녹화, 읽어내기, dmabuf 영상은 기기와 PC 에만 있다.
+//! OpenGL ES 3.0 으로 그린다.
 
 mod camera;
-#[cfg(not(target_arch = "wasm32"))]
 mod copy;
-#[cfg(not(target_arch = "wasm32"))]
 mod correct;
 mod meshes;
 mod program;
 mod quads;
-#[cfg(not(target_arch = "wasm32"))]
 mod readback;
 mod texture;
 
@@ -23,15 +18,11 @@ use scene::{Fonts, Rect, Scene};
 use crate::batch::Step;
 use crate::{Nv12, Stage};
 use camera::CameraPass;
-#[cfg(not(target_arch = "wasm32"))]
 pub use copy::{Nv12Layout, Picture, ScreenCopy};
-#[cfg(not(target_arch = "wasm32"))]
 use correct::CorrectPass;
-#[cfg(not(target_arch = "wasm32"))]
 pub use correct::Correction;
 use meshes::MeshPass;
 use quads::QuadPass;
-#[cfg(not(target_arch = "wasm32"))]
 pub use readback::Readback;
 use texture::Texture;
 
@@ -57,10 +48,7 @@ pub enum Video<'a> {
     Memory(Nv12<'a>),
     /// 새 영상이 없어 지난번에 올린 메모리 영상을 다시 쓴다
     Repeat,
-    /// 보통의 RGBA 텍스처. 첫 줄이 영상 맨 위다. 브라우저는 `<video>`를 뒤집지 않고 그대로 올린다
-    Texture(glow::Texture),
     /// dmabuf 를 그대로 묶은 `GL_TEXTURE_EXTERNAL_OES` 텍스처
-    #[cfg(not(target_arch = "wasm32"))]
     External(glow::Texture),
 }
 
@@ -136,9 +124,7 @@ pub struct Renderer {
     empty: glow::VertexArray,
     /// 셰이더들에 지금 들어 있는 행렬
     matrix: Option<[f32; 9]>,
-    #[cfg(not(target_arch = "wasm32"))]
     correction: Option<Correction>,
-    #[cfg(not(target_arch = "wasm32"))]
     correct: Option<CorrectPass>,
 }
 
@@ -146,7 +132,7 @@ impl Renderer {
     /// 컨텍스트를 만든 스레드에서만 부른다. 버릴 때도 같은 컨텍스트가 묶여 있어야 한다.
     pub fn new(gl: Rc<glow::Context>, stage: &Stage) -> Result<Self, GlesError> {
         let (sprites, pictures) = (&stage.sprites, &stage.pictures);
-        let made = Self {
+        Ok(Self {
             camera: CameraPass::new(&gl)?,
             meshes: MeshPass::new(&gl, THIN)?,
             quads: QuadPass::new(&gl, SPRITES, PICTURES)?,
@@ -155,20 +141,13 @@ impl Renderer {
             // SAFETY: 이 컨텍스트가 묶인 스레드이다.
             empty: unsafe { gl.create_vertex_array() }.map_err(GlesError)?,
             matrix: None,
-            #[cfg(not(target_arch = "wasm32"))]
             correction: None,
-            #[cfg(not(target_arch = "wasm32"))]
             correct: None,
             gl,
-        };
-        // 브라우저는 오류를 묻는 값이 커서 그릴 때는 묻지 않는다.
-        #[cfg(target_arch = "wasm32")]
-        check(&made.gl)?;
-        Ok(made)
+        })
     }
 
     /// 다 그린 화면에 걸 패널 색 보정.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn set_correction(&mut self, correction: Option<Correction>) {
         (self.correction, self.correct) = (correction, None);
     }
@@ -201,10 +180,13 @@ impl Renderer {
         target: Target,
     ) -> Result<(), GlesError> {
         let gl = self.gl.clone();
-        #[cfg(not(target_arch = "wasm32"))]
         let screen = target;
-        #[cfg(not(target_arch = "wasm32"))]
-        let target = self.before_correction(&gl, screen)?;
+        if let Some(value) =
+            self.correction.filter(|_| self.correct.as_ref().is_none_or(|c| !c.fits(&screen)))
+        {
+            self.correct = Some(CorrectPass::new(gl.clone(), value, &screen)?);
+        }
+        let target = self.correct.as_ref().map_or(screen, |correct| correct.target(screen));
         let matrix = target.matrix(scene);
         if self.matrix != Some(matrix) {
             self.meshes.set_matrix(&gl, &matrix);
@@ -233,7 +215,6 @@ impl Renderer {
             self.camera.draw(&gl, view, video, &matrix)?;
         }
         self.draw_steps(&gl, scene, stage, &target);
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(correct) = &self.correct {
             // SAFETY: 위와 같다.
             unsafe { gl.bind_vertex_array(Some(self.empty)) };
@@ -241,26 +222,10 @@ impl Renderer {
         }
         // SAFETY: 다음에 그릴 쪽이 우리 배열을 건드리지 않게 푼다.
         unsafe { gl.bind_vertex_array(None) };
-        #[cfg(not(target_arch = "wasm32"))]
-        check(&gl)?;
-        Ok(())
-    }
-
-    /// 보정하기 전의 화면을 그릴 면. 보정이 없으면 `screen` 그대로다.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn before_correction(&mut self, gl: &Rc<glow::Context>, screen: Target) -> Result<Target, GlesError> {
-        if let Some(value) =
-            self.correction.filter(|_| self.correct.as_ref().is_none_or(|c| !c.fits(&screen)))
-        {
-            self.correct = Some(CorrectPass::new(gl.clone(), value, &screen)?);
-        }
-        Ok(self.correct.as_ref().map_or(screen, |correct| correct.target(screen)))
+        check(&gl)
     }
 
     fn upload(&mut self, gl: &glow::Context, scene: &Scene, stage: &mut Stage) -> Result<(), GlesError> {
-        // 화면 크기가 바뀌어 새로 만든 `Stage`이면 판의 크기도 다르다.
-        self.sprites.resize(gl, stage.sprites.width, stage.sprites.height)?;
-        self.pictures.resize(gl, stage.pictures.width, stage.pictures.height)?;
         for upload in stage.sprites.take_uploads() {
             let s = upload.slot;
             self.sprites.write(gl, [s.x, s.y, s.width, s.height], bytemuck::cast_slice(&upload.texels));
@@ -319,7 +284,6 @@ impl Drop for Renderer {
 }
 
 /// 쌓인 GL 오류를 버린다. 녹화처럼 없어도 되는 일이 남긴 오류가 화면의 오류로 보이지 않게 한다.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn forget_errors(gl: &glow::Context) {
     let _ = check(gl);
 }

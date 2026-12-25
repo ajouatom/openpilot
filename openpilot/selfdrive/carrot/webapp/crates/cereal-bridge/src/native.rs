@@ -7,6 +7,7 @@ use capnp::traits::HasTypeId;
 
 unsafe extern "C" {
     fn cw_prepare_collector() -> i32;
+    fn cw_end_with_parent() -> i32;
     fn cw_select_device_queue() -> i32;
     fn cw_open(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_attach(name: *const c_char, event_type: u64) -> *mut c_void;
@@ -25,6 +26,15 @@ unsafe extern "C" {
 pub fn prepare_collector() -> std::io::Result<()> {
     // SAFETY: no borrowed data or callback crosses the ABI boundary.
     if unsafe { cw_prepare_collector() } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The program that this process becomes must not outlive the web that started it.
+pub fn end_with_parent() -> std::io::Result<()> {
+    // SAFETY: no data crosses the ABI boundary.
+    if unsafe { cw_end_with_parent() } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
@@ -78,13 +88,17 @@ impl Service {
     fn name(self) -> &'static CStr {
         match self {
             Self::CarState => c"carState",
+            Self::ControlsState => c"controlsState",
             Self::DeviceState => c"deviceState",
             Self::RoadCameraState => c"roadCameraState",
             Self::LiveCalibration => c"liveCalibration",
             Self::UiDebug => c"uiDebug",
             Self::SelfdriveState => c"selfdriveState",
             Self::CarrotMan => c"carrotMan",
+            Self::ModelV2 => c"modelV2",
             Self::RadarState => c"radarState",
+            Self::CarControl => c"carControl",
+            Self::LongitudinalPlan => c"longitudinalPlan",
             Self::Accelerometer => c"accelerometer",
         }
     }

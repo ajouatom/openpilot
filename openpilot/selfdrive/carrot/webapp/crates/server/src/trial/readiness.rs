@@ -88,8 +88,15 @@ const LIVE_READS: &[&str] = &[
     "navi_status",
     "road_video",
     "driver_camera",
+    "read_camera_status",
 ];
-const LIVE: &[&str] = &["navi_diagnostic"];
+const LIVE: &[&str] = &[
+    "navi_diagnostic",
+    "create_drive_stream",
+    "control_camera_test",
+    "create_camera_report",
+    "send_camera_report",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
@@ -223,7 +230,7 @@ fn check_capabilities(caps: &Capabilities, build: &str, mode: Mode) -> io::Resul
         }
         Mode::Preview { live } => {
             allowed.extend(PREVIEW);
-            // Queue readers have a switch of their own.
+            // Queue readers and camera sessions have a switch of their own.
             if live {
                 allowed.extend(LIVE);
             } else {

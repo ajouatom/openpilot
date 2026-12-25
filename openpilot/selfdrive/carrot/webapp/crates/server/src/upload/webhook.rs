@@ -34,32 +34,7 @@ pub(super) fn device() -> Option<String> {
     env("CARROT_DISCORD_WEBHOOK_URL")
         .or_else(|| env("DISCORD_WEBHOOK_URL"))
         .or_else(|| if off { None } else { channel() })
-        .filter(|url| is_discord(url))
-}
-
-/// A webhook of Discord itself and nothing else, however the owner wrote it.
-fn is_discord(webhook: &str) -> bool {
-    let url = webhook
-        .strip_suffix("?wait=true")
-        .or_else(|| webhook.strip_suffix("?wait=false"))
-        .unwrap_or(webhook);
-    let Some((id, token)) = url
-        .strip_prefix("https://discord.com/api/")
-        .and_then(|path| {
-            path.strip_prefix("webhooks/")
-                .or_else(|| path.strip_prefix("v10/webhooks/"))
-        })
-        .and_then(|path| path.split_once('/'))
-    else {
-        return false;
-    };
-    !id.is_empty()
-        && id.bytes().all(|b| b.is_ascii_digit())
-        && !token.is_empty()
-        && !matches!(token, "." | "..")
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        .filter(|url| crate::camera::ReportTarget::discord(url).is_some())
 }
 
 /// As much of the report as one message holds.
@@ -92,15 +67,7 @@ mod tests {
 
     #[test]
     fn the_masked_channel_is_a_usable_address() {
-        assert!(channel().is_some_and(|url| is_discord(&url)));
-        for url in [
-            "https://discord.com.example/api/webhooks/1/token",
-            "http://discord.com/api/webhooks/1/token",
-            "https://discord.com/api/webhooks/1/token/../x",
-            "https://discord.com/api/webhooks/x/token",
-        ] {
-            assert!(!is_discord(url), "{url}");
-        }
+        assert!(channel().is_some_and(|url| crate::camera::ReportTarget::discord(&url).is_some()));
     }
 
     #[test]

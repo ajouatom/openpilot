@@ -6,7 +6,6 @@ use super::RoadScene;
 use super::lead_box::LeadPlace;
 use super::lead_place::bound;
 use crate::tokens::font::weight;
-use crate::tokens::layout;
 use crate::tokens::phase_label::{self, c3, c4};
 use crate::{Look, Settle, Ui};
 
@@ -81,8 +80,7 @@ impl PhaseLabel {
 fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mut Painter<'_>) {
     let (size, view) = (phase_label::C3.size, scene.view);
     let Some((lead, digits)) = scene.lead.zip(scene.lead_text) else {
-        let y = c3::REST_Y * (ui.height() / layout::c3::HEIGHT);
-        ui.text(p, text, view.center().x, y, Look::value(size, color).centered());
+        ui.text(p, text, view.center().x, c3::REST_Y, Look::value(size, color).centered());
         return;
     };
     let too_wide = ui.text_width(text, size, weight::TEXT) > lead.half * 2.0 - 40.0;
@@ -91,16 +89,7 @@ fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mu
     } else {
         lead.y - digits.size * 0.5 - 22.0
     };
-    // 좁은 화면에서는 숫자가 박스 안이나 위에 있을 수 있다.
-    let shares_side = (digits.y < lead.y) && (digits.y > lead.top || y < lead.top);
-    let y = if ui.is_tight() && shares_side { y.min(digits.y - digits.size * 0.86 - 22.0) } else { y };
-    ui.text(
-        p,
-        text,
-        bound(lead.x, ui.across(420.0), view.w - ui.across(420.0)),
-        y,
-        Look::text(size, color).centered(),
-    );
+    ui.text(p, text, bound(lead.x, 420.0, view.w - 420.0), y, Look::text(size, color).centered());
 }
 
 /// C4 에서 문구의 가운데 자리.

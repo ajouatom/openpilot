@@ -23,16 +23,12 @@ pub(super) mod encoding;
 #[cfg(test)]
 mod tests;
 
-const MAX_BYTES: usize = 48 * 1024 * 1024;
-/// The drawing program and its font are fetched once per browser. Their open files
-/// stay readable when a release is replaced, and cost no memory in between.
-#[cfg_attr(not(unix), allow(dead_code))]
-const LARGE: usize = 512 * 1024;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ASSETS: usize = 128;
 const HTML: &str = "text/html; charset=utf-8";
 const REVALIDATE: &str = "no-cache";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-const CSP: &str = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const CSP: &str = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 // Keep these entry points aligned with the device router. Never use a global
 // SPA fallback: unsupported APIs, files and menu paths must stay JSON errors.
@@ -244,33 +240,8 @@ fn open_file(root: &Path, path: &str) -> io::Result<File> {
         .open(root.join(path))
 }
 
-enum Content {
-    Memory(Bytes),
-    #[cfg(unix)]
-    Disk(Arc<File>, usize),
-}
-
-impl Content {
-    async fn read(&self) -> io::Result<Bytes> {
-        match self {
-            Self::Memory(bytes) => Ok(bytes.clone()),
-            #[cfg(unix)]
-            Self::Disk(file, len) => {
-                use std::os::unix::fs::FileExt;
-                let (file, len) = (file.clone(), *len);
-                tokio::task::spawn_blocking(move || {
-                    let mut bytes = vec![0; len];
-                    file.read_exact_at(&mut bytes, 0)?;
-                    Ok(bytes.into())
-                })
-                .await?
-            }
-        }
-    }
-}
-
 struct Representation {
-    content: Content,
+    bytes: Bytes,
     coding: Option<&'static str>,
     etag: HeaderValue,
 }
@@ -280,8 +251,7 @@ struct Representation {
 fn snapshot(root: &Path, name: &str, remaining: &mut usize) -> Option<Arc<[Representation]>> {
     let original = open_file(root, name).ok()?;
     let mut variants = vec![read_variant(original, None, remaining)?];
-    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
-    if let Some("js" | "css" | "svg" | "ttf" | "wasm") = extension {
+    if name.ends_with(".js") || name.ends_with(".css") || name.ends_with(".svg") {
         for (extension, coding) in [("gz", "gzip"), ("br", "br")] {
             match open_file(root, &format!("{name}.{extension}")) {
                 Ok(file) => variants.push(read_variant(file, Some(coding), remaining)?),
@@ -316,16 +286,8 @@ fn read_variant(
     let mut hash = DefaultHasher::new();
     hash.write(&bytes);
     let etag = HeaderValue::from_str(&format!("W/\"{:016x}\"", hash.finish())).unwrap();
-    #[cfg(unix)]
-    let content = if bytes.len() > LARGE {
-        Content::Disk(file.into(), bytes.len())
-    } else {
-        Content::Memory(bytes.into())
-    };
-    #[cfg(not(unix))]
-    let content = Content::Memory(bytes.into());
     Some(Representation {
-        content,
+        bytes: bytes.into(),
         coding,
         etag,
     })
@@ -351,8 +313,6 @@ fn asset_type(name: &str) -> Option<&'static str> {
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
-        "wasm" => "application/wasm",
         _ => return None,
     })
 }
@@ -385,14 +345,8 @@ fn resource(
             };
             let mut response = if matches_etag(req.headers(), &variant.etag) {
                 StatusCode::NOT_MODIFIED.into_response()
-            } else if let Ok(bytes) = variant.content.read().await {
-                bytes.into_response()
             } else {
-                return failure(
-                    id,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorCode::Unavailable,
-                );
+                variant.bytes.clone().into_response()
             };
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));

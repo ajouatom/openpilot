@@ -11,7 +11,6 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { programs } from '../deploy/abi.mjs';
 import { checkAccess } from './boot-client.mjs';
 import { exerciseDevice } from './device-boot.mjs';
 import { exerciseOffline } from './offline.mjs';
@@ -47,7 +46,7 @@ function stage(source) {
   for (const file of Object.keys(files_sha256)) {
     const path = join(release(build_id), file);
     assert.equal(hash('sha256', readFileSync(path)), files_sha256[file]);
-    if (!programs.includes(file)) chmodSync(path, 0o600);
+    if (!['carrot-web', 'carrot-collector'].includes(file)) chmodSync(path, 0o600);
   }
   put(local('admitted/' + build_id), hash('sha256', bytes));
   put(local('admitted/' + build_id + '.json'), readFileSync(catalog));
@@ -133,7 +132,7 @@ async function ready(owner, build, mode, brightness = false) {
     const caps = await fetch(base + '/api/v1/capabilities', { signal: AbortSignal.timeout(500) });
     return (await caps.json()).supported_features.includes('update_setting') === brightness;
   });
-  assert.equal(await reply('slots'), '1 1 1 1 1 1 1 1 1');
+  assert.equal(await reply('slots'), '1 1 1 1 1 1 1 1 1 1 1 1 1');
   assert.equal(spawnSync('flock', ['-n', local('watch.lock'), 'true']).status, 1);
 }
 
@@ -146,7 +145,7 @@ async function cycle(mode, build, brightness = false, run) {
     if (!exited(owner)) owner.kill('SIGTERM');
     await outcome(owner);
   }
-  await until('reader slots were not released', async () => await reply('slots') === '0 0 0 0 0 0 0 0 0');
+  await until('reader slots were not released', async () => await reply('slots') === '0 0 0 0 0 0 0 0 0 0 0 0 0');
   assert.equal(spawnSync('flock', ['-n', local('watch.lock'), 'true']).status, 0);
 }
 

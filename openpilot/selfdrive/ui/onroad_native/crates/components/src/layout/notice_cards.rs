@@ -16,11 +16,9 @@ use crate::{Look, Phase, Ui, ease_in, ease_out, lerp, safety};
 
 /// 바뀌는 시간에서 앞의 글자가 옅어지는 몫
 const OUT: f32 = 0.35;
+/// 상태 줄이 끝나는 높이. 신호등이 작은 자리와 같은 높이에 온다
+const STATUS_ROWS_END: f32 = 214.0;
 const LOWEST: f32 = 580.0;
-/// 낮은 화면에서 작은 카드의 양옆에 시각과 당근이 놓이는 폭
-const CORNER: f32 = 366.0;
-/// 좁은 화면에서 글자 크기를 정할 때의 한계. 긴 말은 여기서 더 줄여 두 줄로 나눈다
-const LEAST_SIZE: f32 = 40.0;
 
 /// 무엇을 알리는 카드인지. 바뀌면 제자리에서 모양을 바꾼다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,7 +253,7 @@ impl Slide {
             return;
         }
         let mut card = Card::new(ui, topic, y);
-        if same && old.spec == topic.spec {
+        if same {
             // 숫자만 바뀌면 판은 넓어지기만 한다.
             card.rect.w = card.rect.w.max(old.rect.w);
             card.rect.x = topic.spec.center_x - card.rect.w / 2.0;
@@ -445,14 +443,11 @@ impl NoticeCards {
         let is_above = spoken.is_some() && !folded;
         let signal = safety::auto_signal::resolve(ui);
 
-        // 작은 카드는 상태 줄 바로 아래다. 낮은 화면에서는 상태 줄이 없어 맨 위로 올라간다.
-        let slot = if ui.is_low() { ui.rows_end() } else { t.slot };
-
         // C4 는 좁아서 작은 자리에 하나만 둔다. 큰 카드가 먼저고, 접힌 안내는 방향지시등 안내에 자리를 내준다.
         let wide = ui.is_c3();
         let first = spoken.filter(|_| wide || is_above || signal.is_none()).map(|alert| {
             let y = match (folded, alert.size) {
-                (true, _) => slot,
+                (true, _) => t.slot,
                 (false, AlertSize::Full) => t.full_top,
                 (false, _) => t.top,
             };
@@ -462,16 +457,14 @@ impl NoticeCards {
         let rect = |slide: &Slide| slide.card.as_ref().filter(|_| slide.on).map(|card| card.rect);
         let alert_rect = rect(&memory.alert);
 
-        let full = spoken.filter(|alert| is_above && alert.size == AlertSize::Full);
-        // 작은 화면에서는 가장 큰 경고만 남긴다. 둘이면 속도까지 내려온다.
-        let has_place = (wide || !is_above) && !(ui.is_tight() && full.is_some());
-        let second = signal.filter(|_| has_place).map(|notice| {
-            let y = alert_rect.map_or_else(|| clear(slot), |rect| rect.bottom() + t.gap);
+        let second = signal.filter(|_| wide || !is_above).map(|notice| {
+            let y = alert_rect.map_or_else(|| clear(t.slot), |rect| rect.bottom() + t.gap);
             (signal_topic(ui, &notice), y)
         });
         memory.signal.follow(ui, second, alert_rect.is_none());
         let signal_rect = rect(&memory.signal);
 
+        let full = spoken.filter(|alert| is_above && alert.size == AlertSize::Full);
         if let Some(alert) = full {
             memory.frame_color = alert_color(alert);
         }
@@ -489,7 +482,7 @@ impl NoticeCards {
             frame_color: memory.frame_color,
             deep: memory.deep.follow(ui, is_deep).k,
             small_half: small.into_iter().flatten().map(|rect| rect.w / 2.0).fold(0.0, f32::max),
-            end: rects.iter().map(Rect::bottom).fold(ui.rows_end(), f32::max).min(LOWEST),
+            end: rects.iter().map(Rect::bottom).fold(STATUS_ROWS_END, f32::max).min(LOWEST),
             rects,
         }
     }
@@ -500,23 +493,9 @@ impl NoticeCards {
     }
 }
 
-/// 카드가 넓어지는 한계와 가운데. C3 에서는 사이드바가 열리거나 화면이 작으면 그만큼 좁아진다.
-fn place(ui: &Ui<'_>, width: f32, center_x: f32, is_small: bool) -> (f32, f32) {
-    if !ui.is_c3() {
-        return (width, center_x);
-    }
-    let side = if is_small && ui.is_low() { CORNER } else { layout::c3::PAD_X };
-    let narrowed = ui.room.width - ui.width();
-    ((width - narrowed).min(ui.width() - side * 2.0), ui.across(center_x) - narrowed / 2.0)
-}
-
-/// 화면이 작으면 카드가 속도까지 내려오지 않게 글자를 줄인다. 기기에서는 그대로다.
-fn fitted(ui: &Ui<'_>, size: f32) -> f32 {
-    if !ui.is_tight() {
-        return size;
-    }
-    let share = (ui.width() / layout::c3::WIDTH * 1.2).min(ui.height() / layout::c3::HEIGHT).min(1.0);
-    (size * share).max(LEAST_SIZE.min(size))
+/// 사이드바가 열려 도로 화면이 좁아진 만큼.
+fn narrowed(ui: &Ui<'_>) -> f32 {
+    if ui.is_c3() { layout::c3::WIDTH - ui.width() } else { 0.0 }
 }
 
 fn alert_topic<'t>(ui: &Ui<'_>, shown: &'t Alert, folded: bool) -> Topic<'t> {
@@ -538,13 +517,12 @@ fn alert_topic<'t>(ui: &Ui<'_>, shown: &'t Alert, folded: bool) -> Topic<'t> {
         (false, true) => (t.full_width, t.center_x),
         (false, false) => (t.width, t.center_x),
     };
-    let (width, center_x) = place(ui, width, center_x, folded);
     let spec = Spec {
         kind: Kind::Alert { size: shown.size, status: shown.status, folded },
-        size: fitted(ui, size),
-        sub_size: fitted(ui, if is_full { a.full_sub_size } else { a.sub_size }),
-        width,
-        center_x,
+        size,
+        sub_size: if is_full { a.full_sub_size } else { a.sub_size },
+        width: width - narrowed(ui),
+        center_x: center_x - narrowed(ui) / 2.0,
         figure: Some(safety::alert::figure(shown)),
         color: if shown.status == AlertStatus::UserPrompt { a.caution } else { a.info },
         sub_color: a.sub,
@@ -555,13 +533,12 @@ fn alert_topic<'t>(ui: &Ui<'_>, shown: &'t Alert, folded: bool) -> Topic<'t> {
 
 fn signal_topic<'t>(ui: &Ui<'_>, notice: &safety::auto_signal::Notice<'t>) -> Topic<'t> {
     let (t, a) = (notice_card::get(ui.device), auto_signal::get(ui.device));
-    let (width, center_x) = place(ui, t.slot_width, t.slot_x, true);
     let spec = Spec {
         kind: Kind::Signal,
-        size: fitted(ui, a.size),
-        sub_size: fitted(ui, a.sub_size),
-        width,
-        center_x,
+        size: a.size,
+        sub_size: a.sub_size,
+        width: t.slot_width - narrowed(ui),
+        center_x: t.slot_x - narrowed(ui) / 2.0,
         figure: notice.figure,
         color: notice.color,
         sub_color: a.color,
@@ -573,7 +550,6 @@ fn signal_topic<'t>(ui: &Ui<'_>, notice: &safety::auto_signal::Notice<'t>) -> To
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Room;
     use crate::shell::Language;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, Indicator, SystemAlert, UiSnapshot};
@@ -673,80 +649,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    const LONG: [&str; 2] =
-        ["Calibration Invalid: Remount Device & Recalibrate", "Remount Device (Pitch: -12.3°, Yaw: 10.4°)"];
-
-    fn said(cards: &[&Card]) -> String {
-        cards.iter().flat_map(|card| &card.lines).map(|line| line.text.replace(' ', "")).collect()
-    }
-
-    /// 왼쪽 아래 속도가 시작하는 높이.
-    fn speed_top(room: Room) -> f32 {
-        let (block, speed) = (crate::tokens::speed_block::C3, crate::tokens::speed::C3);
-        room.height - layout::c3::SPEED_BOTTOM - block.row - speed.size * block.cap
-    }
-
-    /// 작은 화면에서도 가장 큰 경고가 끝까지 적히고 왼쪽 아래 속도에 닿지 않는다.
-    #[test]
-    fn a_big_alert_leaves_the_speed_in_a_small_room() {
-        let (fonts, now) = (fonts(), UiSnapshot::default());
-        let long = alert(LONG[0], LONG[1], AlertSize::Full, AlertStatus::Critical);
-        for (width, height) in [(1240.0, 620.0), (1300.0, 650.0), (1300.0, 2333.0), (2133.0, 1000.0)] {
-            let room = Room { width, height };
-            let ui = ui(&now, Device::C3, 0.0, &fonts).within(room);
-            let card = Card::new(&ui, &alert_topic(&ui, &long, false), notice_card::C3.full_top);
-            assert_eq!(said(&[&card]), LONG.concat().replace(' ', ""));
-            assert!(card.rect.x > 8.0 && card.rect.right() < width - 8.0, "{:?}", card.rect);
-            assert!(card.rect.bottom() < speed_top(room), "{width} {height} {:?}", card.rect);
-        }
-    }
-
-    /// 낮은 화면의 작은 카드는 시각과 당근 사이에, 큰 카드와 함께 떠도 속도 위에 놓인다.
-    #[test]
-    fn small_cards_fit_in_a_low_room() {
-        let fonts = fonts();
-        let room = Room { width: 1240.0, height: 620.0 };
-        let notice = "우 · ATC 차선변경 · 점등 확인 · 주변을 확인하세요";
-        let shown = |now: &UiSnapshot, folded: bool| {
-            let mut memory = NoticeMemory::default();
-            let mut cards = None;
-            for step in 0..if folded { 200 } else { 20 } {
-                let ui = ui(now, Device::C3, 10.0 + f64::from(step) * 0.05, &fonts).within(room);
-                cards = Some(NoticeCards::new(&ui, &mut memory));
-            }
-            let all: Vec<_> = [memory.alert(), memory.signal()]
-                .into_iter()
-                .flatten()
-                .map(|(card, _)| card.clone())
-                .collect();
-            for line in all.iter().flat_map(|card| &card.lines) {
-                assert!(line.size >= 30.0, "{} {}", line.text, line.size);
-            }
-            (cards.unwrap(), said(&all.iter().collect::<Vec<_>>()))
-        };
-        let squeezed = |text: &str| text.replace(' ', "");
-
-        let (cards, words) = shown(&saying(alert(LONG[0], "", AlertSize::Mid, AlertStatus::Normal)), true);
-        assert!(!cards.is_above && cards.small_half <= room.width / 2.0 - CORNER);
-        assert_eq!(words, squeezed(LONG[0]));
-
-        let mut signal = UiSnapshot::default();
-        signal.navigation.indicator = Some(Indicator { text1: notice.into(), ..Indicator::default() });
-        let (cards, only_signal) = shown(&signal, false);
-        assert!(cards.small_half <= room.width / 2.0 - CORNER);
-        assert!(cards.end < speed_top(room) - 100.0, "신호등이 그 아래에 놓인다. {}", cards.end);
-        assert!(!only_signal.is_empty() && !only_signal.contains('…'));
-
-        for text2 in ["", LONG[1]] {
-            let mut both = signal.clone();
-            both.drive.alert = Some(alert(LONG[0], text2, AlertSize::Mid, AlertStatus::UserPrompt));
-            let (cards, words) = shown(&both, false);
-            assert_eq!(words, squeezed(LONG[0]) + &squeezed(text2) + &only_signal);
-            assert!(cards.rects.len() == 2 && !cards.rects[0].overlaps(&cards.rects[1]));
-            assert!(cards.rects[1].bottom() < speed_top(room), "{:?}", cards.rects);
         }
     }
 

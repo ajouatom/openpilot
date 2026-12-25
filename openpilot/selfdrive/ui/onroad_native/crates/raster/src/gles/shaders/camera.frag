@@ -1,4 +1,4 @@
-// 앞에 #version 과 영상을 읽는 법(EXTERNAL, PICTURE), 색을 바꾸는 법(TONE)이 붙는다. camera.rs 를 본다.
+// 앞에 #version 과 영상을 읽는 법(EXTERNAL), 색을 바꾸는 법(TONE)이 붙는다. camera.rs 를 본다.
 precision highp float;
 in vec2 v_uv;
 #ifdef TONE
@@ -14,9 +14,6 @@ out mediump vec4 o_color;
 
 #ifdef EXTERNAL
 uniform mediump samplerExternalOES u_frame;
-TONED vec3 frame() { return texture(u_frame, v_uv).rgb; }
-#elif defined(PICTURE)
-uniform mediump sampler2D u_frame;
 TONED vec3 frame() { return texture(u_frame, v_uv).rgb; }
 #else
 uniform mediump sampler2D u_luma;

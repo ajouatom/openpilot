@@ -9,7 +9,9 @@ warnings.filterwarnings("ignore", category=RuntimeWarning) # TODO: remove this w
 
 from aiortc import RTCDataChannel
 from aiortc.mediastreams import VIDEO_CLOCK_RATE, VIDEO_TIME_BASE
+from aiohttp import web
 import capnp
+import pytest
 from openpilot.cereal import messaging, log
 
 import openpilot.system.webrtc.webrtcd as webrtcd
@@ -26,31 +28,97 @@ class TestStreamSession:
     self.loop.close()
 
   @staticmethod
-  def _stream_session(mocker, identifier: str, client_key: str):
+  def _stream_request(mocker, streams, *, client_id: str, takeover: bool = False):
+    request = mocker.Mock()
+    request.remote = "192.168.0.2"
+    request.app = {
+      "streams": streams,
+      "debug": False,
+      "stream_lock": asyncio.Lock(),
+    }
+    request.json = mocker.AsyncMock(return_value={
+      "sdp": "offer",
+      "cameras": ["road"],
+      "client_id": client_id,
+      "takeover": takeover,
+    })
+    return request
+
+  @staticmethod
+  def _stream_session(mocker, identifier: str):
     session = mocker.Mock()
     session.identifier = identifier
-    session.client_key = client_key
+    session.uses_road_camera = True
     session.get_answer = mocker.AsyncMock(return_value=SimpleNamespace(sdp="answer", type="answer"))
+    session.post_run_cleanup = mocker.AsyncMock()
     session.stop = mocker.AsyncMock()
     return session
 
-  def test_reconnect_replaces_only_the_same_client(self, mocker):
-    owner = self._stream_session(mocker, "owner", "client:viewer")
-    other = self._stream_session(mocker, "other", "client:other")
-    replacement = self._stream_session(mocker, "replacement", "client:viewer")
-    streams = {session.identifier: session for session in (owner, other)}
-    request = mocker.Mock(remote="192.168.0.2", app={"streams": streams, "debug": False, "stream_lock": asyncio.Lock()})
-    request.json = mocker.AsyncMock(return_value={"sdp": "offer", "cameras": ["road"], "client_id": "viewer"})
+  def test_carrot_vision_rejects_foreign_road_without_takeover(self, mocker):
+    owner = self._stream_session(mocker, "owner")
+    owner.client_key = "client:owner"
+    streams = {owner.identifier: owner}
+    request = self._stream_request(mocker, streams, client_id="viewer")
+    session_factory = mocker.patch.object(webrtcd, "StreamSession")
+    mocker.patch.object(webrtcd, "_carrot_vision_mode", True)
+
+    with pytest.raises(web.HTTPConflict) as exc_info:
+      self.loop.run_until_complete(webrtcd.get_stream(request))
+
+    payload = json.loads(exc_info.value.text)
+    assert payload["code"] == webrtcd.CARROT_VISION_BUSY_CODE
+    owner.stop.assert_not_awaited()
+    session_factory.assert_not_called()
+
+  def test_carrot_vision_takeover_replaces_foreign_road(self, mocker):
+    owner = self._stream_session(mocker, "owner")
+    owner.client_key = "client:owner"
+    replacement = self._stream_session(mocker, "replacement")
+    streams = {owner.identifier: owner}
+    request = self._stream_request(mocker, streams, client_id="viewer", takeover=True)
     mocker.patch.object(webrtcd, "StreamSession", return_value=replacement)
+    mocker.patch.object(webrtcd, "_carrot_vision_mode", True)
 
     response = self.loop.run_until_complete(webrtcd.get_stream(request))
 
     assert response.status == 200
     assert json.loads(response.body)["sdp"] == "answer"
     owner.stop.assert_awaited_once()
-    other.stop.assert_not_awaited()
     replacement.start.assert_called_once()
-    assert streams == {"other": other, "replacement": replacement}
+    assert owner.identifier not in streams
+    assert streams[replacement.identifier] is replacement
+
+  def test_carrot_vision_reconnect_replaces_same_client_without_takeover(self, mocker):
+    owner = self._stream_session(mocker, "owner")
+    owner.client_key = "client:viewer"
+    replacement = self._stream_session(mocker, "replacement")
+    streams = {owner.identifier: owner}
+    request = self._stream_request(mocker, streams, client_id="viewer")
+    mocker.patch.object(webrtcd, "StreamSession", return_value=replacement)
+    mocker.patch.object(webrtcd, "_carrot_vision_mode", True)
+
+    response = self.loop.run_until_complete(webrtcd.get_stream(request))
+
+    assert response.status == 200
+    owner.stop.assert_awaited_once()
+    replacement.start.assert_called_once()
+    assert owner.identifier not in streams
+
+  def test_carrot_vision_ignores_foreign_non_road_session(self, mocker):
+    state_only = self._stream_session(mocker, "state-only")
+    state_only.client_key = "client:owner"
+    state_only.uses_road_camera = False
+    replacement = self._stream_session(mocker, "replacement")
+    streams = {state_only.identifier: state_only}
+    request = self._stream_request(mocker, streams, client_id="viewer")
+    mocker.patch.object(webrtcd, "StreamSession", return_value=replacement)
+    mocker.patch.object(webrtcd, "_carrot_vision_mode", True)
+
+    response = self.loop.run_until_complete(webrtcd.get_stream(request))
+
+    assert response.status == 200
+    state_only.stop.assert_not_awaited()
+    replacement.start.assert_called_once()
 
   def test_outgoing_proxy(self, mocker):
     test_msg = log.Event.new_message()

@@ -36,7 +36,7 @@ pub struct Painter<'a> {
 
 impl<'a> Painter<'a> {
     pub fn new(scene: &'a mut Scene) -> Self {
-        let to = scene.enlarged.then_inside(scene.base);
+        let to = scene.base;
         Self { scene, to, lay: None, alpha: 1.0, thin: 0.0, hollow: false }
     }
 
@@ -73,10 +73,8 @@ impl<'a> Painter<'a> {
         Place { to: self.to, lay: self.lay }
     }
 
-    /// 지금 자리와 배율. 화면을 통째로 키운 것은 빼고 본다.
     pub fn transform(&self) -> Transform {
-        let k = self.scene.enlarged.scale;
-        Transform { scale: self.to.scale / k, dx: self.to.dx / k, dy: self.to.dy / k }
+        self.to
     }
 
     pub fn set_camera(&mut self, view: CameraView) {
@@ -298,9 +296,9 @@ impl<'a> Painter<'a> {
         ImagePainter { painter: self, item }
     }
 
-    /// 도로 그림을 덜어낼 자리를 정한다. 자리에는 지금 배율이 적용되고 `sigma`와 `radius`는 화면 px 이다.
+    /// 도로 그림을 덜어낼 자리를 정한다. 지금 배율이 적용된다.
     pub fn set_thin_areas(&mut self, areas: impl IntoIterator<Item = Rect>, sigma: f32, radius: f32) {
-        let (to, k) = (self.to, self.scene.enlarged.scale);
+        let to = self.to;
         let thin = &mut self.scene.thin;
         thin.areas.clear();
         for area in areas {
@@ -308,8 +306,8 @@ impl<'a> Painter<'a> {
                 break;
             }
         }
-        thin.sigma = sigma * k;
-        thin.radius = radius * k;
+        thin.sigma = sigma;
+        thin.radius = radius;
     }
 
     /// 앞차 박스 안을 비운다. 지금 배율이 적용된다.

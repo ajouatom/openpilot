@@ -10,7 +10,7 @@ elif [[ $# == 2 && $1 == --first-move ]]; then
   [[ -d "$2/.git" ]]
   test_args=(integration-tests/first-move.mjs "$(realpath -- "$2")")
 else
-  [[ $# == 1 && -x "$1/carrot-web" && -x "$1/carrot-collector" && -x "$1/carrot-vision" && -x "$(dirname "$0")/../out/native/publisher" ]]
+  [[ $# == 1 && -x "$1/carrot-web" && -x "$1/carrot-collector" && -x "$(dirname "$0")/../out/native/publisher" ]]
   test_args=(integration-tests/boot.mjs "$(realpath -- "$1")")
 fi
 cd "$(dirname "$0")/.."

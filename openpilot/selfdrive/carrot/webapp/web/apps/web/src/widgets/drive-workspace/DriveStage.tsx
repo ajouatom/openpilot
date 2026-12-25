@@ -1,12 +1,16 @@
 import { Show, createEffect, createSignal, onSettled } from 'solid-js';
-import { Button, IconCamera, IconReset } from '@carrot/ui';
+import { Button, IconAlert, IconCamera, IconReset } from '@carrot/ui';
 import type { DriveSnapshot } from '@/entities/drive-state';
 import { demoActive, demoPaused, demoSeconds, demoVideoFailed, setDemoVideoFailed, startVision, visionPhase } from '@/entities/drive-state';
 import { sampleRoadPoster, sampleRoadVideo } from '@/entities/logs';
-import type { DisplayMode } from '@/entities/web-settings';
+import { bluetoothStatus } from '@/entities/bluetooth';
 import { DriveScene } from './DriveScene';
+import type { DisplayMode } from '@/entities/web-settings';
 import { t } from '@/shared/i18n';
-import { DriveHud } from './DriveHud';
+// @ts-expect-error legacy plain-JS HUD overlay copied verbatim from openpilot
+import { createHudOverlay } from './legacy/hud/index.js';
+import clusterFont from '@artwork/fonts/KaiGenGothicKR-Bold.ttf?url';
+import { buildLegacyHudPayload, demoObdPayload, type LegacyHudOverlay } from './drive-vision';
 import { DriveEmptyState } from './DriveEmptyState';
 
 export interface DriveStageProps {
@@ -48,7 +52,9 @@ function RoadVideo() {
 
 export function DriveStage(props: DriveStageProps) {
   const phase = () => visionPhase();
-  const telemetry = () => phase() === 'live' ? props.snapshot.telemetry : null;
+  const hudActive = () => phase() === 'live' && props.hudVisible && Boolean(props.snapshot.telemetry);
+  let stageRef: HTMLElement | undefined;
+  const [overlay, setOverlay] = createSignal<(LegacyHudOverlay & { root: HTMLElement }) | null>(null);
 
   const stateLabel = () => {
     if (phase() === 'connecting') return t('driveVisionStateConnecting');
@@ -60,11 +66,51 @@ export function DriveStage(props: DriveStageProps) {
     startVision();
   };
 
+  onSettled(() => {
+    let hud: LegacyHudOverlay | null = null;
+
+    if (stageRef) {
+      const renderer = createHudOverlay(document, clusterFont) as LegacyHudOverlay & { root: HTMLElement };
+      renderer.root.setAttribute('role', 'img');
+      stageRef.appendChild(renderer.root);
+      hud = renderer;
+      hud.startLayout?.(globalThis);
+      setOverlay(renderer);
+    }
+
+    return () => {
+      hud?.destroy?.();
+    };
+  });
+
+  createEffect(
+    () => ({
+      mounted: overlay(),
+      phase: phase(),
+      visible: props.hudVisible,
+      telemetry: props.snapshot.telemetry,
+      obd: bluetoothStatus().enabled && !!bluetoothStatus().obdDevice,
+      label: t('driveHudLabel'),
+    }),
+    (state) => {
+      if (!state.mounted) return;
+      if (state.phase === 'live' && state.visible && state.telemetry) {
+        state.mounted.activate();
+        state.mounted.update(buildLegacyHudPayload(state.telemetry, demoObdPayload(state.telemetry, state.obd)));
+        state.mounted.root.setAttribute('aria-label', state.label + ' · ' + state.telemetry.speedKph + ' ' + t('driveSpeedUnit'));
+      } else {
+        state.mounted.deactivate();
+      }
+    },
+  );
+
   return (
     <section
+      ref={stageRef}
       class="drive-stage"
-      data-display-mode={props.displayMode}
       data-phase={phase()}
+      data-hud-active={hudActive() ? 'true' : 'false'}
+      data-display-mode={props.displayMode}
       aria-label={t('driveVisionTitle')}
     >
       <Show when={phase() !== 'live'}>
@@ -102,7 +148,7 @@ export function DriveStage(props: DriveStageProps) {
         />
       </Show>
 
-      <Show when={telemetry()}>
+      <Show when={phase() === 'live' && props.snapshot.telemetry}>
         {(telemetry) => (
           <>
             <Show when={!demoVideoFailed()} fallback={
@@ -113,8 +159,16 @@ export function DriveStage(props: DriveStageProps) {
             }>
               <RoadVideo />
             </Show>
-            <Show when={props.hudVisible}><DriveHud telemetry={telemetry()} /></Show>
           </>
+        )}
+      </Show>
+
+      <Show when={phase() === 'live' ? (props.snapshot.telemetry?.alert ?? null) : null}>
+        {(alert) => (
+          <div class="drive-hud__alert drive-vision-alert" data-tone={alert().tone} role="status">
+            <IconAlert class="cw-icon cw-icon--sm" />
+            <span>{alert().code === 'gap' ? t('driveAlertGap') : t('driveAlertSpeed')}</span>
+          </div>
         )}
       </Show>
     </section>

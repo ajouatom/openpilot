@@ -148,7 +148,7 @@ impl<'a> Stage<'a> {
                 parent.push(part);
                 directory(&parent)?;
             }
-            let executable = verify::executable(path);
+            let executable = matches!(path.to_str(), Some("carrot-web" | "carrot-collector"));
             let source = File::open(self.source.join(path))?;
             let mut target = File::options()
                 .create_new(true)

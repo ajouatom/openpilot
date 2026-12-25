@@ -11,36 +11,12 @@ use crate::state::{DriveState, is_full_alert};
 use crate::tokens::layout;
 use crate::{Ambient, Words};
 
-/// 도로 화면이 놓이는 크기(px). 기기는 늘 [`crate::size`]이고, 웹은 보이는 크기에 맞춰 C3 배치를 넓히거나 좁힌다.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Room {
-    pub width: f32,
-    pub height: f32,
-}
-
-impl Room {
-    pub fn of(device: Device) -> Self {
-        let (width, height) = crate::size(device);
-        Self { width, height }
-    }
-}
-
-/// 상태 줄이 끝나는 높이. 신호등과 작은 알림 카드가 그 아래에 놓인다
-const ROWS_END: f32 = 214.0;
-/// 낮은 화면에서 신호등과 카드가 시작하는 높이
-const LOW_ROWS_END: f32 = 32.0;
-/// 화면이 이보다 낮으면 상태 줄과 신호등 아래에 앞차가 놓일 자리가 없다
-const LOW: f32 = 870.0;
-/// 위아래로 긴 화면의 맨 아래에 비우는 높이. 웹의 손잡이가 놓인다
-const TALL_FOOT: f32 = 160.0;
-
 const MILE_PER_KM: f32 = 0.621_371;
 
 /// 컴포넌트가 보는 한 화면 치의 값. 컴포넌트는 이것과 자기 기억 말고 바깥 상태를 갖지 않는다.
 pub struct Ui<'a> {
     pub now: &'a UiSnapshot,
     pub device: Device,
-    pub room: Room,
     /// C3 에서 왼쪽 사이드바가 열려 있음
     beside_sidebar: bool,
     /// 위쪽을 덮은 안내의 아래 끝. 없으면 0
@@ -70,7 +46,6 @@ impl<'a> Ui<'a> {
         Self {
             now,
             device,
-            room: Room::of(device),
             beside_sidebar: false,
             covered: 0.0,
             time,
@@ -82,10 +57,6 @@ impl<'a> Ui<'a> {
             fonts,
             digits: RefCell::default(),
         }
-    }
-
-    pub(crate) fn within(self, room: Room) -> Self {
-        Self { room, ..self }
     }
 
     /// 사이드바가 열려 그만큼 좁아진 화면.
@@ -109,8 +80,8 @@ impl<'a> Ui<'a> {
     /// 운전 정보가 놓이는 폭. C4 는 오른쪽 열을 뺀다.
     pub fn width(&self) -> f32 {
         match self.device {
-            Device::C3 if self.beside_sidebar => self.room.width - sidebar::WIDTH,
-            Device::C3 => self.room.width,
+            Device::C3 if self.beside_sidebar => layout::c3::WIDTH - sidebar::WIDTH,
+            Device::C3 => layout::c3::WIDTH,
             Device::C4 => layout::c4::CONTENT_WIDTH,
         }
     }
@@ -125,40 +96,9 @@ impl<'a> Ui<'a> {
 
     pub fn height(&self) -> f32 {
         match self.device {
-            Device::C3 => self.room.height,
+            Device::C3 => layout::c3::HEIGHT,
             Device::C4 => layout::c4::HEIGHT,
         }
-    }
-
-    /// C3 의 화면보다 좁거나 낮아 모두 놓을 수는 없는지. 기기에서는 늘 거짓이다.
-    pub fn is_tight(&self) -> bool {
-        self.is_c3() && (self.room.width < layout::c3::WIDTH || self.room.height < layout::c3::HEIGHT)
-    }
-
-    /// 낮아서 상태 줄을 비우고 신호등과 카드를 맨 위로 올리는지. 기기에서는 늘 거짓이다.
-    pub fn is_low(&self) -> bool {
-        self.is_c3() && self.room.height < LOW
-    }
-
-    /// 상태 줄이 끝나는 높이.
-    pub fn rows_end(&self) -> f32 {
-        if self.is_low() { LOW_ROWS_END } else { ROWS_END }
-    }
-
-    /// 아래쪽 글자가 딛는 높이. 위아래로 긴 화면에서는 바닥을 손잡이에 내준다.
-    pub fn foot(&self) -> f32 {
-        let tall = self.is_c3() && self.room.height > self.room.width;
-        self.height() - if tall { TALL_FOOT } else { 0.0 }
-    }
-
-    /// C3 의 가로 자리를 이 화면의 폭에 맞춘 것.
-    pub(crate) fn across(&self, x: f32) -> f32 {
-        if self.is_c3() { x * (self.room.width / layout::c3::WIDTH) } else { x }
-    }
-
-    /// C3 의 세로 자리를 바닥에서 같은 거리로 옮긴 것.
-    pub(crate) fn near_bottom(&self, y: f32) -> f32 {
-        if self.is_c3() { y + (self.foot() - layout::c3::HEIGHT) } else { y }
     }
 
     /// 화면에 적는 단위의 속도. 설정에 따라 km/h 이거나 mph 다.

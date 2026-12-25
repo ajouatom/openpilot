@@ -4,11 +4,9 @@
 use core::fmt::Write;
 
 use arrayvec::{ArrayString, ArrayVec};
-use scene::{Painter, Point, Rect, Rgba, Ribbon, StrokeStyle};
+use scene::{Painter, Point, Rgba, Ribbon, StrokeStyle};
 
 use super::RoadScene;
-use crate::layout::spare;
-use crate::screen::road::from_screen;
 use crate::tokens::follow_line::C3 as T;
 use crate::tokens::font::weight;
 use crate::{Latch, Look, Phase, Settle, Ui, far_end, lerp, round};
@@ -24,8 +22,6 @@ const ABOVE_BOX: f32 = 20.0;
 const RETURN: f32 = 24.0;
 /// 화면 아래 글자 자리
 const BOTTOM: f32 = 200.0;
-/// 숫자와 그 옆의 빈 곳
-const LABEL_HALF: f32 = 110.0;
 /// 숫자 양옆으로 남아야 하는 선의 길이. 켤 때와 끌 때
 const ROOM: [f32; 2] = [56.0, 40.0];
 /// 선 앞의 빛을 나누는 줄 수
@@ -99,9 +95,7 @@ impl FollowLine {
         if shown < 0.01 {
             return;
         }
-        let margin = if self.crowded { RETURN } else { 0.0 };
-        self.crowded = !is_free(scene, left.mix(right, 0.5).y, margin, ui.is_tight())
-            || crosses_words(ui, scene, [left, right], margin);
+        self.crowded = !is_free(scene, left.mix(right, 0.5).y, if self.crowded { RETURN } else { 0.0 });
         let seen = shown * self.free.follow(ui, !self.crowded).k;
         if seen < 0.01 {
             return;
@@ -169,27 +163,13 @@ impl FollowLine {
 }
 
 /// 그 높이에 앞차 박스와 글자, 정지 콘, 화면 아래 글자가 없는지.
-fn is_free(scene: &RoadScene<'_>, y: f32, margin: f32, is_tight: bool) -> bool {
-    let beside_lead = scene.lead.zip(scene.lead_text).is_none_or(|(place, text)| {
-        // 좁은 화면에서는 숫자가 박스 안이나 위에 있을 수 있다.
-        let (top, bottom) = match is_tight {
-            true => (place.top.min(text.y - text.size), place.y.max(text.y)),
-            false => (place.top, text.y),
-        };
-        y > bottom + BELOW_TEXT + margin || y < top - ABOVE_BOX - margin
-    });
+fn is_free(scene: &RoadScene<'_>, y: f32, margin: f32) -> bool {
+    let beside_lead = scene
+        .lead
+        .zip(scene.lead_text)
+        .is_none_or(|(place, text)| y > text.y + BELOW_TEXT + margin || y < place.top - ABOVE_BOX - margin);
     let beside_cone = scene.cone.is_none_or(|cone| y <= cone.y || y >= cone.bottom());
     beside_lead && beside_cone && y < scene.view.bottom() - BOTTOM
-}
-
-/// 기기보다 좁은 화면에서 선이 화면의 글자를 지나거나 숫자가 화면을 벗어나는지.
-fn crosses_words(ui: &Ui<'_>, scene: &RoadScene<'_>, [left, right]: [Point; 2], margin: f32) -> bool {
-    let (top, bottom) = (left.y.min(right.y), left.y.max(right.y));
-    let line = Rect::new(left.x, top, right.x - left.x, bottom - top).grown(T.text_max * 0.5 + margin);
-    let words = spare::words(ui, scene.layout);
-    let middle = left.mix(right, 0.5).x;
-    let is_out = middle < LABEL_HALF + margin || middle > ui.width() - LABEL_HALF - margin;
-    ui.is_tight() && (is_out || words.iter().any(|area| from_screen(ui, *area).overlaps(&line)))
 }
 
 /// 선 바로 앞 길에 깔리는 옅은 빛. 선이 길과 이어져 보인다.

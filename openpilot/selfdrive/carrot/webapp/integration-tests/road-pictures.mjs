@@ -1,10 +1,9 @@
-// Pictures encoded like the vehicle's road camera, as one Annex B stream. The small
-// ffmpeg of the openpilot environment has no test source and writes MP4 only.
+// A moving test picture, encoded like the vehicle's road camera. The small ffmpeg
+// of the openpilot environment has no test source and writes MP4 only.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
 const start = Buffer.from([0, 0, 0, 1]);
-const KEYS = 40;
 
 function paint(width, height, pictures) {
   const size = width * height;
@@ -35,29 +34,21 @@ function units(bytes, width, count = Infinity) {
   return [found, at];
 }
 
-function encode(source, input) {
-  const file = execFileSync('ffmpeg', ['-v', 'error', ...source, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2',
-    '-pix_fmt', 'yuv420p', '-b:v', '1200k', '-maxrate', '1500k', '-bufsize', '600k', '-bf', '0', '-g', String(KEYS),
-    '-keyint_min', String(KEYS), '-sc_threshold', '0', '-x264-params', 'slice-max-size=1200',
+/** Decoder configuration (complete pictures only) and data of each picture, in Annex B. */
+export function encodeRoad(width, height, seconds) {
+  const count = seconds * 20;
+  const file = execFileSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-video_size', width + 'x' + height,
+    '-framerate', '20', '-i', 'pipe:0', '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2', '-b:v', '1200k', '-maxrate', '1500k',
+    '-bufsize', '600k', '-bf', '0', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0', '-x264-params', 'slice-max-size=1200',
     '-f', 'mp4', '-movflags', 'frag_every_frame+empty_moov+default_base_moof', 'pipe:1'],
-  { input, maxBuffer: 256 * 1024 * 1024 });
+  { input: paint(width, height, count), maxBuffer: 64 * 1024 * 1024 });
   const record = file.subarray(file.indexOf('avcC') + 4);
   const [sps, end] = units(record.subarray(6), 2, 2 * (record[5] & 31));
   const [pps] = units(record.subarray(7 + end), 2, 2 * record[6 + end]);
-  return [...boxes(file)].filter(([name]) => name === 'mdat')
-    .map(([, data], i) => Buffer.concat([...i % KEYS ? [] : [...sps, ...pps], ...units(data, 4)[0]]));
-}
-
-/** A moving pattern. */
-export function encodeRoad(width, height, seconds) {
-  const count = seconds * 20;
-  const pictures = encode(['-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-video_size', width + 'x' + height,
-    '-framerate', '20', '-i', 'pipe:0'], paint(width, height, count));
+  const config = Buffer.concat([...sps, ...pps]);
+  const pictures = [...boxes(file)].filter(([name]) => name === 'mdat').map(([, data], i) => ({
+    config: i % 15 ? Buffer.alloc(0) : config, data: Buffer.concat(units(data, 4)[0]),
+  }));
   assert.equal(pictures.length, count);
-  return Buffer.concat(pictures);
-}
-
-/** The first minute of a recording. */
-export function encodeFile(path, width, height) {
-  return Buffer.concat(encode(['-t', '60', '-i', path, '-vf', `scale=${width}:${height}`, '-r', '20']));
+  return pictures;
 }

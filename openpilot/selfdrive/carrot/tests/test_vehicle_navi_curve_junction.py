@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import sys
 import time
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   deceleration_source_presentation,
   format_vehicle_navi_junction,
 )
+from openpilot.selfdrive.carrot.realtime.compact_state import SERVICE_SCHEMAS
 from openpilot.selfdrive.carrot.tests.test_vehicle_speed_camera_control import _car_state as _serv_cs
 from openpilot.selfdrive.carrot.tests.test_vehicle_speed_camera_control import _serv as _make_serv
 from openpilot.selfdrive.carrot.tests.test_cluster_scene import LIGHT_CLUSTER_THEME, _cluster_state
@@ -142,6 +144,23 @@ def test_segment_padding_keeps_route_but_not_receipt_age(monkeypatch, fingerprin
   # A real invalid state must still clear the route, even when offset/path are sentinels.
   ret = _step(CS, parsers, 608., [frame('ffffff001170fcff')])
   assert not ret.vehicleNaviCurveRouteActive and ret.vehicleNaviCurveRouteState == 3
+
+
+def test_compact_state_carrot_man_schema_synced_across_python_cpp():
+  cpp_text = (REPO_ROOT / "openpilot" / "selfdrive" / "carrot" / "realtime" / "compact_state_native.cc").read_text()
+
+  cpp_match = re.search(r"void encode_carrot_man\([^\)]*\)\s*\{(.*?)\n\}", cpp_text, re.DOTALL)
+  assert cpp_match is not None
+  cpp_fields = re.findall(r'append_(\w+)\(out,\s*value,\s*"([^"]+)"\)', cpp_match.group(1))
+  cpp_norm = [(name, typ) for typ, name in cpp_fields]
+
+  py_fields = list(SERVICE_SCHEMAS["carrotMan"][1])
+  assert py_fields == cpp_norm
+  assert ("vehicleNaviCurveCurrentSpeed", "f32") in py_fields
+  assert ("vehicleNaviCurveIsRamp", "bool") in py_fields
+  assert ("vehicleNaviJunctionType", "u8") in py_fields
+  assert ("vehicleNaviJunctionSide", "u8") in py_fields
+  assert ("vehicleNaviJunctionDistance", "i32") in py_fields
 
 
 @pytest.mark.parametrize(

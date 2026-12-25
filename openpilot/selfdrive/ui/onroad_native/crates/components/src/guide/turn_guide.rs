@@ -30,14 +30,13 @@ fn draw_wide(ui: &Ui<'_>, block: &GuideBlock, turn: &TurnBlock, p: &mut Painter<
     let t = turn_guide::C3;
     let base = block.base_y;
     if !turn.distance.is_empty() {
-        let look = Look::value(t.distance_size * turn.scale, t.color).right();
+        let look = Look::value(t.distance_size, t.color).right();
         ui.number(p, &turn.distance, turn.right, base - c3::DISTANCE_LIFT, look);
     }
     if turn.turn > 0 {
-        let gap = c3::GLYPH_GAP * turn.scale;
-        let center = Point::new(turn.right - turn.distance_w - gap / 2.0, base - c3::GLYPH_LIFT);
-        let fit = WordFit { size: t.arrive_size * turn.scale, width: gap - 16.0 };
-        turn_arrow::draw(ui, p, turn.turn, center, t.glyph * turn.scale, turn.eta_color, fit);
+        let center = Point::new(turn.right - turn.distance_w - c3::GLYPH_GAP / 2.0, base - c3::GLYPH_LIFT);
+        let fit = WordFit { size: t.arrive_size, width: c3::GLYPH_GAP - 16.0 };
+        turn_arrow::draw(ui, p, turn.turn, center, t.glyph, turn.eta_color, fit);
     }
     let line = |size: f32, color: Rgba| Look::text(size, color).right().within(turn.max_width);
     if !turn.road.is_empty() {
