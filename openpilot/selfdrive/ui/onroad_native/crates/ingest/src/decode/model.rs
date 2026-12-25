@@ -1,9 +1,9 @@
 use arrayvec::ArrayVec;
 use capnp::{Result, primitive_list, raw, struct_list};
-use model::{Line, Point3, Sides};
+use model::{Line, Point3};
 
 use super::finite;
-use crate::log_capnp::{LaneChangeDirection, LaneChangeState, model_data_v2, x_y_z_t_data};
+use crate::log_capnp::{LaneChangeState, model_data_v2, x_y_z_t_data};
 
 /// 패럴랙스 모델이 따로 그려 준 차선. 앞쪽 다섯 점만 있다.
 #[derive(Debug, Default)]
@@ -66,10 +66,10 @@ pub(crate) struct Model {
     pub leads: [Option<SeenLead>; 2],
     pub brake_disengage: Option<f32>,
     pub steer_override: Option<f32>,
-    /// 그쪽으로 차선을 바꾸려고 준비하는 중. 이미 옮기기 시작했으면 거짓이다
-    pub preparing_lane_change: Sides<bool>,
     /// 차선 변경을 준비하거나 옮기는 중
     pub changing_lane: bool,
+    /// 준비가 끝나 실제로 옮기는 중
+    pub moving_lanes: bool,
     /// 패럴랙스가 이 장면의 조향까지 정했다
     pub parallax_steers: bool,
     pub scene: ParallaxScene,
@@ -89,11 +89,10 @@ impl Model {
             *lead = leads.try_get(i as u32).map(read_lead).transpose()?.flatten();
         }
         let meta = m.get_meta()?;
-        self.changing_lane = meta.get_lane_change_state() != Ok(LaneChangeState::Off);
-        let preparing = meta.get_lane_change_state() == Ok(LaneChangeState::PreLaneChange);
-        let toward = |side| preparing && meta.get_lane_change_direction() == Ok(side);
-        self.preparing_lane_change =
-            Sides::new(toward(LaneChangeDirection::Left), toward(LaneChangeDirection::Right));
+        let change = meta.get_lane_change_state();
+        self.changing_lane = change != Ok(LaneChangeState::Off);
+        self.moving_lanes =
+            matches!(change, Ok(LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing));
         let soon = meta.get_disengage_predictions()?;
         self.brake_disengage = highest(soon.get_brake_disengage_probs()?);
         self.steer_override = highest(soon.get_steer_override_probs()?);

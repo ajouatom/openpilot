@@ -19,6 +19,9 @@ const ARROW: [f32; 2] = [0.18 / 1.15, 1.0 / 1.15];
 /// 화살이 꺾이는 데까지의 길이(m)
 const ARROW_LONG: f32 = 1.5;
 
+/// 차선을 옮기며 스스로 만드는 쏠림(m/s²). 그만큼은 커브로 보지 않는다
+const OWN_CHANGE: f32 = 0.7;
+
 /// 0 과 1 에서 부드럽게 멈추는 비율.
 pub(crate) fn smooth(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
@@ -33,11 +36,13 @@ struct Bend<'a> {
     /// 교차로처럼 좁게 돌면 0
     open: f32,
     end: f32,
+    /// 벽이 서기 시작하는 쏠림(m/s²)
+    from: f32,
 }
 
 impl<'a> Bend<'a> {
-    /// `speed`는 m/s, `reach`는 길이 그려지는 거리다.
-    fn new(curve: &'a Curve, speed: f32, reach: f32) -> Option<Self> {
+    /// `speed`는 m/s, `reach`는 길이 그려지는 거리, `leaving`은 스스로 차선을 옮기는 정도다.
+    fn new(curve: &'a Curve, speed: f32, reach: f32, leaving: f32) -> Option<Self> {
         let end = reach.min(REACH);
         if curve.lateral.len() < 2 || end < START + 0.1 {
             return None;
@@ -46,7 +51,8 @@ impl<'a> Bend<'a> {
         let most = curve.lateral.iter().skip(5).take(35).fold(0.0f32, |most, v| most.max(v.abs()));
         let sharp = most / speed.max(3.0).powi(2);
         let open = 1.0 - smooth((sharp - T.sharpest) / T.sharpest_over);
-        (open >= 0.03).then(|| Self { curve, offset: curve.travelled.rem_euclid(1.0), open, end })
+        let (offset, from) = (curve.travelled.rem_euclid(1.0), T.from + OWN_CHANGE * leaving);
+        (open >= 0.03).then_some(Self { curve, offset, open, end, from })
     }
 
     /// 칸 사이를 이어 읽어야 달리는 동안 벽 높이가 떨리지 않는다.
@@ -59,7 +65,7 @@ impl<'a> Bend<'a> {
 
     /// `sign`이 1 이면 오른쪽 커브에서만 0 보다 크다.
     fn power(&self, x: f32, sign: f32) -> f32 {
-        smooth((sign * self.lateral(x) - T.from) / T.over) * self.open
+        smooth((sign * self.lateral(x) - self.from) / T.over) * self.open
     }
 
     /// 먼 끝에서 서서히 사라지는 정도.
@@ -173,7 +179,7 @@ impl CurveWall {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let Some(surface) = &scene.surface else { return };
         let speed = ui.now.car.v_ego_mps;
-        let Some(bend) = Bend::new(&scene.road.curve, speed, surface.max_distance) else { return };
+        let Some(bend) = Bend::new(&scene.road.curve, speed, surface.max_distance, scene.leaving) else { return };
         paint(&bend, |x, side, height| scene.on_path(x, side, height), p);
     }
 }
@@ -193,8 +199,12 @@ mod tests {
     }
 
     fn vertices(curve: &Curve, speed: f32, reach: f32) -> usize {
+        vertices_while(curve, speed, reach, 0.0)
+    }
+
+    fn vertices_while(curve: &Curve, speed: f32, reach: f32, leaving: f32) -> usize {
         let mut scene = Scene::default();
-        if let Some(bend) = Bend::new(curve, speed, reach) {
+        if let Some(bend) = Bend::new(curve, speed, reach, leaving) {
             paint(&bend, at, &mut Painter::new(&mut scene));
         }
         scene.vertices.len()
@@ -209,13 +219,17 @@ mod tests {
         assert_eq!(vertices(&curve(2.5), 10.0, 80.0), 0);
         let drawn = vertices(&curve(2.5), 25.0, 80.0);
         assert!((400..800).contains(&drawn), "{drawn}");
+        // 차선을 옮기며 생긴 쏠림에는 서지 않고, 옮기는 중에도 진짜 커브에는 선다.
+        assert!(vertices(&curve(1.4), 25.0, 80.0) > 0);
+        assert_eq!(vertices_while(&curve(1.4), 25.0, 80.0, 1.0), 0);
+        assert!(vertices_while(&curve(2.5), 25.0, 80.0, 1.0) > 0);
     }
 
     #[test]
     fn the_wall_stands_outside_the_curve() {
         for (lateral, outside) in [(2.5, -1.0), (-2.5, 1.0)] {
             let curve = curve(lateral);
-            let bend = Bend::new(&curve, 25.0, 80.0).unwrap();
+            let bend = Bend::new(&curve, 25.0, 80.0, 0.0).unwrap();
             assert!(cuts(&bend, -lateral.signum(), at).is_empty());
             for cut in cuts(&bend, lateral.signum(), at) {
                 let [foot, top] = cut.wall;
@@ -228,7 +242,7 @@ mod tests {
     fn arrows_stay_on_the_road() {
         let first = |travelled: f32| {
             let curve = Curve { travelled, ..curve(2.5) };
-            Bend::new(&curve, 25.0, 80.0).unwrap().arrows().next().unwrap()
+            Bend::new(&curve, 25.0, 80.0, 0.0).unwrap().arrows().next().unwrap()
         };
         assert!((first(100.0) - first(102.0) - 2.0).abs() < 1e-3);
         assert!((0..70).map(|i| first(i as f32 / 5.0)).all(|x| (6.0..=13.0).contains(&x)));

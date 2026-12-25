@@ -180,11 +180,11 @@ impl Stripe<'_> {
         self.paint(&core, span, color, strength, p);
     }
 
-    /// `lock`은 lanemode 일 때의 색 띠다.
-    fn draw(&self, lock: Option<Rgba>, p: &mut Painter<'_>) {
+    /// `lock`은 lanemode 일 때의 색 띠와 그 띠가 보일 정도다.
+    fn draw(&self, lock: Option<(Rgba, f32)>, p: &mut Painter<'_>) {
         let p = &mut p.faded(self.shown);
-        if let Some(lock) = lock.filter(|_| self.lane.ego) {
-            self.draw_lock(lock, p);
+        if let Some((lock, seen)) = lock.filter(|_| self.lane.ego) {
+            self.draw_lock(lock, &mut p.faded(seen));
         }
         if self.lane.marking.double {
             self.draw_outer(p);
@@ -216,6 +216,8 @@ impl LaneLine {
             DriveState::Override => colors.override_,
             _ => colors.on,
         };
+        let locked = scene.lane_mode && scene.leaving < 1.0;
+        let lock = locked.then_some((lock, 1.0 - scene.leaving));
         for (index, source) in road.lanes.iter().enumerate() {
             let shown = road.lane_show[index];
             let line: Line =
@@ -243,7 +245,7 @@ impl LaneLine {
                     ambient: ui.ambient,
                     t,
                 };
-                stripe.draw(scene.lane_mode.then_some(lock), p);
+                stripe.draw(lock, p);
             }
         }
     }

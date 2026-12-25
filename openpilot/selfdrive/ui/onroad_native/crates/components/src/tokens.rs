@@ -237,20 +237,18 @@ pub mod motion {
     pub const GAP: f32 = 0.6;
     /// 사라짐 (초)
     pub const HIDE: f32 = 0.25;
-    /// 커진 숫자가 머무는 시간 (초)
-    pub const LINGER: f32 = 0.7;
     /// 꺼질 때 빛이 한 번 모임 (초)
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
-    /// 커진 숫자가 제 크기로 가라앉는 시간 (초)
-    pub const SETTLE: f32 = 0.5;
+    /// 바뀐 숫자가 굴러 들어오는 시간 (초)
+    pub const ROLL: f32 = 0.2;
+    /// 바뀐 숫자의 크기와 빛이 가라앉는 시간. 기존 화면과 같은 빠르기 (초)
+    pub const SETTLE: f32 = 0.45;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
     /// 화면 한 번 갱신. 모든 시간은 이 값의 배수 (초)
     pub const STEP: f32 = 0.05;
-    /// 바뀐 숫자가 커지는 시간 (초)
-    pub const SWELL: f32 = 0.25;
 }
 
 pub mod outline {
@@ -1525,9 +1523,9 @@ pub mod lead_box {
         glow_period: 3.6,
         grip: 46.0,
         inner: Rgba::hex(0x100F0E),
-        inner_bottom: 0.24,
-        inner_mid: 0.12,
-        inner_top: 0.2,
+        inner_bottom: 0.36,
+        inner_mid: 0.2,
+        inner_top: 0.3,
         lift: 1.22,
         max_half: 400.0,
         min_box_height: 110.0,
@@ -1587,9 +1585,9 @@ pub mod lead_box {
         glow_period: 3.6,
         grip: 14.0,
         inner: Rgba::hex(0x100F0E),
-        inner_bottom: 0.12,
-        inner_mid: 0.06,
-        inner_top: 0.1,
+        inner_bottom: 0.14,
+        inner_mid: 0.07,
+        inner_top: 0.12,
         lift: 1.04,
         max_half: 190.0,
         min_box_height: 38.0,
@@ -2198,28 +2196,28 @@ pub mod set_speed {
         pub on: Rgba,
         pub override_: Rgba,
         pub size: f32,
-        /// 바뀐 순간 가장 커졌을 때의 배율
+        /// 바뀐 순간의 크기 배율. 옆의 속도 이유에 닿지 않는 만큼만
         pub swell: f32,
     }
 
     pub const C3: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        glow_alpha: 0.85,
+        glow_alpha: 0.7,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 128.0,
-        swell: 1.75,
+        swell: 1.1,
     };
 
     pub const C4: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        glow_alpha: 0.85,
+        glow_alpha: 0.7,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 50.0,
-        swell: 1.3,
+        swell: 1.1,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -2857,14 +2855,14 @@ pub mod traffic_light {
         pub dim_alpha: f32,
         /// 색이 바뀌는 시간 (초)
         pub fade: f32,
+        /// 위쪽 글자가 끝나는 자리와의 사이
+        pub gap: f32,
         pub glow: f32,
         /// 켜져 있는 동안 은은한 빛
         pub glow_alpha: f32,
         pub green: Rgba,
         pub height: f32,
         pub lens: f32,
-        /// 표지판 위 고정 자리. CAM 글자까지 비켜선다
-        pub lift: f32,
         /// 켜진 렌즈 크기
         pub lit_scale: f32,
         pub pause: Rgba,
@@ -2894,19 +2892,19 @@ pub mod traffic_light {
         body_alpha: 0.92,
         dim_alpha: 0.18,
         fade: 0.3,
-        glow: 118.0,
+        gap: 10.0,
+        glow: 150.0,
         glow_alpha: 0.4,
         green: Rgba::hex(0x42C285),
-        height: 148.0,
-        lens: 16.5,
-        lift: 356.0,
+        height: 82.0,
+        lens: 21.5,
         lit_scale: 1.1,
         pause: Rgba::hex(0xF7F5F2),
         paused_alpha: 0.68,
         red: Rgba::hex(0xF0384E),
         rim: Rgba::hex(0xF7F5F2),
         rim_alpha: 0.34,
-        rim_width: 2.5,
+        rim_width: 3.0,
         shadow_blur: 14.0,
         shadow_y: 3.0,
         shine: Rgba::hex(0xFFFFFF),
@@ -2915,7 +2913,7 @@ pub mod traffic_light {
         wait_lost: 2.0,
         wait_pause: 0.5,
         wait_red: 0.15,
-        width: 62.0,
+        width: 192.0,
     };
 }
 

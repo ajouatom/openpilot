@@ -93,9 +93,9 @@ impl TextEnds {
 fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPlace {
     if ui.is_c3() {
         // 아래쪽 안내는 박스 위에 그려지므로 피하지 않고 그 뒤로 들어간다.
-        // 위쪽 글자는 화면 좌표라 도로 좌표로 되돌린다.
+        // 위쪽 글자와 신호등은 화면 좌표라 도로 좌표로 되돌린다.
         let center = ui.height() / 2.0;
-        let ceiling = (scene.layout.top_text.end - center) / super::zoom(ui.device) + center;
+        let ceiling = (scene.layout.road_top - center) / super::zoom(ui.device) + center;
         return fit_between(raw, ceiling, t);
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;

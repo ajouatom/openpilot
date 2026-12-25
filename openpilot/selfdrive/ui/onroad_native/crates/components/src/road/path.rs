@@ -81,7 +81,7 @@ fn draw_fill(
 fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Option<LaneRows> {
     let road = scene.road;
     let seen = |index: usize| road.lane_probs[index] >= lane_line::get(ui.device).min_probability;
-    if !scene.lane_mode || !seen(1) || !seen(2) {
+    if !scene.lane_mode || scene.leaving >= 1.0 || !seen(1) || !seen(2) {
         return None;
     }
     let inset = path::get(ui.device).lane_inset;
@@ -207,16 +207,20 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let fill = Fill::new(ui, scene.driving.k);
     let layers = t.edge_steps as f32;
     let lanes = lane_rows(ui, scene, surface);
-    match &lanes {
-        Some(lanes) => {
-            draw_fill(ui, surface, &lanes.rows, fill, |row| layers * t.lane_step / lanes.widths[row], p)
-        }
-        None => draw_fill(ui, surface, &surface.rows, fill, |_| layers * t.edge_step, p),
+    // 스스로 차선을 옮기는 동안에는 넘어가는 차선까지 채우지 않고 갈 길만 보인다.
+    let own = if lanes.is_some() { scene.leaving } else { 1.0 };
+    if let Some(LaneRows { rows, widths }) = &lanes {
+        let p = &mut p.faded(1.0 - own);
+        draw_fill(ui, surface, rows, fill, |row| layers * t.lane_step / widths[row], p);
+    }
+    if own > 0.0 {
+        draw_fill(ui, surface, &surface.rows, fill, |_| layers * t.edge_step, &mut p.faded(own));
     }
     draw_sweep(ui, scene, surface, p);
-    if lanes.is_some() {
+    if own <= 0.0 {
         return; // lanemode 에서는 차선이 가장자리 선을 대신한다.
     }
+    let p = &mut p.faded(own);
     let rail = if ui.now.car.brake_lights { t.brake } else { fill.color };
     let strength = if ui.drive.is_driving() { 1.0 } else { t.rail_off };
     let height = (surface.bottom - surface.top).max(1.0);

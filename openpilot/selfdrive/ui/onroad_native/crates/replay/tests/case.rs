@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use model::{
-    CarrotCruiseState, Clock, ComputeState, Device, IndicatorStatus, MonitorState, Sides, SystemAlert,
+    CarrotCruiseState, Clock, ComputeState, Device, IndicatorStatus, MonitorState, SystemAlert,
     UiSnapshot,
 };
 use replay::Case;
@@ -84,13 +84,12 @@ fn values_only_the_device_knows_can_be_given() {
         "carLost": true,
         "carrotCruise": true,
         "carrotCruiseState": "waiting",
-        "laneChangeAssist": { "right": true },
+        "laneChanging": true,
         "dm": { "state": "eyes_unknown" },
         "alert": { "size": 3, "status": 2, "system": "take_control" },
     }));
-    assert!(snapshot.car.lost && snapshot.settings.metric);
+    assert!(snapshot.car.lost && snapshot.car.lane_changing && snapshot.settings.metric);
     assert_eq!(snapshot.car.carrot_cruise_state, CarrotCruiseState::Waiting);
-    assert_eq!(snapshot.car.lane_change_assist, Sides::new(false, true));
     assert_eq!(snapshot.car.driving_mode, None);
     assert_eq!(snapshot.monitor.state, MonitorState::EyesUnknown);
     assert_eq!(snapshot.drive.alert.unwrap().system, Some(SystemAlert::TakeControl));

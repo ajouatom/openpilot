@@ -43,6 +43,8 @@ pub struct RoadScene<'a> {
     pub lane_mode: bool,
     /// 당근이 운전 중인지에 따라 길에 색이 드는 정도
     pub driving: Shown,
+    /// 스스로 차선을 옮기는 정도 0 ~ 1. 차선에 기대는 표시가 물러나고 갈 길을 따른다
+    pub leaving: f32,
     /// 경고 문구와 겹칠 자리라 도로 위 표시가 물러난다. 경로·차선·BSD 는 남는다
     pub yielding: bool,
     /// 앞차에 맞춰 다듬은 길이 뻗는 거리(m)

@@ -5,9 +5,9 @@ use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
 use crate::layout::{Layout, SpeedMemory};
-use crate::state::{TrafficSignal, is_full_alert};
+use crate::state::is_full_alert;
 use crate::tokens::font::weight;
-use crate::tokens::{lane_guide, traffic_light, turn_guide};
+use crate::tokens::{lane_guide, turn_guide};
 use crate::{Layer, Ui, drive, guide, road as on_road, safety, status};
 
 #[derive(Default)]
@@ -34,8 +34,8 @@ pub(super) struct Parts {
 
 type Areas = ArrayVec<Rect, 16>;
 
-/// 도로 그림을 덜어낼 글자 자리. `signal_stays`는 놓친 신호가 아직 화면에 남아 있는지다.
-fn hud_areas(ui: &Ui<'_>, layout: &Layout, signal_stays: bool) -> Areas {
+/// 도로 그림을 덜어낼 글자 자리.
+fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     let mut areas = Areas::new();
     if is_full_alert(ui.now) {
         areas.push(Rect::new(ui.width() / 2.0 - 700.0, 420.0, 1400.0, 250.0));
@@ -56,12 +56,6 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout, signal_stays: bool) -> Areas {
         let width = (turn.distance_w + glyph).max(road).max(turn.eta.w);
         areas.push(Rect::new(turn.right - width - 24.0, block.base_y - 276.0, width + 24.0, 460.0));
     }
-    if signal_stays || TrafficSignal::of(&ui.now.navigation).is_some() {
-        let (t, light) = (traffic_light::C3, block.light);
-        areas.push(
-            Rect::new(light.x - t.width / 2.0, light.y - t.height / 2.0, t.width, t.height).grown(10.0),
-        );
-    }
     // 표지판 위 글자. 카메라 앞이거나 제한속도를 넘으면 나온다.
     if block.limit.is_some_and(|limit| limit.camera || ui.now.car.speed_kph > limit.kph as f32) {
         areas.push(Rect::new(block.sign.x - 74.0, block.base_y - 240.0, 148.0, 72.0));
@@ -79,13 +73,13 @@ impl Parts {
             return;
         }
         self.plot.follow(ui);
-        let layout = Layout::new(ui, speed);
+        let mut layout = Layout::new(ui, speed);
+        layout.road_top = self.traffic_light.road_top(ui, &layout);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
         if !ui.now.shell.hide_road {
             self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
-            let signal_stays = self.traffic_light.is_shown();
-            let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, signal_stays) };
+            let areas = if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout) };
             self.road.draw(ui, frame, &layout, projection, &areas, scene);
         } else {
             self.road.forget_road();
@@ -152,12 +146,12 @@ impl Parts {
         if has(Layer::Speed) {
             drive::speed::draw(ui, &layout.speed, p);
         }
-        if has(Layer::SpeedReason) {
-            self.speed_reason.draw(ui, &layout.speed, self.set_speed.swollen(), p);
-        }
-        // 커지는 동안 속도 이유 위에 온다.
+        // 바뀐 순간의 빛이 속도 이유를 덮지 않게 먼저 그린다.
         if has(Layer::SetSpeed) {
             self.set_speed.draw(ui, &layout.speed, p);
+        }
+        if has(Layer::SpeedReason) {
+            self.speed_reason.draw(ui, &layout.speed, p);
         }
         if has(Layer::DriveMode) {
             drive::drive_mode::draw(ui, &layout.speed, p);

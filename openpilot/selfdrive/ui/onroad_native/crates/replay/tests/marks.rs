@@ -22,13 +22,14 @@ struct Case {
     change: fn(&mut UiSnapshot, f32),
 }
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case { name: "curve", bright: false, change: curve },
     Case { name: "cut-in", bright: true, change: cut_in },
     Case { name: "signal", bright: false, change: signal },
     Case { name: "follow", bright: true, change: follow },
     Case { name: "close", bright: true, change: close },
     Case { name: "ramp", bright: false, change: ramp },
+    Case { name: "lane-change", bright: true, change: lane_change },
 ];
 
 /// 반지름 `radius`(m)로 굽은 길. 오른쪽으로 굽으면 양수다.
@@ -84,6 +85,23 @@ fn ramp(now: &mut UiSnapshot, travelled: f32) {
     now.recording = true;
     let raised = travelled > (f64::from(FRAMES) * 0.05 - 0.6) as f32 * now.car.v_ego_mps;
     now.car.set_speed_kph = Some(if raised { 110.0 } else { 80.0 });
+}
+
+/// 옆 차가 있는 왼쪽으로 차선을 넘는 중이다. 막 설정속도를 내렸다.
+fn lane_change(now: &mut UiSnapshot, travelled: f32) {
+    let road = &mut now.road;
+    for point in &mut road.path {
+        let k = (point.x / 60.0).min(1.0);
+        point.y -= 2.4 * k * k * (3.0 - 2.0 * k);
+    }
+    road.lanes.iter_mut().flatten().for_each(|point| point.y += 1.2);
+    (road.lead, road.lane_mode, road.lane_kinds) = (None, true, [10, 10]);
+    road.curve.travelled = travelled;
+    road.curve.lateral = std::iter::repeat_n(-1.4, 80).collect();
+    now.settings.show_tire_trajectory = true;
+    (now.car.blinker.left, now.car.lane_changing, now.car.blindspot.left.oem) = (true, true, true);
+    let lowered = travelled > (f64::from(FRAMES) * 0.05 - 0.08) as f32 * now.car.v_ego_mps;
+    now.car.set_speed_kph = Some(if lowered { 70.0 } else { 80.0 });
 }
 
 #[test]

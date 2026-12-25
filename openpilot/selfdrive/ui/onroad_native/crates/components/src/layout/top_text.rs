@@ -8,7 +8,7 @@ use crate::tokens::{alert, auto_signal};
 pub struct TopText {
     /// 자동 방향지시등 안내의 기준선. C3 에서 경고가 있으면 그 아래로 내려간다
     pub indicator_y: f32,
-    /// C3 에서 앞차 박스가 올라갈 수 있는 가장 높은 자리
+    /// 글자가 끝나는 자리. C3 신호등이 그 아래에 놓인다
     pub end: f32,
 }
 

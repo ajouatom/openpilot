@@ -48,8 +48,8 @@ pub struct Car {
     pub steering_pressed: bool,
     pub blinker: Sides<bool>,
     pub blindspot: Sides<Blindspot>,
-    /// 그쪽으로 차선 변경을 준비하는데 가까운 옆 차가 있다. 사각지대에 잡힌 쪽은 거짓이다
-    pub lane_change_assist: Sides<bool>,
+    /// 당근이 차선을 옮기는 중. 옮기려고 기다리는 동안은 거짓이다
+    pub lane_changing: bool,
     pub brake_lights: bool,
     pub brake_hold: bool,
     pub soft_hold: bool,

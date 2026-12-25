@@ -163,10 +163,7 @@ fn read_car(raw: &Value, origin: Origin) -> Car {
             read_blindspot(&raw["blindspot"]["left"], &raw["leftBlindspot"]),
             read_blindspot(&raw["blindspot"]["right"], &raw["rightBlindspot"]),
         ),
-        lane_change_assist: Sides::new(
-            flag(&raw["laneChangeAssist"]["left"]),
-            flag(&raw["laneChangeAssist"]["right"]),
-        ),
+        lane_changing: flag(&raw["laneChanging"]),
         brake_lights: flag(&raw["brakeLights"]),
         brake_hold: flag(&raw["brakeHoldActive"]),
         soft_hold: flag(&raw["softHoldActive"]),

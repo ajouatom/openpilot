@@ -89,7 +89,10 @@ impl TireTrajectory {
             return;
         };
         let (t, lift) = (tire_trajectory::get(ui.device), path::get(ui.device).lift);
-        let drift = Drift::of(scene.road, t);
+        let mut drift = Drift::of(scene.road, t);
+        if scene.leaving > 0.0 {
+            drift.color = None; // 스스로 차선을 넘는 것은 쏠린 것이 아니다.
+        }
         scene.drift = Some(drift);
 
         let reach = surface.max_distance.min(t.reach);
@@ -155,7 +158,9 @@ fn claim_gauge(scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
     }
     let bottom = y.min(lowest) + 22.0;
     let x = middle_at(&scene.surface.as_ref()?.rows, bottom)?;
-    let shown = 1.0 - (GAUGE_ENDS[0] - x).max(x - GAUGE_ENDS[1]).max(0.0) / GAUGE_FADE;
+    let inside = 1.0 - (GAUGE_ENDS[0] - x).max(x - GAUGE_ENDS[1]).max(0.0) / GAUGE_FADE;
+    // 차선을 넘는 동안에는 재는 차선이 바뀌어 숫자가 튄다.
+    let shown = inside * (1.0 - scene.leaving);
     if shown <= 0.0 {
         return None;
     }

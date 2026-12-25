@@ -66,9 +66,6 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
         road::geometry(&mut out.road, frame, steady);
         road::calibration(&mut out.road.calibration, frame);
     }
-    if frame.changed(&[S::CarState, S::ModelV2, S::RadarState]) {
-        out.car.lane_change_assist = hazard::lane_change_assist(frame);
-    }
     // 놓친 앞차는 모델이 올 때마다 이어 간다.
     if frame.changed(&[S::RadarState, S::ModelV2]) {
         out.road.lead = steady.lead();
@@ -77,6 +74,7 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     road::radar_targets(&mut out.road.radar, frame);
     out.road.stop_object = hazard::stop_object(frame);
     out.car.blindspot = hazard::blindspot(frame);
+    out.car.lane_changing = hazard::lane_changing(frame);
     out.car.obd = device::obd(frame);
     if frame.changed(&[S::CarrotMan, S::CarrotNavi, S::ControlsState, S::CarState, S::LongitudinalPlan]) {
         guide::update(&mut out.navigation, frame);
