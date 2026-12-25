@@ -246,6 +246,11 @@ impl Reader {
         self.conflate
     }
 
+    #[cfg(feature = "native-skip-miri")]
+    pub(crate) fn notified(self) -> bool {
+        Position::unpack(self.uid).offset != 0
+    }
+
     fn reset(&self, queue: &QueueMemory<'_>) -> Result<(), Error> {
         queue.words[READ_VALIDS + self.index].store(1, SeqCst);
         let write = queue.words[1].load(SeqCst);

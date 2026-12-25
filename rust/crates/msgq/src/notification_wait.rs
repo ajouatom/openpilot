@@ -94,8 +94,11 @@ fn wait(
         return Ok(());
     }
     loop {
-        let remaining = deadline.map_or(Duration::from_millis(100), |end| {
-            end.saturating_duration_since(Instant::now())
+        // A reopened publisher clears its readers without a signal, so look again
+        // every 100 ms even when the caller's deadline is later.
+        let recheck = Duration::from_millis(100);
+        let remaining = deadline.map_or(recheck, |end| {
+            end.saturating_duration_since(Instant::now()).min(recheck)
         });
         match ppoll(&mut [], Some(remaining.into()), original_mask) {
             Ok(_) | Err(Errno::EINTR) => {}
