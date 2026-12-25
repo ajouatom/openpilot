@@ -187,6 +187,7 @@ mod tests {
         car_capnp::car_state::{self, button_event::Type as Button},
         log_capnp::event,
     };
+    use openpilot_desire::command::CommandReader;
     use openpilot_messaging::state::State;
 
     type Message = capnp::message::Builder<capnp::message::HeapAllocator>;
@@ -470,6 +471,62 @@ mod tests {
         }
         assert_eq!(cruise_state(&mut c, &message, 29.), 60.);
         assert_eq!(c.s._paddle_resume_kph, 0.);
+    }
+
+    /// From the paddle to standing at the light, as card runs it. The set speed
+    /// was once lost on the way (85569e9c: 33 s at 5 km/h). The remote's
+    /// paddleDecel is the same stop, whatever PaddleMode is.
+    #[test]
+    fn a_paddle_stop_at_a_light_keeps_the_set_speed_all_the_way() {
+        for remote in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            let mut press = Vec::new();
+            if remote {
+                let command = r#"{"id":"1","time":10,"action":"paddleDecel"}"#;
+                std::fs::write(root.path().join("cruise.json"), command).unwrap();
+            } else {
+                params.put("PaddleMode", b"2").unwrap();
+                press.extend([(Button::PaddleLeft, true), (Button::PaddleLeft, false)]);
+            }
+            let mut c = CruiseCarrot {
+                params,
+                commands: CommandReader::new(root.path(), "cruise", 0.),
+                ..helper(0)
+            };
+            c.s.cruise_state_available_last = true;
+            c.s.v_cruise_kph = Number::int(100.);
+            let mut sm = subscriptions(None);
+            for (tick, v_ego, x_state, buttons, expected) in [
+                (1., 20., 2, &press[..], (0., true)), // asked for
+                (2., 20., 3, &[], (72., true)),       // handed to the light
+                (3., 0., 5, &[], (100., false)),      // stands
+            ] {
+                let now = 10. + tick / 100.;
+                let mut control = Message::new_default();
+                let mut event = control.init_root::<event::Builder<'_>>();
+                event.set_valid(true);
+                event.init_car_control().set_enabled(true);
+                let mut plan = Message::new_default();
+                let event = plan.init_root::<event::Builder<'_>>();
+                event.init_longitudinal_plan().set_x_state(x_state);
+                let messages =
+                    [control, plan].map(|m| capnp::serialize::write_message_to_words(&m));
+                sm.update(now, &messages).unwrap();
+                let mut message = car(buttons, v_ego);
+                let mut cs = message.get_root::<car_state::Builder<'_>>().unwrap();
+                cs.set_v_ego_cluster(v_ego);
+                cs.set_can_valid(true);
+                cs.set_gear_shifter(car_state::GearShifter::Drive);
+                cs.reborrow().init_cruise_state().set_available(true);
+                c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                    .unwrap();
+                c.project(cs.reborrow()).unwrap();
+                let cs = cs.into_reader();
+                let shown = (cs.get_v_cruise(), cs.get_paddle_stop_active());
+                assert_eq!(shown, expected, "remote {remote}, {tick}");
+            }
+        }
     }
 
     #[test]
