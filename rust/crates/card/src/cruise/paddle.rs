@@ -1,4 +1,5 @@
-//! Paddle stop requests. Port of joongyu01/carrot-wip-dev cruise.py:
+//! Paddle stops: what asks for one, hands it to a light and ends it. Port of
+//! joongyu01/carrot-wip-dev cruise.py:
 //! `_cancel_paddle_stop`, `_paddle_highway` (signal_road_policy
 //! `signal_detection_suspended` as card calls it) and `_last_engaged_kph`.
 use super::{pedals::CancelTimer, CruiseCarrot, Number};

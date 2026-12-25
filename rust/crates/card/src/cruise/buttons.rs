@@ -363,6 +363,7 @@ impl CruiseCarrot {
         if self.commands.is_repeat && !enabled {
             remote = None;
         }
+        // The lowest set speed, as at the end of update_at.
         let floor = if self.pcm_cruise { 30. } else { 0. };
         let allowed = idle
             && remote.is_none()
@@ -501,6 +502,69 @@ impl CruiseCarrot {
         self.s._v_cruise_kph_at_brake = Number::int(0.);
         self.s._cruise_speed_initialized = true;
         speed
+    }
+
+    /// The gap button: the next gap. Held, the next driving mode.
+    fn press_gap(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        remote: Option<&str>,
+        long: bool,
+    ) -> Result<(), Error> {
+        if long && self.s.engine_mode {
+            // The virtual gears are on: held, the button changes the revs that
+            // their D uses, and leaves carrot's driving mode alone.
+            let value = (self.int("VirtualShiftRange")? + 1).rem_euclid(3);
+            self.put("VirtualShiftRange", value.to_string());
+            return Ok(());
+        }
+        if long {
+            let value = self.int("MyDrivingMode")?.rem_euclid(4) + 1;
+            self.put("MyDrivingMode", value.to_string());
+            return Ok(());
+        }
+        let maximum = self.gap_maximum()?;
+        let mut levels = self.gap_levels()?;
+        if !self.openpilot_longitudinal {
+            levels = maximum;
+        }
+        // joongyu01 12-12: openpilot long cycles its own gap. The camera changes
+        // its gap 64-90 ms after the button release, so the release frame read
+        // the old one and the press was lost. Stock ACC still follows the car's
+        // gap.
+        let personality = if self.openpilot_longitudinal
+            || remote == Some("gapAdjustCruise")
+            || cs.get_pcm_cruise_gap() == 0
+        {
+            let current = self.int("LongitudinalPersonality")?;
+            if 0 < current && current < levels {
+                current - 1
+            } else {
+                levels - 1
+            }
+        } else {
+            (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, maximum - 1)
+        };
+        self.put("LongitudinalPersonality", personality.to_string());
+        Ok(())
+    }
+
+    fn gap_maximum(&self) -> Result<i32, Error> {
+        Ok(match self.int("LongitudinalPersonalityMax")? {
+            4 => 4,
+            _ => 3,
+        })
+    }
+
+    /// carrot `cruise_gap_levels`: the configured number of gap levels.
+    fn gap_levels(&self) -> Result<i32, Error> {
+        let maximum = self.gap_maximum()?;
+        let requested = self.int("CruiseGapLevels")?;
+        Ok(if requested > 0 {
+            requested.max(2).min(maximum)
+        } else {
+            maximum
+        })
     }
 
     pub(super) fn update_buttons(
@@ -893,70 +957,5 @@ mod tests {
                 c.params.put(key, next.as_bytes()).unwrap();
             }
         }
-    }
-}
-
-impl CruiseCarrot {
-    /// The gap button: the next gap. Held, the next driving mode.
-    fn press_gap(
-        &mut self,
-        cs: car_state::Reader<'_>,
-        remote: Option<&str>,
-        long: bool,
-    ) -> Result<(), Error> {
-        if long && self.s.engine_mode {
-            // The virtual gears are on: held, the button changes the revs that
-            // their D uses, and leaves carrot's driving mode alone.
-            let value = (self.int("VirtualShiftRange")? + 1).rem_euclid(3);
-            self.put("VirtualShiftRange", value.to_string());
-            return Ok(());
-        }
-        if long {
-            let value = self.int("MyDrivingMode")?.rem_euclid(4) + 1;
-            self.put("MyDrivingMode", value.to_string());
-            return Ok(());
-        }
-        let maximum = self.gap_maximum()?;
-        let mut levels = self.gap_levels()?;
-        if !self.openpilot_longitudinal {
-            levels = maximum;
-        }
-        // joongyu01 12-12: openpilot long cycles its own gap. The camera changes
-        // its gap 64-90 ms after the button release, so the release frame read
-        // the old one and the press was lost. Stock ACC still follows the car's
-        // gap.
-        let personality = if self.openpilot_longitudinal
-            || remote == Some("gapAdjustCruise")
-            || cs.get_pcm_cruise_gap() == 0
-        {
-            let current = self.int("LongitudinalPersonality")?;
-            if 0 < current && current < levels {
-                current - 1
-            } else {
-                levels - 1
-            }
-        } else {
-            (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, maximum - 1)
-        };
-        self.put("LongitudinalPersonality", personality.to_string());
-        Ok(())
-    }
-
-    fn gap_maximum(&self) -> Result<i32, Error> {
-        Ok(match self.int("LongitudinalPersonalityMax")? {
-            4 => 4,
-            _ => 3,
-        })
-    }
-
-    /// carrot `cruise_gap_levels`: the configured number of gap levels.
-    fn gap_levels(&self) -> Result<i32, Error> {
-        let maximum = self.gap_maximum()?;
-        let requested = self.int("CruiseGapLevels")?;
-        Ok(if requested > 0 {
-            requested.max(2).min(maximum)
-        } else {
-            maximum
-        })
     }
 }
