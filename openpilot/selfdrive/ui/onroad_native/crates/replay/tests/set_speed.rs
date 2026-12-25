@@ -1,5 +1,6 @@
 //! 설정속도를 올리고 내리는 동안 글자를 굽고 늘어놓는 데 든 시간을 남긴다. `CARROT_TEST_IMAGES`가 있을 때만 잰다.
 
+#[allow(dead_code)] // 카메라 그림은 쓰지 않는다
 mod driving;
 
 use std::fmt::Write;
