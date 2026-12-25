@@ -297,36 +297,33 @@ impl CruiseCarrot {
                 self.control(1, timer, "Cruise on (gas pressed)", false, false);
             }
         } else if self.s._brake_pressed_count == -1 && self.s._soft_hold_active == 0 {
-            if !blinker {
-                if ego.value > self.s.auto_gas_tok_speed {
+            let straight = !blinker && cs.get_steering_angle_deg().abs() < 20.;
+            if !blinker && ego.value > self.s.auto_gas_tok_speed {
+                speed = ego;
+                self.control(1, timer, "Cruise on (speed)", false, false);
+            } else if straight && [3, 5].contains(&self.s.x_state) {
+                if self.s.x_state == 3 {
                     speed = ego;
-                    self.control(1, timer, "Cruise on (speed)", false, false);
-                } else if cs.get_steering_angle_deg().abs() < 20. {
-                    if [3, 5].contains(&self.s.x_state) {
-                        if self.s.x_state == 3 {
-                            speed = ego;
-                        }
-                        self.control(
-                            1,
-                            CancelTimer::Immediate,
-                            "Cruise on (traffic sign)",
-                            false,
-                            false,
-                        );
-                    } else if 0. < self.s.d_rel && self.s.d_rel < 20. {
-                        self.control(
-                            1,
-                            if ego.value < 1. {
-                                CancelTimer::Bypass
-                            } else {
-                                CancelTimer::Immediate
-                            },
-                            "Cruise on (lead car)",
-                            false,
-                            false,
-                        );
-                    }
                 }
+                self.control(
+                    1,
+                    CancelTimer::Immediate,
+                    "Cruise on (traffic sign)",
+                    false,
+                    false,
+                );
+            } else if straight && 0. < self.s.d_rel && self.s.d_rel < 20. {
+                self.control(
+                    1,
+                    if ego.value < 1. {
+                        CancelTimer::Bypass
+                    } else {
+                        CancelTimer::Immediate
+                    },
+                    "Cruise on (lead car)",
+                    false,
+                    false,
+                );
             }
         } else if self.s._brake_pressed_count < 0 && self.s._gas_pressed_count < 0 {
             if enabled {
