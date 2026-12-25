@@ -114,18 +114,21 @@ impl TireTrajectory {
     }
 }
 
-/// 눈금을 놓는 기준이 되는 길 위의 거리(m)
-const GAUGE_AT: f32 = 4.5;
+/// 도로 자리의 아래 끝에서 글자 밑줄까지
+const GAUGE_UP: f32 = 188.0;
 /// 글자 기준선에서 눈금까지. 눕히기 전 길이
 const GAUGE_DROP: f32 = 16.0;
 /// 글자가 차지하는 폭
 const GAUGE_ROOM: f32 = 176.0;
+/// 길이 이만큼 왼쪽이나 오른쪽으로 가면 속도와 표지판에 닿으므로 `GAUGE_FADE` px 에 걸쳐 사라진다
+const GAUGE_ENDS: [f32; 2] = [640.0, 1700.0];
+const GAUGE_FADE: f32 = 80.0;
 
 /// C3: 얼마나 쏠렸는지 숫자와 눈금으로. 길 안에 옅게 눕혀 앞차 거리 아래 빈자리에 놓는다.
 pub fn draw_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
     use tire_trajectory::c3::{LABEL_ALPHA, LABEL_BASE, LABEL_DEPTH, LABEL_HEIGHT, LABEL_SIZE};
     let Some(drift) = scene.drift.filter(|_| ui.is_c3()) else { return };
-    let Some(spot) = claim_gauge(scene) else { return };
+    let Some((spot, shown)) = claim_gauge(scene) else { return };
     // 위아래 폭이 같아 길을 따라 옮겨 다녀도 글자를 새로 굽지 않는다.
     let lay = Lay {
         middle: (spot.x + spot.w / 2.0).round(),
@@ -136,26 +139,29 @@ pub fn draw_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
         near: 1.0,
     };
     let ink = tire_trajectory::C3.color;
-    let p = &mut p.faded(LABEL_ALPHA);
+    let p = &mut p.faded(LABEL_ALPHA * shown);
     ui.text(&mut p.laid(lay), &drift.label(), 0.0, LABEL_BASE, Look::text(LABEL_SIZE, ink).centered());
     draw_scale(&drift, &lay, ink, p);
 }
 
-fn claim_gauge(scene: &mut RoadScene<'_>) -> Option<Rect> {
+/// 글자 자리와 보일 정도.
+fn claim_gauge(scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
     let (view, dock) = (scene.view, &scene.layout.dock);
-    let near = scene.road.path.first()?;
-    let base = scene.projection.visible(GAUGE_AT, near.y, near.z + path::C3.lift)?;
-    let wanted = (base.y - 10.0).clamp(740.0, view.h - 188.0);
+    let wanted = view.h - GAUGE_UP;
     let lowest = dock.label_y - view.y - if dock.count > 0 { 76.0 } else { 92.0 };
     let y = scene.lead_text.map_or(wanted, |lead| wanted.max(lead.y + 62.0));
     if y > lowest + 4.0 {
         return None;
     }
     let bottom = y.min(lowest) + 22.0;
-    let x = middle_at(&scene.surface.as_ref()?.rows, bottom)?.clamp(760.0, view.w - 760.0);
+    let x = middle_at(&scene.surface.as_ref()?.rows, bottom)?;
+    let shown = 1.0 - (GAUGE_ENDS[0] - x).max(x - GAUGE_ENDS[1]).max(0.0) / GAUGE_FADE;
+    if shown <= 0.0 {
+        return None;
+    }
     let height = tire_trajectory::c3::LABEL_HEIGHT;
     let rect = Rect::new(x - GAUGE_ROOM / 2.0, bottom - height, GAUGE_ROOM, height);
-    scene.taken.claim(rect, 8.0, 680.0, lowest, 1.0)
+    Some((scene.taken.claim(rect, 8.0, 680.0, lowest, 1.0)?, shown))
 }
 
 /// 화면 높이 `y`에서 길 한가운데의 x. 길보다 아래나 위면 가까운 끝이다.
