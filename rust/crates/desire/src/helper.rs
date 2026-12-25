@@ -1215,8 +1215,9 @@ impl DesireHelper {
                 self.config.lever_turn_intent,
                 latched,
                 // On the left the detectors themselves tell a turn from a lane
-                // change that waits or runs.
-                self.lane_change_state == State::Off || direction == 1,
+                // change that waits or runs; one to the right goes on.
+                self.lane_change_state == State::Off
+                    || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
                 lever_turn,
             )
@@ -1956,6 +1957,13 @@ mod lever_turn_tests {
             drive.run(&left, 20);
             assert_eq!(drive.helper.desire, 1);
         }
+        let mut drive = Drive::new(true);
+        drive.run(&left, 10);
+        drive.helper.lane_change_state = crate::types::State::Finishing;
+        drive.helper.lane_change_direction = 2;
+        drive.helper.turn_intent = Some((1, drive.now));
+        drive.step(&left);
+        assert_ne!(drive.helper.turn_intent_take, Some(Take::Applied));
     }
 
     /// 20 km/h, "turn right" from navigation in 15 m, no lane on the right.
