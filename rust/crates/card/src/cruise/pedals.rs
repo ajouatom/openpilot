@@ -104,8 +104,7 @@ impl CruiseCarrot {
         if cs.get_gas_pressed() {
             let start = self.s._gas_pressed_count <= 0;
             let cancel = start && self.s._soft_hold_active > 0 && self.s._cruise_cancel_state;
-            self.s._paddle_decel_active = false;
-            self.s._paddle_resume_kph = 0.;
+            self.clear_paddle_stop();
             self.s._gas_pressed_count = (self.s._gas_pressed_count + 1).max(1);
             self.s._gas_tok = false;
             self.s._soft_hold_active = 0;
@@ -142,8 +141,7 @@ impl CruiseCarrot {
         }
         if cs.get_brake_pressed() {
             self.s._cruise_ready = false;
-            self.s._paddle_decel_active = false;
-            self.s._paddle_resume_kph = 0.;
+            self.clear_paddle_stop();
             self.s._brake_pressed_count = (self.s._brake_pressed_count + 1).max(1);
             if self.s._brake_pressed_count == 1 && self.s.enabled_last {
                 self.s._v_cruise_kph_at_brake = self.s.v_cruise_kph;

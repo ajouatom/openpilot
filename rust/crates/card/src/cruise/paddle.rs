@@ -51,6 +51,13 @@ pub(super) fn motorway(sm: &State, now: f64, hda: bool) -> Result<bool, Error> {
 }
 
 impl CruiseCarrot {
+    /// The driver takes over: no stop is asked for any more, and no set speed
+    /// is kept for after one.
+    pub(super) fn clear_paddle_stop(&mut self) {
+        self.s._paddle_decel_active = false;
+        self.s._paddle_resume_kph = 0.;
+    }
+
     /// `_cancel_paddle_stop`, PaddleMode 2: the + (right) paddle undoes the
     /// stop the - paddle asked for; with nothing pending nothing happens.
     pub(super) fn cancel_paddle_stop(&mut self, enabled: bool, mut speed: Number) -> Number {
@@ -62,8 +69,7 @@ impl CruiseCarrot {
             // after the stop.
             speed = speed.max(Number::float(self.s._paddle_resume_kph));
         }
-        self.s._paddle_decel_active = false;
-        self.s._paddle_resume_kph = 0.;
+        self.clear_paddle_stop();
         if !enabled {
             self.control(
                 1,
