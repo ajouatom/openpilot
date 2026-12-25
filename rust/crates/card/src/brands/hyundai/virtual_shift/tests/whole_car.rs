@@ -418,6 +418,11 @@ impl Rig {
                 if self.limiter.cruise.0 != cruise {
                     self.limiter.cruise = (cruise, 0);
                 }
+                let asked = ["aReqValue", "aReqRaw"].map(read);
+                assert!(
+                    asked.iter().all(|accel| (-4.001..2.501).contains(accel)),
+                    "panda drops the whole message for either one: {asked:?}"
+                );
                 self.scc.push(Scc {
                     mode: read("ACCMode") as u8,
                     accel: read("aReqValue").max(read("aReqRaw")),
@@ -588,6 +593,10 @@ fn a_planner_that_brakes_harder_than_the_engine_is_not_slowed_down() {
     (car.accel, car.target) = (0.5, -2.);
     car.run(2);
     assert!(sent(car.last().accel, -2.), "{:?}", car.last());
+    // The target may go under the least that accel can be (route 73 segment 9, 17.6 s).
+    (car.accel, car.target) = (-4., -4.32);
+    car.run(2);
+    assert!(sent(car.last().accel, -4.), "{:?}", car.last());
 }
 
 #[test]
