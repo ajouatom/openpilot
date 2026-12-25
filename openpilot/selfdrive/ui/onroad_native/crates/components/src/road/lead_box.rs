@@ -185,9 +185,6 @@ impl LeadBox {
         let digits = self.digits(ui, scene, &place, lead.distance);
         scene.lead_text = Some(digits.place);
         scene.taken.add(digits.area());
-        if scene.yielding {
-            return;
-        }
         let (from, to) = (source_colors(source.from, t), source_colors(source.value, t));
         let colors = [from[0].mix(to[0], source.k), from[1].mix(to[1], source.k)];
         let frame = self.frame(ui, &place, level, colors, digits.slot);

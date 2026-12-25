@@ -40,10 +40,9 @@ fn resolve(link: BridgeLink) -> (&'static str, Rgba) {
 }
 
 /// `road`는 도로 화면이 놓인 자리다. C3 에서 사이드바가 열리면 그만큼 오른쪽으로 좁아진다.
-pub fn draw(ui: &Ui<'_>, road: Rect, p: &mut Painter<'_>) {
-    // C4 는 경고가 뜨면 다른 글자가 모두 자리를 내준다.
-    let yielding = !ui.is_c3() && ui.now.drive.alert.is_some();
-    let Some(link) = ui.now.shell.bridge.filter(|_| !yielding) else { return };
+/// `cards`는 도로 화면에서 알림 카드가 덮은 자리다. 겹치면 자리를 내준다.
+pub fn draw(ui: &Ui<'_>, road: Rect, mut cards: impl Iterator<Item = Rect>, p: &mut Painter<'_>) {
+    let Some(link) = ui.now.shell.bridge else { return };
     let (text, color) = resolve(link);
     let size = if ui.is_c3() { SIZE_C3 } else { SIZE_C4 };
     let width = size * WIDTH;
@@ -54,7 +53,11 @@ pub fn draw(ui: &Ui<'_>, road: Rect, p: &mut Painter<'_>) {
         Point::new(ui.width() - RIGHT_C4 - width, TOP_C4)
     };
     let height = size * HEIGHT;
-    p.fill_rounded(Rect::new(at.x, at.y, width, height), height * ROUNDNESS / 2.0, PLATE);
+    let plate = Rect::new(at.x, at.y, width, height);
+    if cards.any(|card| Rect { x: card.x + road.x, ..card }.overlaps(&plate)) {
+        return;
+    }
+    p.fill_rounded(plate, height * ROUNDNESS / 2.0, PLATE);
     let (dot, radius) = DOT;
     p.fill_circle(at + dot * size, radius * size, color);
     let area = Rect::new(at.x + TEXT.x * size, at.y + TEXT.y * size, (WIDTH - TEXT.x - 0.5) * size, 0.0);
@@ -69,10 +72,10 @@ mod tests {
     use model::{Device, UiSnapshot};
     use scene::{Item, Scene};
 
-    fn plate(link: Option<BridgeLink>, device: Device, road: Rect) -> Option<Rect> {
+    fn plate(link: Option<BridgeLink>, device: Device, road: Rect, card: Option<Rect>) -> Option<Rect> {
         let (mut now, fonts, mut scene) = (UiSnapshot::default(), fonts(), Scene::default());
         now.shell.bridge = link;
-        draw(&ui(&now, device, 0.0, &fonts), road, &mut Painter::new(&mut scene));
+        draw(&ui(&now, device, 0.0, &fonts), road, card.into_iter(), &mut Painter::new(&mut scene));
         scene.items.first().map(|item| match item {
             Item::Shape(shape) => shape.rect,
             _ => panic!("바탕이 먼저다"),
@@ -83,11 +86,14 @@ mod tests {
     fn the_badge_follows_the_road() {
         let whole = Rect::new(0.0, 0.0, 2160.0, 1080.0);
         let beside = Rect::new(300.0, 0.0, 1860.0, 1080.0);
-        let x = |road| plate(Some(BridgeLink::Ready), Device::C3, road).unwrap().x;
+        let x = |road| plate(Some(BridgeLink::Ready), Device::C3, road, None).unwrap().x;
         assert!((x(whole) - 1459.2).abs() < 0.01);
         assert!((x(beside) - 1543.2).abs() < 0.01);
-        assert_eq!(plate(None, Device::C3, whole), None);
-        let compact = plate(Some(BridgeLink::Error), Device::C4, Rect::new(0.0, 0.0, 476.0, 240.0)).unwrap();
+        assert_eq!(plate(None, Device::C3, whole, None), None);
+        let card = Some(Rect::new(410.0, 22.0, 1340.0, 180.0));
+        assert_eq!(plate(Some(BridgeLink::Ready), Device::C3, whole, card), None);
+        let compact = Rect::new(0.0, 0.0, 476.0, 240.0);
+        let compact = plate(Some(BridgeLink::Error), Device::C4, compact, None).unwrap();
         assert_eq!((compact.x, compact.y, compact.w), (340.0, 112.0, 128.0));
     }
 }

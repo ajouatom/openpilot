@@ -66,7 +66,7 @@ fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, TurnGuide as Guide, UiSnapshot};
     use scene::{Item, Scene};
@@ -75,7 +75,7 @@ mod tests {
         let (fonts, mut now) = (fonts(), UiSnapshot::default());
         now.navigation.turn = turn;
         let ui = ui(&now, device, time, &fonts);
-        let layout = Layout::new(&ui, &mut SpeedMemory::default());
+        let layout = Layout::new(&ui, &mut Memory::default());
         let mut scene = Scene::default();
         guide.draw(&ui, &layout, &mut Painter::new(&mut scene));
         scene.items

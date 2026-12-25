@@ -96,7 +96,7 @@ fn draw_lanes(p: &mut Painter<'_>, dock: &LaneDock, ink: Rgba, lane: impl Fn(usi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, UiSnapshot};
     use scene::Scene;
@@ -133,7 +133,7 @@ mod tests {
         let mut guide = LaneGuide::default();
         let mut draw = |now: &UiSnapshot, time| {
             let ui = ui(now, Device::C3, time, &fonts);
-            let layout = Layout::new(&ui, &mut SpeedMemory::default());
+            let layout = Layout::new(&ui, &mut Memory::default());
             let mut scene = Scene::default();
             guide.draw(&ui, &layout, T.ink, 0.0, &mut Painter::new(&mut scene));
             scene.items

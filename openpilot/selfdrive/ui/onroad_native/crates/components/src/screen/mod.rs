@@ -9,7 +9,7 @@ use model::{Device, ImpactFeedback, UiSnapshot};
 use scene::{Fonts, Painter, Point, Rect, Scene, Transform};
 
 use crate::ambient::AmbientFollower;
-use crate::layout::{CarrotCorner, SpeedMemory};
+use crate::layout::{CarrotCorner, Memory};
 use crate::road::Eye;
 use crate::shell::impact::Impact;
 use crate::shell::{Language, bridge_badge, sidebar};
@@ -54,7 +54,7 @@ pub struct Screen {
     device: Device,
     words: &'static Words,
     ambient: AmbientFollower,
-    speed: SpeedMemory,
+    memory: Memory,
     parts: Parts,
     language: Language,
     touch: Touch,
@@ -73,7 +73,7 @@ impl Screen {
             device,
             words: Words::for_language(language),
             ambient: AmbientFollower::default(),
-            speed: SpeedMemory::default(),
+            memory: Memory::default(),
             parts,
             language: Language::from_code(language),
             touch: Touch::default(),
@@ -100,8 +100,8 @@ impl Screen {
         let road = Rect::new(width - ui.whole_width(), 0.0, ui.whole_width(), height);
         scene.base = Transform { dx: road.x, ..Transform::default() };
         match &mut self.parts {
-            Parts::C3(parts) => parts.draw(&ui, &frame, &mut self.speed, scene),
-            Parts::C4(parts) => parts.draw(&ui, &frame, &mut self.speed, scene),
+            Parts::C3(parts) => parts.draw(&ui, &frame, &mut self.memory, scene),
+            Parts::C4(parts) => parts.draw(&ui, &frame, &mut self.memory, scene),
         }
         scene.base = Transform::default();
         self.mark = ui.is_c3().then(|| {
@@ -113,7 +113,7 @@ impl Screen {
         }
         let p = &mut Painter::new(scene);
         if frame.snapshot.drive.started {
-            bridge_badge::draw(&ui, road, p);
+            bridge_badge::draw(&ui, road, self.memory.cards.areas(), p);
         }
         if open {
             sidebar::draw(&ui, self.language, self.touch.pressed(), p);
@@ -158,7 +158,7 @@ mod tests {
     use super::*;
     use crate::Layer;
     use crate::ui::testing::fonts;
-    use model::{Lead, Line, Point3};
+    use model::{Alert, AlertSize, Lead, Line, MonitorState, Point3};
 
     #[test]
     fn an_empty_snapshot_draws_on_both_devices() {
@@ -171,6 +171,36 @@ mod tests {
                 let frame = Frame { snapshot: &snapshot, time: 1.0, video: None, layers: Layers::default() };
                 Screen::new(device, "ko").compose(frame, &fonts, &mut scene);
                 assert_eq!((scene.width, scene.height), size(device));
+            }
+        }
+    }
+
+    /// 급한 때일수록 속도와 앞차는 남고, 상태와 표지판이 자리를 내준다.
+    #[test]
+    fn an_alert_keeps_the_speed_and_the_lead() {
+        let fonts = fonts();
+        let drawn = |device, size, layer| {
+            let mut snapshot = UiSnapshot::default();
+            snapshot.drive.started = true;
+            snapshot.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+            snapshot.road.lead = Some(Lead { distance: 30.0, ..Lead::default() });
+            snapshot.monitor.state = MonitorState::Tracking;
+            snapshot.drive.alert =
+                Some(Alert { text1: "핸들을 잡으세요".into(), size, ..Alert::default() });
+            let mut scene = Scene::default();
+            let frame = Frame { snapshot: &snapshot, time: 1.0, video: None, layers: Layers::only([layer]) };
+            Screen::new(device, "ko").compose(frame, &fonts, &mut scene);
+            !scene.glyphs.is_empty() || !scene.icon_parts.is_empty()
+        };
+        for size in [AlertSize::Small, AlertSize::Mid, AlertSize::Full] {
+            for device in [Device::C3, Device::C4] {
+                for layer in [Layer::Speed, Layer::DriveMode, Layer::LeadBox, Layer::Alert] {
+                    assert!(drawn(device, size, layer), "{device:?} {size:?} {layer:?}");
+                }
+                assert!(!drawn(device, size, Layer::LinkStatus), "{device:?} {size:?}");
+                assert_eq!(drawn(device, size, Layer::DriverMonitor), device == Device::C3, "{size:?}");
+                let has_clock = device == Device::C3 && size != AlertSize::Full;
+                assert_eq!(drawn(device, size, Layer::Clock), has_clock, "{device:?} {size:?}");
             }
         }
     }

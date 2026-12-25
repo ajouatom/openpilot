@@ -4,8 +4,7 @@ use arrayvec::ArrayVec;
 use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
-use crate::layout::{Layout, SpeedMemory};
-use crate::state::is_full_alert;
+use crate::layout::{Layout, Memory};
 use crate::tokens::font::weight;
 use crate::tokens::{lane_guide, turn_guide};
 use crate::{Layer, Ui, drive, guide, road as on_road, safety, status};
@@ -28,19 +27,16 @@ pub(super) struct Parts {
     turn_guide: guide::turn_guide::TurnGuide,
     speed_limit: guide::speed_limit::SpeedLimit,
     traffic_light: guide::traffic_light::TrafficLight,
-    alert: safety::alert::Alert,
-    auto_signal: safety::auto_signal::AutoSignal,
 }
 
 type Areas = ArrayVec<Rect, 16>;
 
+/// 알림 카드에 자리를 다 내준 것은 그리지 않는다
+const GONE: f32 = 0.01;
+
 /// 도로 그림을 덜어낼 글자 자리.
 fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     let mut areas = Areas::new();
-    if is_full_alert(ui.now) {
-        areas.push(Rect::new(ui.width() / 2.0 - 700.0, 420.0, 1400.0, 250.0));
-        return areas;
-    }
     areas.extend(layout.speed.areas(ui));
     areas.extend(layout.plot.as_ref().map(|plot| plot.area));
     let dock = &layout.dock;
@@ -64,7 +60,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
 }
 
 impl Parts {
-    pub fn draw(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, speed: &mut SpeedMemory, scene: &mut Scene) {
+    pub fn draw(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, memory: &mut Memory, scene: &mut Scene) {
         let has = |layer| frame.layers.has(layer);
         if !ui.now.drive.started {
             if has(Layer::Standby) {
@@ -73,7 +69,7 @@ impl Parts {
             return;
         }
         self.plot.follow(ui);
-        let mut layout = Layout::new(ui, speed);
+        let mut layout = Layout::new(ui, memory);
         layout.road_top = self.traffic_light.road_top(ui, &layout);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
@@ -85,70 +81,77 @@ impl Parts {
             self.road.forget_road();
         }
         let p = &mut Painter::new(scene);
-        if let Some(alert) = ui.now.drive.alert.as_ref().filter(|_| is_full_alert(ui.now)) {
-            if has(Layer::Alert) {
-                self.alert.forget();
-                safety::alert::draw_full(ui, alert, p);
-            }
-            return;
-        }
-
         // 빛은 글자 아래에 깔아 글자색이 물들지 않게 한다.
-        if has(Layer::StateGlow) {
-            self.state_glow.draw(ui, p);
+        let extra = 1.0 - layout.cards.full;
+        if has(Layer::StateGlow) && extra > GONE {
+            self.state_glow.draw(ui, &mut p.faded(extra));
         }
-        if has(Layer::SideLight) {
-            self.side_light.draw(ui, p);
+        if has(Layer::SideLight) && extra > GONE {
+            self.side_light.draw(ui, &mut p.faded(extra));
+        }
+        if has(Layer::Alert) {
+            safety::alert::draw_under(ui, &layout.cards, p);
         }
         self.draw_status(ui, frame, &layout, p);
         self.draw_guides(ui, frame, &layout, p);
-        if has(Layer::Alert) {
-            self.alert.draw_wide(ui, p);
-        }
+        // 방향지시등 안내는 경고 뒤에서 내려온다.
         if has(Layer::AutoSignal) {
-            self.auto_signal.draw(ui, &layout, p);
+            safety::auto_signal::draw(ui, &memory.cards, p);
+        }
+        if has(Layer::Alert) {
+            safety::alert::draw(ui, &memory.cards, p);
         }
     }
 
+    /// 큰 카드가 뜨면 상태 줄이, 전체 화면 경고면 나머지도 비킨다.
     fn draw_status(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
         let has = |layer| frame.layers.has(layer);
-        if has(Layer::Clock) {
-            status::clock::draw(ui, p);
+        let (rows, extra) = (1.0 - layout.cards.above, 1.0 - layout.cards.full);
+        if extra > GONE {
+            let p = &mut p.faded(extra);
+            if has(Layer::Clock) {
+                status::clock::draw(ui, p);
+            }
+            if has(Layer::CarrotMark) {
+                self.carrot_mark.draw(ui, p);
+            }
+            if has(Layer::TirePressure) {
+                status::tire_pressure::draw(ui, p);
+            }
         }
-        if has(Layer::CarrotMark) {
-            self.carrot_mark.draw(ui, p);
-        }
-        if has(Layer::TirePressure) {
-            status::tire_pressure::draw(ui, p);
-        }
-        if has(Layer::DeviceStatus) {
-            self.device_status.draw(ui, layout, p);
-        }
-        if has(Layer::LinkStatus) {
-            self.link_status.draw(ui, layout, p);
-        }
-        if has(Layer::ComputeBadge) {
-            self.compute_badge.draw(ui, layout, p);
+        if rows > GONE {
+            let p = &mut p.faded(rows);
+            if has(Layer::DeviceStatus) {
+                self.device_status.draw(ui, layout, p);
+            }
+            if has(Layer::LinkStatus) {
+                self.link_status.draw(ui, layout, p);
+            }
+            if has(Layer::ComputeBadge) {
+                self.compute_badge.draw(ui, layout, p);
+            }
         }
         if has(Layer::Plot) {
             self.plot.draw(ui, layout, p);
         }
     }
 
+    /// 속도 묶음과 차로, 신호등은 전체 화면 경고에서도 남는다.
     fn draw_guides(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
         let has = |layer| frame.layers.has(layer);
-        if has(Layer::JunctionBadge) {
-            guide::junction_badge::draw(ui, layout, p);
+        let extra = 1.0 - layout.cards.full;
+        if has(Layer::JunctionBadge) && extra > GONE {
+            guide::junction_badge::draw(ui, layout, &mut p.faded(extra));
         }
         if has(Layer::DriverMonitor) {
             safety::driver_monitor::draw(ui, layout, p);
         }
-        if has(Layer::Speed) {
-            drive::speed::draw(ui, &layout.speed, p);
-        }
-        // 바뀐 순간의 빛이 속도 이유를 덮지 않게 먼저 그린다.
+        // 바뀐 순간의 빛이 옆의 글자를 덮지 않게 먼저 그린다.
         if has(Layer::SetSpeed) {
             self.set_speed.draw(ui, &layout.speed, p);
+        }
+        if has(Layer::Speed) {
+            drive::speed::draw(ui, &layout.speed, p);
         }
         if has(Layer::SpeedReason) {
             self.speed_reason.draw(ui, &layout.speed, p);
@@ -167,11 +170,11 @@ impl Parts {
         if has(Layer::LaneGuide) {
             self.lane_guide.draw(ui, layout, self.road.path_ink(), shift, p);
         }
-        if has(Layer::TurnGuide) {
-            self.turn_guide.draw(ui, layout, p);
+        if has(Layer::TurnGuide) && extra > GONE {
+            self.turn_guide.draw(ui, layout, &mut p.faded(extra));
         }
-        if has(Layer::SpeedLimit) {
-            self.speed_limit.draw(ui, layout, p);
+        if has(Layer::SpeedLimit) && extra > GONE {
+            self.speed_limit.draw(ui, layout, &mut p.faded(extra));
         }
         if has(Layer::TrafficLight) {
             self.traffic_light.draw(ui, layout, p);

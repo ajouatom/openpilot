@@ -5,16 +5,15 @@ use scene::{Cap, IconBuilder, Painter, Point, Rect};
 
 use crate::layout::Layout;
 use crate::state::TrafficSignal;
-use crate::tokens::{color, traffic_light};
+use crate::tokens::{color, plate, traffic_light};
 use crate::{Settle, Settled, Ui, lerp};
 
 /// 전체 폭 대비 렌즈 사이
 const LENS_GAP: f32 = 0.29;
-const SHADOW_ALPHA: f32 = 0.82;
 /// 신호 보조가 노랑만 보고 할 일을 정하지 못한 상태를 받아들이기까지(초)
 const WAIT_MIXED: f32 = 1.2;
 
-/// 문구에 밀려 자리를 옮기는 빠르기(초)
+/// 카드에 밀려 자리를 옮기는 빠르기(초)
 const GLIDE: f64 = 0.08;
 /// 이보다 오래 끊기면 따라가지 않고 새 자리에서 시작한다(초)
 const RESTART: f64 = 0.35;
@@ -98,12 +97,12 @@ impl TrafficLight {
     /// 도로 위 그림이 올라갈 수 있는 가장 높은 자리. 앞차 박스는 신호등을 덮지 않는다.
     pub fn road_top(&mut self, ui: &Ui<'_>, layout: &Layout) -> f32 {
         match self.follow(ui).value {
-            Seen::Nothing => layout.top_text.end,
+            Seen::Nothing => layout.cards.end,
             _ => resting_top(ui, layout) + traffic_light::C3.height + CLEAR,
         }
     }
 
-    /// 문구가 나타나거나 사라지면 튀지 않고 짧게 미끄러진다.
+    /// 카드가 나타나거나 사라지면 튀지 않고 짧게 미끄러진다.
     fn glide(&mut self, time: f64, want: f32, still: bool) -> f32 {
         let from = self.top.filter(|(last, top)| {
             !still && (0.0..=RESTART).contains(&(time - last)) && (want - top).abs() >= 0.5
@@ -122,9 +121,9 @@ impl TrafficLight {
     }
 }
 
-/// 위쪽 글자 바로 아래.
+/// 상태 줄이나 알림 카드 바로 아래.
 fn resting_top(ui: &Ui<'_>, layout: &Layout) -> f32 {
-    layout.top_text.end.max(ui.covered) + traffic_light::C3.gap
+    layout.cards.end.max(ui.covered) + traffic_light::C3.gap
 }
 
 fn lens(center: Point, column: f32) -> Point {
@@ -156,7 +155,7 @@ fn draw_body(p: &mut Painter<'_>, center: Point) {
     let t = traffic_light::C3;
     let body = Rect::new(center.x - t.width / 2.0, center.y - t.height / 2.0, t.width, t.height);
     // canvas 의 그림자는 그리는 것만큼 옅어진다.
-    let shadow = color::SCRIM.alpha(SHADOW_ALPHA * t.body_alpha);
+    let shadow = color::SCRIM.alpha(plate::SHADOW_ALPHA * t.body_alpha);
     p.soft_shadow(body, t.height / 2.0, t.shadow_y, t.shadow_blur, shadow);
     p.icon(center, t.body.alpha(t.body_alpha), None, |icon| {
         icon.fill(|path| trace_pill(path, t.width, t.height));
@@ -197,7 +196,7 @@ fn draw_pause(p: &mut Painter<'_>, center: Point, k: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, Navigation, SignalAssist, UiSnapshot};
     use scene::Scene;
@@ -264,7 +263,7 @@ mod tests {
             let mut now = UiSnapshot::default();
             change(&mut now.navigation);
             let ui = ui(&now, Device::C3, 0.0, &fonts);
-            let layout = Layout::new(&ui, &mut SpeedMemory::default());
+            let layout = Layout::new(&ui, &mut Memory::default());
             let mut scene = Scene::default();
             TrafficLight::default().draw(&ui, &layout, &mut Painter::new(&mut scene));
             scene.items.len()
