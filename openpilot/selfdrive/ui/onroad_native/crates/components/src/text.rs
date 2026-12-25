@@ -1,11 +1,11 @@
-//! 글자. 카메라 위에서도 읽히도록 얇은 어두운 외곽선과 옅은 그림자를 함께 그린다.
-//! 알림 카드를 빼면 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
+//! 글자. 카메라 위에서도 읽히도록 얇은 어두운 외곽선과 둘레로 번지는 음영을 함께 그린다.
+//! 알림 카드와 작은 위험 값을 빼면 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
 
 use arrayvec::{ArrayString, ArrayVec};
 use model::Device;
-use scene::{InkBounds, Painter, Point, Rgba, TextStyle, Under};
+use scene::{InkBounds, Painter, Point, Rect, Rgba, TextStyle, Under};
 
-use crate::tokens::{ambient, color, font::weight, outline, shadow};
+use crate::tokens::{ambient, badge, color, font::weight, outline, shadow};
 use crate::{Ui, lerp};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,20 +144,20 @@ impl Ui<'_> {
 
     /// 글자와 그림 아래에 까는 외곽선과 그림자. `size`는 글자 크기다.
     pub fn under(&self, size: f32) -> Under {
-        let (min, max) = match self.device {
-            Device::C3 => (shadow::c3::MIN, shadow::c3::MAX),
-            Device::C4 => (shadow::c4::MIN, shadow::c4::MAX),
+        let most = match self.device {
+            Device::C3 => shadow::c3::MAX,
+            Device::C4 => shadow::c4::MAX,
         };
-        let drop = (size * shadow::RATIO).clamp(min, max);
         let outline_alpha = self.outline_color(outline::ALPHA).a;
         Under {
             color: color::SCRIM,
             outline: self.outline_width(size),
             outline_alpha,
-            // 그림자는 외곽선이 드리우는 것이라 외곽선만큼 옅다.
+            // 번지는 음영은 외곽선이 드리우는 것이라 외곽선만큼 옅다.
             shadow_alpha: lerp(shadow::ALPHA, ambient::SHADOW_ALPHA, self.ambient.glare) * outline_alpha,
-            shadow_shift: Point::new(drop * shadow::SHIFT_X, drop),
-            shadow_sigma: drop * shadow::BLUR / 2.0,
+            // 한쪽으로 떨어뜨리면 글자 모양이 두 겹으로 보인다.
+            shadow_shift: Point::default(),
+            shadow_sigma: (size * shadow::RATIO).min(most),
         }
     }
 
@@ -203,6 +203,23 @@ impl Ui<'_> {
                 left += cell + tracking;
             }
         });
+        width
+    }
+
+    /// 작은 글자로 위험을 알릴 때. 빨간 글자는 카메라 위에서 흐려지므로 빨간 판에 밝은 글자로 적는다.
+    /// 글자를 조금 줄여 판까지 원래 글자 자리에 들어가고, `x`는 판의 끝이다. `look`의 색은 쓰지 않는다. 판의 폭을 돌려준다.
+    pub fn badge(&self, p: &mut Painter<'_>, text: &str, x: f32, y: f32, look: Look) -> f32 {
+        let size = (look.size * badge::SCALE).round();
+        let pad = size * badge::PAD_X;
+        let max_width = look.max_width - pad * 2.0;
+        let width = self.text_width(text, size, look.weight).min(max_width) + pad * 2.0;
+        let left = look.left_of(x, width);
+        let plate = Rect::new(left, y - size * badge::RISE, width, size * (badge::RISE + badge::DROP));
+        let mut p = p.faded(look.alpha);
+        p.fill_rounded(plate, size * badge::RADIUS, badge::BODY.alpha(badge::ALPHA));
+        let (color, align) = (badge::INK, Align::Left);
+        let look = Look { size, color, align, alpha: 1.0, max_width, ..look };
+        self.text(&mut p, text, left + pad, y, look.plain());
         width
     }
 

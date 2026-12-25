@@ -15,7 +15,7 @@ pub mod ambient {
     /// 따라가는 시간. 기기 화면 밝기가 바뀌는 속도와 같다 (초)
     pub const SETTLE: f32 = 2.0;
     /// 눈부실 때 그림자 진하기
-    pub const SHADOW_ALPHA: f32 = 0.72;
+    pub const SHADOW_ALPHA: f32 = 0.9;
 
     pub mod dark {
         /// 광각 카메라 노출값 %. 여기서부터 어두움으로 본다
@@ -30,6 +30,25 @@ pub mod ambient {
         /// 가장 눈부심
         pub const TO: f32 = 0.75;
     }
+}
+
+pub mod badge {
+    use super::Rgba;
+
+    /// 판 진하기. 위험 알림 카드와 같다
+    pub const ALPHA: f32 = 0.92;
+    pub const BODY: Rgba = Rgba::hex(0xC9253B);
+    /// 글자 크기 대비 기준선에서 판 아래 끝까지
+    pub const DROP: f32 = 0.2;
+    pub const INK: Rgba = Rgba::hex(0xF7F5F2);
+    /// 글자 크기 대비 좌우 여백
+    pub const PAD_X: f32 = 0.2;
+    /// 글자 크기 대비 모서리
+    pub const RADIUS: f32 = 0.32;
+    /// 글자 크기 대비 기준선에서 판 위 끝까지
+    pub const RISE: f32 = 0.93;
+    /// 원래 글자 크기 대비 판 안의 글자 크기. 판까지 원래 자리에 들어간다
+    pub const SCALE: f32 = 0.93;
 }
 
 pub mod color {
@@ -140,11 +159,11 @@ pub mod font {
         pub const BODY: f32 = 76.0;
         /// 현재속도
         pub const HERO: f32 = 216.0;
-        /// 속도 이유. 가장 작은 글자이며 이보다 작게 쓰지 않는다
+        /// 알림 카드 안 둘째 줄의 하한. 카메라 위에는 쓰지 않는다
         pub const NOTE: f32 = 44.0;
         /// 설정속도
         pub const SET: f32 = 92.0;
-        /// 날짜 · 상태 값 · 안내 두 번째 줄
+        /// 날짜 · 상태 값 · 속도 이유 · 안내 두 번째 줄
         pub const SUB: f32 = 60.0;
         /// 상태 글자
         pub const TAG: f32 = 48.0;
@@ -181,15 +200,17 @@ pub mod font {
 
 pub mod layout {
     pub mod c3 {
-        /// 아래 기준선 여백
-        pub const BOTTOM: f32 = 54.0;
+        /// 아래 기준선 여백. 속도, 회전 안내, 차로 모드가 함께 쓴다
+        pub const BOTTOM: f32 = 44.0;
         pub const HEIGHT: f32 = 1080.0;
         /// 좌우 여백
         pub const PAD_X: f32 = 52.0;
         /// 위 여백
         pub const PAD_Y: f32 = 42.0;
-        /// 속도 묶음 아래 여백
-        pub const SPEED_BOTTOM: f32 = 44.0;
+        /// 위쪽 첫 줄 기준선. 시각과 상태 값이 함께 쓴다
+        pub const ROW1: f32 = 128.0;
+        /// 위쪽 둘째 줄 기준선. 날짜와 연결 상태가 함께 쓴다
+        pub const ROW2: f32 = 200.0;
         pub const VIEW_HEIGHT: f32 = 1020.0;
         pub const VIEW_WIDTH: f32 = 2100.0;
         /// 원본 도로 좌표 왼쪽
@@ -205,6 +226,10 @@ pub mod layout {
         pub const HEIGHT: f32 = 240.0;
         /// 원본 오른쪽 열
         pub const RAIL_WIDTH: f32 = 60.0;
+        /// 위쪽 첫 줄 기준선. 시각과 상태 값이 함께 쓴다
+        pub const ROW1: f32 = 35.0;
+        /// 위쪽 둘째 줄 기준선. 날짜와 연결 상태가 함께 쓴다
+        pub const ROW2: f32 = 58.0;
         pub const WIDTH: f32 = 536.0;
     }
 }
@@ -283,22 +308,18 @@ pub mod plate {
 
 pub mod shadow {
     /// 진하기
-    pub const ALPHA: f32 = 0.5;
-    /// 거리 대비 번짐
-    pub const BLUR: f32 = 1.1;
-    /// 글자 크기 대비 거리
-    pub const RATIO: f32 = 0.045;
-    /// 세로 대비 가로 거리
-    pub const SHIFT_X: f32 = 0.7;
+    pub const ALPHA: f32 = 0.8;
+    /// 글자 크기 대비 번짐(시그마)
+    pub const RATIO: f32 = 0.16;
 
     pub mod c3 {
-        pub const MAX: f32 = 7.0;
-        pub const MIN: f32 = 2.5;
+        /// 번짐의 한계
+        pub const MAX: f32 = 12.0;
     }
 
     pub mod c4 {
-        pub const MAX: f32 = 2.4;
-        pub const MIN: f32 = 1.0;
+        /// 번짐의 한계
+        pub const MAX: f32 = 2.5;
     }
 }
 
@@ -660,7 +681,7 @@ pub mod clock {
         rec_gap: 10.0,
         rec_ink: Rgba::hex(0xF7F5F2),
         rec_size: 20.0,
-        rec_y: 57.0,
+        rec_y: 58.0,
         recording: Rgba::hex(0xF0384E),
         size: 36.0,
         tracking: -1.0,
@@ -729,7 +750,7 @@ pub mod compute_badge {
         size: 18.0,
         under: Rgba::hex(0x050504),
         under_alpha: 0.8,
-        y: 56.0,
+        y: 58.0,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -748,7 +769,7 @@ pub mod compute_badge {
     /// C4 에만 있는 값
     pub mod c4 {
         pub const DOT_X: f32 = 5.0;
-        pub const DOT_Y: f32 = 50.0;
+        pub const DOT_Y: f32 = 52.0;
         pub const TEXT_X: f32 = 15.0;
     }
 }
@@ -851,7 +872,6 @@ pub mod device_status {
     pub struct Tokens {
         /// 넘으면 빨강 °C
         pub cpu_limit: f32,
-        pub danger: Rgba,
         /// 남은 공간이 이보다 적으면 빨강 %
         pub disk_free: f32,
         pub gap: f32,
@@ -869,7 +889,6 @@ pub mod device_status {
 
     pub const C3: Tokens = Tokens {
         cpu_limit: 80.0,
-        danger: Rgba::hex(0xF0384E),
         disk_free: 15.0,
         gap: 24.0,
         memory_limit: 85.0,
@@ -878,12 +897,11 @@ pub mod device_status {
         size: 60.0,
         value: Rgba::hex(0xF7F5F2),
         voltage_limit: 11.8,
-        y: 114.0,
+        y: 128.0,
     };
 
     pub const C4: Tokens = Tokens {
         cpu_limit: 80.0,
-        danger: Rgba::hex(0xF0384E),
         disk_free: 15.0,
         gap: 10.0,
         memory_limit: 85.0,
@@ -892,7 +910,7 @@ pub mod device_status {
         size: 18.0,
         value: Rgba::hex(0xF7F5F2),
         voltage_limit: 11.8,
-        y: 32.0,
+        y: 35.0,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -1378,7 +1396,7 @@ pub mod lane_mode {
 
     pub const C3: Tokens = Tokens {
         baseline: 88.0,
-        bottom: 48.0,
+        bottom: 44.0,
         depth: 124.0,
         far: 0.86,
         gap: 12.0,
@@ -1391,7 +1409,7 @@ pub mod lane_mode {
         light_half: 0.04,
         light_mix: 0.6,
         near: 0.96,
-        size: 78.0,
+        size: 76.0,
     };
 }
 
@@ -1684,7 +1702,7 @@ pub mod link_status {
         off: Rgba::hex(0x6F6A62),
         on: Rgba::hex(0xF7F5F2),
         size: 48.0,
-        y: 180.0,
+        y: 200.0,
     };
 
     pub const C4: Tokens = Tokens {
@@ -1693,7 +1711,7 @@ pub mod link_status {
         off: Rgba::hex(0x6F6A62),
         on: Rgba::hex(0xF7F5F2),
         size: 18.0,
-        y: 56.0,
+        y: 58.0,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -2533,6 +2551,8 @@ pub mod speed_block {
     pub mod c3 {
         /// 현재속도에서 설정속도까지 옆으로 띄우는 폭
         pub const SIDE: f32 = 22.0;
+        /// 설정속도와 이유가 함께 쓰는 칸의 폭. 설정속도 숫자 칸 수
+        pub const SIDE_DIGITS: f32 = 3.4;
         /// 설정속도와 바로 위 속도 이유 사이
         pub const STACK: f32 = 18.0;
     }
@@ -2560,8 +2580,6 @@ pub mod speed_limit {
         pub face: Rgba,
         pub ink: Rgba,
         pub label: Rgba,
-        /// 카메라 앞에서 넘은 만큼
-        pub label_camera: Rgba,
         /// 글자를 표지판 가운데에서 위로 띄우는 거리. 반지름 대비
         pub label_lift: f32,
         pub label_over: Rgba,
@@ -2586,7 +2604,6 @@ pub mod speed_limit {
         face: Rgba::hex(0xF6F4EF),
         ink: Rgba::hex(0x121110),
         label: Rgba::hex(0xF7F5F2),
-        label_camera: Rgba::hex(0xF0384E),
         label_lift: 1.2,
         label_over: Rgba::hex(0xF5C84C),
         over: 2.0,
@@ -2605,7 +2622,6 @@ pub mod speed_limit {
         face: Rgba::hex(0xF6F4EF),
         ink: Rgba::hex(0x121110),
         label: Rgba::hex(0xF7F5F2),
-        label_camera: Rgba::hex(0xF0384E),
         label_lift: 1.2,
         label_over: Rgba::hex(0xF5C84C),
         over: 2.0,
@@ -2630,6 +2646,8 @@ pub mod speed_limit {
         pub const GAP: f32 = 24.0;
         pub const LABEL_SIZE: f32 = 60.0;
         pub const LIFT: f32 = 96.0;
+        /// 카메라 앞에서 넘은 만큼을 CAM 위로 올리는 높이
+        pub const OVER_RISE: f32 = 68.0;
     }
 
     /// C4 에만 있는 값
@@ -2650,9 +2668,9 @@ pub mod speed_reason {
         pub size: f32,
     }
 
-    pub const C3: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 44.0 };
+    pub const C3: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 60.0 };
 
-    pub const C4: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 23.0 };
+    pub const C4: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 28.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
@@ -2860,7 +2878,6 @@ pub mod tire_pressure {
         pub gap: f32,
         /// 왼쪽 숫자 자리
         pub left_reserve: f32,
-        pub low: Rgba,
         /// 이보다 낮으면 빨강 psi
         pub low_limit: f32,
         /// 이보다 높으면 값 없음
@@ -2879,11 +2896,10 @@ pub mod tire_pressure {
         empty: Rgba::hex(0x6F6A62),
         gap: 26.0,
         left_reserve: 128.0,
-        low: Rgba::hex(0xF0384E),
         low_limit: 31.0,
         max: 60.0,
         min: 5.0,
-        reserve: 92.0,
+        reserve: 108.0,
         size: 60.0,
         top_offset: -12.0,
     };
@@ -3106,24 +3122,23 @@ pub mod turn_guide {
 
     /// C3 에만 있는 값
     pub mod c3 {
-        pub const DISTANCE_LIFT: f32 = 144.0;
-        pub const ETA_LIFT: f32 = 4.0;
+        pub const DISTANCE_LIFT: f32 = 140.0;
         pub const ETA_MIN: f32 = 48.0;
         pub const ETA_SIZE: f32 = 60.0;
         /// 왼쪽 표지판까지
         pub const GAP: f32 = 32.0;
         /// 그림이 차지하는 폭
         pub const GLYPH_GAP: f32 = 156.0;
-        pub const GLYPH_LIFT: f32 = 202.0;
+        pub const GLYPH_LIFT: f32 = 198.0;
         pub const MIN_WIDTH: f32 = 300.0;
-        pub const ROAD_LIFT: f32 = 68.0;
+        pub const ROAD_LIFT: f32 = 64.0;
         pub const ROAD_SIZE: f32 = 76.0;
     }
 
     /// C4 에만 있는 값
     pub mod c4 {
-        pub const DISTANCE_Y: f32 = 220.0;
-        pub const GLYPH_Y: f32 = 152.0;
+        pub const DISTANCE_Y: f32 = 226.0;
+        pub const GLYPH_Y: f32 = 156.0;
         pub const INSET_X: f32 = 39.0;
         pub const TEXT_INSET: f32 = 14.0;
     }

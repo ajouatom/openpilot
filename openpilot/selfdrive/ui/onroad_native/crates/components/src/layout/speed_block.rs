@@ -62,6 +62,11 @@ fn fitted(size: f32, width: f32, column: f32) -> f32 {
 /// 좁은 화면에서 두 자리 설정속도에 비워 둘 칸 수. 속도 이유까지 들어간다
 const SHORT_COLUMN: f32 = 2.25;
 
+/// 설정속도와 이유가 함께 쓰는 칸의 폭. 좁은 화면에서는 세 자리만 비운다.
+fn side_digits(ui: &Ui<'_>) -> f32 {
+    if ui.is_tight() { 3.0 } else { speed_block::c3::SIDE_DIGITS }
+}
+
 /// 반올림한 속도.
 fn whole(speed: f32) -> Row {
     let mut out = Row::new();
@@ -76,7 +81,7 @@ impl SpeedBlock {
         let speed_t = tokens::speed::get(ui.device);
         let cap = |size: f32| size * block.cap;
         let (x, baseline) = match ui.is_c3() {
-            true => (layout::c3::PAD_X, ui.foot() - layout::c3::SPEED_BOTTOM),
+            true => (layout::c3::PAD_X, ui.foot() - layout::c3::BOTTOM),
             false => (speed_block::c4::X, ui.height() - speed_block::c4::BOTTOM),
         };
         let speed_y = baseline - block.row;
@@ -100,9 +105,10 @@ impl SpeedBlock {
             }
             false => (x, speed_y - cap(speed_block::c4::LIFT_BASE) - speed_block::c4::LIFT),
         };
-        // 세 자리 폭으로 정해 두어 글자가 바뀌어도 옆의 막대가 밀리지 않는다.
+        // 폭을 정해 두어 글자가 바뀌어도 옆의 막대가 밀리지 않는다.
         let is_short = ui.is_tight() && text.len() < 3;
-        let column = if is_short { SHORT_COLUMN } else { 3.0 } * ui.digit_width(set_t.size, weight::VALUE);
+        let column = if is_short { SHORT_COLUMN } else { side_digits(ui) };
+        let column = column * ui.digit_width(set_t.size, weight::VALUE);
         let set_speed =
             Placed { x: set_x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
 
@@ -187,10 +193,10 @@ impl SpeedBlock {
 
     /// C3 에서 속도·설정속도·차간 막대가 값과 상관없이 쓰는 자리.
     pub(crate) fn reserved(&self, ui: &Ui<'_>) -> Rect {
-        let digits = |size: f32| 3.0 * ui.digit_width(size, weight::VALUE);
-        let (set, gap) = (digits(tokens::set_speed::C3.size), gap_bar::C3);
+        let digit = |size: f32| ui.digit_width(size, weight::VALUE);
+        let (set, gap) = (side_digits(ui) * digit(tokens::set_speed::C3.size), gap_bar::C3);
         let width =
-            digits(tokens::speed::C3.size) + speed_block::c3::SIDE + set + gap.offset + gap.width + gap.grow;
+            3.0 * digit(tokens::speed::C3.size) + speed_block::c3::SIDE + set + gap.offset + gap.width + gap.grow;
         let height = self.speed.size * speed_block::C3.cap;
         Rect::new(self.speed.x, self.speed.y - height, width, height)
     }

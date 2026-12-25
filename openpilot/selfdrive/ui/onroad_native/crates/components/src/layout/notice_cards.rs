@@ -686,7 +686,7 @@ mod tests {
     /// 왼쪽 아래 속도가 시작하는 높이.
     fn speed_top(room: Room) -> f32 {
         let (block, speed) = (crate::tokens::speed_block::C3, crate::tokens::speed::C3);
-        room.height - layout::c3::SPEED_BOTTOM - block.row - speed.size * block.cap
+        room.height - layout::c3::BOTTOM - block.row - speed.size * block.cap
     }
 
     /// 작은 화면에서도 가장 큰 경고가 끝까지 적히고 왼쪽 아래 속도에 닿지 않는다.
