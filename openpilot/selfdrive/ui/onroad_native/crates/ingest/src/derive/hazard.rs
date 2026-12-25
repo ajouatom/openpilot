@@ -1,7 +1,6 @@
 use model::{Blindspot, Sides};
 
 use super::Frame;
-use crate::decode::LeadCar;
 use crate::link::seconds_between;
 use crate::service::Service as S;
 
@@ -9,7 +8,6 @@ use crate::service::Service as S;
 const STOP_OBJECT_DISTANCE: f32 = 3.0;
 const STOP_OBJECT_MAX_AGE: f64 = 0.2;
 const BLINDSPOT_MAX_AGE: f64 = 1.5;
-const LANE_CHANGE_ASSIST_SECONDS: f64 = 3.0;
 
 /// `stop_object.py` `stop_object_visible`
 pub(crate) fn stop_object(frame: &Frame) -> Option<f32> {
@@ -46,26 +44,9 @@ pub(crate) fn blindspot(frame: &Frame) -> Sides<Blindspot> {
     )
 }
 
-/// `onroad/model_renderer.py` `_blind_spot_draw_state_carrot` · `_draw_blind_spot_carrot`
-///
-/// 옆 차가 3초 안에 닿을 거리이고 사각지대에는 없을 때만 초록 장벽을 세운다.
-pub(crate) fn lane_change_assist(frame: &Frame) -> Sides<bool> {
-    let trusted = [S::ModelV2, S::CarState, S::RadarState]
-        .into_iter()
-        .all(|service| frame.link.valid(service) && frame.this_drive(service));
-    if !trusted {
-        return Sides::default();
-    }
-    let (car, beside) = (&frame.msg.car, &frame.msg.radar.beside);
-    let near = f64::from(car.v_ego) * LANE_CHANGE_ASSIST_SECONDS;
-    let side = |blindspot: bool, other: &LeadCar, preparing: bool| {
-        !blindspot && other.present && f64::from(other.distance) < near && preparing
-    };
-    let preparing = frame.msg.model.preparing_lane_change;
-    Sides::new(
-        side(car.blindspot.left, &beside.left, preparing.left),
-        side(car.blindspot.right, &beside.right, preparing.right),
-    )
+/// 당근이 차선을 옮기는 중인가. 옮기려고 기다리는 동안은 아니다.
+pub(crate) fn lane_changing(frame: &Frame) -> bool {
+    frame.link.valid(S::ModelV2) && frame.this_drive(S::ModelV2) && frame.msg.model.moving_lanes
 }
 
 /// 나눠 적은 값이 있으면 그것을, 없으면 꾸러미를, 그것도 없으면 차량 센서가 잡은 것으로 본다.

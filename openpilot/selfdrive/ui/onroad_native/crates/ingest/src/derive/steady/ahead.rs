@@ -116,6 +116,7 @@ impl Merge {
 
 /// 지금은 앞차가 아닌데 2초 뒤에는 앞차일 차. 앞차보다 확실히 가까이 들어올 차도 알린다.
 ///
+/// 내가 차선을 옮기면 들어갈 차로의 차가 곧 앞차가 된다. 그 차가 끼어드는 것이 아니라 알리지 않는다.
 /// 옆차가 어디 있는지는 모른다. 앞차가 있으면 모델이 앞차와 옆차의 가운데를 주므로 쪽과 거리만 쓴다.
 pub(super) fn cut_in(frame: &Frame) -> Option<CutIn> {
     let model = &frame.msg.model;
@@ -127,10 +128,15 @@ pub(super) fn cut_in(frame: &Frame) -> Option<CutIn> {
     if !sure || frame.msg.car.v_ego < 4.0 {
         return None;
     }
+    let (from_right, blinker) = (aside > 0.0, frame.msg.car.blinker);
+    let entering = blinker.left != blinker.right && blinker.right == from_right;
+    if model.moving_lanes || entering {
+        return None;
+    }
     let lead = road::radar_lead(frame, &frame.msg.radar.lead_one);
     let cuts_ahead = lead.is_none_or(|lead| lead.distance - distance > 3.5);
     let enters = (now.probability < 0.5 && soon.probability > 0.5) || (cuts_ahead && soon.probability > 0.8);
-    enters.then_some(CutIn { from_right: aside > 0.0, distance })
+    enters.then_some(CutIn { from_right, distance })
 }
 
 #[cfg(test)]

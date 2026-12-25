@@ -4,12 +4,12 @@ use core::fmt::Write;
 
 use arrayvec::{ArrayString, ArrayVec};
 use model::{Point3, Road};
-use scene::{Painter, Point, Rect, Rgba, Ribbon};
+use scene::{Lay, Painter, Point, Rect, Rgba, Ribbon};
 
 use super::RoadScene;
 use super::band::{Fade, band};
 use crate::tokens::tire_trajectory::{self, Tokens};
-use crate::tokens::{color, font::weight, path};
+use crate::tokens::{color, path};
 use crate::{Look, Stay, Ui, lerp, point_at};
 
 /// 이보다 낮으면 그 차선을 믿지 않고 반대쪽에서 셈한다
@@ -89,7 +89,10 @@ impl TireTrajectory {
             return;
         };
         let (t, lift) = (tire_trajectory::get(ui.device), path::get(ui.device).lift);
-        let drift = Drift::of(scene.road, t);
+        let mut drift = Drift::of(scene.road, t);
+        if scene.leaving > 0.0 {
+            drift.color = None; // 스스로 차선을 넘는 것은 쏠린 것이 아니다.
+        }
         scene.drift = Some(drift);
 
         let reach = surface.max_distance.min(t.reach);
@@ -114,47 +117,82 @@ impl TireTrajectory {
     }
 }
 
-/// 눈금을 놓는 기준이 되는 길 위의 거리(m)
-const GAUGE_AT: f32 = 4.5;
-/// 글자 기준선에서 눈금까지
-const GAUGE_DROP: f32 = 14.0;
+/// 도로 자리의 아래 끝에서 글자 밑줄까지
+const GAUGE_UP: f32 = 188.0;
+/// 글자 기준선에서 눈금까지. 눕히기 전 길이
+const GAUGE_DROP: f32 = 16.0;
+/// 글자가 차지하는 폭
+const GAUGE_ROOM: f32 = 176.0;
+/// 길이 이만큼 왼쪽이나 오른쪽으로 가면 속도와 표지판에 닿으므로 `GAUGE_FADE` px 에 걸쳐 사라진다
+const GAUGE_ENDS: [f32; 2] = [640.0, 1700.0];
+const GAUGE_FADE: f32 = 80.0;
 
-/// C3: 얼마나 쏠렸는지 숫자와 눈금으로. 앞차 거리 아래 빈자리에 놓는다.
+/// C3: 얼마나 쏠렸는지 숫자와 눈금으로. 길 안에 옅게 눕혀 앞차 거리 아래 빈자리에 놓는다.
 pub fn draw_gauge(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
+    use tire_trajectory::c3::{LABEL_ALPHA, LABEL_BASE, LABEL_DEPTH, LABEL_HEIGHT, LABEL_SIZE};
     let Some(drift) = scene.drift.filter(|_| ui.is_c3()) else { return };
-    let text = drift.label();
-    let size = tire_trajectory::c3::LABEL_SIZE;
-    let width = (ui.text_width(&text, size, weight::TEXT) + 16.0).max(176.0);
-    let Some(spot) = claim_gauge(scene, width, size) else { return };
-    let (x, y) = (spot.x + width / 2.0, spot.y + size);
+    let Some((spot, shown)) = claim_gauge(scene) else { return };
+    // 위아래 폭이 같아 길을 따라 옮겨 다녀도 글자를 새로 굽지 않는다.
+    let lay = Lay {
+        middle: (spot.x + spot.w / 2.0).round(),
+        top: spot.y.round(),
+        depth: LABEL_DEPTH,
+        height: LABEL_HEIGHT,
+        far: 1.0,
+        near: 1.0,
+    };
     let ink = tire_trajectory::C3.color;
-    ui.text(p, &text, x, y, Look::text(size, ink).centered());
-    draw_scale(&drift, Point::new(x, y + GAUGE_DROP), ink, p);
+    let p = &mut p.faded(LABEL_ALPHA * shown);
+    ui.text(&mut p.laid(lay), &drift.label(), 0.0, LABEL_BASE, Look::text(LABEL_SIZE, ink).centered());
+    draw_scale(&drift, &lay, ink, p);
 }
 
-fn claim_gauge(scene: &mut RoadScene<'_>, width: f32, size: f32) -> Option<Rect> {
+/// 글자 자리와 보일 정도.
+fn claim_gauge(scene: &mut RoadScene<'_>) -> Option<(Rect, f32)> {
     let (view, dock) = (scene.view, &scene.layout.dock);
-    let near = scene.road.path.first()?;
-    let base = scene.projection.visible(GAUGE_AT, near.y, near.z + path::C3.lift)?;
-    let x = base.x.clamp(760.0, view.w - 760.0);
-    let wanted = (base.y - 10.0).clamp(740.0, view.h - 188.0);
+    let wanted = view.h - GAUGE_UP;
     let lowest = dock.label_y - view.y - if dock.count > 0 { 76.0 } else { 92.0 };
     let y = scene.lead_text.map_or(wanted, |lead| wanted.max(lead.y + 62.0));
     if y > lowest + 4.0 {
         return None;
     }
-    let rect = Rect::new(x - width / 2.0, y.min(lowest) - size, width, size + 22.0);
-    scene.taken.claim(rect, 8.0, 680.0, lowest, 1.0)
+    let bottom = y.min(lowest) + 22.0;
+    let x = middle_at(&scene.surface.as_ref()?.rows, bottom)?;
+    let inside = 1.0 - (GAUGE_ENDS[0] - x).max(x - GAUGE_ENDS[1]).max(0.0) / GAUGE_FADE;
+    // 차선을 넘는 동안에는 재는 차선이 바뀌어 숫자가 튄다.
+    let shown = inside * (1.0 - scene.leaving);
+    if shown <= 0.0 {
+        return None;
+    }
+    let height = tire_trajectory::c3::LABEL_HEIGHT;
+    let rect = Rect::new(x - GAUGE_ROOM / 2.0, bottom - height, GAUGE_ROOM, height);
+    Some((scene.taken.claim(rect, 8.0, 680.0, lowest, 1.0)?, shown))
 }
 
-fn draw_scale(drift: &Drift, center: Point, ink: Rgba, p: &mut Painter<'_>) {
-    use tire_trajectory::c3::{GAUGE_ALPHA, GAUGE_CENTER_ALPHA, GAUGE_DOT, GAUGE_HEIGHT, GAUGE_WIDTH};
-    let Point { x, y } = center;
-    let bar = Rect::new(x - GAUGE_WIDTH / 2.0, y - GAUGE_HEIGHT / 2.0, GAUGE_WIDTH, GAUGE_HEIGHT);
-    p.fill_rounded(bar, GAUGE_HEIGHT / 2.0, ink.alpha(GAUGE_ALPHA));
-    p.fill_rounded(Rect::new(x - 1.5, y - 6.0, 3.0, 12.0), 1.5, ink.alpha(GAUGE_CENTER_ALPHA));
-    let dot = Point::new(x - drift.ratio * GAUGE_WIDTH * 0.44, y);
-    p.fill_circle(dot, GAUGE_DOT, drift.color.unwrap_or(color::text::SECONDARY));
+/// 화면 높이 `y`에서 길 한가운데의 x. 길보다 아래나 위면 가까운 끝이다.
+fn middle_at(rows: &[[Point; 2]], y: f32) -> Option<f32> {
+    let middle = |[a, b]: [Point; 2]| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let next = rows.iter().position(|row| middle(*row).y <= y).unwrap_or(rows.len().checked_sub(1)?);
+    let (a, b) = (middle(rows[next.saturating_sub(1)]), middle(rows[next]));
+    let share = if a.y > b.y { ((a.y - y) / (a.y - b.y)).clamp(0.0, 1.0) } else { 1.0 };
+    Some(lerp(a.x, b.x, share))
+}
+
+/// 눕힌 글자 아래의 눈금. 도형은 눕힐 수 없어 같은 비율로 눌러 그린다.
+fn draw_scale(drift: &Drift, lay: &Lay, ink: Rgba, p: &mut Painter<'_>) {
+    use tire_trajectory::c3::{
+        GAUGE_ALPHA, GAUGE_CENTER_ALPHA, GAUGE_DOT, GAUGE_HEIGHT, GAUGE_WIDTH, LABEL_BASE,
+    };
+    let flat = lay.height / lay.depth;
+    let Point { x, y } = lay.point(Point::new(0.0, LABEL_BASE + GAUGE_DROP));
+    let mut mark = |x: f32, half: f32, tall: f32, color: Rgba| {
+        let h = tall * flat;
+        p.fill_rounded(Rect::new(x - half, y - h / 2.0, half * 2.0, h), half.min(h / 2.0), color);
+    };
+    mark(x, GAUGE_WIDTH / 2.0, GAUGE_HEIGHT, ink.alpha(GAUGE_ALPHA));
+    mark(x, 1.5, 12.0, ink.alpha(GAUGE_CENTER_ALPHA));
+    let dot = x - drift.ratio * GAUGE_WIDTH * 0.44;
+    mark(dot, GAUGE_DOT, GAUGE_DOT * 2.0, drift.color.unwrap_or(color::text::SECONDARY));
 }
 
 #[cfg(test)]
@@ -188,5 +226,14 @@ mod tests {
         assert!((guessed.meters + 0.2).abs() < 1e-5);
         // 둘 다 믿을 수 없으면 본 대로 쓴다.
         assert!((drift((1.0, 0.1), (1.4, 0.1)).meters - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_gauge_follows_the_middle_of_the_road() {
+        let row = |x: f32, y: f32| [Point::new(x - 100.0, y), Point::new(x + 100.0, y)];
+        let rows = [row(1000.0, 1000.0), row(1040.0, 900.0), row(1200.0, 800.0)];
+        let at = |y| middle_at(&rows, y).unwrap();
+        assert_eq!([at(1100.0), at(950.0), at(850.0), at(700.0)], [1000.0, 1020.0, 1120.0, 1200.0]);
+        assert_eq!(middle_at(&[], 900.0), None);
     }
 }

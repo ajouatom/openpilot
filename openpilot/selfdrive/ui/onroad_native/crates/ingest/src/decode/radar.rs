@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 use capnp::{Result, struct_list};
-use model::{LeadSource, Sides};
+use model::LeadSource;
 
 use super::finite;
 use crate::car_capnp::radar_data::{self, radar_point::RadarSource};
@@ -45,8 +45,6 @@ const fn lead_source(radar: bool, track_id: i32) -> LeadSource {
 pub(crate) struct Radar {
     pub lead_one: LeadCar,
     pub lead_two: LeadCar,
-    /// 양옆에서 가장 가까운 앞차
-    pub beside: Sides<LeadCar>,
     /// 왼쪽 · 오른쪽 · 가운데 차례로 모은 둘레의 차
     pub around: ArrayVec<LeadCar, 48>,
 }
@@ -56,7 +54,6 @@ impl Radar {
         let lead = |m| LeadCar::read(m).unwrap_or_default();
         self.lead_one = lead(m.get_lead_one()?);
         self.lead_two = lead(m.get_lead_two()?);
-        self.beside = Sides::new(lead(m.get_lead_left()?), lead(m.get_lead_right()?));
         self.around.clear();
         for group in [m.get_leads_left()?, m.get_leads_right()?, m.get_leads_center()?] {
             self.push_group(group);

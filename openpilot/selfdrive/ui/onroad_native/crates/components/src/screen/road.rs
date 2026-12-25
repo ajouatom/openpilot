@@ -13,11 +13,12 @@ use crate::road::{self, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
 use crate::state::{self, is_full_alert};
 use crate::tokens::{path, road_layer};
-use crate::{Layer, Phase, Taken, Ui};
+use crate::{Layer, Linger, Phase, Taken, Ui};
 
 #[derive(Default)]
 pub(super) struct Parts {
     driving: Phase,
+    leaving: Linger,
     reach: road::Reach,
     edge: road::road_edge::RoadEdge,
     lanes: road::lane_line::LaneLine,
@@ -35,6 +36,9 @@ pub(super) struct Parts {
     ink: Option<Rgba>,
 }
 
+/// 차선을 다 옮긴 뒤에도 이어 두는 시간과 바뀌는 데 걸리는 시간(초)
+const LEAVE_HOLD: f32 = 1.0;
+const LEAVE_FADE: f32 = 0.35;
 /// 화면 아래 글자가 놓이는 높이. 바닥에서 잰다
 const TEXT_RISE: f32 = 130.0;
 /// 글자가 길을 따라 옮기는 한계
@@ -132,6 +136,7 @@ impl Parts {
             view: road::view(ui),
             lane_mode: driving && now.road.lane_mode,
             driving: self.driving.follow(ui, driving),
+            leaving: self.leaving.follow(ui, state::is_leaving_lane(now), LEAVE_HOLD, LEAVE_FADE),
             yielding: now.drive.alert.is_some() && (!ui.is_c3() || is_full_alert(now)),
             reach,
             surface: PathSurface::new(ui, &projection, reach),

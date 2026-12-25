@@ -2,6 +2,7 @@
 
 use scene::{Painter, Point};
 
+use super::recording;
 use crate::tokens::{layout, standby};
 use crate::{Look, Ui};
 
@@ -11,18 +12,18 @@ pub fn draw(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let (line, lines) = if ui.now.drive.ignition { ui.words.blocked } else { ui.words.standby };
     let look = Look::text(t.size, t.color).centered();
     let (center, middle) = (ui.width() / 2.0, ui.height() / 2.0);
-    let dot = if ui.is_c3() {
+    let mark = if ui.is_c3() {
         ui.text(p, line, center, middle, look);
-        Point::new(layout::c3::PAD_X + t.dot, ui.height() - layout::c3::PAD_Y - t.dot)
+        Point::new(layout::c3::PAD_X, ui.height() - layout::c3::PAD_Y)
     } else {
         let step = standby::c4::LINE_HEIGHT;
         let first = middle + t.size * 0.35 - step / 2.0;
         for (line, y) in lines.into_iter().zip([first, first + step]) {
             ui.text(p, line, center, y, look);
         }
-        Point::new(standby::c4::DOT_INSET, ui.height() - standby::c4::DOT_INSET)
+        Point::new(standby::c4::REC_INSET, ui.height() - standby::c4::REC_INSET)
     };
     if ui.now.recording {
-        p.fill_circle(dot, t.dot, t.recording);
+        recording::draw(ui, mark, true, p);
     }
 }

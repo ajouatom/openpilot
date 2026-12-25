@@ -48,6 +48,12 @@ impl DriveState {
     }
 }
 
+/// 스스로 차선을 떠나는 중. 한쪽 방향지시등을 켰거나 당근이 차선을 옮기고 있다. 비상등은 아니다.
+pub fn is_leaving_lane(now: &UiSnapshot) -> bool {
+    let blinker = now.car.blinker;
+    now.car.lane_changing || blinker.left != blinker.right
+}
+
 /// 조향만 본 상태. 차 소식이 끊기면 켜져 있다고 하지 않는다.
 pub fn steer_state(now: &UiSnapshot) -> DriveState {
     if now.car.lost {

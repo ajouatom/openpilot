@@ -1,12 +1,13 @@
 //! C4 위쪽 글자 두 줄의 자리. 시각이 끝나는 곳에서 시작해 제한속도 앞에서 멈춘다.
 //!
 //! 첫 줄은 CPU · SR, 둘째 줄은 eGPU · Jetson 과 남는 폭의 비전 상태 · 분기 배지 · NAVI · 길 이름이다.
+//! 녹화 중이면 둘째 줄의 오른쪽 끝을 녹화 표시에 내준다.
 
 use super::{Row, row};
-use crate::status::clock;
 use crate::status::compute_badge::{self, Badge};
+use crate::status::{clock, recording};
 use crate::tokens::font::weight;
-use crate::tokens::{compute_badge as badge_tokens, device_status, link_status};
+use crate::tokens::{clock as clock_tokens, compute_badge as badge_tokens, device_status, link_status};
 use crate::{FittedLines, Look, Ui};
 
 /// 이보다 좁으면 둘째 줄 글자를 적지 않는다.
@@ -44,10 +45,18 @@ impl CompactBadge {
     }
 }
 
+/// C4 에서 녹화 표시가 시작하는 x.
+pub fn recording_x(ui: &Ui<'_>) -> f32 {
+    ui.width() - link_status::c4::RIGHT_INSET - recording::width(ui)
+}
+
 impl CompactTop {
     pub fn new(ui: &Ui<'_>) -> Self {
         let start = clock::compact_end(ui) + device_status::c4::CLOCK_GAP;
-        let limit = ui.width() - link_status::c4::RIGHT_INSET;
+        let limit = match ui.now.recording {
+            true => recording_x(ui) - clock_tokens::C4.rec_gap,
+            false => ui.width() - link_status::c4::RIGHT_INSET,
+        };
         let text_x = badge_tokens::c4::TEXT_X;
         let badge =
             compute_badge::resolve(ui).map(|badge| CompactBadge { badge, width: limit - start - text_x });
@@ -119,6 +128,20 @@ mod tests {
             now.navigation.road_name = "route=3".into();
         });
         assert_eq!(hidden.line, None);
+    }
+
+    #[test]
+    fn recording_takes_the_end_of_the_second_row() {
+        let line = |recording| {
+            let top = top(|now| {
+                now.recording = recording;
+                now.navigation.source = "NAVI".into();
+            });
+            top.line.unwrap()
+        };
+        let (still, on) = (line(false), line(true));
+        assert_eq!(still.x, on.x);
+        assert!(on.max_width > MIN_LINE && on.max_width < still.max_width - 40.0);
     }
 
     #[test]
