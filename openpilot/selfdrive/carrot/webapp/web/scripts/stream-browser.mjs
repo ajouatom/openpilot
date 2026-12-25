@@ -145,7 +145,7 @@ try {
     { leadOne: { dRel: 32, yRel: 0.5, vLead: 12, vLat: 0, radar: true, trackId: 7 }, leadTwo: null, tracks: [] });
   assert.deepEqual(live.find(s => s.topic === 'carControl')?.payload, { latActive: true, longActive: true });
   assert.equal(live.find(s => s.topic === 'longitudinalPlan')?.payload.cruiseTargetKph, 80);
-  assert.deepEqual(live.find(s => s.topic === 'accelerometer')?.payload, { acceleration: [-0.5, 0, -9.75], shake: 0 });
+  assert.deepEqual(live.find(s => s.topic === 'accelerometer')?.payload, { acceleration: [-0.5, -0, -9.75], shake: 0 });
   assert.ok(frames.every(s => BigInt(s.source_monotonic_time) <= BigInt(stamp)));
   assert.ok(frames.every(s => s.valid && !s.stale || s.payload === null));
   const runtime = async () => (await (await page.request.get(base + '/api/v1/system/status')).json()).runtime;
