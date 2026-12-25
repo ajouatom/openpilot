@@ -279,7 +279,8 @@ fn the_branch_list_on_a_shallow_clone_asks_the_server_and_downloads_nothing() {
 }
 
 #[test]
-fn a_full_clone_keeps_fetching_every_branch() {
+fn a_full_clone_lists_the_servers_branches_without_a_download() {
+    // Given a clone without a depth and a branch that moved on the server.
     let device = device();
     let full = device.path().with_file_name("full");
     let url = format!("file://{}", device.remote.display());
@@ -288,20 +289,18 @@ fn a_full_clone_keeps_fetching_every_branch() {
         repository: full.clone(),
         ..device.config.clone()
     };
-    let advance = |branch: &str| {
-        git(&device.seed, &["checkout", "-q", branch]);
-        commit(&device.seed, &format!("{branch}-last"));
-        git(&device.seed, &["push", "-q", text(&device.remote), branch]);
-        git(&device.seed, &["rev-parse", branch])
-    };
-    // git_sync: still `git fetch origin --prune`, every branch.
-    let tip = advance("foreign");
+    let old = git(&full, &["rev-parse", "origin/foreign"]);
+    git(&device.seed, &["checkout", "-q", "foreign"]);
+    commit(&device.seed, "foreign-last");
+    git(
+        &device.seed,
+        &["push", "-q", text(&device.remote), "foreign", "foreign:new"],
+    );
+
+    // Then a sync and the branch list leave it, and the list has the new name.
     let code = native_action(&config, "__fetch-native", None, &device.lock).unwrap();
     assert_eq!(code, 0);
-    assert_eq!(git(&full, &["rev-parse", "origin/foreign"]), tip);
-    // git_branches: still `git fetch --all --prune`, then the fetched refs.
-    let tip = advance("side");
     let listed = super::super::branches(&config).unwrap();
-    assert!(names(&listed).contains("remote origin/side"));
-    assert_eq!(git(&full, &["rev-parse", "origin/side"]), tip);
+    assert!(names(&listed).contains("remote origin/new"));
+    assert_eq!(git(&full, &["rev-parse", "origin/foreign"]), old);
 }

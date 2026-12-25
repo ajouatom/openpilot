@@ -200,7 +200,7 @@ fn behind_count(
     let refspec = format!("+refs/heads/{branch}:{tracking}");
     let mut fetch = vec!["fetch", "--quiet", "--prune"];
     if new_tip_on_shallow_clone(repo, tip, commands) {
-        fetch.push("--depth=1");
+        fetch.extend(["--no-tags", "--depth=1"]);
     }
     fetch.extend([remote, refspec.as_str()]);
     if commands.run(repo, &fetch, timeout).code != 0 {

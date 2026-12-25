@@ -15,8 +15,8 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
         return context.result(fetched, None);
     }
     let local = branch.strip_prefix("origin/").unwrap_or(&branch);
-    // Shallow clone: origin/<branch> may be missing or stale (foreign branches
-    // are not fetched); refresh it first.
+    // origin/<branch> may be missing or stale (other branches are not fetched);
+    // refresh it first.
     let refreshed = context.fetch_branch("origin", local, true).await?;
     if refreshed.code != 0 {
         return context.result(refreshed, None);

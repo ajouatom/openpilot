@@ -12,6 +12,13 @@
 //! --depth=1, and the pull moves the branch onto it
 //! (rust/tools/device_stage_update.sh).
 //!
+//! A full clone follows the same rule without the depth: after every update
+//! device_cleanup.sh drops all branches but the current one, so a fetch of
+//! every branch downloads them again (1.4 GB on 12-21, past the limit).
+//!
+//! A depth-1 fetch takes no tags: Git adds every tag whose commit is here, each
+//! at depth 1, and the prebuilt-* tags made 123 MB into 1.4 GB (12-21).
+//!
 //! carrot-recovery compiles this file into its own git_config (`#[path]`) so
 //! the 6999 fetches the same; it relies only on what both have:
 //! commands::run, Deadline, Failure and Repository.
@@ -87,15 +94,13 @@ fn step(parts: &[&str]) -> Vec<String> {
 /// The git command(s) replacing `command`, a fetch of every branch of `--all`
 /// or of the named remotes.
 ///
-/// Full clone: `command` unchanged. Shallow clone: only the upstreams of all
-/// local branches are fetched, a tip not here yet at --depth=1 and one already
-/// here without depth (nothing to download, and a depth-1 fetch would cut its
-/// history); with --prune, `git remote prune` then drops stale remote-tracking
-/// refs without a download. Err when Git cannot be queried.
+/// Only the upstreams of all local branches are fetched. Shallow clone: a tip
+/// not here yet at --depth=1 and one already here without depth (nothing to
+/// download, and a depth-1 fetch would cut its history); a full clone never
+/// uses a depth. With --prune, `git remote prune` then drops stale
+/// remote-tracking refs without a download. Err when Git cannot be queried.
 fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String>>, String> {
-    if !is_shallow(git)? {
-        return Ok(vec![step(command)]);
-    }
+    let shallow = is_shallow(git)?;
     let arguments = command.get(2..).unwrap_or_default();
     let flags: Vec<&str> = arguments
         .iter()
@@ -151,7 +156,7 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
         let (mut here, mut new) = (Vec::new(), Vec::new());
         for name in &names {
             if let Some((_, commit)) = heads.iter().find(|(head, _)| head == name) {
-                if missing(git, commit)? {
+                if shallow && missing(git, commit)? {
                     new.push(name);
                 } else {
                     here.push(name);
@@ -164,7 +169,12 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
             }
             let mut fetch = step(&["git", "fetch"]);
             fetch.extend(flags.iter().map(|flag| (*flag).to_owned()));
-            fetch.extend(depth.map(str::to_owned));
+            if let Some(depth) = depth {
+                if !flags.contains(&"--no-tags") {
+                    fetch.push("--no-tags".into());
+                }
+                fetch.push(depth.to_owned());
+            }
             fetch.push(remote.clone());
             fetch.extend(
                 names
@@ -180,45 +190,43 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
     Ok(steps)
 }
 
-/// Shallow clone: (exit code, output) listing every head of every remote from
-/// ls-remote, formatted like `for-each-ref --format=%(refname:short)
-/// refs/remotes` ("origin/<name>"), so the branch list downloads nothing.
-/// None on a full clone (its refs/remotes are complete after a fetch-all).
-fn remote_refs(git: &mut Git<'_>) -> Option<(i32, String)> {
-    let listed = (|| -> Result<Option<String>, String> {
-        if !is_shallow(git)? {
-            return Ok(None);
-        }
-        let remotes = query(git, &["remote"])?;
-        let mut refs = Vec::new();
-        for remote in remotes.split_whitespace() {
-            for (name, _) in remote_heads(git, remote, None)? {
-                refs.push(format!("{remote}/{name}"));
+/// (exit code, output) listing every head of every remote from ls-remote,
+/// formatted like `for-each-ref --format=%(refname:short) refs/remotes`
+/// ("origin/<name>"), so the branch list downloads nothing. A remote that
+/// cannot be asked does not hide the others; the code is 1 when none answers.
+fn remote_refs(git: &mut Git<'_>) -> (i32, String) {
+    let remotes = match query(git, &["remote"]) {
+        Ok(remotes) => remotes,
+        Err(message) => return (1, message),
+    };
+    let (mut refs, mut errors, mut answered) = (Vec::new(), Vec::new(), false);
+    for remote in remotes.split_whitespace() {
+        match remote_heads(git, remote, None) {
+            Ok(heads) => {
+                answered = true;
+                refs.extend(heads.iter().map(|(name, _)| format!("{remote}/{name}")));
             }
+            Err(message) => errors.push(message),
         }
-        Ok(Some(refs.join("\n")))
-    })();
-    match listed {
-        Ok(None) => None,
-        Ok(Some(refs)) => Some((0, refs)),
-        Err(message) => Some((1, message)),
+    }
+    if answered || errors.is_empty() {
+        (0, refs.join("\n"))
+    } else {
+        (1, errors.join("\n"))
     }
 }
 
-/// Shallow clone: the fetch that using `<remote>/<name>` needs, since
-/// `fetch_all_steps` no longer brings foreign branches. Nothing on a full
-/// clone, when a local `<name>` exists (unless `refresh`: the caller takes the
-/// remote's tip, not the local branch), when `<remote>/<name>` is already
-/// current or when the remote lacks the branch. Err when Git cannot be queried.
+/// The fetch that using `<remote>/<name>` needs, since `fetch_all_steps` no
+/// longer brings foreign branches. Nothing when a local `<name>` exists (unless
+/// `refresh`: the caller takes the remote's tip, not the local branch), when
+/// `<remote>/<name>` is already current or when the remote lacks the branch.
+/// Err when Git cannot be queried.
 fn fetch_branch_steps(
     git: &mut Git<'_>,
     remote: &str,
     name: &str,
     refresh: bool,
 ) -> Result<Vec<Vec<String>>, String> {
-    if !is_shallow(git)? {
-        return Ok(Vec::new());
-    }
     let local = format!("refs/heads/{name}");
     let tracking = format!("refs/remotes/{remote}/{name}");
     let known = query(
@@ -250,40 +258,34 @@ fn fetch_branch_steps(
     // A depth-1 fetch marks its tip shallow even when the commit is already
     // complete here, cutting that history.
     let mut fetch = step(&["git", "fetch"]);
-    if missing(git, commit)? {
-        fetch.push("--depth=1".into());
+    if is_shallow(git)? && missing(git, commit)? {
+        fetch.extend(step(&["--no-tags", "--depth=1"]));
     }
     fetch.extend([remote.to_owned(), format!("+{local}:{tracking}")]);
     Ok(vec![fetch])
 }
 
 /// repair's fetch (`fetch --prune --no-recurse-submodules <remote>` with the
-/// target's refspec, every branch without a target): the arguments after
-/// `git`, None when nothing is fetched. Shallow clone: the target alone, at
-/// --depth=1 unless `tip` (its commit on the server) is here already; nothing
-/// without a target (the branch list asks the server). Err when Git cannot be
-/// queried.
+/// target's refspec): the arguments after `git`, None without a target (the
+/// branch list asks the server). Shallow clone: at --depth=1 unless `tip` (its
+/// commit on the server) is here already. Err when Git cannot be queried.
 fn repair_fetch_args(
     git: &mut Git<'_>,
     remote: &str,
     target: &str,
     tip: Option<&str>,
 ) -> Result<Option<Vec<String>>, String> {
+    let Some(commit) = tip.filter(|_| !target.is_empty()) else {
+        return Ok(None);
+    };
     let mut fetch = step(&["fetch", "--prune", "--no-recurse-submodules"]);
-    if is_shallow(git)? {
-        let Some(commit) = tip.filter(|_| !target.is_empty()) else {
-            return Ok(None);
-        };
-        if missing(git, commit)? {
-            fetch.push("--depth=1".into());
-        }
+    if is_shallow(git)? && missing(git, commit)? {
+        fetch.extend(step(&["--no-tags", "--depth=1"]));
     }
     fetch.push(remote.to_owned());
-    if !target.is_empty() {
-        fetch.push(format!(
-            "+refs/heads/{target}:refs/remotes/{remote}/{target}"
-        ));
-    }
+    fetch.push(format!(
+        "+refs/heads/{target}:refs/remotes/{remote}/{target}"
+    ));
     Ok(Some(fetch))
 }
 
@@ -308,7 +310,7 @@ pub fn fetch_all_commands(
 }
 
 /// `remote_refs` on the repository.
-pub fn shallow_remote_refs(repository: &Repository<'_>) -> Option<(i32, String)> {
+pub fn server_refs(repository: &Repository<'_>) -> (i32, String) {
     remote_refs(&mut runner(repository))
 }
 
@@ -606,38 +608,53 @@ mod tests {
             .collect()
     }
 
+    /// The device of 12-21, but cloned without a depth: device_cleanup.sh left
+    /// only the current branch, so every other one would be downloaded again.
     #[test]
-    fn a_full_clone_keeps_the_command() {
+    fn a_full_clone_fetches_one_branch_and_keeps_its_history() {
         let repos = checkout();
+        shallow_layout(&repos);
+        let seed = &repos.seed;
         let full = repos.device.with_file_name("full");
+        let clone = ["clone", "-q", "--single-branch", "--branch", "carrot-wip"];
+        let (from, to) = (uri(&repos.remote), text(&full).to_owned());
+        git(seed, &[&clone[..], &[from.as_str(), to.as_str()]].concat());
+        let wildcard = "+refs/heads/*:refs/remotes/origin/*";
         git(
-            &repos.seed,
-            &["clone", "-q", &uri(&repos.remote), text(&full)],
+            &full,
+            &["config", "--replace-all", "remote.origin.fetch", wildcard],
         );
-        let force = ["git", "fetch", "origin", "--prune", "--force"];
-        for command in [&FETCH_ALL[..], &force[..]] {
-            assert_eq!(
-                fetch_all_steps(&mut plan(&full), command).unwrap(),
-                [command]
-            );
-        }
-        let tip = git(&full, &["rev-parse", "origin/carrot-wip"]);
-        let refspec = "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip";
-        let fetch = [
-            "fetch",
-            "--prune",
-            "--no-recurse-submodules",
-            "origin",
-            refspec,
-        ];
-        let target =
-            repair_fetch_args(&mut plan(&full), "origin", "carrot-wip", Some(tip.as_str()));
-        assert_eq!(target.unwrap(), Some(step(&fetch)));
-        let every = repair_fetch_args(&mut plan(&full), "origin", "", None);
-        assert_eq!(every.unwrap(), Some(step(&fetch[..4])));
-        let branch = fetch_branch_steps(&mut plan(&full), "origin", "never-fetched", false);
-        assert!(branch.unwrap().is_empty());
-        assert_eq!(remote_refs(&mut plan(&full)), None);
+        push_commit(seed, &repos.remote, "next");
+
+        run_steps(
+            &full,
+            fetch_all_steps(&mut plan(&full), &FETCH_ALL).unwrap(),
+        );
+        assert!(missing_objects(&full, seed, &["long-line", "ahead"]));
+        let (code, listed) = remote_refs(&mut plan(&full));
+        assert_eq!(code, 0);
+        assert!(listed.lines().any(|name| name == "origin/long-line"));
+        assert_eq!(
+            repair_fetch_args(&mut plan(&full), "origin", "", None),
+            Ok(None)
+        );
+        pulled(&full);
+        assert_eq!(
+            git(&full, &["rev-parse", "HEAD"]),
+            git(seed, &["rev-parse", "carrot-wip"])
+        );
+
+        let branch = fetch_branch_steps(&mut plan(&full), "origin", "long-line", true);
+        run_steps(&full, branch.unwrap());
+        assert_eq!(
+            git(&full, &["rev-parse", "origin/long-line"]),
+            git(seed, &["rev-parse", "long-line"])
+        );
+        assert!(missing_objects(&full, seed, &["ahead"]));
+        assert_eq!(
+            git(&full, &["rev-parse", "--is-shallow-repository"]),
+            "false"
+        );
     }
 
     /// 12-08 device: even depth-1 tips of the old foreign branches were 210 MB
@@ -721,7 +738,7 @@ mod tests {
         assert!(!steps.iter().any(|step| step == &FETCH_ALL));
         run_steps(device, steps);
 
-        let (code, listed) = remote_refs(&mut plan(device)).unwrap();
+        let (code, listed) = remote_refs(&mut plan(device));
         assert_eq!(code, 0);
         let mut advertised = BTreeSet::new();
         for name in ["origin", "fork"] {
@@ -740,12 +757,16 @@ mod tests {
         let tip = git(seed, &["rev-parse", "carrot-wip"]);
         assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
 
-        // A remote that cannot be asked is an error, not an empty list.
-        git(
-            device,
-            &["remote", "set-url", "fork", "file:///nonexistent.git"],
-        );
-        let (code, message) = remote_refs(&mut plan(device)).unwrap();
+        // A remote that cannot be asked leaves the others listed; none at all
+        // is an error, not an empty list.
+        let gone = "file:///nonexistent.git";
+        git(device, &["remote", "set-url", "fork", gone]);
+        let (code, listed) = remote_refs(&mut plan(device));
+        assert_eq!(code, 0);
+        assert!(listed.lines().any(|name| name == "origin/long-line"));
+        assert!(!listed.contains("fork/"));
+        git(device, &["remote", "set-url", "origin", gone]);
+        let (code, message) = remote_refs(&mut plan(device));
         assert_eq!(code, 1);
         assert!(message.contains("nonexistent.git"), "{message}");
     }
@@ -992,7 +1013,7 @@ mod tests {
             device,
             fetch_all_steps(&mut plan(device), &FETCH_ORIGIN).unwrap(),
         );
-        let (code, listed) = remote_refs(&mut plan(device)).unwrap();
+        let (code, listed) = remote_refs(&mut plan(device));
         assert_eq!(code, 0);
         let origin: BTreeSet<&str> = listed
             .lines()
