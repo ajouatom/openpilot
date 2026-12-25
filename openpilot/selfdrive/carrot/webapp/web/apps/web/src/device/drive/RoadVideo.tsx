@@ -1,5 +1,4 @@
 import { Show, createEffect } from 'solid-js';
-import type { JSX } from '@solidjs/web';
 import { Button, IconButton, IconCamera, IconClose, IconDisplay, IconReset } from '@carrot/ui';
 import type { WebPreferences } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
@@ -23,7 +22,6 @@ export function RoadVideo(props: {
   onDisplay?: (mode: DisplayMode) => void;
   /** Shown before the first start, when the vehicle sends nothing either. */
   hint?: string;
-  diagnostics: () => JSX.Element;
 }) {
   const { road } = props;
   const t = () => roadCopy[props.locale];
@@ -66,24 +64,21 @@ export function RoadVideo(props: {
                 <span>{action()}</span>
               </Button>
             </Show>
-          }>
-          {props.diagnostics()}
-        </DriveBlank>
+          } />
       }>
         <Show when={props.hud}>
           <LiveHud readings={road.hud()} metric={props.style.metric} locale={props.locale} />
         </Show>
         <div class="drive-road__controls">
-          <IconButton label={t().stop} class="drive-road__stop" onClick={road.stop}>
+          <IconButton label={t().stop} variant="floating" class="drive-road__stop" onClick={road.stop}>
             <IconClose class="cw-icon" />
           </IconButton>
           <Show when={props.onDisplay}>{change =>
-            <IconButton label={t()[props.display]} class="drive-road__display"
+            <IconButton label={t()[props.display]} variant="floating" class="drive-road__display"
               onClick={() => change()(nextDisplay[props.display])}>
               <IconDisplay class="cw-icon" />
             </IconButton>
           }</Show>
-          {props.diagnostics()}
         </div>
       </Show>
     </>

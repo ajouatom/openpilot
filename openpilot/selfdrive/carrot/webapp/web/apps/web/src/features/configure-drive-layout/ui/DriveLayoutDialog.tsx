@@ -31,6 +31,8 @@ export interface DriveLayoutDialogProps {
   settings: DriveLayoutSettings;
   disabled?: boolean;
   status?: JSX.Element;
+  /** More settings of the same screen, shown after the layout. */
+  children?: JSX.Element;
   onChange: (next: DriveLayoutSettings) => void;
   open: boolean;
   activeOrientation: DriveOrientation;
@@ -209,6 +211,7 @@ export function DriveLayoutDialog(props: DriveLayoutDialogProps) {
             />
           </div>
         </DriveLayoutSection>
+        {props.children}
       </div>
     </Dialog>
   );

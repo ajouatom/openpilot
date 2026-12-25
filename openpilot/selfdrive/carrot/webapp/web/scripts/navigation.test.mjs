@@ -288,10 +288,7 @@ test('localized stock search, info and navigation resolve to the intended menu',
     ['ssh-keys', ['SSH 키', 'SSH keys', 'SSH 密钥', 'GitHub']],
     ['mapbox-token', ['Mapbox 토큰', 'Mapbox token', 'Mapbox 令牌']],
     ['upload', ['업로드 서버', 'Upload server', '上传服务器']],
-    ['system-console', ['시스템 콘솔', 'System console', '系统控制台']],
-    ['tmux-capture', ['tmux 캡처', 'tmux capture', 'tmux 捕获']],
-    ['tmux-send', ['tmux 전송', 'tmux send', 'tmux 发送']],
-    ['time-sync', ['시간 동기화', 'Sync time', '同步时间']],
+    ['tmux', ['tmux 로그', 'tmux log', 'tmux 日志']],
   ]) {
     const href = '/system/diagnostics?focus=' + focus;
     for (const word of words) assert.ok(searchMenus(word).some(item => item.href === href));
@@ -300,9 +297,6 @@ test('localized stock search, info and navigation resolve to the intended menu',
     assert.equal(initial.href, href);
     assert.equal(currentMenu(initial).href, '/system/diagnostics');
     assert.equal(parentMenu(currentMenu(initial)).href, '/system');
-  }
-  for (const word of ['진단 보고서', 'Diagnostic report', '诊断报告']) {
-    assert.ok(searchMenus(word).some(item => item.href === '/system/diagnostics'));
   }
   assert.equal(open('/system/diagnostics?focus=unknown').initial.href, '/system/diagnostics');
   assert.equal(searchMenus('기기 정보')[0].href, '/system?panel=info');

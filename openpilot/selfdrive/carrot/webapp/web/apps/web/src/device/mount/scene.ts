@@ -30,7 +30,7 @@ const rad = (d: number) => (d * Math.PI) / 180;
 const VS = `#version 300 es
 in vec3 p; in vec3 n; uniform mat4 vp; uniform mat3 m; uniform vec3 o; out vec3 N; out vec3 P;
 void main(){ P = m * p + o; N = m * n; gl_Position = vp * vec4(P, 1.); }`;
-// kind 0 단색(선·면), 1 물체, 2 바닥 눈금, 3 맞출 창: 좋은 자리에서 멀어질수록 초록이 옅어지고 빨강이 짙어진다
+// kind 0 단색(선·면), 1 물체, 2 바닥 눈금, 4 시야 틀: 창을 벗어난 곳만 짙다, 3 맞출 창: 좋은 자리에서 멀어질수록 초록이 옅어지고 빨강이 짙어진다
 const FS = `#version 300 es
 precision highp float; in vec3 N; in vec3 P; uniform vec3 color; uniform float alpha; uniform int kind; uniform vec3 eye; uniform vec3 mid; uniform vec4 win; uniform vec4 best; uniform vec3 worse; uniform float grid; out vec4 f;
 void main(){
@@ -51,6 +51,7 @@ void main(){
     c = mix(color, worse, smoothstep(.3, .75, far));
     a = alpha * (.14 * (1. - smoothstep(.1, .8, far)) + .2 * smoothstep(.35, 1., far) + .08 * line);
   }
+  if (kind == 4 && (abs(P.y) > win.x || P.z < win.y || P.z > win.z)) a = alpha * 3.5;
   f = vec4(c * a, a);
 }`;
 
@@ -203,25 +204,26 @@ export function createMountScene(canvas: HTMLCanvasElement): MountScene | null {
     // 가장 좋은 자리: 틀의 네 모서리가 놓일 곳. 0.0° 에서 틀과 정확히 겹친다
     const bz = -tan(zone.best), BEST = onto({ pitch: zone.best }), calm = mix(C.guide, C.good, zone.sure);
     for (let i = 0; i < 4; i++) for (const j of [(i + 1) % 4, (i + 3) % 4]) line(BEST[i], BEST[i].map((v, k) => v + unit(sub(BEST[j], BEST[i]))[k] * 3), calm, 2);
-    const [ys, zs] = [1, 2].map((i) => here.map((q) => q[i]));
-    const over = [Math.max(...zs) - z1, -y1 - Math.min(...ys), z0 - Math.min(...zs), Math.max(...ys) - y1].map((v) => Math.min(1, Math.max(0, v / 1.2)) * (1 - ok));
     for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4, out = over[i];
+      const j = (i + 1) % 4;
       for (let k = 0; k < 14; k++) line(mix(NEAR[i], WINDOW[i], k / 14), mix(NEAR[i], WINDOW[i], (k + 0.5) / 14), C.guide, 1, 0.5); // 기기에서 창 모서리까지 옅은 점선
-      line(WINDOW[i], WINDOW[j], mix(C.guide, tone, out), 1 + out * 1.4, 0.7 + out * 0.3);
-      line(from[i], here[i], C.guide, 1, 0.45); line(here[i], here[j], tone, 2);
+      line(WINDOW[i], WINDOW[j], C.guide, 1, 0.7);
+      line(from[i], here[i], C.guide, 1, 0.45);
     }
+    // 틀은 창보다 살짝 보는 쪽에 두어 창의 선이 틀을 가로지르지 않는다
+    const front = here.map(([x, y, z]) => [x + (eye[0] < REACH ? -0.4 : 0.4), y, z]);
     gl.depthMask(false);
     draw(P.floor, C.guide, { alpha: 0.4 * Math.min(1, Math.max(0, view.el / 12)), kind: 2 });
     gl.uniform4f(U.win, y1, z0, z1, zone.side); gl.uniform4f(U.best, 13.6, bz - 7.6, bz + 7.6, bz); gl.uniform3fv(U.worse, mix(C.guide, C.bad, zone.sure)); gl.uniform1f(U.grid, tan(5));
     draw(P.plate, calm, { m: [1, 0, 0, 0, y1, 0, 0, 0, (z1 - z0) / 2], o: [REACH, 0, (z0 + z1) / 2], kind: 3 });
-    gl.bindBuffer(gl.ARRAY_BUFFER, P.view[2]); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(here.flatMap((p) => [...p, -1, 0, 0])), gl.DYNAMIC_DRAW);
-    draw(P.view, tone, { alpha: 0.1 + ok * 0.08 });
+    gl.bindBuffer(gl.ARRAY_BUFFER, P.view[2]); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(front.flatMap((p) => [...p, -1, 0, 0])), gl.DYNAMIC_DRAW);
+    draw(P.view, tone, { alpha: 0.1 + ok * 0.08, kind: 4 });
     gl.depthMask(true);
+    front.forEach((p, i) => line(p, front[(i + 1) % 4], tone, 2.2));
 
     // 맞출 자리: 기기 위에 초록 테두리 하나만 얹는다. 안쪽 선과 가려진 선은 그리지 않아 기기와 헷갈리지 않는다.
     // 1° 는 화면에서 거의 안 보여 작은 차이일수록 벌려 그린다(1° 를 1.8°, 7° 를 9.5° 로).
-    const wide = (d: number) => (d + (4 * d) / (4 + Math.abs(d))) * (1 - fit);
+    const wide = (d: number) => (d + (4 * d) / (4 + Math.abs(d))) * (1 - ok);
     const goal = rotation({ pitch: pose.pitch + wide(zone.best - pose.pitch), roll: pose.roll - wide(pose.roll), yaw: pose.yaw - wide(pose.yaw) * zone.side });
     const rear = dot(goal.slice(0, 3), eye) < 0, n = SHAPE.length;
     const at = (x: number, i: number) => aim(goal, [x, ...SHAPE[i % n]]);

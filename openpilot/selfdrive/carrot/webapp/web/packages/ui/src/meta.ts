@@ -19,6 +19,7 @@ import {
   switchMeta,
   tabsMeta,
   toastMeta,
+  tooltipMeta,
 } from './index';
 
 /**
@@ -42,6 +43,7 @@ export const UI_COMPONENT_META = [
   { ...spinnerMeta, slug: 'spinner' },
   { ...skeletonMeta, slug: 'skeleton' },
   { ...toastMeta, slug: 'toast' },
+  { ...tooltipMeta, slug: 'tooltip' },
   { ...tabsMeta, slug: 'tabs' },
   { ...progressBarMeta, slug: 'progress' },
   { ...mediaControlsMeta, slug: 'media-controls' },

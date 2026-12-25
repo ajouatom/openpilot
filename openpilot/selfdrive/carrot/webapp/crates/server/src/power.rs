@@ -146,7 +146,7 @@ impl Power {
     /// Automatic install already holds the checkout and policy locks.
     pub(crate) fn request_automatic(&self, params: &Params) -> Result<(), ErrorCode> {
         let _slot = self.pending.try_lock().map_err(|_| Conflict)?;
-        let plan = power::preview(params, &self.data, Kind::Reboot).map_err(power_error)?;
+        let plan = power::preview(params, &self.data, Kind::IdleReboot).map_err(power_error)?;
         plan.apply()
             .map(|_| ())
             .map_err(|failure| power_error(failure.error))
@@ -170,7 +170,8 @@ impl Power {
                     .map(Plan::Cleanup)
                     .map_err(|_| Unavailable);
             }
-            Action::Reboot | Action::CompileRestart => Kind::Reboot,
+            Action::Reboot => Kind::Reboot,
+            Action::CompileRestart => Kind::IdleReboot,
             Action::Shutdown => Kind::Shutdown,
             Action::RebuildAll => Kind::Rebuild,
             Action::ResetCalibration => Kind::Calibration,
@@ -178,10 +179,13 @@ impl Power {
             Action::Uninstall => Kind::Uninstall,
             Action::RestartGpu => Kind::GpuCycle,
         };
-        match params.setting_int("IsEngaged") {
-            Ok(0) => (),
-            Ok(1) => return Err(Conflict),
-            _ => return Err(Unavailable),
+        // The user may restart the device at any time, also when this state cannot be read.
+        if kind != Kind::Reboot {
+            match params.setting_int("IsEngaged") {
+                Ok(0) => (),
+                Ok(1) => return Err(Conflict),
+                _ => return Err(Unavailable),
+            }
         }
         if action == Action::RestartGpu {
             return self.gpu_plan(params, models);

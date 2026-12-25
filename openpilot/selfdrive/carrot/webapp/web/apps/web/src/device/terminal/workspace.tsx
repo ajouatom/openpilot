@@ -5,7 +5,6 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { createToast } from '@/shared/lib/toast';
 import { TerminalKeys, useTerminalViewport, type TerminalKey } from '@/widgets/terminal/presentation';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { Report } from '../diagnostics/Report';
 import { Commands } from './Commands';
 import { commandLabels } from './command-labels';
 import { labels } from './labels';
@@ -108,7 +107,6 @@ export default function Workspace(props: {
                 onClick={() => setDialog('commands')}>{commandLabels[props.locale].title}</Button>
             </Show>
           </div>
-          <Report locale={props.locale} features={props.features} />
         </OwnerDialog>
       </Show>
       <Show when={props.commands && dialog() === 'commands'}>

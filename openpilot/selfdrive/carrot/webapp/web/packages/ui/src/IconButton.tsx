@@ -9,6 +9,8 @@ export interface IconButtonProps {
   'aria-haspopup'?: ButtonProps['aria-haspopup'];
   'aria-keyshortcuts'?: string;
   size?: 'sm' | 'md';
+  /** A floating button keeps its own surface over a picture or a map. */
+  variant?: 'plain' | 'floating';
   disabled?: boolean;
   /** When defined, renders aria-pressed for toggle icon buttons (for example favorite). */
   pressed?: boolean;
@@ -18,7 +20,8 @@ export interface IconButtonProps {
 
 export function IconButton(props: IconButtonProps) {
   const classes = () =>
-    ['cw-icon-btn', props.size === 'sm' ? 'cw-icon-btn--sm' : '', props.class ?? '']
+    ['cw-icon-btn', props.size === 'sm' ? 'cw-icon-btn--sm' : '',
+      props.variant === 'floating' ? 'cw-icon-btn--floating' : '', props.class ?? '']
       .filter(Boolean)
       .join(' ');
 

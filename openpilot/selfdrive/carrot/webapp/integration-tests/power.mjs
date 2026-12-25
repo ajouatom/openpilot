@@ -186,12 +186,16 @@ async function checkRequests(root, param, api) {
   assert.notEqual(stale.ticket, next.ticket);
   await conflict(api, apply, { action: stale.action, ticket: stale.ticket });
   await conflict(api, apply, { action: 'reboot', ticket: next.ticket });
-  const { action, ticket } = await plan(api, 'reboot', 1);
+  const { action, ticket } = await plan(api, 'shutdown', 1);
   writeFileSync(param('IsEngaged'), '1');
   await conflict(api, apply, { action, ticket });
   await conflict(api, preview, { action: 'shutdown' });
-  writeFileSync(param('IsEngaged'), '0');
   assert.ok(!existsSync(reboot) && !existsSync(shutdown));
+  // Only the plain reboot is left to the user at any time.
+  await commit(api, await plan(api, 'reboot', 1), true);
+  assert.equal(read(reboot), '1');
+  writeFileSync(reboot, '0');
+  writeFileSync(param('IsEngaged'), '0');
 
   // Only this fixture stands in for manager and clears consumed requests.
   for (const [name, flag] of [['reboot', reboot], ['shutdown', shutdown], ['uninstall', param('DoUninstall')]]) {

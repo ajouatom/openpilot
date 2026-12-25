@@ -25,6 +25,7 @@
     gap: var(--cw-drive-layout-section-gap);
   }
 
+  .drive-layout > .app-prefs-group,
   .drive-layout__section[data-divided='true'] {
     padding-top: var(--cw-space-3);
     border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle);

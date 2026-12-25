@@ -23,7 +23,6 @@ import { createRoad } from './road';
 import { createRoadStyle } from './overlay/style';
 import { createNavi } from './navi/session';
 import { Pane } from './Pane';
-import { CameraDialog } from './CameraDialog';
 import '../../pages/drive/drive-page.css';
 import './drive.css';
 
@@ -61,8 +60,7 @@ export function DriveView(props: {
   }
   const road = createRoad(props.stream, () => canWatch() && shows('vision'), direct);
   const navi = createNavi(() => canNavigate() && shows('navigation'), () => supportsFeature(props.features, 'navi_diagnostic'));
-  const canDiagnose = () => supportsFeature(props.features, 'read_camera_status');
-  const [panel, setPanel] = createSignal<'layout' | 'destination' | 'billing' | 'camera'>();
+  const [panel, setPanel] = createSignal<'layout' | 'destination' | 'billing'>();
   const close = () => setPanel(undefined);
   const place = createCurrentDestination(() => props.features);
   const destinationTitle = () => [copy().destination, place.name()].filter(Boolean).join(' · ');
@@ -126,7 +124,6 @@ export function DriveView(props: {
         renderPane={content =>
           <Pane content={content()} stream={props.stream} locale={props.locale} hud={layout.settings().hudVisible}
             road={canWatch() ? road : undefined} navi={canNavigate() ? navi : undefined}
-            diagnose={canDiagnose() ? () => setPanel('camera') : undefined}
             roadStyle={roadStyle()} display={source.data()?.vision_display_mode}
             onDisplay={source.writable() && source.status() !== 'saving'
               ? mode => void source.save('vision_display_mode', mode) : undefined} features={props.features}
@@ -195,14 +192,11 @@ export function DriveView(props: {
         settings={layout.settings()} disabled={layout.disabled()} onChange={layout.change} onClose={close}
         status={<Show when={status()}><div class="app-prefs-group__actions" role="status">{status()}
           <Show when={failed()}><Button size="sm" onClick={source.refresh}>{prefs().retry}</Button></Show>
-        </div></Show>} />
-      <Show when={panel() === 'camera' && canDiagnose()}>
-        <CameraDialog locale={props.locale} features={props.features} road={road} close={close}>
-          <Show when={source.supported()}>
-            <PlaybackPreferences source={source} locale={props.locale} drive sound={props.sound} />
-          </Show>
-        </CameraDialog>
-      </Show>
+        </div></Show>}>
+        <Show when={panel() === 'layout' && source.supported()}>
+          <PlaybackPreferences source={source} locale={props.locale} drive sound={props.sound} />
+        </Show>
+      </DriveLayoutDialog>
       <DestinationDialog open={panel() === 'destination' || panel() === 'billing'} billing={panel() === 'billing'}
         external={navi.guidance()?.navigationStatus?.guidanceActive === true} locale={props.locale} features={props.features}
         onSaved={() => { closeDestination(); toast.show(destinationLabels[props.locale].saved); }} onClose={closeDestination} />

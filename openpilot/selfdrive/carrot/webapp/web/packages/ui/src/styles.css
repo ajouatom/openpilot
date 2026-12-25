@@ -239,6 +239,24 @@
     }
   }
 
+  /* Same surface as the tools around it, so an icon stays readable over any picture. */
+  .cw-icon-btn--floating {
+    color: var(--cw-icon-button-fg-border-default);
+    background: var(--cw-icon-button-bg-border-default);
+    border: var(--cw-icon-button-border-width) solid var(--cw-border-default);
+    box-shadow: var(--cw-shadow-raised);
+  }
+
+  @media (hover: hover) {
+    .cw-icon-btn--floating:hover:not(:disabled) {
+      background: var(--cw-icon-button-bg-border-hover);
+    }
+  }
+
+  .cw-icon-btn--floating:active:not(:disabled) {
+    background: var(--cw-icon-button-bg-border-active);
+  }
+
   .cw-icon-btn--sm .cw-icon {
     width: var(--cw-size-icon-sm);
     height: var(--cw-size-icon-sm);
@@ -1338,6 +1356,72 @@
   }
 
   /* ---------- ActionMenu ---------- */
+  /* ---------- Tooltip ---------- */
+  .cw-tooltip__trigger {
+    position: relative;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+    background: none;
+    border: 0;
+    border-radius: var(--cw-radius-md);
+    text-decoration: underline dotted var(--cw-fg-subtle);
+    text-underline-offset: 0.25em;
+    cursor: pointer;
+  }
+
+  /* A finger needs more room than a short value. */
+  .cw-tooltip__trigger::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--cw-space-3)) calc(-1 * var(--cw-space-2));
+  }
+
+  .cw-tooltip__bubble {
+    position: fixed;
+    inset: auto;
+    z-index: var(--cw-z-popover);
+    width: max-content;
+    max-width: min(16rem, calc(100vw - var(--cw-space-4)));
+    margin: 0;
+    padding: var(--cw-tooltip-padding-y) var(--cw-tooltip-padding-x);
+    overflow: visible;
+    color: var(--cw-tooltip-fg);
+    background: var(--cw-tooltip-bg);
+    border: var(--cw-tooltip-border-width) solid var(--cw-tooltip-border);
+    border-radius: var(--cw-tooltip-radius);
+    box-shadow: var(--cw-tooltip-shadow);
+    font-size: var(--cw-tooltip-font-size);
+    font-weight: var(--cw-tooltip-font-weight);
+    line-height: var(--cw-tooltip-font-leading);
+    text-align: center;
+    transition: opacity var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+  }
+
+  @starting-style {
+    .cw-tooltip__bubble { opacity: 0; }
+  }
+
+  .cw-tooltip__bubble::after {
+    content: '';
+    position: absolute;
+    inset-block-end: calc(-1 * var(--cw-space-1) - var(--cw-tooltip-border-width));
+    left: var(--_tip, 50%);
+    width: var(--cw-space-2);
+    height: var(--cw-space-2);
+    background: inherit;
+    border: solid var(--cw-tooltip-border);
+    border-width: 0 var(--cw-tooltip-border-width) var(--cw-tooltip-border-width) 0;
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  .cw-tooltip__bubble[data-placement="bottom"]::after {
+    inset-block: calc(-1 * var(--cw-space-1) - var(--cw-tooltip-border-width)) auto;
+    transform: translateX(-50%) rotate(225deg);
+  }
+
   .cw-action-menu {
     display: inline-flex;
     flex: none;

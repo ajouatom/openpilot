@@ -329,20 +329,15 @@ async function preferences(first, second, api) {
   await first.reload();
   await first.locator('[data-slot=area1] .drive-empty-state__name').getByText('Carrot Navi').waitFor();
   await swap();
-  // The trial host has no camera, and the picture and volume settings open next to its state.
   // The address editor has its own tests. Here the older clear button removes both stored keys.
-  const [capabilities, camera] = ['capabilities', 'drive/diagnostics'].map(path => baseURL + '/api/v1/' + path);
+  const capabilities = baseURL + '/api/v1/capabilities';
   await first.route(capabilities, async route => {
     const caps = await (await route.fetch()).json();
     const rest = caps.supported_features.filter(name => !name.endsWith('_upload_target'));
-    return route.fulfill({ json: { ...caps, supported_features: [...rest, 'read_camera_status'] } });
+    return route.fulfill({ json: { ...caps, supported_features: rest } });
   });
-  await first.route(camera, route => route.fulfill({
-    json: { phase: 'idle', camera: 'waiting', signaling: false, elapsed_s: 0, events: [] },
-  }));
   await exercisePreferences(first, baseURL);
   await first.unroute(capabilities);
-  await first.unroute(camera);
   await first.getByRole('heading', { name: '어서 오세요.' }).waitFor();
   // A retry with no differences can finish setup without rewriting Params.
   const current = (await api('settings/snapshot')).values[name];

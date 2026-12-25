@@ -35,10 +35,11 @@ function describe(data: SystemSnapshot, locale: Locale) {
   const lastUpdate = software.last_update && (dateTime(Number(software.last_update)) ?? software.last_update);
   const bootTime = runtime.boot_time == null ? null : dateTime(runtime.boot_time);
   const commit = row('commit', software.commit && short(software.commit), true);
-  // Git's own date, without its timestamp and offset.
-  const day = commit.available && software.commit_date?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  // Git's own day, without its time and offset. The browser's time zone must not move it.
+  const [year, month, date] = (commit.available && software.commit_date?.match(/\d{4}-\d{2}-\d{2}/)?.[0] || '').split('-').map(Number);
+  const day = date ? new Date(year, month - 1, date).toLocaleDateString(locale, { dateStyle: 'long' }) : undefined;
   const model = row('model', software.model);
-  const summary = [{ ...commit, label: t.software, note: day ? `(${day})` : undefined }, model, uptime];
+  const summary = [{ ...commit, label: t.software, note: day }, model, uptime];
   const groups: DeviceInfoGroup[] = [
     { id: 'identity', title: t.identity, rows: [
       row('imei', identity.imei, true), row('dongle_id', identity.dongle_id, true),
@@ -111,23 +112,5 @@ export function SystemStatus(props: {
         </Show>
       </>
     }</Show>
-  );
-}
-
-/** The same details over another page. Back closes the dialog and keeps that page. */
-export function SystemInfoDialog(props: { locale: Locale; source: ReturnType<typeof createSystemSource>; close: () => void }) {
-  const t = () => labels[props.locale];
-  const groups = createMemo(() => {
-    const data = props.source.result();
-    return typeof data === 'object' ? describe(data, props.locale).groups : undefined;
-  });
-  const state = () => {
-    const result = props.source.result();
-    return result === 'loading' || result === 'unsupported' ? result : 'error';
-  };
-  return (
-    <Show when={groups()} fallback={
-      <Dialog open title={t().title} closeLabel={t().close} onClose={props.close}><p role="status">{t()[state()]}</p></Dialog>
-    }>{data => <DeviceInfoDialog open groups={data()} labels={t()} onClose={props.close} />}</Show>
   );
 }

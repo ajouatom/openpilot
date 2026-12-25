@@ -51,7 +51,7 @@ export function MapPane(props: {
       }>{src => <>
         <MapFrame preview={preview} src={src()} locale={props.locale} />
         <Show when={props.openDestination}>
-          <IconButton class="drive-mapbox__search" label={t().search} aria-haspopup="dialog" onClick={() => search()}>
+          <IconButton variant="floating" class="drive-mapbox__search" label={t().search} aria-haspopup="dialog" onClick={() => search()}>
             <IconSearch class="cw-icon" />
           </IconButton>
         </Show>

@@ -405,7 +405,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           }</Show>
           <Show when={diagnostics() && settings.capabilities()}>{features =>
             <DiagnosticsView locale={locale()} features={features()} href={route().href}
-              restored={diagnosticsRestored()} system={systemSource} navigate={nav.navigate} />
+              restored={diagnosticsRestored()} navigate={nav.navigate} />
           }</Show>
           <Show when={navigationDisplay() && settings.snapshot()}>{data =>
             <NavigationDisplay locale={locale()} snapshot={data()} save={settings.save} />

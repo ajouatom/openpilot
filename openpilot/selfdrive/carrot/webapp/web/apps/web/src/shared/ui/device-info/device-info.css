@@ -1,8 +1,9 @@
 @layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
 
 @layer cw.patterns {
-  /* A list while the commit and its date do not fit beside the other values, then three columns. */
+  /* Three columns share the available width. */
   .system-status-bar {
+    position: relative;
     container-type: inline-size;
     display: flex;
     align-items: center;
@@ -15,7 +16,6 @@
     border-radius: var(--cw-system-aside-card-radius);
     box-shadow: var(--cw-system-aside-card-shadow);
     text-align: start;
-    cursor: pointer;
     transition:
       background-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
       border-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
@@ -29,8 +29,16 @@
     }
   }
 
-  .system-status-bar:active {
+  .system-status-bar:has(> .system-status-bar__open:active) {
     transform: scale(var(--cw-motion-scale-press));
+  }
+
+  /* The whole card opens the details. Only a value with its own bubble lies above. */
+  .system-status-bar__open {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    cursor: pointer;
   }
 
   .system-status-bar__chevron {
@@ -167,7 +175,7 @@
     min-width: 0;
   }
 
-  @container (width > 28rem) {
+  @container (width > 18rem) {
     .system-status-cell {
       grid-row: span 2;
       grid-template-rows: subgrid;
@@ -195,13 +203,6 @@
     overflow-wrap: anywhere;
   }
 
-  .system-status-note {
-    color: var(--cw-fg-muted);
-    font-size: var(--cw-text-size-xs);
-    font-weight: var(--cw-text-weight-regular);
-    white-space: nowrap;
-  }
-
   @media (min-width: 640px) {
     .system-status-bar {
       padding: var(--cw-space-3) var(--cw-space-4);
@@ -216,7 +217,16 @@
     }
   }
 
-  @container (width <= 28rem) {
+  /* Reserve extra room for localized uptime without breaking the shared baseline. */
+  @container (width <= 27rem) {
+    .system-status-strip {
+      grid-template-columns: minmax(max-content, 8fr) repeat(2, minmax(0, 11fr));
+    }
+
+    .system-status-cell + .system-status-cell { padding-inline-start: var(--cw-space-2); }
+  }
+
+  @container (width <= 18rem) {
     .system-status-strip {
       grid-template-columns: minmax(0, 1fr);
     }

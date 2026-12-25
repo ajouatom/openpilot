@@ -87,8 +87,6 @@
     z-index: 1;
     inset-block-start: var(--cw-drive-empty-state-inset);
     inset-inline-start: var(--cw-drive-empty-state-inset);
-    color: var(--cw-hud-text);
-    background: var(--cw-hud-scrim);
   }
 
   /* The dock handle sits on the bottom edge of the last pane. */
