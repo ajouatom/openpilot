@@ -108,9 +108,8 @@ impl TrafficLight {
         let from = self.top.filter(|(last, top)| {
             !still && (0.0..=RESTART).contains(&(time - last)) && (want - top).abs() >= 0.5
         });
-        let top = from.map_or(want, |(last, top)| {
-            top + (want - top) * (1.0 - (-(time - last) / GLIDE).exp()) as f32
-        });
+        let top = from
+            .map_or(want, |(last, top)| top + (want - top) * (1.0 - (-(time - last) / GLIDE).exp()) as f32);
         self.top = Some((time, top));
         top
     }

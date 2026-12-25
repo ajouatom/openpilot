@@ -191,7 +191,8 @@ impl Blindspot {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let t = blindspot::get(ui.device);
         let (road, car) = (scene.road, &ui.now.car);
-        for (i, (side, now)) in self.sides.iter_mut().zip([car.blindspot.left, car.blindspot.right]).enumerate()
+        for (i, (side, now)) in
+            self.sides.iter_mut().zip([car.blindspot.left, car.blindspot.right]).enumerate()
         {
             let seen = road.lanes[i + 1].len() >= 4;
             let lost = side.lost.follow(ui, !seen || road.lane_probs[i + 1] < LANE_SEEN, TRUST, MOVE);
@@ -220,9 +221,8 @@ mod tests {
     #[test]
     fn any_source_lights_it_and_both_mean_danger() {
         let (now, fonts) = (UiSnapshot::default(), fonts());
-        let color = |source| {
-            Spot::default().follow(&ui(&now, Device::C3, 0.0, &fonts), source).map(blindspot_color)
-        };
+        let color =
+            |source| Spot::default().follow(&ui(&now, Device::C3, 0.0, &fonts), source).map(blindspot_color);
         assert_eq!([NONE, OEM, VISION, BOTH].map(color), [None, Some(CAUTION), Some(CAUTION), Some(DANGER)]);
     }
 
@@ -230,9 +230,8 @@ mod tests {
     fn a_short_break_does_not_restart_the_light() {
         let (now, fonts) = (UiSnapshot::default(), fonts());
         let mut spot = Spot::default();
-        let mut at = |frame: u32, source| {
-            spot.follow(&ui(&now, Device::C3, f64::from(frame) * 0.05, &fonts), source)
-        };
+        let mut at =
+            |frame: u32, source| spot.follow(&ui(&now, Device::C3, f64::from(frame) * 0.05, &fonts), source);
         assert_eq!([at(0, NONE), at(1, OEM)], [None, Some(OEM)], "새로 잡힌 것은 늦추지 않는다");
         assert!((2..=10).all(|frame| at(frame, NONE) == Some(OEM)));
         assert_eq!(at(11, BOTH), Some(BOTH));

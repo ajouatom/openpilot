@@ -179,7 +179,9 @@ impl CurveWall {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let Some(surface) = &scene.surface else { return };
         let speed = ui.now.car.v_ego_mps;
-        let Some(bend) = Bend::new(&scene.road.curve, speed, surface.max_distance, scene.leaving) else { return };
+        let Some(bend) = Bend::new(&scene.road.curve, speed, surface.max_distance, scene.leaving) else {
+            return;
+        };
         paint(&bend, |x, side, height| scene.on_path(x, side, height), p);
     }
 }

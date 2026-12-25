@@ -98,11 +98,14 @@ mod tests {
 
     #[test]
     fn a_new_speed_rolls_in_quickly_and_stays_small() {
-        for (device, to, side) in
-            [(Device::C3, 90.0, 1.0), (Device::C4, 90.0, 1.0), (Device::C3, 70.0, -1.0)]
+        for (device, to, side) in [(Device::C3, 90.0, 1.0), (Device::C4, 90.0, 1.0), (Device::C3, 70.0, -1.0)]
         {
             let (mut part, t) = (SetSpeed::default(), tokens::set_speed::get(device));
-            assert_eq!(drawn(&mut part, device, 0.0, Some(80.0)), [(t.size, 0.0)], "처음 값은 바뀐 것이 아니다");
+            assert_eq!(
+                drawn(&mut part, device, 0.0, Some(80.0)),
+                [(t.size, 0.0)],
+                "처음 값은 바뀐 것이 아니다"
+            );
             let frames: Vec<_> =
                 (1..=11).map(|i| drawn(&mut part, device, f64::from(i) * 0.05, Some(to))).collect();
             // 첫 화면부터 새 숫자가 반 넘게 들어와 있고, 옛 숫자는 가던 쪽으로 밀려난다.

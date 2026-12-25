@@ -3,8 +3,7 @@
 use std::{fs, path::Path};
 
 use model::{
-    CarrotCruiseState, Clock, ComputeState, Device, IndicatorStatus, MonitorState, SystemAlert,
-    UiSnapshot,
+    CarrotCruiseState, Clock, ComputeState, Device, IndicatorStatus, MonitorState, SystemAlert, UiSnapshot,
 };
 use replay::Case;
 use serde_json::{Value, json};
