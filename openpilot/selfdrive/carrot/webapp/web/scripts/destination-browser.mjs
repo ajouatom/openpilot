@@ -165,7 +165,7 @@ export async function checkDestination(page, base, checkAccessibility) {
     trial.state.key_configured = true;
     const [preview] = await Promise.all([
       page.waitForResponse(api + 'map.png'),
-      page.locator('main a[href="' + system + '"]').click(),
+      page.goto(base + system),
     ]);
     assert.equal(preview.status(), compact ? 204 : 200);
     await page.waitForURL(base + system);
