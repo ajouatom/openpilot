@@ -42,14 +42,17 @@ python3 openpilot/selfdrive/ui/onroad_native/tools/input_hash.py write /data/car
 | `model` | 화면에 필요한 값만 모은 `UiSnapshot` |
 | `components` | 화면 요소. 요소마다 파일 하나, `resolve`(무엇을)와 `draw`(어떻게) |
 | `scene` | 그림 목록, 글자 배치, 도로 투영 |
-| `raster` | `scene`을 GLES 3으로 그림. CPU 판은 비교와 예비용 |
+| `raster` | `scene`을 GLES 3으로 그림. 브라우저에서는 WebGL2. CPU 판은 비교와 예비용 |
+| `webgl` | 브라우저의 WebGL2를 `glow`와 같은 모양으로 부름. 다른 곳에서는 비어 있음 |
 | `recorder` | 녹화 프로세스. 화면에서 받은 그림을 하드웨어로 압축해 mp4로 적음 |
 | `app` | 그리는 스레드와 C API(`include/carrot_onroad.h`) |
 | `replay` | 주행 기록을 그림으로 만드는 PC 도구 |
 
 카메라 장면이 오면 바로 그립니다. 주행 모델은 그 장면을 약 35ms 뒤에 읽어 내므로, 이때 가진 선은 앞 장면에서 본 것입니다. `ingest`가 두 장면 사이에 차가 움직인 만큼 선을 옮기고, `platform`이 장면마다 화면에 머무는 시간을 50ms로 맞춥니다(일찍 온 그림을 길어도 17ms 붙듦).
 
-아래 crate는 위 crate를 모릅니다. `unsafe`는 `platform`, `ingest`, `raster`, `recorder`, `app`에만 둡니다. 둘 다 시험이 검사합니다.
+아래 crate는 위 crate를 모릅니다. `unsafe`는 `platform`, `ingest`, `raster`, `webgl`, `recorder`, `app`에만 둡니다. 둘 다 시험이 검사합니다.
+
+그릴 면이 기기 화면(2160×1080, 536×240)과 크기가 다르면 `Scene::enlarge`와 `Stage::enlarged`에 배율을 줍니다. 다 그린 그림을 늘이지 않고 그 크기로 다시 담고 구워 또렷합니다. Carrot Web의 [당근 비전](../../carrot/vision/README.md)이 이렇게 씁니다.
 
 기존 UI와 만나는 곳은 `selfdrive/ui/`의 `renderer_select.py`(고르기), `native_host.py`(넘기고 받기), `native_display.py`(화면 되돌리기)입니다.
 

@@ -76,7 +76,8 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("img-src 'self' blob:;"));
     assert!(csp.contains("media-src 'self' blob:;"));
-    assert!(csp.contains("script-src 'self';") && !csp.contains("unsafe-inline"));
+    assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval';"));
+    assert!(!csp.contains("unsafe-inline") && !csp.contains("'unsafe-eval'"));
     for method in ["GET", "HEAD"] {
         let (headers, _) = send(&app, request(method, "/xiaoge?lang=ko&v=1"), 302).await;
         assert_eq!(headers[header::LOCATION], "/xiaoge/?lang=ko&v=1");
@@ -200,6 +201,37 @@ async fn assets_negotiate_once_per_request_from_the_immutable_snapshot() {
     send(&app, encoded("GET", JS, "br;q=0, *;q=0"), 406).await;
     for ext in ["br", "gz"] {
         send(&app, request("GET", &format!("{JS}.{ext}")), 404).await;
+    }
+}
+
+#[tokio::test]
+async fn the_drawing_program_and_its_font_are_large_typed_and_compressed() {
+    let fixture = Bundle::new();
+    let access = Access::new(HOST.parse().unwrap());
+    let large = vec![7; LARGE + 1];
+    let assets = [
+        ("assets/carrot_vision-Ab_1-xYz.wasm", "application/wasm"),
+        ("assets/PretendardVariable-Cbia0-hv.ttf", "font/ttf"),
+    ];
+    for (name, _) in assets {
+        fs::write(fixture.0.join(name), &large).unwrap();
+        fs::write(fixture.0.join(format!("{name}.gz")), "small").unwrap();
+    }
+    let app = bundle(&access, &fixture.0)
+        .unwrap()
+        .layer(middleware::from_fn(response_headers));
+    // An update may replace the files while the web still runs.
+    drop(fixture);
+    for (name, mime) in assets {
+        let path = format!("/{name}");
+        let response = app.clone().oneshot(request("GET", &path)).await.unwrap();
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], IMMUTABLE);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body, large);
+        let (headers, body) = send(&app, encoded("GET", &path, "gzip"), 200).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(body, "small");
     }
 }
 

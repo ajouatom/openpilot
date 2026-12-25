@@ -173,7 +173,7 @@ export async function exercisePreview({
   await boot(bootstrap, candidate, async base => {
     const api = client(base);
     for (const fixture of [media, ...settings]) await fixture.checkRecovery(api);
-    assert.equal(await reply('slots'), '0 0 0 0 0 0 0 0 0 0 0 0 0');
+    assert.equal(await reply('slots'), '0 0 0 0 0 0 0 0 0');
   });
   assert.equal(readFileSync(brightness, 'utf8'), '37');
   assert.equal(readFileSync(ledger, 'utf8'), '{');

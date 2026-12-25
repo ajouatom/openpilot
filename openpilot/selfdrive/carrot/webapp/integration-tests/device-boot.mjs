@@ -96,7 +96,7 @@ export async function exerciseDevice({ work, candidate, baseline, catalog, addre
       if (inspect) ({ limit } = await inspect(base, server, owner.pid) ?? {});
       if (!live) {
         assert.deepEqual(children(server), []);
-        assert.equal(await reply('slots'), '0 0 0 0 0 0 0 0 0 0 0 0 0');
+        assert.equal(await reply('slots'), '0 0 0 0 0 0 0 0 0');
       }
     } finally {
       stopped = performance.now();

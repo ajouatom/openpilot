@@ -6,17 +6,18 @@ use core::fmt::Write;
 
 use arrayvec::ArrayString;
 use model::{Lead, LeadSource};
-use scene::{Painter, Rect, Rgba};
+use scene::{Painter, Point, Rect, Rgba};
 
 use super::RoadScene;
 use super::car_frame::{Bottom, CarFrame, Fade, Halo, Inside, Shadow};
 pub use super::lead_place::LeadPlace;
 use super::lead_place::{LeadFollower, RESTART, TextEnds};
+use super::lead_tight::DigitSpot;
 use crate::layout::PlotBlock;
 use crate::tokens::font::weight;
 use crate::tokens::lead_box::{self, Tokens, c3, c4};
 use crate::tokens::{color, metric, road_layer, turn_guide};
-use crate::{Hold, Latch, Look, Phase, Settle, Shown, Ui, lerp, round, share, state};
+use crate::{Hold, Latch, Layer, Look, Phase, Settle, Shown, Ui, lerp, round, share, state};
 
 /// 앞차 거리 숫자의 가운데와 기준선.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -137,6 +138,8 @@ struct DigitPlace {
     inside: Low,
     /// 아래 변 가운데를 비워 주행 방식 글자가 앉게 한다
     open: Low,
+    /// 기기보다 좁은 화면의 자리
+    spot: DigitSpot,
 }
 
 #[derive(Debug, Default)]
@@ -166,6 +169,11 @@ impl Digits {
 }
 
 impl LeadBox {
+    /// 다음 화면에서 새 자리에 바로 놓는다.
+    pub fn forget_place(&mut self) {
+        (self.follower, self.digits) = Default::default();
+    }
+
     /// 이번 화면의 자리를 정한다. 도로 그림이 이 안을 비우므로 가장 먼저 부른다.
     pub fn place(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>) -> Option<LeadPlace> {
         let lead = state::lead(ui.now);
@@ -209,15 +217,23 @@ impl LeadBox {
         let room = width + c3::DIGIT_GAP;
         let drop = self.digits.drop.follow(ui.time, place.half - room / 2.0);
         // 바로 앞에 서면 아래 변이 화면 아래 글자와 겹친다. 그때는 숫자를 박스 안으로 올린다.
-        let inside = self.digits.inside.follow(ui, place.y, c3::DIGIT_INSIDE_AT, c3::DIGIT_INSIDE_OUT);
-        let open = self.digits.open.follow(ui, place.y, c3::OPEN_AT, c3::OPEN_OUT);
-        let raised = (place.y - c3::DIGIT_INSIDE_RISE).min(c3::DIGIT_INSIDE_MAX);
+        let [inside_at, inside_out, open_at, open_out, highest] =
+            [c3::DIGIT_INSIDE_AT, c3::DIGIT_INSIDE_OUT, c3::OPEN_AT, c3::OPEN_OUT, c3::DIGIT_INSIDE_MAX]
+                .map(|y| ui.near_bottom(y));
+        let inside = self.digits.inside.follow(ui, place.y, inside_at, inside_out);
+        let open = self.digits.open.follow(ui, place.y, open_at, open_out);
+        let open = if scene.layout.shown.has(Layer::LaneMode) { open } else { 0.0 };
+        let raised = (place.y - c3::DIGIT_INSIDE_RISE).min(highest);
         // 차로 안내가 나오면 주행 방식 글자가 올라온다. 숫자는 늘 그 위에 둔다.
         let lowest = scene.layout.dock.label_y - scene.view.y - ABOVE_MODE;
         let y = lerp(place.y + size * (0.36 + 0.78 * drop), raised, inside).min(lowest);
         // 숫자가 거의 다 내려간 뒤에 아래 변을 잇는다.
         let slot = room * (1.0 - share(drop, 0.6, 1.0)) * (1.0 - inside) + c3::OPEN_WIDTH * open;
-        Digits { text, place: LeadText { x: place.x, y, size }, width, slot }
+        let (at, slot) = match ui.is_tight() {
+            true => (self.digits.spot.follow(ui, scene, place, [size, width]), c3::OPEN_WIDTH * open),
+            false => (Point::new(place.x, y), slot),
+        };
+        Digits { text, place: LeadText { x: at.x, y: at.y, size }, width, slot }
     }
 
     fn frame(

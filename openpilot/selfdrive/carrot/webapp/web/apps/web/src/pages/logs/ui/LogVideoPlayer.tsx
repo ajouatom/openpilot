@@ -10,11 +10,11 @@ import { formatClock, formatLocalDateTime, formatScreenDuration, type LogClip } 
 import { setReplayHudVisible, webSettings } from '@/entities/web-settings';
 import { t } from '@/shared/i18n';
 import { createPlaybackVisibility } from '@/entities/logs/presentation';
-import { ReplayHud } from '@/widgets/drive-workspace';
+import { DriveHud } from '@/widgets/drive-workspace';
 import { createToast } from '@/shared/lib/toast';
 import { LogSendDialog, transferMessage } from './LogSendDialog';
 import { LoadingDelay } from '@/shared/ui/loading';
-import { PlaybackRateButton, createPlaybackRate, replayClock } from './ReplayPlayback';
+import { PlaybackRateButton, createPlaybackRate } from './ReplayPlayback';
 import { ReplayAnalysis } from './ReplayAnalysis';
 import './log-video-player.css';
 
@@ -319,8 +319,7 @@ function Recording(props: Omit<PlayerProps, 'onClose'> & {
           <Show when={!error()}>
             <Show when={hud()}>
               {(telemetry) => (
-                <ReplayHud telemetry={telemetry()} video={video}
-                  clock={replayClock(clip().startEpoch, currentSecond())} />
+                <DriveHud variant="replay" telemetry={telemetry()} />
               )}
             </Show>
             <button

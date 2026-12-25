@@ -21,6 +21,18 @@ test('only the device entry can import the protocol, only demos can import fixtu
   }
 });
 
+test('the drive screen adds its two modules and one font, for the owner page only', () => {
+  const files = ['../../vision/out/carrot_vision.wasm', '../../vision/out/carrot_replay.wasm',
+    '../../../ui/onroad_native/assets/fonts/PretendardVariable.ttf'];
+  for (const path of files) {
+    checkModule('device', path);
+    for (const mode of ['guest', 'handoff']) assert.throws(() => checkModule(mode, path), path);
+  }
+  for (const path of ['../../vision/out/other.wasm', '../../vision/crates/web/src/lib.rs', '../../../ui/onroad_native/assets/fonts/other.ttf']) {
+    assert.throws(() => checkModule('device', path), path);
+  }
+});
+
 test('handoff is independent of both web generations and their API clients', () => {
   const entry = 'apps/web/src/handoff/main.tsx';
   checkModule('handoff', entry);

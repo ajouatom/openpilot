@@ -6,7 +6,6 @@ pub use crate::assistant::AssistantRelay;
 use assistant::*;
 mod backup;
 mod bluetooth;
-mod camera;
 mod commands;
 use commands::*;
 mod dashcam;
@@ -28,7 +27,6 @@ pub use crate::power::Power;
 use diagnostics::*;
 #[cfg(unix)]
 pub use maintenance::{Maintenance, Running};
-mod drive;
 #[cfg(unix)]
 mod file_range;
 mod job_routes;
@@ -64,8 +62,6 @@ use upload::*;
 mod vision;
 #[cfg(target_os = "linux")]
 pub use crate::bluetooth::Bluetooth;
-pub use crate::camera::ReportTarget;
-use crate::camera::{Camera, VideoServer};
 pub use crate::dashcam::Dashcam;
 use crate::jobs::JobStore;
 #[cfg(unix)]
@@ -76,11 +72,7 @@ pub use access::Access;
 use access::Policy;
 use backup::*;
 use bluetooth::*;
-pub use camera::CAMERA_TEST;
-use camera::*;
 use dashcam::*;
-pub use drive::DriveRelay;
-use drive::*;
 use job_routes::*;
 use models::*;
 pub use navi::NaviHub;
@@ -133,14 +125,10 @@ async fn capabilities(
     Extension(root): Extension<PreferencesRoot>,
     Extension(source): Extension<SettingsSource>,
     Extension(jobs): Extension<JobStore>,
-    Extension(drive): Extension<Option<DriveRelay>>,
-    Extension(camera): Extension<Option<Camera>>,
     Extension(logs): Extension<LogSources>,
-    (Extension(navi), Extension(road), Extension(Cabin(cabin))): (
-        Extension<Option<NaviHub>>,
-        Extension<Option<RoadHub>>,
-        Extension<Cabin>,
-    ),
+    Extension(navi): Extension<Option<NaviHub>>,
+    Extension(road): Extension<Option<RoadHub>>,
+    Extension(Cabin(cabin)): Extension<Cabin>,
 ) -> Json<Capabilities> {
     Json(Capabilities {
         protocol_version: PROTOCOL_VERSION,
@@ -159,7 +147,6 @@ async fn capabilities(
                     source.uploads.as_ref().is_some_and(Uploads::can_send)
                 }
                 CANCEL_JOB | FINISHED_JOBS | JOB_NOTICE => jobs.writable(),
-                DRIVE_STREAM => drive.is_some(),
                 DASHCAM_ROUTES
                 | DASHCAM_SEGMENTS
                 | DASHCAM_SOURCES
@@ -180,8 +167,6 @@ async fn capabilities(
                     .recordings
                     .as_ref()
                     .is_some_and(|library| library.writable),
-                CAMERA_TEST | CAMERA_REPORT => camera.is_some(),
-                CAMERA_SEND => camera.as_ref().is_some_and(Camera::can_send),
                 NAVI_STATE | NAVI_MEDIA | NAVI_STATUS | NAVI_DIAGNOSTIC => navi.is_some(),
                 ROAD_VIDEO => road.is_some(),
                 DRIVER_CAMERA => cabin.is_some(),
@@ -311,8 +296,6 @@ macro_rules! routes {
                     route.layer(DefaultBodyLimit::max(64 * 1024))
                 } else if $path == NAVI_DIAGNOSTIC {
                     route.layer(DefaultBodyLimit::max(navi::DIAGNOSTIC_LIMIT))
-                } else if $path == DRIVE_STREAM {
-                    route.layer(DefaultBodyLimit::max(drive::MAX_SIGNAL))
                 } else if matches!($path, BACKUP_PREVIEW | BACKUP_RESTORE | INTRO_COMPLETE) {
                     // Allow escaping a 1 MiB backup inside the JSON request.
                     route.layer(DefaultBodyLimit::max(2 * 1024 * 1024))
@@ -337,7 +320,6 @@ routes!(
     post TERMINAL_RUN => run_terminal_command: Maintenance,
     get TERMINAL_STREAM => terminal_stream: Stream,
     get SUPPORT_STREAM => support_stream: Stream,
-    post DRIVE_STREAM => create_drive_stream: Maintenance,
     get ROAD_VIDEO => road_video: Stream,
     get DRIVER_CAMERA => driver_camera: Stream,
     post PAIRING => pair_device: Maintenance,
@@ -346,10 +328,6 @@ routes!(
     post OBD_REQUEST => request_obd_read: Maintenance,
     get BLUETOOTH => bluetooth_status: Read,
     post BLUETOOTH => change_bluetooth: Maintenance,
-    get CAMERA_TEST => read_camera_status: Read,
-    post CAMERA_TEST => control_camera_test: Maintenance,
-    post CAMERA_REPORT => create_camera_report: Maintenance,
-    post CAMERA_SEND => send_camera_report: Maintenance,
     get UPLOAD_TARGET => read_upload_target: Read,
     patch UPLOAD_TARGET => update_upload_target: Maintenance,
     post UPLOAD_TEST => test_upload_target: Maintenance,
@@ -524,15 +502,10 @@ pub struct HostSources {
     pub guide: Option<carrot_platform::TrainingGuide>,
     /// Only a host with an explicit diagnostic source can reach the local service.
     pub vision: Option<VisionRelay>,
-    /// SDP negotiation with the separately managed road-camera service. Only while
-    /// the owner asks for it instead of `road`.
-    pub drive: Option<DriveRelay>,
-    /// Road video that this process sends itself.
+    /// Carrot Vision.
     pub road: Option<RoadHub>,
     /// The driver camera while the car is off.
     pub cabin: Option<RoadHub>,
-    /// Optional host-owned Vision report destination.
-    pub reports: Option<ReportTarget>,
     pub dashcam: Option<Dashcam>,
     pub recordings: Option<carrot_platform::dashcam::recordings::Recordings>,
     pub delete_recordings: bool,
@@ -655,10 +628,8 @@ pub fn router_with_maintenance(
             telemetry,
             VideoSources {
                 vision: sources.vision,
-                drive: sources.drive,
                 road: sources.road,
                 cabin: sources.cabin,
-                reports: sources.reports,
                 logs: LogSources {
                     dashcam: sources.dashcam,
                     recordings: sources
@@ -679,10 +650,8 @@ pub fn router_with_maintenance(
 #[derive(Default)]
 struct VideoSources {
     vision: Option<VisionRelay>,
-    drive: Option<DriveRelay>,
     road: Option<RoadHub>,
     cabin: Option<RoadHub>,
-    reports: Option<ReportTarget>,
     logs: LogSources,
     navi: Option<NaviHub>,
 }
@@ -695,12 +664,6 @@ fn assemble(
     telemetry: crate::telemetry::Telemetry,
     video: VideoSources,
 ) -> Router {
-    let server = match (&video.road, &video.drive) {
-        (Some(road), _) => Some(VideoServer::Road(road.clone())),
-        (None, Some(relay)) => Some(VideoServer::Port(relay.port())),
-        (None, None) => None,
-    };
-    let camera = server.map(|server| Camera::new(telemetry.clone(), server, video.reports));
     api(access.clone())
         .merge(android::routes(&access))
         .merge(commands::legacy_routes(&access))
@@ -712,10 +675,8 @@ fn assemble(
         .merge(static_files::routes(&access))
         .layer(Extension(preferences))
         .layer(Extension(source))
-        .layer(Extension(video.drive))
         .layer(Extension(video.road))
         .layer(Extension(Cabin(video.cabin)))
-        .layer(Extension(camera))
         .layer(Extension(video.logs))
         .layer(Extension(video.navi))
         .layer(Extension(Streams::new(telemetry)))

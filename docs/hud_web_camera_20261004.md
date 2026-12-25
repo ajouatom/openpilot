@@ -1,5 +1,9 @@
 # External HUD and Carrot Web camera concurrency
 
+> Superseded on 2026-12-25: `carrot_webrtcd`, `carrot_vision_encoderd` and
+> `CarrotVisionActive` no longer exist. Carrot Web now starts its own
+> `carrot-vision` program. Concurrent use with an external HUD remains allowed.
+
 On 2026-10-04, the user requested removing the external-HUD exclusion from
 Carrot Web's live camera view.
 
