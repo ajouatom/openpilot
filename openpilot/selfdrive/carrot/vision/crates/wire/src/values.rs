@@ -5,11 +5,12 @@
 use arrayvec::{ArrayString, ArrayVec};
 use model::*;
 
-use crate::bytes::{Broken, Reader, put_signed, put_varint};
+use crate::bytes::{Broken, Reader, put_signed, put_small, put_varint};
 
 /// 값의 모양이 바뀌면 달라진다. 웹이 바뀐 뒤 열려 있던 옛 페이지가 새 값을 잘못 읽지 않게 한다.
 pub const SCHEMA: u32 = hash(&[
     include_str!("values.rs"),
+    include_str!("bytes.rs"),
     include_str!("../../../../../ui/onroad_native/crates/model/src/snapshot.rs"),
     include_str!("../../../../../ui/onroad_native/crates/model/src/drive.rs"),
     include_str!("../../../../../ui/onroad_native/crates/model/src/car.rs"),
@@ -325,40 +326,80 @@ impl Wire for RadarTarget {
     }
 }
 
-/// 이어지는 값들. 곧게 이어질 때 올 값과의 차이만 담아 매끄러운 선은 값마다 한두 바이트다.
-fn put_run(values: impl Iterator<Item = f32>, scale: f32, out: &mut Vec<u8>) {
-    let (mut last, mut step) = (0i32, 0i32);
-    for value in values {
-        // 32 비트를 넘지 않게 막는다. 도로 위의 값은 이만큼 크지 않다.
-        let now = (value * scale).round().clamp(-1e8, 1e8) as i32;
-        put_signed(out, now - last - step);
-        (step, last) = (now - last, now);
+/// 한 줄에 이어지는 값의 가장 많은 수
+const LONGEST: usize = 80;
+
+/// 값을 정수로 담는 눈금.
+#[derive(Clone, Copy)]
+struct Grain {
+    /// 1 을 이만큼으로 나눈다
+    fine: f32,
+    /// 이만큼 뒤의 값마다 눈금이 하나씩 굵어진다. 멀수록 화면에서 작기 때문이다. 0 이면 늘 같다
+    coarser: usize,
+}
+
+impl Grain {
+    fn at(self, i: usize) -> i32 {
+        1 + i.checked_div(self.coarser).unwrap_or(0) as i32
     }
+}
+
+/// 이어지는 값들. 곧게 이어질 때 올 값과의 차이만 담아 매끄러운 선은 값마다 몇 비트다.
+fn put_run(values: impl Iterator<Item = f32>, grain: Grain, out: &mut Vec<u8>) {
+    let (mut last, mut step) = (0i32, 0i32);
+    let turns: ArrayVec<i32, LONGEST> = values
+        .enumerate()
+        .map(|(i, value)| {
+            // 32 비트를 넘지 않게 막는다. 도로 위의 값은 이만큼 크지 않다.
+            let wanted = (value * grain.fine).round().clamp(-1e8, 1e8) as i32;
+            let unit = grain.at(i);
+            let turn = (f64::from(wanted - last - step) / f64::from(unit)).round() as i32;
+            // 받는 쪽이 알게 되는 값에서 이어 간다. 그래야 틀린 만큼이 쌓이지 않는다.
+            step += turn * unit;
+            last += step;
+            turn
+        })
+        .collect();
+    put_small(out, &turns);
 }
 
 fn take_run(
     len: usize,
-    scale: f32,
+    grain: Grain,
     from: &mut Reader<'_>,
     mut each: impl FnMut(usize, f32),
 ) -> Result<(), Broken> {
+    let mut turns = [0; LONGEST];
+    let turns = turns.get_mut(..len).ok_or(Broken)?;
+    from.small(turns)?;
     let (mut last, mut step) = (0i32, 0i32);
-    for i in 0..len {
-        step = step.wrapping_add(from.signed()?);
+    for (i, turn) in turns.iter().enumerate() {
+        step = step.wrapping_add(turn.wrapping_mul(grain.at(i)));
         last = last.wrapping_add(step);
-        each(i, last as f32 / scale);
+        each(i, last as f32 / grain.fine);
     }
     Ok(())
 }
 
-/// 앞쪽 거리는 1/200 m, 옆과 높이는 1/2000 m 로 담는다. 화면에서 0.3 px 안쪽이다.
-const AHEAD: f32 = 200.0;
-const ACROSS: f32 = 2000.0;
+/// 앞쪽 거리는 1/200 m, 옆과 높이는 1/2000 m 부터 담는다. 화면에서 0.3 px 안쪽이다.
+const AHEAD: Grain = Grain { fine: 200.0, coarser: 4 };
+const ACROSS: Grain = Grain { fine: 2000.0, coarser: 4 };
+/// 쏠림은 1/200 m/s² 로 담는다.
+const PULL: Grain = Grain { fine: 200.0, coarser: 0 };
+
+/// 모델이 차선과 도로 끝을 보는 앞쪽 거리(`ModelConstants.X_IDXS`). 늘 같으므로 적지 않는다.
+fn ahead(i: usize) -> f32 {
+    192.0 * (i as f32 / 32.0).powi(2)
+}
 
 impl Wire for Line {
     fn put(&self, out: &mut Vec<u8>) {
         out.push(self.len() as u8);
-        put_run(self.iter().map(|p| p.x), AHEAD, out);
+        let usual = self.iter().enumerate().all(|(i, p)| p.x == ahead(i));
+        usual.put(out);
+        if !usual {
+            put_run(self.iter().map(|p| p.x), AHEAD, out);
+        }
         put_run(self.iter().map(|p| p.y), ACROSS, out);
         put_run(self.iter().map(|p| p.z), ACROSS, out);
     }
@@ -370,7 +411,11 @@ impl Wire for Line {
             return Err(Broken);
         }
         line.extend(core::iter::repeat_n(Point3::default(), len));
-        take_run(len, AHEAD, from, |i, value| line[i].x = value)?;
+        if bool::take(from)? {
+            line.iter_mut().enumerate().for_each(|(i, p)| p.x = ahead(i));
+        } else {
+            take_run(len, AHEAD, from, |i, value| line[i].x = value)?;
+        }
         take_run(len, ACROSS, from, |i, value| line[i].y = value)?;
         take_run(len, ACROSS, from, |i, value| line[i].z = value)?;
         Ok(line)
@@ -380,7 +425,7 @@ impl Wire for Line {
 impl<const N: usize> Wire for ArrayVec<f32, N> {
     fn put(&self, out: &mut Vec<u8>) {
         out.push(self.len() as u8);
-        put_run(self.iter().copied(), ACROSS, out);
+        put_run(self.iter().copied(), PULL, out);
     }
 
     fn take(from: &mut Reader<'_>) -> Result<Self, Broken> {
@@ -389,7 +434,7 @@ impl<const N: usize> Wire for ArrayVec<f32, N> {
         if len > N {
             return Err(Broken);
         }
-        take_run(len, ACROSS, from, |_, value| values.push(value))?;
+        take_run(len, PULL, from, |_, value| values.push(value))?;
         Ok(values)
     }
 }
@@ -448,9 +493,12 @@ mod tests {
         assert_eq!(once.navigation, now.navigation);
         assert_eq!(once.shell, now.shell);
         for (a, b) in once.road.lanes[3].iter().zip(&now.road.lanes[3]) {
-            assert!((a.x - b.x).abs() < 3e-3 && (a.y - b.y).abs() < 3e-4 && (a.z - b.z).abs() < 3e-4);
+            // 화면에서 1 px 은 거리의 1/3000 쯤이다.
+            let near = 3e-4 + b.x * 1e-4;
+            assert_eq!(a.x, b.x);
+            assert!((a.y - b.y).abs() < near && (a.z - b.z).abs() < near, "{a:?} {b:?}");
         }
-        assert!(len < 2000, "{len}");
+        assert!(len < 1100, "{len}");
     }
 
     #[test]

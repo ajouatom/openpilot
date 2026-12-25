@@ -1,3 +1,5 @@
+import { createPace } from './pace.ts';
+
 /** Safari offers only the managed kind. */
 export function sourceFor(mime: string) {
   const { ManagedMediaSource } = globalThis as typeof globalThis & { ManagedMediaSource?: typeof MediaSource };
@@ -15,7 +17,7 @@ type Options = {
   behind: number;
   /** Seconds behind the newest picture that call for a jump. */
   limit: number;
-  /** Play slightly faster or slower to stay close to the newest picture. */
+  /** Play slightly faster or slower to stay as close to the newest picture as this connection and decoder allow. */
   follow?: boolean;
   /** Ends the source. The reason is known when the browser refused to play. */
   failed(reason?: unknown): void;
@@ -38,6 +40,7 @@ export function openLiveSource(video: HTMLVideoElement, mime: string, options: O
   const queue: Uint8Array<ArrayBuffer>[] = [];
   let queuedBytes = 0;
   let buffer: SourceBuffer | undefined;
+  const pace = options.follow ? createPace(performance.now()) : undefined;
 
   function stop() {
     if (signal.aborted) return;
@@ -60,9 +63,7 @@ export function openLiveSource(video: HTMLVideoElement, mime: string, options: O
     // A reconnect may start at a nonzero timestamp or leave a gap.
     if (!video.seeking && (video.currentTime < start || lag > options.limit)) {
       video.currentTime = Math.max(start, end - options.behind);
-    } else if (options.follow) {
-      const rate = lag > 0.2 ? 1.08 : lag < 0.06 ? 0.94 : 1;
-      if (video.playbackRate !== rate) video.playbackRate = rate;
+      pace?.jumped(performance.now());
     }
   }
 
@@ -81,6 +82,10 @@ export function openLiveSource(video: HTMLVideoElement, mime: string, options: O
       }
       const next = queue.shift();
       if (next) {
+        if (pace && ranges.length && !video.seeking) {
+          const rate = pace.rate(ranges.end(ranges.length - 1) - video.currentTime, performance.now());
+          if (video.playbackRate !== rate) video.playbackRate = rate;
+        }
         queuedBytes -= next.byteLength;
         buffer.appendBuffer(next);
       }
@@ -102,6 +107,7 @@ export function openLiveSource(video: HTMLVideoElement, mime: string, options: O
   source.addEventListener('sourceclose', () => fail(), { signal });
   video.addEventListener('error', () => fail(), { signal });
   video.addEventListener('seeked', pump, { signal });
+  video.addEventListener('waiting', () => { if (!video.seeking) pace?.stalled(performance.now()); }, { signal });
   // Moving the element to another pane or a system interruption pauses it.
   video.addEventListener('pause', () => {
     if (!document.hidden) void video.play().catch(() => { /* The next frame reports the stall. */ });
