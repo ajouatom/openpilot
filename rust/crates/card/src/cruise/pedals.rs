@@ -107,12 +107,6 @@ impl CruiseCarrot {
             self.s._paddle_decel_active = false;
             self.s._paddle_resume_kph = 0.;
             self.s._gas_pressed_count = (self.s._gas_pressed_count + 1).max(1);
-            self.s._gas_pressed_count_last = self.s._gas_pressed_count;
-            self.s._gas_pressed_value = if self.s._gas_pressed_count > 1 {
-                f64::from(cs.get_gas()).max(self.s._gas_pressed_value)
-            } else {
-                f64::from(cs.get_gas())
-            };
             self.s._gas_tok = false;
             self.s._soft_hold_active = 0;
             if cancel {
@@ -143,7 +137,6 @@ impl CruiseCarrot {
                 && !self.s.speedcam_gas_tok_consumed;
             self.s._gas_pressed_count = (self.s._gas_pressed_count - 1).min(-1);
             if self.s._gas_pressed_count < -1 {
-                self.s._gas_pressed_count_last = 0;
                 self.s._gas_tok = false;
             }
         }
@@ -245,8 +238,6 @@ impl CruiseCarrot {
             } else if self.params.get_bool("ActivateCruiseAfterBrake")? {
                 self.put("ActivateCruiseAfterBrake", "0".to_owned());
                 self.control(1, CancelTimer::Bypass, "Cruise on (brake)", false, false);
-            } else if self.s.v_cruise_kph.value < ego.value {
-                self.s.v_cruise_kph = ego;
             }
         }
         if !self.s.disengage_on_accelerator
@@ -554,7 +545,6 @@ impl CruiseCarrot {
             self.add_log(&format!("AutoSpeed change {speed} -> {limit:.1}"));
             speed = speed.min(Number::float(limit));
         }
-        self.s.road_limit_kph = limit;
         self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
         speed
     }

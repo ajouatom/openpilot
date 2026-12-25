@@ -199,7 +199,6 @@ impl CruiseCarrot {
         // HDA road class comes from the state being built.
         self.s.paddle_highway =
             paddle::motorway(sm, now, cs.get_can_valid() && cs.get_navi_motorway())?;
-        self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
         self.s._cancel_timer = (self.s._cancel_timer - 1).max(0);
         self.s.v_ego_kph_set = (f64::from(cs.get_v_ego_cluster()) * 3.6 + 0.5).trunc();
@@ -458,7 +457,6 @@ impl CruiseCarrot {
             };
             let lp = lp?;
             self.s.x_state = lp.get_x_state();
-            self.s.traffic_state = lp.get_traffic_state();
             self.s.a_target = f64::from(lp.get_a_target());
         }
         if sm.topic("radarState")?.alive {

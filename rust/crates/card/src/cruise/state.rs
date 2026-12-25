@@ -10,7 +10,6 @@ pub(super) struct CruiseState {
     pub stock_adopt_kph: f64,
     pub v_cruise_kph: Number,
     pub v_cruise_cluster_kph: Number,
-    pub v_cruise_kph_last: Number,
     pub _cruise_speed_initialized: bool,
     pub enabled_last: bool,
     pub long_pressed: bool,
@@ -29,8 +28,6 @@ pub(super) struct CruiseState {
     pub _lfa_button_mode: i32,
     pub disengage_on_accelerator: bool,
     pub _gas_pressed_count: i64,
-    pub _gas_pressed_count_last: i64,
-    pub _gas_pressed_value: f64,
     pub _gas_tok_timer: i64,
     pub _gas_tok: bool,
     #[serde(skip)]
@@ -67,8 +64,6 @@ pub(super) struct CruiseState {
     pub parallax: super::parallax_auto::CarrotMode,
     #[serde(rename = "xState")]
     pub x_state: i32,
-    #[serde(rename = "trafficState")]
-    pub traffic_state: i32,
     #[serde(rename = "aTarget")]
     pub a_target: f64,
     #[serde(rename = "nRoadLimitSpeed")]
@@ -77,7 +72,6 @@ pub(super) struct CruiseState {
     pub stock_limits: super::road_limit::RoadLimits,
     #[serde(rename = "desiredSpeed")]
     pub desired_speed: f64,
-    pub road_limit_kph: f64,
     #[serde(rename = "nRoadLimitSpeed_last")]
     pub n_road_limit_speed_last: f64,
     /// joongyu01/carrot-wip-dev `_road_limit_live`: the navigation app or
@@ -126,8 +120,6 @@ pub(super) struct CruiseState {
     pub auto_cruise_control: f64,
     #[serde(rename = "autoCruiseControl_cancel_timer")]
     pub auto_cruise_control_cancel_timer: i64,
-    #[serde(rename = "AutoSpeedUptoRoadSpeedLimit")]
-    pub unused_auto_speed_upto_road_speed_limit: f64,
     #[serde(rename = "autoGasCancelSpeed")]
     pub auto_gas_cancel_speed: f64,
     #[serde(rename = "useLaneLineSpeed")]
@@ -168,7 +160,6 @@ impl CruiseState {
             stock_adopt_kph: 0.,
             v_cruise_kph: Number::int(20.),
             v_cruise_cluster_kph: Number::int(20.),
-            v_cruise_kph_last: Number::int(20.),
             _cruise_speed_initialized: false,
             enabled_last: false,
             long_pressed: false,
@@ -187,8 +178,6 @@ impl CruiseState {
             _lfa_button_mode: 0,
             disengage_on_accelerator: disengage,
             _gas_pressed_count: 0,
-            _gas_pressed_count_last: 0,
-            _gas_pressed_value: 0.,
             _gas_tok_timer: 40,
             _gas_tok: false,
             standstill_tap_pending: false,
@@ -216,12 +205,10 @@ impl CruiseState {
             carrot_cruise_active: false,
             parallax: Default::default(),
             x_state: 0,
-            traffic_state: 0,
             a_target: 0.,
             n_road_limit_speed: 30.,
             stock_limits: Default::default(),
             desired_speed: 250.,
-            road_limit_kph: 30.,
             n_road_limit_speed_last: 30.,
             road_limit_live: false,
             auto_road_speed_on_engage: false,
@@ -245,7 +232,6 @@ impl CruiseState {
             log: String::new(),
             auto_cruise_control: 0.,
             auto_cruise_control_cancel_timer: 0,
-            unused_auto_speed_upto_road_speed_limit: 0.,
             auto_gas_cancel_speed: 30.,
             use_lane_line_speed: f64::from(lane_speed),
             use_lane_line_speed_apply: f64::from(lane_speed),
