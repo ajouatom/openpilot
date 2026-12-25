@@ -8,6 +8,7 @@
 
 mod encoder;
 mod link;
+mod live;
 mod mp4;
 mod run;
 #[cfg(test)]
@@ -16,5 +17,6 @@ mod wire;
 
 pub use encoder::{Encoder, Event};
 pub use link::Link;
+pub use live::{LiveEncoder, LivePlan, Picture, SLOTS, open_live};
 pub use run::{Plan, record, run};
 pub use wire::Layout;

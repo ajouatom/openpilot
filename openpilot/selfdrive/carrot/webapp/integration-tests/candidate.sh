@@ -4,7 +4,7 @@ set -euo pipefail
 [[ $# == 1 && $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && ! -e /TICI ]]
 package=$(realpath "$1")
 cd "$(dirname "$0")/.."
-[[ -x "$package/carrot-web" && -x "$package/carrot-collector" && -x out/native/publisher ]]
+[[ -x "$package/carrot-web" && -x "$package/carrot-collector" && -x "$package/carrot-vision" && -x out/native/publisher ]]
 
 umask 077
 work=$(mktemp -d /tmp/cw-test-XXXXXXXX)

@@ -3,20 +3,15 @@
 //!
 //! --reattach      keep running while publishers are absent and rejoin them
 //! --navi          serve navigation frames on demand instead of the telemetry
-//! --road          serve road pictures on demand instead of the telemetry
-//! --cabin         the same for the driver camera, with the ignition
 //! --device-queue  read the vehicle's own queues, see trial/live.rs
 //! --manager-state add the manager heartbeat to the telemetry
-//!
-//! --encoder PROGRAM ARGS becomes that program, which then stops with the web
 use cereal_bridge::{
     Capture, MAX_CAPTURE_BYTES, ManagerCapture, ManagerSubscription, ReadError, Service,
     Subscription, Value,
 };
 use std::{
     io::{self, Read},
-    os::unix::{net::UnixDatagram, process::CommandExt},
-    process::Command,
+    os::unix::net::UnixDatagram,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -178,7 +173,6 @@ impl Latest {
                     Value::UiDebug { .. }
                         | Value::SelfdriveState { .. }
                         | Value::CarrotMan { .. }
-                        | Value::Plan { .. }
                         | Value::Accelerometer { .. }
                 ) {
                     self.last_sent = Some((Instant::now(), sample.valid, sample.value.clone()));
@@ -311,8 +305,6 @@ impl Source {
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     navi: bool,
-    road: bool,
-    cabin: bool,
     manager: bool,
     reattach: bool,
     device_queue: bool,
@@ -324,8 +316,6 @@ impl Options {
         for arg in args {
             let flag = match arg.as_str() {
                 "--navi" => &mut options.navi,
-                "--road" => &mut options.road,
-                "--cabin" => &mut options.cabin,
                 "--manager-state" => &mut options.manager,
                 "--reattach" => &mut options.reattach,
                 "--device-queue" => &mut options.device_queue,
@@ -333,55 +323,24 @@ impl Options {
             };
             *flag = true;
         }
-        let purposes = [options.navi, options.road, options.cabin, options.manager];
-        let demand = options.navi || options.road || options.cabin;
-        if purposes.into_iter().filter(|&set| set).count() > 1 {
+        if options.navi && options.manager {
             return Err(io::Error::other("one collector serves one purpose"));
         }
-        if options.device_queue && !demand && !options.reattach {
+        if options.device_queue && !options.navi && !options.reattach {
             return Err(io::Error::other("a device reader must reattach"));
         }
         Ok(options)
     }
 }
 
-/// Returns only when the program could not be started.
-/// A second publisher would end the first one. Manager still runs its own encoder
-/// between an update and the reboot, and its pictures serve as well.
-fn runs_already(command: &[String]) -> bool {
-    let line = command.join("\0") + "\0";
-    std::fs::read_dir("/proc").is_ok_and(|entries| {
-        entries
-            .flatten()
-            .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
-            .any(|other| other == line.as_bytes())
-    })
-}
-
-fn become_encoder(command: &[String]) -> io::Result<()> {
-    let (program, args) = command.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    if runs_already(command) {
-        return Err(io::Error::other("another encoder is running"));
-    }
-    cereal_bridge::end_with_parent()?;
-    Err(Command::new(program).args(args).exec())
-}
-
 fn main() -> io::Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if let Some(("--encoder", command)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
-        return become_encoder(command);
-    }
-    let options = Options::parse(args.into_iter())?;
+    let options = Options::parse(std::env::args().skip(1))?;
     cereal_bridge::prepare_collector()?;
     if options.device_queue {
         cereal_bridge::select_device_queue()?;
     }
     if options.navi {
         return cereal_bridge::run_navi_collector();
-    }
-    if options.road || options.cabin {
-        return cereal_bridge::run_road_collector(options.cabin);
     }
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
@@ -394,17 +353,13 @@ fn main() -> io::Result<()> {
     });
     let mut sources = [
         Service::CarState,
-        Service::ControlsState,
         Service::DeviceState,
         Service::RoadCameraState,
         Service::LiveCalibration,
         Service::UiDebug,
         Service::SelfdriveState,
         Service::CarrotMan,
-        Service::ModelV2,
         Service::RadarState,
-        Service::CarControl,
-        Service::LongitudinalPlan,
         Service::Accelerometer,
     ]
     .map(|service| Source {
@@ -470,33 +425,14 @@ fn only_explicit_and_compatible_modes_start() {
     assert!(parse(&["--manager-state"]).unwrap().manager);
     let web = parse(&["--reattach", "--manager-state", "--device-queue"]).unwrap();
     assert!(web.manager && web.reattach && web.device_queue);
-    let road = parse(&["--road", "--device-queue"]).unwrap();
-    assert!(road.road && road.device_queue && !road.navi);
-    assert!(parse(&["--cabin", "--device-queue"]).unwrap().cabin);
     for refused in [
         &["--device-queue"][..],
-        &["--cabin", "--road"],
         &["--manager-state", "--navi"],
-        &["--navi", "--road"],
+        &["--road"],
         &["--device"],
     ] {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
-}
-
-#[test]
-fn an_encoder_never_joins_a_running_one() {
-    let command = ["/bin/sleep", "60.0625"].map(String::from);
-    assert!(!runs_already(&command));
-    let mut other = Command::new(&command[0]).arg(&command[1]).spawn().unwrap();
-    // The new process carries its own name shortly after the spawn.
-    let found = (0..100).any(|_| {
-        thread::sleep(Duration::from_millis(10));
-        runs_already(&command)
-    });
-    other.kill().unwrap();
-    other.wait().unwrap();
-    assert!(found && !runs_already(&command));
 }
 
 #[test]
@@ -517,15 +453,12 @@ fn main_prompt_requires_a_continuous_hold_and_disengagement() {
             a_ego: None,
             steering_angle_deg: None,
             gear_shifter: None,
-            cruise_speed_mps: None,
-            cluster: None,
             main_cruise: edges,
         }));
         let mut state = capture(Value::SelfdriveState {
             alert: 0,
             enabled,
             prompt_sequence: 0,
-            gap: None,
         });
         prompt.observe(&mut state);
         let Value::SelfdriveState {

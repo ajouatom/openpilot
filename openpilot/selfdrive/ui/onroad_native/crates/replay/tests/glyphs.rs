@@ -9,6 +9,7 @@ use model::{
     ImpactNotice, Lead, Line, Point3, Sides, Signal, SpeedLimits, SpeedOverride, SpeedOverrideKind,
     TirePressure, TurnGuide, UiSnapshot,
 };
+use raster::{Assets, Stage};
 use replay::studio::Library;
 use scene::{Point, Scene};
 
@@ -69,46 +70,64 @@ enum Extra {
 
 #[test]
 fn every_letter_of_a_crowded_screen_has_a_place() {
-    let library = Library::open(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"))).unwrap();
     for (device, locale) in
         [(Device::C3, "ko"), (Device::C3, "zh-CHS"), (Device::C4, "ko"), (Device::C4, "zh-CHS")]
     {
-        let mut stage = library.stage(device).unwrap();
-        let mut plain = 0;
-        for extra in [Extra::Nothing, Extra::Sidebar, Extra::FullAlert, Extra::Impact] {
-            let mut screen = Screen::new(device, locale);
-            let (mut scene, mut now) = (Scene::default(), crowded());
-            match extra {
-                Extra::Nothing => {}
-                // C4 에는 사이드바가 없다.
-                Extra::Sidebar if device == Device::C4 => continue,
-                Extra::Sidebar => {
-                    let road = Point::new(1080.0, 700.0);
-                    screen.touch(&now, Press::Down, road);
-                    screen.touch(&now, Press::Up, road);
-                }
-                Extra::FullAlert => now.drive.alert.as_mut().unwrap().size = AlertSize::Full,
-                Extra::Impact => now.shell.impact = Some(ImpactNotice::default()),
+        fits(device, locale, 1.0);
+    }
+}
+
+/// 브라우저는 창 크기에 맞춰 키우거나 줄여 그린다. 그때도 빠지는 글자가 없어야 한다.
+#[test]
+fn every_letter_has_a_place_at_other_sizes() {
+    let widths = [(Device::C3, [650.0, 1688.0, 3024.0]), (Device::C4, [390.0, 1170.0, 1608.0])];
+    for (device, widths) in widths {
+        for width in widths {
+            fits(device, "ko", width / components::size(device).0);
+        }
+    }
+}
+
+fn fits(device: Device, locale: &str, k: f32) {
+    let assets = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+    let library = Library::open(assets).unwrap();
+    let images = Assets::load(&assets.join("images")).unwrap();
+    let mut stage = Stage::enlarged(images, components::size(device).0, k);
+    let mut plain = 0;
+    for extra in [Extra::Nothing, Extra::Sidebar, Extra::FullAlert, Extra::Impact] {
+        let mut screen = Screen::new(device, locale);
+        let (mut scene, mut now) = (Scene::default(), crowded());
+        scene.enlarge(k);
+        match extra {
+            Extra::Nothing => {}
+            // C4 에는 사이드바가 없다.
+            Extra::Sidebar if device == Device::C4 => continue,
+            Extra::Sidebar => {
+                let road = Point::new(1080.0, 700.0);
+                screen.touch(&now, Press::Down, road);
+                screen.touch(&now, Press::Up, road);
             }
-            let mut most = 0;
-            for kph in 0..200 {
-                now.car.speed_kph = kph as f32;
-                now.car.set_speed_kph = Some((200 - kph) as f32);
-                now.road.lead.as_mut().unwrap().distance = 10.0 + kph as f32 * 0.7;
-                let time = f64::from(kph) * 0.05;
-                let frame = Frame { snapshot: &now, time, video: None, layers: Layers::default() };
-                screen.compose(frame, library.fonts(), &mut scene);
-                stage.prepare(&scene, library.fonts());
-                assert_eq!(stage.missing(), 0, "{device:?} {locale} {extra:?} {kph} km/h");
-                most = most.max(scene.glyphs.len() + scene.items.len());
+            Extra::FullAlert => now.drive.alert.as_mut().unwrap().size = AlertSize::Full,
+            Extra::Impact => now.shell.impact = Some(ImpactNotice::default()),
+        }
+        let mut most = 0;
+        for kph in 0..200 {
+            now.car.speed_kph = kph as f32;
+            now.car.set_speed_kph = Some((200 - kph) as f32);
+            now.road.lead.as_mut().unwrap().distance = 10.0 + kph as f32 * 0.7;
+            let time = f64::from(kph) * 0.05;
+            let frame = Frame { snapshot: &now, time, video: None, layers: Layers::default() };
+            screen.compose(frame, library.fonts(), &mut scene);
+            stage.prepare(&scene, library.fonts());
+            assert_eq!(stage.missing(), 0, "{device:?} {locale} {k} {extra:?} {kph} km/h");
+            most = most.max(scene.glyphs.len() + scene.items.len());
+        }
+        match extra {
+            Extra::Nothing => {
+                assert!(most > 60, "화면이 붐비지 않는다: {device:?} {locale} {most}");
+                plain = most;
             }
-            match extra {
-                Extra::Nothing => {
-                    assert!(most > 60, "화면이 붐비지 않는다: {device:?} {locale} {most}");
-                    plain = most;
-                }
-                _ => assert_ne!(most, plain, "{device:?} {locale} {extra:?}: 화면이 바뀌지 않았다"),
-            }
+            _ => assert_ne!(most, plain, "{device:?} {locale} {extra:?}: 화면이 바뀌지 않았다"),
         }
     }
 }

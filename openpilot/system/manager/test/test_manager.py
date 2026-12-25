@@ -6,7 +6,6 @@ import time
 from openpilot.cereal import car
 from openpilot.common.params import Params
 import openpilot.system.manager.manager as manager
-import openpilot.system.manager.process_config as process_config
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes, procs
 from openpilot.system.hardware import HARDWARE
@@ -101,62 +100,12 @@ class TestManager:
     params.put("ClusterHud", "1")
     assert process.should_run(False, params, CP)
 
-  def test_carrot_web_sends_the_road_video_itself(self):
+  def test_cluster_hud_runs_only_in_its_mode(self):
     CP = car.CarParams.new_message()
-    CP.notCar = False
     params = Params()
-    params.put_bool("CarrotVisionEnabled", True)
-    for name in ("carrot_vision_encoderd", "carrot_webrtcd"):
-      assert not managed_processes[name].should_run(True, params, CP)
-
-  def test_carrot_vision_transport_is_a_file_of_the_owner(self, monkeypatch, tmp_path):
-    transport = tmp_path / "vision-transport"
-    monkeypatch.setattr(process_config, "CARROT_VISION_TRANSPORT", str(transport))
-    assert not process_config.carrot_vision_uses_webrtc()
-    for text, expected in (("webrtc\n", True), ("", False), ("other", False)):
-      transport.write_text(text)
-      assert process_config.carrot_vision_uses_webrtc() == expected
-
-  def test_cluster_hud_allows_carrot_vision_processes(self, monkeypatch):
-    monkeypatch.setattr(process_config, "CARROT_VISION_WEBRTC", True)
-    CP = car.CarParams.new_message()
-    CP.notCar = False
-    params = Params()
-    params.put_bool("CarrotVisionEnabled", True)
-    params.put_bool("CarrotVisionActive", False)
-
-    params.put("ClusterHud", "0")
-    assert not managed_processes["carrot_vision_encoderd"].should_run(False, params, CP)
-    assert managed_processes["carrot_webrtcd"].should_run(True, params, CP)
-    assert managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
-    params.put_bool("CarrotVisionActive", True)
-    assert managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
-
-    params.put("ClusterHud", "1")
-    assert managed_processes["carrot_cluster"].should_run(True, params, CP)
-    assert managed_processes["carrot_webrtcd"].should_run(True, params, CP)
-    assert managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
-    assert not managed_processes["carrot_vision_encoderd"].should_run(False, params, CP)
-
-    params.put_bool("CarrotVisionActive", False)
-    assert managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
-    params.put_bool("CarrotVisionEnabled", False)
-    assert managed_processes["carrot_cluster"].should_run(True, params, CP)
-    assert not managed_processes["carrot_webrtcd"].should_run(True, params, CP)
-    assert not managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
-
-  def test_removed_cluster_hud_mode_is_inactive(self, monkeypatch):
-    monkeypatch.setattr(process_config, "CARROT_VISION_WEBRTC", True)
-    CP = car.CarParams.new_message()
-    CP.notCar = False
-    params = Params()
-    params.put_bool("CarrotVisionEnabled", True)
-    params.put_bool("CarrotVisionActive", True)
-    params.put("ClusterHud", "2")
-
-    assert not managed_processes["carrot_cluster"].should_run(True, params, CP)
-    assert managed_processes["carrot_webrtcd"].should_run(True, params, CP)
-    assert managed_processes["carrot_vision_encoderd"].should_run(True, params, CP)
+    for mode, expected in ((0, False), (1, True), (2, False)):
+      params.put("ClusterHud", mode)
+      assert managed_processes["carrot_cluster"].should_run(True, params, CP) == expected
 
   def test_blacklisted_procs(self):
     # TODO: ensure there are blacklisted procs until we have a dedicated test

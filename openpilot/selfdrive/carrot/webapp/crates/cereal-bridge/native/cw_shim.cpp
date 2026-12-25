@@ -3,9 +3,6 @@
 
 #include <memory>
 #include <signal.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
 
 #include "cereal/gen/cpp/log.capnp.h"
 #include "cereal/services.h"
@@ -18,14 +15,6 @@ int cw_prepare_collector(void) {
   action.sa_handler = SIG_IGN;
   sigemptyset(&action.sa_mask);
   return sigaction(SIGUSR2, &action, nullptr);
-}
-
-int cw_end_with_parent(void) {
-#ifdef __linux__
-  return prctl(PR_SET_PDEATHSIG, SIGTERM);
-#else
-  return -1;
-#endif
 }
 
 int cw_select_device_queue(void) {
@@ -54,14 +43,10 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
   if (!irregular && found->second.frequency <= 0) return nullptr;
   auto sub = std::make_unique<cw_subscription>();
   if (existing) {
-    if (!irregular && service != "selfdriveState" &&
-        service != "carState" && service != "controlsState" && service != "deviceState" &&
-        service != "modelV2" && service != "radarState" && service != "carControl" &&
-        service != "longitudinalPlan" && service != "roadCameraState" && service != "liveCalibration" && service != "managerState" &&
-        service != "accelerometer" &&
-        service != "carrotNavi" && service != "carrotNaviMedia" &&
-        service != "livestreamRoadEncodeData" && service != "qRoadEncodeData" &&
-        service != "livestreamDriverEncodeData" && service != "pandaStates") return nullptr;
+    if (!irregular && service != "selfdriveState" && service != "carState" && service != "deviceState" &&
+        service != "radarState" && service != "roadCameraState" && service != "liveCalibration" &&
+        service != "accelerometer" && service != "managerState" &&
+        service != "carrotNavi" && service != "carrotNaviMedia") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
     if (!sub->attached->attach(name, found->second.queue_size)) return nullptr;
   } else {

@@ -1,0 +1,11 @@
+[package]
+name = "webgl"
+description = "브라우저의 WebGL2 를 glow 처럼 부른다. raster 가 쓰는 만큼만 있다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

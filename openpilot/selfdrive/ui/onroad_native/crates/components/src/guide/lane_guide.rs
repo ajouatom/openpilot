@@ -48,7 +48,7 @@ impl LaneGuide {
         let Some(((lanes, dock), shown)) = self.shown.follow(ui, now) else { return };
         let lay = Lay {
             middle: (ui.width() / 2.0 + shift).round(),
-            top: ui.height() - T.height,
+            top: ui.foot() - T.height,
             depth: T.depth,
             height: T.flat,
             far: T.far,

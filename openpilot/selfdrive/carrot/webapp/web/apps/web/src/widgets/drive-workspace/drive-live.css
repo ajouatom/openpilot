@@ -214,8 +214,4 @@
   @container drive-lobby (max-width: 19rem) and (max-height: 12rem) {
     .drive-empty-state__row { column-gap: var(--cw-space-1); }
   }
-
-  @container chud (max-height: 9rem) {
-    .drive-stage .chud .chud-zone--bl { transform: scale(.68); transform-origin: bottom left; }
-  }
 }

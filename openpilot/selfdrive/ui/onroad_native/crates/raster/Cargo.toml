@@ -9,10 +9,16 @@ publish.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
-glow.workspace = true
 png.workspace = true
 scene.workspace = true
 swash.workspace = true
+
+# webgl 은 glow 와 같은 이름으로 쓴다. lib.rs 를 본다.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glow.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+webgl.workspace = true
 
 [dev-dependencies]
 platform.workspace = true

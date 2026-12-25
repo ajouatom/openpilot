@@ -106,24 +106,6 @@ def cluster_hud_active(params: Params) -> bool:
   except Exception:
     return False
 
-CARROT_VISION_TRANSPORT = "/data/carrot/vision-transport"
-
-def carrot_vision_uses_webrtc() -> bool:
-  try:
-    with open(CARROT_VISION_TRANSPORT) as f:
-      return f.read(16).strip() == "webrtc"
-  except OSError:
-    return False
-
-# Carrot Web sends the road video itself and runs its own encoder. These two
-# processes return only on request, then reboot: echo webrtc > /data/carrot/vision-transport
-CARROT_VISION_WEBRTC = carrot_vision_uses_webrtc()
-
-def enable_webrtc(started, params, CP: car.CarParams) -> bool:
-  # Cluster HUD and Carrot Vision can consume the road camera concurrently.
-  # The web encoder remains idle until a Carrot Vision session requests it.
-  return CARROT_VISION_WEBRTC and params.get_bool("CarrotVisionEnabled")
-
 def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HardwareC3xLite")
 
@@ -137,12 +119,7 @@ procs = [
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
-  # Preserve generic multi-camera WebRTC for notCar users. Carrot Vision on a
-  # real device is road-only and independently enabled by CarrotVisionEnabled.
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], notcar),
-  # Prewarm the hardware encoder with the rest of the onroad stack. The
-  # encoder process stays idle until CarrotVisionActive is set by a session.
-  NativeProcess("carrot_vision_encoderd", "openpilot/system/loggerd", ["./encoderd", "--carrot-vision-road"], and_(iscar, enable_webrtc)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
   NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], driverview, enabled=not WEBCAM),
@@ -196,7 +173,6 @@ procs = [
   # debug procs
   NativeProcess("bridge", "openpilot/cereal/messaging", ["./bridge"], notcar),
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", notcar),
-  PythonProcess("carrot_webrtcd", "openpilot.system.webrtc.carrot_webrtcd", and_(iscar, enable_webrtc)),
   PythonProcess("webjoystick", "openpilot.tools.bodyteleop.web", notcar, enabled=BODYTELEOP_AVAILABLE),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(joystick, iscar)),
 

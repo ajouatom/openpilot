@@ -102,3 +102,26 @@ fn damaged_or_changed_stream_waits_for_clean_idr_and_restarts_clock() {
     assert!(mux.push(DELTA, 5, false).unwrap().is_none());
     assert!(mux.push(IDR, 6, true).unwrap().unwrap().init.is_some());
 }
+
+#[test]
+fn the_camera_is_described_as_full_range_and_the_map_is_left_alone() {
+    let plain = Config::parse(CONFIG, 64, 48).unwrap();
+    let camera = Config::camera(CONFIG, 64, 48).unwrap();
+    assert_eq!(plain.mime, camera.mime);
+    assert!(!initialization(&plain).windows(4).any(|at| at == b"colr"));
+    let init = initialization(&camera);
+    let at = init.windows(8).position(|at| at == b"colrnclx").unwrap();
+    assert_eq!(&init[at + 8..at + 15], [0, 1, 0, 13, 0, 6, 0x80]);
+    let unit = |record: &[u8]| record[8..8 + usize::from(record[7])].to_vec();
+    let described = unit(&camera.record);
+    assert_ne!(described, unit(&plain.record));
+    // Describing it again changes nothing more.
+    assert_eq!(colour::describe(&described).unwrap(), described);
+    assert!(colour::describe(&described[..6]).is_none());
+    // The picture parameters behind it are untouched.
+    assert!(
+        camera
+            .record
+            .ends_with(&plain.record[plain.record.len() - 5..])
+    );
+}

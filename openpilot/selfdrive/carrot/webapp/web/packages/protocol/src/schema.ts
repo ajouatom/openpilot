@@ -324,54 +324,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/drive/diagnostics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["read_camera_status"];
-        put?: never;
-        post: operations["control_camera_test"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/drive/diagnostics/report": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["create_camera_report"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/drive/diagnostics/send": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["send_camera_report"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/drive/recording": {
         parameters: {
             query?: never;
@@ -420,22 +372,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/drive/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["create_drive_stream"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/drive/video": {
         parameters: {
             query?: never;
@@ -446,10 +382,13 @@ export interface paths {
         /**
          * Text messages are RoadVideoEvent. The browser answers every message with an
          *     empty one, which is how a slow or lost browser is noticed.
-         * @description Binary messages start with their kind: 1 is a new format, followed by the length
-         *     of its media type, the type and the MP4 initialization. 2 is a key picture and 3
-         *     a dependent one, followed by the camera frame ID in network order and one MP4
-         *     fragment. The video time is that frame ID divided by 20.
+         * @description Binary messages start with their kind. Numbers are little endian.
+         *     1: a new format, as the length of its media type, the type and the MP4 initialization.
+         *     2: a scene, as `[u32 number][u8 facts][u32 length][values][MP4 fragment]`.
+         *     3: values alone, as `[u32 number][u8 facts][values]`, without a camera or while the
+         *     link is too slow for every picture.
+         *     Fact 1 is a key picture and fact 2 the wide camera. Numbers only rise until the
+         *     camera starts again, and the video time is the number divided by 20.
          */
         get: operations["road_video"];
         put?: never;
@@ -2357,57 +2296,6 @@ export interface components {
             /** Format: float */
             yaw?: number | null;
         };
-        /** @enum {string} */
-        CameraControl: "start" | "stop";
-        CameraEvent: {
-            camera: components["schemas"]["CameraSignal"];
-            /** Format: int32 */
-            elapsed_s: number;
-            phase: components["schemas"]["CameraPhase"];
-            signaling: boolean;
-        };
-        CameraMetrics: {
-            /** Format: int32 */
-            dropped: number;
-            /** Format: int32 */
-            frames: number;
-            /** Format: int32 */
-            height: number;
-            /** Format: int32 */
-            width: number;
-        };
-        /** @enum {string} */
-        CameraPhase: "idle" | "running" | "stopped" | "expired";
-        CameraReceipt: {
-            sent: boolean;
-        };
-        CameraReport: {
-            id: string;
-            report: components["schemas"]["CameraSnapshot"];
-        };
-        CameraRequest: {
-            action: components["schemas"]["CameraControl"];
-        };
-        CameraSend: {
-            id: string;
-        };
-        /** @enum {string} */
-        CameraSignal: "unavailable" | "waiting" | "invalid" | "stale" | "fresh";
-        CameraSnapshot: {
-            browser: components["schemas"]["CameraMetrics"];
-            /** Format: int64 */
-            captured_at_ms: number;
-            status: components["schemas"]["CameraStatus"];
-        };
-        CameraStatus: {
-            camera: components["schemas"]["CameraSignal"];
-            /** Format: int32 */
-            elapsed_s: number;
-            events: components["schemas"]["CameraEvent"][];
-            phase: components["schemas"]["CameraPhase"];
-            /** @description TCP reachability of the local signaling service. Video decoding is measured separately. */
-            signaling: boolean;
-        };
         Capabilities: {
             /** Format: int32 */
             protocol_version: number;
@@ -2428,48 +2316,6 @@ export interface components {
             threshold_sec: number;
             time_changed: boolean;
             timezone_changed: boolean;
-        };
-        /** @description What the car's own cluster shows. Absent on hosts that only send motion. */
-        Cluster: {
-            brakeLights: boolean;
-            evActive: boolean;
-            /**
-             * Format: float
-             * @description Fuel or battery and urea levels from 0 to 1. Null for a car without one.
-             */
-            fuel?: number | null;
-            /**
-             * Format: int32
-             * @description Selected forward gear, null outside of drive.
-             */
-            gearStep?: number | null;
-            /** @description The driver selected steering by lane lines. It may not be active yet. */
-            laneMode: boolean;
-            leftBlindspot: boolean;
-            leftBlinker: boolean;
-            /**
-             * Format: int32
-             * @description CarState lane code: tens for the colour (2 yellow), units for the type.
-             */
-            leftLaneLine: number;
-            rightBlindspot: boolean;
-            rightBlinker: boolean;
-            /** Format: int32 */
-            rightLaneLine: number;
-            /**
-             * Format: float
-             * @description CarState.vCruiseCluster in km/h, null for the unset sentinels.
-             */
-            setSpeedKph?: number | null;
-            /**
-             * Format: float
-             * @description CarState.vEgoCluster in m/s, null while the car does not report it.
-             */
-            speedMps?: number | null;
-            /** @description Tire pressure in psi: front left, front right, rear left, rear right. */
-            tiresPsi: (number | null)[];
-            /** Format: float */
-            urea?: number | null;
         };
         /** @enum {string} */
         Comparison: "missing" | "incompatible" | "same" | "different" | "unavailable";
@@ -2616,26 +2462,6 @@ export interface components {
         DriveContent: "vision" | "navigation" | "drive_insights" | "mapbox";
         /** @enum {string} */
         DriveLayoutMode: "area_1" | "area_2" | "split";
-        DriveStreamAnswer: {
-            attempt_id: string;
-            sdp: string;
-            type: components["schemas"]["DriveStreamAnswerType"];
-        };
-        /** @enum {string} */
-        DriveStreamAnswerType: "answer";
-        DriveStreamOffer: {
-            attempt_id: string;
-            /**
-             * @description Shared by tabs on one browser. Identifiers are 1–128 ASCII letters, digits
-             *     or . _ : - with no leading or trailing hyphen.
-             */
-            device_id: string;
-            /** @description A receive-only video transceiver and the frame mapping data channel. */
-            sdp: string;
-            tab_id: string;
-            /** @description Only an explicit handoff may replace another device's stream. */
-            takeover: boolean;
-        };
         /** @enum {string} */
         EditSource: "undo" | "reset_defaults" | "popular";
         /** @enum {string} */
@@ -2929,6 +2755,14 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "cancel_requested" | "cancel_refused" | "succeeded" | "partial_failure" | "failed" | "canceled" | "interrupted";
+        /** @description The vehicle ahead. */
+        Lead: {
+            /**
+             * Format: float
+             * @description Distance in metres.
+             */
+            dRel: number;
+        };
         /** @enum {string} */
         MapboxCheck: "valid" | "format_only" | "missing" | "invalid" | "rejected" | "rate_limited" | "offline" | "unavailable";
         MapboxCheckResult: {
@@ -3196,29 +3030,6 @@ export interface components {
             nonce: string;
             previous_origin: string;
         };
-        RadarTrack: {
-            /**
-             * Format: float
-             * @description Distance ahead of the radar and offset to the left, in metres.
-             */
-            dRel: number;
-            /** @description False when only the camera sees this vehicle. */
-            radar: boolean;
-            /**
-             * Format: int32
-             * @description 0 is the target of the car's own cruise control. -1 is unknown.
-             */
-            trackId: number;
-            /** Format: float */
-            vLat: number;
-            /**
-             * Format: float
-             * @description Ground speeds in m/s.
-             */
-            vLead: number;
-            /** Format: float */
-            yRel: number;
-        };
         /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
         Reading: {
             /**
@@ -3226,12 +3037,6 @@ export interface components {
              * @description Estimated acceleration in m/s².
              */
             aEgo?: number | null;
-            cluster?: components["schemas"]["Cluster"] | null;
-            /**
-             * Format: float
-             * @description CruiseState.speed in m/s, only while cruise is enabled.
-             */
-            cruiseSpeedMps?: number | null;
             /** @description Canonical CarState.GearShifter name, absent for unknown gears. */
             gearShifter?: string | null;
             /** Format: float */
@@ -3241,16 +3046,6 @@ export interface components {
              * @description Estimated speed in m/s.
              */
             vEgo?: number | null;
-        } | {
-            /** @description True while the lane lines, not the model path, steer the car. */
-            activeLaneLine?: boolean | null;
-            /** Format: float */
-            curvature?: number | null;
-            /**
-             * Format: float
-             * @description Steering torque request from -1 to 1. Null for other controllers.
-             */
-            lateralOutput?: number | null;
         } | {
             cpuTempC: (number | null)[];
             deviceType: string;
@@ -3300,11 +3095,6 @@ export interface components {
             enabled: boolean;
             /**
              * Format: int32
-             * @description Following distance step from 1 to 4.
-             */
-            gap?: number | null;
-            /**
-             * Format: int32
              * @description Collector-local count of MAIN long presses. Baseline on subscription.
              */
             promptSequence: number;
@@ -3314,56 +3104,8 @@ export interface components {
              * @description CarrotMan.leftSec, including the idle sentinel.
              */
             countdown: number;
-            desiredSource?: string | null;
-            /**
-             * Format: int32
-             * @description Speed that Carrot asks for, and the short name of what asked.
-             */
-            desiredSpeedKph?: number | null;
-            /**
-             * Format: int32
-             * @description The camera limit ahead, otherwise the limit of the current road.
-             */
-            speedLimitKph?: number | null;
-            /**
-             * Format: int32
-             * @description 1 red, 2 green, 0 none.
-             */
-            trafficLight?: number;
         } | {
-            /** Format: int32 */
-            frameId: number;
-            laneLineProbs: number[];
-            /** @description Far left, left, right and far right. */
-            laneLines: components["schemas"]["RoadLine"][];
-            lead: components["schemas"]["VisionLead"] | null;
-            path: components["schemas"]["RoadLine"];
-            roadEdges: components["schemas"]["RoadLine"][];
-            roadEdgeStds: number[];
-        } | {
-            leadOne: components["schemas"]["RadarTrack"] | null;
-            leadTwo: components["schemas"]["RadarTrack"] | null;
-            /** @description Vehicles in this and the next lanes, nearest first. */
-            tracks: components["schemas"]["RadarTrack"][];
-        } | {
-            latActive: boolean;
-            longActive: boolean;
-        } | {
-            /**
-             * Format: float
-             * @description Eco target above the set speed in km/h.
-             */
-            cruiseTargetKph: number | null;
-            /**
-             * Format: int32
-             * @description 1 eco, 2 safe, 3 normal, 4 sport.
-             */
-            drivingMode: number | null;
-            /**
-             * Format: int32
-             * @description 1 red, 2 green, 0 none.
-             */
-            trafficLight: number;
+            leadOne: components["schemas"]["Lead"] | null;
         } | {
             /** @description Specific force forward, right and down of the device, in m/s². */
             acceleration: number[];
@@ -3412,12 +3154,6 @@ export interface components {
             double: boolean;
             long: boolean;
         };
-        /** @description Points in the calibrated road frame, in metres: forward, right and down. */
-        RoadLine: {
-            x: number[];
-            y: number[];
-            z: number[];
-        };
         /**
          * @description The only text message of the road video socket. The server repeats it while it
          *     has nothing else to send, so a silent socket is a lost one.
@@ -3429,7 +3165,7 @@ export interface components {
          * @description Why the road video of this socket is or is not moving.
          * @enum {string}
          */
-        RoadVideoStatus: "disabled" | "offroad" | "onroad" | "starting" | "noCamera" | "live";
+        RoadVideoStatus: "disabled" | "offroad" | "onroad" | "starting" | "noCamera" | "noEncoder" | "live";
         SaveBaseline: {
             expected_revision: string;
         };
@@ -3707,7 +3443,7 @@ export interface components {
             warning_until_age_ms?: number | null;
         };
         /** @enum {string} */
-        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan" | "modelV2" | "radarState" | "carControl" | "longitudinalPlan" | "accelerometer";
+        StateTopic: "carState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan" | "radarState" | "accelerometer";
         /** @description Pooled counts and error totals. Unknown fields are refused, so nothing else can leave the device. */
         SteeringSummary: {
             fields: string[];
@@ -4180,15 +3916,6 @@ export interface components {
             selected?: string | null;
             vehicles: components["schemas"]["VehicleOption"][];
             version?: string | null;
-        };
-        VisionLead: {
-            /** Format: float */
-            prob: number;
-            /**
-             * Format: float
-             * @description Distance from the camera in metres.
-             */
-            x: number;
         };
         /** @enum {string} */
         WebLanguage: "" | "ko" | "en" | "zh";
@@ -5053,170 +4780,6 @@ export interface operations {
             };
         };
     };
-    read_camera_status: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Camera and signaling observations */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CameraStatus"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    control_camera_test: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CameraRequest"];
-            };
-        };
-        responses: {
-            /** @description Start or stop the shared observation window */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CameraStatus"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    create_camera_report: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CameraMetrics"];
-            };
-        };
-        responses: {
-            /** @description Preview the exact snapshot before downloading or sending */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CameraReport"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    send_camera_report: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CameraSend"];
-            };
-        };
-        responses: {
-            /** @description Receiver acknowledged the attachment */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CameraReceipt"];
-                };
-            };
-            /** @description Preview expired or consumed */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description A delivery is in progress */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Missing receipt or failed delivery */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Delivery not confirmed before deadline */
-            504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
     request_recording: {
         parameters: {
             query?: never;
@@ -5298,75 +4861,6 @@ export interface operations {
                 };
                 content: {
                     "audio/wav": Blob;
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    create_drive_stream: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DriveStreamOffer"];
-            };
-        };
-        responses: {
-            /** @description Road video answer for this attempt */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DriveStreamAnswer"];
-                };
-            };
-            /** @description Another device owns the stream */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Invalid service response */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Negotiation timed out */
-            504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

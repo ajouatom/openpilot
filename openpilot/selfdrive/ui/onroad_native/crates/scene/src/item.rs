@@ -215,6 +215,8 @@ pub struct Scene {
     pub thin: ThinMask,
     /// 새 [`Painter`](crate::Painter)가 시작하는 자리. 화면 한쪽을 다른 것에 내줄 때 옮긴다
     pub base: Transform,
+    /// 화면을 통째로 키운 배율. [`enlarge`](Self::enlarge)로 정하고 비워도 남는다
+    pub enlarged: Transform,
     pub items: Vec<Item>,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
@@ -224,10 +226,20 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// 다음 [`begin`](Self::begin)부터 모든 자리와 크기를 `k`배로 담는다. 화면의 폭과 높이도 그만큼 바뀐다.
+    ///
+    /// 그릴 면의 px 이 화면 크기와 다를 때 쓴다. 다 그린 것을 늘이는 대신 그 크기로 다시 담으므로 글자와 선이 또렷하고
+    /// 선 가장자리의 부드러운 폭도 그대로 1px 이다. 컴포넌트는 배율을 모른다.
+    pub fn enlarge(&mut self, k: f32) {
+        self.enlarged = Transform { scale: k, dx: 0.0, dy: 0.0 };
+    }
+
     /// 비우고 새 화면을 시작한다. 잡아 둔 자리는 그대로 쓴다.
     pub fn begin(&mut self, width: f32, height: f32, background: Rgba) {
-        self.width = width;
-        self.height = height;
+        // 키운 화면은 px 단위로 줄여 맞춘다. 마지막 줄이 반만 덮이지 않게 한다.
+        let size =
+            |v: f32| if self.enlarged.scale == 1.0 { v } else { (v * self.enlarged.scale + 0.01).floor() };
+        (self.width, self.height) = (size(width), size(height));
         self.background = background;
         self.camera = None;
         self.base = Transform::default();
