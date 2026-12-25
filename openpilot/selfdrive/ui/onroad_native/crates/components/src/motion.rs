@@ -15,7 +15,7 @@ pub fn ease_in(u: f32) -> f32 {
 }
 
 /// 되감았거나 오래 끊겼는지.
-fn jumped(dt: f64) -> bool {
+pub(crate) fn jumped(dt: f64) -> bool {
     !(-0.02..=motion::GAP as f64).contains(&dt)
 }
 

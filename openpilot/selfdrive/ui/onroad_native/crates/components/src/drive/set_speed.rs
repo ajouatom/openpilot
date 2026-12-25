@@ -65,7 +65,7 @@ mod tests {
         (now.drive.started, now.drive.engaged) = (true, true);
         now.car.set_speed_kph = kph;
         let ui = ui(&now, device, time, &fonts);
-        let block = SpeedBlock::new(&ui, &mut SpeedMemory::default());
+        let block = SpeedBlock::new(&ui, &mut SpeedMemory::default(), false);
         let mut scene = Scene::default();
         part.draw(&ui, &block, &mut Painter::new(&mut scene));
         let base = block.set_speed.y;

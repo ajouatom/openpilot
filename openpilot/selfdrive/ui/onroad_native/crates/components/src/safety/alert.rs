@@ -1,52 +1,56 @@
-//! 경고. 작은 안내, 중간 경고, 전체 화면 경고 세 단계다. 어느 단계도 카메라를 덮지 않는다.
+//! 경고. 위에서 내려오는 카드 한 장이 단계에 따라 커지고 색이 바뀐다. 어느 단계도 앞길을 가리지 않는다.
 
-use model::Alert as Shown;
-use scene::{Axis, Painter, Point, Rect, Ribbon};
+use model::{Alert, AlertStatus, SystemAlert};
+use scene::{Axis, Painter, Point, Rect, Rgba, Ribbon};
 
-use crate::layout::AlertBlock;
-use crate::state::alert_color;
+use super::figures::CardFigure;
+use super::notice_card;
+use crate::Ui;
+use crate::layout::{NoticeCards, NoticeMemory};
 use crate::tokens::alert;
-use crate::{Stay, Ui};
 
-#[derive(Debug, Default)]
-pub struct Alert {
-    shown: Stay<Shown>,
-}
-
-impl Alert {
-    /// C3 의 작은 안내와 중간 경고.
-    pub fn draw_wide(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
-        let Some((alert, shown)) = self.shown.follow_ref(ui, ui.now.drive.alert.as_ref()) else { return };
-        // 경고는 첫 화면부터 또렷하다.
-        draw_lines(ui, alert, if shown.on { 1.0 } else { shown.k }, p);
+pub fn draw(ui: &Ui<'_>, cards: &NoticeCards, memory: &NoticeMemory, p: &mut Painter<'_>) {
+    if cards.frame > 0.01 {
+        draw_frame(ui, cards.frame_color, &mut p.faded(cards.frame));
     }
-
-    /// 전체 화면 경고가 대신 떴다. 앞서 사라지던 글자가 뒤에 다시 비치지 않게 한다.
-    pub fn forget(&mut self) {
-        self.shown = Stay::default();
+    if let Some((card, pose)) = memory.alert() {
+        notice_card::draw(ui, card, pose, p);
     }
 }
 
-/// C4 의 작은 안내와 중간 경고. 화면이 좁아 다른 글자를 모두 치우고 가운데에 선다.
-pub fn draw_compact(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
-    draw_lines(ui, alert, 1.0, p);
+/// 말이 달라도 뜻을 알 수 있게 붙이는 그림. 경고 이름은 `이벤트/종류`다.
+pub fn figure(alert: &Alert) -> CardFigure {
+    match alert.system {
+        Some(SystemAlert::TakeControl) => return CardFigure::Wheel,
+        Some(SystemAlert::Unresponsive) => return CardFigure::Warn,
+        _ => {}
+    }
+    let (name, kind) = alert.kind.split_once('/').unwrap_or((&alert.kind, ""));
+    let has = |word: &str| name.as_bytes().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()));
+    if name.starts_with("driverDistracted") {
+        CardFigure::Eye
+    } else if name.ends_with("Left") {
+        CardFigure::Left
+    } else if name.ends_with("Right") {
+        CardFigure::Right
+    } else if kind == "noEntry" {
+        CardFigure::No
+    } else if matches!(kind, "softDisable" | "immediateDisable")
+        || has("steer")
+        || has("unresponsive")
+        || alert.steer_required
+    {
+        CardFigure::Wheel
+    } else if alert.status == AlertStatus::Normal {
+        CardFigure::Info
+    } else {
+        CardFigure::Warn
+    }
 }
 
 /// 가장 높은 단계. 화면을 덮는 대신 네 변을 굵은 색으로 감싼다.
-pub fn draw_full(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
-    draw_frame(ui, alert, p);
-    draw_lines(ui, alert, 1.0, p);
-}
-
-fn draw_lines(ui: &Ui<'_>, alert: &Shown, alpha: f32, p: &mut Painter<'_>) {
-    for line in AlertBlock::new(ui, alert).lines {
-        ui.text(p, line.text, ui.width() / 2.0, line.y, line.look.faded(alpha));
-    }
-}
-
-fn draw_frame(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
+fn draw_frame(ui: &Ui<'_>, color: Rgba, p: &mut Painter<'_>) {
     let t = alert::get(ui.device);
-    let color = alert_color(alert);
     let (width, height) = (ui.width(), ui.height());
     let fade = [(0.0, color.alpha(t.frame_near)), (0.4, color.alpha(t.frame_mid)), (1.0, color.alpha(0.0))];
     let back = [2, 1, 0].map(|i: usize| (1.0 - fade[i].0, fade[i].1));
@@ -68,101 +72,58 @@ fn draw_frame(ui: &Ui<'_>, alert: &Shown, p: &mut Painter<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::{Layout, Memory};
     use crate::shell::Language;
-    use crate::tokens::color;
     use crate::ui::testing::{fonts, ui};
-    use model::{AlertSize, AlertStatus, Device, SystemAlert, UiSnapshot};
+    use model::{Device, UiSnapshot};
     use scene::{Item, Scene};
 
     #[test]
     fn a_leaving_alert_keeps_its_words_for_a_moment() {
         let fonts = fonts();
         let mut now = UiSnapshot::default();
-        now.drive.alert = Some(Shown {
-            text1: "핸들을 잡으세요".into(),
-            status: AlertStatus::UserPrompt,
-            ..Shown::default()
-        });
-        let mut alert = Alert::default();
+        now.drive.alert =
+            Some(Alert { text1: "핸들을 잡으세요".into(), status: AlertStatus::UserPrompt, ..Alert::default() });
+        let mut memory = Memory::default();
         let mut count = |now: &UiSnapshot, time| {
             let mut scene = Scene::default();
-            alert.draw_wide(&ui(now, Device::C3, time, &fonts), &mut Painter::new(&mut scene));
+            let ui = ui(now, Device::C3, time, &fonts);
+            let layout = Layout::new(&ui, &mut memory);
+            draw(&ui, &layout.cards, &memory.cards, &mut Painter::new(&mut scene));
             scene.items.iter().filter(|item| matches!(item, Item::Text(text) if text.color.a > 0.0)).count()
         };
         assert_eq!(count(&now, 0.0), 1);
         now.drive.alert = None;
         assert_eq!(count(&now, 0.05), 1);
         assert_eq!(count(&now, 0.5), 0);
-        assert_eq!(alert_color(&Shown::default()), color::text::PRIMARY);
     }
 
-    /// 어떤 언어의 어떤 경고도 끝까지 적히고 화면 안에 들어간다.
     #[test]
-    fn no_word_of_an_alert_is_ever_cut() {
-        let (fonts, now) = (fonts(), UiSnapshot::default());
-        let words = |text1: &str, text2: &str| (None, text1.to_owned(), text2.to_owned());
-        let mut alerts = vec![
-            words("TAKE CONTROL IMMEDIATELY", "Electronic Stability Control Disabled"),
-            words(
-                "Calibration Invalid: Remount Device & Recalibrate",
-                "Remount Device (Pitch: -12.3°, Yaw: 10.4°)",
-            ),
-            words("핸들을 잡아주세요", "운전자 응답없음"),
-        ];
-        for system in [
-            SystemAlert::StartupPending,
-            SystemAlert::TakeControl,
-            SystemAlert::Unresponsive,
-            SystemAlert::Blindspot,
+    fn the_figure_tells_the_meaning() {
+        let of = |kind: &str, status| figure(&Alert { kind: kind.into(), status, ..Alert::default() });
+        let (plain, caution) = (AlertStatus::Normal, AlertStatus::UserPrompt);
+        for (kind, status, expected) in [
+            ("driverDistracted2/warning", caution, CardFigure::Eye),
+            ("driverUnresponsive1/warning", caution, CardFigure::Wheel),
+            ("preLaneChangeLeft/warning", plain, CardFigure::Left),
+            ("preLaneChangeRight/warning", plain, CardFigure::Right),
+            ("seatbeltNotLatched/noEntry", plain, CardFigure::No),
+            ("seatbeltNotLatched/softDisable", caution, CardFigure::Wheel),
+            ("steerSaturated/warning", caution, CardFigure::Wheel),
+            ("fcw/permanent", AlertStatus::Critical, CardFigure::Warn),
+            ("startup/permanent", plain, CardFigure::Info),
+            ("", plain, CardFigure::Info),
         ] {
-            alerts.push((Some(system), String::new(), String::new()));
+            assert_eq!(of(kind, status), expected, "{kind}");
         }
-        let languages = ["en", "de", "fr", "pt-BR", "es", "tr", "uk", "th", "zh-CHT", "zh-CHS", "ko", "ja"];
-        for (device, open) in [(Device::C3, false), (Device::C3, true), (Device::C4, false)] {
-            for (system, text1, text2) in &alerts {
-                for size in [AlertSize::Small, AlertSize::Mid, AlertSize::Full] {
-                    let alert = Shown {
-                        system: *system,
-                        text1: text1.clone(),
-                        text2: text2.clone(),
-                        size,
-                        ..Shown::default()
-                    };
-                    for code in languages {
-                        let ui = ui(&now, device, 0.0, &fonts)
-                            .beside_sidebar(open)
-                            .speaking(Language::from_code(code));
-                        let block = AlertBlock::new(&ui, &alert);
-                        let (first, second) = ui.alert_text(&alert);
-                        let joined: String = block.lines.iter().map(|line| line.text).collect();
-                        let wanted = match (device, size) {
-                            (Device::C3, AlertSize::Small) => first.to_owned(),
-                            _ => format!("{first}{second}"),
-                        };
-                        assert_eq!(joined.replace(' ', ""), wanted.replace(' ', ""), "{device:?} {code}");
-                        assert!(
-                            block.half_width(&ui) * 2.0 < ui.width() - 20.0,
-                            "{device:?} {code} {joined}"
-                        );
-                        assert!(
-                            block.end() < ui.height() - 8.0,
-                            "{device:?} {code} {joined} {}",
-                            block.end()
-                        );
-                        for line in &block.lines {
-                            assert_eq!(ui.shorten(line.text, &line.look), None, "{device:?} {code}");
-                            assert!(line.look.size > 20.0, "{device:?} {code} {}", line.text);
-                        }
-                    }
-                }
-            }
-        }
+        let lost = Alert { system: Some(SystemAlert::TakeControl), ..Alert::default() };
+        assert_eq!(figure(&lost), CardFigure::Wheel);
     }
 
     #[test]
     fn a_silent_openpilot_is_told_in_the_language_of_the_device() {
         let (fonts, now) = (fonts(), UiSnapshot::default());
-        let alert = Shown { system: Some(SystemAlert::TakeControl), ..Shown::default() };
+        let alert = Alert { system: Some(SystemAlert::TakeControl), ..Alert::default() };
         let text = |code| {
             let ui = ui(&now, Device::C3, 0.0, &fonts).speaking(Language::from_code(code));
             ui.alert_text(&alert).0.to_owned()

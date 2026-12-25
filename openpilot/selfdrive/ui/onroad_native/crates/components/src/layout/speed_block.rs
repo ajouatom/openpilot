@@ -44,6 +44,8 @@ pub struct SpeedBlock {
     /// 설정속도 값이 있는지. 없으면 `--`
     pub is_set: bool,
     pub reason: Option<Placed>,
+    /// C4 에서 작은 알림 카드가 이유의 자리를 쓰는 중
+    pub is_reason_covered: bool,
     pub gear: Placed,
     pub mode: Placed,
     pub gap: Option<GapPlace>,
@@ -65,7 +67,8 @@ fn whole(speed: f32) -> Row {
 }
 
 impl SpeedBlock {
-    pub fn new(ui: &Ui<'_>, memory: &mut SpeedMemory) -> Self {
+    /// `has_card`는 작은 알림 카드가 떠 있는지다.
+    pub fn new(ui: &Ui<'_>, memory: &mut SpeedMemory, has_card: bool) -> Self {
         let block = speed_block::get(ui.device);
         let speed_t = tokens::speed::get(ui.device);
         let cap = |size: f32| size * block.cap;
@@ -99,7 +102,9 @@ impl SpeedBlock {
         let set_speed =
             Placed { x: set_x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
 
-        let reason = Self::reason(ui, &set_speed, column);
+        // C4 는 좁아서 작은 카드가 뜨는 동안 이유가 자리를 내준다.
+        let is_reason_covered = has_card && !ui.is_c3();
+        let reason = if is_reason_covered { None } else { Self::reason(ui, &set_speed, column) };
         let mode_t = tokens::drive_mode::get(ui.device);
         let gear = match ui.now.car.gear.as_str() {
             "" => "D",
@@ -141,15 +146,11 @@ impl SpeedBlock {
             }
         });
         let monitor = Self::monitor(ui, row_end, row_middle);
-        Self { speed, set_speed, is_set: known.is_some(), reason, gear, mode, gap, monitor, slots }
+        let is_set = known.is_some();
+        Self { speed, set_speed, is_set, reason, is_reason_covered, gear, mode, gap, monitor, slots }
     }
 
     fn reason(ui: &Ui<'_>, set_speed: &Placed, column: f32) -> Option<Placed> {
-        // C4 는 좁아서 자동 방향지시등 안내가 뜨는 동안 이유가 자리를 내준다.
-        let indicator = ui.now.navigation.indicator.as_ref();
-        if !ui.is_c3() && indicator.is_some_and(|indicator| !indicator.text1.is_empty()) {
-            return None;
-        }
         let t = tokens::speed_reason::get(ui.device);
         let (text, color) = drive::speed_reason::resolve(ui)?;
         let w = ui.text_width(&text, t.size, weight::TEXT);
@@ -212,7 +213,7 @@ mod tests {
         let mut slots = |speed_kph| {
             let mut now = UiSnapshot::default();
             now.car.speed_kph = speed_kph;
-            SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut memory).slots
+            SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut memory, false).slots
         };
         assert_eq!([98.0, 100.0, 97.0, 94.0, 98.0].map(&mut slots), [2, 3, 3, 2, 2]);
     }
@@ -224,7 +225,7 @@ mod tests {
             let mut now = UiSnapshot::default();
             now.car.speed_kph = speed_kph;
             now.car.gap = Some(2);
-            SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut SpeedMemory::default())
+            SpeedBlock::new(&ui(&now, Device::C3, 0.0, &fonts), &mut SpeedMemory::default(), false)
                 .gap
                 .unwrap()
                 .rect
@@ -244,7 +245,7 @@ mod tests {
             now.car.gap = Some(2);
             now.car.set_speed_kph = Some(set_speed_kph);
             now.navigation.curve_speed_kph = reason;
-            SpeedBlock::new(&ui(&now, device, 0.0, &fonts), &mut SpeedMemory::default())
+            SpeedBlock::new(&ui(&now, device, 0.0, &fonts), &mut SpeedMemory::default(), false)
         };
         let (two, three) = (block(Device::C3, 80.0, None), block(Device::C3, 110.0, Some(40.0)));
         let bar = three.gap.unwrap().rect;

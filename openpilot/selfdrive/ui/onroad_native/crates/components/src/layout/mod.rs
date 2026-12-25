@@ -1,26 +1,24 @@
 //! 여러 컴포넌트가 함께 쓰는 자리. 한 화면에 한 번만 셈한다.
 
-mod alert_block;
 mod carrot_corner;
 mod compact_top;
 mod guide_block;
 mod lane_dock;
+mod notice_cards;
 mod plot_block;
 mod row;
 mod speed_block;
-mod top_text;
 
 use scene::Rgba;
 
-pub use alert_block::{AlertBlock, AlertLine};
 pub use carrot_corner::CarrotCorner;
 pub use compact_top::{CompactBadge, CompactLine, CompactTop, recording_x as compact_recording_x};
 pub use guide_block::{Eta, GuideBlock, TurnBlock, atc_status};
 pub use lane_dock::LaneDock;
+pub use notice_cards::{Card, CardLine, NoticeCards, NoticeMemory, Pose};
 pub use plot_block::PlotBlock;
 pub use row::{Row, row};
 pub use speed_block::{GapPlace, MonitorPlace, SpeedBlock, SpeedMemory};
-pub use top_text::TopText;
 
 use crate::Ui;
 
@@ -41,6 +39,13 @@ impl Placed {
     }
 }
 
+/// 자리를 정하는 데 드는 기억.
+#[derive(Debug, Default)]
+pub struct Memory {
+    pub speed: SpeedMemory,
+    pub cards: NoticeMemory,
+}
+
 /// 한 화면의 자리들.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
@@ -50,7 +55,7 @@ pub struct Layout {
     pub guide: Option<GuideBlock>,
     /// C4 에만 있다
     pub compact_top: Option<CompactTop>,
-    pub top_text: TopText,
+    pub cards: NoticeCards,
     /// C3 에서 앞차 박스가 올라갈 수 있는 가장 높은 자리. 신호등이 켜지면 그 아래다
     pub road_top: f32,
     /// 디버그 그래프를 켰고 놓을 자리가 있을 때만 있다
@@ -58,13 +63,13 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn new(ui: &Ui<'_>, memory: &mut SpeedMemory) -> Self {
+    pub(crate) fn new(ui: &Ui<'_>, memory: &mut Memory) -> Self {
+        let cards = NoticeCards::new(ui, &mut memory.cards);
         let dock = LaneDock::new(ui);
         let guide = ui.is_c3().then(|| GuideBlock::new(ui, &dock));
         let compact_top = (!ui.is_c3()).then(|| CompactTop::new(ui));
-        let top_text = TopText::new(ui);
-        let plot = PlotBlock::new(ui, &top_text);
-        let road_top = top_text.end;
-        Self { speed: SpeedBlock::new(ui, memory), dock, guide, compact_top, top_text, road_top, plot }
+        let plot = PlotBlock::new(ui, &cards);
+        let speed = SpeedBlock::new(ui, &mut memory.speed, cards.is_small());
+        Self { speed, dock, guide, compact_top, road_top: cards.end, cards, plot }
     }
 }
