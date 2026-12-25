@@ -8,7 +8,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { programs } from './abi.mjs';
 import { compressible, verifyVariant } from './compression.mjs';
 import { stageHandoff } from './handoff.mjs';
 import { digest } from './inputs.mjs';
@@ -34,13 +33,14 @@ export function treeDigest(repo, revision = 'HEAD') {
   return tree.digest('hex');
 }
 
+const programs = ['carrot-web', 'carrot-collector'];
 const required = [
   ...programs, 'tokens.css', 'tokens.manifest.json', 'handoff.html', 'static/index.html', 'static/intro.html',
   'static/licenses/Pretendard-OFL.txt', 'static/licenses/backup.txt', 'static/licenses/replay.txt', 'static/licenses/terminal.txt',
 ];
 const folders = ['.', './static', './static/assets', './static/licenses', './static/support', './static/support/assets'];
 const guest = 'static/support/guest.html';
-const asset = /^static\/(?:support\/)?assets\/[\w.-]+\.(?:js|css|svg|png|woff2|ttf|wasm)$/;
+const asset = /^static\/(?:support\/)?assets\/[\w.-]+\.(?:js|css|svg|png|woff2)$/;
 
 function checkArchive(archive) {
   const stat = lstatSync(archive);

@@ -8,7 +8,6 @@ pub(super) struct Texture {
     format: u32,
     width: u32,
     height: u32,
-    filter: u32,
 }
 
 impl Texture {
@@ -32,21 +31,12 @@ impl Texture {
             ] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
             }
-            Ok(Self { id, format, width, height, filter })
+            Ok(Self { id, format, width, height })
         }
     }
 
     pub fn size(&self) -> [u32; 2] {
         [self.width, self.height]
-    }
-
-    /// 크기가 다르면 빈 텍스처로 바꾼다.
-    pub fn resize(&mut self, gl: &glow::Context, width: u32, height: u32) -> Result<(), GlesError> {
-        if self.size() != [width, height] {
-            let new = Self::new(gl, self.format, width, height, self.filter)?;
-            core::mem::replace(self, new).delete(gl);
-        }
-        Ok(())
     }
 
     /// `area`는 x, y, 폭, 높이이고 `texels`는 그 넓이를 빈틈없이 채운다.
@@ -77,7 +67,6 @@ impl Texture {
     }
 
     /// 지금 묶인 프레임버퍼가 이 텍스처에 그리게 한다.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn attach(&self, gl: &glow::Context) {
         let id = Some(self.id);
         // SAFETY: 위와 같다.

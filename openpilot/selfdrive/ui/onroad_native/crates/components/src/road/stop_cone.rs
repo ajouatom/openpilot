@@ -5,8 +5,6 @@ use core::f32::consts::PI;
 use scene::{Painter, Point, Rect, Rgba, Ribbon};
 
 use super::RoadScene;
-use super::lead_place::bound;
-use super::lead_tight::between_words;
 use crate::tokens::path;
 use crate::tokens::stop_cone::{self, Tokens};
 use crate::{Ui, lerp, point_at, share};
@@ -117,11 +115,7 @@ fn place(ui: &Ui<'_>, scene: &RoadScene<'_>, distance: f32) -> Option<(Point, f3
     let base = scene.projection.project(distance, on_path.y, on_path.z + path::get(ui.device).lift)?;
     let w = lerp(t.width, t.width_far, share(distance, t.near_at, t.far_at));
     let (top, bottom) = if ui.is_c3() { (180.0, 160.0) } else { (76.0, 48.0) };
-    let base = Point::new(base.x.clamp(w, view.w - w), base.y.clamp(top, view.h - bottom));
-    // 좁은 화면에서는 속도와 회전 안내 사이에 세운다.
-    let room = between_words(ui, scene).filter(|room| ui.is_tight() && base.y > room.y && room.w > w);
-    let x = room.map_or(base.x, |room| bound(base.x, room.x + w / 2.0, room.right() - w / 2.0));
-    Some((Point::new(x, base.y), w))
+    Some((Point::new(base.x.clamp(w, view.w - w), base.y.clamp(top, view.h - bottom)), w))
 }
 
 pub fn draw(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {

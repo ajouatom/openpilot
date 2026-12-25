@@ -16,7 +16,7 @@ async function terminalTrial(page, base) {
   const sessions = [];
   const runs = [];
   const commands = ['help', 'web-intro', 'unknown'];
-  const failing = page.viewportSize().width === 320;
+  if (page.viewportSize().width !== 320) commands.push('vision');
   let catalogReads = 0;
   let intro = false;
   let reads = 0;
@@ -28,6 +28,7 @@ async function terminalTrial(page, base) {
       const body = request.postDataJSON();
       runs.push(body);
       let out = 'carrot help [command]\ncarrot web-intro';
+      if (body.command === 'vision') out = JSON.stringify({ phase: 'running', camera: 'fresh', signaling: true, elapsed_s: 1, events: [] });
       if (body.command === 'web-intro') {
         out = intro ? '/intro?preview=1' : '//other.invalid/intro?preview=1';
         intro = true;
@@ -43,7 +44,7 @@ async function terminalTrial(page, base) {
     }
     if (url === api + 'commands') {
       catalogReads++;
-      if (catalogReads === 1 && failing) return route.abort();
+      if (catalogReads === 1 && !commands.includes('vision')) return route.abort();
       return route.fulfill({ json: { ok: true, command: 'carrot',
         commands: commands.map(name => ({ name, usage: 'carrot ' + name, summary: name })) } });
     }
@@ -84,7 +85,7 @@ async function terminalTrial(page, base) {
       session.size = { cols, rows };
     });
   });
-  return { enabled, sessions, reads: () => reads, runs, failing, catalogReads: () => catalogReads };
+  return { enabled, sessions, reads: () => reads, runs, commands, catalogReads: () => catalogReads };
 }
 
 /** What the shell holds after these keys. */
@@ -160,7 +161,7 @@ export async function checkTerminal(parent, base, theme, locale) {
       window.addEventListener('securitypolicyviolation', event => { throw Error(event.violatedDirective); });
     });
     await page.addInitScript({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
-    const { enabled, sessions, reads, runs, failing, catalogReads } = await terminalTrial(page, base);
+    const { enabled, sessions, reads, runs, commands, catalogReads } = await terminalTrial(page, base);
     await page.route(base + '/api/v1/capabilities', route => route.abort(), { times: 1 });
     await page.goto(base + '/terminal');
     await page.locator('.device-connection[data-state=offline]').waitFor();
@@ -244,15 +245,23 @@ export async function checkTerminal(parent, base, theme, locale) {
     };
     assert.equal(catalogReads(), 0);
     await choose(c.title);
-    if (failing) await panel.getByRole('button', { name: c.retry }).click();
+    if (!commands.includes('vision')) await panel.getByRole('button', { name: c.retry }).click();
     await run.click();
     await panel.locator('pre').filter({ hasText: 'carrot help [command]' }).waitFor();
     assert.deepEqual(runs.at(-1), { command: 'help', args: [] });
     await inspect('commands');
     await choices.click();
     await panel.getByRole('option', { name: c.help }).waitFor();
-    assert.equal(await panel.getByRole('option').count(), 2);
-    await choices.press('Escape');
+    assert.equal(await panel.getByRole('option').count(), commands.includes('vision') ? 6 : 2);
+    if (commands.includes('vision')) {
+      await panel.getByRole('option', { name: c.status }).click();
+      await run.click();
+      await panel.locator('pre').filter({ hasText: 'fresh' }).waitFor();
+      assert.deepEqual(runs.at(-1), { command: 'vision', args: ['status'] });
+      await inspect('command-output');
+    } else {
+      await choices.press('Escape');
+    }
     await pickIntro();
     await run.click();
     await panel.getByText(c.failed, { exact: true }).waitFor();

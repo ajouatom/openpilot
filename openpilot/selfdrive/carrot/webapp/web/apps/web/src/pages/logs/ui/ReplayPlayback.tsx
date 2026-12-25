@@ -1,5 +1,5 @@
 import { createPlaybackRate } from '@/entities/logs/presentation';
-export { createPlaybackRate } from '@/entities/logs/presentation';
+export { createPlaybackRate, replayClock } from '@/entities/logs/presentation';
 import { Button } from '@carrot/ui';
 import { t } from '@/shared/i18n';
 

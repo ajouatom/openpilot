@@ -1,23 +1,22 @@
 //! Loopback fixture. The ordinary server has no sensor socket or native reader.
 //!
-//!   stream_host [port]
-//!
-//! It works in the current folder, and starts the `carrot-vision` beside itself for
-//! the road and the driver camera. On a PC that is the example `sample_vision`.
+//!   stream_host <port>          the WebRTC service listens there
+//!   stream_host road [port]     the server sends the road video and the driver
+//!                               camera itself, on this port
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     use carrot_web::{
-        RoadHub, Source,
-        http::{Access, HostSources, NaviHub, SettingsRoot, router_with_sources},
+        RoadHub,
+        http::{Access, DriveRelay, HostSources, NaviHub, SettingsRoot, router_with_sources},
         jobs::JobStore,
         telemetry::Telemetry,
     };
     use tokio::net::{TcpListener, UnixDatagram, UnixListener};
 
-    let port = std::env::args()
-        .nth(1)
-        .map_or(0, |port| port.parse().expect("a port"));
+    let mut args = std::env::args().skip(1);
+    let video = args.next().expect("road, or the port of a WebRTC fixture");
+    let port = args.next().map_or(0, |port| port.parse().unwrap());
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     let socket = UnixDatagram::bind("capture.sock")?;
@@ -28,16 +27,21 @@ async fn main() -> std::io::Result<()> {
     let (navi, collect_navi) =
         NaviHub::supervised(UnixListener::bind("navi.sock")?, params(), signal.clone());
     tokio::pin!(collect_navi);
-    let program = std::env::current_exe()?.with_file_name("carrot-vision");
-    let vision = |socket: &str| Source {
-        socket: root.join(socket),
-        program: program.clone(),
-    };
     let mut cameras = tokio::task::JoinSet::new();
-    let (road, run) = RoadHub::road(vision("road.sock"), params(), signal.clone())?;
-    cameras.spawn(run);
-    let (cabin, run) = RoadHub::cabin(vision("cabin.sock"), params(), signal)?;
-    cameras.spawn(run);
+    let (mut road, mut cabin) = (None, None);
+    if video == "road" {
+        let listener = UnixListener::bind("road.sock")?;
+        let (hub, run) = RoadHub::supervised(listener, params(), None, signal.clone());
+        road = Some(hub);
+        cameras.spawn(run);
+        let listener = UnixListener::bind("cabin.sock")?;
+        let (hub, run) = RoadHub::cabin(listener, params(), None, signal);
+        cabin = Some(hub);
+        cameras.spawn(run);
+    }
+    let drive = road
+        .is_none()
+        .then(|| DriveRelay::loopback(video.parse().unwrap()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let app = router_with_sources(
         Access::new(addr),
@@ -47,8 +51,9 @@ async fn main() -> std::io::Result<()> {
         readings,
         HostSources {
             navi: Some(navi),
-            road: Some(road),
-            cabin: Some(cabin),
+            drive,
+            road,
+            cabin,
             ..HostSources::default()
         },
     )

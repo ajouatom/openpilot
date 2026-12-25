@@ -2,7 +2,7 @@
 
 mod c3;
 mod c4;
-pub(crate) mod road;
+mod road;
 mod touch;
 
 use model::{Device, ImpactFeedback, UiSnapshot};
@@ -14,11 +14,11 @@ use crate::road::Eye;
 use crate::shell::impact::Impact;
 use crate::shell::{Language, bridge_badge, sidebar};
 use crate::tokens::{carrot_mark, color, layout};
-use crate::{Layers, Room, Ui, Words};
+use crate::{Layers, Ui, Words};
 pub use touch::{Action, Press};
 use touch::{Mark, Touch};
 
-/// 기기의 화면 크기(px).
+/// 화면 크기(px).
 pub const fn size(device: Device) -> (f32, f32) {
     match device {
         Device::C3 => (layout::c3::WIDTH, layout::c3::HEIGHT),
@@ -52,7 +52,6 @@ enum Parts {
 /// 화면 하나와 그 기억. 같은 값과 시각을 차례로 주면 늘 같은 그림이 나온다.
 pub struct Screen {
     device: Device,
-    room: Room,
     words: &'static Words,
     ambient: AmbientFollower,
     memory: Memory,
@@ -72,7 +71,6 @@ impl Screen {
         };
         Self {
             device,
-            room: Room::of(device),
             words: Words::for_language(language),
             ambient: AmbientFollower::default(),
             memory: Memory::default(),
@@ -88,25 +86,14 @@ impl Screen {
         self.device
     }
 
-    /// 기기의 화면과 다른 크기로 그린다. C3 배치만 크기를 따른다.
-    pub fn resize(&mut self, room: Room) {
-        if let Parts::C3(parts) = &mut self.parts
-            && self.room != room
-        {
-            self.room = room;
-            parts.forget_places();
-        }
-    }
-
     /// 지금 화면을 `scene`에 새로 담는다.
     pub fn compose(&mut self, frame: Frame<'_>, fonts: &Fonts, scene: &mut Scene) {
-        let Room { width, height } = self.room;
+        let (width, height) = size(self.device);
         scene.begin(width, height, color::CANVAS);
         let ambient = self.ambient.follow(frame.snapshot.light, frame.time);
         self.touch.watch(frame.snapshot);
         let open = self.touch.sidebar_open;
         let ui = Ui::new(frame.snapshot, self.device, frame.time, ambient, self.words, fonts)
-            .within(self.room)
             .beside_sidebar(open)
             .covered_to(self.impact.covers(frame.snapshot, self.device))
             .speaking(self.language);
@@ -216,30 +203,6 @@ mod tests {
                 assert_eq!(drawn(device, size, Layer::Clock), has_clock, "{device:?} {size:?}");
             }
         }
-    }
-
-    /// 돌리거나 모양을 바꾼 바로 다음 화면부터 앞차 위에 있다.
-    #[test]
-    fn another_size_moves_the_lead_box_at_once() {
-        let fonts = fonts();
-        let mut snapshot = UiSnapshot::default();
-        snapshot.drive.started = true;
-        snapshot.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
-        snapshot.road.lead = Some(Lead { distance: 30.0, ..Lead::default() });
-        let (wide, tall) = (Room { width: 1300.0, height: 650.0 }, Room { width: 1300.0, height: 2333.0 });
-        let last = |rooms: [Room; 40]| {
-            let (mut screen, mut scene) = (Screen::new(Device::C3, "ko"), Scene::default());
-            for (i, room) in rooms.into_iter().enumerate() {
-                screen.resize(room);
-                let time = 1.0 + i as f64 * 0.05;
-                let layers = Layers::only([Layer::LeadBox]);
-                screen.compose(Frame { snapshot: &snapshot, time, video: None, layers }, &fonts, &mut scene);
-            }
-            scene.glyphs.clone()
-        };
-        let turned = core::array::from_fn(|i| if i < 39 { wide } else { tall });
-        assert_eq!(last(turned), last([tall; 40]));
-        assert_ne!(last(turned), last([wide; 40]));
     }
 
     /// 아주 가까운 것은 바닥이 화면 아래로 나가도 사라지면 안 된다.

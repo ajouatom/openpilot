@@ -1,5 +1,5 @@
 //! Normalize Annex B (CNV2) and length-prefixed AVC to avc1 samples.
-use super::{Result, colour};
+use super::Result;
 
 pub(super) const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_CONFIG: usize = 64 * 1024;
@@ -11,8 +11,6 @@ pub(crate) struct Config {
     pub height: u16,
     pub record: Vec<u8>,
     pub mime: String,
-    /// Primaries, transfer and matrix of a full range picture.
-    pub(super) colour: Option<[u8; 3]>,
     framing: Framing,
 }
 
@@ -24,15 +22,6 @@ enum Framing {
 
 impl Config {
     pub(crate) fn parse(bytes: &[u8], width: u16, height: u16) -> Result<Self> {
-        Self::read(bytes, width, height, None)
-    }
-
-    /// For the car's cameras, whose full range the encoder does not mention.
-    pub(crate) fn camera(bytes: &[u8], width: u16, height: u16) -> Result<Self> {
-        Self::read(bytes, width, height, Some(colour::CAMERA))
-    }
-
-    fn read(bytes: &[u8], width: u16, height: u16, colour: Option<[u8; 3]>) -> Result<Self> {
         if bytes.is_empty() || bytes.len() > MAX_CONFIG || width == 0 || height == 0 {
             return Err("invalid AVC configuration");
         }
@@ -102,10 +91,6 @@ impl Config {
         for (prefix, sets) in [(0xe0, sps), (0, pps)] {
             record.push(prefix | sets.len() as u8);
             for unit in sets {
-                let described = colour
-                    .filter(|_| prefix != 0)
-                    .and_then(|_| colour::describe(unit));
-                let unit = described.as_deref().unwrap_or(unit);
                 let len = u16::try_from(unit.len()).map_err(|_| "oversize AVC parameter set")?;
                 record.extend_from_slice(&len.to_be_bytes());
                 record.extend_from_slice(unit);
@@ -117,7 +102,6 @@ impl Config {
             height,
             record,
             mime,
-            colour,
             framing,
         })
     }

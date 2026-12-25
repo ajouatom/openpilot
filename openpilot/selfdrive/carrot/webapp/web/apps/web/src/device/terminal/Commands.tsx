@@ -6,9 +6,15 @@ import { commandLabels } from './command-labels';
 import { labels } from './labels';
 import './commands.css';
 
-// Catalog entries enable known operations. Never interpret usage text as input.
-const actions = ['help', 'web-intro'] as const;
+const actions = ['help', 'web-intro', 'status', 'logs', 'start', 'stop'] as const;
 type Action = typeof actions[number];
+
+// Catalog entries enable known operations. Never interpret usage text as input.
+function request(action: Action) {
+  return action === 'help' || action === 'web-intro'
+    ? { command: action, args: [] }
+    : { command: 'vision', args: [action] };
+}
 
 export function Commands(props: { locale: Locale; onClose: () => void }) {
   const t = () => commandLabels[props.locale];
@@ -27,7 +33,7 @@ export function Commands(props: { locale: Locale; onClose: () => void }) {
       const data = await apiJson('get', '/api/v1/terminal/commands', { signal });
       if (signal.aborted) return;
       const names = new Set(data.commands.map(item => item.name));
-      const allowed = actions.filter(action => names.has(action));
+      const allowed = actions.filter(action => names.has(request(action).command));
       if (data.ok !== true || data.command !== 'carrot') return setState('loadError');
       if (!allowed.length) return setState('unavailable');
       setAvailable(allowed);
@@ -52,7 +58,7 @@ export function Commands(props: { locale: Locale; onClose: () => void }) {
     setState('running');
     setOutput('');
     try {
-      const result = await apiJson('post', '/api/v1/terminal/commands/run', { signal, body: { command: action, args: [] } });
+      const result = await apiJson('post', '/api/v1/terminal/commands/run', { signal, body: request(action) });
       if (signal.aborted) return;
       if (result.ok !== true || result.rc !== 0 || result.error !== '' || typeof result.out !== 'string') return setState('failed');
       if (action === 'web-intro') {
@@ -67,6 +73,10 @@ export function Commands(props: { locale: Locale; onClose: () => void }) {
     }
   }
 
+  const usage = () => {
+    const { command, args } = request(selected());
+    return ['carrot', command, ...args].join(' ');
+  };
   return (
     <Dialog open focusableBody title={t().title} closeLabel={labels[props.locale].close} onClose={props.onClose} class="terminal-commands">
       <div class="app-prefs-group">
@@ -74,7 +84,7 @@ export function Commands(props: { locale: Locale; onClose: () => void }) {
           <SelectField label={t().choose} value={selected()} disabled={state() === 'running'}
             options={available().map(value => ({ value, label: t()[value] }))} onChange={select} />
           <div class="app-prefs-group__actions">
-            <code>{'carrot ' + selected()}</code>
+            <code>{usage()}</code>
             <Button size="sm" variant="primary" disabled={state() === 'running'} onClick={() => void run()}>{t().run}</Button>
           </div>
         </Show>

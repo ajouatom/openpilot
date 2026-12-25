@@ -140,6 +140,13 @@
     container-type: inline-size;
   }
 
+  /* Only the scene fills the stage. Controls and HUD reserve their own rows. */
+  .replay-stage .replay-hud {
+    position: relative;
+    grid-row: 2;
+    padding: 0;
+  }
+
   .replay-top {
     grid-row: 1;
     z-index: 3;
@@ -547,6 +554,15 @@
   }
 
   @container (max-width: 420px) {
+    /* Keep the simulated lead label above the original HUD's set speed. */
+    .replay-stage .replay-hud {
+      min-block-size: calc(3 * var(--cw-size-touch) + var(--cw-space-2));
+    }
+
+    .replay-stage:has(.replay-hud) .drive-scene__lead {
+      top: calc(45% - var(--cw-space-7));
+    }
+
     .replay-transport__row {
       gap: var(--cw-space-1);
     }

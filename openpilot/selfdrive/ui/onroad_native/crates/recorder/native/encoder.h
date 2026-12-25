@@ -44,25 +44,4 @@ int recorder_encoder_next(RecorderEncoder *encoder, RecorderEvent *event);
 bool recorder_encoder_finish(RecorderEncoder *encoder);
 void recorder_encoder_close(RecorderEncoder *encoder);
 
-// 카메라의 버퍼를 옮기지 않고 그대로 넣는 압축기. 그림이 나온 곳의 배치와 내보낼 크기가 다를 수 있다.
-struct RecorderLive {
-  uint32_t width;
-  uint32_t height;
-  uint32_t stride;
-  uint32_t uv_offset;
-  uint32_t out_width;
-  uint32_t out_height;
-  uint32_t fps;
-  uint32_t bitrate;
-  uint32_t key_every;  // 이만큼마다 혼자 풀리는 장
-};
-
-// 실패하면 NULL. fd · next · close 는 위의 것을 함께 쓴다. input 과 submit 은 쓰지 않는다. inputs 는 넣을 자리의 수다.
-RecorderEncoder *recorder_live_open(const RecorderLive *plan, uint32_t inputs);
-// RECORDER_FREED 가 올 때까지 칩이 이 메모리를 읽는다
-bool recorder_live_submit(RecorderEncoder *encoder, uint32_t index, int fd, const uint8_t *data, size_t len, uint64_t at_us);
-// 다음에 넣는 장을 혼자 풀리게 한다
-bool recorder_live_key_frame(RecorderEncoder *encoder);
-bool recorder_live_set_bitrate(RecorderEncoder *encoder, uint32_t bitrate);
-
 }

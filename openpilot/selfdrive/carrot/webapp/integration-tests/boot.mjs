@@ -11,7 +11,6 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { programs } from '../deploy/abi.mjs';
 import { checkAccess } from './boot-client.mjs';
 import { exerciseDevice } from './device-boot.mjs';
 import { exerciseOffline } from './offline.mjs';
@@ -47,7 +46,7 @@ function stage(source) {
   for (const file of Object.keys(files_sha256)) {
     const path = join(release(build_id), file);
     assert.equal(hash('sha256', readFileSync(path)), files_sha256[file]);
-    if (!programs.includes(file)) chmodSync(path, 0o600);
+    if (!['carrot-web', 'carrot-collector'].includes(file)) chmodSync(path, 0o600);
   }
   put(local('admitted/' + build_id), hash('sha256', bytes));
   put(local('admitted/' + build_id + '.json'), readFileSync(catalog));

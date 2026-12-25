@@ -2,15 +2,15 @@
 //! connection, runs no program and starts no background work. Every source fails
 //! alone: a missing file, socket or program is that feature's error, never the
 //! web's.
-use super::live::Live;
+use super::live::{self, Live};
 use carrot_platform::{
     Params, SystemFiles, TrainingGuide, dashcam::recordings::Recordings, models::ModelFiles,
 };
 use carrot_web::{
     http::{
-        Access, Bluetooth, Dashcam, Diagnostics, Heartbeat, HostSources, Maintenance,
-        NetworkSource, Obd, Pairing, PopularConfig, Power, Research, SettingsRoot, Terminal,
-        UploadConfig, VisionRelay, router_with_maintenance,
+        Access, Bluetooth, Dashcam, Diagnostics, DriveRelay, Heartbeat, HostSources, Maintenance,
+        NetworkSource, Obd, Pairing, PopularConfig, Power, ReportTarget, Research, SettingsRoot,
+        Terminal, UploadConfig, VisionRelay, router_with_maintenance,
     },
     jobs::JobStore,
     system::SystemSource,
@@ -54,6 +54,17 @@ fn heartbeat(port: u16) -> Option<Heartbeat> {
     Heartbeat::new(endpoint, token, port)
         .inspect_err(|error| eprintln!("heartbeat is off: {error}"))
         .ok()
+}
+
+fn report() -> Option<ReportTarget> {
+    [
+        "CARROT_VISION_DIAG_DISCORD_WEBHOOK_URL",
+        "CARROT_DISCORD_WEBHOOK_URL",
+        "DISCORD_WEBHOOK_URL",
+    ]
+    .into_iter()
+    .find_map(setting)
+    .and_then(|url| ReportTarget::discord(&url))
 }
 
 /// A damaged history, or one from a newer release after a rollback, costs only
@@ -131,7 +142,8 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
             Params::open(&data.join("params"), "d")
                 .map_err(|_| io::Error::other("Params unavailable"))
         };
-        Live::open(runtime, params, on_device)
+        let checkout = on_device.then_some(repository.as_path());
+        Live::open(runtime, params, checkout, live::webrtc(root))
             .inspect_err(|error| eprintln!("live readers are off: {error}"))
             .ok()
     });
@@ -190,12 +202,14 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     } else {
         sources.diagnostics = Some(Diagnostics::trial(root.join("diagnostics")));
     }
-    // The video program reads the vehicle's queues, so it opens together with the
-    // other readers.
+    // The video joins an encoder's queue, so it opens together with the other
+    // queue readers. So does carrot_webrtcd, where the owner still asks for it.
     let telemetry = live.as_ref().map(|live| {
         sources.navi = Some(live.navi.clone());
-        sources.road = Some(live.road.clone());
+        sources.road = live.road.clone();
         sources.cabin = Some(live.cabin.clone());
+        sources.drive = live.road.is_none().then(DriveRelay::local);
+        sources.reports = report().filter(|_| on_device);
         live.telemetry.clone()
     });
     let (router, maintenance) = router_with_maintenance(

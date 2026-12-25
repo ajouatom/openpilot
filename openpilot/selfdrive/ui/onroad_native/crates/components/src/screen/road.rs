@@ -44,11 +44,6 @@ const TEXT_RISE: f32 = 130.0;
 /// 글자가 길을 따라 옮기는 한계
 const FARTHEST_SHIFT: f32 = 80.0;
 
-/// 이 화면에서 글자가 길을 따라 옮기는 한계.
-pub(crate) fn farthest_shift(ui: &Ui<'_>) -> f32 {
-    ui.across(FARTHEST_SHIFT)
-}
-
 /// 화면 아래 글자 높이에서 길 한가운데가 화면 가운데를 벗어난 만큼(화면 px).
 fn road_shift(ui: &Ui<'_>, scene: &RoadScene<'_>) -> f32 {
     let near = [3.4, 5.0].map(|x| scene.on_path(x, 0.0, 0.0));
@@ -57,9 +52,9 @@ fn road_shift(ui: &Ui<'_>, scene: &RoadScene<'_>) -> f32 {
         return 0.0;
     }
     let (middle, zoom) = (ui.height() / 2.0, road::zoom(ui.device));
-    let y = middle + (ui.foot() - TEXT_RISE - middle) / zoom;
+    let y = middle + (ui.height() - TEXT_RISE - middle) / zoom;
     let x = a.x + (a.y - y) * (b.x - a.x) / (a.y - b.y);
-    ((x - ui.width() / 2.0) * zoom).clamp(-farthest_shift(ui), farthest_shift(ui))
+    ((x - ui.width() / 2.0) * zoom).clamp(-FARTHEST_SHIFT, FARTHEST_SHIFT)
 }
 
 /// [`road_shift`]의 기억. 잔떨림은 따라가지 않는다.
@@ -102,12 +97,6 @@ impl Parts {
     /// 도로를 그리지 않는 화면에서 부른다. 옛 자리와 색이 남지 않게 한다.
     pub fn forget_road(&mut self) {
         (self.shift, self.ink) = (Shift::default(), None);
-    }
-
-    /// 화면의 크기가 바뀌었다. 옛 크기에서 잰 자리만 잊는다.
-    pub fn forget_places(&mut self) {
-        self.shift = Shift::default();
-        self.lead.forget_place();
     }
 
     /// 카메라와 음영.
@@ -235,17 +224,13 @@ impl Parts {
     }
 }
 
-/// 화면 좌표의 자리를 도로 좌표로 되돌린다.
-pub(crate) fn from_screen(ui: &Ui<'_>, area: Rect) -> Rect {
-    let center = Point::new(ui.width() / 2.0, ui.height() / 2.0);
-    Transform::around(center, 1.0 / road::zoom(ui.device)).rect(area)
-}
-
 /// 화면 글자가 이미 쓰는 자리. 도로 위 글자는 여기를 피한다.
 fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
     let (view, now) = (scene.view, ui.now);
     if let Some(plot) = &scene.layout.plot {
-        scene.taken.add(from_screen(ui, plot.area));
+        // 그래프의 자리는 화면 좌표라 도로 좌표로 되돌린다.
+        let (center, k) = (Point::new(ui.width() / 2.0, ui.height() / 2.0), road::zoom(ui.device));
+        scene.taken.add(Transform::around(center, 1.0 / k).rect(plot.area));
     }
     if !ui.is_c3() {
         scene.taken.add(Rect::new(0.0, 0.0, 150.0, 138.0));
@@ -257,14 +242,6 @@ fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
     }
     if !scene.layout.cards.rects.is_empty() {
         scene.taken.add(Rect::new(180.0, 0.0, ui.width() - 420.0, scene.layout.cards.end));
-    }
-    if ui.is_tight() {
-        let area = scene.layout.guide.as_ref().and_then(|guide| guide.turn_area(ui));
-        if let Some(area) = area {
-            scene.taken.add(from_screen(ui, area));
-        }
-        scene.taken.add(from_screen(ui, scene.layout.speed.reserved(ui)));
-        return;
     }
     if now.navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0 || !turn.main_text.is_empty())
     {

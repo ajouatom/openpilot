@@ -3,10 +3,7 @@ use crate::{
     http::{Access, router_with_services},
     jobs::Submission,
 };
-use carrot_protocol::{
-    jobs::JobKind,
-    stream::{Lead, Reading},
-};
+use carrot_protocol::{jobs::JobKind, stream::Reading};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -94,6 +91,62 @@ async fn upgrade_requires_origin_and_known_topics_and_never_invents_readings() {
     );
 }
 
+fn countdown(countdown: i32) -> Reading {
+    Reading::CarrotMan {
+        countdown,
+        speed_limit_kph: None,
+        desired_speed_kph: None,
+        desired_source: None,
+        traffic_light: 0,
+    }
+}
+
+#[tokio::test]
+async fn road_geometry_is_bounded_and_clears_when_the_model_stops() {
+    use carrot_protocol::stream::{RoadLine, VisionLead};
+    let source = Telemetry::new(&[StateTopic::ModelV2, StateTopic::RadarState]);
+    let line = |points: usize| RoadLine {
+        x: vec![-99.999; points],
+        y: vec![-99.999; points],
+        z: vec![-99.999; points],
+    };
+    let model = |path: RoadLine, lanes: usize| Reading::Model {
+        frame_id: u32::MAX,
+        path,
+        lane_lines: vec![line(RoadLine::MAX_POINTS); lanes],
+        lane_line_probs: vec![0.999; lanes],
+        road_edges: vec![line(RoadLine::MAX_POINTS); 2],
+        road_edge_stds: vec![0.999; 2],
+        lead: Some(VisionLead { prob: 0.5, x: 40. }),
+    };
+    let uneven = RoadLine {
+        z: vec![],
+        ..line(2)
+    };
+    let infinite = RoadLine {
+        y: vec![f32::INFINITY],
+        ..line(1)
+    };
+    for bad in [
+        model(line(RoadLine::MAX_POINTS + 1), 4),
+        model(uneven, 4),
+        model(infinite, 4),
+        model(line(1), 5),
+    ] {
+        assert!(!source.publish(1, 1, true, bad));
+    }
+    // The largest accepted road still fits one browser frame.
+    assert!(source.publish(1, 1, true, model(line(RoadLine::MAX_POINTS), 4)));
+    let addr = start(source.clone(), JobStore::memory()).await;
+    let (mut client, _, snapshot) = join(addr, "?topics=modelV2,radarState").await;
+    assert_eq!(snapshot["states"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["states"][0]["payload"]["frameId"], u32::MAX);
+    assert_eq!(snapshot["states"][0]["ttl_ms"], 500);
+    let expired = read(&mut client, "state").await;
+    assert_eq!(expired["states"][0]["stale"], true);
+    assert!(expired["states"][0]["payload"].is_null());
+}
+
 #[tokio::test]
 async fn drive_tool_subscription_exposes_only_recording_and_sound_fields() {
     let topics = [
@@ -108,8 +161,9 @@ async fn drive_tool_subscription_exposes_only_recording_and_sound_fields() {
             alert: 5,
             enabled: true,
             prompt_sequence: 3,
+            gap: None,
         },
-        Reading::CarrotMan { countdown: 0 },
+        countdown(0),
     ] {
         assert!(source.publish(1, 1, true, value));
     }
@@ -124,16 +178,16 @@ async fn drive_tool_subscription_exposes_only_recording_and_sound_fields() {
     assert_eq!(states[0]["payload"], json!({"recording": false}));
     assert_eq!(
         states[1]["payload"],
-        json!({"alert": 5, "enabled": true, "promptSequence": 3})
+        json!({"alert": 5, "enabled": true, "promptSequence": 3, "gap": null})
     );
-    assert_eq!(states[2]["payload"], json!({"countdown": 0}));
+    assert_eq!(
+        states[2]["payload"],
+        json!({
+            "countdown": 0, "speedLimitKph": null, "desiredSpeedKph": null, "desiredSource": null, "trafficLight": 0
+        })
+    );
     assert!(source.publish(2, 2, false, Reading::UiDebug { recording: true }));
-    assert!(source.publish(
-        1_000_000_002,
-        2_000_000_002,
-        true,
-        Reading::CarrotMan { countdown: 4 }
-    ));
+    assert!(source.publish(1_000_000_002, 2_000_000_002, true, countdown(4)));
     let update = read(&mut client, "state").await;
     let states = &update["states"];
     assert_eq!(states[0]["valid"], false);
@@ -157,6 +211,7 @@ async fn loss_warning_tracks_receipt_without_reviving_expired_state() {
                 alert: 0,
                 enabled,
                 prompt_sequence: 0,
+                gap: None,
             },
         ));
     };
@@ -301,7 +356,7 @@ async fn projected_samples_match_compact_fields_and_preserve_zero() {
 
 #[tokio::test(start_paused = true)]
 async fn latest_only_rejects_clock_regression_and_expires_without_another_packet() {
-    let topics = [StateTopic::CarState, StateTopic::RadarState];
+    let topics = [StateTopic::CarState, StateTopic::ControlsState];
     let source = Telemetry::new(&topics);
     let car = Reading::speed_only;
     for n in 1..=1000 {
@@ -309,11 +364,16 @@ async fn latest_only_rejects_clock_regression_and_expires_without_another_packet
     }
     assert!(!source.publish(999, 1001, true, car(1.)));
     assert!(!source.publish(1001, 1000, true, car(1.)));
-    let lead = |d_rel| Reading::Radar {
-        lead_one: Some(Lead { d_rel }),
-    };
-    assert!(!source.publish(10, 10, true, lead(f32::NAN)));
-    assert!(source.publish(10, 10, false, lead(40.)));
+    assert!(source.publish(
+        10,
+        10,
+        false,
+        Reading::Controls {
+            curvature: Some(-0.125),
+            lateral_output: None,
+            active_lane_line: None,
+        }
+    ));
     let mut view = View::default();
     let first = source.snapshot(&topics, &mut view, false).unwrap();
     assert_eq!(first.len(), 2);
@@ -323,8 +383,8 @@ async fn latest_only_rejects_clock_regression_and_expires_without_another_packet
     assert!(source.snapshot(&topics, &mut view, false).is_none());
     tokio::time::advance(Duration::from_millis(1)).await;
     let expired = source.snapshot(&topics, &mut view, false).unwrap();
-    assert!(expired[0].valid && expired[0].stale && expired[0].payload.is_none());
-    assert!(!expired[1].stale);
+    assert!(expired.iter().all(|s| s.stale && s.payload.is_none()));
+    assert!(expired[0].valid);
     assert!(!source.publish(1000, 1000, true, car(1.)));
     assert!(source.publish(1001, 100_001_001, true, car(1.)));
     assert!(source.snapshot(&topics, &mut view, false).unwrap()[0].stale);

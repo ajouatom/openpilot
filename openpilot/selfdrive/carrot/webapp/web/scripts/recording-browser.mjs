@@ -90,19 +90,12 @@ export function playbackFixture(page, segment) {
           assert.equal(reads, fallback ? 2 : 1);
           if (bytes === replayBzip2) {
             await toggle(1);
-            // The drawn screen follows every way to move in the video.
-            const drawn = player.locator('.log-player__drawn[data-drawn] canvas');
-            await drawn.waitFor();
-            const picture = () => drawn.screenshot();
-            const moved = async before => {
-              for (let i = 0; i < 40 && (await picture()).equals(before); i++) await page.waitForTimeout(50);
-              assert.ok(!(await picture()).equals(before), 'the drawn screen did not follow the video');
-            };
-            let before = await picture();
+            const hud = player.locator('.replay-hud');
+            await hud.waitFor();
+            assert.match(await hud.getAttribute('aria-label'), /54/);
             await media.evaluate(el => { el.currentTime = 0.2; });
             await at(0.2);
-            await moved(before);
-            before = await picture();
+            await page.waitForFunction(() => document.querySelector('.replay-hud').getAttribute('aria-label').includes('36'));
             await tabs.nth(0).click();
             await player.locator('.replay-event__jump').click();
             await at(1);
@@ -110,7 +103,7 @@ export function playbackFixture(page, segment) {
             const graph = player.locator('.replay-graph__track input').first();
             await graph.press('ArrowRight');
             await at(2);
-            await moved(before);
+            assert.match(await hud.getAttribute('aria-label'), /54/);
             await graph.press('Home');
             await at(0);
             await tabs.nth(2).click();
@@ -133,11 +126,12 @@ export function playbackFixture(page, segment) {
             // Wait for the video resize observer, which runs after the class change.
             await page.waitForFunction(() => {
               const el = document.querySelector('.log-player--expanded');
-              const box = el.querySelector('.log-player__viewport').getBoundingClientRect();
-              const drawn = el.querySelector('.log-player__drawn canvas').getBoundingClientRect();
-              // As large as fits, in the shape of the device's screen.
-              return Math.abs(drawn.width - Math.min(box.width, box.height * 2)) <= 2
-                && drawn.top >= box.top - 1 && drawn.bottom <= box.bottom + 1;
+              const video = el.querySelector('video');
+              const box = video.getBoundingClientRect();
+              const hud = el.querySelector('.chud').getBoundingClientRect();
+              const height = Math.min(box.height, box.width * video.videoHeight / video.videoWidth);
+              const y = box.top + (box.height - height) / 2;
+              return hud.height > 0 && hud.top >= y - 1 && hud.bottom <= y + height + 1;
             });
             assert.ok(await player.evaluate(el =>
               el.getBoundingClientRect().right <= document.documentElement.clientWidth + 1),
@@ -145,7 +139,7 @@ export function playbackFixture(page, segment) {
             await expand.click();
             await toggle(0);
             await toggle(1);
-            assert.equal(await player.locator('.replay-side, .log-player__drawn').count(), 0);
+            assert.equal(await player.locator('.replay-side, .replay-hud').count(), 0);
             await toggle(0);
             await tabs.first().waitFor();
             assert.equal(reads, 1, 'reopening analysis should reuse the decoded recording');

@@ -5,8 +5,9 @@ import type { JobSnapshot, StateSample, StateTopic, StreamFrame } from './index.
 
 export type StreamTopic = StateTopic | 'jobs';
 const allTopics: readonly StreamTopic[] = [
-  'carState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
-  'uiDebug', 'selfdriveState', 'carrotMan', 'radarState', 'accelerometer', 'jobs',
+  'carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
+  'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan',
+  'accelerometer', 'jobs',
 ];
 const maxBytes = 32 * 1024;
 const silenceMs = 45_000; // Three missed 15 s heartbeats.
@@ -34,7 +35,27 @@ const gears = new Set(['park', 'drive', 'neutral', 'reverse', 'sport', 'low', 'b
 const frameTime = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
 const angle = (value: unknown) => typeof value === 'number' && Number.isFinite(Math.fround(value));
 
+const optional = (value: unknown) => value === undefined || sensor(value);
+const light = (value: unknown) => value === undefined || value === 0 || value === 1 || value === 2;
 const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
+const finites = (value: unknown, length?: number): value is number[] => Array.isArray(value)
+  && (length === undefined ? value.length <= 40 : value.length === length) && value.every(finite);
+
+function cluster(value: unknown) {
+  return object(value) && [value.speedMps, value.setSpeedKph, value.gearStep, value.fuel, value.urea].every(sensor)
+    && [value.leftBlinker, value.rightBlinker, value.leftBlindspot, value.rightBlindspot, value.brakeLights,
+      value.laneMode, value.evActive].every(v => typeof v === 'boolean')
+    && finite(value.leftLaneLine) && finite(value.rightLaneLine)
+    && Array.isArray(value.tiresPsi) && value.tiresPsi.length === 4 && value.tiresPsi.every(sensor);
+}
+
+// Three equally long coordinate lists. A partial line would draw a false road.
+const roadLine = (value: unknown) => object(value) && finites(value.x)
+  && finites(value.y, value.x.length) && finites(value.z, value.x.length);
+const roadLines = (lines: unknown, scores: unknown, limit: number) => Array.isArray(lines) && lines.length <= limit
+  && lines.every(roadLine) && finites(scores, lines.length);
+const radarTrack = (value: unknown) => object(value) && [value.dRel, value.yRel, value.vLead, value.vLat].every(finite)
+  && typeof value.radar === 'boolean' && Number.isInteger(value.trackId);
 
 function reading(topic: string, p: unknown, sourceNs: string): boolean {
   if (!object(p)) return false;
@@ -43,15 +64,31 @@ function reading(topic: string, p: unknown, sourceNs: string): boolean {
       // Older hosts publish vEgo only. Unknown gears and unavailable sensors are null.
       return sensor(p.vEgo) && (p.aEgo === undefined || sensor(p.aEgo))
         && (p.steeringAngleDeg === undefined || sensor(p.steeringAngleDeg))
-        && (p.gearShifter == null || (typeof p.gearShifter === 'string' && gears.has(p.gearShifter)));
-    case 'radarState': return p.leadOne === null || (object(p.leadOne) && finite(p.leadOne.dRel));
+        && (p.gearShifter == null || (typeof p.gearShifter === 'string' && gears.has(p.gearShifter)))
+        && (p.cruiseSpeedMps == null || (typeof p.cruiseSpeedMps === 'number'
+          && Number.isFinite(p.cruiseSpeedMps) && p.cruiseSpeedMps >= 0))
+        && (p.cluster == null || cluster(p.cluster));
+    case 'controlsState':
+      return sensor(p.curvature) && optional(p.lateralOutput)
+        && (p.activeLaneLine == null || typeof p.activeLaneLine === 'boolean');
+    case 'modelV2':
+      return count(p.frameId) && p.frameId <= 0xffff_ffff && roadLine(p.path)
+        && roadLines(p.laneLines, p.laneLineProbs, 4) && roadLines(p.roadEdges, p.roadEdgeStds, 2)
+        && (p.lead === null || (object(p.lead) && finite(p.lead.prob) && finite(p.lead.x)));
+    case 'radarState':
+      return [p.leadOne, p.leadTwo].every(lead => lead === null || radarTrack(lead))
+        && Array.isArray(p.tracks) && p.tracks.length <= 24 && p.tracks.every(radarTrack);
+    case 'carControl': return typeof p.latActive === 'boolean' && typeof p.longActive === 'boolean';
+    case 'longitudinalPlan': return sensor(p.drivingMode) && light(p.trafficLight) && sensor(p.cruiseTargetKph);
     case 'uiDebug': return typeof p.recording === 'boolean';
     case 'selfdriveState':
       return count(p.alert) && p.alert <= 0xffff && typeof p.enabled === 'boolean'
-        && count(p.promptSequence) && p.promptSequence <= 0xffff_ffff;
+        && count(p.promptSequence) && p.promptSequence <= 0xffff_ffff && optional(p.gap);
     case 'carrotMan':
       return typeof p.countdown === 'number' && Number.isInteger(p.countdown)
-        && p.countdown >= -0x8000_0000 && p.countdown <= 0x7fff_ffff;
+        && p.countdown >= -0x8000_0000 && p.countdown <= 0x7fff_ffff
+        && optional(p.speedLimitKph) && optional(p.desiredSpeedKph) && light(p.trafficLight)
+        && (p.desiredSource == null || typeof p.desiredSource === 'string');
     case 'roadCameraState':
       return count(p.frameId) && p.frameId <= 0xffff_ffff
         && frameTime(p.timestampSof) && frameTime(p.timestampEof)
@@ -60,8 +97,7 @@ function reading(topic: string, p: unknown, sourceNs: string): boolean {
     case 'liveCalibration':
       return typeof p.calibrated === 'boolean' && Array.isArray(p.rpyCalib) && p.rpyCalib.length === 3
         && p.rpyCalib.every(angle) && (p.outOfRange === undefined || typeof p.outOfRange === 'boolean');
-    case 'accelerometer':
-      return Array.isArray(p.acceleration) && p.acceleration.length === 3 && p.acceleration.every(finite) && finite(p.shake);
+    case 'accelerometer': return finites(p.acceleration, 3) && finite(p.shake);
     case 'deviceState':
       return sensor(p.memoryUsagePercent) && sensor(p.freeSpacePercent) && Array.isArray(p.cpuTempC)
         && p.cpuTempC.every(sensor) && typeof p.deviceType === 'string' && typeof p.started === 'boolean';

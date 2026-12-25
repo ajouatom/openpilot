@@ -24,12 +24,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -251,7 +245,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "httpdate",
- "model",
  "ring",
  "rustix",
  "serde",
@@ -263,7 +256,6 @@ dependencies = [
  "tower",
  "ureq",
  "utoipa",
- "wire",
  "zbus",
 ]
 
@@ -748,13 +740,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "model"
-version = "0.1.0"
-dependencies = [
- "arrayvec",
 ]
 
 [[package]]
@@ -1548,14 +1533,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "wire"
-version = "0.1.0"
-dependencies = [
- "arrayvec",
- "model",
 ]
 
 [[package]]

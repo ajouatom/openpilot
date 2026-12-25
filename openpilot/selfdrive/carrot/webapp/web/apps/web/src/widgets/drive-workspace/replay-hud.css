@@ -1,0 +1,11 @@
+@layer cw.patterns {
+  .replay-hud {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    isolation: isolate;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+  }
+}

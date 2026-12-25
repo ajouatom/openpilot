@@ -1,5 +1,5 @@
-//! Carrot Vision and the driver camera over the web's own port. Several browsers can
-//! watch, and each connection stands alone: it can end and return at any moment.
+//! Carrot Vision and the driver camera over the web's own port. Any number of browsers can watch, and
+//! each connection stands alone: it can end and return at any moment.
 use super::{RequestId, failure};
 use axum::{
     Extension,
@@ -14,6 +14,12 @@ pub use crate::road::RoadHub;
 #[cfg(not(target_os = "linux"))]
 #[derive(Clone)]
 pub enum RoadHub {}
+#[cfg(not(target_os = "linux"))]
+impl RoadHub {
+    pub(crate) fn online(&self) -> bool {
+        match *self {}
+    }
+}
 
 pub(super) const ROAD_VIDEO: &str = "/api/v1/drive/video";
 pub(super) const DRIVER_CAMERA: &str = "/api/v1/system/driver-camera/video";
@@ -24,13 +30,10 @@ pub(super) struct Cabin(pub Option<RoadHub>);
 /// Text messages are RoadVideoEvent. The browser answers every message with an
 /// empty one, which is how a slow or lost browser is noticed.
 ///
-/// Binary messages start with their kind. Numbers are little endian.
-/// 1: a new format, as the length of its media type, the type and the MP4 initialization.
-/// 2: a scene, as `[u32 number][u8 facts][u32 length][values][MP4 fragment]`.
-/// 3: values alone, as `[u32 number][u8 facts][values]`, without a camera or while the
-/// link is too slow for every picture.
-/// Fact 1 is a key picture and fact 2 the wide camera. Numbers only rise until the
-/// camera starts again, and the video time is the number divided by 20.
+/// Binary messages start with their kind: 1 is a new format, followed by the length
+/// of its media type, the type and the MP4 initialization. 2 is a key picture and 3
+/// a dependent one, followed by the camera frame ID in network order and one MP4
+/// fragment. The video time is that frame ID divided by 20.
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = ROAD_VIDEO, responses(
     (status = 101, description = "Road video and its status"),
     (status = 503, description = "Too many viewers, or no video source", body = carrot_protocol::ApiError, content_type = "application/problem+json"),
@@ -87,7 +90,7 @@ mod live {
     use crate::road::Viewer;
     use axum::extract::ws::{Message, WebSocket};
     use carrot_protocol::drive::{RoadVideoEvent, RoadVideoStatus};
-    use std::{collections::VecDeque, time::Duration};
+    use std::time::Duration;
     use tokio::time::{Instant, sleep_until, timeout};
 
     /// Messages on their way at most. More would only wait in a buffer of the
@@ -99,8 +102,7 @@ mod live {
     const LOST: Duration = Duration::from_secs(5);
 
     pub(super) async fn serve(mut socket: WebSocket, mut viewer: Viewer) {
-        // When each message without an answer was sent.
-        let mut waiting = VecDeque::with_capacity(WINDOW);
+        let mut waiting = 0_usize;
         let mut heard = Instant::now();
         let mut beat = Instant::now();
         let mut told = None;
@@ -109,10 +111,8 @@ mod live {
             let message = if told != Some(status) || Instant::now() >= beat {
                 told = Some(status);
                 Some(event(status))
-            } else if waiting.len() < WINDOW {
-                viewer
-                    .next(waiting.len() <= WINDOW / 2)
-                    .map(Message::Binary)
+            } else if waiting < WINDOW {
+                viewer.next().map(Message::Binary)
             } else {
                 None
             };
@@ -120,9 +120,8 @@ mod live {
                 if !matches!(timeout(LOST, socket.send(message)).await, Ok(Ok(()))) {
                     return;
                 }
-                let now = Instant::now();
-                waiting.push_back(now);
-                beat = now + BEAT;
+                waiting += 1;
+                beat = Instant::now() + BEAT;
                 continue;
             }
             tokio::select! {
@@ -130,12 +129,10 @@ mod live {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                     Some(Ok(_)) => {
                         heard = Instant::now();
-                        if let Some(sent) = waiting.pop_front() {
-                            viewer.answered(heard - sent);
-                        }
+                        waiting = waiting.saturating_sub(1);
                     }
                 },
-                () = viewer.changed(), if waiting.len() < WINDOW => (),
+                () = viewer.changed(), if waiting < WINDOW => (),
                 () = sleep_until(beat) => (),
                 () = sleep_until(heard + LOST) => return,
             }

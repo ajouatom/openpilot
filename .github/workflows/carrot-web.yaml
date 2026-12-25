@@ -21,22 +21,6 @@ on:
       - 'openpilot/system/tests/test_finish_update.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
-      - 'openpilot/selfdrive/carrot/vision/**'
-      # The parts of the onroad UI that Carrot Vision is built from.
-      - 'openpilot/selfdrive/ui/onroad_native/Cargo.toml'
-      - 'openpilot/selfdrive/ui/onroad_native/assets/**'
-      - 'openpilot/selfdrive/ui/onroad_native/vendor/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/components/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/ingest/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/model/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/raster/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/recorder/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/scene/**'
-      - 'openpilot/selfdrive/ui/onroad_native/crates/webgl/**'
-      - 'openpilot/selfdrive/assets/icons/carrot_web.png'
-      - 'openpilot/selfdrive/assets/icons/microphone.png'
-      - 'openpilot/selfdrive/assets/images/button_settings.png'
-      - 'third_party/linux/include/**'
       - 'tools/carrot_android/src/me/shind0/carrotweb/*.java'
       - 'tools/carrot_assistant/*bridge.mjs'
       - 'tools/carrot_assistant/package*.json'
@@ -47,12 +31,18 @@ on:
       - 'openpilot/selfdrive/assets/training/**'
       - 'openpilot/selfdrive/assets/offroad/fcc.html'
       - 'openpilot/selfdrive/assets/sounds*/**'
+      - 'openpilot/selfdrive/assets/icons_mici/carrot_wheel_*.png'
+      - 'openpilot/selfdrive/assets/icons_mici/settings/network/wifi_strength_full.png'
+      - 'openpilot/selfdrive/assets/images/speed_bg.png'
+      - 'openpilot/selfdrive/assets/images/traffic_*.png'
+      - 'openpilot/selfdrive/assets/fonts/KaiGenGothicKR-Bold.ttf'
       - 'openpilot/cereal/**'
       - 'openpilot/tools/replay/**'
       - 'openpilot/system/camerad/cameras/nv12_info.h'
       - 'openpilot/system/hardware/base.h'
       - 'openpilot/system/hardware/hw.h'
       - 'openpilot/system/hardware/pc/hardware.h'
+      - 'third_party/linux/include/v4l2-controls.h'
       - 'openpilot/common/**'
       - 'msgq_repo/**'
       - 'opendbc_repo/opendbc/car/**/*.capnp'
@@ -81,8 +71,6 @@ jobs:
           - {arch: x86_64, os: ubuntu-24.04, part: web}
           - {arch: x86_64, os: ubuntu-24.04, part: rust}
           - {arch: aarch64, os: ubuntu-24.04-arm, part: rust}
-          - {arch: x86_64, os: ubuntu-24.04, part: vision}
-          - {arch: aarch64, os: ubuntu-24.04-arm, part: vision}
           - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 320}
           - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 844}
           - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 1280}
@@ -106,7 +94,22 @@ jobs:
         with:
           node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
           package-manager-cache: false
+      - name: Build web assets
+        if: matrix.part != 'rust'
+        run: |
+          cd web
+          corepack enable pnpm
+          test "$(node -p 'process.versions.node')" = "$(cat .node-version)"
+          expected_pm=$(node -p "require('./package.json').packageManager")
+          test "pnpm@$(pnpm --version)" = "$expected_pm"
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Check web assets
+        if: matrix.part == 'web'
+        working-directory: openpilot/selfdrive/carrot/webapp/web
+        run: pnpm run check
       - name: Prepare the native tools
+        if: matrix.part != 'web'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest python3-aiohttp
@@ -114,40 +117,6 @@ jobs:
           rustc -vV
           cc --version
           ldd --version
-      - name: Prepare the browser's Rust target
-        if: matrix.part != 'rust'
-        working-directory: openpilot/selfdrive/carrot/vision
-        run: |
-          rustup toolchain install
-          rustup target add wasm32-unknown-unknown
-      # The programs compile next to the web assets, on the cores that those leave idle.
-      - name: Build the web assets and the programs
-        if: matrix.part != 'rust' && matrix.part != 'vision'
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          if [[ $PART == browser || $PART == package ]]; then
-            cargo build -p carrot-web --locked --release &
-            server=$!
-          fi
-          (
-            cd web
-            corepack enable pnpm
-            test "$(node -p 'process.versions.node')" = "$(cat .node-version)"
-            expected_pm=$(node -p "require('./package.json').packageManager")
-            test "pnpm@$(pnpm --version)" = "$expected_pm"
-            pnpm install --frozen-lockfile
-            pnpm run build
-          )
-          if [[ $PART == package ]]; then bash deploy/build-vision.sh; fi
-          if [[ ${server:-} ]]; then
-            wait "$server"
-            readelf --dynamic --version-info target/release/carrot-web
-          fi
-      - name: Check web assets
-        if: matrix.part == 'web'
-        working-directory: openpilot/selfdrive/carrot/webapp/web
-        run: pnpm run check
       - name: Check the native server
         if: matrix.part == 'rust'
         run: |
@@ -159,23 +128,17 @@ jobs:
           bash -n ../../../../launch_chffrplus.sh
           bash -n ../../../../scripts/carrot_web_watchdog.sh
           bash -n deploy/trial/carrot_web_watchdog.sh
-      - name: Check Carrot Vision
-        if: matrix.part == 'vision'
-        working-directory: openpilot/selfdrive/carrot/vision
-        env:
-          # The camera and the encoder of a PC. `package` compiles those of the device.
-          CARROT_ONROAD_PC: 1
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked --lib -p web -p replay --target wasm32-unknown-unknown -- -D warnings
-          cargo test --locked --workspace
       - name: Test web startup and restart
         if: matrix.part == 'rust'
         working-directory: openpilot/system/tests
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE"
           /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_finish_update.py test_launch_order.py
+      - name: Build the native server
+        if: matrix.part == 'browser' || matrix.part == 'package'
+        run: |
+          cargo build -p carrot-web --locked --release
+          readelf --dynamic --version-info target/release/carrot-web
       - name: Install the media and Android tools
         if: matrix.part == 'browser' || matrix.part == 'host'
         run: |
@@ -197,13 +160,10 @@ jobs:
           cargo build --locked -p carrot-web --example trial_host
           npm ci --prefix ../../../../tools/carrot_assistant --ignore-scripts --no-audit --no-fund
           node integration-tests/host.mjs target/debug/examples/trial_host
-      - name: Exercise the drive screen in Chrome
-        if: matrix.part == 'host'
-        run: node web/scripts/vision-screen-browser.mjs
       - name: Exercise the road video over failing links
         if: matrix.part == 'host'
         run: |
-          cargo build --locked -p carrot-web --example stream_host --example sample_vision
+          cargo build --locked -p carrot-web --example stream_host
           node web/scripts/road-video-browser.mjs target/debug/examples/stream_host
       - name: Package preflight files
         if: matrix.part == 'package'
@@ -328,8 +288,6 @@ jobs:
       - name: Build device pages for the isolated stream test
         working-directory: openpilot/selfdrive/carrot/webapp/web
         run: |
-          source "$GITHUB_WORKSPACE/.venv/bin/activate" # capnp
-          (cd ../../vision && rustup toolchain install && rustup target add wasm32-unknown-unknown)
           corepack enable pnpm
           pnpm install --frozen-lockfile
           pnpm run build
