@@ -103,10 +103,8 @@ impl Reader {
             })
             .collect();
         let is_blinker = |color| same_ink(color, tokens::side_light::C3.blinker);
-        let (seen, assist) = (now.car.blindspot, now.car.lane_change_assist);
-        for (name, left, source, assist) in
-            [("left", true, seen.left, assist.left), ("right", false, seen.right, assist.right)]
-        {
+        let seen = now.car.blindspot;
+        for (name, left, source) in [("left", true, seen.left), ("right", false, seen.right)] {
             let mine = || edges.iter().filter(move |(side, _)| *side == left).map(|(_, color)| *color);
             let on_edge = mine().any(|color| !is_blinker(color));
             let shown = match source {
@@ -114,7 +112,6 @@ impl Reader {
                 Blindspot { oem: true, vision: true } => json!("both"),
                 Blindspot { oem: true, .. } => json!("oem"),
                 Blindspot { vision: true, .. } => json!("vision"),
-                Blindspot { .. } if assist => json!("radar"),
                 Blindspot { .. } => Value::Null,
             };
             out.insert(format!("blindspot_{name}"), shown);

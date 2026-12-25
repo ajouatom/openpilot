@@ -4,7 +4,7 @@ use model::{CutIn, Lead, LeadSource};
 
 use super::Bench;
 use crate::Service;
-use crate::log_capnp::model_data_v2;
+use crate::log_capnp::{LaneChangeState, model_data_v2};
 
 /// 72 km/h 로 달리며 모델이 본 장면. 한 프레임에 1 m 나아간다.
 pub(super) struct Scene {
@@ -16,11 +16,13 @@ pub(super) struct Scene {
     /// 카메라가 본 지금의 앞차와 2초 뒤의 앞차. 앞으로, 오른쪽으로(m)
     pub now: Option<[f32; 2]>,
     pub soon: Option<[f32; 2]>,
+    /// 당근이 차선을 옮기는 중
+    pub moving: bool,
 }
 
 impl Default for Scene {
     fn default() -> Self {
-        Self { path_y: 0.0, lane_y: 1.8, turning: 0.0, now: None, soon: None }
+        Self { path_y: 0.0, lane_y: 1.8, turning: 0.0, now: None, soon: None, moving: false }
     }
 }
 
@@ -50,6 +52,9 @@ pub(super) fn fill_model(mut m: model_data_v2::Builder, seen_ns: u64, scene: &Sc
         lead.set_x_std(&[2.0][..]).unwrap();
     }
     m.set_timestamp_eof(seen_ns);
+    if scene.moving {
+        m.reborrow().init_meta().set_lane_change_state(LaneChangeState::LaneChangeStarting);
+    }
     let mut speed = m.reborrow().init_velocity();
     speed.set_x(&[20.0; 33][..]).unwrap();
     speed.set_y(&[0.0; 33][..]).unwrap();
@@ -178,4 +183,28 @@ fn a_merging_car_is_announced() {
     }
     let right = Some([20.0, 2.0]);
     assert!((0..5).any(|_| merge(Some(32.0), right).is_some_and(|car| car.from_right)), "앞차보다 가깝다");
+}
+
+/// 내가 들어갈 차로의 차가 곧 앞차가 되는 것은 끼어들기가 아니다.
+#[test]
+fn my_own_lane_change_is_not_a_cut_in() {
+    let seen = |left: bool, right: bool, moving: bool| {
+        let mut bench = Bench::driving();
+        bench.car_state(|mut m| {
+            m.set_v_ego(20.0);
+            m.set_left_blinker(left);
+            m.set_right_blinker(right);
+        });
+        let scene = Scene { soon: Some([31.5, -2.0]), moving, ..Scene::default() };
+        (0..5).any(|_| {
+            see(&mut bench, &scene);
+            radar(&mut bench, None);
+            bench.next().road.cut_in.is_some()
+        })
+    };
+    assert!(seen(false, false, false));
+    assert!(!seen(true, false, false), "들어가려는 쪽");
+    assert!(seen(false, true, false), "반대쪽은 알린다");
+    assert!(seen(true, true, false), "비상등");
+    assert!(!seen(false, false, true), "옮기는 중");
 }

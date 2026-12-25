@@ -26,8 +26,8 @@ mod words;
 
 pub use ambient::Ambient;
 pub use layer::{Layer, Layers};
-pub use line::{Taken, dashes, far_end, last_index_within, point_at, project_line};
-pub use motion::{Change, Hold, Latch, Phase, Settle, Settled, Shown, Stay, ease_in, ease_out};
+pub use line::{Taken, aside, dashes, far_end, last_index_within, point_at, project_line, smooth_line};
+pub use motion::{Change, Hold, Latch, Linger, Phase, Settle, Settled, Shown, Stay, ease_in, ease_out};
 pub use number::{distance_text, lerp, round, share};
 pub use road::Eye;
 pub use screen::{Action, Frame, Press, Screen, size};

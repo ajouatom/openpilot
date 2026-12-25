@@ -5,6 +5,7 @@ use core::f32::consts::PI;
 use model::{Blindspot, Sides};
 use scene::{Axis, Painter, Point, Rect, Rgba};
 
+use super::blindspot::Spot;
 use crate::state::blindspot_color;
 use crate::tokens::{motion, side_light};
 use crate::{Shown, Stay, Ui, ease_out};
@@ -55,17 +56,17 @@ impl Edge {
 
 #[derive(Debug, Default)]
 pub struct SideLight {
-    spots: Sides<Stay<Blindspot>>,
+    spots: Sides<(Spot, Stay<Blindspot>)>,
 }
 
 impl SideLight {
     pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
         let car = &ui.now.car;
-        for (edge, source, blinking, memory) in [
+        for (edge, source, blinking, (held, stay)) in [
             (Edge::Left, car.blindspot.left, car.blinker.left, &mut self.spots.left),
             (Edge::Right, car.blindspot.right, car.blinker.right, &mut self.spots.right),
         ] {
-            let spot = memory.follow(ui, source.any().then_some(source));
+            let spot = stay.follow(ui, held.follow(ui, source));
             match resolve(spot.map(|(source, shown)| (*source, shown)), blinking) {
                 Some(Signal::Blindspot(source, shown)) => {
                     draw_blindspot(ui, edge, blindspot_color(source), shown, p);

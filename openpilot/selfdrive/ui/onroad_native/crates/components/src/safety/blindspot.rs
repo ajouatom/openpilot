@@ -1,29 +1,40 @@
 //! 사각지대. 옆 차가 있는 쪽 차선에서 빛이 피어오른다. 위로 갈수록 사라져 옆 차가 그대로 보인다.
 
 use arrayvec::ArrayVec;
-use model::{Blindspot as Source, Device, Point3, Sides, UiSnapshot};
+use model::{Blindspot as Source, Device, Point3};
 use scene::{At, Painter, Point, Rgba, Ribbon, StrokeStyle};
 
 use crate::road::{RoadScene, joined};
 use crate::state::blindspot_color;
 use crate::tokens::blindspot::{self, Tokens};
-use crate::tokens::{color, path};
-use crate::{Shown, Stay, Ui, ease_out, far_end, lerp, point_at, share};
+use crate::tokens::path;
+use crate::{Linger, Settle, Shown, Stay, Ui, ease_out, far_end, lerp, point_at, share};
 
-/// 쪽마다 켜졌으면 그 색. 차량 센서와 카메라 어느 쪽이 잡아도 켜진다.
-///
-/// 차선 변경을 준비할 때 가까운 옆 차를 초록으로 알리는 것은 기존 UI 와 같이 C3 에만 있다(디자인 원본에는 없다).
-pub fn resolve(now: &UiSnapshot, device: Device) -> Sides<Option<Rgba>> {
-    let lit = |source: Source, assist: bool| match source.any() {
-        true => Some(blindspot_color(source)),
-        false => (assist && device == Device::C3).then_some(color::status::GO),
-    };
-    let (seen, assist) = (now.car.blindspot, now.car.lane_change_assist);
-    Sides::new(lit(seen.left, assist.left), lit(seen.right, assist.right))
+/// 잠깐 끊긴 옆 차를 이어 두는 시간(초). 새로 잡힌 것은 늦추지 않는다
+const HOLD: f32 = 0.5;
+
+/// 한쪽 옆 차의 기억. 도로 위의 빛과 화면 옆의 빛이 같은 것을 쓴다.
+#[derive(Debug, Default)]
+pub(super) struct Spot {
+    oem: Settle<bool>,
+    vision: Settle<bool>,
 }
 
-/// 모델이 이만큼은 자신 있어야 차선에 붙인다. 아니면 길 가운데에서 띄운다
+impl Spot {
+    /// 지금 알릴 옆 차. 없으면 `None`
+    pub fn follow(&mut self, ui: &Ui<'_>, now: Source) -> Option<Source> {
+        let wait = |seen: bool| if seen { 0.0 } else { HOLD };
+        let held = |memory: &mut Settle<bool>, seen: bool| memory.follow(ui, seen, wait, 0.0).value;
+        let seen = Source { oem: held(&mut self.oem, now.oem), vision: held(&mut self.vision, now.vision) };
+        seen.any().then_some(seen)
+    }
+}
+
+/// 모델이 이만큼은 자신 있어야 차선에 붙인다
 const LANE_SEEN: f32 = 0.25;
+/// 차선과 길 사이를 옮겨 가는 시간(초)과, 다시 보인 차선을 믿기까지의 시간(초)
+const MOVE: f32 = 0.35;
+const TRUST: f32 = 0.3;
 /// 위로 갈수록 성긴 빛의 겹
 const SPREAD: f32 = 1.7;
 /// 빛을 높이로 나누는 자리. 겹 수보다 하나 많으면 겹마다 놓인다
@@ -32,34 +43,48 @@ const COLUMNS: usize = 17;
 const STOPS: usize = 15;
 
 /// 빛이 서는 바닥 선.
+///
+/// 차선을 놓치거나 스스로 옮기는 동안에는 길을 따라 선다. 넘어가는 차선에 붙이면 내 앞을 가로지르고, 넘는 순간
+/// 모델이 차선 번호를 바꿔 옆 차선으로 튄다.
 struct Wall<'a> {
     scene: &'a RoadScene<'a>,
-    line: &'a [Point3],
-    /// 선에서 옆으로(m)
-    offset: f32,
+    lane: &'a [Point3],
+    /// 왼쪽 -1, 오른쪽 1
+    outward: f32,
+    /// 차선에 서면 0, 길을 따라 서면 1
+    on_path: f32,
+    t: &'a Tokens,
     lift: f32,
     near: f32,
     end: f32,
 }
 
 impl<'a> Wall<'a> {
-    fn new(scene: &'a RoadScene<'a>, side: usize, t: &Tokens, device: Device) -> Self {
-        let road = scene.road;
-        let (lane, outward) = [(1, -1.0), (2, 1.0)][side];
-        let on_lane = road.lanes[lane].len() >= 4 && road.lane_probs[lane] >= LANE_SEEN;
-        let (line, offset, lift) = match on_lane {
-            true => (&road.lanes[lane], t.lane_offset, 0.0),
-            false => (&road.path, t.path_offset, path::get(device).lift),
-        };
-        let end = far_end(line).clamp(12.0, 38.0).min(t.far);
-        Self { scene, line, offset: offset * outward, lift, near: t.near, end }
+    fn new(scene: &'a RoadScene<'a>, side: usize, on_path: f32, t: &'a Tokens, device: Device) -> Self {
+        let (lane, outward) = (&scene.road.lanes[side + 1], [-1.0, 1.0][side]);
+        let reach = |line: &[Point3]| far_end(line).clamp(12.0, 38.0).min(t.far);
+        let along_path = reach(&scene.road.path);
+        let end = if on_path < 1.0 { lerp(reach(lane), along_path, on_path) } else { along_path };
+        Self { scene, lane, outward, on_path, t, lift: path::get(device).lift, near: t.near, end }
+    }
+
+    /// `distance` 앞에서 빛이 선 자리의 옆과 높이(m).
+    fn foot(&self, distance: f32) -> (f32, f32) {
+        let p = point_at(&self.scene.road.path, distance);
+        let (y, z) = (p.y + self.outward * self.t.path_offset, p.z + self.lift);
+        if self.on_path >= 1.0 {
+            return (y, z);
+        }
+        let q = point_at(self.lane, distance);
+        let beside = q.y + self.outward * self.t.lane_offset;
+        (lerp(beside, y, self.on_path), lerp(q.z, z, self.on_path))
     }
 
     /// `distance` 앞에서 바닥 위 `height` 미터. 화면 한 장보다 더 벗어나면 버린다.
     fn at(&self, distance: f32, height: f32) -> Option<Point> {
-        let p = point_at(self.line, distance);
+        let (y, z) = self.foot(distance);
         let (w, h) = (self.scene.view.w, self.scene.view.h);
-        let at = self.scene.projection.project(distance, p.y + self.offset, p.z + self.lift - height)?;
+        let at = self.scene.projection.project(distance, y, z - height)?;
         ((-w..=w * 2.0).contains(&at.x) && (-h..=h * 2.0).contains(&at.y)).then_some(at)
     }
 
@@ -150,18 +175,32 @@ fn draw_side(wall: &Wall<'_>, color: Rgba, shown: Shown, t: &Tokens, p: &mut Pai
 }
 
 #[derive(Debug, Default)]
+struct Side {
+    spot: Spot,
+    stay: Stay<Rgba>,
+    /// 차선을 놓친 정도
+    lost: Linger,
+}
+
+#[derive(Debug, Default)]
 pub struct Blindspot {
-    sides: [Stay<Rgba>; 2],
+    sides: [Side; 2],
 }
 
 impl Blindspot {
     pub fn draw(&mut self, ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
         let t = blindspot::get(ui.device);
-        let lit = resolve(ui.now, ui.device);
-        for (side, (stay, lit)) in self.sides.iter_mut().zip(lit.each()).enumerate() {
-            let Some((color, shown)) = stay.follow(ui, *lit) else { continue };
-            if scene.road.path.len() >= 3 {
-                draw_side(&Wall::new(scene, side, t, ui.device), *color, shown, t, p);
+        let (road, car) = (scene.road, &ui.now.car);
+        for (i, (side, now)) in
+            self.sides.iter_mut().zip([car.blindspot.left, car.blindspot.right]).enumerate()
+        {
+            let seen = road.lanes[i + 1].len() >= 4;
+            let lost = side.lost.follow(ui, !seen || road.lane_probs[i + 1] < LANE_SEEN, TRUST, MOVE);
+            let on_path = if seen { scene.leaving.max(lost) } else { 1.0 };
+            let lit = side.spot.follow(ui, now).map(blindspot_color);
+            let Some((color, shown)) = side.stay.follow(ui, lit) else { continue };
+            if road.path.len() >= 3 {
+                draw_side(&Wall::new(scene, i, on_path, t, ui.device), *color, shown, t, p);
             }
         }
     }
@@ -170,47 +209,38 @@ impl Blindspot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokens::color::status::{CAUTION, DANGER, GO};
+    use crate::tokens::color::status::{CAUTION, DANGER};
+    use crate::ui::testing::{fonts, ui};
+    use model::UiSnapshot;
 
-    fn car(left: (bool, bool), right: (bool, bool)) -> UiSnapshot {
-        let source = |(oem, vision)| Source { oem, vision };
-        let mut now = UiSnapshot::default();
-        now.car.blindspot = Sides::new(source(left), source(right));
-        now
-    }
+    const NONE: Source = Source { oem: false, vision: false };
+    const OEM: Source = Source { oem: true, vision: false };
+    const VISION: Source = Source { oem: false, vision: true };
+    const BOTH: Source = Source { oem: true, vision: true };
 
-    fn resolved(left: (bool, bool), right: (bool, bool)) -> [Option<Rgba>; 2] {
-        let now = car(left, right);
-        assert_eq!(resolve(&now, Device::C3), resolve(&now, Device::C4));
-        let Sides { left, right } = resolve(&now, Device::C3);
-        [left, right]
+    #[test]
+    fn any_source_lights_it_and_both_mean_danger() {
+        let (now, fonts) = (UiSnapshot::default(), fonts());
+        let color =
+            |source| Spot::default().follow(&ui(&now, Device::C3, 0.0, &fonts), source).map(blindspot_color);
+        assert_eq!([NONE, OEM, VISION, BOTH].map(color), [None, Some(CAUTION), Some(CAUTION), Some(DANGER)]);
     }
 
     #[test]
-    fn any_source_lights_its_own_side() {
-        assert_eq!(resolved((false, false), (false, false)), [None, None]);
-        assert_eq!(resolved((true, false), (false, false)), [Some(CAUTION), None]);
-        assert_eq!(resolved((false, false), (false, true)), [None, Some(CAUTION)]);
-    }
-
-    #[test]
-    fn both_sources_together_mean_danger() {
-        assert_eq!(resolved((true, true), (false, true)), [Some(DANGER), Some(CAUTION)]);
-    }
-
-    #[test]
-    fn a_near_car_beside_shows_green_on_c3_only() {
-        let mut now = car((false, false), (true, false));
-        now.car.lane_change_assist = Sides::new(true, true);
-        assert_eq!(resolve(&now, Device::C3), Sides::new(Some(GO), Some(CAUTION)));
-        assert_eq!(resolve(&now, Device::C4), Sides::new(None, Some(CAUTION)));
-    }
-
-    /// 전체 화면 경고도 사각지대를 가리지 않는다.
-    #[test]
-    fn a_full_alert_does_not_hide_it() {
-        let mut now = car((false, false), (true, false));
-        now.drive.alert = Some(model::Alert { size: model::AlertSize::Full, ..Default::default() });
-        assert_eq!(resolve(&now, Device::C3).right, Some(CAUTION));
+    fn a_short_break_does_not_restart_the_light() {
+        let (now, fonts) = (UiSnapshot::default(), fonts());
+        let mut spot = Spot::default();
+        let mut at =
+            |frame: u32, source| spot.follow(&ui(&now, Device::C3, f64::from(frame) * 0.05, &fonts), source);
+        assert_eq!([at(0, NONE), at(1, OEM)], [None, Some(OEM)], "새로 잡힌 것은 늦추지 않는다");
+        assert!((2..=10).all(|frame| at(frame, NONE) == Some(OEM)));
+        assert_eq!(at(11, BOTH), Some(BOTH));
+        // 한쪽만 놓쳐도 색이 바로 바뀌지 않는다.
+        assert!((12..=20).all(|frame| at(frame, OEM) == Some(BOTH)));
+        assert_eq!(at(24, OEM), Some(OEM));
+        for frame in 25..34 {
+            at(frame, NONE);
+        }
+        assert_eq!(at(36, NONE), None);
     }
 }

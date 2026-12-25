@@ -1,5 +1,5 @@
-//! C3 오른쪽 아래. 표지판이 오른쪽 끝, 신호등이 그 위, 회전 안내가 표지판 왼쪽에 놓인다.
-//! 세 자리 모두 고정이다. 옆 내용이 길어지거나 사라져도 서로 밀지 않는다.
+//! C3 오른쪽 아래. 표지판이 오른쪽 끝, 회전 안내가 표지판 왼쪽에 놓인다.
+//! 두 자리 모두 고정이다. 옆 내용이 길어지거나 사라져도 서로 밀지 않는다.
 
 use core::fmt::Write;
 
@@ -11,7 +11,7 @@ use super::{LaneDock, Row, row};
 use crate::Ui;
 use crate::state::SpeedLimit;
 use crate::tokens::font::weight;
-use crate::tokens::{layout, speed_limit, traffic_light, turn_guide};
+use crate::tokens::{layout, speed_limit, turn_guide};
 
 /// 남은 시간·거리·ATC 상태를 한 줄로 이은 글자.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,7 +41,6 @@ pub struct GuideBlock {
     pub turn: Option<TurnBlock>,
     pub limit: Option<SpeedLimit>,
     pub sign: Point,
-    pub light: Point,
     pub base_y: f32,
 }
 
@@ -75,7 +74,6 @@ impl GuideBlock {
             turn: navigation.turn.as_ref().map(|guide| TurnBlock::new(ui, guide, dock, right)),
             limit: SpeedLimit::of(&navigation.speed_limits),
             sign: Point::new(x, base_y - speed_limit::c3::LIFT),
-            light: Point::new(x, base_y - traffic_light::C3.lift),
             base_y,
         }
     }

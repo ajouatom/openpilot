@@ -238,6 +238,38 @@ impl<T: Copy + PartialEq> Settle<T> {
     }
 }
 
+/// 켜지면 바로 받아들이고 꺼진 것은 이어져야 받아들이며, 0 과 1 사이를 서서히 오간다.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Linger {
+    last: Option<f64>,
+    lit: Option<f64>,
+    k: f32,
+}
+
+impl Linger {
+    /// 꺼진 뒤 `hold`초까지는 켜진 것으로 보고 `fade`초에 걸쳐 옮긴다. 지금 켜진 정도 0 ~ 1 을 준다.
+    pub fn follow(&mut self, ui: &Ui<'_>, on: bool, hold: f32, fade: f32) -> f32 {
+        self.at(ui.time, on, hold, fade)
+    }
+
+    fn at(&mut self, time: f64, on: bool, hold: f32, fade: f32) -> f32 {
+        let step = self.last.map(|last| time - last).filter(|dt| !jumped(*dt));
+        if on || step.is_none() {
+            self.lit = on.then_some(time);
+        }
+        let held = self.lit.is_some_and(|lit| time - lit <= f64::from(hold));
+        self.k = match step {
+            None => f32::from(u8::from(on)),
+            Some(dt) => {
+                let moved = dt.max(0.0) as f32 / fade;
+                (self.k + if held { moved } else { -moved }).clamp(0.0, 1.0)
+            }
+        };
+        self.last = Some(time);
+        self.k * self.k * (3.0 - 2.0 * self.k)
+    }
+}
+
 /// `on`에서 켜지고 `off`에서만 꺼진다. 순간순간 흔들리는 조건을 붙잡아 둔다.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Latch(bool);
@@ -297,6 +329,20 @@ mod tests {
         assert_eq!(at(1.2, 2).k, 1.0);
         // 되감거나 오래 끊기면 바로 그 값이다.
         assert_eq!(at(3.0, 3), Settled { value: 3, from: 3, k: 1.0 });
+    }
+
+    #[test]
+    fn a_short_break_does_not_let_go() {
+        let mut linger = Linger::default();
+        let mut at = |time: f64, on: bool| linger.at(time, on, 1.0, 0.2);
+        assert_eq!([at(0.0, false), at(0.1, true)], [0.0, 0.5]);
+        assert_eq!(at(0.3, true), 1.0);
+        // 1초까지는 끊겨도 그대로다.
+        assert!((4..=12).all(|i| at(f64::from(i) * 0.1, false) == 1.0));
+        assert!((0.1..0.3).contains(&at(1.35, false)));
+        assert_eq!(at(1.5, false), 0.0);
+        // 되감거나 오래 끊기면 바로 그 값이다.
+        assert_eq!([at(9.0, true), at(3.0, false), at(3.1, false)], [1.0, 0.0, 0.0]);
     }
 
     #[test]

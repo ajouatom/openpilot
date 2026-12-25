@@ -151,12 +151,12 @@ impl Parts {
         if has(Layer::Speed) {
             drive::speed::draw(ui, &layout.speed, p);
         }
-        if has(Layer::SpeedReason) {
-            self.speed_reason.draw(ui, &layout.speed, p);
-        }
-        // 커지는 동안 속도 이유 위에 온다.
+        // 바뀐 순간의 빛이 속도 이유를 덮지 않게 먼저 그린다.
         if has(Layer::SetSpeed) {
             self.set_speed.draw(ui, &layout.speed, p);
+        }
+        if has(Layer::SpeedReason) {
+            self.speed_reason.draw(ui, &layout.speed, p);
         }
         if has(Layer::DriveMode) {
             drive::drive_mode::draw(ui, &layout.speed, p);

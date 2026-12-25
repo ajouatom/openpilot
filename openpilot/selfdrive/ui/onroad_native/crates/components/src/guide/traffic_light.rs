@@ -1,4 +1,4 @@
-//! 신호등. 카메라가 본 신호를 세 칸 신호등으로 그린다. 색을 구별하기 어려워도 켜진 자리로 읽힌다.
+//! C3 신호등. 카메라가 본 신호를 위쪽 가운데에 가로 세 칸 신호등으로 그린다. 색을 구별하기 어려워도 켜진 자리로 읽힌다.
 
 use model::{AssistAction, AssistColor, Signal};
 use scene::{Cap, IconBuilder, Painter, Point, Rect};
@@ -8,11 +8,18 @@ use crate::state::TrafficSignal;
 use crate::tokens::{color, traffic_light};
 use crate::{Settle, Settled, Ui, lerp};
 
-/// 전체 높이 대비 렌즈 사이
+/// 전체 폭 대비 렌즈 사이
 const LENS_GAP: f32 = 0.29;
 const SHADOW_ALPHA: f32 = 0.82;
 /// 신호 보조가 노랑만 보고 할 일을 정하지 못한 상태를 받아들이기까지(초)
 const WAIT_MIXED: f32 = 1.2;
+
+/// 문구에 밀려 자리를 옮기는 빠르기(초)
+const GLIDE: f64 = 0.08;
+/// 이보다 오래 끊기면 따라가지 않고 새 자리에서 시작한다(초)
+const RESTART: f64 = 0.35;
+/// 신호등과 앞차 박스 사이
+const CLEAR: f32 = 14.0;
 
 /// 지금 알릴 것 하나. 여러 근거를 하나로 줄여야 등이 오락가락하지 않는다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,23 +74,44 @@ impl Seen {
 #[derive(Debug, Default)]
 pub struct TrafficLight {
     seen: Settle<Seen>,
+    /// 시각과 그때의 위 끝
+    top: Option<(f64, f32)>,
 }
 
 impl TrafficLight {
     pub fn draw(&mut self, ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
+        let t = traffic_light::C3;
         let now = self.follow(ui);
         let shown = lerp(now.from.presence(), now.value.presence(), now.k);
-        let Some(block) = layout.guide.as_ref().filter(|_| shown > 0.01) else { return };
+        let top = self.glide(ui.time, resting_top(ui, layout), shown < 0.01);
+        if !ui.is_c3() || shown <= 0.01 {
+            return;
+        }
+        let center = Point::new(ui.width() / 2.0, top + t.height / 2.0);
         let p = &mut p.faded(shown);
-        draw_glow(p, block.light, &now);
-        draw_body(p, block.light);
-        draw_lenses(p, block.light, &now);
-        draw_pause(p, block.light, now.in_turn(Seen::Paused));
+        draw_glow(p, center, &now);
+        draw_body(p, center);
+        draw_lenses(p, center, &now);
+        draw_pause(p, center, now.in_turn(Seen::Paused));
     }
 
-    /// 신호를 놓친 뒤 잠깐 남아 있는 동안에도 자리를 차지한다.
-    pub fn is_shown(&self) -> bool {
-        self.seen.value().is_some_and(|seen| seen != Seen::Nothing)
+    /// 도로 위 그림이 올라갈 수 있는 가장 높은 자리. 앞차 박스는 신호등을 덮지 않는다.
+    pub fn road_top(&mut self, ui: &Ui<'_>, layout: &Layout) -> f32 {
+        match self.follow(ui).value {
+            Seen::Nothing => layout.top_text.end,
+            _ => resting_top(ui, layout) + traffic_light::C3.height + CLEAR,
+        }
+    }
+
+    /// 문구가 나타나거나 사라지면 튀지 않고 짧게 미끄러진다.
+    fn glide(&mut self, time: f64, want: f32, still: bool) -> f32 {
+        let from = self.top.filter(|(last, top)| {
+            !still && (0.0..=RESTART).contains(&(time - last)) && (want - top).abs() >= 0.5
+        });
+        let top = from
+            .map_or(want, |(last, top)| top + (want - top) * (1.0 - (-(time - last) / GLIDE).exp()) as f32);
+        self.top = Some((time, top));
+        top
     }
 
     fn follow(&mut self, ui: &Ui<'_>) -> Settled<Seen> {
@@ -94,28 +122,33 @@ impl TrafficLight {
     }
 }
 
-fn lens(center: Point, row: f32) -> Point {
-    Point::new(center.x, center.y + row * traffic_light::C3.height * LENS_GAP)
+/// 위쪽 글자 바로 아래.
+fn resting_top(ui: &Ui<'_>, layout: &Layout) -> f32 {
+    layout.top_text.end.max(ui.covered) + traffic_light::C3.gap
+}
+
+fn lens(center: Point, column: f32) -> Point {
+    Point::new(center.x + column * traffic_light::C3.width * LENS_GAP, center.y)
 }
 
 /// 켜져 있는 동안 렌즈 둘레가 은은하게 빛난다.
 fn draw_glow(p: &mut Painter<'_>, center: Point, now: &Settled<Seen>) {
     let t = traffic_light::C3;
-    for (seen, color, row) in [(Seen::Red, t.red, -1.0), (Seen::Green, t.green, 1.0)] {
-        p.glow(lens(center, row), t.glow, t.glow, color, t.glow_alpha * now.in_turn(seen));
+    for (seen, color, column) in [(Seen::Red, t.red, -1.0), (Seen::Green, t.green, 1.0)] {
+        p.glow(lens(center, column), t.glow, t.glow, color, t.glow_alpha * now.in_turn(seen));
     }
 }
 
-/// 원점이 가운데인 세로 알약. 원본의 모서리는 원호가 아니라 이차 곡선이라 조금 더 각지다.
+/// 원점이 가운데인 가로 알약. 원본의 모서리는 원호가 아니라 이차 곡선이라 조금 더 각지다.
 fn trace_pill(path: &mut IconBuilder<'_>, width: f32, height: f32) {
-    let (x, y, r) = (width / 2.0, height / 2.0, width / 2.0);
-    path.move_to(0.0, -y);
-    path.quad_to(x, -y, x, r - y);
-    path.line_to(x, y - r);
-    path.quad_to(x, y, 0.0, y);
-    path.quad_to(-x, y, -x, y - r);
-    path.line_to(-x, r - y);
-    path.quad_to(-x, -y, 0.0, -y);
+    let (x, y, r) = (width / 2.0, height / 2.0, height / 2.0);
+    path.move_to(-x, 0.0);
+    path.quad_to(-x, -y, r - x, -y);
+    path.line_to(x - r, -y);
+    path.quad_to(x, -y, x, 0.0);
+    path.quad_to(x, y, x - r, y);
+    path.line_to(r - x, y);
+    path.quad_to(-x, y, -x, 0.0);
     path.close();
 }
 
@@ -124,7 +157,7 @@ fn draw_body(p: &mut Painter<'_>, center: Point) {
     let body = Rect::new(center.x - t.width / 2.0, center.y - t.height / 2.0, t.width, t.height);
     // canvas 의 그림자는 그리는 것만큼 옅어진다.
     let shadow = color::SCRIM.alpha(SHADOW_ALPHA * t.body_alpha);
-    p.soft_shadow(body, t.width / 2.0, t.shadow_y, t.shadow_blur, shadow);
+    p.soft_shadow(body, t.height / 2.0, t.shadow_y, t.shadow_blur, shadow);
     p.icon(center, t.body.alpha(t.body_alpha), None, |icon| {
         icon.fill(|path| trace_pill(path, t.width, t.height));
     });
@@ -136,8 +169,8 @@ fn draw_body(p: &mut Painter<'_>, center: Point) {
 fn draw_lenses(p: &mut Painter<'_>, center: Point, now: &Settled<Seen>) {
     let t = traffic_light::C3;
     let lenses = [(Seen::Red, t.red), (Seen::Amber, t.amber), (Seen::Green, t.green)];
-    for (row, (seen, color)) in [-1.0, 0.0, 1.0].into_iter().zip(lenses) {
-        let (lens, lit) = (lens(center, row), now.in_turn(seen));
+    for (column, (seen, color)) in [-1.0, 0.0, 1.0].into_iter().zip(lenses) {
+        let (lens, lit) = (lens(center, column), now.in_turn(seen));
         p.fill_circle(lens, t.lens, color.alpha(t.dim_alpha));
         if lit > 0.0 {
             p.fill_circle(lens, t.lens * t.lit_scale, color.alpha(lit));
@@ -212,6 +245,16 @@ mod tests {
         assert_eq!(after(&mut light, 3.5, 6, |_| Signal::Green), Seen::Red);
         assert_eq!(after(&mut light, 3.8, 6, |_| Signal::Green), Seen::Green);
         assert_eq!(after(&mut light, 4.1, 45, |_| Signal::None), Seen::Nothing);
+    }
+
+    #[test]
+    fn the_light_slides_below_a_new_message() {
+        let mut light = TrafficLight::default();
+        assert_eq!(light.glide(1.0, 224.0, true), 224.0);
+        let tops: Vec<f32> = (1..=6).map(|i| light.glide(1.0 + f64::from(i) * 0.05, 324.0, false)).collect();
+        assert!(tops[0] > 260.0 && tops[0] < 280.0, "{tops:?}");
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]) && tops[5] > 320.0, "{tops:?}");
+        assert_eq!(light.glide(3.0, 224.0, false), 224.0, "오래 끊기면 바로 새 자리다");
     }
 
     #[test]

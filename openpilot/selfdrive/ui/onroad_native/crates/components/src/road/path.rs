@@ -3,13 +3,14 @@
 use core::f32::consts::PI;
 
 use arrayvec::ArrayVec;
+use model::{Line, Point3};
 use scene::{At, Painter, Point, Rgba, Ribbon};
 
 use super::{PathSurface, RoadScene};
 use crate::state::DriveState;
 use crate::tokens::lane_line;
 use crate::tokens::path::{self, Tokens};
-use crate::{Ui, ease_out, lerp};
+use crate::{Ui, aside, ease_out, lerp, smooth_line};
 
 /// 한쪽 가장자리에서 나누는 자리 수
 const SIDE: usize = 8;
@@ -80,22 +81,22 @@ fn draw_fill(
 fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Option<LaneRows> {
     let road = scene.road;
     let seen = |index: usize| road.lane_probs[index] >= lane_line::get(ui.device).min_probability;
-    if !scene.lane_mode || !seen(1) || !seen(2) {
+    if !scene.lane_mode || scene.leaving >= 1.0 || !seen(1) || !seen(2) {
         return None;
     }
     let inset = path::get(ui.device).lane_inset;
     let mut out = LaneRows::default();
-    for (left, right) in road.lanes[1].iter().zip(&road.lanes[2]) {
-        if left.x < 0.0 || left.x > surface.max_distance {
-            continue;
-        }
-        let ends = [
-            scene.projection.visible(left.x, left.y + inset, left.z),
-            scene.projection.visible(right.x, right.y - inset, right.z),
-        ];
+    let [left, right] = [1, 2].map(|index| {
+        let within = |p: &&Point3| p.x >= 0.0 && p.x <= surface.max_distance;
+        let line: Line = road.lanes[index].iter().filter(within).copied().collect();
+        smooth_line(&line)
+    });
+    for i in 0..left.len().min(right.len()) {
+        let ([a, b], width) = ([aside(&left, i, inset), aside(&right, i, -inset)], right[i].y - left[i].y);
+        let ends = [scene.projection.visible(a.x, a.y, a.z), scene.projection.visible(b.x, b.y, b.z)];
         if let [Some(a), Some(b)] = ends {
             out.rows.push([a, b]);
-            out.widths.push((right.y - left.y - inset * 2.0).max(0.5));
+            out.widths.push((width - inset * 2.0).max(0.5));
         }
     }
     (out.rows.len() >= 2).then_some(out)
@@ -126,7 +127,7 @@ fn draw_sweep(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface, p: &mut
 
 /// 빛이 매끄럽게 지나가도록 줄 사이가 `gap` px 보다 벌어지지 않게 나눈다.
 fn finely(rows: &[[Point; 2]], gap: f32) -> Vec<[Point; 2]> {
-    let mut out = Vec::with_capacity(96);
+    let mut out = Vec::with_capacity(128);
     out.extend(rows.first());
     for pair in rows.windows(2) {
         let [a, b] = [pair[0], pair[1]];
@@ -206,16 +207,20 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let fill = Fill::new(ui, scene.driving.k);
     let layers = t.edge_steps as f32;
     let lanes = lane_rows(ui, scene, surface);
-    match &lanes {
-        Some(lanes) => {
-            draw_fill(ui, surface, &lanes.rows, fill, |row| layers * t.lane_step / lanes.widths[row], p)
-        }
-        None => draw_fill(ui, surface, &surface.rows, fill, |_| layers * t.edge_step, p),
+    // 스스로 차선을 옮기는 동안에는 넘어가는 차선까지 채우지 않고 갈 길만 보인다.
+    let own = if lanes.is_some() { scene.leaving } else { 1.0 };
+    if let Some(LaneRows { rows, widths }) = &lanes {
+        let p = &mut p.faded(1.0 - own);
+        draw_fill(ui, surface, rows, fill, |row| layers * t.lane_step / widths[row], p);
+    }
+    if own > 0.0 {
+        draw_fill(ui, surface, &surface.rows, fill, |_| layers * t.edge_step, &mut p.faded(own));
     }
     draw_sweep(ui, scene, surface, p);
-    if lanes.is_some() {
+    if own <= 0.0 {
         return; // lanemode 에서는 차선이 가장자리 선을 대신한다.
     }
+    let p = &mut p.faded(own);
     let rail = if ui.now.car.brake_lights { t.brake } else { fill.color };
     let strength = if ui.drive.is_driving() { 1.0 } else { t.rail_off };
     let height = (surface.bottom - surface.top).max(1.0);

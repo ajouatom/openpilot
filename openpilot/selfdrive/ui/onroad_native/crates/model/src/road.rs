@@ -11,6 +11,44 @@ pub struct Point3 {
 /// 가까운 곳에서 먼 곳으로 이어지는 도로 위 선.
 pub type Line = ArrayVec<Point3, 40>;
 
+/// 곧은 선에서 벗어날 수 있는 한계. 점 사이 거리의 배수
+const BULGE: f32 = 0.1;
+
+/// `i`번째와 다음 점 사이를 `t`(0 ~ 1)만큼 온 점. 앞뒤 점까지 보고 부드럽게 휜다.
+///
+/// 모델의 점은 멀수록 성겨서, 곧게 이으면 큰 커브에서 선이 꺾여 보이고 안쪽으로 밀린다.
+pub fn between(line: &[Point3], i: usize, t: f32) -> Point3 {
+    let (a, b) = (line[i], line[i + 1]);
+    let run = b.x - a.x;
+    let mix = |from: f32, to: f32| from + (to - from) * t;
+    let mut out = Point3 { x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z) };
+    if run <= 0.0 || t <= 0.0 || t >= 1.0 {
+        return out;
+    }
+    let ends = [slope_at(line, i), slope_at(line, i + 1)];
+    let bulge = |axis: usize, chord: f32| {
+        let [from, to] = ends.map(|slope| slope[axis] - chord);
+        (t * (1.0 - t) * run * ((1.0 - t) * from - t * to)).clamp(-BULGE * run, BULGE * run)
+    };
+    out.y += bulge(0, (b.y - a.y) / run);
+    out.z += bulge(1, (b.z - a.z) / run);
+    out
+}
+
+/// `i`번째 점에서 좌우와 높이가 기운 정도. 앞뒤 두 토막의 기울기를 가까운 쪽에 무게를 두고 섞는다.
+fn slope_at(line: &[Point3], i: usize) -> [f32; 2] {
+    let piece = |k: usize| {
+        let (a, b) = (line[k], *line.get(k + 1)?);
+        let run = b.x - a.x;
+        (run > 0.0).then(|| (run, [(b.y - a.y) / run, (b.z - a.z) / run]))
+    };
+    match (i.checked_sub(1).and_then(piece), piece(i)) {
+        (Some((h0, d0)), Some((h1, d1))) => [0, 1].map(|axis| (h1 * d0[axis] + h0 * d1[axis]) / (h0 + h1)),
+        (Some((_, slope)), None) | (None, Some((_, slope))) => slope,
+        (None, None) => [0.0; 2],
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Road {
     pub path: Line,
@@ -128,4 +166,32 @@ pub struct Light {
     pub ground: f32,
     /// 광각 카메라 노출값 0 ~ 100
     pub exposure: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bend_is_read_between_sparse_points() {
+        // 반지름 40 m. 모델처럼 멀수록 성긴 점
+        let on = |x: f32| Point3 { x, y: 40.0 - (1600.0 - x * x).sqrt(), z: 1.2 };
+        let line: Line = (0..14).map(|i| on(192.0 * (i as f32 / 32.0).powi(2))).collect();
+        for i in 0..line.len() - 2 {
+            let p = between(&line, i, 0.5);
+            assert!((p.y - on(p.x).y).abs() < 0.04, "{p:?}");
+            assert_eq!(p.z, 1.2);
+        }
+    }
+
+    #[test]
+    fn points_on_top_of_each_other_do_not_blow_up() {
+        let points = [(0.0, 0.0), (0.0, 0.4), (0.001, -0.3), (0.002, 0.5), (4.0, 0.6)];
+        let line: Line = points.iter().map(|&(x, y)| Point3 { x, y, z: 0.0 }).collect();
+        for i in 0..line.len() - 1 {
+            for t in [0.0, 0.3, 0.7, 1.0] {
+                assert!(between(&line, i, t).y.abs() < 1.1);
+            }
+        }
+    }
 }

@@ -84,7 +84,7 @@ fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mu
         return;
     };
     let too_wide = ui.text_width(text, size, weight::TEXT) > lead.half * 2.0 - 40.0;
-    let y = if too_wide && lead.top - 80.0 > scene.layout.top_text.end {
+    let y = if too_wide && lead.top - 80.0 > scene.layout.road_top {
         lead.top - 24.0
     } else {
         lead.y - digits.size * 0.5 - 22.0
