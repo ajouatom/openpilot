@@ -3,7 +3,7 @@
 //! `signal_detection_suspended` as card calls it) and `_last_engaged_kph`.
 use super::{pedals::CancelTimer, CruiseCarrot, Number};
 use crate::core::Error;
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{car_capnp::car_state::button_event::Type as Button, log_capnp::event};
 use openpilot_messaging::state::State;
 
 /// `signal_road_policy.navi_motorway`: `Some` only when carrotNavi can say
@@ -58,9 +58,52 @@ impl CruiseCarrot {
         self.s._paddle_resume_kph = 0.;
     }
 
+    /// The paddles, by PaddleMode: 1 "Cruise off & Ready", 2 the same and a
+    /// stop (-) or its end (+), 3 Carrot Cruise. The remote's paddleDecel is
+    /// the - paddle of mode 2, its carrotCruise is mode 3.
+    pub(super) fn press_paddle(
+        &mut self,
+        remote: Option<&str>,
+        button: Button,
+        enabled: bool,
+        speed: Number,
+    ) -> Number {
+        let (mode, reason) = match (remote, button) {
+            (Some("carrotCruise"), _) => (3, ""),
+            (Some("paddleDecel"), _) => (2, "Cruise off & Ready (Bluetooth paddle)"),
+            (_, Button::PaddleLeft | Button::PaddleRight) => {
+                (self.s._paddle_mode, "Cruise off & Ready (paddle)")
+            }
+            _ => (0, ""),
+        };
+        match mode {
+            // No paddle. A stop that was asked for needs the cruise.
+            ..=0 => {
+                if self.s._paddle_decel_active && !enabled {
+                    self.control(
+                        1,
+                        CancelTimer::Bypass,
+                        "Cruise on (paddle decel)",
+                        false,
+                        false,
+                    );
+                }
+            }
+            // Stop requests are for city lights, not motorways.
+            2 if self.s.paddle_highway => self.add_log("Paddle stop ignored (highway)"),
+            2 if button == Button::PaddleRight => return self.cancel_paddle_stop(enabled, speed),
+            3 => self.s.carrot_cruise_active = true,
+            _ => {
+                self.control(-2, CancelTimer::Bypass, reason, false, false);
+                self.s._paddle_decel_active |= mode == 2;
+            }
+        }
+        speed
+    }
+
     /// `_cancel_paddle_stop`, PaddleMode 2: the + (right) paddle undoes the
     /// stop the - paddle asked for; with nothing pending nothing happens.
-    pub(super) fn cancel_paddle_stop(&mut self, enabled: bool, mut speed: Number) -> Number {
+    fn cancel_paddle_stop(&mut self, enabled: bool, mut speed: Number) -> Number {
         if !(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.) {
             return speed;
         }

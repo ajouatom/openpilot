@@ -625,52 +625,7 @@ impl CruiseCarrot {
             | Button::PaddleLeft
             | Button::PaddleRight => (),
         }
-        if remote.as_deref() == Some("carrotCruise") {
-            self.s.carrot_cruise_active = true;
-        } else if remote.as_deref() == Some("paddleDecel") {
-            if self.s.paddle_highway {
-                self.add_log("Paddle stop ignored (highway)");
-            } else {
-                self.control(
-                    -2,
-                    CancelTimer::Bypass,
-                    "Cruise off & Ready (Bluetooth paddle)",
-                    false,
-                    false,
-                );
-                self.s._paddle_decel_active = true;
-            }
-        } else if self.s._paddle_mode > 0
-            && [Button::PaddleLeft, Button::PaddleRight].contains(&button)
-        {
-            if self.s._paddle_mode == 3 {
-                self.s.carrot_cruise_active = true;
-            } else if self.s._paddle_mode == 2 && self.s.paddle_highway {
-                // Stop requests are for city lights, not motorways.
-                self.add_log("Paddle stop ignored (highway)");
-            } else if self.s._paddle_mode == 2 && button == Button::PaddleRight {
-                speed = self.cancel_paddle_stop(enabled, speed);
-            } else {
-                self.control(
-                    -2,
-                    CancelTimer::Bypass,
-                    "Cruise off & Ready (paddle)",
-                    false,
-                    false,
-                );
-                if self.s._paddle_mode == 2 {
-                    self.s._paddle_decel_active = true;
-                }
-            }
-        } else if self.s._paddle_decel_active && !enabled {
-            self.control(
-                1,
-                CancelTimer::Bypass,
-                "Cruise on (paddle decel)",
-                false,
-                false,
-            );
-        }
+        speed = self.press_paddle(remote.as_deref(), button, enabled, speed);
         if self.s.parallax.mode == 3 {
             // The legacy flag also selects fixed deceleration on some cars.
             self.s.carrot_cruise_active = false;
