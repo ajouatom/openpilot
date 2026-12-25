@@ -26,7 +26,6 @@ import { verifySshKeys } from './ssh-keys.mjs';
 import { verifyObd } from './obd.mjs';
 import { verifyRecordings } from './recordings.mjs';
 import { verifyUpload } from './upload.mjs';
-import { verifyCamera } from './camera.mjs';
 import { verifyDriveTools } from './drive-tools.mjs';
 import { verifyDestination } from './destination.mjs';
 import { verifyMapbox } from './mapbox.mjs';
@@ -292,8 +291,6 @@ try {
   await verifyRecordings(prepareHost(recordingsDir), (mode, run) => withHost(mode, run, { directory: recordingsDir }));
   const uploadDir = mkdtempSync(join(dir, 'upload-'));
   await verifyUpload(prepareHost(uploadDir), (mode, run) => withHost(mode, run, { directory: uploadDir }));
-  const cameraDir = mkdtempSync(join(dir, 'camera-'));
-  await verifyCamera(prepareHost(cameraDir), (mode, run) => withHost(mode, run, { directory: cameraDir }));
   const driveDir = mkdtempSync(join(dir, 'drive-tools-'));
   await verifyDriveTools(prepareHost(driveDir), (mode, run) => withHost(mode, run, { directory: driveDir }));
   const destinationDir = mkdtempSync(join(dir, 'destination-'));

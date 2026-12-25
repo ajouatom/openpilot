@@ -1,3 +1,4 @@
+import type { OnroadRecord } from '../../onroad';
 import type { AccelerationKind } from './event-policy.ts';
 import type { WebPreferences } from '@carrot/protocol';
 import { latestAt, type Timeline } from './timeline.ts';
@@ -29,7 +30,12 @@ export type ReplaySample = {
   lead?: { distanceM: number; relSpeedKph: number; speedKph?: number } | null;
 };
 
-export type ReplayData = Timeline & { samples: ReplaySample[]; events: ReplayEvent[] };
+export type ReplayData = Timeline & {
+  samples: ReplaySample[];
+  events: ReplayEvent[];
+  /** What the device's own screen showed. Absent when this log cannot tell. */
+  screen?: OnroadRecord;
+};
 
 /** The most recent observation at the displayed frame, including after a backwards seek. */
 export function sampleAt(samples: readonly ReplaySample[], position: number) {

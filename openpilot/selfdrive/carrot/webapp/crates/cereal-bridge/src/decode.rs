@@ -6,37 +6,30 @@ use capnp::raw::get_struct_data_section;
 use capnp::schema_capnp::field::Slot;
 use capnp::serialize::read_message_from_flat_slice;
 use capnp::traits::IntoInternalStructReader;
-use carrot_protocol::stream::{Cluster, Reading};
 use serde::{Deserialize, Serialize};
 
 use crate::MAX_FRAME_BYTES;
-use crate::car_capnp::car_control;
 use crate::car_capnp::car_control::h_u_d_control::AudibleAlert;
 use crate::car_capnp::car_state;
-use crate::car_capnp::car_state::{GearShifter, button_event, cruise_state};
+use crate::car_capnp::car_state::{GearShifter, button_event};
 use crate::custom_capnp::carrot_man;
 use crate::log_capnp::frame_data::ImageSensor;
 use crate::log_capnp::live_calibration_data::Status;
 use crate::log_capnp::{
-    controls_state, device_state, event, frame_data, live_calibration_data, longitudinal_plan,
-    model_data_v2, radar_state, selfdrive_state, sensor_event_data, u_i_debug,
+    device_state, event, frame_data, live_calibration_data, radar_state, selfdrive_state,
+    sensor_event_data, u_i_debug,
 };
-use crate::scene;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     CarState,
-    ControlsState,
     DeviceState,
     RoadCameraState,
     LiveCalibration,
     UiDebug,
     SelfdriveState,
     CarrotMan,
-    ModelV2,
     RadarState,
-    CarControl,
-    LongitudinalPlan,
     Accelerometer,
 }
 
@@ -58,9 +51,6 @@ pub enum Value {
         a_ego: Option<f32>,
         steering_angle_deg: Option<f32>,
         gear_shifter: Option<String>,
-        cruise_speed_mps: Option<f32>,
-        #[serde(default)]
-        cluster: Option<Cluster>,
         // Consumed in queue order before coalescing. Never leave the collector.
         #[serde(skip)]
         main_cruise: Vec<bool>,
@@ -72,31 +62,13 @@ pub enum Value {
         alert: u16,
         enabled: bool,
         prompt_sequence: u32,
-        gap: Option<u8>,
     },
     CarrotMan {
         countdown: i32,
-        speed_limit_kph: Option<i32>,
-        desired_speed_kph: Option<i32>,
-        desired_source: Option<String>,
-        traffic_light: u8,
     },
-    Controls {
-        curvature: f32,
-        lateral_output: Option<f32>,
-        active_lane_line: Option<bool>,
+    Radar {
+        lead_distance: Option<f32>,
     },
-    CarControl {
-        lat_active: bool,
-        long_active: bool,
-    },
-    Plan {
-        driving_mode: Option<u8>,
-        traffic_light: u8,
-        cruise_target_kph: Option<f32>,
-    },
-    /// Model and radar geometry, already in its browser form.
-    Scene(Reading),
     Device {
         memory_usage_percent: Option<i8>,
         free_space_percent: Option<f32>,
@@ -167,23 +139,16 @@ pub(super) fn scalar_end<T: Introspect, S: Introspect>(name: &str) -> Option<usi
 impl Service {
     fn required_bytes(self) -> Result<usize, DecodeError> {
         static SPEED: OnceLock<Option<usize>> = OnceLock::new();
-        static CURVATURE: OnceLock<Option<usize>> = OnceLock::new();
         static FREE_SPACE: OnceLock<Option<usize>> = OnceLock::new();
         static CAMERA: OnceLock<Option<usize>> = OnceLock::new();
         static STATUS: OnceLock<Option<usize>> = OnceLock::new();
         static RECORDING: OnceLock<Option<usize>> = OnceLock::new();
         static ALERT: OnceLock<Option<usize>> = OnceLock::new();
         static COUNTDOWN: OnceLock<Option<usize>> = OnceLock::new();
-        static MODEL: OnceLock<Option<usize>> = OnceLock::new();
         static RADAR: OnceLock<Option<usize>> = OnceLock::new();
-        static ACTIVE: OnceLock<Option<usize>> = OnceLock::new();
-        static MODE: OnceLock<Option<usize>> = OnceLock::new();
         static STAMP: OnceLock<Option<usize>> = OnceLock::new();
         match self {
             Self::CarState => SPEED.get_or_init(|| scalar_end::<car_state::Owned, f32>("vEgo")),
-            Self::ControlsState => {
-                CURVATURE.get_or_init(|| scalar_end::<controls_state::Owned, f32>("curvature"))
-            }
             Self::DeviceState => FREE_SPACE
                 .get_or_init(|| scalar_end::<device_state::Owned, f32>("freeSpacePercent")),
             Self::RoadCameraState => CAMERA.get_or_init(|| {
@@ -207,17 +172,8 @@ impl Service {
             Self::CarrotMan => {
                 COUNTDOWN.get_or_init(|| scalar_end::<carrot_man::Owned, i32>("leftSec"))
             }
-            Self::ModelV2 => {
-                MODEL.get_or_init(|| scalar_end::<model_data_v2::Owned, u32>("frameId"))
-            }
             Self::RadarState => {
                 RADAR.get_or_init(|| scalar_end::<radar_state::Owned, u64>("mdMonoTime"))
-            }
-            Self::CarControl => {
-                ACTIVE.get_or_init(|| scalar_end::<car_control::Owned, bool>("longActive"))
-            }
-            Self::LongitudinalPlan => {
-                MODE.get_or_init(|| scalar_end::<longitudinal_plan::Owned, i32>("myDrivingMode"))
             }
             Self::Accelerometer => {
                 STAMP.get_or_init(|| scalar_end::<sensor_event_data::Owned, i64>("timestamp"))
@@ -269,7 +225,6 @@ fn enum_name(value: capnp::dynamic_value::Reader<'_>) -> Result<String, DecodeEr
 fn car_value(car: car_state::Reader<'_>) -> Result<Value, DecodeError> {
     static ACCEL: OnceLock<Option<usize>> = OnceLock::new();
     static STEERING: OnceLock<Option<usize>> = OnceLock::new();
-    static CRUISE: OnceLock<Option<usize>> = OnceLock::new();
     let v_ego = measurement(car, Service::CarState, |c| c.get_v_ego())?;
     let len = get_struct_data_section(car).len();
     let a_ego = ACCEL
@@ -287,16 +242,6 @@ fn car_value(car: car_state::Reader<'_>) -> Result<Value, DecodeError> {
         Ok(GearShifter::Unknown) | Err(_) => None,
         Ok(gear) => Some(enum_name(gear.into())?),
     };
-    let cruise_speed_mps = if car.has_cruise_state() {
-        let cruise = car.get_cruise_state()?;
-        CRUISE
-            .get_or_init(|| scalar_end::<cruise_state::Owned, f32>("speed"))
-            .filter(|end| cruise.get_enabled() && get_struct_data_section(cruise).len() >= *end)
-            .map(|_| cruise.get_speed())
-            .filter(|v| v.is_finite() && *v >= 0.0)
-    } else {
-        None
-    };
     let events = car.get_button_events()?;
     if events.len() > 32 {
         return Err(DecodeError::TooLarge);
@@ -311,8 +256,6 @@ fn car_value(car: car_state::Reader<'_>) -> Result<Value, DecodeError> {
         a_ego,
         steering_angle_deg,
         gear_shifter,
-        cruise_speed_mps,
-        cluster: scene::cluster(car)?,
         main_cruise,
     })
 }
@@ -448,11 +391,6 @@ pub(super) fn decode_capture(
     let payload = root.which().map_err(|_| DecodeError::SchemaMismatch)?;
     let value = match (service, payload) {
         (Service::CarState, event::CarState(car)) => car_value(car?)?,
-        (Service::ControlsState, event::ControlsState(controls)) => {
-            let controls = controls?;
-            let curvature = measurement(controls, service, |c| c.get_curvature())?;
-            scene::controls(controls, curvature)?
-        }
         (Service::DeviceState, event::DeviceState(device)) => {
             let device = device?;
             if require_started {
@@ -486,36 +424,23 @@ pub(super) fn decode_capture(
                     .map_err(|_| DecodeError::SchemaMismatch)? as u16,
                 enabled: state.get_enabled(),
                 prompt_sequence: 0,
-                gap: state.get_personality().ok().map(|v| v as u8 + 1),
             }
         }
         (Service::CarrotMan, event::CarrotMan(carrot)) => {
             let carrot = carrot?;
             service.check_data(carrot)?;
-            scene::carrot_man(carrot)?
-        }
-        (Service::ModelV2, event::ModelV2(model)) => {
-            let model = model?;
-            service.check_data(model)?;
-            scene::model(model)?
+            Value::CarrotMan {
+                countdown: carrot.get_left_sec(),
+            }
         }
         (Service::RadarState, event::RadarState(radar)) => {
             let radar = radar?;
             service.check_data(radar)?;
-            scene::radar(radar)?
-        }
-        (Service::CarControl, event::CarControl(control)) => {
-            let control = control?;
-            service.check_data(control)?;
-            Value::CarControl {
-                lat_active: control.get_lat_active(),
-                long_active: control.get_long_active(),
+            let lead = radar.get_lead_one()?;
+            let distance = lead.get_d_rel();
+            Value::Radar {
+                lead_distance: (lead.get_status() && distance.is_finite()).then_some(distance),
             }
-        }
-        (Service::LongitudinalPlan, event::LongitudinalPlan(plan)) => {
-            let plan = plan?;
-            service.check_data(plan)?;
-            scene::plan(plan)
         }
         (Service::Accelerometer, event::Accelerometer(event)) => acceleration_value(event?)?,
         _ => return Err(DecodeError::WrongService),
@@ -545,7 +470,6 @@ mod tests {
         root.set_valid(valid);
         match service {
             Service::CarState => root.init_car_state().set_v_ego(value),
-            Service::ControlsState => root.init_controls_state().set_curvature(value),
             Service::DeviceState => root.init_device_state().set_free_space_percent(value),
             Service::RoadCameraState => {
                 let mut camera = root.init_road_camera_state();
@@ -566,14 +490,12 @@ mod tests {
                 state.set_enabled(value != 0.);
             }
             Service::CarrotMan => root.init_carrot_man().set_left_sec(value as i32),
-            Service::ModelV2 => scene_model(root.init_model_v2(), value),
-            Service::RadarState => scene_radar(root.init_radar_state(), value),
-            Service::CarControl => root.init_car_control().set_lat_active(value != 0.),
-            Service::LongitudinalPlan => {
-                let mut plan = root.init_longitudinal_plan();
-                plan.set_my_driving_mode(value as i32);
-                plan.set_traffic_state(1);
-                plan.set_cruise_target(72.);
+            Service::RadarState => {
+                let mut radar = root.init_radar_state();
+                radar.set_md_mono_time(TIME);
+                let mut lead = radar.init_lead_one();
+                lead.set_status(true);
+                lead.set_d_rel(value);
             }
             Service::Accelerometer => {
                 let mut event = root.init_accelerometer();
@@ -587,218 +509,26 @@ mod tests {
         write_message_to_words(&message)
     }
 
-    /// Seven straight lines with the model's own 33 points, up to 192 m ahead.
-    fn scene_model(mut model: model_data_v2::Builder<'_>, value: f32) {
-        let fill = |mut line: crate::log_capnp::x_y_z_t_data::Builder<'_>, y: f32| {
-            let points: Vec<_> = (0..33).map(|i| 192. * (i as f32 / 32.).powi(2)).collect();
-            line.set_x(&points[..]).unwrap();
-            line.set_y(&[y; 33][..]).unwrap();
-            line.set_z(&[1.2204; 33][..]).unwrap();
-        };
-        model.set_frame_id(7);
-        fill(model.reborrow().init_position(), value);
-        let mut lanes = model.reborrow().init_lane_lines(4);
-        for (i, y) in [-5.4, -1.8, 1.8, 5.4].into_iter().enumerate() {
-            fill(lanes.reborrow().get(i as u32), y);
-        }
-        model
-            .set_lane_line_probs(&[0.1, 0.9, 0.8, 0.05][..])
-            .unwrap();
-        let mut edges = model.reborrow().init_road_edges(2);
-        fill(edges.reborrow().get(0), -7.);
-        fill(edges.reborrow().get(1), 7.);
-        model.set_road_edge_stds(&[0.2, 0.4][..]).unwrap();
-        let mut lead = model.init_leads_v3(1).get(0);
-        lead.set_prob(0.75);
-        lead.set_x(&[41.5, 42.][..]).unwrap();
-    }
-
-    fn scene_radar(mut radar: radar_state::Builder<'_>, value: f32) {
-        radar.set_md_mono_time(TIME);
-        let fill = |mut lead: radar_state::lead_data::Builder<'_>, d_rel: f32, status| {
-            lead.set_d_rel(d_rel);
-            lead.set_y_rel(0.5);
-            lead.set_v_lead_k(value);
-            lead.set_radar(true);
-            lead.set_radar_track_id(4);
+    #[test]
+    fn a_vehicle_ahead_needs_a_status_and_a_distance() {
+        let read = |status, distance| {
+            let mut message = Builder::new_default();
+            let mut root = message.init_root::<event::Builder>();
+            root.set_log_mono_time(TIME);
+            let mut radar = root.init_radar_state();
+            radar.set_md_mono_time(TIME);
+            let mut lead = radar.init_lead_one();
             lead.set_status(status);
-        };
-        fill(radar.reborrow().init_lead_one(), 40., true);
-        fill(radar.reborrow().init_lead_two(), 60., false);
-        let mut left = radar.reborrow().init_leads_left(2);
-        fill(left.reborrow().get(0), 30., true);
-        fill(left.reborrow().get(1), f32::NAN, true);
-        fill(radar.init_leads_center(1).get(0), 20., true);
-    }
-
-    fn parked() -> Cluster {
-        Cluster {
-            speed_mps: Some(0.),
-            set_speed_kph: None,
-            gear_step: None,
-            left_blinker: false,
-            right_blinker: false,
-            left_blindspot: false,
-            right_blindspot: false,
-            brake_lights: false,
-            left_lane_line: 0,
-            right_lane_line: 0,
-            lane_mode: false,
-            fuel: None,
-            urea: None,
-            tires_psi: [None; 4],
-            ev_active: false,
-        }
-    }
-
-    fn controls(curvature: f32, active_lane_line: Option<bool>) -> Value {
-        Value::Controls {
-            curvature,
-            lateral_output: None,
-            active_lane_line,
-        }
-    }
-
-    #[test]
-    fn a_full_model_frame_fits_one_datagram_and_stops_at_the_drawn_distance() {
-        let decoded = |value| decode(Service::ModelV2, &frame(Service::ModelV2, value, true));
-        let sample = decoded(-0.12345).unwrap();
-        let Value::Scene(Reading::Model {
-            frame_id,
-            path,
-            lane_lines,
-            lane_line_probs,
-            road_edges,
-            road_edge_stds,
-            lead,
-        }) = &sample.value
-        else {
-            panic!()
-        };
-        assert_eq!(*frame_id, 7);
-        assert_eq!((path.y[0], path.z[0]), (-0.123, 1.22));
-        let last = path.x.len() - 1;
-        assert!(path.x[last] > 100. && path.x[last - 1] <= 100.);
-        assert_eq!(lane_lines.len(), 4);
-        assert_eq!(lane_line_probs, &[0.1, 0.9, 0.8, 0.05]);
-        assert_eq!((road_edges.len(), road_edge_stds.len()), (2, 2));
-        assert_eq!(lead.as_ref().map(|v| (v.prob, v.x)), Some((0.75, 41.5)));
-        let json = serde_json::to_vec(&crate::Capture {
-            received_ns: u64::MAX,
-            sample,
-        })
-        .unwrap();
-        assert!(json.len() < crate::MAX_CAPTURE_BYTES / 2, "{}", json.len());
-        assert_eq!(decoded(f32::NAN), Err(DecodeError::NonFinite));
-    }
-
-    #[test]
-    fn a_line_with_missing_coordinates_or_scores_is_refused() {
-        for short in ["y", "probs"] {
-            let mut message = Builder::new_default();
-            let mut root = message.init_root::<event::Builder>();
-            root.set_log_mono_time(TIME);
-            let mut model = root.init_model_v2();
-            let mut line = model.reborrow().init_lane_lines(1).get(0);
-            line.set_x(&[1., 2.][..]).unwrap();
-            line.set_y(&[0.; 2][..if short == "y" { 1 } else { 2 }])
-                .unwrap();
-            line.set_z(&[1.2; 2][..]).unwrap();
-            if short != "probs" {
-                model.set_lane_line_probs(&[1.][..]).unwrap();
-            }
-            assert_eq!(
-                decode(Service::ModelV2, &write_message_to_words(&message)),
-                Err(DecodeError::SchemaMismatch)
-            );
-        }
-    }
-
-    #[test]
-    fn radar_keeps_only_tracked_vehicles_nearest_first() {
-        let sample = decode(Service::RadarState, &frame(Service::RadarState, 12., true)).unwrap();
-        let Value::Scene(Reading::Radar {
-            lead_one,
-            lead_two,
-            tracks,
-        }) = sample.value
-        else {
-            panic!()
-        };
-        assert_eq!(lead_one.map(|v| (v.d_rel, v.v_lead)), Some((40., 12.)));
-        assert_eq!(lead_two, None);
-        let distances: Vec<_> = tracks.iter().map(|v| v.d_rel).collect();
-        assert_eq!(distances, [20., 30.]);
-    }
-
-    #[test]
-    fn cluster_reads_the_set_speed_the_driver_sees_and_ignores_absent_sensors() {
-        for (available, shown, cruise, expected) in [
-            (true, 80., 20., Some(80.)),
-            (true, 255., 20., Some(72.)),
-            (false, 80., 20., None),
-        ] {
-            let mut message = Builder::new_default();
-            let mut root = message.init_root::<event::Builder>();
-            root.set_log_mono_time(TIME);
-            let mut car = root.init_car_state();
-            car.set_v_cruise_cluster(shown);
-            car.set_v_ego_cluster(12.);
-            car.set_gear_shifter(GearShifter::Drive);
-            car.set_gear_step(3);
-            car.set_fuel_gauge(0.4);
-            car.set_left_lane_line(21);
-            let mut tires = car.reborrow().init_tpms();
-            tires.set_fl(35.4);
-            tires.set_rr(255.);
-            let mut state = car.init_cruise_state();
-            state.set_available(available);
-            state.set_speed(cruise);
+            lead.set_d_rel(distance);
             let bytes = write_message_to_words(&message);
-            let Value::Car { cluster, .. } = decode(Service::CarState, &bytes).unwrap().value
-            else {
-                panic!()
-            };
-            assert_eq!(
-                cluster,
-                Some(Cluster {
-                    speed_mps: Some(12.),
-                    set_speed_kph: expected,
-                    gear_step: Some(3),
-                    fuel: Some(0.4),
-                    left_lane_line: 21,
-                    tires_psi: [Some(35.4), None, None, None],
-                    ..parked()
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn carrot_limits_prefer_the_camera_and_skip_speed_bumps() {
-        for (kind, limit, expected) in [(1, 60, Some(60)), (22, 30, Some(80)), (1, 0, Some(80))] {
-            let mut message = Builder::new_default();
-            let mut root = message.init_root::<event::Builder>();
-            root.set_log_mono_time(TIME);
-            let mut carrot = root.init_carrot_man();
-            carrot.set_x_spd_type(kind);
-            carrot.set_x_spd_limit(limit);
-            carrot.set_n_road_limit_speed(80);
-            carrot.set_desired_speed(50);
-            carrot.set_desired_source("cam");
-            carrot.set_traffic_state(2);
-            assert_eq!(
-                decode(Service::CarrotMan, &write_message_to_words(&message))
-                    .unwrap()
-                    .value,
-                Value::CarrotMan {
-                    countdown: 0,
-                    speed_limit_kph: expected,
-                    desired_speed_kph: Some(50),
-                    desired_source: Some("cam".into()),
-                    traffic_light: 2,
-                }
-            );
+            decode(Service::RadarState, &bytes).unwrap().value
+        };
+        for (status, distance, lead_distance) in [
+            (true, 41.5, Some(41.5)),
+            (false, 41.5, None),
+            (true, f32::NAN, None),
+        ] {
+            assert_eq!(read(status, distance), Value::Radar { lead_distance });
         }
     }
 
@@ -826,41 +556,25 @@ mod tests {
     }
 
     #[test]
-    fn car_sensors_keep_units_and_drop_invalid_or_disabled_values_independently() {
-        for (enabled, speed, expected_speed) in [
-            (true, 20., Some(20.)),
-            (true, 0., Some(0.)),
-            (false, 20., None),
-            (true, f32::INFINITY, None),
-            (true, -1., None),
-        ] {
+    fn car_sensors_keep_units_and_drop_invalid_values_independently() {
+        for sensors in [true, false] {
             let mut message = Builder::new_default();
             let mut root = message.init_root::<event::Builder>();
             root.set_log_mono_time(TIME);
             let mut car = root.init_car_state();
             car.set_v_ego(12.5);
-            car.set_a_ego(if enabled { -1.25 } else { f32::NAN });
+            car.set_a_ego(if sensors { -1.25 } else { f32::NAN });
             car.set_steering_angle_deg(15.5);
-            car.set_vehicle_sensors_invalid(!enabled);
+            car.set_vehicle_sensors_invalid(!sensors);
             car.set_gear_shifter(GearShifter::Drive);
-            let mut cruise = car.init_cruise_state();
-            cruise.set_enabled(enabled);
-            cruise.set_speed(speed);
             let bytes = write_message_to_words(&message);
             assert_eq!(
                 decode(Service::CarState, &bytes).unwrap().value,
                 Value::Car {
                     v_ego: 12.5,
-                    a_ego: enabled.then_some(-1.25),
-                    steering_angle_deg: enabled.then_some(15.5),
+                    a_ego: sensors.then_some(-1.25),
+                    steering_angle_deg: sensors.then_some(15.5),
                     gear_shifter: Some("drive".into()),
-                    cruise_speed_mps: expected_speed,
-                    // The set speed needs an available cruise, like the car's own.
-                    // A moving car with an unset cluster speed must not read as standing.
-                    cluster: Some(Cluster {
-                        speed_mps: None,
-                        ..parked()
-                    }),
                     main_cruise: vec![],
                 }
             );
@@ -897,10 +611,7 @@ mod tests {
             Service::UiDebug,
             Service::SelfdriveState,
             Service::CarrotMan,
-            Service::ModelV2,
             Service::RadarState,
-            Service::CarControl,
-            Service::LongitudinalPlan,
             Service::Accelerometer,
         ] {
             let mut bytes = frame(service, 1., true);
@@ -926,8 +637,6 @@ mod tests {
                     a_ego: Some(0.0),
                     steering_angle_deg: Some(0.0),
                     gear_shifter: None,
-                    cruise_speed_mps: None,
-                    cluster: Some(parked()),
                     main_cruise: vec![],
                 },
             ),
@@ -939,41 +648,15 @@ mod tests {
                     alert: 5,
                     enabled: true,
                     prompt_sequence: 0,
-                    gap: Some(1),
                 },
             ),
+            (Service::CarrotMan, -1., Value::CarrotMan { countdown: -1 }),
             (
-                Service::CarrotMan,
-                -1.,
-                Value::CarrotMan {
-                    countdown: -1,
-                    speed_limit_kph: None,
-                    desired_speed_kph: None,
-                    desired_source: None,
-                    traffic_light: 0,
+                Service::RadarState,
+                12.,
+                Value::Radar {
+                    lead_distance: Some(12.),
                 },
-            ),
-            (
-                Service::CarControl,
-                1.,
-                Value::CarControl {
-                    lat_active: true,
-                    long_active: false,
-                },
-            ),
-            (
-                Service::LongitudinalPlan,
-                4.,
-                Value::Plan {
-                    driving_mode: Some(4),
-                    traffic_light: 1,
-                    cruise_target_kph: Some(72.),
-                },
-            ),
-            (
-                Service::ControlsState,
-                -0.125,
-                controls(-0.125, Some(false)),
             ),
             (Service::DeviceState, 34.5, basic_device(34.5, Some(0))),
             (
@@ -1100,7 +783,6 @@ mod tests {
         );
         for (service, value) in [
             (Service::CarState, f32::NAN),
-            (Service::ControlsState, f32::INFINITY),
             (Service::DeviceState, f32::NEG_INFINITY),
         ] {
             assert_eq!(
@@ -1120,12 +802,9 @@ mod tests {
                     a_ego: None,
                     steering_angle_deg: None,
                     gear_shifter: None,
-                    cruise_speed_mps: None,
-                    cluster: None,
                     main_cruise: vec![],
                 },
             ),
-            (Service::ControlsState, controls(2.0, Some(false))),
             (Service::DeviceState, basic_device(2.0, None)),
         ] {
             let mut bytes = frame(service, 2.0, true);
@@ -1192,18 +871,8 @@ mod tests {
                 frame(Service::SelfdriveState, 1., true),
             ),
             (Service::CarrotMan, frame(Service::CarrotMan, 7., true)),
-            (Service::ModelV2, frame(Service::ModelV2, 0.5, true)),
             (Service::RadarState, frame(Service::RadarState, 7., true)),
-            (Service::CarControl, frame(Service::CarControl, 1., true)),
-            (
-                Service::LongitudinalPlan,
-                frame(Service::LongitudinalPlan, 3., true),
-            ),
             (Service::CarState, frame(Service::CarState, 12.5, true)),
-            (
-                Service::ControlsState,
-                frame(Service::ControlsState, -0.125, true),
-            ),
             (Service::DeviceState, device_frame(64, 41., &[0., 50., 42.])),
             (
                 Service::RoadCameraState,
@@ -1226,47 +895,21 @@ mod tests {
                 assert_ne!(sample.log_mono_time, 0);
                 match sample.value {
                     Value::SpeedMps(v) => assert!(v.is_finite()),
-                    Value::Controls {
-                        curvature,
-                        lateral_output,
-                        ..
-                    } => {
-                        assert!(curvature.is_finite());
-                        assert!(lateral_output.is_none_or(f32::is_finite));
+                    Value::Radar { lead_distance } => {
+                        assert!(lead_distance.is_none_or(f32::is_finite));
                     }
-                    Value::Scene(reading) => assert!(reading.is_drawable()),
-                    Value::Plan {
-                        cruise_target_kph, ..
-                    } => assert!(cruise_target_kph.is_none_or(f32::is_finite)),
                     Value::Car {
                         v_ego,
                         a_ego,
                         steering_angle_deg,
                         gear_shifter,
-                        cruise_speed_mps,
-                        cluster,
                         main_cruise,
                     } => {
-                        if let Some(cluster) = cluster {
-                            assert!(
-                                [
-                                    cluster.speed_mps,
-                                    cluster.set_speed_kph,
-                                    cluster.fuel,
-                                    cluster.urea,
-                                ]
-                                .into_iter()
-                                .chain(cluster.tires_psi)
-                                .flatten()
-                                .all(f32::is_finite)
-                            );
-                        }
                         assert!(main_cruise.len() <= 32);
                         assert!(v_ego.is_finite());
                         assert!(a_ego.is_none_or(f32::is_finite));
                         assert!(steering_angle_deg.is_none_or(f32::is_finite));
                         assert!(gear_shifter.is_none_or(|name| name.len() <= 32));
-                        assert!(cruise_speed_mps.is_none_or(|v| v.is_finite() && v >= 0.0));
                     }
                     Value::Device {
                         memory_usage_percent,
@@ -1305,7 +948,7 @@ mod tests {
                     } => {
                         assert!(acceleration.into_iter().chain([shake]).all(f32::is_finite));
                     }
-                    Value::UiDebug { .. } | Value::CarrotMan { .. } | Value::CarControl { .. } => {}
+                    Value::UiDebug { .. } | Value::CarrotMan { .. } => {}
                 }
             }
         }

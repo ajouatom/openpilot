@@ -287,7 +287,7 @@ export async function checkDriveTools(parent, base) {
     await page.goto(base + '/drive');
     await checkRecording(page, trial);
     await checkSound(page, trial);
-    const drive = ['carState', 'controlsState', 'uiDebug'];
+    const drive = ['carState', 'radarState', 'uiDebug'];
     const sound = [...drive, 'selfdriveState', 'carrotMan'];
     assert.deepEqual(trial.subscriptions, [drive, sound, sound, drive]);
     assert.deepEqual(errors, []);

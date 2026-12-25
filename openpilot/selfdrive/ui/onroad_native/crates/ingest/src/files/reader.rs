@@ -11,8 +11,9 @@ use serde_json::Value;
 use super::feedback::{self, Mailbox, Next};
 use super::params::on_device;
 use super::signal_light::{self, SignalMemory};
-use super::{Params, STATUS_MAX_BYTES, Status, compute, indicator, jetlink, settings, shell};
+use super::{Params, STATUS_MAX_BYTES, Status, compute, indicator, jetlink, shell};
 use crate::inputs::{FileValues, Inputs, SignalLight};
+use crate::settings;
 
 /// 신호 색은 카메라 한 장마다 바뀐다. 신호 안내를 켰을 때만 이 간격으로 읽는다.
 const SIGNAL_TICK: Duration = Duration::from_millis(50);

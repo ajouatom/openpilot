@@ -6,7 +6,6 @@ mod indicator;
 mod jetlink;
 mod params;
 mod reader;
-mod settings;
 mod shell;
 mod signal_light;
 #[cfg(test)]
