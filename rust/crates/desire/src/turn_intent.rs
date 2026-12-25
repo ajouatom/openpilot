@@ -60,6 +60,8 @@ const CHANGE_BEND_M: f64 = -3.;
 /// towards that lane. Not where the lanes go on or the road opens to the right.
 const BESIDE_HOLD_S: f64 = 0.75;
 const BESIDE_DELTA_KPH: f64 = -2.;
+/// Below it the model follows a wrong request far more often.
+const BESIDE_MIN_KPH: f64 = 25.;
 const BESIDE_ROOM_M: std::ops::RangeInclusive<f64> = 3.0..=TURN_ROOM_M;
 const BESIDE_NEAR_M: f64 = 1.25;
 const BESIDE_SHIFT_M: f64 = 0.15;
@@ -468,7 +470,7 @@ impl TurnIntent {
             && active
             && !latch.turned
             && angle.abs() < STEER_DEG
-            && (MIN_KPH..=CENTRE_MAX_KPH).contains(&speed)
+            && (BESIDE_MIN_KPH..=CENTRE_MAX_KPH).contains(&speed)
             && latch.window.len() >= WINDOW_MIN
             && hold >= BESIDE_HOLD_S
             && delta <= BESIDE_DELTA_KPH
@@ -1006,7 +1008,9 @@ mod tests {
         let first = |at: &dyn Fn(usize) -> (Frame, Left)| decided(40, at).first().copied();
         let held = (0..).find(|&i| t(i) - t(0) >= BESIDE_HOLD_S).unwrap();
         assert_eq!(first(&|i| (outer(i), MARKED)), Some(held + 2));
-        // Not slowing, more lanes, a road that opens to the right.
+        // Slow traffic, not slowing, more lanes, a road that opens to the right.
+        let slow = |i: usize| with_speed(outer(i), 24. - 0.15 * i as f64);
+        assert_eq!(first(&|i| (slow(i), MARKED)), None);
         assert_eq!(first(&|i| (with_speed(outer(i), 30.), MARKED)), None);
         assert_eq!(first(&|i| (left(outer(i), 8.), MARKED)), None);
         let right = Left {
