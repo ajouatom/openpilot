@@ -54,6 +54,20 @@ pub(super) fn replace(
     key: &str,
     value: &str,
 ) -> Result<(), ReadError> {
+    publish(root, namespace, key, value, true)?;
+    namespace.0.sync_all()?;
+    Ok(())
+}
+
+/// Visible to everybody at once. Without `lasting` it does not wait for the disk,
+/// which can take seconds while the device records.
+pub(super) fn publish(
+    root: &Directory,
+    namespace: &Directory,
+    key: &str,
+    value: &str,
+    lasting: bool,
+) -> Result<(), ReadError> {
     // Keep staging files out of the Params namespace, like params.cc.
     let nonce = getrandom::u64().map_err(|_| ReadError::Io)?;
     let temp = format!(".tmp_value_{nonce:016x}");
@@ -61,13 +75,13 @@ pub(super) fn replace(
     let mut file = File::from(openat(&root.0, &temp, flags, Mode::RUSR | Mode::WUSR)?);
     let result = (|| -> Result<(), ReadError> {
         file.write_all(value.as_bytes())?;
-        file.sync_all()?;
+        if lasting {
+            file.sync_all()?;
+        }
         renameat(&root.0, &temp, &namespace.0, key)?;
         Ok(())
     })();
-    if result.is_ok() {
-        namespace.0.sync_all()?;
-    } else {
+    if result.is_err() {
         unlinkat(&root.0, &temp, AtFlags::empty())?;
     }
     result

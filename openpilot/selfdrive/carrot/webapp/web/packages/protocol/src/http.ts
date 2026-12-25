@@ -19,7 +19,7 @@ type Failure = 'http' | 'invalid' | 'network' | 'cancelled' | 'timeout';
 const defaultTimeoutMs = 5000;
 const maxProblemBytes = 1024 * 1024;
 // The page sends these by itself. They change nothing that a page shows.
-const reports: string[] = ['/api/v1/diagnostics/clock', '/api/v1/navi/client-diagnostic', '/api/v1/drive/diagnostics/report'] satisfies (keyof paths)[];
+const reports: string[] = ['/api/v1/diagnostics/clock', '/api/v1/navi/client-diagnostic'] satisfies (keyof paths)[];
 
 export class HttpError extends Error {
   readonly kind: Failure;

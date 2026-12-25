@@ -1,5 +1,4 @@
 //! PC-only probe. The test harness owns the temporary namespace and replay.
-use carrot_protocol::stream::Cluster;
 use cereal_bridge::{ReadError, Service, Subscription, Value, decode};
 use std::{
     fs,
@@ -19,7 +18,7 @@ fn resources() -> (usize, usize) {
     (fds, queues)
 }
 
-fn cases() -> [(Service, &'static str, Value); 3] {
+fn cases() -> [(Service, &'static str, Value); 2] {
     [
         (
             Service::CarState,
@@ -29,34 +28,7 @@ fn cases() -> [(Service, &'static str, Value); 3] {
                 a_ego: Some(0.0),
                 steering_angle_deg: Some(0.0),
                 gear_shifter: None,
-                cruise_speed_mps: None,
-                cluster: Some(Cluster {
-                    speed_mps: None,
-                    set_speed_kph: None,
-                    gear_step: None,
-                    left_blinker: false,
-                    right_blinker: false,
-                    left_blindspot: false,
-                    right_blindspot: false,
-                    brake_lights: false,
-                    left_lane_line: 0,
-                    right_lane_line: 0,
-                    lane_mode: false,
-                    fuel: None,
-                    urea: None,
-                    tires_psi: [None; 4],
-                    ev_active: false,
-                }),
                 main_cruise: vec![],
-            },
-        ),
-        (
-            Service::ControlsState,
-            "controlsState",
-            Value::Controls {
-                curvature: -0.125,
-                lateral_output: None,
-                active_lane_line: Some(false),
             },
         ),
         (

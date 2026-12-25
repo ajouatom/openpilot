@@ -346,6 +346,7 @@ dependencies = [
  "png",
  "scene",
  "swash",
+ "webgl",
 ]
 
 [[package]]
@@ -592,6 +593,10 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "webgl"
+version = "0.1.0"
 
 [[package]]
 name = "windows-link"

@@ -1,5 +1,6 @@
 //! openpilot 메시지와 카메라를 받아 UiSnapshot 으로 바꾼다.
 
+#[cfg(unix)]
 pub mod files;
 pub mod rlog;
 
@@ -14,6 +15,7 @@ mod derive;
 mod inputs;
 mod link;
 mod service;
+mod settings;
 #[cfg(feature = "native")]
 mod signals;
 mod state;

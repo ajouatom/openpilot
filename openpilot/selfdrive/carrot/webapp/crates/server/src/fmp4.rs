@@ -2,6 +2,7 @@
 //! route map and Carrot Vision. Each access unit is a complete picture in decode
 //! order (no B-frame reordering) and gets its own moof/mdat.
 mod avc;
+mod colour;
 #[cfg(test)]
 pub(crate) mod samples;
 #[cfg(test)]
@@ -218,6 +219,15 @@ pub(crate) fn initialization(config: &Config) -> Vec<u8> {
     let avcc = out.begin(b"avcC");
     out.0.extend_from_slice(&config.record);
     out.end(avcc);
+    if let Some(values) = config.colour {
+        let colr = out.begin(b"colr");
+        out.0.extend_from_slice(b"nclx");
+        for value in values {
+            out.0.extend_from_slice(&u16::from(value).to_be_bytes());
+        }
+        out.0.push(0x80); // full range
+        out.end(colr);
+    }
     out.end(avc1);
     out.end(stsd);
     out.fields(b"stts", &[0, 0]);

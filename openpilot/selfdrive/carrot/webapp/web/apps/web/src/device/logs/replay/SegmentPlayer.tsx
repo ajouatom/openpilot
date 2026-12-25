@@ -7,7 +7,7 @@ import {
   IconSkipNext, IconSkipPrevious, MediaControls, SelectField, Spinner, Toast,
 } from '@carrot/ui';
 import {
-  createPlaybackRate, createPlaybackVisibility, formatClock, formatLocalDateTime, formatScreenDuration, replayClock,
+  createPlaybackRate, createPlaybackVisibility, formatClock, formatLocalDateTime, formatScreenDuration,
 } from '@/entities/logs/presentation';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { LoadingDelay } from '@/shared/ui/loading';
@@ -18,7 +18,7 @@ import type { Playlist } from '../playlist';
 import type { SegmentSelection } from '../snapshot';
 import type { Labels } from '../labels';
 import { AnalysisPanel } from './AnalysisPanel';
-import { RecordedHud } from './RecordedHud';
+import { RecordedScreen } from './RecordedScreen';
 import { sampleAt, type ReplayTab } from './data';
 import { attachVideo, getSources, readTimeline } from './session';
 import '../../../pages/logs/ui/log-video-player.css';
@@ -289,9 +289,8 @@ export function SegmentPlayer(props: {
             </LoadingDelay>
           </Show>
           <Show when={!failed()}>
-            <Show when={hud() && sample()}>{reading =>
-              <RecordedHud sample={reading()} video={video} locale={props.locale}
-                clock={props.item.start ? replayClock(props.item.start, second()) : ''} />
+            <Show keyed when={hud() && ready() && result()?.timeline.screen}>{record =>
+              <RecordedScreen record={record} video={video} locale={props.locale} label={props.t.hud} />
             }</Show>
             <Show when={hud() && !panel() && error()}>
               <div class="log-player__hud-error">

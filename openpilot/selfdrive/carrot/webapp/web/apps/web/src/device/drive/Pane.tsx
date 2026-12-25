@@ -5,14 +5,12 @@ import type { DriveContentId } from '@/entities/web-settings/layout';
 import { driveLayoutCopy } from '@/shared/lib/drive-copy';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
-import type { DeviceStream } from '../stream';
-import { fresh } from './frame-sync';
+import { fresh, type DeviceStream } from '../stream';
 import type { Navi } from './navi/session';
 import { NaviPane } from './navi/NaviPane';
 import { MapPane } from './navi/MapPane';
 import type { Road } from './road';
 import { RoadVideo, type DisplayMode } from './RoadVideo';
-import type { RoadStyle } from './overlay/style';
 import { roadCopy, visionName } from './road-copy';
 import { Insights } from './Insights';
 import { driveLabels } from './labels';
@@ -24,8 +22,6 @@ export function Pane(props: {
   hud: boolean;
   road?: Road;
   navi?: Navi;
-  roadStyle: RoadStyle;
-  display?: DisplayMode;
   onDisplay?: (mode: DisplayMode) => void;
   features?: Capabilities;
   place?: string;
@@ -35,7 +31,6 @@ export function Pane(props: {
   const live = () => vision() && props.road?.status() === 'live';
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
-  // The readings are drawn over the video only. Without it, they just tell that the vehicle is there.
   const available = createMemo(() => !!fresh(props.stream()?.states.carState));
   const hint = () => available() ? undefined : t().driveVisionNoData;
   // Keep the start button where it will work, and say why it does not yet.
@@ -55,7 +50,7 @@ export function Pane(props: {
       <Show when={props.content === 'navigation' && props.navi} fallback={<Show
         when={props.content === 'mapbox' && supportsFeature(props.features, 'navigation_preview') && props.features} fallback={
         <section class="drive-pane drive-stage device-pane" aria-label={title()}
-          data-phase={live() ? 'live' : 'idle'} data-display-mode={props.display ?? 'normal'}>
+          data-phase={live() ? 'live' : 'idle'}>
           <Show when={vision() && props.road} fallback={
             <Show when={vision()} fallback={
               <DriveBlank variant="pane" name={title()} state={copy().noRoute} hint={t().driveNaviNoData} />
@@ -64,8 +59,7 @@ export function Pane(props: {
                 state={available() ? copy().noVideo : copy().disconnected} />
             </Show>
           }>{road =>
-            <RoadVideo road={road()} locale={props.locale} style={props.roadStyle} hud={props.hud}
-              display={props.display ?? 'normal'} onDisplay={props.onDisplay} hint={hint()} />
+            <RoadVideo road={road()} locale={props.locale} hud={props.hud} onDisplay={props.onDisplay} hint={hint()} />
           }</Show>
         </section>
       }>{features => <MapPane name={title()} locale={props.locale} features={features()} openDestination={props.openDestination} />}</Show>

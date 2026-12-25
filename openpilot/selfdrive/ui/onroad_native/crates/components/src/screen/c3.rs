@@ -5,8 +5,7 @@ use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
 use crate::layout::{Layout, Memory};
-use crate::tokens::font::weight;
-use crate::tokens::{lane_guide, turn_guide};
+use crate::tokens::lane_guide;
 use crate::{Layer, Ui, drive, guide, road as on_road, safety, status};
 
 #[derive(Default)]
@@ -42,16 +41,11 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     let dock = &layout.dock;
     if dock.count > 0 {
         // 길을 따라 옆으로 옮기는 것은 넣지 않는다. 자리가 바뀌면 덜어낼 그림을 매번 다시 만들어야 한다.
-        let top = ui.height() - lane_guide::C3.height - 4.0;
+        let top = ui.foot() - lane_guide::C3.height - 4.0;
         areas.push(Rect::new((ui.width() - dock.width) / 2.0 - 6.0, top, dock.width + 12.0, 200.0));
     }
     let Some(block) = &layout.guide else { return areas };
-    if let Some(turn) = &block.turn {
-        let road = ui.text_width(&turn.road, turn_guide::c3::ROAD_SIZE, weight::TEXT).min(turn.max_width);
-        let glyph = if turn.turn > 0 { turn_guide::c3::GLYPH_GAP } else { 0.0 };
-        let width = (turn.distance_w + glyph).max(road).max(turn.eta.w);
-        areas.push(Rect::new(turn.right - width - 24.0, block.base_y - 276.0, width + 24.0, 460.0));
-    }
+    areas.extend(block.turn_area(ui));
     // 표지판 위 글자. 카메라 앞이거나 제한속도를 넘으면 나온다.
     if block.limit.is_some_and(|limit| limit.camera || ui.now.car.speed_kph > limit.kph as f32) {
         areas.push(Rect::new(block.sign.x - 74.0, block.base_y - 240.0, 148.0, 72.0));
@@ -60,17 +54,24 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
 }
 
 impl Parts {
+    /// 화면의 크기가 바뀌었다. 옛 크기에서 잰 자리만 잊고 나머지 기억은 잇는다.
+    pub fn forget_places(&mut self) {
+        self.road.forget_places();
+        self.traffic_light.forget_place();
+    }
+
     pub fn draw(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, memory: &mut Memory, scene: &mut Scene) {
-        let has = |layer| frame.layers.has(layer);
         if !ui.now.drive.started {
-            if has(Layer::Standby) {
+            if frame.layers.has(Layer::Standby) {
                 status::standby::draw(ui, &mut Painter::new(scene));
             }
             return;
         }
         self.plot.follow(ui);
         let mut layout = Layout::new(ui, memory);
-        layout.road_top = self.traffic_light.road_top(ui, &layout);
+        let has = |layer| frame.layers.has(layer) && layout.shown.has(layer);
+        layout.light = self.traffic_light.area(ui, &layout);
+        layout.road_top = guide::traffic_light::road_top(&layout);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         // 클러스터 화면이 도로를 대신 보여주면 운전 정보만 남긴다.
         if !ui.now.shell.hide_road {
@@ -105,10 +106,12 @@ impl Parts {
 
     /// 큰 카드가 뜨면 상태 줄이, 전체 화면 경고면 나머지도 비킨다.
     fn draw_status(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
-        let has = |layer| frame.layers.has(layer);
+        let has = |layer| frame.layers.has(layer) && layout.shown.has(layer);
         let (rows, extra) = (1.0 - layout.cards.above, 1.0 - layout.cards.full);
-        if extra > GONE {
-            let p = &mut p.faded(extra);
+        // 좁은 화면에서는 큰 카드가 시각과 당근까지 덮는다.
+        let corners = if ui.is_tight() { rows.min(extra) } else { extra };
+        if corners > GONE {
+            let p = &mut p.faded(corners);
             if has(Layer::Clock) {
                 status::clock::draw(ui, p);
             }
@@ -138,10 +141,12 @@ impl Parts {
 
     /// 속도 묶음과 차로, 신호등은 전체 화면 경고에서도 남는다.
     fn draw_guides(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
-        let has = |layer| frame.layers.has(layer);
+        let has = |layer| frame.layers.has(layer) && layout.shown.has(layer);
         let extra = 1.0 - layout.cards.full;
-        if has(Layer::JunctionBadge) && extra > GONE {
-            guide::junction_badge::draw(ui, layout, &mut p.faded(extra));
+        // 낮은 화면에서는 큰 카드가 배지까지 내려온다.
+        let badge = if ui.is_low() { extra.min(1.0 - layout.cards.above) } else { extra };
+        if has(Layer::JunctionBadge) && badge > GONE {
+            guide::junction_badge::draw(ui, layout, &mut p.faded(badge));
         }
         if has(Layer::DriverMonitor) {
             safety::driver_monitor::draw(ui, layout, p);

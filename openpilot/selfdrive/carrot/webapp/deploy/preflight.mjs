@@ -38,6 +38,7 @@ for (const [name, input] of [
   ['carrot-web', binary],
   ...(candidate ? [
     ['carrot-collector', join(release, 'carrot-collector')],
+    ['carrot-vision', join(process.env.CARGO_TARGET_DIR ?? '../vision/target', 'release/carrot-vision')],
     // The old server needs this file before reboot. Never expose it from static/.
     ['handoff.html', 'web/apps/web/dist-handoff/index.html'],
   ] : []),
