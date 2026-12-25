@@ -3,7 +3,7 @@
 //! memory after 100 policy runs (5 s); right turns that had only just begun
 //! by then were steered back to the left (12-21 evening drive, three times).
 //! No new desire edge is sent to DesireHelper, the indicators or remote models.
-//! `lane_move` tells it of a lane change by hand after the turn in the same way.
+//! `lane_move` tells it of a lane change by hand in the same way.
 mod lane_move;
 
 use crate::{bus::Inputs, indicator::yaw_rate};
@@ -542,19 +542,17 @@ mod tests {
         assert_eq!(m.run(1, yaw(-10.1)), Change::Release);
     }
 
-    /// Left turn done, the driver takes the lane on the right.
+    /// The driver takes the lane on the right.
     fn moving() -> (Drive, Frame) {
-        let car = |wheel, torque| {
-            Some(lane_move::Car {
-                speed: 12.,
-                wheel,
-                command: 20.,
-                torque,
-                dashed: [true; 2],
-                ..Default::default()
-            })
-        };
-        let f = |car| Frame {
+        let car = Some(lane_move::Car {
+            speed: 12.,
+            wheel: -3.,
+            command: 20.,
+            torque: -300.,
+            dashed: [true; 2],
+            ..Default::default()
+        });
+        let f = Frame {
             desire: 0,
             intent: Intent::Ended,
             car,
@@ -567,8 +565,7 @@ mod tests {
             edge: [9., 6.],
             heading: 3.,
         });
-        assert_eq!(m.run(20, f(car(90., 0.))), Change::Unchanged);
-        (m, f(car(-3., -300.)))
+        (m, f)
     }
 
     fn nearer(m: &mut Drive, f: Frame) -> Change {
@@ -597,6 +594,7 @@ mod tests {
         assert_eq!(at, Some(BEGUN_AT * CHANNELS + 4));
         // The model draws the lines of the new lane.
         m.m.view.as_mut().unwrap().line = [0.4, 2.6];
+        assert_eq!(m.run(30, f), Change::Unchanged);
         assert_eq!(m.run(1, f), Change::Release);
         assert!(!m.m.holding());
     }

@@ -1,29 +1,27 @@
-//! Tells native CD210 of a lane change that the driver makes by hand right after a turn.
+//! Tells native CD210 of a lane change that the driver makes by hand.
 //!
 //! With no turn signal, or a late one, nobody asks the model for a lane change. It keeps to
-//! the lane it came out of the turn in, and the command stays up to 48 degrees behind the
-//! driver's hands: nine turns of 12-23 and 12-24 ended so. With the hands off in the middle
-//! of it the replayed car went back to the old lane.
+//! its lane and the command stays behind the driver's hands, up to 48 degrees right after a
+//! turn. With the hands off in the middle of it the replayed car went back to the old lane.
 //!
 //! The lane line decides, not the hands alone: the driver has pushed toward it, it is near
 //! and coming nearer, the road goes on behind it, and the car steers the other way. The model
-//! is then told of a lane change. It is taken out of its memory again when the car is over
-//! the line, so that another lane does not follow, or when the driver stops it.
+//! is then told of a lane change. It is taken out of its memory again 1.5 s after the car is
+//! over the line, so that another lane does not follow, or when the driver stops it.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
-//! car ended in the new lane in eight moves of eight; without it, it went back 1.7 to 3.2 m.
-//! Two scenes where the driver changed no lane moved the car by 0.13 m at most.
+//! car ended within 0.6 m of the driver's line in the new lane in 13 of 14 moves; without
+//! it, it went back 1.6 to 4.0 m. In 16.9 h of logs 110 lane changes were found and 24 times
+//! something else, mostly for less than 1 s with the driver steering.
 //!
 //! Only over a line that the car's own camera has as dashed white just then. Two of the
 //! drivers' moves went over a yellow centre line and one over a blue one: with the hands off
-//! the car must come back from there.
-//!
-//! Only within 8 s of a wheel angle of 45 degrees, not with a car beside or the other
-//! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
+//! the car must come back from there. Not in a turn (45 degrees of wheel), not with a car
+//! beside or the other turn signal, and nothing reaches `DesireHelper`, the lamps or remote
+//! models.
 use std::collections::VecDeque;
 
 const TURN_DEG: f64 = 45.;
-const AFTER_TURN_S: f64 = 8.;
 const MIN_SPEED: f64 = 15. / 3.6;
 /// Driver torque (steeringPressed is 250) and for how long.
 const PUSH: f64 = 150.;
@@ -49,6 +47,9 @@ const PATH_DEG: f64 = 1.;
 /// The driver keeps pushing and the car no longer comes nearer: it is held there.
 const STOPPED_S: f64 = 0.3;
 const HOLD_S: f64 = 4.;
+/// Once over the line, until the model is at home in the new lane: it went back from two of
+/// eleven when this was 0.
+const SETTLE_S: f64 = 1.5;
 const MAX_GAP: f64 = 0.15;
 
 /// Of the last published model. The left one first, distances from the car outward.
@@ -80,12 +81,13 @@ struct Hold {
     since: f64,
     stopped: f64,
     nearest: f64,
+    /// Since when the car is over the line.
+    over: Option<f64>,
 }
 
 #[derive(Default)]
 pub struct LaneMove {
     last: Option<f64>,
-    turned: Option<f64>,
     seen: [Option<f64>; 2],
     pushed: [f64; 2],
     track: VecDeque<(f64, [f64; 2])>,
@@ -98,32 +100,23 @@ impl LaneMove {
     pub fn update(&mut self, now: f64, car: Option<&Car>, view: Option<&View>) -> Option<usize> {
         let dt = self.last.map_or(f64::NAN, |last| now - last);
         let (Some(car), Some(view), true) = (car, view, dt > 0. && dt <= MAX_GAP) else {
-            // The turn is remembered through a request that ends.
-            let turned = car.filter(|c| c.wheel.abs() >= TURN_DEG).map(|_| now);
             *self = Self {
                 last: Some(now),
-                turned: turned.or(self.turned),
                 ..Self::default()
             };
             return None;
         };
         self.last = Some(now);
-        if car.wheel.abs() >= TURN_DEG {
-            self.turned = Some(now);
-        }
-        let after = self
-            .turned
-            .is_some_and(|t| now > t && now - t <= AFTER_TURN_S);
         let swapped = self.track.back().is_some_and(|(_, line)| {
             (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP)
         });
-        if !after || swapped || car.speed <= MIN_SPEED {
-            self.pushed = [0.; 2];
-            self.track.clear();
+        let out = car.speed <= MIN_SPEED || car.wheel.abs() >= TURN_DEG;
+        if out {
             self.hold = None;
         }
-        if !after {
-            return None;
+        if out || swapped {
+            self.pushed = [0.; 2];
+            self.track.clear();
         }
         self.track.push_back((now, view.line));
         while self
@@ -155,17 +148,19 @@ impl LaneMove {
                 push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && car.speed > MIN_SPEED;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 hold.nearest = hold.nearest.min(near);
+                if swapped || near - hold.nearest > OVER {
+                    hold.over.get_or_insert(now);
+                }
                 hold.stopped = if push > PUSH && rate < RATE_END {
                     hold.stopped + dt
                 } else {
                     0.
                 };
-                if !free
-                    || car.yellow[side]
-                    || near - hold.nearest > OVER
-                    || hold.stopped >= STOPPED_S - 1e-6
-                    || now - hold.since > HOLD_S
-                {
+                let done = match hold.over {
+                    Some(over) => now - over >= SETTLE_S - 1e-6,
+                    None => hold.stopped >= STOPPED_S - 1e-6 || now - hold.since > HOLD_S,
+                };
+                if !free || car.yellow[side] || done {
                     self.hold = None;
                     self.pushed[side] = 0.;
                 }
@@ -186,6 +181,7 @@ impl LaneMove {
                     since: now,
                     stopped: 0.,
                     nearest: near,
+                    over: None,
                 });
             }
         }
@@ -197,7 +193,7 @@ impl LaneMove {
 mod tests {
     use super::{Car, LaneMove, View};
 
-    /// Left turn done, the driver takes the lane on the right at 0.5 m/s. `mirror` true for
+    /// The driver takes the lane on the right at 0.5 m/s. `mirror` true for
     /// the other way round.
     #[derive(Clone, Copy)]
     struct Scene {
@@ -265,19 +261,15 @@ mod tests {
         }
     }
 
-    fn turned(mirror: bool) -> Drive {
-        let mut drive = Drive {
+    fn drive(mirror: bool) -> Drive {
+        Drive {
             mirror,
             ..Drive::default()
-        };
-        let mut turn = scene();
-        (turn.car.wheel, turn.rate) = (90., 0.);
-        assert!(drive.run(&mut turn, 20).iter().all(Option::is_none));
-        drive
+        }
     }
 
     fn started(mirror: bool) -> (Drive, Scene) {
-        let (mut drive, mut s) = (turned(mirror), scene());
+        let (mut drive, mut s) = (drive(mirror), scene());
         let out = drive.run(&mut s, 17);
         assert_eq!(out[16], Some(1));
         // Not before the line is within 1.05 m.
@@ -293,31 +285,31 @@ mod tests {
             (s.car.torque, s.car.wheel, s.view.prob[1]) = (0., 0., 0.);
             s.car.dashed = [false; 2];
             assert!(drive.run(&mut s, 25).iter().all(|side| *side == Some(1)));
-            s.view.line = [0.4, 2.6];
-            assert!(drive.run(&mut s, 40).iter().all(Option::is_none));
+            (s.view.line, s.rate) = ([0.4, 2.6], 0.);
+            let out = drive.run(&mut s, 60);
+            assert!(out[..30].iter().all(Option::is_some));
+            assert!(out[30..].iter().all(Option::is_none));
         }
         // The lines move over in a few frames.
         let (mut drive, mut s) = started(false);
         (s.car.torque, s.rate) = (0., -6.);
-        let out = drive.run(&mut s, 6);
-        assert!(out[1].is_some() && out[5].is_none());
+        drive.run(&mut s, 5);
+        s.rate = 0.;
+        let out = drive.run(&mut s, 32);
+        assert!(out[25].is_some() && out[31].is_none());
     }
 
     #[test]
-    fn nothing_without_a_turn_before_or_where_the_driver_only_follows_the_road() {
+    fn nothing_where_the_driver_only_follows_the_road() {
         let none = |mut drive: Drive, change: &dyn Fn(&mut Scene)| {
             let mut s = scene();
             change(&mut s);
             drive.run(&mut s, 45).iter().all(Option::is_none)
         };
-        assert!(!none(turned(false), &|_| {}));
-        assert!(none(Drive::default(), &|_| {}), "no turn");
-        let mut late = turned(false);
-        let mut straight = scene();
-        (straight.car.torque, straight.rate) = (0., 0.);
-        late.run(&mut straight, 165);
-        assert!(none(late, &|_| {}), "8 s after it");
-        let cases: [(&str, &dyn Fn(&mut Scene)); 11] = [
+        assert!(!none(drive(false), &|_| {}));
+        type Case<'a> = (&'a str, &'a dyn Fn(&mut Scene));
+        let cases: [Case<'_>; 12] = [
+            ("in a turn", &|s| (s.car.wheel, s.car.command) = (50., 70.)),
             ("yellow, solid or unknown", &|s| s.car.dashed[1] = false),
             ("no push", &|s| s.car.torque = -100.),
             ("not nearer", &|s| (s.rate, s.view.line[1]) = (0.1, 0.9)),
@@ -333,7 +325,7 @@ mod tests {
             ("slow", &|s| s.car.speed = 4.),
         ];
         for (why, change) in cases {
-            assert!(none(turned(false), change), "{why}");
+            assert!(none(drive(false), change), "{why}");
         }
     }
 
@@ -344,7 +336,8 @@ mod tests {
         s.rate = 0.;
         let out = drive.run(&mut s, 30);
         assert!(out[8].is_some() && out[16..].iter().all(Option::is_none));
-        let changes: [&dyn Fn(&mut Scene); 5] = [
+        let changes: [&dyn Fn(&mut Scene); 6] = [
+            &|s| s.car.wheel = -50.,
             &|s| s.car.yellow[1] = true,
             &|s| s.car.torque = 200.,
             &|s| s.car.beside[1] = true,
@@ -361,7 +354,7 @@ mod tests {
         (s.rate, s.car.torque) = (0., 0.);
         let out = drive.run(&mut s, 85);
         assert!(out[75].is_some() && out[82].is_none());
-        // Stale inputs, or a request: at once, and the turn is not forgotten.
+        // Stale inputs, or a request: at once.
         let (mut drive, mut s) = started(false);
         drive.now += 0.05;
         assert_eq!(drive.m.update(drive.now, None, None), None);
