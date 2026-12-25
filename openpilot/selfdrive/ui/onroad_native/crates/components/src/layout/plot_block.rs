@@ -123,7 +123,8 @@ mod tests {
                     let now = if turn { turning(mode) } else { plotting(mode) };
                     let words = Words::for_language(language);
                     let ui = Ui::new(&now, device, 0.0, Ambient::default(), words, &fonts);
-                    let block = PlotBlock::new(&ui, &NoticeCards::new(&ui, &mut NoticeMemory::default())).unwrap();
+                    let block =
+                        PlotBlock::new(&ui, &NoticeCards::new(&ui, &mut NoticeMemory::default())).unwrap();
                     let scale = ui.number_width("000", block.size, weight::TEXT);
                     let title = ui.text_width(block.words.title, block.size, weight::TEXT);
                     assert!(title + scale < block.area.w, "{language} {device:?} {mode}: {title}");

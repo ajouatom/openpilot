@@ -185,7 +185,8 @@ mod tests {
             snapshot.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
             snapshot.road.lead = Some(Lead { distance: 30.0, ..Lead::default() });
             snapshot.monitor.state = MonitorState::Tracking;
-            snapshot.drive.alert = Some(Alert { text1: "핸들을 잡으세요".into(), size, ..Alert::default() });
+            snapshot.drive.alert =
+                Some(Alert { text1: "핸들을 잡으세요".into(), size, ..Alert::default() });
             let mut scene = Scene::default();
             let frame = Frame { snapshot: &snapshot, time: 1.0, video: None, layers: Layers::only([layer]) };
             Screen::new(device, "ko").compose(frame, &fonts, &mut scene);

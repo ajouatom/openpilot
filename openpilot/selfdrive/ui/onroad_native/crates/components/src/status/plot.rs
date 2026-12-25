@@ -236,7 +236,10 @@ mod tests {
             let mut now = UiSnapshot::default();
             now.drive.started = true;
             now.plot = Some(PlotSample { mode: 1, values: [Some(1.0); 3] });
-            now.drive.alert = Some(Alert { text1: "핸들을 잡으세요".into(), size: AlertSize::Full, ..Alert::default() });
+            now.drive.alert =
+                Some(Alert {
+                    text1: "핸들을 잡으세요".into(), size: AlertSize::Full, ..Alert::default()
+                });
             for frame in 0..40 {
                 let time = f64::from(frame) * 0.05;
                 assert!(is_blank(&drawn(&mut screen, &fonts, &now, time, layers)));

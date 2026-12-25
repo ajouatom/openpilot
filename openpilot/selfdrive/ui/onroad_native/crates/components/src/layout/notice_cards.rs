@@ -376,7 +376,8 @@ impl NoticeCards {
             memory.frame_color = alert_color(alert);
         }
         let whole = memory.full.follow(ui, full.is_some());
-        let is_deep = !wide && is_above && alert_rect.is_some_and(|rect| rect.bottom() > notice_card::c4::DEEP);
+        let is_deep =
+            !wide && is_above && alert_rect.is_some_and(|rect| rect.bottom() > notice_card::c4::DEEP);
         let small = [alert_rect.filter(|_| folded), signal_rect];
         let rects: ArrayVec<Rect, 2> = [alert_rect, signal_rect].into_iter().flatten().collect();
         Self {
@@ -542,7 +543,11 @@ mod tests {
                         let least = if ui.is_c3() { 32.0 } else { 12.0 };
                         for line in &card.lines {
                             let width = ui.text_width(&line.text, line.size, line.weight);
-                            assert!(width <= w - card.side - card.pad * 1.8, "{device:?} {code} {}", line.text);
+                            assert!(
+                                width <= w - card.side - card.pad * 1.8,
+                                "{device:?} {code} {}",
+                                line.text
+                            );
                             assert!(line.size > least, "{device:?} {code} {} {}", line.text, line.size);
                         }
                         let deepest = if ui.is_c3() { 640.0 } else { 200.0 };
@@ -593,8 +598,7 @@ mod tests {
         for device in [Device::C3, Device::C4] {
             let mut bench = Bench::new(device);
             for percent in 1..=5 {
-                let cards =
-                    bench.after(&say(&format!("보정 중 {percent}%"), AlertStatus::Normal), 0.75);
+                let cards = bench.after(&say(&format!("보정 중 {percent}%"), AlertStatus::Normal), 0.75);
                 assert!(cards.is_above, "숫자만 바뀌어도 접히기 전까지는 큰 카드다");
             }
             let cards = bench.after(&say("보정 중 60%", AlertStatus::Normal), 1.0);
@@ -615,8 +619,7 @@ mod tests {
     #[test]
     fn the_signal_card_gives_way_to_an_alert() {
         let mut now = UiSnapshot::default();
-        now.navigation.indicator =
-            Some(Indicator { text1: "우 · 준비".into(), ..Indicator::default() });
+        now.navigation.indicator = Some(Indicator { text1: "우 · 준비".into(), ..Indicator::default() });
         for device in [Device::C3, Device::C4] {
             let mut bench = Bench::new(device);
             let alone = bench.after(&now, 0.5);

@@ -26,7 +26,9 @@ pub fn figure(alert: &Alert) -> CardFigure {
         _ => {}
     }
     let (name, kind) = alert.kind.split_once('/').unwrap_or((&alert.kind, ""));
-    let has = |word: &str| name.as_bytes().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()));
+    let has = |word: &str| {
+        name.as_bytes().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
+    };
     if name.starts_with("driverDistracted") {
         CardFigure::Eye
     } else if name.ends_with("Left") {
@@ -82,8 +84,11 @@ mod tests {
     fn a_leaving_alert_keeps_its_words_for_a_moment() {
         let fonts = fonts();
         let mut now = UiSnapshot::default();
-        now.drive.alert =
-            Some(Alert { text1: "핸들을 잡으세요".into(), status: AlertStatus::UserPrompt, ..Alert::default() });
+        now.drive.alert = Some(Alert {
+            text1: "핸들을 잡으세요".into(),
+            status: AlertStatus::UserPrompt,
+            ..Alert::default()
+        });
         let mut memory = Memory::default();
         let mut count = |now: &UiSnapshot, time| {
             let mut scene = Scene::default();
