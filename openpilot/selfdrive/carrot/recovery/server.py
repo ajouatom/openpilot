@@ -587,7 +587,13 @@ def _fetch_command(full: str, branch: str = "") -> str:
     return full
   if not branch:
     return "git remote prune origin"
-  return "git fetch --no-tags --depth=1 origin " + shlex.quote(f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+  return (
+    # The installer's clone follows its own branch only: `--track` refuses any other and prune skips it.
+    "git config --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' '^[+]refs/heads/'; "
+    # What is left of a deleted branch x blocks a new x/y.
+    "git remote prune origin; "
+    f"git fetch --no-tags --depth=1 origin {shlex.quote(f'+refs/heads/{branch}:refs/remotes/origin/{branch}')}"
+  )
 
 
 def _git_branches() -> dict:
@@ -704,7 +710,13 @@ def _git_command(action: str, payload: dict) -> str | None:
 
 
 def _git_log_output() -> dict:
-  rc, out = _run_exec(["git", "log", "--oneline", "-30"], 30)
+  command = ["git", "log", "--oneline", "-30"]
+  rc, ref = _run_exec(["git", "symbolic-ref", "HEAD"], 15)
+  if rc == 0 and _is_shallow():
+    # As log_command in git_config.py: the versions this branch has had here. An update on a shallow clone cuts them off.
+    former = _run_exec(["git", "log", "-g", "--format=%H", ref.strip()], 30)[1]
+    command += ["HEAD", *re.findall(r"^[0-9a-f]{40}$", former, re.MULTILINE)]
+  rc, out = _run_exec(command, 30)
   if rc != 0:
     return {"ok": False, "error": out}
   rc_head, out_head = _run_exec(["git", "rev-parse", "--short", "HEAD"], 10)

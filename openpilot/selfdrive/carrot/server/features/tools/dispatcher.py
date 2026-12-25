@@ -34,7 +34,7 @@ from openpilot.system.hardware import HARDWARE
 from ...config import PARAMS_BACKUP_PATH
 from ...services.auto_update import clear_recovered_git_ref_error
 from ...services.git_config import (
-  GitConfigError, fetch_all_commands, fetch_branch_commands, prepare_git_pull, pull_args, repair_git_config, shallow_remote_refs,
+  GitConfigError, fetch_all_commands, fetch_branch_commands, log_command, prepare_git_pull, pull_args, repair_git_config, shallow_remote_refs,
 )
 from ...services.git_state import write_git_pull_time
 from ...services.git_status import clear_git_status_cache
@@ -587,7 +587,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       count = min(int(body.get("count") or 20), 50)
       jobs.progress(job, message="git log", current=1, total=1)
       rc, out = await jobs.capture_exec(
-        ["git", "log", f"--oneline", f"-{count}"],
+        await run_locked_thread(log_command, repo_dir, count),
         cwd=repo_dir,
         timeout=30,
       )
@@ -1155,7 +1155,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
 
     if action == "git_log":
       count = min(int(body.get("count") or 20), 50)
-      rc, out = run(["git", "log", "--oneline", f"-{count}"], cwd=REPO_DIR)
+      rc, out = run(await run_locked_thread(log_command, REPO_DIR, count), cwd=REPO_DIR)
       rc_head, out_head = run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_DIR)
       current_commit = out_head.strip() if rc_head == 0 else ""
       commits = []

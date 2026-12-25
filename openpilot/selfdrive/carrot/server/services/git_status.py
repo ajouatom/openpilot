@@ -113,7 +113,7 @@ async def _read_status() -> dict[str, Any]:
     source = f"refs/heads/{remote_branch}"
     if await _git_text(["rev-parse", "--is-shallow-repository"]) == "true":
       # A shallow clone only asks for the newest version; the update downloads it (git_config.py). A download cut at
-      # FETCH_TIMEOUT started over at every check: 350 MB an hour at a phone hotspot's 1.2 MB/s, never done (12-25).
+      # FETCH_TIMEOUT started over at every check: 350-500 MB an hour at a phone hotspot's 1.2 MB/s, never done (12-25).
       fetch_rc, fetch_out = await _git(["ls-remote", "--exit-code", "--heads", remote, source], timeout=FETCH_TIMEOUT)
       if fetch_rc == 0:
         tip = fetch_out.partition(f"\t{source}")[0].rsplit(maxsplit=1)[-1]

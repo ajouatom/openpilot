@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from collections.abc import Iterator
 
 from openpilot.common.repo_update import child_lock_kwargs
@@ -170,23 +171,47 @@ def _depth_flags(repo_dir: str, sha: str) -> list[str]:
 def pull_args(repo_dir: str, target: str) -> list[str]:
   """Arguments after `git` that move the checked-out branch onto prepare_git_pull's `target`.
 
-  A target fetched alone shares no history with HEAD, so `merge --ff-only` refuses it. Then the server decides: a HEAD
-  it has is no commit made on this device, and the branch moves onto the target; local changes stay or stop it as in a
-  merge. With a commit made here the merge still refuses, so it is never dropped.
+  A target fetched alone shares no history with HEAD, so `merge --ff-only` refuses it. Then the server's history decides:
+  when it leads from HEAD to the target the branch moves onto it; local changes stay or stop it as in a merge. With a
+  commit made on this device the merge still refuses, so it is never dropped.
   """
   try:
     if _is_shallow(repo_dir):
       ahead, behind = _git(repo_dir, "rev-list", "--left-right", "--count", f"HEAD...{target}").split()
       branch = _git(repo_dir, "symbolic-ref", "--short", "HEAD")
       remote = _git(repo_dir, "config", f"branch.{branch}.remote")
-      if ahead != "0" and behind != "0" and remote != ".":
-        # Lists HEAD, or the newest commit below it, that the server has too. Downloads nothing.
-        common = _git(repo_dir, "fetch", "--negotiate-only", "--negotiation-tip=HEAD", remote).split()
-        if _git(repo_dir, "rev-parse", "HEAD") in common:
-          return ["switch", "-C", branch, target]
+      if ahead != "0" and behind != "0" and _git(repo_dir, "rev-parse", "HEAD") in _server_history(repo_dir, remote, target):
+        return ["switch", "-C", branch, target]
   except GitConfigError:
     pass
   return ["merge", "--ff-only", target]
+
+
+def _server_history(repo_dir: str, remote: str, target: str) -> list[str]:
+  """Commits that lead to the server's `target`, from a week before HEAD on.
+
+  Asking whether the server has HEAD is not enough: GitHub keeps a commit whose branch was deleted. Only the list is
+  downloaded (56 KB on 12-26), into a repository of its own: `--filter` would turn this one into a partial clone.
+  """
+  # A week, because a commit can be dated before its parent (13 h on 12-06).
+  since = int(_git(repo_dir, "log", "-1", "--format=%ct")) - 7 * 86400
+  with tempfile.TemporaryDirectory() as history:
+    _git(history, "init", "-q", "--bare")
+    _git(history, "fetch", "-q", "--no-tags", "--filter=tree:0", f"--shallow-since={since}", _git(repo_dir, "remote", "get-url", remote), target)
+    return _git(history, "rev-list", target).split()
+
+
+def log_command(repo_dir: str, count: int) -> list[str]:
+  """`git log` for choosing a version. An update on a shallow clone cuts HEAD off from the version before it, so the list
+  also starts from every version this branch has had here: its reflog names them and their files are still here.
+  """
+  command = ["git", "log", "--oneline", f"-{count}"]
+  try:
+    if _is_shallow(repo_dir):
+      command += ["HEAD", *_git(repo_dir, "log", "-g", "--format=%H", _git(repo_dir, "symbolic-ref", "HEAD")).split()]
+  except GitConfigError:
+    pass  # not on a branch
+  return command
 
 
 def _remote_heads(repo_dir: str, remote: str, *patterns: str) -> dict[str, str]:
@@ -228,10 +253,10 @@ def shallow_remote_refs(repo_dir: str) -> tuple[int, str] | None:
 
 
 def fetch_branch_commands(repo_dir: str, remote: str, name: str, *, refresh: bool = False) -> Iterator[list[str]]:
-  """Shallow clone: yield the fetch `git switch -c <name> --track <remote>/<name>` needs, since fetch_all_commands
+  """Shallow clone: yield what `git switch -c <name> --track <remote>/<name>` needs, since fetch_all_commands
   no longer brings foreign branches. Nothing on a full clone, when a local <name> exists (switch uses it; refresh=True,
-  for the repo reset that forces <remote>/<name>, fetches anyway), when
-  <remote>/<name> is already current or when the remote lacks the branch. Raises GitConfigError when Git cannot be queried.
+  for the repo reset that forces <remote>/<name>, fetches anyway) or when the remote lacks the branch, and no fetch when
+  <remote>/<name> is already current. Raises GitConfigError when Git cannot be queried.
   """
   if not _is_shallow(repo_dir):
     return
@@ -241,9 +266,12 @@ def fetch_branch_commands(repo_dir: str, remote: str, name: str, *, refresh: boo
   if local in refs and not refresh:
     return
   sha = _remote_heads(repo_dir, remote, local).get(name)
-  if not sha or refs.get(tracking) == sha:
+  if not sha:
     return
-  yield ["git", "fetch", *_depth_flags(repo_dir, sha), remote, f"+{local}:{tracking}"]
+  # The installer's clone follows its own branch only, and `--track` refuses any other.
+  yield ["git", "config", "--replace-all", f"remote.{remote}.fetch", f"+refs/heads/*:refs/remotes/{remote}/*", r"^\+refs/heads/"]
+  if refs.get(tracking) != sha:
+    yield ["git", "fetch", *_depth_flags(repo_dir, sha), remote, f"+{local}:{tracking}"]
 
 
 def main() -> int:
