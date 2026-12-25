@@ -41,6 +41,7 @@ pub mod legacy_acc;
 mod legacy_buttons;
 mod legacy_powertrain;
 pub mod legacy_steering;
+mod line_score;
 pub mod limits;
 pub mod local_time;
 pub mod monitor;

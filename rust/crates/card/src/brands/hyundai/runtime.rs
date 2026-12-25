@@ -72,6 +72,8 @@ impl Hyundai {
         }
         kick.no_stock = state.config.kick_no_stock;
         kick.gv80 = state.config.candidate == "GENESIS_GV80";
+        kick.line_score = (state.config.candidate == "HYUNDAI_IONIQ_5_PE" && !kick.no_lever)
+            .then(super::line_score::LineScore::default);
         let cgw = super::cgw_kick::CgwKick::new(
             state.config.classic_cgw && state.config.flags & f::CANFD == 0,
         );
@@ -215,6 +217,9 @@ impl Hyundai {
             // policy worker's direction above is not used, so one remote
             // blinker press lights through the pulse alone. It reads
             // CS.modelV2 (valid and alive) without carrot's kick_valid gate.
+            if let Some(line) = &mut self.kick.line_score {
+                line.update(now, input.model, cs, input.control, input.subscribers);
+            }
             self.kick
                 .pulse_request(cs, input.model, self.controller.frame, press);
             // The SPAS lease path owns APRK when it is on; an idle state

@@ -15,6 +15,7 @@
 use super::bluetooth_tap::{BluetoothTap, LaneState};
 use super::kick_pulse::{self, KickPulse};
 use super::lane_crossing;
+use super::line_score::LineScore;
 use super::{
     bus::CanBus,
     canfd_maintenance,
@@ -276,6 +277,8 @@ pub struct Kick {
     /// The last frame a SPAS2 of the stock-present path went out; a burst
     /// session starts `SPAS2_BURST_OFF` after it.
     spas2_sent: Option<u32>,
+    /// The owner's IONIQ 5 PE: the score its lane changes by hand are known by.
+    pub line_score: Option<LineScore>,
     /// GENESIS_GV80: our SPAS2 carries the car's own constant fields
     /// (joongyu01/carrot-wip-dev `spas2_template`).
     pub gv80: bool,
@@ -351,6 +354,7 @@ impl Kick {
             aprk_spas2_only: 0,
             aprk_refused: false,
             spas2_sent: None,
+            line_score: None,
             gv80: false,
             spas2_stock: [0; 32],
         }
@@ -402,9 +406,7 @@ impl Kick {
             enabled: self.enabled(),
             model_mode: self.model_mode,
             cgw: false,
-            // Without a verified lever drivingd masks that side for 12 s per
-            // renewed journal: a long lamp would hide the driver's own signal.
-            hold_crossing: !self.no_lever,
+            score: self.line_score.as_ref().map(LineScore::score),
             gear_drive,
             auto_paused: cs.get_auto_blinker_paused(),
             cancel_latch: cs.get_cruise_cancel_state(),

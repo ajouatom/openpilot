@@ -12,6 +12,7 @@ pub mod nano;
 #[allow(unsafe_code)]
 pub mod numerics;
 pub mod numpy_exp;
+pub mod over_line;
 pub mod pid;
 pub mod similarity;
 pub mod stopping;

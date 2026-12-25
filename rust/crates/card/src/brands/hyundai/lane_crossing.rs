@@ -84,8 +84,6 @@ pub struct LaneCrossing {
     /// The last finished crossing, and the wheel last turned for a junction.
     renamed: f64,
     turned: f64,
-    /// How close the last reported line had come, for the lamp's hold.
-    pub nearest: f64,
     /// `(t, driver torque)`, + = left.
     torque: Vec<(f64, f64)>,
 }
@@ -103,7 +101,6 @@ impl Default for LaneCrossing {
             last: -99.,
             renamed: -99.,
             turned: -99.,
-            nearest: f64::INFINITY,
             torque: Vec::new(),
         }
     }
@@ -176,7 +173,6 @@ impl LaneCrossing {
         {
             if let Some(side) = (0..2).find(|&side| self.across(side, y, t)) {
                 self.renamed = t;
-                self.nearest = self.closest(side, t);
                 return if side == 0 { 3 } else { 4 };
             }
         }
@@ -199,7 +195,6 @@ impl LaneCrossing {
                 && self.pushed(side, torque.is_some(), torque_min)
             {
                 self.last = t;
-                self.nearest = y[side];
                 return if side == 0 { 3 } else { 4 };
             }
         }
