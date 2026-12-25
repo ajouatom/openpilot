@@ -10,23 +10,26 @@ export interface MountInput {
   /** Forward, right and down, in m/s². The time is the sensor's own. */
   lean: { timeMs: number; force: readonly number[]; shake: number } | null;
   /** The calibration that openpilot learned while driving, in degrees. */
-  learned: { pitch: number; yaw: number } | null;
+  learned: Learned | null;
 }
+export interface Learned { pitch: number; yaw: number }
 export type MountNote = 'wait' | 'off' | 'nosensor' | 'shaky' | 'learning' | 'parked' | 'moved' | 'live' | 'sample';
-export interface MountState { note: MountNote; seen: MountReading; zone: MountZone; checks: MountCheck[]; level: MountLevel }
+export interface MountState { note: MountNote; seen: MountReading; zone: MountZone; checks: MountCheck[]; level: MountLevel; trusted: boolean }
 
 // Measured in 15 recorded drives. Gravity in a parked car was off by 1.9° on average
-// and 3.8° at most, because the road and the car lean too. So the limits shrink by this much.
+// and 3.8° at most, because the road and the car lean too. Within this much of a limit there is no verdict.
 const PARKED = 4;
+const SETTLE = 1500; // The lean needs this long to come to rest after a stop.
 const HANDLED = 1.5; // A parked car does not lean the device this far. A hand does.
 const JOLT = 2.5; // m/s² within 100 ms. The highest in a parked car was 0.8.
+const RELEARNED = 0.1; // The saved angle is rounded, so it may differ this much from the same one live.
 const GRAVITY = 9.81;
 const degrees = (radians: number) => radians * 180 / Math.PI;
 const nothing: MountReading = { pitch: null, roll: null, yaw: null };
 
 export const emptyMount = (): MountState => {
   const zone = mountZone();
-  return { note: 'wait', seen: nothing, zone, checks: checkMount(nothing, zone, false), level: 'unknown' };
+  return { note: 'wait', seen: nothing, zone, checks: checkMount(nothing, zone, null), level: 'unknown', trusted: false };
 };
 
 export function leanOf([forward, right, down]: readonly number[]) {
@@ -41,9 +44,9 @@ export function createMountSensor() {
   let lean: Lean | undefined, rough = 0;
   // While the device stays in place, a learned angle and the gravity seen with it
   // cancel the slope of the road. Later changes are then exact.
-  let anchor: { lean: Lean; pitch: number; yaw: number } | undefined;
+  let anchor: Learned & { lean: Lean } | undefined;
   // The learned angle of a place that the device has left.
-  let left: { pitch: number; yaw: number } | undefined;
+  let left: Learned | undefined;
   let checks: MountCheck[] = [];
 
   function follow(input: MountInput) {
@@ -73,17 +76,19 @@ export function createMountSensor() {
     rough += (Number(jolt) - rough) * step / (0.6 + step);
   }
 
+  const fits = (learned: Learned) => !!lean && Math.abs(lean.pitch - learned.pitch) <= PARKED;
+
   function place({ learned }: MountInput) {
-    if (left && learned && Math.hypot(learned.pitch - left.pitch, learned.yaw - left.yaw) > 0.05) left = undefined;
+    if (left && learned && Math.hypot(learned.pitch - left.pitch, learned.yaw - left.yaw) > RELEARNED) left = undefined;
     if (!lean || driving) return;
     if (anchor) {
       if (rough > 0.3 || Math.hypot(lean.pitch - anchor.lean.pitch, lean.roll - anchor.lean.roll) > HANDLED) left = { pitch: anchor.pitch, yaw: anchor.yaw };
-    } else if (learned && !left && phaseMs > 1500 && Math.abs(lean.pitch - learned.pitch) <= PARKED) {
+    } else if (learned && !left && phaseMs > SETTLE && fits(learned)) {
       anchor = { lean: { ...lean }, ...learned };
     }
   }
 
-  function look(input: MountInput): { note: MountNote; seen: MountReading; spare?: number; trusted?: boolean } {
+  function look(input: MountInput): { note: MountNote; seen: MountReading; doubt?: number } {
     const { learned } = input;
     if (input.started === false) return { note: 'off', seen: nothing };
     if (!input.lean || !lean) {
@@ -93,12 +98,13 @@ export function createMountSensor() {
     since = undefined;
     if (driving) {
       if (!learned || left) return { note: 'learning', seen: nothing };
-      return { note: 'live', seen: { ...learned, roll: phaseMs > 8000 ? lean.roll : null }, trusted: true };
+      return { note: 'live', seen: { ...learned, roll: phaseMs > 8000 ? lean.roll : null }, doubt: 0 };
     }
     if (rough > 0.5) return { note: 'shaky', seen: { ...lean, yaw: null } };
-    if (!anchor) return { note: 'parked', seen: { ...lean, yaw: null }, spare: PARKED, trusted: true };
+    if (!anchor && learned && !left && phaseMs <= SETTLE && fits(learned)) return { note: 'live', seen: { ...learned, roll: lean.roll }, doubt: 0 };
+    if (!anchor) return { note: 'parked', seen: { ...lean, yaw: null }, doubt: PARKED };
     const seen = { pitch: anchor.pitch + lean.pitch - anchor.lean.pitch, roll: lean.roll, yaw: left ? null : anchor.yaw };
-    return { note: left ? 'moved' : 'live', seen, trusted: true };
+    return { note: left ? 'moved' : 'live', seen, doubt: 0 };
   }
 
   return {
@@ -106,11 +112,12 @@ export function createMountSensor() {
       if (input.started === false) anchor = lean = undefined;
       follow(input);
       place(input);
-      const { note, seen, spare = 0, trusted = false } = look(input);
-      const full = mountZone(input.device, input.camera);
+      const { note, seen, doubt = null } = look(input);
+      const full = mountZone(input.device, input.camera), spare = doubt ?? 0;
+      checks = checkMount(seen, full, doubt, checks);
+      // The picture shows only the part that is sure.
       const zone = { ...full, up: full.up - spare, down: full.down - spare };
-      checks = checkMount(seen, zone, trusted, checks);
-      return { note, seen, zone, checks, level: mountLevel(checks) };
+      return { note, seen, zone, checks, level: mountLevel(checks), trusted: doubt !== null };
     },
   };
 }
@@ -129,8 +136,8 @@ export function createSample() {
     },
     read(): MountState {
       const zone = mountZone(), seen = { ...pose };
-      checks = checkMount(seen, zone, true, checks);
-      return { note: 'sample', seen, zone, checks, level: mountLevel(checks) };
+      checks = checkMount(seen, zone, 0, checks);
+      return { note: 'sample', seen, zone, checks, level: mountLevel(checks), trusted: true };
     },
   };
 }

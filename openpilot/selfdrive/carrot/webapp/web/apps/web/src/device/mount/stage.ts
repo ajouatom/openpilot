@@ -148,7 +148,7 @@ export function runMountStage({ stage, canvas, tags, source }: Parts): MountRun 
 
   const first = source.latest();
   const pose = { pitch: first.seen.pitch ?? first.zone.best, roll: first.seen.roll ?? 0, yaw: first.seen.yaw ?? 0 };
-  const window3 = { up: first.zone.up, down: first.zone.down, yaw: first.zone.yaw, best: first.zone.best, side: first.seen.yaw == null ? 0 : 1, sure: first.level === 'unknown' ? 0 : 1 };
+  const window3 = { up: first.zone.up, down: first.zone.down, yaw: first.zone.yaw, best: first.zone.best, side: first.seen.yaw == null ? 0 : 1, sure: first.trusted ? 1 : 0 };
   let tone = colors[first.level], ok = first.level === 'good' ? 1 : 0, fit = 0, last = 0, asked = 0;
   function wake() {
     if (asked || ending.signal.aborted) return;
@@ -184,7 +184,7 @@ export function runMountStage({ stage, canvas, tags, source }: Parts): MountRun 
     for (const axis of mountAxes) pose[axis] = ease(pose[axis], now.seen[axis] ?? (axis === 'pitch' ? now.zone.best : 0), 14, 0.01);
     for (const key of ['up', 'down', 'yaw', 'best'] as const) window3[key] = ease(window3[key], now.zone[key], 10, 0.01);
     window3.side = now.seen.yaw == null ? 0 : 1;
-    window3.sure = ease(window3.sure, now.level === 'unknown' ? 0 : 1, 12, 0.004);
+    window3.sure = ease(window3.sure, now.trusted ? 1 : 0, 12, 0.004);
     tone = tone.map((v, i) => ease(v, colors[now.level][i], 14, 0.004));
     ok = ease(ok, now.level === 'good' ? 1 : 0, 12, 0.004);
     fit = ease(fit, now.level === 'good' && now.checks.every((check) => check.close || check.level === 'unknown') ? 1 : 0, 14, 0.004);
