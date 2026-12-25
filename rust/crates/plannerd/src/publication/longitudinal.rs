@@ -104,7 +104,7 @@ pub fn longitudinal(
     plan.set_cruise_target(float32(owner.cruise_kph)?);
     plan.set_cruise_coasting_target(float32(owner.coasting_target)?);
     plan.set_cruise_coasting_percent(
-        u8::try_from(owner.coasting_room)
+        u8::try_from(owner.coasting_percent)
             .map_err(|_| Error::Contract("coasting percentage publication"))?,
     );
     plan.set_t_follow(float32(owner.mpc.following_time)?);

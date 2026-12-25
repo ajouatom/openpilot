@@ -1,8 +1,9 @@
 # Cruise coasting margin
 
 `CruiseCoastingPercent` defaults to 0, ranges from 0 to 10%, and uses one-percent
-steps. Zero preserves the existing longitudinal output. The setting does not
-raise cruise/MPC speed targets, change SCC modes, or add propulsion commands.
+steps. Zero preserves the existing longitudinal output. With a margin the MPC gets
+a higher cruise speed while the car rolls downhill, and no more acceleration than
+the car has with neither motor nor brakes. SCC modes do not change.
 
 ## Why a zero request is not coasting
 
@@ -14,45 +15,39 @@ port at grades below -4.5 %). It rolls freely, with the motor at zero torque, at
     -9.81 sin(pitch) - (0.147 + 0.000205 v^2)   m/s2
 
 (3,811 OBD samples of motor torque against aEgo and the road pitch, 0.08 rms).
-Until 2026-12-25 the relief only raised a negative command to 0 above the set
+Until 2026-12-25 `longcontrol` only raised a negative command to 0 above the set
 speed. Cruise holds this car 0.3 to 1.2 % below the set speed, so the car never
 got there downhill, and a 0 command would not have let it gain speed.
 
 ## Control policy
 
-`plannerd` publishes `cruiseCoastingTarget` (physical m/s) while only the set
-speed asks for less speed: the car may roll back to it. Zero leaves the planner's
-command alone. `cruiseCoastingPercent` is how much over it the car may gain now,
-0 to the setting, in whole percent.
+It is all in `plannerd` (`coasting.rs`). Only the cruise speed and the acceleration
+limit of the MPC change, so cars ahead, stops and curves keep their full braking.
+`longcontrol` no longer eases commands. `cruiseCoastingTarget` logs the cruise speed
+that the MPC gets while the car rolls, else 0.
 
-Both need openpilot longitudinal control, ACC rather than blended mode, a solved
-plan, valid current inputs, no pedal, no stop, no FCW, no force-deceleration, no
-soft hold, no CarrotCruise, and a set speed above 10 km/h. The plan source must be
-cruise and no cut-in candidate, economy target or navigation speed may be in
-force. After a lower set speed the car first brakes to it as before.
+Rolling needs openpilot longitudinal control, ACC rather than blended mode, a solved
+plan, valid current inputs, no pedal, no stop, no FCW, no force-deceleration, no soft
+hold, no CarrotCruise, a set speed above 10 km/h, and no lower speed in force
+(navigation, economy control, a signal). After a lower set speed the car first
+brakes to it as before.
 
-To roll back, the set gap to both leads must still be there after 6 s at the
-present speed. To gain speed it must still be there after 12 s at the ceiling, and
-no curve, turn guidance or lane change may be in the way. The permission must
-hold for one second; a lead that shows for less than a second does not start that
-second again.
+The car gains speed when the slope speeds it up by itself: the MPC gets the ceiling
+as its cruise speed and the free roll as its acceleration limit, 0.4 m/s2 at most.
+The set gap to both leads must still be there after 12 s at the ceiling. A cut-in, a
+curve that leaves less than 0.4 m/s2, turn guidance and a lane change allow no gain.
+This must hold for one second; a lead that shows for less than a second does not
+start that second again.
 
 The ceiling is the set speed plus the setting. A camera, section, bump, curve or
-school-zone cap lowers it to 1 km/h under the cap, and a falling cap counts as it
-will be in 3 s. A set speed within the posted limit stays within it. Above a cap
-the planner brakes as before.
+school-zone cap lowers it to 1 km/h under the cap. Ahead of a cap that comes down
+the car is back at the set speed 4 s before the cap is. A set speed within the posted
+limit stays within it.
 
-`longcontrol` rechecks plan age (at most 0.2 s), source, pedals, set speed,
-stopping, FCW, the cut-in candidate and a lead that the plan has not seen. It then
-raises the command to the free roll, never above it and at most 0.4 m/s2, and to
-0.15 (ceiling - speed) near the ceiling. Without room above the set speed the car
-returns with the free roll or -0.15 m/s2, whichever is lower. Braking below the set
-speed is not for the set speed and stays. Without a road pitch from the last 0.2 s,
-and on brands other than Hyundai, the free roll counts as 0: the speed is held, as
-before.
-
-Added relief increases at no more than 0.5 m/s^3. A veto discards it at once.
-During relief the PID integral is frozen at its previous value.
+When it may not gain any more, the cruise speed for the MPC goes back from the
+present speed to the set speed as the car rolls, or at 0.15 m/s2 downhill, 0.25 for a
+cap that comes down. The road pitch is `carControl.orientationNED`; without it the car
+does not gain speed.
 
 The approach was informed by the historical
 [Twilsonco GM output-stage coasting implementation](https://github.com/prodigz/openpilot-twilsonco-archive/blob/f1660891c8e364b11f9518f1a907b33f4c615885/selfdrive/car/gm/carcontroller.py#L238-L258).
@@ -65,13 +60,16 @@ A closed loop of the production planner (long MPC) and `longcontrol` with a car
 model fitted to the logs replays 132 recorded drives (34.3 h of cruise). With the
 code as it was it gives the recorded plan back within 0.003 m/s2 (median; 90 %
 within 0.04) on the drives since 12-10. With 10 % the car gets more than 1 km/h faster
-than with that code 2.4 times an hour (median 2.7 km/h, 13 s). Of 135 downhill
+than with that code 2.6 times an hour (median 2.7 km/h, 14 s). Of 135 downhill
 stretches that it held at the set speed with regeneration, 59 now get at least half
-of the possible roll. Seven
-releases (0.2 an hour) ended worse than before: five with a harder command later,
-the hardest -1.1 instead of -0.1 m/s2 at a speed-bump cap, and two 4 to 5 m closer
-to a car that had just come in. One was over a navigation cap for longer, none
-newly over the posted limit. Not driven yet.
+of the possible roll. Eight releases (0.23 an hour) ended worse than before: a
+harder command later (seven, by 0.2 to 0.4 m/s2) or 6 to 14 m closer to a car that
+came in later (four). None was further over a navigation cap or newly over the posted
+limit. With the road pitch 0.01 rad too far downhill it is 0.41 an hour.
+
+A first version raised the command in `longcontrol` instead. On stretches that the
+driver drove by hand it gave brake pulses of up to -1.4 m/s2 whenever a far lead
+flickered, 3.7 harmful releases an hour against 1.4 now. Not driven yet.
 
 ## Validation and scope
 

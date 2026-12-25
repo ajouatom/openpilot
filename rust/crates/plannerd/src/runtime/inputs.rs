@@ -80,6 +80,7 @@ impl Decoded {
         let angular = pose.get_angular_velocity_device()?;
         let car = views.car()?;
         let tesla = tesla_car(car)?;
+        let orientation = views.control()?.get_orientation_n_e_d()?;
         Ok(longitudinal_planner::Input {
             carrot: carrot::Input {
                 car: &self.car,
@@ -120,6 +121,8 @@ impl Decoded {
                     "radarState",
                     "modelV2",
                 ])?,
+            pitch: (orientation.len() == 3 && views.0.all_checks(&["carControl"])?)
+                .then(|| f64::from(orientation.get(1))),
             navigation_seen: views.0.topic("carrotMan")?.seen,
             noo: noo_car(views, &tesla)?,
             tesla,

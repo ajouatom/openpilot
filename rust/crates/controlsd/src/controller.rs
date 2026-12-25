@@ -256,9 +256,6 @@ impl Controls {
         params: &mut impl Parameters,
     ) -> Result<Command, Error> {
         self.update_pose(input);
-        if let (Some(_), Some(pose)) = (&input.pose, &self.pose) {
-            self.longitudinal.pitch = [pose.orientation[1], 0.];
-        }
         let cs = &input.car;
         let startup = input.startup_inputs();
         let lane = startup.lane;

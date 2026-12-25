@@ -110,11 +110,7 @@ pub struct LongPlan {
     pub speeds: Vec<f64>,
     pub has_lead: bool,
     pub x_state: i32,
-    pub coast_target: f64,
-    pub coast_percent: u8,
-    pub cruise_source: bool,
     pub fcw: bool,
-    pub cruise_target: f64,
     /// `trafficState` (0 off, 1 red, 2 green) and `desiredDistance` (m).
     pub traffic_state: i32,
     pub desired_distance: f64,

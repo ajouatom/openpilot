@@ -363,16 +363,16 @@ For set speed 100, ego 96, and a value of 2, the temporary target is 102 km/h. R
 Lets the car roll downhill instead of braking all the way to hold the set speed. The default is **0%**, the range is **0–10%**, and the step is **1%**. **0% retains existing control.**
 
 - On a downhill with nothing ahead, the command is the acceleration the car has with neither motor nor brakes. The car may gain up to the margin over the set speed. With 100km/h set and a 10% margin it gains more slowly toward 110km/h and does not go above it.
-- On the level or uphill it adds no speed. The car returns to the set speed by rolling (or at 0.15m/s²) instead of braking hard.
+- On the level or uphill it adds no speed. The car returns to the set speed by rolling (or at 0.15m/s²) instead of braking hard. Braking for cars ahead, stops, and curves is never reduced.
 - After you lower the set speed, the car brakes as before until it gets there.
 - It also rolls behind a car ahead that is far enough: the set gap must still be there after 12 more seconds at the higher speed. Cut-in candidates, stopping, sharp curves, ATC, lane changes, and Experimental Mode allow no extra speed.
-- Camera, section, speed-bump, curve and other caps allow it only up to 1km/h under the cap. A cap that is coming down counts as it will be in 3 seconds. A set speed within the posted limit stays within the posted limit.
+- Camera, section, speed-bump, curve and other caps allow it only up to 1km/h under the cap. Ahead of a cap that is coming down, the car is back at the set speed 4 seconds before the cap is. A set speed within the posted limit stays within the posted limit.
 - Applies only to ordinary cruise with openpilot longitudinal control and a set speed above 10km/h, once the conditions have held for one second. A car ahead that shows for less than a second does not start the wait again.
 - Does not apply while `CruiseEcoControl` raises the target or the existing CarrotCruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
 
 Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read approximately once per second while running. Increase the margin to let the car gain more speed downhill, or select 0% to restore existing control.
 
-The rolling acceleration comes from the road slope and values measured on an IONIQ 5 PE. On cars that are not Hyundai or Kia the speed is only held, never raised. Driving validation has not yet been completed.
+The rolling acceleration comes from the road slope and the drag measured on an IONIQ 5 PE. Other cars may differ a little. Driving validation has not yet been completed.
 
 ### Carrot Cruise Mode (CarrotCruiseMode)
 
