@@ -94,14 +94,7 @@ fn draw_compact(ui: &Ui<'_>, top: &CompactTop, p: &mut Painter<'_>) {
     draw_dot(ui, &place.badge, dot, p);
 }
 
-fn draw_lines(
-    ui: &Ui<'_>,
-    badge: &Badge,
-    lines: FittedLines<'_>,
-    x: f32,
-    look: Look,
-    p: &mut Painter<'_>,
-) {
+fn draw_lines(ui: &Ui<'_>, badge: &Badge, lines: FittedLines<'_>, x: f32, look: Look, p: &mut Painter<'_>) {
     let t = compute_badge::get(ui.device);
     for (line, y) in lines.iter().zip([t.y, t.y + t.line_height]) {
         if badge.state == ComputeState::Error {

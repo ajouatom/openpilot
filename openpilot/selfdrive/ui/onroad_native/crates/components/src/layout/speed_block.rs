@@ -195,8 +195,12 @@ impl SpeedBlock {
     pub(crate) fn reserved(&self, ui: &Ui<'_>) -> Rect {
         let digit = |size: f32| ui.digit_width(size, weight::VALUE);
         let (set, gap) = (side_digits(ui) * digit(tokens::set_speed::C3.size), gap_bar::C3);
-        let width =
-            3.0 * digit(tokens::speed::C3.size) + speed_block::c3::SIDE + set + gap.offset + gap.width + gap.grow;
+        let width = 3.0 * digit(tokens::speed::C3.size)
+            + speed_block::c3::SIDE
+            + set
+            + gap.offset
+            + gap.width
+            + gap.grow;
         let height = self.speed.size * speed_block::C3.cap;
         Rect::new(self.speed.x, self.speed.y - height, width, height)
     }
