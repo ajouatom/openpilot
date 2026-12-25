@@ -8,8 +8,8 @@
 //! lever or signal; 200 doubtful moments of the last month were looked at in the video). Learned
 //! on one half of the year, with its threshold from there, and tested on the other, both ways
 //! (98 h, 617 changes with those that openpilot finished on our lamp): the lamp is on before
-//! the middle of the car is over the line 458 times, with 25 false ones. The rule on the car
-//! (ec49ccf72) has 318 and 147, `lane_crossing` 274 and 67; their lamps wait 0.4 s (`kick.rs`).
+//! the middle of the car is over the line 458 times, with 25 false ones. The rule of every
+//! other car, `lane_crossing`, has 318 and 147 on them; its lamp waits 0.4 s (`kick.rs`).
 //!
 //! Only for that car: the driver's torque and the angle that controls asks for count.
 use openpilot_cereal::{

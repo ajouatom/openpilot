@@ -16,7 +16,7 @@
 //!   modes 2/3/4 run a fixed 3/5/7 flashes;
 //! - a Bluetooth remote blinker press: one stock one-touch in any gear.
 use super::blink_hold::BlinkHold;
-use super::lane_crossing::{LaneCrossing, Model, Motion};
+use super::lane_crossing::{LaneCrossing, Model};
 use openpilot_control_policy::over_line::{GONE, LAMP, REACH};
 
 /// One control frame (100 Hz).
@@ -93,7 +93,6 @@ pub struct Input<'a> {
     pub torque: f64,
     /// The car's steeringPressed threshold.
     pub torque_min: f64,
-    pub motion: Motion,
     /// `None`: no fresh modelV2, which is not a transition.
     pub model: Option<ModelView<'a>>,
     /// A remote blinker press on this frame: 3 left, 4 right.
@@ -109,7 +108,6 @@ pub trait Crossing {
         allowed: bool,
         torque: Option<f64>,
         torque_min: f64,
-        motion: Motion,
     ) -> u8;
 }
 
@@ -121,9 +119,8 @@ impl Crossing for LaneCrossing {
         allowed: bool,
         torque: Option<f64>,
         torque_min: f64,
-        motion: Motion,
     ) -> u8 {
-        LaneCrossing::update(self, model, t, allowed, torque, torque_min, motion)
+        LaneCrossing::update(self, model, t, allowed, torque, torque_min)
     }
 }
 
@@ -193,8 +190,8 @@ pub struct KickPulse<C = LaneCrossing> {
     pub side: u8,
     pub start: u32,
     pub end: u32,
-    /// What it was started with, without any hold.
-    length: u32,
+    /// The running pulse is the driver's crossing on the car with the score.
+    own: bool,
     /// The running pulse came from the model trigger.
     pub model_pulse: bool,
     model_hold: BlinkHold,
@@ -212,7 +209,7 @@ impl<C: Crossing + Default> Default for KickPulse<C> {
             side: 0,
             start: 0,
             end: 0,
-            length: 0,
+            own: false,
             model_pulse: false,
             model_hold: BlinkHold::default(),
             remote_pulse: false,
@@ -249,7 +246,6 @@ impl<C: Crossing> KickPulse<C> {
                 allowed,
                 Some(input.torque),
                 input.torque_min,
-                input.motion,
             ),
         };
         for (line, colour) in input.lane_colors.iter().enumerate() {
@@ -313,15 +309,14 @@ impl<C: Crossing> KickPulse<C> {
             self.side = side;
             self.start = frame;
             self.end = frame + length;
-            self.length = length;
             self.model_pulse = model;
             self.model_hold = BlinkHold::default();
             self.remote_pulse = input.remote != 0;
-            let own = input.score.is_some() && !model && input.remote == 0;
+            self.own = input.score.is_some() && !model && input.remote == 0;
             self.crossing_hold = input
                 .model
                 .as_ref()
-                .filter(|_| own)
+                .filter(|_| self.own)
                 .map(|view| CrossingHold::new(view.lines.frame_id));
         } else {
             self.hold_crossing(input, changing);
@@ -369,8 +364,13 @@ impl<C: Crossing> KickPulse<C> {
     /// The APRK handshake ate the start of the pulse: run its full length
     /// again from `frame`.
     pub fn restart(&mut self, frame: u32) {
+        let length = if self.own {
+            PULSE_FRAMES // never the time its hold had added
+        } else {
+            self.end.saturating_sub(self.start)
+        };
         self.start = frame;
-        self.end = frame + self.length;
+        self.end = frame + length;
     }
 }
 
@@ -392,7 +392,6 @@ mod tests {
             allowed: bool,
             _: Option<f64>,
             _: f64,
-            _: Motion,
         ) -> u8 {
             if allowed {
                 std::mem::take(&mut self.side)
@@ -508,7 +507,6 @@ mod tests {
                             lines: &[],
                             probs: &[],
                             edges: &[],
-                            heading: None,
                         },
                         phase: m.phase,
                         bit: m.bit,
@@ -531,10 +529,6 @@ mod tests {
                         lane_colors: car.colours,
                         torque: 0.,
                         torque_min: 250.,
-                        motion: Motion {
-                            v_ego: 20.,
-                            angle: 0.,
-                        },
                         model,
                         remote: std::mem::take(&mut remote),
                     });
@@ -1124,12 +1118,19 @@ mod tests {
         bench.run(40, CAR, 3, 0);
         bench.pulse.restart(bench.frame);
         assert_eq!(lit(&bench.run(200, CAR, 0, 0)) as u32, PULSE_FRAMES);
-        // never the time a hold had added
+        // with what the hold of a model change had added, as before
+        let mut bench = Bench::default();
+        bench.run(150, with(LEFT), 0, 0);
+        let length = bench.pulse.end - bench.pulse.start;
+        assert_eq!(length, 149 + MODEL_HOLD_GAP_FRAMES);
+        bench.pulse.restart(bench.frame);
+        assert_eq!(lit(&bench.run(400, CAR, 0, 0)) as u32, length);
+        // never the time the driver's own crossing had added
         let on_line = own(Some([-0.4, 2.8]));
         let mut bench = Bench::default();
         bench.run(500, on_line, 3, 0);
         bench.pulse.crossing_hold = None;
         bench.pulse.restart(bench.frame);
-        assert_eq!(lit(&bench.run(200, CAR, 0, 0)) as u32, PULSE_FRAMES);
+        assert_eq!(lit(&bench.run(200, OWN, 0, 0)) as u32, PULSE_FRAMES);
     }
 }

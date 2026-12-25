@@ -303,10 +303,6 @@ impl CgwKick {
             ],
             torque: f64::from(cs.get_steering_torque()),
             torque_min: TORQUE_MIN,
-            motion: super::lane_crossing::Motion {
-                v_ego: f64::from(cs.get_v_ego()),
-                angle: f64::from(cs.get_steering_angle_deg()),
-            },
             model: lines.as_ref().map(ModelLines::view),
             remote,
         });
