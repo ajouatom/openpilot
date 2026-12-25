@@ -12,16 +12,20 @@
 //! the driver as long as the push lasts, stays for 3 s after that, while a car is beside on
 //! the other side for up to 8 s, and then lets the car go back. The driver taking it back, a
 //! car beside on the side of the line, a turn signal, a lane change or a bend ends it at
-//! once. On a yellow line, or one whose colour the camera does not know, it lasts only as
-//! long as the push: with the hands off the car must come back from oncoming traffic.
+//! once. On a yellow or a blue line, or one whose colour is not known, it lasts only as long as
+//! the push: with the hands off the car must come back from oncoming traffic and from a bus
+//! lane. A line keeps its colour from wherever it was seen, also below 30 km/h and in a bend,
+//! but not when the lines are lost for a second: over a junction a white one can become the
+//! centre line.
 //!
 //! A line that the car has just come over is another matter. The driver then pushes toward it
 //! to straighten the car in the new lane, so for 4 s a push onto it counts for nothing.
 //!
-//! Replayed in a closed loop from original video (11 rides, hands off in the middle of them):
-//! after 3 s the car was 0.17 m from the driver's place, without this 0.62 m, and after 8 s
-//! back in the middle. In 100 h of logs it held 160 times outside lane changes, 10 minutes in
-//! all, 10 of them on the line just come over; without the 4 s 207 times, 49 of them so.
+//! Replayed in a closed loop from original video, with the hands off from half a second after
+//! it began to hold: on white lines (10 rides) the car was 0.23 m from the driver's place after
+//! 3 s, without this 0.70 m; on yellow ones (3) it went back as without this. In 100 h of logs
+//! it held 140 times outside lane changes, 10 minutes in all, 11 of them on the line just come
+//! over; without the 4 s 179 times, 42 of them so.
 //!
 //! Model y and curvature are positive to the right, torque to the left.
 
@@ -46,7 +50,8 @@ const OVER: f64 = 0.8;
 const OVER_S: f64 = 4.;
 /// Nearer than this the car's camera already gives the colour of the next line.
 const CLEAR: f64 = 1.05;
-/// A line is yellow for this long after it was last seen so, not counted on the line.
+/// A line is yellow, or the blue one of a bus lane, for this long after it was last seen so, not
+/// counted on the line.
 const YELLOW_S: f64 = 1.;
 /// Never held nearer to the line than this, the tyre a hand's breadth or two over it.
 const REST: f64 = 0.55;
@@ -100,6 +105,8 @@ pub struct DriverLine {
     hold: Option<Hold>,
     /// Seconds for which the left and the right line still count as yellow.
     yellow: [f64; 2],
+    /// Seconds for which the lines may be unsure and still be the same ones.
+    sight: f64,
     /// Lateral acceleration added (m/s², + right).
     accel: f64,
 }
@@ -120,7 +127,11 @@ impl DriverLine {
                 (self.over[side] - DT).max(0.)
             };
         }
-        let near = lines.filter(|near| sure(s, near[0] + near[1]));
+        let sure = lines.filter(|near| sure(s, near[0] + near[1]));
+        self.see(s, sure);
+        let near = sure.filter(|_| {
+            s.speed.is_finite() && s.speed >= MIN_SPEED && s.model_curvature.abs() <= CURVATURE_MAX
+        });
         self.follow(s, near);
         let wanted = match (&self.hold, near) {
             (Some(hold), Some(_)) => {
@@ -137,26 +148,40 @@ impl DriverLine {
         self.accel / s.speed.max(MIN_SPEED).powi(2)
     }
 
+    /// The colours, also where no place is kept: a centre line passed at 25 km/h is yellow at 35.
+    fn see(&mut self, s: &Sample<'_>, lines: Option<[f64; 2]>) {
+        // Out of sight for so long, or not seen yet, it may be any line.
+        if self.sight <= 0. {
+            self.yellow = self.yellow.map(|left| left.max(DT));
+        }
+        self.sight = if lines.is_some() {
+            LOST_S
+        } else {
+            self.sight - DT
+        };
+        for side in (0..2).filter(|&side| lines.is_some_and(|near| near[side] >= CLEAR)) {
+            let left = &mut self.yellow[side];
+            *left = match s.colour[side].div_euclid(10) {
+                1 => (*left - DT).max(0.),
+                2 | 3 => YELLOW_S,
+                // Not known, and as good as yellow until it is.
+                _ => left.max(DT),
+            };
+        }
+    }
+
     /// Where the driver wants to be, if he does.
     fn follow(&mut self, s: &Sample<'_>, near: Option<[f64; 2]>) {
         let push = [s.torque, -s.torque];
         if !s.allowed || !s.torque.is_finite() {
             self.hold = None;
         }
-        for side in (0..2).filter(|&side| near.is_some_and(|near| near[side] >= CLEAR)) {
-            let left = &mut self.yellow[side];
-            *left = match s.colour[side].div_euclid(10) {
-                1 | 3 => (*left - DT).max(0.),
-                2 => YELLOW_S,
-                // Not known, and as good as yellow until it is.
-                _ => left.max(DT),
-            };
-        }
         let Some(hold) = &mut self.hold else {
             for side in 0..2 {
                 let on = s.allowed
                     && push[side] > PUSH
                     && self.over[side] <= 0.
+                    && !s.beside[side]
                     && near.is_some_and(|near| near[side] < ON_LINE);
                 self.pushed[side] = if on { self.pushed[side] + DT } else { 0. };
                 if self.pushed[side] >= PUSH_S - 1e-9 {
@@ -182,9 +207,11 @@ impl DriverLine {
                 let inward = hold.place - car;
                 back |= if hold.side == 0 { -inward } else { inward } > BACK_M;
                 if pushing {
-                    let most = (left + right) / 2. - REST;
-                    hold.place = car.clamp(-most, most);
+                    hold.place = car;
                 }
+                // Also with the hands off: the lane may get narrower.
+                let most = (left + right) / 2. - REST;
+                hold.place = hold.place.clamp(-most, most);
             }
             None => hold.lost += DT,
         }
@@ -197,7 +224,8 @@ impl DriverLine {
         if hold.quiet > keep
             || hold.back >= BACK_S - 1e-9
             || hold.lost > LOST_S
-            || (!pushing && (s.beside[hold.side] || self.yellow[hold.side] > 0.))
+            || s.beside[hold.side]
+            || (!pushing && self.yellow[hold.side] > 0.)
         {
             self.hold = None;
         }
@@ -216,12 +244,7 @@ fn lines(s: &Sample<'_>) -> Option<[f64; 2]> {
 /// Whether they can be trusted, `width` apart.
 fn sure(s: &Sample<'_>, width: f64) -> bool {
     let sure = |p: f64| (LINE_PROB_MIN..=1.).contains(&p);
-    s.speed.is_finite()
-        && s.speed >= MIN_SPEED
-        && s.model_curvature.abs() <= CURVATURE_MAX
-        && sure(s.left_prob)
-        && sure(s.right_prob)
-        && WIDTH.contains(&width)
+    sure(s.left_prob) && sure(s.right_prob) && WIDTH.contains(&width)
 }
 
 /// The lateral acceleration that takes the path to `place` from the lane middle ahead.
@@ -262,6 +285,10 @@ mod tests {
         allowed: bool,
         prob: f64,
         bend: f64,
+        /// Of the lane, m.
+        width: f64,
+        /// km/h, for all that is asked at once; the car itself moves as at 20 m/s.
+        kph: f64,
         mirror: bool,
         /// The driver holds the car here against everything.
         hands: Option<f64>,
@@ -279,6 +306,8 @@ mod tests {
                 allowed: true,
                 prob: 0.9,
                 bend: 0.,
+                width: 3.4,
+                kph: 72.,
                 mirror,
                 hands: None,
             }
@@ -288,8 +317,13 @@ mod tests {
         fn step(&mut self) -> f64 {
             let sign = if self.mirror { -1. } else { 1. };
             let y = self.y * sign;
-            let left = XS.map(|_| -1.7 - y);
-            let right = XS.map(|_| 1.7 - y);
+            // The driver's line moves in when the lane gets narrower.
+            let (left, right) = if self.mirror {
+                (1.7 - self.width, 1.7)
+            } else {
+                (-1.7, self.width - 1.7)
+            };
+            let (left, right) = (XS.map(|_| left - y), XS.map(|_| right - y));
             // Where the model by itself would be, seen from the car.
             let rate = self.speed * sign + BACK * y;
             let path = XS.map(|x| (y + rate * x / 20.) * (-BACK * x / 20.).exp() - y);
@@ -303,7 +337,7 @@ mod tests {
                 torque: -sign * self.torque,
                 beside,
                 colour,
-                speed: 20.,
+                speed: self.kph / 3.6,
                 model_curvature: self.bend * sign,
                 lane_x: &XS,
                 left_y: &left,
@@ -328,9 +362,10 @@ mod tests {
             (0..steps).map(|_| self.step()).last().unwrap_or(0.)
         }
 
-        /// Pushed onto the line, 0.8 m off it, for a second.
+        /// From the middle pushed onto the line, 0.8 m off it, for a second.
         fn riding(mirror: bool) -> Self {
             let mut road = Self::new(mirror);
+            road.run(0.1);
             (road.hands, road.torque) = (Some(0.9), 320.);
             road.run(0.4);
             assert!(road.hold.hold.is_none());
@@ -369,6 +404,16 @@ mod tests {
         road.beside = [false, true];
         road.run(0.01);
         assert!(road.hold.hold.is_none());
+        // Nor while the driver pushes toward it: not kept and not begun.
+        let mut road = Road::riding(false);
+        (road.hands, road.torque, road.beside) = (Some(0.9), 320., [false, true]);
+        for _ in 0..200 {
+            road.step();
+            assert!(road.hold.hold.is_none());
+        }
+        road.beside = [false; 2];
+        road.run(0.6);
+        assert!(road.hold.hold.is_some());
     }
 
     #[test]
@@ -404,7 +449,7 @@ mod tests {
 
     #[test]
     fn on_a_yellow_line_it_lasts_as_long_as_the_push() {
-        for (mirror, unsafe_line) in [(false, 20), (true, 20), (false, 0), (true, -1)] {
+        for (mirror, unsafe_line) in [(false, 20), (true, 20), (false, 0), (true, -1), (true, 31)] {
             let mut road = Road::new(mirror);
             road.colour = [10, unsafe_line];
             (road.hands, road.torque) = (Some(0.9), 320.);
@@ -421,6 +466,54 @@ mod tests {
             road.colour = [10, 20];
             road.run(1.);
             assert!(road.hold.hold.is_some());
+        }
+    }
+
+    #[test]
+    fn a_line_is_yellow_wherever_it_was_seen_so_and_unknown_after_a_gap() {
+        type Before<'a> = (&'a str, &'a dyn Fn(&mut Road));
+        let ways: [Before<'_>; 4] = [
+            ("yellow at 25 km/h", &|r| {
+                (r.colour, r.kph) = ([10, 21], 25.)
+            }),
+            ("yellow in a bend", &|r| {
+                (r.colour, r.bend) = ([10, 21], 1. / 150.);
+            }),
+            // The camera gives the next line by the time the lines are back.
+            ("over a junction", &|r| (r.prob, r.hands) = (0.1, Some(0.9))),
+            ("not seen yet", &|r| {
+                *r = Road::new(r.mirror);
+                (r.y, r.hands) = (0.9, Some(0.9));
+            }),
+        ];
+        for (way, before) in ways {
+            for mirror in [false, true] {
+                let mut road = Road::new(mirror);
+                road.run(1.);
+                before(&mut road);
+                road.run(1.1);
+                (road.colour, road.kph, road.bend, road.prob) = ([10; 2], 35., 0., 0.9);
+                (road.hands, road.torque) = (Some(0.9), 320.);
+                road.run(1.);
+                assert!(road.hold.hold.is_some(), "{way}");
+                road.torque = 0.;
+                road.run(0.01);
+                assert!(road.hold.hold.is_none(), "{way}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrower_lane_takes_the_place_along() {
+        for mirror in [false, true] {
+            let mut road = Road::riding(mirror);
+            // 3.4 to 2.6 m in 2 s, with the hands off.
+            for _ in 0..200 {
+                road.width -= 0.004;
+                road.step();
+            }
+            let place = road.hold.hold.as_ref().unwrap().place;
+            assert!(place.abs() < 1.3 - REST + 1e-9, "{place}");
         }
     }
 
@@ -442,6 +535,7 @@ mod tests {
     #[test]
     fn it_never_pushes_further_out_or_harder_than_it_may() {
         let mut road = Road::new(false);
+        road.run(0.1);
         // Deep over the line by hand: held no nearer than REST.
         (road.hands, road.torque) = (Some(1.5), 320.);
         road.run(1.);
