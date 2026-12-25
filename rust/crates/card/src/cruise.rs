@@ -78,9 +78,6 @@ impl CruiseCarrot {
     pub fn set_speedcam_gas_tok_consumed(&mut self, consumed: bool) {
         self.s.speedcam_gas_tok_consumed = consumed;
     }
-    pub fn snapshot(&self) -> impl serde::Serialize + '_ {
-        &self.s
-    }
     pub fn take_param_writes(&mut self) -> Vec<(String, Vec<u8>)> {
         std::mem::take(&mut self.writes)
     }

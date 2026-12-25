@@ -1,7 +1,6 @@
 //! Pinned Toyota PCM set-speed observation; never generates button commands.
 use openpilot_cereal::car_capnp::car_state;
-use serde::Serialize;
-#[derive(Serialize)]
+
 pub struct ToyotaPcmSetSpeedSync {
     pub max_speed_kph: f64,
     _observed_speed_kph: Option<f64>,

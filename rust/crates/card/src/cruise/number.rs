@@ -1,4 +1,3 @@
-use serde::{Serialize, Serializer};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug)]
@@ -56,10 +55,5 @@ impl fmt::Display for Number {
         } else {
             write!(f, "{:?}", self.value)
         }
-    }
-}
-impl Serialize for Number {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_f64(self.value)
     }
 }
