@@ -351,7 +351,7 @@ V4.2.12의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 �
 | 차량 보조 | `MaxAngleFrames`, `SpeedFromPCM` | 최대 조향각 관련 프레임과 순정 SCC 속도 제어 방식 |
 | 기기 하드웨어 | `CommaPedalEnabled`, `HardwareC3xLite` | ACC 미장착 차량의 Comma Pedal 허용 설정, C3X Lite 하드웨어 구성 |
 
-`CanfdBvmView`(계기판 사각지대 카메라)는 CAN-FD 차량에서 0x400(SVM_STATUS)을 순정과 같은 5Hz로 보내 계기판에 후측방 카메라를 띄웁니다. `0` 끔(기본, 재부팅하면 `0`으로 돌아감), `1` 왼쪽, `2` 오른쪽, `3` 순정 표시값 7, `4` 좌우 번갈아(`CanfdBvmAltTime`, 0.1초 단위, 기본 1.0초, 최소 0.2초), `11~16`은 순정 값 1~6을 그대로 보냅니다(1~3 왼쪽, 4~6 오른쪽). `CanfdBvmReverse`는 후진(R)에서 `1` 왼쪽, `2` 오른쪽을 우선 표시합니다. 판다는 값 1~7만 통과시키고, ECAN이 bus 1인 HDA2 하네스에서는 보내지 않습니다. 순정 SVM이 같은 ID를 보내는 차량이 있으므로 이상 표시나 경고가 생기면 `0`으로 되돌리세요. 판다 안전 코드가 바뀌어 업데이트 후 판다 펌웨어가 갱신됩니다. 세 설정은 이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴의 [CAN-FD] 사각지대 카메라에 있습니다.
+`CanfdBvmView`(계기판 사각지대 카메라)는 CAN-FD 차량에서 0x400(SVM_STATUS)을 순정과 같은 5Hz로 보내 계기판에 후측방 카메라를 띄웁니다. 차가 보내는 0x400을 받은 바로 뒤에 보내 두 신호가 부딪히지 않게 하고, 차가 보내지 않으면 자체 5Hz로 보냅니다. `0` 끔(기본, 재부팅하면 `0`으로 돌아감), `1` 왼쪽, `2` 오른쪽, `3` 순정 표시값 7, `4` 좌우 번갈아(`CanfdBvmAltTime`, 0.1초 단위, 기본 1.0초, 최소 0.2초), `11~16`은 순정 값 1~6을 그대로 보냅니다(1~3 왼쪽, 4~6 오른쪽). `CanfdBvmReverse`는 후진(R)에서 `1` 왼쪽, `2` 오른쪽을 우선 표시합니다. 판다는 값 1~7만 통과시키고, ECAN이 bus 1인 HDA2 하네스에서는 보내지 않습니다. 순정 SVM이 같은 ID를 보내는 차량이 있으므로 이상 표시나 경고가 생기면 `0`으로 되돌리세요. 판다 안전 코드가 바뀌어 업데이트 후 판다 펌웨어가 갱신됩니다. 세 설정은 이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴의 [CAN-FD] 사각지대 카메라에 있습니다.
 
 > [!CAUTION]
 > `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, `SpeedFromPCM`은 잘못 설정하면 차량 인식, SCC, 레이더와 가감속 동작이 달라질 수 있습니다. 차종, 연식, HDA 구성, 하네스 연결 위치와 순정 ACC 사용 여부를 확인한 뒤 변경하세요.

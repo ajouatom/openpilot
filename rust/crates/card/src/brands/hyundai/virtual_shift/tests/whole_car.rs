@@ -71,6 +71,10 @@ struct Rig {
     limiter: SpeedLimiter,
     /// cruiseState.nonAdaptive was set in one of the cycles since `clear`.
     stranger: bool,
+    /// The car's own 0x400 comes in the next cycle.
+    stock_view: bool,
+    /// Every 0x400 of ours: the cycle and byte 4.
+    views: Vec<(u32, u8)>,
 }
 
 /// The car's own speed limiter with panda in front of it.
@@ -186,6 +190,8 @@ impl Rig {
             asked: 0,
             limiter: SpeedLimiter::default(),
             stranger: false,
+            stock_view: false,
+            views: Vec::new(),
         };
         rig.run(400);
         rig
@@ -289,6 +295,13 @@ impl Rig {
                 ));
             }
         }
+        if std::mem::take(&mut self.stock_view) {
+            frames.push(Frame {
+                address: 0x400,
+                data: vec![0; 8],
+                bus: 0,
+            });
+        }
         if self.cycle.is_multiple_of(5) {
             self.radar_state();
         }
@@ -385,6 +398,9 @@ impl Rig {
                 let signal = message.signals.iter().find(|s| s.name == name).unwrap();
                 signal.physical(&signal.raw(&frame.data).unwrap()).unwrap()
             };
+            if (frame.address, frame.bus) == (0x400, 0) {
+                self.views.push((self.cycle, frame.data[4]));
+            }
             if (frame.address, frame.bus) == (0x162, 0) {
                 self.shakes.push(read("CCNC_0x162", "VIBRATE") == 1.);
             }
@@ -1413,6 +1429,32 @@ fn revving_in_park_changes_nothing_of_what_the_car_gets() {
     let plain = sent("0");
     assert!(plain.len() > 50 && plain.iter().all(|scc| scc.mode != 1));
     assert_eq!(sent("1"), plain);
+}
+
+/// Our 0x400 and the car's at the same instant are bit errors for both.
+#[test]
+fn our_blind_spot_view_goes_out_right_behind_the_cars_own_frame() {
+    let mut reverse = Rig::standing("0", R);
+    reverse.put("CanfdBvmReverse", "1");
+    let mut remote = Rig::new("0");
+    remote.hyundai.remote_bvm = 2;
+    for (mut car, view) in [(reverse, 3), (remote, 6)] {
+        car.run(50);
+        // 190 to 210 ms apart, wherever our own count of 20 is.
+        let mut expected = Vec::new();
+        for cycles in [33, 20, 19, 19, 20, 21, 21, 20] {
+            car.run(cycles - 1);
+            car.stock_view = true;
+            car.cycle();
+            expected.push((car.cycle, view));
+        }
+        assert!(car.views.ends_with(&expected), "{:?}", car.views);
+        // The car's stays away: after a second our own 5 Hz.
+        car.views.clear();
+        car.run(150);
+        let last = expected.last().unwrap().0;
+        assert_eq!(car.views, [100, 120, 140].map(|cycle| (last + cycle, view)));
+    }
 }
 
 #[test]

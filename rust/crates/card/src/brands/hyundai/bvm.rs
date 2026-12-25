@@ -1,7 +1,7 @@
 //! Hyundai CAN-FD blind-spot view monitor (BVM) cluster camera display (`0x400`).
 //!
 //! Ported from `joongyu01/carrot-wip-dev` (`CarController.bvm_view_msg`):
-//! spoofs `SVM_STATUS_400` byte 4 at the stock 5 Hz rate (every 20 frames at 100 Hz).
+//! spoofs `SVM_STATUS_400` byte 4 at the stock 5 Hz rate, right behind the car's own frame.
 
 use openpilot_can::{Frame, Packet};
 
@@ -24,6 +24,13 @@ pub struct StockView {
     can_nanos: u64,
     /// Last batch with a stock frame whose view (byte 4, 3 bits) was on.
     stock_nanos: u64,
+    /// Last batch with any stock frame.
+    seen_nanos: u64,
+    /// `frame` of `view_frame`. It counts at 100 Hz, but for the next multiple of 20 it waits
+    /// for the stock frame: two of one id at the same instant are bit errors for both senders
+    /// (58 of our 14,007 in R, 12-10 to 12-24; the car's was lost each time, and three times
+    /// the bus went off). Right behind the stock frame there are 0.2 s to the next one.
+    pub clock: u32,
 }
 
 impl StockView {
@@ -31,18 +38,27 @@ impl StockView {
     /// radar track id (32/64 bytes) on some buses, and our own 0x400 comes
     /// back as TX (bus 128+).
     pub fn observe(&mut self, packets: &[Packet], ecan: u8) {
-        let mut seen = false;
+        let (mut seen, mut on) = (false, false);
         for packet in packets {
             self.can_nanos = packet.mono_time;
-            seen |= packet.frames.iter().any(|frame| {
-                frame.bus == ecan
-                    && frame.address == BVM_ADDR
-                    && frame.data.len() == 8
-                    && frame.data[4] & 0x07 != 0
-            });
+            for frame in &packet.frames {
+                if frame.bus == ecan && frame.address == BVM_ADDR && frame.data.len() == 8 {
+                    seen = true;
+                    on |= frame.data[4] & 0x07 != 0;
+                }
+            }
+        }
+        if on {
+            self.stock_nanos = self.can_nanos;
         }
         if seen {
-            self.stock_nanos = self.can_nanos;
+            self.seen_nanos = self.can_nanos;
+            self.clock = self.clock.next_multiple_of(20);
+        } else if self.clock % 20 != 19
+            // The car sends none: our own 5 Hz.
+            || self.can_nanos.saturating_sub(self.seen_nanos) >= STOCK_HOLD_NANOS
+        {
+            self.clock += 1;
         }
     }
 
@@ -72,7 +88,8 @@ pub const fn sanitize_view(raw: i32) -> i32 {
     }
 }
 
-/// Build the `0x400` BVM frame at 5 Hz when `CanfdBvmReverse` (in R) or `CanfdBvmView` is active.
+/// Build the `0x400` BVM frame when `CanfdBvmReverse` (in R) or `CanfdBvmView` is active, at
+/// every multiple of 20 of `frame`, the `clock` of `StockView`.
 pub fn view_frame(
     frame: u32,
     ecan_bus: u8,
@@ -233,7 +250,7 @@ mod tests {
         let mut wide = vec![0; 32];
         wide[4] = 4;
         stock.observe(&batch(3 * S, Some(wide), 0), 0); // a 32-byte frame on the same id is not BVM_VIEW
-        assert_eq!(stock.stock_nanos, 0);
+        assert_eq!((stock.stock_nanos, stock.seen_nanos), (0, 2 * S));
         stock.observe(&batch(4 * S, Some(view(4)), 0), 0); // logged right view, 12-09 route 17 seg13
         assert_eq!(stock.stock_nanos, 4 * S);
         stock.observe(&batch(5 * S, Some(view(0)), 0), 0);
@@ -242,6 +259,7 @@ mod tests {
         stock.observe(&batch(6 * S, Some(view(3)), 128), 0);
         stock.observe(&batch(7 * S, Some(view(3)), 1), 0);
         assert_eq!((stock.stock_nanos, stock.can_nanos), (4 * S, 7 * S));
+        assert_eq!(stock.seen_nanos, 5 * S);
     }
 
     #[test]
@@ -250,6 +268,7 @@ mod tests {
             StockView {
                 can_nanos,
                 stock_nanos,
+                ..StockView::default()
             }
             .active()
         };
@@ -275,6 +294,7 @@ mod tests {
         let on = StockView {
             can_nanos: 10 * S,
             stock_nanos: 10 * S,
+            ..StockView::default()
         };
         assert_eq!(kept(on), [(0x400, 1), (0x12a, 0)]);
         assert_eq!(kept(StockView::default()).len(), 3);
@@ -313,6 +333,36 @@ mod tests {
         assert!(!ours.iter().any(|&(t, _)| first <= t && t < last + 1.0));
         // R-left before and after
         assert!(ours.iter().any(|&(t, _)| t < 812.3) && ours.iter().any(|&(t, _)| t > 817.0));
+    }
+
+    /// The cycles (10 ms) in which the alternating view goes out, and the byte 4 of each. The
+    /// car's own frame comes in the cycles of `stock`.
+    fn sent(stock: &[u32], cycles: u32) -> (Vec<u32>, Vec<u8>) {
+        let mut car = StockView::default();
+        (0..cycles)
+            .filter_map(|cycle| {
+                let data = stock.contains(&cycle).then(|| view(0));
+                car.observe(&batch(9 * S + u64::from(cycle) * S / 100, data, 0), 0);
+                let ours = view_frame(car.clock, 0, 4, 2, 0, false)?;
+                Some((cycle, ours.data[4]))
+            })
+            .unzip()
+    }
+
+    #[test]
+    fn ours_goes_out_once_behind_each_stock_frame() {
+        // The car's 200 ms are 19 to 21 of our cycles. The sides still take turns.
+        let stock = [7, 27, 46, 65, 85, 106, 127];
+        let sides = vec![6, 3, 6, 3, 6, 3, 6];
+        assert_eq!(sent(&stock, 140), (stock.to_vec(), sides));
+    }
+
+    #[test]
+    fn without_the_stock_frame_ours_has_its_own_5hz() {
+        assert_eq!(sent(&[], 100).0, [19, 39, 59, 79, 99]);
+        // The car's stops after cycle 27, for longer than a second, and is back in 175.
+        let (cycles, _) = sent(&[7, 27, 175, 195], 200);
+        assert_eq!(cycles, [7, 27, 127, 147, 167, 175, 195]);
     }
 
     #[test]
