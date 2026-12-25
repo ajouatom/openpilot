@@ -118,8 +118,6 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
         point.v_rel
     };
     let relative_speed = maximum(point.v_rel - 3., minimum(point.v_rel + 3., relative_speed));
-    let future_distance = point.d_rel + relative_speed * horizon_s;
-    let future_path = projection.d_path + long.rate * horizon_s;
     let clearance = maximum(0., projection.d_path.abs() - PATH_OVERLAP_HALF_WIDTH_M);
     let overlap_time = if clearance <= 0. {
         Some(0.)
@@ -750,77 +748,25 @@ pub fn evaluate(state: &mut Track, input: Evaluation<'_, '_>) -> Result<Estimate
                 + 0.15 * support_score,
         ),
     );
-    let reason = if confirmed {
-        "confirmed trajectory CUT-IN"
-    } else if risk {
-        "trajectory pre-deceleration"
-    } else if withdrawn {
-        "entry withdrawn outside path"
-    } else if passing_before {
-        "side pass before path entry"
-    } else if rear_pass {
-        "close-born rear pass"
-    } else if parallel {
-        "parallel side drift"
-    } else if stationary_alias {
-        "stationary pair motion disagreement"
-    } else if ambiguous {
-        "ambiguous outer-body pair"
-    } else if !close_front {
-        "uncorroborated close front"
-    } else if !front_motion {
-        "front lateral uncertainty"
-    } else if long.jittering {
-        "corner lateral jitter"
-    } else if current_path {
-        "current path"
-    } else {
-        "tracking"
-    };
     Ok(Estimate {
         point: point.clone(),
         continuity_id: state.continuity_id,
         d_path: projection.d_path,
         d_path_rate: long.rate,
-        future_d_rel: future_distance,
-        future_d_path: future_path,
-        horizon_s,
         time_to_overlap_s: overlap_time,
-        inward_rate: supported_inward,
-        reported_inward_rate: reported,
         inward_progress: long.inward_progress,
-        recent_inward_progress: short.inward_progress,
-        lateral_travel: long.travel,
-        lateral_net_fraction: long.net_fraction,
-        direction_consistency: long.consistency,
-        recent_direction_consistency: short.consistency,
-        recent_v_rel_min,
-        recent_v_rel_spread,
-        recent_abs_yaw_max,
-        history_s,
         confidence,
         vision_supported,
         cross_sensor_supported: cross_supported,
-        cross_sensor_track_id: cross.map(|front| front.track_id),
         current_path,
-        raw_cutin,
         confirmed_cutin: confirmed,
         control_eligible: control,
         predecel_risk: risk,
         early_entry,
-        jittering: long.jittering,
-        unstable_fast_motion: unstable_fast,
         rear_pass,
         parallel_drift: parallel,
-        front_history_supported: front_history,
-        close_front_supported: close_front,
-        curve_alias,
-        reason,
         passing_before_overlap: passing_before,
-        vision_bracket_supported: bracket_support,
-        paired_inward_motion_supported: paired_inward_supported,
         entry_withdrawn: withdrawn,
-        paired_body_entry: body_entry,
         stationary_pair_alias: stationary_alias,
     })
 }

@@ -1,6 +1,6 @@
 //! One car in a neighbouring lane, driven through the detector at 20 Hz.
 use super::*;
-use crate::model::Position;
+use crate::{model::Position, point::TrackId};
 
 pub(super) struct Entrant {
     pub v_ego: f64,
