@@ -2,6 +2,7 @@ pub mod carrot_cruise;
 pub mod centering;
 pub mod config;
 pub mod controller;
+mod driver_line;
 mod feedback;
 pub mod fingerprints;
 mod hud;

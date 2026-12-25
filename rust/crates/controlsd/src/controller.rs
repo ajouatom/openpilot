@@ -176,6 +176,8 @@ pub struct Controls {
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
+    /// The driver's own place on a lane line (see `driver_line.rs`).
+    pub driver_line: crate::driver_line::DriverLine,
     /// Not after a car that turns off to the left (see `turnoff.rs`).
     pub turnoff: crate::turnoff::TurnoffHold,
     pub parallax_steering: ParallaxSteering,
@@ -242,6 +244,7 @@ impl Controls {
             centering: Centering::default(),
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
+            driver_line: crate::driver_line::DriverLine::default(),
             turnoff: crate::turnoff::TurnoffHold::default(),
             parallax_steering: ParallaxSteering::default(),
             turn_speed,
@@ -361,7 +364,36 @@ impl Controls {
         });
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
+        let atc = input.carrot.turn_type.as_str();
+        let atc_idle = matches!(atc, "" | "none" | "straight") || atc.ends_with(" prepare");
+        let model = &input.model;
+        let place = self.driver_line.update(&crate::driver_line::Sample {
+            // Known on this car only: the driver's torque and what the car does against it.
+            allowed: self.config.fingerprint == "HYUNDAI_IONIQ_5_PE"
+                && lateral
+                && model_current
+                && steering.is_none()
+                && !model.lane_change
+                && !model.desire_requested
+                && keeping_lane(&model.desire)
+                && atc_idle
+                && !cs.blinker,
+            torque: cs.steer_torque,
+            beside: [0, 1].map(|side| cs.blindspot[side] || input.radar.beside[side]),
+            colour: cs.lane_colour,
+            speed: cs.speed,
+            model_curvature: model.desired_curvature,
+            lane_x: &model.lane_x,
+            left_y: &model.left_y,
+            right_y: &model.right_y,
+            left_prob: model.left_prob,
+            right_prob: model.right_prob,
+            path_x: &model.path_x,
+            path_y: &model.path_y,
+        });
+        // The lane planner knows only the middle of the lane.
         let requested = lane.use_lane_lines
+            && !self.driver_line.holds()
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         self.lane_lines = requested && lane_ready;
         let meb = self.config.meb();
@@ -396,11 +428,9 @@ impl Controls {
             // Also while lane mode is wanted but its plan is missing or
             // unsolved. Holding the measured curvature there would drive on
             // with the present wheel angle, past the bend ahead.
-            let model = &input.model;
-            let atc = input.carrot.turn_type.as_str();
-            let atc_idle = matches!(atc, "" | "none" | "straight") || atc.ends_with(" prepare");
             let lane_keeping = !model.lane_change
                 && !cs.steering_pressed
+                && !self.driver_line.holds()
                 && atc_idle
                 && keeping_lane(&model.desire);
             let correction = self.centering.update(&Sample {
@@ -476,7 +506,7 @@ impl Controls {
                     f64::from(params.integer("TurnCurvGain")?) * 0.01,
                 )
             };
-            let target = turn + correction + boost + pocket;
+            let target = turn + correction + boost + pocket + place;
             let tau = drive::laneless_curvature_smooth_tau(cs.speed, target, self.desired)?;
             (target, Some(tau))
         };

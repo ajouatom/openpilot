@@ -8,6 +8,9 @@ pub struct CarState {
     pub steering_pressed: bool,
     /// Either indicator lamp.
     pub blinker: bool,
+    pub blindspot: [bool; 2],
+    /// leftLaneLine and rightLaneLine: tens 1 white 2 yellow 3 blue, units 0 dashed.
+    pub lane_colour: [i32; 2],
     pub can_valid: bool,
     pub can_timeout: bool,
     pub drive: bool,
@@ -144,6 +147,8 @@ pub struct Radar {
     pub lead: Lead,
     pub lead_two: bool,
     pub cut_in: bool,
+    /// A car in the next lane, within 10 m ahead of the bumper: left, right.
+    pub beside: [bool; 2],
 }
 #[derive(Default)]
 pub struct Carrot {
