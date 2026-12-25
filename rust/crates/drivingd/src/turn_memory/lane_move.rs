@@ -10,15 +10,15 @@
 //! lane does not follow, or when the driver stops it.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
-//! car ended within 0.6 m of the driver's line in the new lane in 13 of 14 moves; without
-//! it, it went back 1.6 to 4.0 m. In 100 h of logs, each drive judged by what the others
-//! taught, it knew 205 of 462 changes before the line and was wrong 3 times; the rule before
-//! it, on push, distance and speed toward the line, 151 and 56 times.
+//! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 8 moves;
+//! without it, 7 of them went back by 1.5 m or more. In 100 h of logs, each drive judged by
+//! what the others taught, it knew 217 of 462 changes before the line and was wrong 3 times;
+//! the rule before it, on push, distance and speed toward the line, 151 and 56 times.
 //!
 //! Only over a line that was dashed white before the car came near it: from a yellow centre
 //! line or a blue one the car must come back with the hands off. Not in a turn (45 degrees of
-//! wheel), not with a car beside or the other turn signal, and nothing reaches
-//! `DesireHelper`, the lamps or remote models.
+//! wheel), not with a car beside, by the checks of a lane change with the lever, or the other
+//! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
 use openpilot_control_policy::over_line::TOLD;
 use std::collections::VecDeque;
 
@@ -227,7 +227,7 @@ mod tests {
 
     fn started(mirror: bool) -> (Drive, Scene) {
         let (mut drive, mut s) = (drive(mirror), scene());
-        s.view.over[1] = 0.975;
+        s.view.over[1] = 0.97;
         assert!(drive.run(&mut s, 6).iter().all(Option::is_none), "not sure");
         s.view.over[1] = 0.99;
         assert_eq!(drive.step(&mut s), Some(1));

@@ -420,7 +420,11 @@ pub(super) fn frame(
             speed,
             wheel,
             torque: torque.into(),
-            beside: [car.get_left_blindspot(), car.get_right_blindspot()],
+            // As for a lane change with the lever.
+            beside: [
+                car.get_left_blindspot() || helper.left.side_object_detected,
+                car.get_right_blindspot() || helper.right.side_object_detected,
+            ],
             lamp: [car.get_left_blinker(), car.get_right_blinker()],
         }),
     }
@@ -879,6 +883,7 @@ mod tests {
                 helper.desire = side;
                 helper.lever_turn = true;
                 helper.gates.turn_allowed = true;
+                helper.right.side_object_detected = side == 2;
                 let at = |helper: &DesireHelper, now| {
                     frame(&inputs, &topics, helper, now, false, true, true)
                 };
@@ -895,7 +900,7 @@ mod tests {
                     speed: 2.,
                     wheel: f64::from(left) * 30.,
                     torque: f64::from(if against { -300. * left } else { 300. * left }),
-                    beside: [side == 1, false],
+                    beside: [side == 1, side == 2],
                     lamp: [false, side == 1],
                 };
                 assert_eq!(car, expected);

@@ -25,7 +25,7 @@ pub const POINTS: [u32; 4] = [0, 4, 8, 11];
 pub const PATH: u32 = 20;
 /// Above this the change is certain enough for the lamp, and for telling the model.
 pub const LAMP: f64 = 0.95;
-pub const TOLD: f64 = 0.98;
+pub const TOLD: f64 = 0.975;
 /// Below this the driver has thought better of it.
 pub const GONE: f64 = 0.3;
 /// Farther from the line than this there is no score.
