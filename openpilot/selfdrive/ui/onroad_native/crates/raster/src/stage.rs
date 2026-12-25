@@ -84,6 +84,11 @@ impl Stage {
         self.missing
     }
 
+    /// 이번 화면을 그리는 호출의 수.
+    pub fn calls(&self) -> usize {
+        self.steps.iter().filter(|step| !matches!(step, Step::Clip(_))).count()
+    }
+
     /// 자리가 없는 것은 세어 두고 건너뛴다. 하나 때문에 나머지까지 빠지면 안 된다.
     fn arrange(&mut self, scene: &Scene, fonts: &Fonts) {
         self.batch.clear();
