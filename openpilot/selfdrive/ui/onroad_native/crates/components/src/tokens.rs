@@ -139,11 +139,11 @@ pub mod font {
         /// 앞차 거리 · 경고 문구 · 도로 이름
         pub const BODY: f32 = 76.0;
         /// 현재속도
-        pub const HERO: f32 = 232.0;
+        pub const HERO: f32 = 216.0;
         /// 속도 이유. 가장 작은 글자이며 이보다 작게 쓰지 않는다
         pub const NOTE: f32 = 44.0;
         /// 설정속도
-        pub const SET: f32 = 100.0;
+        pub const SET: f32 = 92.0;
         /// 날짜 · 상태 값 · 안내 두 번째 줄
         pub const SUB: f32 = 60.0;
         /// 상태 글자
@@ -185,7 +185,7 @@ pub mod layout {
         pub const BOTTOM: f32 = 54.0;
         pub const HEIGHT: f32 = 1080.0;
         /// 좌우 여백
-        pub const PAD_X: f32 = 64.0;
+        pub const PAD_X: f32 = 52.0;
         /// 위 여백
         pub const PAD_Y: f32 = 42.0;
         /// 속도 묶음 아래 여백
@@ -1104,10 +1104,10 @@ pub mod gap_bar {
         empty: Rgba::hex(0xF7F5F2),
         empty_alpha: 0.3,
         grow: 4.0,
-        offset: 24.0,
+        offset: 20.0,
         radius: 5.4,
         under_alpha: 0.7,
-        width: 43.2,
+        width: 38.0,
     };
 
     pub const C4: Tokens = Tokens {
@@ -2326,7 +2326,7 @@ pub mod set_speed {
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
-        size: 100.0,
+        size: 92.0,
     };
 
     pub const C4: Tokens = Tokens {
@@ -2502,7 +2502,7 @@ pub mod speed_block {
         pub row: f32,
     }
 
-    pub const C3: Tokens = Tokens { cap: 0.727, row: 86.0 };
+    pub const C3: Tokens = Tokens { cap: 0.727, row: 80.0 };
 
     pub const C4: Tokens = Tokens { cap: 0.727, row: 33.0 };
 
@@ -2516,9 +2516,9 @@ pub mod speed_block {
     /// C3 에만 있는 값
     pub mod c3 {
         /// 현재속도에서 설정속도까지 옆으로 띄우는 폭
-        pub const SIDE: f32 = 28.0;
+        pub const SIDE: f32 = 22.0;
         /// 설정속도와 바로 위 속도 이유 사이
-        pub const STACK: f32 = 20.0;
+        pub const STACK: f32 = 18.0;
     }
 
     /// C4 에만 있는 값
@@ -2663,7 +2663,7 @@ pub mod speed {
         pub tracking: f32,
     }
 
-    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), size: 232.0, tracking: -6.0 };
+    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), size: 216.0, tracking: -6.0 };
 
     pub const C4: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), size: 100.0, tracking: -3.0 };
 
