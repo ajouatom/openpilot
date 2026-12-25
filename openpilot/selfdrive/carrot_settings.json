@@ -1415,7 +1415,7 @@
       "group": "크루즈",
       "name": "CarrotResearchMode",
       "title": "조향 연구 참여 (Jetson)",
-      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작하세요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교합니다. 차량 제어와 자동 전송은 없습니다. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있습니다. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지합니다.",
+      "descr": "콤마4 + Jetson(Springbock NOO v8)으로 조향 예측 연구에 참여할 때만 켜기. 차량 제어와 자동 전송 없음.\n당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 켠 뒤 두 기기 재시작.\n결과 요약은 시동을 끈 뒤 도구 → Settings에서 저장.",
       "egroup": "CRUISE",
       "etitle": "Steering research (Jetson)",
       "edescr": "Off by default. Requires comma four, Jetson Springbock NOO v8, Carrot Cruise mode 1–3 and logging enabled. Enable in Carrot Web on the same network and restart both devices. Compares predictions from visual features during manual steering at 3.6–36 km/h. No control commands or automatic upload. Download summaries offroad via Tools → Settings. Switching off stops collection and keeps up to eight summaries.",
