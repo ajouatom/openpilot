@@ -1,10 +1,9 @@
 //! 운전자를 살피는 눈(DM). 상태마다 색뿐 아니라 모양과 글자도 다르다.
 
-use core::f32::consts::{PI, TAU};
-
 use model::MonitorState;
 use scene::{Cap, IconBuilder, Painter, Point, Rgba};
 
+use super::figures::{trace_closed_eye, trace_hands, trace_wheel};
 use crate::layout::Layout;
 use crate::tokens::driver_monitor;
 use crate::{Look, Ui};
@@ -43,13 +42,10 @@ pub struct Shown {
     pub word_color: Rgba,
 }
 
-/// 살피지 않을 때도 같은 자리에 어둡게 남는다. C4 는 좁아서 경고 문구가 떠 있는 동안 자리를 내준다.
-pub fn resolve(ui: &Ui<'_>) -> Option<Shown> {
+/// 살피지 않을 때도 같은 자리에 어둡게 남는다.
+pub fn resolve(ui: &Ui<'_>) -> Shown {
     let t = driver_monitor::get(ui.device);
     let state = ui.now.monitor.state;
-    if !ui.is_c3() && ui.now.drive.alert.is_some() {
-        return None;
-    }
     let (figure, color, word_color) = match state {
         MonitorState::None => (Figure::Eye { looking: false }, t.off, t.off),
         MonitorState::Warning | MonitorState::Lockout => (Figure::ClosedEye, t.danger, t.danger),
@@ -59,11 +55,11 @@ pub fn resolve(ui: &Ui<'_>) -> Option<Shown> {
             (Figure::Eye { looking: true }, t.color, t.word)
         }
     };
-    Some(Shown { figure, word: word(state), color, word_color })
+    Shown { figure, word: word(state), color, word_color }
 }
 
 pub fn draw(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
-    let Some(shown) = resolve(ui) else { return };
+    let shown = resolve(ui);
     let t = driver_monitor::get(ui.device);
     if !ui.is_c3() {
         let at = Point::new(ui.width() - driver_monitor::c4::INSET_X, driver_monitor::c4::Y);
@@ -113,42 +109,6 @@ fn draw_figure(ui: &Ui<'_>, shown: &Shown, at: Point, r: f32, p: &mut Painter<'_
     }
 }
 
-/// 핸들 테두리와 살. `grow`는 외곽선으로 깔 때 사방으로 넓히는 폭이다.
-fn trace_wheel(icon: &mut IconBuilder<'_>, r: f32, grow: f32) {
-    icon.stroke(r * 0.22 + grow * 2.0, Cap::Round, |path| path.circle(0.0, 0.0, r * 0.7));
-    icon.stroke(r * 0.18 + grow * 2.0, Cap::Round, |path| {
-        path.move_to(-r * 0.66, r * 0.02);
-        path.line_to(r * 0.66, r * 0.02);
-        path.move_to(0.0, 0.0);
-        path.line_to(0.0, r * 0.66);
-    });
-    icon.fill(|path| path.circle(0.0, r * 0.02, r * 0.22 + grow));
-}
-
-fn trace_hands(icon: &mut IconBuilder<'_>, r: f32, grow: f32) {
-    for side in [PI, TAU] {
-        icon.stroke(r * 0.36 + grow * 2.0, Cap::Round, |path| {
-            path.arc(0.0, 0.0, r * 0.72, side - 0.3, 0.6);
-        });
-    }
-}
-
-/// 감긴 눈꺼풀과 속눈썹 세 가닥.
-fn trace_closed_eye(icon: &mut IconBuilder<'_>, r: f32, grow: f32) {
-    const LASHES: [[f32; 4]; 3] =
-        [[-0.58, 0.22, -0.78, 0.52], [0.0, 0.32, 0.0, 0.68], [0.58, 0.22, 0.78, 0.52]];
-    icon.stroke(r * 0.2 + grow * 2.0, Cap::Round, |path| {
-        path.move_to(-r * 0.9, -r * 0.12);
-        path.quad_to(0.0, r * 0.66, r * 0.9, -r * 0.12);
-    });
-    for [x, y, to_x, to_y] in LASHES {
-        icon.stroke(r * 0.17 + grow * 2.0, Cap::Round, |path| {
-            path.move_to(r * x, r * y);
-            path.line_to(r * to_x, r * to_y);
-        });
-    }
-}
-
 /// 뜬 눈의 위아래 눈꺼풀.
 fn trace_lids(path: &mut IconBuilder<'_>, r: f32) {
     path.move_to(-r, 0.0);
@@ -162,12 +122,11 @@ mod tests {
     use super::*;
     use crate::tokens::color;
     use crate::ui::testing::{fonts, ui};
-    use model::{Alert, Device, UiSnapshot};
+    use model::{Device, UiSnapshot};
 
-    fn shown(state: MonitorState, device: Device, alert: Option<Alert>) -> Option<Shown> {
+    fn shown(state: MonitorState, device: Device) -> Shown {
         let mut now = UiSnapshot::default();
         now.monitor.state = state;
-        now.drive.alert = alert;
         let fonts = fonts();
         resolve(&ui(&now, device, 0.0, &fonts))
     }
@@ -185,17 +144,10 @@ mod tests {
             (Warning, (Figure::ClosedEye, "DM ALERT", color::status::DANGER, color::status::DANGER)),
         ] {
             let (figure, word, color, word_color) = expected;
-            let expected = Some(Shown { figure, word, color, word_color });
+            let expected = Shown { figure, word, color, word_color };
             for device in [Device::C3, Device::C4] {
-                assert_eq!(shown(state, device, None), expected, "{state:?}");
+                assert_eq!(shown(state, device), expected, "{state:?}");
             }
         }
-    }
-
-    #[test]
-    fn an_alert_takes_the_place_only_on_the_small_screen() {
-        let shown = |device| shown(MonitorState::Warning, device, Some(Alert::default()));
-        assert!(shown(Device::C3).is_some());
-        assert_eq!(shown(Device::C4), None);
     }
 }

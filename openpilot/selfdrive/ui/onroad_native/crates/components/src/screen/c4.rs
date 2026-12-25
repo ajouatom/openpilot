@@ -4,10 +4,9 @@ use arrayvec::ArrayVec;
 use scene::{Painter, Rect, Scene};
 
 use super::{Frame, road};
-use crate::layout::{Layout, SpeedMemory};
-use crate::state::is_full_alert;
-use crate::tokens::auto_signal;
+use crate::layout::{Layout, Memory};
 use crate::tokens::font::weight;
+use crate::tokens::phase_label;
 use crate::{Layer, Ui, drive, guide, road as on_road, safety, status};
 
 #[derive(Default)]
@@ -25,7 +24,6 @@ pub(super) struct Parts {
     set_speed: drive::set_speed::SetSpeed,
     speed_reason: drive::speed_reason::SpeedReason,
     gap_bar: drive::gap_bar::GapBar,
-    auto_signal: safety::auto_signal::AutoSignal,
     turn_guide: guide::turn_guide::TurnGuide,
     pub side_column: status::side_column::SideColumn,
 }
@@ -37,50 +35,32 @@ fn view_parts(mode: i32) -> (bool, bool) {
 
 type Areas = ArrayVec<Rect, 12>;
 
+/// 알림 카드에 자리를 다 내준 것은 그리지 않는다
+const GONE: f32 = 0.01;
+
 /// 도로 그림을 덜어낼 글자 자리.
 fn hud_areas(ui: &Ui<'_>, layout: &Layout, lead: Option<&on_road::lead_box::LeadPlace>) -> Areas {
     let (width, height) = (ui.width(), ui.height());
     let mut areas = Areas::new();
-    if is_full_alert(ui.now) {
-        areas.push(Rect::new(20.0, 66.0, width - 40.0, 126.0));
-        return areas;
-    }
-    if ui.now.drive.alert.is_some() {
-        return areas;
-    }
     // 디버그 그래프는 넣지 않는다. 가까운 앞차 박스와 겹치면 박스까지 옅어진다.
     areas.extend(layout.speed.areas(ui));
     let navigation = &ui.now.navigation;
     if navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0) {
         areas.push(Rect::new(width - 140.0, height - 104.0, 180.0, 150.0));
     }
-    let centered = |text: &str, x: f32, y: f32, size: f32, more: f32| {
-        let w = ui.text_width(text, size, weight::VALUE) + 16.0;
-        Rect::new(x - w / 2.0, y - size, w, size * 1.2 + more)
-    };
-    if let Some(indicator) = navigation.indicator.as_ref().filter(|indicator| !indicator.text1.is_empty()) {
-        let t = auto_signal::C4;
-        let more = if indicator.text2.is_empty() { 0.0 } else { t.line_gap };
-        areas.push(centered(&indicator.text1, auto_signal::c4::X, layout.top_text.indicator_y, t.size, more));
-    }
     if let Some((text, _)) = on_road::phase_label::resolve(ui) {
-        let x = on_road::phase_label::center_x(ui, lead);
-        areas.push(centered(
-            text,
-            x,
-            crate::tokens::phase_label::c4::Y,
-            crate::tokens::phase_label::C4.size,
-            0.0,
-        ));
+        let (x, size) = (on_road::phase_label::center_x(ui, lead), phase_label::C4.size);
+        let w = ui.text_width(text, size, weight::VALUE) + 16.0;
+        areas.push(Rect::new(x - w / 2.0, phase_label::c4::Y - size, w, size * 1.2));
     }
     areas
 }
 
 impl Parts {
-    pub fn draw(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, speed: &mut SpeedMemory, scene: &mut Scene) {
+    pub fn draw(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, memory: &mut Memory, scene: &mut Scene) {
         let has = |layer| frame.layers.has(layer);
         if ui.now.drive.started {
-            self.draw_body(ui, frame, speed, scene);
+            self.draw_body(ui, frame, memory, scene);
         } else if has(Layer::Standby) {
             status::standby::draw(ui, &mut Painter::new(scene));
         }
@@ -89,10 +69,10 @@ impl Parts {
         }
     }
 
-    fn draw_body(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, speed: &mut SpeedMemory, scene: &mut Scene) {
+    fn draw_body(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, memory: &mut Memory, scene: &mut Scene) {
         let has = |layer| frame.layers.has(layer);
         self.plot.follow(ui);
-        let layout = Layout::new(ui, speed);
+        let layout = Layout::new(ui, memory);
         let projection = on_road::projection(ui, frame.eye(ui.device));
         self.lead = if ui.now.shell.hide_road {
             None
@@ -107,56 +87,22 @@ impl Parts {
             road.flatten()
         };
         let p = &mut Painter::new(scene);
-        let alert = ui.now.drive.alert.as_ref();
-        if let Some(alert) = alert.filter(|_| is_full_alert(ui.now)) {
-            if has(Layer::Alert) {
-                safety::alert::draw_full(ui, alert, p);
-            }
-            return;
+        let whole = 1.0 - layout.cards.full;
+        if has(Layer::SideLight) && whole > GONE {
+            self.side_light.draw(ui, &mut p.faded(whole));
         }
-        if has(Layer::SideLight) {
-            self.side_light.draw(ui, p);
+        if has(Layer::Alert) {
+            safety::alert::draw_under(ui, &layout.cards, p);
         }
-        if has(Layer::CarrotMark) {
-            self.carrot_mark.draw(ui, p);
+        // 큰 카드가 뜨면 위쪽 절반이 비킨다. 속도, 주행 모드, 차간 단계, 회전 안내는 남는다.
+        let upper = 1.0 - layout.cards.above;
+        if upper > GONE {
+            self.draw_upper(ui, frame, &layout, &mut p.faded(upper));
         }
-        if has(Layer::Clock) {
-            status::clock::draw(ui, p);
-        }
-        if has(Layer::DeviceStatus) {
-            self.device_status.draw(ui, &layout, p);
-        }
-        if has(Layer::ComputeBadge) {
-            self.compute_badge.draw(ui, &layout, p);
-        }
-        if has(Layer::LinkStatus) {
-            self.link_status.draw(ui, &layout, p);
-        }
-        // 좁은 화면이라 경고가 뜨면 나머지 글자가 자리를 내준다.
-        match alert {
-            Some(alert) if has(Layer::Alert) => safety::alert::draw_compact(ui, alert, p),
-            Some(_) => {}
-            None => self.draw_guides(ui, frame, &layout, p),
-        }
-    }
-
-    fn draw_guides(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
-        let has = |layer| frame.layers.has(layer);
-        if has(Layer::Plot) {
-            self.plot.draw(ui, layout, p);
-        }
-        if has(Layer::SpeedLimit) {
-            self.speed_limit.draw(ui, layout, p);
-        }
-        if has(Layer::Speed) {
-            drive::speed::draw(ui, &layout.speed, p);
-        }
-        // 바뀐 순간의 빛이 속도 이유를 덮지 않게 먼저 그린다.
-        if has(Layer::SetSpeed) {
-            self.set_speed.draw(ui, &layout.speed, p);
-        }
-        if has(Layer::SpeedReason) {
-            self.speed_reason.draw(ui, &layout.speed, p);
+        // 두 줄로 길어진 드문 경고에만 속도도 비킨다.
+        let speed = 1.0 - layout.cards.deep;
+        if has(Layer::Speed) && speed > GONE {
+            drive::speed::draw(ui, &layout.speed, &mut p.faded(speed));
         }
         if has(Layer::DriveMode) {
             drive::drive_mode::draw(ui, &layout.speed, p);
@@ -164,17 +110,52 @@ impl Parts {
         if has(Layer::GapBar) {
             self.gap_bar.draw(ui, &layout.speed, p);
         }
+        if has(Layer::TurnGuide) {
+            self.turn_guide.draw(ui, &layout, p);
+        }
         if has(Layer::AutoSignal) {
-            self.auto_signal.draw(ui, layout, p);
+            safety::auto_signal::draw(ui, &memory.cards, p);
+        }
+        if has(Layer::Alert) {
+            safety::alert::draw(ui, &memory.cards, p);
+        }
+    }
+
+    fn draw_upper(&mut self, ui: &Ui<'_>, frame: &Frame<'_>, layout: &Layout, p: &mut Painter<'_>) {
+        let has = |layer| frame.layers.has(layer);
+        if has(Layer::CarrotMark) {
+            self.carrot_mark.draw(ui, p);
+        }
+        if has(Layer::Clock) {
+            status::clock::draw(ui, p);
+        }
+        if has(Layer::DeviceStatus) {
+            self.device_status.draw(ui, layout, p);
+        }
+        if has(Layer::ComputeBadge) {
+            self.compute_badge.draw(ui, layout, p);
+        }
+        if has(Layer::LinkStatus) {
+            self.link_status.draw(ui, layout, p);
+        }
+        if has(Layer::Plot) {
+            self.plot.draw(ui, layout, p);
+        }
+        if has(Layer::SpeedLimit) {
+            self.speed_limit.draw(ui, layout, p);
+        }
+        // 바뀐 순간의 빛이 옆의 글자를 덮지 않게 현재속도보다 먼저 그린다.
+        if has(Layer::SetSpeed) {
+            self.set_speed.draw(ui, &layout.speed, p);
+        }
+        if has(Layer::SpeedReason) {
+            self.speed_reason.draw(ui, &layout.speed, p);
         }
         if has(Layer::PhaseLabel) {
             on_road::phase_label::draw_on_screen(ui, self.lead.as_ref(), p);
         }
         if has(Layer::DriverMonitor) {
             safety::driver_monitor::draw(ui, layout, p);
-        }
-        if has(Layer::TurnGuide) {
-            self.turn_guide.draw(ui, layout, p);
         }
     }
 }

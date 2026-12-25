@@ -91,7 +91,7 @@ impl GuideLight {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, UiSnapshot};
     use scene::{Item, Scene};
@@ -110,7 +110,7 @@ mod tests {
     fn moving_along_the_road_does_not_change_the_letters() {
         let (fonts, now) = (fonts(), UiSnapshot::default());
         let ui = ui(&now, Device::C3, 0.0, &fonts);
-        let layout = Layout::new(&ui, &mut SpeedMemory::default());
+        let layout = Layout::new(&ui, &mut Memory::default());
         let [still, moved] = [0.0, 41.4].map(|shift| {
             let mut scene = Scene::default();
             LaneMode::default().draw(&ui, &layout, shift, &mut Painter::new(&mut scene));

@@ -100,7 +100,7 @@ fn every_letter_of_a_crowded_screen_has_a_place() {
                 screen.compose(frame, library.fonts(), &mut scene);
                 stage.prepare(&scene, library.fonts());
                 assert_eq!(stage.missing(), 0, "{device:?} {locale} {extra:?} {kph} km/h");
-                most = most.max(scene.glyphs.len());
+                most = most.max(scene.glyphs.len() + scene.items.len());
             }
             match extra {
                 Extra::Nothing => {

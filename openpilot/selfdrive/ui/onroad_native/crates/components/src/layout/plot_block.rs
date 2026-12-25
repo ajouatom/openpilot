@@ -1,12 +1,12 @@
-//! 디버그 그래프의 자리. 경고와 안내가 쓰는 자리와 겹치면 그래프가 물러난다.
+//! 디버그 그래프의 자리. 알림 카드가 쓰는 자리와 겹치면 그래프가 물러난다.
 
-use model::{AlertSize, Device};
+use model::Device;
 use scene::Rect;
 
-use super::{AlertBlock, TopText};
-use crate::tokens::auto_signal;
+use super::NoticeCards;
+use crate::state::is_full_alert;
 use crate::tokens::font::{c3, c4, weight};
-use crate::{PlotWords, Ui, road, safety};
+use crate::{PlotWords, Ui, road};
 
 /// 날짜와 분기 배지 사이의 왼쪽. 가운데 차로와 앞차를 비켜 간다.
 const C3: Rect = Rect::new(64.0, 250.0, 636.0, 298.0);
@@ -17,8 +17,6 @@ const C4_RAISED: Rect = Rect::new(250.0, 80.0, 161.0, 90.0);
 
 /// 값이 차지하는 칸. 다섯 자리를 넘는 값은 소수점 아래를 줄인다.
 const WIDEST_VALUE: &str = "-0.00";
-/// 경고 글자가 마지막 기준선 아래로 내려오는 길이
-const BELOW_TEXT: f32 = 20.0;
 
 /// 그래프 하나가 놓이는 자리. 왼쪽에 곡선, 오른쪽에 지금 값과 이름이 온다.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,14 +34,14 @@ pub struct PlotBlock {
 }
 
 impl PlotBlock {
-    pub(super) fn new(ui: &Ui<'_>, top: &TopText) -> Option<Self> {
+    pub(super) fn new(ui: &Ui<'_>, cards: &NoticeCards) -> Option<Self> {
         let words = ui.words.plot(ui.now.plot?.mode)?;
         let area = match ui.device {
             Device::C3 => C3,
             Device::C4 if is_turning(ui) => C4_RAISED,
             Device::C4 => C4,
         };
-        is_free(ui, top, area).then(|| Self::within(ui, words, area))
+        is_free(ui, cards, area).then(|| Self::within(ui, words, area))
     }
 
     fn within(ui: &Ui<'_>, words: &'static PlotWords, area: Rect) -> Self {
@@ -66,33 +64,16 @@ fn is_turning(ui: &Ui<'_>) -> bool {
 }
 
 /// 먼저 보여야 하는 것이 이 자리에 없는지.
-fn is_free(ui: &Ui<'_>, top: &TopText, area: Rect) -> bool {
-    let middle = ui.width() / 2.0;
-    let centered = |x: f32, half: f32, y: f32, end: f32| Rect::new(x - half, y, half * 2.0, end - y);
+fn is_free(ui: &Ui<'_>, cards: &NoticeCards, area: Rect) -> bool {
     if ui.covered > area.y {
         return false;
     }
-    if let Some(alert) = &ui.now.drive.alert {
-        // C4 는 경고가 뜨면 다른 글자가 모두 자리를 내준다.
-        if !ui.is_c3() || alert.size == AlertSize::Full {
-            return false;
-        }
-        let block = AlertBlock::new(ui, alert);
-        let first = block.lines.first().map_or(0.0, |line| line.y - line.look.size);
-        if centered(middle, block.half_width(ui), first, block.end() + BELOW_TEXT).overlaps(&area) {
-            return false;
-        }
+    // 전체 화면 경고와, 좁은 C4 의 큰 카드에는 자리를 다 내준다.
+    if cards.is_above && (!ui.is_c3() || is_full_alert(ui.now)) {
+        return false;
     }
-    if let Some(notice) = safety::auto_signal::resolve(ui) {
-        let t = auto_signal::get(ui.device);
-        let width = |text: &str, size: f32, weight: u16| ui.text_width(text, size, weight).min(t.max_width);
-        let title = width(&notice.title, t.size, weight::VALUE);
-        let half = title.max(width(&notice.detail, t.sub_size, weight::TEXT)) / 2.0;
-        let x = if ui.is_c3() { middle } else { auto_signal::c4::X };
-        let y = top.indicator_y;
-        if centered(x, half, y - t.size, y + t.line_gap).overlaps(&area) {
-            return false;
-        }
+    if cards.rects.iter().any(|card| card.overlaps(&area)) {
+        return false;
     }
     // 정차 유지 문구는 앞차를 따라다녀 올려 둔 그래프와 부딪힌다.
     ui.is_c3() || area == C4 || road::phase_label::resolve(ui).is_none()
@@ -101,11 +82,11 @@ fn is_free(ui: &Ui<'_>, top: &TopText, area: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Layout, SpeedMemory};
+    use crate::layout::{Layout, Memory, NoticeMemory};
     use crate::tokens::{driver_monitor, junction_badge, layout, turn_guide};
     use crate::ui::testing::{fonts, ui};
     use crate::{Ambient, Words};
-    use model::{Alert, Indicator, PlotSample, TurnGuide, UiSnapshot};
+    use model::{Alert, AlertSize, Indicator, PlotSample, TurnGuide, UiSnapshot};
 
     fn plotting(mode: i32) -> UiSnapshot {
         let mut now = UiSnapshot::default();
@@ -115,7 +96,7 @@ mod tests {
     }
 
     fn layout_of(now: &UiSnapshot, device: Device) -> Layout {
-        Layout::new(&ui(now, device, 0.0, &fonts()), &mut SpeedMemory::default())
+        Layout::new(&ui(now, device, 0.0, &fonts()), &mut Memory::default())
     }
 
     fn turning(mode: i32) -> UiSnapshot {
@@ -142,7 +123,8 @@ mod tests {
                     let now = if turn { turning(mode) } else { plotting(mode) };
                     let words = Words::for_language(language);
                     let ui = Ui::new(&now, device, 0.0, Ambient::default(), words, &fonts);
-                    let block = PlotBlock::new(&ui, &TopText::new(&ui)).unwrap();
+                    let block =
+                        PlotBlock::new(&ui, &NoticeCards::new(&ui, &mut NoticeMemory::default())).unwrap();
                     let scale = ui.number_width("000", block.size, weight::TEXT);
                     let title = ui.text_width(block.words.title, block.size, weight::TEXT);
                     assert!(title + scale < block.area.w, "{language} {device:?} {mode}: {title}");
@@ -186,6 +168,7 @@ mod tests {
         assert!(shown(&now, Device::C3), "가운데의 짧은 문구는 왼쪽 그래프에 닿지 않는다");
         assert!(!shown(&now, Device::C4));
         now.drive.alert = alert("전방 주시가 필요합니다 핸들을 잡으세요", AlertSize::Mid);
+        now.drive.alert.as_mut().unwrap().text2 = "두 줄이면 그래프까지 내려온다".into();
         assert!(!shown(&now, Device::C3));
         now.drive.alert = alert("즉시 핸들을 잡으세요", AlertSize::Full);
         assert!(!shown(&now, Device::C3));

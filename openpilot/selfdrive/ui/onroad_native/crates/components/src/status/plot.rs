@@ -236,14 +236,22 @@ mod tests {
             let mut now = UiSnapshot::default();
             now.drive.started = true;
             now.plot = Some(PlotSample { mode: 1, values: [Some(1.0); 3] });
-            now.drive.alert = Some(Alert { size: AlertSize::Full, ..Alert::default() });
+            now.drive.alert =
+                Some(Alert {
+                    text1: "핸들을 잡으세요".into(), size: AlertSize::Full, ..Alert::default()
+                });
             for frame in 0..40 {
                 let time = f64::from(frame) * 0.05;
                 assert!(is_blank(&drawn(&mut screen, &fonts, &now, time, layers)));
             }
             now.drive.alert = None;
-            let shown = drawn(&mut screen, &fonts, &now, 2.0, layers);
-            let fresh = drawn(&mut Screen::new(device, "ko"), &fonts, &now, 2.0, layers);
+            // C4 는 카드가 올라가는 동안 서서히 돌아온다.
+            for frame in 40..46 {
+                drawn(&mut screen, &fonts, &now, f64::from(frame) * 0.05, layers);
+            }
+            let shown = drawn(&mut screen, &fonts, &now, 2.3, layers);
+            let fresh = drawn(&mut Screen::new(device, "ko"), &fonts, &now, 2.3, layers);
+            assert!(!is_blank(&shown), "{device:?}");
             assert!(shown.vertices.len() > fresh.vertices.len(), "{device:?}");
         }
     }

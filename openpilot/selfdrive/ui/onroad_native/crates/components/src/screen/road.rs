@@ -11,7 +11,7 @@ use crate::guide::lane_mode::GuideLight;
 use crate::layout::Layout;
 use crate::road::{self, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
-use crate::state::{self, is_full_alert};
+use crate::state;
 use crate::tokens::{path, road_layer};
 use crate::{Layer, Linger, Phase, Taken, Ui};
 
@@ -137,7 +137,8 @@ impl Parts {
             lane_mode: driving && now.road.lane_mode,
             driving: self.driving.follow(ui, driving),
             leaving: self.leaving.follow(ui, state::is_leaving_lane(now), LEAVE_HOLD, LEAVE_FADE),
-            yielding: now.drive.alert.is_some() && (!ui.is_c3() || is_full_alert(now)),
+            // C4 는 좁아서 큰 카드가 뜨면 도로 위 글자가 물러난다. 경로·차선·BSD·앞차는 남는다.
+            yielding: !ui.is_c3() && layout.cards.is_above,
             reach,
             surface: PathSurface::new(ui, &projection, reach),
             lead: None,
@@ -161,7 +162,7 @@ impl Parts {
         }
         let mut p = p.transformed(zoomed(ui));
         p.clip(Some(road_scene.view));
-        let hole = road_scene.lead.filter(|_| !areas.is_empty() && !road_scene.yielding);
+        let hole = road_scene.lead.filter(|_| !areas.is_empty());
         if let Some(lead) = hole {
             p.set_hole(lead.rect(), crate::tokens::lead_box::get(ui.device).radius, thin.hole_strength);
         }
@@ -234,10 +235,13 @@ fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
     if !ui.is_c3() {
         scene.taken.add(Rect::new(0.0, 0.0, 150.0, 138.0));
         scene.taken.add(Rect::new(view.w - 84.0, 0.0, 84.0, 80.0));
+        for card in &scene.layout.cards.rects {
+            scene.taken.add(*card);
+        }
         return;
     }
-    if now.drive.alert.is_some() || now.navigation.indicator.is_some() {
-        scene.taken.add(Rect::new(180.0, 170.0, ui.width() - 420.0, scene.layout.top_text.end - 170.0));
+    if !scene.layout.cards.rects.is_empty() {
+        scene.taken.add(Rect::new(180.0, 0.0, ui.width() - 420.0, scene.layout.cards.end));
     }
     if now.navigation.turn.as_ref().is_some_and(|turn| turn.turn_distance > 0.0 || !turn.main_text.is_empty())
     {

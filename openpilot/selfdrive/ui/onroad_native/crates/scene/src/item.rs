@@ -114,7 +114,6 @@ pub enum ImageId {
     Experimental,
     Wheel,
     WheelCap,
-    WheelCritical,
     WheelLane,
     /// 사이드바의 버튼 그림. 기존 UI 의 파일을 그대로 쓴다
     SidebarSettings,
@@ -123,12 +122,11 @@ pub enum ImageId {
 }
 
 impl ImageId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Carrot,
         Self::Experimental,
         Self::Wheel,
         Self::WheelCap,
-        Self::WheelCritical,
         Self::WheelLane,
         Self::SidebarSettings,
         Self::SidebarCarrotWeb,
@@ -142,7 +140,6 @@ impl ImageId {
             Self::Experimental => "experimental.png",
             Self::Wheel => "carrot-wheel.png",
             Self::WheelCap => "carrot-wheel-cap.png",
-            Self::WheelCritical => "carrot-wheel-critical.png",
             Self::WheelLane => "carrot-wheel-lane.png",
             Self::SidebarSettings => "../../../../assets/images/button_settings.png",
             Self::SidebarCarrotWeb => "../../../../assets/icons/carrot_web.png",

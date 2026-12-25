@@ -5,9 +5,9 @@ use core::f32::consts::{FRAC_PI_2, PI};
 use model::ComputeState;
 use scene::{Cap, Painter, Point, Rgba};
 
-use crate::layout::{AlertBlock, CarrotCorner, CompactTop, Layout, Row, row};
+use crate::layout::{CarrotCorner, CompactTop, Layout, Row, row};
 use crate::tokens::font::weight;
-use crate::tokens::{auto_signal, compute_badge, layout, outline};
+use crate::tokens::{compute_badge, layout, outline};
 use crate::{FittedLines, Look, Stay, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,24 +45,24 @@ impl ComputeBadge {
         if let Some(top) = &layout.compact_top {
             draw_compact(ui, top, p);
         } else if let Some((badge, shown)) = self.shown.follow(ui, resolve(ui)) {
-            draw_wide(ui, badge, &mut p.faded(shown.presence()));
+            draw_wide(ui, badge, layout.cards.small_half, &mut p.faded(shown.presence()));
         }
     }
 }
 
-/// C3: 당근 바로 아래. 짧으면 당근 가운데에 맞추고 길면 오른쪽 끝에서 왼쪽으로 늘어난다.
-fn draw_wide(ui: &Ui<'_>, badge: &Badge, p: &mut Painter<'_>) {
+/// C3: 당근 바로 아래. 짧으면 당근 가운데에 맞추고 길면 오른쪽 끝에서 왼쪽으로 늘어난다. `busy`는 가운데 알림 카드의 반폭이다.
+fn draw_wide(ui: &Ui<'_>, badge: &Badge, busy: f32, p: &mut Painter<'_>) {
     let t = compute_badge::C3;
     let (dot_gap, max_width) = (compute_badge::c3::DOT_GAP, compute_badge::c3::MAX_WIDTH);
     let right = ui.width() - layout::c3::PAD_X;
     let lead = t.dot * 2.0 + dot_gap;
-    let (room, lines) = match center_text_half(ui) {
-        None => {
+    let (room, lines) = match busy > 0.0 {
+        false => {
             let look = Look::text(t.size, badge.color).within(max_width - lead);
             (max_width, ui.fit_lines(&badge.label, &look, t.size).1)
         }
-        // 가운데 경고 문구가 먼저다.
-        Some(busy) => (
+        // 알림 카드가 먼저다.
+        true => (
             max_width.min(right - (ui.width() / 2.0 + busy + 40.0)),
             FittedLines { first: &badge.label, second: None },
         ),
@@ -114,26 +114,12 @@ fn draw_dot(ui: &Ui<'_>, badge: &Badge, at: Point, p: &mut Painter<'_>) {
     }
 }
 
-/// 화면 가운데 경고·안내 문구가 차지하는 반폭.
-fn center_text_half(ui: &Ui<'_>) -> Option<f32> {
-    let half = |text: &str, size: f32, weight: u16| ui.text_width(text, size, weight) / 2.0;
-    let half = if let Some(shown) = &ui.now.drive.alert {
-        AlertBlock::new(ui, shown).half_width(ui)
-    } else {
-        let indicator = ui.now.navigation.indicator.as_ref()?;
-        let t = auto_signal::C3;
-        half(&indicator.text1, t.size, weight::VALUE).max(half(&indicator.text2, t.sub_size, weight::TEXT))
-            + 40.0
-    };
-    (half > 0.0).then_some(half)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
-    use model::{Alert, AlertSize, Compute, Device, UiSnapshot};
+    use model::{Compute, Device, Indicator, UiSnapshot};
     use scene::Scene;
 
     fn snapshot(label: &str, state: ComputeState) -> UiSnapshot {
@@ -158,18 +144,18 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_alert_keeps_its_place() {
+    fn a_wide_card_keeps_its_place() {
         let fonts = fonts();
         let count = |text: &str| {
             let mut now = snapshot("Jetson 업데이트 다운로드 중 44%", ComputeState::Loading);
-            now.drive.alert = Some(Alert { text1: text.into(), size: AlertSize::Mid, ..Alert::default() });
+            now.navigation.indicator = Some(Indicator { text1: text.into(), ..Indicator::default() });
             let mut scene = Scene::default();
             let ui = ui(&now, Device::C3, 0.0, &fonts);
-            let layout = Layout::new(&ui, &mut SpeedMemory::default());
+            let layout = Layout::new(&ui, &mut Memory::default());
             ComputeBadge::default().draw(&ui, &layout, &mut Painter::new(&mut scene));
             scene.items.len()
         };
         assert!(count("") > 0);
-        assert_eq!(count("전방을 주시하고 핸들을 잡으세요"), 0);
+        assert_eq!(count("우 · ATC 차선변경 · 점등 확인 · 주변을 확인하세요"), 0);
     }
 }

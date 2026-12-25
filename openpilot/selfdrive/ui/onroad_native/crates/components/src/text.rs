@@ -1,5 +1,5 @@
 //! 글자. 카메라 위에서도 읽히도록 얇은 어두운 외곽선과 옅은 그림자를 함께 그린다.
-//! 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
+//! 알림 카드를 빼면 뒤에 판을 깔지 않으므로 카메라 영상이 가려지지 않는다.
 
 use arrayvec::{ArrayString, ArrayVec};
 use model::Device;
@@ -28,13 +28,24 @@ pub struct Look {
     pub max_width: f32,
     /// 숫자 칸 사이. 음수면 좁힌다
     pub tracking: f32,
+    /// 외곽선과 그림자를 뺀다. 이미 어두운 판 위에 있는 글자다
+    pub plain: bool,
 }
 
 impl Look {
     /// 보조 글자
     pub fn text(size: f32, color: Rgba) -> Self {
         let align = Align::Left;
-        Self { size, weight: weight::TEXT, color, align, alpha: 1.0, max_width: f32::INFINITY, tracking: 0.0 }
+        Self {
+            size,
+            weight: weight::TEXT,
+            color,
+            align,
+            alpha: 1.0,
+            max_width: f32::INFINITY,
+            tracking: 0.0,
+            plain: false,
+        }
     }
 
     /// 한눈에 볼 값
@@ -65,6 +76,10 @@ impl Look {
 
     pub fn tracking(self, tracking: f32) -> Self {
         Self { tracking, ..self }
+    }
+
+    pub fn plain(self) -> Self {
+        Self { plain: true, ..self }
     }
 
     fn left_of(&self, x: f32, width: f32) -> f32 {
@@ -141,7 +156,8 @@ impl Ui<'_> {
 
     fn style(&self, look: &Look) -> TextStyle {
         // 반투명 글자는 아래 외곽선이 비쳐 얼룩지므로 같은 밝기의 불투명 색으로 바꾼다.
-        TextStyle { size: look.size, color: self.ink(look.color.solid()), under: Some(self.under(look.size)) }
+        let under = (!look.plain).then(|| self.under(look.size));
+        TextStyle { size: look.size, color: self.ink(look.color.solid()), under }
     }
 
     /// 글자 한 줄. `y`는 기준선이다. 그린 폭을 돌려준다.
@@ -220,9 +236,10 @@ impl Ui<'_> {
     /// 말줄임 대신 글자를 `min_size`까지 줄이고, 그래도 길면 두 줄로 나눈다. 두 줄로도 길면 들어갈 때까지 줄인다.
     /// 줄바꿈이 적힌 글은 거기서 나눈다. 크기와 줄들을 준다. `look`의 크기와 폭에 맞춘다.
     pub fn fit_lines<'t>(&self, text: &'t str, look: &Look, min_size: f32) -> (f32, FittedLines<'t>) {
+        let text = text.trim_end();
         let unit = |text: &str| self.text_width(text, 1.0, look.weight).max(1e-3);
         let fitted = look.max_width / unit(text);
-        let written = text.trim_end().find('\n');
+        let written = text.find('\n');
         if fitted >= min_size && written.is_none() {
             // 몇 글자가 바뀔 때마다 크기가 떨리지 않게 두 칸씩 줄인다.
             let size = look.size - ((look.size - fitted).max(0.0) / 2.0).ceil() * 2.0;
@@ -235,7 +252,11 @@ impl Ui<'_> {
         };
         let words = match written {
             Some(at) => split(&mut [(at, at + 1)].into_iter()),
-            None => split(&mut text.match_indices(' ').map(|(at, _)| (at, at + 1))),
+            // 쌍점으로 시작하는 줄은 만들지 않는다.
+            None => {
+                let spaces = text.match_indices(' ').filter(|(at, _)| !text[at + 1..].starts_with(':'));
+                split(&mut spaces.map(|(at, _)| (at, at + 1)))
+            }
         };
         // 낱말을 쪼개느니 글자를 더 줄인다. 글자 사이에서 나눠도 되는 말만 그렇게 한다.
         let readable = |(wide, ..): &(f32, &str, &str)| look.max_width / wide >= min_size * WORD_SHRINK;
@@ -354,6 +375,8 @@ mod tests {
         assert_eq!(lines.first, "SOFORT DIE KONTROLLE");
         let (_, lines) = ui.fit_lines("교정 중:\n45%", &look, 36.0);
         assert_eq!((lines.first, lines.second), ("교정 중:", Some("45%")));
+        let (_, lines) = ui.fit_lines("보정이 틀어졌습니다 : 기기를 다시 붙이세요", &look, 36.0);
+        assert_eq!(lines.second, Some("기기를 다시 붙이세요"));
         assert_eq!(breaks("ก็เป").collect::<Vec<_>>(), ["ก็".len()]);
         assert_eq!(breaks("liveTracks").next(), None);
     }

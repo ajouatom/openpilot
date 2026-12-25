@@ -35,8 +35,8 @@ pub mod ambient {
 pub mod color {
     use super::Rgba;
 
-    /// 위험 경고 바탕
-    pub const ALARM: Rgba = Rgba::hex(0x220606);
+    /// 위험 카드 바탕
+    pub const ALARM: Rgba = Rgba::hex(0xC9253B);
     /// 카메라가 없을 때 바탕
     pub const CANVAS: Rgba = Rgba::hex(0x080707);
     /// 영상이 없을 때 땅
@@ -51,7 +51,7 @@ pub mod color {
     pub mod lens {
         use super::Rgba;
 
-        /// 신호등 몸통
+        /// 신호등과 알림 카드 바탕
         pub const BODY: Rgba = Rgba::hex(0x0A0A09);
         /// 신호등 렌즈 반사
         pub const SHINE: Rgba = Rgba::hex(0xFFFFFF);
@@ -140,11 +140,13 @@ pub mod font {
         pub const BODY: f32 = 76.0;
         /// 현재속도
         pub const HERO: f32 = 232.0;
+        /// 속도 이유. 가장 작은 글자이며 이보다 작게 쓰지 않는다
+        pub const NOTE: f32 = 44.0;
         /// 설정속도
-        pub const SET: f32 = 128.0;
+        pub const SET: f32 = 100.0;
         /// 날짜 · 상태 값 · 안내 두 번째 줄
         pub const SUB: f32 = 60.0;
-        /// 가장 작은 글자. 이보다 작게 쓰지 않는다
+        /// 상태 글자
         pub const TAG: f32 = 48.0;
         /// 시각 · 회전까지 거리 · 큰 경고
         pub const TITLE: f32 = 108.0;
@@ -241,9 +243,9 @@ pub mod motion {
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
-    /// 바뀐 숫자가 굴러 들어오는 시간 (초)
+    /// 바뀐 숫자가 들어오는 시간 (초)
     pub const ROLL: f32 = 0.2;
-    /// 바뀐 숫자의 크기와 빛이 가라앉는 시간. 기존 화면과 같은 빠르기 (초)
+    /// 바뀐 숫자의 빛이 가라앉는 시간. 기존 화면과 같은 빠르기 (초)
     pub const SETTLE: f32 = 0.45;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
@@ -268,6 +270,15 @@ pub mod outline {
         /// 글자 크기 대비 한쪽 두께
         pub const RATIO: f32 = 0.028;
     }
+}
+
+pub mod plate {
+    /// 바탕 진하기. 아래 깔린 그림자와 겹쳐 뒤가 약 20% 비친다
+    pub const ALPHA: f32 = 0.62;
+    /// 둘레 선 진하기
+    pub const RIM_ALPHA: f32 = 0.22;
+    /// 그림자 진하기
+    pub const SHADOW_ALPHA: f32 = 0.82;
 }
 
 pub mod shadow {
@@ -298,15 +309,20 @@ pub mod alert {
     pub struct Tokens {
         pub caution: Rgba,
         pub danger: Rgba,
+        /// 접힌 안내
+        pub folded_size: f32,
         /// 전체 화면 테두리
         pub frame: f32,
         pub frame_mid: f32,
         /// 전체 화면 경고 · 가장자리 색
         pub frame_near: f32,
         pub full_size: f32,
+        pub full_sub_size: f32,
         pub info: Rgba,
+        pub mid_size: f32,
         /// 테두리에서 안으로 번지는 폭
         pub reach: f32,
+        /// 한 줄 안내
         pub small_size: f32,
         pub sub: Rgba,
         pub sub_size: f32,
@@ -315,29 +331,35 @@ pub mod alert {
     pub const C3: Tokens = Tokens {
         caution: Rgba::hex(0xF5C84C),
         danger: Rgba::hex(0xF0384E),
+        folded_size: 48.0,
         frame: 26.0,
         frame_mid: 0.16,
         frame_near: 0.46,
-        full_size: 135.0,
+        full_size: 128.0,
+        full_sub_size: 76.0,
         info: Rgba::hex(0xF7F5F2),
+        mid_size: 100.0,
         reach: 300.0,
         small_size: 76.0,
         sub: Rgba::hex(0xF7F5F2),
-        sub_size: 76.0,
+        sub_size: 60.0,
     };
 
     pub const C4: Tokens = Tokens {
         caution: Rgba::hex(0xF5C84C),
         danger: Rgba::hex(0xF0384E),
+        folded_size: 20.0,
         frame: 9.0,
         frame_mid: 0.16,
         frame_near: 0.46,
-        full_size: 50.0,
+        full_size: 42.0,
+        full_sub_size: 28.0,
         info: Rgba::hex(0xF7F5F2),
+        mid_size: 34.0,
         reach: 90.0,
-        small_size: 42.0,
+        small_size: 34.0,
         sub: Rgba::hex(0xF7F5F2),
-        sub_size: 28.0,
+        sub_size: 22.0,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -345,20 +367,6 @@ pub mod alert {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
-    }
-
-    /// C3 에만 있는 값
-    pub mod c3 {
-        pub const MAX_WIDTH: f32 = 1740.0;
-        pub const MID_SIZE: f32 = 108.0;
-        pub const SUB_Y: f32 = 374.0;
-        pub const TITLE_Y: f32 = 286.0;
-    }
-
-    /// C4 에만 있는 값
-    pub mod c4 {
-        pub const FULL_MIN_SIZE: f32 = 36.0;
-        pub const MIN_SIZE: f32 = 34.0;
     }
 }
 
@@ -371,33 +379,24 @@ pub mod auto_signal {
         /// 점등이 확인됨
         pub confirmed: Rgba,
         pub ended: Rgba,
-        pub line_gap: f32,
-        pub max_width: f32,
         pub size: f32,
         pub sub_size: f32,
-        pub y: f32,
     }
 
     pub const C3: Tokens = Tokens {
         color: Rgba::hex(0xF7F5F2),
         confirmed: Rgba::hex(0x42C285),
         ended: Rgba::hex(0xE6E2DA),
-        line_gap: 74.0,
-        max_width: 1200.0,
-        size: 60.0,
-        sub_size: 60.0,
-        y: 286.0,
+        size: 48.0,
+        sub_size: 44.0,
     };
 
     pub const C4: Tokens = Tokens {
         color: Rgba::hex(0xF7F5F2),
         confirmed: Rgba::hex(0x42C285),
         ended: Rgba::hex(0xE6E2DA),
-        line_gap: 22.0,
-        max_width: 316.0,
         size: 20.0,
         sub_size: 18.0,
-        y: 88.0,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -405,17 +404,6 @@ pub mod auto_signal {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
-    }
-
-    /// C3 에만 있는 값
-    pub mod c3 {
-        pub const Y_UNDER_ALERT: f32 = 382.0;
-        pub const Y_UNDER_TWO_LINES: f32 = 470.0;
-    }
-
-    /// C4 에만 있는 값
-    pub mod c4 {
-        pub const X: f32 = 262.0;
     }
 }
 
@@ -1103,7 +1091,7 @@ pub mod gap_bar {
         /// 빈 칸
         pub empty_alpha: f32,
         pub grow: f32,
-        /// 현재속도 오른쪽으로 띄우는 폭
+        /// 설정속도 칸 오른쪽으로 띄우는 폭
         pub offset: f32,
         pub radius: f32,
         /// 칸 밑 어두운 테두리
@@ -1164,7 +1152,7 @@ pub mod junction_badge {
         pub size: f32,
     }
 
-    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), lift: 412.0, max_width: 420.0, size: 60.0 };
+    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), lift: 276.0, max_width: 420.0, size: 60.0 };
 }
 
 pub mod lane_guide {
@@ -1727,6 +1715,140 @@ pub mod link_status {
     }
 }
 
+pub mod notice_card {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Tokens {
+        /// 같은 문구가 이 안에 돌아오면 다시 내려오지 않는다 (초)
+        pub again: f32,
+        pub body: Rgba,
+        pub body_alpha: f32,
+        pub center_x: f32,
+        /// 위험 단계 바탕
+        pub danger: Rgba,
+        pub danger_alpha: f32,
+        /// 안내가 이보다 오래 가면 한 줄로 접는다 (초)
+        pub fold: f32,
+        /// 전체 화면 경고. 테두리에 닿지 않게 내린다
+        pub full_top: f32,
+        pub full_width: f32,
+        /// 카드 사이
+        pub gap: f32,
+        /// 한 줄 카드의 그림. 첫 줄 글자 크기 대비
+        pub icon: f32,
+        /// 그림과 글자 사이
+        pub icon_gap: f32,
+        /// 두 줄 카드의 그림
+        pub icon_tall: f32,
+        /// 줄 높이. 글자 크기 대비
+        pub line: f32,
+        /// 둘째 줄을 줄이는 한계
+        pub min_sub_size: f32,
+        /// 좌우 여백. 첫 줄 글자 크기 대비
+        pub pad_x: f32,
+        /// 위아래 여백. 첫 줄 글자 크기 대비
+        pub pad_y: f32,
+        /// 신호등 모서리와 같다
+        pub radius: f32,
+        pub rim: Rgba,
+        pub rim_alpha: f32,
+        pub rim_width: f32,
+        pub shadow_alpha: f32,
+        pub shadow_blur: f32,
+        pub shadow_y: f32,
+        /// 첫 줄을 줄이는 한계. 더 길면 두 줄로 나눈다
+        pub shrink: f32,
+        /// 작은 카드 자리. 상태 줄 아래, 신호등과 같은 높이
+        pub slot: f32,
+        /// 설정속도와 DM 사이
+        pub slot_width: f32,
+        pub slot_x: f32,
+        pub top: f32,
+        /// 카드가 넓어지는 한계. 시각과 당근을 가리지 않는다
+        pub width: f32,
+    }
+
+    pub const C3: Tokens = Tokens {
+        again: 1.0,
+        body: Rgba::hex(0x0A0A09),
+        body_alpha: 0.62,
+        center_x: 1080.0,
+        danger: Rgba::hex(0xC9253B),
+        danger_alpha: 0.92,
+        fold: 4.0,
+        full_top: 40.0,
+        full_width: 1800.0,
+        gap: 14.0,
+        icon: 0.96,
+        icon_gap: 0.32,
+        icon_tall: 1.16,
+        line: 1.16,
+        min_sub_size: 44.0,
+        pad_x: 0.52,
+        pad_y: 0.32,
+        radius: 41.0,
+        rim: Rgba::hex(0xF7F5F2),
+        rim_alpha: 0.22,
+        rim_width: 3.0,
+        shadow_alpha: 0.82,
+        shadow_blur: 14.0,
+        shadow_y: 3.0,
+        shrink: 0.75,
+        slot: 224.0,
+        slot_width: 1200.0,
+        slot_x: 1080.0,
+        top: 22.0,
+        width: 1340.0,
+    };
+
+    pub const C4: Tokens = Tokens {
+        again: 1.0,
+        body: Rgba::hex(0x0A0A09),
+        body_alpha: 0.62,
+        center_x: 238.0,
+        danger: Rgba::hex(0xC9253B),
+        danger_alpha: 0.92,
+        fold: 4.0,
+        full_top: 12.0,
+        full_width: 440.0,
+        gap: 6.0,
+        icon: 0.96,
+        icon_gap: 0.32,
+        icon_tall: 1.16,
+        line: 1.16,
+        min_sub_size: 18.0,
+        pad_x: 0.52,
+        pad_y: 0.32,
+        radius: 18.0,
+        rim: Rgba::hex(0xF7F5F2),
+        rim_alpha: 0.22,
+        rim_width: 1.5,
+        shadow_alpha: 0.82,
+        shadow_blur: 5.0,
+        shadow_y: 1.0,
+        shrink: 0.75,
+        slot: 64.0,
+        slot_width: 324.0,
+        slot_x: 253.0,
+        top: 8.0,
+        width: 420.0,
+    };
+
+    pub const fn get(device: Device) -> &'static Tokens {
+        match device {
+            Device::C3 => &C3,
+            Device::C4 => &C4,
+        }
+    }
+
+    /// C4 에만 있는 값
+    pub mod c4 {
+        /// 카드가 이보다 내려오면 현재속도도 비킨다
+        pub const DEEP: f32 = 124.0;
+    }
+}
+
 pub mod path {
     use super::*;
 
@@ -2196,8 +2318,6 @@ pub mod set_speed {
         pub on: Rgba,
         pub override_: Rgba,
         pub size: f32,
-        /// 바뀐 순간의 크기 배율. 옆의 속도 이유에 닿지 않는 만큼만
-        pub swell: f32,
     }
 
     pub const C3: Tokens = Tokens {
@@ -2206,8 +2326,7 @@ pub mod set_speed {
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
-        size: 128.0,
-        swell: 1.1,
+        size: 100.0,
     };
 
     pub const C4: Tokens = Tokens {
@@ -2217,7 +2336,6 @@ pub mod set_speed {
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 50.0,
-        swell: 1.1,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -2380,15 +2498,13 @@ pub mod speed_block {
     pub struct Tokens {
         /// 글자 크기 대비 숫자가 차지하는 높이
         pub cap: f32,
-        /// 현재속도에서 설정속도까지
-        pub lift: f32,
         /// 맨 아랫줄에서 현재속도까지
         pub row: f32,
     }
 
-    pub const C3: Tokens = Tokens { cap: 0.727, lift: 44.0, row: 86.0 };
+    pub const C3: Tokens = Tokens { cap: 0.727, row: 86.0 };
 
-    pub const C4: Tokens = Tokens { cap: 0.727, lift: 12.0, row: 33.0 };
+    pub const C4: Tokens = Tokens { cap: 0.727, row: 33.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
@@ -2397,9 +2513,19 @@ pub mod speed_block {
         }
     }
 
+    /// C3 에만 있는 값
+    pub mod c3 {
+        /// 현재속도에서 설정속도까지 옆으로 띄우는 폭
+        pub const SIDE: f32 = 28.0;
+        /// 설정속도와 바로 위 속도 이유 사이
+        pub const STACK: f32 = 20.0;
+    }
+
     /// C4 에만 있는 값
     pub mod c4 {
         pub const BOTTOM: f32 = 14.0;
+        /// 현재속도에서 설정속도까지
+        pub const LIFT: f32 = 12.0;
         /// 설정속도 높이를 정하는 기준 크기
         pub const LIFT_BASE: f32 = 100.0;
         pub const X: f32 = 14.0;
@@ -2505,22 +2631,24 @@ pub mod speed_reason {
         /// 감속 중
         pub caution: Rgba,
         pub color: Rgba,
-        /// 설정속도에서 띄우는 폭
-        pub gap: f32,
         pub size: f32,
     }
 
-    pub const C3: Tokens =
-        Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), gap: 30.0, size: 60.0 };
+    pub const C3: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 44.0 };
 
-    pub const C4: Tokens =
-        Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), gap: 12.5, size: 23.0 };
+    pub const C4: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 23.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
+    }
+
+    /// C4 에만 있는 값
+    pub mod c4 {
+        /// 설정속도에서 띄우는 폭
+        pub const GAP: f32 = 12.5;
     }
 }
 
@@ -2889,7 +3017,7 @@ pub mod traffic_light {
     pub const C3: Tokens = Tokens {
         amber: Rgba::hex(0xF5C84C),
         body: Rgba::hex(0x0A0A09),
-        body_alpha: 0.92,
+        body_alpha: 0.62,
         dim_alpha: 0.18,
         fade: 0.3,
         gap: 10.0,
@@ -2903,7 +3031,7 @@ pub mod traffic_light {
         paused_alpha: 0.68,
         red: Rgba::hex(0xF0384E),
         rim: Rgba::hex(0xF7F5F2),
-        rim_alpha: 0.34,
+        rim_alpha: 0.22,
         rim_width: 3.0,
         shadow_blur: 14.0,
         shadow_y: 3.0,

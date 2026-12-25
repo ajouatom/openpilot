@@ -130,7 +130,7 @@ impl SpeedLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SpeedMemory;
+    use crate::layout::Memory;
     use crate::ui::testing::{fonts, ui};
     use model::{Device, SpeedLimits, UiSnapshot};
 
@@ -169,7 +169,7 @@ mod tests {
             let mut now = UiSnapshot::default();
             now.navigation.speed_limits = limits;
             let ui = ui(&now, device, 0.0, &fonts);
-            let layout = Layout::new(&ui, &mut SpeedMemory::default());
+            let layout = Layout::new(&ui, &mut Memory::default());
             resolve(&ui, &layout).map(|(limit, _)| (limit.kph, limit.camera))
         };
         for device in [Device::C3, Device::C4] {
