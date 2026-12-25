@@ -25,6 +25,7 @@ model = { path = "crates/model" }
 scene = { path = "crates/scene" }
 components = { path = "crates/components" }
 raster = { path = "crates/raster" }
+webgl = { path = "crates/webgl" }
 platform = { path = "crates/platform" }
 ingest = { path = "crates/ingest" }
 recorder = { path = "crates/recorder" }

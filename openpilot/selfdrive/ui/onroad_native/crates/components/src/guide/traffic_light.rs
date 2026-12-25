@@ -82,11 +82,12 @@ impl TrafficLight {
         let t = traffic_light::C3;
         let now = self.follow(ui);
         let shown = lerp(now.from.presence(), now.value.presence(), now.k);
-        let top = self.glide(ui.time, resting_top(ui, layout), shown < 0.01);
+        let rest = resting(ui, layout);
+        let top = self.glide(ui.time, rest.y, shown < 0.01);
         if !ui.is_c3() || shown <= 0.01 {
             return;
         }
-        let center = Point::new(ui.width() / 2.0, top + t.height / 2.0);
+        let center = Point::new(rest.x, top + t.height / 2.0);
         let p = &mut p.faded(shown);
         draw_glow(p, center, &now);
         draw_body(p, center);
@@ -94,12 +95,16 @@ impl TrafficLight {
         draw_pause(p, center, now.in_turn(Seen::Paused));
     }
 
-    /// 도로 위 그림이 올라갈 수 있는 가장 높은 자리. 앞차 박스는 신호등을 덮지 않는다.
-    pub fn road_top(&mut self, ui: &Ui<'_>, layout: &Layout) -> f32 {
-        match self.follow(ui).value {
-            Seen::Nothing => layout.cards.end,
-            _ => resting_top(ui, layout) + traffic_light::C3.height + CLEAR,
-        }
+    pub fn forget_place(&mut self) {
+        self.top = None;
+    }
+
+    /// 켜져 있을 때의 자리.
+    pub fn area(&mut self, ui: &Ui<'_>, layout: &Layout) -> Option<Rect> {
+        let t = traffic_light::C3;
+        let rest = resting(ui, layout);
+        let area = Rect::new(rest.x - t.width / 2.0, rest.y, t.width, t.height);
+        (self.follow(ui).value != Seen::Nothing).then_some(area)
     }
 
     /// 카드가 나타나거나 사라지면 튀지 않고 짧게 미끄러진다.
@@ -121,9 +126,26 @@ impl TrafficLight {
     }
 }
 
-/// 상태 줄이나 알림 카드 바로 아래.
-fn resting_top(ui: &Ui<'_>, layout: &Layout) -> f32 {
-    layout.cards.end.max(ui.covered) + traffic_light::C3.gap
+/// 도로 위 그림이 올라갈 수 있는 가장 높은 자리. 앞차 박스는 신호등을 덮지 않는다.
+pub fn road_top(layout: &Layout) -> f32 {
+    layout.light.map_or(layout.cards.end, |light| light.y + traffic_light::C3.height + CLEAR)
+}
+
+/// 신호등의 가운데 x 와 위 끝. 상태 줄이나 알림 카드 바로 아래다.
+fn resting(ui: &Ui<'_>, layout: &Layout) -> Point {
+    let t = traffic_light::C3;
+    let cards = &layout.cards;
+    let below = Point::new(ui.width() / 2.0, cards.end.max(ui.covered) + t.gap);
+    let speed = layout.speed.reserved(ui);
+    if !ui.is_low() || below.y + t.height + t.gap < speed.y {
+        return below;
+    }
+    // 낮은 화면에서 카드가 속도 바로 위까지 내려오면 옆으로 비킨다. 그동안 그 자리의 당근은 없다.
+    let half = t.width / 2.0 + CLEAR;
+    match cards.rects.as_slice() {
+        [_, small] => Point::new(small.right() + half, small.y),
+        _ => Point::new(speed.right() + CLEAR + half, below.y),
+    }
 }
 
 fn lens(center: Point, column: f32) -> Point {
