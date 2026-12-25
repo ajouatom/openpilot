@@ -17,10 +17,9 @@ pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
 /// Place in the queue before the graph shifts it by one: it lands in the oldest
 /// of the 25 bins, where the model saw the pulse on the last run before it left.
 const HOLD_AT: usize = 4;
-/// The same for a turn begun by hand: 85 runs (4.3 s) old, gone 0.8 s later.
-/// Replay of ten turns with the wheel at 20 to 60 deg: nine followed the hand
-/// sooner and none later; entered new, five to nine fell behind it. A wrong
-/// request in nine lane moves was over after those 0.8 s.
+/// The same for a turn begun by hand: 85 runs (4.3 s) old, then held like any
+/// other. Replay of ten turns with the wheel at 20 to 60 deg: nine followed the
+/// hand sooner and none later; entered new, five to nine fell behind it.
 const HAND_AT: usize = 15;
 /// The turn has begun: this much wheel, or this much planned heading 3.9 s
 /// ahead, toward it for `START_RUNS` runs. Of the eight requests longer than
@@ -130,7 +129,10 @@ pub(super) struct Frame {
 impl TurnMemory {
     fn cancel(&mut self) -> Change {
         let was_holding = self.holding;
-        *self = Self::default();
+        *self = Self {
+            entered: self.entered,
+            ..Self::default()
+        };
         if was_holding {
             Change::Release
         } else {
@@ -151,19 +153,18 @@ impl TurnMemory {
     }
 
     pub fn before(&mut self, f: &Frame) -> Change {
-        if f.by_hand {
-            // Never held: the car turns already, and this request is old.
-            let change = match (f.edge, self.entered) {
-                (true, false) => Change::Enter(f.desire),
-                (true, true) => Change::Skip,
-                (false, _) => Change::Unchanged,
-            };
-            let entered = self.entered || f.edge;
+        let again = f.by_hand && self.entered;
+        self.entered = f.by_hand && (again || f.edge);
+        if f.by_hand && f.edge {
             self.cancel();
-            self.entered = entered;
-            return change;
+            if again {
+                return Change::Skip;
+            }
+            self.direction = f.desire;
+            self.last_time = Some(f.now);
+            self.ticks = WINDOW - HAND_AT + usize::from(f.runs);
+            return Change::Enter(f.desire);
         }
-        self.entered = false;
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
             return self.cancel();
         }
@@ -212,7 +213,7 @@ impl TurnMemory {
         let entry = self.missed == 0 && self.begun >= START_RUNS;
         if self.turned >= TURNED_DEG
             || self.held_m >= MAX_HOLD_M
-            || f.speed > MAX_SPEED
+            || (f.speed > MAX_SPEED && !f.by_hand)
             || self.missed > MAX_MISSED
             || !(self.holding || entry)
         {
@@ -277,7 +278,8 @@ pub(super) fn frame(
         });
     let turn = helper.lever_turn
         && helper.gates.turn_allowed
-        && !helper.blinker_ignore
+        // Torque against a waiting lane change, before the turn by hand.
+        && (!helper.blinker_ignore || helper.turn_by_hand)
         && helper.lane_change_state == State::Off
         && car.get_turn_signal_driver_valid()
         && car.get_turn_signal_driver_direction() == side
@@ -382,6 +384,11 @@ mod tests {
                 ..RIGHT
             };
             let edge = Frame { edge: true, ..hand };
+            let fast = Frame {
+                speed: 11.,
+                yaw_rate: Some(0.),
+                ..hand
+            };
             let mut m = Drive::default();
             let change = m.run(1, edge);
             assert_eq!(change, Change::Enter(side));
@@ -394,13 +401,23 @@ mod tests {
                 .collect();
             assert_eq!(cells.iter().sum::<f32>(), 1.);
             assert_eq!(cells[HAND_AT * CHANNELS + usize::from(side)], 1.);
-            // It leaves by itself and is never held.
-            assert_eq!(m.run(200, hand), Change::Unchanged);
+            // Held on from the oldest bin, at any speed, until 20 deg are turned.
+            assert_eq!(m.run(HAND_AT - 1, fast), Change::Unchanged);
+            assert_eq!(m.run(20, fast), Change::Retain(side));
+            let left = if side == 1 { -1. } else { 1. };
+            let turning = Frame {
+                yaw_rate: Some(left * 10.1_f64.to_radians()),
+                ..hand
+            };
+            assert_eq!(m.run(39, turning), Change::Retain(side));
+            assert_eq!(m.run(1, turning), Change::Release);
+            assert_eq!(m.run(50, hand), Change::Unchanged);
             // Steering assist drops out in the turn and comes back.
             assert_eq!(m.run(20, Frame { desire: 0, ..hand }), Change::Unchanged);
             let again = m.run(1, edge);
             assert_eq!((again, again.queue()), (Change::Skip, None));
             assert!(again.drops_pulse());
+            assert_eq!(m.run(150, hand), Change::Unchanged);
             // The next latch is a new one; a normal edge keeps its own pulse.
             assert_eq!(m.run(1, Frame { desire: 0, ..RIGHT }), Change::Unchanged);
             assert_eq!(m.run(1, edge), Change::Enter(side));
@@ -412,6 +429,29 @@ mod tests {
                 },
             );
             assert!(!normal.drops_pulse());
+            // Torque against the turn or the lever ends it early.
+            for (runs, f) in [
+                (
+                    5,
+                    Frame {
+                        against: true,
+                        ..hand
+                    },
+                ),
+                (
+                    1,
+                    Frame {
+                        intent: Intent::Ended,
+                        ..hand
+                    },
+                ),
+            ] {
+                let mut m = Drive::default();
+                m.run(1, edge);
+                assert_eq!(m.run(HAND_AT + 1, hand), Change::Retain(side));
+                assert_eq!(m.run(runs, f), Change::Release);
+                assert_eq!(m.run(50, hand), Change::Unchanged);
+            }
         }
     }
 
