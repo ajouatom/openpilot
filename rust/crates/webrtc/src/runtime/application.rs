@@ -209,13 +209,14 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::{future::Future, net::Ipv4Addr};
 
     const OFFER: &str = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:abcd\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\na=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\n";
 
     /// Only `maintain` starts a session's transport and drops a closed one.
     #[tokio::test]
-    async fn each_new_session_wakes_idle_maintenance() -> Result<(), Error> {
+    async fn maintenance_sleeps_without_a_session_and_wakes_for_each_new_one() -> Result<(), Error>
+    {
         let app = Application::new(
             Profile {
                 carrot: false,
@@ -239,12 +240,24 @@ mod tests {
                 }
             }
         };
+        let mut maintain = std::pin::pin!(app.maintain());
         tokio::select! {
-            () = app.maintain() => {}
+            () = &mut maintain => {}
             done = tokio::time::timeout(Duration::from_secs(5), sessions) => {
                 assert!(done.is_ok(), "maintenance slept through a session");
             }
         }
+        let mut polls = 0;
+        let counted = std::future::poll_fn(|cx| {
+            polls += 1;
+            maintain.as_mut().poll(cx)
+        });
+        let idle = tokio::time::timeout(Duration::from_millis(200), counted).await;
+        // Its 5 ms loop would be polled about 40 times.
+        assert!(
+            idle.is_err() && polls < 10,
+            "{polls} polls without a session"
+        );
         Ok(())
     }
 }
