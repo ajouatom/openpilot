@@ -1720,21 +1720,23 @@ pub mod notice_card {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
-        /// 같은 문구가 이 안에 돌아오면 다시 내려오지 않는다 (초)
-        pub again: f32,
         pub body: Rgba,
         pub body_alpha: f32,
         pub center_x: f32,
         /// 위험 단계 바탕
         pub danger: Rgba,
         pub danger_alpha: f32,
-        /// 안내가 이보다 오래 가면 한 줄로 접는다 (초)
+        /// 안내가 이보다 오래 가면 한 줄로 접는다. 5초짜리 시작 안내는 접히지 않는다 (초)
         pub fold: f32,
         /// 전체 화면 경고. 테두리에 닿지 않게 내린다
         pub full_top: f32,
         pub full_width: f32,
         /// 카드 사이
         pub gap: f32,
+        /// 위로 나가는 시간 (초)
+        pub hide: f32,
+        /// 경고가 끊겨도 이만큼은 그대로 둔다. 잠깐 끊긴 것이 다시 내려오지 않는다 (초)
+        pub hold: f32,
         /// 한 줄 카드의 그림. 첫 줄 글자 크기 대비
         pub icon: f32,
         /// 그림과 글자 사이
@@ -1751,12 +1753,16 @@ pub mod notice_card {
         pub pad_y: f32,
         /// 신호등 모서리와 같다
         pub radius: f32,
+        /// 접힌 안내가 다른 경고에 밀렸다가 이 안에 돌아오면 접힌 채로 뜬다 (초)
+        pub remember: f32,
         pub rim: Rgba,
         pub rim_alpha: f32,
         pub rim_width: f32,
         pub shadow_alpha: f32,
         pub shadow_blur: f32,
         pub shadow_y: f32,
+        /// 제자리까지 내려오는 시간. 위험은 그 절반 (초)
+        pub show: f32,
         /// 첫 줄을 줄이는 한계. 더 길면 두 줄로 나눈다
         pub shrink: f32,
         /// 작은 카드 자리. 상태 줄 아래, 신호등과 같은 높이
@@ -1765,21 +1771,24 @@ pub mod notice_card {
         pub slot_width: f32,
         pub slot_x: f32,
         pub top: f32,
+        /// 떠 있는 동안 내용이나 자리가 바뀌는 시간 (초)
+        pub turn: f32,
         /// 카드가 넓어지는 한계. 시각과 당근을 가리지 않는다
         pub width: f32,
     }
 
     pub const C3: Tokens = Tokens {
-        again: 1.0,
         body: Rgba::hex(0x0A0A09),
         body_alpha: 0.62,
         center_x: 1080.0,
         danger: Rgba::hex(0xC9253B),
         danger_alpha: 0.92,
-        fold: 4.0,
+        fold: 8.0,
         full_top: 40.0,
         full_width: 1800.0,
         gap: 14.0,
+        hide: 0.3,
+        hold: 0.5,
         icon: 0.96,
         icon_gap: 0.32,
         icon_tall: 1.16,
@@ -1788,31 +1797,35 @@ pub mod notice_card {
         pad_x: 0.52,
         pad_y: 0.32,
         radius: 41.0,
+        remember: 10.0,
         rim: Rgba::hex(0xF7F5F2),
         rim_alpha: 0.22,
         rim_width: 3.0,
         shadow_alpha: 0.82,
         shadow_blur: 14.0,
         shadow_y: 3.0,
+        show: 0.4,
         shrink: 0.75,
         slot: 224.0,
         slot_width: 1200.0,
         slot_x: 1080.0,
         top: 22.0,
+        turn: 0.3,
         width: 1340.0,
     };
 
     pub const C4: Tokens = Tokens {
-        again: 1.0,
         body: Rgba::hex(0x0A0A09),
         body_alpha: 0.62,
         center_x: 238.0,
         danger: Rgba::hex(0xC9253B),
         danger_alpha: 0.92,
-        fold: 4.0,
+        fold: 8.0,
         full_top: 12.0,
         full_width: 440.0,
         gap: 6.0,
+        hide: 0.3,
+        hold: 0.5,
         icon: 0.96,
         icon_gap: 0.32,
         icon_tall: 1.16,
@@ -1821,17 +1834,20 @@ pub mod notice_card {
         pad_x: 0.52,
         pad_y: 0.32,
         radius: 18.0,
+        remember: 10.0,
         rim: Rgba::hex(0xF7F5F2),
         rim_alpha: 0.22,
         rim_width: 1.5,
         shadow_alpha: 0.82,
         shadow_blur: 5.0,
         shadow_y: 1.0,
+        show: 0.4,
         shrink: 0.75,
         slot: 64.0,
         slot_width: 324.0,
         slot_x: 253.0,
         top: 8.0,
+        turn: 0.3,
         width: 420.0,
     };
 

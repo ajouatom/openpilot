@@ -15,10 +15,9 @@ pub fn draw(ui: &Ui<'_>, card: &Card, pose: &Pose, p: &mut Painter<'_>) {
     let area = pose.area;
     let up = (1.0 - pose.slide) * (area.bottom() + t.shadow_blur);
     let p = &mut p.transformed(Transform { dy: -up, ..Transform::default() });
+    let p = &mut p.faded(pose.alpha);
 
-    let plate = |danger: bool| if danger { (t.danger, t.danger_alpha) } else { (t.body, t.body_alpha) };
-    let ((from, from_alpha), (to, to_alpha)) = (plate(pose.was_danger), plate(card.is_danger()));
-    let body: Rgba = from.mix(to, pose.fresh).alpha(lerp(from_alpha, to_alpha, pose.fresh));
+    let body: Rgba = t.body.mix(t.danger, pose.danger).alpha(lerp(t.body_alpha, t.danger_alpha, pose.danger));
     let radius = t.radius.min(area.h / 2.0);
     // canvas 의 그림자는 그리는 것만큼 옅어진다.
     p.soft_shadow(area, radius, t.shadow_y, t.shadow_blur, color::SCRIM.alpha(t.shadow_alpha * body.a));
@@ -30,7 +29,7 @@ pub fn draw(ui: &Ui<'_>, card: &Card, pose: &Pose, p: &mut Painter<'_>) {
     let way = if card.figure() == Some(CardFigure::Right) { -1.0 } else { 1.0 };
     let middle = area.center();
     if let Some(figure) = card.figure() {
-        let from_middle = card.rect.w / 2.0 - card.pad - card.picture / 2.0;
+        let from_middle = (card.inner - card.picture) / 2.0;
         let at = Point::new(middle.x - way * from_middle, middle.y);
         figures::draw(p, figure, at, card.picture / 2.0, ui.ink(card.color()));
     }
@@ -40,7 +39,8 @@ pub fn draw(ui: &Ui<'_>, card: &Card, pose: &Pose, p: &mut Painter<'_>) {
         let height = line.size * t.line;
         let look = Look { weight: line.weight, ..Look::text(line.size, line.color) };
         let y = top + height / 2.0 + line.size * TO_BASELINE;
-        ui.text(p, &line.text, x, y, look.centered().plain());
+        // 숫자의 폭이 바뀌어도 앞 글자가 밀리지 않게 왼쪽을 붙인다.
+        ui.text(p, &line.text, x - line.width / 2.0, y, look.plain());
         top += height;
     }
 }
