@@ -16,10 +16,10 @@ export function RecordedScreen(props: { record: OnroadRecord; video: HTMLVideoEl
     canvas.host.setAttribute('aria-label', props.label);
     const picture = followPicture(video);
     let last: { ms: number; screen: OnroadScreen } | undefined;
-    let loop = 0;
+    let sleep = () => {};
     // Seeking, speed, pausing and a new canvas all end up here as another picture or another screen.
     function turn() {
-      loop = requestAnimationFrame(turn);
+      sleep = picture.next(turn);
       const seconds = picture.seconds();
       if (seconds === undefined) return;
       const ms = seconds * 1000;
@@ -33,7 +33,7 @@ export function RecordedScreen(props: { record: OnroadRecord; video: HTMLVideoEl
     }
     canvas.run(true);
     turn();
-    return () => cancelAnimationFrame(loop);
+    return () => sleep();
   });
   // Until the first picture is drawn the plain video stays visible.
   return <div class="log-player__drawn" data-drawn={drawn() && canvas.state() === 'ready' ? 'true' : undefined}

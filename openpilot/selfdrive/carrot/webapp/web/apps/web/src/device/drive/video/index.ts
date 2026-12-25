@@ -1,4 +1,5 @@
 import type { RoadVideoStatus } from '@carrot/protocol';
+import { followPicture } from '../../onroad';
 import { createLink } from './link';
 import { canPlay, createPlayer } from './player';
 import { createScenes, patienceMs, type Turn } from './scenes';
@@ -26,7 +27,7 @@ export function createFeed(video: HTMLVideoElement, options: {
 }) {
   const { painter } = options;
   let running = false;
-  let loop = 0;
+  let sleep = () => {};
   let reason: RoadVideoStatus | undefined;
   let blocked = false;
   let outdated = false;
@@ -36,6 +37,7 @@ export function createFeed(video: HTMLVideoElement, options: {
   let shown: number | undefined;
   let told: FeedStatus = 'idle';
 
+  const pictures = followPicture(video);
   const scenes = createScenes();
   const player = createPlayer(video, { blocked() { blocked = true; } });
   const link = createLink(options.path, {
@@ -69,7 +71,7 @@ export function createFeed(video: HTMLVideoElement, options: {
   }
 
   function turn() {
-    loop = requestAnimationFrame(turn);
+    sleep = pictures.next(turn);
     const now = performance.now();
     const frame = player.frame(now);
     const next = scenes.next(frame, now);
@@ -93,7 +95,7 @@ export function createFeed(video: HTMLVideoElement, options: {
   function pause() {
     if (!running) return;
     running = false;
-    cancelAnimationFrame(loop);
+    sleep();
     link.stop();
     player.stop();
     scenes.reset();

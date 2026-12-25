@@ -1,5 +1,7 @@
 /** Seconds between two camera pictures, and a little more. */
 const missed = 0.075;
+/** Without a report for so long, the pictures stopped or the browser keeps them to itself. */
+const quietMs = 200;
 
 /** Knows which picture a <video> shows. The callback of one video lives as long as the video. */
 class Follower {
@@ -8,6 +10,8 @@ class Follower {
   private media = -1;
   /** The clock of the video when that picture came. */
   private clock = 0;
+  private at = -Infinity;
+  private wake?: () => void;
 
   constructor(private readonly video: HTMLVideoElement) {
     if (!('requestVideoFrameCallback' in video)) return;
@@ -15,7 +19,9 @@ class Follower {
       this.count++;
       this.media = picture.mediaTime;
       this.clock = video.currentTime;
+      this.at = performance.now();
       video.requestVideoFrameCallback(seen);
+      this.wake?.();
     };
     video.requestVideoFrameCallback(seen);
   }
@@ -28,6 +34,27 @@ class Follower {
   seconds(): number | undefined {
     if (this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     return this.reported ? this.media : this.video.currentTime;
+  }
+
+  /**
+   * Calls once, together with the next picture. While none are reported it calls at the next refresh of the display,
+   * so a loop of this looks at a phone's 120 refreshes a second only when it has to. Returns the way to cancel.
+   */
+  next(turn: () => void): () => void {
+    if (performance.now() - this.at > quietMs) {
+      const id = requestAnimationFrame(turn);
+      return () => cancelAnimationFrame(id);
+    }
+    const cancel = () => {
+      clearTimeout(late);
+      this.wake = undefined;
+    };
+    const wake = this.wake = () => {
+      cancel();
+      turn();
+    };
+    const late = setTimeout(wake, missed * 1000);
+    return cancel;
   }
 }
 
