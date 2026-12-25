@@ -1,14 +1,14 @@
 //! 도로 경계. 차선과 헷갈리지 않게 줄이 아니라 바깥으로 사라지는 번짐으로 그린다.
 
 use arrayvec::ArrayVec;
-use model::Point3;
+use model::{Line, Point3};
 use scene::{At, Painter, Point, Ribbon, StrokeStyle};
 
 use super::RoadScene;
 use super::band::{Fade, MAX_ROWS, joined};
 use crate::tokens::motion;
 use crate::tokens::road_edge::{self, Tokens};
-use crate::{Ui, far_end, lerp};
+use crate::{Ui, aside, far_end, lerp, smooth_line};
 
 /// 먼 끝에서 사라지는 정도
 const ALONG: [(f32, f32); 5] = [(0.0, 1.0), (0.6, 0.94), (0.82, 0.66), (0.94, 0.24), (1.0, 0.0)];
@@ -74,8 +74,13 @@ fn draw_edge(
     p: &mut Painter<'_>,
 ) {
     let far = far_end(line).clamp(10.0, 95.0);
-    let points = || line.iter().take_while(|p| p.x <= far).filter(|p| p.x >= 0.0);
-    let shifted = |p: &Point3, by: f32| scene.projection.visible(p.x, p.y + outward * by, p.z);
+    let line: Line = line.iter().take_while(|p| p.x <= far).filter(|p| p.x >= 0.0).copied().collect();
+    let line = smooth_line(&line);
+    let points = || 0..line.len();
+    let shifted = |i: usize, by: f32| {
+        let p = aside(&line, i, outward * by);
+        scene.projection.visible(p.x, p.y, p.z)
+    };
     let haze: ArrayVec<_, MAX_ROWS> =
         points().map(|p| [shifted(p, 0.0), shifted(p, t.reach)]).take(MAX_ROWS).collect();
     let mut base = haze.iter().filter_map(|[at, _]| *at);

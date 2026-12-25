@@ -3,13 +3,14 @@
 use core::f32::consts::PI;
 
 use arrayvec::ArrayVec;
+use model::{Line, Point3};
 use scene::{At, Painter, Point, Rgba, Ribbon};
 
 use super::{PathSurface, RoadScene};
 use crate::state::DriveState;
 use crate::tokens::lane_line;
 use crate::tokens::path::{self, Tokens};
-use crate::{Ui, ease_out, lerp};
+use crate::{Ui, aside, ease_out, lerp, smooth_line};
 
 /// 한쪽 가장자리에서 나누는 자리 수
 const SIDE: usize = 8;
@@ -85,17 +86,20 @@ fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Optio
     }
     let inset = path::get(ui.device).lane_inset;
     let mut out = LaneRows::default();
-    for (left, right) in road.lanes[1].iter().zip(&road.lanes[2]) {
-        if left.x < 0.0 || left.x > surface.max_distance {
-            continue;
-        }
+    let [left, right] = [1, 2].map(|index| {
+        let within = |p: &&Point3| p.x >= 0.0 && p.x <= surface.max_distance;
+        let line: Line = road.lanes[index].iter().filter(within).copied().collect();
+        smooth_line(&line)
+    });
+    for i in 0..left.len().min(right.len()) {
+        let ([a, b], width) = ([aside(&left, i, inset), aside(&right, i, -inset)], right[i].y - left[i].y);
         let ends = [
-            scene.projection.visible(left.x, left.y + inset, left.z),
-            scene.projection.visible(right.x, right.y - inset, right.z),
+            scene.projection.visible(a.x, a.y, a.z),
+            scene.projection.visible(b.x, b.y, b.z),
         ];
         if let [Some(a), Some(b)] = ends {
             out.rows.push([a, b]);
-            out.widths.push((right.y - left.y - inset * 2.0).max(0.5));
+            out.widths.push((width - inset * 2.0).max(0.5));
         }
     }
     (out.rows.len() >= 2).then_some(out)
@@ -126,7 +130,7 @@ fn draw_sweep(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface, p: &mut
 
 /// 빛이 매끄럽게 지나가도록 줄 사이가 `gap` px 보다 벌어지지 않게 나눈다.
 fn finely(rows: &[[Point; 2]], gap: f32) -> Vec<[Point; 2]> {
-    let mut out = Vec::with_capacity(96);
+    let mut out = Vec::with_capacity(128);
     out.extend(rows.first());
     for pair in rows.windows(2) {
         let [a, b] = [pair[0], pair[1]];

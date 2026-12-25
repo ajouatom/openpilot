@@ -14,7 +14,7 @@ use scene::Rgba;
 
 pub use alert_block::{AlertBlock, AlertLine};
 pub use carrot_corner::CarrotCorner;
-pub use compact_top::{CompactBadge, CompactLine, CompactTop};
+pub use compact_top::{CompactBadge, CompactLine, CompactTop, recording_x as compact_recording_x};
 pub use guide_block::{Eta, GuideBlock, TurnBlock, atc_status};
 pub use lane_dock::LaneDock;
 pub use plot_block::PlotBlock;

@@ -1,7 +1,7 @@
 //! 길·차선·도로 끝. 앞 장면의 선을 내 차가 움직이고 기운 만큼 옮겨 새 선과 섞는다.
 //! 도로에 붙은 채로 떨림만 줄고, 진짜로 달라졌을 때(차선 변경, 회전)는 스스로 빨리 따라간다.
 
-use model::{Line, Point3};
+use model::{Line, Point3, between};
 
 use crate::decode::finite;
 use crate::derive::motion::Step;
@@ -45,7 +45,7 @@ impl<'a> Walk<'a> {
         }
         let (a, b) = (self.line[self.at], self.line[self.at + 1]);
         let share = if b.x > a.x { (x - a.x) / (b.x - a.x) } else { 0.0 };
-        Point3 { x, y: a.y + (b.y - a.y) * share, z: a.z + (b.z - a.z) * share }
+        Point3 { x, ..between(self.line, self.at, share) }
     }
 }
 
@@ -67,12 +67,32 @@ fn carry(line: &mut Line, step: &Step) -> Option<f32> {
     line.last().map(|point| point.x).filter(|reach| *reach > SHORTEST)
 }
 
+/// 화면 옆으로 벗어난 정도. 1이면 보이지 않는 자리다. 크게 굽은 길의 먼 점은 모델도 어림한 것이라 이어 보지 않는다.
+fn unseen(point: &Point3) -> f32 {
+    smooth((point.y.abs() / point.x.max(1.0) - 0.45) / 0.15)
+}
+
+/// `i`번째 점에서 옆으로 잰 거리를 직각으로 잰 거리로 바꾸는 배수.
+fn upright(line: &Line, i: usize) -> f32 {
+    let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    if dx > 0.0 { dx / dx.hypot(dy) } else { 1.0 }
+}
+
+/// 먼 곳만 휘는 회전도 놓치지 않게 새 선을 더 믿는 몫. 선에서 직각으로 잰 차이로 본다.
+fn bending(line: &Line, i: usize, gap: f32) -> f32 {
+    smooth((gap.abs() * upright(line, i) / (line[i].x * 0.05).max(1.0) - 0.4) / 0.8)
+}
+
 /// `from`과 `to` 사이에서 새 선이 옮긴 선보다 평균 얼마나 오른쪽에 있나.
+/// 선에서 직각으로 잰다. 옆으로 재면 크게 굽은 곳의 작은 차이가 부풀려진다.
 fn mean_gap(new: &Line, guess: &Line, from: f32, to: f32) -> f32 {
     let (mut sum, mut count) = (0.0, 0.0_f32);
-    for (new, guess) in new.iter().zip(guess).filter(|(new, _)| new.x > from && new.x < to) {
-        sum += new.y - guess.y;
-        count += 1.0;
+    for (i, (point, guess)) in new.iter().zip(guess).enumerate() {
+        if point.x > from && point.x < to && unseen(point) < 1.0 {
+            sum += (point.y - guess.y) * upright(new, i);
+            count += 1.0;
+        }
     }
     sum / count.max(1.0)
 }
@@ -117,16 +137,15 @@ impl Strand {
         let drift = self.drift * 0.7 + off * 0.3;
         let most = if plan { 0.38 } else { 0.75 };
         let gain = CALM + (most - CALM) * smooth((drift.abs() - REAL[0]) / (REAL[1] - REAL[0]));
-        let mix = |(new, guess): (&Point3, &Point3)| {
-            let gap = new.y - guess.y;
-            // 먼 곳만 휘는 회전도 놓치지 않는다.
-            let far = most * smooth((gap.abs() / (new.x * 0.05).max(1.0) - 0.4) / 0.8);
-            let unseen = if new.x > reach { 0.6 } else { 0.0 };
-            let share = gain.max(unseen).max(far);
-            let rise = (new.z - guess.z) * (share * 0.6).max(CALM);
-            Point3 { x: new.x, y: guess.y + gap * share, z: guess.z + rise }
+        let mix = |(i, (point, guess)): (usize, (&Point3, &Point3))| {
+            let gap = point.y - guess.y;
+            let beyond = if point.x > reach { 0.6 } else { 0.0 };
+            let aside = if point.x > 3.0 { unseen(point) } else { 0.0 };
+            let share = gain.max(beyond).max(most * bending(new, i, gap)).max(aside);
+            let rise = (point.z - guess.z) * (share * 0.6).max(CALM);
+            Point3 { x: point.x, y: guess.y + gap * share, z: guess.z + rise }
         };
-        let line: Line = new.iter().zip(&guess).map(mix).collect();
+        let line: Line = new.iter().zip(&guess).enumerate().map(mix).collect();
         (drift.is_finite() && is_sound(&line)).then_some(Self { line, drift })
     }
 }
@@ -203,13 +222,17 @@ impl Edge {
             return Some(Self { line: new.clone(), std, ..Self::default() });
         }
         let gain = if jumped { 0.03 } else { (0.16 * (0.6 / std.max(0.2))).clamp(0.06, 0.25) };
-        let mix = |(new, guess): (&Point3, &Point3)| {
+        let mix = |(i, (point, guess)): (usize, (&Point3, &Point3))| {
             // 한 번에 믿는 차이
-            let most = 0.25 + new.x.max(0.0) * 0.02;
-            let (aside, rise) = ((new.y - guess.y).clamp(-most, most), (new.z - guess.z).clamp(-0.3, 0.3));
-            Point3 { x: new.x, y: guess.y + aside * gain, z: guess.z + rise * CALM }
+            let most = (0.25 + point.x.max(0.0) * 0.02) / upright(new, i);
+            let gap = point.y - guess.y;
+            let bent = if jumped { 0.0 } else { 0.75 * bending(new, i, gap) };
+            let share = bent.max(if point.x > 3.0 { unseen(point) } else { 0.0 });
+            let calm = gap.clamp(-most, most) * gain;
+            let rise = (point.z - guess.z).clamp(-0.3, 0.3) * CALM;
+            Point3 { x: point.x, y: guess.y + calm + (gap - calm) * share, z: guess.z + rise }
         };
-        let line: Line = new.iter().zip(&guess).map(mix).collect();
+        let line: Line = new.iter().zip(&guess).enumerate().map(mix).collect();
         is_sound(&line).then_some(Self { line, std, show, other, away, lost })
     }
 }
@@ -287,6 +310,35 @@ mod tests {
         assert!((near(lane.line()) - 2.4).abs() < 0.1, "0.4초 안에 옮겨 간다");
         lane.follow(&line(|_| -1.2), Some(&step()), false);
         assert_eq!(near(lane.line()), -1.2, "다른 차선으로 바뀌면 바로 옮긴다");
+    }
+
+    /// 반지름 45 m 나들목을 40 km/h 로 돌아도 선이 도로에서 밀리지 않는다.
+    #[test]
+    fn a_tight_ramp_keeps_its_shape() {
+        const RADIUS: f32 = 45.0;
+        let speed = 40.0 / 3.6;
+        let turning = Step::over([speed, 0.0, 0.0], [0.0, 0.0, speed / RADIUS], 0.05);
+        // 차에서 오른쪽으로 `side` 떨어져 같은 중심을 도는 선. 모델처럼 멀수록 성기다.
+        let ramp = |side: f32| -> Line {
+            let own = RADIUS - side;
+            let on = |x: f32| Point3 { x, y: RADIUS - (own * own - x * x).sqrt(), z: 1.2 };
+            (0..14).map(|i| on(192.0 * (i as f32 / 32.0).powi(2))).collect()
+        };
+        let (mut lane, mut edge) = (Strand::default(), Edge::default());
+        let (lane_now, edge_now) = (ramp(-1.8), ramp(-5.0));
+        lane.follow(&lane_now, None, false);
+        edge.follow(&edge_now, 0.3, None);
+        for _ in 0..60 {
+            lane.follow(&lane_now, Some(&turning), false);
+            edge.follow(&edge_now, 0.3, Some(&turning));
+        }
+        for (steady, now) in [(lane.line(), &lane_now), (edge.line(), &edge_now)] {
+            for (i, (a, b)) in steady.iter().zip(now).enumerate().filter(|(_, (_, b))| b.x > 3.0) {
+                let off = (a.y - b.y).abs() * upright(now, i);
+                assert!(off < 0.12, "{} m 앞에서 {off} m", b.x);
+            }
+        }
+        assert_eq!(edge.show(), 1.0);
     }
 
     #[test]

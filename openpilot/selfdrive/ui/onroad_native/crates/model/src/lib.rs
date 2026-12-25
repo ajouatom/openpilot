@@ -25,7 +25,7 @@ pub use guide::{
 };
 pub use road::{
     Calibration, Curve, CutIn, Lead, LeadSource, Light, Line, Plan, Point3, RadarTarget, Road, RoadSensor,
-    Vehicle,
+    Vehicle, between,
 };
 pub use shell::{
     BridgeLink, ImpactFeedback, ImpactNotice, ImpactReply, ImpactToken, Network, ServerLink, Shell,

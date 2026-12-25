@@ -237,18 +237,20 @@ pub mod motion {
     pub const GAP: f32 = 0.6;
     /// 사라짐 (초)
     pub const HIDE: f32 = 0.25;
+    /// 커진 숫자가 머무는 시간 (초)
+    pub const LINGER: f32 = 0.7;
     /// 꺼질 때 빛이 한 번 모임 (초)
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
     /// 커진 숫자가 제 크기로 가라앉는 시간 (초)
-    pub const SETTLE: f32 = 0.4;
+    pub const SETTLE: f32 = 0.5;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
     /// 화면 한 번 갱신. 모든 시간은 이 값의 배수 (초)
     pub const STEP: f32 = 0.05;
     /// 바뀐 숫자가 커지는 시간 (초)
-    pub const SWELL: f32 = 0.15;
+    pub const SWELL: f32 = 0.25;
 }
 
 pub mod outline {
@@ -608,9 +610,27 @@ pub mod clock {
         pub date_min: f32,
         pub date_size: f32,
         pub date_y: f32,
+        /// 녹화 점 반지름
         pub dot: f32,
-        pub dot_y: f32,
-        /// 녹화 점
+        /// 점과 글자 사이
+        pub dot_gap: f32,
+        /// 녹화 점 둘레 빛이 가장 진할 때
+        pub glow_max: f32,
+        /// 녹화 점 둘레 빛이 가장 옅을 때
+        pub glow_min: f32,
+        /// 녹화 점 둘레 빛이 한 번 숨 쉬는 시간 (초)
+        pub glow_period: f32,
+        /// 점 반지름 대비 빛의 반지름
+        pub glow_scale: f32,
+        /// 시각·날짜에서 띄우는 폭
+        pub rec_gap: f32,
+        /// REC 글자
+        pub rec_ink: Rgba,
+        /// REC 글자
+        pub rec_size: f32,
+        /// REC 글자 밑줄
+        pub rec_y: f32,
+        /// 녹화 표시의 점과 둘레 빛
         pub recording: Rgba,
         pub size: f32,
         pub tracking: f32,
@@ -623,8 +643,16 @@ pub mod clock {
         date_min: 48.0,
         date_size: 60.0,
         date_y: 200.0,
-        dot: 12.0,
-        dot_y: 90.0,
+        dot: 18.0,
+        dot_gap: 14.0,
+        glow_max: 0.95,
+        glow_min: 0.35,
+        glow_period: 2.4,
+        glow_scale: 3.2,
+        rec_gap: 34.0,
+        rec_ink: Rgba::hex(0xF7F5F2),
+        rec_size: 60.0,
+        rec_y: 182.0,
         recording: Rgba::hex(0xF0384E),
         size: 108.0,
         tracking: -2.0,
@@ -637,8 +665,16 @@ pub mod clock {
         date_min: 18.0,
         date_size: 20.0,
         date_y: 58.0,
-        dot: 5.0,
-        dot_y: 12.0,
+        dot: 6.0,
+        dot_gap: 5.0,
+        glow_max: 0.95,
+        glow_min: 0.35,
+        glow_period: 2.4,
+        glow_scale: 3.2,
+        rec_gap: 10.0,
+        rec_ink: Rgba::hex(0xF7F5F2),
+        rec_size: 20.0,
+        rec_y: 57.0,
         recording: Rgba::hex(0xF0384E),
         size: 36.0,
         tracking: -1.0,
@@ -655,14 +691,12 @@ pub mod clock {
     /// C3 에만 있는 값
     pub mod c3 {
         pub const DATE_ONLY_Y: f32 = 118.0;
-        pub const DOT_GAP: f32 = 28.0;
     }
 
     /// C4 에만 있는 값
     pub mod c4 {
         pub const DATE_SIZE_ALONE: f32 = 28.0;
         pub const DATE_YALONE: f32 = 42.0;
-        pub const DOT_X: f32 = 12.0;
         pub const SIZE_ALONE: f32 = 44.0;
         pub const X: f32 = 94.0;
         pub const Y_ALONE: f32 = 45.0;
@@ -2170,22 +2204,22 @@ pub mod set_speed {
 
     pub const C3: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        glow_alpha: 0.62,
+        glow_alpha: 0.85,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 128.0,
-        swell: 1.4,
+        swell: 1.75,
     };
 
     pub const C4: Tokens = Tokens {
         flash: Rgba::hex(0xF7F5F2),
-        glow_alpha: 0.62,
+        glow_alpha: 0.85,
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 50.0,
-        swell: 1.4,
+        swell: 1.3,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
@@ -2527,16 +2561,12 @@ pub mod standby {
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
         pub color: Rgba,
-        pub dot: f32,
-        pub recording: Rgba,
         pub size: f32,
     }
 
-    pub const C3: Tokens =
-        Tokens { color: Rgba::hex(0xF7F5F2), dot: 14.0, recording: Rgba::hex(0xF0384E), size: 76.0 };
+    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), size: 76.0 };
 
-    pub const C4: Tokens =
-        Tokens { color: Rgba::hex(0xF7F5F2), dot: 5.0, recording: Rgba::hex(0xF0384E), size: 42.0 };
+    pub const C4: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), size: 42.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
@@ -2547,8 +2577,9 @@ pub mod standby {
 
     /// C4 에만 있는 값
     pub mod c4 {
-        pub const DOT_INSET: f32 = 14.0;
         pub const LINE_HEIGHT: f32 = 48.0;
+        /// 녹화 표시를 모서리에서 띄우는 폭
+        pub const REC_INSET: f32 = 14.0;
     }
 }
 
@@ -2795,13 +2826,22 @@ pub mod tire_trajectory {
 
     /// C3 에만 있는 값
     pub mod c3 {
-        pub const GAUGE_ALPHA: f32 = 0.28;
-        pub const GAUGE_CENTER_ALPHA: f32 = 0.52;
+        pub const GAUGE_ALPHA: f32 = 0.6;
+        pub const GAUGE_CENTER_ALPHA: f32 = 0.9;
         pub const GAUGE_DOT: f32 = 7.0;
         pub const GAUGE_HEIGHT: f32 = 4.0;
         /// 쏠림 눈금 폭
-        pub const GAUGE_WIDTH: f32 = 140.0;
-        pub const LABEL_SIZE: f32 = 60.0;
+        pub const GAUGE_WIDTH: f32 = 124.0;
+        /// 쏠림 글자와 눈금의 진하기. 길에 스며들게 옅다
+        pub const LABEL_ALPHA: f32 = 0.5;
+        /// 판 안에서 글자 밑줄
+        pub const LABEL_BASE: f32 = 50.0;
+        /// 눕히기 전 판 높이
+        pub const LABEL_DEPTH: f32 = 84.0;
+        /// 눕힌 뒤 판 높이
+        pub const LABEL_HEIGHT: f32 = 58.0;
+        /// 눕히기 전 글자 크기
+        pub const LABEL_SIZE: f32 = 56.0;
     }
 }
 

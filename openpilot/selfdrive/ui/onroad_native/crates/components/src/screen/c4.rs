@@ -152,7 +152,7 @@ impl Parts {
             drive::speed::draw(ui, &layout.speed, p);
         }
         if has(Layer::SpeedReason) {
-            self.speed_reason.draw(ui, &layout.speed, p);
+            self.speed_reason.draw(ui, &layout.speed, self.set_speed.swollen(), p);
         }
         // 커지는 동안 속도 이유 위에 온다.
         if has(Layer::SetSpeed) {

@@ -6,6 +6,7 @@ pub mod device_status;
 pub mod link_status;
 pub mod plot;
 mod plot_trace;
+pub(crate) mod recording;
 pub mod side_column;
 pub mod standby;
 pub mod tire_pressure;

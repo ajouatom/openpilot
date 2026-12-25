@@ -38,13 +38,14 @@ pub struct SpeedReason {
 }
 
 impl SpeedReason {
-    pub fn draw(&mut self, ui: &Ui<'_>, block: &SpeedBlock, p: &mut Painter<'_>) {
+    /// `covered`는 바뀐 설정속도가 커지며 이 자리를 덮은 정도 0 ~ 1 이다.
+    pub fn draw(&mut self, ui: &Ui<'_>, block: &SpeedBlock, covered: f32, p: &mut Painter<'_>) {
         let Some((reason, shown)) = self.shown.follow(ui, block.reason) else { return };
         // C4 에서는 방향지시등 안내가 이 자리를 쓰므로 사라지는 동안 겹치지 않게 바로 비운다.
         if !shown.on && !ui.is_c3() && ui.now.navigation.indicator.is_some() {
             return;
         }
-        let look = Look::text(reason.size, reason.color).faded(shown.presence());
+        let look = Look::text(reason.size, reason.color).faded(shown.presence() * (1.0 - covered));
         ui.text(p, &reason.text, reason.x, reason.y, look);
     }
 }

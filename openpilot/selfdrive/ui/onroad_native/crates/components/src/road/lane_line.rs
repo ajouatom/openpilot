@@ -4,11 +4,11 @@ use model::Line;
 use scene::{Painter, Point, Rgba, Ribbon, RoadProjection};
 
 use super::RoadScene;
-use super::band::{Fade, Rows, band, heights};
+use super::band::{Fade, Rows, heights, stripe};
 use crate::state::DriveState;
 use crate::tokens::lane_line::{self, Tokens};
 use crate::tokens::path;
-use crate::{Ambient, Settle, Ui, dashes, far_end};
+use crate::{Ambient, Settle, Ui, dashes, far_end, smooth_line};
 
 /// 중간 진하기를 지키는 자리
 const MIDDLE: f32 = 0.68;
@@ -108,7 +108,7 @@ fn apart(rows: &[[Point; 2]]) -> Rows {
     let [first, middle @ .., last] = rows else { return rows.iter().copied().collect() };
     let mut out: Rows = [*first].into_iter().collect();
     for row in middle {
-        let clear = |other: &[Point; 2]| (row[0].y - other[0].y).abs() >= 1.0;
+        let clear = |other: &[Point; 2]| (0..2).all(|side| (row[side] - other[side]).length() >= 1.0);
         if out.last().is_some_and(clear) && clear(last) {
             let _ = out.try_push(*row);
         }
@@ -126,7 +126,6 @@ struct Stripe<'a> {
     outward: f32,
     projection: &'a RoadProjection,
     line: &'a Line,
-    max_distance: f32,
     ambient: Ambient,
     t: &'a Tokens,
 }
@@ -134,7 +133,7 @@ struct Stripe<'a> {
 impl Stripe<'_> {
     /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠.
     fn band(&self, sides: [f32; 2]) -> Rows {
-        band(self.projection, self.line, sides, 0.0)
+        stripe(self.projection, self.line, sides)
     }
 
     /// 멀어질수록 옅어지는 띠. 진하기는 `span` 높이를 따라 바뀐다.
@@ -163,9 +162,9 @@ impl Stripe<'_> {
     fn draw_dashes(&self, parts: [f32; 3], p: &mut Painter<'_>) {
         let (t, lane, [offset, dash, gap]) = (self.t, &self.lane, parts);
         let under = (lane.half * t.under_scale, t.under.alpha(self.ambient.under(t.under_alpha)));
-        for dash in dashes(self.line, self.max_distance, offset, dash, gap) {
+        for dash in dashes(self.line, offset, dash, gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
-                let rows = apart(&band(self.projection, &dash, [-half, half], 0.0));
+                let rows = apart(&stripe(self.projection, &dash, [-half, half]));
                 p.even_ribbon(Ribbon::new(&rows), |_| color);
             }
         }
@@ -221,6 +220,7 @@ impl LaneLine {
             let shown = road.lane_show[index];
             let line: Line =
                 source.iter().filter(|p| p.x >= t.near_distance && p.x <= farthest).copied().collect();
+            let line = smooth_line(&line);
             if shown <= 0.0 || line.len() < 2 {
                 continue;
             }
@@ -240,7 +240,6 @@ impl LaneLine {
                     outward: if index < 2 { -1.0 } else { 1.0 },
                     projection: &scene.projection,
                     line: &line,
-                    max_distance: far_end(&line).max(10.0).min(farthest),
                     ambient: ui.ambient,
                     t,
                 };

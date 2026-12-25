@@ -4,7 +4,7 @@ use arrayvec::ArrayVec;
 use model::Point3;
 use scene::{Point, RoadProjection};
 
-use crate::lerp;
+use crate::{aside, lerp};
 
 /// 도로 점 40개에 진하기가 꺾이는 줄을 더한 것.
 pub(crate) const MAX_ROWS: usize = 48;
@@ -17,6 +17,18 @@ pub(crate) fn band(projection: &RoadProjection, line: &[Point3], sides: [f32; 2]
             let side = |y| projection.visible(p.x, p.y + y, p.z + lift);
             Some([side(sides[0])?, side(sides[1])?])
         })
+        .take(MAX_ROWS)
+        .collect()
+}
+
+/// 선을 따라 폭이 고른 띠. `sides`는 선에서 직각으로 잰 자리(m)다.
+pub(crate) fn stripe(projection: &RoadProjection, line: &[Point3], sides: [f32; 2]) -> Rows {
+    let seen = |i, by| {
+        let p = aside(line, i, by);
+        projection.visible(p.x, p.y, p.z)
+    };
+    (0..line.len())
+        .filter_map(|i| Some([seen(i, sides[0])?, seen(i, sides[1])?]))
         .take(MAX_ROWS)
         .collect()
 }

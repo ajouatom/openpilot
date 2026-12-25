@@ -1,10 +1,11 @@
-//! 왼쪽 위의 시각과 날짜. 녹화 중이면 작은 빨간 점이 함께 선다.
+//! 왼쪽 위의 시각과 날짜. 녹화 중이면 빨간 점과 REC 가 함께 선다.
 
 use core::fmt::Write;
 
 use scene::{Painter, Point};
 
-use crate::layout::Row;
+use super::recording;
+use crate::layout::{Row, compact_recording_x};
 use crate::tokens::clock::Tokens;
 use crate::tokens::font::weight;
 use crate::tokens::{clock, layout};
@@ -75,14 +76,16 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
     if parts.time {
         let look = Look::text(t.size, t.color).tracking(t.tracking);
         let slack = both.as_ref().map_or(0.0, |fit| fit.slack);
-        let width = ui.number(p, &ui.now.clock.hm(), x - slack, t.y, look);
-        if ui.now.recording {
-            p.fill_circle(Point::new(x + width + clock::c3::DOT_GAP, t.dot_y), t.dot, t.recording);
-        }
+        ui.number(p, &ui.now.clock.hm(), x - slack, t.y, look);
     }
     if parts.date {
-        let (y, size) = both.map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
+        let (y, size) = both.as_ref().map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
         ui.text(p, &date_text(ui), x + 2.0, y, Look::text(size, t.color));
+    }
+    // 시각 줄은 기기 상태가 바로 이어지므로 비어 있는 아랫줄에 둔다.
+    if ui.now.recording {
+        let left = both.map_or(0.0, |fit| fit.width + t.rec_gap);
+        recording::draw(ui, Point::new(x + left, t.rec_y), false, p);
     }
 }
 
@@ -107,7 +110,7 @@ fn draw_compact(ui: &Ui<'_>, p: &mut Painter<'_>) {
         Parts { time: false, date: false } => {}
     }
     if ui.now.recording {
-        p.fill_circle(Point::new(clock::c4::DOT_X, t.dot_y), t.dot, t.recording);
+        recording::draw(ui, Point::new(compact_recording_x(ui), t.rec_y), false, p);
     }
 }
 

@@ -3,7 +3,7 @@ use model::{Line, Point3};
 use scene::{Point, RoadProjection};
 
 use crate::tokens::path;
-use crate::{Ui, far_end, lerp, point_at};
+use crate::{Ui, far_end, lerp, point_at, smooth_line};
 
 /// 경로와 타이어 궤적이 함께 쓰는 길 모양.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +31,8 @@ impl PathSurface {
         }
         let farthest = far_end(line).clamp(10.0, 95.0) - 2.0;
         let max_distance = (reach - t.lead_gap).max(SHORTEST).min(farthest);
-        let mut segment: Line = line.iter().filter(|p| p.x >= 0.0 && p.x <= max_distance).copied().collect();
+        let segment: Line = line.iter().filter(|p| p.x >= 0.0 && p.x <= max_distance).copied().collect();
+        let mut segment = smooth_line(&segment);
         if !segment.is_empty() && far_end(&segment) < max_distance {
             let _ = segment.try_push(point_at(line, max_distance));
         }
