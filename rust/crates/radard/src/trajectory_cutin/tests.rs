@@ -1,8 +1,12 @@
 //! One car in a neighbouring lane, driven through the detector at 20 Hz.
 use super::*;
-use crate::{model::Position, point::TrackId};
+use crate::{
+    model::{ModelLead, Position},
+    point::TrackId,
+};
 
 pub(super) struct Entrant {
+    pub track_id: i128,
     pub v_ego: f64,
     pub d_rel: f64,
     pub y_rel: f64,
@@ -14,8 +18,12 @@ pub(super) struct Entrant {
     pub yaw_rate: f64,
     /// Lateral position of the front radar return paired with this car.
     pub front_y: Option<f64>,
+    /// Lateral speed of that return.
+    pub front_drift: f64,
     pub steering_angle_deg: f64,
     pub primary: Option<f64>,
+    /// Distance of the lead the camera sees on my path.
+    pub camera: Option<f64>,
     /// Frame spacing; camera timestamps run slightly short of 50 ms.
     pub period_s: f64,
 }
@@ -23,6 +31,7 @@ impl Entrant {
     /// The merge of route 6b 875.2 s: 65 km/h, 17 m ahead, 2.6 m/s closing.
     pub fn merge() -> Self {
         Self {
+            track_id: 4875,
             v_ego: 18.,
             d_rel: 18.5,
             y_rel: 3.2,
@@ -31,8 +40,10 @@ impl Entrant {
             drift: None,
             yaw_rate: 0.,
             front_y: None,
+            front_drift: 0.,
             steering_angle_deg: 0.,
             primary: None,
+            camera: None,
             period_s: 0.05,
         }
     }
@@ -53,7 +64,7 @@ impl Entrant {
     }
     pub fn point(&self, time_s: f64) -> Point {
         Point {
-            track_id: TrackId(4875),
+            track_id: TrackId(self.track_id),
             source: "corner235".into(),
             d_rel: self.d_rel + self.v_rel * time_s,
             y_rel: self.y_rel + self.drift.unwrap_or(self.yv_rel) * time_s,
@@ -73,6 +84,13 @@ impl Entrant {
                 x: vec![0., 100.],
                 y: vec![0., 0.],
             },
+            leads: Vec::from_iter(self.camera.map(|d_rel| ModelLead {
+                probability: 0.95,
+                x: Some(vec![d_rel + 1.52]),
+                y: Some(vec![0.]),
+                v: Some(vec![self.v_ego + self.v_rel]),
+                ..ModelLead::default()
+            })),
             ..Model::default()
         };
         let primary = self.primary.map(|d_rel| Lead {
@@ -90,7 +108,7 @@ impl Entrant {
                     let front = Point {
                         track_id: TrackId(49),
                         source: "frontRadar".into(),
-                        y_rel,
+                        y_rel: y_rel + self.front_drift * time_s,
                         ..points[0].clone()
                     };
                     (points[0].identity(), front)
@@ -282,4 +300,69 @@ fn a_car_really_moving_over_during_my_turn_controls_at_once() {
     let control = first(&entering, |e| e.control_eligible);
     assert!(control.is_some());
     assert_eq!(control, first(&entering, |e| e.confirmed_cutin));
+}
+
+/// A corner slot below 1000 can swap to the next car, so its own inward speed has
+/// to agree. A near front radar pair stands in for that, also for a car that will
+/// have passed before it reaches my path.
+#[test]
+fn a_near_pair_vouches_for_a_slot_that_passes_before_it_enters() {
+    let passing = Entrant {
+        track_id: 49,
+        d_rel: 5.5,
+        y_rel: -2.85,
+        v_rel: -2.,
+        ..Entrant::beside_my_turn(0., 0.1)
+    };
+    let run = passing.run(1.2);
+    let (_, slowed) = run.iter().find(|(_, e)| e.predecel_risk).unwrap();
+    assert!(slowed.passing_before_overlap);
+}
+
+/// Both radars see it creep over the edge of my path, and the camera's lead is
+/// between it and my lead.
+#[test]
+fn a_creeping_body_needs_a_tenth_of_a_metre() {
+    let confirmed = |inward: f64| {
+        let creeping = Entrant {
+            v_ego: 5.,
+            d_rel: 5.,
+            y_rel: 2.12,
+            v_rel: -0.5,
+            yv_rel: -inward,
+            front_y: Some(2.6),
+            front_drift: -0.3,
+            primary: Some(12.),
+            camera: Some(8.),
+            // At 20 Hz a frame moves it less than the 1 cm that counts as motion.
+            period_s: 0.1,
+            ..Entrant::merge()
+        };
+        first(&creeping.run(1.5), |e| e.confirmed_cutin).is_some()
+    };
+    // 0.105 m and 0.0975 m over the 0.9 s window.
+    assert!(confirmed(0.14));
+    assert!(!confirmed(0.13));
+}
+
+/// The camera's lead is between the entrant and my lead: it is changing over.
+#[test]
+fn the_camera_leaving_my_lead_for_an_entrant_confirms_it() {
+    let confirmed = |camera| {
+        let entering = Entrant {
+            v_ego: 5.,
+            d_rel: 7.5,
+            y_rel: 2.95,
+            v_rel: -0.6,
+            yv_rel: -0.1,
+            drift: Some(-0.3),
+            front_y: Some(2.4),
+            primary: Some(13.),
+            camera,
+            ..Entrant::merge()
+        };
+        first(&entering.run(1.5), |e| e.confirmed_cutin).is_some()
+    };
+    assert!(confirmed(Some(9.5)));
+    assert!(!confirmed(None));
 }
