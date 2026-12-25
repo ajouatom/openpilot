@@ -215,3 +215,47 @@ impl Estimator {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model;
+
+    #[test]
+    fn a_camera_frame_reaches_the_filter_the_outputs_and_the_finite_check() {
+        let (rotation, translation) = ([0.01, -0.02, 0.03], [10., 0.5, -0.2]);
+        let (rotation_std, translation_std) = ([0.01, 0.02, 0.03], [0.4, 0.5, 0.6]);
+        let camera = |time, rotation| Input::Camera {
+            time,
+            rotation,
+            translation,
+            rotation_std,
+            translation_std,
+        };
+        let noise = |std: [f64; 3], scale: f64| Some(std.map(|v| (v * scale) * (v * scale)));
+        let mut kf = PoseKalman::new().unwrap();
+        let r = kf.observe(100., 14, rotation, noise(rotation_std, 10.));
+        let t = kf.observe(100., 13, translation, noise(translation_std, 4.));
+        let expected = kf.snapshot().unwrap();
+
+        let mut estimator = Estimator::new(false).unwrap();
+        estimator.handle(100., camera(100., rotation)).unwrap();
+        let state = estimator.kf.snapshot().unwrap();
+        assert!(state.x == expected.x && state.covariance == expected.covariance);
+        assert_eq!(estimator.observations[2..], [rotation, translation]);
+        assert_eq!(estimator.errors[2][..], r.unwrap().residual);
+        assert_eq!(estimator.errors[3][..], t.unwrap().residual);
+        assert_eq!(
+            estimator.camodo_yawrate,
+            [rotation[2], rotation_std[2] * 10.]
+        );
+        assert!(estimator.logs.is_empty());
+
+        // A NaN passes the range checks; the filter must not keep it.
+        estimator
+            .handle(100.05, camera(100.05, [f64::NAN, 0., 0.]))
+            .unwrap();
+        assert_eq!(estimator.kf.snapshot().unwrap().x, model::INITIAL_X);
+        assert_eq!(estimator.logs.len(), 1);
+    }
+}
