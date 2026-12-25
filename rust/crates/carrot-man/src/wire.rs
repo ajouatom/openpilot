@@ -373,6 +373,7 @@ mod tests {
             selfdrive_alive: true,
             distance_traveled: 0.,
             vision_speed: 250.,
+            path_bend: None,
             route_speed: 250.,
             gps: Default::default(),
             nav_instruction: None,

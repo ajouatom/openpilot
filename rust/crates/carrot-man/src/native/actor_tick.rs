@@ -191,6 +191,11 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         selfdrive_alive: inputs.selfdrive_alive,
         distance_traveled: inputs.distance_traveled,
         vision_speed: vturn,
+        path_bend: if inputs.model_usable {
+            crate::curve::path_bend(&inputs.model)
+        } else {
+            None
+        },
         route_speed: preview.speed,
         gps: inputs.gps.clone(),
         nav_instruction: inputs.instruction.take(),

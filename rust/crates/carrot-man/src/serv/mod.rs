@@ -52,6 +52,9 @@ pub struct CarrotServ {
     /// Monotonic time until which the turn floor applies (see curve_floor).
     #[serde(skip)]
     pub turn_floor_until: f64,
+    /// The model path leaving a curve (tick.rs).
+    #[serde(skip)]
+    pub path_exit: tick::PathExit,
     /// AtcGapSeek state (gap.rs).
     #[serde(skip)]
     pub gap: gap::GapSeek,
@@ -76,6 +79,7 @@ pub const TURN_FLOOR_HOLD_S: f64 = 8.;
 impl CarrotServ {
     pub fn new(settings: settings::Settings) -> Self {
         Self {
+            path_exit: tick::PathExit::default(),
             gap: gap::GapSeek::default(),
             vehicle_tbt: Default::default(),
             map_ramp: Default::default(),
