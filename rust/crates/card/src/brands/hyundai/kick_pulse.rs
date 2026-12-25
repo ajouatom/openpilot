@@ -6,9 +6,10 @@
 //! - the driver crossing a lane line, not across a yellow line and not during
 //!   a model lane change. The owner's IONIQ 5 PE knows by `over_line`, and its
 //!   lamp stays on until the car is in the middle of the new lane or the driver
-//!   thinks better of it. Every other car keeps the rule of `lane_crossing`
-//!   and two flashes: a Niro and a Sorento HEV turned cruise and FCA off after
-//!   0.5 s of our signal in a row (`kick.rs`);
+//!   thinks better of it; its cruise and steering went on through 3.9 s of our
+//!   signal in a row (12-20, 66 km/h). Every other car keeps the rule of
+//!   `lane_crossing` and two flashes: a Niro and a Sorento HEV turned cruise
+//!   and FCA off after 0.5 s (`kick.rs`);
 //! - `CanfdBlinkerKickModelMode` other than 1: modelV2 laneChangeState rising
 //!   to laneChangeStarting, only when that side's indicatorIsolationMask bit
 //!   rides in the same modelV2. Mode 0 holds the lamp through the change,

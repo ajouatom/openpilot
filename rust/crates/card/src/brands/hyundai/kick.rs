@@ -444,6 +444,15 @@ impl Kick {
         self.direction = if kick || remote { self.pulse.side } else { 0 };
     }
 
+    /// The owner's IONIQ 5 PE: its parking ECU has never answered (0 of 224 lamps), and the
+    /// 0.4 s of waiting for it put the lamp of 57 of 458 lane changes by hand after the line
+    /// instead of before it. The lamp needs no answer: older versions sent 0.05 s after asking
+    /// and lit it 152 of 153 times, and it lit 3 of 3 times unasked (12-14). Mode 0 and
+    /// `CanfdBlinkerSpas2Only` 2 are about the answer and still ask.
+    fn never_answers(&self) -> bool {
+        self.line_score.is_some() && self.kick_mode != 0 && self.spas2_only == 0
+    }
+
     /// The handshake ate the start of the pulse: run its full length again.
     fn restart_pulse(&mut self, frame: u32) {
         if !self.testing() && frame < self.pulse.end {
@@ -969,7 +978,7 @@ impl Kick {
                 self.aprk_acked = false;
                 self.aprk_spas2_only = self.spas2_only;
             }
-            Aprk::Idle if self.aprk_no_reply_at > 0. => {
+            Aprk::Idle if self.aprk_no_reply_at > 0. || self.never_answers() => {
                 // Follow the stock stream without another UDS session; fresh
                 // policy admission and every cancellation guard remain.
                 self.aprk = Aprk::Active;
@@ -1648,6 +1657,31 @@ mod tests {
             .aprk_blinkers(&mut writer, cs, 3 + APRK_REPLY_FRAMES)
             .unwrap();
         assert_eq!((kick.aprk, sent(&out).2), (Aprk::Ask, 2), "10 03 again");
+    }
+
+    #[test]
+    fn the_owners_car_is_not_asked_and_its_lamp_does_not_wait() {
+        let message = drive_cs();
+        let cs = message
+            .get_root_as_reader::<car_state::Reader<'_>>()
+            .unwrap();
+        let (mut kick, mut writer) = ready(0);
+        kick.line_score = Some(LineScore::default());
+        let mut total = (0, 0, 0);
+        for frame in 1..=100 {
+            let (spas1, spas2, uds) = sent(&kick.aprk_blinkers(&mut writer, cs, frame).unwrap());
+            total = (total.0 + spas1, total.1 + spas2, total.2 + uds);
+        }
+        assert_eq!(total, (99, 99, 0), "from the second call on, no 0x7B1");
+        kick.direction = 0;
+        assert!(kick.aprk_blinkers(&mut writer, cs, 101).unwrap().is_empty());
+        for (mode, spas2_only) in [(0, 0), (1, 2)] {
+            let (mut kick, mut writer) = ready(spas2_only);
+            kick.line_score = Some(LineScore::default());
+            kick.kick_mode = mode;
+            let out = kick.aprk_blinkers(&mut writer, cs, 1).unwrap();
+            assert_eq!((kick.aprk, sent(&out)), (Aprk::Ask, (0, 0, 2)));
+        }
     }
 
     fn no_stock_kick() -> (Kick, CanWriter) {
