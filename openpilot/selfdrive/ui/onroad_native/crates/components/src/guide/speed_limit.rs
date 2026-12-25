@@ -1,4 +1,5 @@
 //! 제한속도. 표지판은 늘 같은 모양이고, 넘으면 위에 넘은 만큼을 적는다. 깜박이지 않는다.
+//! 카메라 앞에서는 `CAM`이 늘 같은 자리에 있고, 넘은 만큼은 그 위에 빨간 판으로 쌓는다.
 
 use core::fmt::Write;
 
@@ -50,10 +51,10 @@ struct Extra {
 }
 
 impl Extra {
-    fn text(self) -> ArrayString<20> {
+    fn text(self) -> ArrayString<16> {
         let mut out = ArrayString::new();
-        // 스무 칸이면 어떤 수도 들어간다.
-        let _ = write!(out, "{}+{}", if self.camera { "CAM " } else { "" }, self.by);
+        // 열여섯 칸이면 어떤 수도 들어간다.
+        let _ = write!(out, "+{}", self.by);
         out
     }
 }
@@ -80,7 +81,7 @@ impl SpeedLimit {
         }
     }
 
-    /// 표지판 위 글자. 카메라 앞이면 `CAM`, 넘으면 넘은 만큼을 붙인다.
+    /// 표지판 위 글자. 옆으로 늘이지 않고 쌓아서 오른쪽 여백과 회전 안내를 지킨다.
     fn draw_label(
         &mut self,
         ui: &Ui<'_>,
@@ -96,10 +97,16 @@ impl SpeedLimit {
         let by = round(self.extra.follow(ui, by, t.over_interval, t.over_jump));
         let extra = (over && by > 0).then_some(Extra { by, camera });
         let label = self.label.follow(ui, extra).filter(|(_, shown)| shown.presence() > 0.01);
+        let on_sign = label.is_some_and(|(extra, _)| !extra.camera);
         if let Some((extra, shown)) = label {
-            let color = if extra.camera { t.label_camera } else { t.label_over };
-            ui.text(p, &extra.text(), at.x, at.y, look(color).faded(shown.presence()));
-        } else if camera {
+            let look = look(t.label_over).faded(shown.presence());
+            if extra.camera {
+                ui.badge(p, &extra.text(), at.x, at.y - speed_limit::c3::OVER_RISE, look);
+            } else {
+                ui.text(p, &extra.text(), at.x, at.y, look);
+            }
+        }
+        if camera && !on_sign {
             ui.text(p, "CAM", at.x, at.y, look(t.label));
         }
     }
@@ -159,7 +166,7 @@ mod tests {
     #[test]
     fn the_label_tells_how_much_over() {
         assert_eq!(Extra { by: 11, camera: false }.text().as_str(), "+11");
-        assert_eq!(Extra { by: 7, camera: true }.text().as_str(), "CAM +7");
+        assert_eq!(Extra { by: 7, camera: true }.text().as_str(), "+7");
     }
 
     #[test]

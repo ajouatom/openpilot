@@ -81,7 +81,7 @@ fn draw_wide(ui: &Ui<'_>, badge: &Badge, busy: f32, p: &mut Painter<'_>) {
         return;
     }
     let x = (CarrotCorner::new(ui).x + width / 2.0).min(right);
-    draw_lines(ui, lines, x, Look::text(t.size, badge.color).right(), p);
+    draw_lines(ui, badge, lines, x, Look::text(t.size, badge.color).right(), p);
     let dot = Point::new(x - line_width(lines.first) - dot_gap - t.dot, t.y - t.size * 0.36);
     draw_dot(ui, badge, dot, p);
 }
@@ -89,15 +89,19 @@ fn draw_wide(ui: &Ui<'_>, badge: &Badge, busy: f32, p: &mut Painter<'_>) {
 fn draw_compact(ui: &Ui<'_>, top: &CompactTop, p: &mut Painter<'_>) {
     let Some(place) = &top.badge else { return };
     let look = Look::text(compute_badge::C4.size, place.badge.color).within(place.width);
-    draw_lines(ui, place.lines(ui), top.start + compute_badge::c4::TEXT_X, look, p);
+    draw_lines(ui, &place.badge, place.lines(ui), top.start + compute_badge::c4::TEXT_X, look, p);
     let dot = Point::new(top.start + compute_badge::c4::DOT_X, compute_badge::c4::DOT_Y);
     draw_dot(ui, &place.badge, dot, p);
 }
 
-fn draw_lines(ui: &Ui<'_>, lines: FittedLines<'_>, x: f32, look: Look, p: &mut Painter<'_>) {
+fn draw_lines(ui: &Ui<'_>, badge: &Badge, lines: FittedLines<'_>, x: f32, look: Look, p: &mut Painter<'_>) {
     let t = compute_badge::get(ui.device);
     for (line, y) in lines.iter().zip([t.y, t.y + t.line_height]) {
-        ui.text(p, line, x, y, look);
+        if badge.state == ComputeState::Error {
+            ui.badge(p, line, x, y, look);
+        } else {
+            ui.text(p, line, x, y, look);
+        }
     }
 }
 

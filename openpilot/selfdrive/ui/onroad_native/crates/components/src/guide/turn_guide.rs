@@ -45,7 +45,7 @@ fn draw_wide(ui: &Ui<'_>, block: &GuideBlock, turn: &TurnBlock, p: &mut Painter<
     }
     if !turn.eta.text.is_empty() {
         let color = if turn.eta_color == t.caution { t.caution } else { t.sub };
-        ui.text(p, &turn.eta.text, turn.right, base - c3::ETA_LIFT, line(turn.eta.size, color));
+        ui.text(p, &turn.eta.text, turn.right, base, line(turn.eta.size, color));
     }
 }
 

@@ -132,7 +132,8 @@ fn centered(ui: &Ui<'_>, half: f32, y: f32, h: f32) -> Rect {
 
 fn sign_area(guide: &GuideBlock) -> Rect {
     let radius = speed_limit::C3.radius;
-    Rect::new(guide.sign.x - radius, guide.base_y - 240.0, radius * 2.0, 240.0)
+    let height = 240.0 + speed_limit::c3::OVER_RISE;
+    Rect::new(guide.sign.x - radius, guide.base_y - height, radius * 2.0, height)
 }
 
 fn lane_area(ui: &Ui<'_>, dock: &LaneDock) -> Option<Rect> {
