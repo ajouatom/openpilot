@@ -139,7 +139,8 @@ impl LongitudinalPlanner {
             carrot.lane_change_active,
             input.carrot.radar_ns,
         );
-        let turn_blocked = turn_limits[1] < limits[1] - 0.05;
+        // Rolling pulls 0.4 m/s2 at most (controlsd): a curve that leaves this is free.
+        let turn_blocked = turn_limits[1] < minimum(0.4, limits[1] - 0.05);
         if reset {
             self.set_speed_filter(speed);
             self.desired_acceleration = clip(car.a_ego, limits[0], limits[1]);

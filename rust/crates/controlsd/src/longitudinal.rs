@@ -28,6 +28,8 @@ pub struct Longitudinal {
     pub stopping_accel: f64,
     /// Seconds left of the second after the driver released the gas.
     pub recent_gas: f64,
+    /// Road pitch (rad, uphill positive) and seconds since livePose gave it.
+    pub pitch: [f64; 2],
     pub reads: u8,
 }
 /// carrot `is_ray_pedal_control`: the Ray EV Comma Pedal keeps adjustable
@@ -84,6 +86,7 @@ impl Longitudinal {
             parallax_trim: 0.,
             stopping_accel: 0.,
             recent_gas: 0.,
+            pitch: [0., f64::INFINITY],
             reads: 0,
         };
         out.refresh_stop(params)?;
@@ -147,6 +150,7 @@ impl Longitudinal {
         parallax: Option<&Parallax>,
         entry: Option<f64>,
     ) -> Result<[f64; 3], Error> {
+        self.pitch[1] += 0.01;
         self.recent_gas = if input.car.gas {
             1.
         } else {
@@ -193,14 +197,9 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = if parallax.is_none() || decel.is_some() {
-                    eligible_relief(config.openpilot_long, input, limits[1])
-                } else {
-                    0.
-                };
-                if relief == 0. {
-                    self.correction = 0.;
-                }
+                let coast = (parallax.is_none() || decel.is_some())
+                    .then(|| self.coast(config, input, limits[1]))
+                    .flatten();
                 let error = if config.brand == "toyota" {
                     acceleration - input.car.accel
                 } else {
@@ -209,15 +208,16 @@ impl Longitudinal {
                 let mut step = Step::new(error, input.car.speed, acceleration);
                 let previous = self.pid.i;
                 let mut output = self.pid.update(step)?;
-                if relief > 0. && output < 0. {
-                    self.pid.i = previous;
-                    step.freeze = true;
-                    output = self.pid.update(step)?;
-                    self.correction =
-                        minimum(-output * minimum(1., relief), self.correction + 0.5 * 0.01);
-                    output = minimum(0., output + self.correction);
-                } else {
-                    self.correction = 0.;
+                match coast {
+                    Some([floor, share]) if floor > output => {
+                        self.pid.i = previous;
+                        step.freeze = true;
+                        output = self.pid.update(step)?;
+                        let missing = maximum(0., floor - output) * share;
+                        self.correction = minimum(missing, self.correction + 0.5 * 0.01);
+                        output += self.correction;
+                    }
+                    _ => self.correction = 0.,
                 }
                 output
             }
@@ -295,12 +295,57 @@ fn limit_accel(output: f64, limits: [f64; 2], last: &mut f64) -> f64 {
     accel
 }
 
-fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
+/// The acceleration of an IONIQ 5 PE with neither motor nor brake torque: the
+/// slope and the road drag. The drag is from the motor torque on the OBD port
+/// against aEgo and the road pitch (3,811 samples, 0.08 m/s2 rms). An
+/// acceleration request of 0 is not that: on any slope the car then holds its
+/// speed, down a 5 % grade by regeneration.
+pub fn free_roll(speed: f64, pitch: f64) -> f64 {
+    -9.81 * pitch.sin() - (0.147 + 0.000205 * speed * speed)
+}
+
+impl Longitudinal {
+    /// Where the plan lets the car roll: the least command, and the share of it
+    /// to use. The command is what the car does by itself, so this neither
+    /// drives nor brakes. Without the road pitch, and on cars whose response is
+    /// not measured, it is at most 0.
+    fn coast(&self, config: &Config, input: &Inputs, upper: f64) -> Option<[f64; 2]> {
+        let speed = input.car.speed;
+        if !may_coast(config.openpilot_long, input, upper) || !speed.is_finite() {
+            return None;
+        }
+        let plan = &input.longitudinal;
+        let [pitch, age] = self.pitch;
+        let measured = config.brand == "hyundai" && age <= 0.2 && pitch.is_finite();
+        let roll = if measured {
+            minimum(0.4, free_roll(speed, pitch))
+        } else {
+            0.
+        };
+        // Back to the set speed: no harder than rolling, or 0.15 m/s2 downhill.
+        let mut floor = minimum(roll, -0.15);
+        if plan.coast_percent > 0 {
+            let top = plan.coast_target * (1. + f64::from(plan.coast_percent) / 100.);
+            floor = maximum(floor, minimum(roll, 0.15 * (top - speed)));
+        }
+        // Cruise holds this car 0.3 to 1.2 % below the set speed: gain from there.
+        // Braking below the set speed is not for the set speed. Leave it alone.
+        let (start, width) = if floor > 0. {
+            (0.975, 0.015)
+        } else {
+            (1., 0.01)
+        };
+        let x = clip((speed / plan.coast_target - start) / width, 0., 1.);
+        Some([minimum(floor, upper), x * x * (3. - 2. * x)])
+    }
+}
+
+fn may_coast(openpilot_long: bool, input: &Inputs, upper: f64) -> bool {
     let p = &input.longitudinal;
     let cs = &input.car;
     let radar = &input.radar;
-    if p.coast_target > 0.
-        && p.coast_percent > 0
+    p.coast_target > 10. / 3.6
+        && p.coast_percent <= 10
         && openpilot_long
         && input.stop_object_inputs
         && input.model_checks
@@ -308,7 +353,6 @@ fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
         && !cs.can_timeout
         && !input.vehicle_fault
         && (0. ..=0.2).contains(&input.plan_age)
-        && !p.has_lead
         && p.cruise_source
         && !p.fcw
         && !p.stop
@@ -317,35 +361,13 @@ fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
         && cs.carrot_cruise == 0
         && (p.cruise_target - cs.cruise).abs() < 0.001
         && !cs.cruise_standstill
-        && !radar.lead.status
-        && !radar.lead_two
+        // The plan has seen every car that radar shows now.
+        && (p.has_lead || !(radar.lead.status || radar.lead_two))
         && !radar.cut_in
         && cs.accel.is_finite()
         && p.acceleration.is_finite()
         && p.speed.is_finite()
         && upper >= 0.
-    {
-        relief(cs.speed, p.coast_target, f64::from(p.coast_percent))
-    } else {
-        0.
-    }
-}
-pub fn relief(speed: f64, target: f64, percent: f64) -> f64 {
-    if !(speed.is_finite()
-        && target.is_finite()
-        && percent.is_finite()
-        && target > 10. / 3.6
-        && percent > 0.
-        && percent <= 10.)
-    {
-        return 0.;
-    }
-    let progress = (speed - target) / (target * percent / 100.);
-    fn smooth(x: f64) -> f64 {
-        let x = clip(x, 0., 1.);
-        x * x * (3. - 2. * x)
-    }
-    smooth(progress / 0.1) * (1. - smooth((progress - 0.6) / 0.4))
 }
 
 #[cfg(test)]
@@ -706,31 +728,91 @@ mod tests {
         }
     }
 
-    #[test]
-    fn coasting_needs_current_clear_radar_and_a_matching_plan() {
-        let mut input = Inputs::default();
-        input.stop_object_inputs = true;
-        input.model_checks = true;
+    /// 72 km/h set, 10 % allowed; the planner brakes for the overspeed.
+    fn rolling(speed: f64) -> Inputs {
+        let mut input = Inputs {
+            stop_object_inputs: true,
+            model_checks: true,
+            ..Inputs::default()
+        };
         input.car.can_valid = true;
-        input.car.speed = 21.;
+        input.car.speed = speed;
         input.car.cruise = 72.;
+        input.longitudinal.speed = 20.;
         input.longitudinal.cruise_target = 72.;
         input.longitudinal.cruise_source = true;
         input.longitudinal.coast_target = 20.;
         input.longitudinal.coast_percent = 10;
-        assert!(eligible_relief(true, &input, 1.) > 0.);
-        input.stop_object_inputs = false;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.stop_object_inputs = true;
-        input.longitudinal.has_lead = true;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.longitudinal.has_lead = false;
-        input.car.can_timeout = true;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.car.can_timeout = false;
-        input.model_checks = false;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.model_checks = true;
-        assert!(eligible_relief(true, &input, 1.) > 0.);
+        input
+    }
+    /// The command after five seconds on this road pitch.
+    fn settled(input: &Inputs, pitch: [f64; 2]) -> f64 {
+        let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
+        for _ in 0..500 {
+            loc.pitch = pitch;
+            step(&mut loc, input, None);
+        }
+        loc.last
+    }
+
+    #[test]
+    fn coasting_rolls_the_car_and_neither_drives_nor_brakes_it() {
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+        // Down 5 % at the set speed: the car gains speed by itself.
+        let down = free_roll(20., -0.05);
+        assert!((0.2..0.3).contains(&down));
+        near(settled(&rolling(20.), [-0.05, 0.]), down);
+        // The same at the speed that cruise really holds, not further below.
+        near(settled(&rolling(19.8), [-0.05, 0.]), free_roll(19.8, -0.05));
+        near(settled(&rolling(19.4), [-0.05, 0.]), 0.6);
+        // Slower near the ceiling, never over it.
+        near(settled(&rolling(21.), [-0.05, 0.]), 0.15);
+        near(settled(&rolling(22.), [-0.05, 0.]), 0.);
+        // Level road: it only rolls out, where the planner asked for -1.
+        near(settled(&rolling(21.), [0., 0.]), free_roll(21., 0.));
+        // A steep road does not pull more than 0.4 m/s2.
+        near(settled(&rolling(20.), [-0.15, 0.]), 0.3);
+        // No room above the set speed: back to it at 0.15 m/s2.
+        let mut back = rolling(21.);
+        back.longitudinal.coast_percent = 0;
+        near(settled(&back, [-0.05, 0.]), -0.15);
+        // Below the set speed the planner brakes for something else.
+        let mut lead = rolling(19.9);
+        lead.longitudinal.speed = 19.3;
+        near(settled(&lead, [0., 0.]), -0.6);
+        // Without a road pitch the speed is held, as before.
+        near(settled(&rolling(21.), [-0.05, 0.3]), 0.);
+        // The planner's own push stays.
+        let mut push = rolling(20.);
+        push.longitudinal.acceleration = 0.5;
+        near(settled(&push, [-0.05, 0.]), 0.5);
+    }
+
+    #[test]
+    fn coasting_needs_current_clear_radar_and_a_matching_plan() {
+        let input = rolling(21.);
+        assert!(may_coast(true, &input, 1.));
+        assert!(!may_coast(false, &input, 1.));
+        let vetoes: [fn(&mut Inputs); 9] = [
+            |i| i.stop_object_inputs = false,
+            |i| i.model_checks = false,
+            |i| i.car.can_timeout = true,
+            |i| i.car.brake = true,
+            |i| i.plan_age = 0.21,
+            |i| i.longitudinal.coast_target = 0.,
+            |i| i.longitudinal.cruise_target = 70.,
+            |i| i.radar.cut_in = true,
+            // A car ahead that the plan has not seen yet.
+            |i| i.radar.lead.status = true,
+        ];
+        for (index, veto) in vetoes.into_iter().enumerate() {
+            let mut input = rolling(21.);
+            veto(&mut input);
+            assert!(!may_coast(true, &input, 1.), "{index}");
+        }
+        let mut seen = rolling(21.);
+        seen.radar.lead.status = true;
+        seen.longitudinal.has_lead = true;
+        assert!(may_coast(true, &seen, 1.));
     }
 }

@@ -4,53 +4,74 @@
 steps. Zero preserves the existing longitudinal output. The setting does not
 raise cruise/MPC speed targets, change SCC modes, or add propulsion commands.
 
+## Why a zero request is not coasting
+
+The IONIQ 5 PE follows `aReqValue` whatever the slope is. Over 10.6 h of cruise a
+request of 0 gave -0.02 m/s2 on grades steeper than -3 % and -0.07 on the level:
+the car holds its speed, downhill by regeneration (-10 Nm and -4.7 kW on the OBD
+port at grades below -4.5 %). It rolls freely, with the motor at zero torque, at
+
+    -9.81 sin(pitch) - (0.147 + 0.000205 v^2)   m/s2
+
+(3,811 OBD samples of motor torque against aEgo and the road pitch, 0.08 rms).
+Until 2026-12-25 the relief only raised a negative command to 0 above the set
+speed. Cruise holds this car 0.3 to 1.2 % below the set speed, so the car never
+got there downhill, and a 0 command would not have let it gain speed.
+
 ## Control policy
 
-The longitudinal planner publishes `cruiseCoastingTarget` (physical m/s; zero
-means ineligible) and `cruiseCoastingPercent`. It retains a fixed reference only
-after the unmodified cruise target and eligibility have remained stable for one
-second. Display-speed calibration is applied consistently with the existing MPC
-target. A set-speed change resets permission immediately; small calibration
-noise cannot ratchet the reference upward.
+`plannerd` publishes `cruiseCoastingTarget` (physical m/s) while only the set
+speed asks for less speed: the car may roll back to it. Zero leaves the planner's
+command alone. `cruiseCoastingPercent` is how much over it the car may gain now,
+0 to the setting, in whole percent.
 
-Permission requires openpilot longitudinal control, ACC rather than blended
-mode, a solved cruise-source plan, valid current inputs, and a reference above
-10 km/h. Both lead slots and the cut-in candidate must be absent. The cruise
-source enum represents the first MPC obstacle node and is not sufficient proof
-that a lead cannot request braking later in the horizon. This initial policy
-deliberately leaves all detected-lead scenarios on the original controller.
+Both need openpilot longitudinal control, ACC rather than blended mode, a solved
+plan, valid current inputs, no pedal, no stop, no FCW, no force-deceleration, no
+soft hold, no CarrotCruise, and a set speed above 10 km/h. The plan source must be
+cruise and no cut-in candidate, economy target or navigation speed may be in
+force. After a lower set speed the car first brakes to it as before.
 
-Camera, speed-bump, section/school-zone and other navigation caps are checked
-independently of the MPC source label: navigation targets are folded into the
-cruise target upstream. Any external cap at or below the full coasting ceiling
-blocks relief, including a cap above the original set speed. A previously seen
-but stale navigation publisher also blocks permission. Signal-stop states block
-relief before the low-speed `shouldStop` flag becomes true. Force-deceleration,
-FCW, pedals, turn limiting, ATC, lane changes, reset/engagement, soft hold, economy
-target increases, and the existing CarrotCruise mode also block permission.
+To roll back, the set gap to both leads must still be there after 6 s at the
+present speed. To gain speed it must still be there after 12 s at the ceiling, and
+no curve, turn guidance or lane change may be in the way. The permission must
+hold for one second; a lead that shows for less than a second does not start that
+second again.
 
-`longcontrol` rechecks plan age (at most 0.2 s), source, pedals, set speed, both
-leads/cut-in candidate, stopping, FCW and acceleration limits. The permitted band
-is strictly above the fixed reference and below reference times (1 + percent/100).
-Brake relief uses smoothstep ramps over the first 10% and final 40% of the band.
-In the middle, a negative PID output can reach zero. The final 40% progressively
-restores the ordinary negative output. Positive PID outputs retain their normal
-path and are never increased by this feature.
+The ceiling is the set speed plus the setting. A camera, section, bump, curve or
+school-zone cap lowers it to 1 km/h under the cap, and a falling cap counts as it
+will be in 3 s. A set speed within the posted limit stays within it. Above a cap
+the planner brakes as before.
 
-Added relief increases at no more than 0.5 m/s^3. The speed envelope can restore
-braking sooner, and a safety/target/input veto discards relief immediately; no
-coasting comfort ramp delays requested camera, bump, lead or signal braking.
-During suppressed negative output the PID integral is frozen at its previous
-value. It is neither accumulated against a blocked actuator nor initialized to
-an artificial positive value. P/feedforward continue to reflect the normal plan.
-This does not promise a bounded jerk on a safety veto or a hard actual-speed
-ceiling. Existing downstream vehicle jerk handling remains in effect.
+`longcontrol` rechecks plan age (at most 0.2 s), source, pedals, set speed,
+stopping, FCW, the cut-in candidate and a lead that the plan has not seen. It then
+raises the command to the free roll, never above it and at most 0.4 m/s2, and to
+0.15 (ceiling - speed) near the ceiling. Without room above the set speed the car
+returns with the free roll or -0.15 m/s2, whichever is lower. Braking below the set
+speed is not for the set speed and stays. Without a road pitch from the last 0.2 s,
+and on brands other than Hyundai, the free roll counts as 0: the speed is held, as
+before.
+
+Added relief increases at no more than 0.5 m/s^3. A veto discards it at once.
+During relief the PID integral is frozen at its previous value.
 
 The approach was informed by the historical
 [Twilsonco GM output-stage coasting implementation](https://github.com/prodigz/openpilot-twilsonco-archive/blob/f1660891c8e364b11f9518f1a907b33f4c615885/selfdrive/car/gm/carcontroller.py#L238-L258).
 The implementation here is separate: GM ZERO_GAS cannot be treated as equivalent
-to a Hyundai SCC zero-acceleration request. Actual regeneration at zero request
-and ride quality require vehicle validation.
+to a Hyundai SCC zero-acceleration request.
+
+## Validation of the free roll (2026-12-25)
+
+A closed loop of the production planner (long MPC) and `longcontrol` with a car
+model fitted to the logs replays 132 recorded drives (34.3 h of cruise). With the
+code as it was it gives the recorded plan back within 0.003 m/s2 (median; 90 %
+within 0.04) on the drives since 12-10. With 10 % the car gets more than 1 km/h faster
+than with that code 2.4 times an hour (median 2.7 km/h, 13 s). Of 135 downhill
+stretches that it held at the set speed with regeneration, 59 now get at least half
+of the possible roll. Seven
+releases (0.2 an hour) ended worse than before: five with a harder command later,
+the hardest -1.1 instead of -0.1 m/s2 at a speed-bump cap, and two 4 to 5 m closer
+to a car that had just come in. One was over a navigation cap for longer, none
+newly over the posted limit. Not driven yet.
 
 ## Validation and scope
 
@@ -75,9 +96,8 @@ and generated Wiki Markdown validation passed. The schema suite's pre-existing
 radar-menu expectation was updated to include the already-shipped RadarTrackFlip
 setting; radar behavior was not changed.
 
-The full native MPC and vehicle CAN/SCC response have not been exercised by these
-desktop tests. No driving validation or elimination of regenerative braking is
-claimed. The MPC solver, radar detection/selection, navigation speed computation,
+These desktop tests cover the Python implementation of the earlier policy and did
+not exercise the full native MPC or the vehicle CAN/SCC response. The MPC solver, radar detection/selection, navigation speed computation,
 stopping thresholds and existing CarrotCruiseDecel controller remain unchanged.
 The added longitudinal metadata does not change radar replay inputs or results.
 

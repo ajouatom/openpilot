@@ -4,6 +4,7 @@ use crate::{
     coasting::CoastingInput,
     types::{MpcSource, PlannerMode},
 };
+use openpilot_control_policy::math::minimum;
 
 pub(super) struct Conditions {
     pub cruise_kph: f64,
@@ -22,6 +23,7 @@ impl LongitudinalPlanner {
         clock: &mut impl FnMut() -> f64,
     ) {
         self.coasting_target = 0.;
+        self.coasting_room = 0;
         if self.coasting_percent <= 0 {
             self.coasting.reset();
             return;
@@ -36,16 +38,22 @@ impl LongitudinalPlanner {
             1.
         };
         let external = navigation.map_or(250. * (1. / 3.6), |navigation| {
-            navigation.desired_speed * (1. / 3.6) * ratio
+            let desired = navigation.desired_speed;
+            let road = navigation.road_limit;
+            // A set speed within the posted limit stays within it.
+            let within = (30. ..=130.).contains(&road) && conditions.cruise_kph <= road + 0.5;
+            (if within {
+                minimum(desired, road)
+            } else {
+                desired
+            }) * (1. / 3.6)
+                * ratio
         });
-        let no_lead =
-            !radar.lead_one.status && !radar.lead_two.status && !radar.lead_cut_in_risk.status;
         let enabled = self.vehicle.longitudinal_control
             && !conditions.reset
             && self.reset_decel_timer == 0
             && input.coasting_checks
             && self.mpc.mode == PlannerMode::Acc
-            && self.mpc.source == MpcSource::Cruise
             && self.mpc.solution_status == 0
             && current
             && !input.force_deceleration
@@ -56,22 +64,39 @@ impl LongitudinalPlanner {
             && car.carrot_cruise == 0
             && !car.standstill
             && carrot.soft_hold_active == 0
-            && no_lead
+            && matches!(
+                carrot.x_state,
+                XState::Lead | XState::Cruise | XState::E2eCruise
+            );
+        let own = self.mpc.source == MpcSource::Cruise
+            && !radar.lead_cut_in_risk.status
             && conditions.cutin.is_none()
-            && !conditions.turn_blocked
-            && !carrot.atc_active
-            && !carrot.lane_change_active
-            && matches!(carrot.x_state, XState::Cruise | XState::E2eCruise)
             && carrot.eco_target_speed == 0.
             && (self.cruise_kph - conditions.cruise_kph).abs() < 0.001
             && (carrot.cruise_speed - conditions.cruise).abs() < 0.001;
-        self.coasting_target = self.coasting.update(&CoastingInput {
-            enabled,
-            percent: f64::from(self.coasting_percent),
-            set_speed: conditions.cruise_kph,
-            target: conditions.cruise,
-            external_limit: external,
-            dt: self.dt,
-        });
+        let (follow, stop) = (self.mpc.following_time, carrot.config.stop_distance);
+        let clear = |speed: f64, seconds: f64| {
+            [&radar.lead_one, &radar.lead_two].into_iter().all(|lead| {
+                !lead.status
+                    || lead.d_rel + seconds * (lead.v_lead + minimum(0., lead.a_lead_k) - speed)
+                        > follow * speed + stop
+            })
+        };
+        let coasting = self.coasting.update(
+            &CoastingInput {
+                enabled,
+                own,
+                free: !conditions.turn_blocked && !carrot.atc_active && !carrot.lane_change_active,
+                percent: f64::from(self.coasting_percent),
+                set_speed: conditions.cruise_kph,
+                target: conditions.cruise,
+                speed: car.v_ego,
+                external_limit: external,
+                dt: self.dt,
+            },
+            clear,
+        );
+        self.coasting_target = coasting.target;
+        self.coasting_room = coasting.percent;
     }
 }

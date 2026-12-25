@@ -119,6 +119,8 @@ pub struct LongitudinalPlanner {
     pub coasting_percent: i32,
     coasting_param_time: f64,
     pub coasting_target: f64,
+    /// Percent over it that the car may gain now.
+    pub coasting_room: i32,
     /// Log only (`longitudinalPlan.accelLimiter`).
     pub accel_limiter: crate::types::AccelLimiter,
     since_standstill: f64,
@@ -182,6 +184,7 @@ impl LongitudinalPlanner {
             coasting_percent: 0,
             coasting_param_time: 1.,
             coasting_target: 0.,
+            coasting_room: 0,
             accel_limiter: Default::default(),
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,

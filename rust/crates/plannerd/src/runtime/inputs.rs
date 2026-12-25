@@ -60,6 +60,7 @@ impl Decoded {
                     vehicle_navi_junction_type: navigation.get_vehicle_navi_junction_type(),
                     vehicle_navi_junction_distance: navigation.get_vehicle_navi_junction_distance(),
                     external_navigation_connected: navigation.get_external_navigation_connected(),
+                    road_limit: f64::from(navigation.get_n_road_limit_speed()),
                 })
             } else {
                 None
