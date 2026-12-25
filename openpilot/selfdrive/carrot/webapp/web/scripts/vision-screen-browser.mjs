@@ -209,7 +209,7 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
       const pane = await page.locator('.drive-road__media').boundingBox();
       const box = await canvas.boundingBox();
       assert.ok(Math.abs(box.x + box.width / 2 - pane.x - pane.width / 2) < 1.5 && Math.abs(box.y + box.height / 2 - pane.y - pane.height / 2) < 1.5, 'centred');
-      return { pane, width: box.width, height: box.height,
+      return { pane, right: box.x + box.width, top: box.y, width: box.width, height: box.height,
         ratio: Math.round(await canvas.evaluate(el => el.width / el.clientWidth) * 100) / 100 };
     },
     async modes(name) {
@@ -225,6 +225,10 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
         assert.ok(Math.abs(box.width - width(box.pane)) < 2, mode + ': ' + JSON.stringify(box));
         assert.ok(Math.abs(box.height - (mode === 'crop' ? box.pane.height : box.width / 2)) < 2, mode + ': ' + JSON.stringify(box));
         assert.ok(box.ratio >= Math.min(scale, 2160 / Math.max(box.width, box.height)) - 0.02, 'blurred: ' + JSON.stringify(box));
+        const buttons = await page.locator('.drive-road__controls').boundingBox();
+        assert.ok(mode === 'crop' || buttons.y + buttons.height <= box.top || buttons.y >= box.top + 0.155 * box.height
+          || buttons.x >= box.right - 0.03 * box.width,
+          mode + ': the buttons cover the badge in the corner ' + JSON.stringify({ buttons, box }));
         await view.shot(name + '-' + mode);
         await page.locator('.drive-road__display').click();
       }

@@ -102,6 +102,15 @@
     inset-inline-end: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
   }
 
+  /* The badge moves down with the picture when the pane is higher than it. A tall pane has free room above. */
+  @container live-road (min-aspect-ratio: 1 / 1) {
+    .device-pane .drive-road__controls {
+      --_picture: min(100cqh, 50cqw);
+
+      inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), calc(50cqh - 0.33 * var(--_picture)));
+    }
+  }
+
   @container live-road (max-height: 12rem) {
     .device-pane .drive-road__controls {
       flex-direction: row-reverse;
