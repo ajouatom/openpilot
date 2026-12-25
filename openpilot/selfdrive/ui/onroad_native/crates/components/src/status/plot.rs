@@ -245,12 +245,12 @@ mod tests {
                 assert!(is_blank(&drawn(&mut screen, &fonts, &now, time, layers)));
             }
             now.drive.alert = None;
-            // C4 는 카드가 올라가는 동안 서서히 돌아온다.
-            for frame in 40..46 {
+            // 카드가 올라간 뒤에 돌아온다.
+            for frame in 40..70 {
                 drawn(&mut screen, &fonts, &now, f64::from(frame) * 0.05, layers);
             }
-            let shown = drawn(&mut screen, &fonts, &now, 2.3, layers);
-            let fresh = drawn(&mut Screen::new(device, "ko"), &fonts, &now, 2.3, layers);
+            let shown = drawn(&mut screen, &fonts, &now, 3.5, layers);
+            let fresh = drawn(&mut Screen::new(device, "ko"), &fonts, &now, 3.5, layers);
             assert!(!is_blank(&shown), "{device:?}");
             assert!(shown.vertices.len() > fresh.vertices.len(), "{device:?}");
         }

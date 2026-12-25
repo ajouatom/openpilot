@@ -116,6 +116,13 @@ impl Ui<'_> {
         }
     }
 
+    /// 이어 쓴 글의 폭. 숫자만 한 칸씩 잡아 값이 바뀌어도 폭이 같다.
+    pub fn steady_width(&self, text: &str, size: f32, weight: u16) -> f32 {
+        let digits = letters(text).filter(|letter| letter.as_bytes()[0].is_ascii_digit());
+        let spare = digits.map(|digit| self.digit_width(size, weight) - self.text_width(digit, size, weight));
+        self.text_width(text, size, weight) + spare.sum::<f32>()
+    }
+
     pub fn number_width(&self, text: &str, size: f32, weight: u16) -> f32 {
         let width = |letter| self.cell(letter, size, weight, || self.text_width(letter, size, weight));
         letters(text).map(width).sum()

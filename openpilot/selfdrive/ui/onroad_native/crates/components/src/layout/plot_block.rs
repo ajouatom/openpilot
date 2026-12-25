@@ -4,7 +4,6 @@ use model::Device;
 use scene::Rect;
 
 use super::NoticeCards;
-use crate::state::is_full_alert;
 use crate::tokens::font::{c3, c4, weight};
 use crate::tokens::layout::c3::PAD_X;
 use crate::{PlotWords, Ui, road};
@@ -70,7 +69,7 @@ fn is_free(ui: &Ui<'_>, cards: &NoticeCards, area: Rect) -> bool {
         return false;
     }
     // 전체 화면 경고와, 좁은 C4 의 큰 카드에는 자리를 다 내준다.
-    if cards.is_above && (!ui.is_c3() || is_full_alert(ui.now)) {
+    if cards.is_above && (!ui.is_c3() || cards.is_full) {
         return false;
     }
     if cards.rects.iter().any(|card| card.overlaps(&area)) {

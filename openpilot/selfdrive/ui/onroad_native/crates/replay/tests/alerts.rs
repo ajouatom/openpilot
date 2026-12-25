@@ -41,7 +41,7 @@ const CASES: [Case; 7] = [
         status: AlertStatus::Normal,
         kind: "calibrationIncomplete/permanent",
         signal: false,
-        after: 110,
+        after: 180,
     },
     Case {
         name: "caution",

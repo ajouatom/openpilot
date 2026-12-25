@@ -105,7 +105,8 @@ mod tests {
         assert_eq!(count(&now, 0.0), 1);
         now.drive.alert = None;
         assert_eq!(count(&now, 0.05), 1);
-        assert_eq!(count(&now, 0.5), 0);
+        assert_eq!(count(&now, 0.55), 1);
+        assert_eq!(count(&now, 1.0), 0);
     }
 
     #[test]
