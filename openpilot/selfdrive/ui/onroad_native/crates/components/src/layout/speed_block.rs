@@ -1,7 +1,7 @@
 //! 왼쪽 아래 속도 묶음. 현재속도·설정속도·속도 이유·기어·차간·DM 의 자리를 한 번에 정한다.
 //!
-//! C3 는 설정속도와 이유 / 현재속도와 세로 차간 막대 / 기어·주행모드·DM 순서다.
-//! C4 는 같은 순서에 차간 막대만 맨 아랫줄로 눕힌다.
+//! C3 는 설정속도와 이유 / 현재속도와 세로 차간 막대, 그 옆 위쪽에 주행모드 / 기어·DM 순서다.
+//! C4 는 설정속도와 이유 / 현재속도 / 기어·주행모드·눕힌 차간 막대 순서다.
 
 use core::fmt::Write;
 
@@ -99,24 +99,32 @@ impl SpeedBlock {
             size: mode_t.size,
             w: ui.text_width(gear, mode_t.size, weight::VALUE),
         };
+        let gap_t = gap_bar::get(ui.device);
+        // 현재속도 바로 오른쪽.
+        let side = x + f32::from(slots) * ui.digit_width(speed_t.size, weight::VALUE) + gap_t.offset;
+        let has_gap = ui.now.car.gap.is_some();
+        let (mode_x, mode_y) = if ui.is_c3() {
+            let after = if has_gap { gap_t.width + mode_t.gap } else { 0.0 };
+            (side + after, speed_y - cap(speed_t.size) + cap(mode_t.size))
+        } else {
+            (gear.right() + mode_t.gap, baseline)
+        };
         let (text, color) = drive::drive_mode::resolve(ui);
         let mode = Placed {
-            x: gear.right() + mode_t.gap,
-            y: baseline,
+            x: mode_x,
+            y: mode_y,
             size: mode_t.size,
             w: ui.text_width(text, mode_t.size, weight::TEXT),
             text: row([text]),
             color,
         };
 
-        let row_end = mode.right();
+        let row_end = if ui.is_c3() { gear.right() } else { mode.right() };
         let row_middle = baseline - cap(mode_t.size) / 2.0;
-        let gap_t = gap_bar::get(ui.device);
-        let gap = ui.now.car.gap.map(|_| match ui.is_c3() {
+        let gap = has_gap.then(|| match ui.is_c3() {
             true => {
-                let left = x + f32::from(slots) * ui.digit_width(speed_t.size, weight::VALUE) + gap_t.offset;
                 let height = cap(speed_t.size);
-                GapPlace { rect: Rect::new(left, speed_y - height, gap_t.width, height), vertical: true }
+                GapPlace { rect: Rect::new(side, speed_y - height, gap_t.width, height), vertical: true }
             }
             false => {
                 let count = gap_t.count as f32;
@@ -218,5 +226,25 @@ mod tests {
         };
         assert_eq!(place(8.0), place(88.0));
         assert!(place(120.0) > place(88.0));
+    }
+
+    /// 주행모드는 C3 에서 차간 막대 바로 옆, 현재속도의 위쪽에 맞춰 선다.
+    #[test]
+    fn the_mode_stands_next_to_the_gap_bar_on_c3() {
+        let fonts = fonts();
+        let block = |device, gap| {
+            let mut now = UiSnapshot::default();
+            (now.car.gap, now.car.driving_mode) = (gap, Some(model::DrivingMode::Eco));
+            SpeedBlock::new(&ui(&now, device, 0.0, &fonts), &mut SpeedMemory::default())
+        };
+        let wide = block(Device::C3, Some(2));
+        let bar = wide.gap.unwrap().rect;
+        let top = wide.mode.y - wide.mode.size * speed_block::C3.cap;
+        assert!(wide.mode.x > bar.right() && (top - bar.y).abs() < 0.01, "{:?} {bar:?}", wide.mode);
+        assert!(wide.mode.y < wide.gear.y && wide.monitor.unwrap().x < bar.right());
+        // 차간 값이 없으면 그 자리로 당긴다.
+        assert_eq!(block(Device::C3, None).mode.x, bar.x);
+        let small = block(Device::C4, Some(2));
+        assert_eq!(small.mode.y, small.gear.y);
     }
 }

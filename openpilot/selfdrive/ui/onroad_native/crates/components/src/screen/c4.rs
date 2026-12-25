@@ -148,12 +148,12 @@ impl Parts {
         if has(Layer::SpeedLimit) {
             self.speed_limit.draw(ui, layout, p);
         }
-        if has(Layer::Speed) {
-            drive::speed::draw(ui, &layout.speed, p);
-        }
-        // 바뀐 순간의 빛이 속도 이유를 덮지 않게 먼저 그린다.
+        // 바뀐 순간의 빛이 옆의 글자를 덮지 않게 먼저 그린다.
         if has(Layer::SetSpeed) {
             self.set_speed.draw(ui, &layout.speed, p);
+        }
+        if has(Layer::Speed) {
+            drive::speed::draw(ui, &layout.speed, p);
         }
         if has(Layer::SpeedReason) {
             self.speed_reason.draw(ui, &layout.speed, p);

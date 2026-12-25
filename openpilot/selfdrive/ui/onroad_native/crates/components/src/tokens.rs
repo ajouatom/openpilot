@@ -241,9 +241,9 @@ pub mod motion {
     pub const OFF: f32 = 0.5;
     /// 켜질 때 빛이 한 번 흐름 (초)
     pub const ON: f32 = 0.7;
-    /// 바뀐 숫자가 굴러 들어오는 시간 (초)
+    /// 바뀐 숫자가 들어오는 시간 (초)
     pub const ROLL: f32 = 0.2;
-    /// 바뀐 숫자의 크기와 빛이 가라앉는 시간. 기존 화면과 같은 빠르기 (초)
+    /// 바뀐 숫자의 빛이 가라앉는 시간. 기존 화면과 같은 빠르기 (초)
     pub const SETTLE: f32 = 0.45;
     /// 나타남 (초)
     pub const SHOW: f32 = 0.2;
@@ -935,6 +935,7 @@ pub mod drive_mode {
     pub struct Tokens {
         /// CARROT 크루즈
         pub carrot: Rgba,
+        /// 차간 막대에서 띄우는 폭
         pub gap: f32,
         pub gear: Rgba,
         pub mode: Rgba,
@@ -943,7 +944,7 @@ pub mod drive_mode {
 
     pub const C3: Tokens = Tokens {
         carrot: Rgba::hex(0xF7F5F2),
-        gap: 18.0,
+        gap: 26.0,
         gear: Rgba::hex(0xF7F5F2),
         mode: Rgba::hex(0xE6E2DA),
         size: 60.0,
@@ -2196,8 +2197,6 @@ pub mod set_speed {
         pub on: Rgba,
         pub override_: Rgba,
         pub size: f32,
-        /// 바뀐 순간의 크기 배율. 옆의 속도 이유에 닿지 않는 만큼만
-        pub swell: f32,
     }
 
     pub const C3: Tokens = Tokens {
@@ -2207,7 +2206,6 @@ pub mod set_speed {
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 128.0,
-        swell: 1.1,
     };
 
     pub const C4: Tokens = Tokens {
@@ -2217,7 +2215,6 @@ pub mod set_speed {
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
         size: 50.0,
-        swell: 1.1,
     };
 
     pub const fn get(device: Device) -> &'static Tokens {
