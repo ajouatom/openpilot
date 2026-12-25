@@ -420,10 +420,14 @@ pub(super) fn frame(
             speed,
             wheel,
             torque: torque.into(),
-            // As for a lane change with the lever.
+            // As for a lane change with the lever, also in the 2 s after the warning.
             beside: [
-                car.get_left_blindspot() || helper.left.side_object_detected,
-                car.get_right_blindspot() || helper.right.side_object_detected,
+                car.get_left_blindspot()
+                    || helper.left.side_object_detected
+                    || helper.left.bsd_hold_counter > 0,
+                car.get_right_blindspot()
+                    || helper.right.side_object_detected
+                    || helper.right.bsd_hold_counter > 0,
             ],
             lamp: [car.get_left_blinker(), car.get_right_blinker()],
         }),
@@ -904,6 +908,9 @@ mod tests {
                     lamp: [false, side == 1],
                 };
                 assert_eq!(car, expected);
+                helper.right.side_object_detected = false;
+                (helper.left.bsd_hold_counter, helper.right.bsd_hold_counter) = (1, 1);
+                assert_eq!(at(&helper, 10.02).car.unwrap().beside, [true; 2]);
                 assert_eq!(at(&helper, 10.07).car, None);
                 helper.lane_change_state = State::Starting;
                 assert_eq!(at(&helper, 10.02).car, None);

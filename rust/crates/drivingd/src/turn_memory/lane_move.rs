@@ -10,9 +10,9 @@
 //! lane does not follow, or when the driver stops it.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
-//! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 8 moves;
-//! without it, 7 of them went back by 1.5 m or more. In 100 h of logs, each drive judged by
-//! what the others taught, it knew 256 of 533 changes before the line and was wrong 2 or 3
+//! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 6 moves;
+//! without it, 5 of them went back by 1.5 m or more. In 100 h of logs, each drive judged by
+//! what the others taught, it knew 251 of 533 changes before the line and was wrong 3 or 4
 //! times; the rule before it, on push, distance and speed toward the line, 176 and 55 times.
 //!
 //! Only over a line that was dashed white before the car came near it: from a yellow centre
