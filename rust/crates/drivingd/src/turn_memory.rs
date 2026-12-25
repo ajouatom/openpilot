@@ -899,9 +899,11 @@ mod tests {
                 assert_eq!((f.intent, f.against, f.wheel), (Intent::Turn, against, 30.));
                 assert_eq!(f.yaw_rate, Some(if side == 2 { 0.25 } else { -0.25 }));
                 assert!(!f.beside);
-                helper.left.bsd_hold_counter = 1;
-                helper.right.bsd_hold_counter = 1;
-                assert_eq!(at(&helper, 10.02).beside, side == 1);
+                for hold in [1, 0] {
+                    helper.left.bsd_hold_counter = hold;
+                    helper.right.bsd_hold_counter = hold;
+                    assert_eq!(at(&helper, 10.02).beside, side == 1 && hold == 1);
+                }
                 assert_eq!(at(&helper, 10.07).intent, Intent::Unknown);
                 helper.lever_turn = false;
                 assert_eq!(at(&helper, 10.02).intent, Intent::Ended);
