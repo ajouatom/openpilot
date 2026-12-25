@@ -30,6 +30,33 @@ const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
 /// Left only. The model itself expects the turn, so pulling away does not hide it.
 const TURN_PROB: f64 = 0.2;
+/// Left only, from `Left`: with one of its signs of a turn this much room counts.
+const TURN_ROOM_M: f64 = 6.5;
+/// Above it the line beside the car is there, below LINE_GONE it has ended.
+const LINE_SEEN: f64 = 0.25;
+const LINE_GONE: f64 = 0.2;
+/// The left road edge is this uncertain where a side road opens.
+const OPEN_STD_M: f64 = 1.5;
+/// It moves this much away over 45 m, or the model expects a turn this likely.
+const OPEN_M: f64 = -5.;
+const AHEAD_PROB: f64 = 0.03;
+/// A stop of this latch counts this far, once pulled away.
+const LAUNCH_M: f64 = 25.;
+const LAUNCH_KPH: f64 = 12.;
+/// Closing in on a white line this much within SHIFT_S is a lane change by hand.
+const SHIFT_M: f64 = 0.25;
+const SHIFT_S: f64 = 0.7;
+/// Slowing beside the centre line.
+const CENTRE_MAX_KPH: f64 = 50.;
+/// A lane change that runs gives way only to a plainer junction, or to the
+/// centre line reached this long ago.
+const CHANGE_OPEN_M: f64 = -10.;
+const CHANGE_AHEAD_PROB: f64 = 0.08;
+const CHANGE_CENTRE_S: f64 = 0.5;
+/// where the road edge bends to the left; into a queue it runs straight on.
+const CHANGE_BEND_M: f64 = -3.;
+/// A line this sure without slowing: the turning lane may only begin here.
+const LINE_SURE: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Car {
@@ -89,6 +116,23 @@ pub struct Frame {
     pub lever: Option<Lever>,
 }
 
+/// What lies left of the car, with the same model frame. It tells a lane to
+/// change into from a turn. A missing number is NaN, never 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Left {
+    /// carState.leftLaneLine of the car's own camera: tens 1 white, 2 yellow,
+    /// 3 blue; anything else is unknown.
+    pub line: i16,
+    /// laneLineProbs[1].
+    pub line_prob: f64,
+    /// roadEdgeStds[0], metres.
+    pub edge_std: f64,
+    /// roadEdges[0].y 48 m ahead less that 3 m ahead (points 16 and 4).
+    pub edge_far: f64,
+    /// The larger turn-left value of meta.desirePrediction, 2 s and 8 s ahead.
+    pub turn_ahead: f64,
+}
+
 /// Why a latch holds, by rules.py's trace names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -101,6 +145,10 @@ pub enum Status {
     Speed,
     Outer,
     Near,
+    /// A lane to change into is in sight, or the car is steered into it.
+    LaneBeside,
+    /// Gaining or keeping speed in a marked lane.
+    Early,
     WaitForBendOrDecel,
     RoadOrAcceleration,
     Stabilizing,
@@ -118,6 +166,8 @@ impl Status {
             Self::Speed => "speed",
             Self::Outer => "outer",
             Self::Near => "near",
+            Self::LaneBeside => "laneBeside",
+            Self::Early => "early",
             Self::WaitForBendOrDecel => "waitForBendOrDecel",
             Self::RoadOrAcceleration => "roadOrAcceleration",
             Self::Stabilizing => "stabilizing",
@@ -216,6 +266,9 @@ pub struct Step {
 
 #[derive(Debug, Default)]
 pub struct TurnIntent {
+    /// Set before `update`, which takes it. Without it the left side is judged
+    /// by the frame alone.
+    pub left: Option<Left>,
     previous: Option<f64>,
     /// Last frame that was inactive, invalid, in a lane change or with a desire.
     clear: f64,
@@ -236,13 +289,20 @@ struct Latch {
     emitted: bool,
     /// Seconds at MIN_KPH or more.
     moving: f64,
-    window: VecDeque<(f64, [f64; 5])>,
+    /// Metres since the last stop of this latch, infinite without one.
+    since_stop: f64,
+    /// Since when the left line is yellow.
+    yellow: Option<f64>,
+    /// `near` over SHIFT_S.
+    nears: VecDeque<(f64, f64)>,
+    window: VecDeque<(f64, [f64; 9])>,
 }
 
 impl TurnIntent {
     /// Steps one published model frame; `None` while no lever is latched.
     pub fn update(&mut self, f: &Frame) -> Option<Step> {
         let now = f.t;
+        let seen = self.left.take();
         let dt = self.previous.map_or(0., |previous| now - previous);
         if self.previous.is_none_or(|previous| now - previous > GAP_S) {
             self.speeds.clear();
@@ -292,6 +352,9 @@ impl TurnIntent {
                 count: 0,
                 emitted: false,
                 moving: 0.,
+                since_stop: f64::INFINITY,
+                yellow: None,
+                nears: VecDeque::new(),
                 window: VecDeque::new(),
             });
         }
@@ -304,6 +367,11 @@ impl TurnIntent {
         if hold > 0. && speed >= MIN_KPH {
             latch.moving += dt;
         }
+        latch.since_stop = if speed < 1. {
+            0.
+        } else {
+            latch.since_stop + car.v_ego * dt
+        };
         let (near, room, outer, prob) = if direction == 2 {
             (
                 f.lines[1],
@@ -319,11 +387,22 @@ impl TurnIntent {
                 f.turn_probs[0],
             )
         };
+        let left = direction == 1;
+        let seen = seen.filter(|_| left);
+        let line = seen.map_or(0, |seen| seen.line);
+        let ahead = seen.map_or([f64::NAN; 4], |seen| {
+            [
+                seen.line_prob,
+                seen.edge_std,
+                seen.edge_far,
+                seen.turn_ahead,
+            ]
+        });
         // np.degrees' own constant, so a threshold compares the same bits.
         let yaw = f.heading * (180. / std::f64::consts::PI) * side;
         latch
             .window
-            .push_back((now, [near, room, outer, yaw, prob]));
+            .push_back((now, concat([near, room, outer, yaw, prob], ahead)));
         while latch
             .window
             .front()
@@ -331,68 +410,136 @@ impl TurnIntent {
         {
             latch.window.pop_front();
         }
-        let [near, room, outer, yaw, prob] =
+        let [near, room, outer, yaw, prob, line_prob, edge_std, edge_far, turn_ahead] =
             std::array::from_fn(|i| median(latch.window.iter().map(|(_, values)| values[i])));
         latch.lane |= matches!(f.phase, State::Starting | State::Finishing)
             || matches!(f.desire, 3 | 4)
             || near < 0.85;
-        let left = direction == 1;
+        latch.nears.push_back((now, near));
+        while latch.nears.front().is_some_and(|&(t, _)| t < now - SHIFT_S) {
+            latch.nears.pop_front();
+        }
+        latch.yellow = matches!(line, 20..=29).then(|| latch.yellow.unwrap_or(now));
+        // The centre line: no lane to change into.
+        let centre = latch.yellow.is_some_and(|since| now - since >= WINDOW_S);
+        let white = matches!(line, 10..=19 | 30..=39);
+        // A lane to change into is in sight.
+        let lane = white && line_prob > LINE_SEEN;
+        // The marked lane ends and a road opens to the left.
+        let opens = line_prob <= LINE_GONE
+            && edge_std >= OPEN_STD_M
+            && (turn_ahead >= AHEAD_PROB || edge_far <= OPEN_M);
+        // Off from a stop into a junction without that line.
+        let launch = latch.since_stop <= LAUNCH_M
+            && speed >= LAUNCH_KPH
+            && line_prob <= LINE_SEEN
+            && edge_std >= OPEN_STD_M;
+        // The driver changes into the turning lane or starts a change where the
+        // junction begins: the turn takes over from the lane change.
+        let over_change = left
+            && matches!(f.phase, State::Starting | State::Finishing)
+            && active
+            && !latch.turned
+            && angle.abs() < STEER_DEG
+            && (MIN_KPH..=CENTRE_MAX_KPH).contains(&speed)
+            && latch.window.len() >= WINDOW_MIN
+            && (line_prob <= LINE_GONE
+                && edge_std >= OPEN_STD_M
+                && (turn_ahead >= CHANGE_AHEAD_PROB || edge_far <= CHANGE_OPEN_M)
+                || latch
+                    .yellow
+                    .is_some_and(|since| now - since >= CHANGE_CENTRE_S)
+                    && delta <= -2.
+                    && edge_far <= CHANGE_BEND_M
+                    && near >= NEAR_M);
+        // Being steered over the white line.
+        let shifting = white
+            && !opens
+            && latch
+                .nears
+                .iter()
+                .any(|&(_, before)| before - near >= SHIFT_M);
+        // Not yet: gaining speed in a marked lane, or going on past a sure line.
+        // The pulse would be gone by the turn.
+        let early = !opens
+            && (line_prob > LINE_SEEN && delta >= 1. || line_prob > LINE_SURE && delta > -2.);
         // Waiting at a light with the lever latched is not a long hold on the road.
         let held = if left { latch.moving } else { hold };
-        let long = latch.lane || latch.start_speed > 40. || held >= 4.;
-        let room_ok = (0. ..=ROOM_M).contains(&room);
+        let long = latch.lane || !(centre || opens) && (latch.start_speed > 40. || held >= 4.);
+        let no_lane = !lane && (0. ..=ROOM_M).contains(&room);
+        let room_ok =
+            no_lane || !lane && (centre || opens || launch) && (0. ..=TURN_ROOM_M).contains(&room);
         // With no lane on the left, waiting for a lane change there is no lane change.
         let stable = now
-            - if left && room_ok {
+            - if left && (no_lane || centre) {
                 self.clear_of_change
             } else {
                 self.clear
             };
+        // The junction and the model agree: the lever need not prove itself longer.
+        let (hold_min, stable_min) = if opens && prob >= TURN_PROB {
+            (0.25, 0.25)
+        } else {
+            (HOLD_S, STABLE_S)
+        };
         let samples = latch.window.len() >= WINDOW_MIN;
-        let speed_ok = (MIN_KPH..=MAX_KPH).contains(&speed);
+        let max_kph = if centre && delta <= -2. {
+            CENTRE_MAX_KPH
+        } else {
+            MAX_KPH
+        };
+        let speed_ok = (MIN_KPH..=max_kph).contains(&speed);
         let base = active
             && f.phase == State::Off
             && f.desire == 0
             && !latch.turned
             && angle.abs() < STEER_DEG
-            && stable >= STABLE_S
-            && hold >= HOLD_S
+            && stable >= stable_min
+            && hold >= hold_min
             && speed_ok
-            && outer < OUTER_MAX
+            && (outer < OUTER_MAX || centre)
+            && !shifting
+            && !early
             && near >= NEAR_M
             && samples;
         // A: a road opens beside the lane or the path bends, not while pulling away slowly.
-        let direct = (room_ok || (yaw >= 4. && prob >= 0.01))
+        let direct = (room_ok || (yaw >= 4. && prob >= 0.01 && !lane))
             && (delta < 3. || speed >= 15. || (left && prob >= TURN_PROB));
         // B: after a lane change, a fast start or a long hold, the bend or the slowing for it.
         let slow_approach = speed <= 22. && delta <= -1.5 && stable >= 1.2 && angle.abs() <= 15.;
         let staged = room_ok && (yaw >= 12. || slow_approach);
-        let holds = base && if long { staged } else { direct };
+        let holds = over_change || base && if long { staged } else { direct };
         latch.count = if holds {
             latch.count.saturating_add(1)
         } else {
             0
         };
-        let candidate = !latch.emitted && latch.count >= if long { 5 } else { 3 };
-        latch.emitted |= candidate;
+        let needed = if long && !over_change { 5 } else { 3 };
+        let candidate = !latch.emitted && latch.count >= needed;
+        // Refused in a lane change it is not spent; taken, the desire says so.
+        latch.emitted |= candidate && f.phase == State::Off || left && f.desire == direction;
         let status = if latch.emitted {
             Status::Emitted
         } else if !active {
             Status::Inactive
         } else if latch.turned {
             Status::Past40
-        } else if stable < STABLE_S {
+        } else if stable < stable_min {
             Status::LaneOrRecovery
         } else if angle.abs() >= STEER_DEG {
             Status::Steering
-        } else if hold < HOLD_S || !samples {
+        } else if hold < hold_min || !samples {
             Status::Hold
         } else if !speed_ok {
             Status::Speed
-        } else if outer >= OUTER_MAX {
+        } else if outer >= OUTER_MAX && !centre {
             Status::Outer
         } else if near < NEAR_M {
             Status::Near
+        } else if shifting || lane && !room_ok {
+            Status::LaneBeside
+        } else if early {
+            Status::Early
         } else if long && !staged {
             Status::WaitForBendOrDecel
         } else if !long && !direct {
@@ -417,6 +564,10 @@ impl TurnIntent {
             prob,
         })
     }
+}
+
+fn concat(a: [f64; 5], b: [f64; 4]) -> [f64; 9] {
+    std::array::from_fn(|i| if i < 5 { a[i] } else { b[i - 5] })
 }
 
 /// numpy's median, except that any non-finite sample makes it NaN.
@@ -636,6 +787,252 @@ mod tests {
             ..pulling(i, 0.3)
         };
         assert!(candidates((0..60).map(right)).is_empty());
+    }
+
+    /// A marked road: white dashes, a sure line, the road edge straight ahead.
+    const MARKED: Left = Left {
+        line: 10,
+        line_prob: 0.9,
+        edge_std: 1.,
+        edge_far: 0.,
+        turn_ahead: 0.,
+    };
+    /// The line has ended, the left edge swings away.
+    const JUNCTION: Left = Left {
+        line: 2,
+        line_prob: 0.05,
+        edge_std: 3.,
+        edge_far: -10.,
+        turn_ahead: 0.,
+    };
+
+    fn seen(n: usize, at: impl Fn(usize) -> (Frame, Left)) -> Vec<Option<Step>> {
+        let mut detector = TurnIntent::default();
+        (0..n)
+            .map(|i| {
+                let (f, left) = at(i);
+                detector.left = Some(left);
+                detector.update(&f)
+            })
+            .collect()
+    }
+
+    fn decided(n: usize, at: impl Fn(usize) -> (Frame, Left)) -> Vec<usize> {
+        let steps = seen(n, at);
+        (0..n)
+            .filter(|&i| steps[i].is_some_and(|step| step.candidate))
+            .collect()
+    }
+
+    #[test]
+    fn a_white_line_in_sight_is_a_lane_change_until_it_ends() {
+        let at = |line_prob| {
+            move |i| {
+                (
+                    left(frame(i), 1.4),
+                    Left {
+                        line_prob,
+                        ..MARKED
+                    },
+                )
+            }
+        };
+        assert_eq!(seen(60, at(0.9))[59].unwrap().status, Status::LaneBeside);
+        assert!(decided(60, at(0.9)).is_empty());
+        assert_eq!(decided(60, at(0.1)), [held(0) + 2]);
+        // The right side does not look at it.
+        assert_eq!(decided(60, |i| (frame(i), MARKED)), [held(0) + 2]);
+    }
+
+    #[test]
+    fn a_yellow_line_needs_no_near_road_edge() {
+        let at = |line, room| {
+            move |i: usize| {
+                let mut f = left(with_speed(frame(i), 34. - 0.15 * i as f64), room);
+                f.outer_probs[0] = 0.6;
+                (f, Left { line, ..MARKED })
+            }
+        };
+        assert_eq!(decided(60, at(21, 5.)), [16]);
+        assert!(decided(60, at(21, 7.)).is_empty());
+        assert!(decided(60, at(11, 5.)).is_empty());
+        // Slowing beside it counts up to 50 km/h.
+        let slowing = |i: usize| {
+            (
+                left(with_speed(frame(i), 44. - 0.15 * i as f64), 5.),
+                Left { line: 21, ..MARKED },
+            )
+        };
+        assert_eq!(decided(30, slowing), [16]);
+        assert!(decided(30, |i| (
+            left(with_speed(frame(i), 44.), 5.),
+            Left { line: 21, ..MARKED }
+        ))
+        .is_empty());
+        // Only once it stays yellow.
+        let flicker = |i: usize| {
+            let line = if i.is_multiple_of(5) { 10 } else { 21 };
+            (
+                left(with_speed(frame(i), 34. - 0.15 * i as f64), 5.),
+                Left { line, ..MARKED },
+            )
+        };
+        assert!(decided(60, flicker).is_empty());
+    }
+
+    #[test]
+    fn a_junction_opening_to_the_left_counts() {
+        let at = |seen| move |i| (left(frame(i), 5.), seen);
+        assert_eq!(decided(60, at(JUNCTION)), [held(0) + 2]);
+        // The model's look ahead stands in for the edge.
+        let ahead = Left {
+            edge_far: 0.,
+            turn_ahead: 0.05,
+            ..JUNCTION
+        };
+        assert_eq!(decided(60, at(ahead)), [held(0) + 2]);
+        for closed in [
+            Left {
+                edge_far: 0.,
+                ..JUNCTION
+            },
+            Left {
+                edge_std: 1.,
+                ..JUNCTION
+            },
+            Left {
+                line_prob: 0.22,
+                ..JUNCTION
+            },
+            Left {
+                edge_std: f64::NAN,
+                ..JUNCTION
+            },
+        ] {
+            assert!(decided(60, at(closed)).is_empty(), "{closed:?}");
+        }
+        // With the model's own turn a quarter second of lever is enough.
+        let sure = |i| {
+            let mut f = left(frame(i), 5.);
+            f.turn_probs[0] = 0.3;
+            (f, JUNCTION)
+        };
+        let quarter = (0..).find(|&i| t(i) - t(0) >= 0.25).unwrap();
+        assert_eq!(decided(60, sure), [quarter + 2]);
+    }
+
+    #[test]
+    fn off_from_a_stop_the_missing_line_is_enough_for_25_m() {
+        let plain = Left {
+            edge_far: 0.,
+            ..JUNCTION
+        };
+        // 1 s at a light, then 20 km/h: 0.28 m a frame.
+        let at = |clear: usize| {
+            move |i| {
+                let mut f = left(with_speed(frame(i), if i < 20 { 0. } else { 20. }), 5.);
+                if i < clear {
+                    f.car.as_mut().unwrap().steering_angle_deg = 30.;
+                }
+                (f, plain)
+            }
+        };
+        assert_eq!(decided(200, at(0)), [22]);
+        assert!(decided(200, at(20 + 95)).is_empty());
+        assert!(decided(200, |i| (left(frame(i), 5.), plain)).is_empty());
+    }
+
+    #[test]
+    fn steering_over_a_white_line_is_no_turn() {
+        // The line comes 1 cm nearer a frame, 0.14 m in 0.7 s, or 4 cm.
+        let at = |step: f64| {
+            move |i| {
+                let mut f = left(frame(i), 1.4);
+                f.lines[0] = -(2.2 - step * i as f64).max(1.2);
+                f.edges[0] = f.lines[0] - 1.4;
+                (
+                    f,
+                    Left {
+                        line_prob: 0.1,
+                        ..MARKED
+                    },
+                )
+            }
+        };
+        assert_eq!(decided(30, at(0.01)), [held(0) + 2]);
+        assert!(decided(30, at(0.04)).is_empty());
+    }
+
+    #[test]
+    fn a_running_lane_change_gives_way_to_a_plain_junction_only() {
+        let changing = |i: usize| {
+            let mut f = left(frame(i), 5.);
+            if i >= 5 {
+                (f.phase, f.desire) = (State::Starting, 3);
+            }
+            f
+        };
+        let ahead = Left {
+            turn_ahead: 0.1,
+            ..JUNCTION
+        };
+        let first = |at: &dyn Fn(usize) -> (Frame, Left)| decided(40, at).first().copied();
+        assert_eq!(
+            first(&|i| (changing(i), if i < 20 { MARKED } else { ahead })),
+            Some(25)
+        );
+        assert_eq!(
+            first(&|i| (
+                changing(i),
+                Left {
+                    edge_far: -8.,
+                    ..JUNCTION
+                }
+            )),
+            None
+        );
+        // The centre line reached, and slowing.
+        let slowing = |i: usize| with_speed(changing(i), 40. - 0.15 * i as f64);
+        let reached = |i: usize| Left {
+            line: if i < 10 { 10 } else { 21 },
+            edge_far: -4.,
+            ..MARKED
+        };
+        let straight = |i: usize| Left {
+            edge_far: 0.,
+            ..reached(i)
+        };
+        assert_eq!(first(&|i| (slowing(i), straight(i))), None);
+        let after = (10..).find(|&i| t(i) - t(10) >= CHANGE_CENTRE_S).unwrap();
+        assert_eq!(first(&|i| (slowing(i), reached(i))), Some(after + 2));
+        assert_eq!(first(&|i| (changing(i), reached(i))), None);
+        // Once the helper turns, it is not asked again.
+        let taken = |i: usize| {
+            let mut f = changing(i);
+            if i >= 26 {
+                (f.phase, f.desire) = (State::Off, 1);
+            }
+            (f, if i < 20 { MARKED } else { ahead })
+        };
+        assert_eq!(decided(80, taken), [25]);
+    }
+
+    #[test]
+    fn gaining_speed_in_a_marked_lane_waits_for_the_junction() {
+        let gaining = |i: usize| left(with_speed(frame(i), 16. + 0.1 * i as f64), 1.4);
+        let yellow = Left { line: 21, ..MARKED };
+        assert!(decided(60, |i| (gaining(i), yellow)).is_empty());
+        let opening = |i| (gaining(i), if i < 40 { yellow } else { JUNCTION });
+        assert_eq!(decided(60, opening).len(), 1);
+        // Going on past a sure line waits too, slowing beside it does not.
+        assert_eq!(
+            seen(60, |i| (left(frame(i), 1.4), yellow))[59]
+                .unwrap()
+                .status,
+            Status::Early
+        );
+        let slowing = |i: usize| left(with_speed(frame(i), 34. - 0.15 * i as f64), 1.4);
+        assert_eq!(decided(60, |i| (slowing(i), yellow)), [16]);
     }
 
     #[test]
