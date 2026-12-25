@@ -62,6 +62,8 @@ public:
   void predict(double t);
   std::optional<Estimate> predict_and_update_batch(double t, int kind, std::vector<Eigen::Map<Eigen::VectorXd>> z,
       std::vector<Eigen::Map<MatrixXdr>> R, std::vector<std::vector<double>> extra_args = {{}}, bool augment = false);
+  // every entry has time t: same result as one predict_and_update_batch each, with a single rewind; empty if too old
+  std::vector<Estimate> predict_and_update_same_time(double t, std::vector<Observation> batch);
 
   extra_routine_t get_extra_routine(const std::string& routine);
 
