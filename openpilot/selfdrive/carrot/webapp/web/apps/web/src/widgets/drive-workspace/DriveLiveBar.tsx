@@ -7,15 +7,34 @@ import {
   demoPaused, demoSeconds, demoVideoFailed, disconnectDemo, driveSnapshot, mapReason, mapReasons,
   setDemoPaused, setMapReason, startVision, visionPhase, type MapReason,
 } from '@/entities/drive-state';
+import type { DriveTelemetry } from '@/entities/drive-state';
 import { cycleDisplayMode, preferences, setPreference, setHudVisible, webSettings, type DriveContentId } from '@/entities/web-settings';
 import { t, type MessageKey } from '@/shared/i18n';
-import { demoObdPayload } from './drive-vision';
 
 export const mapMessages: Record<MapReason, MessageKey> = {
   ready: 'driveNaviReady', position: 'livePosition', tiles: 'liveTiles', instruction: 'liveInstruction',
   route_position: 'liveOffRoute', route_match: 'liveMapMatch', route_recalculating: 'liveReroute',
   slow: 'liveSlow', unavailable: 'liveDisconnected',
 };
+
+/** Sample readings of a connected dongle. */
+function demoObdPayload(telemetry: DriveTelemetry | null | undefined, connected: boolean) {
+  if (!connected || !telemetry?.signals) return null;
+  const obdData = {
+    tires: [
+      { pressurePsi: 35.4, temperatureC: 27 }, { pressurePsi: 35.1, temperatureC: 26 },
+      { pressurePsi: 34.2, temperatureC: 26 }, { pressurePsi: 33.8, temperatureC: 25 },
+    ],
+    packVoltage: 376, packPower: Math.round(11 + telemetry.signals.aEgo * 28), battTempMax: 28,
+    availDischargePower: 126, availChargePower: 58,
+  };
+  const [fl, fr, rl, rr] = obdData.tires.map((tire) => tire.pressurePsi);
+  return {
+    obd: true, fl, fr, rl, rr, temp: obdData.tires.map((tire) => tire.temperatureC),
+    batt: obdData.battTempMax, volt: obdData.packVoltage, power: obdData.packPower,
+    limitOut: obdData.availDischargePower, limitIn: obdData.availChargePower,
+  };
+}
 
 export type DemoView = DriveContentId | 'layout';
 const viewLabels: Record<DemoView, MessageKey> = {

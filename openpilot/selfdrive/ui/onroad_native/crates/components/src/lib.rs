@@ -32,5 +32,5 @@ pub use number::{distance_text, lerp, round, share};
 pub use road::Eye;
 pub use screen::{Action, Frame, Press, Screen, size};
 pub use text::{Align, FittedLines, FittedNumber, Look};
-pub use ui::Ui;
+pub use ui::{Room, Ui};
 pub use words::{PlotWords, Words};

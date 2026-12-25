@@ -11,7 +11,7 @@ import {
   Spinner,
   Switch as ToggleSwitch,
 } from '@carrot/ui';
-import { DriveScene, ReplayHud } from '@/widgets/drive-workspace';
+import { DriveHud, DriveScene } from '@/widgets/drive-workspace';
 import {
   clampReplayTime,
   formatReplayTime,
@@ -29,7 +29,7 @@ import {
 import { t } from '@/shared/i18n';
 import type { ReplaySeek } from './ui/ReplayInsightsPanel';
 import { LoadingDelay } from '@/shared/ui/loading';
-import { PlaybackRateButton, createPlaybackRate, replayClock } from './ui/ReplayPlayback';
+import { PlaybackRateButton, createPlaybackRate } from './ui/ReplayPlayback';
 import { ReplayAnalysis } from './ui/ReplayAnalysis';
 import { replayPath } from './replayPath';
 import './replay.css';
@@ -241,8 +241,7 @@ export function LogsReplayPage() {
               <DriveScene telemetry={telemetry() ?? segment().telemetry} displayMode={settings().displayMode} />
 
               <Show when={settings().replayHudVisible}>
-                <ReplayHud telemetry={telemetry() ?? segment().telemetry}
-                  clock={replayClock(segment().startEpoch, timeSec())} />
+                <DriveHud variant="replay" telemetry={telemetry() ?? segment().telemetry} />
               </Show>
 
               <div class="replay-top">

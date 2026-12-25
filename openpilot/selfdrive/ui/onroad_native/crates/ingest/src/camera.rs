@@ -46,6 +46,7 @@ unsafe extern "C" {
 #[repr(i32)]
 pub enum CameraStream {
     Road = 0,
+    Driver = 1,
     WideRoad = 2,
 }
 
@@ -137,6 +138,11 @@ impl Camera {
 }
 
 impl CameraFrame<'_> {
+    /// 버퍼가 펼쳐진 자리. 영상 압축 칩에 `fd`와 함께 넘긴다
+    pub fn memory(&self) -> *const [u8] {
+        ptr::slice_from_raw_parts(self.data, self.len)
+    }
+
     /// 버퍼 전체. dma-buf 를 텍스처로 바로 쓰지 못할 때 올리거나 밝기를 잴 때 쓴다.
     ///
     /// # Safety

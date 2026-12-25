@@ -13,6 +13,8 @@ capnp = { version = "0.28", features = ["unaligned"] }
 capnpc = "0.28"
 cc = "1"
 carrot-protocol = { path = "crates/protocol" }
+model = { path = "../../ui/onroad_native/crates/model" }
+wire = { path = "../vision/crates/wire" }
 getrandom = "0.4"
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }

@@ -50,15 +50,32 @@ fn atlas_size(scene_width: f32) -> (u32, u32) {
     if scene_width > 1000.0 { (2048, 1536) } else { (1024, 512) }
 }
 
+/// 돌린 핸들까지 두 배로 구워 담는 크기.
+const PICTURES: u32 = 512;
+/// 휴대폰까지 거의 모든 GPU 가 받는 한계.
+const LARGEST: u32 = 4096;
+
+/// 키운 화면에 맞춘 판의 한 변.
+fn enlarged(side: u32, k: f32) -> u32 {
+    ((side as f32 * k).ceil() as u32).next_multiple_of(256).clamp(256, LARGEST)
+}
+
 impl Stage {
     /// `width`는 그릴 화면의 폭이다. 모을 자리의 크기를 정하는 데만 쓴다.
     pub fn new(assets: Assets, width: f32) -> Self {
+        Self::enlarged(assets, width, 1.0)
+    }
+
+    /// [`Scene::enlarge`]로 `k`배 키운 화면에 쓸 것. `width`는 키우기 전의 폭이다.
+    /// 배율이 바뀌면 새로 만들어 같은 `Renderer`에 넘긴다.
+    pub fn enlarged(assets: Assets, width: f32, k: f32) -> Self {
         let (w, h) = atlas_size(width);
+        let [w, h, pictures] = [w, h, PICTURES].map(|side| enlarged(side, k));
         Self {
             assets,
             baker: Baker::new(),
             sprites: Atlas::new(w, h),
-            pictures: Atlas::new(512, 512),
+            pictures: Atlas::new(pictures, pictures),
             thin: ThinMap::default(),
             batch: Batch::default(),
             instances: Vec::new(),
@@ -365,7 +382,7 @@ fn insert(atlas: &mut Atlas<SpriteKey, [u8; 2]>, key: SpriteKey, sprite: Sprite)
 }
 
 /// 4 의 배수이고 [`Baker`]가 두를 수 있는 여유를 넘지 않는다.
-const MOST_SPREAD: f32 = 28.0;
+const MOST_SPREAD: f32 = 60.0;
 const _: () = assert!(MOST_SPREAD <= crate::distance::FARTHEST);
 
 /// 외곽선과 그림자가 닿는 가장 먼 px. 조금 바뀔 때마다 다시 굽지 않게 넉넉히 올린다.

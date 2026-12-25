@@ -31,7 +31,7 @@ def _locked_wheel_hashes() -> dict[str, str]:
   }
 
 
-def test_carrot_vision_runtime_is_available_offline() -> None:
+def test_webrtc_runtime_is_available_offline() -> None:
   wheel_dir = Path(BASEDIR) / "third_party/wheels"
   locked_wheels = _locked_wheel_hashes()
 

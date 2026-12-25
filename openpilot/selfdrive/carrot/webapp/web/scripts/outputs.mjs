@@ -46,9 +46,9 @@ export function inspectOutput(app, mode) {
       const path = join(root, name);
       const guest = includesGuest && name.startsWith('support/');
       if (mode === 'device' && name !== (guest ? 'support/guest.html' : 'index.html')) {
-        assert.match(guest ? name.slice('support/'.length) : name, /^assets\/[\w.-]+\.(?:js|css|svg|png|woff2)$/);
+        assert.match(guest ? name.slice('support/'.length) : name, /^assets\/[\w.-]+\.(?:js|css|svg|png|woff2|ttf|wasm)$/);
       }
-      if (!/\.(?:woff2|ttf|jpg|png|mp4|webp|ico)$/.test(name)) {
+      if (!/\.(?:woff2|ttf|wasm|jpg|png|mp4|webp|ico)$/.test(name)) {
         assert.match(name, /\.(?:js|html|css|svg|json|txt)$/);
         const text = readFileSync(path, 'utf8');
         inspectText(guest ? 'guest' : mode, name, text);

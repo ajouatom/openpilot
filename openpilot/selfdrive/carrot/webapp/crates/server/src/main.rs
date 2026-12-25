@@ -33,8 +33,6 @@ mod candidate;
 mod startup;
 #[cfg(all(target_os = "linux", feature = "candidate"))]
 mod trial;
-#[cfg(unix)]
-mod vision_cli;
 #[cfg(target_os = "linux")]
 mod watchdog;
 
@@ -45,19 +43,9 @@ fn terminal_message(name: &str, mut args: impl Iterator<Item = String>) -> io::R
     match (name, topic.as_deref(), args.next()) {
         ("web-intro", None, None) => Ok("/intro?preview=1".into()),
         ("web-intro", _, _) => Err(io::Error::new(io::ErrorKind::InvalidInput, INTRO)),
-        ("help", None, None) => {
-            let commands = [
-                HELP,
-                #[cfg(unix)]
-                vision_cli::USAGE,
-                INTRO,
-            ];
-            Ok(commands.join("\n"))
-        }
+        ("help", None, None) => Ok([HELP, INTRO].join("\n")),
         ("help", Some("help"), None) => Ok(HELP.into()),
         ("help", Some("web-intro"), None) => Ok(INTRO.into()),
-        #[cfg(unix)]
-        ("help", Some("vision" | "vision_on" | "vision_off"), None) => Ok(vision_cli::USAGE.into()),
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
     }
 }
@@ -91,12 +79,6 @@ async fn main() -> io::Result<()> {
     if let Some(name) = args.next_if(|arg| matches!(arg.as_str(), "help" | "web-intro")) {
         println!("{}", terminal_message(&name, args)?);
         return Ok(());
-    }
-    #[cfg(unix)]
-    if let Some(name) =
-        args.next_if(|a| matches!(a.as_str(), "vision" | "vision_on" | "vision_off"))
-    {
-        return vision_cli::run(&name, args);
     }
     #[cfg(target_os = "linux")]
     let (args, supervise) = {
@@ -143,9 +125,6 @@ mod tests {
     fn terminal_help_lists_public_commands_and_preview_has_no_options() {
         let help = terminal_message("help", std::iter::empty()).unwrap();
         assert!(help.contains("carrot-web web-intro"));
-        #[cfg(unix)]
-        assert!(help.contains(super::vision_cli::USAGE));
-        assert!(!help.contains("vision_on") && !help.contains("vision_off"));
         assert_eq!(
             terminal_message("web-intro", std::iter::empty()).unwrap(),
             "/intro?preview=1"

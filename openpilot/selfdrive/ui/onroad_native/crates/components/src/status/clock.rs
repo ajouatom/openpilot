@@ -2,7 +2,7 @@
 
 use core::fmt::Write;
 
-use scene::{Painter, Point};
+use scene::{Painter, Point, Rect};
 
 use super::recording;
 use crate::layout::{Row, compact_recording_x};
@@ -66,6 +66,19 @@ pub(super) fn wide_end(ui: &Ui<'_>) -> f32 {
     let t = clock::C3;
     let shown = if resolve(ui).time { ui.number_width("88:88", t.size, weight::TEXT) } else { 0.0 };
     layout::c3::PAD_X + shown
+}
+
+/// C3 에서 시각과 날짜가 쓰는 자리.
+pub(crate) fn wide_area(ui: &Ui<'_>) -> Option<Rect> {
+    let t = clock::C3;
+    let parts = resolve(ui);
+    let date = if parts.date { ui.text_width("88-88(88)", t.date_max, weight::TEXT) } else { 0.0 };
+    let width = (wide_end(ui) - layout::c3::PAD_X).max(date);
+    let bottom = if parts.time && parts.date { t.date_y } else { t.y };
+    (parts.time || parts.date).then(|| {
+        let top = t.y - t.size * 0.75;
+        Rect::new(layout::c3::PAD_X, top, width, bottom + 12.0 - top)
+    })
 }
 
 fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {

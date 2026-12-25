@@ -109,6 +109,10 @@ struct RecorderEncoder {
     return call(fd, VIDIOC_S_CTRL, &control, what);
   }
 
+  void try_set(uint32_t id, int value) {
+    set(id, value, nullptr);
+  }
+
   bool request(v4l2_buf_type type, uint32_t count) {
     v4l2_requestbuffers wanted = {};
     wanted.count = count;
@@ -122,12 +126,16 @@ struct RecorderEncoder {
   }
 
   bool queue(v4l2_buf_type type, uint32_t index, uint64_t at_us) {
-    IonBuffer &buffer = (type == FRAMES ? frames : packets)[index];
+    const IonBuffer &buffer = (type == FRAMES ? frames : packets)[index];
+    return queue(type, index, buffer.fd, buffer.data, buffer.len, at_us);
+  }
+
+  bool queue(v4l2_buf_type type, uint32_t index, int memory, const void *data, size_t len, uint64_t at_us) {
     v4l2_plane plane = {};
-    plane.bytesused = buffer.len;
-    plane.length = buffer.len;
-    plane.m.userptr = reinterpret_cast<unsigned long>(buffer.data);
-    plane.reserved[0] = static_cast<unsigned int>(buffer.fd);
+    plane.bytesused = len;
+    plane.length = len;
+    plane.m.userptr = reinterpret_cast<unsigned long>(data);
+    plane.reserved[0] = static_cast<unsigned int>(memory);
     v4l2_buffer wanted = {};
     wanted.index = index;
     wanted.type = type;
@@ -154,11 +162,12 @@ struct RecorderEncoder {
     return -1;
   }
 
-  bool formats(uint32_t width, uint32_t height, uint32_t fps, size_t *frame_len, size_t *packet_len) {
+  // 넣는 크기와 나오는 크기가 다르면 칩이 줄인다.
+  bool formats(uint32_t width, uint32_t height, uint32_t out_width, uint32_t out_height, uint32_t fps, size_t *frame_len, size_t *packet_len) {
     v4l2_format packet = {};
     packet.type = PACKETS;
-    packet.fmt.pix_mp.width = width;
-    packet.fmt.pix_mp.height = height;
+    packet.fmt.pix_mp.width = out_width;
+    packet.fmt.pix_mp.height = out_height;
     packet.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_H264;
     packet.fmt.pix_mp.field = V4L2_FIELD_ANY;
     packet.fmt.pix_mp.colorspace = V4L2_COLORSPACE_DEFAULT;
@@ -179,7 +188,7 @@ struct RecorderEncoder {
     frame.fmt.pix_mp.colorspace = V4L2_COLORSPACE_470_SYSTEM_BG;
     if (!call(fd, VIDIOC_S_FMT, &frame, "VIDIOC_S_FMT NV12")) return false;
 
-    bool kept = packet.fmt.pix_mp.width == width && packet.fmt.pix_mp.height == height &&
+    bool kept = packet.fmt.pix_mp.width == out_width && packet.fmt.pix_mp.height == out_height &&
                 frame.fmt.pix_mp.width == width && frame.fmt.pix_mp.height == height &&
                 packet.fmt.pix_mp.plane_fmt[0].sizeimage > 0;
     if (!kept) {
@@ -191,10 +200,9 @@ struct RecorderEncoder {
     return true;
   }
 
-  bool controls(uint32_t fps, uint32_t bitrate) {
+  bool controls(uint32_t key_every, uint32_t bitrate) {
     return set(V4L2_CID_MPEG_VIDEO_BITRATE, bitrate, "bitrate") &&
-           // 1초마다 혼자 풀리는 장. 파일을 그 앞에서 나누고, 갑자기 꺼져도 그만큼만 잃는다
-           set(V4L2_CID_MPEG_VIDC_VIDEO_NUM_P_FRAMES, fps - 1, "P frames") &&
+           set(V4L2_CID_MPEG_VIDC_VIDEO_NUM_P_FRAMES, key_every - 1, "P frames") &&
            set(V4L2_CID_MPEG_VIDC_VIDEO_NUM_B_FRAMES, 0, "B frames") &&
            set(V4L2_CID_MPEG_VIDEO_HEADER_MODE, V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE, "header mode") &&
            set(V4L2_CID_MPEG_VIDC_VIDEO_RATE_CONTROL, V4L2_CID_MPEG_VIDC_VIDEO_RATE_CONTROL_VBR_CFR, "rate control") &&
@@ -211,21 +219,19 @@ struct RecorderEncoder {
            set(V4L2_CID_MPEG_VIDEO_MULTI_SLICE_MODE, 0, "slices");
   }
 
-  bool open(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate, uint32_t inputs, RecorderLayout *layout) {
+  bool open_devices() {
     fd = ::open(DEVICE, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     ion = ::open("/dev/ion", O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0 || ion < 0) {
       perror("screen recorder: open");
       return false;
     }
-    size_t frame_len = 0, packet_len = 0;
-    if (!formats(width, height, fps, &frame_len, &packet_len) || !controls(fps, bitrate)) return false;
-    if (!request(PACKETS, PACKET_BUFFERS) || !request(FRAMES, inputs)) return false;
-    frames.resize(inputs);
+    return true;
+  }
+
+  // 나올 자리를 채우고 돌리기 시작한다.
+  bool start(size_t packet_len) {
     packets.resize(PACKET_BUFFERS);
-    for (IonBuffer &buffer : frames) {
-      if (!buffer.allocate(ion, frame_len)) return false;
-    }
     for (IonBuffer &buffer : packets) {
       if (!buffer.allocate(ion, packet_len)) return false;
     }
@@ -234,6 +240,38 @@ struct RecorderEncoder {
     for (uint32_t i = 0; i < PACKET_BUFFERS; ++i) {
       if (!queue(PACKETS, i, 0)) return false;
     }
+    return true;
+  }
+
+  bool open_live(const RecorderLive &plan, uint32_t inputs) {
+    if (plan.stride != VENUS_Y_STRIDE(COLOR_FMT_NV12, plan.width) ||
+        plan.uv_offset != plan.stride * VENUS_Y_SCANLINES(COLOR_FMT_NV12, plan.height)) {
+      fprintf(stderr, "screen recorder: the encoder cannot read %ux%u with stride %u\n", plan.width, plan.height, plan.stride);
+      return false;
+    }
+    size_t frame_len = 0, packet_len = 0;
+    if (!open_devices() ||
+        !formats(plan.width, plan.height, plan.out_width, plan.out_height, plan.fps, &frame_len, &packet_len) ||
+        !controls(plan.key_every, plan.bitrate)) {
+      return false;
+    }
+    // 아래 둘은 되면 좋은 것이다. 좁은 길에서도 장마다 크기가 고르고, 푸는 쪽이 뒤 장을 기다리지 않는다.
+    try_set(V4L2_CID_MPEG_VIDC_VIDEO_RATE_CONTROL, V4L2_CID_MPEG_VIDC_VIDEO_RATE_CONTROL_CBR_CFR);
+    try_set(V4L2_CID_MPEG_VIDC_VIDEO_H264_VUI_BITSTREAM_RESTRICT, V4L2_MPEG_VIDC_VIDEO_H264_VUI_BITSTREAM_RESTRICT_ENABLED);
+    return request(PACKETS, PACKET_BUFFERS) && request(FRAMES, inputs) && start(packet_len);
+  }
+
+  bool open(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate, uint32_t inputs, RecorderLayout *layout) {
+    if (!open_devices()) return false;
+    size_t frame_len = 0, packet_len = 0;
+    // 1초마다 혼자 풀리는 장. 파일을 그 앞에서 나누고, 갑자기 꺼져도 그만큼만 잃는다
+    if (!formats(width, height, width, height, fps, &frame_len, &packet_len) || !controls(fps, bitrate)) return false;
+    if (!request(PACKETS, PACKET_BUFFERS) || !request(FRAMES, inputs)) return false;
+    frames.resize(inputs);
+    for (IonBuffer &buffer : frames) {
+      if (!buffer.allocate(ion, frame_len)) return false;
+    }
+    if (!start(packet_len)) return false;
     const uint32_t stride = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
     *layout = {
       .width = width,
@@ -323,4 +361,24 @@ bool recorder_encoder_finish(RecorderEncoder *encoder) {
 
 void recorder_encoder_close(RecorderEncoder *encoder) {
   delete encoder;
+}
+
+RecorderEncoder *recorder_live_open(const RecorderLive *plan, uint32_t inputs) {
+  auto *encoder = new RecorderEncoder;
+  if (encoder->open_live(*plan, inputs)) return encoder;
+  delete encoder;
+  return nullptr;
+}
+
+bool recorder_live_submit(RecorderEncoder *encoder, uint32_t index, int fd, const uint8_t *data, size_t len, uint64_t at_us) {
+  // camerad 의 영상은 CPU 를 거치지 않아 캐시를 내릴 것이 없다. v4l_encoder.cc 와 같다.
+  return encoder->queue(FRAMES, index, fd, data, len, at_us);
+}
+
+bool recorder_live_key_frame(RecorderEncoder *encoder) {
+  return encoder->set(V4L2_CID_MPEG_VIDC_VIDEO_REQUEST_IFRAME, 1, "key frame");
+}
+
+bool recorder_live_set_bitrate(RecorderEncoder *encoder, uint32_t bitrate) {
+  return encoder->set(V4L2_CID_MPEG_VIDEO_BITRATE, bitrate, "bitrate");
 }

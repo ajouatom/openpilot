@@ -15,10 +15,6 @@ export function createPlaybackRate(onChange?: (rate: number) => void) {
   return { value, cycle };
 }
 
-export function replayClock(startEpoch: number, seconds: number) {
-  return new Date((startEpoch + seconds) * 1000).toTimeString().slice(0, 8);
-}
-
 /** Only expanded, playing video can hide its controls. */
 export function createPlaybackVisibility(canHide: () => boolean) {
   const [quiet, setQuiet] = createSignal(false);

@@ -153,13 +153,17 @@ impl Hasher for TextHasher {
 pub struct Fonts {
     faces: RefCell<Vec<Rc<Face>>>,
     shaped: RefCell<Shaped>,
+    /// 대신 쓸 글꼴 없이 열었다. 없는 글자는 빈 네모를 늘어놓는 대신 뺀다
+    alone: bool,
 }
 
 impl Fonts {
-    /// `fallbacks`는 앞 글꼴에 없는 글자를 찾을 파일이다. 읽지 못하는 파일은 건너뛴다.
+    /// `fallbacks`는 앞 글꼴에 없는 글자를 찾을 파일이다. 읽지 못하는 파일은 건너뛴다. 하나도 주지 않으면(브라우저)
+    /// 없는 글자는 그리지 않는다.
     pub fn new(primary: Vec<u8>, fallbacks: Vec<PathBuf>) -> Result<Self, FontError> {
         let primary = Face::parse(primary)?;
         Ok(Self {
+            alone: fallbacks.is_empty(),
             faces: RefCell::new(vec![Rc::new(primary)]),
             shaped: RefCell::new(Shaped {
                 shaper: ShapeContext::new(),
@@ -221,7 +225,7 @@ impl Fonts {
             .build();
         shaper.add_str(text);
         shaper.shape_with(|cluster| {
-            for glyph in cluster.glyphs {
+            for glyph in cluster.glyphs.iter().filter(|glyph| glyph.id != 0 || !self.alone) {
                 run.glyphs.push(GlyphRef {
                     font: face,
                     id: glyph.id,
@@ -337,6 +341,19 @@ mod tests {
         let fonts = with_fallbacks(names.map(|name| shared.join(name)).into());
         let face = |text: &str| fonts.shape(text, 700).glyphs[0].font;
         assert_eq!([face("漢"), face("가"), face("\u{10ffff}")], [1, 0, 0]);
+    }
+
+    #[test]
+    fn letters_no_font_has_are_left_out_only_without_fallbacks() {
+        let alone = fonts();
+        assert_eq!(alone.shape("a漢b", 700).glyphs.len(), 2);
+        assert_eq!(
+            alone.width("a漢字b", 10.0, 700),
+            alone.width("a", 10.0, 700) + alone.width("b", 10.0, 700)
+        );
+        // 파일을 읽지 못해도 대신 쓸 글꼴을 주었으면 빈 네모를 그린다.
+        let missing = with_fallbacks(vec!["nothing.ttf".into()]);
+        assert_eq!(missing.shape("a漢b", 700).glyphs.len(), 3);
     }
 
     #[test]

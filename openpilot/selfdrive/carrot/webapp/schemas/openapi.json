@@ -879,186 +879,6 @@
         }
       }
     },
-    "/api/v1/drive/diagnostics": {
-      "get": {
-        "tags": [],
-        "operationId": "read_camera_status",
-        "responses": {
-          "200": {
-            "description": "Camera and signaling observations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CameraStatus"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [],
-        "operationId": "control_camera_test",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CameraRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Start or stop the shared observation window",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CameraStatus"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/drive/diagnostics/report": {
-      "post": {
-        "tags": [],
-        "operationId": "create_camera_report",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CameraMetrics"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Preview the exact snapshot before downloading or sending",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CameraReport"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/drive/diagnostics/send": {
-      "post": {
-        "tags": [],
-        "operationId": "send_camera_report",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CameraSend"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Receiver acknowledged the attachment",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CameraReceipt"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Preview expired or consumed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "A delivery is in progress",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Missing receipt or failed delivery",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Delivery not confirmed before deadline",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/drive/recording": {
       "patch": {
         "tags": [],
@@ -1165,89 +985,11 @@
         }
       }
     },
-    "/api/v1/drive/stream": {
-      "post": {
-        "tags": [],
-        "operationId": "create_drive_stream",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DriveStreamOffer"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Road video answer for this attempt",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DriveStreamAnswer"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Another device owns the stream",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Invalid service response",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Negotiation timed out",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/drive/video": {
       "get": {
         "tags": [],
         "summary": "Text messages are RoadVideoEvent. The browser answers every message with an\nempty one, which is how a slow or lost browser is noticed.",
-        "description": "Binary messages start with their kind: 1 is a new format, followed by the length\nof its media type, the type and the MP4 initialization. 2 is a key picture and 3\na dependent one, followed by the camera frame ID in network order and one MP4\nfragment. The video time is that frame ID divided by 20.",
+        "description": "Binary messages start with their kind. Numbers are little endian.\n1: a new format, as the length of its media type, the type and the MP4 initialization.\n2: a scene, as `[u32 number][u8 facts][u32 length][values][MP4 fragment]`.\n3: values alone, as `[u32 number][u8 facts][values]`, without a camera or while the\nlink is too slow for every picture.\nFact 1 is a key picture and fact 2 the wide camera. Numbers only rise until the\ncamera starts again, and the video time is the number divided by 20.",
         "operationId": "road_video",
         "responses": {
           "101": {
@@ -7315,193 +7057,6 @@
           }
         }
       },
-      "CameraControl": {
-        "type": "string",
-        "enum": [
-          "start",
-          "stop"
-        ]
-      },
-      "CameraEvent": {
-        "type": "object",
-        "required": [
-          "elapsed_s",
-          "phase",
-          "camera",
-          "signaling"
-        ],
-        "properties": {
-          "camera": {
-            "$ref": "#/components/schemas/CameraSignal"
-          },
-          "elapsed_s": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "phase": {
-            "$ref": "#/components/schemas/CameraPhase"
-          },
-          "signaling": {
-            "type": "boolean"
-          }
-        }
-      },
-      "CameraMetrics": {
-        "type": "object",
-        "required": [
-          "width",
-          "height",
-          "frames",
-          "dropped"
-        ],
-        "properties": {
-          "dropped": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "frames": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "height": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "width": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false
-      },
-      "CameraPhase": {
-        "type": "string",
-        "enum": [
-          "idle",
-          "running",
-          "stopped",
-          "expired"
-        ]
-      },
-      "CameraReceipt": {
-        "type": "object",
-        "required": [
-          "sent"
-        ],
-        "properties": {
-          "sent": {
-            "type": "boolean"
-          }
-        }
-      },
-      "CameraReport": {
-        "type": "object",
-        "required": [
-          "id",
-          "report"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "report": {
-            "$ref": "#/components/schemas/CameraSnapshot"
-          }
-        }
-      },
-      "CameraRequest": {
-        "type": "object",
-        "required": [
-          "action"
-        ],
-        "properties": {
-          "action": {
-            "$ref": "#/components/schemas/CameraControl"
-          }
-        },
-        "additionalProperties": false
-      },
-      "CameraSend": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "CameraSignal": {
-        "type": "string",
-        "enum": [
-          "unavailable",
-          "waiting",
-          "invalid",
-          "stale",
-          "fresh"
-        ]
-      },
-      "CameraSnapshot": {
-        "type": "object",
-        "required": [
-          "captured_at_ms",
-          "status",
-          "browser"
-        ],
-        "properties": {
-          "browser": {
-            "$ref": "#/components/schemas/CameraMetrics"
-          },
-          "captured_at_ms": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "status": {
-            "$ref": "#/components/schemas/CameraStatus"
-          }
-        }
-      },
-      "CameraStatus": {
-        "type": "object",
-        "required": [
-          "phase",
-          "elapsed_s",
-          "camera",
-          "signaling",
-          "events"
-        ],
-        "properties": {
-          "camera": {
-            "$ref": "#/components/schemas/CameraSignal"
-          },
-          "elapsed_s": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "events": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CameraEvent"
-            }
-          },
-          "phase": {
-            "$ref": "#/components/schemas/CameraPhase"
-          },
-          "signaling": {
-            "type": "boolean",
-            "description": "TCP reachability of the local signaling service. Video decoding is measured separately."
-          }
-        }
-      },
       "Capabilities": {
         "type": "object",
         "required": [
@@ -7578,109 +7133,6 @@
             "type": "boolean"
           }
         }
-      },
-      "Cluster": {
-        "type": "object",
-        "description": "What the car's own cluster shows. Absent on hosts that only send motion.",
-        "required": [
-          "leftBlinker",
-          "rightBlinker",
-          "leftBlindspot",
-          "rightBlindspot",
-          "brakeLights",
-          "leftLaneLine",
-          "rightLaneLine",
-          "laneMode",
-          "tiresPsi",
-          "evActive"
-        ],
-        "properties": {
-          "brakeLights": {
-            "type": "boolean"
-          },
-          "evActive": {
-            "type": "boolean"
-          },
-          "fuel": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "float",
-            "description": "Fuel or battery and urea levels from 0 to 1. Null for a car without one."
-          },
-          "gearStep": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Selected forward gear, null outside of drive.",
-            "minimum": 0
-          },
-          "laneMode": {
-            "type": "boolean",
-            "description": "The driver selected steering by lane lines. It may not be active yet."
-          },
-          "leftBlindspot": {
-            "type": "boolean"
-          },
-          "leftBlinker": {
-            "type": "boolean"
-          },
-          "leftLaneLine": {
-            "type": "integer",
-            "format": "int32",
-            "description": "CarState lane code: tens for the colour (2 yellow), units for the type."
-          },
-          "rightBlindspot": {
-            "type": "boolean"
-          },
-          "rightBlinker": {
-            "type": "boolean"
-          },
-          "rightLaneLine": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "setSpeedKph": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "float",
-            "description": "CarState.vCruiseCluster in km/h, null for the unset sentinels."
-          },
-          "speedMps": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "float",
-            "description": "CarState.vEgoCluster in m/s, null while the car does not report it."
-          },
-          "tiresPsi": {
-            "type": "array",
-            "items": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "float"
-            },
-            "description": "Tire pressure in psi: front left, front right, rear left, rear right.",
-            "maxItems": 4,
-            "minItems": 4
-          },
-          "urea": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "float"
-          }
-        },
-        "additionalProperties": false
       },
       "Comparison": {
         "type": "string",
@@ -8246,62 +7698,6 @@
           "area_2",
           "split"
         ]
-      },
-      "DriveStreamAnswer": {
-        "type": "object",
-        "required": [
-          "sdp",
-          "type",
-          "attempt_id"
-        ],
-        "properties": {
-          "attempt_id": {
-            "type": "string"
-          },
-          "sdp": {
-            "type": "string"
-          },
-          "type": {
-            "$ref": "#/components/schemas/DriveStreamAnswerType"
-          }
-        }
-      },
-      "DriveStreamAnswerType": {
-        "type": "string",
-        "enum": [
-          "answer"
-        ]
-      },
-      "DriveStreamOffer": {
-        "type": "object",
-        "required": [
-          "sdp",
-          "device_id",
-          "tab_id",
-          "attempt_id",
-          "takeover"
-        ],
-        "properties": {
-          "attempt_id": {
-            "type": "string"
-          },
-          "device_id": {
-            "type": "string",
-            "description": "Shared by tabs on one browser. Identifiers are 1–128 ASCII letters, digits\nor . _ : - with no leading or trailing hyphen."
-          },
-          "sdp": {
-            "type": "string",
-            "description": "A receive-only video transceiver and the frame mapping data channel."
-          },
-          "tab_id": {
-            "type": "string"
-          },
-          "takeover": {
-            "type": "boolean",
-            "description": "Only an explicit handoff may replace another device's stream."
-          }
-        },
-        "additionalProperties": false
       },
       "EditSource": {
         "type": "string",
@@ -9421,6 +8817,21 @@
           "interrupted"
         ]
       },
+      "Lead": {
+        "type": "object",
+        "description": "The vehicle ahead.",
+        "required": [
+          "dRel"
+        ],
+        "properties": {
+          "dRel": {
+            "type": "number",
+            "format": "float",
+            "description": "Distance in metres."
+          }
+        },
+        "additionalProperties": false
+      },
       "MapboxCheck": {
         "type": "string",
         "enum": [
@@ -10455,47 +9866,6 @@
         },
         "additionalProperties": false
       },
-      "RadarTrack": {
-        "type": "object",
-        "required": [
-          "dRel",
-          "yRel",
-          "vLead",
-          "vLat",
-          "radar",
-          "trackId"
-        ],
-        "properties": {
-          "dRel": {
-            "type": "number",
-            "format": "float",
-            "description": "Distance ahead of the radar and offset to the left, in metres."
-          },
-          "radar": {
-            "type": "boolean",
-            "description": "False when only the camera sees this vehicle."
-          },
-          "trackId": {
-            "type": "integer",
-            "format": "int32",
-            "description": "0 is the target of the car's own cruise control. -1 is unknown."
-          },
-          "vLat": {
-            "type": "number",
-            "format": "float"
-          },
-          "vLead": {
-            "type": "number",
-            "format": "float",
-            "description": "Ground speeds in m/s."
-          },
-          "yRel": {
-            "type": "number",
-            "format": "float"
-          }
-        },
-        "additionalProperties": false
-      },
       "Reading": {
         "oneOf": [
           {
@@ -10508,24 +9878,6 @@
                 ],
                 "format": "float",
                 "description": "Estimated acceleration in m/s²."
-              },
-              "cluster": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Cluster"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "cruiseSpeedMps": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "format": "float",
-                "description": "CruiseState.speed in m/s, only while cruise is enabled."
               },
               "gearShifter": {
                 "type": [
@@ -10548,33 +9900,6 @@
                 ],
                 "format": "float",
                 "description": "Estimated speed in m/s."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "properties": {
-              "activeLaneLine": {
-                "type": [
-                  "boolean",
-                  "null"
-                ],
-                "description": "True while the lane lines, not the model path, steer the car."
-              },
-              "curvature": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "format": "float"
-              },
-              "lateralOutput": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "format": "float",
-                "description": "Steering torque request from -1 to 1. Null for other controllers."
               }
             }
           },
@@ -10757,15 +10082,6 @@
               "enabled": {
                 "type": "boolean"
               },
-              "gap": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32",
-                "description": "Following distance step from 1 to 4.",
-                "minimum": 0
-              },
               "promptSequence": {
                 "type": "integer",
                 "format": "int32",
@@ -10784,179 +10100,24 @@
                 "type": "integer",
                 "format": "int32",
                 "description": "CarrotMan.leftSec, including the idle sentinel."
-              },
-              "desiredSource": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "desiredSpeedKph": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32",
-                "description": "Speed that Carrot asks for, and the short name of what asked."
-              },
-              "speedLimitKph": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32",
-                "description": "The camera limit ahead, otherwise the limit of the current road."
-              },
-              "trafficLight": {
-                "type": "integer",
-                "format": "int32",
-                "description": "1 red, 2 green, 0 none.",
-                "minimum": 0
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The driving model's road for one camera frame.",
-            "required": [
-              "frameId",
-              "path",
-              "laneLines",
-              "laneLineProbs",
-              "roadEdges",
-              "roadEdgeStds",
-              "lead"
-            ],
-            "properties": {
-              "frameId": {
-                "type": "integer",
-                "format": "int32",
-                "minimum": 0
-              },
-              "laneLineProbs": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "float"
-                }
-              },
-              "laneLines": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RoadLine"
-                },
-                "description": "Far left, left, right and far right."
-              },
-              "lead": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/VisionLead"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "path": {
-                "$ref": "#/components/schemas/RoadLine"
-              },
-              "roadEdgeStds": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "float"
-                }
-              },
-              "roadEdges": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RoadLine"
-                }
               }
             }
           },
           {
             "type": "object",
             "required": [
-              "leadOne",
-              "leadTwo",
-              "tracks"
+              "leadOne"
             ],
             "properties": {
               "leadOne": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/RadarTrack"
+                    "$ref": "#/components/schemas/Lead"
                   },
                   {
                     "type": "null"
                   }
                 ]
-              },
-              "leadTwo": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/RadarTrack"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "tracks": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RadarTrack"
-                },
-                "description": "Vehicles in this and the next lanes, nearest first."
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "latActive",
-              "longActive"
-            ],
-            "properties": {
-              "latActive": {
-                "type": "boolean"
-              },
-              "longActive": {
-                "type": "boolean"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "drivingMode",
-              "trafficLight",
-              "cruiseTargetKph"
-            ],
-            "properties": {
-              "cruiseTargetKph": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "format": "float",
-                "description": "Eco target above the set speed in km/h."
-              },
-              "drivingMode": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "format": "int32",
-                "description": "1 eco, 2 safe, 3 normal, 4 sport.",
-                "minimum": 0
-              },
-              "trafficLight": {
-                "type": "integer",
-                "format": "int32",
-                "description": "1 red, 2 green, 0 none.",
-                "minimum": 0
               }
             }
           },
@@ -11138,39 +10299,6 @@
         },
         "additionalProperties": false
       },
-      "RoadLine": {
-        "type": "object",
-        "description": "Points in the calibrated road frame, in metres: forward, right and down.",
-        "required": [
-          "x",
-          "y",
-          "z"
-        ],
-        "properties": {
-          "x": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "float"
-            }
-          },
-          "y": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "float"
-            }
-          },
-          "z": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "float"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "RoadVideoEvent": {
         "type": "object",
         "description": "The only text message of the road video socket. The server repeats it while it\nhas nothing else to send, so a silent socket is a lost one.",
@@ -11192,6 +10320,7 @@
           "onroad",
           "starting",
           "noCamera",
+          "noEncoder",
           "live"
         ]
       },
@@ -12271,7 +11400,6 @@
         "type": "string",
         "enum": [
           "carState",
-          "controlsState",
           "deviceState",
           "obdData",
           "roadCameraState",
@@ -12279,10 +11407,7 @@
           "uiDebug",
           "selfdriveState",
           "carrotMan",
-          "modelV2",
           "radarState",
-          "carControl",
-          "longitudinalPlan",
           "accelerometer"
         ]
       },
@@ -14211,25 +13336,6 @@
             ]
           }
         }
-      },
-      "VisionLead": {
-        "type": "object",
-        "required": [
-          "prob",
-          "x"
-        ],
-        "properties": {
-          "prob": {
-            "type": "number",
-            "format": "float"
-          },
-          "x": {
-            "type": "number",
-            "format": "float",
-            "description": "Distance from the camera in metres."
-          }
-        },
-        "additionalProperties": false
       },
       "WebLanguage": {
         "type": "string",
