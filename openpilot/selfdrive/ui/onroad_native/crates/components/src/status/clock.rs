@@ -79,7 +79,8 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
         ui.number(p, &ui.now.clock.hm(), x - slack, t.y, look);
     }
     if parts.date {
-        let (y, size) = both.as_ref().map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
+        let (y, size) =
+            both.as_ref().map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
         ui.text(p, &date_text(ui), x + 2.0, y, Look::text(size, t.color));
     }
     // 시각 줄은 기기 상태가 바로 이어지므로 비어 있는 아랫줄에 둔다.

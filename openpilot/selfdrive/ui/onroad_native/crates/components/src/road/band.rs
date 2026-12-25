@@ -27,10 +27,7 @@ pub(crate) fn stripe(projection: &RoadProjection, line: &[Point3], sides: [f32; 
         let p = aside(line, i, by);
         projection.visible(p.x, p.y, p.z)
     };
-    (0..line.len())
-        .filter_map(|i| Some([seen(i, sides[0])?, seen(i, sides[1])?]))
-        .take(MAX_ROWS)
-        .collect()
+    (0..line.len()).filter_map(|i| Some([seen(i, sides[0])?, seen(i, sides[1])?])).take(MAX_ROWS).collect()
 }
 
 /// 두 변이 따로 잘린 띠. 한쪽만 버려진 줄은 그 변에서 가장 가까운 점을 써서 남은 쪽이 끊기지 않게 한다.

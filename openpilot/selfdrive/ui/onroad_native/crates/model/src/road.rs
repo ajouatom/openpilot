@@ -43,9 +43,7 @@ fn slope_at(line: &[Point3], i: usize) -> [f32; 2] {
         (run > 0.0).then(|| (run, [(b.y - a.y) / run, (b.z - a.z) / run]))
     };
     match (i.checked_sub(1).and_then(piece), piece(i)) {
-        (Some((h0, d0)), Some((h1, d1))) => {
-            [0, 1].map(|axis| (h1 * d0[axis] + h0 * d1[axis]) / (h0 + h1))
-        }
+        (Some((h0, d0)), Some((h1, d1))) => [0, 1].map(|axis| (h1 * d0[axis] + h0 * d1[axis]) / (h0 + h1)),
         (Some((_, slope)), None) | (None, Some((_, slope))) => slope,
         (None, None) => [0.0; 2],
     }

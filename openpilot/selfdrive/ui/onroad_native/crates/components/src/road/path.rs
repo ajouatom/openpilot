@@ -93,10 +93,7 @@ fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Optio
     });
     for i in 0..left.len().min(right.len()) {
         let ([a, b], width) = ([aside(&left, i, inset), aside(&right, i, -inset)], right[i].y - left[i].y);
-        let ends = [
-            scene.projection.visible(a.x, a.y, a.z),
-            scene.projection.visible(b.x, b.y, b.z),
-        ];
+        let ends = [scene.projection.visible(a.x, a.y, a.z), scene.projection.visible(b.x, b.y, b.z)];
         if let [Some(a), Some(b)] = ends {
             out.rows.push([a, b]);
             out.widths.push((width - inset * 2.0).max(0.5));

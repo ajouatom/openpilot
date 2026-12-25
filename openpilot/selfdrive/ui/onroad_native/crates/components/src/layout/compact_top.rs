@@ -4,8 +4,8 @@
 //! 녹화 중이면 둘째 줄의 오른쪽 끝을 녹화 표시에 내준다.
 
 use super::{Row, row};
-use crate::status::{clock, recording};
 use crate::status::compute_badge::{self, Badge};
+use crate::status::{clock, recording};
 use crate::tokens::font::weight;
 use crate::tokens::{clock as clock_tokens, compute_badge as badge_tokens, device_status, link_status};
 use crate::{FittedLines, Look, Ui};

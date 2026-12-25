@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use components::{Eye, Layer, Layers};
 use driving::{camera, drive};
-use model::{CutIn, Device, LeadSource, Line, Signal, UiSnapshot};
+use model::{CutIn, Device, LeadSource, Line, Point3, Signal, UiSnapshot};
 use raster::cpu::Canvas;
 use replay::studio::{Library, Studio, save_png};
 
@@ -22,12 +22,13 @@ struct Case {
     change: fn(&mut UiSnapshot, f32),
 }
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case { name: "curve", bright: false, change: curve },
     Case { name: "cut-in", bright: true, change: cut_in },
     Case { name: "signal", bright: false, change: signal },
     Case { name: "follow", bright: true, change: follow },
     Case { name: "close", bright: true, change: close },
+    Case { name: "ramp", bright: false, change: ramp },
 ];
 
 /// 반지름 `radius`(m)로 굽은 길. 오른쪽으로 굽으면 양수다.
@@ -67,6 +68,22 @@ fn follow(now: &mut UiSnapshot, _: f32) {
 fn close(now: &mut UiSnapshot, _: f32) {
     let lead = now.road.lead.as_mut().unwrap();
     (lead.distance, lead.source) = (5.2, LeadSource::Scc);
+}
+
+/// 녹화하며 반지름 60 m 나들목을 돈다. 막 설정속도를 올렸다. 선의 점은 모델처럼 멀수록 성기다.
+fn ramp(now: &mut UiSnapshot, travelled: f32) {
+    let road = &mut now.road;
+    for line in core::iter::once(&mut road.path).chain(&mut road.lanes).chain(&mut road.edges) {
+        let Some(Point3 { y, z, .. }) = line.first().copied() else { continue };
+        let own = 60.0 - y;
+        let on = |x: f32| Point3 { x, y: 60.0 - (own * own - x * x).sqrt(), z };
+        *line = (0..16).map(|i| on(192.0 * (i as f32 / 32.0).powi(2))).collect();
+    }
+    (road.lead, road.lane_kinds) = (None, [24, 10]);
+    now.settings.show_tire_trajectory = true;
+    now.recording = true;
+    let raised = travelled > (f64::from(FRAMES) * 0.05 - 0.6) as f32 * now.car.v_ego_mps;
+    now.car.set_speed_kph = Some(if raised { 110.0 } else { 80.0 });
 }
 
 #[test]
