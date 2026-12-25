@@ -4,11 +4,10 @@
 //! log events show both, beside DesireHelper's own verdicts for that frame,
 //! when the latch, hold reason or candidate changes and on every take.
 //!
-//! `hand_turn` follows on the same frame: a left turn begun by hand that the
-//! detector gave up on takes the same way, logged with `hand`.
-//!
-//! On IONIQ 5 PE with native CD210 the separate turnIntentShadow event
-//! summarizes a latch after it ends. It never feeds a candidate to the helper.
+//! On IONIQ 5 PE with native CD210 a learned score (`score`) decides on the
+//! left, and the separate turnIntentShadow event summarizes a latch after it
+//! ends. That one never feeds a candidate to the helper.
+mod score;
 mod shadow;
 
 use crate::Error;
@@ -17,7 +16,6 @@ use openpilot_cereal::{
     log_capnp::{event, jetlink_frame_status, x_y_z_t_data},
 };
 use openpilot_desire::{
-    hand_turn::{Hand, HandTurn},
     helper::DesireHelper,
     turn_intent::{
         Car, Control, Frame, Left, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S, GAP_S,
@@ -28,13 +26,22 @@ use openpilot_messaging::state::State as Topics;
 
 /// A radarState older than this counts as missing: four of its periods.
 const RADAR_MAX_AGE_S: f64 = 0.2;
+/// Above it the left line is in sight.
+const LINE_SEEN: f64 = 0.25;
+/// Nothing is asked on the left.
+const UNKNOWN: Left = Left {
+    score: f64::NAN,
+    plan_deg: f64::NAN,
+    lane: true,
+    beside: true,
+};
 
 #[derive(Default)]
 pub struct TurnIntentLog {
     detector: TurnIntent,
-    hand: Option<HandTurn>,
-    /// `turn_memory` can enter a request as an old one.
-    known: bool,
+    /// Only where it was learned; `turn_memory` can enter a request as an old
+    /// one there too.
+    score: Option<score::Score>,
     shadow: Option<shadow::Observer>,
     /// Direction, status and start of the last logged frame.
     last: Option<(u8, Status, u64)>,
@@ -46,8 +53,7 @@ impl TurnIntentLog {
         let known =
             fingerprint == "HYUNDAI_IONIQ_5_PE" && model_id == crate::internal_model::CD210.id;
         Self {
-            known,
-            hand: known.then(HandTurn::default),
+            score: known.then(score::Score::default),
             shadow: known.then(shadow::Observer::default),
             ..Self::default()
         }
@@ -91,40 +97,31 @@ impl TurnIntentLog {
             self.observe_shadow(logger, None, None);
             return;
         };
-        let seen = left(model, car).ok();
+        let seen = self
+            .score
+            .as_mut()
+            .map(|score| left(score, model, topics, read, &frame, car, helper).unwrap_or(UNKNOWN));
         self.detector.left = seen;
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
             helper.turn_intent = Some((step.direction, frame.t));
-            helper.rule_turn = self.known && step.direction == 1;
-        }
-        let by_hand = self
-            .hand
-            .as_mut()
-            .is_some_and(|detector| detector.update(&frame, step, hand(model, topics, read).ok()));
-        if by_hand {
-            helper.turn_intent = Some((1, frame.t));
-            helper.hand_turn = true;
+            helper.rule_turn = seen.is_some() && step.direction == 1;
         }
         let state = step.map(|step| (step.direction, step.status, step.start.to_bits()));
-        // A candidate always turns the status to Emitted; a restart moves the start.
-        if state != self.last || take.is_some() || by_hand {
+        // The next frame's take logs a candidate; a restart moves the start.
+        if state != self.last || take.is_some() {
             self.last = state;
             let mut fields = fields(&frame, step, helper, car, take);
             if let Some(seen) = seen.filter(|_| step.is_some_and(|step| step.direction == 1)) {
                 fields.extend(
                     [
-                        ("left_line", Value::Integer(seen.line.into())),
-                        ("line_prob", Value::Float(seen.line_prob)),
-                        ("edge_std", Value::Float(seen.edge_std)),
-                        ("edge_far", Value::Float(seen.edge_far)),
-                        ("turn_ahead", Value::Float(seen.turn_ahead)),
+                        ("score", Value::Float(seen.score)),
+                        ("plan", Value::Float(seen.plan_deg)),
+                        ("lane", Value::Bool(seen.lane)),
+                        ("beside", Value::Bool(seen.beside)),
                     ]
                     .map(|(name, value)| (name.to_owned(), value)),
                 );
-            }
-            if by_hand {
-                fields.insert("hand".to_owned(), Value::Bool(true));
             }
             if let Ok(record) = Record::event("turnIntent", Vec::new(), fields) {
                 let _ = logger.emit(log_site!(), record);
@@ -316,56 +313,49 @@ fn frame<'a>(
     Ok((frame, car))
 }
 
-/// What lies left of the car, with this frame's model and carState.
-fn left(model: event::Reader<'_>, car: car_state::Reader<'_>) -> Result<Left, Error> {
+/// The left side at this frame.
+fn left(
+    score: &mut score::Score,
+    model: event::Reader<'_>,
+    topics: &Topics,
+    read: f64,
+    frame: &Frame,
+    car: car_state::Reader<'_>,
+    helper: &DesireHelper,
+) -> Result<Left, Error> {
     let event::ModelV2(data) = model.which()? else {
         return Err(Error::Contract("model output event"));
     };
     let data = data?;
-    let edge = data
-        .get_road_edges()?
-        .try_get(0)
-        .ok_or(Error::Contract("left road edge"))?
-        .get_y()?;
-    let ahead = data.get_meta()?.get_desire_prediction()?;
+    let (line, side) = (car.get_left_lane_line(), &helper.left);
     Ok(Left {
-        line: car.get_left_lane_line(),
-        line_prob: at(data.get_lane_line_probs()?, 1),
-        edge_std: at(data.get_road_edge_stds()?, 0),
-        edge_far: at(edge, 16) - at(edge, 4),
-        // Turn left, 2 s and 8 s ahead: rows 0 and 3 of eight desires.
-        turn_ahead: at(ahead, 1).max(at(ahead, 25)),
+        score: score.update(
+            frame.t,
+            frame.car.map_or(f64::NAN, |car| car.v_ego),
+            line,
+            lead(topics, read)?,
+            score::values(data)?,
+        ),
+        plan_deg: -at(data.get_orientation()?.get_z()?, 20).to_degrees(),
+        lane: !matches!(line, 20..=29) && at(data.get_lane_line_probs()?, 1) > LINE_SEEN,
+        beside: side.bsd_hold_counter > 0 || side.side_object_detected,
     })
 }
 
-fn hand(model: event::Reader<'_>, topics: &Topics, read: f64) -> Result<Hand, Error> {
-    let event::ModelV2(data) = model.which()? else {
-        return Err(Error::Contract("model output event"));
-    };
-    let event::CarState(car) = topics.topic("carState")?.event()?.which()? else {
-        return Err(Error::Contract("expected carState"));
-    };
-    let event::CarControl(control) = topics.topic("carControl")?.event()?.which()? else {
-        return Err(Error::Contract("expected carControl"));
-    };
+/// Metres to the car ahead: infinite without one, NaN when radard is late.
+fn lead(topics: &Topics, read: f64) -> Result<f64, Error> {
     let radar = topics.topic("radarState")?;
     let age = read - radar.log_mono_time as f64 * 1e-9;
     let event::RadarState(leads) = radar.event()?.which()? else {
         return Err(Error::Contract("expected radarState"));
     };
-    let (car, lead) = (car?, leads?.get_lead_one()?);
-    Ok(Hand {
-        pressed: car.get_steering_pressed(),
-        torque: car.get_steering_torque().into(),
-        command_deg: control?.get_actuators()?.get_steering_angle_deg().into(),
-        lead_m: if !radar.valid || !(0. ..=RADAR_MAX_AGE_S).contains(&age) {
-            f64::NAN
-        } else if lead.get_status() {
-            lead.get_d_rel().into()
-        } else {
-            f64::INFINITY
-        },
-        plan_deg: -at(data?.get_orientation()?.get_z()?, 20).to_degrees(),
+    let lead = leads?.get_lead_one()?;
+    Ok(if !radar.valid || !(0. ..=RADAR_MAX_AGE_S).contains(&age) {
+        f64::NAN
+    } else if lead.get_status() {
+        lead.get_d_rel().into()
+    } else {
+        f64::INFINITY
     })
 }
 
@@ -484,57 +474,111 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_reads_torque_command_and_a_fresh_lead() -> Result<(), Error> {
-        let mut heading = [0_f32; 33];
-        heading[20] = -25_f32.to_radians();
+    fn the_left_side_reads_the_model_a_fresh_lead_and_the_car_beside() -> Result<(), Error> {
         let mut message = Builder::new_default();
-        message
-            .init_root::<event::Builder<'_>>()
-            .init_model_v2()
-            .init_orientation()
-            .set_z(&heading[..])?;
-        let model = message.get_root_as_reader::<event::Reader<'_>>()?;
-        let mut car = Builder::new_default();
-        let mut cs = car.init_root::<event::Builder<'_>>().init_car_state();
-        cs.set_steering_pressed(true);
-        cs.set_steering_torque(420.);
-        let mut control = Builder::new_default();
-        control
-            .init_root::<event::Builder<'_>>()
-            .init_car_control()
-            .init_actuators()
-            .set_steering_angle_deg(-8.);
-        for (lead, valid, read, expected) in [
-            (true, true, 10.1, Some(14.)),
-            (false, true, 10.1, Some(f64::INFINITY)),
-            (true, true, 10.3, None),
-            (true, false, 10.1, None),
-        ] {
-            let mut radar = Builder::new_default();
-            let mut root = radar.init_root::<event::Builder<'_>>();
-            root.set_log_mono_time(10_000_000_000);
-            root.set_valid(valid);
-            let mut one = root.init_radar_state().init_lead_one();
-            one.set_status(lead);
-            one.set_d_rel(14.);
-            let mut state = Topics::new(
-                &["carState", "carControl", "radarState"],
-                Default::default(),
-            )?;
-            state.update(
-                10.01,
-                &[&car, &control, &radar].map(capnp::serialize::write_message_to_words),
-            )?;
-            let got = hand(model, &state, read)?;
-            assert!((got.plan_deg - 25.).abs() < 1e-4);
-            assert_eq!(
-                (got.pressed, got.torque, got.command_deg),
-                (true, 420., -8.)
-            );
-            assert_eq!(Some(got.lead_m).filter(|lead| !lead.is_nan()), expected);
+        let mut model = message.init_root::<event::Builder<'_>>().init_model_v2();
+        let mut lines = model.reborrow().init_lane_lines(4);
+        lines.reborrow().get(1).set_y(&[-1.7_f32][..])?;
+        lines.get(2).set_y(&[1.8_f32][..])?;
+        let ramp: Vec<f32> = (0..33).map(|i| i as f32).collect();
+        let edge: Vec<f32> = ramp.iter().map(|i| -3. - i).collect();
+        let mut edges = model.reborrow().init_road_edges(2);
+        edges.reborrow().get(0).set_y(&edge[..])?;
+        edges.get(1).set_y(&[6_f32][..])?;
+        let mut probs = [0.1_f32, 0.9, 0.8, 0.2];
+        model
+            .reborrow()
+            .set_lane_line_stds(&[0.5_f32, 0.6, 0.7, 0.8][..])?;
+        let heading: Vec<f32> = ramp.iter().map(|i| (-i).to_radians()).collect();
+        model.reborrow().init_orientation().set_z(&heading[..])?;
+        model.reborrow().init_position().set_x(&ramp[..])?;
+        let mut meta = model.reborrow().init_meta();
+        meta.set_desire_state(&[0_f32, 0.3, 0., 0., 0., 0., 0., 0.][..])?;
+        meta.set_desire_prediction(&ramp[..32])?;
+        for seen in [true, false] {
+            probs[1] = if seen { 0.9 } else { 0.2 };
+            message
+                .get_root::<event::Builder<'_>>()?
+                .which()
+                .map(|which| match which {
+                    event::ModelV2(data) => {
+                        data.and_then(|mut m| m.set_lane_line_probs(&probs[..]))
+                    }
+                    _ => unreachable!(),
+                })??;
+            let reader = message.get_root_as_reader::<event::Reader<'_>>()?;
+            let event::ModelV2(data) = reader.which()? else {
+                unreachable!()
+            };
+            let values = score::values(data?)?;
+            let expected = [
+                9., 17., 25., 3., 0.3, 1.3, 4.2, 24., 0.1, 0.8, 0.6, 1.7, 16., 20.,
+            ];
+            for (value, expected) in values.iter().zip(expected) {
+                assert!((value - expected).abs() < 1e-5, "{values:?}");
+            }
+            for (line, lane) in [(10, true), (21, false), (0, true)] {
+                for (status, valid, read, lead_m) in [
+                    (true, true, 10.1, 14.),
+                    (false, true, 10.1, f64::INFINITY),
+                    (true, true, 10.3, f64::NAN),
+                    (true, false, 10.1, f64::NAN),
+                ] {
+                    let mut radar = Builder::new_default();
+                    let mut root = radar.init_root::<event::Builder<'_>>();
+                    root.set_log_mono_time(10_000_000_000);
+                    root.set_valid(valid);
+                    let mut one = root.init_radar_state().init_lead_one();
+                    one.set_status(status);
+                    one.set_d_rel(14.);
+                    let mut state = Topics::new(&["radarState"], Default::default())?;
+                    state.update(10.01, &[capnp::serialize::write_message_to_words(&radar)])?;
+                    assert_eq!(lead(&state, read)?.to_bits(), lead_m.to_bits());
+                    let mut car = Builder::new_default();
+                    let mut cs = car.init_root::<car_state::Builder<'_>>();
+                    cs.set_left_lane_line(line);
+                    let mut helper = DesireHelper::default();
+                    helper.left.bsd_hold_counter = u32::from(status);
+                    helper.left.side_object_detected = false;
+                    let frame = Frame {
+                        t: 10.05,
+                        model_valid: true,
+                        native: true,
+                        phase: helper.lane_change_state,
+                        desire: 0,
+                        lines: [-1.7, 1.8],
+                        edges: [-3., 6.],
+                        outer_probs: [0.1, 0.2],
+                        turn_probs: [0.3, 0.],
+                        heading: 0.,
+                        car: Some(Car {
+                            can_valid: true,
+                            drive: true,
+                            trailer: false,
+                            v_ego: 8.,
+                            steering_angle_deg: 0.,
+                            blinker_lever: 2,
+                        }),
+                        control: None,
+                        lever: None,
+                    };
+                    let left = left(
+                        &mut score::Score::default(),
+                        reader,
+                        &state,
+                        read,
+                        &frame,
+                        cs.into_reader(),
+                        &helper,
+                    )?;
+                    assert_eq!(left.score.is_nan(), lead_m.is_nan());
+                    assert!((left.plan_deg - 20.).abs() < 1e-4);
+                    assert_eq!((left.lane, left.beside), (lane && seen, status));
+                }
+            }
         }
-        // Without radarState there is no hand input, so nothing is asked.
-        assert!(hand(model, &topics(true)?, 10.03).is_err());
+        // Without radarState nothing is asked on the left.
+        assert!(lead(&topics(true)?, 10.03).is_err());
         Ok(())
     }
 
@@ -562,28 +606,6 @@ mod tests {
             .init_meta()
             .set_desire_state(&[0., 0.3, 0.6, 0., 0., 0., 0., 0.][..])?;
         model.init_jetlink();
-        let (mut edge, mut ahead) = ([0_f32; 33], [0_f32; 32]);
-        (edge[4], edge[16], ahead[1], ahead[25]) = (-4., -12., 0.02, 0.05);
-        let mut second = Builder::new_default();
-        let mut seen = second.init_root::<event::Builder<'_>>().init_model_v2();
-        seen.reborrow().init_road_edges(2).get(0).set_y(&edge[..])?;
-        seen.reborrow().set_road_edge_stds(&[2_f32, 1.][..])?;
-        seen.reborrow()
-            .set_lane_line_probs(&[0.1_f32, 0.9, 0.8, 0.2][..])?;
-        seen.init_meta().set_desire_prediction(&ahead[..])?;
-        let mut white = Builder::new_default();
-        let mut cs = white.init_root::<car_state::Builder<'_>>();
-        cs.set_left_lane_line(21);
-        assert_eq!(
-            left(second.get_root_as_reader()?, cs.into_reader())?,
-            Left {
-                line: 21,
-                line_prob: 0.9_f32.into(),
-                edge_std: 2.,
-                edge_far: -8.,
-                turn_ahead: 0.05_f32.into(),
-            }
-        );
         let helper = DesireHelper::default();
         let reader = message.get_root_as_reader::<event::Reader<'_>>()?;
         let fresh_topics = topics(true)?;
@@ -623,7 +645,7 @@ mod tests {
             ("HYUNDAI_IONIQ_5_PE", "cheddar", false),
             ("other", "cd210", false),
         ] {
-            assert_eq!(TurnIntentLog::for_car(car, model).hand.is_some(), on);
+            assert_eq!(TurnIntentLog::for_car(car, model).score.is_some(), on);
         }
         let mut comparison = DesireHelper::default();
         let mut detector = TurnIntent::default();

@@ -159,16 +159,9 @@ pub struct DesireHelper {
     /// direction (1 left, 2 right) and modelV2 time, for the next update.
     #[serde(skip)]
     pub turn_intent: Option<(u8, f64)>,
-    /// That candidate is a turn begun by hand (`hand_turn`): it also replaces
-    /// a lane change to that side.
-    #[serde(skip)]
-    pub hand_turn: bool,
-    /// The latch's forced turn came from such a candidate, until the lever
-    /// leaves the detent: `turn_memory` enters it as a turn under way.
-    #[serde(skip)]
-    pub turn_by_hand: bool,
-    /// The candidate is the rule's own left turn on a model whose memory it can
-    /// enter old as well, and the latch's forced turn came from one.
+    /// That candidate is a left turn on a model whose memory it can enter old
+    /// (`turn_memory`), and the latch's forced turn came from one, until the
+    /// lever leaves the detent.
     #[serde(skip)]
     pub rule_turn: bool,
     #[serde(skip)]
@@ -279,8 +272,6 @@ impl Default for DesireHelper {
             assistant: crate::indicator::assistant::AssistantLane::default(),
             gates: Gates::default(),
             turn_intent: None,
-            hand_turn: false,
-            turn_by_hand: false,
             rule_turn: false,
             turn_by_rule: false,
             turn_intent_take: None,
@@ -819,7 +810,6 @@ impl DesireHelper {
         self.gates = Gates::default();
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
-        let by_hand = std::mem::take(&mut self.hand_turn);
         let by_rule = std::mem::take(&mut self.rule_turn);
         self.turn_intent_take = None;
         input.validate()?;
@@ -1223,8 +1213,8 @@ impl DesireHelper {
             Take::decide(
                 self.config.lever_turn_intent,
                 latched,
-                // On the left the detectors themselves tell a turn from a lane
-                // change that waits or runs; one to the right goes on.
+                // On the left the detector itself tells a turn from a lane change
+                // that waits or runs; one to the right goes on.
                 self.lane_change_state == State::Off
                     || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
@@ -1237,7 +1227,6 @@ impl DesireHelper {
             // The driver turns out of a left change that waits or runs.
             self.lane_change_state = State::Off;
         }
-        self.turn_by_hand = lever == LEVER_LATCHED && (self.turn_by_hand || (applied && by_hand));
         self.turn_by_rule = lever == LEVER_LATCHED && (self.turn_by_rule || (applied && by_rule));
         let forced_turn = forced_turn || applied;
         if blocked {

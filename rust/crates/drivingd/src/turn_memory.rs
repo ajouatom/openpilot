@@ -2,10 +2,10 @@
 //! turned. The model sees a request only as one pulse, which leaves its
 //! memory after 100 policy runs (5 s); right turns that had only just begun
 //! by then were steered back to the left (12-21 evening drive, three times).
-//! A turn the driver has begun by hand enters that memory as an old request:
+//! A left turn that `turn_intent` asks for enters that memory as an old request:
 //! a new one makes the model drop the turn it follows and plan a wider one.
-//! So does the left-lever rule's, before the turn: replayed on 42 turns it
-//! helped whenever it came and hurt none (06_dev/left_turn_20261225/replay).
+//! Replayed on 42 turns it helped whenever it came and hurt none
+//! (06_dev/left_turn_20261225/replay).
 //! No new desire edge is sent to DesireHelper, the indicators or remote models.
 //! `lane_move` tells it of a lane change by hand in the same way.
 mod lane_move;
@@ -22,10 +22,10 @@ pub(super) const BYTES: usize = WINDOW * CHANNELS * 4;
 /// Place in the queue before the graph shifts it by one: it lands in the oldest
 /// of the 25 bins, where the model saw the pulse on the last run before it left.
 const HOLD_AT: usize = 4;
-/// The same for a turn begun by hand: 85 runs (4.3 s) old, then held like any
+/// The same for a request that enters old: 85 runs (4.3 s), then held like any
 /// other. Replay of ten turns with the wheel at 20 to 60 deg: nine followed the
 /// hand sooner and none later; entered new, five to nine fell behind it.
-const HAND_AT: usize = 15;
+const OLD_AT: usize = 15;
 /// A lane change by hand is told of as begun 1 s ago, which it has: replayed, the model
 /// finishes it up to 1 s sooner than one begun now.
 const BEGUN_AT: usize = WINDOW - 21;
@@ -71,9 +71,9 @@ pub(super) struct TurnMemory {
     held_m: f64,
     against: u8,
     missed: u8,
-    /// This latch's request is used up: by hand once it has entered, the rule's
-    /// once the car has turned or the driver refused. A stop at a light, where
-    /// steering assist drops out, does not end the rule's.
+    /// This latch's old request is used up: the car has turned or the driver
+    /// refused. A stop at a light, where steering assist drops out, does not
+    /// end it.
     spent: bool,
     lane: lane_move::LaneMove,
     view: Option<lane_move::View>,
@@ -84,7 +84,7 @@ pub(super) struct TurnMemory {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
     Unchanged,
-    /// A turn begun by hand, in place of this run's pulse.
+    /// An old request, in place of this run's pulse.
     Enter(u8),
     /// A later edge of the same latch: no pulse at all.
     Skip,
@@ -99,14 +99,14 @@ pub(super) enum Change {
 impl Change {
     pub fn queue(self) -> Option<[u8; BYTES]> {
         // Nothing else can be in the queue while a turn is held: any other
-        // desire within the last 100 runs would have ended it. A turn by hand
+        // desire within the last 100 runs would have ended it. An old request
         // replaces a lane change still in there. Release before the normal
         // graph shift, so a new real edge is preserved.
         let mut bytes = [0; BYTES];
         let (at, desire) = match self {
             Self::Unchanged | Self::Skip => return None,
             Self::Retain(side) => (HOLD_AT, side),
-            Self::Enter(side) => (HAND_AT, side),
+            Self::Enter(side) => (OLD_AT, side),
             Self::Pulse(desire) => (BEGUN_AT, desire),
             Self::Release | Self::Replace => return Some(bytes),
         };
@@ -138,9 +138,7 @@ pub(super) struct Frame {
     /// The policy runs, so the graph shifts its queue.
     pub runs: bool,
     pub intent: Intent,
-    /// The latch's turn was begun by hand.
-    pub by_hand: bool,
-    /// It came from the left-lever rule.
+    /// The latch's turn came from `turn_intent` and enters old.
     pub by_rule: bool,
     pub against: bool,
     pub speed: f64,
@@ -209,17 +207,15 @@ impl TurnMemory {
     }
 
     fn turn(&mut self, f: &Frame) -> Change {
-        let old = f.by_hand || f.by_rule;
-        self.spent &= old;
-        if old && f.edge {
+        self.spent &= f.by_rule;
+        if f.by_rule && f.edge {
             self.cancel();
             if self.spent {
                 return Change::Skip;
             }
-            self.spent = f.by_hand;
             self.direction = f.desire;
             self.last_time = Some(f.now);
-            self.ticks = WINDOW - HAND_AT + usize::from(f.runs);
+            self.ticks = WINDOW - OLD_AT + usize::from(f.runs);
             return Change::Enter(f.desire);
         }
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
@@ -273,7 +269,7 @@ impl TurnMemory {
         self.spent |= f.by_rule && self.turned >= TURNED_DEG;
         if self.turned >= TURNED_DEG
             || self.held_m >= max_m
-            || (f.speed > MAX_SPEED && !old)
+            || (f.speed > MAX_SPEED && !f.by_rule)
             || self.missed > MAX_MISSED
             || !(self.holding || entry)
         {
@@ -388,7 +384,7 @@ pub(super) fn frame(
     let turn = helper.lever_turn
         && helper.gates.turn_allowed
         // Torque against a waiting lane change, before the turn.
-        && (!helper.blinker_ignore || helper.turn_by_hand || helper.turn_by_rule)
+        && (!helper.blinker_ignore || helper.turn_by_rule)
         && helper.lane_change_state == State::Off
         && car.get_turn_signal_driver_valid()
         && car.get_turn_signal_driver_direction() == side
@@ -410,7 +406,6 @@ pub(super) fn frame(
             (true, true) => Intent::Turn,
             (true, false) => Intent::Ended,
         },
-        by_hand: helper.turn_by_hand,
         by_rule: helper.turn_by_rule,
         against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
         speed,
@@ -441,7 +436,6 @@ mod tests {
         edge: false,
         runs: true,
         intent: Intent::Turn,
-        by_hand: false,
         by_rule: false,
         against: false,
         speed: 2.,
@@ -498,11 +492,11 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_begun_by_hand_enters_old_once_per_latch() {
+    fn an_old_request_enters_once_per_turn() {
         for side in [1, 2] {
             let hand = Frame {
                 desire: side,
-                by_hand: true,
+                by_rule: true,
                 ..RIGHT
             };
             let edge = Frame { edge: true, ..hand };
@@ -522,9 +516,9 @@ mod tests {
                 .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
                 .collect();
             assert_eq!(cells.iter().sum::<f32>(), 1.);
-            assert_eq!(cells[HAND_AT * CHANNELS + usize::from(side)], 1.);
+            assert_eq!(cells[OLD_AT * CHANNELS + usize::from(side)], 1.);
             // Held on from the oldest bin, at any speed, until 20 deg are turned.
-            assert_eq!(m.run(HAND_AT - 1, fast), Change::Unchanged);
+            assert_eq!(m.run(OLD_AT - 1, fast), Change::Unchanged);
             assert_eq!(m.run(20, fast), Change::Retain(side));
             let left = if side == 1 { -1. } else { 1. };
             let turning = Frame {
@@ -546,7 +540,7 @@ mod tests {
             let normal = m.run(
                 1,
                 Frame {
-                    by_hand: false,
+                    by_rule: false,
                     ..edge
                 },
             );
@@ -570,7 +564,7 @@ mod tests {
             ] {
                 let mut m = Drive::default();
                 m.run(1, edge);
-                assert_eq!(m.run(HAND_AT + 1, hand), Change::Retain(side));
+                assert_eq!(m.run(OLD_AT + 1, hand), Change::Retain(side));
                 assert_eq!(m.run(runs, f), Change::Release);
                 assert_eq!(m.run(50, hand), Change::Unchanged);
             }
@@ -594,7 +588,7 @@ mod tests {
         let entered = || {
             let mut m = Drive::default();
             assert_eq!(m.run(1, edge), Change::Enter(1));
-            assert_eq!(m.run(HAND_AT, ahead), Change::Retain(1));
+            assert_eq!(m.run(OLD_AT, ahead), Change::Retain(1));
             m
         };
         // Nowhere to turn: 60 m, 0.5 m a run.
@@ -605,7 +599,7 @@ mod tests {
         let mut m = entered();
         assert_eq!(m.run(1, Frame { desire: 0, ..ahead }), Change::Release);
         assert_eq!(m.run(1, edge), Change::Enter(1));
-        assert_eq!(m.run(HAND_AT, ahead), Change::Retain(1));
+        assert_eq!(m.run(OLD_AT, ahead), Change::Retain(1));
         // Turned, or refused by the driver: not again in this latch.
         let turning = Frame {
             yaw_rate: Some(-10.1_f64.to_radians()),
@@ -804,13 +798,13 @@ mod tests {
         assert_eq!(m.run(1, RIGHT), Change::Retain(2));
         // So does a turn that enters old, and a later edge of its latch.
         let hand = Frame {
-            by_hand: true,
+            by_rule: true,
             ..edge
         };
         for (entered, change) in [(false, Change::Enter(2)), (true, Change::Replace)] {
             let (mut m, f) = moving();
             // Asked for by the same latch before the lane change.
-            let f = Frame { by_hand: true, ..f };
+            let f = Frame { by_rule: true, ..f };
             m.m.spent = entered;
             while nearer(&mut m, f) == Change::Unchanged {}
             assert_eq!(m.run(1, hand), change);
