@@ -170,6 +170,13 @@ mod tests {
     }
 
     #[test]
+    fn a_change_without_a_signal_is_seen_long_before_the_deadline() {
+        let started = Instant::now();
+        poll(1000, || Ok(started.elapsed() >= Duration::from_millis(50))).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
     fn nonblocking_check_preserves_mask_during_callback() {
         let original = SigSet::thread_get_mask().unwrap();
         let restore = NotificationMask(Some(original));

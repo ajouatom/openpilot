@@ -352,7 +352,8 @@ impl Subscriber {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, MultiSubscriber, Publisher, Subscription};
+    use super::{Duration, MultiSubscriber, Publisher, Subscriber, Subscription};
+    use crate::{VisionClient, VisionStream};
     use nix::sys::signal::{SigSet, Signal};
 
     #[test]
@@ -430,6 +431,32 @@ mod tests {
             drop((a, b));
             [a, b] = publishers();
             assert!(sub.receive(Duration::ZERO).unwrap().is_empty());
+        }
+
+        // The other ways to register: one queue, a camera, a lazy batch.
+        const CAMERA: usize = 1024 * 1024;
+        let queues = [
+            ("one", 4096, true),
+            ("visionipc_test_0", CAMERA, true),
+            ("lazy_polled", 4096, true),
+            ("lazy_unpolled", 4096, false),
+        ];
+        // Publishers first: opening one evicts its readers.
+        let mut publishers =
+            queues.map(|(name, capacity, _)| Publisher::with_capacity(name, capacity).unwrap());
+        let _one = Subscriber::with_capacity("one", false, 4096).unwrap();
+        let _camera = VisionClient::new("test", VisionStream::Road, true).unwrap();
+        let lazy = [&queues[2], &queues[3]].map(|&(endpoint, capacity, polled)| Subscription {
+            endpoint,
+            capacity,
+            polled,
+        });
+        let mut lazy = MultiSubscriber::lazy_for_runtime(&lazy).unwrap();
+        lazy.set_active(0, true).unwrap();
+        lazy.set_active(1, true).unwrap();
+        for (publisher, (name, _, signals)) in publishers.iter_mut().zip(queues) {
+            publisher.send(b"x").unwrap();
+            assert_eq!(take_signal(&signal), signals, "{name}");
         }
     }
 }
