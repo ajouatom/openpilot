@@ -157,20 +157,17 @@ impl Estimator {
                     self.device_from_calib,
                     translation_std.map(|v| v * 4.),
                 );
-                let rot = self
-                    .kf
-                    .observe(time, 14, rotation, Some(rotation_std.map(|v| v * v)))?;
-                let trans =
-                    self.kf
-                        .observe(time, 13, translation, Some(translation_std.map(|v| v * v)))?;
+                let result = self.kf.observe_camera(
+                    time,
+                    rotation,
+                    rotation_std.map(|v| v * v),
+                    translation,
+                    translation_std.map(|v| v * v),
+                )?;
                 self.camodo_yawrate = [rotation[2], rotation_std[2]];
-                self.record(2, rotation, &rot)?;
-                self.record(3, translation, &trans)?;
-                finite_check = if trans.observed {
-                    Some(trans)
-                } else {
-                    Some(rot)
-                };
+                self.record(2, rotation, &result.rotation)?;
+                self.record(3, translation, &result.translation)?;
+                finite_check = Some(result.translation);
             }
             Input::Calibration(None) | Input::Ignored => (),
         }

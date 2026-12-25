@@ -16,6 +16,10 @@ pub mod ffi {
         pub covariance: Vec<f64>,
         pub residual: Vec<f64>,
     }
+    pub struct CameraEstimate {
+        pub rotation: Estimate,
+        pub translation: Estimate,
+    }
     // SAFETY: unique ownership pins EKFSym; native entrypoints validate slice sizes,
     // copy inputs, retain no borrowed pointers, and callbacks borrow disjoint buffers synchronously.
     unsafe extern "C++" {
@@ -33,6 +37,14 @@ pub mod ffi {
             values: &[f64],
             noise: &[f64],
         ) -> Result<Estimate>;
+        fn observe_camera(
+            self: Pin<&mut Filter>,
+            time: f64,
+            rotation: &[f64],
+            rotation_noise: &[f64],
+            translation: &[f64],
+            translation_noise: &[f64],
+        ) -> Result<CameraEstimate>;
         fn configure_scheduler(pc: bool) -> Result<()>;
     }
     extern "Rust" {
