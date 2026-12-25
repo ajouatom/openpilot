@@ -2,8 +2,9 @@
 //! that is latched. Learned from what the driver of this car did in 100 h
 //! (2026-08 to 12, CD210): every moment at 3 to 55 km/h, as if the lever were
 //! latched there, so that going straight on and changing lanes count as much
-//! as turning. How, and the check that this file gives the same numbers:
-//! 06_dev/fp_first_20261225/turns, `final.py` and `parity.py`.
+//! as turning; pulling away straight on and bends to the left count four and
+//! six times more. How, and the check that this file gives the same numbers:
+//! 06_dev/fp_first_20261225/turns, `final2.py` and `parity2.py`.
 mod weights;
 
 use super::{at, first_y, GAP_S};

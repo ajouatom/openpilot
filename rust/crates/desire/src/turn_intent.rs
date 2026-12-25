@@ -32,11 +32,10 @@ const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
 
 /// `Left::score` this high for `SURE_RUNS` frames asks. Over 100 h, with every
-/// drive scored by a model that had not seen it: 143 of 174 left turns in time
-/// and 5 wrong requests in 1150 lever uses without a turn. A list of rules with
-/// a detector of the driver's hand, tried before: 147 and 47
-/// (06_dev/fp_first_20261225/turns).
-const SURE: f64 = 0.8;
+/// drive scored by a model that had not seen it: 142 of 174 left turns in time
+/// and 4 wrong requests in 1349 lever uses. The rules, which the right lever
+/// keeps: 99 and 31 (06_dev/fp_first_20261225/turns).
+const SURE: f64 = 0.7;
 const SURE_RUNS: u32 = 6;
 /// Sooner once the model's plan or the wheel goes left. Below `BENT_ONLY_KPH`
 /// only then: slow, the model follows a wrong request most readily, and a right
@@ -113,7 +112,8 @@ pub struct Left {
     pub score: f64,
     /// The model's heading 3.9 s ahead, degrees, left positive.
     pub plan_deg: f64,
-    /// A lane lies there: its line is in sight and not yellow.
+    /// A lane lies there: its line is in sight and not yellow, or the
+    /// blind-spot warning shows a car in it.
     pub lane: bool,
     /// A car is beside or closing in there, as for a lane change.
     pub beside: bool,
@@ -389,6 +389,9 @@ impl TurnIntent {
                 Status::Speed
             } else if angle.abs() >= SCORED_STEER_DEG {
                 Status::Steering
+            } else if latch.turned {
+                // The score stays high while the wheel unwinds out of the turn.
+                Status::Past40
             } else if left.beside && (left.lane || f.phase != State::Off) {
                 Status::CarBeside
             } else if left.score >= SURE {
@@ -752,11 +755,11 @@ mod tests {
         // Nothing the rules look at: 45 km/h, no road edge near.
         let at = |score| move |i| (with_speed(frame(i), 45.), Left { score, ..TURN });
         assert_eq!(first(20, at(0.9)).0, Some(5));
-        assert_eq!(first(20, at(0.79)), (None, Status::Unsure));
+        assert_eq!(first(20, at(0.69)), (None, Status::Unsure));
         assert_eq!(first(20, at(f64::NAN)), (None, Status::Unsure));
         // One frame below starts it over.
         let dip = |i| {
-            let score = if i == 4 { 0.7 } else { 0.9 };
+            let score = if i == 4 { 0.6 } else { 0.9 };
             (frame(i), Left { score, ..TURN })
         };
         assert_eq!(first(20, dip).0, Some(10));
@@ -797,6 +800,21 @@ mod tests {
             (with_speed(frame(i), 30.), left)
         };
         assert_eq!(first(20, bent).0, Some(1));
+    }
+
+    #[test]
+    fn it_does_not_ask_as_the_turn_ends() {
+        // Sure only from frame 10 on, the wheel still at 20 deg to the left.
+        let at = |peak: f64| {
+            move |i| {
+                let mut f = frame(i);
+                f.car.as_mut().unwrap().steering_angle_deg = if i == 3 { peak } else { 20. };
+                let score = if i < 10 { 0. } else { 0.9 };
+                (f, Left { score, ..TURN })
+            }
+        };
+        assert_eq!(first(40, at(39.)).0, Some(11));
+        assert_eq!(first(40, at(40.)), (None, Status::Past40));
     }
 
     #[test]

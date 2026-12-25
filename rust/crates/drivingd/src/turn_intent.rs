@@ -328,6 +328,8 @@ fn left(
     };
     let data = data?;
     let (line, side) = (car.get_left_lane_line(), &helper.left);
+    // The line ends before a junction, the car in the blind spot stays.
+    let blind = side.bsd_hold_counter > 0;
     Ok(Left {
         score: score.update(
             frame.t,
@@ -337,8 +339,8 @@ fn left(
             score::values(data)?,
         ),
         plan_deg: -at(data.get_orientation()?.get_z()?, 20).to_degrees(),
-        lane: !matches!(line, 20..=29) && at(data.get_lane_line_probs()?, 1) > LINE_SEEN,
-        beside: side.bsd_hold_counter > 0 || side.side_object_detected,
+        lane: blind || !matches!(line, 20..=29) && at(data.get_lane_line_probs()?, 1) > LINE_SEEN,
+        beside: blind || side.side_object_detected,
     })
 }
 
@@ -538,8 +540,9 @@ mod tests {
                     let mut cs = car.init_root::<car_state::Builder<'_>>();
                     cs.set_left_lane_line(line);
                     let mut helper = DesireHelper::default();
-                    helper.left.bsd_hold_counter = u32::from(status);
-                    helper.left.side_object_detected = false;
+                    // The blind spot counts without a line, the radar only over one.
+                    helper.left.bsd_hold_counter = u32::from(status && valid);
+                    helper.left.side_object_detected = status;
                     let frame = Frame {
                         t: 10.05,
                         model_valid: true,
@@ -573,7 +576,8 @@ mod tests {
                     )?;
                     assert_eq!(left.score.is_nan(), lead_m.is_nan());
                     assert!((left.plan_deg - 20.).abs() < 1e-4);
-                    assert_eq!((left.lane, left.beside), (lane && seen, status));
+                    assert_eq!(left.lane, status && valid || lane && seen);
+                    assert_eq!(left.beside, status);
                 }
             }
         }
