@@ -575,6 +575,11 @@ fn a_planner_that_brakes_harder_than_the_engine_is_not_slowed_down() {
             car.last()
         );
     }
+    // The engine has slowed the car below the speed of the plan: accel, which has that
+    // error in it, says less than the target.
+    (car.accel, car.target) = (0.5, -2.);
+    car.run(2);
+    assert!(sent(car.last().accel, -2.), "{:?}", car.last());
 }
 
 #[test]

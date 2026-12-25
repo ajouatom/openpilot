@@ -144,7 +144,10 @@ impl HyundaiJerk {
                 self.carrot_cruise = 2;
                 self.carrot_accel = if i.engine_brake {
                     let eased = (-decel * 0.01).max(self.carrot_accel.min(0.) - 0.03);
-                    i.accel.min(eased)
+                    // Slowed by the engine the car falls behind the speed of the plan, and
+                    // that error is in accel. It hid 0.3 m/s2 or more of the braking for 33 of
+                    // the 183 s in which the plan wanted over 0.7 (12-22 to 12-24).
+                    i.accel.min(i.target_accel).min(eased)
                 } else {
                     i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
                 };
