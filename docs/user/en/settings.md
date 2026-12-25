@@ -256,7 +256,7 @@ Hyundai/Kia/Genesis angle-control vehicles use the former combined mode 3 as sta
 
 - Steering-error and driver-force levels and trends permit limited recovery as they converge. Unclear convergence pauses the increase or gently reduces it.
 - A rapid force decline after sustained intervention takes priority. Once low force is confirmed, smaller error permits faster torque-ceiling recovery and larger error slows it. The two recovery increases are never added together.
-- Strong renewed intervention yields quickly. Target steering angles and existing angle limits remain unchanged.
+- Strong renewed intervention yields quickly. While the ceiling recovers, a force that is not yet a press (`steeringPressed`) only takes its share of it: nothing up to 60% of the press threshold, all of it at the threshold. When that force ends the ceiling rises again at once; it used to stay at the minimum and need about 2 seconds. Target steering angles and existing angle limits remain unchanged.
 
 Force-sensor trends do not establish loss of hand contact or driver consent to handover. Existing `steeringPressed` and driver monitoring remain unchanged. Making this behavior standard does not establish the same steering feel on every vehicle.
 

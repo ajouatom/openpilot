@@ -240,13 +240,8 @@ impl SteeringHandover {
             self.release_qualify = 0.;
         }
         if matches!(self.state, Capture | Recover) {
-            let renewed = i.pressed
-                || raw
-                    > if self.state == Capture {
-                        0.8_f64.max(self.capture_effort + 0.15)
-                    } else {
-                        0.8
-                    };
+            let renewed =
+                i.pressed || self.state == Capture && raw > 0.8_f64.max(self.capture_effort + 0.15);
             if renewed {
                 self.state = Blocked;
             } else if self.state == Capture {
@@ -298,6 +293,10 @@ impl SteeringHandover {
             self.cap = i.baseline;
             self.qualify = 0.;
         }
+        // After a release the wheel drags a loose hand along: under 0.2 s at 0.8 to 1 of
+        // the press threshold, one time in three above it for a few cycles. It takes its
+        // share while it lasts, all from 1 on; only a press starts over from the minimum.
+        let room = i.maximum - (i.maximum - i.minimum) * ((raw - 0.6) / 0.4).clamp(0., 1.);
         match self.state {
             Offering => {
                 let strength = raw.max(effort);
@@ -316,11 +315,12 @@ impl SteeringHandover {
             Capture => self.cap = approach(self.cap, i.maximum.min(45.), 110. * dt),
             Recover => {
                 let quality = 0.25_f64.max(1_f64.min(margin / margin.max(error).max(self.error)));
-                self.cap = approach(
-                    self.cap,
-                    i.maximum,
-                    (i.maximum - i.minimum) / 0.5 * quality * dt,
-                );
+                let rate = if room < self.cap {
+                    2000.
+                } else {
+                    (i.maximum - i.minimum) / 0.5 * quality
+                };
+                self.cap = approach(self.cap, room, rate * dt);
                 if self.cap == i.maximum && i.baseline == i.maximum {
                     self.state = Waiting;
                 }
@@ -338,11 +338,13 @@ impl SteeringHandover {
                 }
             }
             Returning => {
-                if i.pressed || raw > 0.8 {
+                if i.pressed {
                     self.state = Blocked;
                     self.cap = approach(self.cap, i.minimum, 2000. * dt);
                 } else {
-                    self.cap = approach(self.cap, self.cap.max(i.baseline), 110. * dt);
+                    let target = self.cap.max(i.baseline).min(room);
+                    let rate = if target < self.cap { 2000. } else { 110. };
+                    self.cap = approach(self.cap, target, rate * dt);
                     if self.cap == i.baseline {
                         self.state = Waiting;
                     }
@@ -375,5 +377,137 @@ impl ModelFreshness {
             && now >= self.time
             && now - self.time <= 150_000_000
             && y_std.is_some_and(|value| value.is_finite() && (0. ..=0.3).contains(&value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At 126 km/h, the wheel 4 degrees short of the command.
+    #[derive(Default)]
+    struct Hand {
+        handover: SteeringHandover,
+        now: f64,
+        /// What the older rule would send.
+        baseline: f64,
+    }
+    impl Hand {
+        fn feels(&mut self, force: f64, pressed: bool) -> f64 {
+            self.now += 0.01;
+            self.handover.update(Input {
+                mode: 3,
+                now: self.now,
+                baseline: self.baseline,
+                minimum: 25.,
+                maximum: 250.,
+                driver: force,
+                threshold: 250.,
+                pressed,
+                target_error: 4.,
+                command_error: 4.,
+                speed: 35.,
+                wheelbase: 3.,
+                steer_ratio: 14.26,
+                active: true,
+                valid: true,
+            })
+        }
+        fn holds(&mut self, cycles: usize, force: f64, pressed: bool) -> f64 {
+            (0..cycles).fold(0., |_, _| self.feels(force, pressed))
+        }
+        fn is(&self, state: State) -> bool {
+            self.handover.state == state
+        }
+        fn goes_up_to(mut self, cap: f64, state: State) -> Self {
+            let cycles = (0..300).take_while(|_| self.feels(0., false) < cap).count();
+            assert!(cycles < 300 && self.is(state), "{:?}", self.handover.state);
+            self
+        }
+        /// Let go of a push of 0.5 s: at `cap` on the way back up.
+        fn let_go(cap: f64) -> Self {
+            let mut hand = Self {
+                baseline: 25.,
+                ..Self::default()
+            };
+            hand.holds(50, 400., true);
+            hand.goes_up_to(cap, State::Recover)
+        }
+        /// The same after a push too short for the quick way back.
+        fn let_go_early(cap: f64) -> Self {
+            let mut hand = Self::let_go(100.);
+            hand.holds(10, 400., true);
+            hand.baseline = 249.;
+            hand.goes_up_to(cap, State::Returning)
+        }
+        fn both(cap: f64) -> [Self; 2] {
+            [Self::let_go(cap), Self::let_go_early(cap)]
+        }
+    }
+
+    #[test]
+    fn a_loose_hand_dragged_along_takes_only_its_share() {
+        for mut hand in Hand::both(200.) {
+            let (state, cap) = (hand.handover.state, hand.handover.cap);
+            assert!((hand.holds(3, -227., false) - (cap - 60.)).abs() < 1e-6);
+            assert!(hand.feels(0., false) > cap - 60., "and it is back at once");
+            // However long it goes on, short of a press.
+            assert!((hand.holds(50, -227., false) - 76.75).abs() < 1e-6);
+            assert!((hand.holds(100, 200., false) - 137.5).abs() < 1e-6);
+            assert!(hand.is(state));
+        }
+    }
+
+    /// What the hand of 12-24 read from 0.7 s after the release on (route 77 segment
+    /// 254), 10 ms each. The cap was at 25 for most of it and the car left its lane.
+    #[test]
+    fn the_curve_of_12_24_keeps_its_force() {
+        let mut hand = Hand::let_go(123.);
+        let caps = [
+            -191, -184, -132, -132, -102, -104, -227, -227, -196, -196, -125, -153, -186, -203,
+            -203, -117, -78, -78, -79, -79, -122, -122, -88, -79, -79, -117, -210, -210, -162,
+            -162, -109, -109, -162, -164, -120, -47, -36, -36, -72, -72, -54, -15, 16, -6, -6, -87,
+            -97, -97, -16, -16, -23, -23, -92, -92, -86, -26, -17, -55, -90, -90, -52, -52, 9, 9,
+            -26, -71, -77, -44, -12, -12, -92, -92, -114, -97, -97, -69, -99, -99, -141, -141,
+            -110, -110, -99, -99, -124, -200, -140, -140, -90, -169, -240, -228, -169, -90, -90,
+            -32, -142, -142, -221, -221, -36, 42, 93, 38, 38, -32, -102, -102, -71, -71, -91, -109,
+            -113, -113, -103, -100, -126, -126, -94, -94, 5, 5,
+        ]
+        .map(|force| hand.feels(f64::from(force), false));
+        assert!(caps.iter().all(|cap| *cap > 90.), "{caps:?}");
+        assert!(caps[caps.len() - 1] > 150.);
+    }
+
+    #[test]
+    fn a_press_takes_all_of_it_as_fast_as_ever() {
+        for mut hand in Hand::both(200.) {
+            let cap = hand.handover.cap;
+            assert!((hand.feels(400., true) - (cap - 20.)).abs() < 1e-6);
+            assert!(hand.is(State::Blocked));
+            assert_eq!(hand.holds(8, 400., true), 25.);
+        }
+        // It takes 0.05 s to count as a press. By then it is on its way down already.
+        for mut hand in Hand::both(200.) {
+            let cap = hand.handover.cap;
+            assert!((hand.holds(5, 260., false) - (cap - 100.)).abs() < 1e-6);
+            assert_eq!(hand.holds(4, 260., true), 25.);
+            assert!(hand.is(State::Blocked));
+            assert_eq!(hand.holds(19, 0., false), 25., "0.2 s without force first");
+        }
+    }
+
+    #[test]
+    fn a_release_that_is_not_certain_yet_is_called_off_as_before() {
+        for (force, state) in [(205., State::Capture), (210., State::Blocked)] {
+            let mut hand = Hand {
+                baseline: 25.,
+                ..Hand::default()
+            };
+            hand.holds(50, 400., true);
+            hand.holds(5, 170., false);
+            assert!(hand.is(State::Capture));
+            hand.feels(force, false);
+            assert!(hand.is(state), "{force}: {:?}", hand.handover.state);
+        }
     }
 }
