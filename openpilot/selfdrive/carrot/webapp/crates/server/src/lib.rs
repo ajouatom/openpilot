@@ -2,6 +2,7 @@
 mod assistant;
 #[cfg(target_os = "linux")]
 mod bluetooth;
+mod camera;
 #[cfg(unix)]
 mod cli;
 mod dashcam;
@@ -26,7 +27,7 @@ mod research;
 #[cfg(target_os = "linux")]
 mod road;
 #[cfg(target_os = "linux")]
-pub use road::{RoadHub, Source};
+pub use road::RoadHub;
 mod settings;
 pub use settings::load_catalog;
 #[cfg(unix)]

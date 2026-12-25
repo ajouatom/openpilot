@@ -1,11 +1,9 @@
 //! 굽은 글자에서 경계까지의 거리를 구한다. 외곽선과 그림자가 이 거리 하나로 그려진다.
 
-use crate::sprite::{INSIDE, Sprite};
+use crate::sprite::INSIDE;
 
-/// 그림 그대로 잴 수 있는 가장 먼 px. 기기의 화면은 모두 이 안에 든다
-const REACH: f32 = 30.0;
-/// 담을 수 있는 가장 먼 px. 크게 키운 화면에서만 [`REACH`]를 넘는다
-pub(crate) const FARTHEST: f32 = REACH * 2.0;
+/// 담을 수 있는 가장 먼 px
+pub(crate) const FARTHEST: f32 = 30.0;
 
 /// 한꺼번에 찾는 칸 수. 컴파일러가 벡터 명령으로 바꾸기 좋은 크기다.
 const SPAN: usize = 16;
@@ -73,53 +71,10 @@ impl Distance {
     }
 
     /// 사방에 `spread`만큼 두르고 칸마다 칠해진 정도와 거리를 적는다. `spread`는 [`FARTHEST`]까지다.
-    pub fn texels(&mut self, coverage: Coverage<'_>, spread: f32) -> Vec<[u8; 2]> {
-        if spread > REACH { self.far(coverage, spread) } else { self.near(coverage, spread) }
-    }
-
-    /// 가까운 곳은 그대로 재고, 먼 곳은 반으로 줄인 그림에서 재어 두 배로 본다.
-    /// 먼 곳에는 넓은 그림자의 끝만 있어 1px 쯤 틀려도 보이지 않는다.
-    fn far(&mut self, coverage: Coverage<'_>, spread: f32) -> Vec<[u8; 2]> {
-        let Coverage { cells, width, height } = coverage;
-        let pad = spread.ceil() as usize;
-        let near_pad = REACH as usize;
-        let near = self.near(coverage, REACH);
-
-        let half_pad = pad.div_ceil(2);
-        let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
-        let mut half = vec![0u16; half_width * half_height];
-        for (y, row) in cells.chunks_exact(width).enumerate() {
-            for (x, cell) in row.iter().enumerate() {
-                half[y / 2 * half_width + x / 2] += u16::from(*cell);
-            }
-        }
-        let half: Vec<u8> = half.iter().map(|sum| sum.div_ceil(4) as u8).collect();
-        let half = Coverage { cells: &half, width: half_width, height: half_height };
-        let far = self.near(half, half_pad as f32);
-
-        let (w, h, near_width) = (width + pad * 2, height + pad * 2, width + near_pad * 2);
-        let shift = half_pad * 2 - pad;
-        let mut texels = Vec::with_capacity(w * h);
-        for y in 0..h {
-            let far = &far[(y + shift) / 2 * (half_width + half_pad * 2)..];
-            let row = y.checked_sub(pad - near_pad).filter(|y| *y < height + near_pad * 2);
-            let near = row.map_or(&[][..], |y| &near[y * near_width..][..near_width]);
-            texels.extend((0..w).map(|x| {
-                let [cover, value] =
-                    x.checked_sub(pad - near_pad).and_then(|x| near.get(x)).copied().unwrap_or([0, 255]);
-                let distance = match value {
-                    255 => (2.0 * decode(far[(x + shift) / 2][1], half_pad as f32)).max(REACH),
-                    value => decode(value, REACH),
-                };
-                [cover, encode(distance, spread)]
-            }));
-        }
-        texels
-    }
-
+    ///
     /// 거리는 가장 가까운 칠해진 칸까지 재고, 반쯤 칠해진 칸은 그만큼 경계를 옮겨 본다. `spread`보다 먼 곳은
     /// 모두 같은 값이라 그 안쪽만 찾는다.
-    fn near(&mut self, coverage: Coverage<'_>, spread: f32) -> Vec<[u8; 2]> {
+    pub fn texels(&mut self, coverage: Coverage<'_>, spread: f32) -> Vec<[u8; 2]> {
         let Coverage { cells, width, height } = coverage;
         let pad = spread.ceil() as usize;
         let (w, h) = (width + pad * 2, height + pad * 2);
@@ -172,7 +127,9 @@ impl Distance {
                     let ink = ink[i + usize::from(key) % (1 << COLUMN_BITS)];
                     *distance = roots[usize::from(key >> COLUMN_BITS)] - shares[usize::from(ink)];
                 }
-                *values = distances.map(|distance| encode(distance, spread));
+                *values = distances.map(|distance| {
+                    (((distance + INSIDE) / (spread + INSIDE)).min(1.0) * 255.0 + 0.5) as i32 as u8
+                });
             }
             for ((out, cover), value) in out.iter_mut().zip(&cover[..]).zip(&values[..]) {
                 *out = [*cover, *value];
@@ -180,15 +137,6 @@ impl Distance {
         }
         texels
     }
-}
-
-/// 거리를 8비트로 담는다. 푸는 식은 셰이더와 [`Sprite::decode`](crate::sprite::Sprite::decode)에도 있다.
-fn encode(distance: f32, spread: f32) -> u8 {
-    (((distance + INSIDE) / (spread + INSIDE)).min(1.0) * 255.0 + 0.5) as i32 as u8
-}
-
-fn decode(value: u8, spread: f32) -> f32 {
-    Sprite::decode(f32::from(value) / 255.0, spread)
 }
 
 fn refill<T: Copy>(line: &mut Vec<T>, len: usize, value: T) {
@@ -274,27 +222,8 @@ mod tests {
             let cells: Vec<u8> =
                 (0..width * height).map(|_| if random() % every == 0 { random() as u8 } else { 0 }).collect();
             let coverage = Coverage { cells: &cells, width, height };
-            for spread in [4.0, 6.5, 12.0, 20.0, REACH] {
+            for spread in [4.0, 6.5, 12.0, 20.0, FARTHEST] {
                 assert!(distance.texels(coverage, spread) == slow(coverage, spread), "{width} {spread}");
-            }
-        }
-    }
-
-    /// 먼 곳은 반으로 줄여 재지만 가까운 곳은 그대로이고, 멀어질수록 줄어들지 않는다.
-    #[test]
-    fn far_distances_are_almost_exact() {
-        let mut cells = vec![0; 37 * 21];
-        for (at, ink) in [(0, 255), (36, 90), (20 * 37 + 3, 255), (10 * 37 + 18, 200)] {
-            cells[at] = ink;
-        }
-        let coverage = Coverage { cells: &cells, width: 37, height: 21 };
-        for spread in [32.0, 45.0, FARTHEST] {
-            let (fast, exact) = (Distance::new().texels(coverage, spread), slow(coverage, spread));
-            assert_eq!(fast.len(), exact.len());
-            for (fast, exact) in fast.iter().zip(&exact) {
-                let [fast_px, exact_px] = [fast, exact].map(|t| decode(t[1], spread));
-                let slack = if exact_px < REACH - 1.0 { 0.4 } else { 3.0 };
-                assert!(fast[0] == exact[0] && (fast_px - exact_px).abs() < slack, "{fast_px} {exact_px}");
             }
         }
     }

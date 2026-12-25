@@ -45,6 +45,7 @@ function layerOf(specifier) {
 // The device entry may only share pure public exports, never demo stores.
 const presentationEntries = new Set([
   '@/entities/logs/presentation', '@/entities/web-settings/layout', '@/features/configure-drive-layout/presentation',
+  '@/widgets/drive-workspace/ReplayHudView', '@/widgets/drive-workspace/cluster-hud',
   '@/entities/terminal/options', '@/widgets/terminal/presentation',
   '@/widgets/drive-workspace/presentation', '@/widgets/drive-workspace/tools', '@/widgets/drive-workspace/insights',
 ]);

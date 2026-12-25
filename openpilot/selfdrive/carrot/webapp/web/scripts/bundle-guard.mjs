@@ -10,9 +10,10 @@ const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // The layout model and controlled view entry points are shared, not their demo adapters.
 const logsView = /^apps\/web\/src\/(?:shared\/ui\/(?:screen-card\/(?:index\.ts|ScreenCard\.tsx)|logs-state\/(?:index\.ts|LogsState\.tsx)|loading\/(?:index\.ts|Loading\.tsx|loading\.css))|entities\/logs\/(?:presentation|format|playback)\.ts|pages\/logs\/(?:(?:logs|replay)\.css|ui\/(?:logs-record-card|logs-tabbar|log-video-player|log-transfer)\.css))$/;
 const terminalView = /^apps\/web\/src\/(?:entities\/terminal\/options\.ts|widgets\/terminal\/(?:presentation\.tsx|terminal\.css)|shared\/ui\/scroll-strip\/(?:index\.ts|ScrollStrip\.tsx|scroll-strip\.css))$/;
-// The device's own drive screen: its drawing module, the same for recordings, and its font.
-const onroad = /^(?:\.\.\/\.\.\/vision\/out\/carrot_(?:vision|replay)\.wasm|\.\.\/\.\.\/\.\.\/ui\/onroad_native\/assets\/fonts\/PretendardVariable\.ttf)$/;
-const driveView = /^apps\/web\/src\/(?:entities\/web-settings\/(?:model|layout|types)\.ts|features\/configure-drive-layout\/(?:(?:presentation|content-labels|drive-divider)\.ts|ui\/(?:Drive(?:Layout(?:Dialog|Preview|Section)|AreaFields)\.tsx|drive-layout\.css))|widgets\/drive-workspace\/(?:(?:tools|presentation|drive-fullscreen|drive-ambient)\.ts|(?:DriveSurface|DriveDock|DriveBlank|insights)\.tsx|drive-(?:workspace|live)\.css)|pages\/drive\/drive-page\.css|features\/select-destination\/destination-picker\.css|widgets\/command-palette\/command-palette\.css|shared\/lib\/(?:drive-copy|stage-controls)\/index\.ts)$/;
+const replayHud = /^apps\/web\/src\/widgets\/drive-workspace\/(?:ReplayHudView\.tsx|replay-hud\.css|legacy\/(?:lane_mode|hud\/(?:index|assets|data_bridge|style|replay|layout|dom|tokens|widgets\/\w+))\.js)$/;
+// Cluster artwork only. The 11 MB cluster font stays in the demo.
+const hudArtwork = /^\.\.\/\.\.\/\.\.\/assets\/(?:images\/(?:speed_bg|traffic_(?:red|green))|icons_mici\/(?:carrot_wheel_(?:org|lane)|settings\/network\/wifi_strength_full))\.png$/;
+const driveView = /^apps\/web\/src\/(?:entities\/web-settings\/(?:model|layout|types)\.ts|features\/configure-drive-layout\/(?:(?:presentation|content-labels|drive-divider)\.ts|ui\/(?:Drive(?:Layout(?:Dialog|Preview|Section)|AreaFields)\.tsx|drive-layout\.css))|widgets\/drive-workspace\/(?:(?:tools|presentation|cluster-hud|drive-fullscreen|drive-ambient)\.ts|(?:DriveSurface|DriveDock|DriveBlank|insights)\.tsx|drive-(?:workspace|live)\.css)|pages\/drive\/drive-page\.css|features\/select-destination\/destination-picker\.css|widgets\/command-palette\/command-palette\.css|shared\/lib\/(?:drive-copy|stage-controls)\/index\.ts)$/;
 const presentation = /^apps\/web\/src\/(?:app\/(?:app\.css|bootstrap\.ts)$|shared\/(?:ui\/(?:shell|detail-header|device-info|disclosure-row|preference-row|setting-detail|setting-row|system-card|training-guide)\/|ui\/notification\/(?:index\.ts|NotificationRow\.tsx|notification-center\.css)$|ui\/update\/(?:index\.ts|GitDetails\.tsx|update\.css)$|ui\/system-row\/(?:index\.ts|SystemRow\.tsx)$|ui\/loading\/(?:index\.ts|Loading\.tsx|loading\.css)$|lib\/stock-copy\/(?:index\.ts|languages\.json)$|(?:brand|theme|lib\/(?:shell-copy|notification-copy|calibration-copy|toast|transition|layer-history|setting-units|setting-controls|vehicle-search))\/index\.ts$))/;
 
 // Examine resolved modules, even if the compiler would discard their exports.
@@ -24,7 +25,7 @@ export function checkModule(mode, path) {
   } else if (mode === 'device' && !guestModules.test(path)) {
     // The setup wizard shares only the visual template, never the mock state or router.
     if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;
-    if (onroad.test(path) || path === '../../../assets/offroad/fcc.html') return;
+    if (replayHud.test(path) || hudArtwork.test(path) || path === '../../../assets/offroad/fcc.html') return;
     if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path) || terminalView.test(path) || logsView.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.
     if (path.startsWith('apps/web/src/shared/lib/backup-image/')) return;

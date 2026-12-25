@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use glow::HasContext;
 use platform::egl::Offscreen;
 use raster::cpu::{self, Canvas};
 use raster::gles::{self, Readback, Video};
@@ -31,11 +30,7 @@ fn fonts() -> Fonts {
 }
 
 fn stage() -> Stage {
-    enlarged_stage(1.0)
-}
-
-fn enlarged_stage(k: f32) -> Stage {
-    Stage::enlarged(Assets::load(&folder("images")).unwrap(), SIZE.0 as f32, k)
+    Stage::new(Assets::load(&folder("images")).unwrap(), SIZE.0 as f32)
 }
 
 fn under() -> Under {
@@ -51,13 +46,7 @@ fn under() -> Under {
 
 /// 그리는 방법을 모두 한 번씩 쓰는 화면.
 fn everything(fonts: &Fonts) -> Scene {
-    enlarged(fonts, 1.0)
-}
-
-/// [`everything`]을 `k`배로 담은 화면.
-fn enlarged(fonts: &Fonts, k: f32) -> Scene {
     let mut scene = Scene::default();
-    scene.enlarge(k);
     scene.begin(SIZE.0 as f32, SIZE.1 as f32, Rgba::hex(0x080707));
     let mut p = Painter::new(&mut scene);
     p.set_camera(CameraView {
@@ -157,10 +146,9 @@ fn frame() -> Frame {
 }
 
 fn on_cpu(scene: &Scene, fonts: &Fonts, video: Option<Nv12<'_>>) -> Canvas {
-    let mut stage = enlarged_stage(scene.enlarged.scale);
+    let mut stage = stage();
     let mut canvas = Canvas::default();
     cpu::Renderer::new(&stage).draw(scene, fonts, &mut stage, video, &mut canvas);
-    assert_eq!(stage.missing(), 0);
     canvas
 }
 
@@ -192,10 +180,6 @@ fn gpu_and_cpu_agree() {
     let camera = scene.camera.as_mut().unwrap();
     (camera.saturation, camera.contrast, camera.offset, camera.brightness) = (1.0, 1.0, 0.0, 1.0);
     compare_both(&scene, &fonts);
-    // 휴대폰처럼 화면 크기가 다른 곳. 판의 크기까지 바뀐다.
-    for k in [0.6, 1.7] {
-        compare_both(&enlarged(&fonts, k), &fonts);
-    }
 }
 
 fn compare_both(scene: &Scene, fonts: &Fonts) {
@@ -205,11 +189,10 @@ fn compare_both(scene: &Scene, fonts: &Fonts) {
     let expected = on_cpu(scene, fonts, Some(video));
     save("cpu.png", &expected);
 
-    // 그리는 쪽은 그대로 두고 판만 새로 만들어도 된다.
-    let mut renderer = gles::Renderer::new(offscreen.gl().clone(), &stage()).unwrap();
-    let mut stage = enlarged_stage(scene.enlarged.scale);
+    let mut stage = stage();
     let gl = offscreen.gl().clone();
-    let readback = Readback::new(gl, expected.width, expected.height).unwrap();
+    let mut renderer = gles::Renderer::new(gl.clone(), &stage).unwrap();
+    let readback = Readback::new(gl, SIZE.0, SIZE.1).unwrap();
     let mut canvas = Canvas::default();
     // 두 번째에는 구워 둔 것을 다시 쓴다. 결과가 달라지면 안 된다.
     for _ in 0..2 {
@@ -218,98 +201,6 @@ fn compare_both(scene: &Scene, fonts: &Fonts) {
         save("gles.png", &canvas);
         assert_close(&expected, &canvas);
     }
-}
-
-/// 네모난 칸 `n * n`개를 하나로 줄인다.
-fn shrunk(canvas: &Canvas, n: usize) -> Canvas {
-    let (width, height) = (canvas.width / n, canvas.height / n);
-    let pixel = |x: usize, y: usize| {
-        let cells = (0..n * n).map(|i| canvas.pixels[(y * n + i / n) * canvas.width + x * n + i % n]);
-        let sum = cells.fold([0u32; 4], |sum, cell| core::array::from_fn(|c| sum[c] + u32::from(cell[c])));
-        sum.map(|sum| ((sum + (n * n / 2) as u32) / (n * n) as u32) as u8)
-    };
-    let pixels = (0..width * height).map(|i| pixel(i % width, i / width)).collect();
-    Canvas { width, height, pixels }
-}
-
-fn mean_gap(a: &Canvas, b: &Canvas) -> f64 {
-    assert_eq!((a.width, a.height), (b.width, b.height));
-    let gaps =
-        a.pixels.iter().zip(&b.pixels).map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap());
-    gaps.map(f64::from).sum::<f64>() / a.pixels.len() as f64
-}
-
-/// 키운 화면은 원래 화면을 늘인 것과 같은 그림이다. 작은 자리 맞춤과 글자 가장자리만 다르다.
-#[test]
-fn an_enlarged_screen_is_the_same_picture() {
-    let fonts = fonts();
-    let frame = frame();
-    let video = Some(Nv12 { width: 128, height: 80, stride: 160, y: &frame.y, uv: &frame.uv });
-    let paint = |k: f32| {
-        let canvas = on_cpu(&enlarged(&fonts, k), &fonts, video);
-        save(&format!("enlarged-{k}.png"), &canvas);
-        canvas
-    };
-    let plain = paint(1.0);
-    // 한 px 이 밀리면 한계의 두 배를 넘는다. 작은 화면에서는 글자를 px 에 맞추는 몫이 더 크다.
-    for (large, small, n, limit) in
-        [(&paint(2.0), &plain, 2, 2.0), (&paint(3.0), &plain, 3, 2.0), (&plain, &paint(0.5), 2, 3.5)]
-    {
-        let gap = mean_gap(&shrunk(large, n), small);
-        assert!(gap < limit, "{}px: {gap}", small.width);
-    }
-}
-
-/// 브라우저가 올린 영상처럼, 색이 다 된 텍스처도 같은 셈으로 깔린다.
-#[test]
-fn a_plain_texture_is_painted_like_the_planes() {
-    let Some(offscreen) = offscreen() else { return };
-    let fonts = fonts();
-    let scene = everything(&fonts);
-    let (width, height, chroma) = (128usize, 80usize, [110u8, 150u8]);
-    let y: Vec<u8> = (0..width * height).map(|i| (i % width + i / width) as u8).collect();
-    let uv = chroma.repeat(width / 2 * height / 2);
-    let [cb, cr] = chroma.map(|c| f32::from(c) - 128.0);
-    let color = |y: &u8| {
-        let y = f32::from(*y);
-        [y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb, 255.0].map(|v| (v + 0.5) as u8)
-    };
-    let rgba: Vec<u8> = y.iter().flat_map(color).collect();
-
-    let gl = offscreen.gl().clone();
-    // SAFETY: 이 스레드에 묶인 컨텍스트이고 rgba 는 폭 x 높이 x 4 바이트이다.
-    let texture = unsafe {
-        let texture = gl.create_texture().unwrap();
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
-        let data = glow::PixelUnpackData::Slice(Some(&rgba));
-        let (w, h) = (width as i32, height as i32);
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA8 as i32,
-            w,
-            h,
-            0,
-            glow::RGBA,
-            glow::UNSIGNED_BYTE,
-            data,
-        );
-        texture
-    };
-    let mut stage = stage();
-    let mut renderer = gles::Renderer::new(gl.clone(), &stage).unwrap();
-    let readback = Readback::new(gl, SIZE.0, SIZE.1).unwrap();
-    let mut draw = |video| {
-        let mut canvas = Canvas::default();
-        renderer.draw(&scene, &fonts, &mut stage, video, readback.target()).unwrap();
-        readback.read(&mut canvas);
-        canvas
-    };
-    let planes = draw(Video::Memory(Nv12 { width, height, stride: width, y: &y, uv: &uv }));
-    assert_close(&planes, &draw(Video::Texture(texture)));
 }
 
 /// 바탕이 비치는 화면에 진하기가 1 을 넘는 색(이미 칠한 곳 위라야 드러난다)과 뒤집힌 클립까지 얹는다.

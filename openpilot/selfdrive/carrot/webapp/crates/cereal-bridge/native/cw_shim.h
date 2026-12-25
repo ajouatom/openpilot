@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define CW_SHIM_ABI_VERSION 6
+#define CW_SHIM_ABI_VERSION 5
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,6 +16,8 @@ typedef struct cw_subscription cw_subscription;
 cw_subscription *cw_open(const char *name, uint64_t event_type);
 // Called once in the dedicated collector before attaching any readers.
 int cw_prepare_collector(void);
+// The caller, and the program it becomes, stop with the process that started it.
+int cw_end_with_parent(void);
 // Opens the vehicle's own queues to cw_attach for the rest of this process.
 // Returns -1 and changes nothing unless this is a device with its usual prefix.
 int cw_select_device_queue(void);

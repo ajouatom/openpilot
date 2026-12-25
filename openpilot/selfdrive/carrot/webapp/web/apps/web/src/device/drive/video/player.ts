@@ -1,99 +1,106 @@
-import { followPicture } from '../../onroad';
 import { openLiveSource, sourceFor, type LiveSource } from '../live-source.ts';
-import type { Format, Scene } from './packet.ts';
-import { rate } from './scenes.ts';
 
-// Replace the decoder only when it shows none of so many pictures for so long. A slow connection
-// delivers too few to play. A decoder that never works is asked less and less often.
-const stuckPictures = 15;
-const stuckMs = 1500;
-const longestMs = 30_000;
+/** The camera's pictures a second. The server puts a picture at its frame ID divided by this. */
+const rate = 20;
+// An ID this much lower is a restarted camera, not a picture that a new connection repeats.
+const rewind = 64;
+const format = 1;
+const key = 2;
+const text = new TextDecoder();
 
-export const canPlay = () => !!sourceFor('video/mp4; codecs="avc1.42E01E"');
+export function supportsRoad() {
+  return !!sourceFor('video/mp4; codecs="avc1.42E01E"');
+}
 
 function same(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
-/** Survives lost connections: the next one continues on the same timeline without a flash. */
-export function createPlayer(video: HTMLVideoElement, callbacks: {
-  /** The browser plays only after a touch. The next one anywhere starts the video. */
+type Callbacks = {
+  /** A picture is on screen. Its frame ID is unknown in browsers that do not tell. */
+  frame(id: number | undefined): void;
+  /** Playing needs another touch of the user. */
   blocked(): void;
-}) {
-  let format: Format | undefined;
+};
+
+/** Survives lost connections: the next one continues on the same timeline without a flash. */
+export function createRoadPlayer(video: HTMLVideoElement, callbacks: Callbacks) {
+  let current: { mime: string; init: Uint8Array<ArrayBuffer> } | undefined;
   let live: LiveSource | undefined;
-  let picture: ReturnType<typeof followPicture> | undefined;
   let last: number | undefined;
   let opened = 0;
   let reopen: ReturnType<typeof setTimeout> | undefined;
-  let shown: number | undefined;
-  // Pictures since the last one on screen, and when the first of them came.
-  let unseen = 0;
-  let since = 0;
-  let patience = stuckMs;
 
   function close() {
     clearTimeout(reopen);
-    document.removeEventListener('pointerup', open);
     live?.stop();
-    picture = live = undefined;
-    last = shown = undefined;
-    unseen = 0;
+    live = undefined;
+    last = undefined;
   }
 
   function open() {
     close();
-    if (!format) return;
+    if (!current) return;
     opened = performance.now();
-    live = openLiveSource(video, format.mime, {
+    live = openLiveSource(video, current.mime, {
       behind: 0.1, limit: 0.5, follow: true,
       failed(reason) {
-        close();
-        if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
-          document.addEventListener('pointerup', open, { once: true });
-          return callbacks.blocked();
-        }
+        live = undefined;
+        if (reason instanceof DOMException && reason.name === 'NotAllowedError') return callbacks.blocked();
         // One damaged picture costs less than a second. Never spin on a broken decoder.
         reopen = setTimeout(open, performance.now() - opened < 2000 ? 1000 : 0);
       },
     });
-    if (!live) return;
-    live.append(format.init);
-    picture = followPicture(video);
+    live?.append(current.init);
+    watch();
+  }
+
+  function watch() {
+    const signal = live?.signal;
+    if (!signal) return;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      const presented: VideoFrameRequestCallback = (_, { mediaTime }) => {
+        if (signal.aborted) return;
+        request = video.requestVideoFrameCallback(presented);
+        callbacks.frame(Math.round(mediaTime * rate));
+      };
+      let request = video.requestVideoFrameCallback(presented);
+      signal.addEventListener('abort', () => video.cancelVideoFrameCallback(request));
+      return;
+    }
+    // Older browsers play without naming the picture. Never guess it for the overlay.
+    let before = 0;
+    video.addEventListener('timeupdate', () => {
+      if (video.readyState >= 2 && video.currentTime > before) callbacks.frame(undefined);
+      before = video.currentTime;
+    }, { signal });
   }
 
   return {
-    format(next: Format) {
-      if (format && live && format.mime === next.mime && same(format.init, next.init)) return;
-      format = { mime: next.mime, init: next.init.slice() };
-      open();
-    },
-    append({ frame, key, picture }: Scene) {
-      if (!live || !picture || (last === undefined && !key)) return;
-      last = frame;
-      if (!unseen++) since = performance.now();
-      live.append(picture);
-    },
-    /** The number of the picture on screen. */
-    frame(now: number) {
-      const seconds = picture?.seconds();
-      // The browser names a picture by its own time, or tells how far the video is. Both lie within the picture.
-      const frame = seconds === undefined ? undefined : Math.floor(seconds * rate + 0.1);
-      if (frame !== undefined && frame !== shown) {
-        shown = frame;
-        unseen = 0;
-        patience = stuckMs;
-      } else if (unseen >= stuckPictures && now - since > patience) {
-        patience = Math.min(patience * 2, longestMs);
+    receive(buffer: ArrayBuffer) {
+      const bytes = new Uint8Array(buffer);
+      if (bytes[0] === format) {
+        const start = 2 + bytes[1];
+        const next = { mime: text.decode(bytes.subarray(2, start)), init: bytes.slice(start) };
+        if (current && current.mime === next.mime && same(current.init, next.init) && live) return;
+        current = next;
+        return open();
+      }
+      if (bytes.length < 6 || !live) return;
+      const id = new DataView(buffer).getUint32(1);
+      if (last !== undefined && id <= last) {
+        if (last - id <= rewind) return;
         open();
       }
-      return shown;
+      if (last === undefined && bytes[0] !== key) return;
+      last = id;
+      live?.append(bytes.subarray(5));
     },
+    /** The decoder is stuck although pictures arrive. */
     restart: open,
     stop() {
       close();
-      format = undefined;
-      patience = stuckMs;
+      current = undefined;
     },
   };
 }

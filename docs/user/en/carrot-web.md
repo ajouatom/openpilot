@@ -41,14 +41,13 @@ The Drive page displays live video and driving state. Use `Layout` on the Drive 
 
 ### Live video and HUD
 
-With `CarrotVisionEnabled` on, the web shows the device's modern onroad screen over live road video. It can run alongside an external HUD, but this may increase device load; if video stutters, stop the web video and compare.
+With `CarrotVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
 
-- Select `Start Vision` to connect and `Stop Vision` to disconnect. Once started, it reconnects by itself after an interruption.
-- The screen keeps the C3 layout and adapts to its size. Small screens get larger text. When there is no room, the graph, tire pressure, connection states, device status, compute badge, and clock are hidden. Speed, set speed, following gap, gear, speed limit, alerts, turn guidance, lead vehicle, blind spot, and traffic light always stay.
-- The `Display mode` button switches between `Default`, `Fit to screen`, and `Fill screen`. `Default` and the slightly smaller `Fit to screen` keep the 2:1 shape. `Fill screen` uses the whole area and lays the driving information out inside it, so none of it is cut off.
-- Turn off `Show HUD` in `Layout` to see only the road video.
-- If there is no camera picture while driving, the driving information keeps moving on an empty background.
-- With the ignition off, the page says so and connects automatically once the ignition is on.
+- Select `Start Vision` to begin connecting to the camera stream.
+- The HUD may show vehicle speed, set speed, speed limit, following gap, lead vehicle, and driving alerts.
+- Show or hide the HUD in `Layout`.
+- If another device is watching, the page says so. Select `Watch here` only when you intend to move the stream to the current browser. The other connection ends.
+- A parked device or unavailable camera/driving data produces a waiting state instead of live video.
 
 The web video and HUD are reference displays. Always prioritize the vehicle's actual warnings and the road ahead.
 
@@ -82,7 +81,7 @@ A screen recording helps explain what was visible, but it does not replace the r
 
 ### Replaying a recorded drive
 
-From `Logs > Dashcam`, select a segment, or open its menu and select `Analysis`, to display the onroad screen drawn over the saved road video. Turn off `HUD` to see only the video. Previous/next segment navigation, playback speed, HUD, events, graphs, sensor views, and raw-log analysis depend on the data stored in that segment and browser support.
+From `Logs > Dashcam`, select a segment, or open its menu and select `Analysis`, to display the saved road video with recorded driving data. Previous/next segment navigation, playback speed, HUD, events, graphs, sensor views, and raw-log analysis depend on the data stored in that segment and browser support.
 
 ## Settings page
 
@@ -242,7 +241,7 @@ Terminal commands run immediately on the device and can have a much wider impact
 5. Refresh the page. If needed, reboot the device and wait for its services to start.
 6. Include device type, vehicle, branch, commit, occurrence time, and exact error text in a support request.
 
-If only video is missing, check that `CarrotVisionEnabled` is on, the ignition is on, and the browser is up to date. Video needs no extra port or internet access.
+If only video is missing, check whether another browser owns the stream, whether the device is ready to provide camera/driving data, and whether the browser supports the required video codec and WebRTC.
 
 ## Related guides
 

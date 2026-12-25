@@ -9,7 +9,6 @@ pub mod follow_line;
 pub mod lane_line;
 pub mod lead_box;
 mod lead_place;
-mod lead_tight;
 pub mod path;
 pub mod phase_label;
 pub mod radar_target;
@@ -26,7 +25,7 @@ use scene::{Lens, Point, Rect, Rgba, RoadProjection, View};
 use crate::layout::Layout;
 use crate::state::DriveState;
 use crate::tokens::{layout, path as path_tokens};
-use crate::{Room, Shown, Taken, Ui, point_at};
+use crate::{Shown, Taken, Ui, point_at};
 pub(crate) use band::joined;
 use lead_box::{LeadPlace, LeadText};
 pub use surface::PathSurface;
@@ -82,12 +81,9 @@ impl RoadScene<'_> {
 
 /// 도로 그림을 놓는 자리.
 pub fn view(ui: &Ui<'_>) -> Rect {
+    use layout::c3::{VIEW_HEIGHT, VIEW_WIDTH, VIEW_X, VIEW_Y, WIDTH};
     match ui.device {
-        Device::C3 => {
-            // 짧은 변에 맞춰야 [`zoom`]만큼 키웠을 때 네 변이 모두 찬다.
-            let inset = layout::c3::VIEW_Y * ui.width().min(ui.height()) / layout::c3::HEIGHT;
-            Rect::new(inset, inset, ui.width() - inset * 2.0, ui.height() - inset * 2.0)
-        }
+        Device::C3 => Rect::new(VIEW_X, VIEW_Y, ui.width() - (WIDTH - VIEW_WIDTH), VIEW_HEIGHT),
         Device::C4 => Rect::new(0.0, 0.0, ui.width(), ui.height()),
     }
 }
@@ -124,14 +120,6 @@ impl Eye {
     }
 }
 
-/// 영상이 화면을 채우도록 더 키우는 배율. 기기에서는 1 이다.
-fn cover(ui: &Ui<'_>, view: Rect) -> f64 {
-    if !ui.is_c3() || ui.room == Room::of(ui.device) {
-        return 1.0;
-    }
-    f64::from((view.w / layout::c3::VIEW_WIDTH).max(view.h / layout::c3::VIEW_HEIGHT))
-}
-
 /// 카메라가 달린 자세와 화면 크기로 정한 도로 좌표 변환. `eye`는 지금 깔린 영상의 카메라다.
 pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
     let (now, device) = (ui.now, ui.device);
@@ -154,13 +142,12 @@ pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
         (Device::C4, true) => 1.05,
         (Device::C4, false) => (0.8 + (speed - 10.0) / 100.0).clamp(0.8, 1.0),
     };
-    let content = view(ui);
     let calibration = now.road.calibration;
     RoadProjection::new(View {
         lens,
-        zoom: zoom * cover(ui, content),
+        zoom,
         shift_y: if device == Device::C4 { 20.0 } else { 0.0 },
-        content,
+        content: view(ui),
         rpy: calibration.rpy.unwrap_or_default(),
         wide_from_device: calibration.wide_from_device.filter(|_| wide),
     })

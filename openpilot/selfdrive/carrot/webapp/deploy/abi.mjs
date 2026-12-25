@@ -49,10 +49,8 @@ export function matchAbi(needed, target) {
   }
 }
 
-export const programs = ['carrot-web', 'carrot-collector', 'carrot-vision'];
-
 export function nativeAbi(dir, arch) {
-  const needs = Object.fromEntries(programs
+  const programs = Object.fromEntries(['carrot-web', 'carrot-collector']
     .map(file => [file, requirements(join(dir, file), arch)]));
   const targets = {};
   if (arch === 'aarch64') {
@@ -61,9 +59,9 @@ export function nativeAbi(dir, arch) {
       const target = lock[name];
       assert.equal(target.system_sha256, systemImage(name).hash_raw, 'recheck AGNOS ' + name);
       assert.equal(target.interpreter, loader[arch]);
-      for (const needed of Object.values(needs)) matchAbi(needed, target);
+      for (const needed of Object.values(programs)) matchAbi(needed, target);
       targets[target.version] = target.system_sha256;
     }
   }
-  return { interpreter: loader[arch], programs: needs, targets };
+  return { interpreter: loader[arch], programs, targets };
 }

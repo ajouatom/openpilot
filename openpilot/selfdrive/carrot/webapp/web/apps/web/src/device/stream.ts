@@ -1,13 +1,7 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
-import { connectStream, supportsFeature, type Capabilities, type StateSample, type StreamState, type StreamTopic } from '@carrot/protocol';
+import { connectStream, supportsFeature, type Capabilities, type StreamState, type StreamTopic } from '@carrot/protocol';
 
 export type DeviceStream = () => StreamState | null | undefined;
-
-/** Nothing for a reading that is missing, invalid or older than its source allows. */
-export function fresh(sample?: StateSample) {
-  return sample?.valid && !sample.stale && sample.age_ms < sample.ttl_ms ? sample.payload : undefined;
-}
-
 type Subscription = { build: string; topics: StreamTopic[] };
 
 /** One owner for the tab. Only a new build or a change of topics needs a new socket. */
@@ -19,8 +13,12 @@ export function createDeviceStream(features: () => Capabilities | undefined, sys
     const topics: StreamTopic[] = [];
     if (supportsFeature(caps, 'list_jobs')) topics.push('jobs');
     if (supportsFeature(caps, 'system_status') && system()) topics.push('deviceState');
-    // For the charts beside the video. The video brings its own readings.
-    if (driving()) topics.push('carState', 'radarState');
+    if (driving()) {
+      topics.push('carState', 'controlsState');
+      if (supportsFeature(caps, 'road_video') || supportsFeature(caps, 'create_drive_stream')) topics.push('roadCameraState', 'liveCalibration',
+        // Road overlay and cluster readings drawn over the front video.
+        'modelV2', 'radarState', 'carControl', 'longitudinalPlan', 'selfdriveState', 'carrotMan', 'deviceState');
+    }
     // The lean of the device, what it learned while driving, and what decides its limits.
     if (mounting()) topics.push('accelerometer', 'liveCalibration', 'carState', 'roadCameraState', 'deviceState');
     // Recorder state belongs to the shell. Audio is opt-in, including outside Drive.

@@ -1,6 +1,6 @@
 //! Host-supplied local socket. Independent of HTTP, browser count and msgq ABI.
 use super::Telemetry;
-use carrot_protocol::stream::{Lead, Reading, StateTopic};
+use carrot_protocol::stream::{Reading, StateTopic};
 use cereal_bridge::{Capture, MAX_CAPTURE_BYTES, Value};
 use rustix::time::{ClockId, clock_gettime};
 use tokio::net::UnixDatagram;
@@ -12,8 +12,9 @@ impl Telemetry {
         socket: UnixDatagram,
     ) -> (Self, impl Future<Output = std::io::Result<()>>) {
         use StateTopic::{
-            Accelerometer, CarState, CarrotMan, DeviceState, LiveCalibration, RadarState,
-            RoadCameraState, SelfdriveState, UiDebug,
+            Accelerometer, CarControl, CarState, CarrotMan, ControlsState, DeviceState,
+            LiveCalibration, LongitudinalPlan, ModelV2, RadarState, RoadCameraState,
+            SelfdriveState, UiDebug,
         };
         let stream = Self {
             boot_ns: Some(|| {
@@ -22,13 +23,17 @@ impl Telemetry {
             }),
             ..Self::new(&[
                 CarState,
+                ControlsState,
                 DeviceState,
                 RoadCameraState,
                 LiveCalibration,
                 UiDebug,
                 SelfdriveState,
                 CarrotMan,
+                ModelV2,
                 RadarState,
+                CarControl,
+                LongitudinalPlan,
                 Accelerometer,
             ])
         };
@@ -64,26 +69,68 @@ impl Telemetry {
                 a_ego,
                 steering_angle_deg,
                 gear_shifter,
+                cruise_speed_mps,
+                cluster,
                 ..
             } => Reading::Car {
                 v_ego: Some(v_ego),
                 a_ego,
                 steering_angle_deg,
                 gear_shifter,
+                cruise_speed_mps,
+                cluster,
             },
+            Value::Controls {
+                curvature,
+                lateral_output,
+                active_lane_line,
+            } => Reading::Controls {
+                curvature: Some(curvature),
+                lateral_output,
+                active_lane_line,
+            },
+            Value::CarControl {
+                lat_active,
+                long_active,
+            } => Reading::CarControl {
+                lat_active,
+                long_active,
+            },
+            Value::Plan {
+                driving_mode,
+                traffic_light,
+                cruise_target_kph,
+            } => Reading::Plan {
+                driving_mode,
+                traffic_light,
+                cruise_target_kph,
+            },
+            Value::Scene(reading @ (Reading::Model { .. } | Reading::Radar { .. })) => reading,
+            Value::Scene(_) => return false,
             Value::UiDebug { recording } => Reading::UiDebug { recording },
             Value::SelfdriveState {
                 alert,
                 enabled,
                 prompt_sequence,
+                gap,
             } => Reading::SelfdriveState {
                 alert,
                 enabled,
                 prompt_sequence,
+                gap,
             },
-            Value::CarrotMan { countdown } => Reading::CarrotMan { countdown },
-            Value::Radar { lead_distance } => Reading::Radar {
-                lead_one: lead_distance.map(|d_rel| Lead { d_rel }),
+            Value::CarrotMan {
+                countdown,
+                speed_limit_kph,
+                desired_speed_kph,
+                desired_source,
+                traffic_light,
+            } => Reading::CarrotMan {
+                countdown,
+                speed_limit_kph,
+                desired_speed_kph,
+                desired_source,
+                traffic_light,
             },
             Value::RoadCamera {
                 frame_id,

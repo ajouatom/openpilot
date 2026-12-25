@@ -13,14 +13,13 @@ ALLOWED = {
   'scene': set(),
   'platform': {'model'},
   'components': {'model', 'scene'},
-  'raster': {'scene', 'webgl'},
+  'raster': {'scene'},
   'ingest': {'model'},
   'recorder': set(),
-  'webgl': set(),
   'replay': {'components', 'model', 'platform', 'raster', 'scene'},
   'app': {'components', 'ingest', 'model', 'platform', 'raster', 'recorder', 'scene'},
 }
-UNSAFE = {'platform', 'ingest', 'raster', 'recorder', 'app', 'webgl'}
+UNSAFE = {'platform', 'ingest', 'raster', 'recorder', 'app'}
 # 그리는 코드가 메시지나 파일을 직접 읽지 않게 한다.
 PURE = {'model', 'scene', 'components'}
 # 폴백 글꼴은 커서 그 글자가 처음 나올 때만 읽는다.
