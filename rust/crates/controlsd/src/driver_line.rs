@@ -13,19 +13,19 @@
 //! the other side for up to 8 s, and then lets the car go back. The driver taking it back, a
 //! car beside on the side of the line, a turn signal, a lane change or a bend ends it at
 //! once. On a yellow or a blue line, or one whose colour is not known, it lasts only as long as
-//! the push: with the hands off the car must come back from oncoming traffic and from a bus
-//! lane. A line keeps its colour from wherever it was seen, also below 30 km/h and in a bend,
-//! but not when the lines are lost for a second: over a junction a white one can become the
-//! centre line.
+//! the push, also when that has taken the car over the line: with the hands off the car must
+//! come back from oncoming traffic and from a bus lane. A line keeps its colour from wherever it
+//! was seen, also below 30 km/h and in a bend, but not when the lines are lost for a second: over
+//! a junction a white one can become the centre line.
 //!
 //! A line that the car has just come over is another matter. The driver then pushes toward it
 //! to straighten the car in the new lane, so for 4 s a push onto it counts for nothing.
 //!
 //! Replayed in a closed loop from original video, with the hands off from half a second after
-//! it began to hold: on white lines (10 rides) the car was 0.23 m from the driver's place after
-//! 3 s, without this 0.70 m; on yellow ones (3) it went back as without this. In 100 h of logs
-//! it held 140 times outside lane changes, 10 minutes in all, 11 of them on the line just come
-//! over; without the 4 s 179 times, 42 of them so.
+//! it began to hold: on white lines (11 rides) the car was 0.29 m from the driver's place after
+//! 3 s, without this 0.69 m; on yellow ones (3) it went back as without this. In 100 h of logs
+//! it held 152 times outside lane changes, 10 minutes in all, 11 of them on the line just come
+//! over; without the 4 s 193 times, 44 of them so.
 //!
 //! Model y and curvature are positive to the right, torque to the left.
 
@@ -51,8 +51,9 @@ const OVER_S: f64 = 4.;
 /// Nearer than this the car's camera already gives the colour of the next line.
 const CLEAR: f64 = 1.05;
 /// A line is yellow, or the blue one of a bus lane, for this long after it was last seen so, not
-/// counted on the line.
-const YELLOW_S: f64 = 1.;
+/// counted on the line. Longer on the left, where the centre line is: in the dark, in rain and in
+/// tunnels the camera calls it white for seconds.
+const YELLOW_S: [f64; 2] = [5., 1.];
 /// Never held nearer to the line than this, the tyre a hand's breadth or two over it.
 const REST: f64 = 0.55;
 const KEEP_S: f64 = 3.;
@@ -90,6 +91,9 @@ struct Hold {
     side: usize,
     /// Of the car from the middle of the lane, m to the right.
     place: f64,
+    /// Its line has counted as yellow since this began. Once the push has taken the car over it,
+    /// the model gives the next lane, and the line on this side is another one.
+    yellow: bool,
     /// Seconds since the last push, of going back, and without sure lines.
     quiet: f64,
     back: f64,
@@ -163,7 +167,7 @@ impl DriverLine {
             let left = &mut self.yellow[side];
             *left = match s.colour[side].div_euclid(10) {
                 1 => (*left - DT).max(0.),
-                2 | 3 => YELLOW_S,
+                2 | 3 => YELLOW_S[side],
                 // Not known, and as good as yellow until it is.
                 _ => left.max(DT),
             };
@@ -188,6 +192,7 @@ impl DriverLine {
                     self.hold = Some(Hold {
                         side,
                         place: 0.,
+                        yellow: false,
                         quiet: 0.,
                         back: 0.,
                         lost: 0.,
@@ -197,6 +202,7 @@ impl DriverLine {
             return;
         };
         self.pushed = [0.; 2];
+        hold.yellow |= self.yellow[hold.side] > 0.;
         let pushing = push[hold.side] > PUSH;
         hold.quiet = if pushing { 0. } else { hold.quiet + DT };
         let mut back = push[hold.side] < -PUSH;
@@ -225,7 +231,7 @@ impl DriverLine {
             || hold.back >= BACK_S - 1e-9
             || hold.lost > LOST_S
             || s.beside[hold.side]
-            || (!pushing && self.yellow[hold.side] > 0.)
+            || (!pushing && hold.yellow)
         {
             self.hold = None;
         }
@@ -362,6 +368,15 @@ mod tests {
             (0..steps).map(|_| self.step()).last().unwrap_or(0.)
         }
 
+        /// Pushed over the line into the next lane, which the model gives in so many seconds.
+        fn over(&mut self, seconds: f64) {
+            let steps = (seconds * 100.).round() as i32;
+            for step in 0..=steps {
+                self.hands = Some(1.6 - 2.8 * f64::from(step) / f64::from(steps));
+                self.step();
+            }
+        }
+
         /// From the middle pushed onto the line, 0.8 m off it, for a second.
         fn riding(mirror: bool) -> Self {
             let mut road = Self::new(mirror);
@@ -466,6 +481,52 @@ mod tests {
             road.colour = [10, 20];
             road.run(1.);
             assert!(road.hold.hold.is_some());
+        }
+    }
+
+    #[test]
+    fn over_a_yellow_line_too_it_lasts_only_as_long_as_the_push() {
+        for (mirror, seconds) in [(false, 0.01), (true, 0.01), (false, 1.), (true, 1.)] {
+            for white_before in [false, true] {
+                let mut road = Road::new(mirror);
+                road.colour = [10, if white_before { 10 } else { 21 }];
+                road.run(1.);
+                (road.hands, road.torque) = (Some(0.9), 320.);
+                road.run(1.);
+                if white_before {
+                    // Over a white line first, and on to the centre line.
+                    road.colour = [10, 21];
+                    road.over(seconds);
+                    road.hands = Some(0.9);
+                    road.run(1.);
+                }
+                // White behind the centre line, for longer than that one is remembered.
+                road.colour = [21, 11];
+                road.over(seconds);
+                road.run(6.);
+                assert!(road.hold.hold.is_some());
+                road.torque = 0.;
+                road.run(0.01);
+                assert!(road.hold.hold.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_on_the_left_stays_yellow_while_the_camera_calls_it_white_for_a_while() {
+        for (mirror, seconds) in [(false, 3.), (true, 3.), (true, 6.)] {
+            let mut road = Road::new(mirror);
+            road.colour = [10, 21];
+            road.run(1.);
+            road.colour = [10, 11];
+            road.run(seconds);
+            (road.hands, road.torque) = (Some(0.9), 320.);
+            road.run(1.);
+            assert!(road.hold.hold.is_some());
+            road.torque = 0.;
+            road.run(0.01);
+            // Mirrored, the line is on the left.
+            assert_eq!(road.hold.hold.is_none(), mirror && seconds < 5.);
         }
     }
 
