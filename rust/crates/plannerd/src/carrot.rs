@@ -104,6 +104,10 @@ pub struct CarrotPlanner {
     /// Set while the count above comes from a first pedal in a signal stop: the frames
     /// for which the stop has gone on since its release.
     red_after_gas: Option<u32>,
+    /// The pedal in the last cycle.
+    gas_pressed: bool,
+    /// The cruise is on (`selfdriveState.enabled`).
+    pub engaged: bool,
     pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -188,6 +192,8 @@ impl CarrotPlanner {
             stopping_count: 0,
             traffic_starting_count: 0,
             red_after_gas: None,
+            gas_pressed: false,
+            engaged: false,
             user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
@@ -678,6 +684,7 @@ mod stop_release_tests {
                 red: true,
                 stamp: 0,
             };
+            approach.planner.engaged = true;
             assert_eq!(approach.stop_begins(20), Some(1));
             approach
         }
@@ -744,12 +751,47 @@ mod stop_release_tests {
         a.plan = [15., 0.];
         a.pedal(7);
         assert_eq!(a.stop_begins(300), rest);
+        // The right signal: the driver turns there.
+        let mut a = Approach::new();
+        a.car.right_blinker = true;
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), rest);
         // The second pedal of the same approach means it.
         let mut a = Approach::new();
         a.pedal(7);
         assert_eq!(a.stop_begins(300), Some(10));
         a.pedal(7);
         assert_eq!(a.stop_begins(300), rest);
+        // Also when it comes before the stop is taken up again.
+        for pause in [1, 9] {
+            let mut a = Approach::new();
+            a.pedal(7);
+            assert_eq!(a.stop_begins(pause), None);
+            a.pedal(7);
+            assert_eq!(a.stop_begins(300), Some(187 - pause));
+        }
+        // The cruise goes off: what the pedal said is gone. By hand it says nothing, also
+        // with the right signal on, and the stop begins with the cruise.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(5), None);
+        a.pedal(7);
+        assert_eq!(a.stop_begins(20), None);
+        a.planner.engaged = false;
+        a.car.right_blinker = true;
+        a.pedal(7);
+        a.planner.engaged = true;
+        assert_eq!(a.stop_begins(300), Some(1));
+        // Standing at a light ends it, although the count does not run there.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        a.car.v_ego = 0.;
+        assert_eq!(a.stop_begins(40), None);
+        a.car.v_ego = 11.;
+        assert!(a.stop_begins(20).is_some());
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
         // After 10 s on the road the next light begins anew.
         let mut a = Approach::new();
         a.pedal(7);

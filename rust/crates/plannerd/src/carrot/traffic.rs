@@ -175,7 +175,8 @@ impl CarrotPlanner {
 
     /// After the pedal the car still has to stop, and can: the camera and the model see
     /// the red, or the model plans to stand with no car ahead. The latter is a left turn
-    /// lane, where the camera names the green beside it.
+    /// lane, where the camera names the green beside it. With the right signal on the
+    /// driver turns there, and one pedal is enough to say so.
     fn stop_goes_on(&self, input: &Input<'_>) -> bool {
         let end = &input.model.position;
         let (Some(x), Some(y)) = (end.x.last(), end.y.last()) else {
@@ -186,7 +187,7 @@ impl CarrotPlanner {
             && !input.traffic_lead()
             && y.abs() < 5.
             && self.velocity_filter.mean().is_ok_and(|v| v < 3.);
-        !input.car.gas_pressed
+        !(input.car.gas_pressed || input.car.right_blinker)
             && (red || stands)
             && input.car.v_ego.powi(2) <= 2. * RESTOP_DECEL * maximum(*x, 1.)
     }
@@ -207,12 +208,23 @@ impl CarrotPlanner {
         if car.gas_pressed || car.brake_pressed {
             self.user_stop_distance = -1.;
         }
-        if let Some(frames) = self.red_after_gas.filter(|n| *n < RESTOP_FRAMES) {
-            self.red_after_gas = Some(if self.stop_goes_on(input) {
-                frames + u32::from(self.model_updated)
-            } else {
-                0
-            });
+        let held = std::mem::replace(&mut self.gas_pressed, car.gas_pressed);
+        let pressed = car.gas_pressed && !held;
+        if !self.engaged {
+            // By hand the pedal only drives the car: it says nothing about the light.
+            self.traffic_starting_count = 0;
+        }
+        match self.red_after_gas {
+            // The second press means it, however soon it comes.
+            Some(_) if pressed => self.red_after_gas = None,
+            Some(frames) if frames < RESTOP_FRAMES => {
+                self.red_after_gas = Some(if self.stop_goes_on(input) {
+                    frames + u32::from(self.model_updated)
+                } else {
+                    0
+                });
+            }
+            _ => {}
         }
         if self.soft_hold_active > 0 {
             self.signal_stop_owned = false;
@@ -225,6 +237,8 @@ impl CarrotPlanner {
         } else {
             match self.x_state {
                 XState::E2eStopped => {
+                    // What the pedal said was about this light, not the next one.
+                    self.traffic_starting_count = 0;
                     let driver_start = self.start_decision.as_ref().is_some_and(|d| d.driver_start);
                     // A tap can retire the previous camera hold, but the
                     // model still owns any independent stop it sees now.
