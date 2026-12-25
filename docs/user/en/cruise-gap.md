@@ -366,7 +366,8 @@ Lets the car roll downhill instead of braking all the way to hold the set speed.
 - On the level or uphill it adds no speed. The car returns to the set speed by rolling (or at 0.15m/s²) instead of braking hard. Braking for cars ahead, stops, and curves is never reduced.
 - After you lower the set speed, the car brakes as before until it gets there.
 - It also rolls behind a car ahead that is far enough: the set gap must still be there after 12 more seconds at the higher speed. Cut-in candidates, stopping, sharp curves, ATC, lane changes, and Experimental Mode allow no extra speed.
-- Camera, section, speed-bump, curve and other caps allow it only up to 1km/h under the cap. Ahead of a cap that is coming down, the car is back at the set speed 4 seconds before the cap is. A set speed within the posted limit stays within the posted limit.
+- Camera, section, speed-bump, curve and other caps allow it only up to 1km/h under the cap. Ahead of a cap that is coming down, the car aims to be back at the set speed 4 seconds before the cap is. It slows by no more than 0.25m/s² for that, so it can be a little late for a cap that shows up close ahead.
+- A set speed within the posted limit stays within the posted limit. A set speed already over the posted limit still gets the whole margin.
 - Applies only to ordinary cruise with openpilot longitudinal control and a set speed above 10km/h, once the conditions have held for one second. A car ahead that shows for less than a second does not start the wait again.
 - Does not apply while `CruiseEcoControl` raises the target or the existing CarrotCruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
 

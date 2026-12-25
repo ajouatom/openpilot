@@ -41,8 +41,9 @@ start that second again.
 
 The ceiling is the set speed plus the setting. A camera, section, bump, curve or
 school-zone cap lowers it to 1 km/h under the cap. Ahead of a cap that comes down
-the car is back at the set speed 4 s before the cap is. A set speed within the posted
-limit stays within it.
+the car aims to be back at the set speed 4 s before the cap is, at 0.25 m/s2 at most.
+A set speed within the posted limit stays within it. One that is already over it still
+gets the whole setting, so the car then goes further over the posted limit.
 
 When it may not gain any more, the cruise speed for the MPC goes back from the
 present speed to the set speed as the car rolls, or at 0.15 m/s2 downhill, 0.25 for a
@@ -54,22 +55,50 @@ The approach was informed by the historical
 The implementation here is separate: GM ZERO_GAS cannot be treated as equivalent
 to a Hyundai SCC zero-acceleration request.
 
-## Validation of the free roll (2026-12-25)
+## Validation of the free roll (2026-12-26)
 
 A closed loop of the production planner (long MPC) and `longcontrol` with a car
-model fitted to the logs replays 132 recorded drives (34.3 h of cruise). With the
-code as it was it gives the recorded plan back within 0.003 m/s2 (median; 90 %
-within 0.04) on the drives since 12-10. With 10 % the car gets more than 1 km/h faster
-than with that code 2.6 times an hour (median 2.7 km/h, 14 s). Of 135 downhill
-stretches that it held at the set speed with regeneration, 59 now get at least half
-of the possible roll. Eight releases (0.23 an hour) ended worse than before: a
-harder command later (seven, by 0.2 to 0.4 m/s2) or 6 to 14 m closer to a car that
-came in later (four). None was further over a navigation cap or newly over the posted
-limit. With the road pitch 0.01 rad too far downhill it is 0.41 an hour.
+model fitted to the logs replays the recorded drives. The slope, the navigation and
+the bends are read where the simulated car is; cars ahead keep their recorded place
+and time. With the code as it was it gives the recorded plan back within 0.003 m/s2
+(median; 90 % within 0.034) on the drives since 12-10.
 
-A first version raised the command in `longcontrol` instead. On stretches that the
-driver drove by hand it gave brake pulses of up to -1.4 m/s2 whenever a far lead
-flickered, 3.7 harmful releases an hour against 1.4 now. Not driven yet.
+The table counts places on the road, at 10 % and against the code as it was. A
+downhill place is one where that code holds the set speed with regeneration, nothing
+or only a distant car is ahead, and rolling would add 1 km/h or more. Worse means,
+within 30 s of the roll: a command 0.2 m/s2 harder and under -0.3, 0.1 s further
+inside the set gap, a TTC under 6 s and 0.5 s shorter, or 1 km/h further over a
+navigation cap.
+
+| drives | hours | rolls at least half of what is possible | worse |
+|---|---|---|---|
+| recorded cruise | 37.6 | 36 of 157 | 10 (0.27 an hour) |
+| by hand, no brake pedal for 50 s, SET pressed at the start | 3.6 | 26 of 54 | 3 (0.84 an hour) |
+| the same, cruise on before the start | 3.6 | 29 of 58 | 6 (1.7 an hour) |
+| all other driving by hand, looked at once with the finished code | 4.0 | 12 of 75 | 4 (1.0 an hour) |
+
+On 60 of the 157 places the car does not roll because the set speed is within the
+posted limit, on 33 because of a bend or a cap that comes down, on 3 because of a car
+ahead; on 25 it rolls less than half. It gets more than 1 km/h faster than before 1.6
+times an hour (median 3.0 km/h, 17 s).
+
+The ten brake up to 0.46 m/s2 harder (-1.04 became -1.50) or come 6 to 18 m closer to
+a car that showed up later. By hand the hardest is -1.24 to -1.73, and -1.65 to -2.56
+(18 m closer) with cruise on before. Most of the last one is the replay: the recorded
+car was 80 m further back, so its lead shows late. Seen at the recorded distance it is
+-0.79 to -1.08. The counts hardly change with that rule (10, 2, 5 and 4).
+
+One roll was 3.3 km/h over a camera cap while the cap came down. At the end of the 272
+caps passed within 45 s of a roll the car was never more than 1 km/h further over the
+cap than before. 45 places (1.2 an hour) were further over the posted limit by more
+than 1 km/h (median 2.7, at most 11.7), all with the set speed over it already. If
+rolling had to stay within the posted limit, 7 of the 157 places would be left. A road
+pitch 0.01 rad too far downhill makes 0.50 worse an hour.
+
+A first version raised the command in `longcontrol` instead. When its permission ended,
+for a far lead that flickered or a cap, the braking of the planner came through at
+once: over 0.5 m/s2 harder than before in 4 places of the recorded cruise, 4 by hand
+and 3 of the last set, against none, none and 1 now. Not driven yet.
 
 ## Validation and scope
 

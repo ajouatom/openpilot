@@ -5,8 +5,8 @@
 //! raised here: cars ahead, stops and curves keep their full braking.
 use openpilot_control_policy::math::{maximum, minimum};
 
-/// Ahead of a cap that comes down (a camera, a curve, a bump) the car is back at
-/// the set speed this long before the cap is (s), at this deceleration (m/s2).
+/// Ahead of a cap that comes down (a camera, a curve, a bump) the car aims to be back
+/// at the set speed this long before the cap is (s), at this deceleration (m/s2).
 const CAP_BACK: [f64; 2] = [4., 0.2];
 /// The most acceleration that rolling asks for, m/s2.
 pub const ROLL_MAX: f64 = 0.4;
@@ -14,6 +14,7 @@ pub const ROLL_MAX: f64 = 0.4;
 /// The acceleration (m/s2) with neither motor nor brake torque: the slope and the
 /// road drag. The drag is from the motor torque of an IONIQ 5 PE on the OBD port
 /// against aEgo and the road pitch (3,811 samples, 0.08 m/s2 rms).
+// shortcut: that drag for every car, measure another one's before it uses the setting.
 pub fn free_roll(speed: f64, pitch: f64) -> f64 {
     -9.81 * pitch.sin() - (0.147 + 0.000205 * speed * speed)
 }
