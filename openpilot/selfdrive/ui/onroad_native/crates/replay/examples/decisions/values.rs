@@ -10,7 +10,7 @@ use model::{
 use scene::{Item, Rgba, ShapeStyle};
 use serde_json::{Map, Value, json};
 
-use crate::sight::{Line, Sight};
+use crate::sight::{Line, Sight, same_ink};
 
 type Values = Map<String, Value>;
 
@@ -18,10 +18,6 @@ pub struct Reader {
     sight: Sight,
     /// 제한속도를 넘은 표시는 앞 프레임을 기억한다
     limit: Screen,
-}
-
-fn same_ink(a: Rgba, b: Rgba) -> bool {
-    (a.r, a.g, a.b) == (b.r, b.g, b.b)
 }
 
 fn text_at(lines: &[Line], index: usize) -> Value {
@@ -183,7 +179,7 @@ impl Reader {
         out.insert("junction".into(), text_at(&self.sight.lines(now, Layer::JunctionBadge), 0));
 
         self.sight.draw(&mut self.limit, now, time, Layer::SpeedLimit);
-        // 표지판의 숫자와, 그 위에 적는 `CAM` · `+11` · `CAM +11`.
+        // 표지판의 숫자와, 그 위에 적는 `CAM`과 `+11`.
         let lines = self.sight.read_lines().into_iter();
         let (digits, labels): (Vec<Line>, Vec<Line>) =
             lines.partition(|line| line.text.chars().all(|c| c.is_ascii_digit()));
@@ -266,7 +262,6 @@ impl Reader {
         let tires = self.sight.lines(now, Layer::TirePressure);
         let list = |values: Vec<Value>| if values.is_empty() { Value::Null } else { Value::Array(values) };
         out.insert("tires".into(), list(tires.iter().map(|tire| json!(tire.text)).collect()));
-        let low = |tire: &Line| json!(same_ink(tire.color, tokens::tire_pressure::C3.low));
-        out.insert("tires_low".into(), list(tires.iter().map(low).collect()));
+        out.insert("tires_low".into(), list(tires.iter().map(|tire| json!(tire.is_marked)).collect()));
     }
 }

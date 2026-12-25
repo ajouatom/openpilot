@@ -21,11 +21,17 @@ const SHAPED: [(&str, usize, char); 6] = [
     ("‹  좌", 0, '‹'),
 ];
 
+pub fn same_ink(a: Rgba, b: Rgba) -> bool {
+    (a.r, a.g, a.b) == (b.r, b.g, b.b)
+}
+
 /// 그려진 한 줄.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub text: String,
     pub color: Rgba,
+    /// 빨간 판에 적었는지
+    pub is_marked: bool,
 }
 
 /// 글리프 번호를 글자로 되돌린다.
@@ -76,11 +82,16 @@ impl Sight {
 
     /// 방금 그린 화면의 글자.
     pub fn read_lines(&self) -> Vec<Line> {
-        let texts = self.scene.items.iter().filter_map(|item| match item {
-            Item::Text(text) => Some(text),
-            _ => None,
-        });
-        texts.map(|text| Line { text: self.spell(text), color: text.color }).collect()
+        let mut lines = Vec::new();
+        // 판은 글자 바로 앞에 깐다.
+        let mut is_marked = false;
+        for item in &self.scene.items {
+            if let Item::Text(text) = item {
+                lines.push(Line { text: self.spell(text), color: text.color, is_marked });
+            }
+            is_marked = matches!(item, Item::Shape(plate) if same_ink(plate.color, tokens::badge::BODY));
+        }
+        lines
     }
 
     fn spell(&self, text: &TextItem) -> String {
