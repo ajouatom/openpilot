@@ -104,8 +104,7 @@ impl TurnIntentLog {
         self.detector.left = seen;
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
-            helper.turn_intent = Some((step.direction, frame.t));
-            helper.rule_turn = seen.is_some() && step.direction == 1;
+            hand_over(helper, step.direction, frame.t, seen.is_some());
         }
         let state = step.map(|step| (step.direction, step.status, step.start.to_bits()));
         // The next frame's take logs a candidate; a restart moves the start.
@@ -136,6 +135,12 @@ impl TurnIntentLog {
             self.observe_shadow(logger, sample, embedding);
         }
     }
+}
+
+/// A left turn that the score asks for enters the model's memory old (`turn_memory`).
+fn hand_over(helper: &mut DesireHelper, direction: u8, t: f64, scored: bool) {
+    helper.turn_intent = Some((direction, t));
+    helper.rule_turn = scored && direction == 1;
 }
 
 /// The extra observer only receives copies. There is no mutable helper, vehicle
@@ -584,6 +589,17 @@ mod tests {
         // Without radarState nothing is asked on the left.
         assert!(lead(&topics(true)?, 10.03).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn only_a_left_turn_the_score_asks_for_enters_the_memory_old() {
+        for (direction, scored, old) in [(1, true, true), (1, false, false), (2, true, false)] {
+            let mut helper = DesireHelper::default();
+            helper.rule_turn = !old;
+            hand_over(&mut helper, direction, 7., scored);
+            assert_eq!(helper.turn_intent, Some((direction, 7.)));
+            assert_eq!(helper.rule_turn, old);
+        }
     }
 
     #[test]
