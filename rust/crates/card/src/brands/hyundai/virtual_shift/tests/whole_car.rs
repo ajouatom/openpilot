@@ -4,7 +4,7 @@ use super::super::super::{
     wire::{values, CanWriter, Values},
     Hyundai, ParamsInput, Setup,
 };
-use super::super::{engine, Gearbox};
+use super::super::{engine, Gearbox, NEED};
 use openpilot_can::{Frame, Packet};
 use openpilot_cereal::{
     car_capnp::{
@@ -891,6 +891,161 @@ fn a_shift_down_off_the_pedal_drags_for_a_moment() {
     car.clear();
     car.press(DOWN);
     assert!(sent(lowest(&car), -3.), "{}", lowest(&car));
+}
+
+impl Rig {
+    /// openpilot wants this much, for a second already.
+    fn wanting(&mut self, accel: f64, target: f64, fcw: bool) {
+        (self.accel, self.target, self.fcw) = (accel, target, fcw);
+        self.run(100);
+        self.clear();
+    }
+
+    fn lowest(&self) -> f64 {
+        self.scc.iter().fold(0., |low, scc| low.min(scc.accel))
+    }
+}
+
+/// Route 73 seg 9 (12-24): the car in front braked hard, and an upshift and a downshift
+/// took -0.39 and -4.00 m/s2 to 0.
+#[test]
+fn a_paddle_does_not_let_go_of_the_brakes() {
+    for (feel, drags) in [("1", true), ("2", true), ("3", false)] {
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        for (paddles, cycles, gear) in [(UP, 10, 5), (DOWN, 10, 4), (DOWN, 60, 3)] {
+            car.wanting(-2., -2., false);
+            car.paddles = paddles;
+            car.run(cycles);
+            car.paddles = [false; 2];
+            car.run(100);
+            assert_eq!(car.shown.last().unwrap().0, gear);
+            assert_eq!(car.modes(), [1], "{feel} {paddles:?} {cycles}");
+            assert!(car.scc.iter().all(|scc| scc.accel < -1.98));
+            assert!(!car.pause.contains(&true), "the planner starts anew");
+            // A shift down is felt all the same, but a held paddle brakes no more.
+            let drag = drags && paddles == DOWN && cycles == 10;
+            let low = car.lowest();
+            assert!(sent(low, if drag { -3. } else { -2. }), "{feel}: {low}");
+            let harder = car.scc.iter().filter(|scc| scc.accel < -2.02).count();
+            assert_eq!((9..=11).contains(&harder), drag, "0.2 s: {harder}");
+            assert!(sent(car.last().accel, -2.));
+        }
+    }
+    // This panda may not hide the paddles, so the cluster warns: still better.
+    let mut car = Rig::new("0");
+    car.enabled = true;
+    car.set("1");
+    car.run(150);
+    car.switch();
+    car.wanting(-2., -2., false);
+    car.press(DOWN);
+    assert_eq!((car.modes(), car.asked), (vec![1], 0));
+}
+
+#[test]
+fn only_what_the_planner_wants_keeps_the_brakes_on() {
+    for (accel, target, fcw, gap) in [
+        (-0.4, -0.4, false, true),
+        (0., 0., false, true),
+        (-0.6, 0., false, false),
+        (-0.3, -0.7, false, false), // accel comes later
+        (0., 0., true, false),
+    ] {
+        let mut car = Rig::driving();
+        // In second gear the engine alone brakes harder than `NEED`: that does not count.
+        car.press(DOWN);
+        car.press(DOWN);
+        car.wanting(accel, target, fcw);
+        assert!(car.hyundai.state.virtual_shift.engine_brake().unwrap() > -NEED);
+        car.press(UP);
+        let modes: &[u8] = if gap { &[1, 0, 1] } else { &[1] };
+        assert_eq!(car.modes(), modes, "{accel} {target} {fcw}");
+        if gap {
+            car.press(DOWN);
+            assert!(car.jerks.iter().all(|jerk| *jerk < 12.6), "no drag");
+        }
+    }
+    // The driver's own feet: the foot on either pedal keeps the gap.
+    for (gas, brake) in [(0.3, false), (0., true)] {
+        let mut car = Rig::driving();
+        (car.gas, car.brake) = (gas, brake);
+        car.wanting(-2., -2., true);
+        car.paddles = DOWN;
+        car.run(4);
+        assert!(car.hyundai.state.paddle_gap());
+        assert_eq!(car.last().mode, 0);
+    }
+}
+
+/// The gap resets the planner, and then its target is what the car does already: with the
+/// engine brake that is beyond `NEED` with nothing ahead (73 seg 1, 77 seg 195).
+#[test]
+fn a_gap_ends_for_braking_that_the_car_does_not_do_yet() {
+    for (target, ends) in [(-0.8, false), (-2., true)] {
+        let mut car = Rig::driving();
+        let slow = |car: &mut Rig, cycles: u32| {
+            for _ in 0..cycles {
+                car.kph -= 0.8 * 3.6 * 0.01;
+                car.cycle();
+            }
+        };
+        slow(&mut car, 100);
+        car.clear();
+        car.paddles = DOWN;
+        slow(&mut car, 3);
+        assert_eq!(car.last().mode, 0);
+        car.target = target;
+        slow(&mut car, 3);
+        assert_eq!(car.last().mode, u8::from(ends));
+        assert_eq!(car.hyundai.state.paddle_gap(), !ends);
+        slow(&mut car, 4);
+        car.paddles = [false; 2];
+        slow(&mut car, 50);
+        assert_eq!(car.modes(), [1, 0, 1]);
+        let gap = car.runs().into_iter().find(|run| run.0 == 0).unwrap().2;
+        let expected = if ends { 1..=3 } else { 9..=12 };
+        assert!(expected.contains(&gap), "{target}: {gap}");
+    }
+}
+
+#[test]
+fn a_press_that_kept_the_brakes_opens_no_gap_later() {
+    let mut car = Rig::driving();
+    car.wanting(-2., -2., false);
+    car.paddles = DOWN;
+    car.run(5);
+    (car.accel, car.target) = (0., 0.);
+    car.run(45);
+    car.paddles = [false; 2];
+    car.run(100);
+    assert_eq!(car.modes(), [1]);
+    car.clear();
+    car.press(DOWN);
+    assert_eq!(car.modes(), [1, 0, 1], "the next one does");
+}
+
+#[test]
+fn both_paddles_do_not_let_go_of_the_brakes_either() {
+    let mut car = Rig::driving();
+    // One is a little early: it shifts, and that is taken back without a drag.
+    car.wanting(-2., -2., false);
+    car.paddles = DOWN;
+    car.run(6);
+    car.press(BOTH);
+    assert_eq!((car.shown.last().unwrap().0, car.modes()), (4, vec![1]));
+    assert!(sent(car.lowest(), -2.));
+    for gear in [0, 4] {
+        car.wanting(-2., -2., false);
+        car.switch();
+        assert_eq!((car.shown.last().unwrap().0, car.modes()), (gear, vec![1]));
+        assert!(sent(car.lowest(), -2.));
+    }
+    // With the mode off the left paddle is the car's own strong regen, as ever.
+    car.switch();
+    car.wanting(-2., -2., false);
+    car.press(DOWN);
+    assert_eq!(car.modes(), [1, 0, 1]);
 }
 
 /// Feel 3 at the limiter: the wheel shakes on and off, in P as well, and the needle stays
