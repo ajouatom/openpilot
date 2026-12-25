@@ -4,10 +4,13 @@
 //! recorded there.
 
 /// Near line this close to the car centre: the tyre is on it.
-const NEAR_M: f64 = 0.9;
+const NEAR_M: f64 = 0.8;
+/// Below 30 km/h, junctions and alleys: closer, and both lines seen lately.
+const SLOW_MPS: f64 = 30. / 3.6;
+const SLOW_NEAR_M: f64 = 0.6;
 /// Moving toward it, while the far line moves away at least as fast.
 const RATE_MPS: f64 = 0.4;
-/// Line probabilities fall to ~0.01 while crossing, so both lines only have
+/// Below `SLOW_MPS`. Line probabilities fall to ~0.01 while crossing, so both lines only have
 /// to have been seen (> 0.5) this lately.
 const SEEN_S: f64 = 3.0;
 /// A bigger one-frame jump is the model relabelling lines, not motion.
@@ -17,7 +20,7 @@ const RELABEL_HOLD_S: f64 = 2.0;
 const COOLDOWN_S: f64 = 5.0;
 /// The near line was this far within `FROM_S`: a real approach from inside
 /// the lane, not a line that just stays close.
-const FROM_M: f64 = 1.2;
+const FROM_M: f64 = 1.0;
 const FROM_S: f64 = 2.0;
 /// Road edge this close past the line: never a lane there...
 const EDGE_ROOM_M: f64 = 2.0;
@@ -29,6 +32,21 @@ const OUTER_UNSEEN_S: f64 = 5.0;
 pub const TORQUE_MIN: f64 = 250.;
 /// The driver pushed toward the crossed line within this long.
 const TORQUE_S: f64 = 1.0;
+/// The driver leaves the path the model wants: 1.4 s ahead (`orientation.z`
+/// at this index) it does not head this much toward the crossed line itself.
+pub const PATH_INDEX: u32 = 12;
+const PATH_TOWARD_RAD: f64 = 0.02;
+/// Already across, whatever was missed before: the close line jumped a lane
+/// away and the far one came close within `RENAMED_S`.
+const RENAMED_S: f64 = 0.6;
+const RENAMED_NEAR_M: f64 = 0.8;
+const RENAMED_JUMP_M: f64 = 1.5;
+/// Not twice for one line, but the next lane of the same move counts.
+const RENAMED_GAP_S: f64 = 2.0;
+const RENAMED_MIN_MPS: f64 = 8. / 3.6;
+/// More wheel than this within the last second is a junction, where lines
+/// jump too; below `SLOW_MPS` the second value.
+const RENAMED_WHEEL_DEG: [f64; 2] = [45., 60.];
 
 /// What this observer reads from one modelV2 frame: `y[0]` of every lane line
 /// and road edge (`None`: the line has no points) and the lane-line
@@ -38,6 +56,16 @@ pub struct Model<'a> {
     pub lines: &'a [Option<f64>],
     pub probs: &'a [f64],
     pub edges: &'a [Option<f64>],
+    /// The path's heading 1.4 s ahead (`PATH_INDEX`), + = right.
+    pub heading: Option<f64>,
+}
+
+/// The car's own motion next to the model frame.
+#[derive(Clone, Copy)]
+pub struct Motion {
+    pub v_ego: f64,
+    /// carState.steeringAngleDeg.
+    pub angle: f64,
 }
 
 /// Index 0 is the left line, 1 the right line.
@@ -53,6 +81,11 @@ pub struct LaneCrossing {
     outer_seen: [f64; 2],
     hold: f64,
     last: f64,
+    /// The last finished crossing, and the wheel last turned for a junction.
+    renamed: f64,
+    turned: f64,
+    /// How close the last reported line had come, for the lamp's hold.
+    pub nearest: f64,
     /// `(t, driver torque)`, + = left.
     torque: Vec<(f64, f64)>,
 }
@@ -68,14 +101,17 @@ impl Default for LaneCrossing {
             outer_seen: [-99.; 2],
             hold: -99.,
             last: -99.,
+            renamed: -99.,
+            turned: -99.,
+            nearest: f64::INFINITY,
             torque: Vec::new(),
         }
     }
 }
 
 impl LaneCrossing {
-    /// 3 (left) or 4 (right) on the model frame a crossing starts while
-    /// `allowed`, else 0. `torque` is carState.steeringTorque; given, a
+    /// 3 (left) or 4 (right) on the model frame a crossing starts (or is seen
+    /// done) while `allowed`, else 0. `torque` is carState.steeringTorque; given, a
     /// crossing also needs the driver pushing toward it.
     pub fn update(
         &mut self,
@@ -84,7 +120,13 @@ impl LaneCrossing {
         allowed: bool,
         torque: Option<f64>,
         torque_min: f64,
+        motion: Motion,
     ) -> u8 {
+        let slow = motion.v_ego < SLOW_MPS;
+        let straight = motion.angle.abs() < RENAMED_WHEEL_DEG[usize::from(slow)];
+        if !straight {
+            self.turned = t;
+        }
         if let Some(torque) = torque {
             self.torque.retain(|&(at, _)| t - at < TORQUE_S);
             self.torque.push((t, torque));
@@ -125,17 +167,31 @@ impl LaneCrossing {
                 self.outer_seen[side] = t;
             }
         }
-        if !allowed || t - self.hold < RELABEL_HOLD_S || t - self.last < COOLDOWN_S {
+        if !allowed {
             return 0;
         }
-        if t - self.seen[0].min(self.seen[1]) >= SEEN_S {
+        if motion.v_ego >= RENAMED_MIN_MPS
+            && t - self.turned >= 1.
+            && t - self.renamed >= RENAMED_GAP_S
+        {
+            if let Some(side) = (0..2).find(|&side| self.across(side, y, t)) {
+                self.renamed = t;
+                self.nearest = self.closest(side, t);
+                return if side == 0 { 3 } else { 4 };
+            }
+        }
+        if t - self.hold < RELABEL_HOLD_S || t - self.last < COOLDOWN_S {
+            return 0;
+        }
+        if slow && t - self.seen[0].min(self.seen[1]) >= SEEN_S {
             return 0;
         }
         for side in 0..2 {
             let from = self.hist[side]
                 .iter()
                 .fold(f64::NEG_INFINITY, |far, &(_, y)| far.max(y));
-            if y[side] < NEAR_M
+            if y[side] < if slow { SLOW_NEAR_M } else { NEAR_M }
+                && driver_leaves(model, side)
                 && self.rate[side] > RATE_MPS
                 && -self.rate[1 - side] > RATE_MPS
                 && from >= FROM_M
@@ -143,10 +199,32 @@ impl LaneCrossing {
                 && self.pushed(side, torque.is_some(), torque_min)
             {
                 self.last = t;
+                self.nearest = y[side];
                 return if side == 0 { 3 } else { 4 };
             }
         }
         0
+    }
+
+    fn closest(&self, side: usize, t: f64) -> f64 {
+        self.recent(side, t).fold(f64::INFINITY, f64::min)
+    }
+
+    fn recent(&self, side: usize, t: f64) -> impl Iterator<Item = f64> + '_ {
+        let recent = self.hist[side].iter();
+        recent
+            .filter(move |&&(at, _)| t - at <= RENAMED_S)
+            .map(|&(_, y)| y)
+    }
+
+    /// The model has given the crossed line its new name.
+    fn across(&self, side: usize, y: [f64; 2], t: f64) -> bool {
+        let near = self.closest(side, t);
+        let far = self.recent(1 - side, t).fold(f64::NEG_INFINITY, f64::max);
+        near < RENAMED_NEAR_M
+            && y[side] - near > RENAMED_JUMP_M
+            && far - y[1 - side] > RENAMED_JUMP_M
+            && (2.3..4.8).contains(&(y[0] + y[1]))
     }
 
     fn pushed(&self, side: usize, gated: bool, torque_min: f64) -> bool {
@@ -168,6 +246,14 @@ impl LaneCrossing {
     }
 }
 
+fn driver_leaves(model: &Model<'_>, side: usize) -> bool {
+    let sign = if side == 0 { -1. } else { 1. };
+    model
+        .heading
+        .filter(|heading| heading.is_finite())
+        .is_none_or(|heading| sign * heading < PATH_TOWARD_RAD)
+}
+
 #[cfg(test)]
 mod tests {
     //! The scenarios of `opendbc/car/hyundai/tests/test_lane_crossing.py`.
@@ -177,6 +263,8 @@ mod tests {
         lines: Vec<Option<f64>>,
         probs: Vec<f64>,
         edges: Vec<Option<f64>>,
+        heading: Option<f64>,
+        motion: Motion,
     }
 
     #[derive(Clone, Copy, Default)]
@@ -185,7 +273,18 @@ mod tests {
         /// Road edge this far past the left and the right line.
         edges: Option<(f64, f64)>,
         outer: f64,
+        heading: Option<f64>,
+        /// Default 20 m/s and a straight wheel.
+        motion: Option<Motion>,
     }
+    const CRUISE: Motion = Motion {
+        v_ego: 20.,
+        angle: 0.,
+    };
+    const ALLEY: Motion = Motion {
+        v_ego: 5.,
+        angle: 0.,
+    };
 
     fn frame(left: f64, right: f64, prob: f64, extra: Extra) -> Frame {
         Frame {
@@ -194,6 +293,8 @@ mod tests {
             edges: extra
                 .edges
                 .map_or(Vec::new(), |(l, r)| vec![Some(-left - l), Some(right + r)]),
+            heading: extra.heading,
+            motion: extra.motion.unwrap_or(CRUISE),
         }
     }
 
@@ -210,6 +311,7 @@ mod tests {
             lines: &frame.lines,
             probs: &frame.probs,
             edges: &frame.edges,
+            heading: frame.heading,
         };
         observer.update(
             Some(&model),
@@ -217,6 +319,7 @@ mod tests {
             allowed,
             torque,
             torque_min,
+            frame.motion,
         )
     }
 
@@ -315,7 +418,7 @@ mod tests {
         assert_eq!((count(&out, 3), count(&out, 4)), (1, 0));
         let hit = out.iter().position(|&v| v == 3).unwrap() - 40;
         // tyre on the line, centre still in lane
-        assert!(1.6 - 0.04 * (hit as f64) < 0.9);
+        assert!(1.6 - 0.04 * (hit as f64) < 0.8);
     }
 
     #[test]
@@ -381,8 +484,13 @@ mod tests {
             ..Extra::default()
         };
         assert!(quiet(&run_with(&unseen, true, extra, None, TORQUE_MIN)));
+        let extra = Extra {
+            motion: Some(ALLEY),
+            ..extra
+        };
+        assert!(quiet(&run_with(&unseen, true, extra, None, TORQUE_MIN)));
         // with a seen right line the near line still never came from inside
-        // the lane (>= 1.2 m)
+        // the lane (>= 1.0 m)
         let seen: Vec<_> = close.iter().map(|&(l, r)| (l, r, 0.9)).collect();
         assert!(quiet(&run(&seen)));
     }
@@ -409,6 +517,98 @@ mod tests {
         assert_eq!(count(&edges(2.5, 1.), 3), 1);
         // a normal lane beyond
         assert_eq!(count(&edges(3.5, 0.), 3), 1);
+    }
+
+    fn with(track: &[(f64, f64, f64)], heading: f64, motion: Motion) -> Vec<u8> {
+        let extra = Extra {
+            heading: Some(heading),
+            motion: Some(motion),
+            ..Extra::default()
+        };
+        run_with(track, true, extra, None, TORQUE_MIN)
+    }
+
+    fn mirror(track: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+        track.iter().map(|&(l, r, p)| (r, l, p)).collect()
+    }
+
+    #[test]
+    fn worn_lines_count_at_speed_but_not_in_an_alley() {
+        let faint: Vec<_> = lane_change_left()
+            .into_iter()
+            .map(|(l, r, _)| (l, r, 0.1))
+            .collect();
+        assert_eq!(count(&with(&faint, 0., CRUISE), 3), 1);
+        assert!(quiet(&with(&faint, 0., ALLEY)));
+        // seen lines still count there, closer to the line
+        let slow = with(&lane_change_left(), 0., ALLEY);
+        let first = |out: &[u8]| out.iter().position(|&v| v == 3).unwrap();
+        assert_eq!(count(&slow, 3), 1);
+        assert!(first(&slow) > first(&run(&lane_change_left())));
+    }
+
+    #[test]
+    fn no_kick_where_the_model_itself_is_heading() {
+        // cutting a bend: the model's own path goes toward that line too
+        let left = lane_change_left();
+        assert!(quiet(&with(&left, -0.05, CRUISE)));
+        assert_eq!(count(&with(&left, 0.05, CRUISE), 3), 1);
+        assert!(quiet(&with(&mirror(&left), 0.05, CRUISE)));
+        assert_eq!(count(&with(&mirror(&left), -0.05, CRUISE), 4), 1);
+    }
+
+    /// Over the line with nothing the early rule accepts (the model heads
+    /// there too), then the lines get their new names over `steps` frames.
+    fn across_left(steps: u32) -> Vec<(f64, f64, f64)> {
+        let mut track = vec![(1.6, 1.8, 1.0); 40];
+        track.extend((0..36).map(|k| {
+            let d = 0.04 * f64::from(k);
+            (1.6 - d, 1.8 + d, 0.02)
+        }));
+        track.extend((1..=steps).map(|k| {
+            let d = 2.8 * f64::from(k) / f64::from(steps);
+            (0.2 + d, 3.2 - d, 0.02)
+        }));
+        track.extend((0..30).map(|k| {
+            let d = 0.04 * f64::from(k);
+            (3.0 - d, 0.4 + d, 0.02)
+        }));
+        track
+    }
+
+    #[test]
+    fn a_finished_crossing_is_reported_once_whatever_was_missed() {
+        for steps in [1, 3, 6] {
+            let track = across_left(steps);
+            let out = with(&track, -0.05, CRUISE);
+            assert_eq!((count(&out, 3), count(&out, 4)), (1, 0), "{steps}");
+            let at = out.iter().position(|&v| v == 3).unwrap();
+            assert!((76..=76 + steps as usize).contains(&at), "{steps}: {at}");
+            let out = with(&mirror(&track), 0.05, CRUISE);
+            assert_eq!((count(&out, 3), count(&out, 4)), (0, 1), "{steps}");
+        }
+        let track = across_left(6);
+        // not at a junction (wheel turned), nor crawling, nor with a lamp on
+        let turned = Motion {
+            angle: 90.,
+            ..CRUISE
+        };
+        let crawling = Motion {
+            v_ego: 1.,
+            ..CRUISE
+        };
+        assert!(quiet(&with(&track, -0.05, turned)));
+        assert!(quiet(&with(&track, -0.05, crawling)));
+        let extra = Extra {
+            heading: Some(-0.05),
+            ..Extra::default()
+        };
+        assert!(quiet(&run_with(&track, false, extra, None, TORQUE_MIN)));
+        // only the near line jumped: a fork or a widening lane
+        let mut fork = vec![(1.0, 1.8, 1.); 40];
+        fork.extend([(0.7, 1.8, 1.); 20]);
+        fork.extend([(3.0, 1.8, 1.); 40]);
+        assert!(quiet(&run(&fork)));
     }
 
     #[test]

@@ -287,6 +287,8 @@ impl CgwKick {
             // carState reads the stock CGW1, never our lamp: the counted
             // flashes also apply to the driver's own crossing.
             cgw: true,
+            // panda ends a CGW1 trial: a fixed length only.
+            hold_crossing: false,
             gear_drive,
             auto_paused: cs.get_auto_blinker_paused(),
             cancel_latch: cs.get_cruise_cancel_state(),
@@ -302,6 +304,10 @@ impl CgwKick {
             ],
             torque: f64::from(cs.get_steering_torque()),
             torque_min: TORQUE_MIN,
+            motion: super::lane_crossing::Motion {
+                v_ego: f64::from(cs.get_v_ego()),
+                angle: f64::from(cs.get_steering_angle_deg()),
+            },
             model: lines.as_ref().map(ModelLines::view),
             remote,
         });

@@ -97,6 +97,7 @@ pub(super) struct ModelLines {
     lines: Vec<Option<f64>>,
     probs: Vec<f64>,
     edges: Vec<Option<f64>>,
+    heading: Option<f64>,
     phase: kick_pulse::Phase,
     bit: u8,
     isolation_mask: u8,
@@ -128,6 +129,12 @@ impl ModelLines {
                 .map(f64::from)
                 .collect(),
             edges: first(model.get_road_edges().ok()?)?,
+            heading: model
+                .get_orientation()
+                .and_then(|path| path.get_z())
+                .ok()
+                .filter(|z| z.len() > lane_crossing::PATH_INDEX)
+                .map(|z| f64::from(z.get(lane_crossing::PATH_INDEX))),
             phase: match meta.get_lane_change_state().ok()? {
                 LaneChangeState::Off => kick_pulse::Phase::Off,
                 LaneChangeState::PreLaneChange => kick_pulse::Phase::Pre,
@@ -152,6 +159,7 @@ impl ModelLines {
                 lines: &self.lines,
                 probs: &self.probs,
                 edges: &self.edges,
+                heading: self.heading,
             },
             phase: self.phase,
             bit: self.bit,
@@ -394,6 +402,9 @@ impl Kick {
             enabled: self.enabled(),
             model_mode: self.model_mode,
             cgw: false,
+            // Without a verified lever drivingd masks that side for 12 s per
+            // renewed journal: a long lamp would hide the driver's own signal.
+            hold_crossing: !self.no_lever,
             gear_drive,
             auto_paused: cs.get_auto_blinker_paused(),
             cancel_latch: cs.get_cruise_cancel_state(),
@@ -407,6 +418,10 @@ impl Kick {
             ],
             torque: f64::from(cs.get_steering_torque()),
             torque_min: lane_crossing::TORQUE_MIN,
+            motion: lane_crossing::Motion {
+                v_ego: f64::from(cs.get_v_ego()),
+                angle: f64::from(cs.get_steering_angle_deg()),
+            },
             model: lines.as_ref().map(ModelLines::view),
             // Not with the setting off, unlike my branch: panda admits SPAS
             // only on the Kick flag, and without the Kick's lease another
@@ -1110,9 +1125,11 @@ impl Kick {
             // lanes at a standstill in P. A remote press is the driver's own
             // request: as on my branch its lamp reads back like a lever tap.
             // So does every kick of the lever Kick: my branch never configures
-            // KickOutput, so its frames go out at once and kick_pulse keeps an
-            // unowned pulse short instead. The pin-only no-lever / no-stock
-            // Kicks keep the journal and the wait for modeld's mask.
+            // KickOutput, so its frames go out at once; drivingd takes a lamp
+            // on these cars as the driver's only with the verified lever
+            // (`kick_uses_stalk`), however long kick_pulse holds it. The
+            // pin-only no-lever / no-stock Kicks keep the journal and the
+            // wait for modeld's mask.
             return frames;
         }
         let directions: Vec<u8> = frames

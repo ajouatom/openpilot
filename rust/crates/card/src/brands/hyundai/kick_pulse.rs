@@ -4,19 +4,23 @@
 //! roundabout:
 //!
 //! - the driver crossing a lane line (`lane_crossing`), not across a yellow
-//!   line and not during a model lane change;
+//!   line and not during a model lane change. On CAN-FD the lamp stays on
+//!   until the car is in the middle of the new lane or moves back;
 //! - `CanfdBlinkerKickModelMode` other than 1: modelV2 laneChangeState rising
 //!   to laneChangeStarting, only when that side's indicatorIsolationMask bit
 //!   rides in the same modelV2. Mode 0 holds the lamp through the change,
 //!   modes 2/3/4 run a fixed 3/5/7 flashes;
 //! - a Bluetooth remote blinker press: one stock one-touch in any gear.
 use super::blink_hold::BlinkHold;
-use super::lane_crossing::{LaneCrossing, Model};
+use super::lane_crossing::{LaneCrossing, Model, Motion};
 
 /// One control frame (100 Hz).
 const DT: f64 = 0.01;
-/// About two flashes for the driver's own crossing.
+/// About two flashes: the least the driver's own crossing gets.
 pub const PULSE_FRAMES: u32 = 100;
+/// The driver's crossing never holds its lamp longer (130 recorded changes:
+/// 2.5 s of lamp in the middle, 6.3 s at most).
+pub const CROSSING_HOLD_MAX_FRAMES: u32 = 800;
 /// Mode 0 holds its pulse through the change: renewed by this gap every
 /// frame it still holds, never past the maximum.
 pub const MODEL_HOLD_GAP_FRAMES: u32 = 20;
@@ -59,6 +63,8 @@ pub struct Input<'a> {
     /// Classic CAN (CGW1): the counted flashes also apply to the driver's
     /// crossing, because carState never reads the forged lamp back there.
     pub cgw: bool,
+    /// The driver's crossing keeps its lamp to the end of the change.
+    pub hold_crossing: bool,
     pub gear_drive: bool,
     pub auto_paused: bool,
     /// The model may not initiate a new lamp during a cruise CANCEL latch.
@@ -75,6 +81,7 @@ pub struct Input<'a> {
     pub torque: f64,
     /// The car's steeringPressed threshold.
     pub torque_min: f64,
+    pub motion: Motion,
     /// `None`: no fresh modelV2, which is not a transition.
     pub model: Option<ModelView<'a>>,
     /// A remote blinker press on this frame: 3 left, 4 right.
@@ -90,7 +97,11 @@ pub trait Crossing {
         allowed: bool,
         torque: Option<f64>,
         torque_min: f64,
+        motion: Motion,
     ) -> u8;
+
+    /// How close the reported line had come.
+    fn nearest(&self) -> f64;
 }
 
 impl Crossing for LaneCrossing {
@@ -101,19 +112,82 @@ impl Crossing for LaneCrossing {
         allowed: bool,
         torque: Option<f64>,
         torque_min: f64,
+        motion: Motion,
     ) -> u8 {
-        LaneCrossing::update(self, model, t, allowed, torque, torque_min)
+        LaneCrossing::update(self, model, t, allowed, torque, torque_min, motion)
+    }
+
+    fn nearest(&self) -> f64 {
+        self.nearest
+    }
+}
+
+/// Follows the driver's own crossing in the lane lines of modelV2 (20 Hz).
+struct CrossingHold {
+    frame_id: u32,
+    /// The closest the crossed line came, + = still on its own side.
+    nearest: f64,
+    /// The model gave the crossed line its new name: the car is across.
+    crossed: bool,
+    /// Model frames in a row the car was moving back / in the middle.
+    back: u8,
+    middle: u8,
+}
+
+impl CrossingHold {
+    /// Away from the line again by this much: the driver changed their mind.
+    const BACK_M: f64 = 0.3;
+    /// Both lines at least this far (0.42 of a lane under 2.4 m): the middle
+    /// of the new lane.
+    const MIDDLE_M: f64 = 1.;
+    /// 0.4 s: the model takes up to 0.35 s to rename the lines, which looks
+    /// like moving back until it is done.
+    const FRAMES: u8 = 8;
+
+    fn new(frame_id: u32, nearest: f64) -> Self {
+        Self {
+            frame_id,
+            nearest,
+            crossed: false,
+            back: 0,
+            middle: 0,
+        }
+    }
+
+    /// False once the change is over: in the new lane, or back in the old one.
+    fn update(&mut self, side: u8, [left, right]: [f64; 2]) -> bool {
+        let (near, far) = if side == 3 {
+            (-left, right)
+        } else {
+            (right, -left)
+        };
+        let count = |run: u8, on: bool| if on { run + 1 } else { 0 };
+        self.nearest = self.nearest.min(near);
+        self.crossed |= self.nearest < 1. && near - self.nearest > 1.5;
+        if self.crossed {
+            let width = near + far;
+            let middle =
+                near.min(far) >= Self::MIDDLE_M.min(0.42 * width) && (2.0..4.8).contains(&width);
+            self.middle = count(self.middle, middle);
+        } else {
+            self.back = count(self.back, near - self.nearest > Self::BACK_M);
+        }
+        self.middle < Self::FRAMES && self.back < Self::FRAMES
     }
 }
 
 pub struct KickPulse<C = LaneCrossing> {
     crossing: C,
+    /// While the running pulse still follows the driver's own crossing.
+    crossing_hold: Option<CrossingHold>,
     yellow_until: [u32; 2],
     lane_change_prev: Phase,
     /// 3 left, 4 right; 0 before the first pulse.
     pub side: u8,
     pub start: u32,
     pub end: u32,
+    /// What it was started with, without any hold.
+    length: u32,
     /// The running pulse came from the model trigger.
     pub model_pulse: bool,
     model_hold: BlinkHold,
@@ -125,11 +199,13 @@ impl<C: Crossing + Default> Default for KickPulse<C> {
     fn default() -> Self {
         Self {
             crossing: C::default(),
+            crossing_hold: None,
             yellow_until: [0; 2],
             lane_change_prev: Phase::Off,
             side: 0,
             start: 0,
             end: 0,
+            length: 0,
             model_pulse: false,
             model_hold: BlinkHold::default(),
             remote_pulse: false,
@@ -159,6 +235,7 @@ impl<C: Crossing> KickPulse<C> {
             input.enabled && drive && !input.lamp && !input.tunnel && !changing,
             Some(input.torque),
             input.torque_min,
+            input.motion,
         );
         for (line, colour) in input.lane_colors.iter().enumerate() {
             if colour.div_euclid(10) == 2 {
@@ -219,9 +296,18 @@ impl<C: Crossing> KickPulse<C> {
             self.side = side;
             self.start = frame;
             self.end = frame + length;
+            self.length = length;
             self.model_pulse = model;
             self.model_hold = BlinkHold::default();
             self.remote_pulse = input.remote != 0;
+            let own = input.hold_crossing && !model && input.remote == 0;
+            self.crossing_hold = input
+                .model
+                .as_ref()
+                .filter(|_| own)
+                .map(|view| CrossingHold::new(view.lines.frame_id, self.crossing.nearest()));
+        } else {
+            self.hold_crossing(input, changing);
         }
         if !drive && !self.remote_pulse {
             self.end = self.end.min(frame);
@@ -233,12 +319,38 @@ impl<C: Crossing> KickPulse<C> {
         frame < self.end
     }
 
+    /// Renews the driver's crossing pulse on every new model frame until the
+    /// change is over. No new frame or no lines: it runs out in 0.2 s.
+    fn hold_crossing(&mut self, input: &Input<'_>, changing: bool) {
+        let (Some(hold), Some(view)) = (&mut self.crossing_hold, &input.model) else {
+            return;
+        };
+        let frame = input.frame;
+        let other_change = changing && view.bit + 2 != self.side;
+        if frame >= self.end || frame - self.start >= CROSSING_HOLD_MAX_FRAMES || other_change {
+            self.crossing_hold = None;
+            return;
+        }
+        let Some(lines) = view.hold_lines.filter(|y| y.iter().all(|y| y.is_finite())) else {
+            return;
+        };
+        if view.lines.frame_id == hold.frame_id {
+            return;
+        }
+        hold.frame_id = view.lines.frame_id;
+        // `changing` here is openpilot going on the same way: its lamp too.
+        if hold.update(self.side, lines) || changing {
+            self.end = self.end.max(frame + MODEL_HOLD_GAP_FRAMES);
+        } else {
+            self.crossing_hold = None;
+        }
+    }
+
     /// The APRK handshake ate the start of the pulse: run its full length
     /// again from `frame`.
     pub fn restart(&mut self, frame: u32) {
-        let length = self.end.saturating_sub(self.start);
         self.start = frame;
-        self.end = frame + length;
+        self.end = frame + self.length;
     }
 }
 
@@ -260,12 +372,17 @@ mod tests {
             allowed: bool,
             _: Option<f64>,
             _: f64,
+            _: Motion,
         ) -> u8 {
             if allowed {
                 std::mem::take(&mut self.side)
             } else {
                 0
             }
+        }
+
+        fn nearest(&self) -> f64 {
+            f64::INFINITY
         }
     }
 
@@ -308,6 +425,7 @@ mod tests {
         colours: [i32; 2],
         md: Option<Md>,
         cgw: bool,
+        lever: bool,
     }
     const CAR: Car = Car {
         enabled: true,
@@ -320,6 +438,7 @@ mod tests {
         colours: [10, 10],
         md: None,
         cgw: false,
+        lever: false,
     };
     fn with(md: Md) -> Car {
         Car {
@@ -332,6 +451,8 @@ mod tests {
     struct Bench {
         pulse: KickPulse<Stub>,
         frame: u32,
+        /// modelV2 stopped at this frame id.
+        stuck: Option<u32>,
     }
     impl Bench {
         /// The lit side (0: no pulse) on each of `frames` frames.
@@ -344,10 +465,11 @@ mod tests {
                 .map(|_| {
                     let model = car.md.map(|m| ModelView {
                         lines: Model {
-                            frame_id: self.frame,
+                            frame_id: self.stuck.unwrap_or(self.frame / 5), // 20 Hz
                             lines: &[],
                             probs: &[],
                             edges: &[],
+                            heading: None,
                         },
                         phase: m.phase,
                         bit: m.bit,
@@ -359,16 +481,21 @@ mod tests {
                         enabled: car.enabled,
                         model_mode: car.model_mode,
                         cgw: car.cgw,
+                        hold_crossing: !car.cgw,
                         gear_drive: car.drive,
                         auto_paused: car.paused,
                         cancel_latch: car.cancel,
-                        lever: false,
+                        lever: car.lever,
                         trailer: false,
                         lamp: car.lamp,
                         tunnel: car.tunnel,
                         lane_colors: car.colours,
                         torque: 0.,
                         torque_min: 250.,
+                        motion: Motion {
+                            v_ego: 20.,
+                            angle: 0.,
+                        },
                         model,
                         remote: std::mem::take(&mut remote),
                     });
@@ -400,6 +527,171 @@ mod tests {
         assert!(only(&kick, 4) && lit(&kick) == PULSE_FRAMES as usize);
         assert!(dark(&bench.run(300, CAR, 0, 0)));
         assert!(only(&bench.run(30, CAR, 3, 0), 3));
+    }
+
+    /// Lit frames after a left (3) or right (4) crossing kick, then one
+    /// `(near, far, model frames)` line position after the other.
+    fn crossing(side: u8, track: &[(f64, f64, u32)]) -> (Bench, u32) {
+        let mut bench = Bench::default();
+        let mut on = 0;
+        let mut kick = side;
+        for &(near, far, frames) in track {
+            let hold = if side == 3 {
+                [-near, far]
+            } else {
+                [-far, near]
+            };
+            let car = with(Md {
+                hold: Some(hold),
+                ..OFF
+            });
+            let out = bench.run(frames * 5, car, std::mem::take(&mut kick), 0);
+            assert!(out.iter().all(|&v| v == 0 || v == side));
+            on += lit(&out) as u32;
+        }
+        (bench, on)
+    }
+    const RUN_OUT: u32 = MODEL_HOLD_GAP_FRAMES + 5;
+
+    #[test]
+    fn a_crossing_keeps_its_lamp_until_the_middle_of_the_new_lane() {
+        for side in [3, 4] {
+            // to the line in 1 s, over it in .5 s (the model still calls it the
+            // near one), renamed over .3 s, then 1.5 s to the middle
+            let track = [
+                (0.8, 2.4, 10),
+                (0.3, 2.9, 10),
+                (-0.2, 3.4, 10),
+                (0.9, 2.3, 3),
+                (1.4, 1.8, 3),
+                (2.9, 0.3, 10),
+                (2.5, 0.7, 20),
+                (1.8, 1.4, 40),
+            ];
+            let across: u32 = track[..7].iter().map(|x| x.2 * 5).sum();
+            let (bench, on) = crossing(side, &track);
+            // 8 frames in the middle, then the gap
+            assert!((across + 40..=across + 40 + RUN_OUT).contains(&on), "{on}");
+            assert!(bench.pulse.crossing_hold.is_none());
+        }
+    }
+
+    #[test]
+    fn a_crossing_into_a_narrow_lane_ends_too() {
+        // city lanes the model sees 2.1 m wide: nothing is 1 m from both lines
+        let track = [(0.8, 1.3, 10), (0.1, 2., 10), (1.9, 0.2, 10), (1.1, 1., 60)];
+        let (_, on) = crossing(3, &track);
+        assert!((150 + 40..=150 + 40 + RUN_OUT).contains(&on), "{on}");
+    }
+
+    #[test]
+    fn a_crossing_that_moves_back_goes_dark() {
+        // back in the lane 1 s after the kick: 8 frames, then the gap
+        let (_, on) = crossing(3, &[(0.8, 2.4, 10), (0.6, 2.6, 15), (1.0, 2.2, 60)]);
+        assert!((125 + 40..=125 + 40 + RUN_OUT).contains(&on), "{on}");
+        // back at once: never shorter than the two flashes
+        let (_, on) = crossing(4, &[(0.8, 2.4, 2), (1.2, 2.0, 60)]);
+        assert_eq!(on, PULSE_FRAMES);
+    }
+
+    #[test]
+    fn a_crossing_hold_has_a_ceiling() {
+        // riding on the line for good
+        let (_, on) = crossing(3, &[(0.4, 2.8, 400)]);
+        assert!(
+            (CROSSING_HOLD_MAX_FRAMES..=CROSSING_HOLD_MAX_FRAMES + RUN_OUT).contains(&on),
+            "{on}"
+        );
+    }
+
+    #[test]
+    fn a_crossing_hold_ends_without_fresh_lines() {
+        let on_line = with(Md {
+            hold: Some([-0.4, 2.8]),
+            ..OFF
+        });
+        let no_lines = with(OFF);
+        let nan = with(Md {
+            hold: Some([f64::NAN, 2.8]),
+            ..OFF
+        });
+        for (name, gone) in [("no model", CAR), ("no lines", no_lines), ("NaN", nan)] {
+            let mut bench = Bench::default();
+            assert_eq!(lit(&bench.run(200, on_line, 3, 0)), 200, "{name}");
+            assert!(lit(&bench.run(100, gone, 0, 0)) as u32 <= RUN_OUT, "{name}");
+        }
+        // the same modelV2 over and over
+        let mut bench = Bench::default();
+        bench.run(200, on_line, 3, 0);
+        bench.stuck = Some(199 / 5);
+        assert!(lit(&bench.run(100, on_line, 0, 0)) as u32 <= RUN_OUT);
+    }
+
+    #[test]
+    fn a_crossing_hold_gives_way_to_the_driver_and_to_another_change() {
+        let on_line = with(Md {
+            hold: Some([-0.4, 2.8]),
+            ..OFF
+        });
+        // the lever, out of D, CANCEL: all of them drop `drive`
+        let stops = [
+            Car {
+                lever: true,
+                ..on_line
+            },
+            Car {
+                drive: false,
+                ..on_line
+            },
+            Car {
+                paused: true,
+                ..on_line
+            },
+        ];
+        for stop in stops {
+            let mut bench = Bench::default();
+            bench.run(200, on_line, 3, 0);
+            assert!(dark(&bench.run(50, stop, 0, 0)));
+            assert!(dark(&bench.run(50, on_line, 0, 0)));
+        }
+        // openpilot changes the other way: the lamp runs out; the same way: held
+        for (change, held) in [(RIGHT, false), (LEFT, true)] {
+            let mut bench = Bench::default();
+            let car = Car {
+                lamp: true,
+                ..on_line
+            };
+            bench.run(1, on_line, 3, 0);
+            bench.run(199, car, 0, 0);
+            let changing = Car {
+                md: Some(Md {
+                    hold: Some([-0.4, 2.8]),
+                    ..change
+                }),
+                ..car
+            };
+            let on = lit(&bench.run(100, changing, 0, 0)) as u32;
+            assert!(if held { on == 100 } else { on <= RUN_OUT }, "{on}");
+        }
+    }
+
+    #[test]
+    fn classic_can_and_a_remote_press_keep_their_length() {
+        let classic = Car {
+            cgw: true,
+            ..with(Md {
+                hold: Some([-0.4, 2.8]),
+                ..OFF
+            })
+        };
+        let out = Bench::default().run(300, classic, 3, 0);
+        assert_eq!(lit(&out) as u32, PULSE_FRAMES);
+        let remote = Car {
+            cgw: false,
+            ..classic
+        };
+        let out = Bench::default().run(400, remote, 0, 3);
+        assert_eq!(lit(&out) as u32, REMOTE_FLASHES * MODEL_FLASH_FRAMES);
     }
 
     #[test]
@@ -758,6 +1050,16 @@ mod tests {
     fn restart_keeps_the_pulse_length() {
         let mut bench = Bench::default();
         bench.run(40, CAR, 3, 0);
+        bench.pulse.restart(bench.frame);
+        assert_eq!(lit(&bench.run(200, CAR, 0, 0)) as u32, PULSE_FRAMES);
+        // never the time a hold had added
+        let on_line = with(Md {
+            hold: Some([-0.4, 2.8]),
+            ..OFF
+        });
+        let mut bench = Bench::default();
+        bench.run(500, on_line, 3, 0);
+        bench.pulse.crossing_hold = None;
         bench.pulse.restart(bench.frame);
         assert_eq!(lit(&bench.run(200, CAR, 0, 0)) as u32, PULSE_FRAMES);
     }
