@@ -58,6 +58,7 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
         service != "carState" && service != "controlsState" && service != "deviceState" &&
         service != "modelV2" && service != "radarState" && service != "carControl" &&
         service != "longitudinalPlan" && service != "roadCameraState" && service != "liveCalibration" && service != "managerState" &&
+        service != "accelerometer" &&
         service != "carrotNavi" && service != "carrotNaviMedia" &&
         service != "livestreamRoadEncodeData" && service != "qRoadEncodeData" &&
         service != "livestreamDriverEncodeData" && service != "pandaStates") return nullptr;

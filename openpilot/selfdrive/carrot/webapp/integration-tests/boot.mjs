@@ -132,7 +132,7 @@ async function ready(owner, build, mode, brightness = false) {
     const caps = await fetch(base + '/api/v1/capabilities', { signal: AbortSignal.timeout(500) });
     return (await caps.json()).supported_features.includes('update_setting') === brightness;
   });
-  assert.equal(await reply('slots'), '1 1 1 1 1 1 1 1 1 1 1 1');
+  assert.equal(await reply('slots'), '1 1 1 1 1 1 1 1 1 1 1 1 1');
   assert.equal(spawnSync('flock', ['-n', local('watch.lock'), 'true']).status, 1);
 }
 
@@ -145,7 +145,7 @@ async function cycle(mode, build, brightness = false, run) {
     if (!exited(owner)) owner.kill('SIGTERM');
     await outcome(owner);
   }
-  await until('reader slots were not released', async () => await reply('slots') === '0 0 0 0 0 0 0 0 0 0 0 0');
+  await until('reader slots were not released', async () => await reply('slots') === '0 0 0 0 0 0 0 0 0 0 0 0 0');
   assert.equal(spawnSync('flock', ['-n', local('watch.lock'), 'true']).status, 0);
 }
 

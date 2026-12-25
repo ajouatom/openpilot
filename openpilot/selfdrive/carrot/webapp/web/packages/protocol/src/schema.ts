@@ -3284,6 +3284,8 @@ export interface components {
         } | {
             /** @description True only for LiveCalibrationData.Status.calibrated. */
             calibrated: boolean;
+            /** @description True for a finished calibration beyond the model's limits. Omitted otherwise. */
+            outOfRange?: boolean;
             /** @description Roll, pitch and yaw in radians. */
             rpyCalib: number[];
         } | {
@@ -3362,6 +3364,14 @@ export interface components {
              * @description 1 red, 2 green, 0 none.
              */
             trafficLight: number;
+        } | {
+            /** @description Specific force forward, right and down of the device, in m/s². */
+            acceleration: number[];
+            /**
+             * Format: float
+             * @description Largest change of one axis within the average.
+             */
+            shake: number;
         };
         /** @enum {string} */
         RebootMode: "off" | "park" | "disengaged";
@@ -3697,7 +3707,7 @@ export interface components {
             warning_until_age_ms?: number | null;
         };
         /** @enum {string} */
-        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan" | "modelV2" | "radarState" | "carControl" | "longitudinalPlan";
+        StateTopic: "carState" | "controlsState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan" | "modelV2" | "radarState" | "carControl" | "longitudinalPlan" | "accelerometer";
         /** @description Pooled counts and error totals. Unknown fields are refused, so nothing else can leave the device. */
         SteeringSummary: {
             fields: string[];
@@ -7495,7 +7505,7 @@ export interface operations {
     stream: {
         parameters: {
             query?: {
-                /** @description Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, jobs. Omit for all. */
+                /** @description Comma-separated carState, controlsState, deviceState, obdData, roadCameraState, liveCalibration, uiDebug, selfdriveState, carrotMan, modelV2, radarState, carControl, longitudinalPlan, accelerometer, jobs. Omit for all. */
                 topics?: string;
             };
             header?: never;

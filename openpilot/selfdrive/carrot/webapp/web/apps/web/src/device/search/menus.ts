@@ -13,9 +13,9 @@ import { createIndex, type Entry, type Result } from './rank.ts';
 
 // Other everyday words for the same place.
 const aliases = {
-  ko: { navigation: '내비 네비 네비게이션 지도 검색 길찾기', remote: '페어링 키 등록 매핑', vehicle: '핑거프린트', logs: '전송 다운로드', files: '파일 정보', state: '기기 상태', account: '연결' },
-  en: { navigation: 'navigation directions map search', remote: 'pairing key mapping', vehicle: 'fingerprint', logs: 'send download', files: 'file info', state: 'device status', account: 'connection' },
-  'zh-Hans': { navigation: '导航 地图 搜索 路线', remote: '配对 按键 映射', vehicle: '指纹', logs: '发送 下载', files: '文件信息', state: '设备状态', account: '连接' },
+  ko: { navigation: '내비 네비 네비게이션 지도 검색 길찾기', remote: '페어링 키 등록 매핑', vehicle: '핑거프린트', logs: '전송 다운로드', files: '파일 정보', state: '기기 상태', account: '연결', angle: '카메라 각도 보정 캘리브레이션 피치 요 롤 거치' },
+  en: { navigation: 'navigation directions map search', remote: 'pairing key mapping', vehicle: 'fingerprint', logs: 'send download', files: 'file info', state: 'device status', account: 'connection', angle: 'camera angle calibration pitch yaw roll mount' },
+  'zh-Hans': { navigation: '导航 地图 搜索 路线', remote: '配对 按键 映射', vehicle: '指纹', logs: '发送 下载', files: '文件信息', state: '设备状态', account: '连接', angle: '摄像头 角度 校准 俯仰 偏航 横滚 支架' },
 } satisfies Record<Locale, unknown>;
 
 // A word from another language still finds the menu, but the name on screen decides the order.
@@ -67,6 +67,7 @@ function entries(locale: Locale): Entry[] {
     tool('time-sync', 'clockSync', tools.clockDetail, 'clockSync'),
     page(infoHref, 'systemDeviceInfoTitle', tools.infoDetail),
     page('/system/diagnostics/assistant', 'assistant', tools.assistantDetail, 'ChatGPT', also.account, 'assistant', ...everywhere(lang => overviewLabels[lang].assistant)),
+    page('/system/diagnostics/mount', 'mount', tools.mountDetail, also.angle, 'calibration'),
     page('/system/diagnostics/obd', 'obd', t.navSystem, 'OBD2', 'BLE', 'DTC'),
     page(visionPath, 'vision', t.navSystem, 'xiaoge', 'ONNX'),
     page(auditHref, 'audit', t.navSettings, 'fingerprint'),

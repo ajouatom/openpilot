@@ -116,6 +116,7 @@ export function DiagnosticsView(props: Props) {
       <section class="system-action-group" aria-labelledby="diag-checks">
         <h2 class="cw-section-title" id="diag-checks">{t().checks}</h2>
         <ul class="system-list">
+          <LinkRow href={home + '/mount'} title={t().mount} detail={t().mountDetail} />
           <LinkRow href={home + '/obd'} title={t().obd} detail={t().obdDetail} />
           <Disclosure {...row('system-console')} title={t().console} detail={t().consoleDetail}>
             <DiagnosticTools tool="system-console" locale={props.locale} features={props.features} />

@@ -19,6 +19,7 @@ pub enum StateTopic {
     RadarState,
     CarControl,
     LongitudinalPlan,
+    Accelerometer,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,6 +180,9 @@ pub enum Reading {
     LiveCalibration {
         /// True only for LiveCalibrationData.Status.calibrated.
         calibrated: bool,
+        /// True for a finished calibration beyond the model's limits. Omitted otherwise.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        out_of_range: bool,
         /// Roll, pitch and yaw in radians.
         #[cfg_attr(feature = "openapi", schema(min_items = 3, max_items = 3))]
         rpy_calib: [f32; 3],
@@ -249,6 +253,14 @@ pub enum Reading {
         #[cfg_attr(feature = "openapi", schema(required = true))]
         cruise_target_kph: Option<f32>,
     },
+    /// How the device leans. Averaged over about 100 ms.
+    Accelerometer {
+        /// Specific force forward, right and down of the device, in m/s².
+        #[cfg_attr(feature = "openapi", schema(min_items = 3, max_items = 3))]
+        acceleration: [f32; 3],
+        /// Largest change of one axis within the average.
+        shake: f32,
+    },
 }
 
 impl Reading {
@@ -292,6 +304,10 @@ impl Reading {
                         .chain(tracks)
                         .all(RadarTrack::is_valid)
             }
+            Self::Accelerometer {
+                acceleration,
+                shake,
+            } => acceleration.iter().chain([shake]).all(|v| v.is_finite()),
             _ => true,
         }
     }
@@ -323,6 +339,7 @@ impl Reading {
             Self::Radar { .. } => StateTopic::RadarState,
             Self::CarControl { .. } => StateTopic::CarControl,
             Self::Plan { .. } => StateTopic::LongitudinalPlan,
+            Self::Accelerometer { .. } => StateTopic::Accelerometer,
         }
     }
 }

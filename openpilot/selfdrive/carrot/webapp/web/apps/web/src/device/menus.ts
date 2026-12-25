@@ -14,7 +14,7 @@ const ko = {
   vision: 'ONNX 진단', mapbox: 'Mapbox 토큰', sshKeys: 'SSH 키', sshLookup: 'GitHub 공개키',
   setupFirst: '초기 설정', searchMenus: '메뉴·설정·날짜·파일명 검색', update: '업데이트', git: '고급 Git',
   models: '모델·eGPU', backup: '백업·복원', diagnostics: '진단·연결', danger: '전원·초기화',
-  bluetooth: '블루투스 리모컨', assistant: 'CarrotAssist', obd: 'OBD 진단기',
+  bluetooth: '블루투스 리모컨', assistant: 'CarrotAssist', obd: 'OBD 진단기', mount: '설치 각도',
   settingsLoading: '설정을 불러오는 중…', settingsFailed: '설정을 불러오지 못했습니다.',
   settingsUnsupported: '이 서버에서는 설정 조회를 지원하지 않습니다.',
   trip: '주행 요약', replay: '영상 재생', destination: '목적지',
@@ -29,7 +29,7 @@ const en: Labels = {
   setupFirst: 'Initial setup', searchMenus: 'Menu, setting, date or file', update: 'Update', git: 'Advanced Git',
   models: 'Models · eGPU', backup: 'Backup & restore', diagnostics: 'Diagnostics & connections',
   danger: 'Power & reset', bluetooth: 'Bluetooth remotes', assistant: 'CarrotAssist',
-  obd: 'OBD diagnostics',
+  obd: 'OBD diagnostics', mount: 'Mounting angle',
   settingsLoading: 'Loading settings…', settingsFailed: 'Could not load settings.',
   settingsUnsupported: 'This server does not support reading settings.',
   trip: 'Trip summary', replay: 'Video player', destination: 'Destination',
@@ -42,7 +42,7 @@ const zh: Labels = {
   vision: 'ONNX 诊断', mapbox: 'Mapbox 令牌', sshKeys: 'SSH 密钥', sshLookup: 'GitHub 公钥',
   setupFirst: '初始设置', searchMenus: '搜索菜单、设置、日期或文件名', update: '更新', git: '高级 Git',
   models: '模型·eGPU', backup: '备份与恢复', diagnostics: '诊断与连接', danger: '电源与重置',
-  bluetooth: '蓝牙遥控器', assistant: 'CarrotAssist', obd: 'OBD 诊断',
+  bluetooth: '蓝牙遥控器', assistant: 'CarrotAssist', obd: 'OBD 诊断', mount: '安装角度',
   settingsLoading: '正在加载设置…', settingsFailed: '无法加载设置。',
   settingsUnsupported: '此服务器不支持读取设置。',
   trip: '行程摘要', replay: '视频播放', destination: '目的地',
@@ -97,7 +97,7 @@ const menus: readonly Menu[] = [
   ...children('/logs', { '?filter=dashcam': 'logsFilterDashcam', '?filter=screen': 'logsFilterScreen' }),
   ...systemGroups.flatMap((group): readonly Menu[] => group.items),
   { href: gitToolsPath, labelKey: 'git', parent: '/system/update' },
-  ...children('/system/diagnostics', { '/bluetooth': 'bluetooth', '/obd': 'obd', '/assistant': 'assistant' }),
+  ...children('/system/diagnostics', { '/bluetooth': 'bluetooth', '/mount': 'mount', '/obd': 'obd', '/assistant': 'assistant' }),
 ];
 
 // These destinations already have a launcher or a tab in their parent screen.

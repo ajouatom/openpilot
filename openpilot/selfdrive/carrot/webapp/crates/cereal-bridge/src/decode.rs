@@ -19,7 +19,7 @@ use crate::log_capnp::frame_data::ImageSensor;
 use crate::log_capnp::live_calibration_data::Status;
 use crate::log_capnp::{
     controls_state, device_state, event, frame_data, live_calibration_data, longitudinal_plan,
-    model_data_v2, radar_state, selfdrive_state, u_i_debug,
+    model_data_v2, radar_state, selfdrive_state, sensor_event_data, u_i_debug,
 };
 use crate::scene;
 
@@ -37,6 +37,7 @@ pub enum Service {
     RadarState,
     CarControl,
     LongitudinalPlan,
+    Accelerometer,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -111,8 +112,17 @@ pub enum Value {
     },
     LiveCalibration {
         calibrated: bool,
+        /// A finished calibration whose angles are beyond the model's limits.
+        #[serde(default)]
+        out_of_range: bool,
         /// Roll, pitch and yaw in radians, without display rounding.
         rpy_calib: [f32; 3],
+    },
+    Accelerometer {
+        /// Specific force forward, right and down of the device, in m/s².
+        acceleration: [f32; 3],
+        /// Largest change of one axis within the merged samples.
+        shake: f32,
     },
 }
 
@@ -168,6 +178,7 @@ impl Service {
         static RADAR: OnceLock<Option<usize>> = OnceLock::new();
         static ACTIVE: OnceLock<Option<usize>> = OnceLock::new();
         static MODE: OnceLock<Option<usize>> = OnceLock::new();
+        static STAMP: OnceLock<Option<usize>> = OnceLock::new();
         match self {
             Self::CarState => SPEED.get_or_init(|| scalar_end::<car_state::Owned, f32>("vEgo")),
             Self::ControlsState => {
@@ -207,6 +218,9 @@ impl Service {
             }
             Self::LongitudinalPlan => {
                 MODE.get_or_init(|| scalar_end::<longitudinal_plan::Owned, i32>("myDrivingMode"))
+            }
+            Self::Accelerometer => {
+                STAMP.get_or_init(|| scalar_end::<sensor_event_data::Owned, i64>("timestamp"))
             }
         }
         .ok_or(DecodeError::SchemaMismatch)
@@ -366,7 +380,28 @@ fn calibration_value(calibration: live_calibration_data::Reader<'_>) -> Result<V
     }
     Ok(Value::LiveCalibration {
         calibrated: status == Status::Calibrated,
+        out_of_range: status == Status::Invalid,
         rpy_calib,
+    })
+}
+
+// The chip axes in the device frame, as locationd reads them.
+fn acceleration_value(event: sensor_event_data::Reader<'_>) -> Result<Value, DecodeError> {
+    Service::Accelerometer.check_data(event)?;
+    let Ok(sensor_event_data::Acceleration(sample)) = event.which() else {
+        return Err(DecodeError::SchemaMismatch);
+    };
+    let chip = sample?.get_v()?;
+    if chip.len() != 3 {
+        return Err(DecodeError::SchemaMismatch);
+    }
+    let acceleration = [-chip.get(2), -chip.get(1), -chip.get(0)];
+    if !acceleration.into_iter().all(f32::is_finite) {
+        return Err(DecodeError::NonFinite);
+    }
+    Ok(Value::Accelerometer {
+        acceleration,
+        shake: 0.,
     })
 }
 
@@ -482,6 +517,7 @@ pub(super) fn decode_capture(
             service.check_data(plan)?;
             scene::plan(plan)
         }
+        (Service::Accelerometer, event::Accelerometer(event)) => acceleration_value(event?)?,
         _ => return Err(DecodeError::WrongService),
     };
     Ok(Sample {
@@ -538,6 +574,14 @@ mod tests {
                 plan.set_my_driving_mode(value as i32);
                 plan.set_traffic_state(1);
                 plan.set_cruise_target(72.);
+            }
+            Service::Accelerometer => {
+                let mut event = root.init_accelerometer();
+                event.set_timestamp(TIME as i64);
+                event
+                    .init_acceleration()
+                    .set_v(&[9.8, 0.2, value][..])
+                    .unwrap();
             }
         }
         write_message_to_words(&message)
@@ -857,6 +901,7 @@ mod tests {
             Service::RadarState,
             Service::CarControl,
             Service::LongitudinalPlan,
+            Service::Accelerometer,
         ] {
             let mut bytes = frame(service, 1., true);
             bytes[PAYLOAD..PAYLOAD + 8].fill(0);
@@ -946,7 +991,16 @@ mod tests {
                 0.01,
                 Value::LiveCalibration {
                     calibrated: true,
+                    out_of_range: false,
                     rpy_calib: [0.01, 0., -0.03],
+                },
+            ),
+            (
+                Service::Accelerometer,
+                -0.5,
+                Value::Accelerometer {
+                    acceleration: [0.5, -0.2, -9.8],
+                    shake: 0.,
                 },
             ),
         ] {
@@ -998,6 +1052,7 @@ mod tests {
                 read(status, &[0.; 3]).unwrap().value,
                 Value::LiveCalibration {
                     calibrated: false,
+                    out_of_range: status == Status::Invalid,
                     rpy_calib: [0.; 3],
                 }
             );
@@ -1158,6 +1213,10 @@ mod tests {
                 Service::LiveCalibration,
                 frame(Service::LiveCalibration, 0.01, true),
             ),
+            (
+                Service::Accelerometer,
+                frame(Service::Accelerometer, 0.5, true),
+            ),
         ] {
             for bit in 0..bytes.len() * 8 {
                 bytes[bit / 8] ^= 1 << (bit % 8);
@@ -1239,6 +1298,12 @@ mod tests {
                     } => {
                         assert!(AudibleAlert::try_from(alert).is_ok());
                         assert_eq!(prompt_sequence, 0);
+                    }
+                    Value::Accelerometer {
+                        acceleration,
+                        shake,
+                    } => {
+                        assert!(acceleration.into_iter().chain([shake]).all(f32::is_finite));
                     }
                     Value::UiDebug { .. } | Value::CarrotMan { .. } | Value::CarControl { .. } => {}
                 }

@@ -273,6 +273,7 @@ async fn frame_subscription_keeps_nanoseconds_and_reports_calibration_status() {
     assert!(!source.publish(ns, ns, true, camera(ns, ns + 1)));
     assert!(source.publish(ns, ns, true, camera(ns - 2, ns - 1)));
     let calibration = |pitch| Reading::LiveCalibration {
+        out_of_range: false,
         calibrated: false,
         rpy_calib: [0., pitch, 0.],
     };
