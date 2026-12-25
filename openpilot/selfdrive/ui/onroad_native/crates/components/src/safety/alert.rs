@@ -9,10 +9,14 @@ use crate::Ui;
 use crate::layout::{NoticeCards, NoticeMemory};
 use crate::tokens::alert;
 
-pub fn draw(ui: &Ui<'_>, cards: &NoticeCards, memory: &NoticeMemory, p: &mut Painter<'_>) {
+/// 테두리의 빛은 속도와 차로 글자 아래에 깔아 글자색이 물들지 않게 한다.
+pub fn draw_under(ui: &Ui<'_>, cards: &NoticeCards, p: &mut Painter<'_>) {
     if cards.frame > 0.01 {
         draw_frame(ui, cards.frame_color, &mut p.faded(cards.frame));
     }
+}
+
+pub fn draw(ui: &Ui<'_>, memory: &NoticeMemory, p: &mut Painter<'_>) {
     if let Some((card, pose)) = memory.alert() {
         notice_card::draw(ui, card, pose, p);
     }
@@ -94,7 +98,8 @@ mod tests {
             let mut scene = Scene::default();
             let ui = ui(now, Device::C3, time, &fonts);
             let layout = Layout::new(&ui, &mut memory);
-            draw(&ui, &layout.cards, &memory.cards, &mut Painter::new(&mut scene));
+            draw_under(&ui, &layout.cards, &mut Painter::new(&mut scene));
+            draw(&ui, &memory.cards, &mut Painter::new(&mut scene));
             scene.items.iter().filter(|item| matches!(item, Item::Text(text) if text.color.a > 0.0)).count()
         };
         assert_eq!(count(&now, 0.0), 1);

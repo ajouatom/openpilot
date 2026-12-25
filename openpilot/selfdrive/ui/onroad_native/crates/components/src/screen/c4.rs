@@ -91,6 +91,9 @@ impl Parts {
         if has(Layer::SideLight) && whole > GONE {
             self.side_light.draw(ui, &mut p.faded(whole));
         }
+        if has(Layer::Alert) {
+            safety::alert::draw_under(ui, &layout.cards, p);
+        }
         // 큰 카드가 뜨면 위쪽 절반이 비킨다. 속도, 주행 모드, 차간 단계, 회전 안내는 남는다.
         let upper = 1.0 - layout.cards.above;
         if upper > GONE {
@@ -114,7 +117,7 @@ impl Parts {
             safety::auto_signal::draw(ui, &memory.cards, p);
         }
         if has(Layer::Alert) {
-            safety::alert::draw(ui, &layout.cards, &memory.cards, p);
+            safety::alert::draw(ui, &memory.cards, p);
         }
     }
 

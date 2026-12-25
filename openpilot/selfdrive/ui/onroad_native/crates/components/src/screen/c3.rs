@@ -89,6 +89,9 @@ impl Parts {
         if has(Layer::SideLight) && extra > GONE {
             self.side_light.draw(ui, &mut p.faded(extra));
         }
+        if has(Layer::Alert) {
+            safety::alert::draw_under(ui, &layout.cards, p);
+        }
         self.draw_status(ui, frame, &layout, p);
         self.draw_guides(ui, frame, &layout, p);
         // 방향지시등 안내는 경고 뒤에서 내려온다.
@@ -96,7 +99,7 @@ impl Parts {
             safety::auto_signal::draw(ui, &memory.cards, p);
         }
         if has(Layer::Alert) {
-            safety::alert::draw(ui, &layout.cards, &memory.cards, p);
+            safety::alert::draw(ui, &memory.cards, p);
         }
     }
 
