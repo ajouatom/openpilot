@@ -16,7 +16,7 @@ use openpilot_cereal::{
 use openpilot_desire::{
     helper::DesireHelper,
     turn_intent::{
-        Car, Control, Frame, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S, GAP_S,
+        Car, Control, Frame, Left, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S, GAP_S,
     },
 };
 use openpilot_logging::{log_site, producer::Logger, record::Record, Fields, Value};
@@ -79,6 +79,8 @@ impl TurnIntentLog {
             self.observe_shadow(logger, None, None);
             return;
         };
+        let seen = left(model, car).ok();
+        self.detector.left = seen;
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
             helper.turn_intent = Some((step.direction, frame.t));
@@ -87,7 +89,19 @@ impl TurnIntentLog {
         // A candidate always turns the status to Emitted; a restart moves the start.
         if state != self.last || take.is_some() {
             self.last = state;
-            let fields = fields(&frame, step, helper, car, take);
+            let mut fields = fields(&frame, step, helper, car, take);
+            if let Some(seen) = seen.filter(|_| step.is_some_and(|step| step.direction == 1)) {
+                fields.extend(
+                    [
+                        ("left_line", Value::Integer(seen.line.into())),
+                        ("line_prob", Value::Float(seen.line_prob)),
+                        ("edge_std", Value::Float(seen.edge_std)),
+                        ("edge_far", Value::Float(seen.edge_far)),
+                        ("turn_ahead", Value::Float(seen.turn_ahead)),
+                    ]
+                    .map(|(name, value)| (name.to_owned(), value)),
+                );
+            }
             if let Ok(record) = Record::event("turnIntent", Vec::new(), fields) {
                 let _ = logger.emit(log_site!(), record);
             }
@@ -278,6 +292,28 @@ fn frame<'a>(
     Ok((frame, car))
 }
 
+/// What lies left of the car, with this frame's model and carState.
+fn left(model: event::Reader<'_>, car: car_state::Reader<'_>) -> Result<Left, Error> {
+    let event::ModelV2(data) = model.which()? else {
+        return Err(Error::Contract("model output event"));
+    };
+    let data = data?;
+    let edge = data
+        .get_road_edges()?
+        .try_get(0)
+        .ok_or(Error::Contract("left road edge"))?
+        .get_y()?;
+    let ahead = data.get_meta()?.get_desire_prediction()?;
+    Ok(Left {
+        line: car.get_left_lane_line(),
+        line_prob: at(data.get_lane_line_probs()?, 1),
+        edge_std: at(data.get_road_edge_stds()?, 0),
+        edge_far: at(edge, 16) - at(edge, 4),
+        // Turn left, 2 s and 8 s ahead: rows 0 and 3 of eight desires.
+        turn_ahead: at(ahead, 1).max(at(ahead, 25)),
+    })
+}
+
 fn fields(
     frame: &Frame,
     step: Option<Step>,
@@ -416,6 +452,28 @@ mod tests {
             .init_meta()
             .set_desire_state(&[0., 0.3, 0.6, 0., 0., 0., 0., 0.][..])?;
         model.init_jetlink();
+        let (mut edge, mut ahead) = ([0_f32; 33], [0_f32; 32]);
+        (edge[4], edge[16], ahead[1], ahead[25]) = (-4., -12., 0.02, 0.05);
+        let mut second = Builder::new_default();
+        let mut seen = second.init_root::<event::Builder<'_>>().init_model_v2();
+        seen.reborrow().init_road_edges(2).get(0).set_y(&edge[..])?;
+        seen.reborrow().set_road_edge_stds(&[2_f32, 1.][..])?;
+        seen.reborrow()
+            .set_lane_line_probs(&[0.1_f32, 0.9, 0.8, 0.2][..])?;
+        seen.init_meta().set_desire_prediction(&ahead[..])?;
+        let mut white = Builder::new_default();
+        let mut cs = white.init_root::<car_state::Builder<'_>>();
+        cs.set_left_lane_line(21);
+        assert_eq!(
+            left(second.get_root_as_reader()?, cs.into_reader())?,
+            Left {
+                line: 21,
+                line_prob: 0.9_f32.into(),
+                edge_std: 2.,
+                edge_far: -8.,
+                turn_ahead: 0.05_f32.into(),
+            }
+        );
         let helper = DesireHelper::default();
         let reader = message.get_root_as_reader::<event::Reader<'_>>()?;
         let fresh_topics = topics(true)?;
