@@ -4,6 +4,9 @@
 //! log events show both, beside DesireHelper's own verdicts for that frame,
 //! when the latch, hold reason or candidate changes and on every take.
 //!
+//! `hand_turn` follows on the same frame: a left turn begun by hand that the
+//! detector gave up on takes the same way, logged with `hand`.
+//!
 //! On IONIQ 5 PE with native CD210 the separate turnIntentShadow event
 //! summarizes a latch after it ends. It never feeds a candidate to the helper.
 mod shadow;
@@ -14,6 +17,7 @@ use openpilot_cereal::{
     log_capnp::{event, jetlink_frame_status, x_y_z_t_data},
 };
 use openpilot_desire::{
+    hand_turn::{Hand, HandTurn},
     helper::DesireHelper,
     turn_intent::{
         Car, Control, Frame, Lever, Status, Step, Take, TurnIntent, CAR_MAX_AGE_S, GAP_S,
@@ -22,9 +26,13 @@ use openpilot_desire::{
 use openpilot_logging::{log_site, producer::Logger, record::Record, Fields, Value};
 use openpilot_messaging::state::State as Topics;
 
+/// A radarState older than this counts as missing: four of its periods.
+const RADAR_MAX_AGE_S: f64 = 0.2;
+
 #[derive(Default)]
 pub struct TurnIntentLog {
     detector: TurnIntent,
+    hand: Option<HandTurn>,
     shadow: Option<shadow::Observer>,
     /// Direction, status and start of the last logged frame.
     last: Option<(u8, Status, u64)>,
@@ -33,10 +41,12 @@ pub struct TurnIntentLog {
 impl TurnIntentLog {
     /// The comparison was trained only on this vehicle's native camera data.
     pub fn for_car(fingerprint: &str, model_id: &str) -> Self {
+        let known =
+            fingerprint == "HYUNDAI_IONIQ_5_PE" && model_id == crate::internal_model::CD210.id;
         Self {
-            shadow: (fingerprint == "HYUNDAI_IONIQ_5_PE"
-                && model_id == crate::internal_model::CD210.id)
-                .then(shadow::Observer::default),
+            // Only there `turn_memory` can enter the request as an old one.
+            hand: known.then(HandTurn::default),
+            shadow: known.then(shadow::Observer::default),
             ..Self::default()
         }
     }
@@ -83,11 +93,22 @@ impl TurnIntentLog {
         if let Some(step) = step.filter(|step| step.candidate) {
             helper.turn_intent = Some((step.direction, frame.t));
         }
+        let by_hand = self
+            .hand
+            .as_mut()
+            .is_some_and(|detector| detector.update(&frame, step, hand(model, topics, read).ok()));
+        if by_hand {
+            helper.turn_intent = Some((1, frame.t));
+            helper.hand_turn = true;
+        }
         let state = step.map(|step| (step.direction, step.status, step.start.to_bits()));
         // A candidate always turns the status to Emitted; a restart moves the start.
-        if state != self.last || take.is_some() {
+        if state != self.last || take.is_some() || by_hand {
             self.last = state;
-            let fields = fields(&frame, step, helper, car, take);
+            let mut fields = fields(&frame, step, helper, car, take);
+            if by_hand {
+                fields.insert("hand".to_owned(), Value::Bool(true));
+            }
             if let Ok(record) = Record::event("turnIntent", Vec::new(), fields) {
                 let _ = logger.emit(log_site!(), record);
             }
@@ -278,6 +299,37 @@ fn frame<'a>(
     Ok((frame, car))
 }
 
+fn hand(model: event::Reader<'_>, topics: &Topics, read: f64) -> Result<Hand, Error> {
+    let event::ModelV2(data) = model.which()? else {
+        return Err(Error::Contract("model output event"));
+    };
+    let event::CarState(car) = topics.topic("carState")?.event()?.which()? else {
+        return Err(Error::Contract("expected carState"));
+    };
+    let event::CarControl(control) = topics.topic("carControl")?.event()?.which()? else {
+        return Err(Error::Contract("expected carControl"));
+    };
+    let radar = topics.topic("radarState")?;
+    let age = read - radar.log_mono_time as f64 * 1e-9;
+    let event::RadarState(leads) = radar.event()?.which()? else {
+        return Err(Error::Contract("expected radarState"));
+    };
+    let (car, lead) = (car?, leads?.get_lead_one()?);
+    Ok(Hand {
+        pressed: car.get_steering_pressed(),
+        torque: car.get_steering_torque().into(),
+        command_deg: control?.get_actuators()?.get_steering_angle_deg().into(),
+        lead_m: if !radar.valid || !(0. ..=RADAR_MAX_AGE_S).contains(&age) {
+            f64::NAN
+        } else if lead.get_status() {
+            lead.get_d_rel().into()
+        } else {
+            f64::INFINITY
+        },
+        plan_deg: -at(data?.get_orientation()?.get_z()?, 20).to_degrees(),
+    })
+}
+
 fn fields(
     frame: &Frame,
     step: Option<Step>,
@@ -393,6 +445,61 @@ mod tests {
     }
 
     #[test]
+    fn the_hand_reads_torque_command_and_a_fresh_lead() -> Result<(), Error> {
+        let mut heading = [0_f32; 33];
+        heading[20] = -25_f32.to_radians();
+        let mut message = Builder::new_default();
+        message
+            .init_root::<event::Builder<'_>>()
+            .init_model_v2()
+            .init_orientation()
+            .set_z(&heading[..])?;
+        let model = message.get_root_as_reader::<event::Reader<'_>>()?;
+        let mut car = Builder::new_default();
+        let mut cs = car.init_root::<event::Builder<'_>>().init_car_state();
+        cs.set_steering_pressed(true);
+        cs.set_steering_torque(420.);
+        let mut control = Builder::new_default();
+        control
+            .init_root::<event::Builder<'_>>()
+            .init_car_control()
+            .init_actuators()
+            .set_steering_angle_deg(-8.);
+        for (lead, valid, read, expected) in [
+            (true, true, 10.1, Some(14.)),
+            (false, true, 10.1, Some(f64::INFINITY)),
+            (true, true, 10.3, None),
+            (true, false, 10.1, None),
+        ] {
+            let mut radar = Builder::new_default();
+            let mut root = radar.init_root::<event::Builder<'_>>();
+            root.set_log_mono_time(10_000_000_000);
+            root.set_valid(valid);
+            let mut one = root.init_radar_state().init_lead_one();
+            one.set_status(lead);
+            one.set_d_rel(14.);
+            let mut state = Topics::new(
+                &["carState", "carControl", "radarState"],
+                Default::default(),
+            )?;
+            state.update(
+                10.01,
+                &[&car, &control, &radar].map(capnp::serialize::write_message_to_words),
+            )?;
+            let got = hand(model, &state, read)?;
+            assert!((got.plan_deg - 25.).abs() < 1e-4);
+            assert_eq!(
+                (got.pressed, got.torque, got.command_deg),
+                (true, 420., -8.)
+            );
+            assert_eq!(Some(got.lead_m).filter(|lead| !lead.is_nan()), expected);
+        }
+        // Without radarState there is no hand input, so nothing is asked.
+        assert!(hand(model, &topics(true)?, 10.03).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn the_frame_reads_the_published_model_and_fresh_car_inputs() -> Result<(), Error> {
         let mut message = Builder::new_default();
         let mut root = message.init_root::<event::Builder<'_>>();
@@ -450,6 +557,13 @@ mod tests {
         assert!(TurnIntentLog::for_car("HYUNDAI_IONIQ_5_PE", "cheddar")
             .shadow
             .is_none());
+        for (car, model, on) in [
+            ("HYUNDAI_IONIQ_5_PE", "cd210", true),
+            ("HYUNDAI_IONIQ_5_PE", "cheddar", false),
+            ("other", "cd210", false),
+        ] {
+            assert_eq!(TurnIntentLog::for_car(car, model).hand.is_some(), on);
+        }
         let mut comparison = DesireHelper::default();
         let mut detector = TurnIntent::default();
         let s = detector.update(&current).expect("latched physical lever");

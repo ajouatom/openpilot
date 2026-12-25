@@ -72,6 +72,8 @@ pub struct DrivingRuntime<'a> {
     usb: Option<UsbModel>,
     internal_dirty: bool,
     turn: crate::turn_memory::TurnMemory,
+    /// `turn` has entered this run's request by itself: feed no pulse.
+    drop_pulse: bool,
     cd210_queue: bool,
 }
 
@@ -151,6 +153,7 @@ impl<'a> DrivingRuntime<'a> {
             usb: None,
             internal_dirty: false,
             turn: Default::default(),
+            drop_pulse: false,
             cd210_queue: crate::internal_model::identify(bundle).id
                 == crate::internal_model::CD210.id
                 && !is_recurrent(bundle)
@@ -254,6 +257,10 @@ impl<'a> DrivingRuntime<'a> {
         for (target, value) in self.input_bytes.chunks_exact_mut(4).zip(packed) {
             target.copy_from_slice(&value.to_ne_bytes());
         }
+        if std::mem::take(&mut self.drop_pulse) {
+            // The packed inputs begin with the eight desire pulses.
+            self.input_bytes[..32].fill(0);
+        }
         self.backend.write("packed_npy_inputs", &self.input_bytes)?;
         self.internal_dirty = true;
         self.backend.execute("prepare")?;
@@ -348,7 +355,9 @@ impl<'a> DrivingRuntime<'a> {
         let frame = crate::turn_memory::frame(inputs, topics, helper, now, edge, runs, fresh);
         let held = self.turn.holding();
         let ended = self.turn.fields(false);
-        if let Some(queue) = self.turn.before(&frame).queue() {
+        let change = self.turn.before(&frame);
+        self.drop_pulse = change.drops_pulse();
+        if let Some(queue) = change.queue() {
             self.backend.write("desire_q", &queue)?;
         }
         Ok(match (held, self.turn.holding()) {
