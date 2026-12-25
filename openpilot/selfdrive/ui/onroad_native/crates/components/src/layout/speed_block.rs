@@ -1,6 +1,6 @@
 //! 왼쪽 아래 속도 묶음. 현재속도·설정속도·속도 이유·기어·차간·DM 의 자리를 한 번에 정한다.
 //!
-//! C3 는 설정속도와 이유 / 현재속도와 세로 차간 막대, 그 옆 위쪽에 주행모드 / 기어·DM 순서다.
+//! C3 는 현재속도, 그 오른쪽에 이유와 작은 설정속도를 위아래로, 그 옆에 세로 차간 막대 / 기어·주행모드·DM 순서다.
 //! C4 는 설정속도와 이유 / 현재속도 / 기어·주행모드·눕힌 차간 막대 순서다.
 
 use core::fmt::Write;
@@ -11,7 +11,7 @@ use scene::Rect;
 
 use super::{Placed, Row, row};
 use crate::tokens::font::weight;
-use crate::tokens::{self, driver_monitor, gap_bar, layout, speed_block};
+use crate::tokens::{self, driver_monitor, gap_bar, layout, speed_block, speed_reason};
 use crate::{Latch, Ui, drive, round, safety, state};
 
 /// 현재속도 자리를 몇 칸으로 둘지의 기억.
@@ -52,6 +52,11 @@ pub struct SpeedBlock {
     pub slots: u8,
 }
 
+/// 칸보다 넓은 글자의 줄인 크기. 2px 단위라 숫자가 바뀔 때마다 글자를 새로 굽지 않는다.
+fn fitted(size: f32, width: f32, column: f32) -> f32 {
+    if width > column { (size * column / width / 2.0).floor() * 2.0 } else { size }
+}
+
 /// 반올림한 속도.
 fn whole(speed: f32) -> Row {
     let mut out = Row::new();
@@ -64,12 +69,11 @@ impl SpeedBlock {
         let block = speed_block::get(ui.device);
         let speed_t = tokens::speed::get(ui.device);
         let cap = |size: f32| size * block.cap;
-        let (x, baseline, lift_base) = match ui.is_c3() {
-            true => (layout::c3::PAD_X, ui.height() - layout::c3::SPEED_BOTTOM, speed_t.size),
-            false => (speed_block::c4::X, ui.height() - speed_block::c4::BOTTOM, speed_block::c4::LIFT_BASE),
+        let (x, baseline) = match ui.is_c3() {
+            true => (layout::c3::PAD_X, ui.height() - layout::c3::SPEED_BOTTOM),
+            false => (speed_block::c4::X, ui.height() - speed_block::c4::BOTTOM),
         };
         let speed_y = baseline - block.row;
-        let set_y = speed_y - cap(lift_base) - block.lift;
 
         let speed = ui.speed(ui.now.car.speed_kph);
         // 100 근처에서 칸 수가 오락가락하지 않게 99.5 에 넓히고 94.5 아래에서 좁힌다.
@@ -83,9 +87,19 @@ impl SpeedBlock {
         let known = state::set_speed(ui.now);
         let text = known.map_or_else(|| row(["--"]), |kph| whole(ui.speed(kph)));
         let color = if known.is_some() { ui.drive.color() } else { set_t.off };
-        let set_speed = Placed { x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
+        let (set_x, set_y) = match ui.is_c3() {
+            true => {
+                let speed_w = f32::from(slots) * ui.digit_width(speed_t.size, weight::VALUE);
+                (x + speed_w + speed_block::c3::SIDE, speed_y)
+            }
+            false => (x, speed_y - cap(speed_block::c4::LIFT_BASE) - speed_block::c4::LIFT),
+        };
+        // 세 자리 폭으로 정해 두어 글자가 바뀌어도 옆의 막대가 밀리지 않는다.
+        let column = 3.0 * ui.digit_width(set_t.size, weight::VALUE);
+        let set_speed =
+            Placed { x: set_x, y: set_y, size: set_t.size, w: digits(&text, set_t.size), text, color };
 
-        let reason = Self::reason(ui, &set_speed);
+        let reason = Self::reason(ui, &set_speed, column);
         let mode_t = tokens::drive_mode::get(ui.device);
         let gear = match ui.now.car.gear.as_str() {
             "" => "D",
@@ -100,31 +114,23 @@ impl SpeedBlock {
             w: ui.text_width(gear, mode_t.size, weight::VALUE),
         };
         let gap_t = gap_bar::get(ui.device);
-        // 현재속도 바로 오른쪽.
-        let side = x + f32::from(slots) * ui.digit_width(speed_t.size, weight::VALUE) + gap_t.offset;
-        let has_gap = ui.now.car.gap.is_some();
-        let (mode_x, mode_y) = if ui.is_c3() {
-            let after = if has_gap { gap_t.width + mode_t.gap } else { 0.0 };
-            (side + after, speed_y - cap(speed_t.size) + cap(mode_t.size))
-        } else {
-            (gear.right() + mode_t.gap, baseline)
-        };
         let (text, color) = drive::drive_mode::resolve(ui);
         let mode = Placed {
-            x: mode_x,
-            y: mode_y,
+            x: gear.right() + mode_t.gap,
+            y: baseline,
             size: mode_t.size,
             w: ui.text_width(text, mode_t.size, weight::TEXT),
             text: row([text]),
             color,
         };
 
-        let row_end = if ui.is_c3() { gear.right() } else { mode.right() };
+        let row_end = mode.right();
         let row_middle = baseline - cap(mode_t.size) / 2.0;
-        let gap = has_gap.then(|| match ui.is_c3() {
+        let gap = ui.now.car.gap.is_some().then(|| match ui.is_c3() {
             true => {
                 let height = cap(speed_t.size);
-                GapPlace { rect: Rect::new(side, speed_y - height, gap_t.width, height), vertical: true }
+                let x = set_x + column + gap_t.offset;
+                GapPlace { rect: Rect::new(x, speed_y - height, gap_t.width, height), vertical: true }
             }
             false => {
                 let count = gap_t.count as f32;
@@ -138,7 +144,7 @@ impl SpeedBlock {
         Self { speed, set_speed, is_set: known.is_some(), reason, gear, mode, gap, monitor, slots }
     }
 
-    fn reason(ui: &Ui<'_>, set_speed: &Placed) -> Option<Placed> {
+    fn reason(ui: &Ui<'_>, set_speed: &Placed, column: f32) -> Option<Placed> {
         // C4 는 좁아서 자동 방향지시등 안내가 뜨는 동안 이유가 자리를 내준다.
         let indicator = ui.now.navigation.indicator.as_ref();
         if !ui.is_c3() && indicator.is_some_and(|indicator| !indicator.text1.is_empty()) {
@@ -146,14 +152,14 @@ impl SpeedBlock {
         }
         let t = tokens::speed_reason::get(ui.device);
         let (text, color) = drive::speed_reason::resolve(ui)?;
-        Some(Placed {
-            x: set_speed.right() + t.gap,
-            y: set_speed.y,
-            size: t.size,
-            w: ui.text_width(&text, t.size, weight::TEXT),
-            text,
-            color,
-        })
+        let w = ui.text_width(&text, t.size, weight::TEXT);
+        if !ui.is_c3() {
+            let x = set_speed.right() + speed_reason::c4::GAP;
+            return Some(Placed { x, y: set_speed.y, size: t.size, w, text, color });
+        }
+        let size = fitted(t.size, w, column);
+        let y = set_speed.y - set_speed.size * speed_block::C3.cap - speed_block::c3::STACK;
+        Some(Placed { x: set_speed.x, y, size, w: w * size / t.size, text, color })
     }
 
     /// C3 에서만 이 줄에 선다.
@@ -228,23 +234,35 @@ mod tests {
         assert!(place(120.0) > place(88.0));
     }
 
-    /// 주행모드는 C3 에서 차간 막대 바로 옆, 현재속도의 위쪽에 맞춰 선다.
+    /// C3 는 현재속도 오른쪽에 작은 설정속도를, 그 바로 위에 이유를 붙이고 옆에 차간 막대를 세운다.
     #[test]
-    fn the_mode_stands_next_to_the_gap_bar_on_c3() {
+    fn the_set_speed_stands_beside_the_speed_on_c3() {
         let fonts = fonts();
-        let block = |device, gap| {
+        let block = |device, set_speed_kph, reason| {
             let mut now = UiSnapshot::default();
-            (now.car.gap, now.car.driving_mode) = (gap, Some(model::DrivingMode::Eco));
+            (now.drive.started, now.drive.engaged) = (true, true);
+            now.car.gap = Some(2);
+            now.car.set_speed_kph = Some(set_speed_kph);
+            now.navigation.curve_speed_kph = reason;
             SpeedBlock::new(&ui(&now, device, 0.0, &fonts), &mut SpeedMemory::default())
         };
-        let wide = block(Device::C3, Some(2));
-        let bar = wide.gap.unwrap().rect;
-        let top = wide.mode.y - wide.mode.size * speed_block::C3.cap;
-        assert!(wide.mode.x > bar.right() && (top - bar.y).abs() < 0.01, "{:?} {bar:?}", wide.mode);
-        assert!(wide.mode.y < wide.gear.y && wide.monitor.unwrap().x < bar.right());
-        // 차간 값이 없으면 그 자리로 당긴다.
-        assert_eq!(block(Device::C3, None).mode.x, bar.x);
-        let small = block(Device::C4, Some(2));
-        assert_eq!(small.mode.y, small.gear.y);
+        let (two, three) = (block(Device::C3, 80.0, None), block(Device::C3, 110.0, Some(40.0)));
+        let bar = three.gap.unwrap().rect;
+        assert_eq!(two.gap.unwrap().rect, bar, "숫자가 늘어도 막대는 그대로");
+        assert!(three.set_speed.x > three.speed.right() && three.set_speed.right() < bar.x);
+        assert_eq!(three.set_speed.y, three.speed.y);
+        let reason = three.reason.unwrap();
+        assert!(reason.x == three.set_speed.x && reason.y < three.set_speed.y && reason.right() < bar.x);
+        assert!(three.mode.y > three.speed.y && three.mode.y == three.gear.y);
+        let small = block(Device::C4, 80.0, None);
+        assert!(small.set_speed.y < small.speed.y && small.set_speed.x == small.speed.x);
+    }
+
+    #[test]
+    fn a_long_reason_stays_in_its_column() {
+        for width in [10.0, 200.0, 201.0, 300.0, 420.0] {
+            let size = fitted(44.0, width, 200.0);
+            assert!(width * size / 44.0 <= 200.0 && size % 2.0 == 0.0, "{width} {size}");
+        }
     }
 }

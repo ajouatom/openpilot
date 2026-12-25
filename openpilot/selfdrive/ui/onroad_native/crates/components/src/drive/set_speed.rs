@@ -13,8 +13,8 @@ use crate::{Change, Look, Ui, ease_out, tokens};
 
 /// 바뀐 첫 화면에서 이미 온 시간(초)
 const HEAD_START: f32 = 0.05;
-/// 미끄러져 오는 거리. 글자 크기 대비
-const TRAVEL: f32 = 0.5;
+/// 미끄러져 오는 거리. 글자 크기 대비. 바로 위 속도 이유에 닿지 않는 만큼
+const TRAVEL: f32 = 0.3;
 
 #[derive(Debug, Default)]
 pub struct SetSpeed {

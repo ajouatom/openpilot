@@ -140,11 +140,13 @@ pub mod font {
         pub const BODY: f32 = 76.0;
         /// 현재속도
         pub const HERO: f32 = 232.0;
+        /// 속도 이유. 가장 작은 글자이며 이보다 작게 쓰지 않는다
+        pub const NOTE: f32 = 44.0;
         /// 설정속도
-        pub const SET: f32 = 128.0;
+        pub const SET: f32 = 100.0;
         /// 날짜 · 상태 값 · 안내 두 번째 줄
         pub const SUB: f32 = 60.0;
-        /// 가장 작은 글자. 이보다 작게 쓰지 않는다
+        /// 상태 글자
         pub const TAG: f32 = 48.0;
         /// 시각 · 회전까지 거리 · 큰 경고
         pub const TITLE: f32 = 108.0;
@@ -935,7 +937,6 @@ pub mod drive_mode {
     pub struct Tokens {
         /// CARROT 크루즈
         pub carrot: Rgba,
-        /// 차간 막대에서 띄우는 폭
         pub gap: f32,
         pub gear: Rgba,
         pub mode: Rgba,
@@ -944,7 +945,7 @@ pub mod drive_mode {
 
     pub const C3: Tokens = Tokens {
         carrot: Rgba::hex(0xF7F5F2),
-        gap: 26.0,
+        gap: 18.0,
         gear: Rgba::hex(0xF7F5F2),
         mode: Rgba::hex(0xE6E2DA),
         size: 60.0,
@@ -1104,7 +1105,7 @@ pub mod gap_bar {
         /// 빈 칸
         pub empty_alpha: f32,
         pub grow: f32,
-        /// 현재속도 오른쪽으로 띄우는 폭
+        /// 설정속도 칸 오른쪽으로 띄우는 폭
         pub offset: f32,
         pub radius: f32,
         /// 칸 밑 어두운 테두리
@@ -1165,7 +1166,7 @@ pub mod junction_badge {
         pub size: f32,
     }
 
-    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), lift: 412.0, max_width: 420.0, size: 60.0 };
+    pub const C3: Tokens = Tokens { color: Rgba::hex(0xF7F5F2), lift: 276.0, max_width: 420.0, size: 60.0 };
 }
 
 pub mod lane_guide {
@@ -2205,7 +2206,7 @@ pub mod set_speed {
         off: Rgba::hex(0x9A948A),
         on: Rgba::hex(0xF0823E),
         override_: Rgba::hex(0xF7F5F2),
-        size: 128.0,
+        size: 100.0,
     };
 
     pub const C4: Tokens = Tokens {
@@ -2377,15 +2378,13 @@ pub mod speed_block {
     pub struct Tokens {
         /// 글자 크기 대비 숫자가 차지하는 높이
         pub cap: f32,
-        /// 현재속도에서 설정속도까지
-        pub lift: f32,
         /// 맨 아랫줄에서 현재속도까지
         pub row: f32,
     }
 
-    pub const C3: Tokens = Tokens { cap: 0.727, lift: 44.0, row: 86.0 };
+    pub const C3: Tokens = Tokens { cap: 0.727, row: 86.0 };
 
-    pub const C4: Tokens = Tokens { cap: 0.727, lift: 12.0, row: 33.0 };
+    pub const C4: Tokens = Tokens { cap: 0.727, row: 33.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
@@ -2394,9 +2393,19 @@ pub mod speed_block {
         }
     }
 
+    /// C3 에만 있는 값
+    pub mod c3 {
+        /// 현재속도에서 설정속도까지 옆으로 띄우는 폭
+        pub const SIDE: f32 = 28.0;
+        /// 설정속도와 바로 위 속도 이유 사이
+        pub const STACK: f32 = 20.0;
+    }
+
     /// C4 에만 있는 값
     pub mod c4 {
         pub const BOTTOM: f32 = 14.0;
+        /// 현재속도에서 설정속도까지
+        pub const LIFT: f32 = 12.0;
         /// 설정속도 높이를 정하는 기준 크기
         pub const LIFT_BASE: f32 = 100.0;
         pub const X: f32 = 14.0;
@@ -2502,22 +2511,24 @@ pub mod speed_reason {
         /// 감속 중
         pub caution: Rgba,
         pub color: Rgba,
-        /// 설정속도에서 띄우는 폭
-        pub gap: f32,
         pub size: f32,
     }
 
-    pub const C3: Tokens =
-        Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), gap: 30.0, size: 60.0 };
+    pub const C3: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 44.0 };
 
-    pub const C4: Tokens =
-        Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), gap: 12.5, size: 23.0 };
+    pub const C4: Tokens = Tokens { caution: Rgba::hex(0xF5C84C), color: Rgba::hex(0xE6E2DA), size: 23.0 };
 
     pub const fn get(device: Device) -> &'static Tokens {
         match device {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
+    }
+
+    /// C4 에만 있는 값
+    pub mod c4 {
+        /// 설정속도에서 띄우는 폭
+        pub const GAP: f32 = 12.5;
     }
 }
 
