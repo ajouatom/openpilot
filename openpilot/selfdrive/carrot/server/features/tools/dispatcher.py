@@ -342,7 +342,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       before_head = before_out.strip() if rc_before == 0 else ""
       jobs.append(job, "\n$ git pull\n")
       jobs.progress(job, message="git pull", current=2, total=2)
-      rc = await jobs.stream_exec(job, ["git", *await run_locked_thread(pull_args, repo_dir, target_head)], cwd=repo_dir, timeout=180)
+      args = await run_locked_thread(pull_args, repo_dir, target_head)
+      rc = await jobs.stream_exec(job, ["git", *args], cwd=repo_dir, timeout=180)
       rc_after, after_out = await jobs.capture_exec(["git", "rev-parse", "HEAD"], cwd=repo_dir, timeout=10)
       after_head = after_out.strip() if rc_after == 0 else ""
       clear_git_status_cache()
@@ -350,6 +351,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         clear_recovered_git_ref_error()
       if rc == 0 and before_head != after_head:
         write_git_pull_time()
+        if args[0] == "switch":  # a merge ends with this line, and the web asks for a reboot when it reads "files changed"
+          await jobs.stream_exec(job, ["git", "diff", "--shortstat", before_head, after_head], cwd=repo_dir, timeout=120)
       update_summary = await _build_git_update_summary_async(repo_dir, before_head, after_head, job.get("log") or "") if rc == 0 else None
       result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)
       jobs.finish(job, ok=rc == 0, result=result)
@@ -964,7 +967,8 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
       rc_before, before_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       before_head = before_out.strip() if rc_before == 0 else ""
-      rc, out = run(["git", *await run_locked_thread(pull_args, REPO_DIR, target_head)], cwd=REPO_DIR)
+      args = await run_locked_thread(pull_args, REPO_DIR, target_head)
+      rc, out = run(["git", *args], cwd=REPO_DIR)
       out = (out_config + "\n" + out).strip()
       rc_after, after_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       after_head = after_out.strip() if rc_after == 0 else ""
@@ -973,6 +977,8 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         clear_recovered_git_ref_error()
       if rc == 0 and before_head != after_head:
         write_git_pull_time()
+        if args[0] == "switch":
+          out += "\n" + run(["git", "diff", "--shortstat", before_head, after_head], cwd=REPO_DIR)[1]
       update_summary = _build_git_update_summary_sync(REPO_DIR, before_head, after_head, out) if rc == 0 else None
       payload = {"ok": rc == 0, "rc": rc, "out": out, "summary_key": "git_result_pull_done"}
       if update_summary:

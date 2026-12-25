@@ -335,8 +335,11 @@ def test_web_reset_repairs_migration_before_requested_reset(web_dispatcher, api,
 
 
 @pytest.mark.parametrize("api", ["job", "sync"])
-def test_web_pull_repairs_config_and_updates_current_branch(web_dispatcher, monkeypatch, api):
+@pytest.mark.parametrize("clone", ["shallow", "full"])
+def test_web_pull_repairs_config_and_updates_current_branch(web_dispatcher, monkeypatch, api, clone):
   dispatcher, device, _ = web_dispatcher
+  if clone == "full":
+    git(device, "fetch", "-q", "--unshallow")
   pull_times = []
   monkeypatch.setattr(dispatcher, "write_git_pull_time", lambda: pull_times.append(1))
   git(device, "config", "--replace-all", "remote.origin.fetch",
@@ -346,7 +349,10 @@ def test_web_pull_repairs_config_and_updates_current_branch(web_dispatcher, monk
   assert (device / "version.txt").read_text() == "new\n"
   assert git(device, "branch", "--show-current") == "carrot-wip"
   assert result["update_summary"]["commit_count"] == 1
-  assert dispatch(dispatcher, api, "git_pull")["ok"]  # nothing new
+  # didGitPullUpdate in the web's tools/runtime.js reads this before it asks for a reboot.
+  assert result["out"].count("1 file changed") == 1
+  result = dispatch(dispatcher, api, "git_pull")  # nothing new
+  assert result["ok"] and "changed" not in result["out"], result
   assert pull_times == [1]
 
 
@@ -742,14 +748,28 @@ def test_status_check_on_shallow_clone_asks_without_a_download(tmp_path, monkeyp
   status = read_status(device, monkeypatch)
   assert (status["state"], status["behind"], status["target_head"]) == ("ok", 1, git(seed, "rev-parse", "carrot-wip"))
   assert git(device, "count-objects", "-v") == objects
-  # The launcher installs the system updater's copy over a checkout whose .git nobody wrote since.
-  assert (device / ".git/FETCH_HEAD").exists()
   update(device)
   status = read_status(device, monkeypatch)
   assert (status["state"], status["behind"], status["ahead"]) == ("ok", 0, 0)
   git(remotes["origin"], "update-ref", "-d", "refs/heads/carrot-wip")
   status = read_status(device, monkeypatch)
   assert status["state"] == "fetch_error" and "couldn't find remote ref" in status["error"]
+
+
+@pytest.mark.parametrize("check, state", [("answered", "ok"), ("no connection", "fetch_error"), ("branch not on the server", "error"), ("detached", "error")])
+def test_status_check_marks_the_checkout_even_when_it_fails(tmp_path, monkeypatch, check, state):
+  _, _, device = checkout(tmp_path)
+  if check == "no connection":
+    git(device, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+  elif check == "branch not on the server":
+    git(device, "switch", "-q", "-c", "mine")
+  elif check == "detached":
+    git(device, "checkout", "-q", "--detach")
+  started = device / ".overlay_init"
+  started.touch()
+  assert read_status(device, monkeypatch)["state"] == state
+  # Without a newer file launch_chffrplus.sh installs the system updater's copy, over commits and edits made here too.
+  assert subprocess.run(["find", str(device / ".git"), "-newer", str(started)], capture_output=True, text=True).stdout
 
 
 def test_status_check_on_full_clone_still_fetches_and_counts(tmp_path, monkeypatch):
@@ -789,8 +809,8 @@ def test_pull_on_shallow_clone_never_drops_a_commit_with_a_local_upstream(tmp_pa
 
 def test_pull_on_shallow_clone_follows_the_server_branch_only_forward(tmp_path, monkeypatch):
   seed, remote, device = checkout(tmp_path)
-  # Dated two days before the version here, as after a wrong PC clock: still an update.
-  monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(git(device, 'log', '-1', '--format=%ct')) - 2 * 86400} +0000")
+  # Dated ten days before the version here, as after a wrong PC clock: still an update.
+  monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(git(device, 'log', '-1', '--format=%ct')) - 10 * 86400} +0000")
   push_commit(seed, remote, "next")
   update(device)
   assert git(device, "rev-parse", "HEAD") == git(seed, "rev-parse", "carrot-wip")
@@ -800,6 +820,34 @@ def test_pull_on_shallow_clone_follows_the_server_branch_only_forward(tmp_path, 
   rc, output, target = prepare_git_pull(str(device))
   assert rc == 0 and target == git(seed, "rev-parse", "carrot-wip~1"), output
   assert pull_args(str(device), target) == ["merge", "--ff-only", target]
+
+
+@pytest.mark.parametrize("days_older, own_commit, lists", [(3, False, 1), (12, False, 2), (12, True, 2)])
+def test_pull_on_shallow_clone_after_the_server_merged_an_older_line(tmp_path, monkeypatch, days_older, own_commit, lists):
+  # Asked by date, Git cuts a merge off from all its parents when one is too old, and the version here is not listed.
+  from openpilot.selfdrive.carrot.server.services import git_config
+  seed, remote, device = checkout(tmp_path)
+  files = git(seed, "rev-parse", "HEAD^{tree}")
+  monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(git(device, 'log', '-1', '--format=%ct')) - days_older * 86400} +0000")
+  line = git(seed, "commit-tree", "-m", "older line", files)
+  monkeypatch.delenv("GIT_COMMITTER_DATE")
+  merge = git(seed, "commit-tree", "-m", "merge it", "-p", "HEAD", "-p", line, files)
+  git(seed, "push", "-q", str(remote), f"{merge}:refs/heads/carrot-wip")
+  if own_commit:
+    git(device, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "mine")
+  asked, real = [], git_config._git
+
+  def counted(repo, *args):
+    if args[0] == "fetch":
+      asked.append(args)
+    return real(repo, *args)
+
+  monkeypatch.setattr(git_config, "_git", counted)
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0 and target == merge, output
+  expected = ["merge", "--ff-only", merge] if own_commit else ["switch", "-C", "carrot-wip", merge]
+  assert [pull_args(str(device), merge) for _ in range(2)] == [expected] * 2
+  assert len(asked) == lists  # the second list is 1 MB, and a stopped automatic update keeps asking
 
 
 @pytest.mark.parametrize("api", ["job", "sync"])

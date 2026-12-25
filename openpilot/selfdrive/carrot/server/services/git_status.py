@@ -114,11 +114,12 @@ async def _read_status() -> dict[str, Any]:
     if await _git_text(["rev-parse", "--is-shallow-repository"]) == "true":
       # A shallow clone only asks for the newest version; the update downloads it (git_config.py). A download cut at
       # FETCH_TIMEOUT started over at every check: 350-500 MB an hour at a phone hotspot's 1.2 MB/s, never done (12-25).
+      # Write .git first, as a fetch does even when it fails: launch_chffrplus.sh installs the system updater's copy
+      # over a checkout left untouched.
+      await _git(["fetch", "--quiet", ".", "HEAD"])
       fetch_rc, fetch_out = await _git(["ls-remote", "--exit-code", "--heads", remote, source], timeout=FETCH_TIMEOUT)
       if fetch_rc == 0:
         tip = fetch_out.partition(f"\t{source}")[0].rsplit(maxsplit=1)[-1]
-        # Write .git as a fetch does: launch_chffrplus.sh installs the system updater's copy over a checkout left untouched.
-        await _git(["fetch", "--quiet", ".", "HEAD"])
       fetch_out = fetch_out or f"couldn't find remote ref {source}"
     else:
       fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, f"+{source}:refs/remotes/{remote}/{remote_branch}"], timeout=FETCH_TIMEOUT)

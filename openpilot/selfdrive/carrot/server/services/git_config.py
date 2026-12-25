@@ -1,6 +1,7 @@
 """Repair migrated checkout configuration without changing the selected model."""
 from __future__ import annotations
 
+import functools
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -180,25 +181,34 @@ def pull_args(repo_dir: str, target: str) -> list[str]:
       ahead, behind = _git(repo_dir, "rev-list", "--left-right", "--count", f"HEAD...{target}").split()
       branch = _git(repo_dir, "symbolic-ref", "--short", "HEAD")
       remote = _git(repo_dir, "config", f"branch.{branch}.remote")
-      if ahead != "0" and behind != "0" and _git(repo_dir, "rev-parse", "HEAD") in _server_history(repo_dir, remote, target):
+      if ahead != "0" and behind != "0" and _in_server_history(repo_dir, remote, _git(repo_dir, "rev-parse", "HEAD"), target):
         return ["switch", "-C", branch, target]
   except GitConfigError:
     pass
   return ["merge", "--ff-only", target]
 
 
-def _server_history(repo_dir: str, remote: str, target: str) -> list[str]:
-  """Commits that lead to the server's `target`, from a week before HEAD on.
+# The answer never changes for two commits, and a stopped automatic update asks again every 5 minutes, or every 30 s on
+# the startup failure screen.
+@functools.cache
+def _in_server_history(repo_dir: str, remote: str, head: str, target: str) -> bool:
+  """Whether the server's `target` was built on `head`.
 
-  Asking whether the server has HEAD is not enough: GitHub keeps a commit whose branch was deleted. Only the list is
-  downloaded (56 KB on 12-26), into a repository of its own: `--filter` would turn this one into a partial clone.
+  Asking whether the server has `head` is not enough: GitHub keeps a commit whose branch was deleted. Only the list of
+  commits is downloaded, into a repository of its own: `--filter` would turn this one into a partial clone.
   """
-  # A week, because a commit can be dated before its parent (13 h on 12-06).
-  since = int(_git(repo_dir, "log", "-1", "--format=%ct")) - 7 * 86400
+  url = _git(repo_dir, "remote", "get-url", remote)
+  # A week before both, because a commit can be dated before its parent (13 h on 12-06).
+  since = min(map(int, _git(repo_dir, "log", "--no-walk", "--format=%ct", head, target).split())) - 7 * 86400
   with tempfile.TemporaryDirectory() as history:
     _git(history, "init", "-q", "--bare")
-    _git(history, "fetch", "-q", "--no-tags", "--filter=tree:0", f"--shallow-since={since}", _git(repo_dir, "remote", "get-url", remote), target)
-    return _git(history, "rev-list", target).split()
+    # The commits since then are 56 KB (12-26). They miss `head` when the server merged a line older than that: Git cuts
+    # such a merge off from all its parents. So only the whole list, 1 MB, can say no.
+    for limit in (f"--shallow-since={since}", "--depth=2147483647"):
+      _git(history, "fetch", "-q", "--no-tags", "--filter=tree:0", limit, url, target)
+      if head in _git(history, "rev-list", target).split():
+        return True
+  return False
 
 
 def log_command(repo_dir: str, count: int) -> list[str]:
