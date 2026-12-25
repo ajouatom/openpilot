@@ -61,6 +61,12 @@
     outline-offset: var(--cw-focus-offset);
   }
 
+  .device-update__message {
+    margin: 0;
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+  }
+
   .device-update__system-retry {
     margin-inline-start: var(--cw-space-2);
   }

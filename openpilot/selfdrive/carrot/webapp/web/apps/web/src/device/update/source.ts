@@ -75,6 +75,12 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   let savingRemote: Promise<GitRemotes> | undefined;
   const paged = () => supportsFeature(features(), 'commit_history');
   const state = () => !supported() ? 'unsupported' : failed() ? 'error' : report()?.state ?? 'loading';
+  /** The log of the commit in use. The report leaves it out where history comes in pages. */
+  const [log, setLog] = createSignal<{ head: string; message: string }>();
+  const installedLog = () => {
+    const head = report()?.head;
+    return report()?.history.find(item => item.hash === head)?.message ?? (log()?.head === head ? log()?.message : undefined);
+  };
   const historySession = createHistorySession(report, () => features()?.server_build_id, paged);
   const [worktree, setWorktree] = createSignal<GitWorktree | 'error'>();
   /** The branch has another version to move to. Commits made here are saved first. */
@@ -114,6 +120,15 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
     if (params.head !== report()?.head || page.shallow !== report()?.shallow
       || (params.cursor && next != null && !page.next_cursor)) throw new HistoryConflict();
     return page;
+  }
+
+  /** Only a note under the version, so a failure stays quiet. */
+  async function readInstalledLog(controller: AbortController) {
+    const head = report()?.head;
+    if (!head || !paged()) return;
+    const page = await history({ query: '', date: '', head, offset: 0 }, controller).catch(() => undefined);
+    const message = page?.commits.find(item => item.hash === head)?.message;
+    if (message && !controller.signal.aborted) setLog({ head, message });
   }
 
   async function load(mode: 'read' | 'check' | 'refresh' | 'reconcile', result?: GitOutcome, expected?: GitResult) {
@@ -349,7 +364,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   return { report, busy, checking, cancelled, cancelCheck, state, notice,
     /** The last check failed. The stored state stays on the device. */
     checkFailed: () => failed() && checkedLast, reread: () => load('read'),
-    count, pending, canCheck, canApply, change, apply, matchesReport, paged, history, historySession, refresh,
+    count, pending, canCheck, canApply, change, apply, matchesReport, paged, history, installedLog, readInstalledLog, historySession, refresh,
     canListRemotes, canSaveRemote, remotes, listRemotes, saveRemote, canBrowseRemote, scanRemotes, groups,
     canReadWorktree, readWorktree, worktree, replacesWork, dismiss: () => { if (!active) setChange(undefined); },
     // Both only read. A failed check starts over instead of falling back to the stored state.

@@ -333,6 +333,8 @@ export async function checkUpdate(page, base, trial, runtime, checkAccessibility
     }
   }
   assert.equal(trial.checks, 5);
+  // What the installed commit changed stays readable once nothing newer waits.
+  await panel.locator('.device-update__message').getByText(history[0].message, { exact: true }).waitFor();
   assert.equal(await badge.getAttribute('data-visible'), 'false');
   trial.features.push('apply_update', 'commit_history', 'update_policy', 'save_update_policy');
   trial.outcome = 'available';

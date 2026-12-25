@@ -31,7 +31,8 @@ export function checkModule(mode, path) {
     if (path.startsWith('apps/web/src/shared/lib/backup-image/')) return;
     if (path === 'apps/web/src/shared/lib/bluetooth-copy/index.ts' || path === 'apps/web/src/pages/bluetooth/bluetooth.css') return;
     // Only pure menu definitions may cross the two entry points. The demo router stays out.
-    if (path === 'apps/web/src/shared/ui/shell-menu/index.ts' || path === 'apps/web/src/shared/navigation/paths.ts') return;
+    if (path === 'apps/web/src/shared/ui/shell-menu/index.ts' || path === 'apps/web/src/shared/navigation/paths.ts'
+      || path === 'apps/web/src/shared/navigation/routeTransition.ts') return;
   } else if (mode === 'demo' && !deviceModules.test(path) && !handoffModules.test(path)) {
     return;
   }

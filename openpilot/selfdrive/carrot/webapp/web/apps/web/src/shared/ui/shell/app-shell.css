@@ -768,7 +768,7 @@
 
   /* Capture only the moving page. Captured navigation links cannot receive taps. */
   html[data-route-transition] {
-    --_cw-vt-dim: 0.92;
+    --_cw-vt-dim: 0.88;
     view-transition-name: none;
   }
 
@@ -792,8 +792,8 @@ html[data-route-transition]::view-transition {
     filter: brightness(1);
   }
   to {
-    transform: translate3d(-20%, 0, 0);
-    filter: brightness(var(--_cw-vt-dim, 0.92));
+    transform: translate3d(-26%, 0, 0);
+    filter: brightness(var(--_cw-vt-dim, 0.88));
   }
 }
 
@@ -817,8 +817,8 @@ html[data-route-transition]::view-transition {
 
 @keyframes cw-vt-pop-new {
   from {
-    transform: translate3d(-20%, 0, 0);
-    filter: brightness(var(--_cw-vt-dim, 0.92));
+    transform: translate3d(-26%, 0, 0);
+    filter: brightness(var(--_cw-vt-dim, 0.88));
   }
   to {
     transform: translate3d(0, 0, 0);
@@ -845,26 +845,30 @@ html[data-route-transition]::view-transition {
   mix-blend-mode: normal;
 }
 
+::view-transition-old(cw-main) {
+  object-position: center var(--_cw-vt-shift, 0);
+}
+
 html[data-route-transition='push']::view-transition-old(cw-main) {
   z-index: 1;
-  animation: cw-vt-push-old var(--cw-motion-duration-slow) var(--cw-motion-ease-enter) both;
+  animation: cw-vt-push-old var(--cw-motion-duration-nav) var(--cw-motion-ease-enter) both;
 }
 
 html[data-route-transition='push']::view-transition-new(cw-main) {
   z-index: 2;
   box-shadow: var(--cw-shadow-overlay);
-  animation: cw-vt-push-new var(--cw-motion-duration-slow) var(--cw-motion-ease-enter) both;
+  animation: cw-vt-push-new var(--cw-motion-duration-nav) var(--cw-motion-ease-enter) both;
 }
 
 html[data-route-transition='pop']::view-transition-old(cw-main) {
   z-index: 2;
   box-shadow: var(--cw-shadow-overlay);
-  animation: cw-vt-pop-old var(--cw-motion-duration-slow) var(--cw-motion-ease-enter) both;
+  animation: cw-vt-pop-old var(--cw-motion-duration-nav) var(--cw-motion-ease-enter) both;
 }
 
 html[data-route-transition='pop']::view-transition-new(cw-main) {
   z-index: 1;
-  animation: cw-vt-pop-new var(--cw-motion-duration-slow) var(--cw-motion-ease-enter) both;
+  animation: cw-vt-pop-new var(--cw-motion-duration-nav) var(--cw-motion-ease-enter) both;
 }
 
 ::view-transition-old(root),

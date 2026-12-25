@@ -55,6 +55,7 @@ test('reject leaked content even in copied assets and omit the value from diagno
     checkModule(mode, 'apps/web/src/shared/ui/notification/NotificationRow.tsx');
     checkModule(mode, 'apps/web/src/shared/lib/notification-copy/index.ts');
     checkModule(mode, 'apps/web/src/shared/navigation/paths.ts');
+    checkModule(mode, 'apps/web/src/shared/navigation/routeTransition.ts');
     checkModule(mode, 'apps/web/src/shared/ui/device-info/DeviceInfoDialog.tsx');
     checkModule(mode, 'apps/web/src/shared/ui/update/index.ts');
     checkModule(mode, 'apps/web/src/shared/ui/update/GitDetails.tsx');

@@ -35,9 +35,11 @@ function describe(data: SystemSnapshot, locale: Locale) {
   const lastUpdate = software.last_update && (dateTime(Number(software.last_update)) ?? software.last_update);
   const bootTime = runtime.boot_time == null ? null : dateTime(runtime.boot_time);
   const commit = row('commit', software.commit && short(software.commit), true);
-  // Git's own day, without its time and offset. The browser's time zone must not move it.
-  const [year, month, date] = (commit.available && software.commit_date?.match(/\d{4}-\d{2}-\d{2}/)?.[0] || '').split('-').map(Number);
-  const day = date ? new Date(year, month - 1, date).toLocaleDateString(locale, { dateStyle: 'long' }) : undefined;
+  // Git's own day and time, as in the commit history. The browser's time zone must not move them.
+  const written = commit.available ? software.commit_date?.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}:\d{2}))?/) : undefined;
+  const day = written ? [
+    new Date(Number(written[1]), Number(written[2]) - 1, Number(written[3])).toLocaleDateString(locale, { dateStyle: 'long' }), written[4],
+  ].filter(Boolean).join(' ') : undefined;
   const model = row('model', software.model);
   const summary = [{ ...commit, label: t.software, note: day }, model, uptime];
   const groups: DeviceInfoGroup[] = [

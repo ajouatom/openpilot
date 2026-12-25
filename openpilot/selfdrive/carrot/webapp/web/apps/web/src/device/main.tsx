@@ -1,7 +1,7 @@
 import '../app/bootstrap';
 import { homeEntry } from '@carrot/device-entry/intro';
 import { render } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, flush, onSettled, Show } from 'solid-js';
 import { ConnectionStatus, createPreferences, createVehicleSource, defaultLocale, rememberLocale, savedLocale } from '@carrot/device-entry';
 import { PlaybackPreferences, UploadPreference } from './preferences';
 import { NavigationDisplay } from './preferences/NavigationDisplay';
@@ -16,6 +16,7 @@ import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
 import { createLayerHistory } from '@/shared/lib/layer-history';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
+import { classifyRouteTransition, runRouteViewTransition } from '../shared/navigation/routeTransition';
 import { setThemeMode, themeMode } from '@/shared/theme';
 import { NotificationButton, Shell } from '@/shared/ui/shell';
 import { createLayout } from './drive/layout';
@@ -79,7 +80,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const [headerStatus, setHeaderStatus] = createSignal<string>();
   const [diagnosticsRestored, setDiagnosticsRestored] = createSignal(false);
   let focusLayout: ResizeObserver | undefined;
-  const nav = createDeviceNavigation(createLayerHistory(), (next, restore) => {
+  const nav = createDeviceNavigation(createLayerHistory(), (next, restore, moved) => {
     focusLayout?.disconnect();
     setQuery(undefined);
     const settingsStep = next.page === 'settings' && route().page === 'settings';
@@ -92,10 +93,8 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     const diagnosticsStep = next.path === '/system/diagnostics' && route().path === next.path;
     setDiagnosticsRestored(!!restore);
     const modelTab = models() && currentMenu(next).href === '/system/models';
-    setRoute(next);
-    closeNotices();
-    if (!restore?.search && (settingsStep || stockGroup || panelStep || driveStep || logsStep || diagnosticsStep || modelTab)) return;
-    requestAnimationFrame(() => {
+    const inPlace = settingsStep || stockGroup || panelStep || driveStep || logsStep || diagnosticsStep || modelTab;
+    const settle = () => {
       if (route().href !== next.href || document.querySelector('dialog[open]')) return;
       const main = document.getElementById('main-content');
       if (next.page === 'terminal' && document.activeElement?.closest('.terminal-screen')) return;
@@ -114,6 +113,16 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         });
         observer.observe(main);
       }
+    };
+    // One level down or up slides on a phone, as the settings do.
+    runRouteViewTransition(inPlace || moved ? null : classifyRouteTransition(route().href, next.href), () => {
+      setRoute(next);
+      closeNotices();
+      if (inPlace && !restore?.search) return;
+      if (!document.documentElement.dataset.routeTransition) return void requestAnimationFrame(settle);
+      // The new page needs its place before the browser takes its picture.
+      flush();
+      settle();
     });
   });
   const [route, setRoute] = createSignal(nav.initial);
