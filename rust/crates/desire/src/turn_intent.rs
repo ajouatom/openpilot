@@ -28,6 +28,8 @@ const OUTER_MAX: f64 = 0.3;
 const ROOM_M: f64 = 3.5;
 const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
+/// Left only. The model itself expects the turn, so pulling away does not hide it.
+const TURN_PROB: f64 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Car {
@@ -197,7 +199,7 @@ pub struct Step {
     pub start: f64,
     pub hold: f64,
     /// rules.py `long`: branch B (a lane change seen, latched above 40 km/h
-    /// or held 4 s), else branch A.
+    /// or held 4 s, on the left 4 s of moving), else branch A.
     pub long: bool,
     /// km/h, and its change over about 1 s.
     pub speed: f64,
@@ -217,6 +219,8 @@ pub struct TurnIntent {
     previous: Option<f64>,
     /// Last frame that was inactive, invalid, in a lane change or with a desire.
     clear: f64,
+    /// The same without the frames that only waited for a lane change.
+    clear_of_change: f64,
     speeds: VecDeque<(f64, f64)>,
     latch: Option<Latch>,
 }
@@ -230,6 +234,8 @@ struct Latch {
     lane: bool,
     count: u32,
     emitted: bool,
+    /// Seconds at MIN_KPH or more.
+    moving: f64,
     window: VecDeque<(f64, [f64; 5])>,
 }
 
@@ -237,9 +243,11 @@ impl TurnIntent {
     /// Steps one published model frame; `None` while no lever is latched.
     pub fn update(&mut self, f: &Frame) -> Option<Step> {
         let now = f.t;
+        let dt = self.previous.map_or(0., |previous| now - previous);
         if self.previous.is_none_or(|previous| now - previous > GAP_S) {
             self.speeds.clear();
             self.clear = now;
+            self.clear_of_change = now;
             self.latch = None;
         }
         self.previous = Some(now);
@@ -267,8 +275,12 @@ impl TurnIntent {
         }
         let delta = speed - self.speeds.front().map_or(f64::NAN, |&(_, v)| v);
         let active = f.control.is_some_and(|control| control.lat_active);
-        if f.phase != State::Off || f.desire != 0 || !active || !good {
+        let undisturbed = f.desire == 0 && active && good;
+        if f.phase != State::Off || !undisturbed {
             self.clear = now;
+        }
+        if !matches!(f.phase, State::Off | State::PreLaneChange) || !undisturbed {
+            self.clear_of_change = now;
         }
         if self.latch.as_ref().map_or(0, |latch| latch.direction) != direction {
             self.latch = (direction != 0).then(|| Latch {
@@ -279,6 +291,7 @@ impl TurnIntent {
                 lane: false,
                 count: 0,
                 emitted: false,
+                moving: 0.,
                 window: VecDeque::new(),
             });
         }
@@ -288,6 +301,9 @@ impl TurnIntent {
         let angle = -side * car.steering_angle_deg;
         latch.turned |= angle >= TURNED_DEG;
         let hold = now - latch.start;
+        if hold > 0. && speed >= MIN_KPH {
+            latch.moving += dt;
+        }
         let (near, room, outer, prob) = if direction == 2 {
             (
                 f.lines[1],
@@ -320,8 +336,18 @@ impl TurnIntent {
         latch.lane |= matches!(f.phase, State::Starting | State::Finishing)
             || matches!(f.desire, 3 | 4)
             || near < 0.85;
-        let long = latch.lane || latch.start_speed > 40. || hold >= 4.;
-        let stable = now - self.clear;
+        let left = direction == 1;
+        // Waiting at a light with the lever latched is not a long hold on the road.
+        let held = if left { latch.moving } else { hold };
+        let long = latch.lane || latch.start_speed > 40. || held >= 4.;
+        let room_ok = (0. ..=ROOM_M).contains(&room);
+        // With no lane on the left, waiting for a lane change there is no lane change.
+        let stable = now
+            - if left && room_ok {
+                self.clear_of_change
+            } else {
+                self.clear
+            };
         let samples = latch.window.len() >= WINDOW_MIN;
         let speed_ok = (MIN_KPH..=MAX_KPH).contains(&speed);
         let base = active
@@ -335,9 +361,9 @@ impl TurnIntent {
             && outer < OUTER_MAX
             && near >= NEAR_M
             && samples;
-        let room_ok = (0. ..=ROOM_M).contains(&room);
         // A: a road opens beside the lane or the path bends, not while pulling away slowly.
-        let direct = (room_ok || (yaw >= 4. && prob >= 0.01)) && (delta < 3. || speed >= 15.);
+        let direct = (room_ok || (yaw >= 4. && prob >= 0.01))
+            && (delta < 3. || speed >= 15. || (left && prob >= TURN_PROB));
         // B: after a lane change, a fast start or a long hold, the bend or the slowing for it.
         let slow_approach = speed <= 22. && delta <= -1.5 && stable >= 1.2 && angle.abs() <= 15.;
         let staged = room_ok && (yaw >= 12. || slow_approach);
@@ -456,6 +482,16 @@ mod tests {
         f
     }
 
+    /// `f` on the left, with `room` metres between the left line and the road edge.
+    fn left(mut f: Frame, room: f64) -> Frame {
+        f.lever = Some(Lever {
+            direction: 1,
+            position: 2,
+        });
+        f.edges[0] = f.lines[0] - room;
+        f
+    }
+
     fn steps(frames: impl IntoIterator<Item = Frame>) -> Vec<Option<Step>> {
         let mut detector = TurnIntent::default();
         frames.into_iter().map(|f| detector.update(&f)).collect()
@@ -535,6 +571,71 @@ mod tests {
         assert_eq!(steps[50].unwrap().status, Status::Speed);
         let decided: Vec<usize> = (0..200).filter(|&i| steps[i].unwrap().candidate).collect();
         assert_eq!(decided, [63]);
+    }
+
+    #[test]
+    fn on_the_left_only_moving_seconds_make_a_long_hold() {
+        // Latched for 6 s at a light, then off at 20 km/h.
+        let stopped = |i| with_speed(frame(i), if i < 120 { 0. } else { 20. });
+        assert_eq!(candidates((0..200).map(|i| left(stopped(i), 1.4))), [122]);
+        assert!(candidates((0..200).map(stopped)).is_empty(), "right");
+        // The same 6 s on the move, no road beside the lane until then.
+        let moving = |i| left(frame(i), if i < 120 { 9. } else { 1.4 });
+        assert!(candidates((0..200).map(moving)).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_lane_change_without_a_left_lane_costs_no_time() {
+        // PreLaneChange until frame 30, then below lane-change speed.
+        let waiting = |i, room| {
+            let mut f = left(frame(i), room);
+            if i < 30 {
+                f.phase = State::PreLaneChange;
+            }
+            f.heading = -0.1;
+            f.turn_probs[0] = 0.02;
+            f
+        };
+        assert_eq!(candidates((0..90).map(|i| waiting(i, 1.4))), [32]);
+        // A lane may be there: 0.4 s without the wait first, as on the right.
+        let settled = (30..).find(|&i| t(i) - t(29) >= STABLE_S).unwrap();
+        assert_eq!(candidates((0..90).map(|i| waiting(i, 5.))), [settled + 2]);
+        let right = |i| {
+            let mut f = frame(i);
+            if i < 30 {
+                f.phase = State::PreLaneChange;
+            }
+            f
+        };
+        assert_eq!(candidates((0..90).map(right)), [settled + 2]);
+        // A lane change that runs still does.
+        let running = |i| {
+            let mut f = waiting(i, 1.4);
+            if i < 30 {
+                f.phase = State::Starting;
+            }
+            f
+        };
+        assert!(candidates((0..34).map(running)).is_empty());
+    }
+
+    #[test]
+    fn pulling_away_waits_for_15_kph_unless_the_model_expects_the_left_turn() {
+        // 4 km/h more every second.
+        let kph = |i: usize| 0.2 * i as f64;
+        let pulling = |i, prob| {
+            let mut f = left(with_speed(frame(i), kph(i)), 1.4);
+            f.turn_probs = [prob; 2];
+            f
+        };
+        let at = |v: f64| (0..).find(|&i| 3.6 * (kph(i) / 3.6) >= v).unwrap() + 2;
+        assert_eq!(candidates((0..200).map(|i| pulling(i, 0.3))), [at(8.)]);
+        assert_eq!(candidates((0..200).map(|i| pulling(i, 0.1))), [at(15.)]);
+        let right = |i| Frame {
+            lever: frame(i).lever,
+            ..pulling(i, 0.3)
+        };
+        assert!(candidates((0..60).map(right)).is_empty());
     }
 
     #[test]
