@@ -80,7 +80,8 @@ fn small_dangers_are_drawn_on_both_screens() {
             let mut studio = Studio::new(&library, None, device, "ko").unwrap();
             let mut now = drive(bright, true);
             now.car.speed_kph = 128.0;
-            now.car.tires = Some(TirePressure { front: Sides::new(36.0, 28.0), rear: Sides::new(27.0, 35.0) });
+            now.car.tires =
+                Some(TirePressure { front: Sides::new(36.0, 28.0), rear: Sides::new(27.0, 35.0) });
             now.device = Some(DeviceStatus {
                 cpu_temp_c: Some(97.0),
                 memory_pct: Some(93.0),
