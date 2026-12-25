@@ -42,7 +42,8 @@ fn raising_the_set_speed_is_measured() {
                 frame += 1;
             }
         }
-        for (i, (name, mut spent)) in [("그대로", still), ("바뀌는 동안", moving)].into_iter().enumerate() {
+        for (i, (name, mut spent)) in [("그대로", still), ("바뀌는 동안", moving)].into_iter().enumerate()
+        {
             spent.sort_by(f64::total_cmp);
             let at = |k: f64| spent[((spent.len() - 1) as f64 * k) as usize];
             let (half, most, worst, calls) = (at(0.5), at(0.95), at(1.0), calls[i]);
