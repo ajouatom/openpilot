@@ -556,136 +556,74 @@ impl CruiseCarrot {
                 self.s._cruise_cancel_state = false;
             }
         }
-        if !long {
-            match button {
-                Button::SetCruise | Button::ResumeCruise => {
-                    self.s._lat_enabled = true;
-                    self.s._soft_hold_active = 0;
-                    self.s._cruise_ready = false;
-                    self.s.carrot_cruise_active = self.keep_carrot(enabled);
-                    self.s._pause_auto_speed_up = button == Button::SetCruise;
-                    if button == Button::SetCruise {
-                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
-                    } else if self.s._v_cruise_kph_at_brake.value > 0. {
-                        speed = self.s._v_cruise_kph_at_brake;
-                    } else if !self.s._cruise_speed_initialized {
-                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
-                    }
-                    self.s._v_cruise_kph_at_brake = Number::int(0.);
-                    self.s._cruise_speed_initialized = true;
+        match button {
+            Button::SetCruise | Button::ResumeCruise => {
+                self.s._lat_enabled = true;
+                self.s._soft_hold_active = 0;
+                self.s._cruise_ready = false;
+                self.s.carrot_cruise_active = self.keep_carrot(enabled);
+                self.s._pause_auto_speed_up = button == Button::SetCruise;
+                if button == Button::ResumeCruise && self.s._v_cruise_kph_at_brake.value > 0. {
+                    speed = self.s._v_cruise_kph_at_brake;
+                } else if button == Button::SetCruise || !self.s._cruise_speed_initialized {
+                    speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
                 }
-                Button::AccelCruise => {
-                    speed = self.press_accel(cs, enabled, speed, button_speed)?;
-                }
-                Button::DecelCruise => {
-                    speed = self.press_decel(cs, enabled, speed, button_speed);
-                }
-                Button::GapAdjustCruise => {
-                    let maximum = self.gap_maximum()?;
-                    let mut levels = self.gap_levels()?;
-                    if !self.openpilot_longitudinal {
-                        levels = maximum;
-                    }
-                    // joongyu01 12-12: openpilot long cycles its own gap. The
-                    // camera changes its gap 64-90 ms after the button
-                    // release, so the release frame read the old one and the
-                    // press was lost. Stock ACC still follows the car's gap.
-                    let personality = if self.openpilot_longitudinal
-                        || remote.as_deref() == Some("gapAdjustCruise")
-                        || cs.get_pcm_cruise_gap() == 0
-                        || levels < maximum
-                    {
-                        let current = self.int("LongitudinalPersonality")?;
-                        if 0 < current && current < levels {
-                            current - 1
-                        } else {
-                            levels - 1
-                        }
-                    } else {
-                        (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, maximum - 1)
-                    };
-                    self.put("LongitudinalPersonality", personality.to_string());
-                }
-                Button::LfaButton => {
-                    match self.s._lfa_button_mode {
-                        0 => {
-                            self.s._lat_enabled = !self.s._lat_enabled;
-                            // carrot's `"Lateral " + "enabled" if ... else "disabled"`
-                            // drops the prefix by precedence; my branch shows that.
-                            self.add_log(if self.s._lat_enabled {
-                                "Lateral enabled"
-                            } else {
-                                "disabled"
-                            });
-                        }
-                        2 => self.lfa_carrot(),
-                        _ => self.s._paddle_decel_active = true,
-                    };
-                    self.prints.push("lfaButton".to_owned());
-                }
-                Button::Cancel => {
-                    self.s._paddle_decel_active = false;
-                    if self.s._cancel_button_mode == 1 {
-                        self.s._lat_enabled = false;
-                        self.add_log("disabled");
-                    }
-                    self.s._cruise_cancel_state = true;
-                }
-                Button::Unknown
-                | Button::LeftBlinker
-                | Button::RightBlinker
-                | Button::Lkas
-                | Button::AltButton2
-                | Button::MainCruise
-                | Button::PaddleLeft
-                | Button::PaddleRight => (),
+                self.s._v_cruise_kph_at_brake = Number::int(0.);
+                self.s._cruise_speed_initialized = true;
             }
-        } else {
-            match button {
-                Button::AccelCruise => {
-                    speed = button_speed;
-                    self.s._v_cruise_kph_at_brake = Number::int(0.);
-                }
-                Button::DecelCruise => {
-                    self.s._pause_auto_speed_up = true;
-                    speed = button_speed;
-                    self.s._v_cruise_kph_at_brake = Number::int(0.);
-                }
-                Button::GapAdjustCruise if self.s.engine_mode => {
-                    // The virtual gears are on: held, the button changes the revs
-                    // that their D uses, and leaves carrot's driving mode alone.
-                    let value = (self.int("VirtualShiftRange")? + 1).rem_euclid(3);
-                    self.put("VirtualShiftRange", value.to_string());
-                }
-                Button::GapAdjustCruise => {
-                    let value = self.int("MyDrivingMode")?.rem_euclid(4) + 1;
-                    self.put("MyDrivingMode", value.to_string());
-                }
-                Button::LfaButton => {
-                    let lane = self.s.use_lane_line_speed.max(1.);
-                    self.s.use_lane_line_speed_apply = if self.s.use_lane_line_speed_apply == 0. {
-                        lane
-                    } else {
-                        0.
-                    };
-                }
-                Button::Cancel => {
-                    self.s._cruise_cancel_state = true;
+            Button::AccelCruise if !long => {
+                speed = self.press_accel(cs, enabled, speed, button_speed)?;
+            }
+            Button::DecelCruise if !long => {
+                speed = self.press_decel(cs, enabled, speed, button_speed);
+            }
+            Button::AccelCruise | Button::DecelCruise => {
+                self.s._pause_auto_speed_up |= button == Button::DecelCruise;
+                speed = button_speed;
+                self.s._v_cruise_kph_at_brake = Number::int(0.);
+            }
+            Button::GapAdjustCruise => self.press_gap(cs, remote.as_deref(), long)?,
+            Button::LfaButton if long => {
+                let lane = self.s.use_lane_line_speed.max(1.);
+                self.s.use_lane_line_speed_apply = if self.s.use_lane_line_speed_apply == 0. {
+                    lane
+                } else {
+                    0.
+                };
+            }
+            Button::LfaButton => {
+                match self.s._lfa_button_mode {
+                    0 => {
+                        self.s._lat_enabled = !self.s._lat_enabled;
+                        // carrot's `"Lateral " + "enabled" if ... else "disabled"`
+                        // drops the prefix by precedence; my branch shows that.
+                        self.add_log(if self.s._lat_enabled {
+                            "Lateral enabled"
+                        } else {
+                            "disabled"
+                        });
+                    }
+                    2 => self.lfa_carrot(),
+                    _ => self.s._paddle_decel_active = true,
+                };
+                self.prints.push("lfaButton".to_owned());
+            }
+            Button::Cancel => {
+                self.s._paddle_decel_active = false;
+                if long || self.s._cancel_button_mode == 1 {
                     self.s._lat_enabled = false;
-                    self.s._paddle_decel_active = false;
                     self.add_log("disabled");
                 }
-                Button::Unknown
-                | Button::LeftBlinker
-                | Button::RightBlinker
-                | Button::Lkas
-                | Button::AltButton2
-                | Button::MainCruise
-                | Button::SetCruise
-                | Button::ResumeCruise
-                | Button::PaddleLeft
-                | Button::PaddleRight => (),
+                self.s._cruise_cancel_state = true;
             }
+            Button::Unknown
+            | Button::LeftBlinker
+            | Button::RightBlinker
+            | Button::Lkas
+            | Button::AltButton2
+            | Button::MainCruise
+            | Button::PaddleLeft
+            | Button::PaddleRight => (),
         }
         if remote.as_deref() == Some("carrotCruise") {
             self.s.carrot_cruise_active = true;
@@ -1006,6 +944,51 @@ mod tests {
 }
 
 impl CruiseCarrot {
+    /// The gap button: the next gap. Held, the next driving mode.
+    fn press_gap(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        remote: Option<&str>,
+        long: bool,
+    ) -> Result<(), Error> {
+        if long && self.s.engine_mode {
+            // The virtual gears are on: held, the button changes the revs that
+            // their D uses, and leaves carrot's driving mode alone.
+            let value = (self.int("VirtualShiftRange")? + 1).rem_euclid(3);
+            self.put("VirtualShiftRange", value.to_string());
+            return Ok(());
+        }
+        if long {
+            let value = self.int("MyDrivingMode")?.rem_euclid(4) + 1;
+            self.put("MyDrivingMode", value.to_string());
+            return Ok(());
+        }
+        let maximum = self.gap_maximum()?;
+        let mut levels = self.gap_levels()?;
+        if !self.openpilot_longitudinal {
+            levels = maximum;
+        }
+        // joongyu01 12-12: openpilot long cycles its own gap. The camera changes
+        // its gap 64-90 ms after the button release, so the release frame read
+        // the old one and the press was lost. Stock ACC still follows the car's
+        // gap.
+        let personality = if self.openpilot_longitudinal
+            || remote == Some("gapAdjustCruise")
+            || cs.get_pcm_cruise_gap() == 0
+        {
+            let current = self.int("LongitudinalPersonality")?;
+            if 0 < current && current < levels {
+                current - 1
+            } else {
+                levels - 1
+            }
+        } else {
+            (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, maximum - 1)
+        };
+        self.put("LongitudinalPersonality", personality.to_string());
+        Ok(())
+    }
+
     fn gap_maximum(&self) -> Result<i32, Error> {
         Ok(match self.int("LongitudinalPersonalityMax")? {
             4 => 4,
