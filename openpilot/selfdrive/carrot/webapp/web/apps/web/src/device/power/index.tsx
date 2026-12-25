@@ -80,7 +80,7 @@ function createPowerControls(props: Props & { disabled?: (action?: PowerAction) 
     <Show keyed when={source.action()}>{action =>
       <ConfirmDialog title={t().actions[action][0]} lead={harmless(action) ? props.subject : undefined}
         variant={harmless(action) ? 'primary' : 'danger'}
-        body={t().actions[action][2] + (harmless(action) ? '' : ' ' + t().irreversible)}
+        body={t().actions[action][2] + (action === 'reboot' ? ' ' + t().disconnect : harmless(action) ? '' : ' ' + t().irreversible)}
         confirmLabel={t().actions[action][1]} cancelLabel={t().cancel} closeLabel={t().close}
         disabled={disabled() || !source.preview()?.count} onConfirm={confirm} onClose={source.cancel}>
         <div role="status" class="app-prefs-group power-check">
@@ -218,6 +218,7 @@ export function createStockPower(props: Props & { disabled: boolean }) {
           <p id={description}>
             {destroys(action) ? t().actions[action][2] : t().run.replace('{action}', title(action))}
           </p>
+          <Show when={action === 'reboot'}><p>{t().disconnect}</p></Show>
           <Show when={source.error() ?? (source.preview()?.count === 0 ? 'empty' as const : undefined)}>{state =>
             <p role="alert" data-power-state={state()}>{t()[state()]}</p>
           }</Show>

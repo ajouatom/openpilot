@@ -88,17 +88,6 @@
     z-index: var(--cw-z-sticky);
   }
 
-  .device-pane .drive-road__controls .cw-icon-btn {
-    color: var(--cw-hud-text);
-    background: var(--cw-hud-scrim);
-  }
-
-  .device-pane .drive-camera__open {
-    pointer-events: auto;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
   /* Keep live controls on one row in short panes and outside the divider hit area. */
   .drive-workspace__slot:has(.drive-road__controls) {
     container: live-road / size;
@@ -118,7 +107,7 @@
     }
 
     .device-pane[data-phase="live"] {
-      --_controls: calc(3 * var(--cw-size-touch) + var(--cw-space-4));
+      --_controls: calc(2 * var(--cw-size-touch) + var(--cw-space-3));
     }
   }
 

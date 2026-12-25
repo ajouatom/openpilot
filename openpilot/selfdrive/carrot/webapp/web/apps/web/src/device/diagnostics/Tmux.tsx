@@ -12,8 +12,8 @@ function validOrigin(target: string | null) {
   return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === target;
 }
 
-// Capture saves the shown log in the browser. Send offers the same log for a confirmed upload.
-export function Tmux(props: PanelProps & { send: boolean }) {
+// The shown log can be saved in the browser or, once confirmed, sent to the server.
+export function Tmux(props: PanelProps) {
   const t = () => labels[props.locale];
   const action = createAction();
   const [preview, setPreview] = createSignal<TmuxPreview>();
@@ -65,7 +65,7 @@ export function Tmux(props: PanelProps & { send: boolean }) {
   }
 
   return <>
-    <p class="cw-supporting-text">{props.send ? t().reviewSend : t().review}</p>
+    <p class="cw-supporting-text">{t().review}</p>
     <div class="diag-depth">
       <Show when={preview()}>{current => <>
         <p class="cw-section-label">{t().captured(current().content.trimEnd().split('\n').length)}</p>
@@ -73,14 +73,13 @@ export function Tmux(props: PanelProps & { send: boolean }) {
       </>}</Show>
       <div class="diag-actions">
         <Button size="sm" variant="secondary" disabled={!preview()} onClick={save}>{t().download}</Button>
-        <Show when={props.send} fallback={
-          <Button size="sm" variant="primary" onClick={() => void capture()}>{t().recapture}</Button>
-        }>
+        <Button size="sm" variant="secondary" onClick={() => void capture()}>{t().recapture}</Button>
+        <Show when={supportsFeature(props.features, 'send_tmux')}>
           <Button size="sm" variant="primary" aria-haspopup="dialog" disabled={!canSend() || action.locked()}
             onClick={() => void review()}>{t().send}</Button>
         </Show>
       </div>
-      <Show when={props.send && preview() && !preview()?.target}><p>{t().noTarget}</p></Show>
+      <Show when={supportsFeature(props.features, 'send_tmux') && preview() && !preview()?.target}><p>{t().noTarget}</p></Show>
       <Feedback action={action} locale={props.locale} />
       <Dialog open={confirm()} title={t().sendTitle} closeLabel={t().close} describedBy={description} onClose={() => setConfirm(false)}
         footer={<>

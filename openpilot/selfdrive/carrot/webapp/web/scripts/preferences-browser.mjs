@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { preferenceLabels } from '../apps/web/src/device/preferences/labels.ts';
-import { cameraLabels } from '../apps/web/src/device/drive/camera-labels.ts';
 import { uploadLabels } from '../apps/web/src/device/preferences/upload-labels.ts';
 
 const prefs = '/api/v1/web-settings';
@@ -11,10 +10,10 @@ const initial = {
   vision_display_mode: 'normal', replay_hud_visible: false, replay_insights_tab: 'events',
 };
 
-const openVision = async page => {
-  const { title } = cameraLabels[await page.locator('html').getAttribute('lang')];
-  await page.getByRole('button', { name: title, exact: true }).click();
-  await page.getByRole('dialog', { name: title, exact: true }).waitFor();
+// Picture and volume settings follow the layout in the same dialog.
+const openLayout = async page => {
+  await page.locator('.drive-dock__btn--layout').click();
+  await page.locator('dialog[open].drive-layout-dialog .preference-list').waitFor();
 };
 
 export async function exercisePreferences(page, base, check) {
@@ -34,7 +33,7 @@ export async function exercisePreferences(page, base, check) {
   await sound.and(page.locator('[aria-pressed=false]')).click();
   await sound.and(page.locator('[aria-pressed=true]')).waitFor();
   assert.equal(await page.locator('dialog[open]').count(), 0);
-  await openVision(page);
+  await openLayout(page);
   await enabled('normal');
   await select(t.display, t.crop);
   await enabled('crop');
@@ -188,12 +187,9 @@ export async function checkPreferences(page, base, checkAccessibility) {
       const caps = await (await route.fetch()).json();
       // Keep the legacy read/reset contract covered even when the test server supports the editor.
       caps.supported_features = caps.supported_features.filter(feature => !targetFeatures.includes(feature));
-      caps.supported_features.push('read_preferences', 'read_upload_preference', 'read_camera_status');
+      caps.supported_features.push('read_preferences', 'read_upload_preference');
       if (!readOnly) caps.supported_features.push('update_preferences', 'reset_upload_preference');
       return route.fulfill({ json: caps });
-    }
-    if (path === '/api/v1/drive/diagnostics') {
-      return route.fulfill({ json: { phase: 'idle', camera: 'waiting', signaling: false, elapsed_s: 0, events: [] } });
     }
     if (path !== prefs && path !== upload) return route.fallback();
     if (request.method() === 'GET') return route.fulfill({ json: path === prefs ? data : { stored } });
@@ -243,7 +239,7 @@ export async function checkPreferences(page, base, checkAccessibility) {
     await page.goto(base + '/drive');
     await page.locator('.drive-dock').getByRole('button', { name: preferenceLabels.ko.sound, exact: true }).click();
     await page.locator('.cw-toast[data-open=true]').getByText(preferenceLabels.ko.readOnly).waitFor();
-    await openVision(page);
+    await openLayout(page);
     await page.locator('main [data-value="crop"]:disabled').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('dialog[open]').waitFor({ state: 'hidden' });

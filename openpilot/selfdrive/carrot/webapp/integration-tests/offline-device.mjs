@@ -62,7 +62,7 @@ export function deviceFixture(work) {
 
     // The request reaches the manager's Param of this root, nothing else.
     // An unknown engagement is never read as disengaged.
-    await api('system/power/preview', 'POST', { action: 'reboot' }, 503);
+    await api('system/power/preview', 'POST', { action: 'shutdown' }, 503);
     writeFileSync(param('IsEngaged'), '0');
     const plan = await api('system/power/preview', 'POST', { action: 'reboot' });
     assert.ok(!existsSync(param('DoReboot')));

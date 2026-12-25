@@ -147,9 +147,6 @@
     z-index: var(--cw-z-sticky);
     pointer-events: none;
     opacity: 0;
-    background: var(--cw-bg-surface);
-    color: var(--cw-fg-default);
-    box-shadow: var(--cw-shadow-raised);
   }
 
   .drive-workspace .drive-fullscreen-toggle:focus-visible,

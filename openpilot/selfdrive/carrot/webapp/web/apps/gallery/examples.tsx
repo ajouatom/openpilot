@@ -3,7 +3,7 @@ import type { JSX } from '@solidjs/web';
 import {
   ActionMenu, Badge, Button, Checkbox, Dialog, IconButton, IconInfo, IconStar, IconStarFilled,
   MediaControls, NumberField, ProgressBar, Radio, SearchField, SegmentedControl, SelectField,
-  Skeleton, SkipLink, SlidingIndicator, Spinner, Switch, TabPanel, Tabs, Toast,
+  Skeleton, SkipLink, SlidingIndicator, Spinner, Switch, TabPanel, Tabs, Toast, Tooltip,
 } from '@carrot/ui';
 import * as ui from '@carrot/ui';
 import { UI_COMPONENT_META } from '@carrot/ui/meta';
@@ -42,7 +42,7 @@ export const examples = {
     },
   },
   IconButton: {
-    api: 'label, title, size, disabled, pressed, aria-haspopup, onClick, children',
+    api: 'label, title, size, variant, disabled, pressed, aria-haspopup, onClick, children',
     render() {
       const [starred, setStarred] = createSignal(false);
       const [open, setOpen] = createSignal(false);
@@ -50,6 +50,7 @@ export const examples = {
         <IconButton label="즐겨찾기" pressed={starred()} onClick={() => setStarred(!starred())}>
           <Show when={starred()} fallback={<IconStar />}><IconStarFilled /></Show>
         </IconButton>
+        <IconButton label="영상 위에 두는 버튼" variant="floating"><IconInfo /></IconButton>
         <IconButton label="설정 코드" aria-haspopup="dialog" onClick={() => setOpen(true)}><IconInfo /></IconButton>
         <Dialog title="설정 코드" closeLabel="닫기" open={open()} onClose={() => setOpen(false)}>
           설정 화면의 제목 옆에 있는 정보 버튼으로 현재 설정과 저장한 기준을 비교합니다.
@@ -137,6 +138,10 @@ export const examples = {
         <output>표시 언어 · {follow() || defaultLanguage()}</output>
       </div>;
     },
+  },
+  Tooltip: {
+    api: 'label, text, class, children',
+    render: () => <Tooltip label="a1b2c3d4e 날짜" text="2026년 1월 1일">a1b2c3d4e</Tooltip>,
   },
   ActionMenu: {
     api: 'label, menuLabel, items, class, triggerClass, triggerText',

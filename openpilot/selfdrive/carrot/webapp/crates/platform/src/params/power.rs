@@ -1,4 +1,5 @@
-//! Hand requests to manager and the launcher. Recheck engagement under the native lock.
+//! Hand requests to manager and the launcher. Recheck engagement under the native lock,
+//! except for the plain reboot, which the user may always confirm.
 use super::{
     Params, WriteError,
     storage::{lock, version},
@@ -33,6 +34,8 @@ const LEARNED: [&str; 5] = [
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Kind {
     Reboot,
+    /// Part of an update or a model build. It never interrupts driving assistance.
+    IdleReboot,
     Shutdown,
     Rebuild,
     Calibration,
@@ -257,7 +260,10 @@ fn publish_flag(
     Ok(())
 }
 
-fn ensure_disengaged(params: &Params) -> Result<(), WriteError> {
+fn ensure_allowed(params: &Params, kind: Kind) -> Result<(), WriteError> {
+    if kind == Kind::Reboot {
+        return Ok(());
+    }
     match params.value("IsEngaged", 1)?.as_slice() {
         b"0" => Ok(()),
         b"1" => Err(WriteError::Forbidden),
@@ -268,6 +274,7 @@ fn ensure_disengaged(params: &Params) -> Result<(), WriteError> {
 fn publish_marker(
     dir: &Directory,
     params: &Params,
+    kind: Kind,
     outcome: &mut Outcome,
 ) -> Result<(), WriteError> {
     let now = clock_gettime(ClockId::Monotonic);
@@ -279,7 +286,7 @@ fn publish_marker(
         .map_err(ReadError::from)?;
     staged.file.sync_all().map_err(ReadError::from)?;
     let inode = staged.file.metadata().map_err(ReadError::from)?.ino();
-    ensure_disengaged(params)?;
+    ensure_allowed(params, kind)?;
     match staged.publish(false) {
         Ok(true) => outcome.applied += 1,
         Ok(false) => return Err(WriteError::Conflict),
@@ -316,16 +323,16 @@ impl Snapshot {
             .then(|| stage_flag(params, CYCLE))
             .transpose()?;
         for files in self.remove {
-            ensure_disengaged(params)?;
+            ensure_allowed(params, kind)?;
             files.clear(outcome)?;
         }
         if let Some(cycle) = cycle {
             publish_flag(params, cycle, false, outcome)?;
         }
         if let Some(dir) = self.rebuild_dir {
-            publish_marker(&dir, params, outcome)?;
+            publish_marker(&dir, params, kind, outcome)?;
         }
-        ensure_disengaged(params)?;
+        ensure_allowed(params, kind)?;
         publish_flag(params, action, true, outcome)?;
         Ok(())
     }
@@ -373,6 +380,7 @@ mod tests {
     fn only_one_manager_request_can_win() {
         for (kind, key, other) in [
             (Kind::Reboot, REBOOT, SHUTDOWN),
+            (Kind::IdleReboot, REBOOT, SHUTDOWN),
             (Kind::Shutdown, SHUTDOWN, REBOOT),
             (Kind::Uninstall, UNINSTALL, REBOOT),
         ] {
@@ -398,7 +406,7 @@ mod tests {
     #[test]
     fn engagement_is_checked_again_before_mutation() {
         for kind in [
-            Kind::Reboot,
+            Kind::IdleReboot,
             Kind::Shutdown,
             Kind::Rebuild,
             Kind::Calibration,
@@ -434,6 +442,19 @@ mod tests {
                 assert!(!f.key(key).exists());
             }
             assert!(!f.data.join(MARKER).exists());
+        }
+    }
+
+    #[test]
+    fn a_confirmed_reboot_does_not_depend_on_engagement() {
+        for value in [Some("1"), Some("x"), None] {
+            let f = Fixture::new();
+            match value {
+                Some(value) => fs::write(f.key("IsEngaged"), value).unwrap(),
+                None => fs::remove_file(f.key("IsEngaged")).unwrap(),
+            }
+            assert!(f.plan(Kind::Reboot).apply().unwrap().requested);
+            assert_eq!(fs::read(f.key(REBOOT)).unwrap(), b"1");
         }
     }
 

@@ -27,7 +27,7 @@ const ko = {
   acceleratorHint: (name: string) => `${name} 연결됨 · 설정 열기`,
   details: {
     update: '릴리스 확인과 Git 브랜치 관리', models: '모델 라이브러리와 재컴파일',
-    backup: '설정 파일·QR 백업과 복원', diagnostics: '리모컨·내비게이션·SSH·기기 정보',
+    backup: '설정 파일·QR 백업과 복원', diagnostics: '리모컨·SSH·설치 각도·OBD',
     danger: '재부팅, 설정·보정 초기화, 데이터 삭제', appVehicle: '저장된 차량 변경',
     setupDevice: koShell.setupDeviceDetails, prefNavigation: '지도 종류와 테마',
   } satisfies Record<SystemMenuKey, string>,
@@ -58,7 +58,7 @@ const en: SystemLabels = {
   acceleratorHint: name => `${name} connected · Open settings`,
   details: {
     update: 'Release checks and Git branch management', models: 'Model library and recompilation',
-    backup: 'Settings file and QR backup or restore', diagnostics: 'Remotes, navigation, SSH, device info',
+    backup: 'Settings file and QR backup or restore', diagnostics: 'Remotes, SSH, mounting angle, OBD',
     danger: 'Reboot, settings/calibration reset, and data cleanup', appVehicle: 'Change the saved vehicle',
     setupDevice: enShell.setupDeviceDetails, prefNavigation: 'Map type and theme',
   },
@@ -88,7 +88,7 @@ const zh: SystemLabels = {
   acceleratorHint: name => `${name} 已连接 · 打开设置`,
   details: {
     update: '版本检查与 Git 分支管理', models: '模型库与重新编译',
-    backup: '设置文件与二维码备份恢复', diagnostics: '遥控器、导航、SSH、设备信息',
+    backup: '设置文件与二维码备份恢复', diagnostics: '遥控器·SSH·安装角度·OBD',
     danger: '重启、重置设置与校准、清理数据', appVehicle: '更改已保存的车辆',
     setupDevice: zhShell.setupDeviceDetails, prefNavigation: '地图类型和主题',
   },

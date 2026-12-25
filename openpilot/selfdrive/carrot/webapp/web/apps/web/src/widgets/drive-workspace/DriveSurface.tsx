@@ -173,7 +173,7 @@ export function DriveSurface(props: DriveSurfaceProps) {
             <Pane area="area2" />
           </Show>
         </div>
-        <IconButton class="drive-fullscreen-toggle" label={fullscreen.expanded() ? props.restoreLabel : props.expandLabel}
+        <IconButton variant="floating" class="drive-fullscreen-toggle" label={fullscreen.expanded() ? props.restoreLabel : props.expandLabel}
           onClick={fullscreen.toggle}>
           <Show when={fullscreen.expanded()} fallback={<IconExpand />}><IconCollapse /></Show>
         </IconButton>

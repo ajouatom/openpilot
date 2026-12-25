@@ -1,25 +1,21 @@
-import { createEffect, createSignal, createUniqueId, Show } from 'solid-js';
+import { createEffect, createUniqueId, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import '@/shared/ui/system-card';
-import { SystemActionRow, SystemRowContent, type SystemRowProps } from '@/shared/ui/system-row';
+import { SystemRowContent, type SystemRowProps } from '@/shared/ui/system-row';
 import { MapboxView } from '../mapbox';
 import { UploadPreference } from '../preferences';
 import { SshKeysView } from '../ssh';
-import { SystemInfoDialog } from '../system/SystemStatus';
-import type { createSystemSource } from '../system/source';
-import { DiagnosticTools } from './Tools';
-import { Report } from './Report';
 import { overviewLabels } from './overview-labels';
 import { createStatuses } from './status';
+import { Tmux } from './Tmux';
 import './depth.css';
 import './overview.css';
 
 const home = '/system/diagnostics';
 type Props = {
   locale: Locale; features: Capabilities; href: string; restored: boolean;
-  system: ReturnType<typeof createSystemSource>;
   navigate: (href: string, replace?: boolean) => void;
 };
 
@@ -74,7 +70,6 @@ export function DiagnosticsView(props: Props) {
   const { values: status, report } = createStatuses(() => props.features);
   const focus = () => new URLSearchParams(props.href.split('?')[1]).get('focus') ?? undefined;
   const toggle = (id: string) => props.navigate(focus() === id ? home : home + '?focus=' + id, true);
-  const [info, showInfo] = createSignal(false);
   const number = (n: number) => n.toLocaleString(props.locale);
 
   // Loading stays blank. A failed read is never shown as zero or disconnected.
@@ -98,7 +93,6 @@ export function DiagnosticsView(props: Props) {
         <h2 class="cw-section-title" id="diag-connections">{t().connections}</h2>
         <ul class="system-list">
           <LinkRow href={home + '/bluetooth'} title={t().bluetooth} detail={t().bluetoothDetail} status={remote()} />
-          <LinkRow href="/navigation?from=system" title={t().destination} detail={status().destination || t().destinationDetail} />
           <LinkRow href={home + '/assistant'} title={t().assistant} detail={t().assistantDetail} status={account()} />
           <Disclosure {...row('ssh-keys')} title={t().ssh} detail={t().sshDetail} status={keys()}>
             <SshKeysView locale={props.locale} features={props.features} onChange={ssh => report({ ssh })} />
@@ -118,27 +112,13 @@ export function DiagnosticsView(props: Props) {
         <ul class="system-list">
           <LinkRow href={home + '/mount'} title={t().mount} detail={t().mountDetail} />
           <LinkRow href={home + '/obd'} title={t().obd} detail={t().obdDetail} />
-          <Disclosure {...row('system-console')} title={t().console} detail={t().consoleDetail}>
-            <DiagnosticTools tool="system-console" locale={props.locale} features={props.features} />
+          <Disclosure {...row('tmux')} title={t().tmux} detail={t().tmuxDetail}>
+            <Show when={supportsFeature(props.features, 'capture_tmux')} fallback={<p role="status">{t().tmuxUnsupported}</p>}>
+              <Tmux locale={props.locale} features={props.features} />
+            </Show>
           </Disclosure>
-          <Disclosure {...row('tmux-capture')} title={t().capture} detail={t().captureDetail}>
-            <DiagnosticTools tool="tmux-capture" locale={props.locale} features={props.features} />
-          </Disclosure>
-          <Disclosure {...row('tmux-send')} title={t().send} detail={t().sendDetail}>
-            <DiagnosticTools tool="tmux-send" locale={props.locale} features={props.features} />
-          </Disclosure>
-          <Disclosure {...row('time-sync')} title={t().clock} detail={t().clockDetail}>
-            <DiagnosticTools tool="time-sync" locale={props.locale} features={props.features} />
-          </Disclosure>
-          <SystemActionRow title={t().info} detail={t().infoDetail} onClick={() => showInfo(true)} />
         </ul>
       </section>
-      <Show when={supportsFeature(props.features, 'diagnostic_report')}>
-        <Report locale={props.locale} features={props.features} />
-      </Show>
-      <Show when={info()}>
-        <SystemInfoDialog locale={props.locale} source={props.system} close={() => showInfo(false)} />
-      </Show>
     </div>
   );
 }

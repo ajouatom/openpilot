@@ -41,7 +41,6 @@ import { checkObd } from './obd-browser.mjs';
 import { checkMount } from './mount-browser.mjs';
 import { checkBluetooth } from './bluetooth-browser.mjs';
 import { checkDashcam } from './dashcam-browser.mjs';
-import { checkCamera } from './camera-browser.mjs';
 import { checkDriveTools } from './drive-tools-browser.mjs';
 import { checkDrive } from './drive-browser.mjs';
 import { checkIntro } from './intro-browser.mjs';
@@ -484,7 +483,6 @@ try {
     await run('destination', () => checkDestination(page, base, checkAccessibility));
     await run('navi', () => checkNaviReconnect(page, base, checkAccessibility));
     await run('drive-tools', () => checkDriveTools(page, base));
-    await run('camera', () => checkCamera(page, base));
     await run('logs', () => checkDashcam(page, base));
     await run('drive', () => checkDrive(page, base, checkAccessibility));
     await run('intro', () => checkIntro(page, base, checkAccessibility));

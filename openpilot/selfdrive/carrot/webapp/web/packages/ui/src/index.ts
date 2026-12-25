@@ -29,6 +29,8 @@ export { Skeleton, skeletonMeta } from './Skeleton';
 export type { SkeletonProps } from './Skeleton';
 export { Spinner, spinnerMeta } from './Spinner';
 export type { SpinnerProps } from './Spinner';
+export { Tooltip, tooltipMeta } from './Tooltip';
+export type { TooltipProps } from './Tooltip';
 export { Toast, toastMeta } from './Toast';
 export type { ToastProps } from './Toast';
 export { Tabs, TabPanels, TabPanel, tabsMeta } from './Tabs';

@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { overviewLabels } from '../apps/web/src/device/diagnostics/overview-labels.ts';
 import { labels } from '../apps/web/src/device/diagnostics/labels.ts';
 
-const summary = 'Device summary\nMemory: 42%\n';
 const capture = { ticket: 'ab'.repeat(16), target: 'https://example.org', content: '장치 [masked]\n' + 'x'.repeat(120) };
 
 // Row values come from the device. A failed read must not look like zero or disconnected.
@@ -16,8 +15,6 @@ async function checkOverview(page, base, home, enabled, inspect) {
       pairing: null, prompt: null, failed: null, learning: null, button: null },
     'ssh-keys': { username: 'fixture', configured: true, key_count: 2, fingerprints: [], updated_at: null, revision: 'one' },
     'mapbox/tokens': { public: { configured: true, revision: 'p' }, secret: { configured: false, revision: 's' } },
-    'navigation/destination': { revision: 'd', key_configured: true, invalid_destination: false, has_waypoints: false,
-      destination: { latitude: 37.5, longitude: 127, place_name: 'Fixture place' } },
   };
   const paths = Object.keys(state);
   const match = url => url.origin === base && paths.some(path => url.pathname === '/api/v1/' + path);
@@ -39,7 +36,6 @@ async function checkOverview(page, base, home, enabled, inspect) {
     await side(row('ssh-keys'), t.keys('2'));
     await side(row('mapbox-token'), t.configured);
     await side(link(home + '/assistant'), t.unavailable);
-    await link('/navigation?from=system').first().getByText('Fixture place', { exact: true }).waitFor();
     assert.equal(await page.locator('.device-connection').isVisible(), false);
     await inspect('overview');
 
@@ -74,8 +70,8 @@ async function checkOverview(page, base, home, enabled, inspect) {
     await page.locator('main .cw-page-back').click();
     await page.waitForURL(base + '/system');
 
-    await page.goto(base + home + '?focus=time-sync');
-    await row('time-sync').locator('> button:focus').waitFor();
+    await page.goto(base + home + '?focus=upload');
+    await row('upload').locator('> button:focus').waitFor();
     await page.locator('main .cw-page-back').click();
     await page.waitForURL(base + '/system');
   } finally {
@@ -95,93 +91,51 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
     return route.fulfill({ json: { ...data, supported_features: enabled } });
   };
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  // Use the same instant on both sides even when the request crosses a second boundary.
-  const clockEpoch = Math.floor(Date.now() / 1000) * 1000 + 999;
-  let restoreClock;
-  let synced = false, attempts = 0, automatic = 0;
   const respond = async route => {
     const request = route.request();
     const action = request.method() + ' ' + request.url().slice(api.length);
     calls.push(action);
     switch (action) {
-      case 'POST console':
-        // A clean checkout answers the change list with an empty document.
-        if (request.postDataJSON().command === 'git_diff') return route.fulfill({ json: { content: '' } });
-        assert.deepEqual(request.postDataJSON(), { command: 'uptime' });
-        return route.fulfill({ json: { content: 'uptime fixture <b>text</b>' } });
-      case 'GET report':
-        return route.fulfill({ json: { content: summary } });
       case 'POST tmux':
         assert.ok(!request.postData());
         return route.fulfill({ json: capture });
       case 'POST tmux/send':
         assert.deepEqual(request.postDataJSON(), { ticket: capture.ticket });
         return route.fulfill({ json: { bytes: Buffer.byteLength(capture.content), sent: true } });
-      case 'GET clock':
       case 'POST clock': {
-        const sync = action === 'POST clock';
-        if (sync && !automatic) {
-          // Each page load offers the browser time once. A failure must stay silent.
-          automatic++;
-          const { epoch_ms, timezone } = request.postDataJSON();
-          assert.equal(timezone, zone);
-          assert.ok(Math.abs(epoch_ms - Date.now()) < 60_000);
-          return route.fulfill({ status: 503, json: {} });
-        }
-        if (sync) {
-          const body = request.postDataJSON();
-          assert.deepEqual(body, { epoch_ms: clockEpoch, timezone: zone });
-          synced = ++attempts === 2;
-        }
-        return route.fulfill({ json: {
-          epoch_ms: clockEpoch + (synced ? 0 : 120000), threshold_sec: 10, timezone_changed: false,
-          time_changed: sync && synced, failed_step: sync && !synced ? 'clock' : null,
-        } });
+        // Each page load offers the browser time once. A failure must stay silent.
+        const { epoch_ms, timezone } = request.postDataJSON();
+        assert.equal(timezone, zone);
+        assert.ok(Math.abs(epoch_ms - Date.now()) < 60_000);
+        return route.fulfill({ status: 503, json: {} });
       }
       default:
         assert.fail('unexpected diagnostic request ' + action);
     }
   };
 
-  const resetClock = async () => {
-    await restoreClock?.evaluate(restore => restore());
-    await restoreClock?.dispose();
-    restoreClock = undefined;
-  };
-
   const home = '/system/diagnostics';
   const open = async focus => {
-    // The automatic check must not repeat when a panel opens.
-    const offered = enabled.includes('sync_clock')
-      && page.waitForResponse(r => r.url() === api + 'clock' && r.request().method() === 'POST');
     await page.goto(base + home);
-    await offered;
-    if (focus === 'time-sync') {
-      restoreClock = await page.evaluateHandle(epoch => {
-        const original = Date.now;
-        Date.now = () => epoch;
-        return () => { Date.now = original; };
-      }, clockEpoch);
-    }
     await page.locator('[data-disclosure="' + focus + '"] > button').click();
     await page.locator('[data-disclosure="' + focus + '"] .diag-panel').waitFor();
   };
   const panel = page.locator('.diag-panel');
-  const reports = page.locator('.diag-report');
-  const words = labels[await page.locator('html').getAttribute('lang')];
+  const lang = await page.locator('html').getAttribute('lang');
+  const words = labels[lang];
   // A confirmation repeats the action name, so the panel's own buttons exclude it.
   const button = name => panel.getByRole('button', { name: words[name], exact: true }).and(page.locator(':not(dialog *)'));
   const click = name => button(name).click();
   const reason = name => panel.locator('[data-reason="' + name + '"]').waitFor();
-  const download = async (filename, content, trigger = () => click('download')) => {
-    const [file] = await Promise.all([page.waitForEvent('download'), trigger()]);
+  const download = async (filename, content) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), click('download')]);
     assert.equal(file.suggestedFilename(), filename);
     assert.equal(await readFile(await file.path(), 'utf8'), content);
   };
   const inspect = async name => {
     await checkAccessibility();
     assert.ok(await page.evaluate(() => [document.documentElement,
-      ...document.querySelectorAll('.diag-panel, .diag-report, .system-list > li, dialog[open] .cw-dialog__body, dialog[open] .cw-dialog__foot')]
+      ...document.querySelectorAll('.diag-panel, .system-list > li, dialog[open] .cw-dialog__body, dialog[open] .cw-dialog__foot')]
       .every(node => node.scrollWidth <= node.clientWidth + 1)), name + ' horizontal overflow');
     if (process.env.CARROT_SCREENSHOTS) await page.screenshot({
       path: resolve(process.env.CARROT_SCREENSHOTS, 'diagnostics-' + name + '-' + width + '.png'), animations: 'disabled',
@@ -191,53 +145,23 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
   await page.route(capabilities, features);
   await page.route(api + '**', respond);
   try {
-    await open('system-console');
-    await reason('unsupported');
+    await open('tmux');
+    await panel.getByText(overviewLabels[lang].tmuxUnsupported, { exact: true }).waitFor();
     assert.deepEqual(calls, []);
-    enabled.push('run_diagnostic', 'diagnostic_report', 'capture_tmux', 'send_tmux');
-    await page.reload();
-    const command = panel.getByRole('combobox');
-    const log = panel.getByRole('log');
-    if (width === 320) {
-      for (const key of ['Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) await command.press(key);
-      await click('run');
-      await log.filter({ hasText: words.noChanges }).waitFor();
-      for (const key of ['Enter', 'ArrowDown', 'Enter']) await command.press(key);
-    } else for (const key of ['Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) await command.press(key);
-    await click('run');
-    await log.filter({ hasText: 'uptime fixture <b>text</b>' }).waitFor();
-    await log.filter({ hasText: '$ uptime' }).waitFor();
-    const saveReport = reports.getByRole('button', { name: words.saveReport, exact: true });
-    await download('carrot-diagnostics.txt', summary, () => saveReport.click());
-    assert.equal(await reports.locator('textarea').count(), 0, 'the text appears only when the file fails');
-    await saveReport.and(page.locator(':focus')).waitFor();
-    await inspect('report');
-    // A browser that blocks the file still offers the text.
-    await page.evaluate(() => {
-      const create = URL.createObjectURL;
-      URL.createObjectURL = () => { URL.createObjectURL = create; throw new Error('blocked'); };
-    });
-    await saveReport.click();
-    await reports.getByRole('alert').getByText(words.downloadFailed).waitFor();
-    assert.equal(await reports.locator('textarea').inputValue(), summary);
-    await inspect('report-text');
-    await click('clear');
-    await log.filter({ hasText: 'uptime fixture' }).waitFor({ state: 'hidden' });
-    assert.deepEqual(calls.splice(0), [...width === 320 ? ['POST console'] : [], 'POST console', 'GET report', 'GET report']);
-
-    await open('tmux-capture');
+    enabled.push('capture_tmux');
+    await open('tmux');
     const preview = panel.getByRole('region', { name: words.preview });
+    await preview.filter({ hasText: '[masked]' }).waitFor();
+    assert.equal(await button('send').count(), 0);
+    await click('recapture');
+    await reason('ready');
+    assert.deepEqual(calls.splice(0), ['POST tmux', 'POST tmux']);
+
+    enabled.push('send_tmux');
+    await open('tmux');
     await preview.filter({ hasText: '[masked]' }).waitFor();
     await download('carrot-tmux.txt', capture.content);
     await inspect('tmux');
-    await click('recapture');
-    await reason('ready');
-    assert.equal(await button('send').count(), 0);
-    assert.deepEqual(calls.splice(0), ['POST tmux', 'POST tmux']);
-
-    await open('tmux-send');
-    await preview.filter({ hasText: '[masked]' }).waitFor();
-    await download('carrot-tmux.txt', capture.content);
     const dialog = page.getByRole('dialog', { name: words.sendTitle, exact: true });
     await click('send');
     await dialog.filter({ hasText: capture.target }).waitFor();
@@ -256,27 +180,20 @@ export async function checkDiagnostics(page, base, checkAccessibility) {
     assert.deepEqual(calls.splice(0), ['POST tmux']);
     await page.keyboard.press('Escape');
     if (width === 320) {
-      await page.goto(base + home + '?focus=tmux-send');
+      await page.goto(base + home + '?focus=tmux');
       await preview.filter({ hasText: '[masked]' }).waitFor();
       assert.deepEqual(calls.splice(0), ['POST tmux'], 'deep links must not send automatically');
     }
 
-    enabled.push('read_clock', 'sync_clock');
-    await open('time-sync');
-    await panel.getByText(words.offset('120'), { exact: true }).waitFor();
-    assert.deepEqual(calls, ['POST clock', 'GET clock']);
-    await click('sync');
-    await reason('clockFailed');
-    await inspect('clock');
-    await click('sync');
-    await reason('synced');
-    await panel.getByText(words.offset('0'), { exact: true }).waitFor();
-    assert.equal(attempts, 2);
+    enabled.push('sync_clock');
+    const offered = page.waitForResponse(r => r.url() === api + 'clock');
+    await page.goto(base + home);
+    await offered;
+    assert.deepEqual(calls.splice(0), ['POST clock']);
+    assert.equal(await page.locator('main [role=alert]').count(), 0);
     enabled.splice(enabled.indexOf('sync_clock'), 1);
-    await resetClock();
     await checkOverview(page, base, home, enabled, inspect);
   } finally {
-    await resetClock();
     await page.unroute(api + '**', respond);
     await page.unroute(capabilities, features);
   }

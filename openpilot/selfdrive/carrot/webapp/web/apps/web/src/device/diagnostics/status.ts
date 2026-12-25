@@ -9,7 +9,6 @@ export type Statuses = {
   assistant?: 'disconnected' | 'pending' | 'linked' | 'screen' | 'expired' | null;
   ssh?: number | null;
   mapbox?: boolean | null;
-  destination?: string | null;
 };
 const refreshMs = 4000;
 
@@ -28,10 +27,6 @@ const readers = {
     const data = await apiJson('get', '/api/v1/mapbox/tokens', { signal });
     return typeof data?.public?.configured === 'boolean' && typeof data.secret?.configured === 'boolean'
       ? data.public.configured || data.secret.configured : null;
-  }],
-  destination: ['read_destination', async (signal: AbortSignal) => {
-    const data = await apiJson('get', '/api/v1/navigation/destination', { signal });
-    return data?.destination?.place_name?.trim() || null;
   }],
 } as const;
 

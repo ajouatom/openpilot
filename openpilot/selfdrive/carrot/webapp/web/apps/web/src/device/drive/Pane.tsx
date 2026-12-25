@@ -1,5 +1,5 @@
 import { Show, createMemo } from 'solid-js';
-import { Button, IconButton, IconCamera, IconInfo } from '@carrot/ui';
+import { Button, IconCamera } from '@carrot/ui';
 import { supportsFeature, type Capabilities } from '@carrot/protocol';
 import type { DriveContentId } from '@/entities/web-settings/layout';
 import { driveLayoutCopy } from '@/shared/lib/drive-copy';
@@ -16,7 +16,6 @@ import type { RoadStyle } from './overlay/style';
 import { roadCopy, visionName } from './road-copy';
 import { Insights } from './Insights';
 import { driveLabels } from './labels';
-import { cameraLabels } from './camera-labels';
 
 export function Pane(props: {
   content: DriveContentId;
@@ -24,7 +23,6 @@ export function Pane(props: {
   stream: DeviceStream;
   hud: boolean;
   road?: Road;
-  diagnose?: () => void;
   navi?: Navi;
   roadStyle: RoadStyle;
   display?: DisplayMode;
@@ -37,19 +35,6 @@ export function Pane(props: {
   const live = () => vision() && props.road?.status() === 'live';
   const t = () => driveLayoutCopy[props.locale];
   const copy = () => driveLabels[props.locale];
-  const camera = () => cameraLabels[props.locale];
-  const diagnostics = () => (
-    <Show when={vision() && props.diagnose}>
-      <Show when={live()} fallback={
-        <Button class="drive-camera__open" size="sm" aria-label={camera().title} aria-haspopup="dialog"
-          onClick={props.diagnose}>{camera().open}</Button>
-      }>
-        <IconButton class="drive-camera__open" label={camera().title} aria-haspopup="dialog" onClick={props.diagnose}>
-          <IconInfo class="cw-icon" />
-        </IconButton>
-      </Show>
-    </Show>
-  );
   // The readings are drawn over the video only. Without it, they just tell that the vehicle is there.
   const available = createMemo(() => !!fresh(props.stream()?.states.carState));
   const hint = () => available() ? undefined : t().driveVisionNoData;
@@ -76,11 +61,11 @@ export function Pane(props: {
               <DriveBlank variant="pane" name={title()} state={copy().noRoute} hint={t().driveNaviNoData} />
             }>
               <DriveBlank variant="stage" name={visionName} action={start()} hint={props.features && copy().closed}
-                state={available() ? copy().noVideo : copy().disconnected}>{diagnostics()}</DriveBlank>
+                state={available() ? copy().noVideo : copy().disconnected} />
             </Show>
           }>{road =>
             <RoadVideo road={road()} locale={props.locale} style={props.roadStyle} hud={props.hud}
-              display={props.display ?? 'normal'} onDisplay={props.onDisplay} hint={hint()} diagnostics={diagnostics} />
+              display={props.display ?? 'normal'} onDisplay={props.onDisplay} hint={hint()} />
           }</Show>
         </section>
       }>{features => <MapPane name={title()} locale={props.locale} features={features()} openDestination={props.openDestination} />}</Show>

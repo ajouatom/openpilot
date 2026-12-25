@@ -1,12 +1,13 @@
 import { For, Show, createUniqueId } from 'solid-js';
-import { IconChevronRight, Skeleton } from '@carrot/ui';
+import { IconChevronRight, Skeleton, Tooltip } from '@carrot/ui';
 import type { DeviceInfoRow } from './DeviceInfoDialog';
 
 export function DeviceStatusBar(props: { title: string; rows: readonly DeviceInfoRow[]; onOpen: () => void }) {
   const id = createUniqueId();
   return (
-    <button type="button" class="system-status-bar" aria-labelledby={id + '-values ' + id + '-label'}
-      aria-haspopup="dialog" onClick={() => props.onOpen()}>
+    <div class="system-status-bar">
+      <button type="button" class="system-status-bar__open" aria-labelledby={id + '-values ' + id + '-label'}
+        aria-haspopup="dialog" onClick={() => props.onOpen()} />
       <span id={id + '-label'} hidden>{props.title}</span>
       <span id={id + '-values'} class="system-status-strip">
         <For each={props.rows} keyed={row => row.id}>
@@ -14,14 +15,16 @@ export function DeviceStatusBar(props: { title: string; rows: readonly DeviceInf
             <span class="system-status-cell">
               <span class="system-status-label">{row().label}</span>
               <span class="system-status-value">
-                {row().value}<Show when={row().note}>{note => <>{' '}<span class="system-status-note">{note()}</span></>}</Show>
+                <Show when={row().note} fallback={row().value}>{note =>
+                  <Tooltip label={row().label + ' ' + row().value} text={note()}>{row().value}</Tooltip>
+                }</Show>
               </span>
             </span>
           )}
         </For>
       </span>
       <IconChevronRight class="cw-icon cw-icon--sm system-status-bar__chevron" aria-hidden="true" />
-    </button>
+    </div>
   );
 }
 

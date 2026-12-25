@@ -1,7 +1,6 @@
 // Real browser peers. Only signaling crosses the Rust host and this loopback service.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cameraLabels } from '../apps/web/src/device/drive/camera-labels.ts';
 import { createServer } from 'node:http';
 import { json } from 'node:stream/consumers';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -109,24 +108,6 @@ async function exercise(page, sender, base, takeovers, publishing) {
   await takeover.click();
   const track = await playing();
   await verifyHud(page, sender, video, publishing);
-  // Observe actual decoded frames and the isolated road topic without renegotiating video.
-  await publishing('live', async () => {
-    const t = cameraLabels[await page.locator('html').getAttribute('lang')];
-    await page.locator('.drive-road__controls .drive-camera__open').click();
-    const dialog = page.getByRole('dialog', { name: t.title });
-    await dialog.getByRole('button', { name: t.start, exact: true }).click();
-    await dialog.locator('[data-camera-phase=running][data-camera-signal=fresh][data-camera-signaling=true]').waitFor();
-    await dialog.getByRole('button', { name: t.create, exact: true }).click();
-    const snapshot = JSON.parse(await dialog.locator('.drive-camera__preview').textContent());
-    assert.equal(snapshot.status.camera, 'fresh');
-    const dimensions = await video.evaluate(el => [el.videoWidth, el.videoHeight]);
-    assert.deepEqual([snapshot.browser.width, snapshot.browser.height], dimensions);
-    assert.equal(await dialog.getByRole('button', { name: t.send }).count(), 0);
-    await dialog.getByRole('button', { name: t.stop, exact: true }).click();
-    await dialog.locator('[data-camera-phase=stopped]').waitFor();
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden' });
-  });
   assert.equal(await playing(), track);
   await page.locator('.drive-fullscreen-toggle').press('Enter');
   await expanded.waitFor();

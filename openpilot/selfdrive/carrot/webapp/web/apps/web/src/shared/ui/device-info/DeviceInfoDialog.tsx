@@ -5,7 +5,7 @@ export interface DeviceInfoRow {
   id: string;
   label: string;
   value: string;
-  /** Follows the value in the status bar. Never broken in two. */
+  /** Opens in a bubble when the value in the status bar is touched. */
   note?: string;
   mono?: boolean;
   available?: boolean;

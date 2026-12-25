@@ -155,7 +155,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
     trial.unavailable = false;
     await main.getByRole('button', { name: t.retry, exact: true }).click();
   }
-  await bar.getByText(software.commit.slice(0, 9) + ' (2026-01-01)', { exact: true }).waitFor();
+  await bar.getByText(software.commit.slice(0, 9), { exact: true }).waitFor();
   await bar.getByText(software.model).waitFor();
   await bar.getByText(t.uptime(2, 3)).waitFor();
   // The date leaves no gap beside the shorter values. Narrower screens list them.
@@ -167,6 +167,25 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
     if (size === 390) await checkLayout('system-phone');
   }
   await page.setViewportSize(viewport);
+  // The commit tells its date only when touched, and does not open the details behind it.
+  const commit = bar.locator('.cw-tooltip__trigger');
+  const bubble = page.getByRole('tooltip');
+  const day = await page.evaluate(lang => new Date(2026, 0, 1).toLocaleDateString(lang, { dateStyle: 'long' }), lang);
+  assert.ok(!(await bar.innerText()).includes('2026'));
+  await commit.click();
+  assert.equal(await bubble.innerText(), day);
+  assert.ok(await bubble.evaluate(el => {
+    const { left, top, right } = el.getBoundingClientRect();
+    return left >= 0 && top >= 0 && right <= innerWidth;
+  }));
+  await checkLayout('system-commit');
+  await page.keyboard.press('Escape');
+  await bubble.waitFor({ state: 'hidden' });
+  await commit.and(page.locator(':focus')).waitFor();
+  await commit.click();
+  await main.locator('h1').click();
+  await bubble.waitFor({ state: 'hidden' });
+  assert.equal(page.url(), url);
   const bootTime = await localBootTime(page, trial.snapshot);
   assert.equal(await bar.getByText(bootTime).count(), 0);
   assert.equal(trial.reads - earlier, width === 320 ? 2 : 1);
@@ -186,7 +205,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   assert.equal(top === next, width === 1280, 'cards share a row only on a wide screen');
   await checkLayout('system');
   const heading = await page.locator('main .cw-page-head__title').first().innerText();
-  await bar.press('Enter');
+  await bar.locator('.system-status-bar__open').press('Enter');
   await dialog.locator(':focus').waitFor();
   assert.equal(page.url(), url + '?panel=info');
   assert.equal(await page.locator('main .cw-page-head__title').first().innerText(), heading, 'device info must not rename the page behind it');
@@ -238,7 +257,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   }
   await page.goBack();
   await dialog.waitFor({ state: 'hidden' });
-  await main.locator('.system-status-bar:focus').waitFor();
+  await main.locator('.system-status-bar__open:focus').waitFor();
   assert.equal(page.url(), url);
   checkPrivacy(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage])));
   if (width === 320) {
@@ -247,7 +266,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
       uptime_seconds: null, memory_usage_percent: null, free_space_percent: null, cpu_temp_c: null, state: 'stale',
     };
     await page.reload();
-    await bar.click();
+    await bar.locator('.system-status-bar__open').click();
     await row('state').getByText(t.stale, { exact: true }).waitFor();
     assert.equal(await value('boot_time'), t.missing);
     assert.ok(await row('boot_time').isDisabled());

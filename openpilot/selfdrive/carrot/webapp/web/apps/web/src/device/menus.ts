@@ -9,7 +9,7 @@ export { gitToolsPath };
 
 const ko = {
   ...koShell,
-  systemConsole: '시스템 콘솔', diagReport: '진단 보고서', tmuxCapture: 'tmux 캡처', tmuxSend: 'tmux 전송', clockSync: '시간 동기화',
+  tmux: 'tmux 로그',
   uploadServer: '업로드 서버', systemNavi: 'Carrot 내비게이션',
   vision: 'ONNX 진단', mapbox: 'Mapbox 토큰', sshKeys: 'SSH 키', sshLookup: 'GitHub 공개키',
   setupFirst: '초기 설정', searchMenus: '메뉴·설정·날짜·파일명 검색', update: '업데이트', git: '고급 Git',
@@ -23,7 +23,7 @@ const ko = {
 type Labels = Record<keyof typeof ko, string>;
 const en: Labels = {
   ...enShell,
-  systemConsole: 'System console', diagReport: 'Diagnostic report', tmuxCapture: 'tmux capture', tmuxSend: 'tmux send', clockSync: 'Sync time',
+  tmux: 'tmux log',
   uploadServer: 'Upload server', systemNavi: 'Carrot Navigation',
   vision: 'ONNX diagnostics', mapbox: 'Mapbox token', sshKeys: 'SSH keys', sshLookup: 'GitHub public keys',
   setupFirst: 'Initial setup', searchMenus: 'Menu, setting, date or file', update: 'Update', git: 'Advanced Git',
@@ -37,7 +37,7 @@ const en: Labels = {
 };
 const zh: Labels = {
   ...zhShell,
-  systemConsole: '系统控制台', diagReport: '诊断报告', tmuxCapture: 'tmux 捕获', tmuxSend: 'tmux 发送', clockSync: '同步时间',
+  tmux: 'tmux 日志',
   uploadServer: '上传服务器', systemNavi: 'Carrot 导航',
   vision: 'ONNX 诊断', mapbox: 'Mapbox 令牌', sshKeys: 'SSH 密钥', sshLookup: 'GitHub 公钥',
   setupFirst: '初始设置', searchMenus: '搜索菜单、设置、日期或文件名', update: '更新', git: '高级 Git',
@@ -71,7 +71,7 @@ export const sshKeysHref = '/system/diagnostics?focus=ssh-keys';
 export const mapboxHref = '/system/diagnostics?focus=mapbox-token';
 export const navigationDisplayPath = '/system/navigation';
 // These rows open in place on the diagnostics page.
-const diagnosticFocus = ['ssh-keys', 'mapbox-token', 'upload', 'system-console', 'tmux-capture', 'tmux-send', 'time-sync'];
+const diagnosticFocus = ['ssh-keys', 'mapbox-token', 'upload', 'tmux'];
 export const systemNavi = '/navigation?from=system';
 
 const children = <Key extends keyof Labels>(parent: string, links: Record<string, Key>): (Menu & { labelKey: Key })[] =>

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { checkAccessibility } from './accessibility.mjs';
-import { cameraLabels } from '../apps/web/src/device/drive/camera-labels.ts';
 import { toolsLabels } from '../apps/web/src/device/drive/tools-labels.ts';
 import { preferenceLabels } from '../apps/web/src/device/preferences/labels.ts';
 
@@ -20,7 +19,7 @@ async function driveTrial(page, base) {
   const api = base + '/api/v1/';
   const caps = await (await page.request.get(api + 'capabilities')).json();
   caps.supported_features = ['capabilities', 'stream', 'read_preferences', 'update_preferences',
-    'request_recording', 'read_camera_status', 'read_screen_recordings', 'read_sound_config', 'read_sound_asset'];
+    'request_recording', 'read_screen_recordings', 'read_sound_config', 'read_sound_asset'];
   const prefs = {
     web_language: '', web_sound_enabled: false, web_sound_volume: '1.00',
     vision_display_mode: 'normal', replay_hud_visible: false, replay_insights_tab: 'events',
@@ -55,9 +54,6 @@ async function driveTrial(page, base) {
       return route.fulfill({ json: { revision: 'rec', total: items.length, items } });
     }
     if (url === api + 'capabilities') return route.fulfill({ json: caps });
-    if (url === api + 'drive/diagnostics') {
-      return route.fulfill({ json: { phase: 'idle', camera: 'waiting', signaling: false, elapsed_s: 0, events: [] } });
-    }
     if (url === api + 'web-settings') return route.fulfill({ json: prefs });
     if (url === api + 'drive/sound') return route.fulfill({ json: { volume: 1, engage_volume: 1, clips } });
     const clip = clips.find(clip => url === api + 'drive/sound/' + clip.asset);
@@ -193,7 +189,7 @@ async function checkSound(page, trial) {
   assert.deepEqual(trial.assets, []);
   await sound(false).click();
   await sound(true).waitFor();
-  await page.getByRole('button', { name: cameraLabels[lang].title, exact: true }).click();
+  await page.locator('.drive-dock__btn--layout').click();
   const ready = page.locator('[data-playback=ready]');
   const waiting = page.locator('[data-playback=waiting]');
   await ready.waitFor();
