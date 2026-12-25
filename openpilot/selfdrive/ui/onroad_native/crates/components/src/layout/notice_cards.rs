@@ -710,10 +710,10 @@ mod tests {
     #[test]
     fn new_words_take_over_without_moving_the_card() {
         let mut bench = Bench::new(Device::C3);
-        let say = |text1: &str, text2: &str| {
-            saying(alert(text1, text2, AlertSize::Mid, AlertStatus::UserPrompt))
-        };
-        let (short, long) = (say("핸들을 잡으세요", ""), say("전방을 주시하세요", "차선이 보이지 않아 곧 꺼집니다"));
+        let say =
+            |text1: &str, text2: &str| saying(alert(text1, text2, AlertSize::Mid, AlertStatus::UserPrompt));
+        let (short, long) =
+            (say("핸들을 잡으세요", ""), say("전방을 주시하세요", "차선이 보이지 않아 곧 꺼집니다"));
         bench.after(&short, 0.5);
         for (now, words) in [(&long, "핸들을 잡으세요"), (&short, "전방을 주시하세요")] {
             let (mut title, mut widths) = (Vec::new(), vec![bench.pose().unwrap().area.w]);
@@ -733,9 +733,8 @@ mod tests {
     #[test]
     fn a_changing_number_keeps_the_plate() {
         let mut bench = Bench::new(Device::C3);
-        let say = |percent| {
-            saying(alert(&format!("보정 중: {percent}%"), "", AlertSize::Mid, AlertStatus::Normal))
-        };
+        let say =
+            |percent| saying(alert(&format!("보정 중: {percent}%"), "", AlertSize::Mid, AlertStatus::Normal));
         bench.after(&say(10), 0.5);
         let still = bench.pose().unwrap();
         for percent in [11, 47, 71, 9, 88] {
