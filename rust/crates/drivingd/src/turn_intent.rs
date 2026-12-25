@@ -33,6 +33,8 @@ const RADAR_MAX_AGE_S: f64 = 0.2;
 pub struct TurnIntentLog {
     detector: TurnIntent,
     hand: Option<HandTurn>,
+    /// `turn_memory` can enter a request as an old one.
+    known: bool,
     shadow: Option<shadow::Observer>,
     /// Direction, status and start of the last logged frame.
     last: Option<(u8, Status, u64)>,
@@ -44,7 +46,7 @@ impl TurnIntentLog {
         let known =
             fingerprint == "HYUNDAI_IONIQ_5_PE" && model_id == crate::internal_model::CD210.id;
         Self {
-            // Only there `turn_memory` can enter the request as an old one.
+            known,
             hand: known.then(HandTurn::default),
             shadow: known.then(shadow::Observer::default),
             ..Self::default()
@@ -94,6 +96,7 @@ impl TurnIntentLog {
         let step = self.detector.update(&frame);
         if let Some(step) = step.filter(|step| step.candidate) {
             helper.turn_intent = Some((step.direction, frame.t));
+            helper.rule_turn = self.known && step.direction == 1;
         }
         let by_hand = self
             .hand

@@ -4,6 +4,8 @@
 //! by then were steered back to the left (12-21 evening drive, three times).
 //! A turn the driver has begun by hand enters that memory as an old request:
 //! a new one makes the model drop the turn it follows and plan a wider one.
+//! So does the left-lever rule's, before the turn: replayed on 42 turns it
+//! helped whenever it came and hurt none (06_dev/left_turn_20261225/replay).
 //! No new desire edge is sent to DesireHelper, the indicators or remote models.
 //! `lane_move` tells it of a lane change by hand in the same way.
 mod lane_move;
@@ -45,6 +47,9 @@ const TURNED_DEG: f64 = 20.;
 /// A lever left latched where there is no turn lets go here. Distance, not
 /// time: slowing down for people crossing must not end the hold.
 const MAX_HOLD_M: f64 = 25.;
+/// The rule asks ahead of the turn: from there to 20 deg turned the car went
+/// 24 m in the middle and 55 m at most (68 turns, 12-15 to 12-24).
+const MAX_RULE_M: f64 = 60.;
 /// Runs in a row (0.3 s) with stale or invalid inputs that a hold outlives.
 const MAX_MISSED: u8 = 6;
 const MAX_GAP: f64 = 0.35;
@@ -66,8 +71,10 @@ pub(super) struct TurnMemory {
     held_m: f64,
     against: u8,
     missed: u8,
-    /// This latch's turn by hand has entered the memory.
-    entered: bool,
+    /// This latch's request is used up: by hand once it has entered, the rule's
+    /// once the car has turned or the driver refused. A stop at a light, where
+    /// steering assist drops out, does not end the rule's.
+    spent: bool,
     lane: lane_move::LaneMove,
     view: Option<lane_move::View>,
     /// The side whose lane change the model has been told of.
@@ -133,6 +140,8 @@ pub(super) struct Frame {
     pub intent: Intent,
     /// The latch's turn was begun by hand.
     pub by_hand: bool,
+    /// It came from the left-lever rule.
+    pub by_rule: bool,
     pub against: bool,
     pub speed: f64,
     /// Degrees toward the turn.
@@ -147,7 +156,7 @@ impl TurnMemory {
     fn cancel(&mut self) -> Change {
         let was_holding = self.holding;
         *self = Self {
-            entered: self.entered,
+            spent: self.spent,
             lane: std::mem::take(&mut self.lane),
             view: self.view,
             lane_side: self.lane_side,
@@ -200,13 +209,14 @@ impl TurnMemory {
     }
 
     fn turn(&mut self, f: &Frame) -> Change {
-        let again = f.by_hand && self.entered;
-        self.entered = f.by_hand && (again || f.edge);
-        if f.by_hand && f.edge {
+        let old = f.by_hand || f.by_rule;
+        self.spent &= old;
+        if old && f.edge {
             self.cancel();
-            if again {
+            if self.spent {
                 return Change::Skip;
             }
+            self.spent = f.by_hand;
             self.direction = f.desire;
             self.last_time = Some(f.now);
             self.ticks = WINDOW - HAND_AT + usize::from(f.runs);
@@ -236,6 +246,7 @@ impl TurnMemory {
         }
         self.against = if f.against { self.against + 1 } else { 0 };
         if self.against >= AGAINST_RUNS {
+            self.spent |= f.by_rule;
             return self.cancel();
         }
         if !f.runs {
@@ -257,10 +268,12 @@ impl TurnMemory {
         }
         // Only enter on the run that would lose the pulse. Never re-arm on the
         // same latch.
-        let entry = self.missed == 0 && self.begun >= START_RUNS;
+        let entry = f.by_rule || self.missed == 0 && self.begun >= START_RUNS;
+        let max_m = if f.by_rule { MAX_RULE_M } else { MAX_HOLD_M };
+        self.spent |= f.by_rule && self.turned >= TURNED_DEG;
         if self.turned >= TURNED_DEG
-            || self.held_m >= MAX_HOLD_M
-            || (f.speed > MAX_SPEED && !f.by_hand)
+            || self.held_m >= max_m
+            || (f.speed > MAX_SPEED && !old)
             || self.missed > MAX_MISSED
             || !(self.holding || entry)
         {
@@ -374,8 +387,8 @@ pub(super) fn frame(
         && !car.get_trailer_connected();
     let turn = helper.lever_turn
         && helper.gates.turn_allowed
-        // Torque against a waiting lane change, before the turn by hand.
-        && (!helper.blinker_ignore || helper.turn_by_hand)
+        // Torque against a waiting lane change, before the turn.
+        && (!helper.blinker_ignore || helper.turn_by_hand || helper.turn_by_rule)
         && helper.lane_change_state == State::Off
         && car.get_turn_signal_driver_valid()
         && car.get_turn_signal_driver_direction() == side
@@ -398,6 +411,7 @@ pub(super) fn frame(
             (true, false) => Intent::Ended,
         },
         by_hand: helper.turn_by_hand,
+        by_rule: helper.turn_by_rule,
         against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
         speed,
         wheel: if side == 1 { wheel } else { -wheel },
@@ -428,6 +442,7 @@ mod tests {
         runs: true,
         intent: Intent::Turn,
         by_hand: false,
+        by_rule: false,
         against: false,
         speed: 2.,
         wheel: 14.,
@@ -560,6 +575,62 @@ mod tests {
                 assert_eq!(m.run(50, hand), Change::Unchanged);
             }
         }
+    }
+
+    #[test]
+    fn a_turn_asked_for_ahead_enters_old_and_waits_for_the_turn() {
+        // 36 km/h straight on, long before the turn.
+        let ahead = Frame {
+            desire: 1,
+            by_rule: true,
+            speed: 10.,
+            wheel: 0.,
+            ..RIGHT
+        };
+        let edge = Frame {
+            edge: true,
+            ..ahead
+        };
+        let entered = || {
+            let mut m = Drive::default();
+            assert_eq!(m.run(1, edge), Change::Enter(1));
+            assert_eq!(m.run(HAND_AT, ahead), Change::Retain(1));
+            m
+        };
+        // Nowhere to turn: 60 m, 0.5 m a run.
+        let mut m = entered();
+        assert_eq!(m.run(118, ahead), Change::Retain(1));
+        assert_eq!(m.run(3, ahead), Change::Release);
+        // A stop at a light drops the desire; the request comes back.
+        let mut m = entered();
+        assert_eq!(m.run(1, Frame { desire: 0, ..ahead }), Change::Release);
+        assert_eq!(m.run(1, edge), Change::Enter(1));
+        assert_eq!(m.run(HAND_AT, ahead), Change::Retain(1));
+        // Turned, or refused by the driver: not again in this latch.
+        let turning = Frame {
+            yaw_rate: Some(-10.1_f64.to_radians()),
+            ..ahead
+        };
+        let against = Frame {
+            against: true,
+            ..ahead
+        };
+        for (runs, f) in [(40, turning), (5, against)] {
+            let mut m = entered();
+            assert_eq!(m.run(runs, f), Change::Release);
+            assert_eq!(m.run(50, ahead), Change::Unchanged);
+            assert_eq!(m.run(1, Frame { desire: 0, ..ahead }), Change::Unchanged);
+            assert_eq!(m.run(1, edge), Change::Skip);
+            // The next latch is a new one.
+            assert_eq!(m.run(1, Frame { desire: 0, ..RIGHT }), Change::Unchanged);
+            assert_eq!(m.run(1, edge), Change::Enter(1));
+        }
+        // Released by the lever at once.
+        let ended = Frame {
+            intent: Intent::Ended,
+            ..ahead
+        };
+        assert_eq!(entered().run(1, ended), Change::Release);
     }
 
     /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at
@@ -740,13 +811,16 @@ mod tests {
             let (mut m, f) = moving();
             // Asked for by the same latch before the lane change.
             let f = Frame { by_hand: true, ..f };
-            m.m.entered = entered;
+            m.m.spent = entered;
             while nearer(&mut m, f) == Change::Unchanged {}
             assert_eq!(m.run(1, hand), change);
             assert!(change.drops_pulse());
             let left = if entered { 0 } else { 1 };
             let queue = change.queue().unwrap();
-            assert_eq!(queue.chunks_exact(4).filter(|b| **b != [0; 4]).count(), left);
+            assert_eq!(
+                queue.chunks_exact(4).filter(|b| **b != [0; 4]).count(),
+                left
+            );
             assert_eq!(m.m.lane_side, None);
         }
         // A pulse waits for a run that reaches the model.

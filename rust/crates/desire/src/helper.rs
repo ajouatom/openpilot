@@ -167,6 +167,12 @@ pub struct DesireHelper {
     /// leaves the detent: `turn_memory` enters it as a turn under way.
     #[serde(skip)]
     pub turn_by_hand: bool,
+    /// The candidate is the rule's own left turn on a model whose memory it can
+    /// enter old as well, and the latch's forced turn came from one.
+    #[serde(skip)]
+    pub rule_turn: bool,
+    #[serde(skip)]
+    pub turn_by_rule: bool,
     /// What the last update did with it; None when there was none.
     #[serde(skip)]
     pub turn_intent_take: Option<Take>,
@@ -275,6 +281,8 @@ impl Default for DesireHelper {
             turn_intent: None,
             hand_turn: false,
             turn_by_hand: false,
+            rule_turn: false,
+            turn_by_rule: false,
             turn_intent_take: None,
         }
     }
@@ -812,6 +820,7 @@ impl DesireHelper {
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
         let by_hand = std::mem::take(&mut self.hand_turn);
+        let by_rule = std::mem::take(&mut self.rule_turn);
         self.turn_intent_take = None;
         input.validate()?;
         self.frame = self.frame.wrapping_add(1);
@@ -1229,6 +1238,7 @@ impl DesireHelper {
             self.lane_change_state = State::Off;
         }
         self.turn_by_hand = lever == LEVER_LATCHED && (self.turn_by_hand || (applied && by_hand));
+        self.turn_by_rule = lever == LEVER_LATCHED && (self.turn_by_rule || (applied && by_rule));
         let forced_turn = forced_turn || applied;
         if blocked {
             self.lane_change_state = State::Off;
@@ -1951,11 +1961,16 @@ mod lever_turn_tests {
             drive.helper.lane_change_state = state;
             drive.helper.lane_change_direction = 1;
             drive.helper.turn_intent = Some((1, drive.now));
+            drive.helper.rule_turn = true;
             drive.step(&left);
             assert_eq!(drive.helper.turn_intent_take, Some(Take::Applied));
             assert_eq!((drive.helper.desire, drive.helper.lever_turn), (1, true));
             drive.run(&left, 20);
-            assert_eq!(drive.helper.desire, 1);
+            assert_eq!((drive.helper.desire, drive.helper.turn_by_rule), (1, true));
+            let mut off = left.clone();
+            off.car.blinker_lever = 0;
+            drive.step(&off);
+            assert!(!drive.helper.turn_by_rule);
         }
         let mut drive = Drive::new(true);
         drive.run(&left, 10);
