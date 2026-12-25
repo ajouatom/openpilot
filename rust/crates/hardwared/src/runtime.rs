@@ -330,11 +330,9 @@ fn hardware_loop(
                 .truncate(true)
                 .open(config.root.join("dev/kmsg"))
                 .and_then(|mut file| {
-                    writeln!(
-                        file,
-                        "<3>[hardware] engaged: {}",
-                        if engaged { "True" } else { "False" }
-                    )
+                    // One write: every write to kmsg is a record of its own.
+                    let engaged = if engaged { "True" } else { "False" };
+                    file.write_all(format!("<3>[hardware] engaged: {engaged}\n").as_bytes())
                 }) {
                 Ok(()) | Err(_) => {}
             }
