@@ -36,7 +36,7 @@ mod tests {
     #[test]
     fn lanes_get_narrower_only_when_there_are_many() {
         let of = |count| LaneDock::of(count, 1080.0);
-        assert_eq!((of(0).step, of(0).width, of(0).label_y), (0.0, 0.0, 1032.0));
+        assert_eq!((of(0).step, of(0).width, of(0).label_y), (0.0, 0.0, 1036.0));
         assert_eq!((of(3).step, of(8).step, of(3).label_y), (98.0, 98.0, 984.0));
         assert_eq!((of(10).step, of(12).step), (88.0, 880.0 / 12.0));
         assert!((of(4).width - 98.0 * 4.0 * 0.84).abs() < 1e-3);

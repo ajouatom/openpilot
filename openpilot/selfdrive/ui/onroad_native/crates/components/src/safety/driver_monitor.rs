@@ -70,7 +70,13 @@ pub fn draw(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
     draw_figure(ui, &shown, Point::new(place.x, place.y), place.radius, p);
     let size = driver_monitor::c3::WORD_SIZE;
     let x = place.x + place.radius + driver_monitor::c3::WORD_GAP;
-    ui.text(p, shown.word, x, place.y + size * 0.364, Look::text(size, shown.word_color));
+    // 옆의 기어·주행모드와 같은 줄에 선다.
+    let (y, look) = (layout.speed.mode.y, Look::text(size, shown.word_color));
+    if shown.figure == Figure::ClosedEye {
+        ui.badge(p, shown.word, x, y, look);
+    } else {
+        ui.text(p, shown.word, x, y, look);
+    }
 }
 
 fn draw_figure(ui: &Ui<'_>, shown: &Shown, at: Point, r: f32, p: &mut Painter<'_>) {

@@ -22,7 +22,7 @@ pub struct Slot {
     pub value: Value,
     /// 이 칸에 올 수 있는 가장 긴 값
     pub widest: &'static str,
-    /// 살펴봐야 하는 값. 빨강으로 적는다
+    /// 살펴봐야 하는 값. 빨간 판에 적는다
     pub is_bad: bool,
 }
 
@@ -122,15 +122,19 @@ fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
         });
     }
     for slot in slots.iter().rev() {
-        let (value, name) =
-            if slot.is_bad { (t.danger, t.danger) } else { (t.value, t.name.alpha(t.name_alpha)) };
+        let name = if slot.is_bad { t.value } else { t.name.alpha(t.name_alpha) };
         let value_width = ui.number_width(slot.widest, t.size, weight::TEXT);
         let name_width = ui.text_width(slot.name, name_size, weight::LABEL);
         if x - value_width - name_gap - name_width < end {
             break;
         }
         x -= value_width;
-        ui.number(p, &slot.value, x, t.y, Look::text(t.size, value));
+        let value = Look::text(t.size, t.value);
+        if slot.is_bad {
+            ui.badge(p, &slot.value, x, t.y, value);
+        } else {
+            ui.number(p, &slot.value, x, t.y, value);
+        }
         x -= name_gap;
         ui.text(p, slot.name, x, t.y, Look::label(name_size, name).right());
         x -= name_width + t.gap;
@@ -145,11 +149,14 @@ fn draw_compact(ui: &Ui<'_>, layout: &Layout, p: &mut Painter<'_>) {
     let t = device_status::C4;
     let temp = ui.now.device.and_then(|device| device.cpu_temp_c);
     let cpu = with_name("CPU ", temp.map(|temp| whole(round(temp), "")), "--");
-    let color = if temp.is_some_and(|temp| temp > t.cpu_limit) { t.danger } else { t.value };
-    let width = ui.text(p, &cpu, start, t.y, Look::text(t.size, color));
+    let look = Look::text(t.size, t.value);
+    let width = match temp.is_some_and(|temp| temp > t.cpu_limit) {
+        true => ui.badge(p, &cpu, start, t.y, look),
+        false => ui.text(p, &cpu, start, t.y, look),
+    };
     let ratio = with_name("SR ", ui.now.lateral.steer_ratio.map(|ratio| decimal(ratio, "")), "--.-");
     let x = start + width.max(device_status::c4::MIN_CPU) + t.gap;
-    ui.text(p, &ratio, x, t.y, Look::text(t.size, t.value));
+    ui.text(p, &ratio, x, t.y, look);
 }
 
 fn with_name(name: &str, value: Option<Value>, unknown: &str) -> ArrayString<24> {
@@ -202,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn values_past_the_limit_are_red_and_unknown_ones_are_left_out() {
+    fn values_past_the_limit_are_bad_and_unknown_ones_are_left_out() {
         let shown = slots(Values {
             cpu_temp_c: Some(80.6),
             memory_pct: None,

@@ -47,7 +47,7 @@ pub struct Stage {
 
 /// 큰 화면은 232px 숫자까지 담아야 하고 작은 화면은 100px 이 가장 크다. 한 화면의 글자가 모두 들어가야 한다.
 fn atlas_size(scene_width: f32) -> (u32, u32) {
-    if scene_width > 1000.0 { (2048, 1536) } else { (1024, 512) }
+    if scene_width > 1000.0 { (2048, 2048) } else { (1024, 512) }
 }
 
 /// 돌린 핸들까지 두 배로 구워 담는 크기.
@@ -185,11 +185,12 @@ impl Stage {
     }
 
     fn text(&mut self, text: &TextItem, scene: &Scene, fonts: &Fonts) -> Result<(), Full> {
-        let spread = spread_for(text.under);
+        let under = text.under.map(within_reach);
+        let spread = spread_for(under);
         let glyphs = &scene.glyphs[text.glyphs.start as usize..text.glyphs.end as usize];
         // 옆 글자의 외곽선이 앞 글자를 덮지 않게 외곽선을 모두 깐 뒤 글자를 올린다.
         let cover = Layer::Cover { boldness: boldness(text.color) };
-        for layer in text.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
+        for layer in under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
             self.batch.begin(layer.paint());
             for glyph in glyphs {
                 let (origin, slant) = laid(text.lay, Point::new(glyph.x, glyph.y));
@@ -217,7 +218,8 @@ impl Stage {
     }
 
     fn icon(&mut self, icon: &IconItem, scene: &Scene) -> Result<(), Full> {
-        let spread = spread_for(icon.under);
+        let under = icon.under.map(within_reach);
+        let spread = spread_for(under);
         let parts = &scene.icon_parts[icon.parts.start as usize..icon.parts.end as usize];
         let (origin, slant) = laid(icon.lay, icon.origin);
         let key = SpriteKey::Icon { shape: hash_icon(parts, &scene.icon_ops, slant), spread };
@@ -229,7 +231,7 @@ impl Stage {
             }
         };
         let cover = Layer::Cover { boldness: 0.0 };
-        for layer in icon.under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
+        for layer in under.map(|under| Layer::under(under, spread)).into_iter().chain([cover]) {
             self.batch.begin(layer.paint());
             self.sprite(slot, origin, icon.color, layer);
         }
@@ -385,12 +387,21 @@ fn insert(atlas: &mut Atlas<SpriteKey, [u8; 2]>, key: SpriteKey, sprite: Sprite)
 const MOST_SPREAD: f32 = 60.0;
 const _: () = assert!(MOST_SPREAD <= crate::distance::FARTHEST);
 
+/// 그림자의 표준편차 몇 배까지 담는지
+const SHADOW_REACH: f32 = 2.5;
+
+/// 크게 키운 화면에서는 그림자가 담을 수 있는 거리를 넘는다. 잘려서 네모가 보이지 않게 덜 번지게 한다.
+fn within_reach(u: Under) -> Under {
+    let room = MOST_SPREAD - u.outline - u.shadow_shift.x.abs().max(u.shadow_shift.y.abs());
+    Under { shadow_sigma: u.shadow_sigma.min(room.max(0.0) / SHADOW_REACH), ..u }
+}
+
 /// 외곽선과 그림자가 닿는 가장 먼 px. 조금 바뀔 때마다 다시 굽지 않게 넉넉히 올린다.
 fn spread_for(under: Option<Under>) -> u8 {
     let Some(u) = under else { return 0 };
-    let shadow = u.shadow_shift.x.abs().max(u.shadow_shift.y.abs()) + u.shadow_sigma * 2.5;
+    let shadow = u.shadow_shift.x.abs().max(u.shadow_shift.y.abs()) + u.shadow_sigma * SHADOW_REACH;
     let reach = u.outline + shadow.max(1.0);
-    debug_assert!(reach <= MOST_SPREAD, "그림자가 {reach}px 까지 닿아 잘린다");
+    debug_assert!(reach <= MOST_SPREAD + 1e-3, "그림자가 {reach}px 까지 닿아 잘린다");
     ((reach / 4.0).ceil() * 4.0).min(MOST_SPREAD) as u8
 }
 

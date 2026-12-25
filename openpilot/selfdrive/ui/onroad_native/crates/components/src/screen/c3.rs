@@ -48,7 +48,7 @@ fn hud_areas(ui: &Ui<'_>, layout: &Layout) -> Areas {
     areas.extend(block.turn_area(ui));
     // 표지판 위 글자. 카메라 앞이거나 제한속도를 넘으면 나온다.
     if block.limit.is_some_and(|limit| limit.camera || ui.now.car.speed_kph > limit.kph as f32) {
-        areas.push(Rect::new(block.sign.x - 74.0, block.base_y - 240.0, 148.0, 72.0));
+        areas.push(Rect::new(block.sign.x - 74.0, block.base_y - 316.0, 148.0, 148.0));
     }
     areas
 }
