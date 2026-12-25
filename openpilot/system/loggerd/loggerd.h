@@ -50,9 +50,15 @@ struct EncoderSettings {
   }
 
   static EncoderSettings StreamEncoderSettings() {
-    int _stream_bitrate = getenv("STREAM_BITRATE") ? atoi(getenv("STREAM_BITRATE")) : 1'000'000;
-    return EncoderSettings{.encode_type = cereal::EncodeIndex::Type::QCAMERA_H264, .bitrate = _stream_bitrate , .gop_size = 15};
+    int _stream_bitrate = getenv("STREAM_BITRATE") ? atoi(getenv("STREAM_BITRATE")) : 600'000;
+    return EncoderSettings{
+      .encode_type = cereal::EncodeIndex::Type::QCAMERA_H264,
+      .bitrate = _stream_bitrate,
+      .gop_size = 15,
+    };
   }
+
+
 };
 
 class EncoderInfo {
@@ -173,5 +179,15 @@ const LogCameraInfo stream_driver_camera_info{
   .encoder_infos = {stream_driver_encoder_info}
 };
 
+// Carrot Vision only requests the road track. Keep the generic three-camera
+// --stream mode intact for other WebRTC users, while avoiding two unused
+// hardware encoder sessions on C3/C3X/C4.
+const LogCameraInfo carrot_vision_road_camera_info{
+  .thread_name = "carrot_vision_road_encoder",
+  .stream_type = VISION_STREAM_ROAD,
+  .encoder_infos = {stream_road_encoder_info},
+};
+
 const LogCameraInfo cameras_logged[] = {road_camera_info, wide_road_camera_info, driver_camera_info};
 const LogCameraInfo stream_cameras_logged[] = {stream_road_camera_info, stream_wide_road_camera_info, stream_driver_camera_info};
+const LogCameraInfo carrot_vision_cameras_logged[] = {carrot_vision_road_camera_info};

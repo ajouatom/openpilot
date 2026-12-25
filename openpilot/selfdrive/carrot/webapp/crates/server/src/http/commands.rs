@@ -1,5 +1,7 @@
-//! Named operations never write to the PTY or start a process.
+//! Named operations never write to the PTY or start a process. Vision shares
+//! the host's diagnostic session with the browser and the native CLI.
 use super::{Access, Policy, RequestId, SettingsSource, failure, invalid_json};
+use crate::camera::{Camera, CameraAction};
 use axum::{
     Extension, Json, Router,
     extract::{RawQuery, rejection::JsonRejection},
@@ -63,7 +65,17 @@ const INTRO: TerminalCommand = TerminalCommand {
     summary: "Show the setup preview link without saving changes.",
     usage: "carrot web-intro",
 };
-const COMMANDS: [TerminalCommand; 2] = [HELP, INTRO];
+const VISION: TerminalCommand = TerminalCommand {
+    name: "vision",
+    summary: "Observe camera and signaling status.",
+    usage: "carrot vision <start|status|logs|stop> [--lines N]",
+};
+
+fn catalog(camera: bool) -> impl Iterator<Item = TerminalCommand> {
+    [Some(HELP), camera.then_some(VISION), Some(INTRO)]
+        .into_iter()
+        .flatten()
+}
 
 #[cfg_attr(feature = "openapi", utoipa::path(get, path = TERMINAL_COMMANDS, responses(
     (status = 200, description = "Public commands available on this host", body = TerminalCommands),
@@ -72,6 +84,7 @@ const COMMANDS: [TerminalCommand; 2] = [HELP, INTRO];
 pub(super) async fn terminal_commands(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
+    Extension(camera): Extension<Option<Camera>>,
 ) -> Response {
     if !source.supports(TERMINAL_COMMANDS, "terminal_commands") {
         return failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable);
@@ -79,7 +92,7 @@ pub(super) async fn terminal_commands(
     Json(TerminalCommands {
         ok: true,
         command: "carrot",
-        commands: COMMANDS.into(),
+        commands: catalog(camera.is_some()).collect(),
     })
     .into_response()
 }
@@ -91,6 +104,7 @@ pub(super) async fn terminal_commands(
 pub(super) async fn run_terminal_command(
     Extension(id): Extension<RequestId>,
     Extension(source): Extension<SettingsSource>,
+    Extension(camera): Extension<Option<Camera>>,
     RawQuery(query): RawQuery,
     body: Result<Json<TerminalCommandRequest>, JsonRejection>,
 ) -> Response {
@@ -107,16 +121,30 @@ pub(super) async fn run_terminal_command(
     if query.is_some() || name.is_empty() || args.len() > 3 || args.iter().any(|s| s.len() > 256) {
         return invalid();
     }
+    let mut commands = catalog(camera.is_some());
     let out = match (name.as_str(), args.as_slice()) {
-        ("help", []) => COMMANDS.map(|cmd| cmd.usage).join("\n"),
+        ("help", []) => commands.map(|cmd| cmd.usage).collect::<Vec<_>>().join("\n"),
         ("help", [topic]) => {
-            let Some(cmd) = COMMANDS.into_iter().find(|cmd| cmd.name == *topic) else {
+            let topic = match *topic {
+                "vision_on" | "vision_off" => "vision",
+                topic => topic,
+            };
+            let Some(cmd) = commands.find(|cmd| cmd.name == topic) else {
                 return invalid();
             };
             format!("{}\n  {}", cmd.usage, cmd.summary)
         }
         ("web-intro", []) => "/intro?preview=1".into(),
         ("help" | "web-intro", _) => return invalid(),
+        (name @ ("vision" | "vision_on" | "vision_off"), args) => {
+            let Some(camera) = camera else {
+                return failure(id, StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unavailable);
+            };
+            let Some(output) = vision(&camera, name, args).await else {
+                return invalid();
+            };
+            output
+        }
         _ => return failure(id, StatusCode::NOT_FOUND, ErrorCode::NotFound),
     };
     Json(TerminalCommandResult {
@@ -126,4 +154,37 @@ pub(super) async fn run_terminal_command(
         error: String::new(),
     })
     .into_response()
+}
+
+async fn vision(camera: &Camera, name: &str, args: &[&str]) -> Option<String> {
+    let (action, options) = match (name, args) {
+        ("vision_on", []) => ("start".into(), &[][..]),
+        ("vision_off", []) => ("stop".into(), &[][..]),
+        ("vision", []) => return Some(VISION.usage.into()),
+        ("vision", [action, rest @ ..]) => (action.to_ascii_lowercase(), rest),
+        _ => return None,
+    };
+    let (action, logs) = match (action.as_str(), options) {
+        ("help" | "-h" | "--help", []) => return Some(VISION.usage.into()),
+        ("start" | "on", []) => (CameraAction::Start, None),
+        ("stop" | "off", []) => (CameraAction::Stop, None),
+        ("status", []) => (CameraAction::Status, None),
+        ("logs" | "log", []) => (CameraAction::Status, Some(usize::MAX)),
+        ("logs" | "log", ["--lines", value]) => {
+            let lines = value.parse::<std::num::NonZeroUsize>().ok()?;
+            (CameraAction::Status, Some(lines.get()))
+        }
+        _ => return None,
+    };
+    let status = camera.probe.run(action).await;
+    let Some(lines) = logs else {
+        return serde_json::to_string(&status).ok();
+    };
+    let start = status.events.len().saturating_sub(lines);
+    let events = status.events[start..]
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    Some(events.join("\n"))
 }

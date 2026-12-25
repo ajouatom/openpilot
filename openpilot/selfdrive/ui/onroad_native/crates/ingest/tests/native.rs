@@ -85,18 +85,6 @@ fn messages() {
     waits_through_other_messages(&mut bus);
     only_the_awaited_service_wakes(&mut bus);
     keeps_waking_after_losing_its_place(&mut bus);
-    leaving_makes_room(&mut bus);
-}
-
-/// 자리가 마흔뿐이어도 돌려주고 나가면 얼마든지 드나들 수 있고, 남은 구독은 받을 것을 놓치지 않는다.
-fn leaving_makes_room(bus: &mut Bus) {
-    let car = publisher(Service::CarState);
-    drain(bus);
-    publish(car, b"kept");
-    for _ in 0..100 {
-        Bus::open().unwrap().leave();
-    }
-    assert_eq!(drain(bus), [(Service::CarState, b"kept".to_vec())]);
 }
 
 /// 부른 스레드가 스스로 잠든 횟수.

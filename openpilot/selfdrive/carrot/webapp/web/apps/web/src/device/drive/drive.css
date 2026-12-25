@@ -49,43 +49,38 @@
     pointer-events: none;
   }
 
-  .device-pane .drive-road__video {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-
-  .drive-road__media[data-display="crop"] .drive-road__video {
-    object-fit: cover;
-  }
-
-  /* The browser names the pictures only of a video it shows. It stays under the drawn screen. */
-  .device-pane .drive-road__media[data-view="screen"] .drive-road__video {
-    inset: 50% auto auto 50%;
-    width: 2px;
-    height: 2px;
-  }
-
-  .drive-road__media[data-view="camera"] .onroad-canvas {
-    visibility: hidden;
+  .device-pane .drive-road__picture {
+    display: contents;
   }
 
   .device-pane:not([data-phase="live"]) .drive-road__media {
     opacity: 0;
   }
 
-  /* The background of the workspace shows around the picture. */
   .device-pane[data-phase="live"] {
+    --_controls: calc(var(--cw-size-touch) + var(--cw-space-2));
     overflow: hidden;
-    background: transparent;
+  }
+
+  .device-pane .drive-road__hud {
+    --carrot-hud-controls: var(--_controls);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* On a phone the tools handle sits over the gear and the gap of the pane at the bottom. */
+  @media (max-width: 639px) {
+    .drive-workspace:not([data-mode="split"]) .drive-road__hud,
+    [data-slot="area2"] .drive-road__hud {
+      --carrot-hud-dock: var(--cw-size-touch);
+    }
   }
 
   .device-pane .drive-road__controls {
     position: absolute;
-    /* Below the badge in the corner of the drive screen. */
-    inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), 13cqh);
+    inset-block-start: var(--cw-drive-empty-state-inset);
     inset-inline-end: var(--cw-drive-empty-state-inset);
     display: flex;
     flex-direction: column;
@@ -102,16 +97,20 @@
     inset-inline-end: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
   }
 
+  .drive-workspace__slots--split.drive-workspace__slots--vertical [data-slot="area2"] .drive-road__controls {
+    inset-block-start: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+  }
+
   @container live-road (max-height: 12rem) {
     .device-pane .drive-road__controls {
       flex-direction: row-reverse;
-      inset-block-start: var(--cw-drive-empty-state-inset);
     }
 
-    .drive-workspace__slots--split.drive-workspace__slots--vertical [data-slot="area2"] .drive-road__controls {
-      inset-block-start: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+    .device-pane[data-phase="live"] {
+      --_controls: calc(2 * var(--cw-size-touch) + var(--cw-space-3));
     }
   }
+
 
   .device-pane .drive-empty-state__state:lang(ko) {
     word-break: keep-all;

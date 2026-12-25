@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::{env, process};
 
 use super::watched::Watched;
-use crate::settings::{self, Lookup};
 
 /// 설정 저장소. 값 하나가 파일 하나라 그대로 읽는다.
 #[derive(Debug)]
@@ -52,6 +51,15 @@ impl Params {
         self.look(key, <[u8]>::to_vec)
     }
 
+    /// 값이 있으면 `see`로 본다.
+    pub(super) fn look<T>(&self, key: &str, see: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        let mut values = self.values.borrow_mut();
+        if !values.contains_key(key) {
+            values.insert(key.to_owned(), Watched::new(self.path(key), u64::MAX));
+        }
+        values.get_mut(key)?.look(Some).as_deref().map(see)
+    }
+
     pub(super) fn path(&self, key: &str) -> PathBuf {
         self.dir.join(key)
     }
@@ -84,21 +92,11 @@ impl Params {
     }
 
     pub fn int(&self, key: &str) -> Option<i32> {
-        settings::int(self, key)
+        self.look(key, |value| str::from_utf8(value).ok()?.trim().parse().ok())?
     }
 
     pub fn flag(&self, key: &str) -> bool {
-        settings::flag(self, key)
-    }
-}
-
-impl Lookup for Params {
-    fn look<T>(&self, key: &str, see: impl FnOnce(&[u8]) -> T) -> Option<T> {
-        let mut values = self.values.borrow_mut();
-        if !values.contains_key(key) {
-            values.insert(key.to_owned(), Watched::new(self.path(key), u64::MAX));
-        }
-        values.get_mut(key)?.look(Some).as_deref().map(see)
+        self.look(key, |value| value == b"1").unwrap_or(false)
     }
 }
 

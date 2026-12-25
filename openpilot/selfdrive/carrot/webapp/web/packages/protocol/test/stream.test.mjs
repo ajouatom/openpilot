@@ -6,8 +6,9 @@ import { jobKinds, jobStatuses } from '../src/schema.ts';
 
 const hello = {
   kind: 'hello', protocol_version: protocolVersion, stream_epoch: 'A', server_build_id: 'test',
-  supported_features: ['carState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
-    'uiDebug', 'selfdriveState', 'carrotMan', 'radarState', 'accelerometer', 'jobs', 'future'],
+  supported_features: ['carState', 'controlsState', 'deviceState', 'obdData', 'roadCameraState', 'liveCalibration',
+    'uiDebug', 'selfdriveState', 'carrotMan', 'modelV2', 'radarState', 'carControl', 'longitudinalPlan',
+    'accelerometer', 'jobs', 'future'],
 };
 const car = {
   topic: 'carState', valid: true, stale: false, payload: { vEgo: 12.5 },
@@ -49,19 +50,34 @@ test('recording and alert samples require typed fields and expire independently'
   }
 });
 
-test('radar and tilt samples are complete or refused', () => {
+test('road, radar and cluster samples are complete or refused, and an older host may omit them', () => {
   const read = sample => reduceStream(pending, { ...snapshot, states: [{ ...car, ttl_ms: 500, ...sample }] }, 0);
-  const radar = { topic: 'radarState', payload: { leadOne: { dRel: 30 } } };
+  const line = { x: [0, 10], y: [0, 0.5], z: [1.2, 1.2] };
+  const track = { dRel: 30, yRel: 0, vLead: 10, vLat: 0, radar: true, trackId: 4 };
+  const model = { topic: 'modelV2', payload: { frameId: 7, path: line, laneLines: [line], laneLineProbs: [0.9],
+    roadEdges: [line], roadEdgeStds: [0.2], lead: { prob: 0.8, x: 31 } } };
+  const radar = { topic: 'radarState', payload: { leadOne: track, leadTwo: null, tracks: [track] } };
+  const cluster = { speedMps: null, setSpeedKph: 80, gearStep: 4, leftBlinker: false, rightBlinker: true,
+    leftBlindspot: false, rightBlindspot: false, brakeLights: false, leftLaneLine: 20, rightLaneLine: 0, laneMode: false,
+    fuel: 0.5, urea: null, tiresPsi: [35, 35, null, 34], evActive: false };
+  const vehicle = { payload: { vEgo: 12.5, cluster } };
+  const plan = { topic: 'longitudinalPlan', payload: { drivingMode: 3, trafficLight: 1, cruiseTargetKph: 90 } };
+  const control = { topic: 'carControl', payload: { latActive: true, longActive: false } };
   const lean = { topic: 'accelerometer', payload: { acceleration: [-0.5, 0, -9.75], shake: 0.1 } };
-  for (const sample of [radar, { ...radar, payload: { leadOne: null } }, lean]) {
+  for (const sample of [model, radar, vehicle, plan, control, lean]) {
+    const topic = sample.topic ?? 'carState';
     const result = read(sample);
-    assert.deepEqual(result.states[sample.topic].payload, sample.payload);
-    assert.equal(expireStream(result, 430).states[sample.topic].payload, null);
+    assert.deepEqual(result.states[topic].payload, sample.payload);
+    assert.equal(expireStream(result, 430).states[topic].payload, null);
   }
-  for (const [sample, bad] of [[radar, { leadOne: {} }], [radar, { leadOne: { dRel: NaN } }], [radar, { leadOne: undefined }],
-    [lean, { acceleration: [0, 1] }], [lean, { shake: null }]]) {
-    assert.equal(read({ ...sample, payload: { ...sample.payload, ...bad } }), null);
-  }
+  for (const [sample, bad] of [
+    [model, { path: { ...line, y: [0] } }], [model, { path: { ...line, z: [0, null] } }], [model, { laneLineProbs: [] }],
+    [model, { laneLines: Array(5).fill(line), laneLineProbs: Array(5).fill(1) }], [model, { lead: { prob: 1 } }],
+    [radar, { leadOne: { ...track, dRel: NaN } }], [radar, { tracks: Array(25).fill(track) }], [radar, { leadTwo: undefined }],
+    [vehicle, { cluster: { ...cluster, tiresPsi: [1] } }], [vehicle, { cluster: { ...cluster, brakeLights: null } }],
+    [plan, { trafficLight: 3 }], [lean, { acceleration: [0, 1] }], [lean, { shake: null }], [control, { longActive: null }],
+  ]) assert.equal(read({ ...sample, payload: { ...sample.payload, ...bad } }), null);
+  assert.equal(read({}).states.carState.payload.cluster, undefined);
 });
 
 test('only a bounded server warning can outlive a valid selfdrive payload', () => {
@@ -110,9 +126,9 @@ test('car projections preserve valid zeros, units and legacy speed-only frames',
   const read = payload => reduceStream(pending, { ...snapshot, states: [{ ...car, payload }] }, 5);
   for (const payload of [
     { vEgo: 0 },
-    { vEgo: 0, aEgo: 0, steeringAngleDeg: 0, gearShifter: 'park' },
-    { vEgo: 12.5, aEgo: -1.25, steeringAngleDeg: 15.5, gearShifter: 'drive' },
-    { vEgo: 0, aEgo: null, steeringAngleDeg: null, gearShifter: null },
+    { vEgo: 0, aEgo: 0, steeringAngleDeg: 0, gearShifter: 'park', cruiseSpeedMps: null },
+    { vEgo: 12.5, aEgo: -1.25, steeringAngleDeg: 15.5, gearShifter: 'drive', cruiseSpeedMps: 20 },
+    { vEgo: 0, aEgo: null, steeringAngleDeg: null, gearShifter: null, cruiseSpeedMps: 0 },
   ]) {
     const stream = read(payload);
     assert.deepEqual(stream.states.carState.payload, payload);
@@ -120,6 +136,7 @@ test('car projections preserve valid zeros, units and legacy speed-only frames',
   }
   for (const bad of [
     { aEgo: '0' }, { steeringAngleDeg: Infinity }, { gearShifter: 'D' }, { gearShifter: 2 },
+    { cruiseSpeedMps: -1 }, { cruiseSpeedMps: Infinity }, { cruiseSpeedMps: '0' },
   ]) assert.equal(read({ vEgo: 0, ...bad }), null);
 });
 
@@ -162,13 +179,13 @@ test('nullable telemetry survives validation, invalid values remain unavailable'
   const obd = { connected: true, tires: [{ pressurePsi: 31, temperatureC: null }], battTempMax: null,
     packVoltage: 370, packPower: 0, availChargePower: null, availDischargePower: null };
   const states = [
-    { ...car, valid: false, payload: null }, { ...car, topic: 'radarState', payload: { leadOne: null } },
+    { ...car, valid: false, payload: null }, { ...car, topic: 'controlsState', payload: { curvature: null } },
     { ...car, topic: 'deviceState', payload: device }, { ...car, topic: 'obdData', payload: obd },
     camera, calibration,
   ];
   assert.deepEqual(Object.values(reduceStream(pending, { ...snapshot, states }, 8).states), states);
   for (const bad of [
-    { valid: false }, { stale: true }, { topic: 'unknown' }, { topic: 'radarState' }, { age_ms: -1 },
+    { valid: false }, { stale: true }, { topic: 'unknown' }, { topic: 'controlsState' }, { age_ms: -1 },
     { source_monotonic_time: 42 }, { payload: { vEgo: Infinity } }, { topic: 'obdData', payload: { ...obd, tires: [{}] } },
   ]) assert.equal(reduceStream(live, { ...state, states: [{ ...car, ...bad }] }, 9), null);
   assert.equal(reduceStream(live, { ...state, states: [car, car] }, 9), null);

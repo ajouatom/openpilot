@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { apiJson, HttpError, requestRecording, supportsFeature, type Capabilities } from '@carrot/protocol';
 import { formatScreenDuration } from '@/entities/logs/presentation';
-import { fresh, type DeviceStream } from '../stream';
+import { fresh } from '../drive/frame-sync';
+import type { DeviceStream } from '../stream';
 
 type Failure = 'refused' | 'timeout' | 'unknown';
 type Request = { enabled: boolean; after?: string; failure?: Failure };

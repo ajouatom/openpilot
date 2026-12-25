@@ -91,7 +91,7 @@ def test_camera_isolated_from_card_and_planner_without_priority_changes():
 
 def test_encoder_and_display_irqs_avoid_pandad_and_card_cpus():
   encoderd_src = (ROOT / "openpilot/system/loggerd/encoderd.cc").read_text(encoding="utf-8")
-  assert "util::set_core_affinity({1})" in encoderd_src
+  assert "util::set_core_affinity({carrot_vision_mode ? 0 : 1})" in encoderd_src
   hw_src = (ROOT / "openpilot/system/hardware/tici/hardware.py").read_text(encoding="utf-8")
   assert 'affine_irq(2, "fts_ts")' in hw_src
   assert 'affine_irq(2, "msm_drm")' in hw_src

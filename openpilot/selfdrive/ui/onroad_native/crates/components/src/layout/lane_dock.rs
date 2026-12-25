@@ -18,7 +18,7 @@ pub struct LaneDock {
 impl LaneDock {
     pub fn new(ui: &Ui<'_>) -> Self {
         let lanes = ui.now.navigation.lanes.as_ref().map_or(0, |lanes| usize::from(lanes.count));
-        Self::of(lanes.min(12), ui.foot())
+        Self::of(lanes.min(12), ui.height())
     }
 
     fn of(count: usize, height: f32) -> Self {

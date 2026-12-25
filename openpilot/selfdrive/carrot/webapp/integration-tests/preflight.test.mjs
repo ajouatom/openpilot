@@ -92,7 +92,7 @@ test('preflight package admission rehearsal', async t => {
     check(raw);
     assert.throws(() => check(raw, files, budget - 1), { message: 'SPACE' });
   });
-  await t.test('device and guest scripts, styles, SVGs, the onroad font and modules have smaller, matching representations', () => {
+  await t.test('device and guest scripts, styles and SVGs have smaller, matching representations', () => {
     for (const [suffix, decode] of [['.gz', gunzipSync], ['.br', brotliDecompressSync]]) {
       const formats = new Set();
       for (const [name, bytes] of files) {
@@ -104,7 +104,7 @@ test('preflight package admission rehearsal', async t => {
         assert.ok(decode(bytes, { maxOutputLength: original.length }).equals(original), name);
         formats.add((source.startsWith('static/support/') ? 'guest.' : 'device.') + source.split('.').at(-1));
       }
-      assert.deepEqual(formats, new Set(['device.js', 'device.css', 'device.svg', 'device.ttf', 'device.wasm', 'guest.js', 'guest.css', 'guest.svg']));
+      assert.deepEqual(formats, new Set(['device.js', 'device.css', 'device.svg', 'guest.js', 'guest.css', 'guest.svg']));
     }
   });
   await t.test('missing, extra and damaged payload files', () => {

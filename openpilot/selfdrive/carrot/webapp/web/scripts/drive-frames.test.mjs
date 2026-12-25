@@ -1,78 +1,133 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { advanceHistory } from '../apps/web/src/device/drive/history.ts';
-import { readPacket } from '../apps/web/src/device/drive/video/packet.ts';
-import { createScenes, patienceMs } from '../apps/web/src/device/drive/video/scenes.ts';
+import { createHold, createFrameSync } from '../apps/web/src/device/drive/frame-sync.ts';
 
-const message = (...parts) => new Uint8Array(parts.flatMap(part => [...part])).buffer;
-const u32 = value => new Uint8Array(new Uint32Array([value]).buffer);
-const text = value => new TextEncoder().encode(value);
+const origin = 12_345_678_900_000_000n; // Boot times can exceed Number.MAX_SAFE_INTEGER.
+function snapshot(seq, frameId, { calibrated = true, delay = 0, epoch = 'A' } = {}) {
+  const ns = ms => String(origin + BigInt(seq * 50 + ms) * 1_000_000n);
+  const signal = (ttl_ms, payload) => ({
+    valid: true, stale: false, ttl_ms, age_ms: 0, source_monotonic_time: ns(0), payload,
+  });
+  return {
+    seq, hello: { stream_epoch: epoch }, receivedAtMs: seq * 50,
+    states: {
+      carState: signal(100, { vEgo: seq }),
+      controlsState: signal(100, { curvature: 0 }),
+      liveCalibration: signal(2500, { calibrated, rpyCalib: [0, 0, 0] }),
+      roadCameraState: signal(500, { frameId, timestampSof: ns(-20 - delay), timestampEof: ns(-10 - delay) }),
+    },
+  };
+}
 
-test('reads the three messages of the video socket', () => {
-  const format = readPacket(message([1, 3], text('mp4'), [9, 8]));
-  assert.equal(format.mime, 'mp4');
-  assert.deepEqual([...format.init], [9, 8]);
-  const scene = readPacket(message([2], u32(70_001), [3], u32(2), [5, 6], [7, 8, 9]));
-  assert.deepEqual([scene.frame, scene.key, scene.wide], [70_001, true, true]);
-  assert.deepEqual([[...scene.values], [...scene.picture]], [[5, 6], [7, 8, 9]]);
-  const cabin = readPacket(message([2], u32(1), [0], u32(0), [7]));
-  assert.deepEqual([cabin.key, cabin.values, [...cabin.picture]], [false, undefined, [7]]);
-  const alone = readPacket(message([3], u32(4), [2], [5, 6]));
-  assert.deepEqual([alone.frame, alone.wide, [...alone.values], alone.picture], [4, true, [5, 6], undefined]);
-  for (const damaged of [[], [1, 9, 1], [2, 0, 0], [2, 0, 0, 0, 0, 1, 9, 0, 0, 0, 1], [7, 0, 0, 0, 0, 0, 0]]) {
-    assert.equal(readPacket(new Uint8Array(damaged).buffer), undefined);
+test('D02 matches the displayed road frame, including late CVF1, zero IDs and RTP wrap', () => {
+  const sync = createFrameSync();
+  sync.receive(snapshot(0, 0));
+  sync.receive(snapshot(1, 1));
+  sync.frame(0xffffffff);
+  assert.equal(sync.match(51), undefined);
+  sync.mapping(0, 0xffffffff);
+  assert.equal(sync.match(51).carState.payload.vEgo, 0);
+  sync.mapping(1, 0);
+  sync.frame(0);
+  assert.equal(sync.match(51).carState.payload.vEgo, 1);
+  sync.frame(undefined);
+  assert.equal(sync.match(52), undefined);
+  sync.frame(42);
+  assert.equal(sync.match(52), undefined);
+});
+
+test('D02 drops out-of-window, uncalibrated, stalled and previous-session readings', () => {
+  for (const invalid of [null, snapshot(2, 2, { calibrated: false }), snapshot(2, 2, { epoch: 'B' })]) {
+    const sync = createFrameSync();
+    sync.mapping(1, 711);
+    sync.frame(711);
+    sync.receive(snapshot(1, 1));
+    assert.equal(sync.match(55).controlsState.payload.curvature, 0);
+    assert.equal(sync.match(150), undefined);
+    sync.receive(invalid);
+    sync.receive(snapshot(3, 1));
+    assert.equal(sync.match(151), undefined);
   }
+  const sync = createFrameSync();
+  sync.receive(snapshot(0, 3, { delay: 130 }));
+  sync.mapping(3, 422);
+  sync.frame(422);
+  assert.equal(sync.match(1), undefined);
+  sync.receive(snapshot(1, 3));
+  for (let i = 2; i <= 10; i++) sync.receive(snapshot(i, i + 2));
+  assert.equal(sync.match(540), undefined);
+  sync.reset();
+  sync.receive(snapshot(11, 3));
+  assert.equal(sync.match(550), undefined);
 });
 
-const filmed = frame => ({ frame, key: false, wide: false, values: u32(frame), picture: u32(frame) });
-const alone = frame => ({ frame, key: false, wide: false, values: u32(frame) });
-const frames = turn => turn && [turn.scenes.map(scene => scene.frame), turn.video];
-
-test('values wait for their own picture and are played in order', () => {
-  const scenes = createScenes();
-  for (const frame of [10, 11, 12, 13]) scenes.receive(filmed(frame), 0);
-  // The video needs a moment to start. Nothing is drawn without it meanwhile.
-  assert.equal(scenes.next(undefined, 300), undefined);
-  assert.deepEqual(frames(scenes.next(10, 310)), [[10], true]);
-  assert.equal(scenes.next(10, 326), undefined);
-  // The browser skipped a picture. Its values still count.
-  assert.deepEqual(frames(scenes.next(12, 410)), [[11, 12], true]);
-  // A new connection repeats what is known.
-  assert.equal(scenes.receive(filmed(12), 420), 'old');
-  assert.deepEqual(frames(scenes.next(13, 460)), [[13], true]);
+test('D02 keeps a local expiry boundary when only one sensor resumes', () => {
+  const sync = createFrameSync();
+  const first = snapshot(0, 0);
+  sync.receive(first);
+  sync.mapping(0, 0);
+  sync.frame(0);
+  sync.receive({ ...first, states: { ...first.states, carState: { ...first.states.carState, stale: true } } });
+  sync.receive(snapshot(3, 3));
+  assert.equal(sync.match(150).carState, undefined);
+  assert.equal(sync.match(150).controlsState.payload.curvature, 0);
 });
 
-test('the screen goes on with values alone and returns to the video in step', () => {
-  const scenes = createScenes();
-  scenes.receive(filmed(1), 0);
-  assert.deepEqual(frames(scenes.next(1, 50)), [[1], true]);
-  scenes.receive(alone(2), 100);
-  // A short gap keeps the last picture.
-  assert.equal(scenes.next(1, patienceMs), undefined);
-  scenes.receive(alone(30), 1540);
-  assert.deepEqual(frames(scenes.next(1, 51 + patienceMs)), [[2, 30], false]);
-  // Pictures are back, but older than what was drawn. Wait until they caught up.
-  scenes.receive(filmed(33), 1700);
-  assert.equal(scenes.next(29, 1800), undefined);
-  assert.deepEqual(frames(scenes.next(33, 1900)), [[33], true]);
-  // Without a camera from the start there is nothing to wait for.
-  const blind = createScenes();
-  blind.receive(alone(5), 0);
-  assert.deepEqual(frames(blind.next(undefined, 1)), [[5], false]);
+test('B13 matches the road and radar to the picture and drops them with their source', () => {
+  const road = (seq, frameId) => {
+    const state = snapshot(seq, frameId);
+    const { carState } = state.states;
+    const line = { x: [0, 10], y: [0, 0], z: [0, 0] };
+    const track = { dRel: 30 + seq, yRel: 0, vLead: 0, vLat: 0, radar: true, trackId: 1 };
+    Object.assign(state.states, {
+      modelV2: { ...carState, ttl_ms: 500, payload: { frameId, path: line, laneLines: [] } },
+      radarState: { ...carState, ttl_ms: 500, payload: { leadOne: track, leadTwo: null, tracks: [] } },
+      selfdriveState: { ...carState, ttl_ms: 5000, payload: { alert: 0, enabled: true } },
+    });
+    state.states.roadCameraState.payload.sensor = 'ox03c10';
+    return state;
+  };
+  const sync = createFrameSync();
+  sync.receive(road(0, 10));
+  sync.receive(road(1, 12)); // The 50 ms stream skipped frame 11.
+  for (const id of [10, 11, 12, 15]) sync.mapping(id, id * 100);
+  const at = (id, now) => { sync.frame(id * 100); return sync.match(now); };
+  assert.equal(at(10, 60).model.frameId, 10);
+  assert.equal(at(10, 60).radarState.payload.leadOne.dRel, 30);
+  assert.equal(at(10, 60).sensor, 'ox03c10');
+  assert.equal(at(11, 60).model.frameId, 10);
+  assert.equal(at(12, 60).model.frameId, 12);
+  assert.equal(at(12, 60).selfdriveState.payload.enabled, true);
+  assert.equal(at(15, 60), undefined);
+  const stopped = road(2, 13);
+  stopped.states.modelV2 = { ...stopped.states.modelV2, stale: true, payload: null };
+  sync.receive(stopped);
+  assert.equal(at(12, 110).model, undefined);
+  assert.equal(at(12, 110).radarState.payload.leadOne.dRel, 31);
+  assert.equal(at(12, 260), undefined);
 });
 
-test('a restarted camera starts over', () => {
-  const scenes = createScenes();
-  scenes.receive(filmed(5000), 0);
-  assert.equal(scenes.receive(filmed(3), 50), 'restart');
-  assert.equal(scenes.next(undefined, 60), undefined);
-  assert.deepEqual(frames(scenes.next(3, 90)), [[3], true]);
-});
-
-test('nothing piles up while nobody draws', () => {
-  const scenes = createScenes();
-  for (let frame = 0; frame < 1000; frame++) scenes.receive(alone(frame), frame);
-  assert.ok(scenes.next(undefined, 5000).scenes.length <= 200);
+test('B13 bridges a late frame ID briefly and never keeps an old road on a new picture', () => {
+  const sync = createFrameSync();
+  sync.receive(snapshot(0, 0));
+  sync.mapping(0, 100);
+  sync.frame(100);
+  assert.ok(sync.match(20));
+  sync.receive(snapshot(1, 1));
+  sync.frame(200); // Its ID is still on the way.
+  assert.equal(sync.match(60).carState.payload.vEgo, 0);
+  assert.equal(sync.match(60).expires, 170);
+  sync.mapping(1, 200);
+  assert.equal(sync.match(70).carState.payload.vEgo, 1);
+  sync.receive(snapshot(4, 4));
+  sync.frame(300);
+  assert.ok(sync.match(219));
+  assert.equal(sync.match(220), undefined);
+  sync.frame(200);
+  sync.match(221);
+  sync.receive(snapshot(5, 5, { calibrated: false }));
+  assert.equal(sync.match(251), undefined);
 });
 
 test('the insight history shows the time gap only for a fresh lead vehicle', () => {
@@ -90,4 +145,14 @@ test('the insight history shows the time gap only for a fresh lead vehicle', () 
     assert.deepEqual(advanceHistory(history, car(1400, speed), source).gapSeries, []);
   }
   assert.equal(advanceHistory(history, { ...car(1400, 20), stale: true }, radar()), undefined);
+});
+
+test('B13 holds the fast figures through one late packet, then drops them', () => {
+  const hold = createHold();
+  const [carState, radarState] = [{ topic: 'carState' }, { topic: 'radarState' }];
+  assert.equal(hold({ carState, radarState }, 0).carState, carState);
+  assert.equal(hold({}, 249).carState, carState);
+  assert.equal(hold({}, 249).radarState, undefined);
+  assert.equal(hold(undefined, 250).carState, undefined);
+  assert.equal(hold(undefined, 251).carState, undefined);
 });

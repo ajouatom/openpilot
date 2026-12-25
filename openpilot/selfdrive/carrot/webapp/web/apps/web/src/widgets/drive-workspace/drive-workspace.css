@@ -577,6 +577,15 @@
     transition: opacity var(--cw-motion-duration-base) var(--cw-motion-ease-standard);
   }
 
+  .drive-vision-alert {
+    position: absolute;
+    top: var(--cw-space-4);
+    left: 50%;
+    z-index: 8;
+    max-width: calc(100% - var(--cw-space-8));
+    transform: translateX(-50%);
+  }
+
   /* ---------- Shared empty/status line (Vision / Navi / Insights) ---------- */
   .drive-empty-state {
     position: absolute;

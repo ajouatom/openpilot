@@ -3,10 +3,6 @@
 //! 두 갈래가 같은 준비 단계를 쓴다. [`Stage`]가 글자와 그림을 구워 한 장에 모으고 그리기 순서를 만들면
 //! [`gles`]는 GPU 로, [`cpu`]는 메모리에 같은 셈으로 칠한다.
 
-/// 브라우저에서는 `glow` 자리에 같은 모양의 WebGL2 를 쓴다.
-#[cfg(target_arch = "wasm32")]
-pub extern crate webgl as glow;
-
 mod atlas;
 mod batch;
 pub mod cpu;
