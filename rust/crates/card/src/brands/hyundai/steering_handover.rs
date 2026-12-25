@@ -48,6 +48,12 @@ pub struct SteeringHandover {
     pub capture_since: f64,
     pub previous_driver: f64,
     pub direction_time: f64,
+    /// How long a hand has pushed against the command.
+    pub push: f64,
+    /// What a hand took of `cap` while that recovers and has not given back yet.
+    pub taken: f64,
+    /// A hand was felt in this recovery.
+    pub touched: bool,
 }
 impl Default for SteeringHandover {
     fn default() -> Self {
@@ -73,6 +79,9 @@ impl Default for SteeringHandover {
             capture_since: 0.,
             previous_driver: 0.,
             direction_time: 0.,
+            push: 0.,
+            taken: 0.,
+            touched: false,
         }
     }
 }
@@ -142,7 +151,7 @@ impl SteeringHandover {
             && i.baseline <= i.maximum;
         if !valid {
             let owned = self.state != Waiting;
-            let cap = self.cap;
+            let cap = self.cap - self.taken;
             self.reset(mode, Some(i.now));
             if owned {
                 self.state = Blocked;
@@ -293,10 +302,15 @@ impl SteeringHandover {
             self.cap = i.baseline;
             self.qualify = 0.;
         }
-        // After a release the wheel drags a loose hand along: under 0.2 s at 0.8 to 1 of
-        // the press threshold, one time in three above it for a few cycles. It takes its
-        // share while it lasts, all from 1 on; only a press starts over from the minimum.
-        let room = i.maximum - (i.maximum - i.minimum) * ((raw - 0.6) / 0.4).clamp(0., 1.);
+        // After a release the wheel often drags a loose hand along, for 0.02 to 0.1 s at a
+        // time. That must not cost the 2 s of a new start from the minimum. So while the
+        // ceiling recovers, a hand that pushes against the command takes nothing for 0.045 s,
+        // then all of it as fast as a press does, but only for as long as it pushes. What it
+        // took comes back slowly, and the rest of the recovery is slower too: the hand may
+        // be one that holds on.
+        let hand = raw > 1. || raw > 0.6 && i.driver * i.command_error < 0.;
+        self.push = if hand { self.push + dt } else { 0. };
+        self.touched = matches!(self.state, Recover | Returning) && (self.touched || hand);
         match self.state {
             Offering => {
                 let strength = raw.max(effort);
@@ -315,13 +329,12 @@ impl SteeringHandover {
             Capture => self.cap = approach(self.cap, i.maximum.min(45.), 110. * dt),
             Recover => {
                 let quality = 0.25_f64.max(1_f64.min(margin / margin.max(error).max(self.error)));
-                let rate = if room < self.cap {
-                    2000.
-                } else {
-                    (i.maximum - i.minimum) / 0.5 * quality
-                };
-                self.cap = approach(self.cap, room, rate * dt);
-                if self.cap == i.maximum && i.baseline == i.maximum {
+                let rate = (i.maximum - i.minimum) / 0.5 * quality;
+                let rate = if self.touched { rate.min(150.) } else { rate };
+                if !hand {
+                    self.cap = approach(self.cap, i.maximum, rate * dt);
+                }
+                if self.cap == i.maximum && i.baseline == i.maximum && self.taken == 0. {
                     self.state = Waiting;
                 }
             }
@@ -332,7 +345,7 @@ impl SteeringHandover {
                 }
             }
             Blocked => {
-                self.cap = approach(self.cap, i.minimum, 2000. * dt);
+                self.cap = approach(self.cap - self.taken, i.minimum, 2000. * dt);
                 if self.release >= 0.2 && self.cap == i.minimum {
                     self.state = Returning;
                 }
@@ -340,12 +353,12 @@ impl SteeringHandover {
             Returning => {
                 if i.pressed {
                     self.state = Blocked;
-                    self.cap = approach(self.cap, i.minimum, 2000. * dt);
+                    self.cap = approach(self.cap - self.taken, i.minimum, 2000. * dt);
                 } else {
-                    let target = self.cap.max(i.baseline).min(room);
-                    let rate = if target < self.cap { 2000. } else { 110. };
-                    self.cap = approach(self.cap, target, rate * dt);
-                    if self.cap == i.baseline {
+                    if !hand {
+                        self.cap = approach(self.cap, self.cap.max(i.baseline), 110. * dt);
+                    }
+                    if self.cap == i.baseline && self.taken == 0. {
                         self.state = Waiting;
                     }
                 }
@@ -357,7 +370,16 @@ impl SteeringHandover {
             return i.baseline;
         }
         self.cap = i.minimum.max(i.maximum.min(self.cap));
-        self.cap
+        self.taken = if !matches!(self.state, Recover | Returning) {
+            0.
+        } else if raw > 1. || self.push > 0.045 {
+            (self.taken + 2000. * dt).min(self.cap - i.minimum)
+        } else if hand {
+            self.taken
+        } else {
+            (self.taken - 60. * dt).max(0.)
+        };
+        self.cap - self.taken
     }
 }
 
@@ -391,6 +413,8 @@ mod tests {
         now: f64,
         /// What the older rule would send.
         baseline: f64,
+        /// No valid data from the car.
+        lost: bool,
     }
     impl Hand {
         fn feels(&mut self, force: f64, pressed: bool) -> f64 {
@@ -410,7 +434,7 @@ mod tests {
                 wheelbase: 3.,
                 steer_ratio: 14.26,
                 active: true,
-                valid: true,
+                valid: !self.lost,
             })
         }
         fn holds(&mut self, cycles: usize, force: f64, pressed: bool) -> f64 {
@@ -446,16 +470,44 @@ mod tests {
     }
 
     #[test]
-    fn a_loose_hand_dragged_along_takes_only_its_share() {
+    fn a_loose_hand_dragged_along_takes_little_and_gives_it_back() {
         for mut hand in Hand::both(200.) {
             let (state, cap) = (hand.handover.state, hand.handover.cap);
+            assert_eq!(hand.holds(4, -227., false), cap, "0.04 s take nothing");
             assert!((hand.holds(3, -227., false) - (cap - 60.)).abs() < 1e-6);
-            assert!(hand.feels(0., false) > cap - 60., "and it is back at once");
-            // However long it goes on, short of a press.
-            assert!((hand.holds(50, -227., false) - 76.75).abs() < 1e-6);
-            assert!((hand.holds(100, 200., false) - 137.5).abs() < 1e-6);
+            assert!(hand.is(state));
+            assert!(hand.feels(0., false) > cap - 60., "on its way back at once");
+            assert!(hand.holds(99, 0., false) >= cap);
+        }
+    }
+
+    #[test]
+    fn a_light_hand_that_goes_on_gets_all_of_it() {
+        for mut hand in Hand::both(200.) {
+            let state = hand.handover.state;
+            hand.baseline = 250.;
+            assert_eq!(hand.holds(13, -160., false), 25.);
+            assert_eq!(hand.holds(300, -160., false), 25., "while it pushes");
+            // The recovery is through long before that much is back.
+            assert!(hand.holds(50, 0., false) < 125.);
             assert!(hand.is(state));
         }
+    }
+
+    #[test]
+    fn a_hand_that_goes_along_with_the_command_takes_nothing() {
+        for mut hand in Hand::both(200.) {
+            let cap = hand.handover.cap;
+            assert!(hand.holds(30, 227., false) > cap + 30.);
+        }
+    }
+
+    #[test]
+    fn after_a_touch_the_recovery_goes_on_slower() {
+        let [mut free, mut touched] = [Hand::let_go(100.), Hand::let_go(100.)];
+        let cap = touched.feels(-160., false);
+        assert!((touched.holds(20, 0., false) - (cap + 30.)).abs() < 1e-6);
+        assert!(free.holds(20, 0., false) > cap + 35.);
     }
 
     /// What the hand of 12-24 read from 0.7 s after the release on (route 77 segment
@@ -474,8 +526,8 @@ mod tests {
             -113, -113, -103, -100, -126, -126, -94, -94, 5, 5,
         ]
         .map(|force| hand.feels(f64::from(force), false));
-        assert!(caps.iter().all(|cap| *cap > 90.), "{caps:?}");
-        assert!(caps[caps.len() - 1] > 150.);
+        assert!(caps.is_sorted(), "{caps:?}");
+        assert!(caps[caps.len() - 1] > 200.);
     }
 
     #[test]
@@ -490,9 +542,20 @@ mod tests {
         for mut hand in Hand::both(200.) {
             let cap = hand.handover.cap;
             assert!((hand.holds(5, 260., false) - (cap - 100.)).abs() < 1e-6);
-            assert_eq!(hand.holds(4, 260., true), 25.);
+            assert!((hand.feels(260., true) - (cap - 120.)).abs() < 1e-6);
+            assert_eq!(hand.holds(3, 260., true), 25.);
             assert!(hand.is(State::Blocked));
             assert_eq!(hand.holds(19, 0., false), 25., "0.2 s without force first");
+        }
+    }
+
+    #[test]
+    fn a_gap_in_the_data_gives_nothing_back() {
+        for mut hand in Hand::both(200.) {
+            hand.baseline = 250.;
+            let left = hand.holds(7, -227., false);
+            hand.lost = true;
+            assert_eq!(hand.feels(-227., false), left);
         }
     }
 
