@@ -358,28 +358,30 @@ impl DesireHelper {
         } else {
             0
         };
-        if driver_lamps == 3 {
+        if !valid || !car.turn_signal_driver_valid {
             t.manual_direction = 0;
             t.manual_grace = 0.;
-            lamp
-        } else if !valid || !car.turn_signal_driver_valid {
-            t.manual_direction = 0;
-            t.manual_grace = 0.;
-            0
-        } else if matches!(driver, 1 | 2) || press != 0 {
-            t.manual_direction = if driver != 0 { driver } else { press };
+            return if driver_lamps == 3 { lamp } else { 0 };
+        }
+        let asked = if driver != 0 { driver } else { press };
+        if matches!(asked, 1 | 2) {
+            t.manual_direction = asked;
             t.manual_grace = 1.;
-            t.manual_direction
         } else if driver_lamps == t.manual_direction && driver_lamps != 0 {
             t.manual_grace = 0.5;
-            t.manual_direction
-        } else if lamp != 3 && t.manual_grace > DT {
+        } else if (lamp != 3 || driver_lamps == 3) && t.manual_grace > DT {
+            // Both lamps: hazards, or the lamp of our own Kick that carState holds for 0.5 s
+            // next to the one just asked for. That press counts when its lamp is left alone.
             t.manual_grace -= DT;
-            0
+            return if driver_lamps == 3 { lamp } else { 0 };
         } else {
             t.manual_direction = 0;
             t.manual_grace = 0.;
-            0
+        }
+        if driver_lamps == 3 {
+            lamp
+        } else {
+            t.manual_direction
         }
     }
 
@@ -2980,6 +2982,38 @@ mod atc_tests {
             };
             assert_eq!(d.step(5), expected, "{manual}");
         }
+    }
+
+    /// The Kick's own left lamp is on and the driver taps the lever to the right: carState
+    /// shows both lamps until its 0.5 s hold of ours runs out.
+    #[test]
+    fn a_tap_against_the_kicks_own_lamp_starts_its_lane_change() {
+        let run = |both: usize, tap: bool| {
+            let mut d = Drive::road();
+            d.helper.kick_supported = true;
+            d.helper.kick_stalk = true;
+            d.helper.indicator_config.kick = true;
+            d.input.indicator.valid = true;
+            d.input.car.can_valid = true;
+            d.input.car.turn_signal_driver_valid = true;
+            d.input.car.right_lane_line = 10;
+            d.input.car.left_blinker = true;
+            assert_eq!(d.step(20), State::Off, "our own lamp asks for nothing");
+            if tap {
+                d.input.car.stalk_counts[1] += 1;
+                d.input.car.turn_signal_driver_direction = 2;
+            }
+            d.step(3);
+            d.input.car.turn_signal_driver_direction = 0;
+            d.input.car.right_blinker = true;
+            assert_eq!(d.step(both), State::Off, "both lamps");
+            d.input.car.left_blinker = false;
+            (d.step(5), d.helper.lane_change_direction)
+        };
+        assert_eq!(run(12, true), (State::Starting, 2));
+        // Hazards that stay on forget the tap, and without one the lamp is not the driver's.
+        assert_eq!(run(30, true).0, State::Off);
+        assert_eq!(run(12, false).0, State::Off);
     }
 
     /// `TestAtcNoPreLaneMove`.
