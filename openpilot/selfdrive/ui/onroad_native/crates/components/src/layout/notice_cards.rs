@@ -232,7 +232,7 @@ impl Slide {
             None if self.on => (self.on, self.at, self.from) = (false, time, self.k),
             None => {}
         }
-        self.pose = self.place(time, &t);
+        self.pose = self.place(time, t);
     }
 
     fn show(&mut self, ui: &Ui<'_>, topic: &Topic<'_>, y: f32) {
