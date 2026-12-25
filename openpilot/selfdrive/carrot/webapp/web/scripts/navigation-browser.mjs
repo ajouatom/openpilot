@@ -27,6 +27,12 @@ export async function checkNavigation(page, base) {
   await page.waitForURL(base + '/system');
   await page.locator('#main-content:focus').waitFor();
   const locale = await page.locator('html').getAttribute('lang');
+  await page.evaluate(() => {
+    const { dataset } = document.documentElement;
+    window.slides = [];
+    new MutationObserver(() => { if (dataset.routeTransition) window.slides.push(dataset.routeTransition); })
+      .observe(document.documentElement, { attributeFilter: ['data-route-transition'] });
+  });
   await update.press('Enter');
   await page.waitForURL(base + '/system/update');
   await page.locator('#main-content:focus').waitFor();
@@ -35,6 +41,9 @@ export async function checkNavigation(page, base) {
   await leaveGit('/system/update');
   await git.and(page.locator(':focus')).waitFor();
   await page.locator('.device-update__policy .preference-list').waitFor();
+  // Each step slides on a phone, as in the settings. Nothing can be touched until it is over.
+  await page.waitForFunction(() => !document.documentElement.dataset.routeTransition);
+  assert.deepEqual(await page.evaluate(() => window.slides), page.viewportSize().width < 820 ? ['push', 'push', 'pop'] : []);
   assert.ok(await git.evaluate(async link => {
     await new Promise(resolve => requestAnimationFrame(resolve));
     const box = link.getBoundingClientRect();

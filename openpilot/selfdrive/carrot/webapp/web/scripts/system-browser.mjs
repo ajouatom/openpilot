@@ -170,7 +170,7 @@ export async function checkSystem(page, base, trial, checkAccessibility) {
   // The commit tells its date only when touched, and does not open the details behind it.
   const commit = bar.locator('.cw-tooltip__trigger');
   const bubble = page.getByRole('tooltip');
-  const day = await page.evaluate(lang => new Date(2026, 0, 1).toLocaleDateString(lang, { dateStyle: 'long' }), lang);
+  const day = await page.evaluate(lang => new Date(2026, 0, 1).toLocaleDateString(lang, { dateStyle: 'long' }) + ' 09:00:00', lang);
   assert.ok(!(await bar.innerText()).includes('2026'));
   await commit.click();
   assert.equal(await bubble.innerText(), day);

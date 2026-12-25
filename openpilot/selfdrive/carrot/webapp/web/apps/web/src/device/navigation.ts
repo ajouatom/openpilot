@@ -21,7 +21,8 @@ const lastPageKey = 'cw-device-last-page-v1';
 
 export function createDeviceNavigation(
   layers: LayerHistory,
-  onChange: (route: DeviceRoute, restore?: Restoration) => void,
+  /** `moved` is set when the browser has already animated its own Back gesture. */
+  onChange: (route: DeviceRoute, restore?: Restoration, moved?: boolean) => void,
   browser: Browser = window,
 ) {
   const { history, location } = browser;
@@ -63,19 +64,19 @@ export function createDeviceNavigation(
   let current = initial;
   let disposed = false;
   let returning = false;
-  function change(next: DeviceRoute, restore?: Restoration) {
+  function change(next: DeviceRoute, restore?: Restoration, moved = false) {
     // A layer guard pop has the same URL. Leave focus to the dismissing dialog.
     if (current.href === next.href) return;
     current = withOrigin(next);
     remember(current);
-    onChange(current, restore);
+    onChange(current, restore, moved);
   }
   const stopLayers = layers.listen();
-  function pop() {
+  function pop(event?: PopStateEvent) {
     returning = false;
     const next = readLocation();
     const restore = visit?.from === next.href ? { link: visit.link, scroll: visit.scroll, search: visit.search } : undefined;
-    change(next, restore);
+    change(next, restore, !!event?.hasUAVisualTransition);
   }
   browser.addEventListener('popstate', pop);
 

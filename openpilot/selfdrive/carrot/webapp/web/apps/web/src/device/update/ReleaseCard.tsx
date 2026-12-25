@@ -32,6 +32,14 @@ export function ReleaseCard(props: {
     return data?.target && data.changes.length && state() !== 'error'
       ? { before: data.head, after: data.target, count: data.pending_count ?? data.changes.length, commits: data.changes } : undefined;
   };
+  /** The log of the commit in use, once nothing newer is listed above it. */
+  const settled = () => !props.summary.working() && !props.source.pending() && !changes();
+  createEffect(() => settled() && !busy() && !props.source.installedLog() && report()?.head, head => {
+    if (!head) return;
+    const controller = new AbortController();
+    void props.source.readInstalledLog(controller);
+    return () => controller.abort();
+  });
   const primary = () => !props.install && !props.goBack && !props.reboot;
 
   // The pressed button is disabled or replaced while it works.
@@ -60,6 +68,9 @@ export function ReleaseCard(props: {
             note={list().count > list().commits.length ? t().preview(list().commits.length) : undefined}
             result={{ before: short(list().before), after: short(list().after),
               commits: list().commits.map(item => ({ ...item, hash: short(item.hash) })) }} />
+        }</Show>
+        <Show when={settled() && props.source.installedLog()}>{message =>
+          <div class="maintenance-changes"><p class="device-update__message">{message()}</p></div>
         }</Show>
         <div ref={actions} class="system-actions" onClick={() => { actions!.dataset.pressed = 'true'; }}>
           <Show when={checking()}>

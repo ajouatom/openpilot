@@ -1,4 +1,4 @@
-import { beginViewTransition } from '../lib';
+import { beginViewTransition } from '../lib/transition';
 
 export type RouteTransitionKind = 'push' | 'pop';
 
@@ -80,7 +80,11 @@ export function runRouteViewTransition(kind: RouteTransitionKind | null, mutate:
 
   try {
     const vt = beginViewTransition(() => {
-      if (active === vt) mutate();
+      if (active !== vt) return;
+      const from = window.scrollY;
+      mutate();
+      // The two pages keep their own scroll positions while they pass each other.
+      root.style.setProperty('--_cw-vt-shift', `${window.scrollY - from}px`);
     });
     active = vt;
     void vt.finished.finally(() => {

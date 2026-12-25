@@ -77,21 +77,6 @@
     inset: 0;
   }
 
-  .logs-preview::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(to bottom, var(--cw-hud-scrim),
-      color-mix(in oklab, var(--cw-hud-scrim) 76%, transparent) var(--cw-control-height-md),
-      transparent 57%, var(--cw-bg-scrim));
-    pointer-events: none;
-  }
-
-  /* The same road artwork as Replay marks the absence of a decoded frame. */
-  .logs-preview:has(.drive-scene__svg)::after {
-    background: none;
-  }
-
   .logs-preview:focus-visible {
     outline-color: var(--cw-stage-focus);
     outline-offset: calc(-1 * var(--cw-focus-width));
@@ -152,6 +137,10 @@
     gap: var(--cw-space-1) var(--cw-space-2);
     max-width: calc(100% - var(--cw-size-touch) - var(--cw-logs-card-padding) * 2 - var(--cw-space-2));
     margin: 0;
+    padding: var(--cw-space-1) var(--cw-space-2);
+    /* Only behind the letters, so the picture keeps its own brightness. */
+    background: color-mix(in oklab, var(--cw-hud-scrim) 76%, transparent);
+    border-radius: var(--cw-logs-preview-icon-radius);
     pointer-events: none;
     color: var(--cw-hud-text);
     font-variant-numeric: tabular-nums;
