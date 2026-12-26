@@ -66,6 +66,9 @@ pub(super) struct TurnMemory {
     heading: f64,
     begun: u8,
     last_time: Option<f64>,
+    /// An old request went in, so nothing else is in the queue: it can be
+    /// cleared before it is held, too.
+    entered: bool,
     holding: bool,
     turned: f64,
     held_m: f64,
@@ -152,7 +155,7 @@ pub(super) struct Frame {
 
 impl TurnMemory {
     fn cancel(&mut self) -> Change {
-        let was_holding = self.holding;
+        let ours = self.entered || self.holding;
         *self = Self {
             spent: self.spent,
             lane: std::mem::take(&mut self.lane),
@@ -160,7 +163,7 @@ impl TurnMemory {
             lane_side: self.lane_side,
             ..Self::default()
         };
-        if was_holding {
+        if ours {
             Change::Release
         } else {
             Change::Unchanged
@@ -216,6 +219,7 @@ impl TurnMemory {
             self.direction = f.desire;
             self.last_time = Some(f.now);
             self.ticks = WINDOW - OLD_AT + usize::from(f.runs);
+            self.entered = true;
             return Change::Enter(f.desire);
         }
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
@@ -562,11 +566,14 @@ mod tests {
                     },
                 ),
             ] {
-                let mut m = Drive::default();
-                m.run(1, edge);
-                assert_eq!(m.run(OLD_AT + 1, hand), Change::Retain(side));
-                assert_eq!(m.run(runs, f), Change::Release);
-                assert_eq!(m.run(50, hand), Change::Unchanged);
+                // Held, or only just entered.
+                for (before, held) in [(OLD_AT + 1, Change::Retain(side)), (1, Change::Unchanged)] {
+                    let mut m = Drive::default();
+                    m.run(1, edge);
+                    assert_eq!(m.run(before, hand), held);
+                    assert_eq!(m.run(runs, f), Change::Release);
+                    assert_eq!(m.run(50, hand), Change::Unchanged);
+                }
             }
         }
     }
