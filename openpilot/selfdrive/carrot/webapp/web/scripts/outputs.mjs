@@ -45,7 +45,8 @@ export function inspectOutput(app, mode) {
       assert.ok(entry.isFile(), 'Unexpected file type in ' + name);
       const path = join(root, name);
       const guest = includesGuest && name.startsWith('support/');
-      if (mode === 'device' && name !== (guest ? 'support/guest.html' : 'index.html')) {
+      const page = guest ? name === 'support/guest.html' : name === 'index.html' || (includesGuest && name === 'recovery.html');
+      if (mode === 'device' && !page) {
         assert.match(guest ? name.slice('support/'.length) : name, /^assets\/[\w.-]+\.(?:js|css|svg|png|woff2|ttf|wasm)$/);
       }
       if (!/\.(?:woff2|ttf|wasm|jpg|png|mp4|webp|ico)$/.test(name)) {
@@ -63,6 +64,9 @@ export function inspectOutput(app, mode) {
   walk('');
   assert.ok(files.has('index.html') && [...files.keys()].some(file => file.endsWith('.js')), app);
   if (mode === 'device') assert.ok(discovery, 'Missing server discovery in ' + app);
-  if (includesGuest) assert.ok(files.has('support/guest.html') && support, 'Missing support guest');
+  if (includesGuest) {
+    assert.ok(files.has('support/guest.html') && support, 'Missing support guest');
+    assert.ok(files.has('recovery.html'), 'Missing recovery page');
+  }
   return files;
 }
