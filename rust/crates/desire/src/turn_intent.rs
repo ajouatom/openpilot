@@ -32,17 +32,18 @@ const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
 
 /// `Left::score` this high for `SURE_RUNS` frames asks. Over 100 h, with every
-/// drive scored by a model that had not seen it: 135 of 174 left turns in time
-/// and 4 wrong requests in 1349 lever uses. The rules, which the right lever
-/// keeps: 99 and 31 (06_dev/fp_first_20261225/turns).
+/// drive scored by a model that had not seen it: 133 of 174 left turns in time
+/// and 1 wrong request in 1349 lever uses. The rules, which the right lever
+/// keeps: 97 and 30 (06_dev/fp_first_20261225/turns).
 const SURE: f64 = 0.7;
 const SURE_RUNS: u32 = 6;
 /// Below `BENT_ONLY_KPH` only once the model's plan or the wheel goes left: slow,
 /// the model follows a wrong request most readily, and a right one that comes
-/// late still turns the car (`turn_memory` enters it old).
+/// late still turns the car (`turn_memory` enters it old). Up to 25 instead of
+/// 15 km/h spares 36 of 163 wrong requests for 1 of 134 turns in time.
 const BENT_PLAN_DEG: f64 = 8.;
 const BENT_WHEEL_DEG: f64 = 6.;
-const BENT_ONLY_KPH: f64 = 15.;
+const BENT_ONLY_KPH: f64 = 25.;
 const SCORED_KPH: RangeInclusive<f64> = 3.0..=50.;
 /// A left lane change that has run longer goes on: until then the car has moved
 /// 0.1 m (median of 634). Above 30 km/h a lever latched in the turning lane
@@ -732,10 +733,10 @@ mod tests {
         }
     }
 
-    /// `Left` on a road without a lane there, the turn likely.
+    /// `Left` on a road without a lane there, the turn likely and in the plan.
     const TURN: Left = Left {
         score: 0.9,
-        plan_deg: 0.,
+        plan_deg: 9.,
         lane: false,
         beside: false,
     };
@@ -792,16 +793,20 @@ mod tests {
 
     #[test]
     fn slow_it_waits_until_the_plan_or_the_wheel_goes_left() {
-        let slow = |i: usize, plan: f64, wheel: f64| {
-            let mut f = with_speed(frame(i), 10.);
+        let at = |kph: f64, i: usize, plan: f64, wheel: f64| {
+            let mut f = with_speed(frame(i), kph);
             f.car.as_mut().unwrap().steering_angle_deg = if i < 30 { 0. } else { wheel };
             let plan_deg = if i < 30 { 0. } else { plan };
             (f, Left { plan_deg, ..TURN })
         };
-        assert_eq!(first(40, |i| slow(i, 7., 5.)), (None, Status::Stabilizing));
-        assert_eq!(first(40, |i| slow(i, 9., 0.)).0, Some(30));
-        assert_eq!(first(40, |i| slow(i, 0., 7.)).0, Some(30));
-        assert_eq!(first(40, |i| slow(i, 0., -30.)).0, None, "to the right");
+        for kph in [10., 24.] {
+            let slow = |i, plan, wheel| at(kph, i, plan, wheel);
+            assert_eq!(first(40, |i| slow(i, 7., 5.)), (None, Status::Stabilizing));
+            assert_eq!(first(40, |i| slow(i, 9., 0.)).0, Some(30));
+            assert_eq!(first(40, |i| slow(i, 0., 7.)).0, Some(30));
+            assert_eq!(first(40, |i| slow(i, 0., -30.)).0, None, "to the right");
+        }
+        assert_eq!(first(40, |i| at(26., i, 0., 0.)).0, Some(5));
         // At any speed it still waits its six frames then.
         let bent = |i| {
             let left = Left {
