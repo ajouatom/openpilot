@@ -223,6 +223,11 @@ impl CarrotPlanner {
                 clock,
             )?;
         }
+        if !self.engaged {
+            // By hand the pedal only drives the car: it says nothing about the light.
+            // After `transition`, which starts the count on this same frame.
+            self.traffic_starting_count = 0;
+        }
         // A lead handover or a driver override still ends the stop immediately.
         if (matches!(self.traffic_state, TrafficState::Off | TrafficState::Green) && !stop_hold)
             || !self.stopping()

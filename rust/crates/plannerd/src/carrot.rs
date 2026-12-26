@@ -101,6 +101,8 @@ pub struct CarrotPlanner {
     pub actual_stop_distance: f64,
     stopping_count: u32,
     traffic_starting_count: u32,
+    /// The cruise is on (`selfdriveState.enabled`).
+    pub engaged: bool,
     pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -182,6 +184,7 @@ impl CarrotPlanner {
             actual_stop_distance: 0.,
             stopping_count: 0,
             traffic_starting_count: 0,
+            engaged: false,
             user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
@@ -818,6 +821,119 @@ mod stop_release_tests {
             assert_eq!(planner.traffic_starting_count, 0);
         }
         Ok(())
+    }
+
+    /// 24 km/h toward a red 30 m ahead that stays red, the stop under way.
+    struct Approach {
+        planner: CarrotPlanner,
+        car: CarState,
+        model: Model,
+        stamp: u64,
+        /// Planner steps on one camera frame: the radar brings a second one.
+        steps: usize,
+    }
+    impl Approach {
+        fn new(steps: usize) -> Self {
+            let mut model = Model::default();
+            model.position.x = vec![30.; 33];
+            model.position.y = vec![0.; 33];
+            model.velocity.x = vec![24. / 3.6, 0.];
+            model.acceleration.x = vec![-1.; 33];
+            let mut approach = Self {
+                planner: CarrotPlanner::new(&mut Settings).unwrap(),
+                car: CarState {
+                    v_ego: 24. / 3.6,
+                    ..CarState::default()
+                },
+                model,
+                stamp: 0,
+                steps,
+            };
+            assert!((0..36).any(|_| approach.frame(true, false)));
+            approach
+        }
+        /// One camera frame; is the car in a stop for the light after it?
+        fn frame(&mut self, engaged: bool, gas: bool) -> bool {
+            self.stamp += 50_000_000;
+            self.planner.engaged = engaged;
+            self.car.gas_pressed = gas;
+            for _ in 0..self.steps {
+                let radar = Radar::default();
+                let mut input = observation(&self.car, &self.model, &radar);
+                (input.model_ns, input.radar_ns) = (self.stamp, self.stamp);
+                input.mode_checks = true;
+                step(&mut self.planner, &input).unwrap();
+            }
+            self.planner.x_state == XState::E2eStop
+        }
+        /// Frames with the cruise on and the foot off until the stop is back.
+        fn stop_begins(&mut self) -> Option<usize> {
+            (1..=300).find(|_| self.frame(true, false))
+        }
+    }
+
+    #[test]
+    fn a_pedal_with_the_cruise_off_does_not_pass_a_red() {
+        const OFF: bool = false;
+        const ON: bool = true;
+        // ((cruise, pedal) per frame, frames until the stop is back)
+        let cases: [(&[(bool, bool)], usize); 7] = [
+            // The cruise comes on as the pedal is let go.
+            (&[(OFF, true)], 1),
+            (&[(OFF, false), (OFF, false), (OFF, true)], 1),
+            (&[(OFF, true), (OFF, false)], 1),
+            // 12-24, route 77 segment 292.
+            (&[(OFF, true); 8], 1),
+            // A press with the cruise on passes the red for 10 s, a second one too.
+            (&[(ON, true)], 200),
+            (
+                &[
+                    (ON, true),
+                    (ON, false),
+                    (ON, false),
+                    (ON, false),
+                    (ON, true),
+                ],
+                196,
+            ),
+            // The cruise goes off after it.
+            (&[(ON, true), (OFF, false)], 1),
+        ];
+        for (steps, right_blinker) in [(1, false), (1, true), (2, false), (2, true)] {
+            for (frames, back) in cases {
+                let mut a = Approach::new(steps);
+                a.car.right_blinker = right_blinker;
+                for &(engaged, gas) in frames {
+                    a.frame(engaged, gas);
+                }
+                assert_eq!(a.stop_begins(), Some(back), "{steps} {frames:?}");
+            }
+        }
+    }
+
+    /// Every order of the pedal and the cruise over five frames.
+    #[test]
+    fn only_a_pedal_since_the_cruise_is_on_passes_a_red() {
+        for order in 0..1 << 11 {
+            let mut a = Approach::new(1 + (order >> 10));
+            let mut stopping = a.frame(true, false);
+            let mut passed = false;
+            for i in 0..7 {
+                // Two frames with the cruise on and the foot off end every order.
+                let (engaged, gas) = if i < 5 {
+                    (order >> (2 * i) & 1 == 0, order >> (2 * i) & 2 != 0)
+                } else {
+                    (true, false)
+                };
+                passed = engaged && (passed || gas && stopping);
+                stopping = a.frame(engaged, gas);
+                if gas {
+                    assert!(!stopping, "{order:011b} {i}");
+                } else if engaged {
+                    assert_eq!(stopping, !passed, "{order:011b} {i}");
+                }
+            }
+        }
     }
 
     /// A stopped car behind a leaving lead while the model plans under 20 m.
