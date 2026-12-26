@@ -568,14 +568,20 @@ mod stop_release_tests {
         assert_eq!(begins(hump, &|p, _| p.paddle.stop = true)?, Some(0));
         let yellow = |p: &mut CarrotPlanner, _: &mut CarState| p.frames_since_camera_green = 20;
         assert_eq!(begins(hump, &yellow)?, Some(0));
-        // At 36 km/h the car must be about to stand at the red, and not turn right there.
+        // At 36 km/h the car must be about to stand at the red.
         let line = [90., 10., 2., -0.8, 0.];
         assert_eq!(begins([90., 10., 6., 0.3, 0.], &red)?, None);
         assert_eq!(begins(line, &red)?, Some(0));
+        // The right turn signal alone, set by the driver or by the car, says nothing about it.
         let right = |p: &mut CarrotPlanner, c: &mut CarState| {
             (p.frames_since_camera_red, c.right_blinker) = (0, true);
         };
-        assert_eq!(begins(line, &right)?, None);
+        assert_eq!(begins(line, &right)?, Some(0));
+        for kph in [15., 20., 25., 30., 35., 39.9] {
+            let creep = [30., kph / 3.6, 0., 0., 0.];
+            assert_eq!(begins(creep, &red)?, Some(0), "{kph}");
+            assert_eq!(begins(creep, &right)?, Some(0), "{kph}");
+        }
         // At 16 km/h the plan already stands, with no braking left at its end (12-17, route
         // 52 segment 9).
         assert_eq!(begins([25., 4.5, 1.1, 0., 0.], &red)?, Some(0));
