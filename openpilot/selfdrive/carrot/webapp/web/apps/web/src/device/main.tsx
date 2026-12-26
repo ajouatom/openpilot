@@ -27,7 +27,9 @@ import { toolsLabels } from './drive/tools-labels';
 import { createRecording } from './recording';
 import { createPlayback } from './sound';
 import { createDeviceStream } from './stream';
+import { createNews } from './notifications/news';
 import { createJobInbox } from './notifications/source';
+import { currentTip } from './notifications/tip';
 import { JobCenter } from './notifications/JobCenter';
 import { labels as notifications } from './notifications/labels';
 import { infoHref, isSystemHome, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
@@ -51,7 +53,7 @@ import { VehiclePicker } from './vehicle/VehiclePicker';
 import { ModelsView } from './models';
 import { createOwner } from './terminal/owner-socket';
 import { OwnerStatus } from './terminal/owner';
-import { TerminalView } from './terminal';
+import { readTerminalAhead, TerminalView } from './terminal';
 import { PowerView } from './power';
 import { BackupView } from './backup';
 
@@ -178,6 +180,8 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
   const terminal = () => route().page === 'terminal';
+  // Once opened, the terminal waits behind the other pages with its last screen.
+  const terminalOpened = createMemo<boolean>(opened => !!opened || (terminal() && !!settings.capabilities()));
   const owner = createOwner(() => supportsFeature(settings.capabilities(), 'support_stream'), terminal, preferences);
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
@@ -194,10 +198,14 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       && supportsFeature(settings.capabilities(), 'stream'),
     volume: () => Number(preferences.data()?.web_sound_volume ?? 0),
   });
-  const systemSource = createSystemSource(
-    createMemo(() => system() || towardSystem() || update() || diagnostics() ? settings.capabilities() : undefined), stream,
-  );
-  const inbox = createJobInbox(settings.capabilities, stream, noticesOpen, updates.notice, updates.refresh);
+  const readsSystem = () => system() || towardSystem() || update() || diagnostics();
+  const systemSource = createSystemSource(createMemo(() => readsSystem() ? settings.capabilities() : undefined), stream);
+  const news = createNews(settings.capabilities, updates, () => {
+    const data = systemSource.result();
+    return !readsSystem() ? undefined : typeof data === 'object' ? data : 'reading';
+  }, settings.snapshot);
+  const inbox = createJobInbox(settings.capabilities, stream, noticesOpen, news, updates.refresh);
+  const tip = createMemo(() => noticesOpen() ? undefined : currentTip(inbox));
   const pendingLabel = () => updates.count() ? updateLabels[locale()].pending(updates.count()) : undefined;
   const currentSettings = () => inSettings() ? settings.snapshot() : undefined;
   const title = () => {
@@ -310,6 +318,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       const href = event.target instanceof Element && event.target.closest('a[href^="/"]')?.getAttribute('href');
       if (!href) return;
       if (href.startsWith('/settings')) readSettingsAhead();
+      else if (href === '/terminal') readTerminalAhead();
       else if (href === '/system') setTowardSystem(true);
     }
     document.addEventListener('pointerdown', press, { passive: true });
@@ -352,13 +361,13 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={inbox.supported()}>
             <span class="app-topbar__notifications">
               <NotificationButton label={notifications[locale()].title} unread={inbox.unread()} onOpen={openNotices}
-                tip={inbox.updateUnread() && !noticesOpen() ? t('updateTip') : undefined} />
+                tip={tip() && notifications[locale()].tip[tip()!]} />
             </span>
           </Show>
         </>}
         setupHref="/intro" onOpenSearch={() => setQuery('')}>
-        <Show when={terminal() && settings.capabilities()}>{features =>
-          <TerminalView locale={locale()} features={features()} owner={owner} />
+        <Show when={terminalOpened() && settings.capabilities()}>{features =>
+          <TerminalView shown={terminal()} locale={locale()} features={features()} owner={owner} />
         }</Show>
         <div hidden={terminal() && !!settings.capabilities()} class={driving() ? 'device-drive' : terminal() ? 'cw-page terminal-unavailable' : mount() ? 'cw-page mount-shell' : 'cw-page'}>
           <Show when={settingsStart()}>
@@ -452,7 +461,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
         </div>
       </Shell>
       <Show when={inbox.supported() && noticesOpen()}>
-        <JobCenter inbox={inbox} locale={locale()} close={closeNotices} visit={visit} />
+        <JobCenter inbox={inbox} settings={settings.snapshot()} locale={locale()} close={closeNotices} visit={visit} />
       </Show>
       <MenuSearch query={query()} change={setQuery} locale={locale()} features={settings.capabilities()}
         snapshot={settings.snapshot()} settingsStatus={settings.status()} reloadSettings={settings.reload} />

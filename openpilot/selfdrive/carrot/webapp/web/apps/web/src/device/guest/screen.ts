@@ -1,22 +1,8 @@
-import type { Terminal } from '@xterm/xterm';
 import type { TerminalKey } from '@/widgets/terminal/presentation';
 import { writesText } from '../terminal/typing';
-import { attachView, ctrlCode, fitLetters, openView, press } from '../terminal/view';
+import { attachView, ctrlCode, fitLetters, keepQuiet, openView, press } from '../terminal/view';
 import { createLine } from './line';
 import type { Screen } from './socket';
-
-/** Programs ask the terminal about itself. The owner's terminal answers, and a second answer would be typed as text. */
-function keepQuiet({ parser }: Terminal) {
-  const answered = () => true;
-  for (const id of [
-    { final: 'c' }, { prefix: '>', final: 'c' }, { prefix: '=', final: 'c' }, { prefix: '>', final: 'q' },
-    { final: 'n' }, { prefix: '?', final: 'n' }, { intermediates: '$', final: 'p' },
-    { prefix: '?', intermediates: '$', final: 'p' }, { final: 't' },
-  ]) parser.registerCsiHandler(id, answered);
-  parser.registerDcsHandler({ intermediates: '$', final: 'q' }, answered);
-  parser.registerEscHandler({ final: 'Z' }, answered);
-  for (const color of [4, 10, 11, 12]) parser.registerOscHandler(color, data => data.includes('?'));
-}
 
 /** The owner's terminal keeps the owner's size. A wider one scrolls sideways. */
 export function mountScreen(host: HTMLElement, hint: string, options: {
@@ -35,6 +21,7 @@ export function mountScreen(host: HTMLElement, hint: string, options: {
     ctrl = active;
     options.ctrl(active);
   };
+  // The owner's terminal answers a program. A second answer would be typed as text.
   keepQuiet(terminal);
   const line = options.line && createLine(terminal, options.line);
   terminal.attachCustomKeyEventHandler(event => {

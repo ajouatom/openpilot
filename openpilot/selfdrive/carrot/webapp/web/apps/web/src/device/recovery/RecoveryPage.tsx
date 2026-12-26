@@ -5,7 +5,9 @@ import { SegmentedControl, Toast } from '@carrot/ui';
 import { createToast } from '@/shared/lib/toast';
 import { setThemeMode, themeMode, type ThemeMode } from '@/shared/theme';
 import { TerminalKeys, useTerminalViewport } from '@/widgets/terminal/presentation';
+import { createClipboard } from '../terminal/clipboard';
 import { GuestActivity } from '../terminal/guest-activity';
+import { onReturn } from '../terminal/keep-connected';
 import { labels as terminalLabels } from '../terminal/labels';
 import { createOwner } from '../terminal/owner-socket';
 import { mountSession, type SessionState } from '../terminal/session';
@@ -37,6 +39,7 @@ export function RecoveryPage() {
   const hint = createUniqueId();
   let host!: HTMLDivElement;
   let session: ReturnType<typeof mountSession> | undefined;
+  const clipboard = createClipboard(() => session, toast.show, locale);
   let timer: number | undefined;
   let attempt: AbortController | undefined;
 
@@ -75,12 +78,9 @@ export function RecoveryPage() {
   }
   onSettled(() => {
     void connect();
-    const resume = () => { if (state() !== 'connected') void connect(); };
-    window.addEventListener('pageshow', resume);
-    window.addEventListener('online', resume);
+    const release = onReturn(stale => { if (stale || state() !== 'connected') void connect(); });
     return () => {
-      window.removeEventListener('pageshow', resume);
-      window.removeEventListener('online', resume);
+      release();
       clearTimeout(timer);
       attempt?.abort();
       session?.dispose();
@@ -121,8 +121,9 @@ export function RecoveryPage() {
         </div>
         <GuestActivity owner={owner} locale={locale()} />
         <TerminalKeys labels={keys()} enter={terminalLabels[locale()].enter} connected={connected()} ctrl={ctrl()}
-          onKey={id => session?.key(id)} />
+          onKey={id => id === 'copy' || id === 'paste' ? clipboard.press(id) : session?.key(id)} />
       </div>
+      <clipboard.View />
       <Show when={!supportOpen()}><Toast message={toast.message()} /></Show>
     </main>
   );

@@ -61,6 +61,16 @@ try {
   };
   await type('echo shell-$((40 + 2))');
   await lines.filter({ hasText: 'shell-42' }).waitFor();
+  // Output can be copied, and a command pasted, without a keyboard.
+  await page.locator('[data-terminal-key=copy]').click();
+  assert.ok((await dialog.locator('textarea').inputValue()).includes('shell-42'));
+  await inspect('copy');
+  await dialog.getByRole('button', { name: '복사', exact: true }).click();
+  await toast('복사했습니다.');
+  await page.locator('[data-terminal-key=paste]').click();
+  await dialog.locator('textarea').fill('echo pasted-$((40 + 2))\n');
+  await dialog.getByRole('button', { name: '실행', exact: true }).click();
+  await lines.filter({ hasText: 'pasted-42' }).waitFor();
   await type('exit');
   await link('재연결중');
   await link('연결됨');

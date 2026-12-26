@@ -5,9 +5,11 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { createToast } from '@/shared/lib/toast';
 import { TerminalKeys, useTerminalViewport, type TerminalKey } from '@/widgets/terminal/presentation';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { createClipboard } from './clipboard';
 import { Commands } from './Commands';
 import { commandLabels } from './command-labels';
 import { GuestActivity } from './guest-activity';
+import { keepConnected } from './keep-connected';
 import { labels } from './labels';
 import { OwnerDialog, OwnerEntry } from './owner';
 import { ownerLabels } from './owner-labels';
@@ -15,13 +17,18 @@ import type { Owner } from './owner-socket';
 import { mountSession, type SessionState } from './session';
 import './terminal.css';
 
+/** A short gap in the connection is not worth a change on the screen. */
+const quietMs = 700;
+
 export default function Workspace(props: {
+  /** Another page can be open. The terminal then waits behind it. */
+  shown: boolean;
   locale: Locale; features: Capabilities; support: boolean; commands: boolean; owner: Owner;
 }) {
-  useTerminalViewport();
+  useTerminalViewport(() => props.shown);
   const t = () => labels[props.locale];
   const toast = createToast();
-  const [state, setState] = createSignal<SessionState>('connecting');
+  const [state, setState] = createSignal<SessionState | 'reconnecting'>('connecting');
   const [ctrl, setCtrl] = createSignal(false);
   const [path, setPath] = createSignal('');
   const [support, setSupport] = createSignal(false);
@@ -32,9 +39,20 @@ export default function Workspace(props: {
   let host!: HTMLDivElement;
   let shell!: HTMLDivElement;
   let session: ReturnType<typeof mountSession> | undefined;
+  let keeper: ReturnType<typeof keepConnected> | undefined;
   let requested = false;
+  let gap: number | undefined;
+  const clipboard = createClipboard(() => session, toast.show, () => props.locale);
 
   function changeState(next: SessionState) {
+    const again = keeper!.changed(next);
+    clearTimeout(gap);
+    if (again || (next === 'connecting' && state() !== 'connecting' && !requested)) {
+      const waiting = () => { setState('reconnecting'); };
+      if (state() === 'connected') gap = window.setTimeout(waiting, quietMs);
+      else waiting();
+      return;
+    }
     setState(next);
     if (next === 'connected' && requested) {
       requested = false;
@@ -54,17 +72,35 @@ export default function Workspace(props: {
   }
 
   onSettled(() => {
+    keeper = keepConnected({ connect: () => session?.connect(), suspend: () => session?.suspend() });
     session = mountSession(host, hint, { labels: t, state: changeState, ctrl: setCtrl, path: setPath, typed: owner.wrote });
-    return () => session?.dispose();
+    return () => {
+      clearTimeout(gap);
+      keeper?.dispose();
+      session?.dispose();
+    };
+  });
+  createEffect(() => props.shown, shown => {
+    keeper?.show(shown);
+    if (!shown) {
+      setSupport(false);
+      setDialog(undefined);
+      return;
+    }
+    // The page takes the focus first, as on every page.
+    const frame = requestAnimationFrame(() => session?.focus());
+    return () => cancelAnimationFrame(frame);
   });
   createEffect(t, text => session?.localize(text));
 
   function reconnect() {
     if (state() === 'connecting' || state() === 'ending') return;
     requested = true;
+    setState('connecting');
     session?.connect();
   }
   function press(id: TerminalKey) {
+    if (id === 'copy' || id === 'paste') return clipboard.press(id);
     session?.key(id);
     if (id === 'clear') toast.show(t().cleared);
     if (id === 'ctrl_c') toast.show(t().interrupted);
@@ -117,6 +153,7 @@ export default function Workspace(props: {
       <ConfirmDialog class="terminal-confirm-end" open={dialog() === 'end'} title={t().end} body={t().warning} confirmLabel={t().end}
         cancelLabel={t().cancel} closeLabel={t().close} disabled={!connected()} onClose={() => setDialog(undefined)}
         onConfirm={() => { setDialog(undefined); session?.end(); }} />
+      <clipboard.View />
       <Toast message={toast.message()} />
     </>
   );

@@ -247,9 +247,9 @@ The newest files appear first with name, saved time, and size. Select a row to p
 
 ## Terminal page
 
-Terminal connects to the device's `carrot-terminal` tmux session. It provides reconnect, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys.
+Terminal connects to the device's `carrot-terminal` tmux session. It provides copy, paste, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys. It connects again by itself after you visit another menu or app. After `Detach` or `End session`, it stays disconnected until you press `Reconnect`.
 
-Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. If disconnected, try `Reconnect` first. `Clear` only clears the visible terminal display; it does not delete device files.
+Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. `Clear` only clears the visible terminal display; it does not delete device files.
 
 ### Remote support
 

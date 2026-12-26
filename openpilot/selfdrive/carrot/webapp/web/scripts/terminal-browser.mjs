@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { clipboardLabels } from '../apps/web/src/device/terminal/clipboard-labels.ts';
 import { commandLabels } from '../apps/web/src/device/terminal/command-labels.ts';
 import { labels } from '../apps/web/src/device/terminal/labels.ts';
 import { ownerLabels } from '../apps/web/src/device/terminal/owner-labels.ts';
@@ -48,14 +49,14 @@ async function terminalTrial(page, base) {
         commands: commands.map(name => ({ name, usage: 'carrot ' + name, summary: name })) } });
     }
     if (url === base + '/intro?preview=1') return route.fulfill({ contentType: 'text/html', body: '<title>Preview</title>' });
-    assert.ok(url === base + '/terminal' || url === base + '/system/terminal' || url.startsWith(base + '/assets/'), url);
+    assert.ok(url === base + '/terminal' || url === base + '/drive' || url === base + '/system/terminal' || url.startsWith(base + '/assets/'), url);
     return route.continue();
   });
 
   // Never forward a socket to a device, even if the page requests an unexpected URL.
   await page.routeWebSocket('**/*', socket => {
     assert.equal(socket.url(), api.replace('http:', 'ws:') + 'stream');
-    const session = { send: frame => socket.send(JSON.stringify(frame)), print: text => socket.send(Buffer.from(text)), input: [], events: new EventEmitter(), ended: false };
+    const session = { send: frame => socket.send(JSON.stringify(frame)), print: text => socket.send(Buffer.from(text)), input: [], events: new EventEmitter(), ended: false, drop: () => socket.close() };
     const index = sessions.push(session);
     socket.onClose(() => session.events.emit('close'));
     socket.onMessage(async message => {
@@ -268,6 +269,38 @@ export async function checkTerminal(parent, base, theme, locale) {
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0].input.length, 0);
 
+    // The arrows, copy and paste are in view at any width, without scrolling the row.
+    const edge = await page.locator('.system-terminal__keys').evaluate(el => el.getBoundingClientRect().right);
+    for (const name of ['copy', 'paste', 'left', 'up', 'down', 'right', 'enter']) {
+      const box = await key(name).boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= edge, name + ' is out of view');
+    }
+    const clip = clipboardLabels[lang];
+    await key('copy').click();
+    const copying = page.getByRole('dialog', { name: clip.copyTitle, exact: true });
+    assert.ok((await copying.locator('textarea').inputValue()).includes('carrot-1'));
+    await inspect('copy');
+    await copying.getByRole('button', { name: clip.copyAll, exact: true }).click();
+    await toast(clip.copied);
+    await copying.waitFor({ state: 'hidden' });
+    const pasting = page.getByRole('dialog', { name: clip.pasteTitle, exact: true });
+    const sent = async expected => {
+      for (let i = 0; i < 40 && Buffer.concat(sessions.at(-1).input).length < Buffer.byteLength(expected); i++) await page.waitForTimeout(25);
+      assert.equal(Buffer.concat(sessions.at(-1).input.splice(0)).toString(), expected);
+    };
+    // What was copied can be pasted. Then two lines run as one entry of a shell that asks for it.
+    await key('paste').click();
+    await pasting.locator('textarea').press('Control+V');
+    assert.ok((await pasting.locator('textarea').inputValue()).includes('carrot-1'));
+    sessions[0].print('\x1b[?2004h');
+    await pasting.locator('textarea').fill('echo 한글\npwd\n');
+    await inspect('paste');
+    await pasting.getByRole('button', { name: clip.run, exact: true }).click();
+    await sent('\x1b[200~echo 한글\rpwd\x1b[201~\r');
+    sessions[0].print('\x1b[?2004l');
+    await key('up').click();
+    await sent('\x1b[A');
+
     const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length);
     const beforeReconnect = await sheets();
     const first = sessions[0];
@@ -301,6 +334,34 @@ export async function checkTerminal(parent, base, theme, locale) {
     await input.and(page.locator(':focus')).waitFor();
     assert.equal(await sheets(), beforeReconnect, 'retained terminal styles after reconnect');
     await path.filter({ hasText: '/data/openpilot' }).waitFor();
+    // Another page and back shows the same terminal on the same connection.
+    await page.locator('.terminal-screen .xterm-rows').evaluate(el => { el.dataset.kept = 'yes'; });
+    const menu = href => page.locator('nav a[href="' + href + '"]:visible').click();
+    await menu('/drive');
+    await page.locator('.terminal-page').waitFor({ state: 'hidden' });
+    await menu('/terminal');
+    await connected(2);
+    assert.equal(await page.locator('.terminal-screen .xterm-rows').getAttribute('data-kept'), 'yes');
+    assert.equal(sessions.length, 2);
+    // A lost connection returns by itself, with the history in place of the old text.
+    await sessions[1].drop();
+    await page.locator('.terminal-screen .xterm-rows').filter({ hasText: 'carrot-3' }).waitFor();
+    assert.ok(!(await page.locator('.terminal-screen .xterm-rows').innerText()).includes('carrot-2'));
+    await state('connected');
+    assert.equal(sessions.length, 3);
+    // Detached by the user, it stays away until the user asks.
+    await key('detach').click();
+    await state('detached');
+    await menu('/drive');
+    await menu('/terminal');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(300);
+    await state('detached');
+    assert.equal(sessions.length, 3);
+    await reconnect.click();
+    await connected(4);
+    const last = sessions[3];
+    await path.filter({ hasText: '/data/openpilot' }).waitFor();
     await choose(t.end);
     const dialog = page.getByRole('dialog', { name: t.end, exact: true });
     await dialog.waitFor();
@@ -308,15 +369,15 @@ export async function checkTerminal(parent, base, theme, locale) {
     await dialog.getByRole('button', { name: t.cancel, exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     await state('connected');
-    assert.equal(sessions[1].ended, false);
+    assert.equal(last.ended, false);
     await inside(t.end).press('Enter');
     await dialog.locator('.cw-btn--danger').click();
     await state('exited');
     assert.equal(await inside(t.end).count(), 0);
     await inside(t.reconnect).waitFor();
     await leave();
-    assert.equal(sessions[1].ended, true);
-    assert.equal(sessions.length, 2);
+    assert.equal(last.ended, true);
+    assert.equal(sessions.length, 4, 'an ended session started again');
     assert.equal(await path.count(), 0);
     await choose(c.title);
     await pickIntro();

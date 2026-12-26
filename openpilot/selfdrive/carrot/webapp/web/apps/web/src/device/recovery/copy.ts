@@ -4,7 +4,7 @@ type Question = readonly [title: string, message: string, confirm: string];
 export const recoveryCopy = {
   tools: 'Tools',
   reconnect: 'Reconnect',
-  keys: { clear: 'Clear', detach: 'Detach' },
+  keys: { clear: 'Clear', detach: 'Detach', copy: 'Copy', paste: 'Paste' },
   tool: {
     push: 'CWP Push', download: 'download tmux log', send: 'send tmux log', rebuild: 'rebuild', reboot: 'reboot',
   },

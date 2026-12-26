@@ -61,6 +61,32 @@ export function press(terminal: Terminal, id: Exclude<TerminalKey, 'ctrl' | 'cle
   } else terminal.input(controlKeys[id as keyof typeof controlKeys]);
 }
 
+/** Programs ask the terminal about itself. Leave those questions open while this holds. */
+export function keepQuiet({ parser }: Terminal, quiet = () => true) {
+  for (const id of [
+    { final: 'c' }, { prefix: '>', final: 'c' }, { prefix: '=', final: 'c' }, { prefix: '>', final: 'q' },
+    { final: 'n' }, { prefix: '?', final: 'n' }, { intermediates: '$', final: 'p' },
+    { prefix: '?', intermediates: '$', final: 'p' }, { final: 't' },
+  ]) parser.registerCsiHandler(id, quiet);
+  parser.registerDcsHandler({ intermediates: '$', final: 'q' }, quiet);
+  parser.registerEscHandler({ final: 'Z' }, quiet);
+  for (const color of [4, 10, 11, 12]) parser.registerOscHandler(color, data => quiet() && data.includes('?'));
+}
+
+/** Everything the terminal still holds. A line that wraps at the edge stays one line. */
+export function readText(terminal: Terminal) {
+  const buffer = terminal.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buffer.length; i++) {
+    const line = buffer.getLine(i);
+    if (!line) continue;
+    const text = line.translateToString(!buffer.getLine(i + 1)?.isWrapped);
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines.join('\n').trimEnd();
+}
+
 /** One finger scrolls the terminal, and it follows the page's colors. */
 export function attachView(screen: HTMLElement, host: HTMLElement, style: CSSStyleDeclaration, terminal: () => Terminal) {
   const surface = () => host.querySelector('.xterm-screen');

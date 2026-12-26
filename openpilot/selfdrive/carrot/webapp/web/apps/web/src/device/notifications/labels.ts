@@ -27,6 +27,14 @@ const ko = {
   failedHint: '아래 작업 화면에서 설정을 확인하고 다시 시도하세요.',
   loading: '알림을 불러오는 중입니다.', retry: '다시 시도', keep: '취소', cancel: '작업 취소',
   confirm: '기기에서 종료된 작업 기록을 지울까요? 진행 중인 작업과 파일은 유지됩니다.',
+  tip: {
+    restart: '재부팅 필요', update: '업데이트 가능', updated: '업데이트 완료', sent: '로그 전송 완료', sendFailed: '로그 전송 실패',
+    added: '설정 추가됨', removed: '설정 삭제됨',
+  },
+  restartTitle: '재부팅이 필요합니다', restartBody: '재부팅하면 새 버전이 적용됩니다.',
+  settingsTitle: '설정 목록이 바뀌었습니다',
+  settingsBody: (added: number, removed: number) => [added && '추가 ' + added + '개', removed && '삭제 ' + removed + '개'].filter(Boolean).join(' · '),
+  added: '추가', removed: '삭제', more: (n: number) => '외 ' + n + '개',
   clearError: '기록 삭제를 확인하지 못했습니다.', cancelError: '취소 요청을 확인하지 못했습니다.',
 };
 
@@ -47,6 +55,14 @@ const en: Labels = {
   failedHint: 'Open the task below to check the settings and try again.',
   loading: 'Loading notifications…', retry: 'Try again', keep: 'Cancel', cancel: 'Cancel task',
   confirm: 'Clear finished tasks from the device? Running tasks and files will be kept.',
+  tip: {
+    restart: 'Reboot required', update: 'Update available', updated: 'Update complete', sent: 'Logs sent', sendFailed: 'Log transfer failed',
+    added: 'Settings added', removed: 'Settings removed',
+  },
+  restartTitle: 'Reboot required', restartBody: 'The new version is applied after a reboot.',
+  settingsTitle: 'The list of settings changed',
+  settingsBody: (added, removed) => [added && added + ' added', removed && removed + ' removed'].filter(Boolean).join(' · '),
+  added: 'Added', removed: 'Removed', more: n => 'and ' + n + ' more',
   clearError: 'Could not confirm that history was cleared.', cancelError: 'Could not confirm the cancellation request.',
 };
 const zh: Labels = {
@@ -63,6 +79,14 @@ const zh: Labels = {
   failedHint: '请打开下方的任务界面，检查设置后重试。',
   loading: '正在加载通知…', retry: '重试', keep: '取消', cancel: '取消任务',
   confirm: '清除设备上已结束的任务记录？正在运行的任务和文件将保留。',
+  tip: {
+    restart: '需要重启', update: '有可用更新', updated: '更新完成', sent: '日志已传输', sendFailed: '日志传输失败',
+    added: '已添加设置', removed: '已删除设置',
+  },
+  restartTitle: '需要重启', restartBody: '重启后将应用新版本。',
+  settingsTitle: '设置列表已更改',
+  settingsBody: (added, removed) => [added && '添加 ' + added + ' 项', removed && '删除 ' + removed + ' 项'].filter(Boolean).join(' · '),
+  added: '添加', removed: '删除', more: n => '另有 ' + n + ' 项',
   clearError: '无法确认是否已清除记录。', cancelError: '无法确认是否已请求取消。',
 };
 export const labels = { ko, en, 'zh-Hans': zh };

@@ -138,13 +138,60 @@
   }
 
   .system-terminal__keys {
+    display: flex;
     gap: var(--cw-system-terminal-keys-gap);
     padding: var(--cw-space-2);
     border-top: var(--cw-border-width-thin) solid var(--cw-system-terminal-keys-border);
   }
 
+  .system-terminal__more {
+    flex: 1;
+    gap: var(--cw-system-terminal-keys-gap);
+    /* The focus ring of a key needs room inside the scrolling row. */
+    padding-block: var(--cw-focus-width);
+    margin-block: calc(-1 * var(--cw-focus-width));
+  }
+
+  .system-terminal__fixed,
+  .system-terminal__arrows {
+    display: flex;
+    flex: none;
+    gap: var(--cw-system-terminal-keys-gap);
+  }
+
+  /* A phone gets a second row, so that no key hides behind the others. */
+  @container terminal (width < 600px) and (height >= 340px) {
+    .system-terminal__keys {
+      flex-direction: column;
+    }
+
+    .system-terminal__fixed > .system-terminal__key,
+    .system-terminal__arrows,
+    .system-terminal__arrows > .system-terminal__key {
+      flex: 1 1 auto;
+    }
+  }
+
+  @container terminal (width < 370px) {
+    .system-terminal__fixed .system-terminal__key {
+      min-width: 0;
+      padding-inline: var(--cw-space-2);
+      white-space: nowrap;
+    }
+  }
+
+  /* Beside an open keyboard one row is left. The keyboard has its own clipboard. */
+  @container terminal (width < 600px) and (height < 340px) {
+    .system-terminal__fixed > .system-terminal__key {
+      display: none;
+    }
+  }
+
   .system-terminal__key {
     flex: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 
   .system-terminal__key[aria-pressed="true"] {

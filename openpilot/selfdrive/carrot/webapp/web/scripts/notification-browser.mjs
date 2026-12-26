@@ -28,7 +28,7 @@ function notificationTrial() {
   }
   const running = jobs.find(job => job.job_id === '8');
   return {
-    jobs, writes: [], update: report('current'), readOnly: false, unavailable: false,
+    jobs, writes: [], update: report('current'), started: head, readOnly: false, unavailable: false,
     async respond(route) {
       const request = route.request();
       const { pathname, search } = new URL(request.url());
@@ -44,6 +44,10 @@ function notificationTrial() {
         if (pathname === '/api/v1/logs/upload/' + longId) return route.fulfill({ json: {
           job: jobs.find(job => job.job_id === longId), target: 'https://upload.invalid', bytes: 1024, total_bytes: 2048,
           completed: true, notified: true, share_text: '# Carrot Dashcam Upload', failed: [], retryable: false, include_all: false, segments: [],
+        } });
+        if (pathname === '/api/v1/system/status') return route.fulfill({ json: {
+          identity: {}, software: { commit: this.started, branch: 'release' }, connectivity: {}, failed_fields: [],
+          runtime: { state: 'unavailable', uptime_seconds: null },
         } });
         if (pathname !== path) return route.fallback();
         assert.equal(search, '');
@@ -188,16 +192,17 @@ export async function checkNotifications(page, base, checkAccessibility) {
     assert.equal((await status).request().method(), 'GET');
     await close();
 
-    // Commits ready to install are news of their own: a tip by the bell, then one row at the end of the list.
+    // Commits ready to install are news of their own: a tip by the bell, then one row at the top of the list.
     trial.update = report('available', commits);
     const tip = page.locator('.app-tip');
     await page.reload();
     await tip.waitFor({ state: 'attached' });
-    // A phone has no room for the words. The bell counts the update there.
-    if (width < 640) await bell.click();
-    else await tip.click();
+    assert.equal(await tip.innerText(), t.tip.update);
+    // The narrowest phones have no room for the words. The bell counts the update there.
+    if (await tip.isVisible()) await tip.click();
+    else await bell.click();
     await row('update').waitFor();
-    assert.equal(await rows.last().getAttribute('data-job-id'), 'update');
+    assert.equal(await rows.first().getAttribute('data-job-id'), 'update');
     assert.equal(await row('update').getAttribute('data-read'), 'false');
     await expand('update');
     const news = row('update').locator('.notification-result__changes');
@@ -220,6 +225,19 @@ export async function checkNotifications(page, base, checkAccessibility) {
     await page.locator('.notification-center__confirm-clear').click();
     await row('update').waitFor({ state: 'detached' });
     await close();
+
+    // Files newer than the software in use ask for a reboot before anything else.
+    trial.started = 'b'.repeat(40);
+    await page.reload();
+    await tip.filter({ hasText: t.tip.restart }).waitFor({ state: 'attached' });
+    await bell.click();
+    await row('restart').getByText(t.restartBody).waitFor();
+    await expand('restart');
+    await checkAccessibility();
+    await row('restart').locator('.notification-result__open').waitFor();
+    await close();
+    assert.equal(await tip.filter({ hasText: t.tip.restart }).count(), 0);
+    trial.started = head;
 
     if (width === 320) {
       // Only a later snapshot confirms cancellation. Reads persist across reloads.
