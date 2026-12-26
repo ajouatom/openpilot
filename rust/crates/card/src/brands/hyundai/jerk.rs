@@ -1,10 +1,39 @@
-use super::{limits, Error};
+use super::{limits, virtual_shift::TAP_GAP, Error};
 use openpilot_cereal::car_capnp::car_control::actuators::LongControlState;
 use openpilot_control_policy::math::clip;
 use std::collections::VecDeque;
 
 /// Above this speed (m/s) Carrot cruise and the engine mode never push.
 pub const CARROT_SPEED: f64 = 10. / 3.6;
+/// What a paddle leaves behind (`AfterPaddle`) keeps this share from one cycle (10 ms) to
+/// the next: gone with 3 s, its fourth power with 0.75 s.
+const PADDLE_FADE: f64 = 1. - 0.01 / 3.;
+/// The speed error stays out for so many cycles before it fades back in.
+const ERROR_BACK: i32 = 100;
+
+/// Every paddle used to set the planner to the car (`paddlePause`): to its speed, so that
+/// the speed error in accel was gone, and to its deceleration. Now the planner goes on, and
+/// both are made up for in the request, or it would brake less than it did. In the 396
+/// presses of 12-22 to 12-24 the two plans came together about as fast as this fades, and
+/// the target took over half of what the regen in a gap was harder than the plan.
+#[derive(Debug)]
+struct AfterPaddle {
+    /// Cycles since the paddle, or since its gap, and whether SCC stayed on for it.
+    since: i32,
+    kept: bool,
+    /// What the car did at the end of it (m/s2), and by how much that was more than asked.
+    start: f64,
+    extra: f64,
+}
+
+impl AfterPaddle {
+    const NONE: Self = Self {
+        since: i32::MAX,
+        kept: false,
+        start: 0.,
+        extra: 0.,
+    };
+}
 
 #[derive(Debug)]
 pub struct HyundaiJerk {
@@ -17,6 +46,7 @@ pub struct HyundaiJerk {
     pub carrot_accel: f64,
     history: VecDeque<f64>,
     error_values: [f64; 40],
+    after_paddle: AfterPaddle,
 }
 
 impl Default for HyundaiJerk {
@@ -31,6 +61,7 @@ impl Default for HyundaiJerk {
             carrot_accel: 0.,
             history: VecDeque::with_capacity(50),
             error_values: [0.; 40],
+            after_paddle: AfterPaddle::NONE,
         }
     }
 }
@@ -45,6 +76,7 @@ pub struct JerkInput {
     pub gas: bool,
 }
 
+#[derive(Default)]
 pub struct CruiseInput {
     pub decel: f64,
     pub atc_decel: f64,
@@ -65,6 +97,10 @@ pub struct CruiseInput {
     /// in, faster than in Carrot cruise and never from the push of a foot just
     /// lifted. A planner that wants more braking gets it at once.
     pub engine_brake: bool,
+    /// openpilot drives, with no foot on a pedal.
+    pub active: bool,
+    /// A paddle is down or in its gap, and whether SCC stays on for it (`VirtualShift::brakes`).
+    pub paddle: Option<bool>,
 }
 
 impl HyundaiJerk {
@@ -126,7 +162,43 @@ impl HyundaiJerk {
         Ok(())
     }
 
+    /// accel, or in the engine mode more braking than that for a while after a paddle.
+    fn after_paddle(&mut self, i: &CruiseInput) -> f64 {
+        if !i.engine_brake || !i.active {
+            // Also the braking of a foot on either pedal is not to go on.
+            self.after_paddle = AfterPaddle::NONE;
+            return i.accel;
+        }
+        let after = &mut self.after_paddle;
+        after.since = i.paddle.map_or(after.since.saturating_add(1), |_| 0);
+        after.kept = i.paddle.unwrap_or(after.kept);
+        let fresh = PADDLE_FADE.powi(after.since);
+        let hidden = PADDLE_FADE.powi((after.since - ERROR_BACK).max(0));
+        // panda drops the whole message under -4 m/s2, and the target may go there.
+        let request = i.accel - hidden * (i.accel - i.target_accel.max(-4.)).max(0.);
+        // SCC stayed on: the gap would have ended this long after the paddle.
+        let late = if after.kept { i32::from(TAP_GAP) } else { 1 };
+        let ends = after.since < late;
+        if ends {
+            // Not under -2, as the planner did.
+            after.start = i.measured_accel.clamp(-2., 0.);
+            let taken = if after.kept { 1. } else { 0.5 };
+            after.extra = (after.start - request).min(0.) * taken;
+        }
+        let share = match (after.kept, ends) {
+            // The car follows this very request: it would run away.
+            (true, true) => 0.,
+            (true, false) => fresh,
+            (false, _) => fresh.powi(4),
+        };
+        let request = (request + after.extra * share).max(request.min(after.start));
+        // Eased in like the braking of the engine.
+        i.accel.min(request.max(self.carrot_accel.min(0.) - 0.03))
+    }
+
     pub fn check_cruise(&mut self, i: CruiseInput) {
+        let accel = self.after_paddle(&i);
+        let i = CruiseInput { accel, ..i };
         let decel = if i.atc_decel >= 0. && i.atc_distance > 0. && i.atc_distance < 500. {
             i.decel.max(i.atc_decel)
         } else {
@@ -213,6 +285,8 @@ mod tests {
                 accel: 0.3,
                 measured_accel: 0.1,
                 engine_brake: false,
+                active: true,
+                paddle: None,
             });
             assert_eq!(jerk.carrot_cruise, expected);
         }
@@ -240,6 +314,8 @@ mod tests {
                 accel,
                 measured_accel: 0.,
                 engine_brake,
+                active: true,
+                paddle: None,
             });
             assert_eq!(jerk.carrot_cruise, 2);
             jerk.carrot_accel
@@ -264,6 +340,106 @@ mod tests {
         // Less than the engine but more than it has reached yet.
         let light = sent(true, 0., &[-0.3; 10]);
         assert!(near(&light[..2], &[-0.3, -0.33]) && near(&light[8..], &[-0.5; 2]));
+    }
+
+    /// One cycle of the engine mode, the engine braking with 0.3 m/s2. `car`: what it does.
+    fn ask(jerk: &mut HyundaiJerk, plan: [f64; 2], car: f64, paddle: Option<bool>) -> f64 {
+        let [accel, target_accel] = plan;
+        jerk.check_cruise(CruiseInput {
+            decel: 30.,
+            atc_decel: -1.,
+            carrot_cruise: 1,
+            speed: 15.,
+            target_accel,
+            accel,
+            measured_accel: car,
+            engine_brake: true,
+            active: true,
+            paddle,
+            ..CruiseInput::default()
+        });
+        jerk.carrot_accel
+    }
+    fn asks(
+        jerk: &mut HyundaiJerk,
+        plan: [f64; 2],
+        car: f64,
+        paddle: Option<bool>,
+        cycles: u32,
+    ) -> Vec<f64> {
+        (0..cycles).map(|_| ask(jerk, plan, car, paddle)).collect()
+    }
+
+    /// Route 6f seg 14, 17.6 s: the plan wanted -1.7 m/s2 a second after a paddle, and its
+    /// speed was 0.9 m/s ahead of the car. Set to the car by the gap of the paddle it was not.
+    #[test]
+    fn after_a_paddle_the_speed_error_of_the_plan_hides_no_braking() {
+        let plan = [-0.8, -1.7];
+        for kept in [true, false] {
+            let mut jerk = HyundaiJerk::default();
+            assert!((asks(&mut jerk, plan, -0.8, None, 200)[199] + 0.8).abs() < 1e-9);
+            let mut down = vec![-0.8];
+            down.extend(asks(&mut jerk, plan, -0.8, Some(kept), 40));
+            // Eased in, then the target.
+            assert!(down
+                .windows(2)
+                .all(|two| (-0.0301..1e-9).contains(&(two[1] - two[0]))));
+            assert!((down[40] + 1.7).abs() < 1e-9, "{down:?}");
+            let on = asks(&mut jerk, plan, -0.8, None, 2000);
+            assert!((on[80] + 1.7).abs() < 1e-9 && on[250] < -1.2, "{}", on[250]);
+            assert!(on.windows(2).all(|two| two[1] >= two[0]));
+            assert!((on[1999] + 0.8).abs() < 0.01, "{}", on[1999]);
+        }
+    }
+
+    #[test]
+    fn after_a_paddle_the_braking_goes_on_from_that_of_the_car() {
+        // Its regen in the gap, and the plan wants nothing: as before gone in about a second.
+        let mut jerk = HyundaiJerk::default();
+        asks(&mut jerk, [0.; 2], 0., None, 200);
+        assert!((asks(&mut jerk, [0.; 2], -1.4, Some(false), 25)[24] + 0.7).abs() < 1e-9);
+        let on = asks(&mut jerk, [0.; 2], -1.4, None, 200);
+        assert!((on[0] + 0.7).abs() < 0.02 && on[40] < -0.4 && on[80] > -0.301);
+        // It never adds up with braking that the plan begins only then.
+        let mut jerk = HyundaiJerk::default();
+        asks(&mut jerk, [0.5, 0.], -1.4, Some(false), 25);
+        assert!(asks(&mut jerk, [-1.5; 2], -1.4, None, 200)
+            .iter()
+            .all(|accel| *accel >= -1.5 - 1e-9));
+        // With SCC on the car does what it is asked: a paddle held down must not run away.
+        let mut jerk = HyundaiJerk::default();
+        let mut car = -1.;
+        for _ in 0..300 {
+            car = ask(&mut jerk, [-1.; 2], car, Some(true)) - 0.1;
+        }
+        assert!((jerk.carrot_accel + 1.).abs() < 1e-9);
+        // Harder than asked at the end of it: that is let go of more slowly.
+        let on = asks(&mut jerk, [-1.; 2], -2.6, None, 400);
+        assert!(on[40] < -1.8 && on[150] < -1.5 && on[399] > -1.3);
+    }
+
+    #[test]
+    fn a_paddle_never_asks_for_more_than_panda_lets_through() {
+        for kept in [true, false] {
+            for plan in [[2.5, -4.32], [-4., -4.32], [-4., 2.5], [f64::NAN, -4.32]] {
+                let mut jerk = HyundaiJerk::default();
+                asks(&mut jerk, [2.5, -4.32], -9., Some(kept), 200);
+                let on = asks(&mut jerk, plan, -9., None, 200);
+                assert!(on.iter().all(|accel| (-4.0..=0.).contains(accel)));
+            }
+        }
+        // A foot on either pedal ends it: route 6f seg 15, 25.2 s, the driver braked with 2 m/s2.
+        let mut jerk = HyundaiJerk::default();
+        asks(&mut jerk, [0., -2.], -2., Some(true), 200);
+        jerk.check_cruise(CruiseInput {
+            carrot_cruise: 1,
+            speed: 15.,
+            measured_accel: -2.,
+            engine_brake: true,
+            paddle: Some(true),
+            ..CruiseInput::default()
+        });
+        assert!((asks(&mut jerk, [0., -2.], 0., None, 50)[49] + 0.3).abs() < 1e-9);
     }
 
     /// The two lines this formula had before the engine mode.

@@ -147,6 +147,12 @@ impl Controller {
                 None => super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
             },
             engine_brake: engine_brake.is_some(),
+            active: cc.get_long_active(),
+            paddle: if state.paddle_gap() {
+                Some(false)
+            } else {
+                (state.paddle > 0).then_some(true)
+            },
             atc_distance: f64::from(hud.get_atc_distance()),
             carrot_cruise: if engine_brake.is_some() {
                 1

@@ -1077,6 +1077,31 @@ fn a_gap_ends_once_braking_is_wanted() {
     assert!(car.pause.contains(&true));
 }
 
+/// The gap of a paddle set the plan to the speed of the car. Without it the plan stays ahead
+/// of a car that the engine slows, and accel says less than the target. No car ahead here.
+#[test]
+fn a_paddle_that_keeps_the_brakes_brakes_no_less_than_the_gap_did_behind_it() {
+    let mut car = Rig::driving();
+    car.wanting(-0.8, -1.7, false);
+    car.run(2000); // since the paddles that switched the mode on
+    assert!(sent(car.last().accel, -0.8), "{:?}", car.last());
+    car.paddles = DOWN;
+    car.run(10);
+    car.paddles = [false; 2];
+    car.run(30);
+    assert!(car.last().accel < -1.55, "{:?}", car.last());
+    car.run(100);
+    assert!(car.last().accel < -1.3, "{:?}", car.last());
+    assert_eq!(car.modes(), [1]);
+    // Behind a gap as well.
+    let mut car = Rig::driving();
+    car.wanting(0.6, -0.4, false);
+    car.press(UP);
+    assert_eq!(car.modes(), [1, 0, 1]);
+    let back = car.scc.iter().rposition(|scc| scc.mode == 0).unwrap() + 1;
+    assert!(sent(car.scc[back].accel, -0.4), "{:?}", car.scc[back]);
+}
+
 #[test]
 fn a_press_that_kept_the_brakes_opens_no_gap_later() {
     let mut car = Rig::driving();

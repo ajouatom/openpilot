@@ -74,7 +74,7 @@ const LIFTED: f64 = 0.007;
 /// The gap of D's upshift, and what follows a tapped paddle. After 0.4 s, as it was
 /// until 12-23, the force took more than a second to come back.
 const GAP: u8 = 20;
-const TAP_GAP: u8 = 10;
+pub(super) const TAP_GAP: u8 = 10;
 /// The wheel shakes this long for a shift, as briefly as the car itself ever does it for
 /// a lane departure (0.15 to 3.7 s). At the redline it does so on and off.
 const SHAKE: u8 = 15;
