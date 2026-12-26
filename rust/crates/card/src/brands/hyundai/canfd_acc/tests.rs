@@ -338,3 +338,40 @@ fn a_pedal_request_needs_the_foot_on_the_gas_and_off_the_brake() {
         }
     }
 }
+
+/// Feel 1 and 2 of the virtual gears: a shift down while openpilot brakes.
+#[test]
+fn a_drag_never_asks_for_less_braking_than_there_would_be_without_it() {
+    for accel in [0.3, -0.5, -1.7, -2.5, -3., -3.4, -4.] {
+        // The jerk limit is still on its way, or in the engine mode there is none.
+        for (value_last, carrot_cruise) in [(0., 0), (-2., 0), (-4., 0), (accel, 2)] {
+            let frames = [None, Some(1.2), Some(0.)].map(|drag| {
+                let mut writer = writer();
+                let original = stock(&writer);
+                let state = moving(&original, 60., accel);
+                let input = AccInput {
+                    accel,
+                    value_last,
+                    carrot_cruise,
+                    carrot_accel: accel,
+                    stopping: false,
+                    drag,
+                    ..input(-3.)
+                };
+                let mut stopping = CanfdStopping::default();
+                let frame = send(&mut writer, &state, Some(&mut stopping), &input);
+                ["aReqRaw", "aReqValue"].map(|name| signal(&writer, &frame, name))
+            });
+            let [without, with, back] = frames;
+            for (without, with) in without.into_iter().zip(with) {
+                let least = (without - 1.2).max(-3.).min(without);
+                assert!(
+                    (with - least).abs() < 0.011,
+                    "{accel} {value_last}: {frames:?}"
+                );
+                assert!(with <= without && with > -4.001);
+            }
+            assert_eq!(without, back);
+        }
+    }
+}

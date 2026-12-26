@@ -306,12 +306,14 @@ pub fn camera_acc(
             && !state.can_timeout
     }) {
         if get(&data, "ACCMode")? == 1. && get(&data, "StopReq")? == 0. {
-            let accel = value.min((value - drag.max(0.)).max(DRAG_LEAST));
+            // A request that is below `DRAG_LEAST` already stays as it is.
+            let more = |accel: f64| accel.min((accel - drag.max(0.)).max(DRAG_LEAST));
+            let raw = more(get(&data, "aReqRaw")?);
             set(
                 &mut data,
                 &[
-                    ("aReqRaw", accel),
-                    ("aReqValue", accel),
+                    ("aReqRaw", raw),
+                    ("aReqValue", more(value)),
                     ("JerkUpperLimit", JERK_OPEN),
                     ("JerkLowerLimit", JERK_OPEN),
                 ],
