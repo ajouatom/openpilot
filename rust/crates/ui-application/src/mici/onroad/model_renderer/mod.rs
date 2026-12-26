@@ -1,85 +1,84 @@
-mod drawing;
-mod geometry;
-mod gradient;
-mod leads;
+mod blindspot;
+mod lanes;
+mod lead;
+mod line;
+mod mesh;
+mod motion;
+mod path;
 mod radar;
 use crate::{
     context::Context,
-    onroad::model_renderer::{common::Common, input::Input, points::ScreenPoint},
+    onroad::model_renderer::{common::Common, input::Input},
+    state::Status,
     Error,
 };
+pub(crate) use blindspot::{draw_edge, sources, Side};
+use line::{within, Line, View};
+pub(crate) use mesh::Painter;
+use motion::{Linger, Phase, Reach, Shown};
+use openpilot_cereal::log_capnp::LaneChangeState;
 use openpilot_ui_framework::{
+    assets::Texture,
+    canvas::Canvas,
     draw::Draw,
-    polygon::Gradient,
+    geometry::{Point, Rect},
     widget::{Frame, RenderResult, Widget, WidgetState},
 };
-use serde::Serialize;
 
-#[derive(Serialize)]
-pub struct LeadRectangle {
-    pub corners: [ScreenPoint; 4],
-    pub color: u32,
+/// What the drawings on the road share for one frame.
+pub(super) struct Scene<'a> {
+    view: View<'a>,
+    time: f64,
+    drive: Status,
+    /// Orange comes into the path while openpilot drives.
+    driving: Shown,
+    /// Lanes are being changed: what leans on the lane lines steps back.
+    leaving: f32,
+    lane_mode: bool,
+    braking: bool,
+    /// Camera height over the road, m.
+    lift: f32,
+    path: Line,
+    lanes: [Line; 4],
+    probabilities: [f32; 4],
+    kinds: [i16; 2],
+    edges: [Line; 2],
+    deviations: [f32; 2],
+    surface: Option<path::Surface>,
 }
-#[derive(Serialize)]
-pub struct RadarItem {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub text: String,
-    pub color: u32,
-    pub star: bool,
-}
-#[derive(Serialize)]
-pub struct Filters {
-    pub throttle: f64,
-    pub acceleration: f32,
-    pub acceleration_slow: f32,
-    pub torque: f64,
-}
-impl Default for Filters {
-    fn default() -> Self {
-        Self {
-            throttle: 1.,
-            acceleration: 0.,
-            acceleration_slow: 0.,
-            torque: 0.,
-        }
-    }
+
+/// What the drawings remember from frame to frame.
+#[derive(Default)]
+struct Parts {
+    driving: Phase,
+    leaving: Linger,
+    reach: Reach,
+    lanes: lanes::Lanes,
+    blindspot: blindspot::Blindspot,
+    lead: lead::LeadBox,
 }
 pub struct ModelRenderer {
     overlay: openpilot_ui_framework::overlay::PaintLayer<Option<crate::overlay_state::Key>>,
     overlay_state: Option<crate::overlay_state::Shared>,
-    clock: crate::display_clock::DisplayClock,
     widget: WidgetState,
     context: Context,
     pub common: Common,
-    pub filters: Filters,
-    radar_frame: i64,
-    pub marking_codes: [i16; 4],
-    pub marking_segments: [Vec<Vec<openpilot_ui_framework::geometry::Point>>; 4],
-    pub lead: Option<LeadRectangle>,
-    pub lead_filter: Option<ScreenPoint>,
-    pub radar_items: Vec<RadarItem>,
-    pub gradient: Gradient,
+    digits: Texture,
+    parts: Parts,
+    /// Where an alert covers the screen; numbers keep clear of it.
+    pub card: Option<Rect>,
 }
 impl ModelRenderer {
-    pub fn new(context: Context) -> Result<Self, Error> {
+    pub fn new(context: Context, canvas: &mut Canvas) -> Result<Self, Error> {
         Ok(Self {
             overlay: openpilot_ui_framework::overlay::PaintLayer::new(0),
             overlay_state: None,
-            clock: Default::default(),
             widget: WidgetState::default(),
             common: Common::new(&context)?,
             context,
-            filters: Filters::default(),
-            radar_frame: -1,
-            marking_codes: [-1; 4],
-            marking_segments: std::array::from_fn(|_| Vec::new()),
-            lead: None,
-            lead_filter: None,
-            radar_items: Vec::new(),
-            gradient: Gradient::new((0., 1.), (0., 0.), Vec::new(), Vec::new()),
+            digits: canvas.texture("icons_mici/onroad/road_digits.png", Default::default())?,
+            parts: Parts::default(),
+            card: None,
         })
     }
     pub fn set_overlay_state(&mut self, state: crate::overlay_state::Shared) {
@@ -87,67 +86,192 @@ impl ModelRenderer {
     }
     pub fn set_transform(&mut self, transform: [[f64; 3]; 3]) {
         self.common.projection.set_transform(transform);
-        self.common.transform_dirty = true;
     }
     fn render_model(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
-        self.clock.tick((self.context.now_monotonic)());
         let context = self.context.clone();
         let messages = context.messages.borrow();
         let input = Input::new(&messages.state)?;
-        let alpha = 1. - self.clock.retention(1. - 0.05 / (0.1 + 0.05));
-        self.filters.torque = (1. - alpha) * self.filters.torque
-            + alpha * (-f64::from(input.output.get_actuators_output()?.get_torque()));
-        if !input.current(context.ui.borrow().started_frame)? {
+        let started_frame = context.ui.borrow().started_frame;
+        if !input.current(started_frame)? {
             return Ok(());
         }
-        self.common.header(&input, self.widget.rect)?;
-        let radar = input.valid("radarState")?;
-        let leads = self.common.longitudinal && radar;
-        let radar_frame = input.messages.topic("radarState")?.receive_frame;
-        if input.messages.topic("modelV2")?.receive_frame != self.common.model_frame
-            || radar_frame != self.radar_frame
-            || self.common.transform_dirty
-        {
-            self.radar_frame = radar_frame;
-            if input.messages.topic("modelV2")?.receive_frame != self.common.model_frame {
-                self.common.model_frame = input.messages.topic("modelV2")?.receive_frame;
-                self.common.raw(input.model)?;
-            }
-            if self.common.path.raw.is_empty() {
-                return Ok(());
-            }
-            self.update_model(&input)?;
-            if leads {
-                self.update_lead(&input)?;
-            }
-            if context.ui.borrow().slow.show_radar_info > 0 && radar {
-                self.update_radar(&input, draw)?;
+        let time = (context.now_monotonic)();
+        let rect = self.widget.rect;
+        self.common.header(&input, rect)?;
+        let model_frame = input.messages.topic("modelV2")?.receive_frame;
+        if model_frame != self.common.model_frame {
+            self.common.model_frame = model_frame;
+            self.common.raw(input.model)?;
+        }
+        if self.common.path.raw.is_empty() {
+            return Ok(());
+        }
+        let lead = lead_of(&input, self.common.longitudinal)?;
+        let drive = context.ui.borrow().status;
+        let scene = scene(
+            &self.common,
+            &mut self.parts,
+            &input,
+            (rect, time, drive),
+            lead,
+        )?;
+        let mut p = Painter {
+            draw,
+            origin: Point {
+                x: rect.x,
+                y: rect.y,
+            },
+            alpha: 1.,
+        };
+        self.parts.lanes.draw_edges(&mut p, &scene);
+        self.parts.lanes.draw(&mut p, &scene);
+        path::draw(&mut p, &scene);
+        self.parts
+            .blindspot
+            .draw(&mut p, &scene, blindspots(&input, time)?);
+        if crate::onroad::stop_object::visible(input.messages, time, started_frame)? {
+            crate::onroad::stop_object::draw(p.draw, &self.common, rect)?;
+        }
+        let digits = self.digits.id;
+        let mut taken: Vec<_> = self
+            .parts
+            .lead
+            .draw(&mut p, digits, &scene, lead, None)?
+            .into_iter()
+            .chain(self.card.map(|card| Rect {
+                x: card.x - rect.x,
+                y: card.y - rect.y,
+                ..card
+            }))
+            .collect();
+        let ui = context.ui.borrow();
+        if ui.slow.show_radar_info > 0 && input.valid("radarState")? {
+            let scale = if ui.realtime.value.is_metric {
+                3.6
             } else {
-                self.radar_items.clear();
-            }
-            self.common.transform_dirty = false;
-        }
-        self.draw_lanes(draw)?;
-        if context.ui.borrow().status != crate::state::Status::Disengaged {
-            self.draw_path(&input, draw)?;
-        }
-        self.draw_blindspots(&input, draw)?;
-        if leads {
-            self.draw_lead(draw)?;
-        }
-        if context.ui.borrow().slow.show_radar_info > 0 {
-            self.draw_radar(draw)?;
-        }
-        let started_frame = context.ui.borrow().started_frame;
-        if crate::onroad::stop_object::visible(
-            input.messages,
-            (context.now_monotonic)(),
-            started_frame,
-        )? {
-            crate::onroad::stop_object::draw(draw, &self.common, self.widget.rect)?;
+                2.2369363
+            };
+            let mut around = targets(&input, lead)?;
+            let speeds = [input.car.get_v_ego(), scale];
+            radar::draw(&mut p, digits, &scene, &mut around, speeds, &mut taken)?;
         }
         Ok(())
     }
+}
+
+/// The road of this frame.
+fn scene<'a>(
+    common: &'a Common,
+    parts: &mut Parts,
+    input: &Input<'_>,
+    (rect, time, drive): (Rect, f64, Status),
+    lead: Option<lead::Lead>,
+) -> Result<Scene<'a>, Error> {
+    let car = input.car;
+    let fresh = input.valid("carState")? && input.alive("carState")?;
+    let changing = u16::from(
+        input
+            .model
+            .get_meta()?
+            .get_lane_change_state()
+            .unwrap_or(LaneChangeState::Off),
+    ) != 0;
+    let leaving = changing || car.get_left_blinker() != car.get_right_blinker();
+    let line = |raw| within(raw, 0., f32::INFINITY);
+    let mut scene = Scene {
+        view: View {
+            projection: &common.projection,
+            rect,
+        },
+        time,
+        drive,
+        driving: parts.driving.follow(time, drive != Status::Disengaged),
+        leaving: parts.leaving.follow(time, leaving, 1., 0.35),
+        lane_mode: drive != Status::Disengaged && input.controls.get_active_lane_line(),
+        braking: car.get_brake_lights(),
+        lift: common.path_height as f32,
+        path: line(&common.path.raw),
+        lanes: std::array::from_fn(|i| line(&common.lanes[i].raw)),
+        probabilities: std::array::from_fn(|i| common.probability(i).unwrap_or(0.)),
+        kinds: if fresh {
+            [car.get_left_lane_line(), car.get_right_lane_line()]
+        } else {
+            [-1; 2]
+        },
+        edges: std::array::from_fn(|i| line(&common.roads[i].raw)),
+        deviations: std::array::from_fn(|i| common.deviation(i).unwrap_or(f32::INFINITY)),
+        surface: None,
+    };
+    let reach = parts.reach.follow(time, lead.map(|lead| lead.distance));
+    scene.surface = path::Surface::new(&scene, reach);
+    Ok(scene)
+}
+
+/// The car ahead that the cruise control follows.
+fn lead_of(input: &Input<'_>, longitudinal: bool) -> Result<Option<lead::Lead>, Error> {
+    if !longitudinal || !input.valid("radarState")? {
+        return Ok(None);
+    }
+    let lead = input.radar.get_lead_one()?;
+    Ok(
+        (lead.get_status() && lead.get_d_rel().is_finite()).then(|| lead::Lead {
+            distance: lead.get_d_rel(),
+            lateral: lead.get_y_rel(),
+            closing: lead.get_v_rel(),
+            source: match lead.get_radar_track_id() {
+                _ if !lead.get_radar() => lead::Source::Vision,
+                0 | 1 => lead::Source::Scc,
+                _ => lead::Source::Track,
+            },
+        }),
+    )
+}
+
+fn targets(input: &Input<'_>, lead: Option<lead::Lead>) -> Result<Vec<radar::Target>, Error> {
+    let mut out = Vec::new();
+    for cars in [
+        input.radar.get_leads_left()?,
+        input.radar.get_leads_right()?,
+        input.radar.get_leads_center()?,
+    ] {
+        out.extend(
+            cars.iter()
+                .map(|car| radar::Target {
+                    distance: car.get_d_rel(),
+                    lateral: car.get_y_rel(),
+                    speed: car.get_v_lead_k(),
+                    sideways: car.get_v_lat(),
+                })
+                .filter(|car| car.distance > 2.5 && car.distance <= 110.)
+                // The frame already holds this one.
+                .filter(|car| {
+                    !lead.is_some_and(|lead| {
+                        (lead.distance - car.distance).abs() < 4.5
+                            && (lead.lateral - car.lateral).abs() < 1.5
+                    })
+                }),
+        );
+    }
+    Ok(out)
+}
+
+fn blindspots(input: &Input<'_>, time: f64) -> Result<[blindspot::Sources; 2], Error> {
+    use crate::vision_status::blindspot as status;
+    use num_traits::ToPrimitive;
+    for name in ["carState", "modelV2"] {
+        if !input.valid(name)? || !input.alive(name)? {
+            return Ok([(false, false); 2]);
+        }
+    }
+    let now = (time * 1e9)
+        .to_i128()
+        .ok_or(Error::Contract("blindspot clock overflow"))?;
+    let packet = status::packet(input.messages, now);
+    let [left, right] = status::sides(input.car, packet.as_ref());
+    Ok([
+        sources(input.car.get_left_blindspot(), left),
+        sources(input.car.get_right_blindspot(), right),
+    ])
 }
 impl Widget for ModelRenderer {
     fn state(&self) -> &WidgetState {

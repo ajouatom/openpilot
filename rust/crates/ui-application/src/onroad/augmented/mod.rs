@@ -143,6 +143,7 @@ impl Road {
             (
                 Model::Compact(Box::new(compact::model_renderer::ModelRenderer::new(
                     context.clone(),
+                    canvas,
                 )?)),
                 Hud::Compact(Box::new(compact::hud::Hud::new(
                     context.clone(),
@@ -445,7 +446,35 @@ impl Widget for Road {
             },
             !frame.events.is_empty(),
         )?;
+        // C4: the shade is part of the picture and lies under the road drawings.
+        if !big && !self.suppress_camera {
+            measure(5, &mut || {
+                if let Some(texture) = self.fade {
+                    paint::image(
+                        draw,
+                        paint::Image {
+                            texture,
+                            rect: Rect {
+                                x: view.x,
+                                y: view.y,
+                                width: view.width,
+                                height: view.height,
+                            },
+                            origin: Point::default(),
+                            rotation: 0.0,
+                            tint: color(255, 255, 255, 255),
+                        },
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
         if !self.suppress_camera && (big || matches!(mode, 0 | 2)) {
+            if let (Model::Compact(model), Alerts::Compact(alerts)) =
+                (&mut self.model, &self.alerts)
+            {
+                model.card = alerts.area(content);
+            }
             measure(1, &mut || {
                 Self::render_child(self.model.widget(), view, frame, draw)
             })?;
@@ -471,28 +500,6 @@ impl Widget for Road {
                 Ok(())
             })?;
         } else {
-            if !self.suppress_camera {
-                measure(5, &mut || {
-                    if let Some(texture) = self.fade {
-                        paint::image(
-                            draw,
-                            paint::Image {
-                                texture,
-                                rect: Rect {
-                                    x: view.x,
-                                    y: view.y,
-                                    width: view.width,
-                                    height: view.height,
-                                },
-                                origin: Point::default(),
-                                rotation: 0.0,
-                                tint: color(255, 255, 255, 255),
-                            },
-                        )?;
-                    }
-                    Ok(())
-                })?;
-            }
             // Reset the clip before painting fixed instruments and full-width alerts.
             draw.scissor(None)?;
             draw.scissor(Some(clip(content)))?;
@@ -520,7 +527,10 @@ impl Widget for Road {
             measure(3, &mut || {
                 Self::render_child(self.hud.widget(), content, frame, draw)?;
                 if let Some(vision) = &mut self.vision {
+                    // Its light stays inside the camera picture.
+                    draw.scissor(Some(clip(view)))?;
                     Self::render_child(vision, view, frame, draw)?;
+                    draw.scissor(Some(clip(content)))?;
                 }
                 Ok(())
             })?;

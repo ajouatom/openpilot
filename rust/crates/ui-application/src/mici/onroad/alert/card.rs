@@ -196,6 +196,17 @@ impl Alerts {
         )
     }
 
+    /// The place of the card on the screen while one shows.
+    pub fn area(&self, rect: Rect) -> Option<Rect> {
+        self.shown.as_ref()?;
+        let area = self.laid.as_ref()?.1.area;
+        Some(Rect {
+            x: rect.x + area.x,
+            y: rect.y + area.y,
+            ..area
+        })
+    }
+
     fn alpha(&self, share: f64) -> u8 {
         (255. * share * self.level).round().to_u8().unwrap_or(255)
     }
