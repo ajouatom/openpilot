@@ -7,7 +7,10 @@ use crate::{
     paint::color,
     params::Read,
 };
-use openpilot_ui_framework::geometry::{Point, Rect};
+use openpilot_ui_framework::{
+    geometry::{Point, Rect},
+    text::Font,
+};
 
 const INK: u32 = color(9, 18, 25, 255);
 const WHITE: u32 = color(248, 251, 255, 255);
@@ -451,14 +454,30 @@ impl Hud {
     }
 }
 
-fn junction_rect(rect: Rect, beside_lane: bool) -> Rect {
-    let left = SPEED + if beside_lane { LANE_GUIDANCE } else { 5. };
+/// Beside a lane notice it takes the right part of the picture. Alone it is
+/// small, right of the speed limit sign, and as wide as its words.
+fn junction_rect(rect: Rect, beside_lane: bool, words: f32) -> Rect {
+    let (left, top, width, height) = if beside_lane {
+        let left = SPEED + LANE_GUIDANCE;
+        (left, 8., rect.width - left, 40.)
+    } else {
+        (SPEED + 46., 7., words, 30.)
+    };
     Rect {
         x: rect.x + left,
-        y: rect.y + HEADER + 8.,
-        width: if beside_lane { rect.width - left } else { 208. },
-        height: 40.,
+        y: rect.y + HEADER + top,
+        width,
+        height,
     }
+}
+
+/// Size of the words of the small badge.
+const SMALL: f32 = 17.;
+/// Left end of name and distance in the small badge, and its width.
+fn small_places([name, distance]: [f32; 2], glyph: bool) -> [f32; 5] {
+    let left = if glyph { 33. } else { 12. };
+    let next = left + name + 9.;
+    [left, name, next, distance, next + distance + 11.]
 }
 
 fn junction_badge(
@@ -470,30 +489,30 @@ fn junction_badge(
     ko: bool,
     beside_lane: bool,
 ) -> Result<(), Error> {
-    let badge = junction_rect(rect, beside_lane);
-    let (x, y) = (badge.x, badge.y);
-    draw.rounded(badge, 0.3, color(11, 21, 32, 255))?;
     let name = match (kind, ko) {
         (1, true) => "분기",
         (2, true) => "합류",
         (1, false) => "FORK",
         _ => "MERGE",
     };
-    let dir = match (side, ko) {
-        (1, true) => "좌측 ",
-        (2, true) => "우측 ",
-        (1, false) => "L ",
-        (2, false) => "R ",
-        _ => "",
+    let now = if ko && distance == "NOW" {
+        "지금"
+    } else {
+        distance
     };
-
     let glyph = matches!(side, 1 | 2);
+    let widths = [name, now].map(|text| draw.measure(Font::Display, text, SMALL, -0.4).x.ceil());
+    let small = small_places(widths, glyph);
+    let badge = junction_rect(rect, beside_lane, small[4]);
+    let (x, y) = (badge.x, badge.y);
+    draw.rounded(badge, 0.3, color(11, 21, 32, 255))?;
     if glyph {
+        let k = badge.height / 40.;
         let sign = if side == 1 { -1_f32 } else { 1. };
         // Mirror the full glyph, keeping its forward arrow upright.
         let at = |dx: f32, dy: f32| Point {
-            x: x + if side == 1 { 29. } else { 13. } + sign * dx,
-            y: y + dy,
+            x: x + (if side == 1 { 29. } else { 13. } + sign * dx) * k,
+            y: y + dy * k,
         };
         draw.line(at(0., 31.), at(0., 8.), 2.5, SOFT)?;
         draw.line(at(-6., 14.), at(0., 8.), 2., SOFT)?;
@@ -507,17 +526,36 @@ fn junction_badge(
             draw.line(at(13., 25.), at(0., 16.), 2.6, LAVENDER)?;
         }
     }
-    let pad = if glyph { 32. } else { 7. };
-    let (dist_x, number_w, unit_w) = if beside_lane {
-        (89., 35., 14.)
-    } else {
-        (136., 45., 18.)
+    if !beside_lane {
+        let [left, name_w, next, distance_w, _] = small;
+        for (text, at, width, ink) in [
+            (name, left, name_w, WHITE),
+            (now, next, distance_w, LAVENDER),
+        ] {
+            fit_text(
+                draw,
+                text,
+                [x + at, y + 15., width],
+                SMALL,
+                -0.4,
+                ink,
+                false,
+            )?;
+        }
+        return Ok(());
+    }
+    let dir = match (side, ko) {
+        (1, true) => "좌측 ",
+        (2, true) => "우측 ",
+        (1, false) => "L ",
+        (2, false) => "R ",
+        _ => "",
     };
-    let name_width = dist_x - pad - if beside_lane { 4. } else { 11. };
+    let pad = if glyph { 32. } else { 7. };
     fit_text(
         draw,
         &format!("{dir}{name}"),
-        [x + pad, y + 19., name_width],
+        [x + pad, y + 19., 85. - pad],
         24.,
         -0.9,
         WHITE,
@@ -527,7 +565,7 @@ fn junction_badge(
         fit_text(
             draw,
             value,
-            [x + dist_x, y + 19., number_w],
+            [x + 89., y + 19., 35.],
             26.,
             -0.65,
             LAVENDER,
@@ -536,22 +574,17 @@ fn junction_badge(
         fit_text(
             draw,
             "m",
-            [x + dist_x + number_w + 2., y + 23., unit_w],
+            [x + 126., y + 23., 14.],
             17.,
             0.,
             LAVENDER,
             false,
         )
     } else {
-        let now = if ko && distance == "NOW" {
-            "지금"
-        } else {
-            distance
-        };
         fit_text(
             draw,
             now,
-            [x + dist_x, y + 19., number_w + unit_w + 2.],
+            [x + 89., y + 19., 51.],
             24.,
             -0.65,
             LAVENDER,
@@ -573,15 +606,46 @@ mod tests {
                 width: 476.,
                 height: 240.,
             };
-            let solo = junction_rect(rect, false);
-            let lane = junction_rect(rect, true);
-            assert_eq!((solo.x - x, solo.y, solo.width), (119., 61., 208.));
-            assert!(solo.x + solo.width < x + 405.);
+            let solo = junction_rect(rect, false, 118.);
+            let lane = junction_rect(rect, true, 118.);
+            assert_eq!((solo.x - x, solo.y, solo.width), (160., 60., 118.));
             assert_eq!(lane.x, rect.x + SPEED + LANE_GUIDANCE);
             assert_eq!(lane.width, 144.);
             assert_eq!(lane.x + lane.width, rect.x + rect.width);
             assert_eq!(set_label(rect), [f64::from(x) + 57., 206.5]);
         }
+    }
+
+    #[test]
+    fn the_small_junction_badge_ends_before_the_eyes() {
+        let font = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../openpilot/selfdrive/assets/fonts/KaiGenGothicKR-Bold.ttf"
+        );
+        let font = std::fs::read(font).unwrap();
+        let face = openpilot_ui_framework::ttf_parser::Face::parse(&font, 0).unwrap();
+        let wide = |text: &str| {
+            let units = |c| {
+                f32::from(
+                    face.glyph_hor_advance(face.glyph_index(c).unwrap())
+                        .unwrap(),
+                )
+            };
+            text.chars().map(units).sum::<f32>() * SMALL / f32::from(face.units_per_em())
+        };
+        for name in ["분기", "합류", "FORK", "MERGE"] {
+            for distance in ["지금", "NOW", "300m", "2000m", "65535m"] {
+                for glyph in [false, true] {
+                    let [left, name_w, next, distance_w, all] =
+                        small_places([wide(name), wide(distance)], glyph);
+                    assert!(left + name_w < next && next + distance_w < all);
+                    let eyes = 399.;
+                    assert!(SPEED + 46. + all < eyes - 40., "{name} {distance} {all}");
+                }
+            }
+        }
+        let [.., all] = small_places([wide("분기"), wide("지금")], false);
+        assert!((85. ..100.).contains(&all), "{all}");
     }
 
     #[test]

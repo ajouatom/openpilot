@@ -6,6 +6,7 @@ mod mesh;
 mod motion;
 mod path;
 mod radar;
+mod signs;
 use crate::{
     context::Context,
     onroad::model_renderer::{common::Common, input::Input},
@@ -67,6 +68,10 @@ pub struct ModelRenderer {
     parts: Parts,
     /// Where an alert covers the screen; numbers keep clear of it.
     pub card: Option<Rect>,
+    /// Off on the engine screen, whose numbers fill the picture.
+    pub signs: bool,
+    /// Where the next turn is written on the screen.
+    pub turn: Option<Rect>,
 }
 impl ModelRenderer {
     pub fn new(context: Context, canvas: &mut Canvas) -> Result<Self, Error> {
@@ -79,6 +84,8 @@ impl ModelRenderer {
             digits: canvas.texture("icons_mici/onroad/road_digits.png", Default::default())?,
             parts: Parts::default(),
             card: None,
+            signs: true,
+            turn: None,
         })
     }
     pub fn set_overlay_state(&mut self, state: crate::overlay_state::Shared) {
@@ -88,6 +95,7 @@ impl ModelRenderer {
         self.common.projection.set_transform(transform);
     }
     fn render_model(&mut self, draw: &mut dyn Draw) -> Result<(), Error> {
+        self.turn = None;
         let context = self.context.clone();
         let messages = context.messages.borrow();
         let input = Input::new(&messages.state)?;
@@ -133,30 +141,80 @@ impl ModelRenderer {
             crate::onroad::stop_object::draw(p.draw, &self.common, rect)?;
         }
         let digits = self.digits.id;
+        let card = self.card.map(|card| Rect {
+            x: card.x - rect.x,
+            y: card.y - rect.y,
+            ..card
+        });
+        let ui = context.ui.borrow();
+        let metric = ui.realtime.value.is_metric;
+        let (limit, turn) = if self.signs {
+            let (limit, turn) = guidance(&input, started_frame, metric, rect)?;
+            (
+                limit.filter(|_| signs::free(&signs::SIGN, card)),
+                turn.filter(|turn| signs::free(&turn.area, card)),
+            )
+        } else {
+            (None, None)
+        };
+        let keep = turn.as_ref().map(|turn| turn.area);
         let mut taken: Vec<_> = self
             .parts
             .lead
-            .draw(&mut p, digits, &scene, lead, None)?
+            .draw(&mut p, digits, &scene, lead, keep)?
             .into_iter()
-            .chain(self.card.map(|card| Rect {
-                x: card.x - rect.x,
-                y: card.y - rect.y,
-                ..card
-            }))
+            .chain(card)
+            .chain(keep)
             .collect();
-        let ui = context.ui.borrow();
         if ui.slow.show_radar_info > 0 && input.valid("radarState")? {
-            let scale = if ui.realtime.value.is_metric {
-                3.6
-            } else {
-                2.2369363
-            };
+            let scale = if metric { 3.6 } else { 2.2369363 };
             let mut around = targets(&input, lead)?;
             let speeds = [input.car.get_v_ego(), scale];
             radar::draw(&mut p, digits, &scene, &mut around, speeds, &mut taken)?;
         }
+        if let Some(limit) = limit {
+            signs::draw_limit(&mut p, digits, limit)?;
+        }
+        if let Some(turn) = turn {
+            let ko = context.translations.update(|t| t.language() == "ko");
+            turn.draw(&mut p, digits, ko)?;
+            self.turn = Some(Rect {
+                x: rect.x + turn.area.x,
+                y: rect.y + turn.area.y,
+                ..turn.area
+            });
+        }
         Ok(())
     }
+}
+
+/// Speed limit and next turn of the navigation. Old news could send the driver
+/// the wrong way, so they go as soon as it stops.
+fn guidance(
+    input: &Input<'_>,
+    started_frame: i64,
+    metric: bool,
+    rect: Rect,
+) -> Result<(Option<i32>, Option<signs::Turn>), Error> {
+    let topic = input.messages.topic("carrotMan")?;
+    if !topic.alive || !topic.valid || topic.receive_frame < started_frame {
+        return Ok((None, None));
+    }
+    let man = crate::state::messages::carrot_man(input.messages)?;
+    let limit = signs::limit(
+        man.get_x_spd_limit(),
+        man.get_x_spd_type(),
+        man.get_n_road_limit_speed(),
+        metric,
+    );
+    let turn = signs::Turn::new(
+        man.get_x_turn_info(),
+        man.get_x_dist_to_turn(),
+        man.get_atc_type()?.to_str()?,
+        metric,
+        [rect.width, rect.height],
+    );
+    Ok((limit, turn))
 }
 
 /// The road of this frame.

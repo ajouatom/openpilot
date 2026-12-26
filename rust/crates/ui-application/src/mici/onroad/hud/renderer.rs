@@ -99,6 +99,7 @@ pub struct Hud {
     engaged: bool,
     top_icons: bool,
     lane_notice: bool,
+    turn_area: Option<Rect>,
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
@@ -143,6 +144,7 @@ impl Hud {
             engaged: false,
             top_icons: true,
             lane_notice: false,
+            turn_area: None,
             critical: false,
             debug_speed: false,
             debug_traffic: false,
@@ -203,6 +205,13 @@ impl Hud {
             animation_time: self.animation_time,
             turn: self.turn.snapshot(),
         }
+    }
+    pub(crate) fn engine_screen(&self) -> Result<bool, Error> {
+        Ok(self.engine_mode()?.is_some())
+    }
+    /// The next turn is written there; the lamp notice ends before it.
+    pub(crate) fn set_turn(&mut self, turn: Option<Rect>) {
+        self.turn_area = turn;
     }
     /// The running engine mode (VirtualShiftTest). None without a live carState,
     /// so that its screen never outlives the car.
@@ -459,7 +468,10 @@ impl Widget for Hud {
             frame.monotonic,
             |from, to, thick, ink| draw.line(from, to, thick, ink),
         )?;
-        self.indicator(draw, 397.)?;
+        let right = self
+            .turn_area
+            .map_or(397., |turn| f64::from(turn.x - self.state.rect.x) - 4.);
+        self.indicator(draw, right.min(397.))?;
         Ok(RenderResult::None)
     }
 }

@@ -470,14 +470,19 @@ impl Widget for Road {
             })?;
         }
         if !self.suppress_camera && (big || matches!(mode, 0 | 2)) {
-            if let (Model::Compact(model), Alerts::Compact(alerts)) =
-                (&mut self.model, &self.alerts)
+            if let (Model::Compact(model), Alerts::Compact(alerts), Hud::Compact(hud)) =
+                (&mut self.model, &self.alerts, &self.hud)
             {
                 model.card = alerts.area(content);
+                model.signs = !hud.engine_screen()?;
             }
             measure(1, &mut || {
                 Self::render_child(self.model.widget(), view, frame, draw)
             })?;
+        }
+        if let (Model::Compact(model), Hud::Compact(hud)) = (&self.model, &mut self.hud) {
+            let drawn = !self.suppress_camera && matches!(mode, 0 | 2);
+            hud.set_turn(model.turn.filter(|_| drawn));
         }
         if big {
             // Under the HUD, so speeds, signs and alerts stay on top of it.

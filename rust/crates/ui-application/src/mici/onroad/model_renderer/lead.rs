@@ -306,13 +306,11 @@ impl LeadBox {
         };
         let width = number_width(&text, SIZE);
         let y = at.bottom + SIZE;
-        let end = keep
-            .filter(|keep| y > keep.y)
-            .map_or(scene.view.rect.width, |keep| keep.x);
-        let x = bound(
-            (at.left + at.right) / 2.,
-            6. + width / 2.,
-            end - 6. - width / 2.,
+        let x = number_x(
+            [(at.left + at.right) / 2., y],
+            width,
+            scene.view.rect.width,
+            keep,
         );
         p.number(digits, &text, [x, y], SIZE, ink, true)?;
         Ok(Some(Rect {
@@ -322,6 +320,14 @@ impl LeadBox {
             height: SIZE * 1.1,
         }))
     }
+}
+/// The middle of the number: below the frame, but inside the picture and left
+/// of `keep` when it reaches down that far.
+fn number_x([x, y]: [f32; 2], width: f32, picture: f32, keep: Option<Rect>) -> f32 {
+    let end = keep
+        .filter(|keep| y > keep.y)
+        .map_or(picture, |keep| keep.x);
+    bound(x, 6. + width / 2., end - 6. - width / 2.)
 }
 /// A new lead is gripped once from outside.
 fn gripped(at: Place, shown: Shown) -> Place {
@@ -340,6 +346,19 @@ fn gripped(at: Place, shown: Shown) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_distance_leaves_the_next_turn_free() {
+        let turn = Rect {
+            x: 251.,
+            y: 152.,
+            width: 102.,
+            height: 33.,
+        };
+        assert_eq!(number_x([300., 170.], 80., 362., Some(turn)), 205.);
+        assert_eq!(number_x([300., 150.], 80., 362., Some(turn)), 300.);
+        assert_eq!(number_x([350., 170.], 80., 362., None), 316.);
+    }
 
     #[test]
     fn distance_is_cut_and_never_reads_too_short() {

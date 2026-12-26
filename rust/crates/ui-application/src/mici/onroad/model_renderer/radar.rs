@@ -47,7 +47,7 @@ impl Target {
     }
 }
 
-fn overlaps(a: &Rect, b: &Rect) -> bool {
+pub fn overlaps(a: &Rect, b: &Rect) -> bool {
     a.x < b.x + b.width + GAP
         && a.x + a.width + GAP > b.x
         && a.y < b.y + b.height + GAP
