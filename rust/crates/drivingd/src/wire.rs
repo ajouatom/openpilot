@@ -21,6 +21,7 @@ fn lead(value: radar_state::lead_data::Reader<'_>) -> Lead {
         v_rel: Some(value.get_v_rel().into()),
         v_lead: Some(value.get_v_lead().into()),
         radar_track_id: value.get_radar_track_id().into(),
+        d_path: value.get_d_path().into(),
     }
 }
 
@@ -225,6 +226,15 @@ pub fn apply_desire(
 mod tests {
     use super::*;
     use capnp::message::Builder;
+
+    #[test]
+    fn a_lead_keeps_its_distance_from_our_path() {
+        let mut message = Builder::new_default();
+        message
+            .init_root::<radar_state::lead_data::Builder<'_>>()
+            .set_d_path(2.5);
+        assert_eq!(lead(message.get_root_as_reader().unwrap()).d_path, 2.5);
+    }
 
     /// joongyu01/carrot-wip-dev modeld.py: `meta.laneChangeDouble`, read by
     /// card's cluster_lane_change.rs.

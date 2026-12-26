@@ -193,6 +193,8 @@ pub struct Lead {
     pub v_rel: Option<f64>,
     pub v_lead: Option<f64>,
     pub radar_track_id: i64,
+    /// Distance to the side of our path, left positive.
+    pub d_path: f64,
 }
 
 impl Default for Lead {
@@ -203,6 +205,7 @@ impl Default for Lead {
             v_rel: None,
             v_lead: None,
             radar_track_id: -1,
+            d_path: 0.0,
         }
     }
 }

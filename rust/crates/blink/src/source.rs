@@ -474,6 +474,7 @@ impl Worker {
                         v_rel: Some(l.get_v_rel().into()),
                         v_lead: Some(l.get_v_lead().into()),
                         radar_track_id: l.get_radar_track_id().into(),
+                        ..Default::default()
                     }
                 };
                 let mut leads: Vec<_> = r
