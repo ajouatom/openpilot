@@ -134,6 +134,8 @@ mod tests {
         // A camera at 100 km/h: its target is 107 % of that.
         assert_eq!(cap(107., 100., 110.), 107.);
         assert_eq!(cap(107., 100., 100.), 100.);
+        // A camera below the posted limit counts for a set speed within that limit, too.
+        assert_eq!(cap(53., 100., 40.), 53.);
         // No camera, and a road without a known limit.
         assert_eq!(cap(200., 100., 110.), 200.);
         assert_eq!(cap(107., 0., 100.), 107.);

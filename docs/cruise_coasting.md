@@ -84,7 +84,8 @@ times an hour (median 3.0 km/h, 17 s).
 
 The worst place: with 131 km/h set the car rolls to 139 in 32 s, changes lanes and finds
 a slower car there. It brakes at -2.36 m/s2 where it braked at -1.04, 83 m behind that
-car instead of 110 m. With the car seen at the recorded distance it is -1.63. An earlier
+car instead of 110 m. With the car seen at the recorded distance it is -1.63. Replayed on
+without a cut every 50 s it is -2.88, 61 m behind. An earlier
 text looked at the first 30 s only and gave -1.50 for this place. The other nine brake
 up to 0.3 m/s2 harder or come 6 to 18 m closer to a car that showed up later. At one of
 them a second car cuts in 8.8 m ahead instead of 15.5 m, at 80 km/h and pulling away.
@@ -92,7 +93,8 @@ them a second car cuts in 8.8 m ahead instead of 15.5 m, at 80 km/h and pulling 
 By hand the hardest is -1.24 to -1.73, and -1.65 to -2.56 (18 m closer) with cruise on
 before. Most of the last one is the replay: the recorded car was 80 m further back, so
 its lead shows late. Seen at the recorded distance it is -0.79 to -1.08. The counts
-hardly change with that rule (10, 2, 5 and 4 in 30 s). After the 30 s one more place
+hardly change with that rule (10, 2, 5 and 4 in 30 s). Without the cuts 10 moments of
+cruise are worse within 45 s of a roll and 16 within 95 s. After the 30 s one more place
 brakes at -1.47 instead of -0.71, 68 m behind a car instead of 118 m.
 
 After a roll on recorded cruise the car passed 38 cameras and section ends. It was at
