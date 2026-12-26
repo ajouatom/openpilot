@@ -1407,8 +1407,9 @@ impl DesireHelper {
                     State::Off => {
                         // A lever press while the lamp still flashes has no lamp
                         // edge but is a fresh request, and so is a push toward the
-                        // lit lamp (77/241); an ATC request alone never starts
-                        // again until it rises again.
+                        // lit lamp (77/241) with a lane seen there, unless the car
+                        // slows for a corner (o04b0/101); an ATC request alone
+                        // never starts again until it rises again.
                         if let Some(side) = side.filter(|side| {
                             enabled
                                 && (!self.prev_desire_enabled
@@ -1418,6 +1419,8 @@ impl DesireHelper {
                                             || (self.pushes(blinker) & PUSH_IN_A_ROW
                                                 == PUSH_IN_A_ROW
                                                 && car.v_ego > PUSH_SPEED
+                                                && car.a_ego > -1.
+                                                && side.lane_available
                                                 && side.lane_change_available))))
                                 && !below_speed
                         }) {
@@ -4092,6 +4095,13 @@ mod push_tests {
         yellow.road.car.left_lane_line = 21;
         assert_eq!(yellow.push(1, 40), State::Off);
 
+        // A wide shoulder or the mouth of a corner is no lane.
+        let mut no_lane = cancelled();
+        no_lane.road.model.lane_lines[0].fill(-3.);
+        assert_eq!(no_lane.push(0, 20), State::Off);
+        assert_eq!(no_lane.push(1, 40), State::Off);
+        assert!(no_lane.helper.lane_change_available_left);
+
         // LaneChangeBsd 0 lets torque start a waiting change beside a car.
         let mut beside = cancelled();
         beside.road.car.left_blindspot = true;
@@ -4099,6 +4109,22 @@ mod push_tests {
         beside.road.car.left_blindspot = false;
         assert_eq!(beside.push(1, 39), State::Off, "the 2 s hold");
         assert_eq!(beside.push(1, 2), State::Starting);
+    }
+
+    /// o04b0/101: the lever latched right for a corner, 67 km/h and slowing at
+    /// 1.6 m/s2, the hand pushes right into it.
+    #[test]
+    fn a_push_into_a_corner_asks_for_no_lane_change() {
+        for (a_ego, asks) in [(-1.6, State::Off), (-0.9, State::Starting)] {
+            let mut d = Drive::started(2);
+            assert_eq!(d.push(-1, 6), State::Off);
+            d.road.car.a_ego = a_ego;
+            for frame in 0..40 {
+                d.road.car.v_ego = 67. / 3.6 + a_ego * 0.05 * f64::from(frame);
+                d.push(1, 1);
+            }
+            assert_eq!(d.helper.lane_change_state, asks, "{a_ego} m/s2");
+        }
     }
 
     #[test]
