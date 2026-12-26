@@ -1,20 +1,14 @@
-import sys, json
+import json
 from pathlib import Path
-car = host = Path(__file__).resolve().parents[2]
-jl = Path('third_party/jetlink/jetlink')
-def read(p):
- return p.read_text('utf8')
-import numpy as np,pytest
-from jetlink import parallax_wire as px, view_wire as vw
-from jetlink.server.session import Session
-from jetlink.spec import ModelSpec
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
-import importlib.util
-m=importlib.util.spec_from_file_location('jetlink.client',car/jl/'client.py')
-cl=importlib.util.module_from_spec(m)
-sys.modules[m.name]=cl
-m.loader.exec_module(cl)
+
+import numpy as np
+import pytest
+from jetlink import client as cl, parallax_wire as px, view_wire as vw
+from jetlink.server.session import Session
+from jetlink.spec import ModelSpec
+
 
 @pytest.mark.parametrize('offer,allow,mapped',[(x,y,z) for x in (True,False) for y in (True,False) for z in (True,False)])
 def test_hello(monkeypatch,offer,allow,mapped):
@@ -47,7 +41,7 @@ def test_hello(monkeypatch,offer,allow,mapped):
  server._send_json=reply
  cli.hello()
  assert cli._views_negotiated==(offer and allow)
- spec=cli.spec=ModelSpec.from_dict(json.loads(read(host/'openpilot/selfdrive/modeld/model_catalog/parallax.json')))
+ spec=cli.spec=ModelSpec.from_dict(json.loads((Path(__file__).resolve().parents[2] / 'openpilot/selfdrive/modeld/model_catalog/parallax.json').read_text('utf8')))
  data=np.zeros(spec.wire_packed_nelem,'f4')
  sample=data[spec.packed_nelem:]
  sample[:px.MOTION]=px.motion(2,0.,0.,False,False,306,1234567)
