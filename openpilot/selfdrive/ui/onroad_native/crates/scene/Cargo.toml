@@ -1,0 +1,16 @@
+[package]
+name = "scene"
+description = "그릴 것의 목록. 투영과 도형, 글자 폭 재기까지 하고 화면에 내지는 않는다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec.workspace = true
+skrifa.workspace = true
+swash.workspace = true
+
+[lints]
+workspace = true

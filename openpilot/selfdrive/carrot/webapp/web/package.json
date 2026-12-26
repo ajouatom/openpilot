@@ -1,0 +1,17 @@
+{
+  "name": "@carrot/webapp",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.26.0",
+  "scripts": {
+    "build:vision": "node scripts/build-vision.mjs",
+    "build": "pnpm run build:vision && pnpm -r run build",
+    "check": "pnpm -r run check && node --test scripts/*.test.mjs && node scripts/check-bundles.mjs",
+    "check:browser": "node scripts/browser.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "catalog:",
+    "playwright-core": "catalog:",
+    "vite": "catalog:"
+  }
+}

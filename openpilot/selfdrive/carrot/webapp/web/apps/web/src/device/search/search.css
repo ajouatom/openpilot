@@ -1,0 +1,8 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  /* Results are links here, so they can open in a new tab. */
+  a.palette-item {
+    text-decoration: none;
+  }
+}

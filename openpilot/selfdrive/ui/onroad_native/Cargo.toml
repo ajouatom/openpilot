@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# 기기 빌드(third_party/rust/build.sh)는 이것만 만든다. replay 는 PC 도구다.
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+arrayvec = { version = "0.7", default-features = false, features = ["std"] }
+bytemuck = { version = "1", features = ["derive"] }
+glow = "0.18"
+khronos-egl = { version = "6", default-features = false, features = ["dynamic", "1_5"] }
+png = "0.18"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+skrifa = "0.50"
+swash = { version = "0.2", default-features = false, features = ["std", "scale", "render"] }
+
+model = { path = "crates/model" }
+scene = { path = "crates/scene" }
+components = { path = "crates/components" }
+raster = { path = "crates/raster" }
+webgl = { path = "crates/webgl" }
+platform = { path = "crates/platform" }
+ingest = { path = "crates/ingest" }
+recorder = { path = "crates/recorder" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+strip = "debuginfo"
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,129 @@
+{
+  "$description": "@carrot/ui chip component tokens (v0 draft; component -> semantic/component references only)",
+  "chip": {
+    "height": {
+      "$type": "dimension",
+      "$value": "{control.height.sm}"
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.1}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.xl}"
+    },
+    "font": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      }
+    },
+    "bg": {
+      "default": {
+        "$type": "color",
+        "$value": "{bg.surface}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{accent.bg.default}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      }
+    },
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{fg.on-accent}"
+      }
+    },
+    "border": {
+      "default": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "selected": {
+        "$type": "color",
+        "$value": "{accent.bg.default}"
+      }
+    },
+    "remove": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.subtle}"
+      },
+      "fg-selected": {
+        "$type": "color",
+        "$value": "{fg.on-accent}"
+      },
+      "hover-bg": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "hover-bg-selected": {
+        "$type": "color",
+        "$value": "{accent.bg.active}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.full}"
+      },
+      "button-size": {
+        "$type": "dimension",
+        "$value": "{space.6}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "selected": {
+      "hover": {
+        "bg": {
+          "$type": "color",
+          "$value": "{accent.bg.hover}"
+        }
+      },
+      "active": {
+        "bg": {
+          "$type": "color",
+          "$value": "{accent.bg.active}"
+        }
+      }
+    },
+    "disabled": {
+      "opacity": {
+        "$type": "number",
+        "$value": "{state.disabled.opacity}"
+      }
+    }
+  }
+}

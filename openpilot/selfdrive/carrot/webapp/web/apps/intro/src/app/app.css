@@ -1,0 +1,142 @@
+@layer cw.tokens, cw.base, cw.components, cw.intro;
+
+@layer cw.base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--cw-bg-canvas);
+    color: var(--cw-fg-default);
+    font-family: var(--cw-text-family);
+    font-size: var(--cw-text-size-md);
+    line-height: var(--cw-text-leading-normal);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  h1,
+  p,
+  dl,
+  dd,
+  dt,
+  ul {
+    margin: 0;
+    padding: 0;
+  }
+
+  ul {
+    list-style: none;
+  }
+
+  button,
+  input {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  img,
+  svg {
+    display: block;
+  }
+
+  :focus-visible {
+    outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+    outline-offset: var(--cw-focus-offset);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: var(--cw-motion-duration-instant) !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: var(--cw-motion-duration-instant) !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer cw.components {
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cw-brand-lockup-gap);
+    color: var(--cw-brand-lockup-name-fg);
+  }
+
+  .brand-lockup__mark {
+    flex: none;
+    width: auto;
+    height: var(--cw-brand-lockup-mark-height);
+  }
+
+  .brand-lockup__type {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--cw-space-1);
+  }
+
+  .brand-lockup__name,
+  .brand-lockup__sub {
+    font-family: 'Carrot Badge', var(--cw-text-family);
+    font-weight: var(--cw-brand-lockup-name-weight);
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .brand-lockup__name {
+    color: var(--cw-brand-lockup-name-fg);
+    font-size: var(--cw-brand-lockup-name-size);
+    line-height: var(--cw-brand-lockup-name-leading);
+    letter-spacing: var(--cw-brand-lockup-name-tracking);
+  }
+
+  .brand-lockup__sub {
+    color: var(--cw-brand-lockup-sub-fg);
+    font-size: var(--cw-brand-lockup-sub-size);
+    font-weight: var(--cw-brand-lockup-sub-weight);
+    line-height: var(--cw-brand-lockup-sub-leading);
+    letter-spacing: var(--cw-brand-lockup-sub-tracking);
+  }
+}

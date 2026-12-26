@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/server", "crates/protocol", "crates/platform", "crates/cereal-bridge"]
+default-members = ["crates/server", "crates/protocol", "crates/platform"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+capnp = { version = "0.28", features = ["unaligned"] }
+capnpc = "0.28"
+cc = "1"
+carrot-protocol = { path = "crates/protocol" }
+model = { path = "../../ui/onroad_native/crates/model" }
+wire = { path = "../vision/crates/wire" }
+getrandom = "0.4"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "~1.54.2", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+utoipa = "6"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = "debuginfo"

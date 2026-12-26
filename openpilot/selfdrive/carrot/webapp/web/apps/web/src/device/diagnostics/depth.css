@@ -1,0 +1,98 @@
+@layer cw.patterns {
+  .diag-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    padding: var(--cw-space-3);
+    background: var(--cw-bg-inset);
+    border-radius: var(--cw-system-row-radius);
+    overflow-wrap: anywhere;
+  }
+
+  .diag-depth,
+  .diag-columns {
+    width: 100%;
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .diag-depth ul {
+    margin: 0;
+    padding-inline-start: var(--cw-space-5);
+  }
+
+  .diag-depth .cw-select-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .diag-depth .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .diag-depth > pre {
+    width: 100%;
+    max-height: 40dvh;
+    margin: 0;
+    overflow: auto;
+    color: var(--cw-fg-default);
+    font-family: var(--cw-text-family-mono);
+    font-size: var(--cw-text-size-xs);
+    white-space: pre-wrap;
+    user-select: text;
+  }
+
+  .diag-columns > section {
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-default);
+    padding-top: var(--cw-space-3);
+  }
+
+  .diag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cw-system-actions-gap);
+    min-width: 0;
+  }
+
+  .diag-field {
+    min-width: 0;
+    width: 100%;
+    min-height: var(--cw-field-height-sm);
+    padding-inline: var(--cw-field-padding-x);
+    background: var(--cw-field-bg-default);
+    color: var(--cw-field-fg-default);
+    border: var(--cw-field-border-width) solid var(--cw-field-border-default);
+    border-radius: var(--cw-field-radius);
+    font-family: var(--cw-field-font-family);
+    font-size: var(--cw-field-font-size);
+    line-height: var(--cw-field-font-leading);
+  }
+
+  .system-row__copy > .diag-field {
+    margin-top: var(--cw-space-2);
+  }
+
+  .diag-field:focus {
+    border-color: var(--cw-field-border-focus);
+  }
+
+  .diag-field[aria-invalid='true'] {
+    border-color: var(--cw-field-border-invalid);
+  }
+
+  @media (min-width: 900px) {
+    .diag-columns {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--cw-space-5);
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "$description": "@carrot/ui timeline component tokens (chronological log, git update, recovery step history)",
+  "timeline": {
+    "gap": { "$type": "dimension", "$value": "{space.4}" },
+    "line": {
+      "bg": { "$type": "color", "$value": "{border.subtle}" },
+      "width": { "$type": "dimension", "$value": "{border.width.thick}" }
+    },
+    "node": {
+      "size": { "$type": "dimension", "$value": "{size.dot}" },
+      "bg-default": { "$type": "color", "$value": "{border.strong}" },
+      "bg-active": { "$type": "color", "$value": "{accent.bg.default}" },
+      "bg-success": { "$type": "color", "$value": "{status.success.fg}" },
+      "bg-danger": { "$type": "color", "$value": "{status.danger.fg}" },
+      "radius": { "$type": "dimension", "$value": "{radius.full}" }
+    },
+    "title": {
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.sm}" },
+      "font-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" }
+    },
+    "meta": {
+      "fg": { "$type": "color", "$value": "{fg.subtle}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.2xs}" }
+    },
+    "desc": {
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.xs}" }
+    }
+  }
+}

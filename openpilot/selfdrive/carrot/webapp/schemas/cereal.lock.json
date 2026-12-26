@@ -1,0 +1,38 @@
+{
+  "abi": 6,
+  "header_sha256": "b8e8af669cf1eaccf34bf500d8cad8aa795f09bd997d0ce44af05c91ff214299",
+  "services_sha256": "26dad294f3735b1cf8b9edc64aac77dde817236490a47ffda2be4cd6ab48ae3a",
+  "schemas": {
+    "openpilot/cereal/log.capnp": {
+      "sha256": "4ecd1d30d6a688417e0b78b1848598733457e74dab18b32a5e308ea95a1d9082",
+      "imports": [
+        "/include/c++.capnp",
+        "/car.capnp",
+        "deprecated.capnp",
+        "custom.capnp"
+      ]
+    },
+    "openpilot/cereal/deprecated.capnp": {
+      "sha256": "65079ff035a29c4c267d07ef7240c316c7eaa81b52f795142ed7603489a61355",
+      "imports": [
+        "/include/c++.capnp"
+      ]
+    },
+    "openpilot/cereal/custom.capnp": {
+      "sha256": "4649a66da7cf65e352d9acba369126609ed1945d0189607a7462865058952dbb",
+      "imports": [
+        "/include/c++.capnp"
+      ]
+    },
+    "opendbc_repo/opendbc/car/car.capnp": {
+      "sha256": "fee2082464679f8e02ddd8b96b16ccea3a39e689246c8bb1fedc17a24f962ece",
+      "imports": [
+        "/include/c++.capnp"
+      ]
+    },
+    "opendbc_repo/opendbc/car/include/c++.capnp": {
+      "sha256": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
+      "imports": []
+    }
+  }
+}

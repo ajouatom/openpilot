@@ -1,0 +1,52 @@
+@layer cw.patterns {
+  .drive-workspace .drive-insights {
+    container: drive-insights / inline-size;
+    gap: var(--cw-space-2);
+    padding-inline: var(--cw-space-2);
+    padding-block-start: var(--cw-space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .drive-workspace .drive-insights__metrics {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+  }
+
+  .drive-workspace .drive-insights__metrics:empty {
+    display: none;
+  }
+
+  .drive-workspace .drive-insights__metric,
+  .drive-workspace .drive-insights__chart {
+    min-width: 0;
+    padding: var(--cw-space-2);
+  }
+
+  .drive-workspace .drive-insights__metric-value {
+    font-size: var(--cw-text-size-md);
+    white-space: normal;
+  }
+
+  .drive-workspace .drive-insights__empty {
+    color: var(--cw-drive-workspace-surface-fg-muted);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  @container drive-insights (max-width: 20rem) {
+    .drive-workspace .drive-insights__metrics {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--cw-space-1);
+    }
+
+    .drive-workspace .drive-insights__metric {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      padding-block: var(--cw-space-1);
+    }
+
+    .drive-insights .live-chart-options {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+    }
+  }
+}

@@ -1,0 +1,162 @@
+@layer cw.patterns {
+  .device-drive {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .device-drive > .device-connection,
+  .device-drive__feedback {
+    position: absolute;
+    z-index: var(--cw-z-sticky);
+    inset-block-start: var(--cw-drive-empty-state-inset);
+    inset-inline-end: calc(var(--cw-drive-empty-state-inset) + var(--_stop-space, 0px));
+    max-width: calc(100% - 2 * var(--cw-drive-empty-state-inset) - var(--_stop-space, 0px));
+    padding: var(--cw-space-2);
+    border-radius: var(--cw-radius-md);
+    color: var(--cw-drive-workspace-surface-fg);
+    background: var(--cw-drive-workspace-pane-card-bg);
+  }
+
+  /* Keep the live camera stop button reachable while a request is pending. */
+  .device-drive__feedback {
+    --_stop-space: calc(var(--cw-size-touch) + var(--cw-space-2));
+    overflow-wrap: anywhere;
+  }
+
+  .device-drive__feedback :lang(ko) {
+    word-break: keep-all;
+  }
+
+  .drive-pane.device-pane {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--cw-space-4);
+    overflow: auto;
+    padding-block-end: calc(var(--cw-size-touch) + var(--cw-space-9));
+  }
+
+  .drive-workspace[data-mode="split"][data-orientation="vertical"] [data-slot="area2"] .drive-insights {
+    padding-block-start: var(--cw-space-4);
+  }
+
+  .device-pane .drive-road__media {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .device-pane .drive-road__video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .drive-road__media[data-display="crop"] .drive-road__video {
+    object-fit: cover;
+  }
+
+  /* The browser names the pictures only of a video it shows. It stays under the drawn screen. */
+  .device-pane .drive-road__media[data-view="screen"] .drive-road__video {
+    inset: 50% auto auto 50%;
+    width: 2px;
+    height: 2px;
+  }
+
+  .drive-road__media[data-view="camera"] .onroad-canvas {
+    visibility: hidden;
+  }
+
+  .device-pane:not([data-phase="live"]) .drive-road__media {
+    opacity: 0;
+  }
+
+  /* Black around the picture in every theme. */
+  .device-pane[data-phase="live"] {
+    overflow: hidden;
+    background: var(--cw-stage-bg);
+  }
+
+  .device-pane .drive-road__controls {
+    position: absolute;
+    /* Below the badge in the corner of the drive screen. */
+    inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), 13cqh);
+    inset-inline-end: var(--cw-drive-empty-state-inset);
+    display: flex;
+    flex-direction: column;
+    gap: var(--cw-space-1);
+    z-index: var(--cw-z-sticky);
+  }
+
+  /* Keep live controls on one row in short panes and outside the divider hit area. */
+  .drive-workspace__slot:has(.drive-road__controls) {
+    container: live-road / size;
+  }
+
+  .drive-workspace__slots--split.drive-workspace__slots--horizontal [data-slot="area1"] .drive-road__controls {
+    inset-inline-end: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+  }
+
+  /* The badge moves down with the picture when the pane is higher than it. A tall pane has free room above. */
+  @container live-road (min-aspect-ratio: 1 / 1) {
+    .device-pane .drive-road__controls {
+      --_picture: min(100cqh, 50cqw);
+
+      inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), calc(50cqh - 0.33 * var(--_picture)));
+    }
+  }
+
+  @container live-road (max-height: 12rem) {
+    .device-pane .drive-road__controls {
+      flex-direction: row-reverse;
+      inset-block-start: var(--cw-drive-empty-state-inset);
+    }
+
+    .drive-workspace__slots--split.drive-workspace__slots--vertical [data-slot="area2"] .drive-road__controls {
+      inset-block-start: max(var(--cw-drive-empty-state-inset), var(--cw-size-touch) / 2);
+    }
+  }
+
+  .device-pane .drive-empty-state__state:lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  /* The pane is measured by its content box, so the room for the dock belongs to the last block. */
+  .device-pane.drive-stage {
+    padding: 0;
+  }
+
+  .drive-pane.device-pane.drive-stage:not([data-phase="live"]) > :last-child {
+    margin-block-end: calc(var(--cw-size-touch) + var(--cw-space-9));
+  }
+
+  /* Same place as an empty pane of its own. */
+  .device-pane.drive-stage .drive-empty-state {
+    position: static;
+    align-self: stretch;
+    margin: var(--cw-drive-empty-state-inset) var(--cw-drive-empty-state-inset) 0;
+  }
+
+  @media (max-width: 639px) {
+    .device-pane.drive-stage .drive-empty-state {
+      margin: var(--cw-drive-empty-state-inset-compact) var(--cw-drive-empty-state-inset-compact) 0;
+    }
+  }
+
+  @container drive-lobby (max-height: 12rem) {
+    .device-pane.drive-stage .drive-empty-state {
+      margin: var(--cw-space-2) var(--cw-space-3) 0;
+    }
+  }
+
+  /* A split pane can be both short and narrow. Keep the action reachable. */
+  .device-pane .drive-empty-state__row {
+    flex-wrap: wrap;
+  }
+}

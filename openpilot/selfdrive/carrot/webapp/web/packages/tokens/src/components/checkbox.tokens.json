@@ -1,0 +1,109 @@
+{
+  "$description": "@carrot/ui checkbox component tokens (v0 draft; component -> semantic/component references only)",
+  "checkbox": {
+    "box": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.selection}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.lg}"
+      },
+      "bg": {
+        "default": {
+          "$type": "color",
+          "$value": "{bg.surface}"
+        },
+        "checked": {
+          "$type": "color",
+          "$value": "{accent.bg.default}"
+        },
+        "indeterminate": {
+          "$type": "color",
+          "$value": "{accent.bg.default}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{bg.disabled}"
+        }
+      },
+      "border": {
+        "default": {
+          "$type": "color",
+          "$value": "{border.strong}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{fg.muted}"
+        },
+        "focus": {
+          "$type": "color",
+          "$value": "{focus.ring}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{border.default}"
+        }
+      },
+      "mark": {
+        "fg": {
+          "$type": "color",
+          "$value": "{fg.on-accent}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{fg.subtle}"
+        }
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      }
+    },
+    "label": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "desc": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.md}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "desc-size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "hit": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.touch}"
+      }
+    },
+    "mark": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{space.4}"
+      }
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    }
+  }
+}

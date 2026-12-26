@@ -1,0 +1,145 @@
+{
+  "$description": "@carrot/ui dropdown menu component tokens (v0 draft; component -> semantic/component references only)",
+  "dropdown": {
+    "menu": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.surface}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.2xl}"
+      },
+      "shadow": {
+        "$type": "shadow",
+        "$value": "{shadow.floating}"
+      },
+      "padding": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      },
+      "offset": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      }
+    },
+    "trigger": {
+      "gap": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      }
+    },
+    "chevron": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      }
+    },
+    "item": {
+      "height": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      },
+      "gap": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.lg}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "bg-hover": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "bg-active": {
+        "$type": "color",
+        "$value": "{bg.active}"
+      },
+      "bg-disabled": {
+        "$type": "color",
+        "$value": "{bg.disabled}"
+      },
+      "fg-default": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "fg-muted": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "fg-danger": {
+        "$type": "color",
+        "$value": "{status.danger.fg}"
+      },
+      "fg-disabled": {
+        "$type": "color",
+        "$value": "{fg.subtle}"
+      }
+    },
+    "separator": {
+      "bg": {
+        "$type": "color",
+        "$value": "{border.default}"
+      },
+      "height": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      },
+      "margin-y": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      }
+    },
+    "shortcut": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.subtle}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      }
+    },
+    "check": {
+      "fg": {
+        "$type": "color",
+        "$value": "{accent.fg.default}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    }
+  }
+}

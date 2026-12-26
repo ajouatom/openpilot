@@ -1,0 +1,5 @@
+@layer cw.patterns {
+  .device-logs span.logs-screen-card__thumb { cursor: default; }
+  .device-logs span.logs-screen-card__thumb::after { content: none; }
+  .logs-delete-dialog .cw-dialog__body { overflow-wrap: anywhere; }
+}

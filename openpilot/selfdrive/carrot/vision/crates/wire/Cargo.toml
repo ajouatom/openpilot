@@ -1,0 +1,15 @@
+[package]
+name = "wire"
+description = "기기와 브라우저가 주고받는 장면과 값의 모양"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec.workspace = true
+model.workspace = true
+
+[lints]
+workspace = true

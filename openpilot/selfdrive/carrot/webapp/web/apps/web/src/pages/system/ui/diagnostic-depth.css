@@ -1,0 +1,47 @@
+@layer cw.patterns {
+  .diag-depth,
+  .diag-columns {
+    width: 100%;
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .diag-depth ul {
+    margin: 0;
+    padding-inline-start: var(--cw-space-5);
+  }
+
+  .diag-depth .cw-select-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .diag-depth .cw-btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .diag-depth > pre {
+    white-space: pre-wrap;
+    user-select: text;
+    font-family: var(--cw-text-family-mono);
+    font-size: var(--cw-text-size-xs);
+  }
+
+  .diag-columns > section {
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-default);
+    padding-top: var(--cw-space-3);
+  }
+
+  @media (min-width: 900px) {
+    .diag-columns {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--cw-space-5);
+    }
+  }
+}

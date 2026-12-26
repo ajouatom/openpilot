@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""libcarrot_onroad.so 가 지금 코드로 만든 것인지 확인하는 manifest 를 만들고 검사한다. 기기와 CI 가 함께 쓴다.
+
+  input_hash.py print                     지금 코드의 입력 해시
+  input_hash.py write <폴더>              그 폴더의 라이브러리에 manifest.json 을 붙인다
+  input_hash.py check <폴더>              맞으면 0, 다르면 이유를 적고 1
+
+--arch 를 안 주면 실행하는 컴퓨터의 구조를 쓴다.
+"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import sys
+from pathlib import Path
+
+SCHEMA = 1
+ABI = 3
+LIBRARY = 'libcarrot_onroad.so'
+MANIFEST = 'manifest.json'
+ROOT = Path(__file__).resolve().parents[5]
+
+WORKSPACE = 'openpilot/selfdrive/ui/onroad_native'
+# vendor/ 는 Cargo.lock 의 체크섬으로 cargo 가 확인하므로 넣지 않는다.
+WORKSPACE_FILES = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml')
+WORKSPACE_DIRS = ('crates', 'assets')
+# 기기에서는 이 폴더들 안에 SCons 결과물이 생긴다. 소스만 고르도록 확장자까지 적는다.
+SHARED_INPUTS = (
+  'openpilot/cereal/*.capnp',
+  'openpilot/cereal/include/*.capnp',
+  'openpilot/cereal/services.py',
+  'opendbc_repo/opendbc/car/*.capnp',
+  'opendbc_repo/opendbc/car/include/*.capnp',
+  'msgq_repo/msgq/*.cc',
+  'msgq_repo/msgq/*.h',
+  'msgq_repo/msgq/visionipc/*.cc',
+  'msgq_repo/msgq/visionipc/*.h',
+)
+IGNORED_DIRS = {'target', '__pycache__'}
+
+
+class InputError(RuntimeError):
+  """입력 파일이 빠져 해시를 셀 수 없다."""
+
+
+class Mismatch(RuntimeError):
+  """라이브러리가 없거나 지금 코드와 다르다."""
+
+
+def _walk(folder: Path) -> list[Path]:
+  found = []
+  for parent, dirs, names in os.walk(folder):
+    dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith('.')]
+    found += [Path(parent, name) for name in names if not name.startswith('.')]
+  return found
+
+
+def input_files(root: Path = ROOT) -> list[Path]:
+  workspace = root / WORKSPACE
+  files = [workspace / name for name in WORKSPACE_FILES]
+  for path in files:
+    if not path.is_file():
+      raise InputError(f'missing input: {path.relative_to(root).as_posix()}')
+
+  groups = {f'{WORKSPACE}/{name}': _walk(workspace / name) for name in WORKSPACE_DIRS}
+  groups |= {pattern: [p for p in root.glob(pattern) if p.is_file()] for pattern in SHARED_INPUTS}
+  for name, found in groups.items():
+    if not found:
+      raise InputError(f'missing input: {name}')
+    files += found
+  return files
+
+
+def rust_version(root: Path = ROOT) -> str:
+  text = (root / WORKSPACE / 'rust-toolchain.toml').read_text(encoding='utf-8')
+  channel = re.search(r'^channel\s*=\s*"([^"]+)"', text, re.MULTILINE)
+  if channel is None:
+    raise InputError('rust-toolchain.toml has no channel')
+  return channel[1]
+
+
+def input_hash(root: Path = ROOT, arch: str | None = None) -> str:
+  files = sorted((path.relative_to(root).as_posix(), path) for path in input_files(root))
+  digest = hashlib.sha256(f'{SCHEMA} {ABI} {arch or platform.machine()} {rust_version(root)}\n'.encode())
+  for name, path in files:
+    # 윈도우에서 받은 소스는 줄바꿈만 CRLF 로 바뀌어 있다.
+    content = path.read_bytes().replace(b'\r\n', b'\n')
+    digest.update(f'{name} {hashlib.sha256(content).hexdigest()}\n'.encode())
+  return digest.hexdigest()
+
+
+def file_hash(path: Path) -> str:
+  with path.open('rb') as f:
+    return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def write_manifest(folder: Path, root: Path = ROOT, arch: str | None = None) -> dict:
+  arch = arch or platform.machine()
+  library = folder / LIBRARY
+  if not library.is_file():
+    raise Mismatch(f'no {LIBRARY} in {folder}')
+  manifest = {'schema': SCHEMA, 'abi': ABI, 'arch': arch, 'rust': rust_version(root),
+              'inputs': input_hash(root, arch), 'files': {LIBRARY: file_hash(library)}}
+  # 전원이 끊겨도 반쯤 쓴 manifest 가 남지 않게 한다.
+  partial = folder / f'{MANIFEST}.new'
+  with partial.open('w', encoding='utf-8', newline='\n') as f:
+    f.write(json.dumps(manifest, indent=2) + '\n')
+    f.flush()
+    os.fsync(f.fileno())
+  partial.replace(folder / MANIFEST)
+  return manifest
+
+
+def check(folder: Path, inputs: str, root: Path = ROOT, arch: str | None = None) -> Path:
+  """맞는 라이브러리의 경로를 돌려준다. 아니면 Mismatch."""
+  try:
+    manifest = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
+  except FileNotFoundError:
+    raise Mismatch('no manifest') from None
+  except (OSError, ValueError) as e:
+    raise Mismatch(f'unreadable manifest: {e}') from None
+  if not isinstance(manifest, dict):
+    raise Mismatch('unreadable manifest')
+
+  expected = {'schema': SCHEMA, 'abi': ABI, 'arch': arch or platform.machine(), 'rust': rust_version(root), 'inputs': inputs}
+  for key, value in expected.items():
+    if manifest.get(key) != value:
+      raise Mismatch(f'{key} is {manifest.get(key)!r}, expected {value!r}')
+
+  files = manifest.get('files')
+  library = folder / LIBRARY
+  try:
+    if not isinstance(files, dict) or files.get(LIBRARY) != file_hash(library):
+      raise Mismatch(f'{LIBRARY} does not match its manifest')
+  except OSError as e:
+    raise Mismatch(f'cannot read {LIBRARY}: {e.strerror}') from None
+  return library
+
+
+def main() -> int:
+  parser = argparse.ArgumentParser(description='Onroad library manifest')
+  parser.add_argument('command', choices=('print', 'write', 'check'))
+  parser.add_argument('folder', nargs='?', type=Path)
+  parser.add_argument('--arch', default=platform.machine())
+  args = parser.parse_args()
+  if (args.folder is None) != (args.command == 'print'):
+    parser.error('write and check need a folder, print takes none')
+
+  try:
+    if args.command == 'print':
+      print(input_hash(arch=args.arch))
+    elif args.command == 'write':
+      print(write_manifest(args.folder, arch=args.arch)['inputs'])
+    else:
+      print(check(args.folder, input_hash(arch=args.arch), arch=args.arch))
+  except (InputError, Mismatch) as e:
+    print(e, file=sys.stderr)
+    return 1
+  return 0
+
+
+if __name__ == '__main__':
+  sys.exit(main())

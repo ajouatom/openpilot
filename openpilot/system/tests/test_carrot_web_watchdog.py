@@ -202,3 +202,76 @@ def test_watchdog_allows_only_one_instance(tmp_path: Path) -> None:
     except subprocess.TimeoutExpired:
       os.killpg(first.pid, signal.SIGKILL)
       first.wait(timeout=2)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.parametrize("mode,port,native,expected", [
+  ("0", "7000", True, "python"), ("1", "7000", True, "native"), ("2", "7000", True, "python"),
+  ("1", "7001", True, "python"), ("1", "7000", False, "python"), ("", "7000", True, "python"),
+])
+def test_boot_selects_only_one_web(tmp_path, mode, port, native, expected):
+  # Run the real decision with private paths, before either service takes a lock.
+  source = (Path(BASEDIR) / "scripts/carrot_web_watchdog.sh").read_text(encoding="utf8")
+  source = source[:source.index('if [ -z "$PY_BIN" ]')]
+  for entry in ("AGNOS", "TICI", "data/params/d/CarrotWebMode", "data/openpilot"):
+    source = source.replace("/" + entry, "./" + entry)
+  (tmp_path / "AGNOS").touch()
+  (tmp_path / "TICI").touch()
+  (tmp_path / "data/params/d").mkdir(parents=True)
+  (tmp_path / "data/params/d/CarrotWebMode").write_text(mode)
+  scripts = tmp_path / "data/openpilot/scripts"
+  scripts.mkdir(parents=True)
+  if native:
+    (scripts / "carrot_web_native.sh").write_text("echo native; exit 0")
+  env = dict(os.environ, CARROT_WEB_PORT=port, CARROT_WEB_FALLBACK="0")
+  def choose():
+    return subprocess.check_output(["bash", "-c", source + "echo python", "test", "./data/openpilot", "python3"],
+                                   cwd=tmp_path, env=env, text=True, timeout=5).strip()
+  assert choose() == expected
+  env["CARROT_WEB_FALLBACK"] = "1"
+  assert choose() == "python"
+
+
+def test_native_vision_ownership_follows_the_running_server():
+  import ast
+  from types import SimpleNamespace
+
+  source = Path(BASEDIR) / "openpilot/system/manager/process_config.py"
+  fn = next(n for n in ast.parse(source.read_text(encoding="utf8")).body if isinstance(n, ast.FunctionDef) and n.name == "enable_webrtc")
+  scope = {"car": SimpleNamespace(CarParams=object), "os": SimpleNamespace(path=SimpleNamespace(isdir=lambda path: active))}
+  exec(compile(ast.Module(body=[fn], type_ignores=[]), str(source), "exec"), scope)
+  for external in (True, False):
+    scope["CARROT_WEB_EXTERNAL"] = external
+    for active in (True, False):
+      for enabled in (True, False):
+        params = SimpleNamespace(get_bool=lambda key: enabled)
+        assert scope["enable_webrtc"](True, params, None) == (enabled and not (active and external))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires procfs and Unix symlinks")
+@pytest.mark.parametrize("install_ok,serve_ok", [(False, False), (True, False), (True, True)])
+def test_native_watchdog_returns_to_python_only_on_failure(tmp_path, install_ok, serve_ok):
+  source = (Path(BASEDIR) / "scripts/carrot_web_native.sh").read_text(encoding="utf8")
+  # Keep the handoff and signal cleanup intact. No device paths, real binary or network.
+  entry = source[source.index("marker=/dev/shm/"):]
+  marker = tmp_path / "marker"
+  entry = entry.replace("/dev/shm/carrot_web_native", str(marker))
+  (tmp_path / "scripts").mkdir()
+  (tmp_path / "scripts/carrot_web_watchdog.sh").write_text('echo "fallback=$CARROT_WEB_FALLBACK"')
+  before = '''
+repo=$PWD
+previous_umask=$(umask)
+PY_BIN=python3
+stopping=0
+choose() { test "$INSTALL_OK" = true; }
+supervise() {
+  test -d "$marker" || exit 3
+  echo native
+  test "$SERVE_OK" = true
+}
+'''
+  env = dict(os.environ, INSTALL_OK=str(install_ok).lower(), SERVE_OK=str(serve_ok).lower())
+  result = subprocess.run(["bash", "-c", before + entry], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, check=True, timeout=5)
+  assert result.stdout.splitlines() == (["native"] if install_ok else []) + ([] if serve_ok else ["fallback=1"])
+  assert not marker.is_symlink()

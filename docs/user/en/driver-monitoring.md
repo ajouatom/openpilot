@@ -89,7 +89,9 @@ While driver monitoring is on, ordinary input, forward attention, and context ch
 
 The vehicle must report zero raw speed, standstill and Park together; only a tiny settling residue in filtered speed is allowed. Zero speed in Drive, Neutral or Reverse, engagement OFF/ON alone, stale or invalid signals, and driver-camera preview cannot release the restriction. Vehicles that do not report Park cannot use this release condition.
 
-`CarrotVisionEnabled` independently controls web road video. Only the video function of old `DisableDM=2` is migrated once; monitoring starts in standard mode. Carrot Vision is unavailable while the USB cluster is enabled.
+`CarrotVisionEnabled` independently controls web road video. Only the video function of old `DisableDM=2` is migrated once; monitoring starts in standard mode. Using an external HUD and web video together can increase device load.
+
+Legacy Carrot Web streams over WebRTC. Modern runs its own video service and disables the legacy web video processes while active. Changing the [web version](carrot-web.md#web-version) leaves driver monitoring settings unchanged.
 
 ## Onroad DM display and warning sounds
 

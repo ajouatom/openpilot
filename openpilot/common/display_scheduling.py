@@ -6,6 +6,9 @@ from pathlib import Path
 
 LITTLE_CORES = {0, 1, 2, 3}
 DISPLAY_NICE = 19
+# camerad wakes this thread on isolated core6/7, where the kernel never moves it away
+# and it waits behind controls. It draws sooner on the balanced little cores.
+LITTLE_CORE_THREAD = 'onroad-render'
 
 
 def core_online(core: int) -> bool:
@@ -20,6 +23,13 @@ def thread_ids(pid: int | str = 'self') -> list[int]:
     return [int(p.name) for p in Path(f'/proc/{pid}/task').iterdir()]
   except FileNotFoundError:
     return []  # Encoder exited before its worker sweep.
+
+
+def thread_name(tid: int) -> str:
+  try:
+    return Path(f'/proc/self/task/{tid}/comm').read_text().strip()
+  except OSError:
+    return ''  # Worker exited, or belongs to another process.
 
 
 class DisplayScheduler:
@@ -57,9 +67,10 @@ class DisplayScheduler:
           os.sched_setscheduler(tid, os.SCHED_OTHER, os.sched_param(0))
         if low_priority and os.getpriority(os.PRIO_PROCESS, tid) != nice:
           os.setpriority(os.PRIO_PROCESS, tid, nice)
-        if os.sched_getaffinity(tid) != cores:
+        wanted = LITTLE_CORES if self.include_little and thread_name(tid) == LITTLE_CORE_THREAD else cores
+        if os.sched_getaffinity(tid) != wanted:
           try:
-            os.sched_setaffinity(tid, cores)
+            os.sched_setaffinity(tid, wanted)
           except OSError:
             # A power-save transition can offline the target after the check.
             os.sched_setaffinity(tid, LITTLE_CORES)

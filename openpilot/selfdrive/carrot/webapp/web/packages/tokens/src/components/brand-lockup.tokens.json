@@ -1,0 +1,65 @@
+{
+  "$description": "@carrot/ui brand-lockup component tokens (emblem + live label wordmark; component -> semantic only)",
+  "brand-lockup": {
+    "mark-height": {
+      "$type": "dimension",
+      "$value": "{space.8}"
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.2}"
+    },
+    "name-size": {
+      "$type": "dimension",
+      "$value": "{text.size.lg}"
+    },
+    "name-weight": {
+      "$type": "fontWeight",
+      "$value": "{text.weight.regular}"
+    },
+    "name-leading": {
+      "$type": "number",
+      "$value": "{text.leading.tight}"
+    },
+    "name-tracking": {
+      "$type": "dimension",
+      "$value": "{text.tracking.brand-name}"
+    },
+    "name-fg": {
+      "$type": "color",
+      "$value": "{fg.default}"
+    },
+    "sub-size": {
+      "$type": "dimension",
+      "$value": "{text.size.2xs}"
+    },
+    "sub-weight": {
+      "$type": "fontWeight",
+      "$value": "{text.weight.regular}"
+    },
+    "sub-leading": {
+      "$type": "number",
+      "$value": "{text.leading.tight}"
+    },
+    "sub-tracking": {
+      "$type": "dimension",
+      "$value": "{text.tracking.brand-sub}"
+    },
+    "sub-fg": {
+      "$type": "color",
+      "$value": "{accent.fg.default}"
+    },
+    "mark-height-compact": {
+      "$type": "dimension",
+      "$value": "{space.7}"
+    },
+    "name-size-compact": {
+      "$type": "dimension",
+      "$value": "{text.size.sm}"
+    },
+    "sub-size-compact": {
+      "$type": "dimension",
+      "$value": "{text.size.2xs}"
+    }
+  }
+}

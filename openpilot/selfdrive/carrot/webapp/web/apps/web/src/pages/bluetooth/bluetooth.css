@@ -1,0 +1,127 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .bt-page {
+    align-content: start;
+    overflow-wrap: anywhere;
+  }
+
+  .bt-layout,
+  .bt-stack,
+  .bt-field,
+  .bt-binding-grid,
+  .bt-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    align-content: start;
+    align-items: start;
+    gap: var(--cw-card-gap);
+  }
+
+  .bt-panel {
+    padding: var(--cw-card-padding);
+    border: var(--cw-border-width-thin) solid var(--cw-card-border);
+    background: var(--cw-card-bg);
+    border-radius: var(--cw-card-radius);
+    box-shadow: var(--cw-card-shadow);
+  }
+
+  .bt-device,
+  .bt-test {
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    padding-top: var(--cw-space-3);
+  }
+
+  .bt-device,
+  .bt-actions {
+    gap: var(--cw-space-2);
+  }
+
+  .bt-toggle,
+  .bt-actions {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+  }
+
+  .bt-toggle {
+    justify-content: space-between;
+    gap: var(--cw-space-3);
+    min-height: var(--cw-size-touch);
+  }
+
+  .bt-toggle .cw-switch {
+    flex: none;
+  }
+
+  .bt-actions {
+    flex-wrap: wrap;
+  }
+
+  .bt-scan,
+  .bt-device.bt-actions {
+    justify-content: space-between;
+  }
+
+  .bt-field {
+    gap: var(--cw-space-1);
+  }
+
+  .bt-field .cw-select-wrap {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .bt-page .cw-btn {
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .bt-editor .cw-dialog__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bt-editor .cw-section-label:empty {
+    display: none;
+  }
+
+  @media (max-width: 479px) {
+    .bt-panel {
+      padding: var(--cw-space-3);
+    }
+  }
+
+  @media (min-width: 560px) {
+    .bt-toolbar,
+    .bt-binding-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--cw-space-5);
+    }
+
+    .bt-toolbar {
+      align-items: center;
+    }
+  }
+
+  @media (min-width: 960px) {
+    .bt-layout {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    }
+  }
+}
+
+@layer cw.patterns {
+  .obd-values { margin: 0; font-variant-numeric: tabular-nums; }
+  .obd-values > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--cw-space-2);
+    border-bottom: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    padding-block: var(--cw-space-3);
+  }
+  .obd-values dd { margin: 0; }
+}

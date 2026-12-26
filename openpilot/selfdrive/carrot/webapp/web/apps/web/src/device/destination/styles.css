@@ -1,0 +1,40 @@
+/* The layout comes from the shared destination picker. These are the states only a device has. */
+@layer cw.patterns {
+  .destination-picker p:not(.destination-costs p) { margin: 0; }
+
+  .cw-page:has(> .destination-picker) { gap: var(--cw-space-4); }
+
+  /* The live region has to exist before its first message, without a gap in the list. */
+  .destination-feedback:empty { position: absolute; }
+
+  .destination-result:disabled { cursor: default; }
+
+  .device-map {
+    display: grid;
+    place-items: center;
+    text-align: center;
+  }
+
+  .device-map > [role="status"]:not(:empty) { padding: var(--cw-space-5) var(--cw-space-3); }
+
+  .device-map__image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: contain;
+  }
+
+  .device-map__credits {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-end: 0;
+    max-width: 100%;
+    padding: var(--cw-space-1) var(--cw-space-2);
+    border-radius: var(--cw-radius-md);
+    background: var(--cw-bg-surface);
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-2xs);
+  }
+}

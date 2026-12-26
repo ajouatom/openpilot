@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>라이브 카탈로그 — Carrot Web Design System</title>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const requested = new URLSearchParams(location.search).get('theme');
+      try {
+        const saved = localStorage.getItem('cw-tokens-theme');
+        if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
+        if (localStorage.getItem('cw-tokens-contrast') === 'high') root.dataset.contrast = 'high';
+      } catch {}
+      if (requested === 'light' || requested === 'dark') root.dataset.theme = requested;
+    })();
+  </script>
+  <script type="module" src="./mount.tsx"></script>
+</head>
+<body>
+  <div id="gallery"></div>
+</body>
+</html>

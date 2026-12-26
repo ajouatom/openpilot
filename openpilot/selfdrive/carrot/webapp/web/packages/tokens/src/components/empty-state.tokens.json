@@ -1,0 +1,26 @@
+{
+  "$description": "@carrot/ui empty-state component tokens (zero-data, no-search-result, offline placeholder)",
+  "empty-state": {
+    "bg": { "$type": "color", "$value": "{bg.surface}" },
+    "border": { "$type": "color", "$value": "{border.subtle}" },
+    "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+    "padding-x": { "$type": "dimension", "$value": "{space.6}" },
+    "padding-y": { "$type": "dimension", "$value": "{space.8}" },
+    "gap": { "$type": "dimension", "$value": "{space.3}" },
+    "icon": {
+      "size": { "$type": "dimension", "$value": "{control.height.sm}" },
+      "bg": { "$type": "color", "$value": "{bg.inset}" },
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "radius": { "$type": "dimension", "$value": "{radius.xl}" }
+    },
+    "title": {
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.md}" },
+      "font-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" }
+    },
+    "desc": {
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.xs}" }
+    }
+  }
+}

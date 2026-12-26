@@ -1,0 +1,135 @@
+// PC-only, synthetic writer for the isolated receiver/browser test.
+#include <array>
+#include <iostream>
+#include <string>
+
+#include "cereal/messaging/messaging.h"
+#include "cereal/services.h"
+#include "msgq/msgq.h"
+#include "../crates/cereal-bridge/native/probe.hpp"
+
+int main() {
+  constexpr std::array names{"carState", "deviceState", "roadCameraState", "liveCalibration",
+                             "uiDebug", "selfdriveState", "carrotMan", "radarState",
+                             "accelerometer"};
+  std::array<msgq_queue_t, names.size()> queues{};
+  for (auto name : names) {
+    if (!cw::fresh_endpoint(name)) return 1;
+  }
+  for (size_t i = 0; i < queues.size(); ++i) {
+    auto name = names[i];
+    if (msgq_new_queue(&queues[i], name, services.at(name).queue_size) != 0) return 1;
+    msgq_init_publisher(&queues[i]);
+  }
+  // The heartbeat is a request of its own, so its readers are counted apart.
+  constexpr auto manager_name = "managerState";
+  msgq_queue_t manager{};
+  if (!cw::fresh_endpoint(manager_name) ||
+      msgq_new_queue(&manager, manager_name, services.at(manager_name).queue_size) != 0) return 1;
+  msgq_init_publisher(&manager);
+  std::cout << "ready" << std::endl;
+  uint64_t stamp = 0;
+  for (std::string command; std::getline(std::cin, command);) {
+    if (command == "slots") {
+      for (auto &q : queues) std::cout << q.num_readers->load() << ' ';
+      std::cout << std::endl;
+      continue;
+    }
+    if (command == "manager") {
+      std::cout << manager.num_readers->load() << std::endl;
+      continue;
+    }
+    if (command.rfind("reap ", 0) == 0) {
+      // Only the fixture owner may reset its private queues after the supervisor
+      // has reaped a killed collector. Refuse if any other reader is present.
+      const auto pid = std::stoul(command.substr(5));
+      for (const auto &q : queues) {
+        if (*q.write_uid != q.write_uid_local || *q.num_readers != 1 ||
+            static_cast<uint32_t>(q.read_uids[0]->load()) != pid) return 3;
+      }
+      const auto watching = manager.num_readers->load();
+      if (watching > 1 || (watching && static_cast<uint32_t>(manager.read_uids[0]->load()) != pid)) return 3;
+      for (auto &q : queues) msgq_init_publisher(&q);
+      msgq_init_publisher(&manager);
+      std::cout << "reclaimed" << std::endl;
+      continue;
+    }
+    if (command != "duplicate") stamp = nanos_since_boot();
+    if (command == "old") stamp -= 6'000'000'000ULL;
+    if (command == "future") stamp += 60'000'000'000ULL;
+    for (size_t i = 0; i < queues.size(); ++i) {
+      MessageBuilder message;
+      auto event = message.initEvent();
+      event.setLogMonoTime(stamp);
+      event.setValid(command != "invalid");
+      const bool stopped = command == "zero";
+      if (i == 0) {
+        auto car = event.initCarState();
+        car.setCanValid(event.getValid());
+        car.setVEgo(stopped ? 0.0f : 12.5f);
+        car.setAEgo(stopped ? 0.0f : -1.25f);
+        car.setSteeringAngleDeg(stopped ? 0.0f : 15.5f);
+        using Gear = cereal::CarState::GearShifter;
+        car.setGearShifter(stopped ? Gear::PARK : Gear::DRIVE);
+      } else if (i == 1) {
+        auto device = event.initDeviceState();
+        device.setDeviceType(cereal::InitData::DeviceType::PC);
+        device.setStarted(true);
+        device.setFreeSpacePercent(37.5f);
+        device.setMemoryUsagePercent(command == "live" ? 68 : 0);
+        auto temperatures = device.initCpuTempC(2);
+        temperatures.set(0, 46.0f);
+        temperatures.set(1, 51.5f);
+      } else if (i == 2) {
+        auto camera = event.initRoadCameraState();
+        camera.setFrameId(stopped ? 0 : 42);
+        camera.setTimestampSof(stamp - 20'000'000ULL);
+        camera.setTimestampEof(stamp - 10'000'000ULL);
+        camera.setSensor(cereal::FrameData::ImageSensor::OX03C10);
+      } else if (i == 3) {
+        auto calibration = event.initLiveCalibration();
+        using Status = cereal::LiveCalibrationData::Status;
+        calibration.setCalStatus(command == "uncalibrated" ? Status::UNCALIBRATED : Status::CALIBRATED);
+        auto rpy = calibration.initRpyCalib(3);
+        rpy.set(0, stopped ? 0.0f : 0.01f);
+        rpy.set(1, stopped ? 0.0f : -0.02f);
+        rpy.set(2, stopped ? 0.0f : 0.03f);
+      } else if (i == 4) {
+        event.initUiDebug().setRecording(!stopped);
+      } else if (i == 5) {
+        auto state = event.initSelfdriveState();
+        using Alert = cereal::CarControl::HUDControl::AudibleAlert;
+        state.setEnabled(!stopped);
+        state.setAlertSound(stopped ? Alert::NONE : Alert::PROMPT);
+      } else if (i == 6) {
+        event.initCarrotMan().setLeftSec(stopped ? 0 : 4);
+      } else if (i == 7) {
+        auto lead = event.initRadarState().initLeadOne();
+        lead.setStatus(!stopped);
+        lead.setDRel(32.0f);
+      } else {
+        // The axes of the chip. The device leans a little forward.
+        auto sensor = event.initAccelerometer();
+        sensor.setTimestamp(stamp);
+        auto force = sensor.initAcceleration().initV(3);
+        force.set(0, 9.75f);
+        force.set(1, 0.0f);
+        force.set(2, stopped ? 0.0f : 0.5f);
+      }
+      auto bytes = message.toBytes();
+      msgq_msg_t frame{command == "truncated" ? 7 : bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+      if (msgq_msg_send(&frame, &queues[i]) != static_cast<int>(frame.size)) return 2;
+    }
+    MessageBuilder message;
+    auto event = message.initEvent();
+    event.setLogMonoTime(stamp);
+    event.setValid(command != "invalid");
+    event.initManagerState();
+    auto bytes = message.toBytes();
+    msgq_msg_t frame{bytes.size(), reinterpret_cast<char *>(bytes.begin())};
+    if (msgq_msg_send(&frame, &manager) != static_cast<int>(frame.size)) return 2;
+    std::cout << stamp << std::endl;
+  }
+  for (auto &q : queues) msgq_close_queue(&q);
+  msgq_close_queue(&manager);
+}
