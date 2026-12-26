@@ -161,6 +161,7 @@ The conditions when automatic turn control (ATC) moves into the neighbouring lan
 - A change into the next lane starts on the same dashed check, or on a newly opened lane, only when the previous change crossed its line before it finished; otherwise it needs steering torque.
 - An ATC request starts once. The driver steering against it or the fork cancel cue ends it at once, and it does not start again while the same guidance lasts. A change that has started goes on until the model ends it.
 - Below 30 km/h no lane change starts or waits. The turn desire comes as soon as the maneuver is classified as a turn (the road edge on that side more than 4 m away, or within 20 m of an ATC turn below 35 km/h with no lane beside the car). Past 80° of steering with the model's turn easing, the turn desire is off for 10 s.
+- A turn request (ATC or the right latched lever) enters the driving model as one asked a little while ago, because a new one makes the model draw a turn on a straight road too. The model remembers it for 5 s. If the wheel is more than 10° into the turn by then, it goes on remembering until the car has turned 20°. If it had forgotten, turning the wheel more than 60° that way brings the request back as long as it is still on. After the 5 s this holds at 25 km/h or below and for 25 m (Ioniq 5 PE, built-in CD210 model).
 
 ### `AtcLaneCount` — ATC lane count
 
