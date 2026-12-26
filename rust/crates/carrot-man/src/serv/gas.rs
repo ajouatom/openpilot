@@ -12,7 +12,7 @@ const TURN_GAS_DIST_M: f64 = 150.;
 impl CarrotServ {
     /// Before a junction turn the cap keeps falling, so the floor of one press
     /// hid the whole slowdown (00000068, 12-21: pedal released 199 m before a
-    /// right turn, 55 km/h held to 31 m before it; the driver pressed SET- four
+    /// right turn, 55 km/h held to 24 m before it; the driver pressed SET- four
     /// times). Once the pedal is released, wherever that was, the floor there
     /// follows the cap down and stays down for the rest of that cap.
     fn hold_gas_floor_to_turn(&mut self, car: &CarState, desired: f64, source: &str) {
