@@ -88,6 +88,17 @@ fn remote_heads(
         .collect())
 }
 
+/// Ends by itself when less than 1 kB/s comes for 2 min. The callers can then give
+/// a slow line its time: a branch that is new here is 265 MB, 221 s at 1.2 MB/s.
+const FETCH: [&str; 6] = [
+    "git",
+    "-c",
+    "http.lowSpeedLimit=1000",
+    "-c",
+    "http.lowSpeedTime=120",
+    "fetch",
+];
+
 fn step(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
@@ -169,7 +180,7 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
             if names.is_empty() {
                 continue;
             }
-            let mut fetch = step(&["git", "fetch"]);
+            let mut fetch = step(&FETCH);
             fetch.extend(flags.iter().map(|flag| (*flag).to_owned()));
             if let Some(depth) = depth {
                 if !flags.contains(&"--no-tags") {
@@ -259,7 +270,7 @@ fn fetch_branch_steps(
     }
     // A depth-1 fetch marks its tip shallow even when the commit is already
     // complete here, cutting that history.
-    let mut fetch = step(&["git", "fetch"]);
+    let mut fetch = step(&FETCH);
     if is_shallow(git)? && missing(git, commit)? {
         fetch.extend(step(&["--no-tags", "--depth=1"]));
     }

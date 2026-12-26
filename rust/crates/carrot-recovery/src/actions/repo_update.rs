@@ -202,7 +202,7 @@ fn native_capture(
 fn checked_git(config: &Config, args: &[&str], lock: &File) -> Result<String, Error> {
     let mut argv = vec!["git"];
     argv.extend_from_slice(args);
-    let output = native_capture(config, &argv, 180, lock)?;
+    let output = native_capture(config, &argv, 900, lock)?;
     if output.code != 0 {
         return Err(Error::Source(output.combined()));
     }
