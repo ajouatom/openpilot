@@ -66,6 +66,8 @@ const LOOKAHEAD_MAX: f64 = 40.;
 /// m/s² of added lateral acceleration, and its change per second.
 const ACCEL_MAX: f64 = 0.5;
 const RATE: f64 = 1.;
+/// Gone in 0.2 s under the hand that takes the car back; let go, it fades in half a second.
+const RATE_BACK: f64 = 2.5;
 
 pub struct Sample<'a> {
     /// Steering, with no lane change, turn, ATC or turn signal.
@@ -148,7 +150,13 @@ impl DriverLine {
             }
             _ => 0.,
         };
-        self.accel += (wanted - self.accel).clamp(-RATE * DT, RATE * DT);
+        // Torque is left positive, the acceleration right: of one sign they are against each other.
+        let (wanted, rate) = if self.accel * s.torque > PUSH * self.accel.abs() {
+            (0., RATE_BACK)
+        } else {
+            (wanted, RATE)
+        };
+        self.accel += (wanted - self.accel).clamp(-rate * DT, rate * DT);
         self.accel / s.speed.max(MIN_SPEED).powi(2)
     }
 
@@ -266,7 +274,7 @@ fn pull(s: &Sample<'_>, place: f64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DriverLine, Sample, ACCEL_MAX, KEEP_BESIDE_S, KEEP_S, REST};
+    use super::{DriverLine, Sample, ACCEL_MAX, KEEP_BESIDE_S, KEEP_S, RATE_BACK, REST};
 
     const XS: [f64; 33] = {
         let mut xs = [0.; 33];
@@ -457,11 +465,36 @@ mod tests {
                 road.run(after);
                 assert!(road.hold.hold.is_none(), "{why}");
                 // What is left of the force fades in half a second, for the lines that are
-                // lost before the end.
-                assert_eq!(road.hold.holds(), after < 1., "{why}");
+                // lost before the end; pushed back, it is gone by now.
+                let fades = after < 1. && road.torque >= 0.;
+                assert_eq!(road.hold.holds(), fades, "{why}");
                 assert_eq!(road.run(0.6), 0., "{why}");
                 assert!(!road.hold.holds(), "{why}");
             }
+        }
+    }
+
+    #[test]
+    fn under_the_hand_that_takes_the_car_back_the_force_is_gone_in_two_tenths() {
+        for mirror in [false, true] {
+            let mut road = Road::riding(mirror);
+            let mut force = road.run(1.2);
+            assert!(force > 0.25, "{force}");
+            road.torque = -400.;
+            let mut steps = 0;
+            while road.hold.holds() {
+                let next = road.step();
+                assert!((0. ..=RATE_BACK * 0.01 + 1e-9).contains(&(force - next)));
+                (force, steps) = (next, steps + 1);
+            }
+            assert!(steps <= 20, "{steps}");
+            // A knock on the wheel, shorter than any such push that was recorded, ends nothing.
+            let mut road = Road::riding(mirror);
+            let force = road.run(1.2);
+            road.torque = -400.;
+            assert!(road.run(0.08) < force - 0.15);
+            road.torque = 0.;
+            assert!(road.run(0.5) > 0.2 && road.hold.hold.is_some());
         }
     }
 
