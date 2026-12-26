@@ -566,7 +566,7 @@ A new stop for a light begins when the driving model plans to lose more than 30 
 - The score says whether the car will really stand at the end of the plan. It was learnt from real drives. A plan that ends almost at a standstill or brakes to its end raises it, and so does a red. A plan that speeds up again at its end (a hump, a bend), a far one, a road without a speed limit and the right turn signal at a red lower it. In mode `0`, or while the camera names no colours, the score alone decides. A stop asked for with the paddles does not use it.
 - Where the road bends and the planned stop lies more than 5 m to the side, a stop begins only with a red, up to a quarter of the distance.
 - Where the stock navigation knows no speed limit (alleys, housing estates) a red or a yellow is always needed, unless a turn signal is on.
-- A green that went out less than 3 s ago counts as a yellow: then the model's plan is enough at any speed.
+- A green with no red beside it ends what an earlier red says. A green that went out less than 3 s ago counts as a yellow: then the model's plan is enough at any speed.
 - None of this applies to a stop that has begun.
 - The same holds below 9 km/h: with neither a red nor a yellow no stop begins.
 

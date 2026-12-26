@@ -686,6 +686,47 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn a_green_alone_ends_what_an_earlier_red_says() {
+        use crate::signal::transport::Context;
+        let (car, model, radar) = (CarState::default(), Model::default(), Radar::default());
+        let input = observation(&car, &model, &radar);
+        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+        // 12-23, route 71 segment 10: a red, a green beside it, the green alone, nothing.
+        for (i, (colors, red, green)) in [
+            (&["red"][..], 0, u64::MAX),
+            (&["red", "green"], 1, 0),
+            (&["green"], u64::MAX, 0),
+            (&[], u64::MAX, 1),
+            (&["red"], 0, 2),
+            (&[], 1, 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = 10. + i as f64 * 0.05;
+            let tracks: Vec<_> = colors
+                .iter()
+                .map(|color| serde_json::json!({"box":[640,250,680,270],"raw":color}))
+                .collect();
+            let read = StartRead {
+                context: Context {
+                    now,
+                    selfdrive_enabled: true,
+                    enabled: true,
+                    valid: true,
+                    drive: true,
+                },
+                observation: Some(
+                    serde_json::json!({"timestamp":now,"frame_id":i,"session":"road","tracks":tracks}),
+                ),
+            };
+            planner.signal_start(&input, Some(&read), false);
+            assert_eq!(planner.frames_since_camera_red, red, "{i}");
+            assert_eq!(planner.frames_since_camera_green, green, "{i}");
+        }
+    }
+
+    #[test]
     fn standstill_tap_rejoins_cruise_only_after_valid_loss_of_color() -> Result<(), Error> {
         use crate::signal::{prepare::Geometry, priority::Candidate, transport::Context};
         struct NoGeometry;

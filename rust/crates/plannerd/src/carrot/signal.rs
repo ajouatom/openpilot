@@ -196,7 +196,12 @@ impl CarrotPlanner {
         let seen = start::camera_color(context.now, s.observation.as_ref());
         self.camera_looks = seen.is_some();
         let since = |frames: u64, now: bool| if now { 0 } else { frames.saturating_add(1) };
-        self.frames_since_camera_red = since(self.frames_since_camera_red, seen == Some(1));
+        // Only a green: the light has changed, or the red was a tail lamp. A red beside it stays.
+        self.frames_since_camera_red = if seen == Some(2) {
+            u64::MAX
+        } else {
+            since(self.frames_since_camera_red, seen == Some(1))
+        };
         let green = seen.is_some_and(|colors| colors & 2 != 0);
         self.frames_since_camera_green = since(self.frames_since_camera_green, green);
         let mut decision = self.start_guard.update_vehicle(
