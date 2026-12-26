@@ -5,7 +5,6 @@ use crate::{
     load_shed,
     math::maximum,
     path::Path,
-    planned_stop,
     point::{Point, TrackId},
     predictor,
     primary::{self, constants::*, source, stationary_geometry::cross_position_cost},
@@ -202,23 +201,6 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
             // delays the next frame's switch to vision.
             self._vision_transition_radar = None;
         }
-        let matched = if self.enable_radar_tracks > 0 {
-            let planned = self.planned_stop_tracker.update(&planned_stop::Frame {
-                time_s: time,
-                v_ego,
-                model,
-                points: &points,
-                path: &path,
-                lead_d_rel: matched
-                    .as_ref()
-                    .map(|matched| matched.point.d_rel)
-                    .or(vision_candidate.map(|lead| lead.d_rel)),
-            });
-            matched.or(planned)
-        } else {
-            self.planned_stop_tracker.reset();
-            matched
-        };
         let mut lead_one = if let Some(matched) = &matched {
             Some(self.radar_lead(
                 &matched.point,
