@@ -330,6 +330,9 @@ mod tests {
             // Onto the line, 0.95 m off at 150, and along it.
             let touch = drive(0.3, 0.95, true, mirrored);
             assert!(touch[160..].iter().all(|&score| score < GONE));
+            // Up to the line, 0.65 m off at 127, and the hands go off.
+            let given_up = drive(0.8, 0.65, true, mirrored);
+            assert!(given_up[125] > LAMP && given_up[130..].iter().all(|&score| score < GONE));
             // The car drifts there by itself.
             let drift = drive(0.3, 0.95, false, mirrored);
             assert!(drift.iter().all(|&score| score < LAMP));

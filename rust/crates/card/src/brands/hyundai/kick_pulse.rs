@@ -192,6 +192,9 @@ pub struct KickPulse<C = LaneCrossing> {
     pub end: u32,
     /// The running pulse is the driver's crossing on the car with the score.
     own: bool,
+    /// The side whose crossing ran to its maximum: no new one before the score has let go of
+    /// that line. 0 none.
+    worn: u8,
     /// The running pulse came from the model trigger.
     pub model_pulse: bool,
     model_hold: BlinkHold,
@@ -210,6 +213,7 @@ impl<C: Crossing + Default> Default for KickPulse<C> {
             start: 0,
             end: 0,
             own: false,
+            worn: 0,
             model_pulse: false,
             model_hold: BlinkHold::default(),
             remote_pulse: false,
@@ -234,12 +238,19 @@ impl<C: Crossing> KickPulse<C> {
             .as_ref()
             .is_some_and(|model| matches!(model.phase, Phase::Starting | Phase::Finishing));
         let allowed = input.enabled && drive && !input.lamp && !input.tunnel && !changing;
+        if let Some(score) = input.score.filter(|_| self.worn != 0) {
+            if score.over[usize::from(self.worn - 3)] < GONE {
+                self.worn = 0;
+            }
+        }
         let mut side = match &input.score {
             // A pulse that runs is renewed below, not started again.
             Some(score) => (0..2)
                 .filter(|_| allowed && frame >= self.end)
                 .find(|&line| score.over[line] > LAMP && score.colour[line].div_euclid(10) != 2)
-                .map_or(0, |line| line as u8 + 3),
+                .map(|line| line as u8 + 3)
+                .filter(|&side| side != self.worn)
+                .unwrap_or(0),
             None => self.crossing.update(
                 input.model.as_ref().map(|model| &model.lines),
                 f64::from(frame) * DT,
@@ -341,7 +352,11 @@ impl<C: Crossing> KickPulse<C> {
         };
         let frame = input.frame;
         let other_change = changing && view.bit + 2 != self.side;
-        if frame >= self.end || frame - self.start >= CROSSING_HOLD_MAX_FRAMES || other_change {
+        let worn = frame - self.start >= CROSSING_HOLD_MAX_FRAMES;
+        if worn {
+            self.worn = self.side;
+        }
+        if frame >= self.end || worn || other_change {
             self.crossing_hold = None;
             return;
         }
@@ -638,6 +653,20 @@ mod tests {
             (CROSSING_HOLD_MAX_FRAMES..=CROSSING_HOLD_MAX_FRAMES + RUN_OUT).contains(&on),
             "{on}"
         );
+        // Nor does it start again as long as the score stays on that line.
+        let sure = Car {
+            score: Some(0.99),
+            ..own(Some([-0.4, 2.8]))
+        };
+        let mut bench = Bench::default();
+        let on = lit(&bench.run(3000, sure, 3, 0)) as u32;
+        assert!(on <= CROSSING_HOLD_MAX_FRAMES + RUN_OUT, "{on}");
+        let let_go = Car {
+            score: Some(0.1),
+            ..sure
+        };
+        assert!(dark(&bench.run(5, let_go, 0, 0)));
+        assert!(only(&bench.run(50, sure, 3, 0), 3));
     }
 
     #[test]

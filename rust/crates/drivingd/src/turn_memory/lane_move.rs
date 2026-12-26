@@ -7,7 +7,9 @@
 //! `over_line` decides, with a higher mark than for the lamp: a driver who only rides the line
 //! past something must not be taken into the next lane. The model is told of a lane change and
 //! it is taken out of its memory again 1.5 s after the car is over the line, so that another
-//! lane does not follow, or when the driver stops it.
+//! lane does not follow, or when the driver stops it. Before the line it also ends 0.3 s after
+//! the score has let go: a driver who stops beside the line and takes the hands off only wanted to
+//! pass something. Kept for the 4 s it had, the notice took the replayed car over the line.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
 //! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 6 moves;
@@ -19,7 +21,7 @@
 //! line or a blue one the car must come back with the hands off. Not in a turn (45 degrees of
 //! wheel), not with a car beside, by the checks of a lane change with the lever, or the other
 //! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
-use openpilot_control_policy::over_line::TOLD;
+use openpilot_control_policy::over_line::{GONE, TOLD};
 use std::collections::VecDeque;
 
 const TURN_DEG: f64 = 45.;
@@ -34,7 +36,9 @@ const SWAP: f64 = 0.8;
 const OVER: f64 = 1.;
 /// From the line to the edge of the road (m).
 const ROOM: f64 = 2.2;
-/// The driver keeps pushing and the car no longer comes nearer: it is held there.
+/// The driver keeps pushing and the car no longer comes nearer: it is held there. Or the score is
+/// under `GONE`, with the hands on or off: once told, the model plans the change, which holds the
+/// score up as long as the car goes on.
 const STOPPED_S: f64 = 0.3;
 const HOLD_S: f64 = 4.;
 /// Once over the line, until the model is at home in the new lane: it went back from two of
@@ -83,7 +87,8 @@ impl LaneMove {
     /// The side (0 left, 1 right) of the move in progress. `car` and `view` are None where
     /// they are stale or something else is asked of the model.
     pub fn update(&mut self, now: f64, car: Option<&Car>, view: Option<&View>) -> Option<usize> {
-        let dt = self.last.map_or(f64::NAN, |last| now - last);
+        let last = self.last;
+        let dt = last.map_or(f64::NAN, |last| now - last);
         let (Some(car), Some(view), true) = (car, view, dt > 0. && dt <= MAX_GAP) else {
             *self = Self {
                 last: Some(now),
@@ -92,9 +97,9 @@ impl LaneMove {
             return None;
         };
         self.last = Some(now);
-        let swapped = self.track.back().is_some_and(|(_, line)| {
-            (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP)
-        });
+        let before = self.track.back().map(|(_, line)| *line);
+        let swapped = before
+            .is_some_and(|line| (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP));
         let out = car.speed <= MIN_SPEED || car.wheel.abs() >= TURN_DEG;
         if out {
             self.hold = None;
@@ -115,9 +120,17 @@ impl LaneMove {
             let push = if side == 0 { car.torque } else { -car.torque };
             let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
-                hold.nearest = hold.nearest.min(near);
-                if swapped || near - hold.nearest > OVER {
+                // In the next lane both lines move over at once, or this one is farther off and
+                // stays there: a line that jumps for one frame is taken back in the next.
+                let was = before.unwrap_or(view.line);
+                let both = near - was[side] > SWAP && was[1 - side] - view.line[1 - side] > SWAP;
+                if was[side] - near < SWAP {
+                    hold.nearest = hold.nearest.min(near);
+                }
+                if both || near - hold.nearest > OVER {
                     hold.over.get_or_insert(now);
+                } else if hold.over == last && near - hold.nearest < SWAP {
+                    hold.over = None;
                 }
                 let rate = match self.track.front() {
                     Some((t, line)) if self.track.len() > 4 => {
@@ -125,7 +138,7 @@ impl LaneMove {
                     }
                     _ => 0.,
                 };
-                hold.stopped = if push > PUSH && rate < RATE_END {
+                hold.stopped = if (push > PUSH && rate < RATE_END) || view.over[side] < GONE {
                     hold.stopped + dt
                 } else {
                     0.
@@ -231,8 +244,8 @@ mod tests {
         assert!(drive.run(&mut s, 6).iter().all(Option::is_none), "not sure");
         s.view.over[1] = 0.99;
         assert_eq!(drive.step(&mut s), Some(1));
-        // Once told, the model changes its path and the score is of no use.
-        s.view.over[1] = 0.;
+        // Once told, the model plans the change: the score stays above GONE as long as it goes on.
+        s.view.over[1] = 0.5;
         (drive, s)
     }
 
@@ -243,7 +256,8 @@ mod tests {
             // The driver lets go.
             (s.car.torque, s.car.wheel) = (0., 0.);
             assert!(drive.run(&mut s, 25).iter().all(|side| *side == Some(1)));
-            (s.view.line, s.rate) = ([0.4, 2.6], 0.);
+            // Over it there is no score of the line that was crossed.
+            (s.view.line, s.view.over, s.rate) = ([0.4, 2.6], [0.; 2], 0.);
             let out = drive.run(&mut s, 60);
             assert!(out[..30].iter().all(Option::is_some));
             assert!(out[30..].iter().all(Option::is_none));
@@ -277,6 +291,39 @@ mod tests {
         ];
         for (why, change) in cases {
             assert!(none(change), "{why}");
+        }
+    }
+
+    #[test]
+    fn it_ends_before_the_line_when_the_car_stops_and_the_hands_go_off() {
+        for mirror in [false, true] {
+            let (mut drive, mut s) = started(mirror);
+            // Up to the line, 0.65 m off it, and no farther: as over_line has it, 0.24.
+            assert!(drive.run(&mut s, 6).iter().all(Option::is_some));
+            (s.car.torque, s.car.wheel, s.rate) = (0., 0., 0.);
+            // A few frames of it are nothing yet.
+            for over in [0.24, 0.5] {
+                s.view.over[1] = over;
+                assert!(drive.run(&mut s, 4).iter().all(Option::is_some));
+            }
+            s.view.over[1] = 0.24;
+            let out = drive.run(&mut s, 80);
+            assert!(out[4].is_some() && out[6..].iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn a_line_that_jumps_for_a_frame_is_not_the_next_lane() {
+        for (line, jump) in [(0, -1.5), (0, 1.5), (1, -1.5), (1, 1.5)] {
+            for mirror in [false, true] {
+                let (mut drive, mut s) = started(mirror);
+                (s.car.torque, s.car.wheel, s.rate, s.view.over[1]) = (0., 0., 0., 0.24);
+                s.view.line[line] += jump;
+                assert!(drive.step(&mut s).is_some());
+                s.view.line[line] -= jump;
+                let out = drive.run(&mut s, 7);
+                assert!(out[6].is_none(), "line {line} by {jump}");
+            }
         }
     }
 
