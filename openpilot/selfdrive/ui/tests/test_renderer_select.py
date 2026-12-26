@@ -296,14 +296,17 @@ def test_preimported_legacy_ui_is_replaced_by_a_clean_process(device, host, monk
   assert rs.load_native() is None and len(calls) == 1
 
 
+MESSAGES = {'log.capnp/struct CarState': ['vEgo @0:Float32']}
+
+
 def write_library(folder, inputs, rust='1.94.1'):
   import platform
   folder.mkdir(parents=True)
   library = folder / input_hash.LIBRARY
   library.write_bytes(b'library')
   (folder / input_hash.MANIFEST).write_text(json.dumps({
-    'schema': 1, 'abi': input_hash.ABI, 'arch': platform.machine(), 'rust': rust, 'inputs': inputs,
-    'files': {input_hash.LIBRARY: input_hash.file_hash(library)}}))
+    'schema': input_hash.SCHEMA, 'abi': input_hash.ABI, 'arch': platform.machine(), 'rust': rust, 'inputs': inputs,
+    'files': {input_hash.LIBRARY: input_hash.file_hash(library)}, 'messages': MESSAGES}))
   return library
 
 
@@ -314,6 +317,7 @@ def test_prebuilt_library_comes_first_and_old_ones_are_refused(device, monkeypat
   import platform
   monkeypatch.setattr(input_hash, 'ROOT', tmp_path / 'repo')
   monkeypatch.setattr(input_hash, 'input_hash', lambda: 'now')
+  monkeypatch.setattr(input_hash, 'messages', lambda root: MESSAGES)
   monkeypatch.setattr(input_hash, 'rust_version', lambda root: '1.94.1')
   folders = {'prebuilt': tmp_path / 'repo' / input_hash.WORKSPACE / 'prebuilt' / platform.machine(),
              'built': tmp_path / 'store/out/onroad_native'}

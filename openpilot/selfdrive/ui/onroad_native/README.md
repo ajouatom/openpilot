@@ -15,7 +15,7 @@ python3 -c "from openpilot.common.params import Params; Params().put_int('Carrot
 pkill -f selfdrive.ui.ui
 ```
 
-`prebuilt/aarch64`의 완성 파일을 씁니다. GitHub `Onroad UI` 작업이 만든 `onroad-native-aarch64` 그대로입니다. 지금 코드로 만든 파일이 아니면 읽지 않고 기존 화면으로 갑니다. 개발용 ARM64 빌드는 지정된 Rust 도구가 설치된 환경에서 실행합니다.
+`prebuilt/aarch64`의 완성 파일을 씁니다. GitHub `Onroad UI` 작업이 만든 `onroad-native-aarch64` 그대로입니다. 지금 코드로 만든 파일이 아니면 읽지 않고 기존 화면으로 갑니다. 메시지 정의(`log.capnp`, `car.capnp` 등)는 항목이 늘어난 것까지는 괜찮고, 화면이 읽는 항목이 바뀌거나 없어지면 읽지 않습니다. 개발용 ARM64 빌드는 지정된 Rust 도구가 설치된 환경에서 실행합니다.
 
 ```bash
 cd openpilot/selfdrive/ui/onroad_native
@@ -80,6 +80,6 @@ cargo run --release -p replay -- run <기록 폴더> --out <폴더> --compare
 |---|---|
 | [디자인 시스템](https://github.com/jominki354/CarrotPilot_hmi_design_system) 토큰 | `tools/tokens.py import <폴더>` 뒤 `generate` |
 | `Cargo.lock` | `tools/vendor.py` |
-| `crates`, `assets`, `Cargo.*`, 메시지 정의, `msgq` | GitHub 작업이 끝난 뒤 `onroad-native-aarch64`를 `prebuilt/aarch64`에 넣기 |
+| `crates`, `assets`, `Cargo.*`, `msgq`, 화면이 읽는 메시지 항목(늘어난 것은 빼고) | GitHub 작업이 끝난 뒤 `onroad-native-aarch64`를 `prebuilt/aarch64`에 넣기 |
 
 `tokens.rs`와 `vendor/`는 직접 고치지 않습니다. 주행 영상, 위치, 차량 정보는 저장소에 넣지 않습니다.
