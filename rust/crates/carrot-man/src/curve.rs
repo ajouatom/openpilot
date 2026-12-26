@@ -163,9 +163,9 @@ pub fn curve_speed(model: &ModelPath, input: CurveInput) -> Option<CurveSpeed> {
 }
 
 /// The model path's bend, 1/m: its curvature now (median of the first three
-/// points) and the largest |curvature| 1-3 s ahead (points 10..=17, 0.98-2.82
-/// s). Points slower than 3 m/s count as straight; None while the path itself
-/// is slow or malformed.
+/// points) and the largest |curvature| past them as far as `curve_speed` looks
+/// (points 3..=24, 0.09-5.63 s). None when any of these points is lost or
+/// slower than 3 m/s: a view that is missing is not a straight road.
 pub fn path_bend(model: &ModelPath) -> Option<(f64, f64)> {
     if model.velocity.len() != 33 || model.yaw_rate.len() != 33 {
         return None;
@@ -176,9 +176,7 @@ pub fn path_bend(model: &ModelPath) -> Option<(f64, f64)> {
     };
     let mut now = [curvature(0)?, curvature(1)?, curvature(2)?];
     now.sort_by(f64::total_cmp);
-    let ahead = (10..=17)
-        .map(|i| curvature(i).map_or(0., f64::abs))
-        .fold(0., f64::max);
+    let ahead = (3..=24).try_fold(0_f64, |most, i| Some(most.max(curvature(i)?.abs())))?;
     Some((now[1], ahead))
 }
 
@@ -444,13 +442,26 @@ mod tests {
     #[test]
     fn the_path_bend_reads_the_curvature_now_and_the_largest_ahead() {
         let mut path = model(15., 0.01, 0.);
-        for rate in &mut path.yaw_rate[10..] {
+        for rate in &mut path.yaw_rate[3..] {
             *rate = -0.004 * 15.;
         }
         let (now, ahead) = path_bend(&path).unwrap();
         assert!((now - 0.01).abs() < 1e-9 && (ahead - 0.004).abs() < 1e-9);
-        path.velocity[1] = 2.;
-        assert!(path_bend(&path).is_none(), "the car itself too slow");
+        for i in 3..=24 {
+            let mut sharp = path.clone();
+            sharp.yaw_rate[i] = 0.02 * 15.;
+            let ahead = path_bend(&sharp).unwrap().1;
+            assert!((ahead - 0.02).abs() < 1e-9, "{i}: {ahead}");
+        }
+        let straight = path_bend(&model(15., 0., 0.)).unwrap();
+        assert_eq!(straight, (0., 0.), "a straight road is seen, not missing");
+        for i in 0..=24 {
+            for (velocity, yaw_rate) in [(2.9, 0.), (f64::NAN, 0.), (15., f64::NAN)] {
+                let mut lost = path.clone();
+                (lost.velocity[i], lost.yaw_rate[i]) = (velocity, yaw_rate);
+                assert!(path_bend(&lost).is_none(), "{i} {velocity} {yaw_rate}");
+            }
+        }
         assert!(path_bend(&ModelPath::default()).is_none());
     }
 
