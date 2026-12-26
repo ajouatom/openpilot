@@ -36,9 +36,9 @@ impl Ambient {
         lerp(alpha, alpha.max(GROUND_UNDER), self.ground)
     }
 
-    /// 밤에 아이보리 글자와 하얀 판을 살짝 누른다. 상태색은 그대로 둔다.
+    /// 밤에는 기기가 화면을 크게 어둡게 하므로 흐린 회색을 끌어올린다. 밝은 글자와 상태색은 그대로다.
     pub fn ink(&self, color: Rgba) -> Rgba {
-        if self.dark > 0.0 { color.dim(lerp(1.0, ambient::INK, self.dark)) } else { color }
+        if self.dark > 0.0 { color.lift(ambient::LIFT * self.dark) } else { color }
     }
 }
 

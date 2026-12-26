@@ -6,8 +6,8 @@ use scene::Rgba;
 pub mod ambient {
     /// 이보다 작은 변화는 무시
     pub const HOLD: f32 = 0.08;
-    /// 어두울 때 아이보리와 하얀 판의 밝기
-    pub const INK: f32 = 0.86;
+    /// 어두울 때 흐린 회색을 밝은 글자 쪽으로 끌어올리는 몫
+    pub const LIFT: f32 = 0.45;
     /// 눈부실 때 외곽선 진하기
     pub const OUTLINE_ALPHA: f32 = 0.95;
     /// 눈부실 때 외곽선 두께 배수
@@ -72,6 +72,8 @@ pub mod color {
 
         /// 신호등과 알림 카드 바탕
         pub const BODY: Rgba = Rgba::hex(0x0A0A09);
+        /// 어두울 때 신호등 바탕
+        pub const BODY_NIGHT: Rgba = Rgba::hex(0x262420);
         /// 신호등 렌즈 반사
         pub const SHINE: Rgba = Rgba::hex(0xFFFFFF);
     }
@@ -300,6 +302,8 @@ pub mod outline {
 pub mod plate {
     /// 바탕 진하기. 아래 깔린 그림자와 겹쳐 뒤가 약 20% 비친다
     pub const ALPHA: f32 = 0.62;
+    /// 어두울 때 둘레 선 진하기. 검은 영상 위에서 판의 모양을 남긴다
+    pub const NIGHT_RIM_ALPHA: f32 = 0.5;
     /// 둘레 선 진하기
     pub const RIM_ALPHA: f32 = 0.22;
     /// 그림자 진하기
@@ -1109,6 +1113,8 @@ pub mod gap_bar {
         /// 빈 칸
         pub empty_alpha: f32,
         pub grow: f32,
+        /// 어두울 때 빈 칸
+        pub night_empty_alpha: f32,
         /// 설정속도 칸 오른쪽으로 띄우는 폭
         pub offset: f32,
         pub radius: f32,
@@ -1122,6 +1128,7 @@ pub mod gap_bar {
         empty: Rgba::hex(0xF7F5F2),
         empty_alpha: 0.3,
         grow: 4.0,
+        night_empty_alpha: 0.48,
         offset: 20.0,
         radius: 5.4,
         under_alpha: 0.7,
@@ -1133,6 +1140,7 @@ pub mod gap_bar {
         empty: Rgba::hex(0xF7F5F2),
         empty_alpha: 0.3,
         grow: 1.4,
+        night_empty_alpha: 0.48,
         offset: 15.0,
         radius: 2.4,
         under_alpha: 0.7,
@@ -1765,6 +1773,7 @@ pub mod notice_card {
         pub line: f32,
         /// 둘째 줄을 줄이는 한계
         pub min_sub_size: f32,
+        pub night_rim_alpha: f32,
         /// 좌우 여백. 첫 줄 글자 크기 대비
         pub pad_x: f32,
         /// 위아래 여백. 첫 줄 글자 크기 대비
@@ -1812,6 +1821,7 @@ pub mod notice_card {
         icon_tall: 1.16,
         line: 1.16,
         min_sub_size: 44.0,
+        night_rim_alpha: 0.5,
         pad_x: 0.52,
         pad_y: 0.32,
         radius: 41.0,
@@ -1849,6 +1859,7 @@ pub mod notice_card {
         icon_tall: 1.16,
         line: 1.16,
         min_sub_size: 18.0,
+        night_rim_alpha: 0.5,
         pad_x: 0.52,
         pad_y: 0.32,
         radius: 18.0,
@@ -3089,6 +3100,15 @@ pub mod traffic_light {
         pub lens: f32,
         /// 켜진 렌즈 크기
         pub lit_scale: f32,
+        /// 어두울 때 바탕
+        pub night_body: Rgba,
+        /// 어두울 때 바탕 진하기
+        pub night_body_alpha: f32,
+        /// 어두울 때 꺼진 렌즈
+        pub night_dim_alpha: f32,
+        /// 어두울 때 켜진 렌즈에 흰색을 섞는 양
+        pub night_lit_mix: f32,
+        pub night_rim_alpha: f32,
         pub pause: Rgba,
         pub paused_alpha: f32,
         pub red: Rgba,
@@ -3120,9 +3140,14 @@ pub mod traffic_light {
         glow: 150.0,
         glow_alpha: 0.4,
         green: Rgba::hex(0x42C285),
-        height: 82.0,
-        lens: 21.5,
+        height: 98.0,
+        lens: 26.0,
         lit_scale: 1.1,
+        night_body: Rgba::hex(0x262420),
+        night_body_alpha: 0.92,
+        night_dim_alpha: 0.34,
+        night_lit_mix: 0.08,
+        night_rim_alpha: 0.5,
         pause: Rgba::hex(0xF7F5F2),
         paused_alpha: 0.68,
         red: Rgba::hex(0xF0384E),
@@ -3137,7 +3162,7 @@ pub mod traffic_light {
         wait_lost: 2.0,
         wait_pause: 0.5,
         wait_red: 0.15,
-        width: 192.0,
+        width: 232.0,
     };
 }
 
