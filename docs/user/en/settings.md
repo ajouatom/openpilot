@@ -499,7 +499,7 @@ Open Settings → Display → Brightness & View. The two choices work independen
 
 - The first boot with this update switches both **Onroad Graphics** and **Carrot Web Version** to Modern (`1`), even if you previously selected Legacy (`0`). This happens once. Subsequent reboots and updates preserve each setting independently.
 - **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same. The UI falls back to Legacy if Modern cannot start.
-- **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
+- **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. AR overlays require Legacy. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.
 

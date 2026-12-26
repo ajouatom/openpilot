@@ -1,13 +1,54 @@
 //! Device and rehearsal use the same boot protocol. Only the rehearsal can
 //! resolve paths relative to a private simulation directory.
 use super::{isolated, state::Store};
-use std::{env, io, net::Ipv4Addr, path::Path, process::Command};
+use std::{
+    env, io,
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Entry {
     Trial,
     Rehearsal(Option<Ipv4Addr>),
     Device(Option<Ipv4Addr>),
+}
+
+/// Where a device, or a rehearsal of one, keeps its web.
+pub(super) struct Place {
+    pub root: PathBuf,
+    pub watch: PathBuf,
+    pub device: bool,
+}
+
+fn device() -> bool {
+    cfg!(target_arch = "aarch64")
+        && Path::new("/AGNOS").is_file()
+        && Path::new("/TICI").is_file()
+        && env::var_os("SIMULATION").is_none()
+        && env::var_os("OPENPILOT_PREFIX").is_none_or(|p| p == "d")
+        && env::var_os("PARAMS_ROOT").is_none_or(|p| p == "/data/params")
+}
+
+/// Documentation addresses belong to rehearsals and no real device has one.
+pub(super) fn place(ip: Ipv4Addr) -> io::Result<Place> {
+    if ip.is_documentation() {
+        let root = isolated()?;
+        return Ok(Place {
+            root: root.join("data/carrot"),
+            watch: root.join("watch"),
+            device: false,
+        });
+    }
+    if !ip.is_private() || !device() {
+        return Err(io::Error::other("invalid device environment or address"));
+    }
+    Ok(Place {
+        root: "/data/carrot".into(),
+        watch: "/tmp/carrot_web_watchdog".into(),
+        device: true,
+    })
 }
 
 impl Entry {
@@ -40,21 +81,11 @@ impl Entry {
                     root.join("watch"),
                 )
             }
-            "device"
-                if ip.is_none_or(|ip| ip.is_private())
-                    && cfg!(target_arch = "aarch64")
-                    && Path::new("/AGNOS").is_file()
-                    && Path::new("/TICI").is_file()
-                    && env::var_os("SIMULATION").is_none()
-                    && env::var_os("OPENPILOT_PREFIX").is_none_or(|p| p == "d")
-                    && env::var_os("PARAMS_ROOT").is_none_or(|p| p == "/data/params") =>
-            {
-                Store::open(
-                    Self::Device(ip),
-                    "/data/carrot".into(),
-                    "/tmp/carrot_web_watchdog".into(),
-                )
-            }
+            "device" if ip.is_none_or(|ip| ip.is_private()) && device() => Store::open(
+                Self::Device(ip),
+                "/data/carrot".into(),
+                "/tmp/carrot_web_watchdog".into(),
+            ),
             _ => Err(io::Error::other("invalid device environment or address")),
         }
     }

@@ -1535,6 +1535,16 @@
     color: var(--cw-dropdown-check-fg);
   }
 
+  .cw-action-menu__detail {
+    margin-inline-start: auto;
+    color: var(--cw-dropdown-item-fg-muted);
+    font-size: var(--cw-dropdown-shortcut-size);
+  }
+
+  .cw-action-menu__detail + .cw-action-menu__check {
+    margin-inline-start: 0;
+  }
+
   .cw-action-menu__item[aria-checked="false"] .cw-action-menu__check {
     visibility: hidden;
   }

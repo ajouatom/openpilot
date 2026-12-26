@@ -26,9 +26,13 @@ Carrot Web is a local device-management interface. Do not expose it directly to 
 
 Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches both Carrot Web and Onroad Graphics to Modern (`1`) once. Later updates preserve each selection. Reboot while parked after changing either setting. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
 
-Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
+Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** also has `Support` for an external helper.
 
-For AR overlays or external remote terminal support, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
+For AR overlays, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect.
+
+- **Vision display mode:** the button on the Drive page selects `Fit`, `Default` or `Fill`.
+- **Remote support:** starting `Support` in Terminal sends the address and PIN to the Carrot support channel. The first start downloads the connection program (about 38 MB). Five wrong PINs block access until support is started again. Commands of the helper do not run while every Carrot Web page is closed.
+- **Recovery page:** port 6999 starts early in the boot, separately from 7000, and stays available when a build fails. With Modern selected it opens the new recovery page, or the existing one if that cannot start. It has a terminal, `Git`, tmux logs, rebuild, reboot, `CWP Push` and `Support`. Git actions that change files are refused during a build.
 
 The following sections describe the Legacy interface available for recovery.
 

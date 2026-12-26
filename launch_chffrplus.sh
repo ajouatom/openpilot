@@ -257,6 +257,15 @@ function start_carrot_recovery {
     return
   fi
 
+  # The new web brings its own page for 6999. It hands over to this server when it
+  # cannot run, and holds its own lock, so starting it twice is harmless.
+  if [ -f /AGNOS ] && [ -f /TICI ] && [ -f "$DIR/scripts/carrot_recovery.sh" ] &&
+     { [ ! -e /data/params/d/CarrotWebMode ] || [ "$(cat /data/params/d/CarrotWebMode 2>/dev/null)" = "1" ]; }; then
+    echo "Starting carrot recovery page on 6999."
+    setsid bash "$DIR/scripts/carrot_recovery.sh" "$DIR" "$py_bin" >> /tmp/carrot_recovery.log 2>&1 &
+    return
+  fi
+
   echo "Starting carrot recovery server on 6999."
   (cd "$DIR" && "$py_bin" "$recovery_script" --port 6999 >> /tmp/carrot_recovery.log 2>&1 &)
 }

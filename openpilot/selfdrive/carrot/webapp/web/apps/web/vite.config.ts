@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
     publicDir: device ? false : here('./public/'),
     plugins: [
       mode === 'device' && deviceAssetManifest(),
-      mode === 'device' && terminalStyles(),
+      device && terminalStyles(),
       solidPlugin(),
       !device && {
         name: 'carrot-prepaint',
@@ -58,7 +58,9 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       outDir: here(guest ? './dist-device/support/' : device ? './dist-device/' : './dist/'),
       emptyOutDir: true,
-      rolldownOptions: guest ? { input: here('./src/device/guest.html') } : device ? {} : {
+      rolldownOptions: guest ? { input: here('./src/device/guest.html') } : device ? {
+        input: { index: here('./src/device/index.html'), recovery: here('./src/device/recovery.html') },
+      } : {
         output: {
           codeSplitting: {
             groups: [{ name: 'settings-catalog', test: /settings-catalog[\\/]generated[\\/]/ }],
