@@ -1,0 +1,17 @@
+{
+  "$description": "@carrot/ui divider component tokens (v0 draft; component -> semantic/component references only)",
+  "divider": {
+    "bg": {
+      "$type": "color",
+      "$value": "{border.default}"
+    },
+    "width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "margin-y": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    }
+  }
+}

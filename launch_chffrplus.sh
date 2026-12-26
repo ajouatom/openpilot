@@ -694,6 +694,19 @@ function launch {
   export CARROT_STARTUP_RECOVERY=1
   cleanup_stale_git_lfs_hooks
 
+  # Before anything is built from half old and half new files. This launcher may
+  # be one of them, so start the finished one, at most once per boot.
+  if [ -z "${CARROT_UPDATE_FINISHED:-}" ]; then
+    local finished=0
+    bash "$DIR/scripts/finish_update.sh" "$DIR" || finished=$?
+    if [ "$finished" = 10 ]; then
+      export CARROT_UPDATE_FINISHED=1
+      unset AGNOS_VERSION
+      cd "$DIR"
+      exec "$DIR/launch_chffrplus.sh"
+    fi
+  fi
+
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
   #

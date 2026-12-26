@@ -1,0 +1,149 @@
+{
+  "$description": "@carrot/ui tabs component tokens (v0 draft; component -> semantic/component references only)",
+  "tabs": {
+    "list": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.subtle}"
+      },
+      "gap": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      },
+      "padding": {
+        "$type": "dimension",
+        "$value": "{space.1}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.2xl}"
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      }
+    },
+    "tab": {
+      "fg": {
+        "default": {
+          "$type": "color",
+          "$value": "{fg.muted}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{fg.default}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{accent.soft.fg}"
+        },
+        "disabled": {
+          "$type": "color",
+          "$value": "{fg.subtle}"
+        }
+      },
+      "bg": {
+        "hover": {
+          "$type": "color",
+          "$value": "{bg.hover}"
+        },
+        "selected": {
+          "$type": "color",
+          "$value": "{accent.soft.bg}"
+        }
+      },
+      "padding-x": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      },
+      "height": {
+        "$type": "dimension",
+        "$value": "{control.height.md}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.lg}"
+      },
+      "shadow": {
+        "selected": {
+          "$type": "shadow",
+          "$value": "{shadow.raised}"
+        }
+      }
+    },
+    "font": {
+      "family": {
+        "$type": "fontFamily",
+        "$value": "{text.family}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "panel": {
+      "padding": {
+        "$type": "dimension",
+        "$value": "{space.4}"
+      },
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "border": {
+        "$type": "color",
+        "$value": "{border.subtle}"
+      },
+      "border-width": {
+        "$type": "dimension",
+        "$value": "{border.width.thin}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.xl}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "resize-duration": {
+        "$type": "duration",
+        "$value": "{motion.duration.slower}"
+      },
+      "resize-ease": {
+        "$type": "cubicBezier",
+        "$value": "{motion.ease.standard}"
+      },
+      "enter-duration": {
+        "$type": "duration",
+        "$value": "{motion.duration.slow}"
+      },
+      "enter-ease": {
+        "$type": "cubicBezier",
+        "$value": "{motion.ease.standard}"
+      },
+      "enter-offset": {
+        "$type": "dimension",
+        "$value": "{motion.offset.enter}"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+@layer cw.patterns {
+  .system-backup {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    overflow-wrap: anywhere;
+  }
+  .system-backup__qr {
+    width: min(100%, 46vh);
+    justify-self: center;
+    image-rendering: pixelated;
+  }
+  .system-backup summary {
+    cursor: pointer;
+    padding-block: var(--cw-space-3);
+  }
+}

@@ -1,0 +1,255 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  /* Three columns share the available width. */
+  .system-status-bar {
+    position: relative;
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-3);
+    width: 100%;
+    min-width: 0;
+    padding: var(--cw-space-2) var(--cw-space-3);
+    background: var(--cw-system-aside-card-bg);
+    border: var(--cw-border-width-thin) solid var(--cw-system-aside-card-border);
+    border-radius: var(--cw-system-aside-card-radius);
+    box-shadow: var(--cw-system-aside-card-shadow);
+    text-align: start;
+    transition:
+      background-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      border-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      transform var(--cw-motion-duration-micro) var(--cw-motion-ease-standard);
+  }
+
+  @media (hover: hover) {
+    .system-status-bar:hover {
+      background: var(--cw-bg-hover);
+      border-color: var(--cw-border-default);
+    }
+  }
+
+  .system-status-bar:has(> .system-status-bar__open:active) {
+    transform: scale(var(--cw-motion-scale-press));
+  }
+
+  /* The whole card opens the details. Only a value with its own bubble lies above. */
+  .system-status-bar__open {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+
+  .system-status-bar__chevron {
+    flex: none;
+    color: var(--cw-fg-subtle);
+    transition:
+      color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      transform var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+  }
+
+  @media (hover: hover) {
+    .system-status-bar:hover .system-status-bar__chevron {
+      color: var(--cw-fg-muted);
+      transform: translateX(var(--cw-motion-offset-nudge));
+    }
+  }
+
+  .system-status-strip {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) repeat(2, minmax(0, 1fr));
+    gap: 0;
+    margin: 0;
+  }
+
+  .system-status-cell + .system-status-cell {
+    padding-inline-start: var(--cw-space-3);
+    border-inline-start: var(--cw-border-width-thin) solid var(--cw-system-status-border);
+  }
+
+  .system-status-cell:not(:last-child) {
+    padding-inline-end: var(--cw-space-2);
+  }
+
+  .system-status-bar--loading {
+    pointer-events: none;
+  }
+
+  /* As tall as the value that takes its place. */
+  .system-status-bar--loading .system-status-value {
+    display: flex;
+    align-items: center;
+    height: 1lh;
+    max-width: 8rem;
+  }
+
+  .system-device-info {
+    display: grid;
+    gap: var(--cw-space-4);
+  }
+
+  .system-device-info__row:disabled {
+    cursor: default;
+  }
+
+  .system-device-info__group {
+    display: grid;
+    gap: var(--cw-space-2);
+  }
+
+  .system-device-info__title {
+    padding-inline: var(--cw-space-1);
+  }
+
+  .system-device-info__card {
+    display: grid;
+    margin: 0;
+    background: var(--cw-bg-inset);
+    border: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-radius: var(--cw-radius-xl);
+    overflow: hidden;
+  }
+
+  .system-device-info__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-3);
+    width: 100%;
+    min-height: var(--cw-control-height-sm);
+    padding: var(--cw-space-2) var(--cw-space-3);
+    background: transparent;
+    border: 0;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+  }
+
+  .system-device-info__row + .system-device-info__row {
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  @media (hover: hover) {
+    .system-device-info__row:hover:not(:disabled) {
+      background: var(--cw-bg-hover);
+    }
+  }
+
+  .system-device-info__row:focus-visible {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  .system-device-info__key {
+    flex: none;
+    max-width: 55%;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-xs);
+    font-weight: var(--cw-text-weight-medium);
+    line-height: var(--cw-text-leading-snug);
+  }
+
+  .system-device-info__val {
+    margin: 0;
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-xs);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-snug);
+    text-align: end;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .system-device-info__val[data-mono='true'] {
+    font-family: var(--cw-text-family-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .system-status-cell {
+    display: grid;
+    gap: calc(var(--cw-space-1) / 2);
+    min-width: 0;
+  }
+
+  @container (width > 18rem) {
+    .system-status-cell {
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+    }
+
+    .system-status-label { align-self: end; }
+  }
+
+  .system-status-label {
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-xs);
+    line-height: var(--cw-text-leading-tight);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .system-status-value {
+    margin: 0;
+    color: var(--cw-system-status-value-fg);
+    font-size: var(--cw-text-size-sm);
+    font-weight: var(--cw-text-weight-semibold);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--cw-text-leading-snug);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 640px) {
+    .system-status-bar {
+      padding: var(--cw-space-3) var(--cw-space-4);
+    }
+
+    .system-status-cell + .system-status-cell {
+      padding-inline-start: var(--cw-space-4);
+    }
+
+    .system-status-cell:not(:last-child) {
+      padding-inline-end: var(--cw-space-3);
+    }
+  }
+
+  /* Reserve extra room for localized uptime without breaking the shared baseline. */
+  @container (width <= 27rem) {
+    .system-status-strip {
+      grid-template-columns: minmax(max-content, 8fr) repeat(2, minmax(0, 11fr));
+    }
+
+    .system-status-cell + .system-status-cell { padding-inline-start: var(--cw-space-2); }
+  }
+
+  @container (width <= 18rem) {
+    .system-status-strip {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .system-status-strip .system-status-cell {
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: baseline;
+      gap: var(--cw-space-2);
+      padding: var(--cw-space-1) 0;
+      border-inline-start: 0;
+    }
+
+    .system-status-cell + .system-status-cell {
+      border-top: var(--cw-border-width-thin) solid var(--cw-system-status-border);
+    }
+
+    .system-status-value { text-align: end; }
+
+    .system-status-label {
+      font-size: var(--cw-text-size-2xs);
+      white-space: nowrap;
+    }
+
+    .system-status-value { font-size: var(--cw-text-size-xs); }
+  }
+}

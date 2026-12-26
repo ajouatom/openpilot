@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+arrayvec = { version = "0.7", default-features = false, features = ["std"] }
+libc = "0.2"
+
+abi = { path = "crates/abi" }
+wire = { path = "crates/wire" }
+
+# 온로드 화면과 함께 쓰는 것
+model = { path = "../../ui/onroad_native/crates/model" }
+scene = { path = "../../ui/onroad_native/crates/scene" }
+components = { path = "../../ui/onroad_native/crates/components" }
+raster = { path = "../../ui/onroad_native/crates/raster" }
+ingest = { path = "../../ui/onroad_native/crates/ingest" }
+recorder = { path = "../../ui/onroad_native/crates/recorder" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+strip = "debuginfo"
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

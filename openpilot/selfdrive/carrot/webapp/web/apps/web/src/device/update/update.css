@@ -1,0 +1,90 @@
+@layer cw.patterns {
+  .device-update {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    overflow-wrap: anywhere;
+  }
+
+  .device-update .system-actions:empty,
+  .device-update__policy [role="status"]:empty {
+    display: none;
+  }
+
+  /* On a narrow card a third button gets its own line. */
+  @container (max-width: 34rem) {
+    .device-update .system-actions:has(> :nth-child(3)) {
+      flex-wrap: wrap;
+    }
+
+    .device-update .system-actions:has(> :nth-child(3)) > .device-update__reboot {
+      flex-basis: 100%;
+    }
+  }
+
+  .device-update__details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-update__info {
+    min-width: 0;
+  }
+
+  .device-update__info summary {
+    min-height: var(--cw-size-touch);
+    padding: var(--cw-space-3) var(--cw-system-row-padding-x);
+    cursor: pointer;
+  }
+
+  .device-update__versions {
+    display: grid;
+    grid-template-columns: fit-content(36%) minmax(0, 1fr);
+    gap: var(--cw-space-1) var(--cw-space-3);
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+    margin: 0;
+  }
+
+  .device-update__versions dt {
+    color: var(--cw-fg-muted);
+    word-break: keep-all;
+  }
+
+  .device-update__versions dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .device-update [tabindex="-1"]:focus-visible {
+    outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+    outline-offset: var(--cw-focus-offset);
+  }
+
+  .device-update__message {
+    margin: 0;
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  .device-update__system-retry {
+    margin-inline-start: var(--cw-space-2);
+  }
+
+  .device-update__policy .system-row + .system-row {
+    border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+
+  /* A short state wraps between words, not inside them. */
+  .device-update__branch .system-row__side {
+    word-break: keep-all;
+    overflow-wrap: normal;
+    min-width: min-content;
+  }
+
+  .device-update__confirm .cw-dialog__body {
+    overflow-wrap: anywhere;
+  }
+}

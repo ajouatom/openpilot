@@ -1,0 +1,16 @@
+[package]
+name = "components"
+description = "값을 상태로 바꾸고 자리를 정한다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrayvec.workspace = true
+model.workspace = true
+scene.workspace = true
+
+[lints]
+workspace = true

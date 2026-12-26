@@ -1,0 +1,403 @@
+{
+  "schema": 1,
+  "generatedBy": "packages/tokens/build.mjs",
+  "ruleVersion": "0.2.0",
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "contrastThemes": [
+    "high"
+  ],
+  "counts": {
+    "primitive": 155,
+    "semantic": 191,
+    "component": 1392,
+    "componentFiles": 57
+  },
+  "highContrastOverrides": {
+    "dark": 8,
+    "light": 9
+  },
+  "contrastPairs": 282,
+  "sources": [
+    {
+      "file": "src/primitive.tokens.json",
+      "bytes": 23763,
+      "sha256": "3cd61d1a39f19752ddf2437ccb904c4c932e97c57b5899040c73dcf9090b76f8",
+      "tokens": 155
+    },
+    {
+      "file": "src/semantic.dark.tokens.json",
+      "bytes": 18510,
+      "sha256": "415571d4a274b874c4ab072d8c44afc3f8c76c90cec274a31a91f3896fbe38ff",
+      "tokens": 191
+    },
+    {
+      "file": "src/semantic.light.tokens.json",
+      "bytes": 18526,
+      "sha256": "d04e801b5b8c66e65c72e70d991188f55a5a08e7f4a373e42ea23e4aa4cabf52",
+      "tokens": 191
+    },
+    {
+      "file": "src/semantic.high.tokens.json",
+      "bytes": 1803,
+      "sha256": "e0e4baed76e00cc7c4b5de3487598022003cb1fc70ba7e4283b572454cd3e071",
+      "tokens": 17
+    },
+    {
+      "file": "src/components/accordion.tokens.json",
+      "bytes": 2738,
+      "sha256": "fc1e16797fba27bdfe0f458d57f57562f03f3ad5167371b0e26ae1aa3bf58a47",
+      "tokens": 28
+    },
+    {
+      "file": "src/components/alert-dialog.tokens.json",
+      "bytes": 1246,
+      "sha256": "2638b585abb4263ae98c8fa750cbc1a532246b38a7b3d0ff64fe47d4d249189e",
+      "tokens": 16
+    },
+    {
+      "file": "src/components/avatar.tokens.json",
+      "bytes": 1284,
+      "sha256": "ff27bed7031d2c3b5c4945bfa0344228513fe6b99b90a28a5a0dd6b5c40ca3ad",
+      "tokens": 12
+    },
+    {
+      "file": "src/components/badge.tokens.json",
+      "bytes": 1602,
+      "sha256": "386e0f1c86906d59b2c9a37db78dc08813785fa8a05ee0c0668bcb8c47f36422",
+      "tokens": 16
+    },
+    {
+      "file": "src/components/banner.tokens.json",
+      "bytes": 3420,
+      "sha256": "b572bd6fb95951fbd3de38c9e35f1a5b56fd5b707fd111682f53da0856af6b42",
+      "tokens": 35
+    },
+    {
+      "file": "src/components/brand-lockup.tokens.json",
+      "bytes": 1510,
+      "sha256": "587a252f6f5b85e4856bf9fd396139688b261e6315554b6f333f09fe9d95705e",
+      "tokens": 15
+    },
+    {
+      "file": "src/components/breadcrumb.tokens.json",
+      "bytes": 923,
+      "sha256": "bb6de8f698ea147baf3289abdad7cf648765cecc9ad5e641f79f0ab8ce0d325a",
+      "tokens": 11
+    },
+    {
+      "file": "src/components/button.tokens.json",
+      "bytes": 4851,
+      "sha256": "33eb79753ce87fd0a00aa9ae116c5389b596c95e8409f985ebed34898e48ab35",
+      "tokens": 45
+    },
+    {
+      "file": "src/components/card.tokens.json",
+      "bytes": 2068,
+      "sha256": "fba7da5bd5018a9900d7ff6479daf43a84be43bb64ab3d0084456e2227d1bf0e",
+      "tokens": 20
+    },
+    {
+      "file": "src/components/checkbox.tokens.json",
+      "bytes": 2349,
+      "sha256": "f188df4062897cb8904c74e1eac9c25854ca34af090b35f0c110846789f10db6",
+      "tokens": 22
+    },
+    {
+      "file": "src/components/chip.tokens.json",
+      "bytes": 2696,
+      "sha256": "c84db78c2bf4ab8c6b75a967a29f72c04e5d1044f36a36f8c219c0851e17a34b",
+      "tokens": 26
+    },
+    {
+      "file": "src/components/code-block.tokens.json",
+      "bytes": 1272,
+      "sha256": "836247f9715ba4217de9279e75f3258a5e92d97fd410484ec2adb3a12ea848cf",
+      "tokens": 16
+    },
+    {
+      "file": "src/components/command-palette.tokens.json",
+      "bytes": 2439,
+      "sha256": "cec8c7d148cb48665778b02bd6f7c37c8d45116f7e634424c8e2c04d12690a02",
+      "tokens": 33
+    },
+    {
+      "file": "src/components/dialog.tokens.json",
+      "bytes": 2596,
+      "sha256": "fdbda0425160bb38094b57ae95eb685de67d12995d7294de854cc7194dd2dc36",
+      "tokens": 27
+    },
+    {
+      "file": "src/components/divider.tokens.json",
+      "bytes": 386,
+      "sha256": "16d87ccc9d1051ea8bba5c5aa218e3eb95091c76459c4d860a47b4dac69c0af6",
+      "tokens": 3
+    },
+    {
+      "file": "src/components/drawer.tokens.json",
+      "bytes": 1185,
+      "sha256": "6c3c331c313c0e78e6f420f89fc3973928b5a635fe804cfcb67f4843faddf248",
+      "tokens": 15
+    },
+    {
+      "file": "src/components/drive-dock.tokens.json",
+      "bytes": 1320,
+      "sha256": "53b0f294b573feafd8a7bf540bff74ef9c93e3c1debde3bca2974dc64d175296",
+      "tokens": 17
+    },
+    {
+      "file": "src/components/drive-empty-state.tokens.json",
+      "bytes": 1200,
+      "sha256": "3ebfdd7e2b77ab39ec4cdb6397c48b520e3afe52042c6dc3fbb185e81f64f9a3",
+      "tokens": 15
+    },
+    {
+      "file": "src/components/drive-layout.tokens.json",
+      "bytes": 1191,
+      "sha256": "7a0226417bdbf914a604b9ba3faf18737fa69c693e634e7894f2c819192bca87",
+      "tokens": 14
+    },
+    {
+      "file": "src/components/drive-workspace.tokens.json",
+      "bytes": 4583,
+      "sha256": "001bbddbaeec7c22c179c8afe54225ea88a319cc0884ab8fdb5c102ccc9ae4a0",
+      "tokens": 59
+    },
+    {
+      "file": "src/components/dropdown.tokens.json",
+      "bytes": 3091,
+      "sha256": "0b5ae4296cc4010038b64ca37107c6b3c8a19992d2556363f49f5c36097c11ad",
+      "tokens": 31
+    },
+    {
+      "file": "src/components/empty-state.tokens.json",
+      "bytes": 1184,
+      "sha256": "de1bde92b36b1d5bf13799ad32f9f4d045c7b3f72a7753dc7f7a49635eae9bea",
+      "tokens": 15
+    },
+    {
+      "file": "src/components/field.tokens.json",
+      "bytes": 3184,
+      "sha256": "29e7441c2617d4e4ad571c18ac58561b3c91af78547142a307db402edef94b80",
+      "tokens": 32
+    },
+    {
+      "file": "src/components/icon-button.tokens.json",
+      "bytes": 2317,
+      "sha256": "e8c9d69b2344ac74f227152fa88b04c8004430abd258fb0ef308ce8fdc1105d1",
+      "tokens": 20
+    },
+    {
+      "file": "src/components/intro.tokens.json",
+      "bytes": 8862,
+      "sha256": "4fc16baeaa6f3e9d6eafe935cb6d5281df109176f7235e552acdcce19fa040cc",
+      "tokens": 91
+    },
+    {
+      "file": "src/components/kbd.tokens.json",
+      "bytes": 919,
+      "sha256": "2e0273449fb3c410b9c9d11eb2a19ca0534a5fd2932d0f886cc3cf43973fc25d",
+      "tokens": 12
+    },
+    {
+      "file": "src/components/link.tokens.json",
+      "bytes": 845,
+      "sha256": "e18fc7b19d2c313f8018ad30d8904034b60b570433f4f9a2dc7237178a2c111b",
+      "tokens": 7
+    },
+    {
+      "file": "src/components/logs.tokens.json",
+      "bytes": 6520,
+      "sha256": "591f7c2b64a824245d1e028dfac376f16b00e97207e223ec4483b0a08388b416",
+      "tokens": 79
+    },
+    {
+      "file": "src/components/media.tokens.json",
+      "bytes": 2107,
+      "sha256": "323516e35580ef3c81266e0ff7edf93e4efee3d61b1220d373348552e5152539",
+      "tokens": 27
+    },
+    {
+      "file": "src/components/menu.tokens.json",
+      "bytes": 2216,
+      "sha256": "d16ad005b71e85d6671717f3173c7122e92be18fcdf2c57488ab551ceabbf101",
+      "tokens": 22
+    },
+    {
+      "file": "src/components/navigation.tokens.json",
+      "bytes": 3704,
+      "sha256": "851c2c988d75a0180b7574bfd2dec0a985fdf378afaa6362160b6562f3a0365c",
+      "tokens": 35
+    },
+    {
+      "file": "src/components/number-field.tokens.json",
+      "bytes": 1712,
+      "sha256": "1762c63d73a9fa9ce13bfebb3b8c7d767cfdf329a145f9d9b8f83f5cb095d0e6",
+      "tokens": 22
+    },
+    {
+      "file": "src/components/pagination.tokens.json",
+      "bytes": 973,
+      "sha256": "f6c32cfbb6f0ccb9ab4164858a818766e801f0b00c2c5a8ee5c2ce0f05bbadbf",
+      "tokens": 12
+    },
+    {
+      "file": "src/components/popover.tokens.json",
+      "bytes": 1293,
+      "sha256": "8e82a4f78e419d98d31508dbadd1b6d0aa906b612e1e3c3a78d1731e55d84469",
+      "tokens": 13
+    },
+    {
+      "file": "src/components/progress.tokens.json",
+      "bytes": 1511,
+      "sha256": "a1a6f99edb0b8df31256359e67c722172d5b72d2d1a20808920f1708e7c91d56",
+      "tokens": 14
+    },
+    {
+      "file": "src/components/radio.tokens.json",
+      "bytes": 2147,
+      "sha256": "9a74149b0043d9bb51c4500b4e333346b1eb46bccdb7d0209532b6230061914a",
+      "tokens": 20
+    },
+    {
+      "file": "src/components/readout.tokens.json",
+      "bytes": 1902,
+      "sha256": "8d8fdf74a1d5e19140f6cb8216de9ae0a40e0dcee004862a85f782ba6b9c00a1",
+      "tokens": 19
+    },
+    {
+      "file": "src/components/row.tokens.json",
+      "bytes": 3201,
+      "sha256": "a3bd0afdab8e04d437b32388b19f11a18a7287878b2e870510acffe401a1b815",
+      "tokens": 32
+    },
+    {
+      "file": "src/components/scroll-area.tokens.json",
+      "bytes": 1275,
+      "sha256": "21d2b18043c0c0e19d67c1bcc49e7b6ebad5489c04299b7b2ddcef4d1fdbca62",
+      "tokens": 12
+    },
+    {
+      "file": "src/components/search-field.tokens.json",
+      "bytes": 1130,
+      "sha256": "ad110895e2f8c3ca9c4732901efb5f91fe76c85cb7abb6c9109acd73c163808f",
+      "tokens": 14
+    },
+    {
+      "file": "src/components/segmented.tokens.json",
+      "bytes": 2246,
+      "sha256": "6c1d056c9a994ded14997a69d6ce7a0e1ffb9373978d7b79fd526b1b508570ce",
+      "tokens": 21
+    },
+    {
+      "file": "src/components/select.tokens.json",
+      "bytes": 2038,
+      "sha256": "d2f8cce0fb4ed88c59e4202628074c4c726fe549e944b43dcc5096a0f248f200",
+      "tokens": 20
+    },
+    {
+      "file": "src/components/skeleton.tokens.json",
+      "bytes": 719,
+      "sha256": "2b1e69e428baf87685983762a8c298246b5c776ed30c224fa35892cbcdb5824c",
+      "tokens": 7
+    },
+    {
+      "file": "src/components/slider.tokens.json",
+      "bytes": 1895,
+      "sha256": "558017bebd1a099c8d0a270151990a3db0c3b3fcf0139d8f40e68e98076df58a",
+      "tokens": 18
+    },
+    {
+      "file": "src/components/spinner.tokens.json",
+      "bytes": 859,
+      "sha256": "688e5eecf3066d0fae1d07fb1961a26d35afb5f2b6ae977e9d2541ab63f40123",
+      "tokens": 8
+    },
+    {
+      "file": "src/components/stat-card.tokens.json",
+      "bytes": 1437,
+      "sha256": "e8321c319134df81e6fd552416be751ebb2bd7df06b6b4363df0499bb8e1bdfd",
+      "tokens": 18
+    },
+    {
+      "file": "src/components/stepper.tokens.json",
+      "bytes": 2116,
+      "sha256": "c736d8b6889cfc98aae82c2209a79242c6e9ced9e898b505f5d8697c809ca3cc",
+      "tokens": 20
+    },
+    {
+      "file": "src/components/switch.tokens.json",
+      "bytes": 1512,
+      "sha256": "d3969e191a4afdd1d833ef97127ade069d9155cfb520068b5b0dae0055d8095b",
+      "tokens": 13
+    },
+    {
+      "file": "src/components/system.tokens.json",
+      "bytes": 9599,
+      "sha256": "066876ddf9424166d9c198b0a6b21b0023695ecda017f425871dfc86bad13766",
+      "tokens": 128
+    },
+    {
+      "file": "src/components/table.tokens.json",
+      "bytes": 2808,
+      "sha256": "8cefe490dcb7b70d8a177eb6ecc341f0afaaf931775c2f9717db01ffc064b6bf",
+      "tokens": 29
+    },
+    {
+      "file": "src/components/tabs.tokens.json",
+      "bytes": 3307,
+      "sha256": "d04a8abee9b3ce4dfeccc840ffbaf297f75988bdc2cb836418641f6a498f0740",
+      "tokens": 32
+    },
+    {
+      "file": "src/components/textarea.tokens.json",
+      "bytes": 1268,
+      "sha256": "791027e40377fb1ac4dc8842ba29ffb79e3fc61b57b2eddae0093551cd912344",
+      "tokens": 16
+    },
+    {
+      "file": "src/components/timeline.tokens.json",
+      "bytes": 1342,
+      "sha256": "86c5aecb88eaf772da3ef4f76ad5c7dabf0551c0c682847e6e28742b193c9446",
+      "tokens": 16
+    },
+    {
+      "file": "src/components/toast.tokens.json",
+      "bytes": 2256,
+      "sha256": "b01e78a9a02cb7d2e58edf5671f101ee17b8a97a3a3741ebb9bfe8d44766f8b7",
+      "tokens": 23
+    },
+    {
+      "file": "src/components/toggle-group.tokens.json",
+      "bytes": 1107,
+      "sha256": "cd335d1db55819f731222289761a59d876ef15d16d5bc5b7780e622ad7208af3",
+      "tokens": 14
+    },
+    {
+      "file": "src/components/tooltip.tokens.json",
+      "bytes": 1096,
+      "sha256": "a056de4cc464278ff5670cdbf66c4cfe1592f093a80e6b808c6e1d17b9ffb7d5",
+      "tokens": 11
+    },
+    {
+      "file": "src/components/top.tokens.json",
+      "bytes": 2426,
+      "sha256": "08bfa5f99f70ab409be13529bb25a6984796aa9cf28e503bc6970990ed64e94c",
+      "tokens": 24
+    }
+  ],
+  "outputs": [
+    {
+      "file": "dist/tokens.css",
+      "bytes": 90575,
+      "sha256": "bdada4421ab12ac4645fd6fe6bcaac4b51acd4da7eb5ee19656119860ecc6416"
+    },
+    {
+      "file": "dist/tokens.d.ts",
+      "bytes": 109047,
+      "sha256": "3a2631976fd53d11afd755da47179cee3faaaa12e8eaa63e8f47c979d397917f"
+    }
+  ]
+}

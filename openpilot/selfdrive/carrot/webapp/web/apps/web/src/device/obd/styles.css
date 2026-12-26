@@ -1,0 +1,6 @@
+@layer cw.patterns {
+  .obd-page .obd-values > div { align-items: baseline; }
+  .obd-page .obd-values :is(dt, dd) { min-width: 0; }
+  .obd-page .obd-values dd { text-align: end; white-space: pre-line; }
+  .obd-page .bt-toolbar { align-items: start; }
+}

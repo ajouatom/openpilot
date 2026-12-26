@@ -1,0 +1,25 @@
+@layer cw.patterns {
+  .preference-list {
+    container-type: inline-size;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .preference-list .system-row {
+    flex-wrap: wrap;
+  }
+
+  .preference-list .system-row__copy {
+    flex-basis: 45%;
+  }
+
+  .preference-list .cw-select-wrap {
+    flex: 0 1 45%;
+    min-width: min(100%, 14rem);
+  }
+
+  @container (max-width: 30rem) {
+    .preference-list .cw-select-wrap {
+      flex-basis: 100%;
+    }
+  }
+}

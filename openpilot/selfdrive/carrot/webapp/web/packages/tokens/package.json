@@ -1,0 +1,30 @@
+{
+  "name": "@carrot/tokens",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Carrot Web design tokens — DTCG sources and generated CSS/types/manifest",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": [
+    "./dist/tokens.css"
+  ],
+  "files": [
+    "dist",
+    "src",
+    "build.mjs",
+    "check.mjs",
+    "tokens-core.mjs",
+    "tokens.baseline.json",
+    "README.md"
+  ],
+  "exports": {
+    "./tokens.css": "./dist/tokens.css",
+    "./manifest.json": "./dist/tokens.manifest.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node check.mjs",
+    "prepack": "node build.mjs && node check.mjs"
+  }
+}

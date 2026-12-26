@@ -661,6 +661,8 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "CarrotUiRenderer",
+            "CarrotWebMode",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]
@@ -4865,6 +4867,68 @@
       "default": 100,
       "unit": 5,
       "display_unit": "percent"
+    },
+    {
+      "group": "화면",
+      "name": "CarrotUiRenderer",
+      "title": "온로드 그래픽(0)",
+      "descr": "0: 레거시(기본)\n1: 모던(실험)\n재부팅 후 적용. 모던을 시작할 수 없으면 레거시로 복귀",
+      "egroup": "DISPLAY",
+      "etitle": "Onroad Graphics(0)",
+      "edescr": "0: Legacy (default)\n1: Modern (experimental)\nReboot to apply. Falls back to Legacy if Modern cannot start.",
+      "cgroup": "显示",
+      "ctitle": "行车图形(0)",
+      "cdescr": "0: 经典（默认）\n1: 现代（实验）\n重启后生效。现代版无法启动时回到经典版。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 레거시",
+          "1 모던"
+        ],
+        "en": [
+          "0 Legacy",
+          "1 Modern"
+        ],
+        "zh": [
+          "0 经典",
+          "1 现代"
+        ]
+      }
+    },
+    {
+      "group": "화면",
+      "name": "CarrotWebMode",
+      "title": "당근웹 선택(0)",
+      "descr": "0: 기존 당근웹(기본)\n1: 새 당근웹(실험)\n재부팅 후 같은 주소에서 사용. 새 웹에서는 AR 표시와 외부 터미널 원격 지원 미제공",
+      "egroup": "DISPLAY",
+      "etitle": "Carrot Web Version(0)",
+      "edescr": "0: Legacy (default)\n1: Modern (experimental)\nReboot and reopen the same address. AR overlays and external terminal support require Legacy.",
+      "cgroup": "显示",
+      "ctitle": "网页版本(0)",
+      "cdescr": "0: 经典（默认）\n1: 现代（实验）\n重启后使用原地址。现代版不提供 AR 叠加和外部终端远程支持。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 레거시",
+          "1 모던"
+        ],
+        "en": [
+          "0 Legacy",
+          "1 Modern"
+        ],
+        "zh": [
+          "0 经典",
+          "1 现代"
+        ]
+      }
     },
     {
       "group": "화면",

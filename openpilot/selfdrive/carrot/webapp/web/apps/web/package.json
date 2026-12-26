@@ -1,0 +1,41 @@
+{
+  "name": "@carrot/web",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode demo",
+    "typecheck": "tsc --noEmit",
+    "build:demo": "vite build --mode demo",
+    "build:device": "vite build --mode device && pnpm run build:guest",
+    "build:handoff": "node scripts/build-handoff.mjs",
+    "build:guest": "vite build --mode guest",
+    "build": "pnpm run check:boundaries && pnpm run typecheck && pnpm run build:demo && pnpm run build:device && pnpm run build:handoff",
+    "check:boundaries": "node scripts/check-boundaries.mjs"
+  },
+  "dependencies": {
+    "@carrot/brand": "workspace:*",
+    "@carrot/device-entry": "workspace:*",
+    "@carrot/protocol": "workspace:*",
+    "@carrot/tokens": "workspace:*",
+    "@carrot/ui": "workspace:*",
+    "@solidjs/router": "catalog:",
+    "@solidjs/web": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/xterm": "catalog:",
+    "fzstd": "catalog:",
+    "jsqr": "catalog:",
+    "mux.js": "catalog:",
+    "qrcode-generator": "catalog:",
+    "seek-bzip": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@babel/core": "catalog:",
+    "@solidjs/vite-plugin": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

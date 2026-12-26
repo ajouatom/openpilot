@@ -1,0 +1,63 @@
+{
+  "$description": "@carrot/ui scroll-area component tokens (v0 draft; component -> semantic/component references only)",
+  "scroll-area": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.surface}"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.default}"
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.2xl}"
+    },
+    "padding": {
+      "$type": "dimension",
+      "$value": "{space.4}"
+    },
+    "track": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      }
+    },
+    "thumb": {
+      "bg": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{space.3}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.full}"
+      },
+      "hover": {
+        "bg": {
+          "$type": "color",
+          "$value": "{fg.muted}"
+        }
+      },
+      "active": {
+        "bg": {
+          "$type": "color",
+          "$value": "{fg.subtle}"
+        }
+      }
+    },
+    "corner": {
+      "bg": {
+        "$type": "color",
+        "$value": "{bg.surface}"
+      }
+    }
+  }
+}

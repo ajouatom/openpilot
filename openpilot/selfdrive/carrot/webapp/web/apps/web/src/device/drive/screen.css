@@ -1,0 +1,15 @@
+@layer cw.patterns {
+  .onroad-canvas {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .onroad-canvas canvas {
+    display: block;
+  }
+}

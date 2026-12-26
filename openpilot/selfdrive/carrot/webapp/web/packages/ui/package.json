@@ -1,0 +1,32 @@
+{
+  "name": "@carrot/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Carrot UI — Solid 2 shared, domain-agnostic components driven by @carrot/tokens",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": [
+    "./src/styles.css"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css",
+    "./meta": "./src/meta.ts",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "solid-js": "catalog:",
+    "@solidjs/web": "catalog:"
+  },
+  "devDependencies": {
+    "solid-js": "catalog:",
+    "@solidjs/web": "catalog:"
+  },
+  "dependencies": {
+    "@carrot/tokens": "workspace:*"
+  }
+}

@@ -1,0 +1,9 @@
+/* Carrot Badge — local label lettering for editable badge slots.
+   Luckiest Guy, Apache License 2.0. See fonts/LuckiestGuy-LICENSE.txt. */
+@font-face {
+  font-family: 'Carrot Badge';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('./fonts/LuckiestGuy-Regular.woff2') format('woff2');
+}

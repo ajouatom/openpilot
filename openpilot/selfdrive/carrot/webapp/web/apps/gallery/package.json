@@ -1,0 +1,24 @@
+{
+  "name": "@carrot/gallery",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Review the public Carrot UI components with the demo apps.",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@carrot/brand": "workspace:*",
+    "@carrot/tokens": "workspace:*",
+    "@carrot/ui": "workspace:*",
+    "@solidjs/web": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@babel/core": "catalog:",
+    "@solidjs/vite-plugin": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

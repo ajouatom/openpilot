@@ -1,0 +1,164 @@
+@layer cw.patterns {
+  .profile-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .profile-row {
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-1);
+    min-height: calc(var(--cw-size-touch) + 2 * var(--cw-space-2));
+    padding-block: var(--cw-space-2);
+  }
+
+  .profile-row + .profile-row { border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle); }
+
+  .profile-row__head {
+    display: grid;
+    flex: 1 1 auto;
+    gap: var(--cw-space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-row__identity {
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .profile-row__identity .cw-badge,
+  .profile-actions { flex: none; }
+
+  .profile-row__name {
+    display: -webkit-box;
+    min-width: 0;
+    overflow: hidden;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    font-size: var(--cw-text-size-sm);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-snug);
+  }
+
+  .profile-row__meta {
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-2xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .profile-actions .cw-action-menu__trigger:not(:active) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  @media (hover: hover) {
+    .profile-actions .cw-action-menu__trigger:hover:not(:active) { background: var(--cw-bg-hover); }
+  }
+
+  .profile-add { color: var(--cw-accent-soft-fg); }
+
+  .profile-sheet { min-width: 0; }
+  .profiles-dialog .cw-dialog__head { gap: var(--cw-space-1); }
+  .profiles-dialog .cw-dialog__body:has(.profile-feedback) { padding-bottom: var(--cw-space-1); }
+
+  .profile-form {
+    display: grid;
+    gap: var(--cw-space-3);
+    padding-top: calc(var(--cw-focus-width) + var(--cw-space-1));
+  }
+
+  .profile-form__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--cw-space-2);
+  }
+
+  .profile-form__input {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--cw-field-height-sm);
+    padding-inline: var(--cw-field-padding-x);
+    background: var(--cw-field-bg-default);
+    color: var(--cw-field-fg-default);
+    border: var(--cw-field-border-width) solid var(--cw-field-border-default);
+    border-radius: var(--cw-field-radius);
+    font-family: var(--cw-field-font-family);
+    font-size: var(--cw-field-font-size);
+    line-height: var(--cw-field-font-leading);
+    transition: border-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+  }
+
+  .profile-form__input::placeholder { color: var(--cw-field-fg-placeholder); }
+
+  @media (hover: hover) {
+    .profile-form__input:hover:not(:focus) { border-color: var(--cw-field-border-hover); }
+  }
+
+  .profile-form__input:focus { border-color: var(--cw-field-border-focus); }
+
+  .profile-message {
+    margin: 0;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-feedback {
+    min-height: var(--cw-space-5);
+    overflow: hidden;
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-2xs);
+    line-height: var(--cw-space-5);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .profile-changes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .profile-changes > .cw-checkbox + .cw-checkbox {
+    padding-block-start: var(--cw-space-2);
+    border-top: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  .profile-view {
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    min-width: 0;
+  }
+
+  .profile-view__action {
+    display: flex;
+    flex: none;
+    align-items: center;
+  }
+
+  .profile-view__hint { margin: 0; word-break: keep-all; }
+
+  .profile-view__toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--cw-space-2);
+  }
+
+  @container (max-width: 520px) {
+    .profile-view__toolbar { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 420px) {
+    .profiles-dialog { --cw-dialog-padding: var(--cw-space-3); }
+    .profiles-dialog .cw-dialog__title { font-size: var(--cw-text-size-lg); }
+  }
+}

@@ -109,7 +109,9 @@ def cluster_hud_active(params: Params) -> bool:
 def enable_webrtc(started, params, CP: car.CarParams) -> bool:
   # Cluster HUD and Carrot Vision can consume the road camera concurrently.
   # The web encoder remains idle until a Carrot Vision session requests it.
-  return params.get_bool("CarrotVisionEnabled")
+  # The native web owns its own camera/encoder. Follow the running server,
+  # not a selection the user may be editing for the next boot.
+  return params.get_bool("CarrotVisionEnabled") and not (CARROT_WEB_EXTERNAL and os.path.isdir("/dev/shm/carrot_web_native"))
 
 def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HardwareC3xLite")

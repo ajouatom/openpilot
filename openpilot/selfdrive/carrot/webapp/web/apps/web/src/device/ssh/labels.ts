@@ -1,0 +1,67 @@
+import type { Locale } from '@/shared/lib/shell-copy';
+
+const ko = {
+  current: '현재 계정', none: '등록된 항목이 없습니다.', noUser: '연결된 GitHub 계정 없음',
+  user: 'GitHub 계정', lookup: '검사', refresh: '키 새로고침', add: '등록', replace: '변경', remove: '삭제',
+  cancel: '취소', close: '닫기', retry: '다시 불러오기', confirm: (name: string) => `${name}의 저장된 키를 삭제할까요?`,
+  authorization: 'SSH가 켜져 있으면 이 공개키의 개인키를 가진 사람이 기기에 접속할 수 있습니다.',
+  valid: (n: number) => `공개키 ${n}개를 확인했습니다. 계정과 지문을 확인하세요.`, replacing: '변경하면 기존 공개키를 모두 교체합니다.',
+  warning: '다음 기동 때 SSH가 켜지고, 키 파일이 없으면 복구용 키가 등록됩니다.',
+  unsupported: '이 기기는 SSH 키 관리를 지원하지 않습니다.', readonly: '등록된 키 정보만 볼 수 있습니다.',
+  noPreview: '이 기기에서는 GitHub 공개키를 조회할 수 없습니다.',
+  loading: '등록된 키를 불러오는 중', checking: 'GitHub 공개키 조회 중', saving: '키 저장 중', removing: '키 삭제 중',
+  saved: 'SSH 키를 저장했습니다.', unchanged: '이미 같은 공개키가 등록돼 있습니다.', removed: '등록된 SSH 키를 삭제했습니다.',
+  invalid: '영문자, 숫자, 붙임표를 사용해 1~39자로 입력하세요. 처음과 끝에는 붙임표를 쓸 수 없습니다.',
+  missing: 'GitHub 계정을 찾지 못했습니다.', empty: '이 계정에는 등록할 수 있는 공개키가 없습니다.',
+  conflict: '기기 설정 또는 GitHub 공개키가 바뀌었습니다. 현재 상태를 확인하고 다시 조회하세요.',
+  denied: '이 작업을 수행할 권한이 없습니다.', limited: '요청 횟수 제한에 도달했습니다. 잠시 후 다시 시도하세요.',
+  github: 'GitHub 공개키를 가져오지 못했습니다. 연결을 확인하고 다시 시도하세요.',
+  unavailable: '지금은 SSH 키를 관리할 수 없습니다.', loadError: '등록된 키 정보를 불러오지 못했습니다.',
+  unknown: '변경 결과를 확인하지 못했습니다. 현재 등록된 키를 확인하세요.',
+  incomplete: '모든 키의 지문을 확인할 수 없어 적용할 수 없습니다.',
+};
+
+const en: typeof ko = {
+  current: 'Current account', none: 'Nothing registered.', noUser: 'No linked GitHub account',
+  user: 'GitHub account', lookup: 'Check', refresh: 'Refresh keys', add: 'Add', replace: 'Replace', remove: 'Delete',
+  cancel: 'Cancel', close: 'Close', retry: 'Reload', confirm: name => `Delete the saved keys for ${name}?`,
+  authorization: 'When SSH is on, anyone with a matching private key can sign in to this device.',
+  valid: n => (n === 1 ? 'Found 1 public key.' : `Found ${n} public keys.`) + ' Verify the account and fingerprints.',
+  replacing: 'Replacing removes all existing public keys.',
+  warning: 'At the next startup, SSH turns on and recovery keys are added if the key file is missing.',
+  unsupported: 'This device does not support SSH key management.', readonly: 'You can only view stored key details.',
+  noPreview: 'GitHub key lookup is unavailable on this device.',
+  loading: 'Loading stored keys', checking: 'Checking GitHub keys', saving: 'Saving keys', removing: 'Removing keys',
+  saved: 'SSH keys saved.', unchanged: 'These keys are already on this device.', removed: 'Stored SSH keys removed.',
+  invalid: 'Enter 1–39 letters, digits or hyphens. The name cannot start or end with a hyphen.',
+  missing: 'GitHub account not found.', empty: 'This account has no usable public keys.',
+  conflict: 'The device settings or GitHub keys changed. Check the current keys and preview again.',
+  denied: 'You do not have permission for this action.', limited: 'Request limit reached. Try again later.',
+  github: 'Could not fetch keys from GitHub. Check the connection and try again.',
+  unavailable: 'SSH key management is temporarily unavailable.', loadError: 'Could not load stored key details.',
+  unknown: 'Could not confirm the change. Check the keys currently on the device.',
+  incomplete: 'Some fingerprints could not be verified. These keys cannot be applied.',
+};
+
+const zh: typeof ko = {
+  current: '当前账户', none: '尚未注册。', noUser: '未关联 GitHub 账户',
+  user: 'GitHub 账户', lookup: '检查', refresh: '刷新密钥', add: '添加', replace: '更换', remove: '删除',
+  cancel: '取消', close: '关闭', retry: '重新加载', confirm: name => `删除 ${name} 已保存的密钥？`,
+  authorization: 'SSH 开启时，持有对应私钥的人可以登录此设备。',
+  valid: n => `找到 ${n} 个公钥。请核对账户和指纹。`, replacing: '更换后会替换所有现有公钥。',
+  warning: '下次启动时会开启 SSH，若缺少密钥文件则注册恢复密钥。',
+  unsupported: '此设备不支持管理 SSH 密钥。', readonly: '只能查看已保存的密钥信息。',
+  noPreview: '此设备无法查询 GitHub 公钥。',
+  loading: '正在加载已保存的密钥', checking: '正在查询 GitHub 公钥', saving: '正在保存密钥', removing: '正在删除密钥',
+  saved: '已保存 SSH 密钥。', unchanged: '设备已保存相同的公钥。', removed: '已删除设备上的 SSH 密钥。',
+  invalid: '请输入 1 至 39 个英文字母、数字或连字符。用户名不能以连字符开头或结尾。',
+  missing: '未找到 GitHub 账号。', empty: '该账号没有可用的公钥。',
+  conflict: '设备设置或 GitHub 公钥已更改。请核对当前密钥并重新预览。',
+  denied: '没有执行此操作的权限。', limited: '已达到请求次数限制。请稍后重试。',
+  github: '无法获取 GitHub 公钥。请检查连接并重试。',
+  unavailable: '暂时无法管理 SSH 密钥。', loadError: '无法加载已保存的密钥信息。',
+  unknown: '无法确认更改结果。请检查设备上当前保存的密钥。',
+  incomplete: '无法确认全部密钥的指纹，不能应用这些密钥。',
+};
+
+export const labels: Record<Locale, typeof ko> = { ko, en, 'zh-Hans': zh };

@@ -1,0 +1,85 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  /* Popular values list — flat divided rows inside the tab panel (no nested cards) */
+  .setting-popular-rows {
+    display: grid;
+    margin-inline: calc(-1 * var(--cw-space-2));
+  }
+
+  .setting-popular-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--cw-space-3);
+    width: 100%;
+    padding: var(--cw-space-2);
+    background: transparent;
+    border: 0;
+    border-radius: var(--cw-radius-lg);
+    color: var(--cw-fg-default);
+    text-align: start;
+  }
+
+  button.setting-popular-row {
+    cursor: pointer;
+    transition:
+      background-color var(--cw-motion-duration-fast) var(--cw-motion-ease-standard),
+      transform var(--cw-motion-duration-micro) var(--cw-motion-ease-standard);
+  }
+
+  @media (hover: hover) {
+    button.setting-popular-row:hover {
+      background: var(--cw-bg-hover);
+    }
+  }
+
+  button.setting-popular-row:active {
+    background: var(--cw-bg-active);
+    transform: scale(var(--cw-motion-scale-press));
+  }
+
+  .setting-popular-row__main {
+    display: grid;
+    gap: var(--cw-space-1);
+    min-width: 0;
+  }
+
+  .setting-popular-row__top {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+  }
+
+  .setting-popular-row__value {
+    overflow-wrap: anywhere;
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-xs);
+    font-weight: var(--cw-text-weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .setting-popular-row[data-active='true'] .setting-popular-row__value {
+    color: var(--cw-accent-fg-default);
+    font-weight: var(--cw-text-weight-semibold);
+  }
+
+  .setting-popular-row__active {
+    color: var(--cw-accent-fg-default);
+    font-size: var(--cw-text-size-2xs);
+    font-weight: var(--cw-text-weight-medium);
+  }
+
+  .setting-popular-row:not([data-active='true']) .cw-progress__bar {
+    background: var(--cw-fg-subtle);
+    opacity: var(--cw-state-disabled-opacity);
+  }
+
+  .setting-popular-row__count {
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}

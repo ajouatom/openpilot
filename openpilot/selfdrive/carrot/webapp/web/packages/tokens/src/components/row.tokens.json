@@ -1,0 +1,155 @@
+{
+  "$description": "@carrot/ui row component tokens (v0 draft; component -> semantic/component references only)",
+  "row": {
+    "bg": {
+      "default": {
+        "$type": "color",
+        "$value": "{bg.surface}"
+      },
+      "hover": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "pressed": {
+        "$type": "color",
+        "$value": "{bg.active}"
+      }
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.default}"
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.4}"
+    },
+    "padding-y": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "title": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.md}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      }
+    },
+    "desc": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.normal}"
+      }
+    },
+    "value": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "chevron": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.subtle}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      }
+    },
+    "icon": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{size.icon.md}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    },
+    "min-height": {
+      "$type": "dimension",
+      "$value": "{size.touch}"
+    },
+    "action": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{control.height.sm}"
+      },
+      "radius": {
+        "$type": "dimension",
+        "$value": "{radius.xl}"
+      },
+      "fg": {
+        "default": {
+          "$type": "color",
+          "$value": "{fg.muted}"
+        },
+        "active": {
+          "$type": "color",
+          "$value": "{accent.fg.default}"
+        },
+        "hover": {
+          "$type": "color",
+          "$value": "{fg.default}"
+        }
+      },
+      "bg": {
+        "hover": {
+          "$type": "color",
+          "$value": "{bg.hover}"
+        }
+      },
+      "focus": {
+        "ring": {
+          "$type": "color",
+          "$value": "{focus.ring}"
+        }
+      },
+      "icon-size": {
+        "$type": "dimension",
+        "$value": "{size.icon.md}"
+      }
+    }
+  }
+}
