@@ -16,7 +16,7 @@ export type Tool = 'repository' | 'undo' | 'reset' | 'history' | 'branches';
 
 export function AdvancedGit(props: {
   source: UpdateSource; systemSource: SystemSource; running: ReturnType<typeof createRunning>; summary: Summary;
-  locale: Locale; features: Capabilities | undefined; repository?: string; open: (tool: Tool) => void;
+  locale: Locale; features: Capabilities | undefined; repository?: string; open: (tool: Tool) => void; maintain: (action: 'cleanup' | 'repair', head: string) => void;
   /** No tool dialog is open, so this page reports a task itself. */
   idle: boolean; notify: (text: string) => void;
   /** Defined while the installed version waits for a restart. */
@@ -46,7 +46,7 @@ export function AdvancedGit(props: {
   };
   const task = () => {
     const last = change();
-    if (last?.outcome === 'applying' || (last && failure())) return t().confirm[last.action].title;
+    if (last?.outcome === 'applying' || (last && failure())) return t().confirm[last.action === 'recover' ? 'reset' : last.action].title;
     if (checking() || syncing()) return t().sync;
     return state() === 'error' ? t().advanced : undefined;
   };
@@ -72,6 +72,10 @@ export function AdvancedGit(props: {
             disabled={busy() || !canListRemotes()} onClick={() => props.open('repository')} />
           <SystemActionRow class="device-update__sync" title={t().sync} status="git sync"
             disabled={busy() || !canCheck()} onClick={() => setAsking(true)} />
+          <SystemActionRow class="device-update__cleanup" title={t().confirm.cleanup.title}
+            disabled={locked() || !canApply() || !report()?.branch} onClick={() => props.maintain('cleanup', report()!.head)} />
+          <SystemActionRow class="device-update__repair" title={t().confirm.repair.title}
+            disabled={locked() || !canApply() || !report()} onClick={() => props.maintain('repair', report()!.head)} />
           <SystemActionRow class="device-update__undo" title={t().undo} status="git reset"
             disabled={locked() || !canApply()} onClick={() => props.open('undo')} />
           <SystemActionRow class="device-update__reset" title={t().reset}

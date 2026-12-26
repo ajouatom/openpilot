@@ -108,6 +108,10 @@ fn attempt(
     let git = git(root);
     let checkout = Checkout::open(git, lock_path)?;
     let before = checkout.plan(request, change.repository)?;
+    if request.action == GitAction::Cleanup {
+        checkout.cleanup(&before.record)?;
+        return Ok(GitOutcome::Unchanged);
+    }
     checkout.review(request, &before)?;
     let Record {
         from, old, target, ..
@@ -132,7 +136,9 @@ fn attempt(
                     old: old.as_deref().filter(|old| old != from),
                     target,
                     shallow,
-                    tip: shallow && change.behind.is_none_or(|n| n > HISTORY),
+                    tip: request.action != GitAction::Install
+                        && shallow
+                        && change.behind.is_none_or(|n| n > HISTORY),
                 },
             )?)
         }
@@ -151,11 +157,22 @@ fn attempt(
         checkout.review(request, &plan)?;
         checkout.import(&source, target)?;
     }
+    // Normal installs, including unattended ones, must be provable fast-forwards.
+    // A shallow boundary, missing ancestry or remote rewind must never authorize a reset.
+    if request.action == GitAction::Install
+        && !checkout.git.is_ancestor(from, target, &checkout.lock)?
+    {
+        return Err(GitOutcome::Diverged);
+    }
     let review = checkout.review(request, &plan)?;
+    if request.action == GitAction::Recover {
+        checkout.verify_official(&plan.record)?;
+    }
     check_policy(change.automatic)?;
     let there = plan.record.from_branch == plan.record.branch && plan.record.from == *target;
     if there && !review.touched && !review.loses_something() {
         checkout.follow(&plan)?;
+        checkout.retarget(request.action, &plan.record)?;
         return Ok(GitOutcome::Unchanged);
     }
     *kept = checkout.save(&plan, &review)?;
@@ -164,6 +181,7 @@ fn attempt(
         checkout.run(&["update-ref", PREVIOUS, from])?;
     }
     checkout.advance(&plan.record)?;
+    checkout.retarget(request.action, &plan.record)?;
     Ok(if there {
         GitOutcome::Unchanged
     } else {
@@ -247,6 +265,34 @@ impl Checkout<'_> {
         let name = request.name.as_deref();
         let mut upstream = None;
         let (branch, old) = match request.action {
+            GitAction::Cleanup | GitAction::Repair => {
+                if name.is_some()
+                    || target != now.head
+                    || !now.attached
+                        && (request.action == GitAction::Cleanup || now.branch.is_some())
+                {
+                    return Err(GitOutcome::Conflict);
+                }
+                (now.branch.clone(), Some(now.head.clone()))
+            }
+            GitAction::Recover => {
+                let branch = name
+                    .and_then(super::official::branch_name)
+                    .filter(|branch| valid_branch(&self.git, branch))
+                    .ok_or(GitOutcome::Conflict)?;
+                super::official::verify_url(&self.git)?;
+                let existing = self.branch(branch)?;
+                if existing.is_none() {
+                    self.check_name(branch)?;
+                }
+                upstream = Some(Upstream {
+                    remote: super::official::URL.into(),
+                    branch: branch.into(),
+                    tracking: format!("refs/remotes/origin/{branch}"),
+                    repair: true,
+                });
+                (Some(branch.to_owned()), existing.map(|b| b.hash))
+            }
             GitAction::Install | GitAction::Switch => {
                 let name = name.ok_or(GitOutcome::Conflict)?;
                 let (remote, branch) = name.split_once('/').ok_or(GitOutcome::Conflict)?;
@@ -341,6 +387,26 @@ impl Checkout<'_> {
             tracking,
             repair,
         } = upstream;
+        let remote = if remote == super::official::URL {
+            self.run(&[
+                "config",
+                "--replace-all",
+                "remote.origin.url",
+                super::official::URL,
+            ])?;
+            self.run(&[
+                "config",
+                "--replace-all",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ])?;
+            if self.run(&["remote", "get-url", "origin"])?.trim() != super::official::URL {
+                return Err(GitOutcome::Conflict);
+            }
+            &String::from("origin")
+        } else {
+            remote
+        };
         if *repair {
             let refs = self.run(&["for-each-ref", "--format=%(refname)", "refs/remotes"])?;
             let from = &plan.record.from;

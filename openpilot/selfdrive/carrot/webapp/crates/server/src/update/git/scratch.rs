@@ -53,9 +53,13 @@ impl Scratch {
         shallow: bool,
     ) -> Result<Self, Fault> {
         let mut dir = Self::folder(installed.root)?;
-        dir.url = installed
-            .local(&["remote", "get-url", "--", remote])
-            .map_err(|()| Fault::Other)?;
+        dir.url = if remote == super::official::URL {
+            remote.into()
+        } else {
+            installed
+                .local(&["remote", "get-url", "--", remote])
+                .map_err(|()| Fault::Other)?
+        };
         let git = dir.git(installed);
         let run = |args: &[&str]| git.local(args).map(drop).map_err(|()| Fault::Other);
         let format = if head.len() == 64 {

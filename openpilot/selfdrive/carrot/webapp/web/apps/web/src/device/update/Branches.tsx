@@ -28,7 +28,7 @@ function createScan(props: BranchesProps, wanted: () => boolean) {
     setPending(!!start);
     if (!start) return;
     const controller = new AbortController();
-    void scanRemotes(controller.signal).catch(reason => {
+    void scanRemotes(controller.signal, !!props.reset).catch(reason => {
       if (!controller.signal.aborted) {
         setError(reason instanceof HttpError && reason.status === 409 ? 'branchConflict' : 'branchError');
       }
@@ -48,10 +48,10 @@ function createScan(props: BranchesProps, wanted: () => boolean) {
   });
   const rows = () => {
     if (!wanted()) return [];
-    if (!supported()) return stored();
+    if (!supported()) return props.reset ? [] : stored();
     const list = groups();
     if (pending() && !list?.some(row => row.status !== 'loading')) return;
-    return list ?? stored();
+    return list ?? (props.reset ? [] : stored());
   };
   return { rows, pending, error,
     failed: () => !pending() && (!!error() || !!groups()?.some(row => row.status === 'error')),
@@ -75,10 +75,10 @@ function Loading(props: { locale: Locale; close: () => void }) {
 /** Choose a branch of any configured remote. A detached commit first returns to its own branch. */
 export function BranchChoices(props: BranchesProps) {
   const t = () => labels[props.locale];
-  const attached = () => !!props.data.branch || !props.source.canApply();
+  const attached = () => !!props.reset || !!props.data.branch || !props.source.canApply();
   const scan = createScan(props, attached);
   const locked = () => props.source.busy() || props.source.state() === 'error';
-  const first = () => props.data.upstream?.split('/')[0] ?? 'origin';
+  const first = () => 'carrot-official';
   const rows = () => scan.rows()?.filter(row => !props.reset || row.name === first());
   // A device branch that follows another remote cannot take this one's name.
   const occupied = (entry: GitBranch, name: string) => {
@@ -123,13 +123,13 @@ export function BranchChoices(props: BranchesProps) {
                 <For each={row().branches} fallback={<li class="cw-supporting-text">{t().noBranches}</li>}>{entry => {
                   const name = entry.name.slice(entry.name.indexOf('/') + 1);
                   const current = () => entry.name === props.data.upstream;
-                  const blocked = () => current() ? undefined : occupied(entry, name);
+                  const blocked = () => props.reset || current() ? undefined : occupied(entry, name);
                   return (
                     <SystemActionRow class="device-update__branch device-update__switch" title={name}
                       detail={blocked() ?? t().tip(short(entry.hash))} status={current() ? t().here : undefined}
                       disabled={locked() || (current() && !props.reset)}
                       onClick={props.source.canApply() && !blocked()
-                        ? () => props.choose('switch', entry.hash, entry.name, props.reset ? 'reset' : undefined) : undefined} />
+                        ? () => props.choose(props.reset ? 'recover' : 'switch', entry.hash, entry.name, props.reset ? 'reset' : undefined) : undefined} />
                   );
                 }}</For>
               </ul>

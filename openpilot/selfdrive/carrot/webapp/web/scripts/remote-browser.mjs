@@ -5,6 +5,7 @@ import { remoteLabels } from '../apps/web/src/device/update/remote-labels.ts';
 const origin = 'https://example.org/carrot/openpilot.git';
 const replacement = 'https://example.org/carrot/long-repository-name-for-narrow-screen-review.git';
 const upstream = 'git@example.org:fork/openpilot.git';
+const official = { name: 'carrot-official/carrot-wip', hash: '2a451ccb'.repeat(5) };
 const remoteBranch = { name: 'upstream/staging', hash: '187e04fa'.repeat(5) };
 // The device already has a branch of this name that follows origin.
 const taken = { name: 'upstream/system-trial', hash: '2b7cd015'.repeat(5) };
@@ -22,7 +23,7 @@ export function remoteTrial() {
       const { name, expected } = request.postDataJSON();
       assert.equal(expected, snapshot().revision);
       this.queries.push(name);
-      const branches = { origin, upstream: this.offline ? undefined : [remoteBranch, taken] }[name];
+      const branches = { origin, 'carrot-official': [official], upstream: this.offline ? undefined : [remoteBranch, taken] }[name];
       return branches ? route.fulfill({ json: branches }) : route.fulfill({ status: 503 });
     },
     async respond(route, features, reconcile, invalidate) {
@@ -234,14 +235,17 @@ export async function checkRemotes(page, trial, activate, layout) {
   await openGit();
   await page.locator('.device-update__worktree').getByText(git.worktreeError).waitFor();
 
-  // Matching the repository offers the branch in use too, and asks before it replaces edited files.
+  // Recovery must use the verified official listing even when following a different remote.
   await activate(tool('reset'));
   const own = panel('branches').locator('.device-update__branch');
-  await own.filter({ hasText: git.here }).and(page.locator(':enabled')).waitFor();
+  await own.filter({ hasText: 'carrot-wip' }).and(page.locator(':enabled')).waitFor();
   assert.equal(await panel('branches').locator('section[data-group]').count(), 1);
-  await activate(own.filter({ hasText: git.here }));
+  await activate(own.filter({ hasText: 'carrot-wip' }));
   await confirm.getByRole('heading', { name: git.confirm.reset.title }).waitFor();
-  trial.expected = { action: 'switch', name: remoteBranch.name, target: remoteBranch.hash, outcome: 'dirty' };
+  assert.equal(data.queries.at(-1), 'carrot-official');
+  await message(official.hash.slice(0, 9));
+  await message(git.keep);
+  trial.expected = { action: 'recover', name: official.name, target: official.hash, keep: true, outcome: 'dirty' };
   await layout('update-reset');
   await activate(save);
   // A refusal keeps the tool open with its reason.

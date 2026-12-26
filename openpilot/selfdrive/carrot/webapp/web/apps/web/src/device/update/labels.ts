@@ -43,9 +43,12 @@ const ko = {
   installRecordFailed: '설치 시각을 저장하지 못했습니다.', jobReceiptFailed: '작업 결과를 저장하지 못했습니다.',
   keep: '이 기기에서 변경한 내용은 저장한 뒤 선택한 버전으로 교체합니다.', kept: '이 기기에서 변경했던 내용을 저장했습니다.',
   applying: {
+    cleanup: '사용하지 않는 로컬 브랜치 정리', repair: '현재 커밋의 파일 복구', recover: 'ajouatom/openpilot',
     install: '업데이트 설치 중', switch: '브랜치 변경 중', resume: '브랜치 변경 중', restore: '이전 커밋으로 이동 중',
   },
   confirm: {
+    cleanup: { title: '사용하지 않는 로컬 브랜치 정리', action: '사용하지 않는 로컬 브랜치 정리', prompt: '원격 갱신에 성공하면 사용 중인 브랜치를 제외하고 정리합니다. 원격에 없는 커밋은 별도로 보존합니다.' },
+    repair: { title: '현재 커밋의 파일 복구', action: '현재 커밋의 파일 복구', prompt: '인터넷 연결 없이 현재 브랜치와 커밋을 유지하면서 추적 파일을 복구합니다.' },
     install: { title: '업데이트 설치', action: '업데이트 설치', prompt: '선택한 버전을 적용합니다.' },
     switch: { title: '브랜치 변경', action: '브랜치 변경', prompt: '선택한 브랜치로 전환합니다.' },
     local: { title: '브랜치 변경', action: '브랜치 변경', prompt: '선택한 기기 브랜치로 전환합니다.' },
@@ -55,14 +58,14 @@ const ko = {
     sync: { title: '브랜치 동기화', action: '브랜치 동기화',
       prompt: '원격 저장소의 브랜치 정보를 새로 고칩니다. 기기의 다른 브랜치는 지우지 않습니다.' },
     reset: { title: '저장소 초기화', action: '저장소 초기화',
-      prompt: '원격 저장소의 브랜치 상태로 맞춥니다.' },
+      prompt: '선택한 공식 브랜치로 복구하고 원격 저장소를 ajouatom/openpilot로 설정합니다.' },
   },
   result: {
     applied: '변경을 완료했습니다.', unchanged: '이미 적용된 버전입니다.',
     busy: '다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.',
     dirty: '기기에서 수정한 파일이 있어 변경하지 않았습니다. 다시 시도하면 저장한 뒤 바꿀 수 있습니다.',
     conflict: '브랜치나 커밋이 바뀌어 적용하지 않았습니다. 다시 확인한 뒤 선택하세요.',
-    diverged: '기기에만 있는 커밋이 있어 변경하지 않았습니다. 다시 시도하면 저장한 뒤 바꿀 수 있습니다.',
+    diverged: '이력이 이어지는지 확인할 수 없습니다. 브랜치와 커밋을 확인한 뒤 복구 방법을 선택합니다.',
     offline: '원격 저장소에 연결할 수 없습니다. 인터넷 연결을 확인하세요.',
     incomplete: '선택한 버전을 확인할 수 없습니다. 다시 확인하세요.',
     no_space: '저장 공간이 부족합니다. 오래된 주행 기록을 삭제한 뒤 다시 시도하세요.',
@@ -112,9 +115,12 @@ const en: typeof ko = {
   installRecordFailed: 'Could not save the installation time.', jobReceiptFailed: 'Could not save the job result.',
   keep: 'Changes made on this device are saved, then replaced.', kept: 'The changes made on this device were saved.',
   applying: {
+    cleanup: 'Clean up local branches', repair: 'Restore tracked files offline', recover: 'ajouatom/openpilot',
     install: 'Installing update', switch: 'Switching branch', resume: 'Switching branch', restore: 'Moving to an earlier commit',
   },
   confirm: {
+    cleanup: { title: 'Clean up local branches', action: 'Clean up local branches', prompt: 'After fetching successfully, remove unused local branches. Keep unique commits under refs/carrot/sync.' },
+    repair: { title: 'Restore tracked files offline', action: 'Restore tracked files offline', prompt: 'Restore tracked files without moving the current branch or commit.' },
     install: { title: 'Install update', action: 'Install update', prompt: 'Apply the selected version.' },
     switch: { title: 'Switch branch', action: 'Switch branch', prompt: 'Switch to the selected branch.' },
     local: { title: 'Switch branch', action: 'Switch branch', prompt: 'Switch to this device branch.' },
@@ -124,14 +130,14 @@ const en: typeof ko = {
     sync: { title: 'Sync branch', action: 'Sync branch',
       prompt: 'Refresh the branches of the remote repository. Other branches on the device are kept.' },
     reset: { title: 'Reset repository', action: 'Reset repository',
-      prompt: 'Match a branch of the remote repository.' },
+      prompt: 'Restore the selected branch from ajouatom/openpilot and set origin to the official repository.' },
   },
   result: {
     applied: 'Change complete.', unchanged: 'This version is already installed.',
     busy: 'Another operation is in progress. Try again shortly.',
     dirty: 'Nothing changed because files on this device were edited. Retry to save them and continue.',
     conflict: 'Nothing was applied because the branch or commit changed. Check again and choose a version.',
-    diverged: 'Nothing changed because this device has its own commits. Retry to save them and continue.',
+    diverged: 'Cannot verify a fast-forward. Check the branch and commit before choosing a recovery action.',
     offline: 'Could not reach the remote repository. Check your internet connection.',
     incomplete: 'Could not verify this version. Check again.',
     no_space: 'Not enough storage. Delete old drives, then try again.',
@@ -180,22 +186,25 @@ const zh: typeof ko = {
   install: '安装更新', restore: '还原',
   installRecordFailed: '无法保存安装时间。', jobReceiptFailed: '无法保存任务结果。',
   keep: '此设备上的更改会先保存，然后被替换。', kept: '此设备上原有的更改已保存。',
-  applying: { install: '正在安装更新', switch: '正在切换分支', resume: '正在切换分支', restore: '正在移至较早的提交' },
+  applying: {
+    cleanup: '清理本地分支', repair: '离线恢复文件', recover: 'ajouatom/openpilot', install: '正在安装更新', switch: '正在切换分支', resume: '正在切换分支', restore: '正在移至较早的提交' },
   confirm: {
+    cleanup: { title: '清理本地分支', action: '清理本地分支', prompt: '成功获取远程信息后删除未使用的本地分支。保留未推送的提交。' },
+    repair: { title: '离线恢复文件', action: '离线恢复文件', prompt: '保留当前分支和提交，恢复受跟踪的文件。' },
     install: { title: '安装更新', action: '安装更新', prompt: '应用所选版本。' },
     switch: { title: '切换分支', action: '切换分支', prompt: '切换到所选分支。' },
     local: { title: '切换分支', action: '切换分支', prompt: '切换到所选设备分支。' },
     resume: { title: '返回分支', action: '返回', prompt: '返回设备上保存的分支。' },
     restore: { title: '重置到此提交', action: '重置到此提交', prompt: '移至所选提交并保留分支。返回分支前不会接收更新。' },
     sync: { title: '同步分支', action: '同步分支', prompt: '刷新远程仓库的分支信息，设备上的其他分支会保留。' },
-    reset: { title: '重置仓库', action: '重置仓库', prompt: '与远程仓库的分支保持一致。' },
+    reset: { title: '重置仓库', action: '重置仓库', prompt: '从 ajouatom/openpilot 恢复所选的运行分支，并将 origin 设为此仓库。' },
   },
   result: {
     applied: '更改已完成。', unchanged: '已安装此版本。',
     busy: '其他操作正在进行中，请稍后重试。',
     dirty: '设备上有修改过的文件，因此未做更改。重试时可先保存再更改。',
     conflict: '分支或提交已变更，因此未应用。请重新检查后再选择。',
-    diverged: '设备上有仅存在于本机的提交，因此未做更改。重试时可先保存再更改。',
+    diverged: '无法确认能否快进更新。请在选择恢复操作前先检查分支和提交。',
     offline: '无法连接到远程仓库，请检查网络。',
     incomplete: '无法验证所选版本，请重新检查。',
     no_space: '存储空间不足，请删除旧的行驶记录后重试。',
@@ -212,6 +221,7 @@ export type Purpose = 'undo' | 'reset';
 
 // The same local-branch request switches branches or returns from a detached commit.
 export function actionCopy(t: Labels, action: GitAction, branch?: string | null, purpose?: Purpose) {
+  if (action === 'recover') return t.confirm.reset;
   const copy = t.confirm[action === 'resume' && branch ? 'local' : action];
   if (purpose === 'reset') return t.confirm.reset;
   return purpose === 'undo' ? { ...copy, title: t.undo, action: t.undo } : copy;

@@ -1,6 +1,8 @@
 //! Read the installed commit and its configured upstream. Only the apply path
 //! may change the checkout. Remote comparisons have a private object store.
 mod apply;
+mod official;
+pub(super) use official::{RECOVERY, recovery_branches};
 mod checkout;
 mod command;
 mod history;
@@ -278,16 +280,10 @@ fn compare(git: &Git<'_>, report: &mut UpdateReport, target: &str) -> Result<(),
     }
     report.ahead_count = Some(left);
     report.pending_count = Some(right);
-    report.state = match (left, right, report.local_commits) {
-        (0, _, _) => UpdateState::Available,
-        (_, 0, Some(_)) => UpdateState::Ahead,
-        (_, _, Some(_)) => UpdateState::Diverged,
-        // The remote took commits back. There is nothing new to count.
-        (_, 0, None) => {
-            report.pending_count = None;
-            UpdateState::Available
-        }
-        (_, _, None) => UpdateState::Available,
+    report.state = match (left, right) {
+        (0, _) => UpdateState::Available,
+        (_, 0) => UpdateState::Ahead,
+        _ => UpdateState::Diverged,
     };
     Ok(())
 }

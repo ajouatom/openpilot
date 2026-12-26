@@ -28,6 +28,18 @@ impl SettingsWriter {
         })
     }
 
+    pub fn set_updater_target(&self, branch: &str) -> Result<(), WriteError> {
+        if branch.is_empty() || branch.chars().any(char::is_control) {
+            return Err(WriteError::Forbidden);
+        }
+        let key = "UpdaterTargetBranch";
+        replace(&self.root, &self.params.0, key, branch)?;
+        if self.params.value(key, branch.len() as u64)? != branch.as_bytes() {
+            return Err(WriteError::Unavailable);
+        }
+        Ok(())
+    }
+
     pub fn params(&self) -> &Params {
         &self.params
     }

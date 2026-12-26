@@ -126,7 +126,7 @@ impl Checkout<'_> {
         tips
     }
 
-    pub(super) fn unfinished(&self) -> bool {
+    pub(in crate::update::git) fn unfinished(&self) -> bool {
         UNFINISHED
             .iter()
             .any(|name| self.dir().join(name).symlink_metadata().is_ok())
