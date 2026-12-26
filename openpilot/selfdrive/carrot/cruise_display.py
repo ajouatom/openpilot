@@ -7,10 +7,14 @@ ACTIVE = (0, 255, 0, 230)
 
 def carrot_cruise_label(sm) -> str:
   # Show + only while controlsd actually accepts the lateral channel, never on readiness or a model request.
-  if (sm is not None and all(sm.valid.get(k) and sm.alive.get(k) for k in ('carState', 'carControl', 'controlsState'))
-      and sm['carState'].parallaxAutoState in (SECTION, CROSSING)
-      and sm['carControl'].actuators.parallaxActive and sm['carControl'].latActive
-      and sm['controlsState'].parallaxSteeringActive):
+  valid = getattr(sm, "valid", None)
+  alive = getattr(sm, "alive", None)
+  if not (valid and alive and all(valid.get(k) and alive.get(k) for k in ("carState", "carControl", "controlsState"))):
+    return "Carrot"
+  control = sm["carControl"]
+  if (getattr(sm["carState"], "parallaxAutoState", 0) in (SECTION, CROSSING)
+      and getattr(getattr(control, "actuators", None), "parallaxActive", False)
+      and getattr(control, "latActive", False) and getattr(sm["controlsState"], "parallaxSteeringActive", False)):
     return "Carrot+"
   return "Carrot"
 
