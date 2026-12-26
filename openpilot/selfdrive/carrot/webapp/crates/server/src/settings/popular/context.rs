@@ -110,20 +110,30 @@ mod tests {
 
     #[test]
     fn python_digest_includes_hidden_definitions_and_adapts_only_gap_limits() {
-        // Generated with popular_values.py:_settings_hash on carrot_settings.json
-        // after settings.py:with_vehicle_gap_limits, in by_name insertion order.
-        for (levels, digest) in [
-            (
-                3,
-                "df981bdb780832c8a5d17d8522abdc93e34d8e687ece3fda54913ed837141401",
-            ),
-            (
-                4,
-                "5495b0716b371dc98dd0ebb4f7a0c149951c1511033010178af2a5c57c3483df",
-            ),
-        ] {
+        // Compare both implementations on this checkout, including newly added settings.
+        const REFERENCE: &str = r#"
+import json
+from pathlib import Path
+from openpilot.selfdrive.carrot.server.services.popular_values import _settings_hash
+from openpilot.selfdrive.carrot.server.services.settings import group_index, with_vehicle_gap_limits
+
+data = json.loads(Path("openpilot/selfdrive/carrot_settings.json").read_bytes())
+for levels in (3, 4):
+    adapted, _, by_name, _ = with_vehicle_gap_limits((data, *group_index(data)), levels)
+    print(_settings_hash(adapted, list(by_name)))
+"#;
+        let output = std::process::Command::new("/usr/bin/python3")
+            .current_dir("../../../../../..")
+            .args(["-c", REFERENCE])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let hashes = String::from_utf8(output.stdout).unwrap();
+        let mut digests = hashes.lines();
+        for levels in [3, 4] {
             let data = metadata(levels).unwrap();
-            assert_eq!(data.hash, digest);
+            assert_eq!(data.hash, digests.next().unwrap());
             assert!(data.catalog.contains_key("LongTuningKpV"));
             assert_eq!(
                 data.catalog["CruiseGapLevels"],
