@@ -566,7 +566,7 @@ A new stop for a light begins when the driving model plans to lose more than 30 
 - Where the stock navigation knows no speed limit (alleys, housing estates) a red or a yellow is always needed, unless a turn signal is on.
 - A green that went out less than 3 s ago counts as a yellow: then the model's plan is enough at any speed.
 - None of this applies to a stop that has begun.
-- Below 9 km/h the colour does not matter.
+- The same holds below 9 km/h: with neither a red nor a yellow no stop begins.
 
 While standing, a left arrow lit for 0.7 s beside the red lifts the departure veto and sounds the green chime once, if the car stood through more than 2 s of green on the same signal with no car ahead, if the driving model has expected a left turn for 1 s (it does in the turn lane), or if after 2 s at a standstill it has wanted to go since the arrow is lit. No turn signal is needed. The car starts by itself only when the driving model wants to go; otherwise press the accelerator. Steering through the turn is up to the driver. When the arrow goes out the red counts again.
 

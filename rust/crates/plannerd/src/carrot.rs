@@ -602,8 +602,11 @@ mod stop_release_tests {
             c.navi_without_limit = true;
             c.left_blinker = true;
         })?);
-        // Rolling at walking pace everything counts, as before.
-        assert!(look([2.4, 1.6], &|_, c| c.navi_without_limit = true)?);
+        // At walking pace as well: at a light, not in a car park.
+        let creep = [2.4, 1.6];
+        assert!(!look(creep, &nothing)?);
+        assert!(look(creep, &|p, _| p.frames_since_camera_red = 20)?);
+        assert!(look(creep, &|p, _| p.camera_looks = false)?);
         Ok(())
     }
 

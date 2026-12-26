@@ -148,7 +148,6 @@ impl CarrotPlanner {
     fn doubtful_red(&self, car: &crate::car_state::CarState) -> bool {
         self.camera_looks
             && self.frames_since_camera_red > CAMERA_RED_FRAMES
-            && car.v_ego >= 2.5
             && !(self.paddle.stop || self.paddle.hint || self.paddle.moving_lead)
             && !(CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
                 && self.planned_stop.begun())
