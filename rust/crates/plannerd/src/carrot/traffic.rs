@@ -1,6 +1,6 @@
 use super::{CarrotPlanner, EventName, Input, TrafficState, XState};
 use crate::{traffic_stop::entry_allowed, Error};
-use openpilot_control_policy::math::{interp, maximum, minimum};
+use openpilot_control_policy::math::{clip, interp, maximum, minimum};
 
 /// Frames (20 Hz) a model start sign must last before it releases a stop
 /// that is being approached. carrot released on its first green (0.25 s):
@@ -17,9 +17,9 @@ const CAMERA_RED_FRAMES: u64 = 20;
 /// Frames after which a green that went out, with no red yet, is a yellow: 0.2 to 3 s.
 const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
 
-/// Below 30 km/h only the camera begins a stop: it names a red from 60 m on, and the
+/// Below 35 km/h only the camera begins a stop: it names a red from 60 m on, and the
 /// model alone also stops in car parks, estates and alleys.
-const PLAN_ALONE_SPEED: f64 = 30. / 3.6;
+const PLAN_ALONE_SPEED: f64 = 35. / 3.6;
 
 /// Where the driving model has planned to stop over the last half second.
 #[derive(Debug, Default)]
@@ -54,6 +54,35 @@ impl PlannedStop {
             }
             _ => false,
         }
+    }
+}
+
+/// Where the driving model's path ends, m, and how fast, m/s.
+struct PlanEnd {
+    distance: f64,
+    /// The mean end speed of the last ten frames.
+    speed: f64,
+    /// The speed the path begins with, and the acceleration of its last 2.3 s, m/s2.
+    first: f64,
+    acceleration: f64,
+}
+impl PlanEnd {
+    /// Will the car stand where this path ends, or does it only slow down for a hump, a
+    /// bend, a turn or tail lamps? The logarithm of the odds. A path that ends in a
+    /// standstill or still brakes there says most, one that speeds up again the opposite.
+    ///
+    /// Logistic regression on what the car then did at 2,600 places in 98 h of the owner's
+    /// drives (8 to 12-24, by hand and with the cruise). Neither ten more inputs nor 200
+    /// trees in place of the sum tell the two apart better.
+    fn stands(&self, car: &crate::car_state::CarState, red: bool) -> f64 {
+        let flag = |on: bool| f64::from(u8::from(on));
+        let right = car.right_blinker && !car.left_blinker;
+        0.93 - 0.7 * clip(self.speed / maximum(self.first, 1.), 0., 1.2)
+            + 0.53 * clip(3. - self.speed, 0., 3.)
+            - 1.83 * clip(self.acceleration, -2., 0.5)
+            - 1.26 * clip(self.distance / 100., 0., 1.5)
+            - 0.66 * flag(car.navi_without_limit)
+            + flag(red) * (2.61 * clip(self.first / 20., 0., 1.) - 1.4 * flag(right))
     }
 }
 
@@ -102,12 +131,23 @@ impl CarrotPlanner {
                 .y
                 .last()
                 .ok_or(Error::Contract("missing traffic model lateral position"))?;
+            let red = self.frames_since_camera_red <= CAMERA_RED_FRAMES;
+            // A path to the side is a turn, unless there is a red at the end of the bend.
+            let side = if red { maximum(5., 0.25 * model_x) } else { 5. };
+            let last = input.model.acceleration.x.iter().rev().take(5);
+            let plan = PlanEnd {
+                distance: model_x,
+                speed: model_v,
+                first: first_v,
+                acceleration: last.sum::<f64>() / 5.,
+            };
             model_x < distance - 3.
                 && model_x < interp(first_v * 3.6, &[60., 80.], &[120., 150.])?
                 && (model_v < 3. || model_v < first_v * 0.7)
-                && y.abs() < 5.
+                && y.abs() < side
                 && !(cruise != 0. && self.x_state == XState::E2eCruise && input.car.a_ego < -1.)
-                && (self.stopping() || !self.doubtful_red(input.car))
+                && (self.stopping()
+                    || !self.doubtful_red(input.car) && self.sure(input.car, &plan, red))
         } else {
             false
         };
@@ -130,6 +170,22 @@ impl CarrotPlanner {
             TrafficState::Off
         };
         Ok(())
+    }
+
+    /// The plan ends in a stop: by odds of 3 to 1, and of 7 to 1 with a red at low speed,
+    /// where the driver often turns right at it. At 12 to 1 the car passed one of 18 real
+    /// reds that it came up to slowly. The driver's paddle, a yellow, and a red from
+    /// 40 km/h on, where 20 m matter, need no odds. Only for the entry into a stop.
+    ///
+    /// In 98 h the light stop slowed the car for nothing at 34 places instead of 89, and
+    /// made 348 of 520 real stops, as before (replay).
+    fn sure(&self, car: &crate::car_state::CarState, plan: &PlanEnd, red: bool) -> bool {
+        let yellow = CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
+            && self.planned_stop.begun();
+        self.paddle.stop
+            || yellow
+            || red && car.v_ego * 3.6 >= 40.
+            || plan.stands(car, red) >= if red { 2. } else { 1.1 }
     }
 
     /// The model slows down, but not for a light: the camera looks and sees no red, and
@@ -308,5 +364,42 @@ impl CarrotPlanner {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlanEnd;
+    use crate::car_state::CarState;
+
+    /// Real frames of 12-13 to 12-24 and what the Python that learnt the weights says.
+    #[test]
+    fn the_score_is_the_one_that_was_learnt() {
+        #[rustfmt::skip]
+        let frames = [
+            // distance, end speed, first speed, end acceleration | red, left, right, no limit
+            ([77.62, 2.133, 12.756, -0.959], [true, false, false, false], 3.713),
+            ([54.12, 1.702, 9.422, -0.642], [true, false, true, false], 1.813),
+            ([99.03, 3.576, 15.693, -1.187], [false, false, false, false], 1.696),
+            ([60.16, 6.678, 10.387, 0.201], [false, false, false, false], -0.647),
+            ([39.12, 3.606, 8.437, 0.546], [false, true, false, true], -1.437),
+            ([26.00, 0.490, 5.680, -0.026], [true, false, false, false], 2.660),
+            ([28.96, 2.512, 4.013, -0.193], [true, true, true, false], 1.262),
+        ];
+        for ([distance, speed, first, acceleration], [red, left, right, alley], score) in frames {
+            let plan = PlanEnd {
+                distance,
+                speed,
+                first,
+                acceleration,
+            };
+            let car = CarState {
+                left_blinker: left,
+                right_blinker: right,
+                navi_without_limit: alley,
+                ..CarState::default()
+            };
+            assert!((plan.stands(&car, red) - score).abs() < 5e-3, "{distance}");
+        }
     }
 }

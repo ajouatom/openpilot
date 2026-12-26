@@ -518,6 +518,70 @@ mod stop_release_tests {
         Ok(())
     }
 
+    #[test]
+    fn a_plan_begins_a_stop_only_where_the_car_will_stand() -> Result<(), Error> {
+        // The frame of 15 in which a stop begins, or `None`, for a plan by its end: how far, m,
+        // the speed now and there, m/s, the acceleration there, m/s2, and m to the side.
+        let begins = |[end, first, last, acceleration, side]: [f64; 5],
+                      change: &dyn Fn(&mut CarrotPlanner, &mut CarState)| {
+            let mut planner = CarrotPlanner::new(&mut Settings)?;
+            (planner.camera_looks, planner.x_state) = (true, XState::E2eCruise);
+            let mut car = CarState {
+                v_ego: first,
+                ..CarState::default()
+            };
+            change(&mut planner, &mut car);
+            planner.model_updated = true;
+            let mut model = Model::default();
+            model.position.y = vec![side; 33];
+            model.velocity.x = vec![first, last];
+            model.acceleration.x = vec![acceleration; 33];
+            let radar = Radar::default();
+            for frame in 0..15 {
+                model.position.x = vec![end - first * 0.05 * f64::from(frame); 33];
+                planner.check_stopping(&observation(&car, &model, &radar), 20., false)?;
+                if planner.traffic_state == TrafficState::Red {
+                    return Ok::<_, Error>(Some(frame));
+                }
+            }
+            Ok(None)
+        };
+        let nothing = |_: &mut CarrotPlanner, _: &mut CarState| {};
+        let red = |p: &mut CarrotPlanner, _: &mut CarState| p.frames_since_camera_red = 0;
+        let blind = |p: &mut CarrotPlanner, _: &mut CarState| p.camera_looks = false;
+        // 58 km/h: one path still brakes at its end, one speeds up again after a hump.
+        let (stand, hump) = ([90., 16., 4., -1.2, 0.], [90., 16., 6., 0.3, 0.]);
+        assert_eq!(begins(stand, &nothing)?, Some(10));
+        assert_eq!(begins(hump, &nothing)?, None);
+        assert_eq!(begins(stand, &blind)?, Some(0));
+        assert_eq!(begins(hump, &blind)?, None);
+        // With a red in view, after the driver's paddle and at a yellow any plan counts.
+        assert_eq!(begins(hump, &red)?, Some(0));
+        assert_eq!(begins(hump, &|p, _| p.paddle.stop = true)?, Some(0));
+        let yellow = |p: &mut CarrotPlanner, _: &mut CarState| p.frames_since_camera_green = 20;
+        assert_eq!(begins(hump, &yellow)?, Some(0));
+        // At 36 km/h the car must be about to stand at the red, and not turn right there.
+        let line = [90., 10., 2., -0.8, 0.];
+        assert_eq!(begins([90., 10., 6., 0.3, 0.], &red)?, None);
+        assert_eq!(begins(line, &red)?, Some(0));
+        let right = |p: &mut CarrotPlanner, c: &mut CarState| {
+            (p.frames_since_camera_red, c.right_blinker) = (0, true);
+        };
+        assert_eq!(begins(line, &right)?, None);
+        // At 16 km/h the plan already stands, with no braking left at its end (12-17, route
+        // 52 segment 9).
+        assert_eq!(begins([25., 4.5, 1.1, 0., 0.], &red)?, Some(0));
+        // Without a red from 35 km/h on.
+        assert_eq!(begins(line, &nothing)?, Some(10));
+        assert_eq!(begins([90., 9.7, 2., -1., 0.], &nothing)?, None);
+        // 20 m to the side at 90 m: the end of a bend with a red, else a turn.
+        let bend = [90., 16., 4., -1.2, 20.];
+        assert_eq!(begins(bend, &red)?, Some(0));
+        assert_eq!(begins(bend, &nothing)?, None);
+        assert_eq!(begins([90., 16., 4., -1.2, 25.], &red)?, None);
+        Ok(())
+    }
+
     /// Places of 12-22 and 12-23, by the model's end speed when carrot saw a red.
     #[test]
     fn a_model_that_only_slows_down_begins_no_stop_unless_the_camera_sees_red() -> Result<(), Error>
@@ -533,6 +597,7 @@ mod stop_release_tests {
                 let mut model = Model::default();
                 model.position.y = vec![0.; 33];
                 model.velocity.x = at.to_vec();
+                model.acceleration.x = vec![-1.5; 33];
                 let mut car = CarState {
                     v_ego: at[0],
                     ..CarState::default()
