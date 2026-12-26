@@ -1,7 +1,8 @@
 use super::{trajectory, Input, LongitudinalMpc, MpcSource, PlannerMode, TIMES};
 use crate::{
-    lane_change_gap::CreditInput,
+    carrot::CarrotPlanner,
     lead_obstacles::{cutout_relief, FollowGeometry},
+    radar::Radar,
     traffic_stop, Error,
 };
 use openpilot_control_policy::math::clip;
@@ -61,6 +62,33 @@ fn traffic_target(
     )
 }
 
+/// The room that a lane change gives away in front of the lead it leaves.
+fn leaving_relief(
+    carrot: &CarrotPlanner,
+    radar: &Radar,
+    speed: f64,
+    planned: &[f64; 13],
+    follow: f64,
+) -> [f64; 13] {
+    let config = &carrot.config;
+    let beside = if carrot.leaving.direction() == -1 {
+        &radar.lead_left
+    } else {
+        &radar.lead_right
+    };
+    let beside = beside.status.then(|| trajectory::lead(beside, speed).0);
+    carrot.leaving.relief(
+        config.lane_change_ratio,
+        &trajectory::lead(&radar.lead_one, speed).0,
+        beside.as_ref(),
+        planned,
+        config.stop_distance,
+        |speed| {
+            trajectory::safe_distance(speed, follow, carrot.comfort_brake, config.stop_distance)
+        },
+    )
+}
+
 impl LongitudinalMpc {
     pub(super) fn obstacles(
         &mut self,
@@ -115,19 +143,14 @@ impl LongitudinalMpc {
                 let traffic = result.set_traffic(target, lead_gap);
                 let mut relief = [0.; 13];
                 if input.cutout_enabled && !input.reset {
-                    if input.carrot.lane_change_gap.active {
-                        input.carrot.lane_change_gap.fill_credit(
-                            Some(&input.radar.lead_one),
-                            &TIMES,
-                            CreditInput {
-                                speed: self.initial[1],
-                                max_accel: self.maximum_accel,
-                                follow,
-                                stop_distance: input.carrot.config.stop_distance,
-                                ratio: input.carrot.config.lane_change_ratio,
-                            },
-                            &mut relief,
-                        )?;
+                    if input.carrot.lane_change_active {
+                        relief = leaving_relief(
+                            input.carrot,
+                            input.radar,
+                            self.initial[1],
+                            &self.planned_speeds(),
+                            follow,
+                        );
                     } else {
                         relief = cutout_relief(
                             &input.radar.lead_one,
@@ -200,6 +223,50 @@ impl LongitudinalMpc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{lead::Lead, parameters::Parameters};
+
+    #[test]
+    fn a_lane_change_asks_the_car_ahead_on_its_own_side() -> Result<(), Error> {
+        struct Settings;
+        impl Parameters for Settings {
+            fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
+                Ok(0)
+            }
+            fn float(&mut self, _: &'static str) -> Result<f64, Error> {
+                Ok(0.)
+            }
+        }
+        let car = |d_rel, v_lead| Lead {
+            status: true,
+            radar: true,
+            d_rel,
+            v_lead,
+            v_rel: v_lead - 28.,
+            ..Lead::default()
+        };
+        let mut carrot = CarrotPlanner::new(&mut Settings)?;
+        carrot.config.lane_change_ratio = 0.6;
+        let beside = |lead_left, lead_right| Radar {
+            lead_one: car(60., 23.),
+            lead_left,
+            lead_right,
+            ..Radar::default()
+        };
+        let (none, slow) = (Lead::default(), car(40., 20.));
+        for (direction, own, other) in [
+            (-1, beside(slow, none), beside(none, slow)),
+            (1, beside(none, slow), beside(slow, none)),
+        ] {
+            carrot.leaving = Default::default();
+            carrot.leaving.update(1., direction, 28., &own.lead_one);
+            let relief = |radar: &Radar| leaving_relief(&carrot, radar, 28., &[28.; 13], 0.95);
+            let open = relief(&beside(none, none));
+            assert!(open[6] > 1.);
+            assert_eq!(relief(&other), open);
+            assert_eq!(relief(&own), [0.; 13]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn signal_cost_and_safety_constraint_use_the_same_gap_only_when_selected() -> Result<(), Error>

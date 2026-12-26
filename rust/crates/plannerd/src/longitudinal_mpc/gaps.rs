@@ -37,6 +37,12 @@ pub(super) fn queue_reserve(gaps: &[f64; 13], danger: &[f64; 13], stop: f64) -> 
 }
 
 impl LongitudinalMpc {
+    /// The speeds of the last solution, moved to the speed we have now.
+    pub(super) fn planned_speeds(&self) -> [f64; 13] {
+        self.x
+            .map(|row| trajectory::numpy_max_zero(row[1] + self.initial[1] - self.x[0][1]))
+    }
+
     pub(super) fn gaps(
         &mut self,
         input: &Input<'_>,
@@ -47,9 +53,7 @@ impl LongitudinalMpc {
         obstacles: &Obstacles,
     ) -> ([[f64; 2]; 13], bool) {
         let speed = self.initial[1];
-        let predicted_speed = self
-            .x
-            .map(|row| trajectory::numpy_max_zero(row[1] + speed - self.x[0][1]));
+        let predicted_speed = self.planned_speeds();
         self.gap_predicted_speed = predicted_speed;
         let mut integral = 0.;
         let mut previous_time = 0.;

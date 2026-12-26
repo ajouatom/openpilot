@@ -186,7 +186,7 @@ def test_longitudinal_comfort_settings_use_driver_facing_language(params):
 
   lane_change = by_name["DynamicTFollowLC"]
   assert lane_change["default"] == 100
-  assert "100은 추가 완화 없음" in lane_change["descr"]
+  assert "100: 완화 없음" in lane_change["descr"]
 
   driving_mode = by_name["MyDrivingMode"]
   assert "ComfortBrake" not in driving_mode["descr"]
