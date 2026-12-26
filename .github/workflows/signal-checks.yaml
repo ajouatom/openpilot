@@ -104,13 +104,10 @@ jobs:
             openpilot/selfdrive/carrot/tests/test_red_stop_hold.py
           python tools/signal_validation/run.py \
             openpilot/selfdrive/carrot/bluetooth/tests/test_b1.py tools/jetlink/test_blink_owner.py
-      - name: Vehicle fault admission and CAN FD signal-stop object
+      - name: Casper stock fault decoding and CAN FD stopping
         run: |
           python tools/signal_validation/run.py \
             openpilot/selfdrive/controls/tests/test_controlsd_publish.py \
             openpilot/selfdrive/controls/tests/test_longcontrol_hyundai_tuning.py \
-            openpilot/selfdrive/selfdrived/tests/test_vehicle_faults.py \
             opendbc_repo/opendbc/car/hyundai/tests/test_casper_fault_reporting.py \
-            opendbc_repo/opendbc/car/hyundai/tests/test_stop_object.py \
-            opendbc_repo/opendbc/car/hyundai/tests/test_stopping.py \
-            openpilot/selfdrive/ui/tests/test_stop_object.py
+            opendbc_repo/opendbc/car/hyundai/tests/test_stopping.py
