@@ -130,6 +130,7 @@
               "params": [
                 "CruiseButtonMode",
                 "CancelButtonMode",
+                "ModeLimiterSync",
                 "LfaButtonMode",
                 "PaddleMode"
               ]
@@ -1283,7 +1284,7 @@
       "group": "크루즈",
       "name": "CarrotResearchMode",
       "title": "조향 연구 참여 (Jetson)",
-      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작하세요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교합니다. 차량 제어와 자동 전송은 없습니다. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있습니다. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지합니다.",
+      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기 재시작. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교. 차량 제어와 자동 전송 없음. 시동을 끈 뒤 도구 → Settings에서 요약 저장 가능. 끄면 수집 중단, 최근 통계 최대 8개 유지.",
       "egroup": "CRUISE",
       "etitle": "Steering research (Jetson)",
       "edescr": "Off by default. Requires comma four, Jetson Springbock NOO v8, Carrot Cruise mode 1–3 and logging enabled. Enable in Carrot Web on the same network and restart both devices. Compares predictions from visual features during manual steering at 3.6–36 km/h. No control commands or automatic upload. Download summaries offroad via Tools → Settings. Switching off stops collection and keeps up to eight summaries.",
@@ -2009,6 +2010,23 @@
       "max": 1,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "버튼설정",
+      "name": "ModeLimiterSync",
+      "title": "MODE 리미트 동기화(0)",
+      "descr": "일반 CAN 현대·기아 롱컨 차량에서 MODE로 순정 리미트를 선택하면 크루즈 메인도 해제. 조향 보조도 해제될 수 있음. 변경 후 재시작 필요",
+      "egroup": "BUTN",
+      "etitle": "MODE Limiter Sync(0)",
+      "edescr": "On legacy CAN Hyundai/Kia with openpilot longitudinal control, selecting the stock limiter with MODE switches cruise main off. Steering assistance may also disengage. Restart after changing.",
+      "cgroup": "按键设置",
+      "ctitle": "MODE 限速器同步(0)",
+      "cdescr": "在使用 openpilot 纵向控制的传统 CAN 现代·起亚车辆上，用 MODE 选择原车限速器时同时关闭巡航主开关。转向辅助也可能退出。更改后需重启。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "버튼설정",
