@@ -110,7 +110,6 @@ mod tests {
         let mut settings = Settings { priority };
         let mut planner = CarrotPlanner::new(&mut settings).unwrap();
         planner.paddle.enabled = priority;
-        planner.engaged = true;
         (planner, settings)
     }
 
@@ -349,9 +348,9 @@ mod tests {
         scene.car.gas_pressed = true;
         scene.run(&mut p, &mut s, 80., 1); // gas starts the 10 s red-ignore
         scene.car.gas_pressed = false;
-        scene.run(&mut p, &mut s, 80., 5);
+        scene.run(&mut p, &mut s, 80., 20);
         assert_eq!(p.x_state, XState::E2eCruise); // red still ignored without the paddle
-        scene.run(&mut p, &mut s, 0., 1);
+        scene.run(&mut p, &mut s, 0., 20);
         assert_eq!(p.x_state, XState::E2eStop);
     }
 
