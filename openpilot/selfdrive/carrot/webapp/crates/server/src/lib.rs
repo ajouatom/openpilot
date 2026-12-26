@@ -21,10 +21,6 @@ mod obd;
 mod pairing;
 #[cfg(unix)]
 mod power;
-#[cfg(unix)]
-mod recovery;
-#[cfg(target_os = "linux")]
-mod remote;
 #[cfg(target_os = "linux")]
 mod research;
 #[cfg(target_os = "linux")]

@@ -28,7 +28,7 @@ test('native archive contains only the three programs, tokens, handoff and devic
     files[name] = digest(path);
   }
   assert.deepEqual(files, manifest.files_sha256);
-  for (const name of [...programs, 'handoff.html', 'static/index.html', 'static/intro.html', 'static/recovery.html', 'tokens.css', 'tokens.manifest.json']) {
+  for (const name of [...programs, 'handoff.html', 'static/index.html', 'static/intro.html', 'tokens.css', 'tokens.manifest.json']) {
     assert.ok(files[name], name);
   }
   assert.equal(files['handoff.html'], digest('web/apps/web/dist-handoff/index.html'));

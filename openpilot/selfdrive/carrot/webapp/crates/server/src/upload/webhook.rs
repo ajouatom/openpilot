@@ -1,4 +1,4 @@
-//! Messages to the support channels.
+//! Tell the support channel about a finished transfer.
 use super::report::Report;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::json;
@@ -15,41 +15,30 @@ const MASK: &[u8] = b"carrot-log";
 /// Discord refuses a message over 2000 characters.
 const LIMIT: usize = 1900;
 
-pub(crate) fn unmask(channel: &str, mask: &[u8]) -> Option<String> {
-    let mut bytes = URL_SAFE_NO_PAD.decode(channel).ok()?;
-    for (byte, mask) in bytes.iter_mut().zip(mask.iter().cycle()) {
+fn channel() -> Option<String> {
+    let mut bytes = URL_SAFE_NO_PAD.decode(CHANNEL).ok()?;
+    for (byte, mask) in bytes.iter_mut().zip(MASK.iter().cycle()) {
         *byte ^= mask;
     }
     String::from_utf8(bytes).ok()
 }
 
-/// The first address the owner set. Without one the built-in channel, unless `off` is on.
-pub(crate) fn address(names: &[&str], off: &str, channel: &str, mask: &[u8]) -> Option<String> {
+pub(super) fn device() -> Option<String> {
     let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
-    let off = env(off).is_some_and(|value| {
+    let off = env("CARROT_DISCORD_WEBHOOK_DISABLE").is_some_and(|value| {
         matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
         )
     });
-    names
-        .iter()
-        .find_map(|name| env(name))
-        .or_else(|| if off { None } else { unmask(channel, mask) })
+    env("CARROT_DISCORD_WEBHOOK_URL")
+        .or_else(|| env("DISCORD_WEBHOOK_URL"))
+        .or_else(|| if off { None } else { channel() })
         .filter(|url| is_discord(url))
 }
 
-pub(super) fn device() -> Option<String> {
-    address(
-        &["CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"],
-        "CARROT_DISCORD_WEBHOOK_DISABLE",
-        CHANNEL,
-        MASK,
-    )
-}
-
 /// A webhook of Discord itself and nothing else, however the owner wrote it.
-pub(crate) fn is_discord(webhook: &str) -> bool {
+fn is_discord(webhook: &str) -> bool {
     let url = webhook
         .strip_suffix("?wait=true")
         .or_else(|| webhook.strip_suffix("?wait=false"))
@@ -83,17 +72,13 @@ fn message(report: &Report) -> String {
 }
 
 pub(super) fn send(url: &str, report: &Report) -> bool {
-    post(url, "Carrot Dashcam", &message(report))
-}
-
-pub(crate) fn post(url: &str, sender: &str, text: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(12)))
         .build()
         .into();
-    let body = json!({"username":sender,"content":text,"allowed_mentions":{"parse":[]},"flags":4});
+    let body = json!({"username":"Carrot Dashcam","content":message(report),"allowed_mentions":{"parse":[]},"flags":4});
     agent
         .post(url)
         .header("Content-Type", "application/json")
@@ -107,7 +92,7 @@ mod tests {
 
     #[test]
     fn the_masked_channel_is_a_usable_address() {
-        assert!(unmask(CHANNEL, MASK).is_some_and(|url| is_discord(&url)));
+        assert!(channel().is_some_and(|url| is_discord(&url)));
         for url in [
             "https://discord.com.example/api/webhooks/1/token",
             "http://discord.com/api/webhooks/1/token",

@@ -318,10 +318,10 @@ def test_display_keeps_original_error_in_every_update_state(monkeypatch, status)
   monkeypatch.setattr(ui.rl, 'draw_text_ex', lambda font, text, *args: drawn.append(text))
   monkeypatch.setattr(ui.rl, 'clear_background', lambda *args: None)
   monkeypatch.setattr(ui.rl, 'draw_rectangle_rounded', lambda *args: None)
-  rebuild, update, error = ui.draw_screen(None, 536, 240, (status, 'Update status'), 'Build failed', 'host:6999',
+  rebuild, update, error = ui.draw_screen(None, 536, 240, (status, 'Update status'), 'Build failed', 'host',
                                          [['fatal error: missing header']])
   assert 'fatal error: missing header' in drawn and 'Update status' in drawn
-  assert 'host:6999 · Build failed' in drawn
+  assert 'host · Build failed' in drawn
   assert ui.REBUILD_KO in drawn and ui.BUTTON_KO in drawn
   assert error.y + error.height <= rebuild.y
   assert rebuild.x + rebuild.width < update.x

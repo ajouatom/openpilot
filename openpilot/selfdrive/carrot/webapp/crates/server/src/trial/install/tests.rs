@@ -2,7 +2,7 @@ use super::{contract, retained, run, verify::tests as fixture};
 use crate::trial::{
     Entry,
     state::{NEXT, Slot, Store},
-    verify::{self, digest},
+    verify::digest,
 };
 use std::{
     env::consts::ARCH,
@@ -105,12 +105,7 @@ fn a_changed_package_is_refused_before_it_is_queued() {
     ];
     for (name, change) in changes {
         host.deliver('a');
-        // The recovery page looks at the same files where they were delivered.
-        let package = host.delivery().join("package");
-        verify::complete(&package).unwrap();
         change(&host.delivery().join(name));
-        let intact = verify::complete(&package).is_ok();
-        assert_eq!(intact, name == "release.json", "{name}");
         assert!(run(&host.store, None).is_err(), "{name}");
         assert_eq!(host.queued(), "", "{name}");
     }

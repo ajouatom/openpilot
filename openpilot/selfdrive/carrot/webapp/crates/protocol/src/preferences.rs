@@ -1,5 +1,4 @@
 //! Public subset of the device web settings. Omitted keys retain their value.
-use crate::support::SupportMode;
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -71,30 +70,6 @@ pub enum DriveContent {
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum SupportDuration {
-    #[serde(rename = "900")]
-    Quarter,
-    #[serde(rename = "1800")]
-    Half,
-    #[serde(rename = "3600")]
-    Hour,
-}
-
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum SupportTimeout {
-    #[serde(rename = "15")]
-    Seconds15,
-    #[serde(rename = "30")]
-    Seconds30,
-    #[serde(rename = "60")]
-    Seconds60,
-    #[serde(rename = "120")]
-    Seconds120,
-}
-
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct WebPreferences {
     pub web_language: WebLanguage,
@@ -115,10 +90,6 @@ pub struct WebPreferences {
     pub carrot_navi_vertical_area_2: DriveContent,
     /// Decimal string from 0.30 through 0.70 in steps of 0.05.
     pub carrot_navi_vertical_split_ratio: String,
-    /// The last choices for a remote support session.
-    pub support_permission_mode: SupportMode,
-    pub support_ttl_seconds: SupportDuration,
-    pub support_command_timeout_seconds: SupportTimeout,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -243,25 +214,4 @@ pub struct WebPreferencesPatch {
     )]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub carrot_navi_vertical_split_ratio: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "supplied",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
-    pub support_permission_mode: Option<SupportMode>,
-    #[serde(
-        default,
-        deserialize_with = "supplied",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
-    pub support_ttl_seconds: Option<SupportDuration>,
-    #[serde(
-        default,
-        deserialize_with = "supplied",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "openapi", schema(nullable = false))]
-    pub support_command_timeout_seconds: Option<SupportTimeout>,
 }

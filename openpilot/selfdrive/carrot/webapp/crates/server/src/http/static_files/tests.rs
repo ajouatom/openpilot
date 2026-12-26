@@ -62,7 +62,7 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     let fixture = Bundle::new();
     let access = Access::new(HOST.parse().unwrap());
     let app = api(access.clone())
-        .merge(bundle(&access, &fixture.0, SITE).unwrap())
+        .merge(bundle(&access, &fixture.0).unwrap())
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
         .layer(middleware::from_fn(response_headers));
@@ -154,7 +154,7 @@ async fn assets_negotiate_once_per_request_from_the_immutable_snapshot() {
     // browser tests compare actual decompressed content with the original.
     fs::write(fixture.0.join(format!("{js}.br")), "br").unwrap();
     fs::write(fixture.0.join(format!("{js}.gz")), "gzip").unwrap();
-    let app = bundle(&access, &fixture.0, SITE)
+    let app = bundle(&access, &fixture.0)
         .unwrap()
         .fallback(not_found)
         .layer(middleware::from_fn(response_headers));
@@ -217,7 +217,7 @@ async fn the_drawing_program_and_its_font_are_large_typed_and_compressed() {
         fs::write(fixture.0.join(name), &large).unwrap();
         fs::write(fixture.0.join(format!("{name}.gz")), "small").unwrap();
     }
-    let app = bundle(&access, &fixture.0, SITE)
+    let app = bundle(&access, &fixture.0)
         .unwrap()
         .layer(middleware::from_fn(response_headers));
     // An update may replace the files while the web still runs.
@@ -245,29 +245,29 @@ fn rejects_oversize_and_linked_files() {
         .unwrap()
         .set_len(MAX_BYTES as u64)
         .unwrap();
-    assert!(bundle(&access, root, SITE).is_none());
+    assert!(bundle(&access, root).is_none());
     fs::remove_file(&extra).unwrap();
     let index = root.join("index.html");
     File::create(&index)
         .unwrap()
         .set_len(MAX_BYTES as u64 + 1)
         .unwrap();
-    assert!(bundle(&access, root, SITE).is_none());
+    assert!(bundle(&access, root).is_none());
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
         fs::write(&index, "web").unwrap();
         symlink(root.join("intro.html"), &extra).unwrap();
-        assert!(bundle(&access, root, SITE).is_none());
+        assert!(bundle(&access, root).is_none());
         fs::remove_file(&extra).unwrap();
         fs::remove_file(&index).unwrap();
         symlink(root.join("intro.html"), &index).unwrap();
-        assert!(bundle(&access, root, SITE).is_none());
+        assert!(bundle(&access, root).is_none());
         fs::remove_file(&index).unwrap();
         fs::write(&index, "web").unwrap();
         fs::rename(root.join("assets"), root.join("other")).unwrap();
         symlink(root.join("other"), root.join("assets")).unwrap();
-        assert!(bundle(&access, root, SITE).is_none());
+        assert!(bundle(&access, root).is_none());
     }
 }
 
@@ -292,7 +292,7 @@ async fn guest_snapshot_is_bound_to_one_session_and_has_no_owner_routes() {
             .layer(middleware::from_fn(response_headers))
     };
     let app = wrap(guest().unwrap());
-    let owner = wrap(bundle(&access, &fixture.0, SITE).unwrap());
+    let owner = wrap(bundle(&access, &fixture.0).unwrap());
     drop(fixture);
 
     let (headers, body) = send(&app, request("GET", path), 200).await;
@@ -331,26 +331,4 @@ async fn guest_snapshot_is_bound_to_one_session_and_has_no_owner_routes() {
         .headers_mut()
         .insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
     send(&app, cross, 403).await;
-}
-
-#[tokio::test]
-async fn the_recovery_port_shows_only_its_own_page() {
-    let fixture = Bundle::new();
-    let access = Access::new(HOST.parse().unwrap());
-    assert!(bundle(&access, &fixture.0, RECOVERY).is_none());
-    fs::write(fixture.0.join("recovery.html"), "recovery").unwrap();
-    let wrap = |app: Router| {
-        app.fallback(not_found)
-            .layer(middleware::from_fn(response_headers))
-    };
-    let app = wrap(bundle(&access, &fixture.0, RECOVERY).unwrap());
-    let (_, body) = send(&app, request("GET", "/"), 200).await;
-    assert_eq!(body, "recovery");
-    let (_, body) = send(&app, request("GET", JS), 200).await;
-    assert_eq!(body, "module");
-    for path in ["/settings", "/intro", "/xiaoge/", "/recovery.html"] {
-        send(&app, request("GET", path), 404).await;
-    }
-    let app = wrap(bundle(&access, &fixture.0, SITE).unwrap());
-    send(&app, request("GET", "/recovery.html"), 404).await;
 }

@@ -216,7 +216,6 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
       const wanted = {
         normal: ({ width, height }) => Math.min(width, height * 2),
         crop: ({ width }) => width,
-        fit: ({ width, height }) => Math.min(width, height * 2) * 0.94,
       };
       for (const [mode, width] of Object.entries(wanted)) {
         await page.locator('.drive-road__media[data-display=' + mode + ']').waitFor();

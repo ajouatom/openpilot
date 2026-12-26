@@ -14,7 +14,7 @@ mod support;
 use support::*;
 mod terminal;
 #[cfg(target_os = "linux")]
-pub use crate::{remote::Remote, terminal::Terminal};
+pub use crate::terminal::Terminal;
 use terminal::*;
 #[cfg(unix)]
 mod maintenance;
@@ -24,8 +24,6 @@ pub use crate::diagnostics::Diagnostics;
 pub use crate::heartbeat::Heartbeat;
 #[cfg(unix)]
 pub use crate::power::Power;
-#[cfg(unix)]
-pub use crate::recovery::Recovery;
 use diagnostics::*;
 #[cfg(unix)]
 pub use maintenance::{Maintenance, Running};
@@ -41,7 +39,6 @@ use obd::*;
 mod pairing;
 mod preferences;
 mod recordings;
-mod recovery;
 mod research;
 use crate::dashcam::recordings::RecordingLibrary;
 #[cfg(target_os = "linux")]
@@ -50,7 +47,6 @@ pub use crate::pairing::Pairing;
 pub use crate::research::Research;
 use pairing::*;
 use recordings::*;
-use recovery::*;
 use research::*;
 mod road;
 mod settings;
@@ -389,8 +385,6 @@ routes!(
     post DEVICE_CLOCK => sync_clock: Maintenance,
     post POWER_PREVIEW => preview_power: Maintenance,
     post POWER_APPLY => apply_power: Maintenance,
-    get RECOVERY_PUSH => recovery_push: Read,
-    patch RECOVERY_PUSH => save_recovery_push: Maintenance,
     post STEERING_SUMMARY => export_steering_summary: Maintenance,
     get BACKUP => download_backup: Read,
     get BACKUP_QR => get_backup_qr: Read,
@@ -498,9 +492,6 @@ pub struct HostSources {
     /// Only hosts providing an explicit PTY program may attach a terminal.
     #[cfg(target_os = "linux")]
     pub terminal: Option<Terminal>,
-    /// Opens support sessions of that terminal to guests outside the network.
-    #[cfg(target_os = "linux")]
-    pub remote: Option<Remote>,
     #[cfg(target_os = "linux")]
     pub obd: Option<Obd>,
     /// Runs the checkout's own exporter. Needs consent and an ignition that is off.
@@ -527,8 +518,6 @@ pub struct HostSources {
     pub diagnostics: Option<Diagnostics>,
     /// Independent grant for power requests and the named cleanup roots.
     pub power: Option<Power>,
-    /// Serves the recovery page in place of the web, and restarts without the manager.
-    pub recovery: Option<Recovery>,
     pub models: Option<carrot_platform::models::ModelFiles>,
     pub write_models: bool,
     /// Without the shared lock path, the checkout is read-only.
@@ -593,9 +582,7 @@ pub fn router_with_maintenance(
     #[cfg(target_os = "linux")]
     {
         source.bluetooth = sources.bluetooth;
-        source.terminal = sources
-            .terminal
-            .map(|terminal| TerminalHost::new(terminal, sources.remote));
+        source.terminal = sources.terminal.map(TerminalHost::new);
         source.obd = sources.obd;
         source.research = sources.research.map(std::sync::Arc::new);
         source.pairing = sources.pairing.map(std::sync::Arc::new);
@@ -603,7 +590,6 @@ pub fn router_with_maintenance(
     source.system = sources.system;
     source.diagnostics = sources.diagnostics.map(std::sync::Arc::new);
     source.power = sources.power.map(std::sync::Arc::new);
-    source.recovery = sources.recovery.map(std::sync::Arc::new);
     source.models = sources.models.map(std::sync::Arc::new);
     source.write_models = sources.write_models;
     source.write_update_policy = sources.write_update_policy;
@@ -686,7 +672,7 @@ fn assemble(
         .layer(DefaultBodyLimit::max(4096))
         .merge(vision::routes(&access, video.vision))
         .merge(navi::legacy_routes(&access))
-        .merge(static_files::routes(&access, source.recovers()))
+        .merge(static_files::routes(&access))
         .layer(Extension(preferences))
         .layer(Extension(source))
         .layer(Extension(video.road))
