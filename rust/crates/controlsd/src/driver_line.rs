@@ -48,12 +48,16 @@ const BACK_M: f64 = 0.5;
 /// on this side: no push onto this side counts for so long.
 const OVER: f64 = 0.8;
 const OVER_S: f64 = 4.;
-/// Nearer than this the car's camera already gives the colour of the next line.
+/// Nearer than this the car's camera may already give the colour of the next line.
 const CLEAR: f64 = 1.05;
 /// A line is yellow, or the blue one of a bus lane, for this long after it was last seen so, not
 /// counted on the line. Longer on the left, where the centre line is: in the dark, in rain and in
 /// tunnels the camera calls it white for seconds.
 const YELLOW_S: [f64; 2] = [5., 1.];
+/// Called another colour than white for so long on the line, it counts as no white line any more.
+/// In 100 h the camera did so on 40 of 47 lines that it still called yellow or blue after the ride,
+/// and on 36 of 852 that it called white again. Wrong, it costs only the time after the push.
+const OTHER_S: f64 = 0.3;
 /// Never held nearer to the line than this, the tyre a hand's breadth or two over it.
 const REST: f64 = 0.55;
 const KEEP_S: f64 = 3.;
@@ -111,6 +115,8 @@ pub struct DriverLine {
     hold: Option<Hold>,
     /// Seconds for which the left and the right line still count as yellow.
     yellow: [f64; 2],
+    /// Seconds for which the camera has called the left and the right line anything but white.
+    other: [f64; 2],
     /// Seconds for which the lines may be unsure and still be the same ones.
     sight: f64,
     /// Lateral acceleration added (m/s², + right).
@@ -171,9 +177,22 @@ impl DriverLine {
         } else {
             self.sight - DT
         };
-        for side in (0..2).filter(|&side| lines.is_some_and(|near| near[side] >= CLEAR)) {
+        let Some(near) = lines else { return };
+        for side in 0..2 {
             let left = &mut self.yellow[side];
-            *left = match s.colour[side].div_euclid(10) {
+            let colour = s.colour[side].div_euclid(10);
+            self.other[side] = if colour == 1 {
+                0.
+            } else {
+                self.other[side] + DT
+            };
+            if near[side] < CLEAR {
+                if self.other[side] >= OTHER_S - 1e-9 {
+                    *left = left.max(DT);
+                }
+                continue;
+            }
+            *left = match colour {
                 1 => (*left - DT).max(0.),
                 2 | 3 => YELLOW_S[side],
                 // Not known, and as good as yellow until it is.
@@ -512,11 +531,15 @@ mod tests {
             road.torque = 0.;
             road.run(0.01);
             assert!(road.hold.hold.is_none());
-            // And the other way round: a white line before a yellow one.
+            // The white line becomes this one while the car is on it: not for a few frames.
             let mut road = Road::riding(mirror);
-            road.colour = [10, 20];
-            road.run(1.);
-            assert!(road.hold.hold.is_some());
+            for colour in [unsafe_line, 10, unsafe_line] {
+                road.colour = [10, colour];
+                road.run(0.25);
+                assert!(road.hold.hold.is_some());
+            }
+            road.run(0.06);
+            assert!(road.hold.hold.is_none());
         }
     }
 
