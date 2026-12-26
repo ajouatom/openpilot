@@ -12,8 +12,8 @@
 //! - A paddle opens the gap it always did: ACCMode 0 while it is down and a moment
 //!   on (`paddle_hold`). The car falls back to its own regen and is caught again.
 //!   That needs i-PEDAL. Not while openpilot has to brake (`brakes`): then the paddles
-//!   only shift, and a shift down is felt as a moment of more braking. The planner goes
-//!   on in the gap, and the gap ends as soon as it wants the brakes.
+//!   only shift. The planner goes on in the gap, and the gap ends as soon as it wants
+//!   the brakes.
 //! - `VirtualShiftFeel` picks how a shift is felt, for D's upshifts too: `Feel`.
 //! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
 //!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
@@ -959,11 +959,10 @@ pub fn update(
     if felt {
         shift.shake = SHAKE;
     }
-    let drags = shift.feel == Feel::Push || shift.feel == Feel::Cut && shift.brakes;
-    if press == Press::Down && !foot && kph > DRAG_KPH && drags {
+    if press == Press::Down && !foot && kph > DRAG_KPH && shift.feel == Feel::Push {
         shift.drag = DRAG_CYCLES + DRAG_BACK;
-    } else if press != Press::None || shift.shifter.left.held || shift.shifter.right.held {
-        shift.drag = 0; // much too late, or that of an earlier press
+    } else if shift.shifter.left.held || shift.shifter.right.held {
+        shift.drag = 0; // much too late
     }
     shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
     if gear > 0 && !shift.own_gap && state.paddle == 0 && shift.shifter.tapped() {

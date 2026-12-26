@@ -981,7 +981,7 @@ impl Rig {
 /// took -0.39 and -4.00 m/s2 to 0.
 #[test]
 fn a_paddle_does_not_let_go_of_the_brakes() {
-    for (feel, drags) in [("1", true), ("2", true), ("3", false)] {
+    for (feel, drags) in [("1", false), ("2", true), ("3", false)] {
         let mut car = Rig::driving();
         car.put("VirtualShiftFeel", feel);
         for (paddles, cycles, gear) in [(UP, 10, 5), (DOWN, 10, 4), (DOWN, 60, 3)] {
@@ -994,7 +994,7 @@ fn a_paddle_does_not_let_go_of_the_brakes() {
             assert_eq!(car.modes(), [1], "{feel} {paddles:?} {cycles}");
             assert!(car.scc.iter().all(|scc| scc.accel < -1.98));
             assert!(!car.pause.contains(&true), "the planner starts anew");
-            // A shift down is felt all the same, but a held paddle brakes no more.
+            // Feel 2 has its moment of more braking all the same, but not for a held paddle.
             let drag = drags && paddles == DOWN && cycles == 10;
             let low = car.lowest();
             assert!(sent(low, if drag { -3. } else { -2. }), "{feel}: {low}");
@@ -1077,27 +1077,6 @@ fn a_gap_ends_once_braking_is_wanted() {
     assert!(car.pause.contains(&true));
 }
 
-/// Route 73 seg 9, 36.9 s: two shifts down within 0.26 s, and braking was wanted only at
-/// the first. The rest of its drag came behind the gap of the second.
-#[test]
-fn the_next_press_ends_the_drag_of_the_last_one() {
-    let mut car = Rig::driving();
-    car.wanting(-0.6, -0.6, false);
-    car.paddles = DOWN;
-    car.run(10);
-    car.paddles = [false; 2];
-    car.run(16);
-    assert!(car.jerks.iter().any(|jerk| *jerk > 12.6), "a drag");
-    (car.accel, car.target) = (-0.4, -0.4);
-    car.paddles = DOWN;
-    car.run(10);
-    car.clear();
-    car.paddles = [false; 2];
-    car.run(100);
-    assert_eq!(car.modes(), [0, 1]);
-    assert!(car.jerks.iter().all(|jerk| *jerk < 12.6));
-}
-
 #[test]
 fn a_press_that_kept_the_brakes_opens_no_gap_later() {
     let mut car = Rig::driving();
@@ -1117,7 +1096,7 @@ fn a_press_that_kept_the_brakes_opens_no_gap_later() {
 #[test]
 fn both_paddles_do_not_let_go_of_the_brakes_either() {
     let mut car = Rig::driving();
-    // One is a little early: it shifts, and that is taken back without a drag.
+    // One is a little early: it shifts, and that is taken back.
     car.wanting(-2., -2., false);
     car.paddles = DOWN;
     car.run(6);
