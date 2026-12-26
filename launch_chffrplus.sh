@@ -6,7 +6,7 @@ source "$DIR/launch_env.sh"
 
 function disable_automatic_git_maintenance {
   # Git fetch/pull can otherwise leave a detached repack running into a drive.
-  # Inherit this policy in web, manager and their Git/submodule workers
+  # Inherit this policy in recovery, web, manager and their Git/submodule workers
   # without changing .git/config (which would invalidate the staging overlay).
   local config_count="${GIT_CONFIG_COUNT:-0}"
   local option
@@ -171,7 +171,7 @@ function show_agnos_update_failure {
   local reason="$1"
   local message
 
-  printf -v message 'AGNOS update paused.\n\n%s\n\nLog: /data/agnos-updater-ui.log\n\nTap Reboot to try the updater again.' "$reason"
+  printf -v message 'AGNOS update paused.\n\n%s\n\nOpen the recovery address shown above (port 6999).\nLog: /data/agnos-updater-ui.log\n\nTap Reboot to try the updater again.' "$reason"
   printf '%s\n' "$message"
   python3 "$DIR/openpilot/system/ui/text.py" "$message" || true
 }
@@ -242,6 +242,19 @@ function agnos_init {
     return 1
   else
     rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE"
+  fi
+}
+
+function start_carrot_recovery {
+  local recovery_script="$DIR/scripts/carrot_recovery.sh"
+  [ -f "$recovery_script" ] || return
+
+  # The script holds its own lock, so starting it twice is harmless.
+  echo "Starting carrot recovery page on 6999."
+  if command -v setsid >/dev/null 2>&1; then
+    setsid bash "$recovery_script" "$DIR" >> /tmp/carrot_recovery.log 2>&1 &
+  else
+    bash "$recovery_script" "$DIR" >> /tmp/carrot_recovery.log 2>&1 &
   fi
 }
 
@@ -622,9 +635,10 @@ function show_startup_failure {
   exec 9>&-
   unset CARROT_BOOT_LOCK_FD
   export CARROT_STARTUP_RECOVERY=1
+  start_carrot_recovery
   while true; do
     python3 "$DIR/openpilot/system/ui/startup_recovery.py" --reason "$reason" --log /tmp/carrot_startup_failure.log
-    echo "Recovery display stopped; checking for a fix without graphics."
+    echo "Recovery display stopped; checking for a fix without graphics. Web recovery remains on port 6999."
     python3 -m openpilot.common.startup_recovery --repo "$DIR"
     sleep 30
   done
@@ -632,13 +646,14 @@ function show_startup_failure {
 
 function launch {
   # Protect the checkout throughout bootstrap, SCons and manager initialization.
-  # The manager releases this inherited flock after init; the background web
-  # server must not inherit it. Never delete the lock file itself.
+  # The manager releases this inherited flock after init; background web/recovery
+  # servers must not inherit it. Never delete the lock file itself.
   export CARROT_REPO_LOCK_PATH="${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}"
   exec 9>"$CARROT_REPO_LOCK_PATH"
   if ! flock -w 300 9; then
     echo "Another repository operation is still running; launch deferred."
     exec 9>&-
+    start_carrot_recovery
     while true; do sleep 1; done
   fi
   export CARROT_BOOT_LOCK_FD=9
@@ -698,7 +713,7 @@ function launch {
   mkdir -p "$PYDEPS"
   export PYTHONPATH="$PYDEPS:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
-  # Keep SSH access available even when an OS update or source build fails.
+  # Keep SSH and recovery access available even when an OS update or source build fails.
   if [ ! -f /data/params/d/GithubSshKeys ]; then
     echo -n openpilot > /data/params/d/GithubUsername
     cat /usr/comma/setup_keys > /data/params/d/GithubSshKeys
@@ -706,6 +721,11 @@ function launch {
   if [ "$(cat /data/params/d/SshEnabled 2>/dev/null)" != "1" ]; then
     echo -n 1 > /data/params/d/SshEnabled
   fi
+  (
+    exec 9>&-
+    unset CARROT_BOOT_LOCK_FD
+    start_carrot_recovery
+  )
 
   # hardware specific init
   if [ -f /AGNOS ]; then

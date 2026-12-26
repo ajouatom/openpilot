@@ -84,6 +84,11 @@ const INTRO: &[&str] = &[
     "/intro/done",
 ];
 
+type Pages = &'static [(&'static str, &'static [&'static str])];
+const SITE: Pages = &[("index.html", WEB), ("intro.html", INTRO)];
+/// All that the recovery port shows.
+const RECOVERY: Pages = &[("recovery.html", &["/", "/index.html"])];
+
 fn static_root() -> Option<PathBuf> {
     let exe = std::env::current_exe()
         .ok()
@@ -91,9 +96,10 @@ fn static_root() -> Option<PathBuf> {
     Some(exe.parent()?.join("static"))
 }
 
-pub(super) fn routes(access: &Access) -> Router {
+pub(super) fn routes(access: &Access, recovery: bool) -> Router {
+    let pages = if recovery { RECOVERY } else { SITE };
     static_root()
-        .and_then(|root| bundle(access, &root))
+        .and_then(|root| bundle(access, &root, pages))
         .unwrap_or_default()
 }
 
@@ -119,13 +125,13 @@ fn guest_bundle(access: &Access, root: &Path, id: &str) -> Option<Router> {
     with_assets(app, access, &support, &mut remaining)
 }
 
-fn bundle(access: &Access, root: &Path) -> Option<Router> {
+fn bundle(access: &Access, root: &Path, pages: Pages) -> Option<Router> {
     if !plain_directory(root) {
         return None;
     }
     let mut remaining = MAX_BYTES;
     let mut app = Router::new();
-    for (name, paths) in [("index.html", WEB), ("intro.html", INTRO)] {
+    for &(name, paths) in pages {
         let variants = snapshot(root, name, &mut remaining)?;
         if name == "index.html" {
             app = app

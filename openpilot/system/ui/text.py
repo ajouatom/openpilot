@@ -29,6 +29,7 @@ if gui_app.big_ui():
 else:
   IP_FONT_SIZE = 18
   IP_BAND_HEIGHT = 28
+RECOVERY_PORT = 6999
 
 DEMO_TEXT = """This is a sample text that will be wrapped and scrolled if necessary.
             The text is long enough to demonstrate scrolling and word wrapping.""" * 30
@@ -83,7 +84,8 @@ class TextWindow(Widget):
       HARDWARE.reboot()
 
   def _render(self, rect: rl.Rectangle):
-    ip_label = label_with_port()
+    # Address of the recovery page at top-center (white)
+    ip_label = label_with_port(RECOVERY_PORT)
     ip_size = rl.measure_text_ex(gui_app.font(), ip_label, IP_FONT_SIZE, 1.0)
     rl.draw_text_ex(
       gui_app.font(),
