@@ -137,11 +137,8 @@ fn gaps(path: &Line, lanes: [&Line; 2], sure: [f32; 2], tall: Option<f32>) -> Ar
         let believe = |height: f32| tall.map_or(1.0, |tall| agreed(height - CAMERA - p.z, tall, p.x));
         let (by_left, by_right) = ((1.0 - across) * sure[0] * believe(l.z), across * sure[1] * believe(r.z));
         let both = by_left + by_right;
-        let floor = if both > 0.01 {
-            (l.z * by_left + r.z * by_right) / both
-        } else {
-            l.z + (r.z - l.z) * across
-        };
+        let floor =
+            if both > 0.01 { (l.z * by_left + r.z * by_right) / both } else { l.z + (r.z - l.z) * across };
         let (a, b) = (path[i.saturating_sub(1)], path[(i + 1).min(path.len() - 1)]);
         let slope = (b.y - a.y).abs() / (b.x - a.x).max(0.01);
         let outside = (l.y - p.y).max(p.y - r.y).max(0.0) + (most - p.x);
