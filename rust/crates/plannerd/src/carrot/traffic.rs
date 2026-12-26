@@ -21,11 +21,6 @@ const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
 /// model alone also stops in car parks, estates and alleys.
 const PLAN_ALONE_SPEED: f64 = 35. / 3.6;
 
-/// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again, and
-/// the braking, m/s2, up to which it is: beyond that the car would stop past the line.
-const RESTOP_FRAMES: u32 = 10;
-const RESTOP_DECEL: f64 = 3.;
-
 /// Where the driving model has planned to stop over the last half second.
 #[derive(Debug, Default)]
 pub(super) struct PlannedStop {
@@ -218,31 +213,6 @@ impl CarrotPlanner {
                 || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
     }
 
-    /// The driver's pedal or a green from the navigation still keeps a red from
-    /// beginning a stop.
-    pub(super) fn red_ignored(&self) -> bool {
-        self.traffic_starting_count > 0 && self.red_after_gas != Some(RESTOP_FRAMES)
-    }
-
-    /// After the pedal the car still has to stop, and can: the camera and the model see
-    /// the red, or the model plans to stand with no car ahead. The latter is a left turn
-    /// lane, where the camera names the green beside it. With the right signal on the
-    /// driver turns there, and one pedal is enough to say so.
-    fn stop_goes_on(&self, input: &Input<'_>) -> bool {
-        let end = &input.model.position;
-        let (Some(x), Some(y)) = (end.x.last(), end.y.last()) else {
-            return false;
-        };
-        let red = self.traffic_state == TrafficState::Red && self.frames_since_camera_red == 0;
-        let stands = !self.signal_detection_suspended
-            && !input.traffic_lead()
-            && y.abs() < 5.
-            && self.velocity_filter.mean().is_ok_and(|v| v < 3.);
-        !(input.car.gas_pressed || input.car.right_blinker)
-            && (red || stands)
-            && input.car.v_ego.powi(2) <= 2. * RESTOP_DECEL * maximum(*x, 1.)
-    }
-
     pub(super) fn transition(
         &mut self,
         input: &Input<'_>,
@@ -259,24 +229,6 @@ impl CarrotPlanner {
         if car.gas_pressed || car.brake_pressed {
             self.user_stop_distance = -1.;
         }
-        let held = std::mem::replace(&mut self.gas_pressed, car.gas_pressed);
-        let pressed = car.gas_pressed && !held;
-        if !self.engaged {
-            // By hand the pedal only drives the car: it says nothing about the light.
-            self.traffic_starting_count = 0;
-        }
-        match self.red_after_gas {
-            // The second press means it, however soon it comes.
-            Some(_) if pressed => self.red_after_gas = None,
-            Some(frames) if frames < RESTOP_FRAMES => {
-                self.red_after_gas = Some(if self.stop_goes_on(input) {
-                    frames + u32::from(self.model_updated)
-                } else {
-                    0
-                });
-            }
-            _ => {}
-        }
         if self.soft_hold_active > 0 {
             self.signal_stop_owned = false;
             self.x_state = XState::E2eStopped;
@@ -288,8 +240,6 @@ impl CarrotPlanner {
         } else {
             match self.x_state {
                 XState::E2eStopped => {
-                    // What the pedal said was about this light, not the next one.
-                    self.traffic_starting_count = 0;
                     let driver_start = self.start_decision.as_ref().is_some_and(|d| d.driver_start);
                     // A tap can retire the previous camera hold, but the
                     // model still owns any independent stop it sees now.
@@ -323,10 +273,6 @@ impl CarrotPlanner {
                     self.stopping_count = 0;
                     if car.gas_pressed {
                         self.x_state = XState::E2eCruise;
-                        // A brush of the pedal does not pass a red (12-24, route 77
-                        // segment 292: 40 to 55 km/h toward it). A second one before the
-                        // count has run out does: the driver goes on, for 10 s.
-                        self.red_after_gas = (self.traffic_starting_count == 0).then_some(0);
                         self.traffic_starting_count = 200;
                     } else if follow && !self.paddle.moving_lead {
                         self.x_state = XState::Lead;
@@ -403,7 +349,7 @@ impl CarrotPlanner {
                         self.x_state = XState::Lead;
                     } else if self.traffic_state == TrafficState::Red
                         && entry_allowed(car.steering_angle_deg)
-                        && !self.red_ignored()
+                        && self.traffic_starting_count == 0
                         // joongyu01: a gas still held when the red appears is
                         // no answer to a stop yet. Entering here let the next
                         // frame's gas arm the 10 s red-ignore.

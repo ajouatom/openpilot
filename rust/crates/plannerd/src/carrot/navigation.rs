@@ -42,7 +42,6 @@ impl CarrotPlanner {
             } else if matches!(self.x_state, XState::E2eStop | XState::E2eStopped) {
                 self.x_state = XState::E2eCruise;
                 self.traffic_starting_count = 200;
-                self.red_after_gas = None;
             }
         }
         self.active_carrot = navigation.active_carrot;

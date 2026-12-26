@@ -283,7 +283,7 @@ impl CarrotPlanner {
                 self.x_state,
                 XState::E2eStop | XState::E2eStopped | XState::E2ePrepare
             ),
-            entry_allowed: !self.red_ignored()
+            entry_allowed: self.traffic_starting_count == 0
                 && self.user_stop_distance < 0.
                 && self.mode == crate::types::PlannerMode::Acc
                 && self.soft_hold_active == 0,
