@@ -61,6 +61,24 @@ fn states_follow_the_legacy_order() {
 }
 
 #[test]
+fn a_monitor_that_is_switched_off_does_not_look_like_waiting() {
+    let mut bench = Bench::driving();
+    bench.next();
+    bench.builder.inputs_mut().files.always_on_monitor = true;
+    let mut state = |disabled| {
+        // 꺼 두면 운전자 카메라 모델의 소식은 오지 않는다.
+        bench.send(Service::DriverMonitoringState, |e| {
+            let mut m = e.init_driver_monitoring_state();
+            m.set_dm2_disabled(disabled);
+            m.set_active_policy(MonitoringPolicy::Wheeltouch);
+        });
+        bench.next().monitor.state
+    };
+    assert_eq!(state(true), MonitorState::None);
+    assert_eq!(state(false), MonitorState::Waiting);
+}
+
+#[test]
 fn one_known_eye_of_the_driver_is_enough() {
     let mut bench = Bench::driving();
     bench.next();

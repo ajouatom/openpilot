@@ -136,13 +136,13 @@ pub(super) async fn stream(
 }
 
 /// Finds a phone that left the network, which never closes its socket.
-pub(super) struct Liveness {
+pub(crate) struct Liveness {
     beat: Interval,
     last_pong: Instant,
 }
 
 impl Liveness {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut beat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
         beat.set_missed_tick_behavior(MissedTickBehavior::Skip);
         Self {
@@ -151,16 +151,16 @@ impl Liveness {
         }
     }
 
-    pub(super) fn pong(&mut self) {
+    pub(crate) fn pong(&mut self) {
         self.last_pong = Instant::now();
     }
 
-    pub(super) async fn due(&mut self) {
+    pub(crate) async fn due(&mut self) {
         self.beat.tick().await;
     }
 
     /// Call when due. An error means that the peer is gone.
-    pub(super) async fn ping(&self, socket: &mut WebSocket) -> Result<(), ()> {
+    pub(crate) async fn ping(&self, socket: &mut WebSocket) -> Result<(), ()> {
         if self.last_pong.elapsed() >= HEARTBEAT * 3 {
             return Err(());
         }
@@ -168,7 +168,7 @@ impl Liveness {
     }
 }
 
-pub(super) async fn write(socket: &mut WebSocket, message: Message) -> Result<(), ()> {
+pub(crate) async fn write(socket: &mut WebSocket, message: Message) -> Result<(), ()> {
     timeout(WRITE_LIMIT, socket.send(message))
         .await
         .map_err(|_| ())?

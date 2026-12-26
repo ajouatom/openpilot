@@ -10,7 +10,7 @@ queue=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
 route=2026-01-01--00-00-00
 segment="$work/$route--0"
 mkdir "$segment"
-trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration,uiDebug,selfdriveState,carrotMan,modelV2,radarState,carControl,longitudinalPlan,accelerometer,managerState,carrotNavi,carrotNaviMedia,pandaStates} "$work"/{reader,replay,publisher,navi_publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
+trap 'rm -f -- "$queue"/{carState,controlsState,deviceState,liveParameters,roadCameraState,liveCalibration,uiDebug,selfdriveState,carrotMan,modelV2,radarState,carControl,longitudinalPlan,accelerometer,managerState,carrotNavi,carrotNaviMedia,pandaStates} "$work"/{reader,replay,publisher,navi_publisher,feed_publisher,carState,controlsState,deviceState} "$segment/rlog"; rmdir "$segment" "$queue" "$work"' EXIT
 capnp_include=$(python3 -c 'import capnproto; print(capnproto.INCLUDE_DIR)')
 capnp_lib=$(python3 -c 'import capnproto; print(capnproto.LIB_DIR)')
 cereal="$root/openpilot/cereal"
@@ -60,4 +60,13 @@ if [[ ${1:-} == --with-browser ]]; then
   examples="${CARGO_TARGET_DIR:-target}/debug/examples"
   timeout 120s node web/scripts/stream-browser.mjs "$work/publisher" "$examples/../carrot-collector" "$examples/stream_host" \
     "$work/navi_publisher" "$examples/navi_collector"
+  build_writer feed_publisher
+  cargo build --locked -p cereal-bridge --example feed_forms
+  # Every service gets a queue of its own here, so a directory of its own as well.
+  feeds=$(mktemp -d /dev/shm/msgq_cw-test-XXXXXXXX)
+  status=0
+  OPENPILOT_PREFIX="${feeds##*/msgq_}" timeout 300s python3 integration-tests/feeds.py "$examples/feed_forms" \
+    "$work/feed_publisher" "$examples/../carrot-collector" "$examples/stream_host" || status=$?
+  rm -rf -- "$feeds"
+  [[ $status == 0 ]]
 fi

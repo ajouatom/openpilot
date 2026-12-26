@@ -76,6 +76,7 @@ packages=(
   libyuv ncurses zeromq zstd libusb libusb1 comma-deps-raylib bootstrap-icons imgui
   certifi charset-normalizer crcmod-plus idna msgpack pycryptodome requests
   tqdm urllib3 pillow zstandard
+  aiohttp aiohappyeyeballs aiosignal attrs frozenlist multidict propcache typing-extensions yarl
 )
 uv export --frozen --no-dev --extra tools --no-editable --no-emit-project --no-emit-workspace \
   --no-header --no-annotate |

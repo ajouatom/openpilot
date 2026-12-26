@@ -2,16 +2,16 @@
 
 use core::fmt::Write;
 
-use arrayvec::{ArrayString, ArrayVec};
-use model::{Point3, Road};
+use arrayvec::ArrayString;
+use model::Road;
 use scene::{Lay, Painter, Point, Rect, Rgba, Ribbon};
 
 use super::RoadScene;
-use super::band::{Fade, band};
+use super::band::{Fade, stripe};
 use super::lead_box::LeadText;
 use crate::tokens::tire_trajectory::{self, Tokens};
 use crate::tokens::{color, layout, path};
-use crate::{Look, Stay, Ui, lerp, point_at};
+use crate::{Look, Stay, Ui, lerp, point_at, within_reach};
 
 /// 이보다 낮으면 그 차선을 믿지 않고 반대쪽에서 셈한다
 const TRUSTED: f32 = 0.3;
@@ -97,11 +97,9 @@ impl TireTrajectory {
         scene.drift = Some(drift);
 
         let reach = surface.max_distance.min(t.reach);
-        let end = point_at(&surface.segment, reach);
-        let seen = scene.projection.visible(reach, end.y, end.z + lift);
+        let line = within_reach(&surface.segment, reach);
+        let seen = line.last().and_then(|p| scene.projection.visible(p.x, p.y, p.z + lift));
         let top = seen.map_or(surface.top, |p| p.y).min(surface.bottom - 1.0).max(surface.top);
-        let nearer = surface.segment.iter().filter(|p| p.x < reach).copied();
-        let line: ArrayVec<Point3, 41> = nearer.chain([end]).collect();
         for (side, lean) in [-1.0, 1.0].into_iter().zip(&mut self.leans) {
             let (color, boost) = match lean.follow(ui, drift.leaning(side, t)) {
                 Some((color, shown)) => (t.color.mix(*color, shown.k), lerp(1.0, t.lean_boost, shown.k)),
@@ -111,7 +109,7 @@ impl TireTrajectory {
             let fade = Fade { near: surface.bottom, far: top, stops };
             let middle = side * t.offset;
             for half in [t.half + t.feather, t.half] {
-                let rows = band(&scene.projection, &line, [middle - half, middle + half], lift);
+                let rows = stripe(&scene.projection, &line, [middle - half, middle + half], lift);
                 p.ribbon(Ribbon::new(&fade.split(&rows)), |at| color.alpha(fade.at(at.point.y)));
             }
         }
@@ -203,6 +201,8 @@ fn draw_scale(drift: &Drift, lay: &Lay, ink: Rgba, p: &mut Painter<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use model::Point3;
+
     use super::*;
 
     const T: &Tokens = &tire_trajectory::C3;

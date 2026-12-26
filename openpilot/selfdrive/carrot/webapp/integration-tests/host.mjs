@@ -18,6 +18,7 @@ import { verifyLifecycle } from './lifecycle.mjs';
 import { verifyCommands } from './commands.mjs';
 import { verifyTerminal } from './terminal.mjs';
 import { verifySupport } from './support.mjs';
+import { verifyRecovery } from './recovery.mjs';
 import { verifyPower } from './power.mjs';
 import { checkAssistantHost } from './assistant.mjs';
 import { compileAndroid, discover, restoreAndroid } from './android.mjs';
@@ -100,7 +101,7 @@ function snapshot(directory = root) {
 
 async function browser(url, phase) {
   // Keep the loopback diagnostic service responsive while Chrome exercises the relay.
-  const args = phase === 'support' ? ['web/scripts/support-browser.mjs', url] : ['web/scripts/host-browser.mjs', url, phase];
+  const args = ['support', 'recovery'].includes(phase) ? [`web/scripts/${phase}-browser.mjs`, url] : ['web/scripts/host-browser.mjs', url, phase];
   const child = spawn(process.execPath, args, { stdio: 'inherit', timeout: 90000 });
   const [code, signal] = await once(child, 'close');
   assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
@@ -275,6 +276,11 @@ try {
     stageStatic(supportDir);
     await verifySupport(supportRoot, (mode, run) => withHost(mode, run, { directory: supportDir, graceful: true }),
       url => browser(url, 'support'));
+    const recoveryDir = mkdtempSync(join(dir, 'recovery-'));
+    const recoveryRoot = prepareHost(recoveryDir);
+    stageStatic(recoveryDir);
+    await verifyRecovery(recoveryRoot, (mode, run) => withHost(mode, run, { directory: recoveryDir, graceful: true }),
+      url => browser(url, 'recovery'));
   }
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
@@ -359,6 +365,7 @@ try {
       drive_hud_visible: true, carrot_navi_split_ratio: '0.70', carrot_navi_vertical_split_ratio: '0.50',
       carrot_navi_horizontal_mode: 'split', carrot_navi_horizontal_area_1: 'vision', carrot_navi_horizontal_area_2: 'navigation',
       carrot_navi_vertical_mode: 'split', carrot_navi_vertical_area_1: 'vision', carrot_navi_vertical_area_2: 'navigation',
+      support_permission_mode: 'approve_each', support_ttl_seconds: '1800', support_command_timeout_seconds: '30',
     });
   });
   assert.deepEqual(snapshot(), saved);

@@ -41,8 +41,9 @@ impl GapBar {
         for cell in cells {
             p.fill_rounded(cell.grown(t.grow), t.radius + t.grow, ui.outline_color(t.under_alpha));
         }
+        let empty = t.empty.alpha(ui.night(t.empty_alpha, t.night_empty_alpha));
         for (cell, level) in cells.into_iter().zip(levels) {
-            p.fill_rounded(cell, t.radius, t.empty.alpha(t.empty_alpha));
+            p.fill_rounded(cell, t.radius, empty);
             if level > 0.01 {
                 p.faded(level).fill_rounded(cell, t.radius, ui.drive.color());
             }

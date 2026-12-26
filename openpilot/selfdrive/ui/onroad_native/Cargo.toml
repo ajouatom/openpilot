@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# 기기 빌드(third_party/rust/build.sh)는 이것만 만든다. replay 는 PC 도구다.
+# 기기 빌드는 이것만 만든다. replay 는 PC 도구다.
 default-members = ["crates/app"]
 
 [workspace.package]

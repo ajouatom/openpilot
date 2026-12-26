@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn cw_select_device_queue() -> i32;
     fn cw_open(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_attach(name: *const c_char, event_type: u64) -> *mut c_void;
+    fn cw_attach_feed(name: *const c_char, event_type: u64) -> *mut c_void;
     fn cw_read(
         handle: *mut c_void,
         timeout_ms: u32,
@@ -148,6 +149,34 @@ impl Queue {
         Self::from_raw(raw, capacity)
     }
 
+    /// Beside the telemetry collector, which may read the same queue.
+    pub(super) fn attach_feed(name: &CStr, capacity: usize) -> Result<Self, ReadError> {
+        // SAFETY: the name lives through the call and the shim checks the schema.
+        let raw = unsafe { cw_attach_feed(name.as_ptr(), EVENT_ID) };
+        Self::from_raw(raw, capacity)
+    }
+
+    /// The next event in order, or the newest of those that wait. None if none does.
+    pub(super) fn next(&mut self, newest: bool) -> Result<Option<&[u8]>, ReadError> {
+        let mut size = None;
+        // A publisher that writes faster than this reads cannot hold it here.
+        for _ in 0..1024 {
+            match self.read(Duration::ZERO) {
+                Ok(frame) => match frame.bytes {
+                    Some(bytes) => size = Some(bytes.len()),
+                    None => break,
+                },
+                // Too large to forward. The one before it is still in the buffer.
+                Err(ReadError::Decode(_)) => continue,
+                Err(error) => return Err(error),
+            }
+            if !newest {
+                break;
+            }
+        }
+        Ok(size.map(|size| &self.buffer[..size]))
+    }
+
     fn from_raw(raw: *mut c_void, capacity: usize) -> Result<Self, ReadError> {
         Ok(Self {
             raw: NonNull::new(raw).ok_or(ReadError::Unavailable)?,
@@ -210,6 +239,7 @@ mod tests {
             assert!(cw_open(c"unknown".as_ptr(), EVENT_ID).is_null());
             assert!(cw_open(c"carState".as_ptr(), !EVENT_ID).is_null());
             assert!(cw_attach(c"unknown".as_ptr(), EVENT_ID).is_null());
+            assert!(cw_attach_feed(c"unknown".as_ptr(), EVENT_ID).is_null());
             assert!(cw_attach(c"carState".as_ptr(), !EVENT_ID).is_null());
         }
     }

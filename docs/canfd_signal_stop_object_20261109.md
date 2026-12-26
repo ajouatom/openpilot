@@ -1,5 +1,8 @@
 # CAN-FD signal-stop object and cone trial (2026-11-09)
 
+Reverted on 2026-12-26: the synthetic object, its cone and the vehicle-fault disable
+are no longer in the code. The cereal fields stay for older logs.
+
 The owner reports recurring creep during a no-lead signal stop in their CAN-FD
 vehicle and requests a stationary object about 3 m ahead in the SCC output,
 shown as a cone on the Carrot screen. This is separate from the Casper CAN/FCA

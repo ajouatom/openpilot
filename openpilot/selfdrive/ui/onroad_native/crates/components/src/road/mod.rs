@@ -11,6 +11,7 @@ pub mod lead_box;
 mod lead_place;
 mod lead_tight;
 pub mod path;
+mod path_tint;
 pub mod phase_label;
 pub mod radar_target;
 pub mod road_edge;
@@ -24,11 +25,11 @@ use model::{Device, Road, RoadSensor, UiSnapshot};
 use scene::{Lens, Point, Rect, Rgba, RoadProjection, View};
 
 use crate::layout::Layout;
-use crate::state::DriveState;
 use crate::tokens::{layout, path as path_tokens};
-use crate::{Room, Shown, Taken, Ui, point_at};
+use crate::{Room, Shown, Taken, Ui, beside};
 pub(crate) use band::joined;
 use lead_box::{LeadPlace, LeadText};
+pub use path_tint::{PathTint, TintMemory};
 pub use surface::PathSurface;
 pub(crate) use surface::Reach;
 use tire_trajectory::Drift;
@@ -44,6 +45,8 @@ pub struct RoadScene<'a> {
     pub lane_mode: bool,
     /// 당근이 운전 중인지에 따라 길에 색이 드는 정도
     pub driving: Shown,
+    /// 운전자 개입과 곧 줄일 속도에 따라 길에 드는 색
+    pub tint: PathTint,
     /// 스스로 차선을 옮기는 정도 0 ~ 1. 차선에 기대는 표시가 물러나고 갈 길을 따른다
     pub leaving: f32,
     /// 경고 문구와 겹칠 자리라 도로 위 표시가 물러난다. 경로·차선·BSD 는 남는다
@@ -63,20 +66,20 @@ pub struct RoadScene<'a> {
 }
 
 impl RoadScene<'_> {
-    /// 경로를 따라 `x` 미터 앞에서 옆으로 `side`, 바닥에서 위로 `height` 미터인 점. 화면 밖이어도 돌려준다.
+    /// 경로를 따라 `x` 미터 앞에서 길과 직각으로 `side`, 바닥에서 위로 `height` 미터인 점. 화면 밖이어도 돌려준다.
     pub(crate) fn on_path(&self, x: f32, side: f32, height: f32) -> Option<Point> {
-        let middle = point_at(&self.road.path, x);
-        self.projection.project(x, middle.y + side, middle.z + path_tokens::C3.lift - height)
+        let at = beside(&self.road.path, x, side);
+        self.projection.project(at.x, at.y, at.z + path_tokens::C3.lift - height)
     }
 
     /// 지금 길 색. 길이 당근색이면 길 위 표시도 당근색이고, 꺼져 있으면 함께 회색이 된다.
+    /// 감속 예고의 붉은색은 따라가지 않는다.
     pub(crate) fn path_ink(&self, ui: &Ui<'_>) -> Rgba {
         let t = path_tokens::get(ui.device);
-        match ui.drive {
-            _ if ui.now.car.brake_lights => t.brake,
-            DriveState::Override => t.override_,
-            _ => t.off.mix(t.on, self.driving.k),
+        if ui.now.car.brake_lights {
+            return t.brake;
         }
+        t.override_.mix(t.off.mix(t.on, self.driving.k), self.tint.share())
     }
 }
 

@@ -5,6 +5,10 @@ import { watchPopup } from './popupEvents';
 
 export interface ActionMenuItem {
   label: string;
+  /** Short state beside the label, such as why the command is unavailable. */
+  detail?: string;
+  /** A checkable setting can be switched without closing the menu. */
+  keepOpen?: boolean;
   onSelect: () => void;
   tone?: 'default' | 'danger';
   checked?: boolean;
@@ -156,8 +160,10 @@ export function ActionMenu(props: ActionMenuProps) {
   const select = (item: ActionMenuItem) => {
     // Keep disabled commands in arrow-key navigation so their state is discoverable.
     if (item.disabled) return;
-    setOpen(false);
-    focusTrigger();
+    if (!item.keepOpen) {
+      setOpen(false);
+      focusTrigger();
+    }
     item.onSelect();
   };
 
@@ -238,6 +244,9 @@ export function ActionMenu(props: ActionMenuProps) {
                   onClick={() => select(item)}
                 >
                   {item.label}
+                  <Show when={item.detail}>
+                    <span class="cw-action-menu__detail">{item.detail}</span>
+                  </Show>
                   <Show when={item.checked !== undefined}>
                     <IconCheck class="cw-action-menu__check" />
                   </Show>

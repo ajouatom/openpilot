@@ -296,30 +296,40 @@ def test_preimported_legacy_ui_is_replaced_by_a_clean_process(device, host, monk
   assert rs.load_native() is None and len(calls) == 1
 
 
-def write_library(folder, inputs, rust='1.94.1'):
+MESSAGES = {'log.capnp/struct CarState': ['vEgo @0:Float32']}
+
+
+def write_library(folder, inputs, shared='now'):
   import platform
   folder.mkdir(parents=True)
   library = folder / input_hash.LIBRARY
   library.write_bytes(b'library')
   (folder / input_hash.MANIFEST).write_text(json.dumps({
-    'schema': 1, 'abi': input_hash.ABI, 'arch': platform.machine(), 'rust': rust, 'inputs': inputs,
-    'files': {input_hash.LIBRARY: input_hash.file_hash(library)}}))
+    'schema': input_hash.SCHEMA, 'abi': input_hash.ABI, 'arch': platform.machine(), 'rust': '1.94.1', 'inputs': inputs,
+    'shared': shared, 'host': 'now', 'assets': ['images/carrot.png'], 'files': {input_hash.LIBRARY: input_hash.file_hash(library)}, 'messages': MESSAGES}))
   return library
 
 
 @pytest.mark.parametrize('prebuilt, built, expected', [
-  ('now', 'now', 'prebuilt'), ('old', 'now', 'built'), (None, 'now', 'built'), ('old', 'old', None), (None, None, None),
+  ('now', 'now', 'prebuilt'), ('old', 'now', 'built'), (None, 'now', 'built'), ('old', 'old', 'prebuilt'), ('old', None, 'prebuilt'),
+  ('unusable', 'old', 'built'), ('unusable', 'unusable', None), (None, None, None),
 ])
-def test_prebuilt_library_comes_first_and_old_ones_are_refused(device, monkeypatch, tmp_path, prebuilt, built, expected):
+def test_an_older_library_is_used_only_without_a_current_one(device, monkeypatch, tmp_path, prebuilt, built, expected):
   import platform
   monkeypatch.setattr(input_hash, 'ROOT', tmp_path / 'repo')
   monkeypatch.setattr(input_hash, 'input_hash', lambda: 'now')
+  monkeypatch.setattr(input_hash, 'messages', lambda root: MESSAGES)
   monkeypatch.setattr(input_hash, 'rust_version', lambda root: '1.94.1')
+  monkeypatch.setattr(input_hash, 'shared_hash', lambda root: 'now')
+  monkeypatch.setattr(input_hash, 'host_hash', lambda root: 'now')
+  monkeypatch.setattr(input_hash, 'assets', lambda root: ['images/carrot.png', 'images/new.png'])
   folders = {'prebuilt': tmp_path / 'repo' / input_hash.WORKSPACE / 'prebuilt' / platform.machine(),
              'built': tmp_path / 'store/out/onroad_native'}
-  libraries = {name: write_library(folders[name], inputs) for name, inputs in (('prebuilt', prebuilt), ('built', built)) if inputs}
+  libraries = {name: write_library(folders[name], inputs, 'old' if inputs == 'unusable' else 'now')
+               for name, inputs in (('prebuilt', prebuilt), ('built', built)) if inputs}
   if expected:
     assert rs.find_library() == libraries[expected]
+    assert ('older than the code' in ''.join(device.logs)) == ('now' not in (prebuilt, built))
   else:
     with pytest.raises(rs.Unavailable):
       rs.find_library()

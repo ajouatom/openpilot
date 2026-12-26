@@ -1,4 +1,25 @@
 @layer cw.patterns {
+  .terminal-page {
+    position: relative;
+    height: 100%;
+  }
+
+  /* Above the keys, which stay in use while a message shows. */
+  .terminal-page > .cw-toast {
+    position: absolute;
+    bottom: calc(3 * var(--cw-size-touch));
+  }
+
+  /* The terminal's own ground, so that it does not flash when its code arrives. */
+  .terminal-opening {
+    height: 100%;
+    margin: 0;
+    padding: var(--cw-space-3);
+    background: var(--cw-system-terminal-bg);
+    color: var(--cw-system-terminal-fg-muted);
+    font-size: var(--cw-text-size-2xs);
+  }
+
   /* The workspace itself clips overflow, including on short landscape screens. */
   .cw-page.terminal-unavailable {
     max-height: 100%;

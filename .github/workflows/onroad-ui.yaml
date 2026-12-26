@@ -2,16 +2,19 @@ name: Onroad UI
 
 on:
   push:
-    branches: [carrot-wip]
+    branches: [carrot-wip, jominki354/workspace]
     paths:
       - 'openpilot/selfdrive/ui/**'
       - 'openpilot/cereal/**'
       - 'opendbc_repo/opendbc/car/*.capnp'
       - 'msgq_repo/msgq/**'
+      - 'third_party/rust/**'
       - '.github/workflows/onroad-ui.yaml'
   pull_request:
     paths:
       - 'openpilot/selfdrive/ui/onroad_native/**'
+      - 'openpilot/selfdrive/ui/onroad_build.py'
+      - 'third_party/rust/**'
       - '.github/workflows/onroad-ui.yaml'
   workflow_dispatch:
 
@@ -76,13 +79,17 @@ jobs:
           cp target/release/libcarrot_onroad.so "$RUNNER_TEMP/rust/out/onroad_native/"
           python3 tools/input_hash.py write "$RUNNER_TEMP/rust/out/onroad_native"
           python3 tools/input_hash.py check "$RUNNER_TEMP/rust/out/onroad_native"
-          python3 tools/input_hash.py check prebuilt/aarch64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.arch == 'aarch64'
         with:
           name: onroad-native-aarch64
           path: ${{ runner.temp }}/rust/out/onroad_native
           if-no-files-found: error
+      # After the upload, or new code could never get its device library.
+      - name: Check the committed device library
+        if: matrix.arch == 'aarch64'
+        working-directory: ${{ env.WORKSPACE }}
+        run: python3 tools/input_hash.py check prebuilt/aarch64
 
   python:
     runs-on: ubuntu-24.04
@@ -96,6 +103,37 @@ jobs:
         env:
           PYTHONPATH: .
         run: |
-          python3 -m ruff check "$WORKSPACE/tools" openpilot/selfdrive/ui/renderer_select.py openpilot/selfdrive/ui/native_*.py
+          python3 -m ruff check "$WORKSPACE/tools" openpilot/selfdrive/ui/renderer_select.py openpilot/selfdrive/ui/native_*.py \
+            openpilot/selfdrive/ui/onroad_build.py third_party/rust
           python3 -m pytest -c /dev/null --rootdir=. --noconftest -q "$WORKSPACE/tools" \
-            openpilot/selfdrive/ui/tests/test_renderer_select.py openpilot/selfdrive/ui/tests/test_native_host.py
+            openpilot/selfdrive/ui/tests/test_renderer_select.py openpilot/selfdrive/ui/tests/test_native_host.py \
+            openpilot/selfdrive/ui/tests/test_onroad_build.py
+          python3 third_party/rust/tests/test_rust_env.py
+
+  # What a parked device does when code arrives before its library: unpack the bundled Rust and build with the C++
+  # compiler and Cap'n Proto it already has.
+  device-build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99timeout
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends capnproto clang
+      - name: Build like a parked device
+        env:
+          PYTHONPATH: .
+          CARROT_RUST_DIR: ${{ runner.temp }}/carrot_rust
+        run: |
+          rm -rf ~/.cargo ~/.rustup
+          rm "$WORKSPACE/prebuilt/aarch64/manifest.json"
+          build='import os, pathlib; from openpilot.selfdrive.ui import onroad_build; print(onroad_build.build(pathlib.Path(os.environ["CARROT_RUST_DIR"])))'
+          python3 -c "$build" | tee result || true
+          tail -n 40 "$CARROT_RUST_DIR/onroad_native.log" || true
+          du -sh "$CARROT_RUST_DIR"/* || true
+          grep -q '^built in' result
+          python3 "$WORKSPACE/tools/input_hash.py" check "$CARROT_RUST_DIR/out/onroad_native"
+          python3 -c "$build" | grep '^nothing to build'

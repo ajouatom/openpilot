@@ -22,20 +22,20 @@ const EDGE_FADE: f32 = 0.25;
 /// 도로 끝이 이만큼(m) 다르면 튄 것이다.
 const EDGE_JUMP: f32 = 0.45;
 
-fn smooth(share: f32) -> f32 {
+pub(super) fn smooth(share: f32) -> f32 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
 
 /// 선을 앞에서 뒤로 한 번만 훑으며 읽는다. `x`는 커지는 순서로만 묻고, 끝에서는 마지막 기울기로 잇는다.
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     /// 두 점 넘게 있어야 한다
     line: &'a [Point3],
     at: usize,
 }
 
 impl<'a> Walk<'a> {
-    const fn new(line: &'a [Point3]) -> Self {
+    pub const fn new(line: &'a [Point3]) -> Self {
         Self { line, at: 0 }
     }
 
@@ -47,15 +47,20 @@ impl<'a> Walk<'a> {
         let share = if b.x > a.x { (x - a.x) / (b.x - a.x) } else { 0.0 };
         Point3 { x, ..between(self.line, self.at, share) }
     }
+
+    /// 선 밖이면 끝의 자리다.
+    pub fn read_within(&mut self, x: f32) -> Point3 {
+        let last = self.line[self.line.len() - 1].x;
+        self.read(x.max(self.line[0].x).min(last))
+    }
 }
 
 /// 선 위 `x` 앞의 좌우 자리. 선 밖이면 끝의 자리이고, 선이 없으면 없다.
 pub(super) fn lateral_at(line: &Line, x: f32) -> Option<f32> {
-    let (first, last) = (line.first()?.x, line.last()?.x);
     if line.len() < 3 {
         return None;
     }
-    finite(Walk::new(line).read(x.max(first).min(last)).y)
+    finite(Walk::new(line).read_within(x).y)
 }
 
 /// 앞 장면의 선을 지금 자리로 옮기고 그 끝까지의 거리를 준다. 이어 볼 만큼 남지 않았으면 없다.
@@ -99,8 +104,8 @@ fn mean_gap(new: &Line, guess: &Line, from: f32, to: f32) -> f32 {
 }
 
 /// 큰 수끼리 셈하다 넘친 선은 쓰지 않는다.
-fn is_sound(line: &Line) -> bool {
-    line.iter().all(|point| point.y.is_finite() && point.z.is_finite())
+pub(super) fn is_sound(line: &Line) -> bool {
+    line.iter().all(|point| [point.x, point.y, point.z].iter().all(|value| value.is_finite()))
 }
 
 /// 이어 보는 길이나 차선 하나.

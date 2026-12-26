@@ -135,7 +135,7 @@ fields! {
     Curve { travelled, lateral }
     CutIn { from_right, distance }
     Calibration { rpy, wide_from_device }
-    Plan { follow_distance, traffic_state }
+    Plan { follow_distance, traffic_state, slowdown_kph }
     Vehicle { road_sensor, max_lateral_accel }
     Light { sky, ground, exposure }
     SignalAssist { color, action, stale }

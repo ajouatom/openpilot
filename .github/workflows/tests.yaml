@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - carrot-wip
+      - jominki354/workspace
   #pull_request:
   workflow_dispatch:
   workflow_call:

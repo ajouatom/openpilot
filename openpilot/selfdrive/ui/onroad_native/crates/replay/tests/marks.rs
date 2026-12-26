@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use components::{Eye, Layer, Layers};
 use driving::{camera, drive};
-use model::{CutIn, Device, LeadSource, Line, Point3, Signal, UiSnapshot};
+use model::{ControlState, CutIn, Device, LeadSource, Line, Point3, Signal, UiSnapshot};
 use raster::cpu::Canvas;
 use replay::studio::{Library, Studio, save_png};
 
@@ -22,7 +22,7 @@ struct Case {
     change: fn(&mut UiSnapshot, f32),
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 9] = [
     Case { name: "curve", bright: false, change: curve },
     Case { name: "cut-in", bright: true, change: cut_in },
     Case { name: "signal", bright: false, change: signal },
@@ -30,6 +30,8 @@ const CASES: [Case; 7] = [
     Case { name: "close", bright: true, change: close },
     Case { name: "ramp", bright: false, change: ramp },
     Case { name: "lane-change", bright: true, change: lane_change },
+    Case { name: "slowdown", bright: true, change: slowdown },
+    Case { name: "retake", bright: false, change: retake },
 ];
 
 /// 반지름 `radius`(m)로 굽은 길. 오른쪽으로 굽으면 양수다.
@@ -102,6 +104,18 @@ fn lane_change(now: &mut UiSnapshot, travelled: f32) {
     (now.car.blinker.left, now.car.lane_changing, now.car.blindspot.left.oem) = (true, true, true);
     let lowered = travelled > (f64::from(FRAMES) * 0.05 - 0.08) as f32 * now.car.v_ego_mps;
     now.car.set_speed_kph = Some(if lowered { 70.0 } else { 80.0 });
+}
+
+/// 당근이 곧 속도를 줄인다.
+fn slowdown(now: &mut UiSnapshot, _: f32) {
+    now.plan.slowdown_kph = Some(12.0);
+}
+
+/// 운전자가 밟던 가속 페달을 막 놓았다.
+fn retake(now: &mut UiSnapshot, travelled: f32) {
+    if travelled < (f64::from(FRAMES) * 0.05 - 0.25) as f32 * now.car.v_ego_mps {
+        now.drive.state = ControlState::Override;
+    }
 }
 
 #[test]

@@ -220,17 +220,31 @@ class Failures:
 
 
 def find_library() -> Path:
+  """지금 코드로 만든 라이브러리. 없으면 앞서 만든 것 가운데 지금도 쓸 수 있는 것.
+
+  코드만 먼저 올라오면 기기가 주차 중에 빌드하지만(onroad_build.py) 오래 걸린다. 그동안에도 새 화면이 나와야 한다.
+  """
   import platform
+  from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.ui.onroad_native.tools import input_hash
 
+  folders = (input_hash.ROOT / input_hash.WORKSPACE / 'prebuilt' / platform.machine(), store() / 'out' / 'onroad_native')
   reasons = []
   try:
     inputs = input_hash.input_hash()
-    for folder in (input_hash.ROOT / input_hash.WORKSPACE / 'prebuilt' / platform.machine(), store() / 'out' / 'onroad_native'):
+    for folder in folders:
       try:
         return input_hash.check(folder, inputs)
       except input_hash.Mismatch as e:
         reasons.append(f'{folder}: {e}')
+    for folder in folders:
+      try:
+        library = input_hash.check_usable(folder)
+      except input_hash.Mismatch as e:
+        reasons.append(f'{folder}: {e}')
+        continue
+      cloudlog.warning(f'onroad renderer: using a library older than the code: {"; ".join(reasons)}')
+      return library
   except (input_hash.InputError, OSError) as e:
     reasons.append(str(e))
   raise Unavailable('; '.join(reasons))

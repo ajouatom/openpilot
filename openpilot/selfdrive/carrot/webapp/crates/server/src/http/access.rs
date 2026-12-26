@@ -25,16 +25,18 @@ pub(super) enum Policy {
     Stream,
     /// A stream that the installed Cavdy HUD app may also open.
     CavdyStream,
+    /// Car data that any program on the network may read, but no foreign page.
+    Program,
     Maintenance,
 }
 
 /// The app identifies itself with this viewer name on both navigation sockets.
 pub(super) const CAVDY: &str = "cavdy-navdy";
 
-/// Cavdy's socket client sends no Origin. Browsers always add one to a WebSocket
+/// A program's socket client sends no Origin. Browsers always add one to a WebSocket
 /// handshake, and pages cannot remove it or the fetch metadata. Any request
 /// carrying those headers therefore stays under the same-origin rule.
-fn cavdy(request: &Request) -> bool {
+fn program(request: &Request) -> bool {
     let headers = request.headers();
     let upgrades = headers
         .get("upgrade")
@@ -43,6 +45,10 @@ fn cavdy(request: &Request) -> bool {
         && !headers.keys().any(|key| {
             *key == "origin" || *key == "cookie" || key.as_str().starts_with("sec-fetch-")
         })
+}
+
+fn cavdy(request: &Request) -> bool {
+    program(request)
         && request.uri().query().is_some_and(|query| {
             query
                 .split('&')
@@ -76,6 +82,15 @@ impl Access {
         }
     }
 
+    /// For a page behind its own public name. Only that name gets an answer.
+    #[cfg(target_os = "linux")]
+    pub(super) fn public(host: &str) -> Self {
+        Self {
+            origin: format!("https://{host}"),
+            host: host.to_owned(),
+        }
+    }
+
     pub(super) fn guard(&self, policy: Policy, route: MethodRouter) -> MethodRouter {
         route.route_layer(middleware::from_fn_with_state(
             (self.clone(), policy),
@@ -104,12 +119,13 @@ impl Access {
         }
         match policy {
             Policy::Read if read => Ok(()),
-            Policy::Stream | Policy::CavdyStream
+            Policy::Stream | Policy::CavdyStream | Policy::Program
                 if request.method() == Method::GET && origin.is_some() =>
             {
                 Ok(())
             }
             Policy::CavdyStream if request.method() == Method::GET && cavdy(request) => Ok(()),
+            Policy::Program if request.method() == Method::GET && program(request) => Ok(()),
             Policy::Maintenance
                 if matches!(
                     *request.method(),

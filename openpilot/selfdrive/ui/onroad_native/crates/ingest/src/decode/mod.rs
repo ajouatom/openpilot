@@ -140,7 +140,7 @@ impl Messages {
             (Service::CarParams, E::CarParams(m)) => self.params.read(m?),
             (Service::ControlsState, E::ControlsState(m)) => self.controls.read(m?)?,
             (Service::SelfdriveState, E::SelfdriveState(m)) => self.selfdrive.read(m?)?,
-            (Service::LongitudinalPlan, E::LongitudinalPlan(m)) => self.plan.read(m?),
+            (Service::LongitudinalPlan, E::LongitudinalPlan(m)) => self.plan.read(m?)?,
             (Service::LateralPlan, E::LateralPlan(m)) => self.lateral_plan.read(m?)?,
             (Service::LiveParameters, E::LiveParameters(m)) => self.live_parameters.read(m?),
             (Service::LiveCalibration, E::LiveCalibration(m)) => self.calibration.read(m?)?,
@@ -177,6 +177,11 @@ fn read_text(into: &mut String, text: capnp::text::Reader) {
 /// NaN 이나 무한대는 읽지 못한 값으로 친다. 받은 실수는 모두 이것을 거치므로 그 뒤로는 유한한 수만 있다.
 pub(crate) fn finite(value: f32) -> Option<f32> {
     value.is_finite().then_some(value)
+}
+
+/// 목록의 그 칸. 목록이 짧으면 없다.
+fn number_at(list: capnp::primitive_list::Reader<f32>, index: u32) -> Option<f32> {
+    if index < list.len() { finite(list.get(index)) } else { None }
 }
 
 fn read_three(list: capnp::primitive_list::Reader<f32>) -> Option<[f32; 3]> {

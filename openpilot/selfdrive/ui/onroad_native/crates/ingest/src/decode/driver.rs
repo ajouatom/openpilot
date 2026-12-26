@@ -5,6 +5,8 @@ use crate::log_capnp::{driver_monitoring_state, driver_state_v2};
 
 #[derive(Debug, Default)]
 pub(crate) struct DriverMonitoring {
+    /// 설정이나 CANCEL 세 번으로 꺼 두었다
+    pub disabled: bool,
     pub lockout: bool,
     pub always_on_lockout: bool,
     pub camera_unavailable: bool,
@@ -20,6 +22,7 @@ impl DriverMonitoring {
     pub fn read(&mut self, m: driver_monitoring_state::Reader) -> Result<()> {
         use driver_monitoring_state::MonitoringPolicy;
         let vision = m.get_vision_policy_state()?;
+        self.disabled = m.get_dm2_disabled();
         self.lockout = m.get_lockout();
         self.always_on_lockout = m.get_always_on_lockout();
         self.camera_unavailable = m.get_camera_unavailable();

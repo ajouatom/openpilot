@@ -1,17 +1,15 @@
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { apiJson, readJobs, supportsFeature, type Capabilities, type GitCommit, type Job, type JobSnapshot } from '@carrot/protocol';
+import { apiJson, readJobs, supportsFeature, type Capabilities, type Job, type JobSnapshot } from '@carrot/protocol';
 import type { DeviceStream } from '../stream';
+import type { News } from './news';
 import { createReceipts, jobReceipt } from './receipts';
 
 export function active(job: Job) {
   return ['queued', 'running', 'cancel_requested', 'cancel_refused'].includes(job.status);
 }
 
-/** Commits ready to install. It stays in the list until the device installs them or the user clears it. */
-export type UpdateNotice = { before: string; after: string; count: number; commits: readonly GitCommit[] };
-
 export function createJobInbox(features: () => Capabilities | undefined, stream: DeviceStream, open: () => boolean,
-  available: () => UpdateNotice | undefined, onGitFinished: () => void) {
+  current: () => readonly News[], onGitFinished: () => void) {
   const supported = () => supportsFeature(features(), 'list_jobs');
   const canCancel = () => supportsFeature(features(), 'cancel_job');
   const canReadUpload = () => supportsFeature(features(), 'read_log_upload');
@@ -25,10 +23,10 @@ export function createJobInbox(features: () => Capabilities | undefined, stream:
   const ids = createMemo(() => [...entries().keys()]);
   const receipts = createReceipts();
   const read = (job: Job) => receipts.has(jobReceipt(job));
-  const updateKey = (kind: 'read' | 'cleared') => 'update-' + kind + ':' + available()?.after;
-  const update = createMemo(() => receipts.has(updateKey('cleared')) ? undefined : available());
-  const updateUnread = () => !!update() && !receipts.has(updateKey('read'));
-  const unread = createMemo(() => (snapshot()?.jobs.filter(job => !read(job)).length ?? 0) + Number(updateUnread()));
+  const newsKey = (item: News, mark: 'read' | 'cleared') => item.id.replace(':', '-' + mark + ':');
+  const news = createMemo(() => current().filter(item => !receipts.has(newsKey(item, 'cleared'))));
+  const newsRead = (item: News) => receipts.has(newsKey(item, 'read'));
+  const unread = createMemo(() => (snapshot()?.jobs.filter(job => !read(job)).length ?? 0) + news().filter(item => !newsRead(item)).length);
   const live = createMemo(() => stream()?.jobs);
   let reading: AbortController | undefined;
   let writing: AbortController | undefined;
@@ -132,11 +130,11 @@ export function createJobInbox(features: () => Capabilities | undefined, stream:
 
   return {
     supported, canCancel, canClear, canReadUpload, canRetryUpload, entries, ids, unread, busy, failed, actionError,
-    loaded: () => !!snapshot(), refresh, change, read, update, updateUnread,
+    loaded: () => !!snapshot(), refresh, change, read, news, newsRead,
     mark: (job: Job) => receipts.mark([jobReceipt(job)]),
-    markUpdate: () => receipts.mark([updateKey('read')]),
-    clearUpdate: () => { if (update()) receipts.mark([updateKey('cleared')]); },
-    markAll: () => receipts.mark([...(snapshot()?.jobs ?? []).map(jobReceipt), ...(update() ? [updateKey('read')] : [])]),
+    markNews: (item: News) => receipts.mark([newsKey(item, 'read')]),
+    clearNews: () => { if (news().length) receipts.mark(news().map(item => newsKey(item, 'cleared'))); },
+    markAll: () => receipts.mark([...(snapshot()?.jobs ?? []).map(jobReceipt), ...news().map(item => newsKey(item, 'read'))]),
     dismissError: () => setActionError(undefined),
   };
 }

@@ -92,15 +92,17 @@ fn lines_shake_less_and_start_over_after_a_gap() {
         see(&mut bench, &Scene { lane_y, ..Scene::default() });
         let road = &bench.after(frames * super::FRAME_NS).road;
         assert_eq!((road.lane_show, road.lanes[1].len()), ([1.0; 4], 33));
-        road.lanes[1][4].y
+        // 왼쪽 차선이라 칠한 선의 가운데로 9 cm 옮겨 온다.
+        road.lanes[1][4].y + 0.09
     };
-    assert_eq!(lane(1.8, 1), 1.8);
+    let same = |a: f32, b: f32| (a - b).abs() < 1e-4;
+    assert!(same(lane(1.8, 1), 1.8));
     for i in 0..20 {
         let shake = if i % 2 == 0 { 0.05 } else { -0.05 };
         assert!((lane(1.8 + shake, 1) - 1.8).abs() < 0.02, "{i}");
     }
     lane(1.8, 10);
-    assert_eq!(lane(1.9, 1), 1.9, "끊긴 뒤에는 앞의 선과 섞지 않는다");
+    assert!(same(lane(1.9, 1), 1.9), "끊긴 뒤에는 앞의 선과 섞지 않는다");
 }
 
 #[test]

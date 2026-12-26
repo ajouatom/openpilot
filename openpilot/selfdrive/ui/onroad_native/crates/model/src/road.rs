@@ -133,12 +133,14 @@ pub struct Calibration {
     pub wide_from_device: Option<[f32; 3]>,
 }
 
-/// 앞차를 따라가는 계획.
+/// 앞차를 따라가고 속도를 바꾸는 계획.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Plan {
     /// 유지하려는 앞차 거리(m)
     pub follow_distance: Option<f32>,
     pub traffic_state: i32,
+    /// 당근이 2.5초 안에 줄이려는 속도(km/h). 당근이 속도를 맡지 않으면 없다
+    pub slowdown_kph: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

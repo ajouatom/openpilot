@@ -28,3 +28,6 @@ openpilot/selfdrive/ui/onroad_native/vendor/** -text
 
 # The device library is checked by hash; keep its exact bytes.
 openpilot/selfdrive/ui/onroad_native/prebuilt/** -diff -merge -text
+
+# Bundled Rust archives are checked by hash; keep their exact bytes.
+third_party/rust/*.tar.xz -diff -merge -text

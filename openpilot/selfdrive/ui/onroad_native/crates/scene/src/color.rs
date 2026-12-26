@@ -34,15 +34,17 @@ impl Rgba {
         Self { r: at(self.r, to.r), g: at(self.g, to.g), b: at(self.b, to.b), a: at(self.a, to.a) }
     }
 
-    /// 색기가 거의 없는 밝은 색만 어둡게 한다. 상태색과 이미 흐린 회색은 그대로 둔다.
-    pub fn dim(self, k: f32) -> Self {
+    /// 흐린 회색을 밝은 글자 쪽으로 `k`만큼 끌어올린다. 상태색, 표지판 숫자처럼 일부러 검은 색, 이미 밝은 글자는
+    /// 그대로 둔다.
+    pub fn lift(self, k: f32) -> Self {
+        const FAINT: core::ops::Range<f32> = 60.0..200.0;
         let high = self.r.max(self.g).max(self.b) * 255.0;
         let low = self.r.min(self.g).min(self.b) * 255.0;
-        if high - low > 30.0 {
+        if high - low > 30.0 || !FAINT.contains(&high) {
             return self;
         }
-        let share = 1.0 - (1.0 - k) * ((high - 160.0) / 50.0).clamp(0.0, 1.0);
-        Self { r: self.r * share, g: self.g * share, b: self.b * share, a: self.a }
+        let scale = 1.0 + (FAINT.end - high) / high * k;
+        Self { r: self.r * scale, g: self.g * scale, b: self.b * scale, a: self.a }
     }
 
     /// 반투명 글자는 아래 외곽선이 비쳐 얼룩지므로 어두운 바탕에 얹었을 때와 같은 불투명 색으로 바꾼다.
@@ -78,9 +80,13 @@ mod tests {
     const CARROT: Rgba = Rgba::hex(0xF0823E);
 
     #[test]
-    fn dims_only_pale_colors() {
-        assert_eq!(CARROT.dim(0.5), CARROT);
-        assert!((IVORY.dim(0.86).r - IVORY.r * 0.86).abs() < 1e-3);
+    fn lifts_only_faint_greys() {
+        let (off, sign) = (Rgba::hex(0x6F6A62), Rgba::hex(0x121110));
+        for color in [CARROT, IVORY, sign] {
+            assert_eq!(color.lift(0.45), color);
+        }
+        assert!((off.lift(0.45).r * 255.0 - 151.05).abs() < 0.1);
+        assert_eq!(off.lift(0.0), off);
     }
 
     #[test]
