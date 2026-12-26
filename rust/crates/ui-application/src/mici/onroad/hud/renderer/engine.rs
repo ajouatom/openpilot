@@ -354,6 +354,7 @@ fn block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mici::onroad::layout::ENGINE_FREE;
 
     #[test]
     fn the_shift_lights_close_in_from_both_ends() {
@@ -415,8 +416,11 @@ mod tests {
             let (d, n) = (LEVER.width("D"), GEAR.width(&gear.to_string()));
             assert!(letter - d * 0.5 >= 196. + RANGE.width("n") * 0.5);
             assert!(number + n * 0.5 <= 488., "{gear}");
+            assert!(letter - d * 0.5 >= ENGINE_FREE[0], "{gear}");
             assert!((number - letter - (d + n) * 0.5).abs() < 0.01);
         }
+        assert!(322. - NEXT.width("8") * 0.5 >= ENGINE_FREE[0]);
+        const { assert!(222. - RANGE.cell[1] * 0.5 >= ENGINE_FREE[1]) };
         // Every number of the scale is there, and none touches the next one.
         for mark in 0..=8 {
             let glyphs = SCALE.lay(&mark.to_string(), [100., 33.], 1.);

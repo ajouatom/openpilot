@@ -11,6 +11,9 @@ pub(crate) const HEADER: f32 = 46.;
 pub(crate) const SPEED_HEADER: f32 = 42.;
 pub(crate) const OBD: f32 = 60.;
 pub(crate) const LANE_GUIDANCE: f32 = 218.;
+/// Engine screen: left of the gear and above the word of the range the camera
+/// picture is free for the numbers on the road.
+pub(crate) const ENGINE_FREE: [f32; 2] = [278., 207.];
 
 // Lay out text using the measured display font. Preserve height when the
 // string grows to three digits, particularly on the speed and OBD rails.

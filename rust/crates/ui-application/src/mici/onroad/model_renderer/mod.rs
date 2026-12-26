@@ -9,6 +9,7 @@ mod radar;
 mod signs;
 use crate::{
     context::Context,
+    mici::onroad::layout::{ENGINE_FREE, HEADER, SPEED},
     onroad::model_renderer::{common::Common, input::Input},
     state::Status,
     Error,
@@ -158,10 +159,21 @@ impl ModelRenderer {
             (None, None)
         };
         let keep = turn.as_ref().map(|turn| turn.area);
+        // On the engine screen the gear and the word of the range stay free.
+        let (beside, foot) = if self.signs {
+            (keep, rect.height - 18.)
+        } else {
+            let [x, y] = ENGINE_FREE;
+            let gear = Rect {
+                x: x - SPEED,
+                ..Rect::default()
+            };
+            (Some(gear), y - HEADER)
+        };
         let mut taken: Vec<_> = self
             .parts
             .lead
-            .draw(&mut p, digits, &scene, lead, keep)?
+            .draw(&mut p, digits, &scene, lead, beside, foot)?
             .into_iter()
             .chain(card)
             .chain(keep)
@@ -170,7 +182,15 @@ impl ModelRenderer {
             let scale = if metric { 3.6 } else { 2.2369363 };
             let mut around = targets(&input, lead)?;
             let speeds = [input.car.get_v_ego(), scale];
-            radar::draw(&mut p, digits, &scene, &mut around, speeds, &mut taken)?;
+            radar::draw(
+                &mut p,
+                digits,
+                &scene,
+                &mut around,
+                speeds,
+                card,
+                &mut taken,
+            )?;
         }
         if let Some(limit) = limit {
             signs::draw_limit(&mut p, digits, limit)?;

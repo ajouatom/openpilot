@@ -65,12 +65,24 @@ fn claim(taken: &mut Vec<Rect>, rect: Rect, top: f32) -> Option<Rect> {
     Some(spot)
 }
 
+/// A number that the alert card would cover stands right below it.
+fn below(card: Option<Rect>, rect: Rect) -> Rect {
+    match card {
+        Some(card) if overlaps(&rect, &card) => Rect {
+            y: card.y + card.height + GAP,
+            ..rect
+        },
+        _ => rect,
+    }
+}
+
 pub fn draw(
     p: &mut Painter<'_>,
     digits: u32,
     scene: &Scene<'_>,
     targets: &mut [Target],
     [v_ego, scale]: [f32; 2],
+    card: Option<Rect>,
     taken: &mut Vec<Rect>,
 ) -> Result<(), Error> {
     let (width, height) = (scene.view.rect.width, scene.view.rect.height);
@@ -111,6 +123,7 @@ pub fn draw(
             y: rect.y.max(top),
             ..rect
         };
+        let rect = below(card, rect);
         let Some(spot) = claim(taken, rect, top) else {
             continue;
         };
@@ -177,6 +190,32 @@ mod tests {
         assert_eq!(of(15.), ("54".into(), CAUTION));
         assert_eq!(of(-15.), ("-54".into(), DANGER));
         assert_eq!(of(1.), ("*".into(), WHITE));
+    }
+
+    #[test]
+    fn a_number_under_the_alert_card_goes_below_it() {
+        let at = |x: f32, y: f32| Rect {
+            x,
+            y,
+            width: 40.,
+            height: ROW,
+        };
+        let card = Rect {
+            x: 48.,
+            y: 6.,
+            width: 266.,
+            height: 70.,
+        };
+        let spot = below(Some(card), at(20., 50.));
+        assert_eq!([spot.x, spot.y], [20., 80.]);
+        // Its place is free, while the first one is not.
+        let mut taken = vec![card];
+        assert!(claim(&mut taken, at(20., 50.), 46.).is_none());
+        assert_eq!(claim(&mut taken, spot, 46.).map(|at| at.y), Some(80.));
+        for [x, y] in [[20., 100.], [2., 50.]] {
+            assert_eq!(below(Some(card), at(x, y)).y, y);
+        }
+        assert_eq!(below(None, at(20., 50.)).y, 50.);
     }
 
     #[test]

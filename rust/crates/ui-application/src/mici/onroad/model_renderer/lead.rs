@@ -85,9 +85,8 @@ struct Place {
 fn bound(value: f32, low: f32, high: f32) -> f32 {
     value.min(high).max(low)
 }
-/// The back of the car, whole and inside the picture even when very near.
-fn place(scene: &Scene<'_>, lead: &Lead) -> Option<Place> {
-    let (width, height) = (scene.view.rect.width, scene.view.rect.height);
+/// The back of the car and whether its middle is in the picture.
+fn place(scene: &Scene<'_>, lead: &Lead, foot: f32) -> Option<(Place, bool)> {
     let z = point_at(&scene.path, lead.distance).z + scene.lift - 0.18;
     let side = |shift: f32| {
         scene.view.project(Spot {
@@ -98,17 +97,25 @@ fn place(scene: &Scene<'_>, lead: &Lead) -> Option<Place> {
     };
     let (a, b) = (side(-1.2)?, side(1.2)?);
     let middle = a.mix(b, 0.5);
-    let half = bound((b.x - a.x).abs() / 2., 30., 190.);
+    let width = scene.view.rect.width;
+    let place = framed(middle, (b.x - a.x).abs() / 2., width, foot);
+    Some((place, (0. ..=width).contains(&middle.x)))
+}
+/// Whole and inside the picture even when very near. The number below stands
+/// on `foot` at the lowest.
+fn framed(middle: Point, half: f32, width: f32, foot: f32) -> Place {
+    let half = bound(half, 30., 190.);
     let x = bound(middle.x, MARGIN, width - 48.);
-    let bottom = bound(middle.y, 40., height - 52.);
-    let top = bound(bottom - half * 1.6, 30., bottom - 38.);
+    let bottom = bound(middle.y, 40., foot - SIZE);
+    // The speed limit sign ends at 38.
+    let top = bound(bottom - half * 1.6, 42., bottom - 38.);
     let left = bound(x - half, MARGIN, width - MARGIN - 56.);
-    Some(Place {
+    Place {
         left,
         right: bound(x + half, left + 56., width - MARGIN),
         top,
         bottom,
-    })
+    }
 }
 
 /// Ignores the shake of the road and follows the car.
@@ -270,7 +277,9 @@ pub struct LeadBox {
 }
 impl LeadBox {
     /// Gives the place of the number, which others keep clear of. `keep` is a
-    /// place in the lower right corner that the number leaves free.
+    /// place on the lower right that the number leaves free, `foot` the lowest
+    /// line it stands on. A lead beside the picture, as in a turn, has only the
+    /// number at that edge: a frame would lie on something else.
     pub fn draw(
         &mut self,
         p: &mut Painter<'_>,
@@ -278,9 +287,12 @@ impl LeadBox {
         scene: &Scene<'_>,
         lead: Option<Lead>,
         keep: Option<Rect>,
+        foot: f32,
     ) -> Result<Option<Rect>, Error> {
-        let shown = self.lock.follow(scene.time, lead.is_some());
-        let Some((lead, want)) = lead.and_then(|lead| Some((lead, place(scene, &lead)?))) else {
+        let found = lead.and_then(|lead| Some((lead, place(scene, &lead, foot)?)));
+        let seen = found.is_some_and(|(_, (_, seen))| seen);
+        let shown = self.lock.follow(scene.time, seen);
+        let Some((lead, (want, _))) = found else {
             self.follower = Follower::default();
             return Ok(None);
         };
@@ -294,9 +306,11 @@ impl LeadBox {
         } else {
             (0.5 - 0.5 * (scene.time / 3.6 * TAU).cos()) as f32
         };
-        p.alpha = shown.presence();
-        draw_frame(p, gripped(at, shown), inks, danger, breath);
-        p.alpha = 1.;
+        if shown.presence() > 0. {
+            p.alpha = shown.presence();
+            draw_frame(p, gripped(at, shown), inks, danger, breath);
+            p.alpha = 1.;
+        }
 
         let text = meters_text(self.meters.follow(scene.time, lead.distance, 0.2, 3.));
         let ink = match level {
@@ -338,7 +352,7 @@ fn gripped(at: Place, shown: Shown) -> Place {
     Place {
         left: at.left - grip,
         right: at.right + grip,
-        top: (at.top - grip).max(14.),
+        top: (at.top - grip).max(42.),
         ..at
     }
 }
@@ -358,6 +372,20 @@ mod tests {
         assert_eq!(number_x([300., 170.], 80., 362., Some(turn)), 205.);
         assert_eq!(number_x([300., 150.], 80., 362., Some(turn)), 300.);
         assert_eq!(number_x([350., 170.], 80., 362., None), 316.);
+    }
+
+    #[test]
+    fn the_frame_leaves_the_sign_above_and_the_number_below() {
+        for foot in [176., 161.] {
+            for y in [20., 80., 130., 400.] {
+                for half in [5., 60., 400.] {
+                    let at = framed(Point::new(180., y), half, 362., foot);
+                    assert!(at.bottom + SIZE <= foot, "{at:?}");
+                    assert!(at.top >= 42. || at.bottom < 80., "{at:?}");
+                    assert!(at.left >= MARGIN && at.right <= 362. - MARGIN);
+                }
+            }
+        }
     }
 
     #[test]
