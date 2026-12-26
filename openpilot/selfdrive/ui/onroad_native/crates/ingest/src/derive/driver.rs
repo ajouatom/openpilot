@@ -35,6 +35,9 @@ pub(crate) fn monitor(frame: &Frame, watch: &DriverCameraWatch) -> MonitorState 
     let camera_moving = young(seconds_between(frame.link.now_ns(), watch.moved_ns));
     if !fresh(frame, S::DriverMonitoringState) {
         MonitorState::Waiting
+    } else if seen.disabled {
+        // 꺼 두면 카메라 모델도 멎는다. 기다리는 것처럼 보이면 안 된다.
+        MonitorState::None
     } else if seen.lockout || seen.always_on_lockout {
         MonitorState::Lockout
     } else if seen.camera_unavailable {
