@@ -22,7 +22,6 @@ pub struct Longitudinal {
     pub state: State,
     pub pid: Pid,
     pub last: f64,
-    pub correction: f64,
     /// Extra braking of a decel-only Parallax candidate.
     pub parallax_trim: f64,
     pub stopping_accel: f64,
@@ -80,7 +79,6 @@ impl Longitudinal {
             state: State::Off,
             pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
-            correction: 0.,
             parallax_trim: 0.,
             stopping_accel: 0.,
             recent_gas: 0.,
@@ -100,7 +98,6 @@ impl Longitudinal {
     }
     pub fn reset(&mut self) {
         self.pid.reset();
-        self.correction = 0.;
         self.parallax_trim = 0.;
     }
     fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
@@ -193,33 +190,13 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = if parallax.is_none() || decel.is_some() {
-                    eligible_relief(config.openpilot_long, input, limits[1])
-                } else {
-                    0.
-                };
-                if relief == 0. {
-                    self.correction = 0.;
-                }
                 let error = if config.brand == "toyota" {
                     acceleration - input.car.accel
                 } else {
                     speed - input.car.speed
                 };
-                let mut step = Step::new(error, input.car.speed, acceleration);
-                let previous = self.pid.i;
-                let mut output = self.pid.update(step)?;
-                if relief > 0. && output < 0. {
-                    self.pid.i = previous;
-                    step.freeze = true;
-                    output = self.pid.update(step)?;
-                    self.correction =
-                        minimum(-output * minimum(1., relief), self.correction + 0.5 * 0.01);
-                    output = minimum(0., output + self.correction);
-                } else {
-                    self.correction = 0.;
-                }
-                output
+                self.pid
+                    .update(Step::new(error, input.car.speed, acceleration))?
             }
         };
         let output = if self.state == State::Pid {
@@ -293,59 +270,6 @@ fn limit_accel(output: f64, limits: [f64; 2], last: &mut f64) -> f64 {
     let valid = (accel as f32).is_finite();
     *last = if valid { accel } else { 0. };
     accel
-}
-
-fn eligible_relief(openpilot_long: bool, input: &Inputs, upper: f64) -> f64 {
-    let p = &input.longitudinal;
-    let cs = &input.car;
-    let radar = &input.radar;
-    if p.coast_target > 0.
-        && p.coast_percent > 0
-        && openpilot_long
-        && input.stop_object_inputs
-        && input.model_checks
-        && cs.can_valid
-        && !cs.can_timeout
-        && !input.vehicle_fault
-        && (0. ..=0.2).contains(&input.plan_age)
-        && !p.has_lead
-        && p.cruise_source
-        && !p.fcw
-        && !p.stop
-        && !cs.brake
-        && !cs.gas
-        && cs.carrot_cruise == 0
-        && (p.cruise_target - cs.cruise).abs() < 0.001
-        && !cs.cruise_standstill
-        && !radar.lead.status
-        && !radar.lead_two
-        && !radar.cut_in
-        && cs.accel.is_finite()
-        && p.acceleration.is_finite()
-        && p.speed.is_finite()
-        && upper >= 0.
-    {
-        relief(cs.speed, p.coast_target, f64::from(p.coast_percent))
-    } else {
-        0.
-    }
-}
-pub fn relief(speed: f64, target: f64, percent: f64) -> f64 {
-    if !(speed.is_finite()
-        && target.is_finite()
-        && percent.is_finite()
-        && target > 10. / 3.6
-        && percent > 0.
-        && percent <= 10.)
-    {
-        return 0.;
-    }
-    let progress = (speed - target) / (target * percent / 100.);
-    fn smooth(x: f64) -> f64 {
-        let x = clip(x, 0., 1.);
-        x * x * (3. - 2. * x)
-    }
-    smooth(progress / 0.1) * (1. - smooth((progress - 0.6) / 0.4))
 }
 
 #[cfg(test)]
@@ -642,40 +566,6 @@ mod tests {
         }
     }
 
-    // test_cruise_coasting.py, veto 'parallax_auto'
-    #[test]
-    fn a_full_candidate_blocks_coasting_and_a_decel_only_one_keeps_it() {
-        let mut input = Inputs {
-            stop_object_inputs: true,
-            model_checks: true,
-            ..Inputs::default()
-        };
-        input.car.can_valid = true;
-        input.car.speed = 21.;
-        input.car.cruise = 72.;
-        input.longitudinal.speed = 20.;
-        input.longitudinal.acceleration = -0.2;
-        input.longitudinal.cruise_target = 72.;
-        input.longitudinal.cruise_source = true;
-        input.longitudinal.coast_target = 20.;
-        input.longitudinal.coast_percent = 10;
-        let mut loc = Longitudinal::new(&hyundai(), &mut NoParams).unwrap();
-        for _ in 0..300 {
-            step(&mut loc, &input, None);
-        }
-        assert!(loc.last > -0.1 && loc.correction > 0.);
-        step(&mut loc, &input, Some(&trimmed(4)));
-        assert!(loc.correction > 0.);
-        let action = Parallax {
-            mode: 1,
-            acceleration: 0.5,
-            ..Parallax::default()
-        };
-        let [accel, ..] = step(&mut loc, &input, Some(&action));
-        assert!((accel + 1.2).abs() < 1e-12);
-        assert_eq!(loc.correction, 0.);
-    }
-
     #[test]
     fn stopping_history_tracks_the_sanitized_command() {
         let limits = [-2., 1.];
@@ -704,33 +594,5 @@ mod tests {
             assert_eq!(gains.i.y, [0.1]);
             assert_eq!(gains.f, 0.9);
         }
-    }
-
-    #[test]
-    fn coasting_needs_current_clear_radar_and_a_matching_plan() {
-        let mut input = Inputs::default();
-        input.stop_object_inputs = true;
-        input.model_checks = true;
-        input.car.can_valid = true;
-        input.car.speed = 21.;
-        input.car.cruise = 72.;
-        input.longitudinal.cruise_target = 72.;
-        input.longitudinal.cruise_source = true;
-        input.longitudinal.coast_target = 20.;
-        input.longitudinal.coast_percent = 10;
-        assert!(eligible_relief(true, &input, 1.) > 0.);
-        input.stop_object_inputs = false;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.stop_object_inputs = true;
-        input.longitudinal.has_lead = true;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.longitudinal.has_lead = false;
-        input.car.can_timeout = true;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.car.can_timeout = false;
-        input.model_checks = false;
-        assert_eq!(eligible_relief(true, &input, 1.), 0.);
-        input.model_checks = true;
-        assert!(eligible_relief(true, &input, 1.) > 0.);
     }
 }

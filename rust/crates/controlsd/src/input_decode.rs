@@ -217,12 +217,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         speeds: floats(plan.get_speeds()?),
         has_lead: plan.get_has_lead(),
         x_state: plan.get_x_state(),
-        coast_target: f64::from(plan.get_cruise_coasting_target()),
-        coast_percent: plan.get_cruise_coasting_percent(),
-        cruise_source: plan.get_longitudinal_plan_source()
-            == Ok(log_capnp::longitudinal_plan::LongitudinalPlanSource::Cruise),
         fcw: plan.get_fcw(),
-        cruise_target: f64::from(plan.get_cruise_target()),
         traffic_state: plan.get_traffic_state(),
         desired_distance: f64::from(plan.get_desired_distance()),
         signal_assist_action: plan.get_signal_assist_action(),
