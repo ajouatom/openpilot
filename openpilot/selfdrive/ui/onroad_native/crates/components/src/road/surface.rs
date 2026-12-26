@@ -1,18 +1,19 @@
-use arrayvec::ArrayVec;
-use model::{Line, Point3};
+use model::Line;
 use scene::{Point, RoadProjection};
 
+use super::band::{Rows, stripe};
 use crate::tokens::path;
-use crate::{Ui, far_end, lerp, point_at, smooth_line};
+use crate::{Ui, extend, lerp, smooth_line, within_reach};
 
 /// 경로와 타이어 궤적이 함께 쓰는 길 모양.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PathSurface {
     /// 길 가운데 선. 앞차 앞에서 멈춘다
     pub segment: Line,
+    /// 내 차에서 곧게 잰 길 끝까지의 거리(m)
     pub max_distance: f32,
     /// 가까운 곳부터 왼쪽 변과 오른쪽 변
-    pub rows: ArrayVec<[Point; 2], 40>,
+    pub rows: Rows,
     /// 화면에서 가장 높은 곳과 낮은 곳
     pub top: f32,
     pub bottom: f32,
@@ -29,15 +30,16 @@ impl PathSurface {
         if line.len() < 2 {
             return None;
         }
-        let farthest = far_end(line).clamp(10.0, 95.0) - 2.0;
-        let max_distance = (reach - t.lead_gap).max(SHORTEST).min(farthest);
-        let segment: Line = line.iter().filter(|p| p.x >= 0.0 && p.x <= max_distance).copied().collect();
-        let mut segment = smooth_line(&segment);
-        if !segment.is_empty() && far_end(&segment) < max_distance {
-            let _ = segment.try_push(point_at(line, max_distance));
-        }
-        let rows = project_band(projection, &segment, t.width, t.lift);
-        let outer = project_band(projection, &segment, t.outer_width, t.lift);
+        let farthest = line.iter().map(|p| p.x.hypot(p.y)).fold(0.0, f32::max);
+        let max_distance = (reach - t.lead_gap).max(SHORTEST).min(farthest.clamp(10.0, 95.0) - 2.0);
+        let mut segment = smooth_line(&within_reach(line, max_distance));
+        extend(&mut segment, max_distance - farthest);
+        // 높이에 따라 폭을 넓히는 openpilot 규칙을 따른다.
+        let band = |width: f32| {
+            let half = (t.lift.abs().min(3.0) / 3.0 + 0.5) * width;
+            stripe(projection, &segment, [-half, half], t.lift)
+        };
+        let (rows, outer) = (band(t.width), band(t.outer_width));
         if rows.len() < 2 || outer.len() < 2 {
             return None;
         }
@@ -81,22 +83,6 @@ impl Reach {
         self.last = Some((time, near));
         1.0 / near
     }
-}
-
-/// 가운데 선을 폭이 있는 띠로. 높이에 따라 폭을 넓히는 openpilot 규칙을 따른다.
-fn project_band(
-    projection: &RoadProjection,
-    line: &[Point3],
-    width: f32,
-    lift: f32,
-) -> ArrayVec<[Point; 2], 40> {
-    let half = (lift.abs().min(3.0) / 3.0 + 0.5) * width;
-    line.iter()
-        .filter_map(|p| {
-            let side = |y| projection.visible(p.x, p.y + y, p.z + lift);
-            Some([side(-half)?, side(half)?])
-        })
-        .collect()
 }
 
 #[cfg(test)]

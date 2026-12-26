@@ -4,10 +4,12 @@
 //! 여기 든 선은 모델이 본 장면의 것이다. 깔린 장면에 맞춰 옮긴 선은 되돌아오지 않는다.
 
 mod ahead;
+mod bend;
 mod lead;
 mod line;
 
 use ahead::{Bends, Merge};
+use bend::Correction;
 use lead::LeadKeeper;
 use line::{Edge, LaneShow, Strand};
 use model::{Lead, Road};
@@ -29,6 +31,7 @@ pub(crate) struct Steady {
     /// 마지막 모델의 장면. 없으면 다음 모델부터 새로 본다
     motion: Option<Motion>,
     path: Strand,
+    correction: Correction,
     lanes: [Strand; 4],
     lane_shows: [LaneShow; 4],
     edges: [Edge; 2],
@@ -66,10 +69,13 @@ impl Steady {
         self.motion = model.motion;
         if step.is_none() {
             self.bends = Bends::default();
+            self.correction = Correction::default();
             self.merge = Merge::default();
             self.lead = LeadKeeper::default();
         }
-        let seen = road::seen(frame);
+        let mut seen = road::seen(frame);
+        self.correction.follow(&model.path, &seen.lanes, model.motion.as_ref());
+        seen.lanes.iter_mut().chain(&mut seen.edges).for_each(|line| self.correction.apply(line));
         self.path.follow(&seen.path, step, true);
         for (strand, line) in self.lanes.iter_mut().zip(&seen.lanes) {
             strand.follow(line, step, false);

@@ -22,7 +22,7 @@ const EDGE_FADE: f32 = 0.25;
 /// 도로 끝이 이만큼(m) 다르면 튄 것이다.
 const EDGE_JUMP: f32 = 0.45;
 
-fn smooth(share: f32) -> f32 {
+pub(super) fn smooth(share: f32) -> f32 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
