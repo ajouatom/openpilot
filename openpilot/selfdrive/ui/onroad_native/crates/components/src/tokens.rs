@@ -1941,6 +1941,38 @@ pub mod path {
         pub rail_slope: f32,
         /// 먼 끝에서 사라지는 길이. 화면에서 잰다
         pub rail_vanish: f32,
+        /// 개입하면 당근색이 물러나는 시간 (초)
+        pub retake_drain: f32,
+        /// 개입을 놓으면 당근색이 앞으로 차오르는 시간 (초)
+        pub retake_fill: f32,
+        /// 차오르는 색의 앞머리가 번지는 길이 비율
+        pub retake_soft: f32,
+        /// 핸들을 이보다 짧게 스치면 길 색을 바꾸지 않는다 (초)
+        pub retake_touch: f32,
+        /// 물러나는 빠르기. 시간 상수 (초)
+        pub slow_fall: f32,
+        /// 붉은 채움 · 먼 곳
+        pub slow_far: f32,
+        /// 가장 가까이 내려오는 감속 km/h
+        pub slow_full: f32,
+        /// 물러나기 전에 이어져야 하는 시간 (초)
+        pub slow_hold: f32,
+        /// 가장 적게 줄일 때 붉은 부분의 몫
+        pub slow_least: f32,
+        /// 가장 많이 줄일 때 붉은 부분의 몫
+        pub slow_most: f32,
+        /// 붉은 채움 · 가까운 곳
+        pub slow_near: f32,
+        /// 이보다 작아지면 물러난다 km/h
+        pub slow_off: f32,
+        /// 2.5초 안에 줄일 속도가 이보다 크면 붉어진다 km/h
+        pub slow_on: f32,
+        /// 내려오는 빠르기. 시간 상수 (초)
+        pub slow_rise: f32,
+        /// 붉은색의 앞머리가 번지는 길이 비율
+        pub slow_soft: f32,
+        /// 붉어지기 전에 이어져야 하는 시간 (초)
+        pub slow_wait: f32,
         /// 켜질 때 앞으로 나아가는 빛
         pub sweep: Rgba,
         /// 지나가는 빛
@@ -1983,6 +2015,22 @@ pub mod path {
         rail_off: 0.72,
         rail_slope: 0.055,
         rail_vanish: 90.0,
+        retake_drain: 0.3,
+        retake_fill: 0.75,
+        retake_soft: 0.22,
+        retake_touch: 0.2,
+        slow_fall: 0.45,
+        slow_far: 0.22,
+        slow_full: 18.0,
+        slow_hold: 0.3,
+        slow_least: 0.3,
+        slow_most: 0.78,
+        slow_near: 0.2,
+        slow_off: 1.2,
+        slow_on: 3.0,
+        slow_rise: 0.35,
+        slow_soft: 0.5,
+        slow_wait: 0.15,
         sweep: Rgba::hex(0xF3B285),
         sweep_alpha: 0.72,
         sweep_off: Rgba::hex(0xE6E2DA),
@@ -2020,6 +2068,22 @@ pub mod path {
         rail_off: 0.72,
         rail_slope: 0.055,
         rail_vanish: 34.0,
+        retake_drain: 0.3,
+        retake_fill: 0.75,
+        retake_soft: 0.22,
+        retake_touch: 0.2,
+        slow_fall: 0.45,
+        slow_far: 0.22,
+        slow_full: 18.0,
+        slow_hold: 0.3,
+        slow_least: 0.3,
+        slow_most: 0.78,
+        slow_near: 0.2,
+        slow_off: 1.2,
+        slow_on: 3.0,
+        slow_rise: 0.35,
+        slow_soft: 0.5,
+        slow_wait: 0.15,
         sweep: Rgba::hex(0xF3B285),
         sweep_alpha: 0.72,
         sweep_off: Rgba::hex(0xE6E2DA),

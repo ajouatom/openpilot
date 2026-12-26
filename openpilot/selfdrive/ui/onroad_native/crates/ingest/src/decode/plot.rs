@@ -1,8 +1,6 @@
 //! 디버그 그래프에 그릴 세 값. 고른 그래프에 드는 칸만 읽는다. `onroad/hud_renderer.py` `PlotRenderer`
 
-use capnp::primitive_list;
-
-use super::{DecodeError, finite};
+use super::{DecodeError, finite, number_at};
 use crate::log_capnp::{controls_state::lateral_control_state, event};
 use crate::service::Service as S;
 
@@ -75,15 +73,16 @@ impl Plot {
             E::LongitudinalPlan(m) => {
                 let m = m?;
                 match mode {
-                    1 => *second = at(m.get_accels()?, 0),
-                    2 => *first = at(m.get_speeds()?, 0),
-                    _ => *first = at(m.get_accels()?, 0),
+                    1 => *second = number_at(m.get_accels()?, 0),
+                    2 => *first = number_at(m.get_speeds()?, 0),
+                    _ => *first = number_at(m.get_accels()?, 0),
                 }
             }
             E::ModelV2(m) => {
                 let m = m?;
                 let (position, velocity) = (m.get_position()?.get_x()?, m.get_velocity()?.get_x()?);
-                self.values = [at(position, HORIZON), at(velocity, HORIZON), at(velocity, 0)];
+                self.values =
+                    [number_at(position, HORIZON), number_at(velocity, HORIZON), number_at(velocity, 0)];
             }
             E::RadarState(m) => {
                 let lead = m?.get_lead_one()?;
@@ -109,8 +108,4 @@ impl Plot {
         }
         Ok(())
     }
-}
-
-fn at(list: primitive_list::Reader<f32>, index: u32) -> Option<f32> {
-    if index < list.len() { finite(list.get(index)) } else { None }
 }

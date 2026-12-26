@@ -321,3 +321,26 @@ fn a_drive_that_ends_unseen_is_still_over() {
     rest(&mut bench, 100);
     assert_nothing_is_left(&mut bench);
 }
+
+#[test]
+fn a_coming_slowdown_is_told_only_while_carrot_drives() {
+    let mut bench = Bench::driving();
+    let mut told = |long_active: bool, v_ego: f32, speeds: &[f32]| {
+        bench.car_state(|mut m| m.set_v_ego(v_ego));
+        bench.send(Service::CarControl, |e| e.init_car_control().set_long_active(long_active));
+        bench.send(Service::LongitudinalPlan, |e| e.init_longitudinal_plan().set_speeds(speeds).unwrap());
+        bench.next().plan.slowdown_kph
+    };
+    let to = |last: f32| {
+        let mut speeds = [20.0; 17];
+        speeds[16] = last;
+        speeds
+    };
+    assert_eq!(told(false, 20.0, &to(17.5)), None);
+    assert_eq!(told(true, 20.0, &to(17.5)), Some(9.0));
+    assert_eq!(told(true, 20.0, &to(25.0)), Some(0.0));
+    // 짧은 계획, 모르는 값, 거의 멈춘 차.
+    assert_eq!(told(true, 20.0, &to(17.5)[..4]), None);
+    assert_eq!(told(true, 20.0, &to(f32::NAN)), None);
+    assert_eq!(told(true, 2.0, &to(0.0)), None);
+}

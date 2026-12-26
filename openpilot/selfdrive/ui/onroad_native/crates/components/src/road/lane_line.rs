@@ -5,7 +5,6 @@ use scene::{Painter, Point, Rgba, Ribbon, RoadProjection};
 
 use super::RoadScene;
 use super::band::{Fade, Rows, heights, stripe};
-use crate::state::DriveState;
 use crate::tokens::lane_line::{self, Tokens};
 use crate::tokens::path;
 use crate::{Ambient, Settle, Ui, dashes, far_end, smooth_line};
@@ -211,10 +210,10 @@ impl LaneLine {
             return;
         }
         let farthest = far_end(&road.lanes[0]).clamp(10.0, 95.0);
-        let lock = match ui.drive {
-            _ if ui.now.car.brake_lights => colors.brake,
-            DriveState::Override => colors.override_,
-            _ => colors.on,
+        let lock = if ui.now.car.brake_lights {
+            colors.brake
+        } else {
+            colors.override_.mix(colors.on, scene.tint.share())
         };
         let locked = scene.lane_mode && scene.leaving < 1.0;
         let lock = locked.then_some((lock, 1.0 - scene.leaving));

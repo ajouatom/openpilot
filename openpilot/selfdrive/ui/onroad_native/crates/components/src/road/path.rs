@@ -5,8 +5,8 @@ use core::f32::consts::PI;
 use arrayvec::ArrayVec;
 use scene::{At, Painter, Point, Rgba, Ribbon};
 
-use super::{PathSurface, RoadScene};
-use crate::state::DriveState;
+use super::path_tint::Paint;
+use super::{PathSurface, PathTint, RoadScene};
 use crate::tokens::lane_line;
 use crate::tokens::path::{self, Tokens};
 use crate::{Ui, aside, ease_out, lerp, smooth_line, within_reach};
@@ -14,40 +14,57 @@ use crate::{Ui, aside, ease_out, lerp, smooth_line, within_reach};
 /// 한쪽 가장자리에서 나누는 자리 수
 const SIDE: usize = 8;
 
+/// 색이 자리마다 다를 때 길을 나누는 줄 수
+const TINT_ROWS: usize = 24;
+
 /// 가까운 곳·가운데·먼 곳의 진하기.
 #[derive(Clone, Copy)]
 struct Fill {
     color: Rgba,
-    near: f32,
-    mid: f32,
-    far: f32,
+    levels: [f32; 3],
 }
 
 impl Fill {
-    fn new(ui: &Ui<'_>, on: f32) -> Self {
-        let t = path::get(ui.device);
-        if ui.drive == DriveState::Override {
-            return Self {
-                color: t.override_,
-                near: t.fill_hold_near,
-                mid: t.fill_hold_mid,
-                far: t.fill_hold_far,
-            };
-        }
-        Self {
+    /// `u`는 가까운 쪽 0, 먼 쪽 1.
+    fn at(&self, u: f32) -> Paint {
+        let [near, mid, far] = self.levels;
+        let fill = if u < 0.55 { lerp(near, mid, u / 0.55) } else { lerp(mid, far, (u - 0.55) / 0.45) };
+        Paint { color: self.color, fill }
+    }
+}
+
+/// 길의 자리마다 드는 색.
+struct Ink {
+    /// 당근이 몰 때. 켜지고 꺼지는 만큼 섞여 있다
+    base: Fill,
+    /// 운전자가 개입했을 때
+    held: Fill,
+    tint: PathTint,
+    t: &'static Tokens,
+}
+
+impl Ink {
+    fn new(ui: &Ui<'_>, scene: &RoadScene<'_>) -> Self {
+        let (t, on) = (path::get(ui.device), scene.driving.k);
+        let base = Fill {
             color: t.off.mix(t.on, on),
-            near: lerp(t.fill_off_near, t.fill_on_near, on),
-            mid: lerp(t.fill_off_mid, t.fill_on_mid, on),
-            far: lerp(t.fill_off_far, t.fill_on_far, on),
-        }
+            levels: [
+                lerp(t.fill_off_near, t.fill_on_near, on),
+                lerp(t.fill_off_mid, t.fill_on_mid, on),
+                lerp(t.fill_off_far, t.fill_on_far, on),
+            ],
+        };
+        let held = Fill { color: t.override_, levels: [t.fill_hold_near, t.fill_hold_mid, t.fill_hold_far] };
+        Self { base, held, tint: scene.tint, t }
     }
 
-    /// `u`는 가까운 쪽 0, 먼 쪽 1.
-    fn alpha(&self, u: f32) -> f32 {
-        if u < 0.55 {
-            lerp(self.near, self.mid, u / 0.55)
+    fn at(&self, u: f32) -> Paint {
+        if !self.tint.is_flat() {
+            self.tint.at(u, self.base.at(u), self.held.at(u), self.t)
+        } else if self.tint.own > 0.0 {
+            self.base.at(u)
         } else {
-            lerp(self.mid, self.far, (u - 0.55) / 0.45)
+            self.held.at(u)
         }
     }
 }
@@ -57,7 +74,7 @@ fn draw_fill(
     ui: &Ui<'_>,
     surface: &PathSurface,
     rows: &[[Point; 2]],
-    fill: Fill,
+    ink: &Ink,
     // 줄마다 한쪽 가장자리가 띠 폭에서 차지하는 비율
     edge: impl Fn(usize) -> f32,
     p: &mut Painter<'_>,
@@ -69,10 +86,10 @@ fn draw_fill(
     let columns: ArrayVec<f32, { SIDE * 2 + 2 }> = left.clone().chain(left.rev().map(|u| 1.0 - u)).collect();
     let height = (surface.bottom - surface.top).max(1.0);
     p.ribbon(Ribbon::new(rows).columns(&columns).ends(false, true), |At { row, u, point, .. }| {
-        let alpha = fill.alpha(((surface.bottom - point.y) / height).clamp(0.0, 1.0));
+        let Paint { color, fill: alpha } = ink.at(((surface.bottom - point.y) / height).clamp(0.0, 1.0));
         let covered = |from_edge: f32| (layers * (1.0 - from_edge / edge(row)) + 0.5).clamp(0.0, layers);
         let clear = (1.0 - alpha * t.edge_alpha).powf(covered(u) + covered(1.0 - u));
-        fill.color.alpha(1.0 - (1.0 - alpha) * clear)
+        color.alpha(1.0 - (1.0 - alpha) * clear)
     });
 }
 
@@ -100,44 +117,59 @@ fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Optio
 
 #[derive(Default)]
 struct LaneRows {
-    rows: ArrayVec<[Point; 2], 40>,
+    rows: Vec<[Point; 2]>,
     /// 줄마다 채움의 폭(m)
-    widths: ArrayVec<f32, 40>,
+    widths: Vec<f32>,
+}
+
+impl LaneRows {
+    fn finely(&self, gap: f32) -> Self {
+        let mut widths: Vec<f32> = self.widths.first().copied().into_iter().collect();
+        widths.extend(splits(&self.rows, gap).map(|(i, k)| lerp(self.widths[i - 1], self.widths[i], k)));
+        Self { rows: finely(&self.rows, gap), widths }
+    }
 }
 
 /// 켜지면 빛 한 덩어리가 내 차에서 앞으로 나아가고, 꺼지면 앞에서 돌아온다.
 fn draw_sweep(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface, p: &mut Painter<'_>) {
     let t = path::get(ui.device);
     let PathSurface { top, bottom, .. } = *surface;
-    let Some(flow) = scene.driving.flow.filter(|_| bottom - top > 20.0) else { return };
-    let u = if scene.driving.on { ease_out(flow) } else { 1.0 - ease_out(flow) };
+    // 개입을 놓으면 켤 때와 같은 빛이 차오르는 색의 앞머리를 이끈다.
+    let retaken = (scene.tint.rising && !ui.calm).then_some((true, scene.tint.own));
+    let running = scene.driving.flow.map(|flow| (scene.driving.on, flow)).or(retaken);
+    let Some((on, flow)) = running.filter(|_| bottom - top > 20.0) else { return };
+    let u = if on { ease_out(flow) } else { 1.0 - ease_out(flow) };
     let y = lerp(bottom, top, u);
     let reach = (y - top) * t.sweep_reach + t.sweep_pad;
     let strength = t.sweep_alpha * (PI * (flow * 0.92 + 0.08).min(1.0)).sin();
-    let color = if scene.driving.on { t.sweep } else { t.sweep_off };
+    let color = if on { t.sweep } else { t.sweep_off };
     p.ribbon(Ribbon::new(&finely(&surface.rows, reach / 6.0)).ends(false, true), |at| {
         let k = (((at.point.y - y) / reach + 1.0) / 2.0).clamp(0.0, 1.0);
         color.alpha(strength * (PI * k).sin().powi(2))
     });
 }
 
-/// 빛이 매끄럽게 지나가도록 줄 사이가 `gap` px 보다 벌어지지 않게 나눈다.
+/// 줄 사이가 `gap` px 보다 벌어지지 않게 나눈다. 새 줄마다 다음 줄의 번호와 그 줄까지 간 몫을 준다.
+fn splits(rows: &[[Point; 2]], gap: f32) -> impl Iterator<Item = (usize, f32)> {
+    rows.windows(2).enumerate().flat_map(move |(row, pair)| {
+        let parts = ((pair[0][0].y - pair[1][0].y).abs() / gap.max(4.0)).ceil().clamp(1.0, 40.0);
+        (1..=parts as usize).map(move |i| (row + 1, i as f32 / parts))
+    })
+}
+
+/// 색이 매끄럽게 바뀌도록 더 나눈 줄.
 fn finely(rows: &[[Point; 2]], gap: f32) -> Vec<[Point; 2]> {
     let mut out = Vec::with_capacity(128);
     out.extend(rows.first());
-    for pair in rows.windows(2) {
-        let [a, b] = [pair[0], pair[1]];
-        let parts = ((a[0].y - b[0].y).abs() / gap.max(4.0)).ceil().clamp(1.0, 40.0);
-        out.extend((1..=parts as usize).map(|i| {
-            let k = i as f32 / parts;
-            [a[0].mix(b[0], k), a[1].mix(b[1], k)]
-        }));
-    }
+    out.extend(splits(rows, gap).map(|(next, k)| {
+        let [a, b] = [rows[next - 1], rows[next]];
+        [a[0].mix(b[0], k), a[1].mix(b[1], k)]
+    }));
     out
 }
 
-/// 도로 점 40개에 사라지기 시작하는 자리를 더한 것.
-const RAIL_ROWS: usize = 41;
+/// 도로 점 40개를 [`TINT_ROWS`]만큼 더 나누고 사라지기 시작하는 자리를 더한 것.
+const RAIL_ROWS: usize = 41 + TINT_ROWS * 2;
 
 /// 가장자리 선 위의 한 자리.
 #[derive(Clone, Copy, Debug)]
@@ -200,28 +232,34 @@ impl Rail {
 pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let Some(surface) = &scene.surface else { return };
     let t = path::get(ui.device);
-    let fill = Fill::new(ui, scene.driving.k);
+    let ink = &Ink::new(ui, scene);
     let layers = t.edge_steps as f32;
-    let lanes = lane_rows(ui, scene, surface);
+    let height = (surface.bottom - surface.top).max(1.0);
+    // 색의 앞머리가 매끄럽도록 자리마다 색이 다를 때만 줄을 더 나눈다.
+    let gap = (!scene.tint.is_flat()).then_some(height / TINT_ROWS as f32);
+    let lanes = lane_rows(ui, scene, surface).map(|lanes| match gap {
+        Some(gap) => lanes.finely(gap),
+        None => lanes,
+    });
     // 스스로 차선을 옮기는 동안에는 넘어가는 차선까지 채우지 않고 갈 길만 보인다.
     let own = if lanes.is_some() { scene.leaving } else { 1.0 };
+    let finer = gap.map(|gap| finely(&surface.rows, gap));
+    let own_rows = finer.as_deref().unwrap_or(&surface.rows);
     if let Some(LaneRows { rows, widths }) = &lanes {
         let p = &mut p.faded(1.0 - own);
-        draw_fill(ui, surface, rows, fill, |row| layers * t.lane_step / widths[row], p);
+        draw_fill(ui, surface, rows, ink, |row| layers * t.lane_step / widths[row], p);
     }
     if own > 0.0 {
-        draw_fill(ui, surface, &surface.rows, fill, |_| layers * t.edge_step, &mut p.faded(own));
+        draw_fill(ui, surface, own_rows, ink, |_| layers * t.edge_step, &mut p.faded(own));
     }
     draw_sweep(ui, scene, surface, p);
     if own <= 0.0 {
         return; // lanemode 에서는 차선이 가장자리 선을 대신한다.
     }
     let p = &mut p.faded(own);
-    let rail = if ui.now.car.brake_lights { t.brake } else { fill.color };
     let strength = if ui.drive.is_driving() { 1.0 } else { t.rail_off };
-    let height = (surface.bottom - surface.top).max(1.0);
     for side in 0..2 {
-        let line = Rail::new(&surface.rows, side, t);
+        let line = Rail::new(own_rows, side, t);
         p.even_ribbon(Ribbon::new(&line.rows), |row| {
             let y = line.rows[row][0].mix(line.rows[row][1], 0.5).y;
             let u = ((surface.bottom - y) / height).clamp(0.0, 1.0);
@@ -230,6 +268,7 @@ pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
             } else {
                 lerp(strength * t.rail_mid, t.rail_far, (u - 0.75) / 0.25)
             };
+            let rail = if ui.now.car.brake_lights { t.brake } else { ink.at(u).color };
             rail.alpha(alpha * line.seen[row])
         });
     }
