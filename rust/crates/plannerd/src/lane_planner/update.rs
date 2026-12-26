@@ -94,7 +94,10 @@ impl LanePlanner {
             let mut centers = [0.; 33];
             let mut count = 0;
             for (index, time) in self.times.iter().copied().enumerate() {
-                if !time.is_finite() {
+                // modelV2 gives every lane point the plan does not reach the plan's last time.
+                // Keep the first of them. The last lies 192 m ahead, in a tight bend 60-130 m
+                // to the side: as the end of the path it made the solver ask for too little.
+                if !time.is_finite() || (count > 0 && time <= times[count - 1]) {
                     continue;
                 }
                 let a = self.left_y[index] + half_width;

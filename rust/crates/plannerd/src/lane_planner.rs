@@ -216,6 +216,37 @@ mod tests {
     }
 
     #[test]
+    fn the_path_ends_beside_the_end_of_the_plan() -> Result<(), Error> {
+        // A 100 m bend. The plan covers 100 m in its 10 s, and modelV2 puts those
+        // 10 s on every lane point beyond, up to 192 m, where the lane is 184 m aside.
+        let grid = |end: f64| Vec::from_iter((0..33).map(|i| end * (f64::from(i) / 32.).powi(2)));
+        let times = grid(10.);
+        let mut data = model();
+        for (lane, side) in data.lane_lines.iter_mut().zip([0., -1.75, 1.75, 0.]) {
+            lane.x = grid(192.);
+            lane.t = lane.x.iter().map(|x| (x / 10.).min(10.)).collect();
+            lane.y = lane.x.iter().map(|x| x * x / 200. + side).collect();
+        }
+        let mut planner = LanePlanner::default();
+        planner.probability_count = 20;
+        planner.parse_model(&data)?;
+        let mut path = [[0.; 3]; 33];
+        let input = LanePathInput {
+            speed: 10.,
+            times: &times,
+            curve_speed: 0.,
+            lane_mode: true,
+            change_multiplier: 1.,
+            side_widths: [1., 1.],
+        };
+        assert!(planner.apply(input, &mut Settings, &mut path)?);
+        let lane = |x: f64| x * x / 200.;
+        assert!((path[31][1] - lane(times[31] * 10.)).abs() < 0.2);
+        assert!((lane(100.)..lane(109.)).contains(&path[32][1]));
+        Ok(())
+    }
+
+    #[test]
     fn one_visible_boundary_keeps_the_weighted_center_and_scalar_input() -> Result<(), Error> {
         let mut planner = LanePlanner::default();
         let mut data = model();
