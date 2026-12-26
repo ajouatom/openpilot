@@ -5,7 +5,6 @@ pub mod helper;
 pub mod indicator;
 pub mod lever;
 pub mod rear_release;
-pub mod refusal;
 pub mod side;
 pub mod turn_intent;
 pub mod types;

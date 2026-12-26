@@ -118,11 +118,6 @@ A lane change you asked for with the turn signal ends once you have pushed the w
 
 The same maneuver can feel faster or slower with different scenes or installed model versions. That can be a difference in the model-generated path; `LaneChangeDelay` does not change the speed of a maneuver already in progress.
 
-The driving model follows a lane-change request for 5 s, so the car can go on to that side after the request has ended. When you refuse the change before the line, the request is therefore taken out of the model's memory as well (Ioniq 5 PE, built-in CD210 model). Two things count as a refusal:
-
-- Pushing the wheel against it for 0.25 s without a break. Once the car has come within 1 m of the line it takes that push and the car going back 0.6 m, as a push near the line mostly settles the car in the new lane. While the lever stays latched to that side, a push is not a refusal.
-- Pressing the lever to the other side. That only ends the change; it does not ask for the other side. Latched there, it asks for that side.
-
 ## What the lane-change settings control
 
 ### `LaneChangeNeedTorque` — entry confirmation
