@@ -65,7 +65,8 @@ enum ManualPhase {
     Idle,
     Pressed(u8, u32),
     Waiting(u8, u32),
-    Changing(u8, u32),
+    /// The last says that the lever was pressed again, for the next change.
+    Changing(u8, u32, bool),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -112,43 +113,56 @@ impl ManualHold {
             i.counts[1].wrapping_sub(counts[1]),
         ];
         let phase = match (phase, edge, i.driver) {
-            (Idle, [1, 0], 1) | (Idle, [0, 1], 2) if !i.changing => Pressed(i.driver, i.frame),
+            (Idle, [1, 0], 1) | (Idle, [0, 1], 2) => Pressed(i.driver, i.frame),
             (phase, [0, 0], _) => phase,
+            // To the same side again the lever confirms this change.
+            (phase @ Waiting(1, _), [1, 0], 1) | (phase @ Waiting(2, _), [0, 1], 2) => phase,
+            (Changing(1, at, _), [1, 0], 1) | (Changing(2, at, _), [0, 1], 2) => {
+                Changing(i.driver, at, true)
+            }
+            // To the other side it gives this one up and asks for its own.
+            (Waiting(1, _) | Changing(1, ..), [0, 1], 2)
+            | (Waiting(2, _) | Changing(2, ..), [1, 0], 1) => Pressed(i.driver, i.frame),
             _ => return false,
         };
         // A tap can already be released when the model first observes it.
         // Its pre-change hold identifies the driver's request, not just a
         // lit lamp or an automatic desire that happens to point the same way.
-        let waiting = i.pre && i.requested == i.side && i.lamp == i.side;
+        // A latched lever has no such hold: it asks by its position.
+        let asked = i.requested == i.side || i.driver == i.side;
+        let waiting = i.pre && i.lamp == i.side;
         let changing = i.changing && i.desire == u16::from(i.side) + 2 && i.lamp == i.side;
         let agrees = |side| (i.driver == 0 || i.driver == side) && i.side == side;
         self.phase = match phase {
             Pressed(side, at) if i.frame.wrapping_sub(at) <= Self::PRESS_WINDOW => {
-                if waiting && agrees(side) {
+                if waiting && asked && agrees(side) {
                     Waiting(side, at)
-                } else if !i.pre
-                    && !i.changing
-                    && (i.lamp == 0 || i.lamp == side)
-                    && (i.driver == 0 || i.driver == side)
+                } else if (i.driver == 0 || i.driver == side)
+                    && (i.pre || i.changing || i.lamp == 0 || i.lamp == side)
                 {
-                    Pressed(side, at)
+                    // The time runs from the end of a change still under way.
+                    Pressed(side, if i.changing { i.frame } else { at })
                 } else {
                     Idle
                 }
             }
             Waiting(side, at) if agrees(side) && i.frame.wrapping_sub(at) <= Self::WAIT_MAX => {
                 if changing {
-                    Changing(side, i.frame)
+                    Changing(side, i.frame, false)
                 } else if waiting {
-                    Waiting(side, at)
+                    // The limit counts from when the lever was last there.
+                    Waiting(side, if i.driver == side { i.frame } else { at })
                 } else {
                     Idle
                 }
             }
-            Changing(side, at)
+            Changing(side, at, again)
                 if agrees(side) && changing && i.frame.wrapping_sub(at) < Self::CHANGE_MAX =>
             {
-                Changing(side, at)
+                Changing(side, at, again)
+            }
+            Changing(side, _, again) if agrees(side) && waiting && (again || i.driver == side) => {
+                Waiting(side, i.frame)
             }
             _ => Idle,
         };
@@ -220,6 +234,7 @@ mod tests {
             |i: &mut ManualInput| i.lamp = 0,
             |i: &mut ManualInput| i.side = 1,
             |i: &mut ManualInput| i.counts[1] += 1,
+            |i: &mut ManualInput| (i.counts[0], i.driver) = (1, 1),
             |i: &mut ManualInput| i.frame += 20,
         ] {
             let (mut manual, mut i) = started(2);
@@ -230,6 +245,140 @@ mod tests {
             i.frame = next.frame + 1;
             assert!(!manual.update(i));
         }
+    }
+
+    /// 77/218: pressed again 0.15 s after the start, the lamp went out 0.7 s
+    /// before the line. 54/28: the lever stayed latched for the next lane.
+    #[test]
+    fn the_same_side_pressed_again_keeps_the_hold_and_holds_the_next_change() {
+        for side in [1, 2] {
+            for (presses, latched) in [(2, false), (1, true), (1, false)] {
+                let (mut manual, mut i) = started(side);
+                for driver in [side, side, 0, 0] {
+                    i.frame += 5;
+                    i.driver = if latched { side } else { driver };
+                    i.counts[usize::from(side - 1)] = presses;
+                    assert!(manual.update(i));
+                }
+                // The next lane: the helper holds the lamp while it waits.
+                for held in [presses == 2 || latched, latched] {
+                    i.frame += 5;
+                    assert!(!manual.update(ManualInput {
+                        changing: false,
+                        pre: true,
+                        requested: if latched { 0 } else { side },
+                        ..i
+                    }));
+                    for _ in 0..2 {
+                        i.frame += 5;
+                        assert_eq!(manual.update(i), held, "{presses} {latched}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// 3d/7: over the line the lamp is out. Pressed again there, 1 s before the
+    /// change was over, the next one ran its last 1.5 s in the dark.
+    #[test]
+    fn a_press_after_the_line_holds_the_next_change() {
+        for side in [1, 2] {
+            // The next change follows at once or 0.4 s later, by itself.
+            for (pause, held) in [(0, true), (8, false)] {
+                let (mut manual, mut i) = started(side);
+                (i.frame, i.lamp) = (i.frame + 5, 0);
+                assert!(!manual.update(i));
+                (i.frame, i.driver) = (i.frame + 5, side);
+                i.counts[usize::from(side - 1)] += 1;
+                assert!(!manual.update(i));
+                (i.lamp, i.driver) = (side, 0);
+                let off = ManualInput {
+                    changing: false,
+                    ..i
+                };
+                let pre = ManualInput {
+                    pre: true,
+                    requested: side,
+                    ..off
+                };
+                for next in [vec![i; 20], vec![off; pause], vec![pre]].concat() {
+                    i.frame += 5;
+                    assert!(!manual.update(ManualInput {
+                        frame: i.frame,
+                        ..next
+                    }));
+                }
+                i.frame += 5;
+                assert_eq!(manual.update(i), held);
+            }
+        }
+    }
+
+    /// Latched to the other side: the change that ends is still seen for a
+    /// moment, then the new one is held like any other.
+    #[test]
+    fn the_other_side_ends_the_hold_and_starts_its_own() {
+        for (side, other) in [(1, 2), (2, 1)] {
+            let (mut manual, mut i) = started(side);
+            i.driver = other;
+            i.counts[usize::from(other - 1)] += 1;
+            for lamp in [side, other] {
+                i.frame += 5;
+                i.lamp = lamp;
+                assert!(!manual.update(i));
+            }
+            (i.side, i.desire, i.changing, i.pre) = (other, 0, false, true);
+            i.frame += 5;
+            assert!(!manual.update(i));
+            (i.desire, i.changing, i.pre) = (u16::from(other) + 2, true, false);
+            i.frame += 5;
+            assert!(manual.update(i));
+        }
+    }
+
+    /// A change to the right starts `start` ticks after the first press:
+    /// does its lamp stay on with the lever let go? `lever` gives the presses
+    /// and the direction at a tick, `requested` is the one-touch wait's hold.
+    /// The helper waits from the sixth tick on.
+    fn held(start: u32, requested: u8, lever: impl Fn(u32) -> (u8, u8)) -> bool {
+        let mut manual = ManualHold::default();
+        let mut i = ManualInput {
+            eligible: true,
+            ..ManualInput::default()
+        };
+        manual.update(i);
+        (i.lamp, i.side) = (2, 2);
+        for tick in 1..start {
+            i.frame = tick;
+            (i.counts[1], i.driver) = lever(tick);
+            i.pre = tick > 5;
+            i.requested = requested;
+            assert!(!manual.update(i), "before the change starts");
+        }
+        i.frame = start;
+        (i.pre, i.requested, i.driver) = (false, 0, 0);
+        (i.changing, i.desire) = (true, 4);
+        manual.update(i)
+    }
+
+    #[test]
+    fn a_waiting_request_holds_for_four_seconds_from_the_levers_last_moment() {
+        let until = |end| move |tick| (1, if tick < end { 2 } else { 0 });
+        assert!(held(400, 2, until(20)));
+        assert!(!held(430, 2, until(20)), "a tap is over");
+        let twice = |tick| match tick {
+            300.. => (2, until(320)(tick).1),
+            _ => until(20)(tick),
+        };
+        assert!(held(500, 2, twice), "tapped again");
+        // A latched lever asks by its position (76/7), also when it is let go
+        // just before the change starts (58/5).
+        assert!(held(500, 0, until(500)));
+        assert!(held(500, 0, until(450)));
+        assert!(!held(500, 0, until(50)));
+        // Let go before the wait, which is then not the lever's.
+        assert!(!held(30, 0, until(4)));
+        assert!(held(30, 2, until(4)));
     }
 
     #[test]

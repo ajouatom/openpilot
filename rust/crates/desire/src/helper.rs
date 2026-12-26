@@ -1796,6 +1796,8 @@ impl DesireHelper {
         };
         if !continuing || self.lane_change_direction != self.auto_turn_signal {
             self.auto_turn_signal = 0;
+            // Left behind, it made card take every later change for ATC's own.
+            self.auto_turn_signal_lane_change = false;
         }
         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
             if turning && matches!(self.atc_type.as_str(), "turn left" | "turn right") {
@@ -3381,6 +3383,10 @@ mod atc_tests {
             d.step_without_probability();
         }
         assert_eq!(d.helper.auto_turn_signal, 0);
+        assert!(
+            !d.helper.auto_turn_signal_lane_change,
+            "the next change may be the driver's"
+        );
         assert_eq!(
             d.helper.lane_change_state,
             State::PreLaneChange,
