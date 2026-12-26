@@ -4,10 +4,10 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
 import { roadCopy, visionName } from './road-copy';
 import type { Road } from './road';
-import type { DisplayMode } from './display';
+import type { DisplayMode } from './screen';
 
 export type { DisplayMode };
-const nextDisplay = { normal: 'crop', crop: 'normal' } as const satisfies Record<DisplayMode, DisplayMode>;
+const nextDisplay = { normal: 'crop', crop: 'fit', fit: 'normal' } as const satisfies Record<DisplayMode, DisplayMode>;
 
 const hints = { offroad: 'offroadHint', disabled: 'disabledHint', noCamera: 'noCameraHint', noEncoder: 'noEncoderHint' } as const;
 

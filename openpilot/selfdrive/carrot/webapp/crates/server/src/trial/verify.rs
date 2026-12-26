@@ -87,10 +87,9 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
     if files[guest].is_string() {
         folders.extend(["static/support", "static/support/assets"]);
     }
-    // Earlier rollback packages predate the standalone pre-reboot page.
-    let handoff = "handoff.html";
-    // And those from before Carrot Vision's own program.
-    let vision = "carrot-vision";
+    // Earlier rollback packages predate the standalone pre-reboot page, Carrot
+    // Vision's own program and the recovery page.
+    let optional = ["handoff.html", "carrot-vision", "static/recovery.html"];
     let mut paths = Vec::new();
     // Walk only stageStatic's directories, in parent-first order. Never open
     // a path supplied by the manifest.
@@ -105,7 +104,7 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
                 .ok_or_else(|| io::Error::other("invalid trial path"))?;
             match name {
                 "manifest.json" => continue,
-                _ if [handoff, vision].contains(&name) && files[name].is_string() => {}
+                _ if optional.contains(&name) && files[name].is_string() => {}
                 _ if folders.contains(&name) && entry.file_type()?.is_dir() => continue,
                 _ if required.contains(&name)
                     || name == guest
@@ -130,6 +129,14 @@ pub(super) fn inventory(dir: &Path, files: &Value, installed: bool) -> io::Resul
         return Err(io::Error::other("incomplete trial inventory"));
     }
     Ok(paths)
+}
+
+/// The package around a program that its caller has already checked.
+pub(super) fn complete(dir: &Path) -> io::Result<()> {
+    let data = fs::read(dir.join("manifest.json"))?;
+    let named: Value = serde_json::from_slice(&data)?;
+    let manifest = manifest(&data, named["build_id"].as_str().unwrap_or_default())?;
+    inventory(dir, &manifest["files"], false).map(|_| ())
 }
 
 pub(super) fn manifest(data: &[u8], build: &str) -> io::Result<Value> {

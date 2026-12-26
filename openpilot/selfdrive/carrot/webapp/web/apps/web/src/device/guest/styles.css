@@ -12,7 +12,7 @@
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
-  #root {
+  .guest-page {
     display: grid;
     min-height: 100dvh;
     place-items: center;
@@ -76,16 +76,56 @@
   #guest-pin:disabled { background: var(--cw-field-bg-disabled); }
   #guest-pin[aria-invalid="true"] { border-color: var(--cw-field-border-invalid); }
   #guest-error { color: var(--cw-field-error-fg); }
-  .guest-leave { margin-inline-start: auto; }
-  .guest-checks .cw-btn { flex: 1 1 auto; }
   .guest .cw-btn { white-space: normal; }
-  #guest-result, #guest-pending {
-    padding-top: var(--cw-space-4);
-    border-top: var(--cw-border-width-thin) solid var(--cw-border-default);
-  }
-  #guest-result p { margin-top: var(--cw-space-2); }
   @media (max-width: 359px) {
     .guest { padding: var(--cw-space-4); }
     .guest-join { width: 100%; }
+  }
+}
+
+@layer cw.patterns {
+  html:has(.guest-session) {
+    overflow: hidden;
+    background: var(--cw-system-terminal-bg);
+  }
+
+  .guest-session.system-terminal-shell {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--_terminal-top, 0px);
+    height: var(--_terminal-height, 100dvh);
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+
+  #guest-time {
+    font-size: var(--cw-system-terminal-status-size);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The owner's lines keep their length. Move sideways to read a wide one. */
+  .guest-session[data-terminal] .terminal-screen {
+    touch-action: pan-x pinch-zoom;
+  }
+
+  .guest-session .terminal-host {
+    width: max-content;
+  }
+
+  .guest-line {
+    position: relative;
+    padding-inline: var(--cw-space-3);
+    font: var(--cw-system-terminal-font-size) / var(--cw-system-terminal-line-height) var(--cw-text-family-mono);
+  }
+
+  .guest-state {
+    min-height: calc(var(--cw-text-size-sm) * var(--cw-text-leading-normal));
+    color: var(--cw-system-terminal-fg-muted);
+    font: var(--cw-text-size-sm) / var(--cw-text-leading-normal) var(--cw-text-family);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .guest-keys {
+    display: flex;
   }
 }

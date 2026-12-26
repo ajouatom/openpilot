@@ -1,7 +1,7 @@
 """Local IP monitor.
 
 Refreshes the device's primary local IPv4 every 5 seconds in a daemon thread.
-Used by startup screens to display the device address.
+Used by startup screens to show the address of the recovery page.
 """
 import socket
 import threading
@@ -64,8 +64,6 @@ def current_ip():
     return _state["ip"]
 
 
-def label_with_port(port=None):
+def label_with_port(port):
   ip = current_ip()
-  if not ip:
-    return "no network"
-  return f"{ip}:{port}" if port is not None else ip
+  return f"{ip}:{port}" if ip else "no network"

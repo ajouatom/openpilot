@@ -282,6 +282,13 @@ impl Session {
         Some(output.subscribe(&self.control, false))
     }
 
+    /// Tabs that open later start without the earlier output.
+    pub(super) fn forget(&self) {
+        if let Some(output) = self.output.upgrade() {
+            output.lock().unwrap().history.clear();
+        }
+    }
+
     pub(super) fn status(&self) -> Status {
         if let Some(output) = self.output.upgrade() {
             let output = output.lock().unwrap();

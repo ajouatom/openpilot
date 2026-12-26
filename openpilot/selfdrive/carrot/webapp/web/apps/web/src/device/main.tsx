@@ -178,7 +178,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const playback = () => !dashcam() && preferences.supported() && preferenceArea() === 'replay';
   const destination = () => route().page === 'navigation';
   const terminal = () => route().page === 'terminal';
-  const owner = createOwner(() => supportsFeature(settings.capabilities(), 'support_stream'), terminal);
+  const owner = createOwner(() => supportsFeature(settings.capabilities(), 'support_stream'), terminal, preferences);
   const driving = () => route().path === '/drive';
   const layout = createLayout(preferences);
   const accelerator = createAccelerator(settings.capabilities);

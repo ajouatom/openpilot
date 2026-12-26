@@ -7,12 +7,12 @@ export async function checkStatic(base, dir, packaged) {
     const url = base + file.slice('static'.length);
     const response = await fetch(url);
     const sidecar = /\.(br|gz)$/.exec(file);
-    const guest = file.startsWith('static/support/');
-    if (guest || sidecar) {
-      // Only the original URL is public. Guest assets live on a separate listener.
+    const elsewhere = file.startsWith('static/support/') || file.startsWith('static/recovery.html');
+    if (elsewhere || sidecar) {
+      // Only the original URL is public. The guest and recovery pages have listeners of their own.
       assert.equal(response.status, 404, file);
       assert.equal((await response.json()).code, 'NOT_FOUND');
-      if (!guest) {
+      if (!elsewhere) {
         const coding = sidecar[1] === 'br' ? 'br' : 'gzip';
         const original = file.slice(0, -sidecar[0].length);
         const encoded = await fetch(base + original.slice('static'.length), {
