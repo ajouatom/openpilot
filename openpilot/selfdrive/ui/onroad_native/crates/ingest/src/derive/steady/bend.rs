@@ -19,9 +19,9 @@ const TRUST: f32 = 0.6;
 const MOST: f32 = 0.4;
 /// 새 값을 믿는 몫
 const CALM: f32 = 0.2;
-/// 가까운 곳은 이미 맞고, 먼 곳은 더 굽히지 않는다(m).
+/// 가까운 곳은 이미 맞는다(m). 먼 곳까지 더 굽히면 도리어 지나쳐, 끝에서 돌린 방향을 그대로 잇는다.
 const START: f32 = 4.0;
-const END: f32 = 40.0;
+const END: f32 = 16.0;
 /// 앞으로 갈수록 `x`가 커지는 선이어야 한다. 80도
 const TURNED: f32 = 1.4;
 /// 이보다(m/s) 느리면 도는 정도를 굽음으로 바꿀 수 없다.
@@ -170,7 +170,9 @@ mod tests {
         Correction(Some(-0.005)).apply(&mut line);
         for (a, b) in line.iter().zip(&before[2]) {
             let moved = (a.x - b.x).hypot(a.y - b.y);
-            let expected = 0.0025 * (b.x - 4.0).clamp(0.0, 25.0).powi(2);
+            let past = (b.x - START).max(0.0);
+            let bending = past.min(END - START);
+            let expected = 0.0025 * bending.powi(2) + 0.005 * bending * (past - bending);
             assert!((moved - expected).abs() < 0.15 * expected + 0.03 || b.x > 25.0, "{} m: {moved}", b.x);
             assert!(a.y <= b.y + 1e-4);
         }

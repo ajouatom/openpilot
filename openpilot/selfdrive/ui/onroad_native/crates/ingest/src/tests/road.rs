@@ -8,6 +8,11 @@ use crate::{Brightness, Service};
 
 const X: [f32; 4] = [0.0, 10.0, 20.0, 60.0];
 
+/// 차선은 칠한 선의 가운데로 조금 옮겨 그린다.
+fn near(shown: f32, seen: f32) -> bool {
+    (shown - seen).abs() < 0.1
+}
+
 fn model(bench: &mut Bench, fill: impl FnOnce(model_data_v2::Builder)) {
     bench.send(Service::ModelV2, |e| {
         let mut m = e.init_model_v2();
@@ -35,7 +40,10 @@ fn geometry_needs_calibration_and_a_valid_car() {
     let mut bench = Bench::driving();
     model(&mut bench, |_| {});
     let road = &bench.next().road;
-    assert_eq!((road.path.len(), road.lanes[3][1].y, road.lane_probs[1]), (4, 3.0, 0.9));
+    assert_eq!((road.path.len(), road.lane_probs[1]), (4, 0.9));
+    assert!(near(road.lanes[3][1].y, 3.0));
+    // 차선의 바닥에 놓인다. 화면은 길을 카메라 높이만큼 내려 그린다.
+    assert!(road.path.iter().all(|point| (point.z + 1.22).abs() < 0.001));
     assert_eq!(road.calibration.rpy, Some([0.0, 0.01, 0.02]));
     bench.send_marked(Service::CarState, false, |e| {
         e.init_car_state();
@@ -104,15 +112,14 @@ fn parallax_scene_moves_lines_sideways_only() {
     };
     model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0, 40.0]));
     let road = &bench.next().road;
-    let y: Vec<f32> = road.lanes[1].iter().map(|point| point.y).collect();
-    assert_eq!(y, [1.0, 7.0, 7.0, 1.0]);
+    assert!(road.lanes[1].iter().zip([1.0, 7.0, 7.0, 1.0]).all(|(point, y)| near(point.y, y)));
     assert_eq!((road.edges[0][1].y, road.lane_probs[0], road.edge_stds), (9.0, 1.0, [0.1, 0.2]));
     model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0]));
-    assert_eq!(bench.next().road.lanes[1][1].y, 1.0, "덜 온 값은 쓰지 않는다");
+    assert!(near(bench.next().road.lanes[1][1].y, 1.0), "덜 온 값은 쓰지 않는다");
     model(&mut bench, |m| scene(m, &[5.0, 10.0, 20.0, 30.0, 40.0]));
-    assert_eq!(bench.next().road.lanes[1][1].y, 7.0);
+    assert!(near(bench.next().road.lanes[1][1].y, 7.0));
     model(&mut bench, |_| {});
-    assert_eq!(bench.next().road.lanes[1][1].y, 1.0, "앞서 온 값이 남으면 안 된다");
+    assert!(near(bench.next().road.lanes[1][1].y, 1.0), "앞서 온 값이 남으면 안 된다");
 }
 
 #[test]

@@ -5,11 +5,13 @@
 
 mod ahead;
 mod bend;
+mod floor;
 mod lead;
 mod line;
 
 use ahead::{Bends, Merge};
 use bend::Correction;
+use floor::Floor;
 use lead::LeadKeeper;
 use line::{Edge, LaneShow, Strand};
 use model::{Lead, Road};
@@ -31,6 +33,8 @@ pub(crate) struct Steady {
     /// 마지막 모델의 장면. 없으면 다음 모델부터 새로 본다
     motion: Option<Motion>,
     path: Strand,
+    /// 차선이 놓인 바닥에 붙인 길. 이어 보는 것은 `path`다
+    floor: Floor,
     correction: Correction,
     lanes: [Strand; 4],
     lane_shows: [LaneShow; 4],
@@ -76,6 +80,7 @@ impl Steady {
         let mut seen = road::seen(frame);
         self.correction.follow(&model.path, &seen.lanes, model.motion.as_ref());
         seen.lanes.iter_mut().chain(&mut seen.edges).for_each(|line| self.correction.apply(line));
+        floor::to_paint(&mut seen.lanes);
         self.path.follow(&seen.path, step, true);
         for (strand, line) in self.lanes.iter_mut().zip(&seen.lanes) {
             strand.follow(line, step, false);
@@ -83,6 +88,7 @@ impl Steady {
         for (show, probability) in self.lane_shows.iter_mut().zip(seen.lane_probs) {
             show.follow(probability, step);
         }
+        self.lay(&seen.lane_probs, step.map_or(0.0, |step| step.seconds), frame.msg.calibration.height);
         for ((edge, line), std) in self.edges.iter_mut().zip(&seen.edges).zip(seen.edge_stds) {
             edge.follow(line, std, step);
         }
@@ -96,9 +102,16 @@ impl Steady {
         seconds
     }
 
+    /// 놓친 차선은 바로 믿지 않고, 다시 보인 차선은 천천히 믿는다.
+    fn lay(&mut self, seen: &[f32; 4], seconds: f32, height: Option<f32>) {
+        let sure = [1, 2].map(|i| seen[i].min(self.lane_shows[i].probability));
+        let lanes = [self.lanes[1].line(), self.lanes[2].line()];
+        self.floor.follow(self.path.line(), lanes, sure, seconds, height);
+    }
+
     /// 다듬은 도로. `moved`는 모델이 본 장면보다 더 나아간 거리(m)다.
     pub fn fill(&self, out: &mut Road, moved: f32) {
-        out.path.clone_from(self.path.line());
+        out.path.clone_from(self.floor.line());
         for (into, strand) in out.lanes.iter_mut().zip(&self.lanes) {
             into.clone_from(strand.line());
         }
