@@ -3,8 +3,29 @@ use super::{CarState, CarrotServ};
 /// carrot_serv BUMP_GAS_FLOOR_RESUME_MAX_KPH: a bump hidden by a kept gas
 /// floor comes back after the pedal is released only at or below this speed.
 const BUMP_RESUME_MAX_KPH: f64 = 60.;
+/// Near a junction turn a kept gas floor is at most this much above the cap
+/// (1.3 = 1.7 times the cap's lateral acceleration, about 3 m/s2).
+const TURN_GAS_RATIO: f64 = 1.3;
+/// Distance to the turn point from which that holds.
+const TURN_GAS_DIST_M: f64 = 150.;
 
 impl CarrotServ {
+    /// Before a junction turn the cap keeps falling, so the floor of one press
+    /// hid the whole slowdown (00000068, 12-21: pedal released 199 m before a
+    /// right turn, 55 km/h held to 31 m before it; the driver pressed SET- four
+    /// times). Once the pedal is released, wherever that was, the floor there
+    /// follows the cap down and stays down for the rest of that cap.
+    fn hold_gas_floor_to_turn(&mut self, car: &CarState, desired: f64, source: &str) {
+        let turn_cap = matches!(source, "vturn" | "atc" | "atc2" | "hda_atc");
+        // left, right, U-turn
+        let turn = matches!(self.nav.turn_info, 1 | 2 | 7)
+            && self.nav.x_turn_distance > 0.
+            && self.nav.x_turn_distance <= TURN_GAS_DIST_M;
+        if turn_cap && turn && !car.gas_pressed {
+            self.speed.gas_override = self.speed.gas_override.min(desired * TURN_GAS_RATIO);
+        }
+    }
+
     /// carrot_serv `_apply_navigation_speed_overrides`: the gas floor, then
     /// what a floor kept after the pedal is released may not hide.
     /// - A bump behind a turn target. Old navigation alerts can survive on
@@ -145,6 +166,7 @@ impl CarrotServ {
         } else {
             self.speed.gas_pressed_state = false;
         }
+        self.hold_gas_floor_to_turn(car, desired, source);
         self.speed.last_source = source.into();
         if desired < self.speed.gas_override {
             (self.speed.gas_override, "gas".into())
@@ -191,6 +213,61 @@ mod tests {
             bump,
             &[(desired, source), bump],
         )
+    }
+
+    /// 58 km/h, the pedal pressed once over `source` and released.
+    fn pressed(source: &str, turn_info: i64, distance: f64) -> CarrotServ {
+        let mut s = serv(1);
+        s.nav.turn_info = turn_info;
+        s.nav.x_turn_distance = distance;
+        floor(&mut s, &car(58., false), 57., source);
+        for gas in [true, false] {
+            let kept = floor(&mut s, &car(58., gas), 55., source);
+            assert_eq!(kept, (58., "gas".into()));
+        }
+        s
+    }
+
+    #[test]
+    fn a_kept_floor_follows_the_cap_down_before_a_junction_turn() {
+        for source in ["vturn", "atc", "atc2", "hda_atc"] {
+            for turn_info in [1, 2, 7] {
+                // released well before the turn
+                let mut s = pressed(source, turn_info, 199.);
+                for (distance, cap, kept) in [
+                    (151., 40., 58.),
+                    // a small margin over the cap stays the driver's
+                    (140., 50., 58.),
+                    (60., 40., 52.),
+                    (28., 30., 39.),
+                    // past the turn point, still in the corner: it does not come back
+                    (-3., 20., 39.),
+                ] {
+                    s.nav.x_turn_distance = distance;
+                    let got = floor(&mut s, &car(45., false), cap, source);
+                    assert_eq!(got, (kept, "gas".into()), "{source} {distance}");
+                }
+                // the pedal itself is never limited
+                s.nav.x_turn_distance = 20.;
+                let got = floor(&mut s, &car(45., true), 25., source);
+                assert_eq!(got, (45., "gas".into()));
+            }
+        }
+    }
+
+    #[test]
+    fn away_from_a_turn_the_kept_floor_stays() {
+        for (source, turn_info, distance) in [
+            ("atc", 2, 300.),
+            ("atc", 4, 60.),
+            ("hda_atc", -1, 60.),
+            ("hda_atc", 2, -3.),
+            ("bump", 2, 60.),
+        ] {
+            let mut s = pressed(source, turn_info, distance);
+            let got = floor(&mut s, &car(58., false), 30., source);
+            assert_eq!(got, (58., "gas".into()), "{source} {turn_info} {distance}");
+        }
     }
 
     /// One tick over `candidates`, the slowest first.
