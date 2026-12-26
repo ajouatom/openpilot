@@ -1197,11 +1197,11 @@ mod curve_hold_tests {
         paths.iter().enumerate().map(limit).collect()
     }
 
-    /// 20 m/s, 2.8 and 3.2 m/s2 of lateral acceleration, the view from 1 s ahead
+    /// 20 m/s, 2.8 and 3.2 m/s2 of lateral acceleration, a part of the view ahead
     /// lost: it was taken for the end of the curve, and the limit rose to 72 km/h.
     #[test]
     fn a_missing_view_ahead_is_not_the_end_of_the_curve() {
-        for lost in [10..=17, 10..=10, 17..=17, 24..=24] {
+        for lost in [3..=9, 10..=17, 10..=10, 17..=17, 24..=24] {
             for (velocity, yaw_rate) in [(20., f64::NAN), (2.9, 0.)] {
                 let blind = |k: f64, points: std::ops::RangeInclusive<usize>| {
                     let mut path = path(20., |_| k);
@@ -1222,11 +1222,13 @@ mod curve_hold_tests {
         }
         // 2.0 m/s2 with the view: the present speed. Without it: carrot's limit.
         let seen = path(20., |_| 0.005);
-        let mut unseen = seen.clone();
-        unseen.yaw_rate[12] = f64::NAN;
-        let l = limits(20., &[seen.clone(), unseen, seen]);
-        assert_eq!((l[0], l[2]), (72., 72.));
-        assert!(l[1] < 71., "{l:?}");
+        for lost in [3..=3, 3..=9, 9..=9, 12..=12, 24..=24] {
+            let mut unseen = seen.clone();
+            unseen.yaw_rate[lost.clone()].fill(f64::NAN);
+            let l = limits(20., &[seen.clone(), unseen, seen.clone()]);
+            assert_eq!((l[0], l[2]), (72., 72.));
+            assert!(l[1] < 71., "{lost:?} {l:?}");
+        }
     }
 
     #[test]
@@ -1237,6 +1239,15 @@ mod curve_hold_tests {
         // Unwinding at 2.2 m/s2 into a straight; the same with 3 m/s2 to come 5 s ahead.
         assert_eq!(limits(20., &[bend(0.0055, 1., 0.)]), [72.]);
         assert!(limits(20., &[bend(0.0055, 5., -0.0075)])[0] < 71.);
+        // 2.0 m/s2 now, 3.4 m/s2 only 0.09-0.8 s ahead: it slows until past it.
+        let near = path(20., |t| {
+            if (0.05..0.9).contains(&t) {
+                0.0085
+            } else {
+                0.005
+            }
+        });
+        assert!(limits(20., &[near])[0] < 60.);
         // Unwinding from 3.6 m/s2: over 2.5 it still slows, then it holds.
         let l = limits(
             20.,
