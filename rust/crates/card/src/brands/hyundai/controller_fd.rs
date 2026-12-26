@@ -143,7 +143,7 @@ pub fn messages(
             .get_gear_shifter()?
             == car_state::GearShifter::Reverse;
         if let Some(frame) = super::bvm::view_frame(
-            c.frame,
+            state.bvm_stock.clock,
             config.bus.ecan,
             c.settings.bvm_view,
             c.settings.bvm_alt_time,

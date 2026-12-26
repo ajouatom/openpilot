@@ -1,5 +1,6 @@
 use super::{
     flags as f,
+    jerk::CARROT_SPEED,
     parser_inputs::{Channel, Inputs},
     state::State,
     state_fields::{self, float32, int16},
@@ -39,9 +40,13 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     // regen, so our accel is not applied; controlsd runs LoC off meanwhile.
     // Moving only: at a standstill LoC is in stopping and must keep the
     // stop-lead filter and StopReq it has there.
+    // Not in the engine mode: it does not push after the gap, and a planner that starts
+    // anew in every cycle only repeats aEgo. It could not ask for the end of the gap.
     let paddle_gate = flags & f::CAMERA_SCC != 0 && state.paddle_gap();
-    let standstill = ret.reborrow_as_reader().get_standstill();
-    ret.set_paddle_pause(paddle_gate && !standstill);
+    let cs = ret.reborrow_as_reader();
+    let plans = state.virtual_shift.active() && f64::from(cs.get_v_ego()) > CARROT_SPEED;
+    let pause = paddle_gate && !cs.get_standstill() && !plans;
+    ret.set_paddle_pause(pause);
     let accel_rising = events
         .iter()
         .any(|(pressed, kind)| *pressed && *kind == car_state::button_event::Type::AccelCruise);

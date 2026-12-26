@@ -160,7 +160,8 @@ impl Controller {
             soft_hold: state.soft_hold != 0,
             stopping: command.stopping,
             speed: f64::from(cs.get_v_ego()),
-            target_accel: f64::from(actuator.get_a_target()),
+            // As `Command::accel`: panda drops the whole message under -4 m/s2.
+            target_accel: f64::from(actuator.get_a_target()).clamp(-4., 2.5),
             accel: command.accel,
             measured_accel: f64::from(cs.get_a_ego()),
         });

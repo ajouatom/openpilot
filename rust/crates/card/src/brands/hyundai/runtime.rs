@@ -33,7 +33,7 @@ pub struct Hyundai {
     remote: super::remote_press::RemotePress,
     /// carcontroller `remote_bvm`: the view a remote press asked for (1 left,
     /// 2 right) until it is pressed again.
-    remote_bvm: u8,
+    pub(super) remote_bvm: u8,
     /// `ClassicCgwBlinker` (classic CAN only, opt-in test switch).
     pub cgw: super::cgw_kick::CgwKick,
     cgw_logged: (&'static str, u8),
@@ -285,11 +285,10 @@ impl Hyundai {
             .model
             .and_then(|model| model.get_meta().ok())
             .map(|meta| meta.get_indicator_isolation_mask());
-        let frame = self.controller.frame;
         let mut output = self.controller.apply(&mut self.state, input)?;
         bvm_override(
             &mut output.can,
-            frame,
+            self.state.bvm_stock.clock,
             self.state.config.bus.ecan,
             self.remote_bvm,
         );
