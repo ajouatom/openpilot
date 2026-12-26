@@ -1,8 +1,10 @@
 """실제 TRT 생성자와 작은 가짜 allocator로 실패 회수를 검사한다. GPU 시험은 아니다."""
 import ctypes
+import gc
 import importlib.util
 from pathlib import Path
 import sys
+import weakref
 from types import ModuleType, SimpleNamespace as NS
 
 import numpy as np
@@ -166,6 +168,20 @@ def test_failed_retries_do_not_accumulate_and_later_success_closes_once(monkeypa
   assert not allocator.invalid_releases
 
 
+def test_close_frees_tensorrt_memory_while_the_wrapper_is_still_referenced(monkeypatch, plan):
+  module = load_engine(monkeypatch, Allocator())
+  engine = module.TrtEngine(plan)
+  native = [weakref.ref(engine.context), weakref.ref(engine.engine)]
+  engine._state_host_sources['input'] = engine.outputs['output']
+  engine.close()
+  gc.collect()
+  assert [ref() for ref in native] == [None, None]
+  assert engine.runtime is None
+  assert not engine.inputs and not engine.outputs and not engine._state_host_sources
+  with pytest.raises(KeyError):
+    engine.host_input('input')
+
+
 def test_failed_second_engine_preserves_first_engine(monkeypatch, plan):
   allocator = Allocator()
   module = load_engine(monkeypatch, allocator)
@@ -208,3 +224,13 @@ def test_successful_constructor_keeps_live_buffers_until_close(monkeypatch, plan
   engine.close()
   assert allocator.counts() == (0, 0, 0)
   assert not allocator.invalid_releases
+
+
+def test_close_releases_host_buffers_even_if_device_free_fails(monkeypatch, plan):
+  allocator = Allocator(cleanup_error=True)
+  engine = load_engine(monkeypatch, allocator).TrtEngine(plan)
+  engine.close()
+  engine.close()
+  assert allocator.counts() == (2, 0, 0)
+  assert not allocator.invalid_releases
+  assert engine.context is engine.engine is engine.runtime is None
