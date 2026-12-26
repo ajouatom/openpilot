@@ -21,11 +21,6 @@ const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
 /// model alone also stops in car parks, estates and alleys.
 const PLAN_ALONE_SPEED: f64 = 35. / 3.6;
 
-/// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again, and
-/// the braking, m/s2, up to which it is: beyond that the car would stop past the line.
-const RESTOP_FRAMES: u32 = 10;
-const RESTOP_DECEL: f64 = 3.;
-
 /// Where the driving model has planned to stop over the last half second.
 #[derive(Debug, Default)]
 pub(super) struct PlannedStop {
@@ -78,16 +73,17 @@ impl PlanEnd {
     ///
     /// Logistic regression on what the car then did at 2,600 places in 98 h of the owner's
     /// drives (8 to 12-24, by hand and with the cruise). Neither ten more inputs nor 200
-    /// trees in place of the sum tell the two apart better.
+    /// trees in place of the sum tell the two apart better. A turn signal is left out: it
+    /// may be on by itself or for a later turn. A turn that has begun shows in the path to
+    /// the side and in the wheel, which keep a stop from beginning.
     fn stands(&self, car: &crate::car_state::CarState, red: bool) -> f64 {
         let flag = |on: bool| f64::from(u8::from(on));
-        let right = car.right_blinker && !car.left_blinker;
         0.93 - 0.7 * clip(self.speed / maximum(self.first, 1.), 0., 1.2)
             + 0.53 * clip(3. - self.speed, 0., 3.)
             - 1.83 * clip(self.acceleration, -2., 0.5)
             - 1.26 * clip(self.distance / 100., 0., 1.5)
             - 0.66 * flag(car.navi_without_limit)
-            + flag(red) * (2.61 * clip(self.first / 20., 0., 1.) - 1.4 * flag(right))
+            + flag(red) * 2.61 * clip(self.first / 20., 0., 1.)
     }
 }
 
@@ -178,12 +174,12 @@ impl CarrotPlanner {
     }
 
     /// The plan ends in a stop: by odds of 3 to 1, and of 7 to 1 with a red at low speed,
-    /// where the driver often turns right at it. At 12 to 1 the car passed one of 18 real
+    /// where the car often only slows down. At 12 to 1 the car passed one of 18 real
     /// reds that it came up to slowly. The driver's paddle, a yellow, and a red from
     /// 40 km/h on, where 20 m matter, need no odds. Only for the entry into a stop.
     ///
-    /// In 98 h the light stop slowed the car for nothing at 34 places instead of 89, and
-    /// made 348 of 520 real stops, as before (replay).
+    /// In 98 h the light stop slowed the car for nothing at 37 places instead of 89, and
+    /// made 349 of 520 real stops, before 348 (replay).
     fn sure(&self, car: &crate::car_state::CarState, plan: &PlanEnd, red: bool) -> bool {
         let yellow = CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
             && self.planned_stop.begun();
@@ -217,16 +213,21 @@ impl CarrotPlanner {
                 || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
     }
 
+    /// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again, and
+    /// the braking, m/s2, up to which it is: beyond that the car would stop past the line.
+    const RESTOP_FRAMES: u32 = 10;
+    const RESTOP_DECEL: f64 = 3.;
+
     /// The driver's pedal or a green from the navigation still keeps a red from
     /// beginning a stop.
     pub(super) fn red_ignored(&self) -> bool {
-        self.traffic_starting_count > 0 && self.red_after_gas != Some(RESTOP_FRAMES)
+        self.traffic_starting_count > 0 && self.red_after_gas != Some(Self::RESTOP_FRAMES)
     }
 
     /// After the pedal the car still has to stop, and can: the camera and the model see
     /// the red, or the model plans to stand with no car ahead. The latter is a left turn
-    /// lane, where the camera names the green beside it. With the right signal on the
-    /// driver turns there, and one pedal is enough to say so.
+    /// lane, where the camera names the green beside it. A turn signal says nothing: it may
+    /// be on by itself. To pass, for a right turn as well, the driver presses twice.
     fn stop_goes_on(&self, input: &Input<'_>) -> bool {
         let end = &input.model.position;
         let (Some(x), Some(y)) = (end.x.last(), end.y.last()) else {
@@ -237,9 +238,9 @@ impl CarrotPlanner {
             && !input.traffic_lead()
             && y.abs() < 5.
             && self.velocity_filter.mean().is_ok_and(|v| v < 3.);
-        !(input.car.gas_pressed || input.car.right_blinker)
+        !input.car.gas_pressed
             && (red || stands)
-            && input.car.v_ego.powi(2) <= 2. * RESTOP_DECEL * maximum(*x, 1.)
+            && input.car.v_ego.powi(2) <= 2. * Self::RESTOP_DECEL * maximum(*x, 1.)
     }
 
     pub(super) fn transition(
@@ -267,7 +268,7 @@ impl CarrotPlanner {
         match self.red_after_gas {
             // The second press means it, however soon it comes.
             Some(_) if pressed => self.red_after_gas = None,
-            Some(frames) if frames < RESTOP_FRAMES => {
+            Some(frames) if frames < Self::RESTOP_FRAMES => {
                 self.red_after_gas = Some(if self.stop_goes_on(input) {
                     frames + u32::from(self.model_updated)
                 } else {
@@ -433,7 +434,7 @@ mod tests {
         let frames = [
             // distance, end speed, first speed, end acceleration | red, left, right, no limit
             ([77.62, 2.133, 12.756, -0.959], [true, false, false, false], 3.713),
-            ([54.12, 1.702, 9.422, -0.642], [true, false, true, false], 1.813),
+            ([54.12, 1.702, 9.422, -0.642], [true, false, true, false], 3.213),
             ([99.03, 3.576, 15.693, -1.187], [false, false, false, false], 1.696),
             ([60.16, 6.678, 10.387, 0.201], [false, false, false, false], -0.647),
             ([39.12, 3.606, 8.437, 0.546], [false, true, false, true], -1.437),

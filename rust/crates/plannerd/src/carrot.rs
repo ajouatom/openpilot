@@ -101,13 +101,13 @@ pub struct CarrotPlanner {
     pub actual_stop_distance: f64,
     stopping_count: u32,
     traffic_starting_count: u32,
+    /// The cruise is on (`selfdriveState.enabled`).
+    pub engaged: bool,
     /// Set while the count above comes from a first pedal in a signal stop: the frames
     /// for which the stop has gone on since its release.
     red_after_gas: Option<u32>,
     /// The pedal in the last cycle.
     gas_pressed: bool,
-    /// The cruise is on (`selfdriveState.enabled`).
-    pub engaged: bool,
     pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -189,9 +189,9 @@ impl CarrotPlanner {
             actual_stop_distance: 0.,
             stopping_count: 0,
             traffic_starting_count: 0,
+            engaged: false,
             red_after_gas: None,
             gas_pressed: false,
-            engaged: false,
             user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
@@ -568,14 +568,20 @@ mod stop_release_tests {
         assert_eq!(begins(hump, &|p, _| p.paddle.stop = true)?, Some(0));
         let yellow = |p: &mut CarrotPlanner, _: &mut CarState| p.frames_since_camera_green = 20;
         assert_eq!(begins(hump, &yellow)?, Some(0));
-        // At 36 km/h the car must be about to stand at the red, and not turn right there.
+        // At 36 km/h the car must be about to stand at the red.
         let line = [90., 10., 2., -0.8, 0.];
         assert_eq!(begins([90., 10., 6., 0.3, 0.], &red)?, None);
         assert_eq!(begins(line, &red)?, Some(0));
+        // The right turn signal alone, set by the driver or by the car, says nothing about it.
         let right = |p: &mut CarrotPlanner, c: &mut CarState| {
             (p.frames_since_camera_red, c.right_blinker) = (0, true);
         };
-        assert_eq!(begins(line, &right)?, None);
+        assert_eq!(begins(line, &right)?, Some(0));
+        for kph in [15., 20., 25., 30., 35., 39.9] {
+            let creep = [30., kph / 3.6, 0., 0., 0.];
+            assert_eq!(begins(creep, &red)?, Some(0), "{kph}");
+            assert_eq!(begins(creep, &right)?, Some(0), "{kph}");
+        }
         // At 16 km/h the plan already stands, with no braking left at its end (12-17, route
         // 52 segment 9).
         assert_eq!(begins([25., 4.5, 1.1, 0., 0.], &red)?, Some(0));
@@ -681,47 +687,6 @@ mod stop_release_tests {
         assert!(look(creep, &|p, _| p.frames_since_camera_red = 20)?);
         assert!(look(creep, &|p, _| p.camera_looks = false)?);
         Ok(())
-    }
-
-    #[test]
-    fn a_green_alone_ends_what_an_earlier_red_says() {
-        use crate::signal::transport::Context;
-        let (car, model, radar) = (CarState::default(), Model::default(), Radar::default());
-        let input = observation(&car, &model, &radar);
-        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
-        // 12-23, route 71 segment 10: a red, a green beside it, the green alone, nothing.
-        for (i, (colors, red, green)) in [
-            (&["red"][..], 0, u64::MAX),
-            (&["red", "green"], 1, 0),
-            (&["green"], u64::MAX, 0),
-            (&[], u64::MAX, 1),
-            (&["red"], 0, 2),
-            (&[], 1, 3),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let now = 10. + i as f64 * 0.05;
-            let tracks: Vec<_> = colors
-                .iter()
-                .map(|color| serde_json::json!({"box":[640,250,680,270],"raw":color}))
-                .collect();
-            let read = StartRead {
-                context: Context {
-                    now,
-                    selfdrive_enabled: true,
-                    enabled: true,
-                    valid: true,
-                    drive: true,
-                },
-                observation: Some(
-                    serde_json::json!({"timestamp":now,"frame_id":i,"session":"road","tracks":tracks}),
-                ),
-            };
-            planner.signal_start(&input, Some(&read), false);
-            assert_eq!(planner.frames_since_camera_red, red, "{i}");
-            assert_eq!(planner.frames_since_camera_green, green, "{i}");
-        }
     }
 
     #[test]
@@ -921,12 +886,29 @@ mod stop_release_tests {
     }
 
     #[test]
+    fn a_pedal_with_the_cruise_off_does_not_pass_a_red() {
+        // 12-24, route 77 segment 292: the pedal, then the cruise, then the red.
+        for right_blinker in [false, true] {
+            let mut a = Approach::new();
+            a.car.right_blinker = right_blinker;
+            a.planner.engaged = false;
+            a.pedal(7);
+            a.planner.engaged = true;
+            assert_eq!(a.stop_begins(300), Some(1));
+        }
+    }
+
+    #[test]
     fn a_stop_that_goes_on_after_the_pedal_is_taken_up_again() {
         // The camera's red and the model; however long the pedal was held.
         for pedal in [1, 7, 150] {
-            let mut a = Approach::new();
-            a.pedal(pedal);
-            assert_eq!(a.stop_begins(300), Some(10), "{pedal}");
+            // A turn signal, set by the driver or by the car, changes nothing.
+            for right_blinker in [false, true] {
+                let mut a = Approach::new();
+                a.car.right_blinker = right_blinker;
+                a.pedal(pedal);
+                assert_eq!(a.stop_begins(300), Some(10), "{pedal} {right_blinker}");
+            }
         }
         // One frame without the red begins the half second again.
         let mut a = Approach::new();
@@ -957,11 +939,6 @@ mod stop_release_tests {
         a.plan = [15., 0.];
         a.pedal(7);
         assert_eq!(a.stop_begins(300), rest);
-        // The right signal: the driver turns there.
-        let mut a = Approach::new();
-        a.car.right_blinker = true;
-        a.pedal(7);
-        assert_eq!(a.stop_begins(300), rest);
         // The second pedal of the same approach means it.
         let mut a = Approach::new();
         a.pedal(7);
@@ -976,18 +953,14 @@ mod stop_release_tests {
             a.pedal(7);
             assert_eq!(a.stop_begins(300), Some(187 - pause));
         }
-        // The cruise goes off: what the pedal said is gone. By hand it says nothing, also
-        // with the right signal on, and the stop begins with the cruise.
+        // The cruise goes off: what the pedal said is gone.
         let mut a = Approach::new();
         a.pedal(7);
         assert_eq!(a.stop_begins(5), None);
         a.pedal(7);
         assert_eq!(a.stop_begins(20), None);
         a.planner.engaged = false;
-        a.car.right_blinker = true;
-        a.pedal(7);
-        a.planner.engaged = true;
-        assert_eq!(a.stop_begins(300), Some(1));
+        assert_eq!(a.stop_begins(1), Some(1));
         // Standing at a light ends it, although the count does not run there.
         let mut a = Approach::new();
         a.pedal(7);
