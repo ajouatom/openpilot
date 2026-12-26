@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import time
-from openpilot.selfdrive.controls.lib.lead_margin import LeadMargin, margin_enabled_on_boot
+from openpilot.selfdrive.controls.lib.lead_margin import LeadMargin
 import numpy as np
 
 from openpilot.cereal import log
@@ -76,7 +76,6 @@ class LongitudinalPlanner:
     self._signal_prepare_time = None
     self._signal_prepare_previous = None
     self.lead_margin = LeadMargin()
-    self.use_margin = margin_enabled_on_boot()
     self.lead_preview = 0.0
     self.lead_preview_action_time = 0.0
     self.lead_preview_accel = 0.0
@@ -423,7 +422,7 @@ class LongitudinalPlanner:
     # Only bias the already-braking lead0 feedforward within the current MPC
     # acceleration limits. Keep the MPC trajectory, stop state and FCW untouched.
     margin_enabled = (
-      self.use_margin and not rolling_relief and preview_enabled and self.CP.openpilotLongitudinalControl and self.mpc.source == 'lead0'
+      not rolling_relief and preview_enabled and self.CP.openpilotLongitudinalControl and self.mpc.source == 'lead0'
       and self.mpc.solution_status == 0 and not self.fcw and not output_should_stop_mpc
       and self.reset_decel_timer == 0 and not force_slow_decel and not carrot.lane_change_active
       and not getattr(self, 'tesla_traffic_blended', False)
