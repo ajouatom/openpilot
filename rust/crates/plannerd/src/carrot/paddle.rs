@@ -349,9 +349,9 @@ mod tests {
         scene.car.gas_pressed = true;
         scene.run(&mut p, &mut s, 80., 1); // gas starts the 10 s red-ignore
         scene.car.gas_pressed = false;
-        scene.run(&mut p, &mut s, 80., 20);
+        scene.run(&mut p, &mut s, 80., 5);
         assert_eq!(p.x_state, XState::E2eCruise); // red still ignored without the paddle
-        scene.run(&mut p, &mut s, 0., 20);
+        scene.run(&mut p, &mut s, 0., 1);
         assert_eq!(p.x_state, XState::E2eStop);
     }
 
