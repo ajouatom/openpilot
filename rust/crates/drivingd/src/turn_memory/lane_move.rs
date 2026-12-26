@@ -87,7 +87,8 @@ impl LaneMove {
     /// The side (0 left, 1 right) of the move in progress. `car` and `view` are None where
     /// they are stale or something else is asked of the model.
     pub fn update(&mut self, now: f64, car: Option<&Car>, view: Option<&View>) -> Option<usize> {
-        let dt = self.last.map_or(f64::NAN, |last| now - last);
+        let last = self.last;
+        let dt = last.map_or(f64::NAN, |last| now - last);
         let (Some(car), Some(view), true) = (car, view, dt > 0. && dt <= MAX_GAP) else {
             *self = Self {
                 last: Some(now),
@@ -96,9 +97,9 @@ impl LaneMove {
             return None;
         };
         self.last = Some(now);
-        let swapped = self.track.back().is_some_and(|(_, line)| {
-            (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP)
-        });
+        let before = self.track.back().map(|(_, line)| *line);
+        let swapped = before
+            .is_some_and(|line| (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP));
         let out = car.speed <= MIN_SPEED || car.wheel.abs() >= TURN_DEG;
         if out {
             self.hold = None;
@@ -119,9 +120,17 @@ impl LaneMove {
             let push = if side == 0 { car.torque } else { -car.torque };
             let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
-                hold.nearest = hold.nearest.min(near);
-                if swapped || near - hold.nearest > OVER {
+                // In the next lane both lines move over at once, or this one is farther off and
+                // stays there: a line that jumps for one frame is taken back in the next.
+                let was = before.unwrap_or(view.line);
+                let both = near - was[side] > SWAP && was[1 - side] - view.line[1 - side] > SWAP;
+                if was[side] - near < SWAP {
+                    hold.nearest = hold.nearest.min(near);
+                }
+                if both || near - hold.nearest > OVER {
                     hold.over.get_or_insert(now);
+                } else if hold.over == last && near - hold.nearest < SWAP {
+                    hold.over = None;
                 }
                 let rate = match self.track.front() {
                     Some((t, line)) if self.track.len() > 4 => {
@@ -300,6 +309,21 @@ mod tests {
             s.view.over[1] = 0.24;
             let out = drive.run(&mut s, 80);
             assert!(out[4].is_some() && out[6..].iter().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn a_line_that_jumps_for_a_frame_is_not_the_next_lane() {
+        for (line, jump) in [(0, -1.5), (0, 1.5), (1, -1.5), (1, 1.5)] {
+            for mirror in [false, true] {
+                let (mut drive, mut s) = started(mirror);
+                (s.car.torque, s.car.wheel, s.rate, s.view.over[1]) = (0., 0., 0., 0.24);
+                s.view.line[line] += jump;
+                assert!(drive.step(&mut s).is_some());
+                s.view.line[line] -= jump;
+                let out = drive.run(&mut s, 7);
+                assert!(out[6].is_none(), "line {line} by {jump}");
+            }
         }
     }
 
