@@ -98,38 +98,5 @@ export function offlineHost(work, address, build, check = checkAccess) {
     assert.equal(owner.exitCode, 0);
   }
 
-  /** The page on 6999, straight from a folder as scripts/carrot_recovery.sh runs it, while a build holds the files. */
-  async function recover(dir, expected = build) {
-    const base = 'http://' + address + ':6999';
-    mkdirSync(join(work, 'tmp'), { recursive: true });
-    const builder = spawn('flock', ['-n', join(work, 'tmp/carrot_repo_update.lock'), 'sleep', '60'], { stdio: 'ignore' });
-    const owner = spawn(join(dir, 'carrot-web'), ['recovery', address], { cwd: work, stdio: 'inherit' });
-    const exited = once(owner, 'exit');
-    const get = path => fetch(base + path, { signal: AbortSignal.timeout(1000) });
-    try {
-      const deadline = performance.now() + 15000;
-      for (;;) {
-        assert.equal(owner.exitCode ?? owner.signalCode, null, 'the recovery page ended');
-        assert.ok(performance.now() < deadline, 'no recovery page from ' + dir);
-        const health = await get('/api/v1/health').catch(() => null);
-        if (health?.ok && (await health.json()).server_build_id === expected) break;
-        await delay(40);
-      }
-      assert.match(await (await get('/')).text(), /Carrot Recovery/);
-      assert.equal((await get('/settings')).status, 404);
-      const { supported_features: features } = await (await get('/api/v1/capabilities')).json();
-      for (const feature of ['preview_power', 'apply_power', 'recovery_push', 'capture_tmux', 'system_status']) {
-        assert.ok(features.includes(feature), feature);
-      }
-      assert.ok(!features.includes('update_setting'));
-    } finally {
-      builder.kill('SIGTERM');
-      owner.kill('SIGTERM');
-      const timer = setTimeout(() => owner.kill('SIGKILL'), 6000);
-      await exited.finally(() => clearTimeout(timer));
-    }
-    assert.equal(owner.exitCode, 0);
-  }
-
-  return { recover, root, repo, bootstrap, release, normal, next, stable, attempted, current, binary, install, boot };
+  return { root, repo, bootstrap, release, normal, next, stable, attempted, current, binary, install, boot };
 }

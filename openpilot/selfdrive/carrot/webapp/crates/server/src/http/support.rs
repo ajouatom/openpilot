@@ -24,7 +24,7 @@ pub(super) use transport::Support;
 pub(super) const SUPPORT_STREAM: &str = "/api/v1/support/stream";
 
 #[cfg_attr(feature="openapi", utoipa::path(get, path=SUPPORT_STREAM, responses(
-    (status=101, description="Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent and the terminal output as binary frames."),
+    (status=101, description="Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent."),
     (status="default", description="Upgrade refused", body=ApiError,content_type="application/problem+json")
 )))]
 pub(super) async fn support_stream(

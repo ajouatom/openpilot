@@ -133,7 +133,7 @@ struct Stripe<'a> {
 impl Stripe<'_> {
     /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠.
     fn band(&self, sides: [f32; 2]) -> Rows {
-        stripe(self.projection, self.line, sides)
+        stripe(self.projection, self.line, sides, 0.0)
     }
 
     /// 멀어질수록 옅어지는 띠. 진하기는 `span` 높이를 따라 바뀐다.
@@ -164,7 +164,7 @@ impl Stripe<'_> {
         let under = (lane.half * t.under_scale, t.under.alpha(self.ambient.under(t.under_alpha)));
         for dash in dashes(self.line, offset, dash, gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
-                let rows = apart(&stripe(self.projection, &dash, [-half, half]));
+                let rows = apart(&stripe(self.projection, &dash, [-half, half], 0.0));
                 p.even_ribbon(Ribbon::new(&rows), |_| color);
             }
         }

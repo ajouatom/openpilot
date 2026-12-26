@@ -5,7 +5,6 @@ mod install;
 mod live;
 mod preview;
 mod readiness;
-pub(super) mod recovery;
 mod service;
 mod state;
 mod verify;

@@ -5,8 +5,6 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const deviceModules = /^(?:packages\/(?:device-entry|protocol)\/|apps\/(?:web|intro)\/src\/device\/)/;
 const handoffModules = /^apps\/web\/src\/handoff\//;
 const guestModules = /^apps\/web\/src\/device\/guest(?:\.html$|\/)/;
-// A guest watches the same terminal. It never gets the owner's connections.
-const guestTerminal = /^apps\/web\/src\/(?:device\/terminal\/(?:(?:view|typing|keystrokes|touch-scroll|renderer-style|draft)\.ts|typing-pill\.(?:tsx|css)|terminal\.css)|widgets\/terminal\/(?:presentation\.tsx|terminal\.css)|shared\/ui\/scroll-strip\/(?:index\.ts|ScrollStrip\.tsx|scroll-strip\.css))$/;
 const shared = /^(?:packages\/(?:brand|ui|tokens)\/|catalog\/maker\.ts$)/;
 // Only presentation, unit formatting, translations and history may be shared with the demo app.
 // The layout model and controlled view entry points are shared, not their demo adapters.
@@ -22,7 +20,7 @@ export function checkModule(mode, path) {
   if (mode === 'handoff') {
     if (handoffModules.test(path) || shared.test(path)) return;
   } else if (mode === 'guest') {
-    if (guestModules.test(path) || shared.test(path) || guestTerminal.test(path)) return;
+    if (guestModules.test(path) || shared.test(path)) return;
   } else if (mode === 'device' && !guestModules.test(path)) {
     // The setup wizard shares only the visual template, never the mock state or router.
     if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;

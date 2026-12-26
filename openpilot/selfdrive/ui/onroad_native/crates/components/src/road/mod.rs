@@ -26,7 +26,7 @@ use scene::{Lens, Point, Rect, Rgba, RoadProjection, View};
 use crate::layout::Layout;
 use crate::state::DriveState;
 use crate::tokens::{layout, path as path_tokens};
-use crate::{Room, Shown, Taken, Ui, point_at};
+use crate::{Room, Shown, Taken, Ui, beside};
 pub(crate) use band::joined;
 use lead_box::{LeadPlace, LeadText};
 pub use surface::PathSurface;
@@ -63,10 +63,10 @@ pub struct RoadScene<'a> {
 }
 
 impl RoadScene<'_> {
-    /// 경로를 따라 `x` 미터 앞에서 옆으로 `side`, 바닥에서 위로 `height` 미터인 점. 화면 밖이어도 돌려준다.
+    /// 경로를 따라 `x` 미터 앞에서 길과 직각으로 `side`, 바닥에서 위로 `height` 미터인 점. 화면 밖이어도 돌려준다.
     pub(crate) fn on_path(&self, x: f32, side: f32, height: f32) -> Option<Point> {
-        let middle = point_at(&self.road.path, x);
-        self.projection.project(x, middle.y + side, middle.z + path_tokens::C3.lift - height)
+        let at = beside(&self.road.path, x, side);
+        self.projection.project(at.x, at.y, at.z + path_tokens::C3.lift - height)
     }
 
     /// 지금 길 색. 길이 당근색이면 길 위 표시도 당근색이고, 꺼져 있으면 함께 회색이 된다.

@@ -41,7 +41,8 @@ async fn snapshot<T: serde::Serialize>(
             session: "login-shell".into(),
             alive: status.alive,
             pid: status.pid,
-            // Every subscriber can take over on detach. Support guests count too.
+            // Every subscriber is a local tab eligible to take over on detach.
+            // Support guests only read metadata and never subscribe to the PTY.
             primary: status.clients > 0,
             clients: status.clients,
             cols: status.cols,
@@ -110,7 +111,6 @@ mod linux {
     use super::*;
     use crate::{
         http::stream::{Liveness, write},
-        remote::Remote,
         terminal::{Event, Terminal},
     };
     use axum::extract::ws::{Message, WebSocket};
@@ -129,9 +129,9 @@ mod linux {
     }
 
     impl TerminalHost {
-        pub(in crate::http) fn new(terminal: Terminal, remote: Option<Remote>) -> Self {
+        pub(in crate::http) fn new(terminal: Terminal) -> Self {
             Self {
-                support: crate::http::support::Support::new(terminal.clone(), remote),
+                support: crate::http::support::Support::new(terminal.clone()),
                 terminal,
                 clients: Arc::new(Semaphore::new(CLIENTS)),
             }

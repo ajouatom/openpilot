@@ -11,15 +11,11 @@ mod target;
 #[cfg(unix)]
 mod transport;
 #[cfg(unix)]
-pub(crate) mod webhook;
-#[cfg(target_os = "linux")]
-pub(crate) use queue::local_time;
+mod webhook;
 #[cfg(unix)]
 pub use service::UploadConfig;
 #[cfg(unix)]
 pub(crate) use service::Uploads;
-#[cfg(target_os = "linux")]
-pub(crate) use service::metadata as device_details;
 
 #[cfg(not(unix))]
 #[derive(Clone)]

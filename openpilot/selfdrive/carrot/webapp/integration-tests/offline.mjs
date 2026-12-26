@@ -45,15 +45,13 @@ function deliver(work, bundle, catalog, repo) {
 
 export async function exerciseOffline({ work, bundle, address, catalog }) {
   const { arch, build_id: build, files_sha256 } = json(join(bundle, 'manifest.json'));
-  const { recover, root, repo, bootstrap, normal, next, stable, attempted, current, install, boot } =
+  const { root, repo, bootstrap, normal, next, stable, attempted, current, install, boot } =
     offlineHost(work, address, build);
   const older = deliver(work, bundle, catalog, repo);
   mkdirSync(root, { recursive: true });
 
   const head = git(repo, 'rev-parse', 'HEAD');
   const payload = carrot + '/web_prebuilt/' + arch;
-  // The first start after a pull: nothing is installed yet, and the build runs.
-  await recover(join(repo, payload, 'package'));
   const compressed = Object.keys(files_sha256).find(name => name.endsWith('.js.br'));
   assert.ok(compressed, 'expected a precompressed script in the candidate');
   for (const path of [payload + '/package/manifest.json', payload + '/package/static/intro.html', payload + '/package/' + compressed]) {
@@ -152,8 +150,6 @@ export async function exerciseOffline({ work, bundle, address, catalog }) {
   await boot(normal);
   writeFileSync(join(normal, 'static/intro.html'), 'damaged');
   await boot(bootstrap);
-  // Without a usable checkout the kept copy shows the page.
-  await recover(bootstrap);
   assert.deepEqual(stamps(), before);
-  console.log('Offline: recovery page, shallow clone, direct pull, interrupted install, checkout drift, missing and incompatible releases, rollback passed');
+  console.log('Offline: shallow clone, direct pull, interrupted install, checkout drift, missing and incompatible releases, rollback passed');
 }
