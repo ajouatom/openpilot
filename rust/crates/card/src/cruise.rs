@@ -78,9 +78,6 @@ impl CruiseCarrot {
     pub fn set_speedcam_gas_tok_consumed(&mut self, consumed: bool) {
         self.s.speedcam_gas_tok_consumed = consumed;
     }
-    pub fn snapshot(&self) -> impl serde::Serialize + '_ {
-        &self.s
-    }
     pub fn take_param_writes(&mut self) -> Vec<(String, Vec<u8>)> {
         std::mem::take(&mut self.writes)
     }
@@ -95,6 +92,12 @@ impl CruiseCarrot {
     }
     fn float(&self, key: &str) -> Result<f64, Error> {
         Ok(settings_float::read(&self.params, key)?)
+    }
+    /// SpeedFromPCM: the set speed is that of the car's own cruise.
+    fn car_owns_set_speed(&self) -> bool {
+        self.pcm_cruise
+            && (self.s.speed_from_pcm == 1
+                || (self.s.speed_from_pcm == 3 && self.brand == "toyota"))
     }
     fn add_log(&mut self, log: &str) {
         if log.is_empty() {
@@ -199,7 +202,6 @@ impl CruiseCarrot {
         // HDA road class comes from the state being built.
         self.s.paddle_highway =
             paddle::motorway(sm, now, cs.get_can_valid() && cs.get_navi_motorway())?;
-        self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
         self.s._cancel_timer = (self.s._cancel_timer - 1).max(0);
         self.s.v_ego_kph_set = (f64::from(cs.get_v_ego_cluster()) * 3.6 + 0.5).trunc();
@@ -295,16 +297,14 @@ impl CruiseCarrot {
                 }
                 speed = Number::float(self.s.stock_adopt_kph);
             }
-            if !self.pcm_cruise {
-                self.s.v_cruise_kph =
-                    speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
-                self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
-            } else if self.s.speed_from_pcm == 1
-                || (self.s.speed_from_pcm == 3 && self.brand == "toyota")
-            {
+            if self.car_owns_set_speed() {
                 self.s.v_cruise_kph = Number::float(f64::from(cruise.get_speed()) * 3.6);
                 self.s.v_cruise_cluster_kph =
                     Number::float(f64::from(cruise.get_speed_cluster()) * 3.6);
+            } else if !self.pcm_cruise {
+                self.s.v_cruise_kph =
+                    speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
+                self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
             } else {
                 if let Some([value, _]) = pcm_speed {
                     speed = Number::float(value);
@@ -458,7 +458,6 @@ impl CruiseCarrot {
             };
             let lp = lp?;
             self.s.x_state = lp.get_x_state();
-            self.s.traffic_state = lp.get_traffic_state();
             self.s.a_target = f64::from(lp.get_a_target());
         }
         if sm.topic("radarState")?.alive {

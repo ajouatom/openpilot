@@ -1,9 +1,10 @@
-//! Paddle stop requests. Port of joongyu01/carrot-wip-dev cruise.py:
+//! Paddle stops: what asks for one, hands it to a light and ends it. Port of
+//! joongyu01/carrot-wip-dev cruise.py:
 //! `_cancel_paddle_stop`, `_paddle_highway` (signal_road_policy
 //! `signal_detection_suspended` as card calls it) and `_last_engaged_kph`.
 use super::{pedals::CancelTimer, CruiseCarrot, Number};
 use crate::core::Error;
-use openpilot_cereal::log_capnp::event;
+use openpilot_cereal::{car_capnp::car_state::button_event::Type as Button, log_capnp::event};
 use openpilot_messaging::state::State;
 
 /// `signal_road_policy.navi_motorway`: `Some` only when carrotNavi can say
@@ -51,9 +52,59 @@ pub(super) fn motorway(sm: &State, now: f64, hda: bool) -> Result<bool, Error> {
 }
 
 impl CruiseCarrot {
+    /// The driver takes over: no stop is asked for any more, and no set speed
+    /// is kept for after one.
+    pub(super) fn clear_paddle_stop(&mut self) {
+        self.s._paddle_decel_active = false;
+        self.s._paddle_resume_kph = 0.;
+    }
+
+    /// The paddles, by PaddleMode: 1 "Cruise off & Ready", 2 the same and a
+    /// stop (-) or its end (+), 3 Carrot Cruise. The remote's paddleDecel is
+    /// the - paddle of mode 2, its carrotCruise is mode 3.
+    pub(super) fn press_paddle(
+        &mut self,
+        remote: Option<&str>,
+        button: Button,
+        enabled: bool,
+        speed: Number,
+    ) -> Number {
+        let (mode, reason) = match (remote, button) {
+            (Some("carrotCruise"), _) => (3, ""),
+            (Some("paddleDecel"), _) => (2, "Cruise off & Ready (Bluetooth paddle)"),
+            (_, Button::PaddleLeft | Button::PaddleRight) => {
+                (self.s._paddle_mode, "Cruise off & Ready (paddle)")
+            }
+            _ => (0, ""),
+        };
+        match mode {
+            // No paddle. A stop that was asked for needs the cruise.
+            ..=0 => {
+                if self.s._paddle_decel_active && !enabled {
+                    self.control(
+                        1,
+                        CancelTimer::Bypass,
+                        "Cruise on (paddle decel)",
+                        false,
+                        false,
+                    );
+                }
+            }
+            // Stop requests are for city lights, not motorways.
+            2 if self.s.paddle_highway => self.add_log("Paddle stop ignored (highway)"),
+            2 if button == Button::PaddleRight => return self.cancel_paddle_stop(enabled, speed),
+            3 => self.s.carrot_cruise_active = true,
+            _ => {
+                self.control(-2, CancelTimer::Bypass, reason, false, false);
+                self.s._paddle_decel_active |= mode == 2;
+            }
+        }
+        speed
+    }
+
     /// `_cancel_paddle_stop`, PaddleMode 2: the + (right) paddle undoes the
     /// stop the - paddle asked for; with nothing pending nothing happens.
-    pub(super) fn cancel_paddle_stop(&mut self, enabled: bool, mut speed: Number) -> Number {
+    fn cancel_paddle_stop(&mut self, enabled: bool, mut speed: Number) -> Number {
         if !(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.) {
             return speed;
         }
@@ -62,8 +113,7 @@ impl CruiseCarrot {
             // after the stop.
             speed = speed.max(Number::float(self.s._paddle_resume_kph));
         }
-        self.s._paddle_decel_active = false;
-        self.s._paddle_resume_kph = 0.;
+        self.clear_paddle_stop();
         if !enabled {
             self.control(
                 1,
@@ -74,6 +124,41 @@ impl CruiseCarrot {
             );
         }
         self.add_log("Paddle stop canceled");
+        speed
+    }
+
+    /// joongyu01: every paddle stop (any PaddleMode, the Bluetooth paddleDecel,
+    /// SET- while ready) is handed to the traffic-light stop (xState 3 slowing,
+    /// 5 stopped) or to a (nearly) stopped lead and keeps the driver's set
+    /// speed; a moving lead must not cancel the driver's stop request.
+    pub(super) fn hand_off_paddle_stop(&mut self, mut speed: Number, v: f64) -> Number {
+        let light = matches!(self.s.x_state, 3 | 5);
+        if self.s._paddle_decel_active {
+            if light || (self.s.d_rel > 0. && v + self.s.v_rel < 1.) {
+                self.s._paddle_decel_active = false;
+                if v > 0.5 {
+                    // Still rolling: hold the current speed into the stop; the
+                    // set speed returns once stopped.
+                    self.s._paddle_resume_kph = speed.value;
+                    self.s._paddle_resume_cnt = 0;
+                    speed = Number::int(self.s.v_ego_kph_set);
+                }
+            }
+        } else if self.s._paddle_resume_kph > 0. {
+            // Give the set speed back once stopped, or when the light has not
+            // asked for a stop for 1 s (green before we stopped).
+            self.s._paddle_resume_cnt = if light {
+                0
+            } else {
+                self.s._paddle_resume_cnt + 1
+            };
+            if v < 0.1 || self.s._paddle_resume_cnt > 100 {
+                if self.s._paddle_resume_kph > speed.value {
+                    speed = Number::int(self.s._paddle_resume_kph);
+                }
+                self.s._paddle_resume_kph = 0.;
+            }
+        }
         speed
     }
 
@@ -102,6 +187,7 @@ mod tests {
         car_capnp::car_state::{self, button_event::Type as Button},
         log_capnp::event,
     };
+    use openpilot_desire::command::CommandReader;
     use openpilot_messaging::state::State;
 
     type Message = capnp::message::Builder<capnp::message::HeapAllocator>;
@@ -385,6 +471,62 @@ mod tests {
         }
         assert_eq!(cruise_state(&mut c, &message, 29.), 60.);
         assert_eq!(c.s._paddle_resume_kph, 0.);
+    }
+
+    /// From the paddle to standing at the light, as card runs it. The set speed
+    /// was once lost on the way (85569e9c: 33 s at 5 km/h). The remote's
+    /// paddleDecel is the same stop, whatever PaddleMode is.
+    #[test]
+    fn a_paddle_stop_at_a_light_keeps_the_set_speed_all_the_way() {
+        for remote in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            let mut press = Vec::new();
+            if remote {
+                let command = r#"{"id":"1","time":10,"action":"paddleDecel"}"#;
+                std::fs::write(root.path().join("cruise.json"), command).unwrap();
+            } else {
+                params.put("PaddleMode", b"2").unwrap();
+                press.extend([(Button::PaddleLeft, true), (Button::PaddleLeft, false)]);
+            }
+            let mut c = CruiseCarrot {
+                params,
+                commands: CommandReader::new(root.path(), "cruise", 0.),
+                ..helper(0)
+            };
+            c.s.cruise_state_available_last = true;
+            c.s.v_cruise_kph = Number::int(100.);
+            let mut sm = subscriptions(None);
+            for (tick, v_ego, x_state, buttons, expected) in [
+                (1., 20., 2, &press[..], (0., true)), // asked for
+                (2., 20., 3, &[], (72., true)),       // handed to the light
+                (3., 0., 5, &[], (100., false)),      // stands
+            ] {
+                let now = 10. + tick / 100.;
+                let mut control = Message::new_default();
+                let mut event = control.init_root::<event::Builder<'_>>();
+                event.set_valid(true);
+                event.init_car_control().set_enabled(true);
+                let mut plan = Message::new_default();
+                let event = plan.init_root::<event::Builder<'_>>();
+                event.init_longitudinal_plan().set_x_state(x_state);
+                let messages =
+                    [control, plan].map(|m| capnp::serialize::write_message_to_words(&m));
+                sm.update(now, &messages).unwrap();
+                let mut message = car(buttons, v_ego);
+                let mut cs = message.get_root::<car_state::Builder<'_>>().unwrap();
+                cs.set_v_ego_cluster(v_ego);
+                cs.set_can_valid(true);
+                cs.set_gear_shifter(car_state::GearShifter::Drive);
+                cs.reborrow().init_cruise_state().set_available(true);
+                c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                    .unwrap();
+                c.project(cs.reborrow()).unwrap();
+                let cs = cs.into_reader();
+                let shown = (cs.get_v_cruise(), cs.get_paddle_stop_active());
+                assert_eq!(shown, expected, "remote {remote}, {tick}");
+            }
+        }
     }
 
     #[test]
