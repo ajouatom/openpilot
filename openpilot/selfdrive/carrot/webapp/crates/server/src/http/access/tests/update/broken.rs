@@ -442,7 +442,10 @@ async fn unfinished_merges_and_rebases_end_with_an_agreed_update() {
         let send_it = |body| send(&f.app, apply::post(body), StatusCode::OK);
         let body = install(&report);
         assert_eq!(send_it(&body).await["outcome"], "dirty");
-        let result = send_it(&agree(&body)).await;
+        // Only an explicit branch switch may replace divergent work.
+        git(&f.remote, &["branch", "-f", "device", &target]);
+        let switch = change(&report, "switch", &json!("mirror/device"), &json!(target));
+        let result = send_it(&agree(&switch)).await;
         assert_eq!(result["outcome"], "applied", "{result}");
         let kept = result["kept"].as_str().unwrap();
         let saved = git(&f.repo, &["show", &format!("{kept}:a")]);
@@ -467,11 +470,20 @@ async fn own_commits_wait_for_the_user_and_only_the_newest_copies_stay() {
         git(&f.repo, &["commit", "-qm", "own"]);
         let own = f.head();
         f.publish(&format!("1.{round}"), &[]);
+        git(&f.remote, &["branch", "-f", "device", "release/main"]);
         let report = f.check().await;
         assert_eq!(report["state"], "diverged");
         assert_eq!(report["local_commits"], 1);
         f.apply(&install(&report), "diverged").await;
-        let result = f.apply(&agree(&install(&report)), "applied").await;
+        f.apply(&agree(&install(&report)), "diverged").await;
+        assert_eq!(f.head(), own);
+        let switch = change(
+            &report,
+            "switch",
+            &json!("mirror/device"),
+            &report["target"],
+        );
+        let result = f.apply(&agree(&switch), "applied").await;
         assert_eq!(result["kept"], format!("refs/carrot/kept/{round}"));
         let parent = format!("refs/carrot/kept/{round}^1");
         assert_eq!(git(&f.repo, &["rev-parse", &parent]), own);
@@ -489,7 +501,7 @@ async fn own_commits_wait_for_the_user_and_only_the_newest_copies_stay() {
 }
 
 #[tokio::test]
-async fn a_rewritten_branch_is_followed_without_a_question() {
+async fn a_rewritten_branch_cannot_be_installed_even_with_keep() {
     for shallow in [false, true] {
         let f = Fixture::checkout(true, shallow);
         f.publish("2.0", &[("old", "o")]);
@@ -498,19 +510,20 @@ async fn a_rewritten_branch_is_followed_without_a_question() {
         f.publish("2.1", &[("new", "n")]);
         // The old Python web fetched before it failed to merge.
         git(&f.repo, &["fetch", "-q", "mirror"]);
-        let result = f.update().await;
-        assert!(result.get("kept").is_none());
-        assert!(!f.repo.join("old").exists());
-        // The remote takes a version back.
+        let original = f.head();
+        let report = f.check().await;
+        f.apply(&agree(&install(&report)), "diverged").await;
+        assert_eq!(f.head(), original);
+        assert!(f.repo.join("old").exists());
         git(&f.remote, &["reset", "-q", "--hard", "HEAD~1"]);
-        assert!(f.check().await["pending_count"].is_null());
-        f.update().await;
-        assert!(!f.repo.join("new").exists());
+        let report = f.check().await;
+        f.apply(&install(&report), "diverged").await;
+        assert_eq!(f.head(), original);
     }
 }
 
 #[tokio::test]
-async fn a_long_shallow_update_downloads_the_tip_and_can_still_be_undone() {
+async fn a_long_shallow_update_proves_ancestry_and_can_still_be_undone() {
     let f = Fixture::checkout(true, true);
     let mut target = String::new();
     for number in 0..60 {
@@ -521,7 +534,8 @@ async fn a_long_shallow_update_downloads_the_tip_and_can_still_be_undone() {
     assert_eq!(report["pending_count"], 60);
     f.apply(&install(&report), "applied").await;
     let history = git(&f.repo, &["rev-list", "HEAD"]);
-    assert_eq!(history, target);
+    assert_eq!(history.lines().next(), Some(target.as_str()));
+    assert!(history.lines().any(|s| s == old));
     let report = f.local().await;
     assert_eq!(report["previous"]["hash"], old);
     let restore = change(&report, "restore", &Value::Null, &json!(old));
@@ -535,7 +549,7 @@ async fn a_long_shallow_update_downloads_the_tip_and_can_still_be_undone() {
 }
 
 #[tokio::test]
-async fn an_unknown_distance_is_still_an_available_update() {
+async fn an_unknown_distance_never_allows_an_unrelated_install() {
     let f = Fixture::checkout(true, true);
     git(&f.remote, &["checkout", "-q", "--orphan", "fresh"]);
     f.publish("3.0", &[]);
@@ -543,7 +557,8 @@ async fn an_unknown_distance_is_still_an_available_update() {
     let report = f.check().await;
     assert_eq!(report["state"], "available");
     assert!(report["pending_count"].is_null());
-    f.update().await;
+    f.apply(&install(&report), "diverged").await;
+    assert_eq!(f.head(), report["head"]);
 }
 
 #[tokio::test]
@@ -608,4 +623,60 @@ async fn a_stale_remote_branch_gives_way_to_a_new_name_but_a_local_one_never_doe
     let body = change(&report, "switch", &json!("mirror/dev/x"), &json!(target));
     assert_eq!(f.apply(&body, "failed").await["branch"], "device");
     git(&f.repo, &["rev-parse", "refs/heads/dev"]);
+}
+
+#[tokio::test]
+async fn recovery_actions_preserve_the_checkout_and_check_targets() {
+    let f = Fixture::writable();
+    let report = f.local().await;
+    let head = &report["head"];
+    f.apply(
+        &change(&report, "recover", &json!("carrot-official/../topic"), head),
+        "conflict",
+    )
+    .await;
+    git(&f.repo, &["branch", "temporary"]);
+    git(&f.repo, &["switch", "-q", "temporary"]);
+    write(f.repo.join("only-here"), "draft");
+    git(&f.repo, &["add", "only-here"]);
+    git(&f.repo, &["commit", "-qm", "draft"]);
+    let own = f.head();
+    git(&f.repo, &["switch", "-q", "device"]);
+    git(
+        &f.repo,
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "occupied",
+            f.root.join("second").to_str().unwrap(),
+        ],
+    );
+    let cleanup = || change(&report, "cleanup", &Value::Null, head);
+    let offline = f.root.join("offline");
+    fs::rename(&f.remote, &offline).unwrap();
+    let failure = send(&f.app, apply::post(&cleanup()), StatusCode::OK).await;
+    assert!(!matches!(
+        failure["outcome"].as_str(),
+        Some("applied" | "unchanged")
+    ));
+    assert_eq!(git(&f.repo, &["rev-parse", "temporary"]), own);
+    write(f.repo.join("openpilot/common/version.h"), "edited");
+    let repair = change(&report, "repair", &Value::Null, head);
+    f.apply(&agree(&repair), "unchanged").await;
+    assert!(f.clean());
+    fs::rename(offline, &f.remote).unwrap();
+    f.apply(&cleanup(), "unchanged").await;
+    assert_eq!(
+        git(
+            &f.repo,
+            &["rev-parse", &format!("refs/carrot/sync/{own}/temporary")]
+        ),
+        own
+    );
+    assert_eq!(
+        git(&f.repo, &["rev-parse", "occupied"]),
+        head.as_str().unwrap()
+    );
+    assert!(!git(&f.repo, &["branch", "--list"]).contains("temporary"));
 }

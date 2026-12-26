@@ -129,6 +129,20 @@ impl<'a> Git<'a> {
         self.capture(args, Transport::Remote, None).map_err(|_| ())
     }
 
+    pub fn fetch_prune(&self, lock: &File) -> Result<String, Fault> {
+        self.capture(
+            &[
+                "fetch",
+                "--all",
+                "--prune",
+                "--no-recurse-submodules",
+                "--no-auto-maintenance",
+            ],
+            Transport::Remote,
+            Some(lock),
+        )
+    }
+
     pub fn compare(&self, args: &[&str]) -> Result<String, ()> {
         self.capture(args, Transport::Compare, None).map_err(|_| ())
     }

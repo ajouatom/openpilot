@@ -7741,6 +7741,9 @@
         "type": "string",
         "enum": [
           "install",
+          "recover",
+          "cleanup",
+          "repair",
           "switch",
           "restore",
           "resume"

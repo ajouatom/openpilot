@@ -98,6 +98,9 @@ impl Updates {
             if list.revision != request.expected {
                 return Err(ErrorCode::Conflict);
             }
+            if request.name == git::RECOVERY {
+                return git::recovery_branches(&service.root);
+            }
             if !list
                 .remotes
                 .iter()

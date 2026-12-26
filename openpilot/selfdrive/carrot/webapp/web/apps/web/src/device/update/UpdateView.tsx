@@ -156,7 +156,7 @@ export function UpdateView(props: {
         </Show>
         <UpdatePolicy locale={props.locale} features={props.features} blocked={report()?.blocked} />
       </>}>
-        <AdvancedGit source={props.source} systemSource={props.systemSource} running={running} summary={summary}
+        <AdvancedGit maintain={choose} source={props.source} systemSource={props.systemSource} running={running} summary={summary}
           locale={props.locale} features={props.features} repository={repository()} open={openTool}
           idle={!tool()} notify={toast.show} reboot={reboot()} />
       </Show>

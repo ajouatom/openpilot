@@ -30,6 +30,14 @@ Use **Drive** for live video and the HUD, **Logs** for playback, analysis and tr
 
 For AR overlays or external remote terminal support, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
 
+### Advanced Git in Modern Web
+
+Park and open **System → Updates**. Manual and automatic installs stop if the device cannot verify a fast-forward.
+
+- **Sync branch** refreshes the list. **Clean up local branches** removes unused branches after a successful fetch and keeps unique tips under `refs/carrot/sync/`.
+- **Restore tracked files offline** keeps the current commit. **Reset repository** restores the selected branch and commit from `ajouatom/openpilot`. Select again if the target changes.
+- Back up changes before replacing files. Switching, returning to a branch or recovering updates the automatic update target.
+
 The following sections describe the Legacy interface available for recovery.
 
 ## Pages at a glance

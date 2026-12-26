@@ -248,8 +248,10 @@ impl Updates {
             .and_then(|value| decode_receipt(&value, request.action))
             .filter(|(outcome, ..)| job_status(*outcome) == job.status);
         let expected = match request.action {
-            GitAction::Install => request.branch.as_deref(),
-            GitAction::Switch => request
+            GitAction::Install | GitAction::Cleanup | GitAction::Repair => {
+                request.branch.as_deref()
+            }
+            GitAction::Switch | GitAction::Recover => request
                 .name
                 .as_deref()
                 .and_then(|n| n.split_once('/').map(|(_, b)| b)),

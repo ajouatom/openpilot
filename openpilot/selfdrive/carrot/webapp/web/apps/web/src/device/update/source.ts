@@ -48,10 +48,12 @@ export type RemoteGroup = {
 function matchesSelection(selection: Selection, response: GitResult) {
   if (response.head !== selection.target) return false;
   if (selection.action === 'restore') return response.branch === null;
+  if (selection.action === 'repair' || selection.action === 'cleanup') return response.branch === selection.branch;
   if (!response.branch) return false;
   switch (selection.action) {
     case 'install': return response.branch === selection.branch;
     case 'resume': return response.branch === selection.name;
+    case 'recover':
     case 'switch': return response.branch === selection.name?.match(/^[^/]+\/(.+)$/)?.[1];
   }
 }
@@ -83,11 +85,11 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   };
   const historySession = createHistorySession(report, () => features()?.server_build_id, paged);
   const [worktree, setWorktree] = createSignal<GitWorktree | 'error'>();
-  /** The branch has another version to move to. Commits made here are saved first. */
+  /** Only offer a normal install for a forward update. */
   const pending = () => {
     const data = report();
     return !!(data?.branch && data.upstream && data.target && data.target !== data.head)
-      && (state() === 'available' || (state() === 'diverged' && canApply()));
+      && state() === 'available';
   };
   // Only new commits that install without a question are announced.
   const count = () => {
@@ -212,12 +214,13 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   }
 
   /** Read the branches of every remote without fetching commits or changing a ref. */
-  async function scanRemotes(signal: AbortSignal) {
+  async function scanRemotes(signal: AbortSignal, recovery = false) {
     setGroups(undefined);
     const { remotes: list, revision } = await listRemotes(signal);
     const first = report()?.upstream?.split('/')[0];
     let rows: RemoteGroup[] = list.map(({ name, url }) => ({ name, url, status: 'loading' as const, branches: [] }))
       .sort((a, b) => Number(b.name === first) - Number(a.name === first));
+    if (recovery) rows = [{ name: 'carrot-official', url: 'ajouatom/openpilot', status: 'loading', branches: [] }];
     setGroups(rows);
     for (const { name } of rows) {
       let branches: GitBranch[] | undefined;
@@ -251,7 +254,8 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
   function replacesWork({ action, name }: Selection) {
     const data = report();
     const files = worktree();
-    if (!data) return false;
+    if (!data || action === 'cleanup') return false;
+    if (action === 'recover' || action === 'repair') return true;
     if (typeof files === 'object' && files.staged + files.unstaged > 0) return true;
     if (action === 'install' && data.blocked === 'dirty') return true;
     // Another branch leaves these commits on their own branch.
@@ -300,6 +304,7 @@ export function createUpdateSource(features: () => Capabilities | undefined) {
       return pending() && data.checked_at != null && data.target === selection.target && data.upstream === selection.name;
     }
     if (selection.action === 'restore') return true;
+    if (selection.action === 'cleanup' || selection.action === 'repair') return selection.target === data.head;
     const matches = (ref: GitBranch) => ref.name === selection.name && ref.hash === selection.target;
     if (selection.action === 'resume') return !!data.local_branches?.some(matches);
     return data.branches.some(matches) || !!groups()?.some(group => group.branches.some(matches));

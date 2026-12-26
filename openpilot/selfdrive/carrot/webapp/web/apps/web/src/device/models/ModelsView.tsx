@@ -44,7 +44,7 @@ export function ModelsView(props: Props) {
     <Show when={source.status() === 'unsupported'}><p role="status">{t().unsupported}</p></Show>
     <Show when={source.status() === 'error'}>
       <div class="app-prefs-group__actions" data-action="refresh">
-        <p role="alert">{t().error}</p>
+        <p role="alert">{source.result()?.state === 'saved' && source.result()?.kind !== 'retry' ? t().savedRefreshFailed : t().error}</p>
         <Button size="sm" onClick={source.reload}>{t().retry}</Button>
       </div>
     </Show>
