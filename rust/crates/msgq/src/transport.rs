@@ -403,8 +403,8 @@ mod tests {
             assert!(result.success());
             return;
         }
-        let publishers = || ["a", "b"].map(|name| Publisher::with_capacity(name, 4096).unwrap());
-        let [mut a, mut b] = publishers();
+        let publisher = |name| Publisher::with_capacity(name, 4096).unwrap();
+        let [mut a, mut b] = ["a", "b"].map(publisher);
         let mut sub =
             MultiSubscriber::new(&[("a", true), ("b", false)].map(|(endpoint, polled)| {
                 Subscription {
@@ -427,9 +427,14 @@ mod tests {
                 messages.iter().map(|m| &m.bytes[..]).collect::<Vec<_>>(),
                 [b"a", b"b"]
             );
-            // Reopening evicts both readers; the next look registers them again.
-            drop((a, b));
-            [a, b] = publishers();
+            // Reopening evicts the readers and signals the one that waits; the next
+            // look registers both again.
+            drop(b);
+            b = publisher("b");
+            assert!(!take_signal(&signal), "round {round}");
+            drop(a);
+            a = publisher("a");
+            assert!(take_signal(&signal), "round {round}");
             assert!(sub.receive(Duration::ZERO).unwrap().is_empty());
         }
 

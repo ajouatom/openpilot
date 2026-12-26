@@ -212,7 +212,9 @@ impl Queue {
         let role = match kind {
             Kind::Publisher(mode) => {
                 let uid = uid(true)?;
-                mapping.memory()?.initialize_publisher(uid);
+                // Without a signal a waiting reader would register again only at its next look.
+                let evicted = mapping.memory()?.initialize_publisher(uid);
+                evicted.into_iter().for_each(notify_reader);
                 if matches!(mode, PublisherMode::Transient) {
                     drop(lock.take());
                 }

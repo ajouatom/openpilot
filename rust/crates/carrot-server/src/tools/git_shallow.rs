@@ -94,7 +94,7 @@ impl Context {
                 git_config::fetch_branch_commands(repository, &remote, &name, refresh)
             })
             .await?;
-        self.steps(planned, 180).await
+        self.steps(planned, 900).await
     }
 
     /// Every remote's branches as the server lists them ("origin/<name>" lines),

@@ -69,7 +69,9 @@ trim_git() {
     while IFS= read -r name; do
       # A pull on a shallow clone is logged as a move from a branch to itself.
       [[ $name == "$branch" ]] && continue
-      ref=refs/remotes/$(git config "branch.$name.remote" || echo origin)/$name
+      # By the name it follows: a local branch can have another.
+      ref=$(git config "branch.$name.merge" || echo "$name")
+      ref=refs/remotes/$(git config "branch.$name.remote" || echo origin)/${ref#refs/heads/}
       tip=$(git rev-parse -q --verify "$ref^{commit}") || continue
       previous=$name kept=$ref
       break
