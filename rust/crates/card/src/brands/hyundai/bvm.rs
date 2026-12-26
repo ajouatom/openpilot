@@ -28,8 +28,8 @@ pub struct StockView {
     seen_nanos: u64,
     /// `frame` of `view_frame`. It counts at 100 Hz, but for the next multiple of 20 it waits
     /// for the stock frame: two of one id at the same instant are bit errors for both senders
-    /// (58 of our 14,007 in R, 12-10 to 12-24; the car's was lost each time, and three times
-    /// the bus went off). Right behind the stock frame there are 0.2 s to the next one.
+    /// (58 of our 14,007 in R, 12-10 to 12-24; the car's was lost in 28 of them, and three
+    /// times the bus went off). Right behind the stock frame there are 0.2 s to the next one.
     pub clock: u32,
 }
 
@@ -53,6 +53,10 @@ impl StockView {
         }
         if seen {
             self.seen_nanos = self.can_nanos;
+        }
+        // The stock frame can be back right after one of our own 5 Hz: no second one within
+        // 0.1 s, then. Ours is behind the next stock frame again.
+        if seen && (self.clock < 20 || self.clock % 20 >= 9) {
             self.clock = self.clock.next_multiple_of(20);
         } else if self.clock % 20 != 19
             // The car sends none: our own 5 Hz.
@@ -360,9 +364,17 @@ mod tests {
     #[test]
     fn without_the_stock_frame_ours_has_its_own_5hz() {
         assert_eq!(sent(&[], 100).0, [19, 39, 59, 79, 99]);
-        // The car's stops after cycle 27, for longer than a second, and is back in 175.
-        let (cycles, _) = sent(&[7, 27, 175, 195], 200);
-        assert_eq!(cycles, [7, 27, 127, 147, 167, 175, 195]);
+        // The car's stops after cycle 27, for longer than a second, and is back in any cycle.
+        for back in 140..160 {
+            let (cycles, _) = sent(&[7, 27, back, back + 20, back + 40], 200);
+            assert_eq!(cycles[..3], [7, 27, 127]);
+            assert!(cycles.ends_with(&[back + 20, back + 40]), "{cycles:?}");
+            let gaps = cycles.windows(2).skip(2).map(|w| w[1] - w[0]);
+            assert!(
+                gaps.clone().all(|gap| (10..30).contains(&gap)),
+                "{cycles:?}"
+            );
+        }
     }
 
     #[test]

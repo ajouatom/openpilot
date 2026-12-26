@@ -1482,7 +1482,7 @@ fn our_blind_spot_view_goes_out_right_behind_the_cars_own_frame() {
         car.run(50);
         // 190 to 210 ms apart, wherever our own count of 20 is.
         let mut expected = Vec::new();
-        for cycles in [33, 20, 19, 19, 20, 21, 21, 20] {
+        for cycles in [43, 20, 19, 19, 20, 21, 21, 20] {
             car.run(cycles - 1);
             car.stock_view = true;
             car.cycle();
