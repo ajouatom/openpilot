@@ -30,6 +30,25 @@ pub fn free(area: &Rect, card: Option<Rect>) -> bool {
     !card.is_some_and(|card| overlaps(area, &card))
 }
 
+/// The drive (its first frame) on which the road's limit was last told.
+/// carrotMan starts with a made-up 30 and keeps the value of the drive before.
+#[derive(Default)]
+pub struct Told(Option<i64>);
+impl Told {
+    /// The road's limit, once the car or an app has told it on this drive.
+    /// With an app connected, carrotMan publishes 0 for a limit it does not know.
+    pub fn road(&mut self, drive: i64, road: i32, car: f32, app: bool) -> i32 {
+        if road > 0 && (app || car as i32 == road) {
+            self.0 = Some(drive);
+        }
+        if self.0 == Some(drive) {
+            road
+        } else {
+            0
+        }
+    }
+}
+
 /// The limit to show: of the camera ahead, else of the road. A speed bump
 /// (kind 22) is no camera.
 pub fn limit(camera: i32, kind: i32, road: i32, metric: bool) -> Option<i32> {
@@ -243,6 +262,21 @@ mod tests {
         assert_eq!(limit(0, 1, 80, true), Some(80));
         assert_eq!(limit(-1, -1, 0, true), None);
         assert_eq!(limit(100, 1, 0, false), Some(62));
+    }
+
+    #[test]
+    fn a_road_limit_nobody_told_on_this_drive_is_no_sign() {
+        let mut told = Told::default();
+        // carrotMan's own first value, also while the car's first one is on its way.
+        assert_eq!(told.road(1, 30, 0., false), 0);
+        assert_eq!(told.road(1, 30, 60., false), 0);
+        assert_eq!(told.road(1, 60, 60., false), 60);
+        // The car says it only now and then; the next drive starts over.
+        assert_eq!(told.road(1, 60, 0., false), 60);
+        assert_eq!(told.road(900, 60, 0., false), 0);
+        assert_eq!(told.road(900, 0, 0., true), 0);
+        assert_eq!(told.road(900, 80, 0., true), 80);
+        assert_eq!(told.road(900, 80, 0., false), 80);
     }
 
     #[test]
