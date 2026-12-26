@@ -101,6 +101,9 @@ GIT_ACTIONS = {
   "git_checkout",
   "git_checkout_commit",
   "git_reset_repo",
+  "git_preview_official",
+  "git_models",
+  "git_select_model",
   "git_rebuild",
   "git_reboot",
 }
@@ -628,57 +631,31 @@ def _git_command(action: str, payload: dict) -> str | None:
   """Returns a shell command string to inject into the terminal. None if invalid."""
   if action == "git_pull":
     return "python3 -m openpilot.selfdrive.carrot.server.services.git_config"
+  helper = "python3 -B -m openpilot.selfdrive.carrot.recovery.tools"
   if action == "git_sync":
-    current = (_run_exec(["git", "branch", "--show-current"], 15)[1] or "").strip()
-    rc, out = _run_exec(["git", "branch", "--format=%(refname:short)"], 30)
-    parts: list[str] = []
-    if rc == 0:
-      for line in (out or "").splitlines():
-        b = line.strip()
-        if b and b != current:
-          parts.append(f"git branch -D {shlex.quote(b)}")
-    parts.append("git fetch --all --prune")
-    return " && ".join(parts)
+    return helper + " sync"
+  if action == "git_select_model":
+    model = payload.get("model")
+    if model in ("cd210", "scarab", "k-model"):
+      return helper + " model " + model
+    return None
   if action == "git_reset":
     return "git reset --hard HEAD"
   if action == "git_log":
     return "git log --oneline --decorate -30"
-  if action == "git_checkout":
-    branch = str(payload.get("branch") or "").strip()
-    if not branch:
+  if action in ("git_checkout", "git_reset_repo"):
+    branch = str(payload.get("branch") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", branch):
       return None
-    if branch.startswith("origin/"):
-      local = branch.split("/", 1)[1]
-      return (
-        "git fetch --all --prune && "
-        f"git switch -C {shlex.quote(local)} --track {shlex.quote(branch)}"
-      )
-    return f"git fetch --all --prune && git switch {shlex.quote(branch)}"
+    if action == "git_checkout":
+      return helper + " switch " + shlex.quote(branch)
+    tip = str(payload.get("tip") or "")
+    if ".." in branch or not re.fullmatch(r"[a-f0-9]{40}", tip):
+      return None
+    return helper + " recover " + branch + " " + tip
   if action == "git_checkout_commit":
-    commit = str(payload.get("commit") or "").strip()
-    if not commit:
-      return None
-    return f"git checkout {shlex.quote(commit)}"
-  if action == "git_reset_repo":
-    branch = str(payload.get("branch") or "").strip()
-    if not branch:
-      return None
-    b = shlex.quote(branch)
-    return (
-      # robust factory reset (matches the tools server): clear stale locks +
-      # abort any in-progress op (';' so failures are ignored), rebuild remote
-      # refs so a corrupt ref can't block fetch, then FORCE the branch to the
-      # remote ('&&' chain stops only on a real failure).
-      "git remote set-url origin https://github.com/ajouatom/openpilot.git 2>/dev/null; "
-      "git merge --abort 2>/dev/null; git rebase --abort 2>/dev/null; "
-      "git cherry-pick --abort 2>/dev/null; git revert --abort 2>/dev/null; "
-      "git am --abort 2>/dev/null; git bisect reset 2>/dev/null; "
-      "git pack-refs --all 2>/dev/null; rm -rf .git/refs/remotes/origin 2>/dev/null; "
-      "git fetch origin --prune --force && "
-      f"git checkout -f -B {b} origin/{b} && "
-      f"git reset --hard origin/{b} && "
-      "git clean -xfd"
-    )
+    commit = str(payload.get("commit") or "")
+    return "git switch --detach " + commit if re.fullmatch(r"[a-f0-9]{7,40}", commit) else None
   if action == "git_rebuild":
     # "Will rebuild on next boot": leave the request for launch_chffrplus.sh,
     # which resets build state and /data/scons_cache (not /tmp on AGNOS).
@@ -705,6 +682,14 @@ def _git_log_output() -> dict:
 def _git_action(action: str, payload: dict) -> dict:
   if action not in GIT_ACTIONS:
     return {"ok": False, "error": f"unknown action: {action}"}
+  if action in ("git_preview_official", "git_models"):
+    try:
+      proc = subprocess.run(["python3", "-B", "-m", "openpilot.selfdrive.carrot.recovery.tools",
+                             "preview" if action == "git_preview_official" else "models"],
+                            cwd=REPO_ROOT.parent, capture_output=True, check=True, timeout=45)
+      return json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+      return {"ok": False, "error": "Cannot read recovery information. No changes made."}
   if action == "git_branches":
     return _git_branches()
   if action == "git_reboot":
@@ -2047,7 +2032,8 @@ HTML_PAGE = """<!doctype html>
                 <button data-act="git_reset">git reset</button>
                 <button data-act="git_log">git log</button>
                 <button data-act="git_branches">change branch</button>
-                <button data-act="git_reset_repo">reset repo</button>
+                <button data-act="git_reset_repo">restore official</button>
+                <button data-act="git_models">internal model</button>
               </div>
             </div>
             <div class="rc-menu-wrap">
@@ -2274,8 +2260,8 @@ RECOVERY_JS = """\"use strict\";
 
   var CONFIRMS = {
     git_pull:    { title: \"git pull\",  message: \"Pull latest commits from remote.\\nLocal changes will be reset first.\", confirmLabel: \"Pull\" },
-    git_sync:    { title: \"git sync\",  message: \"Delete all local branches except the current one, then fetch from remote.\", confirmLabel: \"Sync\" },
-    git_reset:   { title: \"git reset\", message: \"Reset the current branch to the last commit.\\nAll local changes will be lost.\", confirmLabel: \"Reset\" },
+    git_sync:    { title: \"git sync\",  message: \"Fetch first, then remove unused local branches. Unique commits are kept under refs/carrot/sync.\", confirmLabel: \"Sync\" },
+    git_reset:   { title: \"git reset\", message: \"Restore tracked files offline at the current commit.\\nUncommitted changes can be lost.\", confirmLabel: \"Reset\" },
     git_rebuild: { title: \"rebuild\",   message: \"Clean all build cache. Will rebuild on next boot.\", confirmLabel: \"Clean\" },
   };
 
@@ -2317,12 +2303,28 @@ RECOVERY_JS = """\"use strict\";
       if (branch) await dispatchGit(\"git_checkout\", { branch: branch });
       return;
     }
+    if (action === \"git_models\") {
+      var models = await callAction(\"git_models\");
+      if (!models || !models.ok) { toast(\"Cannot read model choices\", \"error\"); return; }
+      var keys = Object.keys(models.options);
+      var chosen = await openAppDialog({ mode: \"choice\", title: \"Internal model\", confirmLabel: \"Next\",
+        message: \"Current: \" + models.options[models.current], choices: keys.map(function (key) {
+          return { value: key, current: key === models.selected, label: models.options[key] };
+        }) });
+      if (chosen && chosen !== models.selected && await appConfirm(\"Next boot: \" + chosen, { title: \"Internal model\", confirmLabel: \"Save\" }))
+        await dispatchGit(\"git_select_model\", { model: chosen });
+      return;
+    }
     if (action === \"git_reset_repo\") {
-      var target = await pickBranch(\"Reset repo\", \"Fetch the selected branch fresh.\\nAll local changes and untracked files will be lost.\", \"c3-wip\", \"Next\");
-      if (!target) return;
-      if (await appConfirm(\"Branch: \" + target + \"\\nRemote: ajouatom/openpilot.git\\n\\nThis cannot be undone.\", { title: \"Confirm reset\", confirmLabel: \"Reset\" })) {
-        await dispatchGit(\"git_reset_repo\", { branch: target });
-      }
+      var official = await callAction(\"git_preview_official\");
+      if (!official || !official.ok || !official.branches.length) { toast(\"No verified recovery branches\", \"error\"); return; }
+      var target = await openAppDialog({ mode: \"choice\", title: \"Restore official\", confirmLabel: \"Next\",
+        message: \"ajouatom/openpilot\", choices: official.branches.map(function (item) {
+          return { value: item.name, current: item.name === official.current, label: item.name + \" · \" + item.tip.slice(0, 12) };
+        }) });
+      var selected = official.branches.find(function (item) { return item.name === target; });
+      if (selected && await appConfirm(\"ajouatom/openpilot · \" + target + \" · \" + selected.tip + \"\\nReplace tracked files and reset the branch?\", { title: \"Restore official\", confirmLabel: \"Restore\" }))
+        await dispatchGit(\"git_reset_repo\", { branch: target, tip: selected.tip });
       return;
     }
     if (action === \"git_reboot\") {
