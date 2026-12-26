@@ -1,5 +1,6 @@
 use crate::{
     context::Context,
+    mici::onroad::model_renderer,
     paint::{self, color, Text},
     render_diagnostics::{Clock, SystemClock},
     state::messages,
@@ -20,7 +21,7 @@ const AMBER: u32 = color(255, 215, 0, 255);
 const BLUE: u32 = color(64, 156, 255, 255);
 const LIGHT_RED: u32 = color(255, 128, 128, 255);
 
-/// One side's BSD bar colour by source: OEM and vision light red, vision only
+/// One side's BSD colour by source: OEM and vision light red, vision only
 /// blue, OEM only amber.
 fn source_color((oem, vision): (bool, bool)) -> u32 {
     if oem && vision {
@@ -32,7 +33,7 @@ fn source_color((oem, vision): (bool, bool)) -> u32 {
     }
 }
 
-/// "DETECTED" takes the strongest colour of the active bars.
+/// "DETECTED" takes the strongest colour of the active sides.
 fn detected_color(bars: &[u32]) -> u32 {
     [LIGHT_RED, BLUE]
         .into_iter()
@@ -44,6 +45,7 @@ pub struct VisionRenderer {
     state: WidgetState,
     context: Context,
     packet: Option<Packet>,
+    sides: [model_renderer::Side; 2],
     now_nanos: Rc<dyn Fn() -> i128>,
 }
 impl VisionRenderer {
@@ -55,6 +57,7 @@ impl VisionRenderer {
             state: WidgetState::default(),
             context,
             packet: None,
+            sides: Default::default(),
             now_nanos,
         }
     }
@@ -180,34 +183,22 @@ impl Widget for VisionRenderer {
             [(false, false); 2]
         };
         let mut bars = Vec::with_capacity(2);
-        for ((active, is_left), sources) in [(left, true), (right, false)].into_iter().zip(sources)
-        {
+        let time = (self.context.now_monotonic)();
+        for (i, active) in [left, right].into_iter().enumerate() {
             if active {
-                let tint = source_color(sources);
-                bars.push(tint);
-                let x = if is_left {
-                    f64::from(rect.x) + 3.0
-                } else {
-                    f64::from(rect.x) + f64::from(rect.width) - 9.0
-                };
-                draw.rounded_segments(
-                    Rect {
-                        x: float(x),
-                        y: rect.y + 70.,
-                        width: 6.0,
-                        height: 54.,
+                bars.push(source_color(sources[i]));
+            }
+            let seen = model_renderer::sources(active, sources[i]);
+            if let Some((ink, shown)) = self.sides[i].follow(time, seen) {
+                let mut p = model_renderer::Painter {
+                    draw,
+                    origin: Point {
+                        x: rect.x,
+                        y: rect.y,
                     },
-                    0.8,
-                    6,
-                    tint,
-                    false,
-                )?;
-                let x = if is_left {
-                    f64::from(rect.x) + 16.0
-                } else {
-                    f64::from(rect.x) + f64::from(rect.width) - 45.0
+                    alpha: 1.,
                 };
-                Self::text(draw, "BSD", x, f64::from(rect.y) + 71., tint, 13., 32.)?;
+                model_renderer::draw_edge(&mut p, [rect.width, rect.height], i == 0, ink, shown);
             }
         }
         if !ui.slow.share_data {

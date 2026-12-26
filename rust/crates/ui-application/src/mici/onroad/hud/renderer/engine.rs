@@ -53,13 +53,6 @@ pub(super) struct Reading {
     pub rpm: f32,
     /// Trial of the last upshift with the gas down: 1 A, 2 B, 3 C, 0 none.
     pub trial: u8,
-    /// An alert covers the screen. Its text has to stand out from the bar.
-    pub alert: bool,
-}
-
-/// A quarter of the opacity.
-const fn faint(ink: u32) -> u32 {
-    (ink & 0x00ff_ffff) | ((ink >> 26) << 24)
 }
 
 /// Glyphs of one size in `engine_digits.png` (Inter, OFL, leaning by `LEAN`):
@@ -217,20 +210,12 @@ impl Engine {
     ) -> Result<(), Error> {
         let revs = self.revs.update(f64::from(reading.rpm) * 0.001) as f32;
         let flash = now.rem_euclid(0.2) < 0.1;
-        let fade = |ink| if reading.alert { faint(ink) } else { ink };
-        Self::background(draw, rect)?;
-        Self::bar(draw, rect, revs, fade)?;
+        Self::bar(draw, rect, revs)?;
         for index in 0..10_u8 {
             let (ink, lit) = light(revs, index.min(9 - index), flash);
             let from = f32::from(index) * 0.82;
             let [top, bottom] = if lit { [9., 16.] } else { [11., 14.] };
-            block(
-                draw,
-                rect,
-                [from + 0.02, from + 0.79],
-                [top, bottom],
-                fade(ink),
-            )?;
+            block(draw, rect, [from + 0.02, from + 0.79], [top, bottom], ink)?;
         }
         let texture = self.glyphs.id;
         let mut text = |sheet: &Sheet, text: &str, [x, y]: [f32; 2], scale, tint| {
@@ -249,7 +234,7 @@ impl Engine {
         for mark in 0..=8_u8 {
             let (at, y) = (f32::from(mark), RAIL - 19.);
             let ink = if at > REDLINE { RED } else { WHITE };
-            text(&SCALE, &mark.to_string(), [across(at, y), y], 1., fade(ink))?;
+            text(&SCALE, &mark.to_string(), [across(at, y), y], 1., ink)?;
         }
         let shown = format!("{speed:.0}");
         let size = if shown.len() > 2 { 52. / 60. } else { 1. };
@@ -266,30 +251,30 @@ impl Engine {
             1 => ("n", SOFT),
             _ => ("s", ORANGE),
         };
-        text(&RANGE, word, [196., 222.], 1., fade(ink))?;
+        text(&RANGE, word, [196., 222.], 1., ink)?;
         let gear = reading.gear;
         if !reading.lever.is_empty() {
-            text(&LEVER, reading.lever, [388., 172.], 1., fade(WHITE))?;
+            text(&LEVER, reading.lever, [388., 172.], 1., WHITE)?;
         } else if reading.auto {
             let [letter, number] = d_gear(gear);
-            text(&LEVER, "D", [letter, 172.], 1., fade(WHITE))?;
-            text(&GEAR, &gear.to_string(), [number, 172.], 1., fade(WHITE))?;
+            text(&LEVER, "D", [letter, 172.], 1., WHITE)?;
+            text(&GEAR, &gear.to_string(), [number, 172.], 1., WHITE)?;
         } else {
             // Gear 0 and 9 are in no sheet: nothing is drawn beside 1 and 8.
             for (gear, x) in [
                 (gear.saturating_sub(1), 322.),
                 (gear.saturating_add(1), 452.),
             ] {
-                text(&NEXT, &gear.to_string(), [x, 190.], 1., fade(SOFT))?;
+                text(&NEXT, &gear.to_string(), [x, 190.], 1., SOFT)?;
             }
-            text(&GEAR, &gear.to_string(), [388., 172.], 1., fade(WHITE))?;
+            text(&GEAR, &gear.to_string(), [388., 172.], 1., WHITE)?;
         }
         let trial = ["", "A", "B", "C"].get(usize::from(reading.trial));
-        text(&NEXT, trial.unwrap_or(&""), [322., 138.], 0.7, fade(YELLOW))
+        text(&NEXT, trial.unwrap_or(&""), [322., 138.], 0.7, YELLOW)
     }
 
     /// Header and rail in black, and the bar's band over the camera.
-    fn background(draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
+    pub fn background(draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
         for (x, y, width, height, ink) in [
             (0., 0., rect.width, HEADER, color(5, 8, 11, 255)),
             (0., HEADER, SPEED, rect.height - HEADER, color(0, 0, 0, 255)),
@@ -306,13 +291,8 @@ impl Engine {
         Ok(())
     }
 
-    fn bar(
-        draw: &mut dyn Draw,
-        rect: Rect,
-        revs: f32,
-        fade: impl Fn(u32) -> u32,
-    ) -> Result<(), Error> {
-        let mut block = |span, rows, ink| block(draw, rect, span, rows, fade(ink));
+    fn bar(draw: &mut dyn Draw, rect: Rect, revs: f32) -> Result<(), Error> {
+        let mut block = |span, rows, ink| block(draw, rect, span, rows, ink);
         block(
             [0., END],
             [RAIL + 20., RAIL + 52.],
@@ -374,6 +354,7 @@ fn block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mici::onroad::layout::ENGINE_FREE;
 
     #[test]
     fn the_shift_lights_close_in_from_both_ends() {
@@ -404,7 +385,6 @@ mod tests {
         assert_eq!(light(6.6, 4, true).0, RED);
         assert_eq!(light(6.65, 0, true).0, RED);
         assert_ne!(light(6.65, 0, false), light(6.65, 0, true));
-        assert_eq!(faint(color(1, 2, 3, 255)), color(1, 2, 3, 63));
     }
 
     #[test]
@@ -436,8 +416,11 @@ mod tests {
             let (d, n) = (LEVER.width("D"), GEAR.width(&gear.to_string()));
             assert!(letter - d * 0.5 >= 196. + RANGE.width("n") * 0.5);
             assert!(number + n * 0.5 <= 488., "{gear}");
+            assert!(letter - d * 0.5 >= ENGINE_FREE[0], "{gear}");
             assert!((number - letter - (d + n) * 0.5).abs() < 0.01);
         }
+        assert!(322. - NEXT.width("8") * 0.5 >= ENGINE_FREE[0]);
+        const { assert!(222. - RANGE.cell[1] * 0.5 >= ENGINE_FREE[1]) };
         // Every number of the scale is there, and none touches the next one.
         for mark in 0..=8 {
             let glyphs = SCALE.lay(&mark.to_string(), [100., 33.], 1.);

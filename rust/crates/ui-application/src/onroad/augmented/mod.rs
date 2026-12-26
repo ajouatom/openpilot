@@ -143,6 +143,7 @@ impl Road {
             (
                 Model::Compact(Box::new(compact::model_renderer::ModelRenderer::new(
                     context.clone(),
+                    canvas,
                 )?)),
                 Hud::Compact(Box::new(compact::hud::Hud::new(
                     context.clone(),
@@ -152,7 +153,6 @@ impl Road {
                 Alerts::Compact(Box::new(compact::alert::Alerts::new(
                     context.clone(),
                     canvas,
-                    20.0,
                 )?)),
             )
         };
@@ -241,6 +241,45 @@ impl Road {
             VisionStream::Road
         };
         self.camera.switch_stream(target)
+    }
+    /// C4: all that lies under the glow of a warning, then the glow. The
+    /// letters and numbers of the instruments follow on top of it.
+    fn compact_ground(
+        &mut self,
+        rect: Rect,
+        content: Rect,
+        clip: Rect,
+        frame: &Frame<'_>,
+        draw: &mut dyn Draw,
+    ) -> Result<(), Error> {
+        if let Hud::Compact(hud) = &self.hud {
+            hud.background(content, draw)?;
+        }
+        draw.rounded_outline(
+            content,
+            RoundedOutline {
+                roundness: 0.2 * 1.02,
+                segments: 10,
+                thickness: 50.0,
+                color: color(0, 0, 0, 255),
+            },
+        )?;
+        draw.scissor(None)?;
+        compact::hud::Hud::draw_obd_background(rect, draw)?;
+        if let Some(traffic) = &mut self.traffic {
+            Self::render_child(traffic, rect, frame, draw)?;
+            if !traffic.visible() {
+                if let Some(confidence) = &mut self.confidence {
+                    Self::render_child(confidence, rect, frame, draw)?;
+                }
+            }
+        }
+        if self.context.ui.borrow().started {
+            if let Alerts::Compact(alerts) = &self.alerts {
+                alerts.glow(rect, draw)?;
+            }
+        }
+        draw.scissor(Some(clip))
     }
     fn render_child(
         widget: &mut dyn Widget,
@@ -407,10 +446,43 @@ impl Widget for Road {
             },
             !frame.events.is_empty(),
         )?;
+        // C4: the shade is part of the picture and lies under the road drawings.
+        if !big && !self.suppress_camera {
+            measure(5, &mut || {
+                if let Some(texture) = self.fade {
+                    paint::image(
+                        draw,
+                        paint::Image {
+                            texture,
+                            rect: Rect {
+                                x: view.x,
+                                y: view.y,
+                                width: view.width,
+                                height: view.height,
+                            },
+                            origin: Point::default(),
+                            rotation: 0.0,
+                            tint: color(255, 255, 255, 255),
+                        },
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
         if !self.suppress_camera && (big || matches!(mode, 0 | 2)) {
+            if let (Model::Compact(model), Alerts::Compact(alerts), Hud::Compact(hud)) =
+                (&mut self.model, &self.alerts, &self.hud)
+            {
+                model.card = alerts.area(content);
+                model.signs = !hud.engine_screen()?;
+            }
             measure(1, &mut || {
                 Self::render_child(self.model.widget(), view, frame, draw)
             })?;
+        }
+        if let (Model::Compact(model), Hud::Compact(hud)) = (&self.model, &mut self.hud) {
+            let drawn = !self.suppress_camera && matches!(mode, 0 | 2);
+            hud.set_turn(model.turn.filter(|_| drawn));
         }
         if big {
             // Under the HUD, so speeds, signs and alerts stay on top of it.
@@ -433,28 +505,6 @@ impl Widget for Road {
                 Ok(())
             })?;
         } else {
-            if !self.suppress_camera {
-                measure(5, &mut || {
-                    if let Some(texture) = self.fade {
-                        paint::image(
-                            draw,
-                            paint::Image {
-                                texture,
-                                rect: Rect {
-                                    x: view.x,
-                                    y: view.y,
-                                    width: view.width,
-                                    height: view.height,
-                                },
-                                origin: Point::default(),
-                                rotation: 0.0,
-                                tint: color(255, 255, 255, 255),
-                            },
-                        )?;
-                    }
-                    Ok(())
-                })?;
-            }
             // Reset the clip before painting fixed instruments and full-width alerts.
             draw.scissor(None)?;
             draw.scissor(Some(clip(content)))?;
@@ -464,18 +514,28 @@ impl Widget for Road {
             };
             compact_alert = Some(alert.is_some());
             if let Hud::Compact(hud) = &mut self.hud {
+                let lane_notice = alert.as_ref().is_some_and(compact::alert::lane_notice);
+                if let Alerts::Compact(alerts) = &mut self.alerts {
+                    alerts.set_beside_junction(lane_notice && hud.junction()?.is_some());
+                }
                 hud.set_can_draw_top_icons(alert.is_none());
-                hud.set_lane_notice(alert.as_ref().is_some_and(compact::alert::lane_notice));
+                hud.set_lane_notice(lane_notice);
                 hud.set_wheel_critical_icon(
                     alert
                         .as_ref()
                         .is_some_and(|alert| !absent && alert.visual_alert == 2),
                 );
             }
+            measure(5, &mut || {
+                self.compact_ground(rect, content, clip(content), frame, draw)
+            })?;
             measure(3, &mut || {
                 Self::render_child(self.hud.widget(), content, frame, draw)?;
                 if let Some(vision) = &mut self.vision {
+                    // Its light stays inside the camera picture.
+                    draw.scissor(Some(clip(view)))?;
                     Self::render_child(vision, view, frame, draw)?;
+                    draw.scissor(Some(clip(content)))?;
                 }
                 Ok(())
             })?;
@@ -484,17 +544,6 @@ impl Widget for Road {
                     Self::render_child(self.alerts.widget(), content, frame, draw)
                 })?;
             }
-            measure(5, &mut || {
-                draw.rounded_outline(
-                    content,
-                    RoundedOutline {
-                        roundness: 0.2 * 1.02,
-                        segments: 10,
-                        thickness: 50.0,
-                        color: color(0, 0, 0, 255),
-                    },
-                )
-            })?;
         }
         draw.scissor(None)?;
         if let Some(alert) = compact_alert {
@@ -508,18 +557,10 @@ impl Widget for Road {
             if big {
                 self.border(draw, rect)?;
             } else {
-                // The OBD side column: outside the scissor, under the traffic
+                // The OBD readings: outside the scissor, below the traffic
                 // light and the confidence ball.
                 if let Hud::Compact(hud) = &mut self.hud {
                     hud.draw_obd_side(rect, draw)?;
-                }
-                if let Some(traffic) = &mut self.traffic {
-                    Self::render_child(traffic, rect, frame, draw)?;
-                    if !traffic.visible() {
-                        if let Some(confidence) = &mut self.confidence {
-                            Self::render_child(confidence, rect, frame, draw)?;
-                        }
-                    }
                 }
                 if !started {
                     draw.rounded(

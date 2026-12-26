@@ -113,14 +113,10 @@ impl Hud {
 /// route. The timebase affects only the brightness of an active icon.
 pub(super) fn cancel_arrows(
     sm: &openpilot_messaging::state::State,
-    top_icons: bool,
     rect: Rect,
     now: f64,
     mut line: impl FnMut(Point, Point, f32, u32) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if !top_icons {
-        return Ok(());
-    }
     let topic = sm.topic("carState").map_err(crate::Error::from)?;
     let car = if topic.seen && topic.alive && topic.valid {
         Some(messages::car_state(sm)?).filter(|state| state.get_can_valid())
@@ -195,14 +191,14 @@ mod tests {
     #[test]
     fn lamps_independent_of_automation_and_pause() -> Result<(), crate::Error> {
         let mut sm = State::new(&["carState"], Default::default())?;
-        let draw = |sm: &State, top_icons, now| {
+        let draw = |sm: &State, now| {
             let mut lines = Vec::new();
             let rect = Rect {
                 x: 10.,
                 y: 20.,
                 ..Rect::default()
             };
-            cancel_arrows(sm, top_icons, rect, now, |a, _, width, ink| {
+            cancel_arrows(sm, rect, now, |a, _, width, ink| {
                 assert!((rect.x..rect.x + 83.).contains(&a.x));
                 assert!((rect.y..rect.y + SPEED_HEADER).contains(&a.y));
                 lines.push((width, ink));
@@ -217,7 +213,7 @@ mod tests {
                 .filter_map(|&(width, ink)| (width == 5.).then_some(ink))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(stems(&draw(&sm, true, 0.)), [DIM, DIM]);
+        assert_eq!(stems(&draw(&sm, 0.)), [DIM, DIM]);
         for (now, (left, right, paused, expected)) in [10., 10.01, 10.02, 10.03].into_iter().zip([
             (false, false, true, [WHITE, WHITE]),
             (true, false, false, [BLINK, WHITE]),
@@ -234,17 +230,16 @@ mod tests {
             car.set_right_blinker(right);
             car.set_auto_blinker_paused(paused);
             sm.update(now, &[capnp::serialize::write_message_to_words(&message)])?;
-            let lines = draw(&sm, true, 0.1);
+            let lines = draw(&sm, 0.1);
             assert_eq!(stems(&lines), expected);
             assert_eq!(
                 lines.iter().filter(|(_, ink)| *ink == PAUSE).count(),
                 if paused { 2 } else { 0 }
             );
-            assert!(draw(&sm, false, 0.1).is_empty());
         }
-        assert_eq!(stems(&draw(&sm, true, 0.5)), [BLINK_DIM, BLINK_DIM]);
+        assert_eq!(stems(&draw(&sm, 0.5)), [BLINK_DIM, BLINK_DIM]);
         sm.update(11., &[])?;
-        let stale = draw(&sm, true, 0.1);
+        let stale = draw(&sm, 0.1);
         assert_eq!(stems(&stale), [DIM, DIM]);
         assert!(stale.iter().any(|(_, ink)| *ink == UNKNOWN));
         Ok(())

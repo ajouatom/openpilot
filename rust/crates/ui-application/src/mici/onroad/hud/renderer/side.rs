@@ -91,7 +91,7 @@ impl Hud {
             .to_str()
             .map_err(crate::Error::from)?;
         let (road, route) = side_fit::road_and_route(road);
-        if !road.is_empty() && !self.lane_notice {
+        if !road.is_empty() && self.top_icons {
             road_name(draw, road, [left + 5., rect.y + 97.])?;
         }
         let Some(row) = side_fit::row(left, right, clock, route.is_some(), usage.len()) else {

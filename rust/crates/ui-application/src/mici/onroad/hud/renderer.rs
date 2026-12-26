@@ -99,6 +99,7 @@ pub struct Hud {
     engaged: bool,
     top_icons: bool,
     lane_notice: bool,
+    turn_area: Option<Rect>,
     critical: bool,
     debug_speed: bool,
     debug_traffic: bool,
@@ -143,6 +144,7 @@ impl Hud {
             engaged: false,
             top_icons: true,
             lane_notice: false,
+            turn_area: None,
             critical: false,
             debug_speed: false,
             debug_traffic: false,
@@ -204,6 +206,13 @@ impl Hud {
             turn: self.turn.snapshot(),
         }
     }
+    pub(crate) fn engine_screen(&self) -> Result<bool, Error> {
+        Ok(self.engine_mode()?.is_some())
+    }
+    /// The next turn is written there; the lamp notice ends before it.
+    pub(crate) fn set_turn(&mut self, turn: Option<Rect>) {
+        self.turn_area = turn;
+    }
     /// The running engine mode (VirtualShiftTest). None without a live carState,
     /// so that its screen never outlives the car.
     fn engine_mode(&self) -> Result<Option<engine::Reading>, Error> {
@@ -232,8 +241,6 @@ impl Hud {
             range: car.get_virtual_shift_range(),
             rpm: car.get_virtual_rpm(),
             trial: car.get_virtual_shift_trial(),
-            // Lane notices have a solid box of their own.
-            alert: !self.top_icons && !self.lane_notice,
         }))
     }
     /// The automatic request, its reason and the actual lamps are separate
@@ -397,14 +404,6 @@ impl Widget for Hud {
             || clock(),
             |draw| {
                 let rect = self.state.rect;
-                draw.rounded(
-                    Rect {
-                        height: crate::mici::onroad::layout::HEADER,
-                        ..rect
-                    },
-                    0.,
-                    crate::paint::color(9, 18, 25, 255),
-                )?;
                 draw.line(
                     openpilot_ui_framework::geometry::Point {
                         x: rect.x + crate::mici::onroad::layout::SPEED,
@@ -465,12 +464,14 @@ impl Widget for Hud {
         // Session state changes independently of the cached HUD and lamp activity.
         wheel::cancel_arrows(
             &self.context.messages.borrow().state,
-            self.top_icons || self.lane_notice,
             self.state.rect,
             frame.monotonic,
             |from, to, thick, ink| draw.line(from, to, thick, ink),
         )?;
-        self.indicator(draw, 397.)?;
+        let right = self
+            .turn_area
+            .map_or(397., |turn| f64::from(turn.x - self.state.rect.x) - 4.);
+        self.indicator(draw, right.min(397.))?;
         Ok(RenderResult::None)
     }
 }
