@@ -22,6 +22,7 @@ SOURCES = {
   'msgq_repo/msgq/visionipc/visionbuf_ion.cc': 'int b;\n',
   'msgq_repo/msgq/visionipc/visionbuf.h': 'int b;\n',
 }
+HOST = {name: f'# {name}\n' for name in ih.HOST_FILES}
 MESSAGES = {
   ih.SERVICES: 'services! {\n    CarState "carState" 100.0 SMALL;\n}\n',
   'openpilot/cereal/log.capnp': """@0xf3b1f17e25a4285b;
@@ -60,7 +61,7 @@ SERVICE_LIST = {"carState": Service(100.), "can": Service(100.)}
 
 @pytest.fixture
 def repo(tmp_path):
-  for name, text in (SOURCES | MESSAGES).items():
+  for name, text in (SOURCES | MESSAGES | HOST).items():
     path = tmp_path / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode())
@@ -187,20 +188,48 @@ def test_the_real_definitions_are_read():
 
 def test_manifest_contents(repo, built):
   manifest = json.loads((built / ih.MANIFEST).read_text())
-  assert manifest == {'schema': 2, 'abi': ih.ABI, 'arch': 'aarch64', 'rust': '1.94.1', 'inputs': ih.input_hash(repo, 'aarch64'),
+  assert manifest == {'schema': 3, 'abi': ih.ABI, 'arch': 'aarch64', 'rust': '1.94.1', 'inputs': ih.input_hash(repo, 'aarch64'),
+                      'shared': ih.shared_hash(repo), 'host': ih.host_hash(repo), 'assets': ['fonts/font.ttf'],
                       'files': {ih.LIBRARY: ih.file_hash(built / ih.LIBRARY)}, 'messages': ih.messages(repo)}
   assert ih.check(built, manifest['inputs'], repo, 'aarch64') == built / ih.LIBRARY
 
 
 @pytest.mark.parametrize('key, value', [
   ('schema', 1), ('abi', 0), ('arch', 'x86_64'), ('rust', '1.0'), ('inputs', 'old'), ('files', {}), ('files', None),
-  ('messages', {}), ('messages', None),
+  ('messages', {}), ('messages', None), ('assets', []), ('assets', None), ('assets', ['images/gone.png']),
 ])
 def test_check_rejects_a_different_manifest(repo, built, key, value):
   path = built / ih.MANIFEST
   path.write_text(json.dumps(json.loads(path.read_text()) | {key: value}))
   with pytest.raises(ih.Mismatch):
     ih.check(built, ih.input_hash(repo, 'aarch64'), repo, 'aarch64')
+  # 앞서 만든 것을 쓸 때 눈감아 주는 것은 소스와 Rust 판뿐이다.
+  if key in ('rust', 'inputs'):
+    assert ih.check_usable(built, repo, 'aarch64') == built / ih.LIBRARY
+  else:
+    with pytest.raises(ih.Mismatch):
+      ih.check_usable(built, repo, 'aarch64')
+
+
+@pytest.mark.parametrize('name, usable', [
+  (f'{ih.WORKSPACE}/crates/app/src/lib.rs', True), (f'{ih.WORKSPACE}/crates/app/src/new.rs', True),
+  (f'{ih.WORKSPACE}/Cargo.lock', True), (f'{ih.WORKSPACE}/assets/images/new.png', True),
+  *((name, False) for name in ih.HOST_FILES),
+  ('msgq_repo/msgq/msgq.cc', False), ('msgq_repo/msgq/visionipc/visionbuf.h', False), ('openpilot/cereal/include/c++.capnp', False),
+])
+def test_code_pushed_before_its_library_keeps_the_older_one(repo, built, name, usable):
+  (repo / name).parent.mkdir(parents=True, exist_ok=True)
+  (repo / name).write_text('changed')
+  if name in HOST:  # 화면 코드가 그대로면 완성 파일은 여전히 맞는다
+    assert ih.check(built, ih.input_hash(repo, 'aarch64'), repo, 'aarch64') == built / ih.LIBRARY
+  else:
+    with pytest.raises(ih.Mismatch):
+      ih.check(built, ih.input_hash(repo, 'aarch64'), repo, 'aarch64')
+  if usable:
+    assert ih.check_usable(built, repo, 'aarch64') == built / ih.LIBRARY
+  else:
+    with pytest.raises(ih.Mismatch, match='(shared|host) is'):
+      ih.check_usable(built, repo, 'aarch64')
 
 
 @pytest.mark.parametrize('damage', [
@@ -216,6 +245,8 @@ def test_check_rejects_damaged_output(repo, built, damage):
   damage(built)
   with pytest.raises(ih.Mismatch):
     ih.check(built, inputs, repo, 'aarch64')
+  with pytest.raises(ih.Mismatch):
+    ih.check_usable(built, repo, 'aarch64')
 
 
 def test_header_and_manifest_agree_on_the_abi():

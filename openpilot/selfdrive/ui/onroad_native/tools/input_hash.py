@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """libcarrot_onroad.so 를 지금 코드와 함께 써도 되는지 확인하는 manifest 를 만들고 검사한다. 기기와 CI 가 함께 쓴다.
 
-소스는 하나라도 다르면 거부한다. 메시지 정의는 화면이 읽는 항목만 적어 두고, 그것이 바뀌거나 없어졌을 때만 거부한다.
+check 는 소스가 하나라도 다르면 거부한다. 기기는 그런 라이브러리가 없으면 check_usable 로 앞서 만든 것을 찾는다. 화면
+코드만 바뀌었으면 그대로 쓸 수 있고, 함께 도는 프로그램과 맞아야 하는 것(ABI, 부르는 파이썬, 메시지, msgq, 그림 파일)이 다르면 거부한다.
+메시지 정의는 화면이 읽는 항목만 적어 두고, 그것이 바뀌거나 없어졌을 때만 거부한다.
 capnp 는 항목이 늘어도 이미 있던 항목의 자리를 옮기지 않으므로, 늘어난 것은 옛 라이브러리도 그대로 읽는다.
 
   input_hash.py print                     지금 코드의 입력 해시
@@ -20,7 +22,7 @@ import runpy
 import sys
 from pathlib import Path
 
-SCHEMA = 2
+SCHEMA = 3
 ABI = 3
 LIBRARY = 'libcarrot_onroad.so'
 MANIFEST = 'manifest.json'
@@ -40,6 +42,9 @@ SHARED_INPUTS = (
   'msgq_repo/msgq/visionipc/*.h',
 )
 IGNORED_DIRS = {'target', '__pycache__'}
+ASSETS = f'{WORKSPACE}/assets'  # 라이브러리가 켜질 때 여기서 읽는다
+# 라이브러리를 직접 부르는 쪽. 앞서 만든 라이브러리는 그때의 이 파일들하고만 맞는다.
+HOST_FILES = ('openpilot/selfdrive/ui/native_host.py', 'openpilot/selfdrive/ui/native_recorder.py')
 
 # crates/ingest/build.rs 가 Rust 로 바꾸는 파일과 같다.
 MESSAGES = ('openpilot/cereal/log.capnp', 'openpilot/cereal/custom.capnp', 'openpilot/cereal/deprecated.capnp',
@@ -74,13 +79,26 @@ def input_files(root: Path = ROOT) -> list[Path]:
     if not path.is_file():
       raise InputError(f'missing input: {path.relative_to(root).as_posix()}')
 
-  groups = {f'{WORKSPACE}/{name}': _walk(workspace / name) for name in WORKSPACE_DIRS}
-  groups |= {pattern: [p for p in root.glob(pattern) if p.is_file()] for pattern in SHARED_INPUTS}
-  for name, found in groups.items():
+  for name in WORKSPACE_DIRS:
+    found = _walk(workspace / name)
     if not found:
-      raise InputError(f'missing input: {name}')
+      raise InputError(f'missing input: {WORKSPACE}/{name}')
+    files += found
+  return files + shared_files(root)
+
+
+def shared_files(root: Path = ROOT) -> list[Path]:
+  files = []
+  for pattern in SHARED_INPUTS:
+    found = [p for p in root.glob(pattern) if p.is_file()]
+    if not found:
+      raise InputError(f'missing input: {pattern}')
     files += found
   return files
+
+
+def assets(root: Path = ROOT) -> list[str]:
+  return sorted(path.relative_to(root / ASSETS).as_posix() for path in _walk(root / ASSETS))
 
 
 def _read(root: Path, name: str) -> str:
@@ -167,6 +185,10 @@ def _check_messages(built: object, now: dict[str, list[str]]) -> None:
       raise Mismatch(f'message definition changed: {place}: {", ".join(sorted(lost)) or "gone"}')
 
 
+def host_hash(root: Path = ROOT) -> str:
+  return hashlib.sha256('\0'.join(_read(root, name) for name in HOST_FILES).encode()).hexdigest()
+
+
 def rust_version(root: Path = ROOT) -> str:
   text = (root / WORKSPACE / 'rust-toolchain.toml').read_text(encoding='utf-8')
   channel = re.search(r'^channel\s*=\s*"([^"]+)"', text, re.MULTILINE)
@@ -175,14 +197,23 @@ def rust_version(root: Path = ROOT) -> str:
   return channel[1]
 
 
-def input_hash(root: Path = ROOT, arch: str | None = None) -> str:
-  files = sorted((path.relative_to(root).as_posix(), path) for path in input_files(root))
-  digest = hashlib.sha256(f'{SCHEMA} {ABI} {arch or platform.machine()} {rust_version(root)}\n'.encode())
-  for name, path in files:
+def _hash(seed: str, files: list[Path], root: Path) -> str:
+  digest = hashlib.sha256(f'{seed}\n'.encode())
+  for name, path in sorted((path.relative_to(root).as_posix(), path) for path in files):
     # 윈도우에서 받은 소스는 줄바꿈만 CRLF 로 바뀌어 있다.
     content = path.read_bytes().replace(b'\r\n', b'\n')
     digest.update(f'{name} {hashlib.sha256(content).hexdigest()}\n'.encode())
   return digest.hexdigest()
+
+
+def input_hash(root: Path = ROOT, arch: str | None = None) -> str:
+  files = input_files(root)
+  return _hash(f'{SCHEMA} {ABI} {arch or platform.machine()} {rust_version(root)}', files, root)
+
+
+def shared_hash(root: Path = ROOT) -> str:
+  """다른 프로세스와 메모리를 나눠 쓰는 코드. 라이브러리 안에 든 것과 기기에서 빌드한 것이 같아야 한다."""
+  return _hash('shared', shared_files(root), root)
 
 
 def file_hash(path: Path) -> str:
@@ -196,7 +227,9 @@ def write_manifest(folder: Path, root: Path = ROOT, arch: str | None = None) -> 
   if not library.is_file():
     raise Mismatch(f'no {LIBRARY} in {folder}')
   manifest = {'schema': SCHEMA, 'abi': ABI, 'arch': arch, 'rust': rust_version(root),
-              'inputs': input_hash(root, arch), 'files': {LIBRARY: file_hash(library)}, 'messages': messages(root)}
+              'inputs': input_hash(root, arch), 'shared': shared_hash(root), 'host': host_hash(root),
+              'assets': assets(root),
+              'files': {LIBRARY: file_hash(library)}, 'messages': messages(root)}
   # 전원이 끊겨도 반쯤 쓴 manifest 가 남지 않게 한다.
   partial = folder / f'{MANIFEST}.new'
   with partial.open('w', encoding='utf-8', newline='\n') as f:
@@ -208,7 +241,16 @@ def write_manifest(folder: Path, root: Path = ROOT, arch: str | None = None) -> 
 
 
 def check(folder: Path, inputs: str, root: Path = ROOT, arch: str | None = None) -> Path:
-  """맞는 라이브러리의 경로를 돌려준다. 아니면 Mismatch."""
+  """지금 코드로 만든 라이브러리의 경로를 돌려준다. 아니면 Mismatch."""
+  return _check(folder, {'rust': rust_version(root), 'inputs': inputs}, root, arch)
+
+
+def check_usable(folder: Path, root: Path = ROOT, arch: str | None = None) -> Path:
+  """앞선 코드로 만들었어도 지금 함께 쓸 수 있는 라이브러리의 경로를 돌려준다. 아니면 Mismatch."""
+  return _check(folder, {'shared': shared_hash(root), 'host': host_hash(root)}, root, arch)
+
+
+def _check(folder: Path, wanted: dict[str, str], root: Path, arch: str | None) -> Path:
   try:
     manifest = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
   except FileNotFoundError:
@@ -218,11 +260,16 @@ def check(folder: Path, inputs: str, root: Path = ROOT, arch: str | None = None)
   if not isinstance(manifest, dict):
     raise Mismatch('unreadable manifest')
 
-  expected = {'schema': SCHEMA, 'abi': ABI, 'arch': arch or platform.machine(), 'rust': rust_version(root), 'inputs': inputs}
+  expected = {'schema': SCHEMA, 'abi': ABI, 'arch': arch or platform.machine()} | wanted
   for key, value in expected.items():
     if manifest.get(key) != value:
       raise Mismatch(f'{key} is {manifest.get(key)!r}, expected {value!r}')
   _check_messages(manifest.get('messages'), messages(root))
+  pictures = manifest.get('assets')
+  if not isinstance(pictures, list) or not pictures:
+    raise Mismatch('no asset list')
+  if lost := set(pictures) - set(assets(root)):
+    raise Mismatch(f'missing assets: {", ".join(sorted(lost))}')
 
   files = manifest.get('files')
   library = folder / LIBRARY

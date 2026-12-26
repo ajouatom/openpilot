@@ -1,9 +1,20 @@
 {
-  "schema": 2,
+  "schema": 3,
   "abi": 3,
   "arch": "aarch64",
   "rust": "1.94.1",
-  "inputs": "b3e4ddf6f42139b99e36344d55e07961e463e3b49f76347ce3508c6e0d4dcf16",
+  "inputs": "72b223c549ded501424080d6be946197668bae3f4b3d07314e5724758a5704d6",
+  "shared": "74ffa9789c8fbc6aef3f606f8e8fc2e21fe285d4982b5af8ddba3aa10cd4f603",
+  "host": "3feb8bcb7eb4f44237473e75c032f70702fa01087d3035f24d870ccce5e567ec",
+  "assets": [
+    "fonts/OFL.txt",
+    "fonts/PretendardVariable.ttf",
+    "images/carrot-wheel-cap.png",
+    "images/carrot-wheel-lane.png",
+    "images/carrot-wheel.png",
+    "images/carrot.png",
+    "images/experimental.png"
+  ],
   "files": {
     "libcarrot_onroad.so": "b756ee88218a32f9d7f3f9cba17d23c5d171eeb14cf730c607c202c7a7983061"
   },
