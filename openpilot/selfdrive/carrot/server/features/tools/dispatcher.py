@@ -34,7 +34,7 @@ from openpilot.system.hardware import HARDWARE
 from ...config import PARAMS_BACKUP_PATH
 from ...services.auto_update import clear_recovered_git_ref_error
 from ...services.git_config import (
-  GitConfigError, fetch_all_commands, fetch_branch_commands, prepare_git_pull, repair_git_config, shallow_remote_refs,
+  GitConfigError, fetch_all_commands, fetch_branch_commands, official_reset_branches, prepare_git_pull, repair_git_config, shallow_remote_refs, sync_commands,
 )
 from ...services.git_state import did_git_pull_update, write_git_pull_time
 from ...services.git_status import clear_git_status_cache
@@ -44,6 +44,7 @@ from .actions import normalize_action, validate_action, validate_shell_argv
 
 
 TMUX_LOG_PATH = "/data/media/tmux.log"
+RESET_REMOTE = "https://github.com/ajouatom/openpilot.git"
 GIT_UPDATE_COMMIT_LIMIT = 20
 GIT_UPDATE_DISPLAY_LIMIT = 3
 
@@ -295,7 +296,7 @@ async def _repair_git_job(job: dict[str, Any], repo_dir: str, **kwargs: Any) -> 
 
 
 def _needs_repo_lock(action: str, body: dict) -> bool:
-  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or (
+  return (action.startswith("git_") and action not in ("git_log", "git_reset_repo_preview")) or action == "rebuild_all" or (
     action == "shell_cmd" and str(body.get("cmd") or "").strip().startswith("git ")
   )
 
@@ -331,6 +332,21 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       if rc_config:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_config))
         return
+      rc_before, before_out = await jobs.capture_exec(["git", "rev-parse", "--verify", "HEAD"], cwd=repo_dir, timeout=10)
+      before_head = before_out.strip()
+      if rc_before != 0:
+        jobs.append(job, before_out + "\n")
+        jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_before))
+        return
+      if before_head != target_head:
+        # An upstream behind the device is already up to date. Stop before reset on divergence or a failed check.
+        rc, detail = await jobs.capture_exec(["git", "merge-base", "--is-ancestor", before_head, target_head], cwd=repo_dir, timeout=30)
+        if rc == 1:
+          rc, detail = await jobs.capture_exec(["git", "merge-base", "--is-ancestor", target_head, before_head], cwd=repo_dir, timeout=30)
+        if rc != 0:
+          jobs.append(job, (detail or "Cannot fast-forward to the selected update. Files left untouched.") + "\n")
+          jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc))
+          return
       jobs.progress(job, message="git reset --hard", current=1, total=2)
       jobs.append(job, "$ git reset --hard\n")
       rc_reset = await jobs.stream_exec(job, ["git", "reset", "--hard"], cwd=repo_dir, timeout=120)
@@ -338,8 +354,6 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_reset))
         return
 
-      rc_before, before_out = await jobs.capture_exec(["git", "rev-parse", "HEAD"], cwd=repo_dir, timeout=10)
-      before_head = before_out.strip() if rc_before == 0 else ""
       jobs.append(job, "\n$ git pull\n")
       jobs.progress(job, message="git pull", current=2, total=2)
       rc = await jobs.stream_exec(job, ["git", "merge", "--ff-only", target_head], cwd=repo_dir, timeout=180)
@@ -356,25 +370,18 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       return
 
     if action == "git_sync":
-      jobs.progress(job, message="delete local branches", current=1, total=2)
-      rc1 = await jobs.stream_exec(
-        job,
-        ["bash", "-lc", "git branch | grep -v '^\\*' | xargs -r git branch -D"],
-        cwd=repo_dir,
-        timeout=120,
-      )
-      if rc1 != 0:
-        jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc1))
-        return
-
-      jobs.progress(job, message="fetch --all --prune", current=2, total=2)
-      rc2 = await _stream_git_steps(job, repo_dir, fetch_all_commands(repo_dir, ["git", "fetch", "--all", "--prune"]), timeout=180)
-      jobs.finish(job, ok=rc2 == 0, result=jobs.result_from_log(job, rc2, summary_key="git_result_sync_done"))
+      jobs.progress(job, message="fetch --all --prune, then clean local branches", current=0, total=1)
+      rc = await _stream_git_steps(job, repo_dir, sync_commands(repo_dir), timeout=180)
+      clear_git_status_cache()
+      jobs.finish(job, ok=rc == 0, result=jobs.result_from_log(job, rc, summary_key="git_result_sync_done" if rc == 0 else None))
       return
 
     if action == "git_reset":
       mode = (body.get("mode") or "hard").strip()
       target = (body.get("target") or "HEAD").strip()
+      local_restore = mode == "local" and target == "HEAD"
+      if local_restore:
+        mode = "hard"
       if mode not in ("hard", "soft", "mixed"):
         jobs.finish(
           job,
@@ -385,7 +392,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         )
         return
 
-      if not await _repair_git_job(job, repo_dir):
+      if not local_restore and not await _repair_git_job(job, repo_dir):
         return
       jobs.progress(job, message=f"git reset --{mode} {target}", current=1, total=1)
       rc = await jobs.stream_exec(job, ["git", "reset", f"--{mode}", target], cwd=repo_dir, timeout=120)
@@ -610,8 +617,13 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       jobs.finish(job, ok=rc == 0, result=result)
       return
 
+    if action == "git_reset_repo_preview":
+      result = await run_locked_thread(official_reset_branches, repo_dir, RESET_REMOTE)
+      jobs.finish(job, ok=result["ok"], result=result)
+      return
+
     if action == "git_reset_repo_fetch":
-      url = "https://github.com/ajouatom/openpilot.git"
+      url = RESET_REMOTE
       # Phase 0: clear stale git locks so the remote/config/fetch steps below
       # aren't blocked by a leftover *.lock from a crashed git process.
       await jobs.capture_exec(["find", ".git", "-type", "f", "-name", "*.lock", "-delete"], cwd=repo_dir, timeout=10)
@@ -679,6 +691,10 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
         ["git", "branch", "-r"], cwd=repo_dir, timeout=15
       )
       listed = await run_locked_thread(shallow_remote_refs, repo_dir)  # shallow: list from the server, foreign refs are not fetched
+      if listed is None and rc_br != 0:
+        jobs.append(job, out_br + "\n")
+        jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_br))
+        return
       if listed is not None:
         if listed[0] != 0:
           jobs.append(job, listed[1] + "\n")
@@ -980,23 +996,24 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       return web.json_response(payload)
 
     if action == "git_sync":
-      rc1, out1 = run(["bash", "-lc", "git branch | grep -v '^\\*' | xargs -r git branch -D"], cwd=REPO_DIR)
-      if rc1 != 0:
-        return web.json_response({"ok": False, "rc": rc1, "out": out1})
-
-      rc2, out2 = _run_git_steps(run, REPO_DIR, fetch_all_commands(REPO_DIR, ["git", "fetch", "--all", "--prune"]))
-      out = (out1 + "\n\n" + out2).strip()
-      return web.json_response({"ok": rc2 == 0, "rc": rc2, "out": out, "summary_key": "git_result_sync_done", "empty_output": not out})
+      rc, out = _run_git_steps(run, REPO_DIR, sync_commands(REPO_DIR))
+      clear_git_status_cache()
+      return web.json_response({"ok": rc == 0, "rc": rc, "out": out, "summary_key": "git_result_sync_done" if rc == 0 else None, "empty_output": not out})
 
     if action == "git_reset":
       mode = (body.get("mode") or "hard").strip()
       target = (body.get("target") or "HEAD").strip()
+      local_restore = mode == "local" and target == "HEAD"
+      if local_restore:
+        mode = "hard"
       if mode not in ("hard", "soft", "mixed"):
         return web.json_response({"ok": False, "error": "bad mode"}, status=400)
-      rc_config, out_config = await run_locked_thread(repair_git_config, REPO_DIR)
-      clear_git_status_cache()
-      if rc_config != 0:
-        return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
+      out_config = ""
+      if not local_restore:
+        rc_config, out_config = await run_locked_thread(repair_git_config, REPO_DIR)
+        clear_git_status_cache()
+        if rc_config != 0:
+          return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
       rc, out = run(["git", "reset", f"--{mode}", target], cwd=REPO_DIR)
       clear_git_status_cache()
       out = (out_config + "\n" + out).strip()
@@ -1167,8 +1184,11 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
         commits.append({"hash": parts[0], "message": parts[1] if len(parts) > 1 else ""})
       return web.json_response({"ok": rc == 0, "commits": commits, "current_commit": current_commit, "out": out, "summary_key": "git_result_log_done", "summary_vars": {"count": len(commits)}})
 
+    if action == "git_reset_repo_preview":
+      return web.json_response(await run_locked_thread(official_reset_branches, REPO_DIR, RESET_REMOTE))
+
     if action == "git_reset_repo_fetch":
-      url = "https://github.com/ajouatom/openpilot.git"
+      url = RESET_REMOTE
       out_all = ""
 
       # clear stale git locks so the remote/config/fetch steps aren't blocked
@@ -1206,6 +1226,8 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
 
       rc_br, out_br = run(["git", "branch", "-r"], cwd=REPO_DIR)
       listed = shallow_remote_refs(REPO_DIR)  # shallow: list from the server, foreign refs are not fetched
+      if listed is None and rc_br != 0:
+        return web.json_response({"ok": False, "rc": rc_br, "out": (out_all + out_br).strip()})
       if listed is not None:
         if listed[0] != 0:
           return web.json_response({"ok": False, "rc": listed[0], "out": (out_all + listed[1]).strip()})

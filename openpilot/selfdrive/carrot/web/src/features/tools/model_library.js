@@ -1,5 +1,6 @@
 "use strict";
 const EN = {
+  status_pending: "Selection saved. Checking status again.",
   title: "Driving models", internal: "Internal model", external: "External model",
   internal_help: "Used without an external GPU or when it disconnects. Restart comma to apply. Scarab and K-model Nav compile on first use.",
   internal_saved: "Saved. Restart comma to apply.", failed: "Internal model failed to start. Using CD210.",
@@ -19,8 +20,9 @@ function text(tag, value) { const e = document.createElement(tag); e.textContent
 async function action(kind, model) {
   try {
     const response = await postJson("/api/egpu/model/library", { action: kind, model });
-    renderLibrary(response.library, true);
-    if (typeof showAppToast === "function") showAppToast(t(kind === "select" ? "saved" : "internal_saved"));
+    if (!response.status_pending) renderLibrary(response.library, true);
+    const message = response.status_pending ? "status_pending" : (kind === "select" ? "saved" : "internal_saved");
+    if (typeof showAppToast === "function") showAppToast(t(message));
     globalThis.CarrotEgpuModel?.refresh();
     return true;
   } catch (error) {
