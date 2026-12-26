@@ -148,6 +148,7 @@ impl LeverRequestWait {
 /// Seconds since the car centre crossed the line toward the change side (-1 before).
 #[derive(Debug)]
 pub struct LaneCrossing {
+    y: f64,
     y_min: Option<f64>,
     pub since: f64,
 }
@@ -155,6 +156,7 @@ pub struct LaneCrossing {
 impl Default for LaneCrossing {
     fn default() -> Self {
         Self {
+            y: 0.,
             y_min: None,
             since: -1.,
         }
@@ -164,6 +166,16 @@ impl Default for LaneCrossing {
 impl LaneCrossing {
     const NEAR_M: f64 = 1.0;
     const JUMP_M: f64 = 1.5;
+
+    /// The car has come near the line: a wheel is on it.
+    pub fn near(&self) -> bool {
+        self.y_min.is_some_and(|y| y < Self::NEAR_M)
+    }
+
+    /// How far it has gone back from its nearest, m.
+    pub fn back(&self) -> f64 {
+        self.y_min.map_or(0., |y| self.y - y)
+    }
 
     pub fn update(&mut self, lane_lines: &[Vec<f64>; 4], left: bool) -> f64 {
         if self.since >= 0. {
@@ -175,7 +187,7 @@ impl LaneCrossing {
         };
         let y = value.abs();
         let minimum = self.y_min.map_or(y, |previous| previous.min(y));
-        self.y_min = Some(minimum);
+        (self.y, self.y_min) = (y, Some(minimum));
         if minimum < Self::NEAR_M && y - minimum > Self::JUMP_M {
             self.since = 0.;
         }
