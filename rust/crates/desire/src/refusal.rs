@@ -281,6 +281,57 @@ mod helper_tests {
         }
     }
 
+    /// The car lights the lamp of the tap some frames later (48/4), at times with
+    /// the lamp of the refused change still on.
+    #[test]
+    fn a_lamp_that_follows_the_refusing_tap_late_asks_for_nothing() {
+        for car in ["lamp", "kick"] {
+            for (side, other) in [(1, 2), (2, 1)] {
+                // Both lamps in the frame of the press are the hazard lights.
+                for (late, both) in (0..=12).flat_map(|late| [(late, 0), (late + 1, 3)]) {
+                    let (mut helper, mut road) = started(car, side);
+                    press(&mut road, other, 1);
+                    lamp(&mut road, 0);
+                    for frame in 0..60 {
+                        if frame == 4 {
+                            press(&mut road, 0, 0);
+                        }
+                        if frame == late {
+                            (road.car.left_blinker, road.car.right_blinker) = (true, true);
+                        }
+                        if frame == late + both {
+                            lamp(&mut road, other);
+                        }
+                        let state = step(&mut helper, &road);
+                        assert_eq!(state, State::Off, "{car} {side} {late} {both} {frame}");
+                    }
+                    press(&mut road, other, 1);
+                    step(&mut helper, &road);
+                    assert_eq!(step(&mut helper, &road), State::Starting, "{car} {side}");
+                    assert_eq!(helper.desire, other + 2);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_request_after_the_refusing_tap_is_heard() {
+        let (helper, mut road) = started("kick", 1);
+        let mut helper = helper.with_kick(true);
+        press(&mut road, 2, 1);
+        lamp(&mut road, 0);
+        step(&mut helper, &road);
+        press(&mut road, 0, 0);
+        for _ in 0..40 {
+            assert_eq!(step(&mut helper, &road), State::Off);
+        }
+        road.indicator.bluetooth_lane = 2;
+        lamp(&mut road, 2);
+        step(&mut helper, &road);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+        assert_eq!(helper.desire, 4);
+    }
+
     #[test]
     fn a_lever_latched_to_the_other_side_asks_for_that_side() {
         for car in ["lamp", "kick"] {

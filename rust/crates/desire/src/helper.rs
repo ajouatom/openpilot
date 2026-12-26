@@ -126,9 +126,9 @@ pub struct DesireHelper {
     refusal: Refusal,
     #[serde(skip)]
     pub lane_change_refused: bool,
-    /// The driver blinker comes from the tap that refused a change.
+    /// The side of the tap that refused a change, until the lever moves again.
     #[serde(skip)]
-    refusing_tap: bool,
+    refusing_tap: u8,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -277,7 +277,7 @@ impl Default for DesireHelper {
             logged_crossing: LaneCrossing::default(),
             refusal: Refusal::default(),
             lane_change_refused: false,
-            refusing_tap: false,
+            refusing_tap: 0,
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -982,12 +982,16 @@ impl DesireHelper {
             self.lane_change_state = State::Off;
         }
         // The tap to the other side that refuses a change does not ask for that
-        // side (a Tesla stalk shows it while it is held); latched or pressed
-        // again, the lever does.
+        // side, however late its lamp follows (a Tesla stalk shows it while it is
+        // held); latched or pressed again, the lever does.
         if stalk_press != 0 || latched != 0 {
-            self.refusing_tap = self.lane_change_refused && latched == 0 && driver == stalk_press;
+            self.refusing_tap = if self.lane_change_refused && latched == 0 {
+                stalk_press
+            } else {
+                0
+            };
         }
-        driver_enabled &= !self.refusing_tap;
+        driver_enabled &= authorized_remote || driver != self.refusing_tap;
         // During a change only the crossing, finishing and double-tap
         // queue rules below may authorize another lane.
         if stalk_press != 0 && matches!(previous_state, State::Off | State::PreLaneChange) {
