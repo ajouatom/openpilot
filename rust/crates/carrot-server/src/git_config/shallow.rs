@@ -772,6 +772,20 @@ mod tests {
         assert_ne!(change_branch(device, "carrot-wip"), 0);
     }
 
+    #[test]
+    fn the_branch_used_before_is_kept_by_the_name_it_follows() {
+        let repos = checkout();
+        shallow_layout(&repos);
+        change_branch(&repos.device, "long-line");
+        git(&repos.device, &["branch", "-m", "work"]);
+        change_branch(&repos.device, "carrot-wip");
+        let kept = "heads/carrot-wip\nremotes/origin/carrot-wip\nremotes/origin/long-line";
+        // The first trim drops the local branch, and what it followed is known still.
+        for _ in 0..2 {
+            assert_eq!(trim(&repos, 8192), kept);
+        }
+    }
+
     /// 12-08 device: even depth-1 tips of the old foreign branches were 210 MB
     /// and timed out; none may be downloaded.
     fn only_tracked_upstreams_are_fetched(upstream: &str) {
