@@ -498,8 +498,8 @@ The Replay event timeline also identifies Carrot Navi connection and route-sessi
 
 Open Settings → Display → Brightness & View. Both choices default to `0` and work independently. Change them while parked and reboot the device.
 
-- **Onroad Graphics** (`CarrotUiRenderer`) selects the existing view at `0` or the experimental Modern driving view at `1`. Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same. The UI falls back to Legacy if Modern cannot start.
-- **Carrot Web Version** (`CarrotWebMode`) selects the existing interface at `0` or the experimental Modern web interface at `1`. Modern supports the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
+- **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same. The UI falls back to Legacy if Modern cannot start. To restore the previous view manually, select Legacy (`0`) and reboot while parked.
+- **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. To restore Legacy, select `0` and reboot while parked. The two selections are independent and updates preserve saved values. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.
 

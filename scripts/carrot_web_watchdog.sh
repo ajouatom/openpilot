@@ -8,11 +8,11 @@ LOCK_FILE="${CARROT_WEB_LOCK_FILE:-/tmp/carrot_web_watchdog.lock}"
 PORT="${CARROT_WEB_PORT:-7000}"
 RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 
-# Select one owner of port 7000 per boot. Legacy is the default, including
-# custom ports, development launches and recovery from a failed native install.
+# The watchdog can start before manager writes defaults. Only an absent setting
+# or an explicit 1 selects Modern on a supported device. Keep recovery on Legacy.
 if [[ $DIR == /data/openpilot && $PORT == 7000 && -f /AGNOS && -f /TICI &&
       ${CARROT_WEB_FALLBACK:-0} != 1 && -f $DIR/scripts/carrot_web_native.sh &&
-      $(cat /data/params/d/CarrotWebMode 2>/dev/null) == 1 ]]; then
+      ( ! -e /data/params/d/CarrotWebMode || $(cat /data/params/d/CarrotWebMode 2>/dev/null) == 1 ) ]]; then
   source "$DIR/scripts/carrot_web_native.sh" "$DIR" external
 fi
 
