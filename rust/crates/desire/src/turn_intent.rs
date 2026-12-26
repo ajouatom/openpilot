@@ -290,6 +290,8 @@ impl TurnIntent {
             self.clear = now;
             self.latch = None;
         }
+        // The same frame again, or an older one, confirms nothing.
+        let newer = self.previous.is_none_or(|previous| now > previous);
         self.previous = Some(now);
         let good = f.model_valid
             && f.native
@@ -395,7 +397,7 @@ impl TurnIntent {
         let scored = left.map(|left| {
             if !SCORED_KPH.contains(&speed) {
                 Status::Speed
-            } else if angle.abs() >= SCORED_STEER_DEG {
+            } else if angle.is_nan() || angle.abs() >= SCORED_STEER_DEG {
                 Status::Steering
             } else if latch.turned {
                 // The score stays high while the wheel unwinds out of the turn.
@@ -414,7 +416,7 @@ impl TurnIntent {
             Some(status) => active && status == Status::Stabilizing,
             None => base && if long { staged } else { direct },
         };
-        latch.count = if holds {
+        latch.count = if holds && newer {
             latch.count.saturating_add(1)
         } else {
             0
@@ -906,6 +908,39 @@ mod tests {
             };
             assert_eq!(first(20, at), (None, status));
         }
+    }
+
+    #[test]
+    fn only_new_frames_with_a_known_wheel_confirm() {
+        // Frames 3 on have the time of frame 3, run backwards or miss the wheel;
+        // from frame 12 on all is well again.
+        let at = |case: usize| {
+            move |i: usize| {
+                let mut f = frame(i);
+                match case {
+                    _ if !(3..12).contains(&i) => {}
+                    0 => f.t = t(3),
+                    1 => f.t = t(3) - (i - 3) as f64 * 0.001,
+                    _ => f.car.as_mut().unwrap().steering_angle_deg = f64::NAN,
+                }
+                // No gap after the stopped clock.
+                if case < 2 && i >= 12 {
+                    f.t = t(i - 8);
+                }
+                (f, TURN)
+            }
+        };
+        for case in 0..3 {
+            assert_eq!(first(12, at(case)).0, None, "{case}");
+            assert_eq!(first(30, at(case)).0, Some(17), "{case}");
+        }
+        assert_eq!(first(12, at(2)).1, Status::Steering);
+        // The rules of the right lever, too.
+        let stopped = (0..60).map(|i| Frame {
+            t: t(i.min(held(0))),
+            ..frame(i)
+        });
+        assert!(candidates(stopped).is_empty());
     }
 
     /// drivingd's loop on the right latch of `frame`: the detector reads what
