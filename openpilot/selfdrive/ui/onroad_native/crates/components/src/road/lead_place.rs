@@ -5,7 +5,6 @@ use model::Lead;
 use scene::{Point, Rect};
 
 use super::RoadScene;
-use super::lead_tight::beside_words;
 use crate::layout::SpeedBlock;
 use crate::screen::road::from_screen;
 use crate::tokens::font::weight;
@@ -104,17 +103,15 @@ fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPl
         let center = ui.height() / 2.0;
         let ceiling = (scene.layout.road_top - center) / super::zoom(ui.device) + center;
         let place = fit_between(raw, ceiling, floor(ui, t), t);
-        if !ui.is_tight() {
-            return place;
-        }
-        return beside_words(ui, scene, fit_edges(ui, place, t), ceiling, t);
+        // 좁은 화면에서도 글자를 피해 차에서 떨어지지 않는다.
+        return if ui.is_tight() { fit_edges(ui, place, t) } else { place };
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;
     fit_beside(raw, left, scene.view.w - c4::RIGHT_INSET, t)
 }
 
 /// C3: 위쪽 글자와 바닥 사이.
-pub(super) fn fit_between(raw: LeadPlace, ceiling: f32, floor: f32, t: &Tokens) -> LeadPlace {
+fn fit_between(raw: LeadPlace, ceiling: f32, floor: f32, t: &Tokens) -> LeadPlace {
     let y = raw.y.min(floor);
     let top = (y - (raw.half * (t.ratio + c3::DROP)).max(t.min_height)).max(ceiling);
     LeadPlace { y, top: top.min(y - t.min_height), ..raw }
