@@ -88,7 +88,8 @@ pub fn within_reach(line: &[Point3], reach: f32) -> Line {
             let near = last.x.hypot(last.y);
             let k = ((reach - near) / (far - near)).clamp(0.0, 1.0);
             if k > 0.01 {
-                let end = Point3 { x: lerp(last.x, p.x, k), y: lerp(last.y, p.y, k), z: lerp(last.z, p.z, k) };
+                let end =
+                    Point3 { x: lerp(last.x, p.x, k), y: lerp(last.y, p.y, k), z: lerp(last.z, p.z, k) };
                 let _ = out.try_push(end);
             }
         }

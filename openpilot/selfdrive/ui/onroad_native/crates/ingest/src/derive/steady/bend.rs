@@ -112,7 +112,11 @@ mod tests {
             _ => {
                 let radius = 1.0 / bend;
                 let turned = s * bend;
-                Point3 { x: (radius - side) * turned.sin(), y: radius - (radius - side) * turned.cos(), z: 1.2 }
+                Point3 {
+                    x: (radius - side) * turned.sin(),
+                    y: radius - (radius - side) * turned.cos(),
+                    z: 1.2,
+                }
             }
         };
         (0..20).map(|i| on(192.0 * (i as f32 / 32.0).powi(2))).collect()

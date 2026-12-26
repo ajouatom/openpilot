@@ -85,9 +85,8 @@ fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Optio
     }
     let inset = path::get(ui.device).lane_inset;
     let mut out = LaneRows::default();
-    let [left, right] = [1, 2].map(|index| {
-        smooth_line(&within_reach(&road.lanes[index], surface.max_distance))
-    });
+    let [left, right] =
+        [1, 2].map(|index| smooth_line(&within_reach(&road.lanes[index], surface.max_distance)));
     for i in 0..left.len().min(right.len()) {
         let ([a, b], width) = ([aside(&left, i, inset), aside(&right, i, -inset)], right[i].y - left[i].y);
         let ends = [scene.projection.visible(a.x, a.y, a.z), scene.projection.visible(b.x, b.y, b.z)];
