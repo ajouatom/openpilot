@@ -241,6 +241,7 @@ jobs:
           openpilot/selfdrive/ui/tests/test_render_diagnostics.py
           openpilot/selfdrive/ui/tests/test_text_draw_offsets.py
           openpilot/selfdrive/ui/tests/test_ui_render_costs.py
+          openpilot/system/ui/lib/tests/test_raw_video.py
           openpilot/common/tests/test_display_scheduling.py
           openpilot/system/tests/test_camera_cpu_placement.py
           openpilot/selfdrive/ui/tests/test_carrot_ui_sched.py
