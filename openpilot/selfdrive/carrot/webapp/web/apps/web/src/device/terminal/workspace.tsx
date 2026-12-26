@@ -7,6 +7,7 @@ import { TerminalKeys, useTerminalViewport, type TerminalKey } from '@/widgets/t
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Commands } from './Commands';
 import { commandLabels } from './command-labels';
+import { GuestActivity } from './guest-activity';
 import { labels } from './labels';
 import { OwnerDialog, OwnerEntry } from './owner';
 import { ownerLabels } from './owner-labels';
@@ -53,7 +54,7 @@ export default function Workspace(props: {
   }
 
   onSettled(() => {
-    session = mountSession(host, hint, { labels: t, state: changeState, ctrl: setCtrl, path: setPath });
+    session = mountSession(host, hint, { labels: t, state: changeState, ctrl: setCtrl, path: setPath, typed: owner.wrote });
     return () => session?.dispose();
   });
   createEffect(t, text => session?.localize(text));
@@ -90,6 +91,7 @@ export default function Workspace(props: {
           <div class="terminal-host" ref={host} />
           <span id={hint} class="cw-visually-hidden">{t().hint}</span>
         </div>
+        <GuestActivity owner={owner} locale={props.locale} />
         <TerminalKeys labels={t()} enter={t().enter} connected={connected()} ctrl={ctrl()} onKey={press} />
       </div>
       <Show when={support()}>

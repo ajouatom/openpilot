@@ -197,7 +197,7 @@ def main():
     target = rl.load_render_texture(width, height)
     rl.begin_texture_mode(target)
     detail = 'No new commit. Waiting for a fix or network connection.' if args.preview_state == 'waiting' else ''
-    draw_screen(font, width, height, (args.preview_state, detail), reason, '192.168.0.10', pages)
+    draw_screen(font, width, height, (args.preview_state, detail), reason, '192.168.0.10:6999', pages)
     rl.end_texture_mode()
     preview = rl.load_image_from_texture(target.texture)
     rl.image_flip_vertical(preview)
@@ -230,7 +230,7 @@ def main():
         update.start(automatic=True)
         next_check = time.monotonic() + 30
       rl.begin_drawing()
-      rebuild_button, update_button, error_area = draw_screen(font, width, height, update.state, reason, label_with_port(), pages, page)
+      rebuild_button, update_button, error_area = draw_screen(font, width, height, update.state, reason, label_with_port(6999), pages, page)
       rl.end_drawing()
       # Poll the loaded COMMA backend even if evdev is unavailable; desktop already polls.
       poll_recovery_input()

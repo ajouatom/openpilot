@@ -38,6 +38,7 @@ else:
   STATUS_FONT_SIZE = 28
   STATUS_LINE_MARGIN = 4
 DEGREES_PER_SECOND = 360.0  # one full rotation per second
+RECOVERY_PORT = 6999
 DARKGRAY = (55, 55, 55, 255)
 
 
@@ -86,7 +87,8 @@ class Spinner(Widget):
         self._wrapped_lines = wrap_text(text, FONT_SIZE, gui_app.width - MARGIN_H)
 
   def _render(self, rect: rl.Rectangle):
-    ip_label = label_with_port()
+    # Address of the recovery page at top-center.
+    ip_label = label_with_port(RECOVERY_PORT)
     ip_font = gui_app.font(FontWeight.PRETENDARD)
     ip_scaled_size = IP_FONT_SIZE * FONT_SCALE
     ip_size = rl.measure_text_ex(ip_font, ip_label, ip_scaled_size, 0.0)

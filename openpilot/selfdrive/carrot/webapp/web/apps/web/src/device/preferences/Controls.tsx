@@ -5,14 +5,13 @@ import { Button, NumberField, SelectField, Spinner, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { LoadingRows } from '@/shared/ui/loading';
 import { PreferenceRow } from '@/shared/ui/preference-row';
-import { displayMode } from '../drive/display';
 import { toolsLabels } from '../drive/tools-labels';
 import type { createPlayback } from '../sound';
 import { preferenceLabels } from './labels';
 import type { PreferencesSource } from '@carrot/device-entry';
 
 type Context = { source: PreferencesSource; locale: Locale };
-const modes = ['normal', 'crop'] as const;
+const modes = ['fit', 'normal', 'crop'] as const;
 const tabs = ['events', 'graphs', 'sensors', 'advanced'] as const;
 
 function Group(props: Context & {
@@ -81,7 +80,7 @@ export function PlaybackPreferences(props: Context & PlaybackOptions) {
         fields={['web_sound_volume', 'vision_display_mode']}>
         {(data, disabled) => <>
           <PreferenceRow label={t().display}>
-            <SelectField label={t().display} value={displayMode(data().vision_display_mode)} disabled={disabled()}
+            <SelectField label={t().display} value={data().vision_display_mode} disabled={disabled()}
               options={modes.map(value => ({ value, label: t()[value] }))}
               onChange={value => {
                 const mode = modes.find(mode => mode === value);

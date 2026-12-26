@@ -61,7 +61,7 @@ def test_git_maintenance_policy_reaches_nested_services(tmp_path: Path) -> None:
   env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "2",
          "GIT_CONFIG_KEY_0": "test.preserved", "GIT_CONFIG_VALUE_0": "keep",
          "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "1"}
-  # A second shell models a web service starting its own Git child.
+  # A second shell models a web/recovery service starting its own Git child.
   probe = "bash -c 'for key in gc.auto gc.autoDetach maintenance.auto test.preserved; do git config --get \"$key\"; done'"
   result = subprocess.run([bash, "-c", policy + probe], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5)
   assert result.returncode == 0, result.stdout + result.stderr
@@ -110,13 +110,14 @@ true >&9
   assert result.stdout.splitlines() == [f"web={expected}", f"manager={expected}"]
 
 
-def test_ssh_and_agnos_precede_params_build() -> None:
+def test_recovery_and_agnos_precede_params_build() -> None:
   launcher = Path(BASEDIR) / "launch_chffrplus.sh"
   source = launcher.read_text(encoding="utf-8")
   launch = source[source.index("function launch {"):]
 
   pythonpath = launch.index('export PYTHONPATH=')
   ssh_access = launch.index("/data/params/d/SshEnabled")
+  recovery = launch.index("    start_carrot_recovery\n  )", ssh_access)
   updater_dependency = launch.index("run_startup_command ensure_python_package serial pyserial 1")
   agnos_update = launch.index("    if ! agnos_init; then")
   clock_floor = launch.index('python3 "$DIR/openpilot/common/build_time.py"')
@@ -126,7 +127,7 @@ def test_ssh_and_agnos_precede_params_build() -> None:
   build = launch.index("    if ! run_startup_command ./build.py; then")
   manager = launch.index("  if ! run_startup_command start_manager; then")
 
-  assert pythonpath < ssh_access < updater_dependency < agnos_update < clock_floor < dependencies < params_build < web < build < manager
+  assert pythonpath < ssh_access < recovery < updater_dependency < agnos_update < clock_floor < dependencies < params_build < web < build < manager
 
 
 def test_usbpd_kernel_is_supplied_only_by_the_agnos_manifest() -> None:
@@ -158,7 +159,7 @@ def test_restart_defers_params_build_to_dependency_aware_launcher() -> None:
 def test_agnos_ui_failure_never_auto_installs_and_shows_recovery_status() -> None:
   launcher = Path(BASEDIR) / "launch_chffrplus.sh"
   source = launcher.read_text(encoding="utf-8")
-  agnos_init = source[source.index("function agnos_init {"):source.index("function start_carrot_web {")]
+  agnos_init = source[source.index("function agnos_init {"):source.index("function start_carrot_recovery {")]
 
   assert 'python3 "$AGNOS_PY" --swap "$MANIFEST"' not in agnos_init
   assert "$DIR/openpilot/system/hardware/tici/updater" not in source
