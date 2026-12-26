@@ -8,6 +8,7 @@ pub struct LanePathInput<'a> {
     pub speed: f64,
     /// The bend the car is in, m/s².
     pub lateral_accel: f64,
+    pub steering_pressed: bool,
     pub times: &'a [f64],
     pub curve_speed: f64,
     pub lane_mode: bool,
@@ -161,13 +162,14 @@ mod tests {
     }
 
     fn tick(planner: &mut LanePlanner, data: &Model) -> Result<(bool, f64), Error> {
-        tick_in_bend(planner, data, 0.)
+        tick_in_bend(planner, data, 0., false)
     }
 
     fn tick_in_bend(
         planner: &mut LanePlanner,
         data: &Model,
         lateral_accel: f64,
+        steering_pressed: bool,
     ) -> Result<(bool, f64), Error> {
         planner.parse_model(data)?;
         let mut path = [[0.; 3]; 33];
@@ -175,6 +177,7 @@ mod tests {
             LanePathInput {
                 speed: 12.,
                 lateral_accel,
+                steering_pressed,
                 times: &[0.5],
                 curve_speed: 0.,
                 lane_mode: true,
@@ -245,6 +248,7 @@ mod tests {
         let input = LanePathInput {
             speed: 10.,
             lateral_accel: 0.,
+            steering_pressed: false,
             times: &times,
             curve_speed: 0.,
             lane_mode: true,
@@ -270,12 +274,28 @@ mod tests {
             (3., 0.5),
             (f64::NAN, 0.25),
         ] {
-            assert_eq!(tick_in_bend(&mut planner, &data, lateral_accel)?.1, y);
+            assert_eq!(
+                tick_in_bend(&mut planner, &data, lateral_accel, false)?.1,
+                y
+            );
         }
         for lane in &mut data.lane_lines {
             lane.y.iter_mut().for_each(|y| *y += 0.25);
         }
-        assert_eq!(tick_in_bend(&mut planner, &data, 3.)?.1, 0.8);
+        assert_eq!(tick_in_bend(&mut planner, &data, 3., false)?.1, 0.8);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bend_does_not_pull_harder_against_the_hand() -> Result<(), Error> {
+        let mut planner = LanePlanner::default();
+        planner.probability_count = 20;
+        let data = model(); // the middle is 0.25 m aside
+        for (steering_pressed, y) in [(false, 0.5), (true, 0.25), (false, 0.5)] {
+            let (active, aside) = tick_in_bend(&mut planner, &data, 3., steering_pressed)?;
+            assert!(active);
+            assert_eq!(aside, y);
+        }
         Ok(())
     }
 

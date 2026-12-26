@@ -212,6 +212,7 @@ impl LateralPlanner {
             LanePathInput {
                 speed,
                 lateral_accel: self.yaw_rate[0].abs() * speed,
+                steering_pressed: input.car.steering_pressed,
                 times: &self.times,
                 curve_speed: self.curve_speed,
                 lane_mode: self.lane_mode,
