@@ -1,0 +1,18 @@
+@layer cw.patterns {
+  .page-loading {
+    display: grid;
+    gap: var(--cw-space-3);
+    min-width: 0;
+  }
+
+  .page-loading > [role="status"] { margin: 0; }
+
+  .loading-rows__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22%;
+    align-items: center;
+    gap: var(--cw-system-row-gap);
+    min-height: var(--cw-system-row-min-height);
+    padding: var(--cw-system-row-padding-y) var(--cw-system-row-padding-x);
+  }
+}

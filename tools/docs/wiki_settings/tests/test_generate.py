@@ -85,7 +85,11 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
       catalog_commit=COMMIT,
       generated_at=STAMP,
     )
-    self.assertEqual(len(result.generated_settings), 261)
+    self.assertEqual(len(result.generated_settings), 265)
+    self.assertIn("CarrotUiRenderer", result.index["settings"])
+    self.assertIn("CarrotWebMode", result.index["settings"])
+    self.assertIn("ModeLimiterSync", result.index["settings"])
+    self.assertIn("CarrotResearchMode", result.index["settings"])
     self.assertIn("TeslaAutoSpeedLimit", result.index["settings"])
     self.assertIn("TeslaAutoTurnSignals", result.index["settings"])
     self.assertIn("NNFF", result.index["settings"])
@@ -115,15 +119,15 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
                     "CarrotYouTubeLive", "CarrotYouTubeQuality", "CarrotYouTubeTimestamp",
                     "AtcPreLaneChange", "VehicleNaviAtcPreLaneChange"):
       self.assertNotIn(retired, result.index["settings"])
-    self.assertEqual(result.index["review"], {"current": 0, "needs_review": 261})
+    self.assertEqual(result.index["review"], {"current": 0, "needs_review": 265})
     self.assertEqual(result.index["locales"], ["ko", "en", "zh"])
-    self.assertEqual(len(result.pages), (261 * 3) + 2)
+    self.assertEqual(len(result.pages), (265 * 3) + 2)
     setting_pages = {
       name: text
       for name, text in result.pages.items()
       if GENERATOR.GENERATED_PAGE_RE.fullmatch(name)
     }
-    self.assertEqual(len(setting_pages), 261 * 3)
+    self.assertEqual(len(setting_pages), 265 * 3)
     self.assertTrue(all(text.count("<!-- CARROT:SETTING:BEGIN ") == 1 for text in setting_pages.values()))
     for name, text in result.pages.items():
       if name.endswith(".md"):

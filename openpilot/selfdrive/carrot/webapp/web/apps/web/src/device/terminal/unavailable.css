@@ -1,0 +1,8 @@
+@layer cw.patterns {
+  /* The workspace itself clips overflow, including on short landscape screens. */
+  .cw-page.terminal-unavailable {
+    max-height: 100%;
+    overflow-y: auto;
+    padding: var(--app-main-pad-top) var(--app-main-pad-inline);
+  }
+}

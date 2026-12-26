@@ -35,8 +35,9 @@ FORCE_REBUILD=0
 sudo() { return 1; }
 timeout() { echo simulated-clean; return 2; }
 ''' + ('' if real_git else 'git() { echo test-head; }\n') + mocks + '\n' + command
+    # The script runs `sync -f`, which also waits for unrelated writes such as a fresh checkout.
     return subprocess.run(['bash', '-c', script], env=dict(os.environ, SCONS_CACHE_DIR=str(self.cache)),
-                          capture_output=True, text=True, timeout=5)
+                          capture_output=True, text=True, timeout=60)
 
   def test_cleanup_success_despite_scons_failure(self):
     r = self.shell('consume_rebuild_request')

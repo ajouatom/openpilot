@@ -1,0 +1,25 @@
+[package]
+name = "app"
+description = "틱 루프와 C API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "carrot_onroad"
+# rlib 를 함께 만들면 cargo 가 release 의 lto 를 쓰지 않는다.
+crate-type = ["cdylib"]
+
+[dependencies]
+components.workspace = true
+ingest = { workspace = true, features = ["native"] }
+model.workspace = true
+platform.workspace = true
+raster.workspace = true
+recorder.workspace = true
+scene.workspace = true
+
+[lints]
+workspace = true

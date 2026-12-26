@@ -496,6 +496,9 @@ class CarState(CarStateBase):
     self.op_params.put_bool("HyundaiCameraSccHint", False)
 
     self.main_enabled = True if self.op_params.get_int("AutoEngage") == 2 else False
+    # MODE 버튼으로 순정 리미트(SLD)를 고르면 openpilot 크루즈 메인도 끈다(일반 CAN, 옵션·기본 꺼짐).
+    self.mode_limiter_sync = self.op_params.get_int("ModeLimiterSync") == 1
+    self.sld_main_down = False
     # Stock cruise hand-over: the device (re)started while the camera's stock SCC was cruising (e.g. it rebooted
     # mid-drive). Keep stock driving and engage openpilot at the stock set speed instead of cutting it off with ACCMode 0.
     # Always on for camera-SCC CAN-FD with openpilot longitudinal (no key since 11-15); see _update_stock_adopt.
@@ -631,6 +634,20 @@ class CarState(CarStateBase):
     if self.CRUISE_BUTTON_ALT:
       return cp.vl_all["CRUISE_BUTTON_ALT"]["CruiseSwMain"]
     return cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"]
+
+  def _update_legacy_main_enabled(self, cp, prev_main_button, main_button):
+    # Some MODE switches select the stock limiter with a separate CLU11 pulse.
+    # Track it even when main wins, so a held button cannot cancel on the next frame.
+    limiter_pressed = False
+    if self.mode_limiter_sync and self.CP.openpilotLongitudinalControl and not self.CRUISE_BUTTON_ALT:
+      for value in cp.vl_all["CLU11"]["CF_Clu_SldMainSW"]:
+        limiter_pressed |= bool(value) and not self.sld_main_down
+        self.sld_main_down = bool(value)
+
+    if prev_main_button == 0 and main_button != 0:
+      self.main_enabled = not self.main_enabled
+    elif limiter_pressed:
+      self.main_enabled = False
 
   def _update_canfd_main_enabled(self, cruise_button, main_button_released):
     if cruise_button in (Buttons.RES_ACCEL, Buttons.SET_DECEL) and self.CP.openpilotLongitudinalControl:
@@ -1075,8 +1092,7 @@ class CarState(CarStateBase):
 
     self.update_speed_limit(ret, speed_limit_cam)
 
-    if prev_main_buttons == 0 and self.main_buttons[-1] != 0:
-      self.main_enabled = not self.main_enabled
+    self._update_legacy_main_enabled(cp, prev_main_buttons, self.main_buttons[-1])
 
     ret.vehicleGps = self.vehicle_gps.update(cp, ret.vEgoRaw, ret.gearShifter == GearShifter.reverse)
     return ret

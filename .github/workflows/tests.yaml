@@ -171,6 +171,8 @@ jobs:
           openpilot/selfdrive/navigation/tests/test_vehicle_navi_route.py
           openpilot/selfdrive/carrot/tests/test_waze_mapbox_navigation.py
           openpilot/selfdrive/carrot/tests/test_carrot_serv_native_params.py
+          openpilot/selfdrive/carrot/tests/test_app_time.py
+          openpilot/selfdrive/ui/tests/test_discord_pairing.py
           openpilot/selfdrive/carrot/tests/test_external_navigation_priority.py
           openpilot/selfdrive/carrot/tests/test_route_turn_preview.py
           openpilot/selfdrive/carrot/tests/test_route_geometry.py
@@ -236,6 +238,7 @@ jobs:
           openpilot/selfdrive/ui/tests/test_render_diagnostics.py
           openpilot/selfdrive/ui/tests/test_text_draw_offsets.py
           openpilot/selfdrive/ui/tests/test_ui_render_costs.py
+          openpilot/system/ui/lib/tests/test_raw_video.py
           openpilot/common/tests/test_display_scheduling.py
           openpilot/system/tests/test_camera_cpu_placement.py
           openpilot/selfdrive/ui/tests/test_carrot_ui_sched.py

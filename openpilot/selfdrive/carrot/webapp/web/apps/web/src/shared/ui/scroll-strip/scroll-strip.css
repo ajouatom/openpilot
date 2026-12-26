@@ -1,0 +1,37 @@
+@layer cw.patterns {
+  .scroll-strip {
+    --_strip-edge: var(--cw-space-8);
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--_strip-edge);
+  }
+
+  .scroll-strip__row {
+    display: flex;
+    width: max-content;
+    gap: inherit;
+  }
+
+  /* Keep the native scrollbar where a mask is unavailable or contrast is raised. */
+  @supports (mask-image: linear-gradient(to right, transparent, currentColor)) {
+    @media (forced-colors: none) and (prefers-contrast: no-preference) {
+      .scroll-strip {
+        scrollbar-width: none;
+      }
+
+      .scroll-strip::-webkit-scrollbar {
+        display: none;
+      }
+
+      .scroll-strip:not(:has(:focus-visible)) {
+        mask-image: linear-gradient(to right,
+          transparent,
+          currentColor min(var(--_strip-edge), var(--_strip-before, 0px)),
+          currentColor calc(100% - min(var(--_strip-edge), var(--_strip-after, 0px))),
+          transparent
+        );
+      }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .not-found {
+    display: grid;
+    gap: var(--cw-space-3);
+    justify-items: start;
+    max-width: var(--cw-layout-form-max);
+    padding: var(--cw-space-6);
+    background: var(--cw-bg-surface);
+    border: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    border-radius: var(--cw-radius-3xl);
+    box-shadow: var(--cw-shadow-raised);
+  }
+
+  .not-found__title {
+    margin: 0;
+    color: var(--cw-fg-default);
+    font-size: var(--cw-text-size-2xl);
+    font-weight: var(--cw-text-weight-semibold);
+    letter-spacing: var(--cw-text-tracking-tight);
+    line-height: var(--cw-text-leading-snug);
+  }
+
+  .not-found__body {
+    margin: 0;
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-sm);
+    line-height: var(--cw-text-leading-normal);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}

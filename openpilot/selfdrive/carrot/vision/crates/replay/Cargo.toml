@@ -1,0 +1,21 @@
+[package]
+name = "replay"
+description = "주행 기록을 온로드 화면의 값으로 바꾼다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "carrot_replay"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+abi.workspace = true
+ingest.workspace = true
+model.workspace = true
+wire.workspace = true
+
+[lints]
+workspace = true

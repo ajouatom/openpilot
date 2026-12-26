@@ -1,4 +1,5 @@
 """Validate remote driving graphs before allocating IPC or parsing their outputs."""
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -97,13 +98,19 @@ def model_name(spec):
   from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
   if spec.sha256 == PARALLAX_SHA:
     return 'Springbock NOO v8 / Parallax V4.2.14' if px.V8 else 'Springbock + Parallax V4.2.14'
+  return _catalog_model_name(spec.sha256, getattr(spec, 'checkpoint', None) or '')
+
+
+@lru_cache(maxsize=1)
+def _catalog_model_name(sha256, checkpoint_path):
+  # Both status publishers repeatedly resolve the same immutable model metadata.
   from openpilot.common.big_model_catalog import available, model_spec
   for key, entry in available().items():
-    if spec.sha256 == model_spec(key)['sha256']:
-      checkpoint = re.findall(r'(?:^|/)([0-9a-f]{8})-[0-9a-f-]{27}(?=/|$)', spec.checkpoint or '')
+    if sha256 == model_spec(key)['sha256']:
+      checkpoint = re.findall(r'(?:^|/)([0-9a-f]{8})-[0-9a-f-]{27}(?=/|$)', checkpoint_path)
       suffix = f' ({checkpoint[-1]})' if checkpoint else ''
       return entry['name'] + suffix
-  return 'Cinque v2' if spec.sha256 == DEFAULT_SPEC.sha256 else f'App model {spec.sha256[:12]}'
+  return 'Cinque v2' if sha256 == DEFAULT_SPEC.sha256 else f'App model {sha256[:12]}'
 
 
 def parse_outputs(parser, spec, result):

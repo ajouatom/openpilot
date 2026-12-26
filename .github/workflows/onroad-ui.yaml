@@ -1,0 +1,101 @@
+name: Onroad UI
+
+on:
+  push:
+    branches: [carrot-wip]
+    paths:
+      - 'openpilot/selfdrive/ui/**'
+      - 'openpilot/cereal/**'
+      - 'opendbc_repo/opendbc/car/*.capnp'
+      - 'msgq_repo/msgq/**'
+      - '.github/workflows/onroad-ui.yaml'
+  pull_request:
+    paths:
+      - 'openpilot/selfdrive/ui/onroad_native/**'
+      - '.github/workflows/onroad-ui.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onroad-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WORKSPACE: openpilot/selfdrive/ui/onroad_native
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    name: native (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      # 시험은 두 구조 모두 PC 용 공유 메모리 카메라로 한다. 기기용 파일은 아래에서 따로 만든다.
+      CARROT_ONROAD_PC: 1
+      CARROT_REQUIRE_GLES: 1
+      CARROT_TEST_IMAGES: ${{ github.workspace }}/test-images
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Mesa and Cap'n Proto
+        run: |
+          # 미러 하나가 멈추면 작업 전체가 매달린다.
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99timeout
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends capnproto clang ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
+      - name: Format, lint and test without the network
+        working-directory: ${{ env.WORKSPACE }}
+        run: |
+          mkdir -p "$CARROT_TEST_IMAGES"
+          rustup toolchain install
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+          cargo test --workspace --locked --offline
+      # 지어낸 그림뿐이다. GPU 와 CPU 가 어디에서 다른지, 디버그 그래프가 어떻게 보이는지 볼 때 쓴다.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-images-${{ matrix.arch }}
+          path: test-images
+      - name: Build and check the device library
+        if: matrix.arch == 'aarch64'
+        env:
+          CARROT_ONROAD_PC: 0
+        working-directory: ${{ env.WORKSPACE }}
+        run: |
+          cargo build --release --locked --offline
+          mkdir -p "$RUNNER_TEMP/rust/out/onroad_native"
+          cp target/release/libcarrot_onroad.so "$RUNNER_TEMP/rust/out/onroad_native/"
+          python3 tools/input_hash.py write "$RUNNER_TEMP/rust/out/onroad_native"
+          python3 tools/input_hash.py check "$RUNNER_TEMP/rust/out/onroad_native"
+          python3 tools/input_hash.py check prebuilt/aarch64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.arch == 'aarch64'
+        with:
+          name: onroad-native-aarch64
+          path: ${{ runner.temp }}/rust/out/onroad_native
+          if-no-files-found: error
+
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --user pytest==9.1.1 ruff==0.15.21
+      - name: Check the host, the fallback and the tools
+        env:
+          PYTHONPATH: .
+        run: |
+          python3 -m ruff check "$WORKSPACE/tools" openpilot/selfdrive/ui/renderer_select.py openpilot/selfdrive/ui/native_*.py
+          python3 -m pytest -c /dev/null --rootdir=. --noconftest -q "$WORKSPACE/tools" \
+            openpilot/selfdrive/ui/tests/test_renderer_select.py openpilot/selfdrive/ui/tests/test_native_host.py

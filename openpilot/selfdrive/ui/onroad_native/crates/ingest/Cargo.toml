@@ -1,0 +1,32 @@
+[package]
+name = "ingest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# C++ 심(msgq · VisionIPC). 없으면 해석과 시험만 빌드한다.
+native = ["dep:cc"]
+
+[dependencies]
+arrayvec.workspace = true
+capnp = { version = "0.28", features = ["unaligned"] }
+model.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+capnpc = "0.28"
+cc = { version = "1", optional = true }
+
+[[example]]
+name = "publish"
+required-features = ["native"]
+
+[[test]]
+name = "native"
+required-features = ["native"]
+
+[lints]
+workspace = true

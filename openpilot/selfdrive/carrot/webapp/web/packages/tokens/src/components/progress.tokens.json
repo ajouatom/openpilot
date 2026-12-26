@@ -1,0 +1,71 @@
+{
+  "$description": "@carrot/ui progress component tokens (v0 draft; component -> semantic/component references only)",
+  "progress": {
+    "track": {
+      "$type": "color",
+      "$value": "{bg.inset}"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "{accent.bg.default}"
+    },
+    "height": {
+      "$type": "dimension",
+      "$value": "{space.1}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.full}"
+    },
+    "label": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "value": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      }
+    },
+    "focus": {
+      "ring": {
+        "$type": "color",
+        "$value": "{focus.ring}"
+      }
+    },
+    "bar": {
+      "duration": {
+        "$type": "dimension",
+        "$value": "{motion.duration.base}"
+      },
+      "ease": {
+        "$type": "cubicBezier",
+        "$value": "{motion.ease.standard}"
+      }
+    },
+    "indeterminate": {
+      "duration": {
+        "$type": "dimension",
+        "$value": "{motion.loading.indeterminate}"
+      },
+      "ease": {
+        "$type": "cubicBezier",
+        "$value": "{motion.ease.standard}"
+      }
+    }
+  }
+}

@@ -147,3 +147,48 @@ def test_camera_scc_driver_can_enable_then_disable_with_oem_main_still_on(button
   for _ in range(20):
     state._update_canfd_main_enabled(Buttons.NONE, main_button_released=False)
     assert not state.main_enabled
+
+
+def make_legacy_main_carstate(*, main_enabled=False, mode_limiter_sync=True, cruise_button_alt=False, longitudinal=True):
+  carstate = make_carstate(cruise_button_alt=cruise_button_alt)
+  carstate.CP = SimpleNamespace(openpilotLongitudinalControl=longitudinal)
+  carstate.main_enabled = main_enabled
+  carstate.mode_limiter_sync = mode_limiter_sync
+  carstate.sld_main_down = False
+  return carstate
+
+
+def clu11(*values):
+  return SimpleNamespace(vl_all={"CLU11": {"CF_Clu_SldMainSW": values}})
+
+
+@pytest.mark.parametrize("options", [{"mode_limiter_sync": False}, {"cruise_button_alt": True}, {"longitudinal": False}])
+def test_legacy_unsupported_does_not_read_clu11(options):
+  carstate = make_legacy_main_carstate(main_enabled=True, **options)
+  carstate._update_legacy_main_enabled(None, 0, 0)
+  assert carstate.main_enabled
+  carstate._update_legacy_main_enabled(None, 0, 1)
+  assert not carstate.main_enabled
+
+
+def test_legacy_mode_button_cycles_cruise_limiter_off_cruise():
+  carstate = make_legacy_main_carstate()
+  carstate._update_legacy_main_enabled(clu11(0), 0, 1)
+  assert carstate.main_enabled
+  carstate._update_legacy_main_enabled(clu11(1), 1, 0)
+  assert not carstate.main_enabled
+  carstate._update_legacy_main_enabled(clu11(0, 1), 0, 0)
+  assert not carstate.main_enabled
+  carstate._update_legacy_main_enabled(clu11(0), 0, 1)
+  assert carstate.main_enabled
+
+
+def test_legacy_main_wins_over_simultaneous_and_held_limiter():
+  carstate = make_legacy_main_carstate()
+  carstate._update_legacy_main_enabled(clu11(1), 0, 1)
+  assert carstate.main_enabled
+  carstate._update_legacy_main_enabled(clu11(), 1, 0)
+  carstate._update_legacy_main_enabled(clu11(1), 0, 0)
+  assert carstate.main_enabled
+  carstate._update_legacy_main_enabled(clu11(0, 1, 0), 0, 0)
+  assert not carstate.main_enabled

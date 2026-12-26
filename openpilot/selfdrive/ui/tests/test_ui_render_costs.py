@@ -35,13 +35,14 @@ def recording():
         return False
       return fn
   scope = {'rl': Raylib(), 'PC': False, 'RECORD': False, 'BURN_IN_MODE': False,
-           'time': SimpleNamespace(monotonic=lambda: 0), 'queue': queue}
+           'time': SimpleNamespace(monotonic=lambda: 0), 'queue': queue,
+           'raw_video': SimpleNamespace(picture=lambda milliseconds, size: b'%d:%d:' % (milliseconds, size))}
   cls = methods('application.py', 'GuiApplication', ['render', '_release_unused_render_texture'], scope)
   app = cls()
   app.__dict__.update(_profile_render_frames=0, _window_close_requested=False, _mouse=SimpleNamespace(get_events=list),
     _should_render=True, _render_texture=None, _record_enabled=False, _scale=1., _nav_stack_ticks=[], _nav_stack=[],
     _nav_stack_widgets_to_render=1, _show_fps=False, _show_touches=False, _grid_size=0, _record_frame_idx=2,
-    _record_every_n=3, _ffmpeg_queue=queue.Queue(maxsize=1), _record_t0=0, _record_max_sec=60, _frame=0,
+    _record_every_n=3, _ffmpeg_queue=queue.Queue(maxsize=1), _record_t0=0, _record_first=None, _record_max_sec=60, _frame=0,
     width=100, height=50, _scaled_width=100, _scaled_height=50, _monitor_fps=lambda: None,
     _read_framebuffer=lambda: 73)
   return app, calls, scope
@@ -150,7 +151,7 @@ def test_encoder_backpressure_skips_gpu_readback(recording, full):
   app._window_close_requested = True
   assert list(frames) == []
   assert ('load_image_from_texture' in [c[0] for c in calls]) is not full
-  assert app._ffmpeg_queue.get_nowait() == (b'previous' if full else b'1234')
+  assert app._ffmpeg_queue.get_nowait() == (b'previous' if full else b'0:4:1234')
 
 
 def test_text_measurement_cache_bounds_and_freshness(monkeypatch):

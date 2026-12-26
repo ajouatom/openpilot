@@ -87,6 +87,17 @@ def test_offroad_affinity_remains_safe_when_nice_cannot_be_raised(fake_scheduler
   assert all(w['aff'] == {0, 1, 2, 3} and w['nice'] == 19 for w in f.workers.values())
 
 
+def test_native_render_thread_stays_off_isolated_cores(fake_scheduler, monkeypatch):
+  f = fake_scheduler
+  monkeypatch.setattr(ds, 'thread_name', lambda tid: 'onroad-render' if tid == 12 else 'ui')
+  f.scheduler.update(True)
+  assert f.workers[12]['aff'] == {6}  # C4 has no little cores to share
+  f.scheduler.include_little = True
+  f.scheduler.update(True, force=True)
+  assert f.workers[11] == {'aff': {0, 1, 2, 3, 6}, 'nice': 19, 'policy': 0}
+  assert f.workers[12] == {'aff': {0, 1, 2, 3}, 'nice': 19, 'policy': 0}
+
+
 def test_cluster_uses_core4_with_the_same_transition_contract(fake_scheduler):
   f = fake_scheduler
   f.scheduler.core = 4

@@ -1,0 +1,93 @@
+{
+  "$description": "@carrot/ui readout component tokens (v0 draft; component -> semantic/component references only)",
+  "readout": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.surface}"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.subtle}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.2xl}"
+    },
+    "padding": {
+      "$type": "dimension",
+      "$value": "{space.5}"
+    },
+    "label": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "value": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.default}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.3xl}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.semibold}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.tight}"
+      }
+    },
+    "unit": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.md}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      }
+    },
+    "meta": {
+      "fg": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.sm}"
+      }
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.5}"
+    },
+    "main": {
+      "gap": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      }
+    },
+    "figure": {
+      "gap": {
+        "$type": "dimension",
+        "$value": "{space.2}"
+      }
+    }
+  }
+}

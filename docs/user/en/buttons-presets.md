@@ -79,6 +79,21 @@ Use `CruiseButtonMode=0` first if you want predictable grid-based `+/-` behavior
 
 A **long cancel press always disengages lateral control**, regardless of this mode.
 
+### `ModeLimiterSync`
+
+| Value | Behavior |
+|---:|---|
+| `0` | Existing behavior. Cruise main toggles only on the `CF_Clu_CruiseSwMain` button |
+| `1` | Also turn cruise main off when the MODE button selects the stock speed limiter |
+
+This setting is for legacy-CAN Hyundai/Kia cars whose single steering-wheel `MODE` button cycles **cruise → limiter → off → cruise** (for example the first-generation Kona Electric) when openpilot longitudinal control is used.
+
+On these cars, pressing `MODE` while cruise main is on makes the cluster send the limiter button (`CF_Clu_SldMainSW`) instead of the cruise main button (`CF_Clu_CruiseSwMain`), and the stock SCC turns its main off as it hands over to the limiter. openpilot does not read that signal and keeps cruise main on, so the cluster sees cruise and limiter on together and later `MODE` presses may not leave the limiter. With `1`, openpilot also turns cruise main off on the limiter button, so the next `MODE` press that turns the limiter off leaves both off and the one after that turns cruise back on, following the stock order.
+
+- Entering the limiter turns cruise main off, so active cruise disengages. Steering also disengages when `AlwaysLateral` is off.
+- It does not apply to cars that report buttons through `CRUISE_BUTTON_ALT` or to CAN-FD cars.
+- It is read once when openpilot starts; restart after changing it.
+
 ### `LfaButtonMode`
 
 | Value | Short LFA press |

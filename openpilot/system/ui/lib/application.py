@@ -22,6 +22,7 @@ from importlib.resources import as_file
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware import HARDWARE, PC
+from openpilot.system.ui.lib import raw_video
 from openpilot.system.ui.lib.display_calibration import display_calibration
 from openpilot.system.ui.lib.multilang import multilang
 from openpilot.common.realtime import Ratekeeper
@@ -351,6 +352,7 @@ class GuiApplication:
     self._record_dir = Path("/data/media/0/videos")
     self._record_max_sec = 60
     self._record_t0 = 0.0
+    self._record_first = None  # When the first picture of this file was drawn.
     self._record_every_n = 3
     self._record_frame_idx = 0
 
@@ -408,28 +410,22 @@ class GuiApplication:
     # 내부 튜닝(원하면 여기만 조절)
     record_quality = 23          # CRF
     record_bitrate = ""          # e.g. "2000k" (원하면 사용)
-    record_speed = 1             # 배속(출력 fps = 입력 fps * speed)
     preset = "ultrafast"
 
     fps = self._target_fps if self._target_fps > 0 else _DEFAULT_FPS
-    # Frames reach ffmpeg only every `_record_every_n` render frames, so the
-    # declared input rate must match that real capture rate; otherwise the
-    # encoded video plays back exactly `_record_every_n` times too fast.
-    capture_fps = fps / max(1, self._record_every_n)
-    output_fps = fps * record_speed
 
     ffmpeg_args = [
       "ffmpeg",
       "-v", "warning",
       "-nostats",
-      "-f", "rawvideo",
-      "-pix_fmt", "rgba",
-      "-s", f"{self._width}x{self._height}",
-      "-r", f"{capture_fps:g}",
+      # Every picture carries its own time. A slow screen or a busy encoder
+      # skips pictures, and at a fixed rate the rest would play too fast.
+      "-f", "matroska",
       "-i", "pipe:0",
       "-vf", "vflip,format=yuv420p",
-      "-r", str(output_fps),
+      "-vsync", "vfr",  # Never encode a picture again to fill a pause.
       "-c:v", "libx264",
+      "-g", "50",
       "-preset", preset,
       "-crf", str(record_quality),
     ]
@@ -445,42 +441,11 @@ class GuiApplication:
 
     self._ffmpeg_proc = subprocess.Popen(ffmpeg_args, stdin=subprocess.PIPE)
     self._ffmpeg_queue = queue.Queue(maxsize=8) # 60 -> 8, 메모리 사용량 줄이기 위해 버퍼 크기 감소
+    self._ffmpeg_queue.put_nowait(raw_video.header(self._width, self._height, fps))
+    self._record_first = None
     self._ffmpeg_stop_event = threading.Event()
-    self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
+    self._ffmpeg_thread = self._make_ffmpeg_writer()
     self._ffmpeg_thread.start()
-
-  def close_ffmpeg(self):
-    if self._ffmpeg_thread is not None:
-      self._ffmpeg_stop_event.set()
-      try:
-        self._ffmpeg_queue.put(None, timeout=1.0)
-      except Exception:
-        pass
-      self._ffmpeg_thread.join(timeout=30)
-
-    if self._ffmpeg_proc is not None:
-      try:
-        if self._ffmpeg_proc.stdin:
-          try:
-            self._ffmpeg_proc.stdin.flush()
-          except Exception:
-            pass
-          self._ffmpeg_proc.stdin.close()
-        try:
-          self._ffmpeg_proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-          self._ffmpeg_proc.terminate()
-          self._ffmpeg_proc.wait()
-      except Exception:
-        try:
-          self._ffmpeg_proc.kill()
-        except Exception:
-          pass
-
-    self._ffmpeg_proc = None
-    self._ffmpeg_queue = None
-    self._ffmpeg_thread = None
-    self._ffmpeg_stop_event = None  
 
   @property
   def frame(self):
@@ -560,7 +525,7 @@ class GuiApplication:
         self._ffmpeg_proc = subprocess.Popen(ffmpeg_args, stdin=subprocess.PIPE)
         self._ffmpeg_queue = queue.Queue(maxsize=60)  # Buffer up to 60 frames
         self._ffmpeg_stop_event = threading.Event()
-        self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
+        self._ffmpeg_thread = self._make_ffmpeg_writer()
         self._ffmpeg_thread.start()
 
       # OFFSCREEN disables FPS limiting for fast offline rendering (e.g. clips)
@@ -606,16 +571,22 @@ class GuiApplication:
     print(f"{green}UI window ready in {elapsed_ms:.1f} ms{reset}")
     sys.exit(0)
 
-  def _ffmpeg_writer_thread(self):
+  def _make_ffmpeg_writer(self):
+    # Keep the queue and pipe paired while close_ffmpeg detaches the recording.
+    return threading.Thread(target=self._ffmpeg_writer_thread, daemon=True,
+                            args=(self._ffmpeg_queue, self._ffmpeg_proc.stdin, self._ffmpeg_stop_event))
+
+  @staticmethod
+  def _ffmpeg_writer_thread(frames, pipe, stop):
     """Background thread that writes frames to ffmpeg."""
     while True:
       try:
-        data = self._ffmpeg_queue.get(timeout=1.0)
+        data = frames.get(timeout=1.0)
         if data is None:  # Sentinel to stop
           break
-        self._ffmpeg_proc.stdin.write(data)
+        pipe.write(data)
       except queue.Empty:
-        if self._ffmpeg_stop_event.is_set():
+        if stop.is_set():
           break
         continue
       except Exception:
@@ -968,7 +939,15 @@ class GuiApplication:
           if self._record_frame_idx % self._record_every_n == 0 and self._ffmpeg_queue is not None and not self._ffmpeg_queue.full():
             image = rl.load_image_from_texture(render_texture.texture)
             data_size = image.width * image.height * 4
-            data = bytes(rl.ffi.buffer(image.data, data_size))
+            pixels = rl.ffi.buffer(image.data, data_size)
+            if self._record_enabled:
+              now = time.monotonic()
+              if self._record_first is None:
+                self._record_first = now
+              stamp = raw_video.picture(round((now - self._record_first) * 1000), data_size)
+              data = b''.join((stamp, pixels))
+            else:
+              data = bytes(pixels)
             try:
               self._ffmpeg_queue.put_nowait(data)  # Async write via background thread
             except queue.Full:
@@ -989,6 +968,8 @@ class GuiApplication:
       pass
 
   def font(self, font_weight: FontWeight = FontWeight.NORMAL) -> rl.Font:
+    if font_weight == FontWeight.UNIFONT and font_weight not in self._fonts:
+      return self._load_font(font_weight)
     return self._fonts[font_weight]
 
   def has_font(self, font_weight: FontWeight) -> bool:
@@ -1005,19 +986,25 @@ class GuiApplication:
   def _load_fonts(self, font_weights: Iterable[FontWeight] | None = None):
     # Bootstrap UIs run before SCons has generated the large multilingual font
     # atlases. Let them load only the small set they actually render.
-    weights = tuple(FontWeight) if font_weights is None else tuple(dict.fromkeys((FontWeight.NORMAL, *font_weights)))
+    # UNIFONT 는 설정의 언어 고르기에서만 쓴다. font() 가 처음 부를 때 읽는다.
+    weights = tuple(fw for fw in FontWeight if fw != FontWeight.UNIFONT) if font_weights is None else \
+              tuple(dict.fromkeys((FontWeight.NORMAL, *font_weights)))
     for fw in weights:
-      fnt_path = FONT_DIR / fw
-      font_path = self._resolve_font_path(fnt_path)
-      if font_path != fnt_path:
-        cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
+      self._load_font(fw)
 
-      font = self._load_font_path(font_path, fw)
-      if fw != FontWeight.UNIFONT and self._font_texture_valid(font):
-        rl.gen_texture_mipmaps(font.texture)
-        rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+  def _load_font(self, fw: FontWeight) -> rl.Font:
+    fnt_path = FONT_DIR / fw
+    font_path = self._resolve_font_path(fnt_path)
+    if font_path != fnt_path:
+      cloudlog.warning(f"Font atlas missing, loading source font instead: {font_path}")
 
-      self._fonts[fw] = font
+    font = self._load_font_path(font_path, fw)
+    if fw != FontWeight.UNIFONT and self._font_texture_valid(font):
+      rl.gen_texture_mipmaps(font.texture)
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+
+    self._fonts[fw] = font
+    return font
 
   def _resolve_font_path(self, fnt_path: Path) -> Path:
     if fnt_path.exists():

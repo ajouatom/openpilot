@@ -1,0 +1,101 @@
+@layer cw.patterns {
+  /* The letters, rows and buttons keep the sizes of the previous web. */
+  .system-terminal-shell[data-terminal] {
+    --cw-system-terminal-font-size: 13px;
+    --cw-system-terminal-line-height: 1.25;
+    --cw-system-terminal-status-size: 11px;
+    --cw-system-terminal-path-size: 11px;
+    --cw-system-terminal-reconnect-size: 13px;
+    --cw-system-terminal-reconnect-min-height: 36px;
+    --cw-system-terminal-key-size: 13px;
+    --cw-system-terminal-key-min-height: 36px;
+    --cw-system-terminal-key-padding-x: 13px;
+  }
+
+  @media (max-width: 640px) {
+    .system-terminal-shell[data-terminal] {
+      --cw-system-terminal-font-size: 12px;
+      --cw-system-terminal-reconnect-size: 11px;
+      --cw-system-terminal-reconnect-min-height: 32px;
+      --cw-system-terminal-reconnect-padding-x: 9px;
+      --cw-system-terminal-key-size: 12px;
+      --cw-system-terminal-key-min-height: 34px;
+      --cw-system-terminal-key-padding-x: 10px;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .system-terminal-shell[data-terminal] {
+      --cw-system-terminal-font-size: 11px;
+    }
+  }
+
+  .system-terminal-shell[data-terminal] .terminal-screen {
+    padding: var(--cw-space-2);
+  }
+
+  .system-terminal-shell[data-terminal] .system-terminal__bar {
+    flex-wrap: wrap;
+  }
+
+  .system-terminal-shell[data-terminal] .system-terminal__meta {
+    flex: 1 1 0;
+    min-width: min-content;
+    flex-wrap: nowrap;
+  }
+
+  /* One line at any length. A longer folder must not resize the shared session. */
+  .system-terminal-shell[data-terminal] .system-terminal__path {
+    flex: 0 1 auto;
+    min-width: 0;
+    width: 0;
+    flex-grow: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @container terminal (width < 600px) and (height > 480px) {
+    .system-terminal-shell[data-terminal] .system-terminal__meta {
+      flex-wrap: wrap;
+    }
+
+    .system-terminal-shell[data-terminal] .system-terminal__path {
+      flex-basis: 100%;
+    }
+  }
+
+  .system-terminal-shell[data-terminal] .system-terminal__status {
+    overflow-wrap: break-word;
+  }
+
+  /* One finger scrolls the history, which only the terminal knows. */
+  .system-terminal-shell[data-terminal] .terminal-screen {
+    touch-action: pinch-zoom;
+  }
+
+  .terminal-host {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* The filled cursor shows the focus. Forced colors can hide it. */
+  @media (forced-colors: active) {
+    .terminal-screen:has(.xterm-helper-textarea:focus-visible) {
+      outline: var(--cw-focus-width) solid Highlight;
+      outline-offset: calc(-1 * var(--cw-focus-width));
+    }
+  }
+}
+
+/* xterm's distributed stylesheet is unlayered. Keep its composition popup
+   and keyboard input aligned with the surrounding terminal. */
+.terminal-host .xterm .composition-view {
+  background: var(--cw-system-terminal-fg);
+  color: var(--cw-system-terminal-bg);
+}
+
+.terminal-host .xterm .xterm-helper-textarea {
+  font-size: var(--cw-text-size-md);
+}

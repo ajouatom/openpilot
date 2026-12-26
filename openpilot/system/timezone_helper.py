@@ -44,10 +44,13 @@ def apply_timezone(tz: str, source: str, params: Params | None = None) -> bool:
     return False  # 더 신뢰도 높은 출처가 이미 설정함 -> 유지
 
   try:
-    install_zone(tz)
+    changed = install_zone(tz)
   except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
     cloudlog.exception("timezone: failed to install timezone")
     return False
+
+  if not changed and cur == source and params.get("TimezoneName") == tz:
+    return True
 
   params.put("TimezoneName", tz)
   params.put("TimezoneSource", source)

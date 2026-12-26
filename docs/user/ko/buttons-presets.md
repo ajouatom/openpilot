@@ -43,7 +43,7 @@ Carrot Web의 개별 기본값 복원은 `carrot_settings.json`의 `default`를 
 <a id="button-modes"></a>
 ## 1. 버튼 모드
 
-관련 설정은 `CruiseButtonMode`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode`입니다.
+관련 설정은 `CruiseButtonMode`, `CancelButtonMode`, `ModeLimiterSync`, `LfaButtonMode`, `PaddleMode`입니다.
 
 ### `CruiseButtonMode`
 
@@ -80,6 +80,21 @@ Carrot Web의 개별 기본값 복원은 `carrot_settings.json`의 `default`를 
 | 1 | 크루즈 캔슬과 함께 횡제어도 해제 |
 
 캔슬 버튼을 **길게 누르면 모드와 관계없이 횡제어까지 해제**합니다. 짧게 눌렀는데 조향까지 꺼지는 것이 싫다면 `0`, 캔슬 한 번으로 모두 해제하려면 `1`의 동작을 확인하세요.
+
+### `ModeLimiterSync`
+
+| 값 | 동작 |
+|---:|---|
+| 0 | 기존 동작. 크루즈 메인은 `CF_Clu_CruiseSwMain` 버튼으로만 켜고 끔 |
+| 1 | MODE 버튼이 순정 속도 제한(리미트)을 고르면 크루즈 메인도 함께 끔 |
+
+일반 CAN 현대·기아 차량 중 핸들의 `MODE` 버튼 하나로 **크루즈 → 리미트 → 일반(꺼짐) → 크루즈**를 돌리는 차량(예: 코나 일렉트릭 1세대)에서 오픈파일럿 종방향 제어를 쓸 때를 위한 설정입니다.
+
+이런 차량에서 크루즈 메인이 켜진 상태로 `MODE`를 누르면 계기판은 크루즈 메인 버튼(`CF_Clu_CruiseSwMain`) 대신 리미트 버튼(`CF_Clu_SldMainSW`)을 보내고, 순정 SCC는 메인을 끈 채 리미트로 넘어갑니다. 오픈파일럿은 이 신호를 보지 않아 크루즈 메인을 켠 채 남기므로, 계기판이 크루즈와 리미트를 함께 켜진 상태로 보고 이후 `MODE`를 눌러도 리미트에서 빠져나오지 못할 수 있습니다. `1`로 두면 리미트 버튼을 받을 때 오픈파일럿 크루즈 메인도 끄므로, 리미트를 끄는 다음 `MODE`에서 일반 상태가 되고 그다음 `MODE`에서 다시 크루즈가 켜지는 순정 순서로 돌아갑니다.
+
+- 리미트로 넘어가면 크루즈 메인이 꺼지므로 활성 크루즈도 해제됩니다. `AlwaysLateral`이 꺼져 있으면 조향도 함께 해제됩니다.
+- `CRUISE_BUTTON_ALT` 메시지로 버튼을 받는 차량과 CAN-FD 차량에는 적용되지 않습니다.
+- 시동(오픈파일럿 시작) 때 한 번 읽으므로 바꾼 뒤에는 다시 시작해야 적용됩니다.
 
 ### `LfaButtonMode`
 

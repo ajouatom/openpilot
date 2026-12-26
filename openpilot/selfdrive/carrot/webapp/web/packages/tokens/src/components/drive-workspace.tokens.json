@@ -1,0 +1,88 @@
+{
+  "$description": "Drive workspace component tokens (themed full-bleed shell, slots, Vision lobby/ambient, divider, Navi/Insights panes, loading states)",
+  "drive-workspace": {
+    "surface": {
+      "bg": { "$type": "color", "$value": "{bg.canvas}" },
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "fg-muted": { "$type": "color", "$value": "{fg.muted}" },
+      "warm": { "$type": "color", "$value": "{accent.bg.default}" },
+      "cool": { "$type": "color", "$value": "{fg.subtle}" }
+    },
+    "slot": {
+      "bg": { "$type": "color", "$value": "{bg.transparent}" }
+    },
+    "divider": {
+      "handle": { "$type": "color", "$value": "{fg.subtle}" },
+      "handle-hover": { "$type": "color", "$value": "{fg.default}" },
+      "handle-active": { "$type": "color", "$value": "{accent.bg.default}" },
+      "halo": {
+        "$type": "color",
+        "$value": "color-mix(in oklab, {bg.canvas} 72%, transparent)"
+      },
+      "shadow": { "$type": "shadow", "$value": "{shadow.floating}" },
+      "line": {
+        "$type": "color",
+        "$value": "color-mix(in oklab, {border.default} 80%, transparent)"
+      },
+      "line-width": { "$type": "dimension", "$value": "{border.width.thick}" },
+      "handle-width": { "$type": "dimension", "$value": "{space.2}" },
+      "handle-hover-width": { "$type": "dimension", "$value": "{space.3}" },
+      "handle-active-width": { "$type": "dimension", "$value": "{space.3}" },
+      "handle-length": { "$type": "dimension", "$value": "{space.10}" },
+      "settle-duration": { "$type": "duration", "$value": "{motion.duration.slow}" },
+      "settle-ease": { "$type": "cubicBezier", "$value": "{motion.ease.emphasized}" },
+      "readout-bg": { "$type": "color", "$value": "{bg.raised}" },
+      "readout-fg": { "$type": "color", "$value": "{fg.default}" },
+      "readout-border": { "$type": "color", "$value": "{border.default}" },
+      "readout-shadow": { "$type": "shadow", "$value": "{shadow.floating}" }
+    },
+    "stage": {
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "live-bg": { "$type": "color", "$value": "{stage.bg}" },
+      "live-fg": { "$type": "color", "$value": "{stage.fg}" },
+      "live-border": { "$type": "color", "$value": "{stage.border}" },
+      "live-focus": { "$type": "color", "$value": "{stage.focus}" }
+    },
+    "ambient": {
+      "warm": { "$type": "color", "$value": "{accent.fg.default}" },
+      "cool": { "$type": "color", "$value": "{fg.subtle}" }
+    },
+    "pane": {
+      "card-bg": { "$type": "color", "$value": "{bg.raised}" },
+      "card-border": { "$type": "color", "$value": "{border.default}" },
+      "card-shadow": { "$type": "shadow", "$value": "{shadow.floating}" },
+      "card-radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "eyebrow-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "status-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "status-mark": { "$type": "color", "$value": "{status.success.fg}" }
+    },
+    "navi": {
+      "bg": { "$type": "color", "$value": "{bg.canvas}" },
+      "glow": { "$type": "color", "$value": "{border.strong}" },
+      "map": { "$type": "color", "$value": "{border.default}" },
+      "route": { "$type": "color", "$value": "{status.success.fg}" },
+      "route-casing": { "$type": "color", "$value": "{bg.canvas}" },
+      "route-remaining": { "$type": "color", "$value": "{fg.muted}" },
+      "ego": { "$type": "color", "$value": "{accent.bg.default}" },
+      "maneuver-bg": { "$type": "color", "$value": "{accent.soft.bg}" },
+      "maneuver-fg": { "$type": "color", "$value": "{accent.soft.fg}" }
+    },
+    "insights": {
+      "bg": { "$type": "color", "$value": "{bg.canvas}" },
+      "glow": { "$type": "color", "$value": "{accent.bg.default}" },
+      "line-speed": { "$type": "color", "$value": "{status.success.fg}" },
+      "line-steer": { "$type": "color", "$value": "{accent.fg.default}" },
+      "grid": { "$type": "color", "$value": "{border.subtle}" }
+    },
+    "state": {
+      "panel-bg": { "$type": "color", "$value": "{bg.surface}" },
+      "panel-border": { "$type": "color", "$value": "{border.default}" },
+      "panel-shadow": { "$type": "shadow", "$value": "{shadow.overlay}" },
+      "panel-radius": { "$type": "dimension", "$value": "{radius.3xl}" },
+      "icon-bg": { "$type": "color", "$value": "{bg.inset}" },
+      "icon-fg": { "$type": "color", "$value": "{status.warning.fg}" },
+      "title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "text-fg": { "$type": "color", "$value": "{fg.muted}" }
+    }
+  }
+}

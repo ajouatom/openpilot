@@ -1,0 +1,352 @@
+name: Carrot Web preflight
+
+on:
+  push:
+    branches: [carrot-wip]
+    paths:
+      - '.github/workflows/carrot-web.yaml'
+      - 'launch_chffrplus.sh'
+      - 'launch_env.sh'
+      - 'restart.sh'
+      - 'openpilot/__init__.py'
+      - 'openpilot/system/hardware/tici/agnos.py'
+      - 'openpilot/system/ui/updater.py'
+      - 'openpilot/system/hardware/tici/agnos.json'
+      - 'openpilot/system/hardware/tici/agnos-tici.json'
+      - 'openpilot/selfdrive/ui/translations/languages.json'
+      - 'scripts/carrot_web_watchdog.sh'
+      - 'scripts/carrot_web_native.sh'
+      - 'scripts/finish_update.sh'
+      - 'openpilot/selfdrive/carrot/carrot_server.py'
+      - 'openpilot/system/tests/test_carrot_web_watchdog.py'
+      - 'openpilot/system/tests/test_finish_update.py'
+      - 'openpilot/system/tests/test_launch_order.py'
+      - 'openpilot/selfdrive/carrot/webapp/**'
+      - 'openpilot/selfdrive/carrot/vision/**'
+      # The parts of the onroad UI that Carrot Vision is built from.
+      - 'openpilot/selfdrive/ui/onroad_native/Cargo.toml'
+      - 'openpilot/selfdrive/ui/onroad_native/assets/**'
+      - 'openpilot/selfdrive/ui/onroad_native/vendor/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/components/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/ingest/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/model/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/raster/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/recorder/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/scene/**'
+      - 'openpilot/selfdrive/ui/onroad_native/crates/webgl/**'
+      - 'openpilot/selfdrive/assets/icons/carrot_web.png'
+      - 'openpilot/selfdrive/assets/icons/microphone.png'
+      - 'openpilot/selfdrive/assets/images/button_settings.png'
+      - 'third_party/linux/include/**'
+      - 'tools/carrot_android/src/me/shind0/carrotweb/*.java'
+      - 'tools/carrot_assistant/*bridge.mjs'
+      - 'tools/carrot_assistant/package*.json'
+      - 'openpilot/selfdrive/carrot/web/src/features/drive/core/content_catalog.json'
+      - 'openpilot/selfdrive/carrot_settings.json'
+      - 'openpilot/selfdrive/modeld/model_library.py'
+      - 'openpilot/selfdrive/modeld/model_catalog/**'
+      - 'openpilot/selfdrive/assets/training/**'
+      - 'openpilot/selfdrive/assets/offroad/fcc.html'
+      - 'openpilot/selfdrive/assets/sounds*/**'
+      - 'openpilot/cereal/**'
+      - 'openpilot/tools/replay/**'
+      - 'openpilot/system/camerad/cameras/nv12_info.h'
+      - 'openpilot/system/hardware/base.h'
+      - 'openpilot/system/hardware/hw.h'
+      - 'openpilot/system/hardware/pc/hardware.h'
+      - 'openpilot/common/**'
+      - 'msgq_repo/**'
+      - 'opendbc_repo/opendbc/car/**/*.capnp'
+      - 'SConstruct'
+      - '**/SConscript'
+      - 'rednose_repo/site_scons/site_tools/rednose_filter.py'
+      - 'site_scons/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carrot-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Independent parts on their own runners. Only `package` makes the files to deliver.
+        include:
+          - {arch: x86_64, os: ubuntu-24.04, part: web}
+          - {arch: x86_64, os: ubuntu-24.04, part: rust}
+          - {arch: aarch64, os: ubuntu-24.04-arm, part: rust}
+          - {arch: x86_64, os: ubuntu-24.04, part: vision}
+          - {arch: aarch64, os: ubuntu-24.04-arm, part: vision}
+          - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 320}
+          - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 844}
+          - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 1280}
+          - {arch: x86_64, os: ubuntu-24.04, part: host}
+          - {arch: x86_64, os: ubuntu-24.04, part: package}
+          - {arch: aarch64, os: ubuntu-24.04-arm, part: package}
+    name: ${{ matrix.part }} (${{ matrix.arch }}${{ matrix.width && format(', {0} px', matrix.width) }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: openpilot/selfdrive/carrot/webapp
+    env:
+      CARROT_WEB_BUILD_ID: ${{ github.sha }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
+          package-manager-cache: false
+      - name: Prepare the native tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends capnproto dbus-daemon python3-pytest python3-aiohttp
+          rustup show active-toolchain
+          rustc -vV
+          cc --version
+          ldd --version
+      - name: Prepare the browser's Rust target
+        if: matrix.part != 'rust'
+        working-directory: openpilot/selfdrive/carrot/vision
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      # The programs compile next to the web assets, on the cores that those leave idle.
+      - name: Build the web assets and the programs
+        if: matrix.part != 'rust' && matrix.part != 'vision'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [[ $PART == browser || $PART == package ]]; then
+            cargo build -p carrot-web --locked --release &
+            server=$!
+          fi
+          (
+            cd web
+            corepack enable pnpm
+            test "$(node -p 'process.versions.node')" = "$(cat .node-version)"
+            expected_pm=$(node -p "require('./package.json').packageManager")
+            test "pnpm@$(pnpm --version)" = "$expected_pm"
+            pnpm install --frozen-lockfile
+            pnpm run build
+          )
+          if [[ $PART == package ]]; then bash deploy/build-vision.sh; fi
+          if [[ ${server:-} ]]; then
+            wait "$server"
+            readelf --dynamic --version-info target/release/carrot-web
+          fi
+      - name: Check web assets
+        if: matrix.part == 'web'
+        working-directory: openpilot/selfdrive/carrot/webapp/web
+        run: pnpm run check
+      - name: Check the native server
+        if: matrix.part == 'rust'
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets --features openapi -- -D warnings
+          cargo test --locked --features openapi
+          cargo run --locked -p carrot-web --features openapi --bin export-openapi > "$RUNNER_TEMP/openapi.json"
+          diff -u schemas/openapi.json "$RUNNER_TEMP/openapi.json"
+          bash -n ../../../../launch_chffrplus.sh
+          bash -n ../../../../scripts/carrot_web_watchdog.sh
+          bash -n ../../../../scripts/carrot_web_native.sh
+          bash -n deploy/trial/carrot_web_watchdog.sh
+      - name: Check Carrot Vision
+        if: matrix.part == 'vision'
+        working-directory: openpilot/selfdrive/carrot/vision
+        env:
+          # The camera and the encoder of a PC. `package` compiles those of the device.
+          CARROT_ONROAD_PC: 1
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --lib -p web -p replay --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --workspace
+      - name: Test web startup and restart
+        if: matrix.part == 'rust'
+        working-directory: openpilot/system/tests
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_finish_update.py test_launch_order.py
+      - name: Install the media and Android tools
+        if: matrix.part == 'browser' || matrix.part == 'host'
+        run: |
+          packages=(ffmpeg libandroid-json-java)
+          if ! command -v javac || ! command -v java; then
+            packages+=(default-jdk-headless)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          javac -version
+          java -version
+      - name: Exercise demo and device entry points in Chrome
+        if: matrix.part == 'browser'
+        env:
+          CARROT_BROWSER_WIDTHS: ${{ matrix.width }}
+        run: node web/scripts/browser.mjs
+      - name: Exercise integrated stores and two-tab conflicts
+        if: matrix.part == 'host'
+        run: |
+          cargo build --locked -p carrot-web --example trial_host
+          npm ci --prefix ../../../../tools/carrot_assistant --ignore-scripts --no-audit --no-fund
+          node integration-tests/host.mjs target/debug/examples/trial_host
+      - name: Exercise the drive screen in Chrome
+        if: matrix.part == 'host'
+        run: node web/scripts/vision-screen-browser.mjs
+      - name: Exercise the road video over failing links
+        if: matrix.part == 'host'
+        run: |
+          cargo build --locked -p carrot-web --example stream_host --example sample_vision
+          node web/scripts/road-video-browser.mjs target/debug/examples/stream_host
+      - name: Package preflight files
+        if: matrix.part == 'package'
+        run: |
+          node deploy/preflight.mjs
+          export CARROT_WEB_TEST_PACKAGE="$RUNNER_TEMP/carrot-web-${{ matrix.arch }}"
+          node --test integration-tests/inputs.test.mjs integration-tests/preflight.test.mjs integration-tests/loopback.test.mjs
+          tar -C "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}" -czf "$RUNNER_TEMP/carrot-web.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'package'
+        with:
+          name: carrot-web-preflight-${{ env.CARROT_WEB_BUILD_ID }}
+          path: ${{ runner.temp }}/carrot-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      # The host under test must outlive removal of the old web from HEAD.
+      - name: Fetch the fixed pre-migration client for the direct upgrade test
+        if: matrix.part == 'package'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 23e807d05309a4008af7f66e212b035afd755267
+          persist-credentials: false
+          path: legacy-reference
+          sparse-checkout: |
+            openpilot/common
+            openpilot/selfdrive/carrot/server
+            openpilot/selfdrive/carrot/web
+      - name: Build and exercise the isolated native candidate
+        if: matrix.part == 'package'
+        env:
+          CARROT_WEB_BUILD_ID: ${{ github.sha }}-${{ matrix.arch }}-candidate
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          bash deploy/build-native.sh --candidate
+          export CARROT_WEB_NATIVE_DIR="$PWD/out/native"
+          source "$CARROT_WEB_NATIVE_DIR/venv/bin/activate"
+          cargo clippy --locked -p carrot-web --features candidate --bin carrot-web -- -D warnings
+          cargo test --locked -p carrot-web --features candidate --bin carrot-web
+          cargo build --locked --release -p cereal-bridge --bin carrot-collector
+          cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
+          node deploy/preflight.mjs --candidate
+          export CARROT_WEB_TEST_PACKAGE="$RUNNER_TEMP/carrot-web-candidate-${{ matrix.arch }}"
+          node --test integration-tests/candidate-package.test.mjs
+          bash integration-tests/candidate.sh "$CARROT_WEB_TEST_PACKAGE"
+          # A second executable from this checkout for rollback tests only.
+          export CARROT_WEB_BUILD_ID="${{ github.sha }}-${{ matrix.arch }}-baseline"
+          cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
+          node deploy/preflight.mjs --baseline
+          bash integration-tests/boot.sh "$CARROT_WEB_TEST_PACKAGE"
+          tar -C "$CARROT_WEB_TEST_PACKAGE" -czf "$RUNNER_TEMP/carrot-web-${{ matrix.arch }}.tar.gz" .
+      - name: Exercise offline handoff through the original Git Pull
+        if: matrix.part == 'package'
+        env:
+          CARROT_LEGACY_REPO: ${{ github.workspace }}/legacy-reference
+        run: node --test integration-tests/handoff.test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'package'
+        with:
+          name: carrot-web-candidate-${{ env.CARROT_WEB_BUILD_ID }}
+          path: ${{ runner.temp }}/carrot-web-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # No source checkout or build commands in the signing job.
+  attest:
+    needs: [prebuild, cereal-bridge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: carrot-web-candidate-${{ github.sha }}-${{ matrix.arch }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: provenance
+        with:
+          subject-path: carrot-web-${{ matrix.arch }}.tar.gz
+          create-storage-record: false
+      - name: Verify the signed archive against the triggering commit and workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          gh attestation verify "carrot-web-${{ matrix.arch }}.tar.gz" --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/carrot-web.yaml" --deny-self-hosted-runners
+          cp "$BUNDLE" "carrot-web-${{ matrix.arch }}.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: carrot-web-proof-${{ github.sha }}-${{ matrix.arch }}
+          path: carrot-web-${{ matrix.arch }}.sigstore.json
+          if-no-files-found: error
+          retention-days: 7
+
+  cereal-bridge:
+    name: Validate cereal bridge on Linux x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
+          package-manager-cache: false
+      - name: Build native PC test dependencies
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/build-tools" uv==0.11.28
+          export PATH="$RUNNER_TEMP/build-tools/bin:$PATH"
+          bash openpilot/selfdrive/carrot/webapp/deploy/build-native.sh
+      - name: Build device pages for the isolated stream test
+        working-directory: openpilot/selfdrive/carrot/webapp/web
+        run: |
+          source "$GITHUB_WORKSPACE/.venv/bin/activate" # capnp
+          (cd ../../vision && rustup toolchain install && rustup target add wasm32-unknown-unknown)
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Test read-only cereal bridge
+        working-directory: openpilot/selfdrive/carrot/webapp
+        run: |
+          source "$GITHUB_WORKSPACE/.venv/bin/activate"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          cargo clippy -p cereal-bridge --locked --all-targets -- -D warnings
+          cargo test -p cereal-bridge --locked --all-targets
+          bash integration-tests/native.sh --with-browser
+          node schemas/check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cereal-pc-manifest-${{ github.sha }}
+          path: openpilot/selfdrive/carrot/webapp/out/native-manifest.json
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,66 @@
+@layer cw.patterns {
+  .support-status {
+    position: relative;
+    flex: none;
+    min-height: var(--cw-size-touch);
+    min-width: var(--cw-size-touch);
+  }
+
+  @media (max-width: 760px) {
+    .support-status {
+      padding-inline: 0;
+    }
+
+    .support-status__text {
+      display: none;
+    }
+  }
+
+  .support-open {
+    position: relative;
+    display: inline-flex;
+    max-width: 100%;
+  }
+
+  .support-dialog .terminal-support {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .support-dialog [role="timer"],
+  .support-dialog .support-pin {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .support-decision {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--cw-space-2);
+  }
+
+  .support-decision .support-actions {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+
+  .support-dialog .support-share {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--cw-space-2);
+  }
+
+  .support-dialog .cw-manual-field {
+    min-width: 0;
+  }
+
+  .support-dialog .support-share button {
+    min-height: var(--cw-size-touch);
+  }
+
+  @media (pointer: coarse) {
+    .support-dialog .cw-manual-field input {
+      font-size: var(--cw-text-size-md);
+    }
+  }
+}
