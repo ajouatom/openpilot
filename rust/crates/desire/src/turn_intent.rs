@@ -32,18 +32,23 @@ const STEER_DEG: f64 = 25.;
 const TURNED_DEG: f64 = 40.;
 
 /// `Left::score` this high for `SURE_RUNS` frames asks. Over 100 h, with every
-/// drive scored by a model that had not seen it: 135 of 174 left turns in time
-/// and 4 wrong requests in 1349 lever uses. The rules, which the right lever
-/// keeps: 99 and 31 (06_dev/fp_first_20261225/turns).
+/// drive scored by a model that had not seen it: 133 of 174 left turns in time
+/// and 1 wrong request in 1349 lever uses. The rules, which the right lever
+/// keeps: 97 and 30 (06_dev/fp_first_20261225/turns).
 const SURE: f64 = 0.7;
 const SURE_RUNS: u32 = 6;
 /// Below `BENT_ONLY_KPH` only once the model's plan or the wheel goes left: slow,
 /// the model follows a wrong request most readily, and a right one that comes
-/// late still turns the car (`turn_memory` enters it old).
+/// late still turns the car (`turn_memory` enters it old). Up to 25 instead of
+/// 15 km/h spares 36 of 163 wrong requests for 1 of 134 turns in time.
 const BENT_PLAN_DEG: f64 = 8.;
 const BENT_WHEEL_DEG: f64 = 6.;
-const BENT_ONLY_KPH: f64 = 15.;
+const BENT_ONLY_KPH: f64 = 25.;
 const SCORED_KPH: RangeInclusive<f64> = 3.0..=50.;
+/// A left lane change that has run longer goes on: until then the car has moved
+/// 0.1 m (median of 634). Above 30 km/h a lever latched in the turning lane
+/// starts one at once, across the centre line.
+const JUST_BEGUN_S: f64 = 1.;
 const SCORED_STEER_DEG: f64 = 60.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,9 +175,9 @@ pub enum Take {
     /// Released, reversed or unverified lever, not the driver's lamp, or no
     /// update within GAP_S.
     LatchEnded,
-    /// A lane change already runs, on the left only one to the right, so the
-    /// gesture gives no turn now; the candidate is dropped, never kept for a
-    /// later Off.
+    /// A lane change already runs, on the left only one to the right (the detector
+    /// itself lets one to the left go on), so the gesture gives no turn now; the
+    /// candidate is dropped, never kept for a later Off.
     LaneChange,
     Blocked,
     NotVehicleReady,
@@ -257,6 +262,8 @@ pub struct TurnIntent {
     previous: Option<f64>,
     /// Last frame that was inactive, invalid, in a lane change or with a desire.
     clear: f64,
+    /// First frame of the lane change that runs.
+    changing: Option<f64>,
     speeds: VecDeque<(f64, f64)>,
     latch: Option<Latch>,
 }
@@ -283,6 +290,8 @@ impl TurnIntent {
             self.clear = now;
             self.latch = None;
         }
+        // The same frame again, or an older one, confirms nothing.
+        let newer = self.previous.is_none_or(|previous| now > previous);
         self.previous = Some(now);
         let good = f.model_valid
             && f.native
@@ -311,6 +320,8 @@ impl TurnIntent {
         if f.phase != State::Off || f.desire != 0 || !active || !good {
             self.clear = now;
         }
+        self.changing = matches!(f.phase, State::Starting | State::Finishing)
+            .then(|| self.changing.unwrap_or(now));
         if self.latch.as_ref().map_or(0, |latch| latch.direction) != direction {
             self.latch = (direction != 0).then(|| Latch {
                 direction,
@@ -386,11 +397,13 @@ impl TurnIntent {
         let scored = left.map(|left| {
             if !SCORED_KPH.contains(&speed) {
                 Status::Speed
-            } else if angle.abs() >= SCORED_STEER_DEG {
+            } else if angle.is_nan() || angle.abs() >= SCORED_STEER_DEG {
                 Status::Steering
             } else if latch.turned {
                 // The score stays high while the wheel unwinds out of the turn.
                 Status::Past40
+            } else if self.changing.is_some_and(|t| now - t > JUST_BEGUN_S) {
+                Status::LaneOrRecovery
             } else if left.beside && (left.lane || f.phase != State::Off) {
                 Status::CarBeside
             } else if left.score >= SURE {
@@ -403,7 +416,7 @@ impl TurnIntent {
             Some(status) => active && status == Status::Stabilizing,
             None => base && if long { staged } else { direct },
         };
-        latch.count = if holds {
+        latch.count = if holds && newer {
             latch.count.saturating_add(1)
         } else {
             0
@@ -416,8 +429,10 @@ impl TurnIntent {
             None => 3,
         };
         // Scored, it is asked again until `DesireHelper` has taken it: at the
-        // start of a latch the lamp may still be dark.
-        latch.emitted |= left.is_some() && f.desire == 1;
+        // start of a latch the lamp may still be dark. And once it has let go of it.
+        if left.is_some() {
+            latch.emitted = f.desire == 1;
+        }
         let candidate = !latch.emitted && latch.count >= needed;
         latch.emitted |= candidate && left.is_none();
         let status = if latch.emitted {
@@ -720,10 +735,10 @@ mod tests {
         }
     }
 
-    /// `Left` on a road without a lane there, the turn likely.
+    /// `Left` on a road without a lane there, the turn likely and in the plan.
     const TURN: Left = Left {
         score: 0.9,
-        plan_deg: 0.,
+        plan_deg: 9.,
         lane: false,
         beside: false,
     };
@@ -762,13 +777,13 @@ mod tests {
             (frame(i), Left { score, ..TURN })
         };
         assert_eq!(first(20, dip).0, Some(10));
-        // Asked again until the desire says that it was taken.
+        // Asked again until the desire says that it was taken, and once it is gone.
         let asked = scored(20, |i| {
-            let desire = u8::from(i >= 8);
+            let desire = u8::from((8..15).contains(&i));
             (Frame { desire, ..frame(i) }, TURN)
         });
         let asked: Vec<bool> = asked.iter().map(|s| s.unwrap().candidate).collect();
-        assert!((0..20).all(|i| asked[i] == (5..8).contains(&i)));
+        assert!((0..20).all(|i| asked[i] == (i >= 5 && !(8..15).contains(&i))));
         // The right lever does not look at it.
         let mut detector = TurnIntent::default();
         let right = (0..20).position(|i| {
@@ -780,16 +795,20 @@ mod tests {
 
     #[test]
     fn slow_it_waits_until_the_plan_or_the_wheel_goes_left() {
-        let slow = |i: usize, plan: f64, wheel: f64| {
-            let mut f = with_speed(frame(i), 10.);
+        let at = |kph: f64, i: usize, plan: f64, wheel: f64| {
+            let mut f = with_speed(frame(i), kph);
             f.car.as_mut().unwrap().steering_angle_deg = if i < 30 { 0. } else { wheel };
             let plan_deg = if i < 30 { 0. } else { plan };
             (f, Left { plan_deg, ..TURN })
         };
-        assert_eq!(first(40, |i| slow(i, 7., 5.)), (None, Status::Stabilizing));
-        assert_eq!(first(40, |i| slow(i, 9., 0.)).0, Some(30));
-        assert_eq!(first(40, |i| slow(i, 0., 7.)).0, Some(30));
-        assert_eq!(first(40, |i| slow(i, 0., -30.)).0, None, "to the right");
+        for kph in [10., 24.] {
+            let slow = |i, plan, wheel| at(kph, i, plan, wheel);
+            assert_eq!(first(40, |i| slow(i, 7., 5.)), (None, Status::Stabilizing));
+            assert_eq!(first(40, |i| slow(i, 9., 0.)).0, Some(30));
+            assert_eq!(first(40, |i| slow(i, 0., 7.)).0, Some(30));
+            assert_eq!(first(40, |i| slow(i, 0., -30.)).0, None, "to the right");
+        }
+        assert_eq!(first(40, |i| at(26., i, 0., 0.)).0, Some(5));
         // At any speed it still waits its six frames then.
         let bent = |i| {
             let left = Left {
@@ -824,7 +843,7 @@ mod tests {
             (false, State::Starting, true),
             (false, State::Off, false),
         ] {
-            // The car is gone after frame 20.
+            // The car is gone after frame `gone`.
             let at = |gone: usize| {
                 move |i| {
                     let left = Left {
@@ -841,8 +860,28 @@ mod tests {
                 (Some(5), Status::Stabilizing)
             };
             assert_eq!(first(20, at(99)), expected, "{lane} {phase:?}");
-            assert_eq!(first(40, at(20)).0, Some(if holds { 26 } else { 5 }));
+            assert_eq!(first(40, at(10)).0, Some(if holds { 16 } else { 5 }));
         }
+    }
+
+    #[test]
+    fn a_lane_change_gives_way_only_while_it_waits_or_has_just_begun() {
+        // It waits to frame 9, runs to frame 109 and waits again.
+        let at = |sure: usize| {
+            move |i| {
+                let phase = match i {
+                    0..10 | 110.. => State::PreLaneChange,
+                    10..90 => State::Starting,
+                    _ => State::Finishing,
+                };
+                let score = if i < sure { 0. } else { 0.9 };
+                (Frame { phase, ..frame(i) }, Left { score, ..TURN })
+            }
+        };
+        assert_eq!(first(60, at(0)).0, Some(5));
+        assert_eq!(first(60, at(20)).0, Some(25));
+        assert_eq!(first(60, at(30)), (None, Status::LaneOrRecovery));
+        assert_eq!(first(130, at(30)).0, Some(115));
     }
 
     #[test]
@@ -869,6 +908,39 @@ mod tests {
             };
             assert_eq!(first(20, at), (None, status));
         }
+    }
+
+    #[test]
+    fn only_new_frames_with_a_known_wheel_confirm() {
+        // Frames 3 on have the time of frame 3, run backwards or miss the wheel;
+        // from frame 12 on all is well again.
+        let at = |case: usize| {
+            move |i: usize| {
+                let mut f = frame(i);
+                match case {
+                    _ if !(3..12).contains(&i) => {}
+                    0 => f.t = t(3),
+                    1 => f.t = t(3) - (i - 3) as f64 * 0.001,
+                    _ => f.car.as_mut().unwrap().steering_angle_deg = f64::NAN,
+                }
+                // No gap after the stopped clock.
+                if case < 2 && i >= 12 {
+                    f.t = t(i - 8);
+                }
+                (f, TURN)
+            }
+        };
+        for case in 0..3 {
+            assert_eq!(first(12, at(case)).0, None, "{case}");
+            assert_eq!(first(30, at(case)).0, Some(17), "{case}");
+        }
+        assert_eq!(first(12, at(2)).1, Status::Steering);
+        // The rules of the right lever, too.
+        let stopped = (0..60).map(|i| Frame {
+            t: t(i.min(held(0))),
+            ..frame(i)
+        });
+        assert!(candidates(stopped).is_empty());
     }
 
     /// drivingd's loop on the right latch of `frame`: the detector reads what

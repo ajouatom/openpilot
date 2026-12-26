@@ -1216,7 +1216,7 @@ impl DesireHelper {
                 self.config.lever_turn_intent,
                 latched,
                 // On the left the detector itself tells a turn from a lane change
-                // that waits or runs; one to the right goes on.
+                // that waits or has just begun; one to the right goes on.
                 self.lane_change_state == State::Off
                     || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
@@ -1226,11 +1226,22 @@ impl DesireHelper {
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
             self.lever_forced_turn.force();
-            // The driver turns out of a left change that waits or runs.
+            // The driver turns out of a left change that waits or has just begun.
             self.lane_change_state = State::Off;
         }
         self.turn_by_rule = lever == LEVER_LATCHED && (self.turn_by_rule || (applied && by_rule));
-        let forced_turn = forced_turn || applied;
+        // A stop drops steering assist and the turn with it. With a car in the left
+        // blind spot it does not come back with them: the detector asks anew.
+        let lost = self.turn_by_rule
+            && self.desire == 0
+            && !applied
+            && turn_allowed
+            && self.left.bsd_hold_counter > 0;
+        if lost {
+            self.lever_forced_turn = LeverForcedTurn::default();
+            self.turn_by_rule = false;
+        }
+        let forced_turn = (forced_turn || applied) && !lost;
         if blocked {
             self.lane_change_state = State::Off;
             self.lane_change_direction = 0;
@@ -1970,6 +1981,41 @@ mod lever_turn_tests {
         drive.helper.turn_intent = Some((1, drive.now));
         drive.step(&left);
         assert_ne!(drive.helper.turn_intent_take, Some(Take::Applied));
+    }
+
+    /// Steering assist drops out at a stop: the request comes back with it, but
+    /// not beside a car. Then nothing says that the car turns, until it is asked anew.
+    #[test]
+    fn a_left_request_comes_back_after_a_stop_only_with_nothing_beside() {
+        let mut left = with_lever(road(), 1, 2);
+        for beside in [false, true] {
+            let mut drive = Drive::new(true);
+            let ask = |drive: &mut Drive, input: &Input| {
+                drive.helper.turn_intent = Some((1, drive.now));
+                drive.helper.rule_turn = true;
+                drive.step(input);
+                assert_eq!((drive.helper.desire, drive.helper.turn_by_rule), (1, true));
+            };
+            drive.run(&left, 10);
+            ask(&mut drive, &left);
+            // Asked for already, a car that comes up changes nothing.
+            left.car.left_blindspot = beside;
+            drive.run(&left, 20);
+            assert_eq!(drive.helper.desire, 1);
+            left.lateral_active = false;
+            drive.run(&left, 40);
+            assert_eq!(drive.helper.desire, 0);
+            left.lateral_active = true;
+            for _ in 0..100 {
+                drive.step(&left);
+                let turn = (drive.helper.desire, drive.helper.lever_turn);
+                assert_eq!(turn, (u8::from(!beside), !beside));
+                left.car.left_blindspot = false;
+            }
+            if beside {
+                ask(&mut drive, &left);
+            }
+        }
     }
 
     /// 20 km/h, "turn right" from navigation in 15 m, no lane on the right.
