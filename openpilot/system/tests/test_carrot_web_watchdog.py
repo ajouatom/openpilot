@@ -32,7 +32,10 @@ def _wait_for_line_count(path: Path, expected: int, timeout: float = 5.0) -> Non
 
 
 def _write_fake_command(path: Path, body: str) -> None:
-  path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+  # The fake bin directory shadows bash itself once restart.sh is running.
+  bash = shutil.which("bash")
+  assert bash is not None
+  path.write_text(f"#!{bash}\n{body}\n", encoding="utf-8")
   path.chmod(0o755)
 
 
@@ -56,7 +59,7 @@ def test_restart_waits_for_old_web_watchdog_before_relaunch(tmp_path: Path) -> N
   _write_fake_command(
     fake_bin / "pgrep",
     """printf 'pgrep:%s\\n' "$*" >> "$CARROT_WEB_TEST_TRACE"
-if [[ "$*" == *"carrot_web_watchdog"* ]]; then
+if [[ "$1" == "-f" && "carrot_web_watchdog.sh" =~ $2 ]]; then
   count="$(cat "$CARROT_WEB_TEST_PGREP_COUNT" 2>/dev/null || printf 0)"
   count=$((count + 1))
   printf '%s\\n' "$count" > "$CARROT_WEB_TEST_PGREP_COUNT"
