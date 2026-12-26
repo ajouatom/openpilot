@@ -1,5 +1,5 @@
 use model::Line;
-use scene::{Point, RoadProjection};
+use scene::RoadProjection;
 
 use super::band::{Rows, stripe};
 use crate::tokens::path;
