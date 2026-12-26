@@ -44,6 +44,10 @@ const BENT_PLAN_DEG: f64 = 8.;
 const BENT_WHEEL_DEG: f64 = 6.;
 const BENT_ONLY_KPH: f64 = 15.;
 const SCORED_KPH: RangeInclusive<f64> = 3.0..=50.;
+/// A left lane change that has run longer goes on: until then the car has moved
+/// 0.1 m (median of 634). Above 30 km/h a lever latched in the turning lane
+/// starts one at once, across the centre line.
+const JUST_BEGUN_S: f64 = 1.;
 const SCORED_STEER_DEG: f64 = 60.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,9 +174,9 @@ pub enum Take {
     /// Released, reversed or unverified lever, not the driver's lamp, or no
     /// update within GAP_S.
     LatchEnded,
-    /// A lane change already runs, on the left only one to the right, so the
-    /// gesture gives no turn now; the candidate is dropped, never kept for a
-    /// later Off.
+    /// A lane change already runs, on the left only one to the right (the detector
+    /// itself lets one to the left go on), so the gesture gives no turn now; the
+    /// candidate is dropped, never kept for a later Off.
     LaneChange,
     Blocked,
     NotVehicleReady,
@@ -257,6 +261,8 @@ pub struct TurnIntent {
     previous: Option<f64>,
     /// Last frame that was inactive, invalid, in a lane change or with a desire.
     clear: f64,
+    /// First frame of the lane change that runs.
+    changing: Option<f64>,
     speeds: VecDeque<(f64, f64)>,
     latch: Option<Latch>,
 }
@@ -311,6 +317,8 @@ impl TurnIntent {
         if f.phase != State::Off || f.desire != 0 || !active || !good {
             self.clear = now;
         }
+        self.changing = matches!(f.phase, State::Starting | State::Finishing)
+            .then(|| self.changing.unwrap_or(now));
         if self.latch.as_ref().map_or(0, |latch| latch.direction) != direction {
             self.latch = (direction != 0).then(|| Latch {
                 direction,
@@ -391,6 +399,8 @@ impl TurnIntent {
             } else if latch.turned {
                 // The score stays high while the wheel unwinds out of the turn.
                 Status::Past40
+            } else if self.changing.is_some_and(|t| now - t > JUST_BEGUN_S) {
+                Status::LaneOrRecovery
             } else if left.beside && (left.lane || f.phase != State::Off) {
                 Status::CarBeside
             } else if left.score >= SURE {
@@ -824,7 +834,7 @@ mod tests {
             (false, State::Starting, true),
             (false, State::Off, false),
         ] {
-            // The car is gone after frame 20.
+            // The car is gone after frame `gone`.
             let at = |gone: usize| {
                 move |i| {
                     let left = Left {
@@ -841,8 +851,28 @@ mod tests {
                 (Some(5), Status::Stabilizing)
             };
             assert_eq!(first(20, at(99)), expected, "{lane} {phase:?}");
-            assert_eq!(first(40, at(20)).0, Some(if holds { 26 } else { 5 }));
+            assert_eq!(first(40, at(10)).0, Some(if holds { 16 } else { 5 }));
         }
+    }
+
+    #[test]
+    fn a_lane_change_gives_way_only_while_it_waits_or_has_just_begun() {
+        // It waits to frame 9, runs to frame 109 and waits again.
+        let at = |sure: usize| {
+            move |i| {
+                let phase = match i {
+                    0..10 | 110.. => State::PreLaneChange,
+                    10..90 => State::Starting,
+                    _ => State::Finishing,
+                };
+                let score = if i < sure { 0. } else { 0.9 };
+                (Frame { phase, ..frame(i) }, Left { score, ..TURN })
+            }
+        };
+        assert_eq!(first(60, at(0)).0, Some(5));
+        assert_eq!(first(60, at(20)).0, Some(25));
+        assert_eq!(first(60, at(30)), (None, Status::LaneOrRecovery));
+        assert_eq!(first(130, at(30)).0, Some(115));
     }
 
     #[test]

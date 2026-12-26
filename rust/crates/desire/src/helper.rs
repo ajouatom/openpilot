@@ -1214,7 +1214,7 @@ impl DesireHelper {
                 self.config.lever_turn_intent,
                 latched,
                 // On the left the detector itself tells a turn from a lane change
-                // that waits or runs; one to the right goes on.
+                // that waits or has just begun; one to the right goes on.
                 self.lane_change_state == State::Off
                     || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
@@ -1224,7 +1224,7 @@ impl DesireHelper {
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
             self.lever_forced_turn.force();
-            // The driver turns out of a left change that waits or runs.
+            // The driver turns out of a left change that waits or has just begun.
             self.lane_change_state = State::Off;
         }
         self.turn_by_rule = lever == LEVER_LATCHED && (self.turn_by_rule || (applied && by_rule));
