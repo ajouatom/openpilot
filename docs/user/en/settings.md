@@ -559,7 +559,14 @@ Other:
 
 `SignalAssistMode` defaults to `0`. Mode `0` disables auxiliary recognition, display and control; `1` enables recognition throughout driving, display, alerts and the stopped-red departure veto; `2` also enables moving-red preparation. Modes `1` and `2` display observations even when longitudinal control is inactive. The ring shows recognition and the centre dot shows actual assistance. Previous results dim for at most two seconds from capture, then turn unknown/gray; this display memory is never a control input.
 
-In modes `1` and `2`, a new stop for a light begins with a red in view when the driving model plans to lose more than 30 % of the speed, as before. With no red in the last second it begins only from 30 km/h on, when the model has planned for 0.5 s to stop at the same place (over 40 % of the speed lost, or under 11 km/h). A green that went out less than 3 s ago counts as a yellow: then the model's plan is enough at any speed. Where the stock navigation knows no speed limit (alleys, housing estates) a red or that yellow is always needed, unless a turn signal is on. None of this applies below 9 km/h or to a stop that has begun.
+A new stop for a light begins when the driving model plans to lose more than 30 % of the speed or to come down under 11 km/h. In modes `1` and `2` the colour the camera names decides as well.
+
+- With a red in the last second the model's plan is enough.
+- With no red a stop begins from 30 km/h on, when the model has planned for 0.5 s to stop at the same place (over 40 % of the speed lost, or under 11 km/h).
+- Where the stock navigation knows no speed limit (alleys, housing estates) a red or a yellow is always needed, unless a turn signal is on.
+- A green that went out less than 3 s ago counts as a yellow: then the model's plan is enough at any speed.
+- None of this applies to a stop that has begun.
+- Below 9 km/h the colour does not matter.
 
 While standing, a left arrow lit for 0.7 s beside the red lifts the departure veto and sounds the green chime once, if the car stood through more than 2 s of green on the same signal with no car ahead, if the driving model has expected a left turn for 1 s (it does in the turn lane), or if after 2 s at a standstill it has wanted to go since the arrow is lit. No turn signal is needed. The car starts by itself only when the driving model wants to go; otherwise press the accelerator. Steering through the turn is up to the driver. When the arrow goes out the red counts again.
 

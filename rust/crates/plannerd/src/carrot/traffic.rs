@@ -16,6 +16,7 @@ const PLANNED_STOP: f64 = 0.6;
 const CAMERA_RED_FRAMES: u64 = 20;
 /// Frames after which a green that went out, with no red yet, is a yellow: 0.2 to 3 s.
 const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
+
 /// Below 30 km/h only the camera begins a stop: it names a red from 60 m on, and the
 /// model alone also stops in car parks, estates and alleys.
 const PLAN_ALONE_SPEED: f64 = 30. / 3.6;
