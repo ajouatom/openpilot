@@ -10,10 +10,7 @@
 //! - It goes no farther than the car ahead in the target lane allows.
 //!
 //! Every other car, the time gap and the costs stay as they are.
-use crate::{
-    lead::Lead,
-    longitudinal_mpc::{stopped_equivalence, TIMES},
-};
+use crate::lead::{stopped_equivalence, Lead, TIMES};
 use openpilot_control_policy::math::{clip, maximum, minimum};
 
 /// 50 km/h. In slower traffic the lead is so near that there is little to hold.

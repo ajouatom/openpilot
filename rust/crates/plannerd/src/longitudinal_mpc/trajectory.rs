@@ -1,21 +1,7 @@
 use crate::lead::Lead;
+pub use crate::lead::{stopped_equivalence, TIMES};
 use openpilot_control_policy::math::clip;
 
-const fn times() -> [f64; 13] {
-    let mut values = [0.; 13];
-    let mut index = 0;
-    while index <= 12 {
-        let ratio = index as f64 / 12.;
-        values[index] = 10. * (ratio * ratio);
-        index += 1;
-    }
-    values
-}
-pub const TIMES: [f64; 13] = times();
-
-pub fn stopped_equivalence(speed: f64) -> f64 {
-    speed.powi(2) / (2. * 2.5)
-}
 pub fn safe_distance(speed: f64, follow: f64, brake: f64, stop: f64) -> f64 {
     speed.powi(2) / (2. * brake) + follow * speed + stop
 }

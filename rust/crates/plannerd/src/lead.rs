@@ -1,5 +1,22 @@
 use serde::{Deserialize, Serialize};
 
+/// Times (s) of the longitudinal MPC's points. Here, not in `longitudinal_mpc`,
+/// because that is left out when only the pure rules are built (radard).
+const fn times() -> [f64; 13] {
+    let mut values = [0.; 13];
+    let mut index = 0;
+    while index <= 12 {
+        let ratio = index as f64 / 12.;
+        values[index] = 10. * (ratio * ratio);
+        index += 1;
+    }
+    values
+}
+pub const TIMES: [f64; 13] = times();
+
+pub fn stopped_equivalence(speed: f64) -> f64 {
+    speed.powi(2) / (2. * 2.5)
+}
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lead {
