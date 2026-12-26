@@ -57,6 +57,8 @@ pub struct CruiseInput {
     pub stopping: bool,
     pub speed: f64,
     pub target_accel: f64,
+    /// A car is ahead: in the engine mode the target counts too.
+    pub lead: bool,
     pub accel: f64,
     pub measured_accel: f64,
     /// VirtualShiftTest: `decel` is the virtual engine's. Only this share is eased
@@ -146,11 +148,17 @@ impl HyundaiJerk {
             } else {
                 self.carrot_cruise = 2;
                 self.carrot_accel = if i.engine_brake {
-                    let eased = (-decel * 0.01).max(self.carrot_accel.min(0.) - 0.03);
-                    // Slowed by the engine the car falls behind the speed of the plan, and
-                    // that error is in accel. It hid 0.3 m/s2 or more of the braking for 33 of
-                    // the 183 s in which the plan wanted over 0.7 (12-22 to 12-24).
-                    i.accel.min(i.target_accel).min(eased)
+                    // Slowed by the engine the car falls behind the speed of the plan. That
+                    // error is in accel and hides braking: what was sent was 0.3 m/s2 or more
+                    // weaker than the target for 12 of the 183 s in which the plan wanted over
+                    // 0.7 (12-22 to 12-24). Behind a car the target counts like the engine,
+                    // eased in as well: one that comes into view is no jolt. With nothing
+                    // ahead it would brake for limits and lights that turn green.
+                    let wanted = if i.lead { i.target_accel } else { 0. };
+                    let eased = (-decel * 0.01)
+                        .min(wanted)
+                        .max(self.carrot_accel.min(0.) - 0.03);
+                    i.accel.min(eased)
                 } else {
                     i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
                 };
@@ -201,6 +209,7 @@ mod tests {
                 stopping: false,
                 speed: 15.,
                 target_accel: 0.,
+                lead: false,
                 accel: 0.3,
                 measured_accel: 0.1,
                 engine_brake: false,
@@ -227,6 +236,7 @@ mod tests {
                 stopping: false,
                 speed: 15.,
                 target_accel: accel,
+                lead: false,
                 accel,
                 measured_accel: 0.,
                 engine_brake,

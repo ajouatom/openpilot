@@ -667,6 +667,8 @@ pub struct Orders {
     pub shake: bool,
     /// Panda presses the button of the car's speed limiter.
     pub press: bool,
+    /// A car is ahead, in a fresh radarState.
+    pub lead: bool,
 }
 
 pub struct VirtualShift {
@@ -860,6 +862,9 @@ impl VirtualShift {
             drag: (drags && i.engaged && i.gas == 0. && !i.brake).then_some(drag),
             shake: self.feel == Feel::Shake && shakes,
             press,
+            lead: i
+                .leads
+                .is_some_and(|leads| leads.iter().any(|lead| lead.status)),
             request: self.trial.as_mut().and_then(|trial| {
                 let paddles_up = i.paddles_up && !waits;
                 trial.update(&Situation { paddles_up, ..*i }, redline, torque)

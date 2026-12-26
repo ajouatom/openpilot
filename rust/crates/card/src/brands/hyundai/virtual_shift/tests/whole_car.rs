@@ -588,15 +588,48 @@ fn a_planner_that_brakes_harder_than_the_engine_is_not_slowed_down() {
             car.last()
         );
     }
-    // The engine has slowed the car below the speed of the plan: accel, which has that
-    // error in it, says less than the target.
-    (car.accel, car.target) = (0.5, -2.);
-    car.run(2);
-    assert!(sent(car.last().accel, -2.), "{:?}", car.last());
-    // The target may go under the least that accel can be (route 73 segment 9, 17.6 s).
-    (car.accel, car.target) = (-4., -4.32);
-    car.run(2);
-    assert!(sent(car.last().accel, -4.), "{:?}", car.last());
+}
+
+/// The engine has slowed the car below the speed of the plan: accel, which has that error in
+/// it, says less than the target.
+#[test]
+fn behind_a_car_the_engine_mode_brakes_as_hard_as_the_plan_wants() {
+    for (leads, counts) in [
+        (Some([Some((40., -5.)), None]), true),
+        (Some([None, Some((40., 1.))]), true),
+        (Some([None; 2]), false), // a limit, a light or a bend
+        (None, false),            // radarState has stopped
+    ] {
+        let mut car = Rig::driving();
+        car.accel = 0.5;
+        car.leads = leads;
+        car.run(2000); // long after the paddles that switched the mode on
+        let engine = car.last().accel;
+        assert!((-1. ..-0.2).contains(&engine), "{engine}");
+        car.target = -2.;
+        car.clear();
+        car.run(100);
+        assert_eq!(car.modes(), [1]);
+        let sent_now = car.scc.iter().map(|scc| scc.accel);
+        let asked: Vec<f64> = std::iter::once(engine).chain(sent_now).collect();
+        let steps = asked.windows(2).map(|two| two[0] - two[1]);
+        let hardest = steps.fold(0., f64::max);
+        assert!(hardest < 0.071, "3 m/s3, {leads:?}: {hardest}");
+        let expected = if counts { -2. } else { engine };
+        assert!(
+            sent(car.last().accel, expected),
+            "{leads:?} {:?}",
+            car.last()
+        );
+        // What controlsd itself asks for goes out at once, as ever.
+        car.accel = -3.;
+        car.run(2);
+        assert!(sent(car.last().accel, -3.), "{:?}", car.last());
+        // The target may go under the least that accel can be (route 73 segment 9, 17.6 s).
+        (car.accel, car.target) = (-4., -4.32);
+        car.run(100);
+        assert!(sent(car.last().accel, -4.), "{:?}", car.last());
+    }
 }
 
 #[test]

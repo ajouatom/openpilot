@@ -162,6 +162,7 @@ impl Controller {
             speed: f64::from(cs.get_v_ego()),
             // As `Command::accel`: panda drops the whole message under -4 m/s2.
             target_accel: f64::from(actuator.get_a_target()).clamp(-4., 2.5),
+            lead: self.virtual_shift.lead,
             accel: command.accel,
             measured_accel: f64::from(cs.get_a_ego()),
         });
