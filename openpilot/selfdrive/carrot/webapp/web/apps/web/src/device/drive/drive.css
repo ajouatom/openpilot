@@ -76,10 +76,10 @@
     opacity: 0;
   }
 
-  /* The background of the workspace shows around the picture. */
+  /* Black around the picture in every theme. */
   .device-pane[data-phase="live"] {
     overflow: hidden;
-    background: transparent;
+    background: var(--cw-stage-bg);
   }
 
   .device-pane .drive-road__controls {

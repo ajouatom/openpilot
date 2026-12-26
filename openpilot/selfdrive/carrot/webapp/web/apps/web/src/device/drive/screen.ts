@@ -1,6 +1,6 @@
-import type { WebPreferences } from '@carrot/protocol';
 import { createEffect, createSignal, onCleanup } from 'solid-js';
 import { onroadSize, openOnroad, type OnroadScreen } from '../onroad';
+import type { DisplayMode } from './display';
 import './screen.css';
 
 // The first attempts are quick: a phone returning from the background, or a busy network.
@@ -8,14 +8,11 @@ const retryMs = [0, 1000, 3000, 10_000];
 const steadyMs = 10_000;
 const sharpest = 3;
 
-export type DisplayMode = WebPreferences['vision_display_mode'];
-
 /** The size of the drive screen in its place. Without a mode it is as large as its shape allows. */
 export function fit(width: number, height: number, mode?: DisplayMode) {
   if (mode === 'crop') return { width, height };
   const shape = onroadSize.width / onroadSize.height;
-  const margin = mode === 'fit' ? 0.94 : mode === 'normal' && height > width ? 0.985 : 1;
-  const wide = Math.floor(Math.min(width, height * shape) * margin);
+  const wide = Math.min(width, height * shape);
   return { width: wide, height: wide / shape };
 }
 
@@ -80,7 +77,9 @@ export function createOnroadCanvas(locale: () => string, mode?: () => DisplayMod
 
   function resize() {
     if (!canvas) return false;
-    const { width, height } = fit(host.clientWidth, host.clientHeight, mode?.());
+    // clientWidth is rounded and would leave a thin line beside the picture on a phone.
+    const place = getComputedStyle(host);
+    const { width, height } = fit(parseFloat(place.width) || 0, parseFloat(place.height) || 0, mode?.());
     const ratio = Math.min(devicePixelRatio || 1, sharpest, onroadSize.width / Math.max(width, height, 1));
     canvas.style.width = width + 'px';
     canvas.style.height = height + 'px';
