@@ -48,6 +48,11 @@ impl Refusal {
         other
     }
 
+    /// Is the change before its line, so that `update` says when the hand ends it?
+    pub fn watches(&self) -> bool {
+        self.side != 0 && self.crossing.since < 0.
+    }
+
     /// Once per model frame; the sides (0 none) the hand pushes to, the lever is
     /// latched to and was pressed to since the last one, and whether the change
     /// still `runs`. True once, when the driver refuses the change before its line.

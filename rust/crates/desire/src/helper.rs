@@ -1732,17 +1732,19 @@ impl DesireHelper {
         // A running change is judged by its own side: its lamp may be dark by now.
         // The driver's own outlives a touch until the car is over the line with
         // the lamp still on, and the hand that was still pushing when it was asked
-        // for (77/220); `cancel_atc` ends ATC's above.
-        let (asked, outlives) =
-            if matches!(self.lane_change_state, State::Starting | State::Finishing) {
-                let before_line = self.crossing.since < 0.;
-                (self.lane_change_direction, before_line || blinker == 0)
-            } else {
-                let to_asked_lane = driver_enabled && self.asked.since < 0.;
-                (blinker, to_asked_lane && car.v_ego > PUSH_SPEED)
-            };
+        // for (77/220); `cancel_atc` ends ATC's above. Before the line `Refusal` says
+        // when it ends, for the screen, the lamp and the model's memory at once.
+        let running = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        let (asked, outlives) = if running {
+            let before_line = self.crossing.since < 0.;
+            (self.lane_change_direction, before_line || blinker == 0)
+        } else {
+            let to_asked_lane = driver_enabled && self.asked.since < 0.;
+            (blinker, to_asked_lane && car.v_ego > PUSH_SPEED)
+        };
         let against = self.pushes(3 - asked);
-        let long = (against & PUSH_WINDOW).count_ones() >= PUSH_FRAMES;
+        let long = (against & PUSH_WINDOW).count_ones() >= PUSH_FRAMES
+            && !(running && self.refusal.watches());
         if against & 1 != 0
             && (long || !outlives)
             && previous_state != State::Off
@@ -4080,11 +4082,18 @@ mod push_tests {
             car.stalk_counts[usize::from(self.side) - 1] += 1;
         }
 
-        /// The change to `side` runs.
+        /// The change to `side` runs, the lever is back and its lamp still lit.
         fn started(side: u8) -> Self {
             let mut drive = Self::new(side);
             assert_eq!(drive.push(0, 2), State::Starting);
+            drive.latch(false);
             drive
+        }
+
+        fn latch(&mut self, on: bool) {
+            let car = &mut self.road.car;
+            (car.blinker_lever, car.turn_signal_driver_direction) =
+                if on { (2, self.side) } else { (0, 0) };
         }
 
         fn lamp(&mut self, side: u8) {
@@ -4134,6 +4143,70 @@ mod push_tests {
             assert_eq!(d.push(-1, 3), State::Starting);
             assert_eq!(d.push(0, 4), State::Starting);
             assert_eq!(d.push(-1, 2), State::Starting);
+            assert_eq!(d.push(-1, 1), State::Off);
+        }
+    }
+
+    /// The screen, the lamp and the model's memory leave a refused change in one
+    /// frame, wherever the car is before the line and however long it has run.
+    #[test]
+    fn a_refused_change_ends_everywhere_at_once() {
+        for (side, latched, near, waited) in [1, 2].into_iter().flat_map(|side| {
+            [
+                (false, false, 0),
+                (true, false, 0),
+                (false, true, 0),
+                (false, false, 120),
+            ]
+            .map(|(latched, near, waited)| (side, latched, near, waited))
+        }) {
+            let mut d = Drive::started(side);
+            d.latch(latched);
+            d.push(0, waited);
+            let line = usize::from(side);
+            let y = d.road.model.lane_lines[line][0];
+            if near {
+                d.road.model.lane_lines[line][0] = y.signum() * 0.4;
+            }
+            let mut end = None;
+            for frame in 1..=80 {
+                if near && frame == 40 {
+                    d.road.model.lane_lines[line][0] = y.signum() * 1.3;
+                }
+                let state = d.push(-1, 1);
+                assert_eq!(
+                    d.helper.lane_change_refused,
+                    state == State::Off && end.is_none()
+                );
+                assert_eq!(
+                    d.helper.desire,
+                    if state == State::Off { 0 } else { side + 2 }
+                );
+                if state == State::Off {
+                    end.get_or_insert(frame);
+                }
+            }
+            // 0.6 m back at no more than 0.04 m a frame.
+            let expected = if near {
+                54
+            } else if latched {
+                15
+            } else {
+                6
+            };
+            assert_eq!(end, Some(expected), "{side} {latched} {near} {waited}");
+        }
+    }
+
+    /// The model was done without a crossing: the wait for more ends by itself.
+    #[test]
+    fn a_push_ends_the_wait_while_the_old_change_is_still_remembered() {
+        for side in [1, 2] {
+            let mut d = Drive::started(side);
+            d.road.lane_change_prob = 0.;
+            d.latch(true);
+            assert_eq!(d.push(0, 40), State::PreLaneChange);
+            assert_eq!(d.push(-1, 5), State::PreLaneChange);
             assert_eq!(d.push(-1, 1), State::Off);
         }
     }
@@ -4254,6 +4327,7 @@ mod push_tests {
     /// The car goes over the line and the model is done with the change; the lever
     /// stays latched, the hand pushes on toward it.
     fn next_lane(d: &mut Drive) -> State {
+        d.latch(true);
         d.cross();
         d.road.lane_change_prob = 0.;
         d.push(0, 40);
