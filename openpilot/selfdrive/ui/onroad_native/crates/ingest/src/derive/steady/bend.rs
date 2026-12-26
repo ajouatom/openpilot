@@ -81,7 +81,8 @@ fn curvature(line: &Line) -> Option<f32> {
     let to = SPAN[1].min(length - 1.0);
     // 토막마다 가운데에서 향한 방향을 재고 그 사이를 잇는다.
     let heading = |s: f32| {
-        let (mut along, mut last) = (0.0, None);
+        let mut along = 0.0;
+        let mut last: Option<(f32, f32)> = None;
         for (dx, dy) in line.windows(2).map(piece) {
             let length = dx.hypot(dy);
             let (at, heading) = (along + length / 2.0, dy.atan2(dx));
