@@ -7,7 +7,9 @@
 //! `over_line` decides, with a higher mark than for the lamp: a driver who only rides the line
 //! past something must not be taken into the next lane. The model is told of a lane change and
 //! it is taken out of its memory again 1.5 s after the car is over the line, so that another
-//! lane does not follow, or when the driver stops it.
+//! lane does not follow, or when the driver stops it. Before the line it also ends 0.3 s after
+//! the score has let go: a driver who stops beside the line and takes the hands off only wanted to
+//! pass something. Kept for the 4 s it had, the notice took the replayed car over the line.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
 //! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 6 moves;
@@ -19,7 +21,7 @@
 //! line or a blue one the car must come back with the hands off. Not in a turn (45 degrees of
 //! wheel), not with a car beside, by the checks of a lane change with the lever, or the other
 //! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
-use openpilot_control_policy::over_line::TOLD;
+use openpilot_control_policy::over_line::{GONE, TOLD};
 use std::collections::VecDeque;
 
 const TURN_DEG: f64 = 45.;
@@ -34,7 +36,9 @@ const SWAP: f64 = 0.8;
 const OVER: f64 = 1.;
 /// From the line to the edge of the road (m).
 const ROOM: f64 = 2.2;
-/// The driver keeps pushing and the car no longer comes nearer: it is held there.
+/// The driver keeps pushing and the car no longer comes nearer: it is held there. Or the score is
+/// under `GONE`, with the hands on or off: once told, the model plans the change, which holds the
+/// score up as long as the car goes on.
 const STOPPED_S: f64 = 0.3;
 const HOLD_S: f64 = 4.;
 /// Once over the line, until the model is at home in the new lane: it went back from two of
@@ -125,7 +129,7 @@ impl LaneMove {
                     }
                     _ => 0.,
                 };
-                hold.stopped = if push > PUSH && rate < RATE_END {
+                hold.stopped = if (push > PUSH && rate < RATE_END) || view.over[side] < GONE {
                     hold.stopped + dt
                 } else {
                     0.
@@ -231,8 +235,8 @@ mod tests {
         assert!(drive.run(&mut s, 6).iter().all(Option::is_none), "not sure");
         s.view.over[1] = 0.99;
         assert_eq!(drive.step(&mut s), Some(1));
-        // Once told, the model changes its path and the score is of no use.
-        s.view.over[1] = 0.;
+        // Once told, the model plans the change: the score stays above GONE as long as it goes on.
+        s.view.over[1] = 0.5;
         (drive, s)
     }
 
@@ -243,7 +247,8 @@ mod tests {
             // The driver lets go.
             (s.car.torque, s.car.wheel) = (0., 0.);
             assert!(drive.run(&mut s, 25).iter().all(|side| *side == Some(1)));
-            (s.view.line, s.rate) = ([0.4, 2.6], 0.);
+            // Over it there is no score of the line that was crossed.
+            (s.view.line, s.view.over, s.rate) = ([0.4, 2.6], [0.; 2], 0.);
             let out = drive.run(&mut s, 60);
             assert!(out[..30].iter().all(Option::is_some));
             assert!(out[30..].iter().all(Option::is_none));
@@ -277,6 +282,24 @@ mod tests {
         ];
         for (why, change) in cases {
             assert!(none(change), "{why}");
+        }
+    }
+
+    #[test]
+    fn it_ends_before_the_line_when_the_car_stops_and_the_hands_go_off() {
+        for mirror in [false, true] {
+            let (mut drive, mut s) = started(mirror);
+            // Up to the line, 0.65 m off it, and no farther: as over_line has it, 0.24.
+            assert!(drive.run(&mut s, 6).iter().all(Option::is_some));
+            (s.car.torque, s.car.wheel, s.rate) = (0., 0., 0.);
+            // A few frames of it are nothing yet.
+            for over in [0.24, 0.5] {
+                s.view.over[1] = over;
+                assert!(drive.run(&mut s, 4).iter().all(Option::is_some));
+            }
+            s.view.over[1] = 0.24;
+            let out = drive.run(&mut s, 80);
+            assert!(out[4].is_some() && out[6..].iter().all(Option::is_none));
         }
     }
 
