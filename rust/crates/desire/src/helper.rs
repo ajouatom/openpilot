@@ -11,6 +11,7 @@ use crate::{
         LEVER_LATCHED, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     rear_release::rear_release_distance,
+    refusal::Refusal,
     side::SideState,
     turn_intent::{Take, GAP_S},
     types::{
@@ -127,6 +128,15 @@ pub struct DesireHelper {
     /// decides anything.
     #[serde(skip)]
     logged_crossing: LaneCrossing,
+    /// The driver refuses the change the model still follows, in this frame:
+    /// drivingd takes it out of the model's memory.
+    #[serde(skip)]
+    refusal: Refusal,
+    #[serde(skip)]
+    pub lane_change_refused: bool,
+    /// The side of the tap that refused a change, until the lever moves again.
+    #[serde(skip)]
+    refusing_tap: u8,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -275,6 +285,9 @@ impl Default for DesireHelper {
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
             logged_crossing: LaneCrossing::default(),
+            refusal: Refusal::default(),
+            lane_change_refused: false,
+            refusing_tap: 0,
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -855,8 +868,9 @@ impl DesireHelper {
         mut config: impl FnMut() -> Config,
         mut command: impl FnMut(bool) -> Option<String>,
     ) -> Result<u8, InvalidModel> {
-        // An update that fails validation leaves no gates of an older frame.
+        // An update that fails validation leaves nothing of an older frame.
         self.gates = Gates::default();
+        self.lane_change_refused = false;
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
         let by_rule = std::mem::take(&mut self.rule_turn);
@@ -961,6 +975,28 @@ impl DesireHelper {
             self.boundary_indicator.filter_lamp(physical_stalk_press)
         };
         let lever = car.blinker_lever;
+        let latched = if lever == LEVER_LATCHED {
+            car.turn_signal_driver_direction
+        } else {
+            0
+        };
+        let runs = matches!(previous_state, State::Starting | State::Finishing);
+        let lines = &input.model.lane_lines;
+        self.lane_change_refused = self.refusal.update(latched, stalk_press, runs, lines);
+        if self.lane_change_refused && runs {
+            self.lane_change_state = State::Off;
+        }
+        // The tap to the other side that refuses a change does not ask for that
+        // side, however late its lamp follows (a Tesla stalk shows it while it is
+        // held); latched or pressed again, the lever does.
+        if stalk_press != 0 || latched != 0 {
+            self.refusing_tap = if self.lane_change_refused && latched == 0 {
+                stalk_press
+            } else {
+                0
+            };
+        }
+        driver_enabled &= authorized_remote || driver != self.refusing_tap;
         // During a change only the crossing, finishing and double-tap
         // queue rules below may authorize another lane.
         if stalk_press != 0 && matches!(previous_state, State::Off | State::PreLaneChange) {
@@ -1787,6 +1823,12 @@ impl DesireHelper {
         // preLaneChange is excluded: indicate only actual lane changes.
         let turning = matches!(self.desire, 1 | 2);
         let changing = matches!(self.lane_change_state, State::Starting | State::Finishing);
+        if turning {
+            // A turn asked since then has the memory to itself.
+            self.refusal = Refusal::default();
+        } else if changing && !runs {
+            self.lane_change_refused |= self.refusal.watch(self.lane_change_direction);
+        }
         // laneChangeFinishing only means the model's lane-change probability
         // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
         // without the lines ever moving over. Say in desireLog whether they
@@ -3338,6 +3380,35 @@ mod atc_tests {
                     d.input.car.steering_pressed = false;
                 }
             }
+        }
+    }
+
+    /// The lever to the other side ends an ATC change as well.
+    #[test]
+    fn the_lever_takes_an_atc_change_out_of_the_models_memory() {
+        let mut d = Drive::started_right();
+        d.input.car.stalk_counts[0] += 1;
+        assert_eq!(d.step(1), State::Off);
+        assert!(d.helper.lane_change_refused);
+        assert_eq!(d.step(40), State::Off, "ATC does not ask again by itself");
+    }
+
+    /// A change to the right was asked a second before the turn to the left: the
+    /// lever that asks for the turn does not take the turn out of the memory.
+    #[test]
+    fn a_turn_asked_after_a_lane_change_stays_in_the_models_memory() {
+        let mut d = Drive::road();
+        d.input.car.v_ego = 10. / 3.6;
+        d.input.navigation.atc_type = "turn left".into();
+        d.step(1); // a new kind's first frame is ignored
+        d.helper.refusal.watch(2);
+        assert_eq!(d.step(1), State::Off);
+        assert_eq!(d.helper.desire, 1);
+        d.input.car.stalk_counts[0] += 1;
+        for _ in 0..10 {
+            d.step(1);
+            assert_eq!(d.helper.desire, 1);
+            assert!(!d.helper.lane_change_refused);
         }
     }
 

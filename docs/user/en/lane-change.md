@@ -118,6 +118,10 @@ A lane change you asked for with the turn signal ends once you have pushed the w
 
 The same maneuver can feel faster or slower with different scenes or installed model versions. That can be a difference in the model-generated path; `LaneChangeDelay` does not change the speed of a maneuver already in progress.
 
+The driving model follows a lane-change request for 5 s, so the car can go on to that side after the request has ended. When you refuse the change before the line, the change therefore ends and the request is taken out of the model's memory as well (the memory on the Ioniq 5 PE with the built-in CD210 model). These count as a refusal:
+
+- Pressing the lever to the other side. That only ends the change; it does not ask for the other side. Latched there, it asks for that side.
+
 ## What the lane-change settings control
 
 ### `LaneChangeNeedTorque` — entry confirmation
