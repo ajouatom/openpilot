@@ -1,6 +1,7 @@
 use crate::{
     carrot::{self, CarrotPlanner},
     coasting::CruiseCoastingPlan,
+    downhill::Downhill,
     longitudinal_mpc::{LongitudinalMpc, Reference},
     model::Model,
     parameters::Parameters,
@@ -13,6 +14,7 @@ use openpilot_runtime_core::filters::FirstOrderFilter;
 use std::path::Path;
 
 mod coasting;
+mod downhill;
 mod gas;
 mod queue;
 mod target;
@@ -36,6 +38,8 @@ pub struct Input<'a> {
     pub desired_curvature: f64,
     pub curvature: f64,
     pub coasting_checks: bool,
+    /// Road pitch (rad, uphill positive) from controlsd's calibrated pose.
+    pub pitch: Option<f64>,
     pub navigation_seen: bool,
     /// carState fields and `teslaTrafficControl` for the stop-line constraint.
     pub tesla: crate::tesla_traffic_stop::Car,
@@ -119,6 +123,9 @@ pub struct LongitudinalPlanner {
     pub coasting_percent: i32,
     coasting_param_time: f64,
     pub coasting_target: f64,
+    downhill: Downhill,
+    /// The car rolls downhill, or back from it: `coasting_target` is the MPC's cruise speed.
+    pub rolling: bool,
     /// Log only (`longitudinalPlan.accelLimiter`).
     pub accel_limiter: crate::types::AccelLimiter,
     since_standstill: f64,
@@ -182,6 +189,8 @@ impl LongitudinalPlanner {
             coasting_percent: 0,
             coasting_param_time: 1.,
             coasting_target: 0.,
+            downhill: Downhill::default(),
+            rolling: false,
             accel_limiter: Default::default(),
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
@@ -233,6 +242,16 @@ impl LongitudinalPlanner {
             }
         }
         Ok(result)
+    }
+
+    /// The coasting margin for the controller, 0 while the car rolls downhill: the way
+    /// back to the set speed needs the braking that the controller would take away.
+    pub const fn relief_percent(&self) -> i32 {
+        if self.rolling {
+            0
+        } else {
+            self.coasting_percent
+        }
     }
 
     pub(crate) fn observe_tracks(&mut self, radar: &Radar, stamp: u64, valid: bool) -> bool {

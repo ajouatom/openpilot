@@ -57,6 +57,8 @@ pub struct Navigation {
     pub vehicle_navi_junction_type: u8,
     pub vehicle_navi_junction_distance: i32,
     pub external_navigation_connected: bool,
+    /// The posted limit, km/h. The last one while nobody gives one.
+    pub road_limit: f64,
 }
 
 pub struct Input<'a> {

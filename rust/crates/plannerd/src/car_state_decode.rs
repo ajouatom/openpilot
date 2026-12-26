@@ -26,6 +26,7 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         v_cruise_cluster: f64::from(value.get_v_cruise_cluster()),
         navi_without_limit: value.get_vehicle_navi_active()
             && value.get_vehicle_navi_speed() == 0.,
+        speed_limit: f64::from(value.get_speed_limit()),
         paddle_stop_active: value.get_paddle_stop_active(),
     }
 }

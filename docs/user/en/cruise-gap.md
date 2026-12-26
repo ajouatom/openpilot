@@ -363,9 +363,9 @@ For set speed 100, ego 96, and a value of 2, the temporary target is 102 km/h. R
 
 ### Cruise coasting margin (`CruiseCoastingPercent`)
 
-Relaxes cruise braking that would bring a small overspeed back to the set speed. The default is **0%**, the range is **0–10%**, and the step is **1%**. **0% retains existing control.**
+Relaxes cruise braking just over the set speed, and lets the car roll downhill within the posted limit when the road ahead is free. The default is **0%**, the range is **0–10%**, and the step is **1%**. **0% retains existing control.**
 
-- Does not raise the set speed or MPC target, disable SCC, or add positive acceleration commands.
+- Does not raise the set speed or disable SCC. Braking relief adds no acceleration. Only rolling downhill (below) asks for some, as much as the slope gives.
 - For a 100km/h set speed and a 5% margin, braking relief applies between 100 and 105km/h. It does not accelerate the vehicle to 105km/h.
 - Relief eases in over the first 10% of the band; normal braking returns over the final 40%. In this example, relief increases from 100 to 100.5km/h and braking returns from 103 to 105km/h. The ceiling is a brake-restoration threshold, not a guaranteed maximum actual speed.
 - Applies only to ordinary cruise with openpilot longitudinal control, a reference above 10km/h, and the set speed, margin setting and eligibility unchanged for at least one second. The physical-speed reference is fixed using the conversion ratio at entry; later ratio changes neither restart the wait nor raise the reference.
@@ -373,6 +373,13 @@ Relaxes cruise braking that would bring a small overspeed back to the set speed.
 - After you lower the set speed there is no relief until the car is down at the new set speed. It slows as it does at 0%.
 - Navigation or other speed caps at or below the coasting ceiling prevent relief. External deceleration, pedal input, target changes, or invalid inputs give priority to normal control.
 - Does not apply while `CruiseEcoControl` raises the target or the existing CarrotCruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
+
+**Rolling downhill**
+
+- With no car ahead and a slope that pushes the car, it rolls up to the set speed plus this percentage, but stays 1km/h under the posted limit and any camera or curve limit. With 90km/h set, 10% and a 100km/h road, that is 99km/h.
+- It does not roll when the set speed is at or over the posted limit.
+- It does not roll when nobody gives the posted limit now (a connected navigation app or the car's own navigation). A value left over from the last road does not count.
+- A car ahead or cutting in, a blinker, a lane change or a bend ends the gain, and the car comes back to the set speed gently. A pedal or a lower set speed ends it at once. Braking relief stays off until the car is back at the set speed.
 
 Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read approximately once per second while running. Increase the margin to allow more overspeed before normal braking returns, or select 0% to restore existing control.
 

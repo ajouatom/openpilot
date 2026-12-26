@@ -1,6 +1,7 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
     carrot::XState,
+    downhill::ROLL_MAX,
     lead_obstacles, longitudinal_mpc, stop_go_assist,
     turn_accel::{self, TurnInput},
     types::{AccelLimiter, MpcSource, PlannerMode},
@@ -186,6 +187,22 @@ impl LongitudinalPlanner {
             None
         };
         let curve_limit = turn_limits[1];
+        let conditions = super::coasting::Conditions {
+            cruise_kph,
+            cruise,
+            reset,
+            turn_blocked,
+            cutin,
+        };
+        let cruise_speed = carrot.cruise_speed;
+        // A curve that leaves the most that rolling asks for is free.
+        let curve = curve_limit < minimum(ROLL_MAX, limits[1] - 0.05);
+        let roll = self.update_downhill(input, carrot, &conditions, curve, mono_clock);
+        self.rolling = roll.is_some();
+        if let Some(roll) = roll {
+            carrot.cruise_speed = roll.speed;
+            turn_limits[1] = minimum(turn_limits[1], roll.accel);
+        }
         turn_limits[0] = minimum(turn_limits[0], self.desired_acceleration + 0.05);
         turn_limits[1] =
             lead_obstacles::apply_predecel(turn_limits[1], self.desired_acceleration, cutin);
@@ -236,6 +253,7 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         )?;
+        carrot.cruise_speed = cruise_speed;
         self.accel_limiter = if self.mpc.source == MpcSource::Cruise
             && self.mpc.mode == PlannerMode::Acc
             && !reset
@@ -248,18 +266,12 @@ impl LongitudinalPlanner {
         self.targets(input, carrot, reset, parameters)?;
         self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
-        self.update_coasting(
-            input,
-            carrot,
-            super::coasting::Conditions {
-                cruise_kph,
-                cruise,
-                reset,
-                turn_blocked,
-                cutin,
-            },
-            mono_clock,
-        );
+        if let Some(roll) = roll {
+            self.coasting.reset();
+            self.coasting_target = roll.speed;
+        } else {
+            self.update_coasting(input, carrot, conditions, mono_clock);
+        }
         if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
             self.coasting_target = 0.;
             self.coasting.reset();

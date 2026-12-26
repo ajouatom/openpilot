@@ -1362,7 +1362,7 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   aChangeCost @60 :Float32;
   trafficStopModelLeadOffset @61 :Float32;  # 0 normally, +2 m for a confirmed model-vehicle stop
   # Optional overspeed brake relief. Zero target/percent preserves legacy control.
-  cruiseCoastingTarget @62 :Float32;  # fixed physical m/s reference; 0 when ineligible
+  cruiseCoastingTarget @62 :Float32;  # fixed physical m/s reference; 0 when ineligible. With percent 0: the MPC's cruise speed while the car rolls downhill
   cruiseCoastingPercent @63 :UInt8;
   signalDetectionSuspended @64 :Bool; # fresh vNavi motorway/urban expressway classification
   signalObservationColor @65 :UInt8; # helper current evidence: 0 unknown, 1 red, 2 green, 3 mixed
