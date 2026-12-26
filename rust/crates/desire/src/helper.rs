@@ -980,9 +980,14 @@ impl DesireHelper {
         } else {
             0
         };
+        let push = match car.steering_torque {
+            _ if !car.steering_pressed => 0,
+            torque if torque > 0. => 1,
+            _ => 2,
+        };
         let runs = matches!(previous_state, State::Starting | State::Finishing);
         let lines = &input.model.lane_lines;
-        self.lane_change_refused = self.refusal.update(latched, stalk_press, runs, lines);
+        self.lane_change_refused = self.refusal.update(push, latched, stalk_press, runs, lines);
         if self.lane_change_refused && runs {
             self.lane_change_state = State::Off;
         }
@@ -3383,6 +3388,19 @@ mod atc_tests {
         }
     }
 
+    /// One frame ends an ATC change here; the model forgets it, like the
+    /// driver's own, once the push goes on.
+    #[test]
+    fn a_push_after_the_veto_takes_an_atc_change_out_of_the_models_memory() {
+        let mut d = Drive::started_right();
+        d.input.car.steering_torque = 500.;
+        d.input.car.steering_pressed = true;
+        for frame in 1..=10 {
+            assert_eq!(d.step(1), State::Off);
+            assert_eq!(d.helper.lane_change_refused, frame == 6, "{frame}");
+        }
+    }
+
     /// The lever to the other side ends an ATC change as well.
     #[test]
     fn the_lever_takes_an_atc_change_out_of_the_models_memory() {
@@ -3394,7 +3412,8 @@ mod atc_tests {
     }
 
     /// A change to the right was asked a second before the turn to the left: the
-    /// lever that asks for the turn does not take the turn out of the memory.
+    /// lever that asks for the turn, and the hand that turns the car, do not take the
+    /// turn out of the memory.
     #[test]
     fn a_turn_asked_after_a_lane_change_stays_in_the_models_memory() {
         let mut d = Drive::road();
@@ -3405,6 +3424,8 @@ mod atc_tests {
         assert_eq!(d.step(1), State::Off);
         assert_eq!(d.helper.desire, 1);
         d.input.car.stalk_counts[0] += 1;
+        d.input.car.steering_torque = 500.;
+        d.input.car.steering_pressed = true;
         for _ in 0..10 {
             d.step(1);
             assert_eq!(d.helper.desire, 1);

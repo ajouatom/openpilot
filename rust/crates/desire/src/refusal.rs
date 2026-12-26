@@ -1,11 +1,24 @@
 //! Does the driver refuse a lane change that the model still follows? CD210
 //! gets a change as one pulse and steers by it for 5 s, whatever has become of
-//! it in `DesireHelper`. When this says so, the change ends and drivingd empties
+//! it in `DesireHelper`: on 12-24 the change was off, the driver pushed right
+//! for 3 s, and the car still went over the line on the left (77/206). When this
+//! says so, the change ends and drivingd empties
 //! that memory (`turn_memory`).
 use crate::lever::LaneCrossing;
 
 /// Model frames from the start on for which the model follows a change (5 s).
 const REMEMBERED: u32 = 100;
+/// A hand that means it pushes in six of ten frames (0.3 s of half a second). With
+/// the lever still latched to that side it mostly steers through the change: there
+/// it takes 0.75 s in a row.
+const PUSH_FRAMES: u32 = 6;
+const PUSH_WINDOW: u32 = (1 << 10) - 1;
+const HELD_FRAMES: u32 = 15;
+/// Within a metre of the line such a push mostly settles the car in the new
+/// lane. There it is a refusal once the car has come back this far, at no more
+/// than 0.8 m/s: in a crossing the line jumps to the car's other side.
+const BACK_M: f64 = 0.6;
+const BACK_STEP_M: f64 = 0.04;
 /// A latched lever that is let go can spring into the other detent (6f/35).
 const SPRING_FRAMES: u32 = 10;
 
@@ -16,6 +29,10 @@ pub struct Refusal {
     side: u8,
     age: u32,
     crossing: LaneCrossing,
+    /// Frames in which the hand pushed against it, the last in bit 0.
+    against: u32,
+    pushed: bool,
+    back: f64,
     spring: u32,
 }
 
@@ -31,11 +48,12 @@ impl Refusal {
         other
     }
 
-    /// Once per model frame; the sides (0 none) the lever is latched to and was
-    /// pressed to since the last one, and whether the change still `runs`. True
-    /// once, when the driver refuses the change before its line.
+    /// Once per model frame; the sides (0 none) the hand pushes to, the lever is
+    /// latched to and was pressed to since the last one, and whether the change
+    /// still `runs`. True once, when the driver refuses the change before its line.
     pub fn update(
         &mut self,
+        push: u8,
         latched: u8,
         press: u8,
         runs: bool,
@@ -53,16 +71,25 @@ impl Refusal {
             return false;
         }
         let other = 3 - self.side;
+        self.against = self.against << 1 | u32::from(push == other);
+        let long = if latched == self.side {
+            self.against.trailing_ones() >= HELD_FRAMES
+        } else {
+            (self.against & PUSH_WINDOW).count_ones() >= PUSH_FRAMES
+        };
+        self.pushed = (self.pushed || push == other && long) && push != self.side;
+        self.back = self.crossing.back().min(self.back + BACK_STEP_M);
+        let by_hand = self.pushed && (!self.crossing.near() || self.back >= BACK_M);
         let by_lever = latched == other || press == other && self.spring == 0;
         self.spring = if latched == self.side {
             SPRING_FRAMES
         } else {
             self.spring.saturating_sub(1)
         };
-        if by_lever {
+        if by_lever || by_hand {
             *self = Self::default();
         }
-        by_lever
+        by_lever || by_hand
     }
 }
 
@@ -78,36 +105,85 @@ mod tests {
     fn started(side: u8) -> Refusal {
         let mut change = Refusal::default();
         assert!(!change.watch(side));
-        assert!(!change.update(0, 0, true, &lines(1.8)));
+        assert!(!change.update(0, 0, 0, true, &lines(1.8)));
         change
     }
 
     /// The frame, from 1, of `frames` in which the change is refused.
-    fn refused(change: &mut Refusal, input: (u8, u8), y: f64, frames: usize) -> Option<usize> {
-        let (latched, press) = input;
+    fn refused(change: &mut Refusal, input: (u8, u8, u8), y: f64, frames: usize) -> Option<usize> {
+        let (push, latched, press) = input;
         let told: Vec<_> = (1..=frames)
-            .filter(|_| change.update(latched, press, false, &lines(y)))
+            .filter(|_| change.update(push, latched, press, false, &lines(y)))
             .collect();
         assert!(told.len() < 2, "said once");
         told.first().copied()
     }
 
     #[test]
+    fn a_push_inside_the_lane_refuses_and_a_touch_does_not() {
+        for (side, other) in [(1, 2), (2, 1)] {
+            for (latched, frames) in [(0, 6), (side, 15)] {
+                let mut change = started(side);
+                for toward in [side, 0] {
+                    let hand = (other, latched, 0);
+                    assert_eq!(refused(&mut change, hand, 1.1, frames - 1), None);
+                    assert_eq!(refused(&mut change, (toward, latched, 0), 1.1, 9), None);
+                }
+                let told = refused(&mut change, (other, latched, 0), 1.1, 40);
+                assert_eq!(told, Some(frames));
+                let mut nothing = Refusal::default();
+                assert_eq!(refused(&mut nothing, (other, latched, 0), 1.1, 40), None);
+            }
+            // With a break in it: enough within half a second, not latched.
+            for latched in [0, side] {
+                let mut change = started(side);
+                assert_eq!(refused(&mut change, (other, latched, 0), 1.1, 3), None);
+                assert_eq!(refused(&mut change, (0, latched, 0), 1.1, 4), None);
+                let told = refused(&mut change, (other, latched, 0), 1.1, 3);
+                assert_eq!(told, (latched == 0).then_some(3));
+            }
+        }
+    }
+
+    #[test]
+    fn at_the_line_the_car_has_to_come_back_first() {
+        for (side, other) in [(1, 2), (2, 1)] {
+            let push = (other, 0, 0);
+            let mut change = started(side);
+            assert_eq!(refused(&mut change, push, 0.3, 40), None);
+            assert_eq!(refused(&mut change, (0, 0, 0), 0.85, 20), None);
+            // The hand may be off by then, but not back with the change.
+            assert_eq!(refused(&mut change, (0, 0, 0), 0.95, 20), Some(2));
+            let mut change = started(side);
+            assert_eq!(refused(&mut change, push, 0.3, 10), None);
+            assert_eq!(refused(&mut change, (side, 0, 0), 0.3, 1), None);
+            assert_eq!(refused(&mut change, (0, 0, 0), 1.7, 60), None);
+            // In a crossing the line slides over within a few frames.
+            let mut change = started(side);
+            assert_eq!(refused(&mut change, push, 0.3, 10), None);
+            for y in [0.6, 1.2, 1.7] {
+                assert_eq!(refused(&mut change, push, y, 3), None);
+            }
+            assert_eq!(refused(&mut change, push, 2.4, 40), None);
+        }
+    }
+
+    #[test]
     fn the_lever_to_the_other_side_refuses_before_the_line() {
         for (side, other) in [(1, 2), (2, 1)] {
-            for input in [(0, other), (other, 0)] {
+            for input in [(0, 0, other), (0, other, 0)] {
                 assert_eq!(refused(&mut started(side), input, 0.5, 40), Some(1));
                 // After it the next press is the next change's.
                 let mut change = started(side);
-                assert_eq!(refused(&mut change, (0, 0), 0.3, 1), None);
+                assert_eq!(refused(&mut change, (0, 0, 0), 0.3, 1), None);
                 assert_eq!(refused(&mut change, input, 1.9, 40), None);
             }
-            assert_eq!(refused(&mut started(side), (0, side), 0.5, 40), None);
+            assert_eq!(refused(&mut started(side), (0, 0, side), 0.5, 40), None);
             // Let go, the latched lever springs over for a moment.
             let mut change = started(side);
-            assert_eq!(refused(&mut change, (side, 0), 1.1, 3), None);
-            assert_eq!(refused(&mut change, (0, other), 1.1, 10), None);
-            assert_eq!(refused(&mut change, (0, other), 1.1, 40), Some(1));
+            assert_eq!(refused(&mut change, (0, side, 0), 1.1, 3), None);
+            assert_eq!(refused(&mut change, (0, 0, other), 1.1, 10), None);
+            assert_eq!(refused(&mut change, (0, 0, other), 1.1, 40), Some(1));
         }
     }
 
@@ -116,9 +192,9 @@ mod tests {
         for (runs, heard) in [(false, false), (true, true)] {
             let mut change = started(1);
             for _ in 0..200 {
-                assert!(!change.update(0, 0, runs, &lines(1.5)));
+                assert!(!change.update(0, 0, 0, runs, &lines(1.5)));
             }
-            assert_eq!(change.update(0, 2, runs, &lines(1.5)), heard);
+            assert_eq!(change.update(0, 0, 2, runs, &lines(1.5)), heard);
         }
     }
 
@@ -126,10 +202,10 @@ mod tests {
     fn a_change_to_the_other_side_replaces_the_one_still_remembered() {
         let mut change = started(1);
         assert!(!change.watch(1), "the next lane to the same side");
-        assert_eq!(refused(&mut change, (0, 0), 0.3, 1), None);
-        assert_eq!(refused(&mut change, (0, 0), 1.9, 60), None);
+        assert_eq!(refused(&mut change, (0, 0, 0), 0.3, 1), None);
+        assert_eq!(refused(&mut change, (0, 0, 0), 1.9, 60), None);
         assert!(change.watch(2), "also when it is over its line");
-        assert_eq!(refused(&mut change, (0, 1), 1.8, 40), Some(1));
+        assert_eq!(refused(&mut change, (0, 0, 1), 1.8, 40), Some(1));
     }
 }
 
@@ -172,6 +248,26 @@ mod helper_tests {
         assert_eq!(helper.lane_change_state, State::Starting, "{car} {side}");
         assert_eq!(helper.desire, side + 2);
         (helper, road)
+    }
+
+    #[test]
+    fn only_a_pressed_wheel_refuses_a_running_change() {
+        for (side, torque) in [(1, -400.), (2, 400.)] {
+            let (mut helper, mut road) = started("lamp", side);
+            road.car.steering_torque = torque;
+            for _ in 0..20 {
+                assert_eq!(step(&mut helper, &road), State::Starting);
+                assert!(!helper.lane_change_refused);
+            }
+            // With the lamp out no touch had ended it here.
+            lamp(&mut road, 0);
+            road.car.steering_pressed = true;
+            for frame in 1..=10 {
+                let state = step(&mut helper, &road);
+                assert_eq!(state == State::Off, frame >= 6, "{frame}");
+                assert_eq!(helper.lane_change_refused, frame == 6, "{frame}");
+            }
+        }
     }
 
     fn press(road: &mut Input, side: u8, lever: u8) {
