@@ -65,7 +65,18 @@ public:
     if (fd >= 0) close(fd);
   }
 
-  bool attach(const char *name, size_t queue_size) {
+  // One reader per process that may read the queue: the telemetry collector, and
+  // the feeds that other programs ask for. Their locks do not exclude each other.
+  static bool claim(int fd, bool feed) {
+    if (!feed) return flock(fd, LOCK_EX | LOCK_NB) == 0;
+    struct flock first {};
+    first.l_type = F_WRLCK;
+    first.l_whence = SEEK_SET;
+    first.l_len = 1;
+    return fcntl(fd, F_OFD_SETLK, &first) == 0;
+  }
+
+  bool attach(const char *name, size_t queue_size, bool feed) {
 #if !defined(__linux__) || !(defined(__x86_64__) || defined(__aarch64__))
     return false;
 #else
@@ -88,12 +99,12 @@ public:
       fd = openat(dir, file.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     }
     close(dir);
-    // One collector per queue. msgq only ever truncates a file to this same
-    // size, so a restarted publisher cannot shorten the mapping.
+    // msgq only ever truncates a file to this same size, so a restarted
+    // publisher cannot shorten the mapping.
     size = queue_size;
     if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
         info.st_nlink != 1 || info.st_size != static_cast<off_t>(sizeof(*header) + size) ||
-        flock(fd, LOCK_EX | LOCK_NB) != 0) return false;
+        !claim(fd, feed)) return false;
     auto mem = mmap(nullptr, sizeof(*header) + size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mem == MAP_FAILED) return false;
     header = static_cast<msgq_header_t *>(mem);

@@ -264,6 +264,29 @@ Terminal commands run immediately on the device and can have a much wider impact
 
 Use `Allow all` or an unlimited session only if you understand the risk and will monitor the entire session. Never post the link or PIN in a public channel.
 
+<a id="external-data"></a>
+
+## Reading car data from another program
+
+The new Carrot Web sends car data to other programs on the same network over WebSocket. It is read-only, and nothing is read while no program is connected. Programs written for the earlier Carrot Web keep their addresses and formats.
+
+| Address | Content |
+|---|---|
+| `ws://device-IP:7000/api/v1/data?services=carState,deviceState` | For new programs. Sends each whole message as JSON. |
+| `http://device-IP:7000/api/v1/data/services` | Available service names and their highest rate per second |
+| `ws://device-IP:7000/ws/compact_state?services=…` | The earlier compact format (`carrot-state-v1`) |
+| `ws://device-IP:7000/ws/raw/carState` | Original cereal messages of one service |
+| `ws://device-IP:7000/ws/raw_multiplex?services=…` | Original cereal messages of several services |
+| `ws://device-IP:7000/ws/camera/road` | H.264 video of the road camera while something already encodes it |
+
+- On the new address, add `&format=raw` for the original cereal messages, or `&hz=5` for at most five messages a second from each service.
+- In JSON, unknown numbers are `null` and 64-bit integers are strings. A slow program skips older values and gets the newest one.
+- Services in every format: `carState`, `controlsState`, `deviceState`, `peripheralState`, `carrotMan`, `selfdriveState`, `gpsLocationExternal`, `longitudinalPlan`, `modelV2`, `liveCalibration`, `roadCameraState`, `lateralPlan`, `radarState`, `carControl`, `liveDelay`, `liveTorqueParameters`, `liveParameters`, `liveTracks`, `cameraOdometry`, `livePose`, `carrotNavi`, `obdData`
+- Services in every format but the compact one: `navInstructionCarrot`, `wideRoadCameraState`, `accelerometer`, `gyroscope`, `gpsLocation`, `carOutput`, `onroadEvents`, `driverAssistance`, `driverMonitoringState`, `drivingModelData`, `navInstruction`, `navRoute`, `pandaStates`, `uiDebug`
+- Up to 16 connections at a time. Identifiers such as the VIN, the cabin camera and sound are never sent.
+- Web pages of other sites cannot connect. Only programs that send no `Origin`, `Cookie` or `Sec-Fetch-*` header can. The `WebSocket` built into Node.js sends one, so use the `ws` package there.
+- The data includes location and driving state. Use it only on a network you trust.
+
 ## Connection and display troubleshooting
 
 1. Confirm that the browser and device are on the same network.

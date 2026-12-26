@@ -533,3 +533,45 @@ async fn only_the_cavdy_socket_client_may_omit_origin_on_the_legacy_navigation_p
         .insert("origin", HeaderValue::from_static(ORIGIN));
     send(&app, same, StatusCode::SERVICE_UNAVAILABLE).await;
 }
+
+#[tokio::test]
+async fn car_data_opens_to_programs_and_to_this_page_but_not_to_other_pages() {
+    let ask = |path: &str, headers: &[(&'static str, &'static str)]| {
+        let mut request = Request::builder().uri(path).header("Host", HOST);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    // No car data is attached, so a request that passes the guard answers 503.
+    let app = router(access());
+    let upgrade = ("Upgrade", "websocket");
+    for path in [
+        "/ws/compact_state?services=carState",
+        "/ws/raw/carState",
+        "/ws/raw_multiplex?services=carState",
+        "/ws/camera/road",
+        "/api/v1/data?services=carState",
+    ] {
+        for (status, headers) in [
+            (StatusCode::SERVICE_UNAVAILABLE, vec![upgrade]),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                vec![upgrade, ("Origin", ORIGIN)],
+            ),
+            (StatusCode::FORBIDDEN, vec![]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Origin", OTHER)]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Origin", "null")]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Cookie", "a=b")]),
+            (
+                StatusCode::FORBIDDEN,
+                vec![upgrade, ("Sec-Fetch-Mode", "websocket")],
+            ),
+        ] {
+            send(&app, ask(path, &headers), status).await;
+        }
+    }
+    let list = "/api/v1/data/services";
+    send(&app, ask(list, &[]), StatusCode::SERVICE_UNAVAILABLE).await;
+    send(&app, ask(list, &[("Origin", OTHER)]), StatusCode::FORBIDDEN).await;
+}

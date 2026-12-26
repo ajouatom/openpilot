@@ -25,6 +25,7 @@ const absent = [
 ];
 export const live = [
   'navi_state', 'navi_media', 'navi_status', 'navi_diagnostic', 'road_video', 'driver_camera',
+  'data_stream', 'data_services',
 ];
 
 export function deviceFixture(work) {
@@ -121,7 +122,7 @@ async function until(message, predicate, limit = 5000) {
   }
 }
 
-/// The switch, both collectors, a lost publisher, a crashed collector and a crashed web.
+/// The switch, every collector, a lost publisher, a crashed collector and a crashed web.
 export async function exerciseLive({ work, base, children, exe, reply, start, client }) {
   const file = join(work, 'data/carrot/live-queue');
   const sockets = join(work, 'carrot_web_live');
@@ -156,7 +157,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
     for (const name of live) assert.ok(supported_features.includes(name), name);
     await until('readers did not join', joined);
     const first = collectors(pid);
-    assert.deepEqual(Object.keys(first).sort(), ['--navi', '--reattach']);
+    assert.deepEqual(Object.keys(first).sort(), ['--feeds', '--navi', '--reattach']);
     assert.ok(args(first['--reattach']).includes('--manager-state'));
     await reads();
     assert.equal((await api('navi/status')).ok ?? true, true);
@@ -187,7 +188,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
     await until('readers did not return', joined, 10000);
     await reads();
     last = Object.values(collectors(replacement));
-    assert.equal(last.length, 2);
+    assert.equal(last.length, 3);
 
     // Neither an unfinished request nor an open stream may hold the shutdown.
     const { hostname, port } = new URL(base);
@@ -203,7 +204,7 @@ export async function exerciseLive({ work, base, children, exe, reply, start, cl
   await slots(none);
   assert.equal(await reply('manager'), '0');
   assert.ok(!present(sockets));
-  console.log('Device live readers: off switch, default on, both collectors, lost publisher, collector and web crashes, bounded shutdown passed');
+  console.log('Device live readers: off switch, default on, every collector, lost publisher, collector and web crashes, bounded shutdown passed');
 }
 
 export function paramTimes(work) {

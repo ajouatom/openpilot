@@ -10,6 +10,8 @@ pub use dashcam::media::ffmpeg;
 #[cfg(unix)]
 mod diagnostics;
 #[cfg(target_os = "linux")]
+mod feeds;
+#[cfg(target_os = "linux")]
 mod fmp4;
 #[cfg(unix)]
 mod heartbeat;

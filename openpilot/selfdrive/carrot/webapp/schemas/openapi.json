@@ -327,6 +327,102 @@
         }
       }
     },
+    "/api/v1/data": {
+      "get": {
+        "tags": [],
+        "summary": "The car's messages for another program. The first message is\n`{\"type\":\"hello\",\"protocol_version\":1,\"format\":…,\"services\":[…]}`. Each one after\nit is the newest of its service, and a slow program misses the ones between.",
+        "description": "`json`: text, `{\"service\":…,\"log_mono_time\":\"…\",\"valid\":…,\"data\":{…}}`. Unknown\nnumbers are null, 64-bit integers are strings and blobs are left out.\n`raw`: binary, one byte with the length of the service name, the name, and the\ncereal event in Cap'n Proto.",
+        "operationId": "data_stream",
+        "parameters": [
+          {
+            "name": "services",
+            "in": "query",
+            "description": "Comma-separated names from /api/v1/data/services",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "json, or raw. json if left out",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hz",
+            "in": "query",
+            "description": "At most this many messages a second for each service, 1 to 100",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgraded"
+          },
+          "503": {
+            "description": "Too many programs, or no car data",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data/services": {
+      "get": {
+        "tags": [],
+        "summary": "What /api/v1/data can send, and how often at most.",
+        "operationId": "data_services",
+        "responses": {
+          "200": {
+            "description": "Services",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DataService"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "No car data",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/device/guide/{page}": {
       "get": {
         "tags": [],
@@ -7461,6 +7557,25 @@
             "minimum": 0
           },
           "segment": {
+            "type": "string"
+          }
+        }
+      },
+      "DataService": {
+        "type": "object",
+        "description": "One entry of what another program may subscribe to.",
+        "required": [
+          "name",
+          "max_hz"
+        ],
+        "properties": {
+          "max_hz": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The fastest rate that is sent. The car may publish less often.",
+            "minimum": 0
+          },
+          "name": {
             "type": "string"
           }
         }

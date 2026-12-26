@@ -18,7 +18,12 @@ pub const MAX_NAVI_MEDIA_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_NAVI_IMAGE_BYTES: usize = 1024 * 1024;
 
 mod calibration;
+mod compact;
 mod decode;
+#[cfg(feature = "native")]
+mod feed_collector;
+mod feeds;
+mod json;
 #[cfg(feature = "native")]
 mod manager;
 #[cfg(feature = "native")]
@@ -32,7 +37,11 @@ mod navi_collector;
 mod relay;
 
 pub use calibration::{Calibration, parse_calibration};
+pub use compact::batch;
 pub use decode::{DecodeError, Sample, Service, Value, decode};
+#[cfg(feature = "native")]
+pub use feed_collector::run as run_feed_collector;
+pub use feeds::{FEEDS, Feed, MAX_FEED_BYTES, Picture, ROAD};
 #[cfg(feature = "native")]
 pub use manager::ManagerSubscription;
 #[cfg(feature = "native")]

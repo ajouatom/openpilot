@@ -262,6 +262,29 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 
 `전체 허용`과 `무제한`은 사용자가 모든 위험을 이해하고 실시간으로 세션을 지켜볼 때만 사용하세요. 링크와 PIN을 공개 채널에 올리지 마세요.
 
+<a id="external-data"></a>
+
+## 외부 프로그램에서 차량 데이터 받기
+
+새 당근웹은 같은 네트워크의 다른 프로그램에 차량 데이터를 WebSocket으로 보냅니다. 읽기 전용이며, 받는 프로그램이 없으면 데이터를 읽지 않습니다. 기존 당근웹에 연결하던 프로그램은 주소와 형식을 바꾸지 않아도 됩니다.
+
+| 주소 | 내용 |
+|---|---|
+| `ws://장치-IP:7000/api/v1/data?services=carState,deviceState` | 새로 만드는 프로그램용. 메시지 전체를 JSON으로 보냅니다. |
+| `http://장치-IP:7000/api/v1/data/services` | 받을 수 있는 서비스 이름과 초당 최대 횟수 |
+| `ws://장치-IP:7000/ws/compact_state?services=…` | 기존 압축 형식(`carrot-state-v1`) |
+| `ws://장치-IP:7000/ws/raw/carState` | 서비스 하나의 cereal 원본 |
+| `ws://장치-IP:7000/ws/raw_multiplex?services=…` | 여러 서비스의 cereal 원본 |
+| `ws://장치-IP:7000/ws/camera/road` | 이미 인코딩 중인 도로 카메라의 H.264 영상 |
+
+- 새 주소에 `&format=raw`를 붙이면 cereal 원본을, `&hz=5`를 붙이면 서비스마다 초당 최대 5번만 받습니다.
+- JSON에서 알 수 없는 숫자는 `null`, 64비트 정수는 문자열입니다. 느린 프로그램은 중간 값을 건너뛰고 최신 값을 받습니다.
+- 모든 형식에서 받을 수 있는 서비스: `carState`, `controlsState`, `deviceState`, `peripheralState`, `carrotMan`, `selfdriveState`, `gpsLocationExternal`, `longitudinalPlan`, `modelV2`, `liveCalibration`, `roadCameraState`, `lateralPlan`, `radarState`, `carControl`, `liveDelay`, `liveTorqueParameters`, `liveParameters`, `liveTracks`, `cameraOdometry`, `livePose`, `carrotNavi`, `obdData`
+- 압축 형식을 뺀 나머지에서 받을 수 있는 서비스: `navInstructionCarrot`, `wideRoadCameraState`, `accelerometer`, `gyroscope`, `gpsLocation`, `carOutput`, `onroadEvents`, `driverAssistance`, `driverMonitoringState`, `drivingModelData`, `navInstruction`, `navRoute`, `pandaStates`, `uiDebug`
+- 동시에 16개까지 연결됩니다. 차대번호 같은 식별 정보, 실내 카메라, 소리는 보내지 않습니다.
+- 다른 사이트의 웹페이지에서는 연결할 수 없습니다. `Origin`·`Cookie`·`Sec-Fetch-*` 헤더를 보내지 않는 프로그램만 연결됩니다. Node.js에 내장된 `WebSocket`은 이 헤더를 보내므로 `ws` 패키지를 사용하세요.
+- 위치와 주행 상태가 들어 있으므로 신뢰하는 네트워크에서만 사용하세요.
+
 ## 접속·표시 문제 해결
 
 1. 브라우저와 장치가 같은 네트워크인지 확인합니다.

@@ -132,6 +132,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The car's messages for another program. The first message is
+         *     `{"type":"hello","protocol_version":1,"format":…,"services":[…]}`. Each one after
+         *     it is the newest of its service, and a slow program misses the ones between.
+         * @description `json`: text, `{"service":…,"log_mono_time":"…","valid":…,"data":{…}}`. Unknown
+         *     numbers are null, 64-bit integers are strings and blobs are left out.
+         *     `raw`: binary, one byte with the length of the service name, the name, and the
+         *     cereal event in Cap'n Proto.
+         */
+        get: operations["data_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/data/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What /api/v1/data can send, and how often at most. */
+        get: operations["data_services"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/device/guide/{page}": {
         parameters: {
             query?: never;
@@ -2402,6 +2444,15 @@ export interface components {
             index: number;
             segment: string;
         };
+        /** @description One entry of what another program may subscribe to. */
+        DataService: {
+            /**
+             * Format: int32
+             * @description The fastest rate that is sent. The car may publish less often.
+             */
+            max_hz: number;
+            name: string;
+        };
         Destination: {
             /** Format: double */
             latitude: number;
@@ -4357,6 +4408,78 @@ export interface operations {
                 };
             };
             /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    data_stream: {
+        parameters: {
+            query: {
+                /** @description json, or raw. json if left out */
+                format?: string;
+                /** @description At most this many messages a second for each service, 1 to 100 */
+                hz?: number;
+                /** @description Comma-separated names from /api/v1/data/services */
+                services: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket upgraded */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many programs, or no car data */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Upgrade refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    data_services: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Services */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataService"][];
+                };
+            };
+            /** @description No car data */
             default: {
                 headers: {
                     [name: string]: unknown;
