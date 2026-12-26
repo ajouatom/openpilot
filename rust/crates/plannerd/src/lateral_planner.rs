@@ -211,6 +211,7 @@ impl LateralPlanner {
         self.lanes_active = self.lane.apply(
             LanePathInput {
                 speed,
+                lateral_accel: self.yaw_rate[0].abs() * speed,
                 times: &self.times,
                 curve_speed: self.curve_speed,
                 lane_mode: self.lane_mode,

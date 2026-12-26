@@ -6,6 +6,8 @@ mod update;
 
 pub struct LanePathInput<'a> {
     pub speed: f64,
+    /// The bend the car is in, m/s².
+    pub lateral_accel: f64,
     pub times: &'a [f64],
     pub curve_speed: f64,
     pub lane_mode: bool,
@@ -159,11 +161,20 @@ mod tests {
     }
 
     fn tick(planner: &mut LanePlanner, data: &Model) -> Result<(bool, f64), Error> {
+        tick_in_bend(planner, data, 0.)
+    }
+
+    fn tick_in_bend(
+        planner: &mut LanePlanner,
+        data: &Model,
+        lateral_accel: f64,
+    ) -> Result<(bool, f64), Error> {
         planner.parse_model(data)?;
         let mut path = [[0.; 3]; 33];
         let active = planner.apply(
             LanePathInput {
                 speed: 12.,
+                lateral_accel,
                 times: &[0.5],
                 curve_speed: 0.,
                 lane_mode: true,
@@ -233,6 +244,7 @@ mod tests {
         let mut path = [[0.; 3]; 33];
         let input = LanePathInput {
             speed: 10.,
+            lateral_accel: 0.,
             times: &times,
             curve_speed: 0.,
             lane_mode: true,
@@ -243,6 +255,27 @@ mod tests {
         let lane = |x: f64| x * x / 200.;
         assert!((path[31][1] - lane(times[31] * 10.)).abs() < 0.2);
         assert!((lane(100.)..lane(109.)).contains(&path[32][1]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bend_pulls_harder_to_the_middle_within_a_limit() -> Result<(), Error> {
+        let mut planner = LanePlanner::default();
+        planner.probability_count = 20;
+        let mut data = model(); // the middle is 0.25 m aside
+        for (lateral_accel, y) in [
+            (0.5, 0.25),
+            (1., 0.375),
+            (1.5, 0.5),
+            (3., 0.5),
+            (f64::NAN, 0.25),
+        ] {
+            assert_eq!(tick_in_bend(&mut planner, &data, lateral_accel)?.1, y);
+        }
+        for lane in &mut data.lane_lines {
+            lane.y.iter_mut().for_each(|y| *y += 0.25);
+        }
+        assert_eq!(tick_in_bend(&mut planner, &data, 3.)?.1, 0.8);
         Ok(())
     }
 

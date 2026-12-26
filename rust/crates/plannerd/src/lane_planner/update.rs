@@ -116,9 +116,15 @@ impl LanePlanner {
                 };
                 count += 1;
             }
+            // In a bend modelV2 draws the lane ahead too tight and the car turns less than asked,
+            // so it settled off the middle, inside or out. Count its offset twice there, by at
+            // most 0.3 m more: from 0.5 m/s² on, in full at 1.5.
+            let bend = interp(input.lateral_accel, &[0.5, 1.5], &[0., 1.])?;
+            let aside = clip(centers[0] + self.offset_filter.value(), -0.3, 0.3);
+            let pull = if bend > 0. { bend * aside } else { 0. };
             for (index, point) in path.iter_mut().enumerate() {
                 let query = math::value(input.times, index)? * (1. + time_adjustment);
-                let lane = interp(query, &times[..count], &centers[..count])?;
+                let lane = pull + interp(query, &times[..count], &centers[..count])?;
                 point[1] = self.d_probability * lane + (1. - self.d_probability) * point[1];
             }
         }
