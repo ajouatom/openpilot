@@ -32,6 +32,15 @@ For AR overlays or external remote terminal support, select `0` and reboot. If t
 
 The following sections describe the Legacy interface available for recovery.
 
+### Recovery server on port 6999
+
+Park, connect over a trusted private network and open **Git** on port 6999. Back up edits before proceeding.
+
+- **internal model** shows the running and pending choices. Check the next boot selection in the terminal before rebooting.
+- **git pull** stops before resetting files if histories diverge or the comparison fails. A successful pull can discard edits.
+- **git sync** removes unused local branches only after fetching successfully. Branches used by other worktrees stay in place. Unique tips remain under `refs/carrot/sync/`.
+- **git reset** restores tracked files offline at the current commit. **restore official** resets to the confirmed branch and commit on `ajouatom/openpilot`. Select again if the target changes. Check the automatic update target after switching or recovering.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.
