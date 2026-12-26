@@ -13,7 +13,7 @@
 //! the other side for up to 8 s, and then lets the car go back. The driver taking it back, a
 //! car beside on the side of the line, a turn signal, a lane change or a bend ends it at
 //! once. On a yellow or a blue line, or one whose colour is not known, it lasts only as long as
-//! the push, also when that has taken the car over the line: with the hands off the car must
+//! the push, also when that has taken the car over a line, of any colour: with the hands off it must
 //! come back from oncoming traffic and from a bus lane. A line keeps its colour from wherever it
 //! was seen, also below 30 km/h and in a bend, but not when the lines are lost for a second: over
 //! a junction a white one can become the centre line.
@@ -211,8 +211,11 @@ impl DriverLine {
                 hold.lost = 0.;
                 let car = (left - right) / 2.;
                 let inward = hold.place - car;
-                back |= if hold.side == 0 { -inward } else { inward } > BACK_M;
+                let inside = if hold.side == 0 { -inward } else { inward } > BACK_M;
+                back |= inside;
                 if pushing {
+                    // So far at once is the next lane: the car is over the line, whatever its colour.
+                    hold.yellow |= inside;
                     hold.place = car;
                 }
                 // Also with the hands off: the lane may get narrower.
@@ -509,6 +512,21 @@ mod tests {
                 road.run(0.01);
                 assert!(road.hold.hold.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn over_a_white_line_too_it_lasts_only_as_long_as_the_push() {
+        for mirror in [false, true] {
+            let mut road = Road::riding(mirror);
+            (road.hands, road.torque) = (Some(0.9), 320.);
+            road.run(0.5);
+            road.over(0.01);
+            road.run(1.);
+            assert!(road.hold.hold.is_some());
+            road.torque = 0.;
+            road.run(0.01);
+            assert!(road.hold.hold.is_none());
         }
     }
 
