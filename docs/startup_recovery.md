@@ -37,8 +37,8 @@ and stops waiting when its child exits with any code. This fixes a dead-child
 wait; it does not prove the cause of the user's logo-only display.
 
 If the recovery display itself fails, a standard-library-only update attempt
-runs before waiting thirty seconds and retrying the display. Existing web
-recovery stays available. A broken Python interpreter, Git installation, display
+runs before waiting thirty seconds and retrying the display. Web recovery
+on port 6999 (`scripts/carrot_recovery.sh`) starts before the build and stays available. A broken Python interpreter, Git installation, display
 driver or OS can still prevent parts of recovery; this is not an OS installer or
 an automatic Wi-Fi credentials setup screen. The AGNOS updater keeps its existing
 separate verification, network retry and installation policy.

@@ -214,6 +214,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) power: Option<Arc<super::Power>>,
     #[cfg(unix)]
+    pub(super) recovery: Option<Arc<super::Recovery>>,
+    #[cfg(unix)]
     pub(super) models: Option<Arc<carrot_platform::models::ModelFiles>>,
     #[cfg(unix)]
     pub(super) write_models: bool,
@@ -269,6 +271,8 @@ impl SettingsSource {
             #[cfg(unix)]
             power: None,
             #[cfg(unix)]
+            recovery: None,
+            #[cfg(unix)]
             models: None,
             #[cfg(unix)]
             write_models: false,
@@ -283,6 +287,14 @@ impl SettingsSource {
             #[cfg(unix)]
             observer,
         }
+    }
+
+    /// The recovery page is a site of its own.
+    pub(super) fn recovers(&self) -> bool {
+        #[cfg(unix)]
+        return self.recovery.is_some();
+        #[cfg(not(unix))]
+        false
     }
 
     pub(super) fn supports(&self, path: &str, operation: &str) -> bool {
@@ -322,9 +334,13 @@ impl SettingsSource {
             | super::STEERING_SUMMARY
             | super::PAIRING => false,
             #[cfg(unix)]
-            POWER_PREVIEW | POWER_APPLY => self.power.is_some() && self.root.is_some(),
+            POWER_PREVIEW | POWER_APPLY => {
+                self.recovery.is_some() || (self.power.is_some() && self.root.is_some())
+            }
+            #[cfg(unix)]
+            super::RECOVERY_PUSH => self.recovery.is_some() && self.root.is_some(),
             #[cfg(not(unix))]
-            POWER_PREVIEW | POWER_APPLY => false,
+            POWER_PREVIEW | POWER_APPLY | super::RECOVERY_PUSH => false,
             RECORDING => self.writer(Writer::Recording).is_some(),
             SOUND_CONFIG | SOUND_ASSET => {
                 cfg!(unix) && self.root.as_ref().is_some_and(|root| root.sound.is_some())

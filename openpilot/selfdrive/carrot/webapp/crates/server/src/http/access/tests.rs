@@ -157,7 +157,7 @@ async fn local_preferences_read_and_patch_without_login() {
     )
     .unwrap();
     let saved = send(&app, patch(valid), StatusCode::OK).await;
-    assert_eq!(saved.as_object().unwrap().len(), 15);
+    assert_eq!(saved.as_object().unwrap().len(), 18);
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["web_sound_volume"], "0.35");
     assert_eq!(saved["replay_hud_visible"], true);

@@ -699,13 +699,16 @@ fn fresh_preferences_are_read_only_until_the_first_patch() {
             "carrot_navi_horizontal_mode":"area_1", "carrot_navi_split_ratio":"0.70",
             "carrot_navi_horizontal_area_1":"vision", "carrot_navi_horizontal_area_2":"navigation",
             "carrot_navi_vertical_mode":"area_1", "carrot_navi_vertical_split_ratio":"0.50",
-            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation"
+            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation",
+            "support_permission_mode":"approve_each", "support_ttl_seconds":"1800",
+            "support_command_timeout_seconds":"30"
         })
     );
     assert!(!root.0.join("state").exists());
     let patch = json!({
         "web_language":"ko", "web_sound_enabled":true, "web_sound_volume":"0.45",
-        "vision_display_mode":"crop", "replay_hud_visible":true, "replay_insights_tab":"graphs"
+        "vision_display_mode":"crop", "replay_hud_visible":true, "replay_insights_tab":"graphs",
+        "support_permission_mode":"allow_all", "support_ttl_seconds":"3600"
     });
     let updated = WebSettings::update(&root.0, patch.as_object().unwrap()).unwrap();
     defaults.extend(patch.as_object().unwrap().clone());
@@ -745,7 +748,9 @@ fn legacy_import_and_partial_update_keep_private_data_and_split_layout() {
             "carrot_navi_horizontal_mode":"split", "carrot_navi_split_ratio":"0.70",
             "carrot_navi_horizontal_area_1":"vision", "carrot_navi_horizontal_area_2":"navigation",
             "carrot_navi_vertical_mode":"split", "carrot_navi_vertical_split_ratio":"0.50",
-            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation"
+            "carrot_navi_vertical_area_1":"vision", "carrot_navi_vertical_area_2":"navigation",
+            "support_permission_mode":"approve_each", "support_ttl_seconds":"1800",
+            "support_command_timeout_seconds":"30"
         })
     );
     let patch = json!({"web_sound_enabled":false});

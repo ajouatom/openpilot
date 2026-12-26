@@ -65,7 +65,7 @@ test('preflight package admission rehearsal', async t => {
     'uv.lock': '../../../../uv.lock',
     'carrot_settings.json': '../../carrot_settings.json',
   };
-  const required = ['carrot-web', 'tokens.css', 'tokens.manifest.json', 'static/index.html', 'static/intro.html'];
+  const required = ['carrot-web', 'tokens.css', 'tokens.manifest.json', 'static/index.html', 'static/intro.html', 'static/recovery.html'];
 
   // Model the unpacked bytes only. No reservation or writes on the runner's filesystem.
   const size = payload => [...payload.values()].reduce((total, bytes) => total + bytes.length, 0);

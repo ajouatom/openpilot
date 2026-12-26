@@ -45,7 +45,7 @@ With `CarrotVisionEnabled` on, the web shows the device's modern onroad screen o
 
 - Select `Start Vision` to connect and `Stop Vision` to disconnect. Once started, it reconnects by itself after an interruption.
 - The screen keeps the C3 layout and adapts to its size. Small screens get larger text. When there is no room, the graph, tire pressure, connection states, device status, compute badge, and clock are hidden. Speed, set speed, following gap, gear, speed limit, alerts, turn guidance, lead vehicle, blind spot, and traffic light always stay.
-- The `Display mode` button switches between `Default` and `Fill screen`. `Default` shows the 2:1 screen as large as it fits, without a margin. `Fill screen` uses the whole area and lays the driving information out inside it, so none of it is cut off.
+- The `Display mode` button switches between `Fit to screen`, `Default`, and `Fill screen`. `Default` shows the 2:1 screen as large as it fits, without a margin, and `Fit to screen` is a little smaller. `Fill screen` uses the whole area and lays the driving information out inside it, so none of it is cut off.
 - Turn off `Show HUD` in `Layout` to see only the road video.
 - If there is no camera picture while driving, the driving information keeps moving on an empty background.
 - With the ignition off, the page says so and connects automatically once the ignition is on.
@@ -227,11 +227,21 @@ Terminal commands run immediately on the device and can have a much wider impact
 
 ### Support
 
-`Support` creates a time-limited guest session that can only check terminal status and size. The guest URL opens only on the device running the session, so it cannot share the terminal with a helper on another network.
+`Support` opens a time-limited session in which a helper can watch this terminal over the internet and send commands. The device needs internet access, and the first start downloads the connection program (about 38 MB). Starting shares the address and PIN with the Carrot support channel. Five wrong PINs lock the session until it is started again.
 
 1. Choose only the required duration: 15, 30, or 60 minutes.
-2. Prefer `Approve each` for command permissions.
-3. Select `End support` when finished.
+2. Prefer `Approve each` for command permissions. `Auto-approve` runs commands without asking, so use it only with someone you trust.
+3. Support continues when you close its window. Guest commands do not run once Carrot Web is closed everywhere.
+4. Select `End support` when finished.
+
+## Recovery page (port 6999)
+
+`http://device-IP:6999` is a recovery page that runs separately from the web on port 7000. It starts early in the boot, so it also answers during a build and after a failed build, when port 7000 does not. The build and error screens show its address.
+
+- Terminal: a shell separate from the one on port 7000. It reconnects by itself.
+- `Git`: update, switch branch, commit history, change repository, sync, and undo. Changes to the files are refused during a build. Try again when the build has ended or failed.
+- `Tools`: save or send the tmux log, rebuild everything (`rebuild`), reboot (`reboot`), and `CWP Push`, which sends this address to your phone at each boot.
+- `Support`: the same remote support as in the terminal.
 
 ## Connection and display troubleshooting
 
@@ -239,7 +249,7 @@ Terminal commands run immediately on the device and can have a much wider impact
 2. Check whether the device IP address changed.
 3. Confirm the `http://device-IP:7000` address format.
 4. Check whether a public Wi-Fi network blocks traffic between clients.
-5. Refresh the page. If needed, reboot the device and wait for its services to start.
+5. Refresh the page. If that does not help, open the recovery page at `http://device-IP:6999`. If that does not open either, reboot the device.
 6. Include device type, vehicle, branch, commit, occurrence time, and exact error text in a support request.
 
 If only video is missing, check that `CarrotVisionEnabled` is on, the ignition is on, and the browser is up to date. Video needs no extra port or internet access.
