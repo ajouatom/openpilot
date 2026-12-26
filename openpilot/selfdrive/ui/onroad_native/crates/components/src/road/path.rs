@@ -3,14 +3,13 @@
 use core::f32::consts::PI;
 
 use arrayvec::ArrayVec;
-use model::{Line, Point3};
 use scene::{At, Painter, Point, Rgba, Ribbon};
 
 use super::{PathSurface, RoadScene};
 use crate::state::DriveState;
 use crate::tokens::lane_line;
 use crate::tokens::path::{self, Tokens};
-use crate::{Ui, aside, ease_out, lerp, smooth_line};
+use crate::{Ui, aside, ease_out, lerp, smooth_line, within_reach};
 
 /// 한쪽 가장자리에서 나누는 자리 수
 const SIDE: usize = 8;
@@ -86,11 +85,8 @@ fn lane_rows(ui: &Ui<'_>, scene: &RoadScene<'_>, surface: &PathSurface) -> Optio
     }
     let inset = path::get(ui.device).lane_inset;
     let mut out = LaneRows::default();
-    let [left, right] = [1, 2].map(|index| {
-        let within = |p: &&Point3| p.x >= 0.0 && p.x <= surface.max_distance;
-        let line: Line = road.lanes[index].iter().filter(within).copied().collect();
-        smooth_line(&line)
-    });
+    let [left, right] =
+        [1, 2].map(|index| smooth_line(&within_reach(&road.lanes[index], surface.max_distance)));
     for i in 0..left.len().min(right.len()) {
         let ([a, b], width) = ([aside(&left, i, inset), aside(&right, i, -inset)], right[i].y - left[i].y);
         let ends = [scene.projection.visible(a.x, a.y, a.z), scene.projection.visible(b.x, b.y, b.z)];
