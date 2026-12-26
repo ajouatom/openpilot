@@ -50,7 +50,8 @@ const MAX_HOLD_M: f64 = 25.;
 /// The rule asks ahead of the turn: from there to 20 deg turned the car went
 /// 24 m in the middle and 55 m at most (68 turns, 12-15 to 12-24).
 const MAX_RULE_M: f64 = 60.;
-/// Runs in a row (0.3 s) with stale or invalid inputs that a hold outlives.
+/// Runs in a row (0.3 s) with stale or invalid inputs that a hold outlives and
+/// an old request waits out.
 const MAX_MISSED: u8 = 6;
 const MAX_GAP: f64 = 0.35;
 /// Runs in a row with torque against the turn; a hand resting on the turning
@@ -69,6 +70,8 @@ pub(super) struct TurnMemory {
     /// An old request went in, so nothing else is in the queue: it can be
     /// cleared before it is held, too.
     entered: bool,
+    /// An old request came on stale inputs: it enters with the first valid ones.
+    waiting: bool,
     holding: bool,
     turned: f64,
     held_m: f64,
@@ -89,9 +92,10 @@ pub(super) enum Change {
     Unchanged,
     /// An old request, in place of this run's pulse.
     Enter(u8),
-    /// A later edge of the same latch: no pulse at all.
+    /// A later edge of the same latch, or one that may not enter (now): no
+    /// pulse at all.
     Skip,
-    /// The same, and it ends a lane change by hand.
+    /// The same, and it clears what is still in there.
     Replace,
     Retain(u8),
     /// A lane change begun 1 s ago, and nothing else.
@@ -209,18 +213,34 @@ impl TurnMemory {
         }
     }
 
+    fn enter(&mut self, f: &Frame) -> Change {
+        self.cancel();
+        self.direction = f.desire;
+        self.last_time = Some(f.now);
+        self.ticks = WINDOW - OLD_AT + usize::from(f.runs);
+        self.entered = true;
+        Change::Enter(f.desire)
+    }
+
     fn turn(&mut self, f: &Frame) -> Change {
         self.spent &= f.by_rule;
         if f.by_rule && f.edge {
-            self.cancel();
-            if self.spent {
-                return Change::Skip;
+            // `desire` is the last frame's, the lever this one's: it may be
+            // released by now.
+            if f.intent == Intent::Turn && !self.spent {
+                return self.enter(f);
             }
-            self.direction = f.desire;
-            self.last_time = Some(f.now);
-            self.ticks = WINDOW - OLD_AT + usize::from(f.runs);
-            self.entered = true;
-            return Change::Enter(f.desire);
+            let cleanup = self.cancel();
+            if f.intent == Intent::Unknown && !self.spent {
+                self.waiting = true;
+                self.direction = f.desire;
+                self.last_time = Some(f.now);
+                self.missed = u8::from(f.runs);
+            }
+            return match cleanup {
+                Change::Release => Change::Replace,
+                _ => Change::Skip,
+            };
         }
         if !f.now.is_finite() || !(1..=2).contains(&f.desire) || f.intent == Intent::Ended {
             return self.cancel();
@@ -261,6 +281,13 @@ impl TurnMemory {
                 self.begun.saturating_add(1)
             } else {
                 0
+            };
+        }
+        if self.waiting {
+            return match f.intent {
+                Intent::Turn => self.enter(f),
+                _ if self.missed > MAX_MISSED => self.cancel(),
+                _ => Change::Unchanged,
             };
         }
         if self.ticks <= WINDOW {
@@ -632,6 +659,63 @@ mod tests {
             ..ahead
         };
         assert_eq!(entered().run(1, ended), Change::Release);
+    }
+
+    /// The desire is the last frame's, the lever and the sensors are this one's.
+    #[test]
+    fn an_old_request_enters_only_on_a_lever_still_latched() {
+        let hand = Frame {
+            desire: 1,
+            by_rule: true,
+            ..RIGHT
+        };
+        let edge = Frame { edge: true, ..hand };
+        let as_seen = |intent, f| Frame { intent, ..f };
+        let (unknown, ended) = (Intent::Unknown, Intent::Ended);
+        for runs in [true, false] {
+            let edge = Frame { runs, ..edge };
+            // The queue keeps an entry over a dropped camera frame.
+            assert_eq!(Drive::default().run(1, edge), Change::Enter(1));
+            // Released meanwhile: neither the request nor its own pulse, now or later.
+            let mut m = Drive::default();
+            let change = m.run(1, as_seen(ended, edge));
+            assert_eq!((change, change.drops_pulse()), (Change::Skip, true));
+            assert_eq!(m.run(150, hand), Change::Unchanged);
+            // Stale: it waits as long as a hold outlives, then enters once.
+            let mut m = Drive::default();
+            let waits = usize::from(MAX_MISSED) - usize::from(runs);
+            let change = m.run(1, as_seen(unknown, edge));
+            assert_eq!((change, change.drops_pulse()), (Change::Skip, true));
+            assert_eq!(m.run(waits, as_seen(unknown, hand)), Change::Unchanged);
+            assert_eq!(m.run(1, hand), Change::Enter(1));
+            assert_eq!(m.run(OLD_AT - 1, hand), Change::Unchanged);
+            assert_eq!(m.run(1, hand), Change::Retain(1));
+            // One more, or anything that ends a request, and it never does.
+            let gone = [
+                (waits + 1, as_seen(unknown, hand)),
+                (1, as_seen(ended, hand)),
+                (1, Frame { desire: 0, ..hand }),
+                (
+                    5,
+                    Frame {
+                        against: true,
+                        ..as_seen(unknown, hand)
+                    },
+                ),
+            ];
+            for (n, f) in gone {
+                let mut m = Drive::default();
+                m.run(1, as_seen(unknown, edge));
+                assert_eq!(m.run(n, f), Change::Unchanged);
+                assert_eq!(m.run(150, hand), Change::Unchanged);
+            }
+        }
+        // What is still in the queue goes with it.
+        for intent in [unknown, ended] {
+            let mut m = Drive::default();
+            m.run(1, edge);
+            assert_eq!(m.run(1, as_seen(intent, edge)), Change::Replace);
+        }
     }
 
     /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at
