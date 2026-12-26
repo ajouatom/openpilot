@@ -6,12 +6,13 @@ import time
 import signal
 import subprocess
 
-from panda import Panda, PandaDFU, PandaProtocolMismatch, FW_PATH
+from panda import Panda, PandaDFU, PandaProtocolMismatch, FW_PATH, McuType
 from openpilot.cereal import car
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.system.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.pandad.dos_recovery import DosRecovery, PandaReadError, startup_read
 from openpilot.selfdrive.pandad.panda_helpers import connect_all_pandas, pandas_include_internal
 
 TESLA_WAKE_CAR_FINGERPRINTS = {"TESLA_MODEL_3", "TESLA_MODEL_Y"}
@@ -36,7 +37,11 @@ def tesla_wake_on_can_enabled(params: Params) -> bool:
 
 
 def get_firmware_path(panda: Panda, params: Params) -> str:
-  app_fn = panda.get_mcu_type().config.app_fn
+  return firmware_path_for_mcu(panda.get_mcu_type(), params)
+
+
+def firmware_path_for_mcu(mcu: McuType, params: Params) -> str:
+  app_fn = mcu.config.app_fn
   if not tesla_wake_on_can_enabled(params):
     return os.path.join(FW_PATH, app_fn)
 
@@ -60,21 +65,25 @@ def get_expected_signature(panda: Panda, params: Params) -> bytes:
   fn = get_firmware_path(panda, params)
   return Panda.get_signature_from_firmware(fn)
 
-def flash_panda(panda_serial: str, params: Params) -> Panda:
+def flash_panda(panda_serial: str, params: Params, *, allow_recovery: bool = True) -> Panda:
   try:
-    panda = Panda(panda_serial)
+    with startup_read(panda_serial):
+      panda = Panda(panda_serial)
   except PandaProtocolMismatch:
+    if not allow_recovery:
+      raise
     cloudlog.warning("detected protocol mismatch, reflashing panda")
     HARDWARE.recover_internal_panda()
     raise
 
   try:
-    fw_path = get_firmware_path(panda, params)
-    fw_signature = get_expected_signature(panda, params)
-    internal_panda = panda.is_internal()
+    with startup_read(panda_serial):
+      fw_path = get_firmware_path(panda, params)
+      fw_signature = get_expected_signature(panda, params)
+      internal_panda = panda.is_internal()
 
-    panda_version = "bootstub" if panda.bootstub else panda.get_version()
-    panda_signature = b"" if panda.bootstub else panda.get_signature()
+      panda_version = "bootstub" if panda.bootstub else panda.get_version()
+      panda_signature = b"" if panda.bootstub else panda.get_signature()
     cloudlog.warning(f"Panda {panda_serial} connected, version: {panda_version}, signature {panda_signature.hex()[:16]}, expected {fw_signature.hex()[:16]}")
 
     if panda.bootstub or panda_signature != fw_signature:
@@ -82,7 +91,7 @@ def flash_panda(panda_serial: str, params: Params) -> Panda:
       panda.flash(fn=fw_path)
       cloudlog.info("Done flashing")
 
-    if panda.bootstub:
+    if panda.bootstub and allow_recovery:
       bootstub_version = panda.get_version()
       cloudlog.info(f"Flashed firmware not booting, flashing development bootloader. {bootstub_version=}, {internal_panda=}")
       if internal_panda:
@@ -94,7 +103,8 @@ def flash_panda(panda_serial: str, params: Params) -> Panda:
       cloudlog.info("Panda still not booting, exiting")
       raise AssertionError
 
-    panda_signature = panda.get_signature()
+    with startup_read(panda_serial):
+      panda_signature = panda.get_signature()
     if panda_signature != fw_signature:
       cloudlog.info("Version mismatch after flashing, exiting")
       raise AssertionError
@@ -105,8 +115,8 @@ def flash_panda(panda_serial: str, params: Params) -> Panda:
     raise
 
 
-def flash_all_pandas(panda_serials: list[str], params: Params) -> list[Panda]:
-  return connect_all_pandas(panda_serials, lambda serial: flash_panda(serial, params))
+def flash_all_pandas(panda_serials: list[str], params: Params, *, allow_recovery: bool = True) -> list[Panda]:
+  return connect_all_pandas(panda_serials, lambda serial: flash_panda(serial, params, allow_recovery=allow_recovery))
 
 
 def main() -> None:
@@ -127,7 +137,9 @@ def main() -> None:
   params = Params()
   no_internal_panda_count = 0
 
+  recovery = DosRecovery()
   while not do_exit:
+    read_failure = None
     pandas: list[Panda] = []
     try:
       count += 1
@@ -135,7 +147,15 @@ def main() -> None:
       params.remove("PandaSignatures")
 
       # Handle missing internal panda
-      if no_internal_panda_count > 0:
+      if recovery.target is not None:
+        # Do not let the generic missing-device fallback undo the DFU identity
+        # checks or initiate a second erase if a targeted recovery failed.
+        if not recovery.eligible(params):
+          time.sleep(3)
+          continue
+        if no_internal_panda_count > 0:
+          time.sleep(1)
+      elif no_internal_panda_count > 0:
         if no_internal_panda_count == 3:
           cloudlog.info("No pandas found, putting internal panda into DFU")
           HARDWARE.recover_internal_panda()
@@ -147,9 +167,14 @@ def main() -> None:
       # Flash all Pandas in DFU mode
       dfu_serials = PandaDFU.list()
       if len(dfu_serials) > 0:
-        for serial in dfu_serials:
-          cloudlog.info(f"Panda in DFU mode found, flashing recovery {serial}")
-          PandaDFU(serial).recover()
+        if recovery.target is not None:
+          if do_exit:
+            break
+          recovery.recover(dfu_serials, params, firmware_path_for_mcu(McuType.F4, params))
+        else:
+          for serial in dfu_serials:
+            cloudlog.info(f"Panda in DFU mode found, flashing recovery {serial}")
+            PandaDFU(serial).recover()
         time.sleep(1)
 
       panda_serials = Panda.list()
@@ -161,7 +186,7 @@ def main() -> None:
 
       # Flash every panda. C3 uses an internal DOS plus a USB red panda, while
       # C3X/C4 normally have a single internal panda.
-      pandas = flash_all_pandas(panda_serials, params)
+      pandas = flash_all_pandas(panda_serials, params, allow_recovery=recovery.target is None)
 
       # Ensure internal panda is present if expected
       if HARDWARE.has_internal_panda() and not pandas_include_internal(pandas):
@@ -173,11 +198,16 @@ def main() -> None:
       panda_serials = [panda.get_usb_serial() for panda in pandas]
 
       # log panda fw versions
-      params.put("PandaSignatures", b','.join(panda.get_signature() for panda in pandas))
+      signatures = []
+      for panda in pandas:
+        with startup_read(panda.get_usb_serial()):
+          signatures.append(panda.get_signature())
+      params.put("PandaSignatures", b','.join(signatures))
 
       # check health for lost heartbeat
       for panda in pandas:
-        health = panda.health()
+        with startup_read(panda.get_usb_serial()):
+          health = panda.health()
         if health["heartbeat_lost"]:
           params.put_bool("PandaHeartbeatLost", True)
           cloudlog.event("heartbeat lost", deviceState=health, serial=panda.get_usb_serial())
@@ -188,8 +218,14 @@ def main() -> None:
         if first_run:
           # reset pandas to ensure they're in a good state
           cloudlog.info(f"Resetting panda {panda.get_usb_serial()}")
-          panda.reset(reconnect=True)
+          with startup_read(panda.get_usb_serial()):
+            panda.reset(reconnect=True)
     # TODO: wrap all panda exceptions in a base panda exception
+    except PandaReadError as exc:
+      cloudlog.exception("Panda communication error during startup")
+      if first_run:
+        read_failure = exc.args[0]
+      continue
     except (usb1.USBErrorNoDevice, usb1.USBErrorPipe):
       # a panda was disconnected while setting everything up. let's try again
       cloudlog.exception("Panda USB exception while setting up")
@@ -199,11 +235,26 @@ def main() -> None:
       continue
     except Exception:
       cloudlog.exception("pandad.uncaught_exception")
+      if recovery.target is not None:
+        time.sleep(1)
       continue
     finally:
       for panda in pandas:
         panda.close()
 
+      if read_failure is None or do_exit:
+        recovery.clear_failures()
+      else:
+        try:
+          recovery.failed(read_failure, params, firmware_path_for_mcu(McuType.F4, params))
+        except Exception:
+          recovery.clear_failures()
+          cloudlog.exception("C3 USB recovery check failed")
+          time.sleep(1)
+
+    if recovery.target is not None:
+      cloudlog.info("C3 DOS reconnected, firmware signature and health verified")
+      recovery = DosRecovery()
     first_run = False
 
     # run pandad with all connected serials as arguments
