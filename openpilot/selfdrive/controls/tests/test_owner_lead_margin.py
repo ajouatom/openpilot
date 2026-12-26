@@ -86,3 +86,22 @@ def test_no_deficit_or_opening():
   assert all(u.run() == -.3 for _ in range(40))
   lead.dRel, lead.vRel = 8., 1.
   assert all(u.run() == -.3 for _ in range(40))
+
+
+def test_margin_and_queue_speed_ranges_do_not_overlap():
+  from openpilot.selfdrive.controls.lib.queue_follow import QueueFollow
+
+  for speed in (0., 1., 2.29, 2.3, 3., 4., 4.01, 10., 21.99, 22.):
+    car = Obj(vEgo=speed, standstill=False, aEgo=0., gasPressed=False, brakePressed=False, softHoldActive=False,
+              brakeHoldActive=False, parkingBrake=False, canValid=True)
+    lead = Obj(status=True, radar=True, radarTrackId=12, aLeadK=0., vRel=-.4, vLead=1., dRel=8., yRel=0.)
+    queue = QueueFollow()
+    margin = LeadMargin()
+    for i in range(80):
+      t = 1. + i * .05
+      relief = queue.update(car, lead, t, 6., enabled=True, stopping=False)
+      target = margin.step(t, -.5, True, lead, speed, 12.)
+      assert not (relief and target < -.5)
+    assert (target < -.5) == (4. < speed < 22.)
+    if speed == 1.:
+      assert relief > 0.

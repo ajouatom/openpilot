@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import time
+from openpilot.selfdrive.controls.lib.lead_margin import LeadMargin, margin_enabled_on_boot
 import numpy as np
 
 from openpilot.cereal import log
@@ -74,6 +75,8 @@ class LongitudinalPlanner:
     self._signal_prepare_accel = PrepareAccel()
     self._signal_prepare_time = None
     self._signal_prepare_previous = None
+    self.lead_margin = LeadMargin()
+    self.use_margin = margin_enabled_on_boot()
     self.lead_preview = 0.0
     self.lead_preview_action_time = 0.0
     self.lead_preview_accel = 0.0
@@ -417,6 +420,18 @@ class LongitudinalPlanner:
       output_a_target_preview,
       carrot.myDrivingMode,
     ) if preview_enabled else output_a_target_base
+    # Only bias the already-braking lead0 feedforward within the current MPC
+    # acceleration limits. Keep the MPC trajectory, stop state and FCW untouched.
+    margin_enabled = (
+      self.use_margin and not rolling_relief and preview_enabled and self.CP.openpilotLongitudinalControl and self.mpc.source == 'lead0'
+      and self.mpc.solution_status == 0 and not self.fcw and not output_should_stop_mpc
+      and self.reset_decel_timer == 0 and not force_slow_decel and not carrot.lane_change_active
+      and not getattr(self, 'tesla_traffic_blended', False)
+    )
+    output_a_target_mpc = self.lead_margin.apply(
+      sm, time.monotonic(), output_a_target_mpc, self.mpc.desired_distance,
+      margin_enabled, accel_limits_turns[0],
+    )
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     output_v_target_now_e2e = sm['modelV2'].action.desiredVelocity

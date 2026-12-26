@@ -1,5 +1,14 @@
-"""Owner-only deceleration trim for sustained, same-lane radar following."""
+"""Optional deceleration trim for sustained, same-lane radar following."""
 import math
+
+
+def margin_enabled_on_boot():
+  # Separate control trial. Neither camera consent nor mode 3 enables it.
+  from pathlib import Path
+  try:
+    return Path('/data/carrot-lead-margin-v1').read_bytes() == b'lead-margin-v1'
+  except OSError:
+    return False
 
 
 class LeadMargin:
