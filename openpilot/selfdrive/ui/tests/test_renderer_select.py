@@ -39,8 +39,11 @@ def device(monkeypatch, tmp_path):
   def reset():
     state.resets += 1
   log = NS(info=state.logs.append, warning=state.logs.append, error=state.logs.append)
+  def get(key, return_default=False):
+    return 1 if return_default and state.value is None else state.value
+
   monkeypatch.setitem(sys.modules, 'openpilot.common.params',
-                      NS(Params=lambda: NS(get=lambda key: state.value, get_param_path=lambda key: str(toggle))))
+                      NS(Params=lambda: NS(get=get, get_param_path=lambda key: str(toggle))))
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=log))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.ui.native_display', NS(reset_lost_display=reset))
   monkeypatch.delitem(sys.modules, 'openpilot.selfdrive.ui.ui_state', raising=False)
@@ -64,7 +67,7 @@ def host(monkeypatch):
 
 
 @pytest.mark.parametrize('env, param, expected', [
-  (None, 0, False), (None, 1, True), (None, None, False), (None, 2, False), (None, -1, False),
+  (None, 0, False), (None, 1, True), (None, None, True), (None, 2, False), (None, -1, False),
   ('legacy', 1, False), ('native', 0, True), ('native', 1, True), ('NATIVE', 1, False), ('', 1, False), ('1', 1, False),
 ])
 def test_environment_wins_over_the_param_and_unknown_means_legacy(device, monkeypatch, env, param, expected):
@@ -75,7 +78,7 @@ def test_environment_wins_over_the_param_and_unknown_means_legacy(device, monkey
 
 
 def test_params_without_the_new_key_mean_legacy(device, monkeypatch):
-  def fail(key):
+  def fail(key, return_default=False):
     raise KeyError(key)
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS(get=fail)))
   assert not rs.native_requested()
@@ -85,7 +88,7 @@ def test_params_without_the_new_key_mean_legacy(device, monkeypatch):
 def test_off_reads_and_imports_nothing_new(env, param):
   code = f"""
 import sys, types
-sys.modules['openpilot.common.params'] = types.SimpleNamespace(Params=lambda: types.SimpleNamespace(get=lambda key: {param}))
+sys.modules['openpilot.common.params'] = types.SimpleNamespace(Params=lambda: types.SimpleNamespace(get=lambda key, return_default=False: {param}))
 from openpilot.selfdrive.ui import renderer_select as rs
 opened = []
 before = set(sys.modules)
