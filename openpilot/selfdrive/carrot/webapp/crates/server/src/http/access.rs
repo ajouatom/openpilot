@@ -76,15 +76,6 @@ impl Access {
         }
     }
 
-    /// For a page behind its own public name. Only that name gets an answer.
-    #[cfg(target_os = "linux")]
-    pub(super) fn public(host: &str) -> Self {
-        Self {
-            origin: format!("https://{host}"),
-            host: host.to_owned(),
-        }
-    }
-
     pub(super) fn guard(&self, policy: Policy, route: MethodRouter) -> MethodRouter {
         route.route_layer(middleware::from_fn_with_state(
             (self.clone(), policy),

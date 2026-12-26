@@ -89,10 +89,6 @@ async fn main() -> io::Result<()> {
             return trial::run(&entry, args).await;
         }
         #[cfg(feature = "candidate")]
-        if args.next_if(|arg| arg == "recovery").is_some() {
-            return trial::recovery::run(args.next().as_deref()).await;
-        }
-        #[cfg(feature = "candidate")]
         if args.next_if(|arg| arg == "candidate").is_some() {
             let (port, settings) = options(args).map_err(io::Error::other)?;
             if port != 0 {
