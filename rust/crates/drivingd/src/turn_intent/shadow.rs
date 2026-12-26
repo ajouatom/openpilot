@@ -8,18 +8,18 @@ mod weights;
 pub(super) const REVISION: &str = weights::REVISION;
 pub(super) const VISION_REVISION: &str = image::REVISION;
 
-enum Node {
+pub(super) enum Node {
     B(u8, u16, f64),
     L(f64),
 }
 
-struct Forest {
-    bias: Option<f64>,
-    trees: &'static [&'static [Node]],
+pub(super) struct Forest {
+    pub bias: Option<f64>,
+    pub trees: &'static [&'static [Node]],
 }
 
 impl Forest {
-    fn score(&self, x: &[f64]) -> Option<f64> {
+    pub(super) fn score(&self, x: &[f64]) -> Option<f64> {
         let mut total = self.bias.unwrap_or_default();
         for tree in self.trees {
             let mut index = 0;

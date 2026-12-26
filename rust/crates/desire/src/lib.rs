@@ -1,7 +1,6 @@
 pub mod atc;
 pub mod command;
 pub mod double_tap;
-pub mod hand_turn;
 pub mod helper;
 pub mod indicator;
 pub mod lever;
