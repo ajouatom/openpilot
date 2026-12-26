@@ -31,7 +31,8 @@ const NOT_A_BAY_M: f64 = 60.;
 const CROSSED: &str = "CROSSED=";
 /// A hand that means it pushes for 0.3 s; one that only brushes the wheel does
 /// not. Six of the last ten model frames against the driver's own lane change
-/// end it, six in a row toward the lit lamp ask for it again.
+/// end it, six in a row toward the lit lamp ask for it again. One lever press asks
+/// for one lane: neither carries the car on to the next.
 const PUSH_FRAMES: u32 = 6;
 const PUSH_WINDOW: u32 = (1 << 10) - 1;
 const PUSH_IN_A_ROW: u32 = (1 << PUSH_FRAMES) - 1;
@@ -91,6 +92,13 @@ pub struct DesireHelper {
     /// Model frames in which the hand pushed left and right, the last in bit 0.
     #[serde(skip)]
     hand: [u32; 2],
+    /// Has the car gone over the line the lever last asked it over?
+    #[serde(skip)]
+    asked: LaneCrossing,
+    /// The hand has touched this change, or asked for it again: the lane after it
+    /// takes a new lever press.
+    #[serde(skip)]
+    one_lane: bool,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     /// A flash after a lamp dropout still belongs to the held lever.
@@ -264,6 +272,8 @@ impl Default for DesireHelper {
             atc_dashed: DashedConfirm::default(),
             waiting_driver_request: false,
             hand: [0; 2],
+            asked: LaneCrossing::default(),
+            one_lane: false,
             stalk_counts: None,
             last_lane_stalk: 0,
             queued_lane_change: 0,
@@ -1137,6 +1147,15 @@ impl DesireHelper {
             let toward = car.steering_pressed && car.steering_torque * sign > 0.;
             *frames = *frames << 1 | u32::from(toward);
         }
+        let asks = !self.prev_desire_enabled
+            || (driver_enabled && (driver_changed || stalk_press == blinker));
+        if asks {
+            self.asked = LaneCrossing::default();
+            self.one_lane = false;
+        }
+        if blinker != 0 {
+            self.asked.update(&input.model.lane_lines, blinker == 1);
+        }
         let held_stalk = self.kick_uses_stalk()
             && driver_enabled
             && self.last_lane_stalk == blinker
@@ -1449,22 +1468,22 @@ impl DesireHelper {
                         // A lever press while the lamp still flashes has no lamp
                         // edge but is a fresh request, and so is a push toward the
                         // lit lamp (77/241) with a lane seen there, unless the car
-                        // slows for a corner (o04b0/101); an ATC request alone
-                        // never starts again until it rises again.
+                        // slows for a corner (o04b0/101) or is over the line it was
+                        // asked over (o0043/19); an ATC request alone never starts
+                        // again until it rises again.
                         if let Some(side) = side.filter(|side| {
                             enabled
-                                && (!self.prev_desire_enabled
+                                && (asks
                                     || (driver_enabled
-                                        && (driver_changed
-                                            || stalk_press == blinker
-                                            || (self.pushes(blinker) & PUSH_IN_A_ROW
-                                                == PUSH_IN_A_ROW
-                                                && car.v_ego > PUSH_SPEED
-                                                && car.a_ego > -1.
-                                                && side.lane_available
-                                                && side.lane_change_available))))
+                                        && self.asked.since < 0.
+                                        && self.pushes(blinker) & PUSH_IN_A_ROW == PUSH_IN_A_ROW
+                                        && car.v_ego > PUSH_SPEED
+                                        && car.a_ego > -1.
+                                        && side.lane_available
+                                        && side.lane_change_available))
                                 && !below_speed
                         }) {
+                            self.one_lane = !asks;
                             self.lane_change_state = State::PreLaneChange;
                             self.lane_change_direction = blinker;
                             self.lane_change_ll_prob = 1.0;
@@ -1678,11 +1697,15 @@ impl DesireHelper {
                         self.lane_change_ll_prob = minimum(self.lane_change_ll_prob + DT, 1.0);
                         if self.lane_change_ll_prob > 0.99 {
                             self.lane_change_direction = 0;
-                            if enabled {
+                            let queued = driver_enabled && self.queued_lane_change == blinker;
+                            if enabled && (queued || !self.one_lane) {
                                 self.lane_change_state = State::PreLaneChange;
                                 self.lane_change_direction = blinker;
-                                self.next_lane_change =
-                                    !(driver_enabled && self.queued_lane_change == blinker);
+                                self.next_lane_change = !queued;
+                                if queued {
+                                    self.asked = LaneCrossing::default();
+                                    self.one_lane = false;
+                                }
                                 self.atc_repeat_crossed = crossed;
                                 if right_atc {
                                     // Re-arm only at the new last lane: the
@@ -1715,7 +1738,8 @@ impl DesireHelper {
                 let before_line = self.crossing.since < 0.;
                 (self.lane_change_direction, before_line || blinker == 0)
             } else {
-                (blinker, driver_enabled && car.v_ego > PUSH_SPEED)
+                let to_asked_lane = driver_enabled && self.asked.since < 0.;
+                (blinker, to_asked_lane && car.v_ego > PUSH_SPEED)
             };
         let against = self.pushes(3 - asked);
         let long = (against & PUSH_WINDOW).count_ones() >= PUSH_FRAMES;
@@ -1727,6 +1751,8 @@ impl DesireHelper {
             self.lane_change_direction = 0;
             self.lane_change_state = State::Off;
             self.blinker_ignore = true;
+        } else if against & 1 != 0 {
+            self.one_lane = true;
         }
         if matches!(self.lane_change_state, State::Off | State::PreLaneChange) {
             self.crossing = LaneCrossing::default();
@@ -4218,6 +4244,112 @@ mod push_tests {
                 d.push(1, 1);
             }
             assert_eq!(d.helper.lane_change_state, asks, "{a_ego} m/s2");
+        }
+    }
+
+    /// The car goes over the line and the model is done with the change; the lever
+    /// stays latched, the hand pushes on toward it.
+    fn next_lane(d: &mut Drive) -> State {
+        d.cross();
+        d.road.lane_change_prob = 0.;
+        d.push(0, 40);
+        d.road.lane_change_prob = 0.5;
+        d.push(1, 40)
+    }
+
+    /// o0043/19, o0501/3, n0012/45: the lever still latched after its lane, a push
+    /// toward it asked for one more lane, 48 times in 100 h.
+    #[test]
+    fn after_a_touch_the_lane_after_it_takes_a_new_press() {
+        for side in [1, 2] {
+            // Never touched, a latched lever and torque go on, as before.
+            assert_eq!(next_lane(&mut Drive::started(side)), State::Starting);
+            let touched = |d: &mut Drive| assert_eq!(d.push(-1, 3), State::Starting);
+            let again = |d: &mut Drive| {
+                assert_eq!(d.push(-1, 6), State::Off);
+                assert_eq!(d.push(1, 7), State::Starting);
+            };
+            let while_waiting = |d: &mut Drive| {
+                *d = Drive::new(side);
+                let car = &mut d.road.car;
+                (car.left_blindspot, car.right_blindspot) = (side == 1, side == 2);
+                assert_eq!(d.push(-1, 1), State::PreLaneChange);
+                let car = &mut d.road.car;
+                (car.left_blindspot, car.right_blindspot) = (false, false);
+                assert_eq!(d.push(0, 60), State::Starting);
+            };
+            for hand in [&touched as &dyn Fn(&mut Drive), &again, &while_waiting] {
+                let mut d = Drive::started(side);
+                hand(&mut d);
+                assert_eq!(next_lane(&mut d), State::Off);
+                d.ask();
+                assert_eq!(d.push(0, 2), State::Starting, "a new press");
+                assert_eq!(next_lane(&mut d), State::Starting, "not touched since");
+                // A press over the line is a new one too.
+                let mut d = Drive::started(side);
+                hand(&mut d);
+                d.cross();
+                d.ask();
+                d.road.lane_change_prob = 0.;
+                assert_eq!(d.push(0, 20), State::Finishing);
+                d.road.lane_change_prob = 0.5;
+                assert_eq!(d.push(0, 20), State::Starting);
+            }
+        }
+    }
+
+    /// The lane that a new press or a double tap asks for is asked for anew.
+    #[test]
+    fn a_new_press_starts_afresh() {
+        for side in [1, 2] {
+            let beside = |d: &mut Drive, there: bool| {
+                let car = &mut d.road.car;
+                (car.left_blindspot, car.right_blindspot) =
+                    (there && side == 1, there && side == 2);
+            };
+            let mut d = Drive::started(side);
+            assert_eq!(d.push(-1, 3), State::Starting);
+            d.ask();
+            assert_eq!(next_lane(&mut d), State::Starting);
+            for double in [false, true] {
+                let mut d = Drive::started(side);
+                if double {
+                    d.road.car.blinker_lever = 1;
+                    for _ in 0..2 {
+                        d.road.car.stalk_counts[usize::from(side) - 1] += 1;
+                        assert_eq!(d.push(0, 2), State::Starting);
+                    }
+                }
+                assert_eq!(d.push(-1, 3), State::Starting);
+                d.cross();
+                beside(&mut d, true);
+                d.road.lane_change_prob = 0.;
+                d.push(0, 40);
+                if !double {
+                    assert_eq!(d.helper.lane_change_state, State::Off);
+                    d.ask();
+                }
+                assert_eq!(d.push(0, 5), State::PreLaneChange);
+                assert_eq!(d.push(-1, 1), State::PreLaneChange, "waits on");
+            }
+        }
+    }
+
+    #[test]
+    fn over_the_line_a_push_asks_for_nothing() {
+        for side in [1, 2] {
+            // The driver ends the change and goes over the line by hand.
+            let mut d = Drive::started(side);
+            assert_eq!(d.push(-1, 6), State::Off);
+            d.cross();
+            assert_eq!(d.push(1, 40), State::Off);
+            // Waiting for the lane after it, a touch ends it.
+            let mut d = Drive::started(side);
+            d.cross();
+            d.road.lane_change_prob = 0.;
+            assert_eq!(d.push(0, 40), State::PreLaneChange);
+            assert_eq!(d.push(-1, 1), State::Off);
+            assert_eq!(d.push(1, 40), State::Off);
         }
     }
 
