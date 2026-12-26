@@ -37,6 +37,27 @@ def test_only_reviewed_models_selectable(store, key):
   assert not (store / 'selection.json').exists()
 
 
+def test_model_name_reuses_catalog_until_identity_changes(monkeypatch):
+  monkeypatch.syspath_prepend(str(C.ROOT / 'third_party/jetlink'))
+  from openpilot.selfdrive.modeld.jetlink.contracts import model_name, _catalog_model_name
+  calls = []
+  monkeypatch.setattr(C, 'available', lambda: {'model': {'name': 'Demo'}})
+  monkeypatch.setattr(C, 'model_spec', lambda key: calls.append(key) or {'sha256': 'a' * 64})
+  spec = SimpleNamespace(sha256='a' * 64, checkpoint='00112233-0000-0000-0000-000000000000')
+  _catalog_model_name.cache_clear()
+  try:
+    for _ in range(10):
+      assert model_name(SimpleNamespace(**vars(spec))) == 'Demo (00112233)'
+    assert calls == ['model']
+    spec.checkpoint = ''
+    assert model_name(spec) == 'Demo'
+    spec.sha256 = 'b' * 64
+    assert model_name(spec) == 'App model bbbbbbbbbbbb'
+    assert len(calls) == 3
+  finally:
+    _catalog_model_name.cache_clear()
+
+
 def test_official_inputs_and_retired_legacy_alias():
   assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'springbock', 'springbock-noo-v8'}
   assert C.catalog()['md-v3']['retired']
