@@ -3,6 +3,22 @@ import subprocess
 from collections import defaultdict
 
 
+# The deployed F4 bootstub and application share this fixed handoff word.
+F4_STACK_TOP = 0x2001FFFC
+F4_DATA_BASE = 0x20020000
+
+
+def check_f4_layout(sections):
+  bss_size, bss = sections[".bss"]
+  data_size, data = sections[".data"]
+  reserved, base = sections["._user_heap_stack"]
+  if not (0x20000000 <= bss <= bss + bss_size <= base and reserved >= 8192 and base + reserved <= F4_STACK_TOP):
+    raise ValueError("F4 static RAM overlaps the stack or leaves less than 8 KiB")
+  if not F4_DATA_BASE <= data <= data + data_size <= 0x20040000:
+    raise ValueError("F4 .data outside upper SRAM1")
+  print(f"F4 stack space before runtime use: {F4_STACK_TOP - (bss + bss_size)} bytes")
+
+
 def check_space(file, mcu):
   MCUS = {
     "H7": {
@@ -16,7 +32,8 @@ def check_space(file, mcu):
     },
     "F4": {
       ".flash": 1024*1024, # FLASH
-      ".dtcmram": 256*1024, # RAM
+      ".sram1_low": F4_STACK_TOP - 0x20000000,
+      ".sram1_high": 128*1024,
       ".ram_d1": 64*1024, # RAM2
     },
   }
@@ -50,7 +67,8 @@ def check_space(file, mcu):
   result = {}
   calcs = defaultdict(int)
 
-  output = str(subprocess.check_output(f"arm-none-eabi-size -x --format=sysv {file}", shell=True), 'utf-8')
+  output = subprocess.check_output(["arm-none-eabi-size", "-x", "--format=sysv", file], text=True)
+  sections = {}
 
   for row in output.split('\n'):
     pop = False
@@ -63,10 +81,18 @@ def check_space(file, mcu):
         calcs[".flash"] += int(line[1], 16)
         pop = True
       if line[0] in RAM:
-        calcs[".dtcmram"] += int(line[1], 16)
+        if mcu == "F4":
+          sections[line[0]] = (int(line[1], 16), int(line[2], 16))
+          region = ".sram1_high" if line[0] == ".data" else ".sram1_low"
+        else:
+          region = ".dtcmram"
+        calcs[region] += int(line[1], 16)
         pop = True
       if pop:
         result.pop(line[0])
+
+  if mcu == "F4":
+    check_f4_layout(sections)
 
   if len(result):
     for line in result:

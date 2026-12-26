@@ -3,8 +3,8 @@
 **
 **  File        : stm32f4_flash.ld
 **
-**  Abstract    : Linker script for STM32F407VG Device with
-**                1024KByte FLASH, 192KByte RAM
+**  Abstract    : Linker script for STM32F413 Device with
+**                1024KByte FLASH, 320KByte RAM
 **
 **                Set heap size, stack size and stack location according
 **                to application requirements.
@@ -32,20 +32,24 @@
 /* Entry Point */
 ENTRY(Reset_Handler)
 
-/* Highest address of the user mode stack */
+/* Preserve the bootstub handoff word and initial SP of deployed F4 boards.
+   The stack grows down from here, not from the end of the 256 KiB SRAM1. */
 enter_bootloader_mode = 0x2001FFFC;
 _estack = 0x2001FFFC;    /* end of 128K RAM on AHB bus*/
 _app_start = 0x08004000; /* Reserve Sector 0(16K) for bootloader */
 
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0;      /* required amount of heap  */
-_Min_Stack_Size = 0x400; /* required amount of stack */
+_Min_Stack_Size = 0x2000; /* required amount of stack */
 
 /* Specify the memory areas */
 MEMORY
 {
   FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 1024K
-  RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 256K
+  /* Keep .bss and the stack below the handoff word. Reset_Handler copies
+     .data separately using _sidata/_sdata/_edata, so it can live above it. */
+  RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 128K - 4
+  RAM_DATA (rw)   : ORIGIN = 0x20020000, LENGTH = 128K
   RAM2 (xrw)      : ORIGIN = 0x20040000, LENGTH = 64K
   MEMORY_B1 (rx)  : ORIGIN = 0x60000000, LENGTH = 0K
 }
@@ -123,7 +127,7 @@ SECTIONS
 
     . = ALIGN(4);
     _edata = .;        /* define a global symbol at data end */
-  } >RAM
+  } >RAM_DATA
 
   /* Uninitialized data section */
   . = ALIGN(4);
@@ -151,6 +155,10 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(4);
   } >RAM
+
+  ASSERT(ADDR(._user_heap_stack) + SIZEOF(._user_heap_stack) <= _estack,
+         "F4 static allocations overlap the reserved stack")
+  ASSERT(_sdata >= enter_bootloader_mode + 4, "F4 .data overlaps bootloader handoff")
 
   /* MEMORY_bank1 section, code must be located here explicitly            */
   /* Example: extern int foo(void) __attribute__ ((section (".mb1text"))); */
