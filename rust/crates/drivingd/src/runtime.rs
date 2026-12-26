@@ -370,8 +370,9 @@ impl<'a> DrivingRuntime<'a> {
     pub fn observe_turn_memory(
         &mut self,
         model: Option<openpilot_cereal::log_capnp::event::Reader<'_>>,
+        inputs: &crate::bus::Inputs<'_>,
     ) {
-        self.turn.observe(model);
+        self.turn.observe(model, Some(inputs));
     }
 
     pub fn update_inputs(&mut self, controls: Controls) {

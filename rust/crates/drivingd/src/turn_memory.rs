@@ -12,6 +12,7 @@ mod lane_move;
 
 use crate::{bus::Inputs, indicator::yaw_rate};
 use openpilot_cereal::{car_capnp::car_state::GearShifter, log_capnp::event};
+use openpilot_control_policy::over_line::{self, OverLine};
 use openpilot_desire::{helper::DesireHelper, types::State};
 use openpilot_logging::{Fields, Value};
 use openpilot_messaging::state::State as Topics;
@@ -76,6 +77,7 @@ pub(super) struct TurnMemory {
     /// end it.
     spent: bool,
     lane: lane_move::LaneMove,
+    line: OverLine,
     view: Option<lane_move::View>,
     /// The side whose lane change the model has been told of.
     lane_side: Option<usize>,
@@ -159,6 +161,7 @@ impl TurnMemory {
         *self = Self {
             spent: self.spent,
             lane: std::mem::take(&mut self.lane),
+            line: std::mem::take(&mut self.line),
             view: self.view,
             lane_side: self.lane_side,
             ..Self::default()
@@ -282,15 +285,18 @@ impl TurnMemory {
         Change::Retain(f.desire)
     }
 
-    /// The published model, or None when it was not valid.
-    pub fn observe(&mut self, model: Option<event::Reader<'_>>) {
+    /// The published model, or None when it was not valid, and the car of that run.
+    pub fn observe(&mut self, model: Option<event::Reader<'_>>, inputs: Option<&Inputs<'_>>) {
+        let now = model.map_or(0., |m| m.get_log_mono_time() as f64 * 1e-9);
         let model = model.filter(|m| m.get_valid()).and_then(|m| {
             let event::ModelV2(data) = m.which().ok()? else {
                 return None;
             };
             data.ok()
         });
-        self.view = model.and_then(view);
+        self.view = model
+            .zip(inputs)
+            .and_then(|(model, inputs)| view(now, model, inputs, &mut self.line));
         let heading = model.and_then(|m| {
             let z = m.get_orientation().ok()?.get_z().ok()?;
             Some(f64::from(z.try_get(20)?).to_degrees())
@@ -316,27 +322,30 @@ impl TurnMemory {
     }
 }
 
-fn view(model: openpilot_cereal::log_capnp::model_data_v2::Reader<'_>) -> Option<lane_move::View> {
-    let (lines, edges) = (model.get_lane_lines().ok()?, model.get_road_edges().ok()?);
-    let probs = model.get_lane_line_probs().ok()?;
-    if lines.len() < 4 || edges.len() < 2 {
+fn view(
+    now: f64,
+    model: openpilot_cereal::log_capnp::model_data_v2::Reader<'_>,
+    inputs: &Inputs<'_>,
+    line: &mut OverLine,
+) -> Option<lane_move::View> {
+    let radar = Some(inputs.radar);
+    let seen = over_line::Frame::read(now, model, inputs.car, inputs.control, radar)?;
+    let over = line.update(&seen);
+    let edges = model.get_road_edges().ok()?;
+    if edges.len() < 2 {
         return None;
     }
-    // Model y and heading are right positive.
-    let beside = |line: openpilot_cereal::log_capnp::x_y_z_t_data::Reader<'_>| {
-        Some(f64::from(line.get_y().ok()?.try_get(0)?))
-    };
-    let view = lane_move::View {
-        line: [-beside(lines.get(1))?, beside(lines.get(2))?],
-        prob: [probs.try_get(1)?.into(), probs.try_get(2)?.into()],
-        edge: [-beside(edges.get(0))?, beside(edges.get(1))?],
-        heading: -f64::from(model.get_orientation().ok()?.get_z().ok()?.try_get(16)?).to_degrees(),
-    };
-    [view.line, view.prob, view.edge, [view.heading; 2]]
-        .iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(view)
+    // Model y is right positive.
+    let edge = |side: u32| Some(f64::from(edges.get(side).get_y().ok()?.try_get(0)?));
+    let edge = [-edge(0)?, edge(1)?];
+    edge.iter()
+        .all(|y| y.is_finite())
+        .then_some(lane_move::View {
+            line: [-seen.lines[1][0], seen.lines[2][0]],
+            edge,
+            over,
+            dashed: line.colour.map(|colour| colour == 10),
+        })
 }
 
 /// `fresh`: the camera frame is recent and calibrated.
@@ -365,16 +374,7 @@ pub(super) fn frame(
                 t.valid && t.alive && (0.0..=0.060).contains(&(now - t.log_mono_time as f64 * 1e-9))
             })
         });
-    let command = inputs
-        .control
-        .get_actuators()
-        .map_or(f64::NAN, |a| f64::from(a.get_steering_angle_deg()));
-    // As in `DesireHelper`: a current observation of the car's camera, or none.
-    let stamp = car.get_lane_line_info_mono_time() as f64 * 1e-9;
-    let seen = stamp > 0. && (0.0..0.35).contains(&(now - stamp));
-    let lines = [car.get_left_lane_line(), car.get_right_lane_line()];
     let move_car = known
-        && command.is_finite()
         && side == 0
         && helper.lane_change_state == State::Off
         && car.get_gear_shifter() == Ok(GearShifter::Drive)
@@ -418,12 +418,17 @@ pub(super) fn frame(
         car: move_car.then(|| lane_move::Car {
             speed,
             wheel,
-            command,
             torque: torque.into(),
-            beside: [car.get_left_blindspot(), car.get_right_blindspot()],
+            // As for a lane change with the lever, also in the 2 s after the warning.
+            beside: [
+                car.get_left_blindspot()
+                    || helper.left.side_object_detected
+                    || helper.left.bsd_hold_counter > 0,
+                car.get_right_blindspot()
+                    || helper.right.side_object_detected
+                    || helper.right.bsd_hold_counter > 0,
+            ],
             lamp: [car.get_left_blinker(), car.get_right_blinker()],
-            dashed: lines.map(|line| seen && line == 10),
-            yellow: lines.map(|line| (20..30).contains(&line)),
         }),
     }
 }
@@ -743,9 +748,7 @@ mod tests {
         let car = Some(lane_move::Car {
             speed: 12.,
             wheel: -3.,
-            command: 20.,
             torque: -300.,
-            dashed: [true; 2],
             ..Default::default()
         });
         let f = Frame {
@@ -757,9 +760,9 @@ mod tests {
         let mut m = Drive::default();
         m.m.view = Some(lane_move::View {
             line: [1.6, 1.4],
-            prob: [0.1, 0.6],
             edge: [9., 6.],
-            heading: 3.,
+            over: [0.; 2],
+            dashed: [true; 2],
         });
         (m, f)
     }
@@ -767,6 +770,7 @@ mod tests {
     fn nearer(m: &mut Drive, f: Frame) -> Change {
         let view = m.m.view.as_mut().unwrap();
         view.line = [view.line[0] + 0.025, view.line[1] - 0.025];
+        view.over[1] = if view.line[1] < 1. { 0.99 } else { 0. };
         m.run(1, f)
     }
 
@@ -867,9 +871,6 @@ mod tests {
                     car.set_steering_torque(if against { -300. } else { 300. } * left);
                     car.set_left_blindspot(side == 1);
                     car.set_right_blinker(side == 1);
-                    car.set_left_lane_line(if side == 1 { 10 } else { 21 });
-                    car.set_right_lane_line(11);
-                    car.set_lane_line_info_mono_time(9_990_000_000);
                 });
                 let control = message(|root| {
                     let mut control = root.init_car_control();
@@ -892,6 +893,7 @@ mod tests {
                 helper.desire = side;
                 helper.lever_turn = true;
                 helper.gates.turn_allowed = true;
+                helper.right.side_object_detected = side == 2;
                 let at = |helper: &DesireHelper, now| {
                     frame(&inputs, &topics, helper, now, false, true, true)
                 };
@@ -913,14 +915,14 @@ mod tests {
                 let expected = lane_move::Car {
                     speed: 2.,
                     wheel: f64::from(left) * 30.,
-                    command: f64::from(left) * 12.,
                     torque: f64::from(if against { -300. * left } else { 300. * left }),
-                    beside: [side == 1, false],
+                    beside: [side == 1, side == 2],
                     lamp: [false, side == 1],
-                    dashed: [side == 1, false],
-                    yellow: [side == 2, false],
                 };
                 assert_eq!(car, expected);
+                helper.right.side_object_detected = false;
+                (helper.left.bsd_hold_counter, helper.right.bsd_hold_counter) = (1, 1);
+                assert_eq!(at(&helper, 10.02).car.unwrap().beside, [true; 2]);
                 assert_eq!(at(&helper, 10.07).car, None);
                 helper.lane_change_state = State::Starting;
                 assert_eq!(at(&helper, 10.02).car, None);
@@ -942,47 +944,67 @@ mod tests {
                 direction: side,
                 ..Default::default()
             };
-            m.observe(Some(message.get_root_as_reader()?));
+            m.observe(Some(message.get_root_as_reader()?), None);
             assert!((m.heading - 21.).abs() < 0.01);
             m.direction = 3 - side;
-            m.observe(Some(message.get_root_as_reader()?));
+            m.observe(Some(message.get_root_as_reader()?), None);
             assert!((m.heading + 21.).abs() < 0.01);
             message.get_root::<event::Builder<'_>>()?.set_valid(false);
-            m.observe(Some(message.get_root_as_reader()?));
+            m.observe(Some(message.get_root_as_reader()?), None);
             assert_eq!(m.heading.abs(), 0.);
         }
         Ok(())
     }
 
     #[test]
-    fn the_lines_are_read_from_the_car_outward() -> Result<(), Error> {
-        let mut message = Builder::new_default();
-        let mut root = message.init_root::<event::Builder<'_>>();
-        root.set_valid(true);
-        let mut model = root.init_model_v2();
-        let mut z = [0_f32; 33];
-        z[16] = -4_f32.to_radians();
-        model.reborrow().init_orientation().set_z(&z[..])?;
-        model.set_lane_line_probs(&[0.1_f32, 0.2, 0.3, 0.4][..])?;
-        for (i, y) in [-5_f32, -1.8, 1.2, 4.].into_iter().enumerate() {
-            let mut lines = model.reborrow().get_lane_lines()?;
-            if lines.is_empty() {
-                lines = model.reborrow().init_lane_lines(4);
-            }
-            lines.get(i as u32).set_y(&[y][..])?;
-        }
-        let mut edges = model.reborrow().init_road_edges(2);
-        edges.reborrow().get(0).set_y(&[-6_f32][..])?;
-        edges.get(1).set_y(&[5_f32][..])?;
+    fn the_lines_and_the_score_are_read_from_the_published_model() -> Result<(), Error> {
+        let car = message(|root| {
+            let mut car = root.init_car_state();
+            car.set_v_ego(20.);
+            car.set_left_lane_line(10);
+            car.set_right_lane_line(21);
+        });
+        let mut topics = Topics::new(crate::bus::TOPICS, Default::default())?;
+        topics.update(10.01, &[car])?;
+        let inputs = Inputs::read(&topics)?;
+        let model = |left: f32| {
+            message(|root| {
+                let mut model = root.init_model_v2();
+                let (mut lines, mut n) = (model.reborrow().init_lane_lines(4), 0);
+                for y in [left - 3.4, left, left + 3.4, left + 6.8] {
+                    let mut line = lines.reborrow().get(n).init_y(33);
+                    (0..33).for_each(|i| line.set(i, y));
+                    n += 1;
+                }
+                model
+                    .set_lane_line_probs(&[0.1_f32, 0.2, 0.3, 0.4][..])
+                    .unwrap();
+                model
+                    .reborrow()
+                    .init_orientation()
+                    .set_z(&[0_f32; 33][..])
+                    .unwrap();
+                let mut meta = model.reborrow().init_meta();
+                meta.set_desire_state(&[0_f32; 8][..]).unwrap();
+                let mut edges = model.reborrow().init_road_edges(2);
+                edges.reborrow().get(0).set_y(&[-6_f32][..]).unwrap();
+                edges.get(1).set_y(&[5_f32][..]).unwrap();
+            })
+        };
         let mut m = TurnMemory::default();
-        m.observe(Some(message.get_root_as_reader()?));
-        let seen = m.view.unwrap();
+        let mut observe = |left: f32| {
+            let words = model(left);
+            let reader = capnp::serialize::read_message(&words[..], Default::default())?;
+            m.observe(Some(reader.get_root()?), Some(&inputs));
+            Ok::<_, Error>(m.view)
+        };
         let close = |a: f64, b: f64| (a - b).abs() < 1e-5;
-        assert!(close(seen.line[0], 1.8) && close(seen.line[1], 1.2));
-        assert!(close(seen.prob[0], 0.2) && close(seen.prob[1], 0.3));
-        assert_eq!(seen.edge, [6., 5.]);
-        assert!(close(seen.heading, 4.));
-        m.observe(None);
+        let seen = observe(-1.8)?.unwrap();
+        assert!(close(seen.line[0], 1.8) && close(seen.line[1], 1.6));
+        assert_eq!((seen.edge, seen.over), ([6., 5.], [0.; 2]));
+        assert_eq!(seen.dashed, [true, false]);
+        assert!(observe(-0.7)?.unwrap().over[0] > 0.);
+        m.observe(None, Some(&inputs));
         assert_eq!(m.view, None);
         Ok(())
     }
@@ -1016,7 +1038,7 @@ mod tests {
             ),
             Change::Unchanged
         );
-        m.m.observe(None);
+        m.m.observe(None, None);
         assert_eq!(m.run(1, RIGHT), Change::Retain(2));
         assert_eq!(m.run(6, unknown), Change::Retain(2));
         assert_eq!(m.run(1, unknown), Change::Release);

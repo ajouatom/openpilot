@@ -636,11 +636,8 @@ pub fn run(
                 &capnp::serialize::write_message_to_words(&messages.pose),
             )?;
             if physical_turn_memory && !runtime.uses_usb() && !external_frame {
-                runtime.observe_turn_memory(if model_valid {
-                    messages.model.get_root_as_reader::<event::Reader>().ok()
-                } else {
-                    None
-                });
+                let model = messages.model.get_root_as_reader::<event::Reader>();
+                runtime.observe_turn_memory(model.ok().filter(|_| model_valid), &sources);
             }
             // A turn-intent candidate goes to the next frame's desire update
             // (LeverTurnIntent), which takes it only where the gates allow.

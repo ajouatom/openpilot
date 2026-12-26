@@ -4,46 +4,36 @@
 //! its lane and the command stays behind the driver's hands, up to 48 degrees right after a
 //! turn. With the hands off in the middle of it the replayed car went back to the old lane.
 //!
-//! The lane line decides, not the hands alone: the driver has pushed toward it, it is near
-//! and coming nearer, the road goes on behind it, and the car steers the other way. The model
-//! is then told of a lane change. It is taken out of its memory again 1.5 s after the car is
-//! over the line, so that another lane does not follow, or when the driver stops it.
+//! `over_line` decides, with a higher mark than for the lamp: a driver who only rides the line
+//! past something must not be taken into the next lane. The model is told of a lane change and
+//! it is taken out of its memory again 1.5 s after the car is over the line, so that another
+//! lane does not follow, or when the driver stops it.
 //!
 //! Replayed in a closed loop from original video with the hands off from that moment on, the
-//! car ended within 0.6 m of the driver's line in the new lane in 13 of 14 moves; without
-//! it, it went back 1.6 to 4.0 m. In 16.9 h of logs 110 lane changes were found and 24 times
-//! something else, mostly for less than 1 s with the driver steering.
+//! car was within 0.3 m of the driver's line in the new lane after 5 s in all of 6 moves;
+//! without it, 5 of them went back by 1.5 m or more. In 100 h of logs, each drive judged by
+//! what the others taught, it knew 251 of 533 changes before the line and was wrong 3 or 4
+//! times; the rule before it, on push, distance and speed toward the line, 176 and 55 times.
 //!
-//! Only over a line that the car's own camera has as dashed white just then. Two of the
-//! drivers' moves went over a yellow centre line and one over a blue one: with the hands off
-//! the car must come back from there. Not in a turn (45 degrees of wheel), not with a car
-//! beside or the other turn signal, and nothing reaches `DesireHelper`, the lamps or remote
-//! models.
+//! Only over a line that was dashed white before the car came near it: from a yellow centre
+//! line or a blue one the car must come back with the hands off. Not in a turn (45 degrees of
+//! wheel), not with a car beside, by the checks of a lane change with the lever, or the other
+//! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
+use openpilot_control_policy::over_line::TOLD;
 use std::collections::VecDeque;
 
 const TURN_DEG: f64 = 45.;
 const MIN_SPEED: f64 = 15. / 3.6;
-/// Driver torque (steeringPressed is 250) and for how long.
+/// Driver torque (steeringPressed is 250).
 const PUSH: f64 = 150.;
-const PUSH_S: f64 = 0.25;
-/// From the middle of the car to the line (m), and how fast that shrinks (m/s).
-const NEAR: f64 = 1.05;
-const RATE: f64 = 0.25;
+/// How fast the car still comes nearer to the line (m/s).
 const RATE_END: f64 = 0.1;
 const RATE_WINDOW_S: f64 = 0.5;
 /// The model's lines move over by a lane when the car is on one, at once or in a few frames.
 const SWAP: f64 = 0.8;
 const OVER: f64 = 1.;
-/// The line was sure this recently; under the car it is often lost.
-const SEEN_PROB: f64 = 0.3;
-const SEEN_S: f64 = 1.5;
 /// From the line to the edge of the road (m).
 const ROOM: f64 = 2.2;
-/// The command is this far behind the wheel, the wheel is out of the turn and the path does
-/// not lead over the line: else the road bends, or the model goes there itself.
-const BEHIND_DEG: f64 = 8.;
-const WHEEL_DEG: f64 = 25.;
-const PATH_DEG: f64 = 1.;
 /// The driver keeps pushing and the car no longer comes nearer: it is held there.
 const STOPPED_S: f64 = 0.3;
 const HOLD_S: f64 = 4.;
@@ -56,24 +46,21 @@ const MAX_GAP: f64 = 0.15;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
     pub line: [f64; 2],
-    pub prob: [f64; 2],
     pub edge: [f64; 2],
-    /// Heading of the path 2.5 s ahead, degrees to the left.
-    pub heading: f64,
+    /// `over_line` for it.
+    pub over: [f64; 2],
+    /// The line was dashed white before the car came near it.
+    pub dashed: [bool; 2],
 }
 
-/// Angles and torque are left positive.
+/// Angle and torque are left positive.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Car {
     pub speed: f64,
     pub wheel: f64,
-    pub command: f64,
     pub torque: f64,
     pub beside: [bool; 2],
     pub lamp: [bool; 2],
-    /// What the car's camera has of the lines: dashed white, and yellow.
-    pub dashed: [bool; 2],
-    pub yellow: [bool; 2],
 }
 
 struct Hold {
@@ -88,8 +75,6 @@ struct Hold {
 #[derive(Default)]
 pub struct LaneMove {
     last: Option<f64>,
-    seen: [Option<f64>; 2],
-    pushed: [f64; 2],
     track: VecDeque<(f64, [f64; 2])>,
     hold: Option<Hold>,
 }
@@ -115,7 +100,6 @@ impl LaneMove {
             self.hold = None;
         }
         if out || swapped {
-            self.pushed = [0.; 2];
             self.track.clear();
         }
         self.track.push_back((now, view.line));
@@ -127,30 +111,20 @@ impl LaneMove {
             self.track.pop_front();
         }
         for side in 0..2 {
-            let left = if side == 0 { 1. } else { -1. };
             let near = view.line[side];
-            let push = left * car.torque;
-            if (SEEN_PROB..=1.).contains(&view.prob[side]) {
-                self.seen[side] = Some(now);
-            }
-            self.pushed[side] = if push > PUSH {
-                self.pushed[side] + dt
-            } else {
-                0.
-            };
-            let rate = match self.track.front() {
-                Some((t, line)) if self.track.len() > 4 => {
-                    (line[side] - near) / (now - t).max(0.25)
-                }
-                _ => 0.,
-            };
-            let free =
-                push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && car.speed > MIN_SPEED;
+            let push = if side == 0 { car.torque } else { -car.torque };
+            let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 hold.nearest = hold.nearest.min(near);
                 if swapped || near - hold.nearest > OVER {
                     hold.over.get_or_insert(now);
                 }
+                let rate = match self.track.front() {
+                    Some((t, line)) if self.track.len() > 4 => {
+                        (line[side] - near) / (now - t).max(0.25)
+                    }
+                    _ => 0.,
+                };
                 hold.stopped = if push > PUSH && rate < RATE_END {
                     hold.stopped + dt
                 } else {
@@ -160,21 +134,14 @@ impl LaneMove {
                     Some(over) => now - over >= SETTLE_S - 1e-6,
                     None => hold.stopped >= STOPPED_S - 1e-6 || now - hold.since > HOLD_S,
                 };
-                if !free || car.yellow[side] || done {
+                if !free || done {
                     self.hold = None;
-                    self.pushed[side] = 0.;
                 }
             } else if self.hold.is_none()
                 && free
-                && car.dashed[side]
-                && self.pushed[side] >= PUSH_S - 1e-6
-                && self.seen[side].is_some_and(|t| now - t < SEEN_S)
-                && near < NEAR
-                && rate > RATE
+                && view.over[side] > TOLD
+                && view.dashed[side]
                 && view.edge[side] - near > ROOM
-                && left * (car.command - car.wheel) < -BEHIND_DEG
-                && left * car.wheel < WHEEL_DEG
-                && left * view.heading < PATH_DEG
             {
                 self.hold = Some(Hold {
                     side,
@@ -207,16 +174,14 @@ mod tests {
             car: Car {
                 speed: 12.,
                 wheel: -3.,
-                command: 20.,
                 torque: -300.,
-                dashed: [true; 2],
                 ..Car::default()
             },
             view: View {
-                line: [1.6, 1.4],
-                prob: [0.1, 0.6],
+                line: [2., 1.],
                 edge: [9., 6.],
-                heading: 3.,
+                over: [0., 0.99],
+                dashed: [true; 2],
             },
             rate: 0.5,
         }
@@ -236,21 +201,13 @@ mod tests {
             s.view.line[0] += s.rate * 0.05;
             let (mut car, mut view) = (s.car, s.view);
             if self.mirror {
-                for v in [
-                    &mut car.wheel,
-                    &mut car.command,
-                    &mut car.torque,
-                    &mut view.heading,
-                ] {
-                    *v = -*v;
-                }
+                (car.wheel, car.torque) = (-car.wheel, -car.torque);
                 car.beside.reverse();
                 car.lamp.reverse();
-                car.dashed.reverse();
-                car.yellow.reverse();
                 view.line.reverse();
-                view.prob.reverse();
                 view.edge.reverse();
+                view.over.reverse();
+                view.dashed.reverse();
             }
             let side = self.m.update(self.now, Some(&car), Some(&view));
             side.map(|side| if self.mirror { 1 - side } else { side })
@@ -270,10 +227,12 @@ mod tests {
 
     fn started(mirror: bool) -> (Drive, Scene) {
         let (mut drive, mut s) = (drive(mirror), scene());
-        let out = drive.run(&mut s, 17);
-        assert_eq!(out[16], Some(1));
-        // Not before the line is within 1.05 m.
-        assert!(out[..13].iter().all(Option::is_none));
+        s.view.over[1] = 0.97;
+        assert!(drive.run(&mut s, 6).iter().all(Option::is_none), "not sure");
+        s.view.over[1] = 0.99;
+        assert_eq!(drive.step(&mut s), Some(1));
+        // Once told, the model changes its path and the score is of no use.
+        s.view.over[1] = 0.;
         (drive, s)
     }
 
@@ -281,9 +240,8 @@ mod tests {
     fn it_lasts_with_the_hands_off_until_the_car_is_over_the_line() {
         for mirror in [false, true] {
             let (mut drive, mut s) = started(mirror);
-            // The driver lets go and the line is lost under the car.
-            (s.car.torque, s.car.wheel, s.view.prob[1]) = (0., 0., 0.);
-            s.car.dashed = [false; 2];
+            // The driver lets go.
+            (s.car.torque, s.car.wheel) = (0., 0.);
             assert!(drive.run(&mut s, 25).iter().all(|side| *side == Some(1)));
             (s.view.line, s.rate) = ([0.4, 2.6], 0.);
             let out = drive.run(&mut s, 60);
@@ -300,32 +258,25 @@ mod tests {
     }
 
     #[test]
-    fn nothing_where_the_driver_only_follows_the_road() {
-        let none = |mut drive: Drive, change: &dyn Fn(&mut Scene)| {
-            let mut s = scene();
+    fn nothing_where_the_car_must_not_go_by_itself() {
+        let none = |change: &dyn Fn(&mut Scene)| {
+            let (mut drive, mut s) = (drive(false), scene());
             change(&mut s);
-            drive.run(&mut s, 45).iter().all(Option::is_none)
+            drive.run(&mut s, 20).iter().all(Option::is_none)
         };
-        assert!(!none(drive(false), &|_| {}));
+        assert!(!none(&|_| {}));
         type Case<'a> = (&'a str, &'a dyn Fn(&mut Scene));
-        let cases: [Case<'_>; 12] = [
-            ("in a turn", &|s| (s.car.wheel, s.car.command) = (50., 70.)),
-            ("yellow, solid or unknown", &|s| s.car.dashed[1] = false),
-            ("no push", &|s| s.car.torque = -100.),
-            ("not nearer", &|s| (s.rate, s.view.line[1]) = (0.1, 0.9)),
+        let cases: [Case<'_>; 7] = [
+            ("in a turn", &|s| s.car.wheel = 50.),
+            ("yellow, solid or unknown", &|s| s.view.dashed[1] = false),
+            ("pushed back", &|s| s.car.torque = 200.),
             ("the edge of the road", &|s| s.view.edge[1] = 1.6),
             ("a car beside", &|s| s.car.beside[1] = true),
             ("the other turn signal", &|s| s.car.lamp[0] = true),
-            ("the command is with the hands", &|s| s.car.command = 2.),
-            ("deep in a bend", &|s| {
-                (s.car.wheel, s.car.command) = (-30., 0.)
-            }),
-            ("the path leads over the line", &|s| s.view.heading = -3.),
-            ("no line", &|s| s.view.prob[1] = 0.1),
             ("slow", &|s| s.car.speed = 4.),
         ];
         for (why, change) in cases {
-            assert!(none(drive(false), change), "{why}");
+            assert!(none(change), "{why}");
         }
     }
 
@@ -336,9 +287,8 @@ mod tests {
         s.rate = 0.;
         let out = drive.run(&mut s, 30);
         assert!(out[8].is_some() && out[16..].iter().all(Option::is_none));
-        let changes: [&dyn Fn(&mut Scene); 6] = [
+        let changes: [&dyn Fn(&mut Scene); 5] = [
             &|s| s.car.wheel = -50.,
-            &|s| s.car.yellow[1] = true,
             &|s| s.car.torque = 200.,
             &|s| s.car.beside[1] = true,
             &|s| s.car.lamp[0] = true,
@@ -358,7 +308,7 @@ mod tests {
         let (mut drive, mut s) = started(false);
         drive.now += 0.05;
         assert_eq!(drive.m.update(drive.now, None, None), None);
-        s.view.line = [1.6, 1.4];
-        assert!(drive.run(&mut s, 30).iter().any(Option::is_some));
+        s.view.over[1] = 0.99;
+        assert!(drive.run(&mut s, 3).iter().any(Option::is_some));
     }
 }

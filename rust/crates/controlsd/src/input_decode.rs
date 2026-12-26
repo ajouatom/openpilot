@@ -142,6 +142,8 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         steer_torque: f64::from(car.get_steering_torque()),
         steering_pressed: car.get_steering_pressed(),
         blinker: car.get_left_blinker() || car.get_right_blinker(),
+        blindspot: [car.get_left_blindspot(), car.get_right_blindspot()],
+        lane_colour: [car.get_left_lane_line(), car.get_right_lane_line()].map(i32::from),
         can_valid: car.get_can_valid(),
         can_timeout: car.get_can_timeout(),
         drive: gear == Ok(GearShifter::Drive),
@@ -241,7 +243,16 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         && !errors.get_wrong_config()
         && !errors.get_radar_unavailable_temporary();
     let lead = radar.get_lead_one()?;
+    let beside =
+        |cars: capnp::struct_list::Reader<'_, log_capnp::radar_state::lead_data::Owned>| {
+            cars.iter()
+                .any(|car| car.get_d_rel() < 10. && car.get_y_rel().abs() < 4.6)
+        };
     let radar = Radar {
+        beside: [
+            beside(radar.get_leads_left()?),
+            beside(radar.get_leads_right()?),
+        ],
         lead: Lead {
             status: lead.get_status(),
             distance: f64::from(lead.get_d_rel()),
