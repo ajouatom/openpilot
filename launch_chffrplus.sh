@@ -804,6 +804,13 @@ function launch {
     show_startup_failure "Params registry build failed"
   fi
 
+  # Manager runs too late to change the web version on the first upgraded boot.
+  local display_marker=/data/carrot/state/modern-display-v1.done
+  if [[ -f /AGNOS && -f /TICI && ! -f "$display_marker" ]]; then
+    python3 -m openpilot.common.startup_display "$display_marker" ||
+      echo "Could not migrate display selections. Continuing with saved settings and retrying next boot."
+  fi
+
   # Export in the parent so manager also knows the external watchdog owns the
   # web server. An export inside the subshell never reaches manager and causes
   # a second carrot_server to crash repeatedly on the occupied port 7000.

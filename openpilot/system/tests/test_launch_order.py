@@ -3,10 +3,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from unittest.mock import Mock
 
 import pytest
 
 from openpilot.common.basedir import BASEDIR
+from openpilot.common.startup_display import migrate_display_modes
 
 
 @pytest.mark.parametrize('present,success', [(False, True), (True, True), (True, False)])
@@ -77,6 +79,8 @@ def test_web_mode_reaches_manager_without_inheriting_boot_lock(tmp_path: Path, e
   source = (Path(BASEDIR) / "launch_chffrplus.sh").read_text(encoding="utf-8")
   launch = source[source.index("function launch {"):]
   web_startup = launch[launch.index("  # Build Params"):launch.index("  FORCE_REBUILD=0")]
+  for entry in ("AGNOS", "TICI", "data/carrot/state"):
+    web_startup = web_startup.replace("/" + entry, "./" + entry)
   env = os.environ.copy()
   env.pop("CARROT_WEB_EXTERNAL", None)
   if external is not None:
@@ -87,12 +91,21 @@ def test_web_mode_reaches_manager_without_inheriting_boot_lock(tmp_path: Path, e
   harness = r'''
 set -eu
 DIR="$PWD"
-mkdir -p scripts
-printf 'exit 0\n' > scripts/ensure_params_build.sh
+mkdir -p scripts data/carrot/state
+: > AGNOS
+: > TICI
+printf ': > params-ready\n' > scripts/ensure_params_build.sh
+python3() {
+  test -f params-ready
+  test "$1 $2" = "-m openpilot.common.startup_display"
+  test ! -e "$3"
+  : > "$3"
+}
 exec 9>boot.lock
 export CARROT_BOOT_LOCK_FD=9
 run_startup_command() { "$@"; }
 start_carrot_web() {
+  test -f data/carrot/state/modern-display-v1.done
   command bash -c 'printf "web=%s\n" "${CARROT_WEB_EXTERNAL-unset}"'
   if { true >&9; } 2>/dev/null; then
     echo 'web inherited boot lock' >&2
@@ -100,7 +113,10 @@ start_carrot_web() {
   fi
   test "${CARROT_BOOT_LOCK_FD-unset}" = unset
 }
+run_web_startup() {
 ''' + web_startup + r'''
+}
+run_web_startup
 command bash -c 'printf "manager=%s\n" "${CARROT_WEB_EXTERNAL-unset}"'
 test "$CARROT_BOOT_LOCK_FD" = 9
 true >&9
@@ -108,6 +124,49 @@ true >&9
   result = subprocess.run([bash, "-c", harness], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5, check=False)
   assert result.returncode == 0, result.stdout + result.stderr
   assert result.stdout.splitlines() == [f"web={expected}", f"manager={expected}"]
+
+
+@pytest.mark.parametrize("web", [None, 0, 1])
+@pytest.mark.parametrize("ui", [None, 0, 1])
+def test_display_upgrade_once(tmp_path, web, ui):
+  marker = tmp_path / "state" / "modern-display-v1.done"
+  values = {"CarrotWebMode": web, "CarrotUiRenderer": ui}
+  params = Mock()
+  params.get.side_effect = values.get
+  params.put_int.side_effect = values.__setitem__
+  migrate_display_modes(params, marker)
+  assert values == {"CarrotWebMode": 1, "CarrotUiRenderer": 1}
+  assert marker.is_file()
+  assert params.put_int.call_count == (web != 1) + (ui != 1)
+
+  params.reset_mock()
+  for selected_web, selected_ui in [(0, 1), (1, 0), (0, 0), (1, 1)]:
+    values.update(CarrotWebMode=selected_web, CarrotUiRenderer=selected_ui)
+    migrate_display_modes(params, marker)
+    assert values == {"CarrotWebMode": selected_web, "CarrotUiRenderer": selected_ui}
+  params.put_int.assert_not_called()
+
+
+def test_display_upgrade_retries_incomplete_write(tmp_path):
+  marker = tmp_path / "done"
+  values = {"CarrotWebMode": 0, "CarrotUiRenderer": 0}
+  params = Mock()
+  params.get.side_effect = values.get
+
+  # Params.put_int does not return a write status.
+  def write(key, value):
+    if key == "CarrotWebMode":
+      values[key] = value
+
+  params.put_int.side_effect = write
+  with pytest.raises(OSError, match="CarrotUiRenderer"):
+    migrate_display_modes(params, marker)
+  assert not marker.exists()
+  params.reset_mock()
+  params.put_int.side_effect = values.__setitem__
+  migrate_display_modes(params, marker)
+  params.put_int.assert_called_once_with("CarrotUiRenderer", 1)
+  assert marker.is_file()
 
 
 def test_recovery_and_agnos_precede_params_build() -> None:
@@ -123,11 +182,12 @@ def test_recovery_and_agnos_precede_params_build() -> None:
   clock_floor = launch.index('python3 "$DIR/openpilot/common/build_time.py"')
   dependencies = launch.index("  if ! run_startup_command bootstrap_runtime_dependencies; then")
   params_build = launch.index('bash "$DIR/scripts/ensure_params_build.sh"')
+  display = launch.index("python3 -m openpilot.common.startup_display")
   web = launch.index("  start_carrot_web")
   build = launch.index("    if ! run_startup_command ./build.py; then")
   manager = launch.index("  if ! run_startup_command start_manager; then")
 
-  assert pythonpath < ssh_access < recovery < updater_dependency < agnos_update < clock_floor < dependencies < params_build < web < build < manager
+  assert pythonpath < ssh_access < recovery < updater_dependency < agnos_update < clock_floor < dependencies < params_build < display < web < build < manager
 
 
 def test_usbpd_kernel_is_supplied_only_by_the_agnos_manifest() -> None:

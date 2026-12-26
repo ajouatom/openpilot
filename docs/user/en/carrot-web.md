@@ -24,7 +24,7 @@ Carrot Web is a local device-management interface. Do not expose it directly to 
 <a id="web-version"></a>
 ## Choosing and recovering Carrot Web
 
-Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. If Legacy still opens after an update, check the saved selection. To switch to Modern, select `1` and reboot while parked. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
+Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches both Carrot Web and Onroad Graphics to Modern (`1`) once. Later updates preserve each selection. Reboot while parked after changing either setting. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
 
 Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
 
