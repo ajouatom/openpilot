@@ -101,6 +101,8 @@ pub struct CarrotPlanner {
     pub actual_stop_distance: f64,
     stopping_count: u32,
     traffic_starting_count: u32,
+    /// The cruise is on (`selfdriveState.enabled`).
+    pub engaged: bool,
     pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -182,6 +184,7 @@ impl CarrotPlanner {
             actual_stop_distance: 0.,
             stopping_count: 0,
             traffic_starting_count: 0,
+            engaged: false,
             user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
@@ -818,6 +821,74 @@ mod stop_release_tests {
             assert_eq!(planner.traffic_starting_count, 0);
         }
         Ok(())
+    }
+
+    /// A stop under way at 43 km/h, as before the red of 12-24 (route 77 segment 292).
+    struct Approach {
+        planner: CarrotPlanner,
+        car: CarState,
+        radar: Radar,
+        /// Where the model's path ends, m, and its speed there, m/s.
+        plan: [f64; 2],
+        /// The camera sees the red.
+        red: bool,
+        stamp: u64,
+    }
+    impl Approach {
+        fn new() -> Self {
+            let mut approach = Self {
+                planner: CarrotPlanner::new(&mut Settings).unwrap(),
+                car: CarState {
+                    v_ego: 12.,
+                    ..CarState::default()
+                },
+                radar: Radar::default(),
+                plan: [90., 7.],
+                red: true,
+                stamp: 0,
+            };
+            approach.planner.engaged = true;
+            assert_eq!(approach.stop_begins(20), Some(1));
+            approach
+        }
+        /// The frame that begins a stop, or `None`.
+        fn stop_begins(&mut self, frames: usize) -> Option<usize> {
+            let mut model = Model::default();
+            model.position.x = vec![self.plan[0]; 33];
+            model.position.y = vec![0.; 33];
+            model.velocity.x = vec![12., self.plan[1]];
+            model.acceleration.x = vec![-1.5; 33];
+            (1..=frames).find(|_| {
+                self.planner.frames_since_camera_red = if self.red { 0 } else { u64::MAX };
+                self.stamp += 50_000_000;
+                // A second radar step on the same camera frame counts for nothing.
+                for _ in 0..2 {
+                    let mut input = observation(&self.car, &model, &self.radar);
+                    (input.model_ns, input.radar_ns) = (self.stamp, self.stamp);
+                    input.mode_checks = true;
+                    step(&mut self.planner, &input).unwrap();
+                }
+                self.planner.x_state == XState::E2eStop
+            })
+        }
+        fn pedal(&mut self, frames: usize) {
+            self.car.gas_pressed = true;
+            assert_eq!(self.stop_begins(frames), None);
+            self.car.gas_pressed = false;
+        }
+    }
+
+    #[test]
+    fn a_pedal_with_the_cruise_off_does_not_pass_a_red() {
+        // 12-24, route 77 segment 292: the pedal, then the cruise, then the red.
+        for right_blinker in [false, true] {
+            let mut a = Approach::new();
+            a.car.right_blinker = right_blinker;
+            a.planner.engaged = false;
+            a.pedal(7);
+            a.planner.engaged = true;
+            assert_eq!(a.stop_begins(300), Some(1));
+        }
     }
 
     /// A stopped car behind a leaving lead while the model plans under 20 m.

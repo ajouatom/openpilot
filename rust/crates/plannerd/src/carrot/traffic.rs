@@ -229,6 +229,10 @@ impl CarrotPlanner {
         if car.gas_pressed || car.brake_pressed {
             self.user_stop_distance = -1.;
         }
+        if !self.engaged {
+            // By hand the pedal only drives the car: it says nothing about the light.
+            self.traffic_starting_count = 0;
+        }
         if self.soft_hold_active > 0 {
             self.signal_stop_owned = false;
             self.x_state = XState::E2eStopped;
