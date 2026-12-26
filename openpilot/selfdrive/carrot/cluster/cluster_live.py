@@ -40,7 +40,7 @@ OPENPILOT_ROOT = find_openpilot_root(Path(__file__).resolve().parent)
 if OPENPILOT_ROOT is not None:
     sys.path.insert(0, str(OPENPILOT_ROOT))
 
-from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color
+from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color, carrot_cruise_label
 from openpilot.selfdrive.carrot.deceleration_source import (
     deceleration_source_presentation,
     external_navigation_connected,
@@ -503,6 +503,7 @@ class OpenpilotLiveSource:
             energy_gauge_label=energy_gauge_label,
             urea_gauge=urea_gauge,
             driving_mode=driving_mode,
+            carrot_cruise_label=carrot_cruise_label(getattr(self, "sm", None)),
             carrot_cruise_color=carrot_cruise_color(getattr(self, "sm", None)),
             cruise_override_kph=cruise_override_kph,
             cruise_override_label=cruise_override_label,

@@ -223,7 +223,7 @@ def test_long_anchors_are_noo():
   assert y[17] != x[-7]
 
 
-def test_study_isolated_from_live_v4214():
+def test_study_isolated_from_legacy_v4214():
   import hashlib
   from tools.jetlink.study import model
   from openpilot.selfdrive.modeld.parallax.heads import v4

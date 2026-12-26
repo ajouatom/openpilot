@@ -12,8 +12,8 @@ from openpilot.common import big_model_catalog as catalog
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate, longitudinal_targets
 from openpilot.selfdrive.modeld.jetlink.contracts import ModelSpec, parse_outputs, validate_model_spec
 from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA, policy
-from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
-from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
+from openpilot.selfdrive.modeld.parallax.rev425.context.v4 import V4Context
+from openpilot.selfdrive.modeld.parallax.rev425.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 
@@ -306,7 +306,7 @@ def test_sensor_history_and_reply():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
-  card = json.loads((Path(__file__).parents[1] / 'parallax/heads/model_card.json').read_text())
+  card = json.loads((Path(__file__).parents[1] / 'parallax/rev425/heads/model_card.json').read_text())
   assert card['id'] == px.WEIGHTS_SHA[:12] and card['name'] == host.runner.heads.name
   assert 0 < len(card['summary']) <= 90
   titles = [section['title'] for section in card['sections']]
@@ -314,7 +314,7 @@ def test_sensor_history_and_reply():
   for section in card['sections']:
     assert 1 <= len(section['items']) <= 4 and all(0 < len(line) <= 34 for line in section['items'])
   assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
-  assert host.runner.heads.name == 'V4.2.14' and host.runner.heads.has_read
+  assert host.runner.heads.name == 'V4.2.25' and host.runner.heads.has_read
   assert host.runner.heads.has_nav and host.runner.nav is None
   assert host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
@@ -337,7 +337,10 @@ def test_sensor_history_and_reply():
     if i < 35:
       assert not actual[px.PREFIX:].any()
     else:
-      assert host.runner.heads.side_used
+      # The new head needs a completed SideNet answer. Historical strips alone
+      # cannot enable the new inputs on the main (no-window) path.
+      assert host.runner.heads.has_side_net and not host.runner.heads.side_used
+      assert host.runner.context.cabin_inputs is None
       expected_scene = np.concatenate([expected.scene[key].reshape(count) for key, count in px.SCENE_FIELDS])
       np.testing.assert_allclose(actual[px.ACTION_END:], expected_scene, atol=1e-6)
       np.testing.assert_allclose(actual[px.PREFIX:px.ACTION_END], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
