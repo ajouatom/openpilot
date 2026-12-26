@@ -36,16 +36,14 @@ class RustEnv(unittest.TestCase):
     self.root = Path(temp.name)
     self.store = self.root / 'store'
     self.bundle = self.root / 'rust'
-    self.server = self.root / 'server'
     self.workspace = self.root / 'sample'
     self.plan = self.root / 'plan'
     self.bundle.mkdir()
-    self.server.mkdir()
     self.workspace.mkdir()
     for name in ('build.sh', 'toolchain.py', 'VERSION'):
       shutil.copy(HERE / name, self.bundle)
     (self.workspace / 'rust-toolchain.toml').write_text(f'[toolchain]\nchannel = "{VERSION}"\n')
-    archive = self.server / 'cargo.tar.xz'
+    archive = self.bundle / 'cargo.tar.xz'
     with tarfile.open(archive, 'w:xz') as tar:
       for name, text in (('x/cargo/bin/cargo', CARGO), ('x/cargo/share/doc/a', 'doc'), ('x/version', VERSION)):
         info = tarfile.TarInfo(name)
@@ -58,8 +56,7 @@ class RustEnv(unittest.TestCase):
     self.plan.write_text(''.join(f'{step}\n' for step in plan))
     Path(f'{self.plan}.calls').write_text('')
     return subprocess.run(['bash', self.bundle / 'build.sh', self.workspace, *files], capture_output=True, text=True, timeout=30,
-                          env=os.environ | {'CARROT_RUST_DIR': str(self.store), 'PLAN': str(self.plan),
-                                            'CARROT_RUST_SOURCE': f'{self.server.as_uri()}/'} | env)
+                          env=os.environ | {'CARROT_RUST_DIR': str(self.store), 'PLAN': str(self.plan)} | env)
 
   def calls(self):
     return [int(line) for line in Path(f'{self.plan}.calls').read_text().split()]
@@ -74,24 +71,15 @@ class RustEnv(unittest.TestCase):
     self.assertEqual(self.output.read_text(), 'built\n')
     toolchain = self.store / 'toolchain' / VERSION
     self.assertEqual(sorted(p.name for p in toolchain.iterdir()), ['bin'])
-    self.assertEqual(list(toolchain.parent.iterdir()), [toolchain])  # the archives are gone
-    shutil.rmtree(self.server)
     (toolchain / 'kept').touch()
     self.assertEqual(self.build().returncode, 0)
     self.assertTrue((toolchain / 'kept').exists())
 
   def test_damaged_archive_is_refused(self):
-    with (self.server / 'cargo.tar.xz').open('ab') as f:
+    with (self.bundle / 'cargo.tar.xz').open('ab') as f:
       f.write(b'x')
     self.assertEqual(self.build().returncode, 2)
-    self.assertFalse((self.store / 'toolchain' / VERSION).exists())
-
-  def test_no_connection_can_be_tried_again(self):
-    away = self.server.rename(self.root / 'away')
-    self.assertEqual(self.build().returncode, 3)
-    self.assertFalse((self.store / 'toolchain' / VERSION).exists())
-    away.rename(self.server)
-    self.assertEqual(self.build().returncode, 0)
+    self.assertFalse((self.store / 'toolchain').exists())
 
   def test_the_number_of_compilers_can_be_chosen(self):
     self.assertEqual(self.build(CARROT_RUST_JOBS='3').returncode, 0)
@@ -145,10 +133,14 @@ class RustEnv(unittest.TestCase):
     self.assertEqual([p.name for p in (release / '.fingerprint').iterdir()], ['good-fedcba9876543210'])
 
 
-class Pins(unittest.TestCase):
-  def test_archives_are_for_this_version(self):
-    names = [line.split()[1] for line in (HERE / 'SHA256SUMS').read_text().splitlines()]
-    self.assertEqual(sorted(names), [f'{part}-{VERSION}-aarch64-unknown-linux-gnu.tar.xz' for part in ('cargo', 'rust-std', 'rustc')])
+class Bundle(unittest.TestCase):
+  def test_archives_match_and_fit_on_github(self):
+    lines = [line.split() for line in (HERE / 'SHA256SUMS').read_text().splitlines()]
+    self.assertEqual(sorted(name for _, name in lines), sorted(path.name for path in HERE.glob('*.tar.xz')))
+    for digest, name in lines:
+      self.assertIn(VERSION, name)
+      self.assertEqual(hashlib.sha256((HERE / name).read_bytes()).hexdigest(), digest)
+      self.assertLess((HERE / name).stat().st_size, 100_000_000)
 
   def test_the_onroad_ui_uses_this_version(self):
     file = REPO / 'openpilot/selfdrive/ui/onroad_native/rust-toolchain.toml'

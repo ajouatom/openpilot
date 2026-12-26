@@ -23,7 +23,6 @@ def device(tmp_path, monkeypatch):
   monkeypatch.setattr(ih, 'input_hash', lambda: code['inputs'])
   monkeypatch.setattr(ih, 'write_manifest', lambda folder: (folder / 'manifest').write_text(code['inputs']))
   monkeypatch.setattr(ob, '_loads', lambda library, abi: library.read_text() == 'good')
-  monkeypatch.setattr(ob, 'RETRY', 0)
 
   def check(folder, inputs):
     if not (folder / 'manifest').exists() or (folder / 'manifest').read_text() != inputs:
@@ -54,10 +53,10 @@ def device(tmp_path, monkeypatch):
 
 
 def test_builds_once_when_the_code_came_first(device):
-  device.results = [(ob.NO_CONNECTION, ''), (0, 'good')]
+  device.results = [(0, 'good')]
   assert ob.build(device.store).startswith('built in')
   assert (device.out / 'manifest').read_text() == 'new'
-  assert ob.build(device.store).startswith('nothing to build') and device.calls == 2
+  assert ob.build(device.store).startswith('nothing to build') and device.calls == 1
 
 
 def test_a_current_prebuilt_needs_no_build_and_frees_the_space(device):

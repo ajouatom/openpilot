@@ -110,8 +110,8 @@ jobs:
             openpilot/selfdrive/ui/tests/test_onroad_build.py
           python3 third_party/rust/tests/test_rust_env.py
 
-  # What a parked device does when code arrives before its library: fetch the pinned Rust and build with the C++ compiler
-  # and Cap'n Proto it already has.
+  # What a parked device does when code arrives before its library: unpack the bundled Rust and build with the C++
+  # compiler and Cap'n Proto it already has.
   device-build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

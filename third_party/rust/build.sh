@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Build one Cargo workspace on the device. Only the first build needs a network,
-# to fetch Rust; the crates must be in the workspace.
+# Build one Cargo workspace on the device with the bundled Rust. No network.
 #
 #   build.sh <workspace> <file>...
 #
@@ -13,8 +12,7 @@
 # CARROT_RUST_JOBS        compilers at once (every core)
 # CARROT_RUST_TIME_LIMIT  seconds the whole build may take (no limit)
 #
-# Exit: 0 built, 1 failed, 2 cannot build here, 3 no connection to fetch Rust,
-# 124 out of time.
+# Exit: 0 built, 1 failed, 2 cannot build here, 124 out of time.
 # Compiler output goes only to <CARROT_RUST_DIR>/<workspace name>.log, so a
 # stalled display that reads our output cannot block the compiler.
 set -uo pipefail
@@ -32,7 +30,7 @@ name=${workspace##*/}
 out=$store/out/$name
 wanted=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$workspace/rust-toolchain.toml" 2>/dev/null)
 [[ $wanted == "$(<"$here/VERSION")" ]] ||
-  stop 2 "$name wants Rust ${wanted:-(no rust-toolchain.toml)}, the version here is $(<"$here/VERSION")"
+  stop 2 "$name wants Rust ${wanted:-(no rust-toolchain.toml)}, the bundled version is $(<"$here/VERSION")"
 
 mkdir -p "$store/build" "$store/out" || exit 2
 exec 9> "$store/lock"
@@ -45,8 +43,7 @@ cxx=${cc/clang/clang++}
 cxx=${cxx/gcc/g++}
 
 echo 'Preparing Rust'
-rust=$(python3 "$here/toolchain.py" "$store")
-case $? in 0) ;; 3) exit 3 ;; *) exit 2 ;; esac
+rust=$(python3 "$here/toolchain.py" "$store") || exit 2
 target=$store/build/$name
 log=$store/$name.log
 : > "$log"

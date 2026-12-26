@@ -15,7 +15,7 @@ python3 -c "from openpilot.common.params import Params; Params().put_int('Carrot
 pkill -f selfdrive.ui.ui
 ```
 
-`prebuilt/aarch64`의 완성 파일을 씁니다. GitHub `Onroad UI` 작업이 만든 `onroad-native-aarch64` 그대로입니다. 코드가 먼저 올라와 완성 파일이 그보다 옛것이면, 새 파일이 올 때까지 **옛 완성 파일로 모던 화면을 그립니다**. 그동안 기기는 **주차 중에 직접 빌드**하고, 다 되면 다음에 UI가 켜질 때부터 그것을 씁니다([`onroad_build.py`](../onroad_build.py), Rust는 처음 한 번 약 100 MB를 받음). C API(`ABI`), 라이브러리를 부르는 `native_host.py`·`native_recorder.py`, msgq·VisionIPC 코드가 바뀌었거나 그림 파일이 없어졌으면 읽지 않고 기존 화면으로 갑니다. 메시지 정의(`log.capnp`, `car.capnp` 등)는 항목이 늘어난 것까지는 괜찮고, 화면이 읽는 항목이 바뀌거나 없어지면 읽지 않습니다. 개발용 ARM64 빌드는 지정된 Rust 도구가 설치된 환경에서 실행합니다.
+`prebuilt/aarch64`의 완성 파일을 씁니다. GitHub `Onroad UI` 작업이 만든 `onroad-native-aarch64` 그대로입니다. 코드가 먼저 올라와 완성 파일이 그보다 옛것이면, 새 파일이 올 때까지 **옛 완성 파일로 모던 화면을 그립니다**. 그동안 기기는 **주차 중에 직접 빌드**하고, 다 되면 다음에 UI가 켜질 때부터 그것을 씁니다([`onroad_build.py`](../onroad_build.py), Rust는 [`third_party/rust`](../../../../third_party/rust/README.md)에 든 것을 씀). C API(`ABI`), 라이브러리를 부르는 `native_host.py`·`native_recorder.py`, msgq·VisionIPC 코드가 바뀌었거나 그림 파일이 없어졌으면 읽지 않고 기존 화면으로 갑니다. 메시지 정의(`log.capnp`, `car.capnp` 등)는 항목이 늘어난 것까지는 괜찮고, 화면이 읽는 항목이 바뀌거나 없어지면 읽지 않습니다. 개발용 ARM64 빌드는 지정된 Rust 도구가 설치된 환경에서 실행합니다.
 
 ```bash
 cd openpilot/selfdrive/ui/onroad_native

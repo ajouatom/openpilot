@@ -2,7 +2,7 @@
 
 manager 가 주차 중에만 띄우고 시동이 켜지면 멈춘다. 멈춘 빌드는 다음 주차 때 이어서 한다. 끝날 때까지 화면은 앞서 만든
 라이브러리로 나오고(renderer_select.find_library), 빌드한 것은 다음에 UI 가 켜질 때부터 쓴다.
-Rust 는 처음 한 번 인터넷에서 받는다(third_party/rust). 완성 파일이 코드와 다시 맞으면 받은 것과 빌드한 것을 지운다.
+Rust 는 저장소에 든 것을 풀어서 쓴다(third_party/rust). 완성 파일이 코드와 다시 맞으면 푼 것과 빌드한 것을 지운다.
 """
 import json
 import os
@@ -15,10 +15,8 @@ import time
 from pathlib import Path
 
 DONE = Path('/dev/shm/carrot-onroad-build.done')  # 있으면 이번 부팅에서는 더 할 일이 없다
-RETRY = 120.0  # 초. 인터넷이 없을 때
 MAX_FAILURES = 2  # 같은 코드가 이만큼 실패하면 그만둔다
 JOBS = 4
-NO_CONNECTION = 3
 CANNOT_BUILD = 2
 NAME = 'onroad_native'
 # 한 번에 다 묶는 최적화는 메모리를 많이 쓰고 중간에 이어서 할 수 없다. 완성 파일이 올 때까지 쓸 것이라 가볍게 만든다.
@@ -96,8 +94,7 @@ def build(store: Path) -> str:
   if failures >= MAX_FAILURES:
     return f'gave up, this code already failed {failures} times'
   started = time.monotonic()
-  while (result := _compile(input_hash.ROOT, workspace, store, input_hash.LIBRARY)) == NO_CONNECTION:
-    time.sleep(RETRY)
+  result = _compile(input_hash.ROOT, workspace, store, input_hash.LIBRARY)
   if result == CANNOT_BUILD:
     return 'cannot build here'
 
