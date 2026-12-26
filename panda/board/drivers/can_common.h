@@ -126,8 +126,25 @@ uint32_t can_slots_empty(const can_ring *q) {
   return ret;
 }
 
+#ifdef PANDA
+#include "can_tx_queue.h"
+#else
+// Jungle does not run the vehicle TX policy.
+#define can_tx_pop(bus, pkt) can_pop(can_queues[bus], pkt)
+#define can_tx_push(bus, pkt, forwarded) can_push(can_queues[bus], pkt)
+#endif
+
 void can_clear(can_ring *q) {
   ENTER_CRITICAL();
+  #ifdef PANDA
+  for (uint8_t bus = 0U; bus < PANDA_BUS_CNT; bus++) {
+    if (q == can_queues[bus]) {
+      can_tx_monitor[bus].discard_left = 0U;
+      can_tx_monitor[bus].stalled = false;
+      can_tx_monitor[bus].pending = false;
+    }
+  }
+  #endif
   q->w_ptr = 0;
   q->r_ptr = 0;
   EXIT_CRITICAL();
@@ -360,7 +377,7 @@ void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
     else if (bus_number < PANDA_BUS_CNT) {
       can_set_checksum(to_push);
       // add CAN packet to send queue
-      tx_buffer_overflow += can_push(can_queues[bus_number], to_push) ? 0U : 1U;
+      tx_buffer_overflow += can_tx_push(bus_number, to_push, skip_tx_hook) ? 0U : 1U;
       process_can(CAN_NUM_FROM_BUS_NUM(bus_number));
     }
   } else {

@@ -357,6 +357,7 @@ static bool canfd_should_block_fwd(int tx_bus, int addr, uint32_t now) {
 
 #define CANFD_BFWD_MAX_QUEUE 6
 #define CANFD_BFWD_START_COUNT 2
+#define CANFD_BFWD_MOTION_MAX_US 100000U
 #define CANFD_BFWD_REUSE_MAX 2
 // Drain a persistent LFA backlog caused by producer/stock clock drift, one command
 // at a time. Require 100 consecutive deep, request-ON pops so fault-avoidance OFF
@@ -394,6 +395,12 @@ typedef struct {
   uint32_t reuse_diag_max_age_us;
   uint32_t reuse_diag_max_dt_us;
 
+  uint32_t queued_us[CANFD_BFWD_MAX_QUEUE];
+  uint32_t last_pkt_us;
+  uint32_t last_stock_us;
+  bool stock_seen;
+  uint32_t expired;
+  uint32_t max_age_us;
   CANPacket_t q[CANFD_BFWD_MAX_QUEUE];
 } CanfdBufferedFwd;
 
@@ -465,12 +472,46 @@ static void canfd_bfwd_reset(CanfdBufferedFwd* st) {
   st->reuse_diag_exhausted = 0U;
   st->reuse_diag_max_age_us = 0U;
   st->reuse_diag_max_dt_us = 0U;
+  st->last_pkt_us = 0U;
+  st->last_stock_us = 0U;
+  st->stock_seen = false;
+  st->expired = 0U;
+  st->max_age_us = 0U;
 }
+
+// The camera-paced FIFO precedes the hardware TX ring. Expire by original
+// host time, including a lone prefill entry and the last-packet reuse cache.
+// Do not age MDPS, buttons or TCS, and never synthesize an output on expiry.
+static void canfd_bfwd_expire(CanfdBufferedFwd *st, uint32_t now) {
+  if ((st->dst_bus == 0) && ((st->addr == 0x12A) || (st->addr == 0xCB) || (st->addr == 0x1A0))) {
+    while ((st->count > 0U) && ((now - st->queued_us[st->head]) >= CANFD_BFWD_MOTION_MAX_US)) {
+      st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
+      st->count--;
+      st->expired++;
+      st->deep_pops = 0U;
+      if (st->count == 0U) {
+        st->started = false;
+      }
+    }
+    if (st->has_last_pkt && ((now - st->last_pkt_us) >= CANFD_BFWD_MOTION_MAX_US)) {
+      if (st->reuse_left > 0U) {
+        st->expired++;
+      }
+      st->has_last_pkt = false;
+      st->reuse_left = 0U;
+    }
+  }
+}
+
 static void canfd_bfwd_push(CanfdBufferedFwd* st, const CANPacket_t* pkt) {
   if ((st == NULL) || !st->enabled) return;
   if (GET_BUS(pkt) != st->dst_bus) return;
 
   uint32_t now = microsecond_timer_get();
+  // A fresh host arrival must not hide a preceding host outage.
+  if ((now - st->last_push_us) >= CANFD_BFWD_MOTION_MAX_US) {
+    canfd_bfwd_expire(st, now);
+  }
   if (st->last_push_us != 0U) {
     st->last_push_dt_us = now - st->last_push_us;
   }
@@ -484,6 +525,7 @@ static void canfd_bfwd_push(CanfdBufferedFwd* st, const CANPacket_t* pkt) {
     st->deep_pops = 0U;
   }
 
+  st->queued_us[st->tail] = now;
   canfd_copy_packet(&st->q[st->tail], pkt);
   st->tail = (st->tail + 1U) % CANFD_BFWD_MAX_QUEUE;
   st->count++;
@@ -541,6 +583,7 @@ static bool canfd_bfwd_pop(CanfdBufferedFwd* st, CANPacket_t* pkt) {
     st->deep_pops = 0U;
   }
 
+  st->last_pkt_us = st->queued_us[st->head];
   canfd_copy_packet(pkt, &st->q[st->head]);
   st->head = (st->head + 1U) % CANFD_BFWD_MAX_QUEUE;
   st->count--;
@@ -897,6 +940,14 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
     CanfdBufferedFwd* bfwd = canfd_bfwd_find(addr, bus_fwd);
     if (bfwd != NULL) {
       CANPacket_t buffered_pkt;
+      // A healthy 50 Hz SCC FIFO can be six frames deep. Only expire
+      // entries after a break in the host or stock stream, never on depth.
+      if (!bfwd->stock_seen || ((now - bfwd->last_stock_us) >= CANFD_BFWD_MOTION_MAX_US) ||
+          ((now - bfwd->last_push_us) >= CANFD_BFWD_MOTION_MAX_US)) {
+        canfd_bfwd_expire(bfwd, now);
+      }
+      bfwd->stock_seen = true;
+      bfwd->last_stock_us = now;
       bool use_buffered = canfd_bfwd_pop(bfwd, &buffered_pkt);
 
       // queue가 비었으면 마지막 정상값을 1~2회 재사용
@@ -937,6 +988,10 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
       }
 
       if (use_buffered) {
+        const uint32_t age_us = now - bfwd->last_pkt_us;
+        if (age_us > bfwd->max_age_us) {
+          bfwd->max_age_us = age_us;
+        }
         uint8_t counter = hyundai_canfd_get_counter(to_send);
 
         canfd_copy_packet(to_send, &buffered_pkt);
