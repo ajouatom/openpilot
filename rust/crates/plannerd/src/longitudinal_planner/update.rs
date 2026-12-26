@@ -1,7 +1,6 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
     carrot::XState,
-    coasting::ROLL_MAX,
     lead_obstacles, longitudinal_mpc, stop_go_assist,
     turn_accel::{self, TurnInput},
     types::{AccelLimiter, MpcSource, PlannerMode},
@@ -141,8 +140,7 @@ impl LongitudinalPlanner {
             carrot.lane_change_active,
             input.carrot.radar_ns,
         );
-        // A curve that leaves the most that rolling asks for is free.
-        let turn_blocked = turn_limits[1] < minimum(ROLL_MAX, limits[1] - 0.05);
+        let turn_blocked = turn_limits[1] < limits[1] - 0.05;
         if reset {
             self.set_speed_filter(speed);
             self.desired_acceleration = clip(car.a_ego, limits[0], limits[1]);
@@ -188,23 +186,6 @@ impl LongitudinalPlanner {
             None
         };
         let curve_limit = turn_limits[1];
-        let cruise_speed = carrot.cruise_speed;
-        let coasting = self.update_coasting(
-            input,
-            carrot,
-            super::coasting::Conditions {
-                cruise_kph,
-                cruise,
-                reset,
-                turn_blocked,
-                cutin,
-            },
-            mono_clock,
-        );
-        if let Some(coasting) = coasting {
-            carrot.cruise_speed = coasting.speed;
-            turn_limits[1] = minimum(turn_limits[1], coasting.accel);
-        }
         turn_limits[0] = minimum(turn_limits[0], self.desired_acceleration + 0.05);
         turn_limits[1] =
             lead_obstacles::apply_predecel(turn_limits[1], self.desired_acceleration, cutin);
@@ -255,7 +236,6 @@ impl LongitudinalPlanner {
             },
             mono_clock,
         )?;
-        carrot.cruise_speed = cruise_speed;
         self.accel_limiter = if self.mpc.source == MpcSource::Cruise
             && self.mpc.mode == PlannerMode::Acc
             && !reset
@@ -268,15 +248,27 @@ impl LongitudinalPlanner {
         self.targets(input, carrot, reset, parameters)?;
         self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
-        if self
-            .stop_line_decision
-            .as_ref()
-            .is_some_and(|d| d.active && d.hold)
-        {
-            self.should_stop = true;
-            self.target_speed = 0.;
-            self.target_acceleration = minimum(self.target_acceleration, 0.);
-            self.desired_acceleration = minimum(self.desired_acceleration, 0.);
+        self.update_coasting(
+            input,
+            carrot,
+            super::coasting::Conditions {
+                cruise_kph,
+                cruise,
+                reset,
+                turn_blocked,
+                cutin,
+            },
+            mono_clock,
+        );
+        if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
+            self.coasting_target = 0.;
+            self.coasting.reset();
+            if decision.hold {
+                self.should_stop = true;
+                self.target_speed = 0.;
+                self.target_acceleration = minimum(self.target_acceleration, 0.);
+                self.desired_acceleration = minimum(self.desired_acceleration, 0.);
+            }
         }
         if signal_owner {
             self.apply_signal_constraints(&crate::signal::longitudinal::Input {

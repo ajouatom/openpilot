@@ -36,8 +36,6 @@ pub struct Input<'a> {
     pub desired_curvature: f64,
     pub curvature: f64,
     pub coasting_checks: bool,
-    /// Road pitch (rad, uphill positive) from controlsd's calibrated pose.
-    pub pitch: Option<f64>,
     pub navigation_seen: bool,
     /// carState fields and `teslaTrafficControl` for the stop-line constraint.
     pub tesla: crate::tesla_traffic_stop::Car,
@@ -120,7 +118,6 @@ pub struct LongitudinalPlanner {
     coasting: CruiseCoastingPlan,
     pub coasting_percent: i32,
     coasting_param_time: f64,
-    /// The cruise speed that the MPC gets while the car rolls, else 0.
     pub coasting_target: f64,
     /// Log only (`longitudinalPlan.accelLimiter`).
     pub accel_limiter: crate::types::AccelLimiter,

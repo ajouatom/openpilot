@@ -363,20 +363,19 @@ For set speed 100, ego 96, and a value of 2, the temporary target is 102 km/h. R
 
 ### Cruise coasting margin (`CruiseCoastingPercent`)
 
-Lets the car roll downhill instead of braking all the way to hold the set speed. The default is **0%**, the range is **0–10%**, and the step is **1%**. **0% retains existing control.**
+Relaxes cruise braking that would bring a small overspeed back to the set speed. The default is **0%**, the range is **0–10%**, and the step is **1%**. **0% retains existing control.**
 
-- On a downhill with nothing ahead, the command is the acceleration the car has with neither motor nor brakes. The car may gain up to the margin over the set speed. With 100km/h set and a 10% margin it gains more slowly toward 110km/h and does not go above it.
-- On the level or uphill it adds no speed. The car returns to the set speed by rolling (or at 0.15m/s²) instead of braking hard. Braking for cars ahead, stops, and curves is never reduced.
-- After you lower the set speed, the car brakes as before until it gets there.
-- It also rolls behind a car ahead that is far enough: the set gap must still be there after 12 more seconds at the higher speed. Cut-in candidates, stopping, sharp curves, ATC, lane changes, and Experimental Mode allow no extra speed.
-- Camera, section, speed-bump, curve and other caps allow it only up to 1km/h under the cap. Ahead of a cap that is coming down, the car aims to be back at the set speed 4 seconds before the cap is. It slows by no more than 0.25m/s² for that, so it can be a little late for a cap that shows up close ahead.
-- A set speed within the posted limit stays within the posted limit. A set speed already over the posted limit still gets the whole margin.
-- Applies only to ordinary cruise with openpilot longitudinal control and a set speed above 10km/h, once the conditions have held for one second. A car ahead that shows for less than a second does not start the wait again.
+- Does not raise the set speed or MPC target, disable SCC, or add positive acceleration commands.
+- For a 100km/h set speed and a 5% margin, braking relief applies between 100 and 105km/h. It does not accelerate the vehicle to 105km/h.
+- Relief eases in over the first 10% of the band; normal braking returns over the final 40%. In this example, relief increases from 100 to 100.5km/h and braking returns from 103 to 105km/h. The ceiling is a brake-restoration threshold, not a guaranteed maximum actual speed.
+- Applies only to ordinary cruise with openpilot longitudinal control, a reference above 10km/h, and the set speed, margin setting and eligibility unchanged for at least one second. The physical-speed reference is fixed using the conversion ratio at entry; later ratio changes neither restart the wait nor raise the reference.
+- Leads, cut-in candidates, stopping, curve acceleration limiting, ATC, lane changes, and Experimental Mode prevent relief. A changed set speed or margin, or loss of eligibility, requires a new reference and another one-second wait.
+- Navigation or other speed caps at or below the coasting ceiling prevent relief. External deceleration, pedal input, target changes, or invalid inputs give priority to normal control.
 - Does not apply while `CruiseEcoControl` raises the target or the existing CarrotCruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
 
-Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read approximately once per second while running. Increase the margin to let the car gain more speed downhill, or select 0% to restore existing control.
+Adjust under Settings > Driving > Cruise & Gap > Carrot Cruise. Changes are read approximately once per second while running. Increase the margin to allow more overspeed before normal braking returns, or select 0% to restore existing control.
 
-The rolling acceleration comes from the road slope and the drag measured on an IONIQ 5 PE. Other cars may differ a little. Driving validation has not yet been completed.
+A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
 ### Carrot Cruise Mode (CarrotCruiseMode)
 

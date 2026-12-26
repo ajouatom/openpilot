@@ -1361,8 +1361,8 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   leadPreviewAccel @59 :Float32;  # deadbanded aLead - aEgo signal used by deceleration preview
   aChangeCost @60 :Float32;
   trafficStopModelLeadOffset @61 :Float32;  # 0 normally, +2 m for a confirmed model-vehicle stop
-  # CruiseCoastingPercent: rolling downhill over the set speed. Zero percent preserves legacy control.
-  cruiseCoastingTarget @62 :Float32;  # cruise speed (m/s) that the MPC gets while the car rolls, else 0
+  # Optional overspeed brake relief. Zero target/percent preserves legacy control.
+  cruiseCoastingTarget @62 :Float32;  # fixed physical m/s reference; 0 when ineligible
   cruiseCoastingPercent @63 :UInt8;
   signalDetectionSuspended @64 :Bool; # fresh vNavi motorway/urban expressway classification
   signalObservationColor @65 :UInt8; # helper current evidence: 0 unknown, 1 red, 2 green, 3 mixed

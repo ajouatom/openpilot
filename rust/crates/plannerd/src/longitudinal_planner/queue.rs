@@ -142,7 +142,6 @@ mod tests {
                     desired_curvature: 0.,
                     curvature: 0.,
                     coasting_checks: true,
-                    pitch: None,
                     navigation_seen: false,
                     tesla: Default::default(),
                     noo: None,
