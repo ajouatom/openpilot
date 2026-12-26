@@ -262,6 +262,8 @@ impl TurnMemory {
 
     fn enter(&mut self, f: &Frame) -> Change {
         self.cancel();
+        // The lever takes a refused announcement over, once.
+        self.spent &= !(f.desire << NAVIGATION);
         self.direction = f.desire;
         self.rule = f.by_rule;
         self.lever = f.asker() == f.desire;
@@ -274,6 +276,14 @@ impl TurnMemory {
     fn turn(&mut self, f: &Frame) -> Change {
         self.spent &= f.asks;
         let spent = self.spent & f.asker() != 0;
+        // The lever latched anew for a turn refused of the navigation, which goes on
+        // announcing it: `desire` never drops, so there is no edge.
+        if self.spent & f.desire << NAVIGATION != 0
+            && f.asks & !self.spent & f.desire != 0
+            && f.intent == Intent::Turn
+        {
+            return self.enter(f);
+        }
         if f.edge && (f.by_rule || spent || f.intent == Intent::Turn) {
             // `desire` is the last frame's, the lever this one's: it may be
             // released by now.
@@ -1161,6 +1171,68 @@ mod tests {
                 m.run(1, Frame { asks: then, ..gone });
                 assert_eq!(m.run(1, Frame { asks: then, ..edge }), change);
             }
+        }
+    }
+
+    /// The navigation goes on announcing the turn, so `desire` stays and no edge comes.
+    #[test]
+    fn a_lever_latched_anew_brings_back_a_turn_still_announced() {
+        let new = |f| Frame { edge: true, ..f };
+        let push = |f| Frame { against: true, ..f };
+        for side in [1, 2] {
+            let navigation = Frame {
+                desire: side,
+                asks: side << NAVIGATION,
+                ..RIGHT
+            };
+            let both = Frame {
+                asks: side | side << NAVIGATION,
+                ..navigation
+            };
+            let unknown = Frame {
+                intent: Intent::Unknown,
+                asks: 0b1111,
+                ..both
+            };
+            let turned = Frame {
+                yaw_rate: Some(if side == 2 { 1.5 } else { -1.5 }),
+                ..both
+            };
+            let refused = |first| {
+                let mut m = Drive::default();
+                m.run(1, new(first));
+                assert_eq!(m.run(5, push(first)), Change::Release);
+                // Neither the announcement nor a lever still latched asks anew.
+                assert_eq!(m.run(20, first), Change::Unchanged);
+                assert_eq!(m.run(20, navigation), Change::Unchanged);
+                assert_eq!(m.run(3, unknown), Change::Unchanged);
+                m
+            };
+            for first in [navigation, both] {
+                // It comes back once, with or without an edge, until the car has turned
+                // or the driver refuses it again.
+                for end in [turned, push(both)] {
+                    for again in [both, new(both)] {
+                        let mut m = refused(first);
+                        m.run(1, navigation);
+                        assert_eq!(m.run(1, again), Change::Enter(side));
+                        assert_eq!(m.run(OLD_AT, both), Change::Retain(side));
+                        assert_eq!(m.run(5, end), Change::Release);
+                        assert_eq!(m.run(150, both), Change::Unchanged);
+                    }
+                }
+            }
+            // The other side's lever does not repeat its own turn for it, nor bring it back.
+            let other = Frame {
+                desire: 3 - side,
+                asks: 3 - side | side << NAVIGATION,
+                yaw_rate: turned.yaw_rate.map(|rate| -rate),
+                ..RIGHT
+            };
+            let mut m = refused(navigation);
+            assert_eq!(m.run(1, new(other)), Change::Enter(3 - side));
+            assert_eq!(m.run(150, other), Change::Unchanged);
+            assert_eq!(m.run(1, new(navigation)), Change::Skip);
         }
     }
 
