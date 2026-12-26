@@ -479,6 +479,17 @@ async function checkReboot(page, trial, t, activate, layout) {
   // The Git tools change files too, so the same button waits there.
   await activate(page.locator('main a[href="/system/update/git"]'));
   await page.locator('.device-update__sync').waitFor();
+  // Refresh and cleanup are distinct. Cancelling maintenance must send no job.
+  const before = [...trial.actions];
+  for (const action of ['cleanup', 'repair']) {
+    await activate(page.locator('.device-update__' + action));
+    const prompt = page.locator('dialog.device-update__confirm[open]');
+    await prompt.getByRole('heading', { name: t.confirm[action].title }).waitFor();
+    await prompt.locator('.device-confirm__message').filter({ hasText: t.confirm[action].prompt }).waitFor();
+    await activate(prompt.locator('.device-confirm__cancel'));
+    await prompt.waitFor({ state: 'hidden' });
+    assert.deepEqual(trial.actions, before);
+  }
   await layout('update-git-reboot');
   await activate(button);
   await activate(submit);
@@ -532,15 +543,12 @@ async function checkActions(page, trial, t, activate, layout) {
   };
   const check = panel.locator('.device-update__check');
   const install = panel.locator('.device-update__install');
-  // Commits made on the device can be replaced too, once they are saved.
+  // Divergence requires an explicit recovery choice even on writable devices.
   trial.outcome = 'diverged';
   await activate(check);
   await page.locator('.device-update[data-state="diverged"]').waitFor();
-  await activate(install);
-  await review('install', changes[0].hash);
-  await confirm.locator('.device-confirm__message').filter({ hasText: t.keep }).waitFor();
-  await activate(cancel);
-  await confirm.waitFor({ state: 'hidden' });
+  assert.equal(await install.count(), 0);
+  assert.deepEqual(trial.actions, []);
   trial.outcome = 'available';
   await activate(check);
   await page.locator('.device-update[data-state="available"]').waitFor();
