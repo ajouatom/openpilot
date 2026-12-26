@@ -29,6 +29,16 @@ When **Toss server** is selected, tmux diagnostics are exclusive to Toss:
 `carrot_logs` and the direct Discord webhook are both skipped, and a Toss
 failure never falls back to a Carrot endpoint.
 
+Only the Legacy (Python) Carrot Web implements the Toss target. The Modern
+web's native upload service has no target selection: it sends dashcam and tmux
+uploads to the Carrot endpoint and reads `toss_upload_url` as a legacy alias of
+`web_upload_url`. `scripts/carrot_web_watchdog.sh` therefore keeps the Legacy
+web while the saved web settings select Toss, or store a Toss address without
+a usable Carrot address, even when `CarrotWebMode` is `1` (the upstream default
+and its one-time Modern migration). Carrot devices follow the upstream
+Modern/Legacy choice. To use the Modern web, select **Carrot server** and
+reboot.
+
 Operator overrides are target-specific:
 
 - `CARROT_WEB_UPLOAD_URL`

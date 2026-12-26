@@ -633,7 +633,7 @@ window.CarrotTranslations.register("en", {
     web_nav_hud_enabled_desc: "Show the small turn-by-turn card at the top of Carrot Vision.",
     web_settings_log_upload: "Log upload",
     web_log_upload_target: "Upload server",
-    web_log_upload_target_desc: "Where dashcam log uploads are sent.",
+    web_log_upload_target_desc: "Where dashcam log uploads are sent. Only Legacy Carrot Web supports the Toss server, so selecting it keeps Legacy after a reboot.",
     web_log_upload_target_carrot: "Carrot server",
     web_log_upload_target_toss: "Toss server",
     web_toss_upload_url: "Toss server URL",

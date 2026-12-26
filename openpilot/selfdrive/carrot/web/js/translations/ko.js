@@ -657,7 +657,7 @@ window.CarrotTranslations.register("ko", {
     web_nav_hud_enabled_desc: "당근비전 상단에 작은 길안내 카드를 표시합니다.",
     web_settings_log_upload: "로그 업로드",
     web_log_upload_target: "업로드 서버",
-    web_log_upload_target_desc: "로그 전송 시 업로드할 대상 서버를 선택합니다.",
+    web_log_upload_target_desc: "로그 전송 시 업로드할 대상 서버를 선택합니다. 토스서버는 기존 당근웹에서만 지원하므로, 선택해 두면 재부팅 후에도 기존 당근웹이 열립니다.",
     web_log_upload_target_carrot: "당근서버",
     web_log_upload_target_toss: "토스서버",
     web_toss_upload_url: "토스서버 주소",

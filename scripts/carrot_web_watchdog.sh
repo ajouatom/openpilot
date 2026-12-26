@@ -8,12 +8,45 @@ LOCK_FILE="${CARROT_WEB_LOCK_FILE:-/tmp/carrot_web_watchdog.lock}"
 PORT="${CARROT_WEB_PORT:-7000}"
 RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 
+# Carrot branch hook: only the Legacy web implements the Toss log upload target.
+# The Modern web's native upload service ignores log_upload_target (dashcam and
+# tmux go to the Carrot endpoint) and reads toss_upload_url as a legacy alias of
+# web_upload_url. Keep Legacy while the saved web settings select Toss, or hold
+# a Toss address without a usable Carrot address. Carrot devices follow upstream.
+carrot_web_toss_selected() {
+  local state="${CARROT_DATA_DIR:-/data/carrot}/state/web_settings.json"
+  # Same precedence as migrate_legacy_carrot_state(): the old copy counts only
+  # until the current file exists.
+  [[ -f $state ]] || state="$DIR/openpilot/selfdrive/carrot/data/state/web_settings.json"
+  [[ -f $state && -n $PY_BIN ]] || return 1
+  "$PY_BIN" -I -c '
+import json, sys
+try:
+  with open(sys.argv[1], encoding="utf-8") as f:
+    s = json.load(f)
+except Exception:
+  sys.exit(1)
+if not isinstance(s, dict):
+  sys.exit(1)
+target = s.get("log_upload_target")
+if isinstance(target, str) and target.strip().lower() == "toss":
+  sys.exit(0)
+web, toss = s.get("web_upload_url"), s.get("toss_upload_url")
+web_set = isinstance(web, str) and bool(web.strip())
+sys.exit(0 if not web_set and isinstance(toss, str) and toss.strip() else 1)
+' "$state" 2>/dev/null
+}
+
 # The watchdog can start before manager writes defaults. Only an absent setting
 # or an explicit 1 selects Modern on a supported device. Keep recovery on Legacy.
 if [[ $DIR == /data/openpilot && $PORT == 7000 && -f /AGNOS && -f /TICI &&
       ${CARROT_WEB_FALLBACK:-0} != 1 && -f $DIR/scripts/carrot_web_native.sh &&
       ( ! -e /data/params/d/CarrotWebMode || $(cat /data/params/d/CarrotWebMode 2>/dev/null) == 1 ) ]]; then
-  source "$DIR/scripts/carrot_web_native.sh" "$DIR" external
+  if carrot_web_toss_selected; then
+    echo "[carrot_web] Toss upload target is Legacy-only; keeping the Legacy web" >&2
+  else
+    source "$DIR/scripts/carrot_web_native.sh" "$DIR" external
+  fi
 fi
 
 if [ -z "$PY_BIN" ]; then

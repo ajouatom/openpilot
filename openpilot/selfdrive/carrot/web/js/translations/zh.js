@@ -543,7 +543,7 @@ window.CarrotTranslations.register("zh", {
     web_nav_hud_enabled_desc: "在 Carrot Vision 顶部显示小型转向提示卡。",
     web_settings_log_upload: "日志上传",
     web_log_upload_target: "上传服务器",
-    web_log_upload_target_desc: "选择行车日志上传的目标服务器。",
+    web_log_upload_target_desc: "选择行车日志上传的目标服务器。Toss 服务器仅支持经典版网页，选择后重启仍会打开经典版。",
     web_log_upload_target_carrot: "Carrot 服务器",
     web_log_upload_target_toss: "Toss 服务器",
     web_toss_upload_url: "Toss 服务器地址",
