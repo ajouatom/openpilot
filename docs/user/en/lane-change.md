@@ -114,6 +114,8 @@ The lane-change announcement plays once when an ATC lane change actually starts,
 5. The comma driving model generates the lane-change path and the vehicle controller tracks it.
 6. The driver continues supervising and immediately steers to cancel or take control if conditions become unsafe.
 
+A lane change you asked for with the turn signal ends once you have pushed the wheel against it for 0.3 s (added up within half a second); a shorter touch is not taken as a cancel. Any touch still ends it at once after the car centre has crossed the line with the signal on, and while it waits to start at 55 km/h or below. With the signal already out, 0.3 s against it ends it too. If the signal is still on afterwards, pushing toward that side for 0.3 s without a break asks again (above 55 km/h, when that side passes the lane-line, BSD and side-vehicle checks). A change that ATC started ends on any touch against it.
+
 The same maneuver can feel faster or slower with different scenes or installed model versions. That can be a difference in the model-generated path; `LaneChangeDelay` does not change the speed of a maneuver already in progress.
 
 ## What the lane-change settings control

@@ -28,6 +28,15 @@ const TURN_FIRST_M: f64 = 40.;
 const NOT_A_BAY_M: f64 = 60.;
 /// desireLog during a lane change: did the model's lines show the car cross?
 const CROSSED: &str = "CROSSED=";
+/// A hand that means it pushes for 0.3 s; one that only brushes the wheel does
+/// not. Six of the last ten model frames against the driver's own lane change
+/// end it, six in a row toward the lit lamp ask for it again.
+const PUSH_FRAMES: u32 = 6;
+const PUSH_WINDOW: u32 = (1 << 10) - 1;
+const PUSH_IN_A_ROW: u32 = (1 << PUSH_FRAMES) - 1;
+/// Up to here (55 km/h) a lit lamp may still mean a turn or be left from one:
+/// any touch ends a waiting lane change, and a push asks for none.
+const PUSH_SPEED: f64 = 55. / 3.6;
 
 #[derive(Serialize)]
 pub struct DesireHelper {
@@ -78,6 +87,9 @@ pub struct DesireHelper {
     /// preLaneChange, even if the tap has already ended.
     #[serde(skip)]
     waiting_driver_request: bool,
+    /// Model frames in which the hand pushed left and right, the last in bit 0.
+    #[serde(skip)]
+    hand: [u32; 2],
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
     /// A flash after a lamp dropout still belongs to the held lever.
@@ -241,6 +253,7 @@ impl Default for DesireHelper {
             atc_lamp_conflict: 0,
             atc_dashed: DashedConfirm::default(),
             waiting_driver_request: false,
+            hand: [0; 2],
             stalk_counts: None,
             last_lane_stalk: 0,
             queued_lane_change: 0,
@@ -651,6 +664,15 @@ impl DesireHelper {
         }
         preparation.unwrap_or((0, ""))
     }
+    /// The model frames in which the hand pushed toward `side`, the last in bit 0.
+    fn pushes(&self, side: u8) -> u32 {
+        match side {
+            1 => self.hand[0],
+            2 => self.hand[1],
+            _ => 0,
+        }
+    }
+
     fn kick_uses_stalk(&self) -> bool {
         self.kick_stalk && (self.indicator_config.kick || self.boundary_indicator.blocked != 0)
     }
@@ -1070,6 +1092,10 @@ impl DesireHelper {
         }
         let mut enabled = driver_enabled || atc_enabled;
         let blinker = if driver_enabled { driver } else { atc };
+        for (frames, sign) in self.hand.iter_mut().zip([1., -1.]) {
+            let toward = car.steering_pressed && car.steering_torque * sign > 0.;
+            *frames = *frames << 1 | u32::from(toward);
+        }
         let held_stalk = self.kick_uses_stalk()
             && driver_enabled
             && self.last_lane_stalk == blinker
@@ -1380,13 +1406,19 @@ impl DesireHelper {
                 match self.lane_change_state {
                     State::Off => {
                         // A lever press while the lamp still flashes has no lamp
-                        // edge but is a fresh request; an ATC request alone never
-                        // starts again until it rises again.
-                        if let Some(side) = side.filter(|_| {
+                        // edge but is a fresh request, and so is a push toward the
+                        // lit lamp (77/241); an ATC request alone never starts
+                        // again until it rises again.
+                        if let Some(side) = side.filter(|side| {
                             enabled
                                 && (!self.prev_desire_enabled
                                     || (driver_enabled
-                                        && (driver_changed || stalk_press == blinker)))
+                                        && (driver_changed
+                                            || stalk_press == blinker
+                                            || (self.pushes(blinker) & PUSH_IN_A_ROW
+                                                == PUSH_IN_A_ROW
+                                                && car.v_ego > PUSH_SPEED
+                                                && side.lane_change_available))))
                                 && !below_speed
                         }) {
                             self.lane_change_state = State::PreLaneChange;
@@ -1496,7 +1528,8 @@ impl DesireHelper {
                                     && gate
                                     && start
                                     && !lever_undecided
-                                    && signal_ready;
+                                    && signal_ready
+                                    && self.pushes(3 - blinker) & 1 == 0;
                                 if pending_turn && !torque {
                                     can_start = false;
                                 }
@@ -1629,10 +1662,24 @@ impl DesireHelper {
         self.left.commit_last();
         self.right.commit_last();
         self.prev_desire_enabled = enabled;
-        let against = car.steering_pressed
-            && ((car.steering_torque < 0.0 && blinker == 1)
-                || (car.steering_torque > 0.0 && blinker == 2));
-        if against && self.lane_change_state != State::Off {
+        // A running change is judged by its own side: its lamp may be dark by now.
+        // The driver's own outlives a touch until the car is over the line with
+        // the lamp still on, and the hand that was still pushing when it was asked
+        // for (77/220); `cancel_atc` ends ATC's above.
+        let (asked, outlives) =
+            if matches!(self.lane_change_state, State::Starting | State::Finishing) {
+                let before_line = self.crossing.since < 0.;
+                (self.lane_change_direction, before_line || blinker == 0)
+            } else {
+                (blinker, driver_enabled && car.v_ego > PUSH_SPEED)
+            };
+        let against = self.pushes(3 - asked);
+        let long = (against & PUSH_WINDOW).count_ones() >= PUSH_FRAMES;
+        if against & 1 != 0
+            && (long || !outlives)
+            && previous_state != State::Off
+            && self.lane_change_state != State::Off
+        {
             self.lane_change_direction = 0;
             self.lane_change_state = State::Off;
             self.blinker_ignore = true;
@@ -3868,5 +3915,215 @@ mod remote_lane_tests {
         banned.car.lane_change_banned = true;
         assert!(!press(&banned).0, "nothing starts by itself there");
         assert!(press(&input(60.)).0, "the same request outside starts");
+    }
+}
+
+/// The driver's hand during a lane change the lever asked for.
+#[cfg(test)]
+mod push_tests {
+    use super::DesireHelper;
+    use crate::{
+        ported_tests::{step, three_lanes},
+        types::{Input, State},
+    };
+
+    /// Three lanes at 72 km/h, the lever latched to `side` (1 left, 2 right).
+    struct Drive {
+        helper: DesireHelper,
+        road: Input,
+        side: u8,
+    }
+
+    impl Drive {
+        fn new(side: u8) -> Self {
+            let (mut helper, mut road) = (DesireHelper::new(true, None), three_lanes());
+            for _ in 0..20 {
+                step(&mut helper, &road);
+            }
+            road.lane_change_prob = 0.5;
+            let mut drive = Self { helper, road, side };
+            drive.ask();
+            drive
+        }
+
+        fn ask(&mut self) {
+            self.lamp(self.side);
+            let car = &mut self.road.car;
+            (car.blinker_lever, car.turn_signal_driver_direction) = (2, self.side);
+            car.stalk_counts[usize::from(self.side) - 1] += 1;
+        }
+
+        /// The change to `side` runs.
+        fn started(side: u8) -> Self {
+            let mut drive = Self::new(side);
+            assert_eq!(drive.push(0, 2), State::Starting);
+            drive
+        }
+
+        fn lamp(&mut self, side: u8) {
+            let car = &mut self.road.car;
+            (car.left_blinker, car.right_blinker) = (side == 1, side == 2);
+        }
+
+        /// The hand pushes toward `side` (1), against it (-1) or not at all (0).
+        fn push(&mut self, hand: i32, frames: usize) -> State {
+            self.road.car.steering_pressed = hand != 0;
+            let left = if self.side == 1 { 300. } else { -300. };
+            self.road.car.steering_torque = left * f64::from(hand);
+            for _ in 0..frames {
+                step(&mut self.helper, &self.road);
+            }
+            self.helper.lane_change_state
+        }
+
+        /// The car centre passes the line of `side`.
+        fn cross(&mut self) {
+            let line = usize::from(self.side);
+            for y in [0.3, 2.1, 1.8] {
+                self.road.model.lane_lines[line][0] = y;
+                self.push(0, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_leaves_the_change_running_and_a_push_ends_it() {
+        for side in [1, 2] {
+            let mut d = Drive::started(side);
+            for _ in 0..3 {
+                assert_eq!(d.push(-1, 5), State::Starting);
+                assert_eq!(d.helper.desire, side + 2);
+                assert_eq!(d.push(0, 5), State::Starting);
+            }
+            assert_eq!(d.push(-1, 6), State::Off);
+            assert_eq!(d.helper.desire, 0);
+            // The same hand with a break in it, a frame at a time.
+            let mut d = Drive::started(side);
+            for _ in 0..5 {
+                assert_eq!(d.push(-1, 1), State::Starting);
+                assert_eq!(d.push(0, 1), State::Starting);
+            }
+            let mut d = Drive::started(side);
+            assert_eq!(d.push(-1, 3), State::Starting);
+            assert_eq!(d.push(0, 4), State::Starting);
+            assert_eq!(d.push(-1, 2), State::Starting);
+            assert_eq!(d.push(-1, 1), State::Off);
+        }
+    }
+
+    /// 77/220: the hand still pushed right in the frame of the lever press to the
+    /// left, and nothing was asked of the model.
+    #[test]
+    fn a_push_that_ends_with_the_lever_press_does_not_refuse_the_request() {
+        for side in [1, 2] {
+            for (kph, more, state) in [
+                (72., 0, State::Starting),
+                (72., 1, State::Off),
+                (40., 0, State::Starting),
+            ] {
+                let mut d = Drive::started(side);
+                d.road.car.v_ego = kph / 3.6;
+                assert_eq!(d.push(-1, 20), State::Off);
+                d.ask();
+                assert_eq!(d.push(-1, 1), State::PreLaneChange, "{kph} km/h");
+                d.push(-1, more);
+                assert_eq!(d.push(0, 2), state, "{kph} km/h, {more} more");
+            }
+        }
+    }
+
+    #[test]
+    fn a_push_ends_the_change_after_the_lamp_has_gone_dark() {
+        for (side, crossed) in [(1, false), (2, false), (1, true), (2, true)] {
+            let mut d = Drive::started(side);
+            if crossed {
+                d.cross();
+            }
+            d.lamp(0);
+            assert_eq!(d.push(1, 10), State::Starting, "with the change");
+            assert_eq!(d.push(-1, 5), State::Starting);
+            assert_eq!(d.push(-1, 1), State::Off, "crossed {crossed}");
+        }
+    }
+
+    #[test]
+    fn a_touch_still_ends_the_change_over_the_line_with_the_lamp_on() {
+        for side in [1, 2] {
+            let mut d = Drive::started(side);
+            d.cross();
+            assert_eq!(d.push(0, 5), State::Starting);
+            assert_eq!(d.push(-1, 1), State::Off);
+        }
+    }
+
+    #[test]
+    fn a_push_toward_the_lit_lamp_asks_again() {
+        for side in [1, 2] {
+            let mut d = Drive::started(side);
+            assert_eq!(d.push(-1, 6), State::Off);
+            assert_eq!(d.push(0, 60), State::Off, "never by itself");
+            assert_eq!(d.push(1, 5), State::Off);
+            assert_eq!(d.push(0, 1), State::Off);
+            assert_eq!(d.push(1, 5), State::Off, "not in a row");
+            assert_eq!(d.push(1, 1), State::PreLaneChange);
+            assert_eq!(d.push(0, 1), State::Starting);
+            assert_eq!(d.helper.desire, side + 2);
+            // Not once the lamp is dark.
+            assert_eq!(d.push(-1, 6), State::Off);
+            d.lamp(0);
+            assert_eq!(d.push(1, 40), State::Off);
+        }
+    }
+
+    #[test]
+    fn a_push_asks_for_nothing_at_turning_speed_or_without_a_free_lane() {
+        let cancelled = || {
+            let mut d = Drive::started(1);
+            assert_eq!(d.push(-1, 6), State::Off);
+            d
+        };
+        let mut slow = cancelled();
+        slow.road.car.v_ego = 55. / 3.6;
+        assert_eq!(slow.push(1, 40), State::Off);
+        slow.road.car.v_ego = 56. / 3.6;
+        assert_eq!(slow.push(1, 1), State::PreLaneChange);
+
+        let mut yellow = cancelled();
+        yellow.road.car.left_lane_line = 21;
+        assert_eq!(yellow.push(1, 40), State::Off);
+
+        // LaneChangeBsd 0 lets torque start a waiting change beside a car.
+        let mut beside = cancelled();
+        beside.road.car.left_blindspot = true;
+        assert_eq!(beside.push(1, 40), State::Off);
+        beside.road.car.left_blindspot = false;
+        assert_eq!(beside.push(1, 39), State::Off, "the 2 s hold");
+        assert_eq!(beside.push(1, 2), State::Starting);
+    }
+
+    #[test]
+    fn a_waiting_change_outlives_a_touch_above_turning_speed_only() {
+        for (kph, touched) in [(56., State::PreLaneChange), (55., State::Off)] {
+            let mut d = Drive::new(2);
+            d.road.car.v_ego = kph / 3.6;
+            d.road.car.right_blindspot = true;
+            assert_eq!(d.push(0, 10), State::PreLaneChange);
+            assert_eq!(d.push(-1, 1), touched, "{kph} km/h");
+        }
+        // A one-touch request: its lamp is held (LaneChangeLeverWait).
+        let mut d = Drive::new(2);
+        d.road.car.blinker_lever = 1;
+        d.helper.config.lever_wait = true;
+        d.road.car.right_blindspot = true;
+        assert_eq!(d.push(0, 10), State::PreLaneChange);
+        d.road.car.right_blindspot = false;
+        assert_eq!(d.push(0, 38), State::PreLaneChange, "the 2 s hold");
+        // The lane is free now, but nothing starts against the hand.
+        assert_eq!(d.push(-1, 5), State::PreLaneChange);
+        assert_eq!(d.helper.blinker_hold_direction, 2);
+        assert_eq!(d.push(0, 1), State::Starting);
+        d = Drive::new(2);
+        d.road.car.right_blindspot = true;
+        assert_eq!(d.push(-1, 6), State::Off);
     }
 }
