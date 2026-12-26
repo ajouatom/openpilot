@@ -305,3 +305,24 @@ def test_library_retired_entry_cannot_be_selected(feature, monkeypatch, tmp_path
     async def json(self): return {'action': 'select', 'model': 'md-v3'}
   assert asyncio.run(feature.api_library(Request())).status == 409
   assert not (tmp_path / 'selection.json').exists()
+
+
+@pytest.mark.parametrize("kind,key", [("select_internal", "scarab"), ("select", "flip-flop")])
+def test_selection_survives_status_error(feature, monkeypatch, tmp_path, kind, key):
+  from openpilot.common import big_model_catalog as catalog
+  from openpilot.selfdrive.modeld import model_library
+  monkeypatch.setenv("CARROT_BIG_MODEL_DIR", str(tmp_path))
+
+  class Request:
+    async def json(self):
+      return {"action": kind, "model": key}
+
+  def fail():
+    raise OSError("cannot read status")
+
+  monkeypatch.setattr(model_library, "status", fail)
+  response = asyncio.run(feature.api_library(Request()))
+  assert response.status == 200
+  assert json.loads(response.body) == {"ok": True, "status_pending": True, "library": None}
+  saved = catalog.internal_id(pending=True) if kind == "select_internal" else catalog.preferences()["selected"]
+  assert saved == key
