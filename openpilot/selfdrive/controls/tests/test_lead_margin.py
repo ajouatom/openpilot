@@ -105,3 +105,28 @@ def test_margin_and_queue_speed_ranges_do_not_overlap():
     assert (target < -.5) == (4. < speed < 22.)
     if speed == 1.:
       assert relief > 0.
+
+
+@pytest.mark.parametrize('attr,value', [
+  ('vEgo', 4.), ('vEgo', 22.),
+])
+def test_strict_speed_limits(active, attr, value):
+  setattr(active['carState'], attr, value)
+  assert active.run() == -.3
+
+
+def test_reacquire_after_cutin(active):
+  active['radarState'].leadOne.radarTrackId += 1
+  assert all(active.run() == -.3 for _ in range(10))
+  assert active.run() <= -.3
+  assert -.35 < active.run() < -.3
+
+
+def test_short_gap_alone_is_not_enough():
+  u = Inputs()
+  lead = u['radarState'].leadOne
+  lead.vRel = -.2
+  assert all(u.run() == -.3 for _ in range(30))
+  lead.vRel = -1.
+  lead.dRel = 13.75
+  assert all(u.run() == -.3 for _ in range(30))
