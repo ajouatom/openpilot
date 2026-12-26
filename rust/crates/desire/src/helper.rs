@@ -2389,6 +2389,7 @@ mod atc_tests {
                                 v_rel: Some(-1.),
                                 v_lead: Some(19.),
                                 radar_track_id: 1,
+                                ..Lead::default()
                             }]
                         }
                         // 20 m ahead, closing to 2 m in 3 s: the target lane's
@@ -2400,6 +2401,7 @@ mod atc_tests {
                                 v_rel: Some(-6.),
                                 v_lead: Some(14.),
                                 radar_track_id: 1,
+                                ..Lead::default()
                             }]
                         }
                         "bsd" => d.input.car.right_blindspot = true,

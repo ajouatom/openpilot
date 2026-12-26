@@ -5,6 +5,10 @@ use crate::{
 use serde::Serialize;
 use std::collections::VecDeque;
 
+/// A car at our bumper that falls back faster than this (m/s) is behind us
+/// before the wheel reaches the lane line, about 2 s after the start.
+const FALLS_BACK_MPS: f64 = 3.5;
+
 #[derive(Default, Serialize)]
 pub struct ExistCounter {
     pub counter: i64,
@@ -189,6 +193,19 @@ impl SideState {
         lead.d_rel < min_gap && v_rel < 1.0
     }
 
+    /// A car in the next lane, level with our front bumper, that `unsafe_lead`
+    /// misses: the corner radar clips it to 0 m, and once that radar has lost
+    /// it only the front radar still lists it, 2 to 5 m ahead. Further out than
+    /// 3.5 m (radard's `pick_side`) is the lane after next.
+    fn beside(v_ego: f64, object: &Lead) -> bool {
+        let level = if object.corner() {
+            object.d_rel <= 0.1
+        } else {
+            object.status && object.d_rel <= 5.0 && object.d_path.abs() < 3.5
+        };
+        level && object.v_relative(v_ego) > -FALLS_BACK_MPS
+    }
+
     pub fn update_obstacles(
         &mut self,
         v_ego: f64,
@@ -200,12 +217,10 @@ impl SideState {
         // (0 = nothing reported)
         rear_dist: f64,
     ) {
-        let primary_unsafe = Self::unsafe_lead(v_ego, primary);
-        let object_unsafe = primary_unsafe
-            || objects
-                .iter()
-                .filter(|object| object.corner())
-                .any(|object| Self::unsafe_lead(v_ego, object));
+        let object_unsafe = Self::unsafe_lead(v_ego, primary)
+            || objects.iter().any(|object| {
+                object.corner() && Self::unsafe_lead(v_ego, object) || Self::beside(v_ego, object)
+            });
         self.object_detected_count = if object_unsafe {
             self.object_detected_count.saturating_add(1).max(1)
         } else {
@@ -226,7 +241,7 @@ impl SideState {
             self.bsd_hold_counter = self.bsd_hold_counter.saturating_sub(1);
             if self.bsd_hold_counter > 0 && self.receding_ready(v_ego, objects) {
                 self.bsd_hold_counter = 0;
-                if !primary_unsafe {
+                if !object_unsafe {
                     self.object_detected_count = -5;
                     self.side_object_detected = false;
                 }
@@ -331,4 +346,72 @@ fn interpolate(time: f64, values: &[f64]) -> f64 {
         }
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SideState;
+    use crate::{
+        helper::DesireHelper,
+        ported_tests::{step, three_lanes},
+        types::{Lead, State},
+    };
+
+    fn car(radar_track_id: i64, d_rel: f64, v_rel: f64, d_path: f64) -> Lead {
+        Lead {
+            status: true,
+            d_rel,
+            v_rel: Some(v_rel),
+            v_lead: None,
+            radar_track_id,
+            d_path,
+        }
+    }
+
+    #[test]
+    fn a_change_waits_for_a_car_level_with_the_bumper() {
+        for (why, beside, starts) in [
+            // route 00000043 seg 1, a motorcycle
+            (
+                "clipped by the corner radar",
+                car(1354, -0.1, -3.0, -3.4),
+                false,
+            ),
+            ("clipped, falls back", car(1354, -0.1, -4.0, -3.4), true),
+            // route 00000059 seg 42: only the front radar still listed the car
+            ("front radar", car(35, 2.7, -0.9, -2.1), false),
+            ("front radar, falls back", car(35, 2.7, -4.0, -2.1), true),
+            ("the lane after next", car(35, 2.7, -0.9, -4.1), true),
+            ("ahead of us", car(35, 5.1, -0.9, -2.1), true),
+        ] {
+            let mut road = three_lanes();
+            road.objects[1] = vec![beside];
+            let mut helper = DesireHelper::new(false, None);
+            for _ in 0..20 {
+                step(&mut helper, &road);
+            }
+            road.car.right_blinker = true;
+            let started = (0..20).any(|_| step(&mut helper, &road) == State::Starting);
+            assert_eq!(started, starts, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_car_pulling_ahead_does_not_clear_another_beside_us() {
+        for other in [None, Some(car(35, 2.7, -0.9, 2.1))] {
+            let mut side = SideState::new("left");
+            side.update_obstacles(20.0, &Lead::default(), true, false, &[], 0.0);
+            for i in 0..20 {
+                // out of the blind spot at 4 m/s
+                let ahead = car(1001, 3.0 + 0.2 * f64::from(i), 4.0, 3.2);
+                let objects: Vec<_> = other.iter().cloned().chain([ahead]).collect();
+                side.update_obstacles(20.0, &Lead::default(), false, false, &objects, 0.0);
+                if side.bsd_hold_counter == 0 {
+                    break;
+                }
+            }
+            assert_eq!(side.bsd_hold_counter, 0, "the car ahead ends the hold");
+            assert_eq!(side.side_object_detected, other.is_some());
+        }
+    }
 }
