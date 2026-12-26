@@ -13,8 +13,9 @@
 //! (rust/tools/device_stage_update.sh).
 //!
 //! A full clone follows the same rule without the depth: after every update
-//! device_cleanup.sh drops all branches but the current one, so a fetch of
-//! every branch downloads them again (1.4 GB on 12-21, past the limit).
+//! device_cleanup.sh drops all branches but the current one and the one used
+//! before it, so a fetch of every branch downloads them again (1.4 GB on 12-21,
+//! past the limit).
 //!
 //! A depth-1 fetch takes no tags: Git adds every tag whose commit is here, each
 //! at depth 1, and the prebuilt-* tags made 123 MB into 1.4 GB (12-21).
@@ -105,7 +106,8 @@ fn fetch_all_steps(git: &mut Git<'_>, command: &[&str]) -> Result<Vec<Vec<String
     let flags: Vec<&str> = arguments
         .iter()
         .copied()
-        .filter(|argument| argument.starts_with('-') && *argument != "--all")
+        // The depth goes after the flags, so a `--` ending them cannot stay.
+        .filter(|argument| argument.starts_with('-') && !["--all", "--"].contains(argument))
         .collect();
     let remotes: Vec<String> = if command.contains(&"--all") {
         query(git, &["remote"])?
@@ -407,15 +409,23 @@ mod tests {
     /// verified upstream commit and --ff-only (tools `git_pull`).
     fn pull(device: &Path) -> Output {
         let target = git(device, &["rev-parse", "@{upstream}"]);
-        let helper =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/device_stage_update.sh");
+        stage(device, &["--target", target.as_str(), "--ff-only"])
+    }
+
+    fn stage(device: &Path, update: &[&str]) -> Output {
         isolated("bash")
-            .arg(helper)
+            .arg(tool("device_stage_update.sh"))
             .args(["--stage-update", "--root"])
             .arg(device)
-            .args(["--target", target.as_str(), "--ff-only"])
+            .args(update)
             .output()
             .unwrap()
+    }
+
+    fn tool(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools")
+            .join(name)
     }
 
     fn pulled(device: &Path) {
@@ -655,6 +665,100 @@ mod tests {
             git(&full, &["rev-parse", "--is-shallow-repository"]),
             "false"
         );
+    }
+
+    /// What the web's branch change does with origin's `branch`. Returns how many
+    /// objects it downloaded.
+    fn change_branch(device: &Path, branch: &str) -> usize {
+        let all = ["cat-file", "--batch-all-objects", "--batch-check"];
+        let before = git(device, &all).lines().count();
+        let fetch = ["git", "fetch", "--prune", "--", "origin"];
+        run_steps(device, fetch_all_steps(&mut plan(device), &fetch).unwrap());
+        let one = fetch_branch_steps(&mut plan(device), "origin", branch, true);
+        run_steps(device, one.unwrap());
+        let target = format!("refs/remotes/origin/{branch}");
+        let switched = stage(device, &["--target", &target, "--branch", branch]);
+        assert!(switched.status.success(), "{switched:?}");
+        git(device, &all).lines().count() - before
+    }
+
+    /// device_cleanup.sh after an update was built, with `free` MB left.
+    /// Returns the refs it kept.
+    fn trim(repos: &Repos, free: u32) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let root = repos.device.parent().unwrap();
+        let df = root.join("df");
+        fs::write(&df, format!("#!/bin/sh\necho\necho /data 0 0 {free}\n")).unwrap();
+        fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", root.display(), std::env::var("PATH").unwrap());
+        let trimmed = isolated("bash")
+            .arg(tool("device_cleanup.sh"))
+            .arg("git")
+            .args([&repos.device, root])
+            .env("PATH", path)
+            .env("CARROT_REPO_LOCK_PATH", root.join("lock"))
+            .output()
+            .unwrap();
+        assert!(trimmed.status.success(), "{trimmed:?}");
+        git(&repos.device, &["fsck", "--no-dangling"]);
+        git(&repos.device, &["for-each-ref", "--format=%(refname)"]).replace("refs/", "")
+    }
+
+    #[test]
+    fn going_back_to_the_branch_used_before_downloads_only_its_new_commits() {
+        // 12-25: each update dropped the other branch, 265 MB on every way back.
+        let repos = checkout();
+        shallow_layout(&repos);
+        let (seed, device) = (&repos.seed, &repos.device);
+        let push = |branch: &str, name: &str| {
+            git(seed, &["checkout", "-q", branch]);
+            commit(seed, name);
+            git(seed, &["push", "-q", text(&repos.remote), branch]);
+        };
+        let update = || {
+            let steps = fetch_all_steps(&mut plan(device), &FETCH_ALL);
+            run_steps(device, steps.unwrap());
+            pulled(device);
+        };
+        update();
+        trim(&repos, 8192);
+        assert_ne!(change_branch(device, "long-line"), 0);
+        let kept = "heads/long-line\nremotes/origin/carrot-wip\nremotes/origin/long-line";
+        assert_eq!(trim(&repos, 8192), kept);
+        // The Python branches pull without a depth, which leaves history here.
+        push("long-line", "pulled");
+        git(device, &["pull", "-q", "--ff-only"]);
+        assert_eq!(change_branch(device, "carrot-wip"), 0);
+
+        // Two updates in a row. Git logs each as a move from carrot-wip to
+        // itself, and the first trim empties that log.
+        let kept = "heads/carrot-wip\nremotes/origin/carrot-wip\nremotes/origin/long-line";
+        for name in ["first", "second"] {
+            push("carrot-wip", name);
+            update();
+            assert_eq!(trim(&repos, 8192), kept, "{name}");
+        }
+        let history = ["rev-list", "--count", "origin/long-line"];
+        assert_eq!(git(device, &history), "1");
+
+        // One new commit with one new file on each branch: 3 objects per branch.
+        push("carrot-wip", "while-here");
+        push("long-line", "while-away");
+        assert_eq!(change_branch(device, "long-line"), 6);
+        let tip = git(seed, &["rev-parse", "long-line"]);
+        assert_eq!(git(device, &["rev-parse", "HEAD"]), tip);
+
+        // A saved stash makes the trim write the shallow file anew.
+        fs::write(device.join("version.txt"), "local edit\n").unwrap();
+        git(device, &["stash", "-q"]);
+        assert!(trim(&repos, 8192).contains("remotes/origin/carrot-wip"));
+        git(device, &["stash", "pop", "-q"]);
+        git(device, &["checkout", "-q", "--", "version.txt"]);
+
+        // With less room only the branch in use stays.
+        let kept = "heads/long-line\nremotes/origin/long-line";
+        assert_eq!(trim(&repos, 8191), kept);
+        assert_ne!(change_branch(device, "carrot-wip"), 0);
     }
 
     /// 12-08 device: even depth-1 tips of the old foreign branches were 210 MB

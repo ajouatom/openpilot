@@ -10,7 +10,8 @@
 #       and copies in safe_staging; then starts the part below.
 #   device_cleanup.sh git ROOT STORE   in the background, little cores, idle
 #       I/O, under the repository lock: refs and history other than this
-#       branch, old reflogs and LFS objects, then a repack.
+#       branch, old reflogs and LFS objects, then a repack. With room for it,
+#       the download of the branch used before this one stays.
 set -uo pipefail
 mode=${1:-} root=${2:-} store=${3:-}
 [[ -n $mode && -d $root && -d $store ]] || { echo 'usage: device_cleanup.sh now|git|staging|confirmed ROOT STORE' >&2; exit 2; }
@@ -54,27 +55,44 @@ trim_git() {
     return 0
   fi
   cd "$root" || return 0
-  local head branch upstream ref before gitdir
+  local head branch upstream ref before gitdir name tip= previous= kept=
   head=$(git rev-parse -q --verify 'HEAD^{commit}') || return 0
   gitdir=$(git rev-parse --absolute-git-dir) || return 0
   branch=$(git symbolic-ref -q --short HEAD || true)
   upstream=
   [[ -n $branch ]] && upstream=$(git rev-parse -q --symbolic-full-name '@{upstream}' 2>/dev/null || true)
   before=$(du -sm "$gitdir" | cut -f1)
+  # Going back to the branch used before this one then downloads only its new
+  # commits (without it, 265 MB every time on 12-25). Under 8 GB free it goes
+  # too: the deleter holds a C3X Lite full of logs at 5.4 GB.
+  if (( $(free_mb) >= 8192 )); then
+    while IFS= read -r name; do
+      # A pull on a shallow clone is logged as a move from a branch to itself.
+      [[ $name == "$branch" ]] && continue
+      ref=refs/remotes/$(git config "branch.$name.remote" || echo origin)/$name
+      tip=$(git rev-parse -q --verify "$ref^{commit}") || continue
+      previous=$name kept=$ref
+      break
+    done < <(sed -n 's/.*checkout: moving from \(.*\) to .*/\1/p' "$gitdir/logs/HEAD" | tac)
+  fi
   # Only this branch and what it tracks. The web branch list and port 6999
   # fetch the others again when they are asked for.
   git for-each-ref --format='%(refname)' | while IFS= read -r ref; do
     case $ref in
-      "refs/heads/$branch" | refs/stash) continue ;;
+      "refs/heads/$branch" | "$kept" | refs/stash) continue ;;
     esac
     [[ -n $upstream && $ref == "$upstream" ]] && continue
     git update-ref -d --no-deref "$ref"
   done
+  # On a shallow clone the previous branch is one version too, whatever its own
+  # pulls brought.
+  [[ -n $tip && -f $gitdir/shallow ]] && echo "$tip" >> "$gitdir/shallow"
   # History stops at this version (and at the bases of saved stashes, so
   # they still apply). Later fetches add only the new commits.
   {
     echo "$head"
     [[ -n $upstream ]] && git rev-parse -q --verify "$upstream^{commit}"
+    echo "$tip"
     git log -g --format='%P' refs/stash 2>/dev/null | tr ' ' '\n'
   } | sed '/^$/d' | sort -u > "$gitdir/shallow.new" && mv "$gitdir/shallow.new" "$gitdir/shallow"
   { git for-each-ref --format='%(refname)' | grep -vx refs/stash; echo HEAD; } |
@@ -84,13 +102,17 @@ trim_git() {
       git reflog expire --expire=now --expire-unreachable=now "$ref" > /dev/null 2>&1 ||
         rm -f -- "$gitdir/logs/$ref"
     done
+  # The next trim finds the previous branch in the reflog again.
+  [[ -n $kept && -n $branch ]] &&
+    git symbolic-ref -m "checkout: moving from $previous to $branch" HEAD "refs/heads/$branch"
   if git lfs version > /dev/null 2>&1; then
-    git -c lfs.fetchrecentrefsdays=0 -c lfs.fetchrecentcommitsdays=0 \
-      -c lfs.fetchrecentremoterefs=false -c lfs.pruneoffsetdays=0 lfs prune >> "$log" 2>&1
+    # The "recent" refs, whose files stay, are the ones left above.
+    git -c lfs.fetchrecentrefsdays=36500 -c lfs.fetchrecentcommitsdays=0 \
+      -c lfs.fetchrecentremoterefs=true -c lfs.pruneoffsetdays=0 lfs prune >> "$log" 2>&1
   fi
   git -c pack.threads=1 -c pack.windowMemory=128m -c core.bigFileThreshold=64m \
     gc --prune=now --quiet >> "$log" 2>&1
-  note "git: .git ${before} MB -> $(du -sm "$gitdir" | cut -f1) MB (kept ${branch:-detached HEAD} ${upstream})"
+  note "git: .git ${before} MB -> $(du -sm "$gitdir" | cut -f1) MB (kept ${branch:-detached HEAD} ${upstream} ${kept})"
 }
 
 case $mode in
