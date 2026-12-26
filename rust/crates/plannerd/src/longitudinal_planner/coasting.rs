@@ -67,6 +67,8 @@ impl LongitudinalPlanner {
             && (carrot.cruise_speed - conditions.cruise).abs() < 0.001;
         self.coasting_target = self.coasting.update(&CoastingInput {
             enabled,
+            restart: conditions.reset,
+            speed: car.v_ego,
             percent: f64::from(self.coasting_percent),
             set_speed: conditions.cruise_kph,
             target: conditions.cruise,

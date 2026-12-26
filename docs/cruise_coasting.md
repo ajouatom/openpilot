@@ -11,7 +11,11 @@ means ineligible) and `cruiseCoastingPercent`. It retains a fixed reference only
 after the unmodified cruise target and eligibility have remained stable for one
 second. Display-speed calibration is applied consistently with the existing MPC
 target. A set-speed change resets permission immediately; small calibration
-noise cannot ratchet the reference upward.
+noise cannot ratchet the reference upward. After the set speed is lowered (a
+button, or the road limit through `AutoRoadSpeedAdjust`), there is no permission
+until the car is down at the new target: a car ahead, a navigation cap or a pedal
+in between does not end that. Raising the set speed
+above the car ends it, and so does a cruise restart.
 
 Permission requires openpilot longitudinal control, ACC rather than blended
 mode, a solved cruise-source plan, valid current inputs, and a reference above
