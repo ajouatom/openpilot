@@ -1,0 +1,1 @@
+@layer cw.patterns{.terminal-commands :is(code,pre){font-family:var(--cw-text-family-mono);white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;margin:0}}
