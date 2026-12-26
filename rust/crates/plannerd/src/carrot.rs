@@ -103,6 +103,13 @@ pub struct CarrotPlanner {
     pub actual_stop_distance: f64,
     stopping_count: u32,
     traffic_starting_count: u32,
+    /// Set while the count above comes from a first pedal in a signal stop: the frames
+    /// for which the stop has gone on since its release.
+    red_after_gas: Option<u32>,
+    /// The pedal in the last cycle.
+    gas_pressed: bool,
+    /// The cruise is on (`selfdriveState.enabled`).
+    pub engaged: bool,
     pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -184,6 +191,9 @@ impl CarrotPlanner {
             actual_stop_distance: 0.,
             stopping_count: 0,
             traffic_starting_count: 0,
+            red_after_gas: None,
+            gas_pressed: false,
+            engaged: false,
             user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
@@ -814,6 +824,175 @@ mod stop_release_tests {
             assert_eq!(planner.traffic_starting_count, 0);
         }
         Ok(())
+    }
+
+    /// A stop under way at 43 km/h, as before the red of 12-24 (route 77 segment 292).
+    struct Approach {
+        planner: CarrotPlanner,
+        car: CarState,
+        radar: Radar,
+        /// Where the model's path ends, m, and its speed there, m/s.
+        plan: [f64; 2],
+        /// The camera sees the red.
+        red: bool,
+        stamp: u64,
+    }
+    impl Approach {
+        fn new() -> Self {
+            let mut approach = Self {
+                planner: CarrotPlanner::new(&mut Settings).unwrap(),
+                car: CarState {
+                    v_ego: 12.,
+                    ..CarState::default()
+                },
+                radar: Radar::default(),
+                plan: [90., 7.],
+                red: true,
+                stamp: 0,
+            };
+            approach.planner.engaged = true;
+            assert_eq!(approach.stop_begins(20), Some(1));
+            approach
+        }
+        /// The frame that begins a stop, or `None`.
+        fn stop_begins(&mut self, frames: usize) -> Option<usize> {
+            let mut model = Model::default();
+            model.position.x = vec![self.plan[0]; 33];
+            model.position.y = vec![0.; 33];
+            model.velocity.x = vec![12., self.plan[1]];
+            model.acceleration.x = vec![-1.5; 33];
+            (1..=frames).find(|_| {
+                self.planner.frames_since_camera_red = if self.red { 0 } else { u64::MAX };
+                self.stamp += 50_000_000;
+                // A second radar step on the same camera frame counts for nothing.
+                for _ in 0..2 {
+                    let mut input = observation(&self.car, &model, &self.radar);
+                    (input.model_ns, input.radar_ns) = (self.stamp, self.stamp);
+                    input.mode_checks = true;
+                    step(&mut self.planner, &input).unwrap();
+                }
+                self.planner.x_state == XState::E2eStop
+            })
+        }
+        fn pedal(&mut self, frames: usize) {
+            self.car.gas_pressed = true;
+            assert_eq!(self.stop_begins(frames), None);
+            self.car.gas_pressed = false;
+        }
+    }
+
+    #[test]
+    fn a_stop_that_goes_on_after_the_pedal_is_taken_up_again() {
+        // The camera's red and the model; however long the pedal was held.
+        for pedal in [1, 7, 150] {
+            let mut a = Approach::new();
+            a.pedal(pedal);
+            assert_eq!(a.stop_begins(300), Some(10), "{pedal}");
+        }
+        // One frame without the red begins the half second again.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(9), None);
+        a.red = false;
+        assert_eq!(a.stop_begins(1), None);
+        a.red = true;
+        assert_eq!(a.stop_begins(300), Some(10));
+        // A left turn lane: the camera sees no red, the model plans to stand.
+        let mut a = Approach::new();
+        (a.red, a.plan) = (false, [90., 0.]);
+        a.pedal(10);
+        assert_eq!(a.stop_begins(300), Some(10));
+    }
+
+    #[test]
+    fn the_pedal_passes_a_red_that_is_no_longer_ours() {
+        // The rest of the 10 s from the first of 7 frames.
+        let rest = Some(194);
+        // The model only slows down and the camera sees no red.
+        let mut a = Approach::new();
+        a.red = false;
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), rest);
+        // 12 m/s and 15 m to go: 5 m/s2.
+        let mut a = Approach::new();
+        a.plan = [15., 0.];
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), rest);
+        // The right signal: the driver turns there.
+        let mut a = Approach::new();
+        a.car.right_blinker = true;
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), rest);
+        // The second pedal of the same approach means it.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), rest);
+        // Also when it comes before the stop is taken up again.
+        for pause in [1, 9] {
+            let mut a = Approach::new();
+            a.pedal(7);
+            assert_eq!(a.stop_begins(pause), None);
+            a.pedal(7);
+            assert_eq!(a.stop_begins(300), Some(187 - pause));
+        }
+        // The cruise goes off: what the pedal said is gone. By hand it says nothing, also
+        // with the right signal on, and the stop begins with the cruise.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(5), None);
+        a.pedal(7);
+        assert_eq!(a.stop_begins(20), None);
+        a.planner.engaged = false;
+        a.car.right_blinker = true;
+        a.pedal(7);
+        a.planner.engaged = true;
+        assert_eq!(a.stop_begins(300), Some(1));
+        // Standing at a light ends it, although the count does not run there.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        a.car.v_ego = 0.;
+        assert_eq!(a.stop_begins(40), None);
+        a.car.v_ego = 12.;
+        assert!(a.stop_begins(20).is_some());
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        // After 10 s on the road the next light begins anew.
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        a.plan = [140., 12.];
+        while a.planner.x_state == XState::E2eStop {
+            a.stop_begins(1);
+        }
+        assert_eq!(a.stop_begins(200), None);
+        a.plan = [90., 7.];
+        assert!(a.stop_begins(20).is_some());
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+    }
+
+    #[test]
+    fn a_navigation_green_keeps_its_ten_seconds() {
+        let mut a = Approach::new();
+        a.pedal(7);
+        assert_eq!(a.stop_begins(300), Some(10));
+        let mut navigation = Navigation {
+            traffic_state: 1,
+            desired_speed: 80.,
+            ..Navigation::default()
+        };
+        let (car, model) = (a.car.clone(), Model::default());
+        let input = observation(&car, &model, &a.radar);
+        for state in [1, 2] {
+            navigation.traffic_state = state;
+            a.planner
+                .navigation(&input, Some(&navigation), 80., &mut || 0.);
+        }
+        assert_eq!(a.planner.x_state, XState::E2eCruise);
+        assert_eq!(a.stop_begins(300), Some(200));
     }
 
     /// A stopped car behind a leaving lead while the model plans under 20 m.

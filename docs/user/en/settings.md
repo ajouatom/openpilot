@@ -570,6 +570,8 @@ A new stop for a light begins when the driving model plans to lose more than 30 
 - None of this applies to a stop that has begun.
 - The same holds below 9 km/h: with neither a red nor a yellow no stop begins.
 
+The accelerator ends a stop for a light at once. After its release the car slows down again when the camera's red and the model's plan to stop go on for 0.5 s, or when the model plans for 0.5 s to come down under 11 km/h with no car ahead, unless that takes more than 3 m/s². A second press at the same light, however soon after the first, means that you want to pass: then no stop begins for 10 s. With the right turn signal on one press is enough. Presses with the cruise off do not count: once it is switched on, the car slows down for the red at once.
+
 While standing, a left arrow lit for 0.7 s beside the red lifts the departure veto and sounds the green chime once, if the car stood through more than 2 s of green on the same signal with no car ahead, if the driving model has expected a left turn for 1 s (it does in the turn lane), or if after 2 s at a standstill it has wanted to go since the arrow is lit. No turn signal is needed. The car starts by itself only when the driving model wants to go; otherwise press the accelerator. Steering through the turn is up to the driver. When the arrow goes out the red counts again.
 
 The camera takes a red light for a signal only if it hangs more than 0.5 degrees above the road and high for its size (0.16 degrees per pixel of its height), and is clearly redder than brick or yellow paint. Several red lamps side by side are no signal. That leaves out most brake lights, walls in the sun and yellow signal housings. Road signs with LED text and red lights far away can still be taken for a red.
