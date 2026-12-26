@@ -94,8 +94,8 @@ fn wait(
         return Ok(());
     }
     loop {
-        // A reopened publisher clears its readers without a signal, so look again
-        // every 100 ms even when the caller's deadline is later.
+        // A publisher of the original msgq clears its readers without a signal, so
+        // look again every 100 ms even when the caller's deadline is later.
         let recheck = Duration::from_millis(100);
         let remaining = deadline.map_or(recheck, |end| {
             end.saturating_duration_since(Instant::now()).min(recheck)
