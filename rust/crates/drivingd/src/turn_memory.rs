@@ -140,9 +140,6 @@ pub(super) struct Frame {
     pub intent: Intent,
     /// The latch's turn came from `turn_intent` and enters old.
     pub by_rule: bool,
-    /// A car in the left blind spot. Steering assist drops out at a stop, and the
-    /// request comes back with it although nothing looks beside us again.
-    pub beside: bool,
     pub against: bool,
     pub speed: f64,
     /// Degrees toward the turn.
@@ -213,7 +210,7 @@ impl TurnMemory {
         self.spent &= f.by_rule;
         if f.by_rule && f.edge {
             self.cancel();
-            if self.spent || f.beside {
+            if self.spent {
                 return Change::Skip;
             }
             self.direction = f.desire;
@@ -410,7 +407,6 @@ pub(super) fn frame(
             (true, false) => Intent::Ended,
         },
         by_rule: helper.turn_by_rule,
-        beside: side == 1 && helper.left.bsd_hold_counter > 0,
         against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
         speed,
         wheel: if side == 1 { wheel } else { -wheel },
@@ -441,7 +437,6 @@ mod tests {
         runs: true,
         intent: Intent::Turn,
         by_rule: false,
-        beside: false,
         against: false,
         speed: 2.,
         wheel: 14.,
@@ -605,13 +600,6 @@ mod tests {
         assert_eq!(m.run(1, Frame { desire: 0, ..ahead }), Change::Release);
         assert_eq!(m.run(1, edge), Change::Enter(1));
         assert_eq!(m.run(OLD_AT, ahead), Change::Retain(1));
-        // Not with a car beside it by then: the driver turns. The next stop asks anew.
-        for (beside, change) in [(true, Change::Skip), (false, Change::Enter(1))] {
-            m.run(1, Frame { desire: 0, ..ahead });
-            assert_eq!(m.run(1, Frame { beside, ..edge }), change);
-            let rest = m.run(OLD_AT, Frame { beside, ..ahead });
-            assert_eq!(rest == Change::Retain(1), !beside);
-        }
         // Turned, or refused by the driver: not again in this latch.
         let turning = Frame {
             yaw_rate: Some(-10.1_f64.to_radians()),
@@ -898,12 +886,6 @@ mod tests {
                 let f = at(&helper, 10.02);
                 assert_eq!((f.intent, f.against, f.wheel), (Intent::Turn, against, 30.));
                 assert_eq!(f.yaw_rate, Some(if side == 2 { 0.25 } else { -0.25 }));
-                assert!(!f.beside);
-                for hold in [1, 0] {
-                    helper.left.bsd_hold_counter = hold;
-                    helper.right.bsd_hold_counter = hold;
-                    assert_eq!(at(&helper, 10.02).beside, side == 1 && hold == 1);
-                }
                 assert_eq!(at(&helper, 10.07).intent, Intent::Unknown);
                 helper.lever_turn = false;
                 assert_eq!(at(&helper, 10.02).intent, Intent::Ended);

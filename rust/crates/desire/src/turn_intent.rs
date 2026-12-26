@@ -426,8 +426,10 @@ impl TurnIntent {
             None => 3,
         };
         // Scored, it is asked again until `DesireHelper` has taken it: at the
-        // start of a latch the lamp may still be dark.
-        latch.emitted |= left.is_some() && f.desire == 1;
+        // start of a latch the lamp may still be dark. And once it has let go of it.
+        if left.is_some() {
+            latch.emitted = f.desire == 1;
+        }
         let candidate = !latch.emitted && latch.count >= needed;
         latch.emitted |= candidate && left.is_none();
         let status = if latch.emitted {
@@ -772,13 +774,13 @@ mod tests {
             (frame(i), Left { score, ..TURN })
         };
         assert_eq!(first(20, dip).0, Some(10));
-        // Asked again until the desire says that it was taken.
+        // Asked again until the desire says that it was taken, and once it is gone.
         let asked = scored(20, |i| {
-            let desire = u8::from(i >= 8);
+            let desire = u8::from((8..15).contains(&i));
             (Frame { desire, ..frame(i) }, TURN)
         });
         let asked: Vec<bool> = asked.iter().map(|s| s.unwrap().candidate).collect();
-        assert!((0..20).all(|i| asked[i] == (5..8).contains(&i)));
+        assert!((0..20).all(|i| asked[i] == (i >= 5 && !(8..15).contains(&i))));
         // The right lever does not look at it.
         let mut detector = TurnIntent::default();
         let right = (0..20).position(|i| {
