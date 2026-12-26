@@ -65,6 +65,10 @@ const MAX_GAP: f64 = 0.35;
 /// Runs in a row with torque against the turn; a hand resting on the turning
 /// wheel shows single ones.
 const AGAINST_RUNS: u8 = 5;
+/// `Frame::asks`: the lever's sides are the desires 1 and 2, the navigation's these
+/// bits higher, and the rule's latch comes last.
+const NAVIGATION: u8 = 2;
+const RULE: u8 = 1 << 4;
 
 #[derive(Default)]
 pub(super) struct TurnMemory {
@@ -85,10 +89,12 @@ pub(super) struct TurnMemory {
     held_m: f64,
     against: u8,
     missed: u8,
-    /// This latch's old request is used up: the car has turned or the driver
-    /// refused. A stop at a light, where steering assist drops out, does not
-    /// end it.
-    spent: bool,
+    /// The lever asked for it, without the rule.
+    lever: bool,
+    /// What of `Frame::asks` is used up: the driver refused the turn, or the rule's
+    /// car has turned. Neither time nor a stop at a light, where steering assist drops
+    /// out, ends that, only a request that is taken back.
+    spent: u8,
     lane: lane_move::LaneMove,
     line: OverLine,
     view: Option<lane_move::View>,
@@ -156,6 +162,10 @@ pub(super) struct Frame {
     pub intent: Intent,
     /// The latch's turn came from `turn_intent` and enters old.
     pub by_rule: bool,
+    /// Every request for a turn that stands, whatever becomes of `desire`: a bit each
+    /// for the latched lever, the navigation's announcement and the rule. All of them
+    /// when the car is not known.
+    pub asks: u8,
     /// A lane change that is still in the queue.
     pub refused: bool,
     pub against: bool,
@@ -166,6 +176,19 @@ pub(super) struct Frame {
     pub yaw_rate: Option<f64>,
     /// For a lane change by hand: None where something is asked of the model.
     pub car: Option<lane_move::Car>,
+}
+
+impl Frame {
+    /// The bit of `asks` that `desire` came from.
+    fn asker(&self) -> u8 {
+        if self.by_rule {
+            RULE
+        } else if self.asks & self.desire & 0b11 != 0 {
+            self.desire
+        } else {
+            self.desire << NAVIGATION
+        }
+    }
 }
 
 impl TurnMemory {
@@ -188,6 +211,12 @@ impl TurnMemory {
             ..Self::default()
         };
         change
+    }
+
+    /// The driver does not want the turn: nothing brings it back but a new request.
+    fn refuse(&mut self, f: &Frame) -> Change {
+        self.spent = f.asks;
+        self.cancel()
     }
 
     fn sign(&self) -> f64 {
@@ -235,6 +264,7 @@ impl TurnMemory {
         self.cancel();
         self.direction = f.desire;
         self.rule = f.by_rule;
+        self.lever = f.asker() == f.desire;
         self.last_time = Some(f.now);
         self.ticks = WINDOW - OLD_AT + usize::from(f.runs);
         self.entered = true;
@@ -242,15 +272,16 @@ impl TurnMemory {
     }
 
     fn turn(&mut self, f: &Frame) -> Change {
-        self.spent &= f.by_rule;
-        if f.edge && (f.by_rule || f.intent == Intent::Turn) {
+        self.spent &= f.asks;
+        let spent = self.spent & f.asker() != 0;
+        if f.edge && (f.by_rule || spent || f.intent == Intent::Turn) {
             // `desire` is the last frame's, the lever this one's: it may be
             // released by now.
-            if f.intent == Intent::Turn && !self.spent {
+            if f.intent == Intent::Turn && !spent {
                 return self.enter(f);
             }
             let cleanup = self.cancel();
-            if f.intent == Intent::Unknown && !self.spent {
+            if f.intent == Intent::Unknown && !spent {
                 self.waiting = true;
                 self.direction = f.desire;
                 self.rule = true;
@@ -261,6 +292,13 @@ impl TurnMemory {
                 Change::Release => Change::Replace,
                 _ => Change::Skip,
             };
+        }
+        // The lever is let go, and the navigation does not ask for it either. It stays
+        // latched where the driver has only taken the wheel: none of the nine right
+        // turns let go of in 100 h was made.
+        let same = self.direction | self.direction << NAVIGATION;
+        if self.lever && f.asks & same == 0 {
+            return self.cancel();
         }
         let asked = f.desire == self.direction && f.intent != Intent::Ended;
         let stays = !self.rule && self.ticks < LASTS && [0, self.direction].contains(&f.desire);
@@ -279,10 +317,10 @@ impl TurnMemory {
         } else {
             0
         };
-        let refused = self.against >= AGAINST_RUNS;
-        if refused && self.rule {
-            self.spent = true;
-            return self.cancel();
+        let pushed = self.against >= AGAINST_RUNS;
+        // With the wheel on the other side the driver swings out for a right turn.
+        if pushed && (self.rule || f.wheel > 0.) {
+            return self.refuse(f);
         }
         if !f.runs {
             return Change::Unchanged;
@@ -309,7 +347,9 @@ impl TurnMemory {
             return Change::Unchanged;
         }
         let max_m = if self.rule { MAX_RULE_M } else { MAX_HOLD_M };
-        self.spent |= self.rule && self.turned >= TURNED_DEG;
+        if self.rule && self.turned >= TURNED_DEG {
+            self.spent = RULE;
+        }
         if self.turned >= TURNED_DEG || self.held_m >= max_m || self.missed > MAX_MISSED {
             return self.cancel();
         }
@@ -318,7 +358,7 @@ impl TurnMemory {
             let begun = self.missed == 0
                 && self.begun >= START_RUNS
                 && (first || f.wheel >= BACK_WHEEL_DEG);
-            if refused || f.speed > MAX_SPEED || !(begun || self.holding && !first) {
+            if pushed || f.speed > MAX_SPEED || !(begun || self.holding && !first) {
                 return self.let_go();
             }
         }
@@ -435,11 +475,24 @@ pub(super) fn frame(
         && car.get_lat_enabled()
         && inputs.control.get_lat_active()
         && !car.get_trailer_connected();
+    let latched = if car.get_turn_signal_driver_valid() && car.get_blinker_lever() == 2 {
+        car.get_turn_signal_driver_direction() & 0b11
+    } else {
+        0
+    };
+    let announced = match helper.atc_type.as_str() {
+        "turn left" => 1 << NAVIGATION,
+        "turn right" => 2 << NAVIGATION,
+        _ => 0,
+    };
+    let rule = if helper.turn_by_rule { RULE } else { 0 };
+    let asks = if known { latched | announced } else { RULE - 1 } | rule;
     Frame {
         now,
         desire: side,
         edge,
         runs,
+        asks,
         intent: match (known, turn) {
             (false, _) => Intent::Unknown,
             (true, true) => Intent::Turn,
@@ -482,6 +535,7 @@ mod tests {
         runs: true,
         intent: Intent::Turn,
         by_rule: false,
+        asks: 0b10,
         refused: false,
         against: false,
         speed: 2.,
@@ -503,7 +557,8 @@ mod tests {
             for _ in 0..n {
                 self.now += 0.05;
                 let now = self.now;
-                change = self.m.before(&Frame { now, ..f });
+                let asks = f.asks | if f.by_rule { RULE } else { 0 };
+                change = self.m.before(&Frame { now, asks, ..f });
             }
             change
         }
@@ -869,7 +924,7 @@ mod tests {
             assert_eq!(m.run(248, straight), Change::Retain(side));
             assert!((0..3).any(|_| m.run(1, straight) == Change::Release));
             assert_eq!(m.run(100, wheel(60.)), Change::Unchanged, "once");
-            // Not on a swerve, a fast road or against the hand.
+            // Not on a swerve, a fast road or while the driver swings out.
             let mut m = waited(straight);
             m.run(20, straight);
             assert_eq!(m.run(4, wheel(60.)), Change::Unchanged);
@@ -878,34 +933,35 @@ mod tests {
                 speed: 7.,
                 ..wheel(60.)
             };
-            let against = Frame {
+            let swings = Frame {
                 against: true,
-                ..wheel(60.)
+                ..straight
             };
-            for (runs, f) in [(1, fast), (5, against)] {
+            for (runs, f) in [(1, fast), (5, swings)] {
                 let mut m = forgotten();
                 assert_eq!(m.run(10, wheel(60.)), Change::Retain(side));
                 assert_eq!(m.run(runs, f), Change::Release);
                 assert_eq!(m.run(10, f), Change::Unchanged);
-                assert_eq!(m.run(1, wheel(60.)), Change::Retain(side));
+                assert_eq!(m.run(5, wheel(60.)), Change::Retain(side));
             }
         }
     }
 
-    /// Like a new pulse it stays its 5 s after the lever is let go (27 of 114
-    /// turns in 100 h began only then) and after a push (16 of 23 still turned).
+    /// Like a new pulse it stays its 5 s when the car no longer asks, the lever still
+    /// latched (27 of 114 turns in 100 h began only then), and while the driver swings out.
     #[test]
-    fn a_request_stays_five_seconds_whatever_becomes_of_it() {
+    fn a_request_stays_five_seconds_unless_the_driver_refuses() {
         let ended = Frame {
             intent: Intent::Ended,
             ..RIGHT
         };
         let gone = Frame { desire: 0, ..ended };
-        let against = Frame {
+        let swings = Frame {
             against: true,
+            wheel: 0.,
             ..RIGHT
         };
-        for f in [gone, ended, against] {
+        for f in [gone, ended, swings] {
             let mut m = Drive::default();
             m.run(
                 1,
@@ -938,6 +994,172 @@ mod tests {
                 assert_eq!(m.run(before, RIGHT), held);
                 assert_eq!(m.run(runs, f), Change::Release);
                 assert_eq!(m.run(200, gone), Change::Unchanged);
+            }
+        }
+    }
+
+    /// 18 deg toward the turn at 4 m/s, as reviewed: the lever, the navigation and the
+    /// rule each ask, on either side.
+    #[test]
+    fn what_the_driver_refuses_stays_refused_until_it_is_asked_anew() {
+        for side in [1, 2] {
+            for asks in [side, side << NAVIGATION, side | RULE] {
+                let f = Frame {
+                    desire: side,
+                    by_rule: asks & RULE != 0,
+                    asks,
+                    speed: 4.,
+                    wheel: 18.,
+                    ..RIGHT
+                };
+                let edge = Frame { edge: true, ..f };
+                let against = Frame { against: true, ..f };
+                let asked = |runs| {
+                    let mut m = Drive::default();
+                    assert_eq!(m.run(1, edge), Change::Enter(side));
+                    m.run(runs, f);
+                    m
+                };
+                // 0.25 s, 2 s and, held on by the wheel, 5.15 s after the request.
+                for runs in [4, 40, 102] {
+                    let mut m = asked(runs);
+                    assert_eq!(
+                        m.run(
+                            4,
+                            Frame {
+                                runs: false,
+                                ..against
+                            }
+                        ),
+                        Change::Unchanged
+                    );
+                    assert_eq!(m.run(1, against), Change::Release, "{asks} {runs}");
+                    let mut turned = Frame { wheel: 65., ..f };
+                    assert_eq!(m.run(200, turned), Change::Unchanged);
+                    // Steering assist drops out and comes back, or the car is not known.
+                    let off = Frame {
+                        desire: 0,
+                        intent: Intent::Ended,
+                        ..f
+                    };
+                    let unknown = Frame {
+                        intent: Intent::Unknown,
+                        asks: 0b11111,
+                        ..off
+                    };
+                    m.run(20, off);
+                    m.run(3, unknown);
+                    for intent in [Intent::Turn, Intent::Unknown] {
+                        let again = m.run(1, Frame { intent, ..edge });
+                        assert_eq!(again, Change::Skip);
+                    }
+                    turned.intent = Intent::Turn;
+                    assert_eq!(m.run(150, turned), Change::Unchanged);
+                    // The lever is let go and latched again, or the next turn is announced.
+                    m.run(
+                        1,
+                        Frame {
+                            asks: 0,
+                            by_rule: false,
+                            ..off
+                        },
+                    );
+                    assert_eq!(m.run(1, edge), Change::Enter(side));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn to_let_the_lever_go_refuses_the_turn() {
+        for side in [1, 2] {
+            let lever = Frame {
+                desire: side,
+                asks: side,
+                ..RIGHT
+            };
+            let edge = Frame {
+                edge: true,
+                ..lever
+            };
+            let gone = Frame {
+                desire: 0,
+                intent: Intent::Ended,
+                asks: 0,
+                ..lever
+            };
+            // Held, or only just entered.
+            for runs in [4, 40] {
+                let mut m = Drive::default();
+                m.run(1, edge);
+                m.run(runs, lever);
+                assert_eq!(m.run(1, gone), Change::Release);
+                assert_eq!(m.run(150, gone), Change::Unchanged);
+                assert_eq!(m.run(1, edge), Change::Enter(side));
+            }
+            // Not the navigation's, which ends its announcement in the turn, and not on
+            // inputs that are not known.
+            let navigation = Frame {
+                asks: side << NAVIGATION,
+                ..edge
+            };
+            let unknown = Frame {
+                intent: Intent::Unknown,
+                asks: 0b1111,
+                ..gone
+            };
+            for (edge, f) in [(navigation, gone), (edge, unknown)] {
+                let mut m = Drive::default();
+                m.run(1, edge);
+                m.run(OLD_AT, lever);
+                assert_eq!(m.run(6, f), Change::Retain(side));
+            }
+            // The navigation's own request for the same turn stays.
+            let handed = Frame {
+                asks: side << NAVIGATION,
+                ..lever
+            };
+            let mut m = Drive::default();
+            m.run(
+                1,
+                Frame {
+                    asks: side | side << NAVIGATION,
+                    ..edge
+                },
+            );
+            assert_eq!(m.run(40, handed), Change::Retain(side));
+            assert_eq!(m.run(1, gone), Change::Release);
+            // A turn the navigation goes on announcing does not take over a refused lever's,
+            // but the lever does the navigation's.
+            let both = side | side << NAVIGATION;
+            let against = Frame {
+                against: true,
+                ..lever
+            };
+            for (first, then, change) in [
+                (both, side << NAVIGATION, Change::Skip),
+                (side << NAVIGATION, both, Change::Enter(side)),
+            ] {
+                let mut m = Drive::default();
+                m.run(
+                    1,
+                    Frame {
+                        asks: first,
+                        ..edge
+                    },
+                );
+                assert_eq!(
+                    m.run(
+                        5,
+                        Frame {
+                            asks: first,
+                            ..against
+                        }
+                    ),
+                    Change::Release
+                );
+                m.run(1, Frame { asks: then, ..gone });
+                assert_eq!(m.run(1, Frame { asks: then, ..edge }), change);
             }
         }
     }
@@ -1036,7 +1258,7 @@ mod tests {
             let (mut m, f) = moving();
             // Asked for by the same latch before the lane change.
             let f = Frame { by_rule: true, ..f };
-            m.m.spent = entered;
+            m.m.spent = if entered { RULE } else { 0 };
             while nearer(&mut m, f) == Change::Unchanged {}
             assert_eq!(m.run(1, hand), change);
             assert!(change.drops_pulse());
@@ -1116,6 +1338,14 @@ mod tests {
                 assert_eq!((f.intent, f.against, f.wheel), (Intent::Turn, against, 30.));
                 assert_eq!(f.yaw_rate, Some(if side == 2 { 0.25 } else { -0.25 }));
                 assert_eq!(at(&helper, 10.07).intent, Intent::Unknown);
+                // Every request that stands, or all of them where the car is not known.
+                assert_eq!((f.asks, at(&helper, 10.07).asks), (side, 0b1111));
+                helper.turn_by_rule = true;
+                for (cue, bit) in [("turn left", 4), ("turn right", 8), ("fork right", 0)] {
+                    helper.atc_type = cue.into();
+                    assert_eq!(at(&helper, 10.02).asks, side | bit | RULE);
+                }
+                helper.turn_by_rule = false;
                 assert!(!f.refused);
                 helper.lane_change_refused = true;
                 assert!(at(&helper, 10.02).refused);
