@@ -214,15 +214,15 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
     },
     async modes(name) {
       const wanted = {
-        normal: ({ width, height }) => Math.min(width, height * 2) * (height > width ? 0.985 : 1),
-        fit: ({ width, height }) => Math.min(width, height * 2) * 0.94,
+        normal: ({ width, height }) => Math.min(width, height * 2),
         crop: ({ width }) => width,
       };
       for (const [mode, width] of Object.entries(wanted)) {
         await page.locator('.drive-road__media[data-display=' + mode + ']').waitFor();
         await view.fresh();
         const box = await view.box();
-        assert.ok(Math.abs(box.width - width(box.pane)) < 2, mode + ': ' + JSON.stringify(box));
+        assert.ok(Math.abs(box.width - width(box.pane)) < 0.1, mode + ': ' + JSON.stringify(box));
+        assert.match(await page.locator('.drive-stage').evaluate(el => getComputedStyle(el).backgroundColor), /^lab\(0\./, 'black around the picture');
         assert.ok(Math.abs(box.height - (mode === 'crop' ? box.pane.height : box.width / 2)) < 2, mode + ': ' + JSON.stringify(box));
         assert.ok(box.ratio >= Math.min(scale, 2160 / Math.max(box.width, box.height)) - 0.02, 'blurred: ' + JSON.stringify(box));
         const buttons = await page.locator('.drive-road__controls').boundingBox();
@@ -242,7 +242,7 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
 }
 
 try {
-  const view = await open(390, 844);
+  const view = await open(390, 844, { theme: 'light' });
   const { page, camera, says, fresh, counts, paired } = view;
   await view.start();
   results.start = await fresh();

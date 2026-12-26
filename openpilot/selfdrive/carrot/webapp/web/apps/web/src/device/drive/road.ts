@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { createOnroadCanvas, type DisplayMode } from './screen';
+import type { DisplayMode } from './display';
+import { createOnroadCanvas } from './screen';
 import { createFeed, type FeedStatus } from './video';
 import { rate } from './video/scenes';
 

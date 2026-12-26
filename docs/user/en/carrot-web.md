@@ -45,7 +45,7 @@ With `CarrotVisionEnabled` on, the web shows the device's modern onroad screen o
 
 - Select `Start Vision` to connect and `Stop Vision` to disconnect. Once started, it reconnects by itself after an interruption.
 - The screen keeps the C3 layout and adapts to its size. Small screens get larger text. When there is no room, the graph, tire pressure, connection states, device status, compute badge, and clock are hidden. Speed, set speed, following gap, gear, speed limit, alerts, turn guidance, lead vehicle, blind spot, and traffic light always stay.
-- The `Display mode` button switches between `Default`, `Fit to screen`, and `Fill screen`. `Default` and the slightly smaller `Fit to screen` keep the 2:1 shape. `Fill screen` uses the whole area and lays the driving information out inside it, so none of it is cut off.
+- The `Display mode` button switches between `Default` and `Fill screen`. `Default` shows the 2:1 screen as large as it fits, without a margin. `Fill screen` uses the whole area and lays the driving information out inside it, so none of it is cut off.
 - Turn off `Show HUD` in `Layout` to see only the road video.
 - If there is no camera picture while driving, the driving information keeps moving on an empty background.
 - With the ignition off, the page says so and connects automatically once the ignition is on.
