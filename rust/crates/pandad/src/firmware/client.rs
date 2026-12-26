@@ -371,3 +371,158 @@ impl<E: Environment> Panda for Client<E> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The internal Panda as its bootstub and firmware answer the updater.
+    struct Chip {
+        hardware: u8,
+        bootstub: bool,
+        unlocked: bool,
+        flash: Vec<u8>,
+        erased: Vec<u16>,
+        flashed: usize,
+    }
+
+    #[derive(Clone)]
+    struct Fake(Rc<RefCell<Chip>>);
+
+    impl Transport for Fake {
+        type Error = Fault;
+        fn control_read(&mut self, request: Request, _: usize) -> Result<Vec<u8>, Fault> {
+            let chip = self.0.borrow();
+            // the first word is the length, the RSA signature follows the code
+            let length = u32::from_le_bytes(chip.flash[..4].try_into().unwrap()) as usize;
+            Ok(match request.request {
+                0xb0 if chip.bootstub => vec![0, 0, 0, 0, 0xde, 0xad, 0xd0, 0x0d, 0, 0, 0, 0],
+                0xc1 => vec![chip.hardware],
+                0xd3 => chip.flash[length..length + 64].to_vec(),
+                0xd4 => chip.flash[length + 64..length + 128].to_vec(),
+                _ => Vec::new(),
+            })
+        }
+        fn control_write(&mut self, request: Request, _: &[u8]) -> Result<(), Fault> {
+            let mut chip = self.0.borrow_mut();
+            match request.request {
+                0xb1 => chip.unlocked = chip.bootstub,
+                0xb2 => {
+                    assert!(chip.unlocked);
+                    chip.erased.push(request.value);
+                    chip.flash.clear();
+                }
+                0xd1 => chip.bootstub = true,
+                0xd8 => chip.bootstub = false,
+                _ => {}
+            }
+            Ok(())
+        }
+        fn bulk_write(&mut self, endpoint: u8, data: &[u8], _: u32) -> Result<(), Fault> {
+            let mut chip = self.0.borrow_mut();
+            assert!(chip.unlocked && endpoint == 2);
+            chip.flash.extend(data);
+            chip.flashed += data.len();
+            Ok(())
+        }
+    }
+
+    impl Handle for Fake {
+        fn close(&mut self) -> Result<(), Fault> {
+            Ok(())
+        }
+    }
+
+    struct Device {
+        chip: Fake,
+        firmware: PathBuf,
+    }
+
+    impl Environment for Device {
+        type Device = Fake;
+        fn usb_connect(
+            &mut self,
+            _: &str,
+            _: bool,
+            _: bool,
+        ) -> Result<Option<Connection<Fake>>, Fault> {
+            Ok(None)
+        }
+        fn spi_connect(&mut self, serial: &str) -> Result<Option<Connection<Fake>>, Fault> {
+            Ok(Some(Connection {
+                handle: self.chip.clone(),
+                serial: serial.into(),
+                bootstub: self.chip.0.borrow().bootstub,
+                bcd: None,
+                spi: true,
+            }))
+        }
+        fn firmware_dir(&self) -> &Path {
+            &self.firmware
+        }
+        fn file_exists(&mut self, path: &Path) -> Result<bool, Fault> {
+            Ok(path.is_file())
+        }
+        fn file_read(&mut self, path: &Path, tail: Option<usize>) -> Result<Vec<u8>, Fault> {
+            let bytes = std::fs::read(path).unwrap();
+            Ok(bytes[tail.map_or(0, |tail| bytes.len() - tail)..].to_vec())
+        }
+        fn log(&mut self, _: Level, _: String) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn sleep(&mut self, _: f64) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn monotonic(&mut self) -> Result<f64, Fault> {
+            Ok(0.0)
+        }
+        fn dfu_list(&mut self) -> Result<Vec<Option<String>>, Fault> {
+            Ok(Vec::new())
+        }
+        fn dfu_recover(&mut self, _: Option<&str>) -> Result<(), Fault> {
+            unreachable!("a working bootstub needs no DFU")
+        }
+    }
+
+    #[test]
+    fn a_panda_with_other_firmware_gets_the_shipped_image_once() {
+        let firmware = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../panda/board/obj");
+        for (hardware, name, wake) in [
+            (9, "panda_h7.bin.signed", false),
+            (10, "panda_h7.bin.signed", false),
+            (10, "panda_h7_tesla_wake.bin.signed", true),
+            (6, "panda.bin.signed", false),
+            (6, "panda_tesla_wake.bin.signed", true),
+        ] {
+            let image = std::fs::read(firmware.join(name)).unwrap();
+            // the same length and one signature byte off: an older build
+            let mut older = image.clone();
+            *older.last_mut().unwrap() ^= 1;
+            let chip = Fake(Rc::new(RefCell::new(Chip {
+                hardware,
+                bootstub: false,
+                unlocked: false,
+                flash: older,
+                erased: Vec::new(),
+                flashed: 0,
+            })));
+            let device = Device {
+                chip: chip.clone(),
+                firmware: firmware.clone(),
+            };
+            let mut panda = Client::open(device, "spi".into()).unwrap();
+            panda.select_tesla_wake(wake);
+            assert!(!panda.up_to_date(None).unwrap());
+            panda.flash().unwrap();
+            assert!(!panda.bootstub() && panda.connected());
+            assert!(panda.signature().unwrap() == panda.expected_signature().unwrap());
+            assert!(chip.0.borrow().flash == image);
+            // the next start finds it up to date and leaves the flash alone
+            panda.flash().unwrap();
+            assert_eq!(chip.0.borrow().flashed, image.len());
+            // never the bootstub's own sector 0
+            assert!(!chip.0.borrow().erased.contains(&0));
+        }
+    }
+}
