@@ -1,9 +1,5 @@
 use super::{CarrotPlanner, Input};
-use crate::{
-    lane_change_gap::{self, Plan, Reason},
-    number::timestamp_seconds,
-    Error,
-};
+use crate::{lane_change_gap::Leaving, number::timestamp_seconds, Error};
 use openpilot_cereal::log_capnp::{LaneChangeDirection, LaneChangeState};
 
 impl CarrotPlanner {
@@ -37,25 +33,18 @@ impl CarrotPlanner {
             && input.model_ns != 0
             && input.radar_ns != 0
             && input.model_ns.abs_diff(input.radar_ns) <= 200_000_000;
+        if !self.lane_change_active {
+            self.leaving = Leaving::default();
+        }
         if !self.lane_change_active || !valid || direction == 0 {
             self.desire_state = 0.;
             self.desire_state_count = 0;
-            self.lane_change_tracker.reset();
-            self.lane_change_gap = Plan {
-                active: self.lane_change_active,
-                reason: if self.lane_change_active {
-                    Reason::InvalidInput
-                } else {
-                    Reason::Inactive
-                },
-                ..Plan::default()
-            };
-            self.lane_change_model_ns = 0;
+            self.leaving.suspend();
             return Ok(());
         }
         if let Some(probability) = desire.filter(|_| starting) {
             self.desire_state = probability;
-            if direction != self.lane_change_tracker.direction() {
+            if direction != self.leaving.direction() {
                 self.desire_state_count = 0;
             }
             if self.model_updated {
@@ -65,34 +54,12 @@ impl CarrotPlanner {
             self.desire_state = 0.;
             self.desire_state_count = 0;
         }
-        let repeated = input.model_ns == self.lane_change_model_ns;
-        let pose_valid = input.pose_valid
-            && input.pose_ns != 0
-            && input.model_ns.abs_diff(input.pose_ns) <= 150_000_000;
-        let frame = lane_change_gap::Input {
-            now: timestamp_seconds(input.model_ns)?,
+        self.leaving.update(
+            timestamp_seconds(input.radar_ns)?,
             direction,
-            speed: car.v_ego,
-            yaw_rate: if pose_valid { input.yaw_rate } else { f64::NAN },
-            path_t: input.model.position.t.as_slice(),
-            path_x: input.model.position.x.as_slice(),
-            path_y: input.model.position.y.as_slice(),
-            primary: Some(input.radar.lead_one),
-            secondary: Some(input.radar.lead_two),
-            blindspot: if direction == -1 {
-                car.left_blindspot
-            } else {
-                car.right_blindspot
-            },
-            valid,
-            legacy_side_input: false,
-        };
-        self.lane_change_gap = self.lane_change_tracker.update_frame(
-            &frame,
-            std::mem::take(&mut self.lane_change_gap),
-            repeated,
-        )?;
-        self.lane_change_model_ns = input.model_ns;
+            car.v_ego,
+            &input.radar.lead_one,
+        );
         Ok(())
     }
 }

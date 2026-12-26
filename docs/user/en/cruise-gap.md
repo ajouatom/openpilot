@@ -249,20 +249,23 @@ The bar is hidden without a valid lead. With two leads, it shows the more restri
 
 ### `DynamicTFollowLC`
 
-This setting permits bounded relief of the old lead's following-distance requirement after predicted body clearance. It does not reduce the common TF or acceleration-change costs during a lane change. Range 20–100, step 5.
+This setting eases the braking for the lead that a lane change is leaving. It does not change the common TF or the gap to any other lead. Range 20–100, step 5.
 
-- `100`: no additional relief for the old lead.
-- Lower values: more relief after confirmed departure.
-- `80` and below: the same cap. Legacy values such as `50` or `20` no longer substantially shorten TF.
+- `100`: no relief. The car brakes as if it were to stay behind the lead.
+- Lower values: more relief.
+- `80` and below: the same, full relief.
 
-The catalog and initial Params default are both `100`. Invalid values, including `0`, disable additional relief. Establish baseline behavior at `100` and change one step at a time. Lower values do not mean faster acceleration in every lane change.
+The catalog and initial Params default are both `100`. `0` also turns the relief off.
 
-Relief requires measured lateral movement, continuous observations of the same lead, predicted body clearance, and sufficient selected leadTwo spacing. It starts only after predicted clearance plus 0.35 seconds. The cap is the smallest of 20% of base TF, 0.25 seconds, and 4 metres. Current leadOne/leadTwo retain normal TF.
+During the relief the car tries to hold the speed that the change began with. It never asks for more. All of these must hold:
 
-A blind-spot warning, cancellation, changed or missing tracks, missing pose data, or a missing normally selected second lead blocks additional relief. A lane that appears empty does not authorize earlier acceleration without sufficient observations. This setting does not replace lane-change permission checks or checking rear traffic.
+- The speed is 50 km/h or more.
+- It is the lead of the moment the change began. A new radar track number still counts as the same car while its place and speed go on.
+- That lead is not braking harder than 0.5 m/s².
+- There is room to give the change up: if that lead holds its speed, braking at 1 m/s² after half a second is enough to fall in behind it again. If it goes on slowing down gently, the car has to brake harder than that. Nearer than that room, the car brakes as usual.
+- The relief goes no farther than the car ahead in the target lane allows. That car only limits the relief and never becomes an additional braking obstacle.
 
-
-The normally selected leadOne/leadTwo at lane-change entry form the reference pair. If either selected lead changes or disappears, additional acceleration relief stops for the rest of that maneuver. Braking uses only the currently selected leads; side radar candidates and stored entry vehicles never become additional braking obstacles.
+The usual gap returns as soon as the change ends or is cancelled. Braking uses only the currently selected leads. This setting does not replace lane-change permission checks or checking rear traffic.
 
 ### `TFollowDecelBoost`
 

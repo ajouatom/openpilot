@@ -1,5 +1,56 @@
 # Lane-change following-distance control
 
+## 2026-12-26: what the Rust planner does
+
+The Rust planner (`rust/crates/plannerd/src/lane_change_gap.rs`) no longer uses
+the departure credit that the rest of this file describes. The Python planner
+still does. The credit needed a selected leadTwo and two selected leads that
+never changed. In 46.9 hours of cruise on an IONIQ 5 (August to December 2026)
+it opened in none of 469 changes that began behind a lead.
+
+`Leaving` keeps the goals of that design with other means:
+
+- Common TF, jerk and acceleration costs are not touched, so nothing can
+  compound from cycle to cycle.
+- Only the lead of the moment the change began is eased. It is followed by
+  place and speed, because its track number often changes.
+- Side cars still never become braking obstacles. `leadLeft` or `leadRight`,
+  the car ahead in the target lane, can only take relief away.
+- Relief needs no proof of departure. It keeps the room that giving the change
+  up needs: stop distance, 0.25 s, half a second of closing speed and the
+  distance to lose that closing speed at 1 m/s². Nearer than that, the lead
+  brakes the car as always. The planner expects the braking of a lead to fade,
+  so this room is too short behind a lead that goes on braking gently.
+- Relief holds the speed the change began with. It never asks for more.
+- It is off below 50 km/h, for a lead that brakes harder than 0.5 m/s², and for
+  `DynamicTFollowLC` 100 and 0. With those settings every value of the replay
+  is the same as before, to the last bit (359,139 planner steps).
+
+Closed loop: this planner and controlsd with recorded leads and a small car
+model. Today's code in it repeats the recorded command within 0.006 m/s² for
+drives since December and 0.021 for older ones (median). Of 383 changes behind a
+lead at 50 km/h or more, 108 lost more than 2 km/h before the car was clear of
+it, now 75. In 6 of all 547 changes behind a lead the car later brakes more than
+0.2 m/s² harder, or comes nearer than 6 s to a collision and 0.5 s nearer than
+before (worst: 0.35 m/s² harder, 4.2 s to the lead that the planner sees).
+
+Endings made up on the recorded changes:
+
+- Called off after 0.5 to 3 s: 2 of 2,533 brake harder or come nearer to a
+  collision (by 0.29 m/s² at most), and 38 more end over 1 m and 10 % nearer to
+  the old lead (8.2 m at most).
+- The lead brakes gently from the start of the change to the end, and the change
+  is given up after 3 s. At 0.6 m/s² and more none of 383 changes brakes harder
+  or comes nearer to a collision. At 0.5 m/s² 101 do, by 0.72 m/s² at most, and
+  none touches the lead. With a limit of 1 m/s² instead of 0.5, 300 did at
+  0.9 m/s², by up to 0.96.
+- Called off, and the lead stops at 3 or 6 m/s² at that very moment: 508 instead
+  of 494 of 1,788 touch it.
+
+No road test yet.
+
+## The Python departure credit
+
 The lane-change percentage no longer multiplies common TF or jerk cost.
 Baseline TF and dynamic TF have separate ramp histories, preventing repeated
 reduction in consecutive planner cycles. Lane-change starting/finishing also

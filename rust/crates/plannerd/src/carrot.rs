@@ -2,7 +2,7 @@ use crate::{
     car_state::CarState,
     driving_mode::{DrivingMode, DrivingModeDetector},
     following::{FollowingTime, GapParameters},
-    lane_change_gap::{Plan, Tracker},
+    lane_change_gap::Leaving,
     model::Model,
     parameters::Parameters,
     radar::Radar,
@@ -113,9 +113,7 @@ pub struct CarrotPlanner {
     pub comfort_brake: f64,
     pub soft_hold_active: i32,
     pub lane_change_active: bool,
-    pub lane_change_gap: Plan,
-    lane_change_tracker: Tracker,
-    lane_change_model_ns: u64,
+    pub(crate) leaving: Leaving,
     pub desire_state: f64,
     pub desire_state_count: u64,
     traffic_state_carrot: i32,
@@ -194,9 +192,7 @@ impl CarrotPlanner {
             comfort_brake: 2.4,
             soft_hold_active: 0,
             lane_change_active: false,
-            lane_change_gap: Plan::default(),
-            lane_change_tracker: Tracker::default(),
-            lane_change_model_ns: 0,
+            leaving: Leaving::default(),
             desire_state: 0.,
             desire_state_count: 0,
             traffic_state_carrot: 0,
@@ -247,8 +243,6 @@ impl CarrotPlanner {
         self.matcher.clear_pending();
         self.detector.reset_evidence();
         self.desire_state_count = 0;
-        self.lane_change_tracker.reset();
-        self.lane_change_model_ns = 0;
     }
 
     // Several liveTracks ticks may use the same camera result. Only a newer
@@ -496,6 +490,17 @@ mod stop_release_tests {
             pose_ns: 0,
             pose_valid: false,
             yaw_rate: 0.,
+        }
+    }
+
+    fn slower_lead(d_rel: f64) -> crate::lead::Lead {
+        crate::lead::Lead {
+            status: true,
+            radar: true,
+            d_rel,
+            v_lead: 18.,
+            v_rel: -2.,
+            ..Default::default()
         }
     }
 
@@ -975,13 +980,15 @@ mod stop_release_tests {
 
     #[test]
     fn gap_relief_needs_matching_model_and_lamp_directions() -> Result<(), Error> {
-        use crate::lane_change_gap::Reason;
         use openpilot_cereal::log_capnp::{LaneChangeDirection as D, LaneChangeState};
         let mut planner = CarrotPlanner::new(&mut Settings)?;
         let mut model = Model::default();
         model.meta.lane_change_state = LaneChangeState::LaneChangeStarting;
         model.meta.desire_state = vec![0., 0., 0., 0.7, 0.3];
-        let radar = Radar::default();
+        let radar = Radar {
+            lead_one: slower_lead(60.),
+            ..Radar::default()
+        };
         let mut stamp = 0;
         for (direction, left, right, expected) in [
             (D::Left, true, false, 0.7),
@@ -995,7 +1002,7 @@ mod stop_release_tests {
             let car = CarState {
                 left_blinker: left,
                 right_blinker: right,
-                v_ego: 11.,
+                v_ego: 20.,
                 ..CarState::default()
             };
             model.meta.lane_change_direction = direction;
@@ -1009,50 +1016,61 @@ mod stop_release_tests {
             assert!(planner.lane_change_active);
             assert_eq!(planner.desire_state, expected);
             assert_eq!(planner.desire_state_count, u64::from(expected > 0.));
-            if expected == 0. {
-                assert_eq!(planner.lane_change_tracker.direction(), 0);
-                assert_eq!(planner.lane_change_gap.reason, Reason::InvalidInput);
-                assert_eq!(planner.lane_change_gap.confidence, 0.);
-            }
+            assert_eq!(planner.leaving.active, expected > 0.);
         }
         Ok(())
     }
 
     #[test]
-    fn invalid_change_desire_drops_gap_credit_and_restarts_counting() -> Result<(), Error> {
-        use crate::lane_change_gap::Reason;
+    fn a_broken_frame_stops_the_relief_and_keeps_the_lead_of_the_start() -> Result<(), Error> {
         use openpilot_cereal::log_capnp::LaneChangeState;
         let mut planner = CarrotPlanner::new(&mut Settings)?;
         let car = CarState {
             left_blinker: true,
-            v_ego: 11.,
+            v_ego: 20.,
             ..CarState::default()
         };
-        let radar = Radar::default();
         let mut model = Model::default();
-        model.meta.lane_change_state = LaneChangeState::LaneChangeStarting;
         model.meta.lane_change_direction = openpilot_cereal::log_capnp::LaneChangeDirection::Left;
-        let desires = [Some(0.7), None, Some(f64::NAN), Some(1.1), Some(0.6)];
-        for (index, value) in desires.into_iter().enumerate() {
-            model.meta.desire_state = vec![0.; 3];
-            model.meta.desire_state.extend(value);
-            let mut input = observation(&car, &model, &radar);
-            input.model_ns = (index as u64 + 1) * 50_000_000;
-            input.radar_ns = input.model_ns;
-            input.lane_valid = true;
-            planner.observe_model(input.model_ns);
-            planner.update_desire(&input)?;
-            assert!(planner.lane_change_active);
-            if index == 0 || index == 4 {
-                assert_eq!(planner.desire_state_count, 1);
-                assert_eq!(planner.desire_state, value.unwrap());
+        let mut stamp = 0;
+        for (desire, distance, count, active) in [
+            (Some(0.7), 60., 1, true),
+            (None, 60., 0, false),
+            (Some(f64::NAN), 60., 0, false),
+            (Some(1.1), 60., 0, false),
+            // Back, but behind the car ahead in the other lane.
+            (Some(0.6), 90., 1, false),
+            (Some(0.6), 60., 2, true),
+            // Between two changes: the next one has its own lead.
+            (None, 60., 0, false),
+            (Some(0.6), 90., 1, true),
+        ] {
+            let between = stamp == 6 * 50_000_000;
+            model.meta.lane_change_state = if between {
+                LaneChangeState::PreLaneChange
             } else {
-                assert_eq!(planner.desire_state_count, 0);
-                assert_eq!(planner.desire_state, 0.);
-                assert_eq!(planner.lane_change_gap.reason, Reason::InvalidInput);
-                assert_eq!(planner.lane_change_gap.confidence, 0.);
-                assert!(planner.lane_change_gap.targets.is_empty());
-            }
+                LaneChangeState::LaneChangeStarting
+            };
+            model.meta.desire_state = vec![0.; 3];
+            model.meta.desire_state.extend(desire);
+            let radar = Radar {
+                lead_one: slower_lead(distance),
+                ..Radar::default()
+            };
+            let mut input = observation(&car, &model, &radar);
+            stamp += 50_000_000;
+            input.model_ns = stamp;
+            input.radar_ns = stamp;
+            input.lane_valid = true;
+            planner.observe_model(stamp);
+            planner.update_desire(&input)?;
+            assert_eq!(planner.lane_change_active, !between);
+            assert_eq!(planner.desire_state_count, count);
+            assert_eq!(
+                planner.desire_state,
+                desire.filter(|_| count > 0).unwrap_or(0.)
+            );
+            assert_eq!(planner.leaving.active, active, "{stamp}");
         }
         Ok(())
     }

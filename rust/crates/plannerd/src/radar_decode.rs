@@ -35,6 +35,8 @@ pub fn radar(value: radar_state::Reader<'_>) -> Result<Radar, Error> {
         lead_one: lead(value.get_lead_one()?),
         lead_two: lead(value.get_lead_two()?),
         lead_cut_in_risk: lead(value.get_lead_cut_in_risk()?),
+        lead_left: lead(value.get_lead_left()?),
+        lead_right: lead(value.get_lead_right()?),
     })
 }
 
@@ -77,6 +79,17 @@ pub(crate) fn healthy(errors: radar_data::error::Reader<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cars_ahead_beside_us_keep_their_sides() -> Result<(), Error> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut state = message.init_root::<radar_state::Builder>();
+        state.reborrow().init_lead_left().set_d_rel(30.);
+        state.reborrow().init_lead_right().set_d_rel(40.);
+        let radar = radar(state.into_reader())?;
+        assert_eq!((radar.lead_left.d_rel, radar.lead_right.d_rel), (30., 40.));
+        Ok(())
+    }
 
     #[test]
     fn decoding_only_selected_tracks_still_rejects_duplicate_ids() {

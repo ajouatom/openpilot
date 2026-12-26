@@ -7,6 +7,8 @@ pub struct Radar {
     pub lead_one: Lead,
     pub lead_two: Lead,
     pub lead_cut_in_risk: Lead,
+    pub lead_left: Lead,
+    pub lead_right: Lead,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
