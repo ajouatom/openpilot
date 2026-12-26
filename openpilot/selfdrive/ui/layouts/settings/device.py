@@ -3,6 +3,7 @@ import math
 
 from openpilot.cereal import messaging, log
 from openpilot.common.basedir import BASEDIR
+from openpilot.selfdrive.ui.discord_pairing import DiscordPairing
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.onroad.driver_camera_dialog import DriverCameraDialog
@@ -36,6 +37,7 @@ class DeviceLayout(Widget):
     self._fcc_dialog: HtmlModal | None = None
     self._training_guide: TrainingGuide | None = None
 
+    self._discord = DiscordPairing(self._params, ui_state.is_offroad)
     items = self._initialize_items()
     self._scroller = Scroller(items, line_separator=True, spacing=0)
 
@@ -56,6 +58,7 @@ class DeviceLayout(Widget):
     items = [
       text_item(lambda: tr("Dongle ID"), self._params.get("DongleId") or (lambda: tr("N/A"))),
       text_item(lambda: tr("Serial"), self._params.get("HardwareSerial") or (lambda: tr("N/A"))),
+      button_item("Discord 인증", lambda: self._discord.status or "코드 입력", callback=self._open_discord, enabled=self._discord.enabled),
       self._pair_device_btn,
       button_item(lambda: tr("Driver Camera"), lambda: tr("PREVIEW"), lambda: tr(DESCRIPTIONS['driver_camera']),
                   callback=lambda: gui_app.push_widget(DriverCameraDialog()), enabled=ui_state.is_offroad),
@@ -67,6 +70,15 @@ class DeviceLayout(Widget):
       self._power_off_btn,
     ]
     return items
+
+  def _open_discord(self):
+    from openpilot.system.ui.widgets.keyboard import Keyboard, NUMERIC_KEY
+
+    keyboard = Keyboard(max_text_size=6, min_text_size=6)
+    keyboard.set_title("Discord 인증", "g4nas.my로 6자리 코드와 장비 ID 전송")
+    keyboard.handle_key_press(NUMERIC_KEY)
+    keyboard.set_callback(lambda result: self._discord.submit(keyboard.text) if result == DialogResult.CONFIRM else None)
+    gui_app.push_widget(keyboard)
 
   def _offroad_transition(self):
     self._power_off_btn.action_item.right_button.set_visible(ui_state.is_offroad())

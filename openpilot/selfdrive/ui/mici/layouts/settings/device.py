@@ -5,11 +5,12 @@ from enum import IntEnum
 from collections.abc import Callable
 
 from openpilot.common.basedir import BASEDIR
+from openpilot.selfdrive.ui.discord_pairing import DiscordPairing
 from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
 from openpilot.selfdrive.ui.mici.widgets.pairing_dialog import PairingDialog
 from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
@@ -285,6 +286,24 @@ class UpdateOpenpilotBigButton(BigButton):
       self._waiting_for_updater_t = None
 
 
+class DiscordButton(BigButton):
+  def __init__(self):
+    super().__init__("Discord 인증", "코드 입력")
+    self._pairing = DiscordPairing(ui_state.params, ui_state.is_offroad)
+    self.set_enabled(self._pairing.enabled)
+    self.set_click_callback(self._open_discord)
+
+  def _open_discord(self):
+    dialog = BigInputDialog("g4nas.my에 코드 6자리·ID 전송", minimum_length=6, confirm_callback=self._pairing.submit, start_numbers=True)
+    gui_app.push_widget(dialog)
+
+  def _update_state(self):
+    super()._update_state()
+    value = self._pairing.status or "코드 입력"
+    if value != self.get_value():
+      self.set_value(value)
+
+
 class DeviceLayoutMici(NavScroller):
   def __init__(self):
     super().__init__()
@@ -339,6 +358,7 @@ class DeviceLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       DeviceInfoLayoutMici(),
+      DiscordButton(),
       UpdateOpenpilotBigButton(),
       PairBigButton(),
       review_training_guide_btn,
