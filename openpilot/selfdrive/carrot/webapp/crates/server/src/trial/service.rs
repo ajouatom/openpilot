@@ -11,7 +11,6 @@ use std::{
     env, fs, io,
     net::SocketAddr,
     os::unix::fs::FileTypeExt,
-    path::Path,
     process::{self, Stdio},
     time::{Duration, Instant},
 };
@@ -53,10 +52,11 @@ struct Background {
 }
 
 impl Background {
-    fn start(lock: &Path, maintenance: Maintenance, live: Option<live::Live>) -> Self {
+    fn start(store: &Store, maintenance: Maintenance, live: Option<live::Live>) -> Self {
         // A stuck previous owner costs the schedule, never the web itself.
+        let lock = store.watch.with_file_name("carrot_web_maintenance.lock");
         let maintenance = maintenance
-            .start(lock)
+            .start(&lock)
             .inspect_err(|error| eprintln!("background work is off: {error}"))
             .ok();
         Self {
@@ -82,7 +82,7 @@ impl Background {
 /// Stop accepting, let requests and jobs finish, stop the collectors, then exit
 /// and release the locks.
 async fn serve_preview(
-    lock: &Path,
+    store: &Store,
     listener: TcpListener,
     host: preview::Host,
     accepted: oneshot::Receiver<()>,
@@ -109,7 +109,7 @@ async fn serve_preview(
         // An open download or camera view must not hold the web past its deadline.
         () = async {
             if accepted.await.is_ok() {
-                background = Some(Background::start(lock, maintenance, live));
+                background = Some(Background::start(store, maintenance, live));
             }
             let _ = closed.changed().await;
             sleep(DRAIN).await;
@@ -119,18 +119,6 @@ async fn serve_preview(
         background.shutdown().await;
     }
     result
-}
-
-/// For a page that nobody has to accept first.
-pub(super) async fn serve_ready(
-    lock: &Path,
-    listener: TcpListener,
-    host: preview::Host,
-    stop: impl Future<Output = ()> + Send + 'static,
-) -> io::Result<()> {
-    let (accept, accepted) = oneshot::channel();
-    let _ = accept.send(());
-    serve_preview(lock, listener, host, accepted, stop).await
 }
 
 async fn listen(
@@ -155,8 +143,7 @@ async fn listen(
         let addr = listener.local_addr()?;
         let live = live.then(|| store.watch.with_file_name("carrot_web_live"));
         let host = preview::host(&store.root, addr, live)?;
-        let lock = store.watch.with_file_name("carrot_web_maintenance.lock");
-        return serve_preview(&lock, listener, host, accepted, stop).await;
+        return serve_preview(store, listener, host, accepted, stop).await;
     }
 
     // The ordinary device trial and recovery stay read-only.
@@ -187,7 +174,7 @@ async fn listen(
     }
 }
 
-pub(super) fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
+fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = TcpSocket::new_v4()?;
     socket.set_reuseaddr(true)?;
     // A phone that leaves the network closes nothing. Accepted connections

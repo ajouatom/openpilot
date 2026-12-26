@@ -35,7 +35,7 @@ export function treeDigest(repo, revision = 'HEAD') {
 }
 
 const required = [
-  ...programs, 'tokens.css', 'tokens.manifest.json', 'handoff.html', 'static/index.html', 'static/intro.html', 'static/recovery.html',
+  ...programs, 'tokens.css', 'tokens.manifest.json', 'handoff.html', 'static/index.html', 'static/intro.html',
   'static/licenses/Pretendard-OFL.txt', 'static/licenses/backup.txt', 'static/licenses/replay.txt', 'static/licenses/terminal.txt',
 ];
 const folders = ['.', './static', './static/assets', './static/licenses', './static/support', './static/support/assets'];

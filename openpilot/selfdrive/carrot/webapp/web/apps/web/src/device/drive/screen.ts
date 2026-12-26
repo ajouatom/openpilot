@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
 import { onroadSize, openOnroad, type OnroadScreen } from '../onroad';
-import type { WebPreferences } from '@carrot/protocol';
+import type { DisplayMode } from './display';
 import './screen.css';
 
 // The first attempts are quick: a phone returning from the background, or a busy network.
@@ -8,13 +8,11 @@ const retryMs = [0, 1000, 3000, 10_000];
 const steadyMs = 10_000;
 const sharpest = 3;
 
-export type DisplayMode = WebPreferences['vision_display_mode'];
-
-/** The size of the drive screen in its place, as large as its shape allows. "fit" is a little smaller, as in the old web. */
+/** The size of the drive screen in its place. Without a mode it is as large as its shape allows. */
 export function fit(width: number, height: number, mode?: DisplayMode) {
   if (mode === 'crop') return { width, height };
   const shape = onroadSize.width / onroadSize.height;
-  const wide = Math.min(width, height * shape) * (mode === 'fit' ? 0.94 : 1);
+  const wide = Math.min(width, height * shape);
   return { width: wide, height: wide / shape };
 }
 

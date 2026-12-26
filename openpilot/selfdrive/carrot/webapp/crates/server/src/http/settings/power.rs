@@ -25,9 +25,6 @@ impl SettingsSource {
         &self,
         action: PowerAction,
     ) -> Result<PowerPreview, ErrorCode> {
-        if let Some(recovery) = &self.recovery {
-            return recovery.preview(action);
-        }
         self.power_service(action)?
             .preview(action, &self.params()?, self.models.as_deref())
     }
@@ -36,9 +33,6 @@ impl SettingsSource {
         &self,
         input: PowerConfirmation,
     ) -> Result<PowerReceipt, ErrorCode> {
-        if let Some(recovery) = &self.recovery {
-            return recovery.apply(&input);
-        }
         self.power_service(input.action)?.apply(
             input,
             &self.params()?,

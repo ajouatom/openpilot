@@ -10,9 +10,6 @@ use tokio::{
 
 type Stop = watch::Receiver<bool>;
 const REFRESH: Duration = Duration::from_secs(30);
-/// About two minutes for the network, the names and the clock to come up.
-const PUSH_TRIES: u32 = 20;
-const PUSH_PAUSE: Duration = Duration::from_secs(5);
 
 pub struct Maintenance {
     pub(super) source: SettingsSource,
@@ -118,22 +115,6 @@ impl Maintenance {
                     .await
                     .expect("heartbeat worker");
                     false
-                }
-            }));
-        }
-        if let Some(recovery) = source.recovery.clone() {
-            let source = source.clone();
-            let mut left = PUSH_TRIES;
-            tasks.spawn(periodic(stop.clone(), PUSH_PAUSE, move || {
-                left -= 1;
-                let (source, recovery) = (source.clone(), recovery.clone());
-                async move {
-                    task::spawn_blocking(move || {
-                        source.params().is_ok_and(|p| recovery.push.started(&p))
-                    })
-                    .await
-                    .expect("recovery notice worker")
-                        || left == 0
                 }
             }));
         }

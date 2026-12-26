@@ -1,6 +1,6 @@
 # Carrot Web
 
-기기 웹은 포트 7000에서 실행한다. 포트 6999의 복구 화면은 같은 프로그램을 `scripts/carrot_recovery.sh`가 부팅 초기에 따로 실행한다.
+기기 웹은 포트 7000에서 실행한다. 기존 6999 복구 서버는 사용하지 않는다.
 
 - 서버와 기기 화면은 [webapp](webapp/)에서 관리한다.
 - [Actions](../../../.github/workflows/carrot-web.yaml)가 두 아키텍처에서 빌드한다. 기기에는 서명된 ARM64 패키지를 Git으로 전달한다.

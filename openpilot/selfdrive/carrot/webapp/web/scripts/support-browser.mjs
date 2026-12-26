@@ -93,77 +93,42 @@ try {
   await field.fill(pin);
   await join.click();
   await guest.locator('#guest-mode[data-mode=approve_each]').waitFor();
-  await guest.locator('#guest-mode[data-control=true]').waitFor();
+  await guest.locator('#guest-control[data-control=true]').waitFor({ state: 'attached' });
   await guest.locator('#guest-time').waitFor();
 
-  // The guest sees the owner's terminal and writes there, but every line is asked for.
-  const keyboard = guest.locator('.xterm-helper-textarea');
-  const write = async line => {
-    await keyboard.focus();
-    await guest.keyboard.type(line);
-    await lines(guest).filter({ hasText: line }).waitFor();
-  };
-  const ask = async line => {
-    await write(line);
-    await guest.keyboard.press('Enter');
-    await lines(guest).filter({ hasNotText: line }).waitFor();
-  };
-  const lines = page => page.locator('.terminal-screen .xterm-rows');
-  await lines(guest).filter({ hasText: /\S/ }).waitFor();
-  const guestState = state => guest.locator('.guest-state[data-state=' + state + ']').waitFor();
   const pending = dialog.locator('.support-pending [data-request-id]');
-  for (const [line, decision, outcome] of [
-    ['echo refused-$((40 + 2))', 'reject', 'rejected'], ['echo approved-$((40 + 2))', 'approve', 'approved'],
-  ]) {
-    await ask(line);
-    await guestState('pending');
+  for (const [action, decision, outcome] of [['status', 'reject', 'rejected'], ['size', 'approve', 'approved']]) {
+    await guest.locator('.guest-' + action).click();
+    await guest.locator('#guest-pending[data-action=' + action + ']').waitFor();
     await pending.waitFor();
-    assert.equal(await pending.locator('.support-command').innerText(), line);
     assert.equal(await owner.locator('.support-open .support-status__count').textContent(), '1');
     const positions = await pending.locator('button').evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().top));
     assert.equal(positions[0], positions[1], 'approval buttons should be side by side');
+    assert.ok(await pending.getAttribute('data-request-id'));
     assert.ok((await code.inputValue()) === pin, 'PIN changed on owner update');
-    if (decision === 'reject') await Promise.all([inspect(owner, 'pending'), inspect(guest, 'request')]);
+    if (action === 'status') await Promise.all([inspect(owner, 'pending'), inspect(guest, 'request')]);
     await pending.locator('.support-' + decision).click();
-    await guestState(outcome);
+    const result = guest.locator('#guest-result[data-action=' + action + '][data-outcome=' + outcome + ']');
+    await result.waitFor();
     await pending.waitFor({ state: 'hidden' });
+    if (action === 'status') {
+      assert.equal(await result.getAttribute('data-alive'), null);
+      assert.equal(await result.getAttribute('data-clients'), null);
+    } else {
+      const response = await owner.request.get(base + '/api/v1/terminal/status', {
+        headers: { Origin: base }, maxRedirects: 0,
+      });
+      assert.equal(response.status(), 200);
+      const { cols, rows } = await response.json();
+      assert.equal(await result.getAttribute('data-cols'), String(cols));
+      assert.equal(await result.getAttribute('data-rows'), String(rows), 'Approval must not resize the PTY');
+      assert.ok((await result.innerText()).includes(cols + ' × ' + rows), 'Missing terminal dimensions');
+      await inspect(guest, 'approved');
+    }
   }
-  for (const page of [owner, guest]) {
-    await lines(page).filter({ hasText: 'approved-42' }).waitFor();
-    assert.ok(!(await lines(page).innerText()).includes('refused-'), 'a rejected command ran');
-  }
-  await inspect(guest, 'approved');
 
   await dialog.locator('.cw-dialog__head button').click();
   await dialog.waitFor({ state: 'hidden' });
-  // The terminal itself shows what a guest writes and asks for.
-  const row = owner.locator('.support-guest__request');
-  await write('echo jnXine');
-  await owner.locator('.support-typing').filter({ hasText: 'echo jnXine' }).waitFor();
-  assert.ok(!(await lines(owner).innerText()).includes('jnXine'), 'an unsent line reached the terminal');
-  // The usual editing keys correct it.
-  for (const key of ['Home', ...Array(5).fill('ArrowRight'), 'Delete']) await guest.keyboard.press(key);
-  await guest.keyboard.type('i');
-  await guest.keyboard.press('End');
-  for (const _ of 'Xine') await guest.keyboard.press('Backspace');
-  await write('line-$((40 + 2))');
-  // Output of the owner moves the unsent line along instead of breaking it.
-  await owner.locator('.xterm-helper-textarea').focus();
-  await owner.keyboard.type('echo owner-$((40 + 2))');
-  await owner.keyboard.press('Enter');
-  await lines(guest).filter({ hasText: 'owner-42' }).filter({ hasText: 'echo inline-$((40 + 2))' }).waitFor();
-  await inspect(guest, 'writing');
-  await keyboard.focus();
-  await guest.keyboard.press('Enter');
-  await row.waitFor();
-  await inspect(owner, 'request-row');
-  await row.locator('button').first().click();
-  await guestState('approved');
-  await lines(guest).filter({ hasText: 'inline-42' }).waitFor();
-  await guest.locator('[data-terminal-key=ctrl_c]').click();
-  await row.filter({ hasText: 'Ctrl+C' }).locator('button').first().click();
-  await guestState('approved');
-
   const status = owner.locator('.app-topbar .support-status');
   const badge = status.locator('.support-status__count[data-visible=true]');
   assert.equal(await status.count(), 0);
@@ -177,17 +142,14 @@ try {
     const stored = JSON.stringify([localStorage, sessionStorage, location.href, history.state]);
     return ![secret, url, path.split('/').at(-1)].some(value => stored.includes(value));
   }, [pin, guestURL, pathname]), 'Sensitive data must not persist in navigation or storage');
-  // Several lines may wait at once.
-  await ask('uptime');
-  await badge.filter({ hasText: '1' }).waitFor();
-  await ask('true');
-  await badge.filter({ hasText: '2' }).waitFor();
+  await guest.locator('.guest-status').click();
+  await badge.waitFor();
+  assert.equal(await badge.textContent(), '1');
   await inspect(owner, 'indicator');
   await status.press('Enter');
-  await pending.nth(1).waitFor();
-  await pending.first().filter({ hasText: 'uptime' }).locator('.support-approve').click();
-  await pending.filter({ hasText: 'uptime' }).waitFor({ state: 'hidden' });
-  assert.ok(await code.inputValue() === pin && await link.inputValue() === guestURL, 'Unexpected session after navigation');
+  await pending.waitFor();
+  assert.equal(await code.count(), 0);
+  assert.ok(await link.inputValue() === guestURL, 'Unexpected session after navigation');
   await owner.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.ok(await status.evaluate(button => document.activeElement === button));
@@ -207,22 +169,16 @@ try {
     assert.equal(await dialog.count(), 0, 'Reload must not open a dialog');
     await status.click();
     await pending.waitFor();
-    assert.ok(await code.inputValue() === pin && await link.inputValue() === guestURL, 'Unexpected session on reconnect');
+    assert.equal(await code.count(), 0);
+    assert.ok(await link.inputValue() === guestURL, 'Unexpected session on reconnect');
     await inspect(owner, 'reconnected-' + locale);
     if (locale === 'en') await dialog.locator('.cw-dialog__head button').click();
   }
   assert.equal(owners.length, 3);
   assert.equal(terminals.length, 1, 'Checking support must not attach a terminal');
   await pending.locator('.support-reject').click();
-  await guestState('rejected');
+  await guest.locator('#guest-result[data-action=status][data-outcome=rejected]').waitFor();
   await badge.waitFor({ state: 'hidden' });
-  // Nobody is there to approve while every page of the owner is closed.
-  await owner.goto('about:blank');
-  await guestState('away');
-  await owner.goto(base + '/system');
-  await status.waitFor();
-  await guest.locator('.guest-state[data-state=away]').waitFor({ state: 'hidden' });
-  await status.click();
   const last = owners.at(-1);
   const closed = last.waitForEvent('close', { timeout: 6000 });
   await dialog.locator('.support-stop').click();
@@ -233,49 +189,7 @@ try {
   await owner.reload();
   await owner.locator('a[aria-current=page][href="/system"]:visible').first().waitFor();
   assert.equal(await status.count(), 0);
-  assert.equal(owners.length, 4, 'No owner connection on ordinary pages after stop');
-
-  // A guest who may do everything types in the terminal itself, with its keys.
-  await owner.goto(base + '/terminal');
-  await owner.locator('[data-terminal=connected]').waitFor();
-  await owner.locator('.support-open button').click();
-  await dialog.locator('.support-mode').click();
-  await owner.getByRole('option').nth(1).click();
-  await inspect(owner, 'allow-all');
-  await start.click();
-  pin = await code.inputValue();
-  const trusted = await openPage(new URL(await link.inputValue()).origin, '/', 'ko-KR');
-  await trusted.locator('#guest-pin').fill(pin);
-  await trusted.locator('.guest-join').click();
-  await trusted.locator('#guest-mode[data-mode=allow_all][data-control=true]').waitFor();
-  await dialog.locator('.cw-dialog__head button').click();
-  await dialog.waitFor({ state: 'hidden' });
-  // Both sides see what the other one writes.
-  await owner.locator('.xterm-helper-textarea').focus();
-  await owner.keyboard.type(': own');
-  await trusted.locator('.support-typing').filter({ hasText: ': own' }).waitFor();
-  await inspect(trusted, 'host-writes');
-  await owner.keyboard.press('Enter');
-  await trusted.locator('.xterm-helper-textarea').focus();
-  await trusted.keyboard.type('printf "\\033[c\\033[6n"; echo typed-$((40 + 2))한글');
-  await trusted.locator('[data-terminal-key=enter]').click();
-  await lines(trusted).filter({ hasText: 'typed-42한글' }).waitFor();
-  await trusted.keyboard.type('cat');
-  await trusted.keyboard.press('Enter');
-  await trusted.locator('[data-terminal-key=ctrl]').click();
-  await trusted.keyboard.type('c');
-  await lines(trusted).filter({ hasText: '^C' }).waitFor();
-  await inspect(trusted, 'trusted');
-  // Its end is the end of the session.
-  await trusted.locator('.guest-leave').click();
-  await trusted.locator('#guest-closed[data-reason=stopped]').waitFor();
-  // The next session starts from the same choices, on every device.
-  await owner.evaluate(() => sessionStorage.clear());
-  await owner.reload();
-  await owner.locator('.support-open button').click();
-  await start.waitFor();
-  assert.equal(await dialog.locator('.support-timeout').count(), 0, 'The last command permission was not kept');
-
+  assert.equal(owners.length, 3, 'No owner connection on ordinary pages after stop');
   assert.ok(!logs.some(line => line.includes(pin) || line.includes(wrongPin)), 'PIN in browser log');
   assert.deepEqual(failures, []);
   console.log('Support browser passed: guest root, PIN retry, decisions, menu and reload, stop, mobile and axe');

@@ -43,17 +43,6 @@
     justify-content: space-between;
   }
 
-  .support-command {
-    min-width: 0;
-    max-height: calc(var(--cw-space-10) * 3);
-    overflow-y: auto;
-    color: var(--cw-fg-default);
-    font-family: var(--cw-text-family-mono);
-    font-weight: var(--cw-text-weight-semibold);
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-
   .support-dialog .support-share {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
