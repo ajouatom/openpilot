@@ -410,18 +410,8 @@ impl Hud {
         Ok(connected && self.show_side_labels())
     }
 
-    /// Keep each reading in its own slot below the signal or confidence ball,
-    /// even when the other group is missing or out of date.
-    pub fn draw_obd_side(&mut self, rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
-        let now = (self.context.now_monotonic)();
-        let (started, dongle) = {
-            let ui = self.context.ui.borrow();
-            (ui.started, ui.slow.obd_ble_dongle)
-        };
-        let (x, width) = (f64::from(rect.x), f64::from(rect.width));
-        if self.side_entry.update(started, x, width) {
-            self.show_side_labels();
-        }
+    /// The column itself, under the glow of a warning.
+    pub fn draw_obd_background(rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
         let left = rect.x + rect.width - OBD;
         draw.rounded(
             Rect {
@@ -444,7 +434,22 @@ impl Hud {
             },
             1.,
             color(56, 80, 92, 255),
-        )?;
+        )
+    }
+
+    /// Keep each reading in its own slot below the signal or confidence ball,
+    /// even when the other group is missing or out of date.
+    pub fn draw_obd_side(&mut self, rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
+        let now = (self.context.now_monotonic)();
+        let (started, dongle) = {
+            let ui = self.context.ui.borrow();
+            (ui.started, ui.slow.obd_ble_dongle)
+        };
+        let (x, width) = (f64::from(rect.x), f64::from(rect.width));
+        if self.side_entry.update(started, x, width) {
+            self.show_side_labels();
+        }
+        let left = rect.x + rect.width - OBD;
         if !(started && dongle) {
             return Ok(());
         }

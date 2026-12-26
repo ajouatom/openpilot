@@ -284,14 +284,6 @@ impl Hud {
         };
 
         let compact = target.is_some();
-        draw.rounded(
-            Rect {
-                width: SPEED,
-                ..rect
-            },
-            0.,
-            INK,
-        )?;
         let at = |dx, dy| Point {
             x: x + dx,
             y: y + dy,
@@ -415,16 +407,45 @@ impl Hud {
             return Ok(());
         }
         // Guidance does not depend on whether the target row is visible.
+        if let Some((kind, side, distance)) = self.junction()? {
+            let ko = self.context.translations.update(|t| t.language() == "ko");
+            junction_badge(draw, rect, kind, side, &distance, ko, self.lane_notice)?;
+        }
+        Ok(())
+    }
+
+    /// Kind, side and distance of the junction that the car's navigation announces.
+    pub(crate) fn junction(&self) -> Result<Option<(u64, u64, String)>, Error> {
+        let messages = self.context.messages.borrow();
+        let man = messages::carrot_man(&messages.state)?;
         let kind = u64::from(man.get_vehicle_navi_junction_type());
         let side = u64::from(man.get_vehicle_navi_junction_side());
-        let junction = presentation::vehicle_navi_junction(
+        let text = presentation::vehicle_navi_junction(
             kind,
             side,
             f64::from(man.get_vehicle_navi_junction_distance()),
         );
-        if let Some((_, distance)) = junction.rsplit_once(' ') {
-            let ko = self.context.translations.update(|t| t.language() == "ko");
-            junction_badge(draw, rect, kind, side, distance, ko, self.lane_notice)?;
+        Ok(text
+            .rsplit_once(' ')
+            .map(|(_, distance)| (kind, side, distance.to_owned())))
+    }
+
+    /// Header and speed rail, or the ground of the engine screen, under the glow
+    /// of a warning. The letters over them come later from `paint`.
+    pub(crate) fn background(&self, rect: Rect, draw: &mut dyn Draw) -> Result<(), Error> {
+        if self.engine_mode()?.is_some() {
+            return engine::Engine::background(draw, rect);
+        }
+        for (width, height) in [(rect.width, HEADER), (SPEED, rect.height)] {
+            draw.rounded(
+                Rect {
+                    width,
+                    height,
+                    ..rect
+                },
+                0.,
+                INK,
+            )?;
         }
         Ok(())
     }

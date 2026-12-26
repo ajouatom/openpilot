@@ -232,8 +232,6 @@ impl Hud {
             range: car.get_virtual_shift_range(),
             rpm: car.get_virtual_rpm(),
             trial: car.get_virtual_shift_trial(),
-            // Lane notices have a solid box of their own.
-            alert: !self.top_icons && !self.lane_notice,
         }))
     }
     /// The automatic request, its reason and the actual lamps are separate
@@ -397,14 +395,6 @@ impl Widget for Hud {
             || clock(),
             |draw| {
                 let rect = self.state.rect;
-                draw.rounded(
-                    Rect {
-                        height: crate::mici::onroad::layout::HEADER,
-                        ..rect
-                    },
-                    0.,
-                    crate::paint::color(9, 18, 25, 255),
-                )?;
                 draw.line(
                     openpilot_ui_framework::geometry::Point {
                         x: rect.x + crate::mici::onroad::layout::SPEED,
@@ -465,7 +455,6 @@ impl Widget for Hud {
         // Session state changes independently of the cached HUD and lamp activity.
         wheel::cancel_arrows(
             &self.context.messages.borrow().state,
-            self.top_icons || self.lane_notice,
             self.state.rect,
             frame.monotonic,
             |from, to, thick, ink| draw.line(from, to, thick, ink),

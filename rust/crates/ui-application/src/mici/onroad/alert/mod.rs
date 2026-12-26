@@ -1,24 +1,20 @@
 mod blinker;
+mod card;
 mod case;
-mod icons;
-mod paint;
 use crate::{
     context::Context,
     onroad::alert::{policy::Selection, Alert, Input, Policy},
+    state::messages,
 };
-use icons::Side;
 use openpilot_ui_framework::{
-    animation::{Bounce, Filter},
     assets::Texture,
     canvas::Canvas,
     draw::Draw,
-    text::Font,
-    unified_label::UnifiedLabel,
     widget::{Frame, RenderResult, Widget, WidgetState},
     Error,
 };
-/// Use the road strip for lane notices and the IONIQ 5 PE steering advisory.
-/// Critical alerts and car HUD warnings keep the full canvas.
+/// Lane notices and the IONIQ 5 PE steering advisory come and go in normal
+/// driving: a small card, no glow, and the junction badge stays beside it.
 pub(crate) fn lane_notice(alert: &Alert) -> bool {
     alert.steering_notice()
         || (alert.status < 2
@@ -58,47 +54,48 @@ fn remember(
     }
 }
 
+/// The side a lane notice points to.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+}
+
 pub struct Alerts {
     state: WidgetState,
     context: Context,
     policy: Policy,
     previous: Option<Alert>,
-    title: UnifiedLabel,
-    subtitle: UnifiedLabel,
-    y: Bounce,
-    alpha: Filter,
-    timer: f64,
-    signal_alpha: Filter,
-    last_side: Option<Side>,
-    icons: [Texture; 4],
+    /// The alert of this frame; the last one while it fades.
+    shown: Option<Alert>,
+    /// Opacity of the card and the glow.
+    level: f64,
+    side: Option<Side>,
+    beside_junction: bool,
+    /// The card of that alert, measured once.
+    laid: Option<((Alert, bool), card::Card)>,
+    glow: Texture,
+    figures: Texture,
 }
 impl Alerts {
-    pub fn new(context: Context, canvas: &mut Canvas, fps: f64) -> Result<Self, Error> {
-        let mut title = UnifiedLabel::new("");
-        title.size = 48.0;
-        title.font = Font::Display;
-        title.line_height = 0.86;
-        title.letter_spacing = -0.02;
-        let mut subtitle = UnifiedLabel::new("");
-        subtitle.size = 16.0;
-        subtitle.font = Font::Regular;
-        subtitle.line_height = 0.86;
-        subtitle.letter_spacing = 0.025;
-        let icons = icons::load(canvas)?;
+    pub fn new(context: Context, canvas: &mut Canvas) -> Result<Self, Error> {
         Ok(Self {
             state: WidgetState::default(),
             context,
             policy: Policy::new(true, str::to_owned),
             previous: None,
-            title,
-            subtitle,
-            y: Bounce::new(0.0, 0.1, fps, 2.0),
-            alpha: Filter::new(0.0, 0.05, fps),
-            timer: 0.0,
-            signal_alpha: Filter::new(0.0, 0.3, fps),
-            last_side: None,
-            icons,
+            shown: None,
+            level: 0.,
+            side: None,
+            beside_junction: false,
+            laid: None,
+            glow: canvas.texture("icons_mici/onroad/alert_glow.png", Default::default())?,
+            figures: canvas.texture("icons_mici/onroad/alert_figures.png", Default::default())?,
         })
+    }
+    /// Leave the right part of the camera picture to the junction badge.
+    pub fn set_beside_junction(&mut self, beside: bool) {
+        self.beside_junction = beside;
     }
     pub fn current(&mut self) -> Result<Option<Alert>, Error> {
         let input = Input::read(&self.context)?;
@@ -109,12 +106,54 @@ impl Alerts {
             &mut self.previous,
         ))
     }
+    /// Choose the alert of this frame, once and before anything is drawn.
     pub fn will_render(&mut self) -> Result<(Option<Alert>, bool), Error> {
         let current = self.current()?;
         let absent = current.is_none();
-        Ok((current.or_else(|| self.previous.clone()), absent))
+        self.level = fade(self.level, !absent);
+        if absent && self.level == 0. {
+            self.previous = None;
+        }
+        self.shown = current.or_else(|| self.previous.clone());
+        self.side = self.lane_side()?;
+        Ok((self.shown.clone(), absent))
+    }
+    /// A lane change names no side itself: read the lamps, and keep the side
+    /// while they are dark.
+    fn lane_side(&self) -> Result<Option<Side>, Error> {
+        let Some(alert) = &self.shown else {
+            return Ok(None);
+        };
+        Ok(
+            match alert.alert_type.split('/').next().unwrap_or_default() {
+                "preLaneChangeLeft" | "parallaxBlinkerLeft" => Some(Side::Left),
+                "preLaneChangeRight" | "parallaxBlinkerRight" => Some(Side::Right),
+                "laneChange" => {
+                    let messages = self.context.messages.borrow();
+                    let car = messages::car_state(&messages.state)?;
+                    if car.get_left_blinker() {
+                        Some(Side::Left)
+                    } else if car.get_right_blinker() {
+                        Some(Side::Right)
+                    } else {
+                        self.side
+                    }
+                }
+                _ => None,
+            },
+        )
     }
 }
+
+/// A quarter of the way out per frame of the 20 fps screen; in, most of it at once.
+fn fade(level: f64, on: bool) -> f64 {
+    if on {
+        (level + 0.1).clamp(0.7, 1.)
+    } else {
+        (level - 0.25).max(0.)
+    }
+}
+
 impl Widget for Alerts {
     fn state(&self) -> &WidgetState {
         &self.state
@@ -122,38 +161,28 @@ impl Widget for Alerts {
     fn state_mut(&mut self) -> &mut WidgetState {
         &mut self.state
     }
-    fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
-        let current = self.current()?;
-        self.y
-            .update(f64::from(self.state.rect.y) - if current.is_none() { 50.0 } else { 0.0 });
-        self.alpha.update(f64::from(current.is_some()));
-        let alert = if let Some(alert) = current {
-            alert
-        } else if self.alpha.x > 0.01 {
-            let Some(alert) = &self.previous else {
-                self.previous = None;
-                return Ok(RenderResult::Bool(false));
-            };
-            alert.clone()
-        } else {
-            self.previous = None;
-            return Ok(RenderResult::Bool(false));
-        };
-        let layout = self.layout_alert(&alert)?;
-        if lane_notice(&alert) {
-            self.lane_text(draw, &alert, &layout)?;
-        } else {
-            self.background(draw, &alert)?;
-            self.text(frame, draw, &alert, &layout)?;
+    fn paint(&mut self, _: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
+        let shown = self.shown.clone();
+        if let Some(alert) = &shown {
+            self.card(draw, alert)?;
         }
-        self.icon(draw, &layout)?;
-        Ok(RenderResult::Bool(true))
+        Ok(RenderResult::Bool(shown.is_some()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_warning_is_plain_from_its_first_frame_and_leaves_in_a_fifth_of_a_second() {
+        let (mut level, mut seen) = (0., Vec::new());
+        for on in [true, true, true, true, false, false, false, false] {
+            level = fade(level, on);
+            seen.push((level * 100.).round());
+        }
+        assert_eq!(seen, [70., 80., 90., 100., 75., 50., 25., 0.]);
+    }
+
     #[test]
     fn steering_notices_never_reappear_during_a_fade() {
         let mut previous = None;
