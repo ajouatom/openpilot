@@ -272,7 +272,9 @@ class LateralPlanner:
       f"{f'offset={self.LP.offset_total * 100.0:.1f}cm turn={np.clip(self.curve_speed, -200, 200):.0f}km/h' if self.lanelines_active else ''}"
     )
 
-    lateralPlan.latDebugText = debugText
+    # Keep the exit decision in the reduced log even after the full log expires.
+    _, marker, details = getattr(sm['modelV2'].meta, 'desireLog', '').partition(' EX=')
+    lateralPlan.latDebugText = debugText + (marker + details[:140] if marker else '')
     #lateralPlan.latDebugText = self.latDebugText
     #lateralPlan.laneWidthLeft = float(self.DH.lane_width_left)
     #lateralPlan.laneWidthRight = float(self.DH.lane_width_right)

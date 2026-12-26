@@ -195,6 +195,10 @@ class ParallaxRunner:
     if getattr(self.heads, 'side', None) is not None:
       # side view: the tokens prepare_side made for each slot frame (black strips where a slot frame has none)
       kw['side_tokens'], kw['delta'] = self.context.side_inputs
+      if getattr(self.heads, 'has_side_net', False):
+        kw['side_answer'] = self.context.side_answer
+      if getattr(self.heads, 'has_cabin', False):
+        kw['cabin'] = self.context.cabin_inputs
       if getattr(self.heads, 'dcam', None) is not None:
         kw['dcam_tokens'] = self.context.dcam_inputs
     prediction = self.heads.predict(*inputs, **kw)

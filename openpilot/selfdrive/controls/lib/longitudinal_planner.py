@@ -590,6 +590,7 @@ class LongitudinalPlanner:
     longitudinalPlan.trafficState = carrot.trafficState.value
     longitudinalPlan.signalDetectionSuspended = carrot.signal_detection_suspended
     longitudinalPlan.signalObservationColor = carrot.signal_observation_color
+    longitudinalPlan.signalFollowGreen = getattr(carrot, "signal_follow_green", False)
     longitudinalPlan.signalAssistAction = (1 if carrot.start_decision and carrot.start_decision.hold else
                                           2 if carrot.prepare_control_active or self._model_course_active else
                                           3 if carrot.signal_green_active else 0)

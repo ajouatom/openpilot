@@ -330,6 +330,7 @@ struct CarState {
   stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
   stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
   parallaxAutoState @149 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready. Does not engage cruise.
+  parallaxCrossingTrackId @150 :Int32 = -1; # radar identity bound at the stopped red light, or -1 for no lead
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

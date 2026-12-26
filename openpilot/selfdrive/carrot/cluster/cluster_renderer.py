@@ -5333,6 +5333,16 @@ class ClusterUiRenderer:
         *,
         include_core_usage: bool = True,
     ) -> None:
+        # Optional Jetson research package. Use the git footer, never the warning layer.
+        try:
+            from tools.jetlink.study.lab.turn_readout import label
+            turn = label()
+            if turn:
+                self._draw_text(turn, GIT_STATUS_MARGIN + 6, DESIGN_HEIGHT - GIT_STATUS_BOTTOM_MARGIN - 25,
+                                23, (150, 214, 235))
+                return
+        except Exception:
+            pass
         if clean_ui_enabled():
             return  # EV6 HUD patch v6
         profile_stage = self._profile_start()
@@ -8654,7 +8664,7 @@ class ClusterUiRenderer:
 
     def _draw_driving_mode_indicator(self, state: ClusterUiState) -> None:
         if state.carrot_cruise_color is not None:
-            text, color, font_size = "Carrot", state.carrot_cruise_color, 22.0
+            text, color, font_size = state.carrot_cruise_label, state.carrot_cruise_color, 22.0
         else:
             style = SPEED_DRIVING_MODE_STYLES.get(state.driving_mode)
             if style is None:

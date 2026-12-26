@@ -12,6 +12,11 @@ from hud_protocol import SnapshotBuilder, HEADER
 
 
 def main(path, nav_map=False):
+  if nav_map:
+    from openpilot.common.big_model_catalog import lab_active
+    if lab_active():
+      from tools.jetlink.study.lab.hud import main as lab_main
+      return lab_main(path, nav_map)
   from openpilot.common.display_scheduling import DisplayScheduler
   from openpilot.common.params import Params
   ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)

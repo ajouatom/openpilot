@@ -81,6 +81,7 @@ class CarrotPlanner:
     self.signal_detection_suspended = False
     self.signal_observation_color = 0
     self.signal_green_active = False
+    self.signal_follow_green = False
     self.signal_lead_present = False
     self._signal_stop_owned = False
     self.params = Params()
@@ -612,6 +613,7 @@ class CarrotPlanner:
     start_hold = False
     self.signal_observation_color = 0
     self.signal_green_active = False
+    self.signal_follow_green = False
     if self.start_guard is not None:
       if start_context is None and self._start_runtime is not None:
         start_observation, start_context = self._start_runtime.read(sm)
@@ -636,11 +638,13 @@ class CarrotPlanner:
       start_hold = self.start_decision.hold
       # A fresh transition from the same previously red signal supplies the
       # normal green input. It does not set acceleration or bypass driver holds.
-      if (getattr(self.start_decision, 'green_confirmed', False) and v_ego < 5/3.6
-          and self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eCruise)
-          and self.soft_hold_active == 0 and not self.carrot_stay_stop and self.user_stop_distance < 0
-          and not (carstate.brakePressed or carstate.gasPressed or carstate.leftBlinker or carstate.rightBlinker)
-          and self.trafficLightDetectMode == 2 and self.myDrivingMode != DrivingMode.High):
+      confirmed = (getattr(self.start_decision, 'green_confirmed', False) and v_ego < 5/3.6
+                   and self.soft_hold_active == 0 and not self.carrot_stay_stop and self.user_stop_distance < 0
+                   and not (carstate.brakePressed or carstate.gasPressed or carstate.leftBlinker or carstate.rightBlinker)
+                   and self.trafficLightDetectMode == 2 and self.myDrivingMode != DrivingMode.High)
+      # The lead state intentionally does not issue the normal signal departure action.
+      self.signal_follow_green = bool(confirmed and lead_detected and not suspended and self.signal_observation_color == 2)
+      if confirmed and self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eCruise):
         self.trafficState = TrafficState.green
         self.signal_green_active = True
         if (self.start_decision.released and self.xState == XState.e2eStopped
@@ -648,6 +652,13 @@ class CarrotPlanner:
           # The stopped red guard already confirmed >=700ms of fresh green.
           # Do not add its repeatedly rearmed 0.5s stop timer after release.
           self.stopping_count = 0
+      # The color guard does not classify protected arrows. Announce the edge
+      # once without granting a turn, shortening a stop or changing its owner.
+      if (carstate.leftBlinker and not carstate.rightBlinker and getattr(carstate, 'standstill', False)
+          and self.xState == XState.e2eStopped and not self.soft_hold_active and not lead_detected
+          and self.signal_observation_color == 2 and not suspended
+          and self.start_decision.released and self.start_decision.green_confirmed):
+        self.add_signal_event(EventName.trafficSignChanged, immediate=True)
       if self.start_decision.warn:
         # Bypass unrelated navigation-event cooldown. refuse.wav plays once.
         self.add_signal_event(EventName.audioRefuse, immediate=True)

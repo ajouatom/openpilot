@@ -4,7 +4,19 @@ from bisect import bisect_left
 
 SECTION, OFF, CROSSING, CURVE, STOPPED_LEAD, READY = range(1, 7)
 DECEL_ONLY = (CURVE, STOPPED_LEAD)
-REQUESTS = (SECTION, CROSSING, *DECEL_ONLY)
+SECTION_LONG, CROSSING_LONG = 7, 8
+LONG_ONLY = (SECTION_LONG, CROSSING_LONG, *DECEL_ONLY)
+REQUESTS = (SECTION, CROSSING, *LONG_ONLY)
+
+
+def trial_enabled():
+  # A separate, local driving trial. Camera consent must never select a control policy.
+  from pathlib import Path
+  try:
+    return Path('/data/carrot-mode3-trial-v1').read_bytes() == b'mode3-v1'
+  except OSError:
+    return False
+
 
 
 def fresh(sm, key, now, limit):

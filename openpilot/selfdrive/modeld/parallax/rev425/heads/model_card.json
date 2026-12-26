@@ -1,0 +1,29 @@
+{
+  "name": "V4.2.25",
+  "id": "4e49f4939dae",
+  "date": "2026-12-25",
+  "summary": "The driver camera model, with your newer drives",
+  "sections": [
+    {
+      "title": "better",
+      "items": [
+        "2.4 h more to learn from"
+      ]
+    },
+    {
+      "title": "worse",
+      "items": [
+        "Back roads: over left line more"
+      ]
+    },
+    {
+      "title": "watch for",
+      "items": [
+        "Roundabouts right only sometimes",
+        "Fast bends can still run wide",
+        "May turn by itself",
+        "Still does not stop for walkers"
+      ]
+    }
+  ]
+}
