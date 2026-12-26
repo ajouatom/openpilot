@@ -31,6 +31,11 @@ const PUSH: f64 = 150.;
 /// How fast the car still comes nearer to the line (m/s).
 const RATE_END: f64 = 0.1;
 const RATE_WINDOW_S: f64 = 0.5;
+/// After a notice has ended the car must come nearer this fast (m/s) for the next one on that
+/// side, until the score has let go. A car held beside the line under a score that stays high
+/// was told of a change again on the very next frame. The first notice does not wait: that
+/// would lose 7 of 243 in time.
+const AGAIN: f64 = 0.3;
 /// The model's lines move over by a lane when the car is on one, at once or in a few frames.
 const SWAP: f64 = 0.8;
 const OVER: f64 = 1.;
@@ -81,17 +86,27 @@ pub struct LaneMove {
     last: Option<f64>,
     track: VecDeque<(f64, [f64; 2])>,
     hold: Option<Hold>,
+    /// A notice has ended on that side and the score has not let go since.
+    ended: [bool; 2],
 }
 
 impl LaneMove {
+    fn end(&mut self) {
+        if let Some(hold) = self.hold.take() {
+            self.ended[hold.side] = true;
+        }
+    }
+
     /// The side (0 left, 1 right) of the move in progress. `car` and `view` are None where
     /// they are stale or something else is asked of the model.
     pub fn update(&mut self, now: f64, car: Option<&Car>, view: Option<&View>) -> Option<usize> {
         let last = self.last;
         let dt = last.map_or(f64::NAN, |last| now - last);
         let (Some(car), Some(view), true) = (car, view, dt > 0. && dt <= MAX_GAP) else {
+            self.end();
             *self = Self {
                 last: Some(now),
+                ended: self.ended,
                 ..Self::default()
             };
             return None;
@@ -102,7 +117,7 @@ impl LaneMove {
             .is_some_and(|line| (0..2).any(|side| (view.line[side] - line[side]).abs() > SWAP));
         let out = car.speed <= MIN_SPEED || car.wheel.abs() >= TURN_DEG;
         if out {
-            self.hold = None;
+            self.end();
         }
         if out || swapped {
             self.track.clear();
@@ -117,7 +132,15 @@ impl LaneMove {
         }
         for side in 0..2 {
             let near = view.line[side];
+            let rate = match self.track.front() {
+                Some((t, line)) if self.track.len() > 4 => {
+                    (line[side] - near) / (now - t).max(0.25)
+                }
+                _ => 0.,
+            };
             let push = if side == 0 { car.torque } else { -car.torque };
+            // The next attempt.
+            self.ended[side] &= view.over[side] >= GONE;
             let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 // In the next lane both lines move over at once, or this one is farther off and
@@ -132,12 +155,6 @@ impl LaneMove {
                 } else if hold.over == last && near - hold.nearest < SWAP {
                     hold.over = None;
                 }
-                let rate = match self.track.front() {
-                    Some((t, line)) if self.track.len() > 4 => {
-                        (line[side] - near) / (now - t).max(0.25)
-                    }
-                    _ => 0.,
-                };
                 hold.stopped = if (push > PUSH && rate < RATE_END) || view.over[side] < GONE {
                     hold.stopped + dt
                 } else {
@@ -148,14 +165,16 @@ impl LaneMove {
                     None => hold.stopped >= STOPPED_S - 1e-6 || now - hold.since > HOLD_S,
                 };
                 if !free || done {
-                    self.hold = None;
+                    self.end();
                 }
             } else if self.hold.is_none()
                 && free
                 && view.over[side] > TOLD
+                && (!self.ended[side] || rate > AGAIN)
                 && view.dashed[side]
                 && view.edge[side] - near > ROOM
             {
+                self.ended[side] = false;
                 self.hold = Some(Hold {
                     side,
                     since: now,
@@ -327,6 +346,41 @@ mod tests {
         }
     }
 
+    /// As reviewed: the car stands beside the line, the driver pushes on and the score stays high.
+    #[test]
+    fn a_car_that_no_longer_moves_over_is_told_of_once() {
+        for mirror in [false, true] {
+            // It ends by itself, on a hand the other way or on inputs that go stale.
+            for how in 0..3 {
+                let (mut drive, mut s) = started(mirror);
+                (s.car.torque, s.view.over[1], s.rate) = (-350., 0.99, 0.);
+                if how == 1 {
+                    s.car.torque = 200.;
+                    assert_eq!(drive.step(&mut s), None);
+                    s.car.torque = -350.;
+                } else if how == 2 {
+                    drive.now += 0.05;
+                    assert_eq!(drive.m.update(drive.now, None, None), None);
+                }
+                let out = drive.run(&mut s, 200);
+                let from = if how == 2 { 0 } else { 16 };
+                assert!(out[from..].iter().all(Option::is_none), "{how}");
+                // Not while it only drifts, but as soon as it moves over again.
+                s.rate = 0.25;
+                assert!(drive.run(&mut s, 20).iter().all(Option::is_none));
+                s.rate = 0.6;
+                assert!(drive.run(&mut s, 10).iter().any(Option::is_some));
+                // Or when the score has let go: that is the next attempt.
+                s.rate = 0.;
+                drive.run(&mut s, 200);
+                s.view.over[1] = 0.2;
+                assert_eq!(drive.step(&mut s), None);
+                s.view.over[1] = 0.99;
+                assert_eq!(drive.step(&mut s), Some(1));
+            }
+        }
+    }
+
     #[test]
     fn it_ends_when_the_move_ends() {
         // The driver holds it in the lane after all: the rate is of the last 0.5 s.
@@ -356,6 +410,6 @@ mod tests {
         drive.now += 0.05;
         assert_eq!(drive.m.update(drive.now, None, None), None);
         s.view.over[1] = 0.99;
-        assert!(drive.run(&mut s, 3).iter().any(Option::is_some));
+        assert!(drive.run(&mut s, 8).iter().any(Option::is_some));
     }
 }
