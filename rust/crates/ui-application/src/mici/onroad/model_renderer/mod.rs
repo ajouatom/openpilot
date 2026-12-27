@@ -58,7 +58,6 @@ struct Parts {
     lanes: lanes::Lanes,
     blindspot: blindspot::Blindspot,
     lead: lead::LeadBox,
-    told: signs::Told,
 }
 pub struct ModelRenderer {
     overlay: openpilot_ui_framework::overlay::PaintLayer<Option<crate::overlay_state::Key>>,
@@ -150,8 +149,7 @@ impl ModelRenderer {
         });
         let ui = context.ui.borrow();
         let metric = ui.realtime.value.is_metric;
-        let told = &mut self.parts.told;
-        let (limit, turn) = guidance(&input, told, started_frame, metric, rect)?;
+        let (limit, turn) = guidance(&input, started_frame, metric, rect)?;
         let shown = |area: &Rect| self.signs && signs::free(area, card);
         let limit = limit.filter(|_| shown(&signs::SIGN));
         let turn = turn.filter(|turn| shown(&turn.area));
@@ -209,7 +207,6 @@ impl ModelRenderer {
 /// the wrong way, so they go as soon as it stops.
 fn guidance(
     input: &Input<'_>,
-    told: &mut signs::Told,
     started_frame: i64,
     metric: bool,
     rect: Rect,
@@ -221,11 +218,10 @@ fn guidance(
     let man = crate::state::messages::carrot_man(input.messages)?;
     let fresh = input.valid("carState")? && input.alive("carState")?;
     let car = input.car.get_speed_limit();
-    let road = told.road(
-        started_frame,
+    let road = signs::road(
+        man.get_external_navigation_connected(),
         man.get_n_road_limit_speed(),
         if fresh { car } else { 0. },
-        man.get_external_navigation_connected(),
     );
     let limit = signs::limit(man.get_x_spd_limit(), man.get_x_spd_type(), road, metric);
     let turn = signs::Turn::new(

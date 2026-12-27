@@ -30,39 +30,32 @@ pub fn free(area: &Rect, card: Option<Rect>) -> bool {
     !card.is_some_and(|card| overlaps(area, &card))
 }
 
-/// The drive (its first frame) on which the road's limit was last told.
-/// carrotMan starts with a made-up 30 and keeps the value of the drive before.
-#[derive(Default)]
-pub struct Told(Option<i64>);
-impl Told {
-    /// The road's limit, once the car or an app has told it on this drive.
-    /// With an app connected, carrotMan publishes 0 for a limit it does not know.
-    pub fn road(&mut self, drive: i64, road: i32, car: f32, app: bool) -> i32 {
-        if road > 0 && (app || car as i32 == road) {
-            self.0 = Some(drive);
-        }
-        if self.0 == Some(drive) {
-            road
-        } else {
-            0
-        }
+/// The road's limit as its source says it now, 0 when it is silent. Without an
+/// app carrotMan starts with a made-up 30 and keeps the last limit of the car or
+/// of an app that has gone, so then only the car's own word counts. With an app
+/// it publishes 0 for a limit it does not know.
+pub fn road(app: bool, told: i32, car: f32) -> i32 {
+    if app {
+        told
+    } else {
+        car as i32
     }
 }
 
 /// The limit to show: of the camera ahead, else of the road. A speed bump
-/// (kind 22) is no camera.
+/// (kind 22) is no camera; at a Waze report (100, 101) carrotMan writes its
+/// last road limit, also one that nobody told.
 pub fn limit(camera: i32, kind: i32, road: i32, metric: bool) -> Option<i32> {
-    let kph = if camera > 0 && kind != 22 {
-        camera
-    } else {
-        road
-    };
-    let shown = if metric {
+    // carrotMan takes no road limit over 200 from an app either.
+    let real = |kph: &i32| (1..=200).contains(kph);
+    let kph = Some(camera)
+        .filter(|kph| real(kph) && !matches!(kind, 22 | 100 | 101))
+        .or(Some(road).filter(real))?;
+    Some(if metric {
         kph
     } else {
         (f64::from(kph) * 0.621371).round() as i32
-    };
-    (shown > 0).then_some(shown)
+    })
 }
 
 /// A disk with a softened rim; `inner` leaves a hole.
@@ -102,6 +95,8 @@ const SIZE: f32 = 20.;
 /// Room for the arrow, up to the number.
 const ARROW: f32 = 35.;
 const END: f32 = 6.;
+/// The farthest turn that carrotMan takes from an app (`ingress/naver.rs`), m.
+const FARTHEST: i32 = 2_000_000;
 
 /// The next turn of the navigation, laid out in the picture.
 pub struct Turn {
@@ -113,7 +108,7 @@ pub struct Turn {
 impl Turn {
     /// `picture`: width and height of the camera picture.
     pub fn new(kind: i32, meters: i32, atc: &str, metric: bool, picture: [f32; 2]) -> Option<Self> {
-        if kind <= 0 || meters <= 0 {
+        if kind <= 0 || !(1..=FARTHEST).contains(&meters) {
             return None;
         }
         let distance = distance_text(meters, metric);
@@ -265,18 +260,35 @@ mod tests {
     }
 
     #[test]
-    fn a_road_limit_nobody_told_on_this_drive_is_no_sign() {
-        let mut told = Told::default();
-        // carrotMan's own first value, also while the car's first one is on its way.
-        assert_eq!(told.road(1, 30, 0., false), 0);
-        assert_eq!(told.road(1, 30, 60., false), 0);
-        assert_eq!(told.road(1, 60, 60., false), 60);
-        // The car says it only now and then; the next drive starts over.
-        assert_eq!(told.road(1, 60, 0., false), 60);
-        assert_eq!(told.road(900, 60, 0., false), 0);
-        assert_eq!(told.road(900, 0, 0., true), 0);
-        assert_eq!(told.road(900, 80, 0., true), 80);
-        assert_eq!(told.road(900, 80, 0., false), 80);
+    fn a_limit_no_road_has_is_no_sign() {
+        for wrong in [999, i32::MAX, 201, 0, -60, i32::MIN] {
+            assert_eq!(limit(wrong, 1, 50, true), Some(50), "{wrong}");
+            assert_eq!(limit(wrong, 1, 50, false), Some(31), "{wrong}");
+            assert_eq!(limit(0, -1, wrong, true), None, "{wrong}");
+            assert_eq!(limit(wrong, 1, wrong, true), None, "{wrong}");
+        }
+        assert_eq!(limit(200, 1, 50, true), Some(200));
+    }
+
+    #[test]
+    fn a_waze_report_has_no_limit_of_its_own() {
+        // carrotMan's first 30 times the camera factor of 105 %.
+        for kind in [100, 101] {
+            assert_eq!(limit(31, kind, 0, true), None);
+            assert_eq!(limit(63, kind, 60, true), Some(60));
+        }
+    }
+
+    #[test]
+    fn only_a_source_that_speaks_now_gives_the_road_limit() {
+        // The app said 30 and has gone, or carrotMan has started anew.
+        assert_eq!(road(false, 30, 0.), 0);
+        assert_eq!(road(false, 60, 0.), 0);
+        // The car's word, also while carrotMan has not taken it over yet.
+        assert_eq!(road(false, 30, 60.), 60);
+        assert_eq!(road(true, 80, 60.), 80);
+        assert_eq!(road(true, 0, 60.), 0);
+        assert_eq!(road(false, 60, f32::NAN), 0);
     }
 
     #[test]
@@ -314,7 +326,7 @@ mod tests {
     fn the_plate_holds_every_distance_and_stays_in_its_corner() {
         let picture = [362., 194.];
         for metric in [true, false] {
-            for meters in (1..2000).chain([9_999, 99_999, 999_999]) {
+            for meters in (1..2000).chain([9_999, 99_999, 999_999, FARTHEST]) {
                 let turn = Turn::new(2, meters, "", metric, picture).unwrap();
                 let area = turn.area;
                 let wide = number_width(&turn.distance, SIZE);
@@ -329,6 +341,9 @@ mod tests {
         assert!(usual.width < 102., "{}", usual.width);
         assert!(Turn::new(2, 0, "", true, picture).is_none());
         assert!(Turn::new(-1, 100, "", true, picture).is_none());
+        for meters in [-1, i32::MIN, FARTHEST + 1, i32::MAX] {
+            assert!(Turn::new(2, meters, "", true, picture).is_none());
+        }
     }
 
     #[test]
