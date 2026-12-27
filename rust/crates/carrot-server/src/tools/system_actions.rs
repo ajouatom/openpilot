@@ -86,6 +86,30 @@ pub(super) async fn run(context: &Context, action: Action) -> Result<Reply, Fail
                 ("out", Value::text("reboot requested")),
             ])))
         }
+        // Unlike /api/poweroff this does not ask for a disengaged car: the
+        // driver confirmed it in the page.
+        Action::Poweroff => {
+            context.progress("power off", 1, 1)?;
+            openpilot_hardware_control::reboot::Config::for_runtime()
+                .and_then(|config| config.device_only())
+                .map_err(|error| Error::Source(error.to_string()))?;
+            let argv = ["sudo".into(), "-n".into(), "poweroff".into()];
+            let result = context
+                .runner
+                .sync(Command {
+                    argv: &argv,
+                    cwd: None,
+                    timeout: Some(std::time::Duration::from_secs(15)),
+                })
+                .await?;
+            if result.code != 0 {
+                return context.result(result, None);
+            }
+            Ok(Reply::ok(Value::object([
+                ("ok", Value::Bool(true)),
+                ("out", Value::text("power off requested")),
+            ])))
+        }
         Action::Rebuild => {
             let result = context.stage_update("HEAD", None, false, false).await?;
             if result.code != 0 {

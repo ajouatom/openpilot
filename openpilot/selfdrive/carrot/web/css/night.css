@@ -63,6 +63,7 @@
 #btnDeleteLogs { --glyph: var(--ic-trash); }
 #btnRebuildAll { --glyph: var(--ic-sync); }
 #btnReboot { --glyph: var(--ic-power); }
+#btnPoweroff { --glyph: var(--ic-power); }
 #btnBackupSettings { --glyph: var(--ic-disk); }
 #btnRestoreSettings { --glyph: var(--ic-reset); }
 #btnQrBackupSettings { --glyph: var(--ic-qr); }

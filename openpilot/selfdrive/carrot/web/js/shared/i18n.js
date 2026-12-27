@@ -268,6 +268,7 @@ function renderUIText() {
   setText("btnDeleteLogs", "Delete All Logs");
   setText("btnRebuildAll", "Rebuild All");
   setText("btnReboot", "Reboot");
+  setText("btnPoweroff", "Power off");
   setText("btnBackupSettings", getUIText("backup", "Backup"));
   setText("btnRestoreSettings", getUIText("restore", "Restore"));
   setText("btnQrBackupSettings", getUIText("qr_backup", "QR Backup"));

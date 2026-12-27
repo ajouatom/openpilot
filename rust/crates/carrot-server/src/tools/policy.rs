@@ -1,4 +1,4 @@
-//! Exact nineteen registered action names and read-only shell policy from tools/actions.py.
+//! Registered action names and read-only shell policy from tools/actions.py, and `poweroff`.
 use crate::{Error, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +17,7 @@ pub enum Action {
     FactoryFetch,
     Sync,
     Reboot,
+    Poweroff,
     Rebuild,
     Calibration,
     CaptureTmux,
@@ -42,6 +43,7 @@ impl Action {
             "git_reset_repo_fetch" => Ok(Self::FactoryFetch),
             "git_sync" => Ok(Self::Sync),
             "reboot" => Ok(Self::Reboot),
+            "poweroff" => Ok(Self::Poweroff),
             "rebuild_all" => Ok(Self::Rebuild),
             "reset_calib" => Ok(Self::Calibration),
             "send_tmux_log" => Ok(Self::CaptureTmux),
@@ -140,4 +142,17 @@ pub(super) fn shell(argv: &[String]) -> Option<Value> {
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_off_is_an_action_of_its_own_and_takes_no_repository_lock() -> Result<(), Error> {
+        let action = Value::text("poweroff");
+        assert!(matches!(Action::parse(&action), Ok(Action::Poweroff)));
+        assert!(!needs_repo_lock(&action, &Value::object([]))?);
+        Ok(())
+    }
 }

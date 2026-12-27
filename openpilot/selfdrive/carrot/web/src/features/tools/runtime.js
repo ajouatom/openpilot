@@ -385,6 +385,7 @@ function getToolCommandPreview(action, payload = {}) {
     case "rebuild_all": return "rebuild all";
     case "backup_settings": return "backup settings";
     case "reboot": return "reboot";
+    case "poweroff": return "power off";
     case "git_reset_repo_fetch": return "reset repo (fetch)";
     case "git_reset_repo_checkout": return `reset repo (checkout ${payload.branch || "unknown"})`;
     case "reset_calib": return "reset calib";
@@ -1597,6 +1598,17 @@ function initToolsPage() {
       await runTool("reboot");
     } catch (e) {
       showError("reboot", e);
+    }
+  });
+
+  bindOnce("btnPoweroff", async () => {
+    if (!await appConfirm(getUIText("poweroff_force_confirm", "Power off now, even while driving?\nSteering and speed assistance end at once."), {
+      title: getUIText("power_off", "Power Off"),
+    })) return;
+    try {
+      await runTool("poweroff");
+    } catch (e) {
+      showError("power off", e);
     }
   });
 
