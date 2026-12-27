@@ -1,8 +1,10 @@
 # Cruise coasting margin
 
 `CruiseCoastingPercent` defaults to 0, ranges from 0 to 10%, and uses one-percent
-steps. Zero preserves the existing longitudinal output. The setting does not
-raise cruise/MPC speed targets, change SCC modes, or add propulsion commands.
+steps. Zero preserves the existing longitudinal output. The setting has two parts:
+the controller eases braking just over the set speed (the control policy below), and
+the planner lets the car roll downhill within the posted limit. Only the second one
+raises the MPC's cruise speed. Neither changes SCC modes.
 
 ## Control policy
 
@@ -49,6 +51,37 @@ value. It is neither accumulated against a blocked actuator nor initialized to
 an artificial positive value. P/feedforward continue to reflect the normal plan.
 This does not promise a bounded jerk on a safety veto or a hard actual-speed
 ceiling. Existing downstream vehicle jerk handling remains in effect.
+
+## Rolling downhill
+
+An acceleration request of 0 holds the speed, downhill with regeneration, so the
+relief above does not let the car roll. `plannerd/src/downhill.rs` therefore raises
+the MPC's cruise speed to the ceiling and caps its acceleration at that of a car
+without motor or brake torque (the slope less the road drag, at most 0.4 m/s^2).
+Stops, curves and cars that appear keep the MPC's full braking.
+
+- Ceiling: the set speed times (1 + percent/100), but 1 km/h under the posted limit
+  and under every navigation cap. A set speed at or over the posted limit gains
+  nothing. When a cap comes down, the car starts back before the cap
+  reaches it, but only once the cap is under the posted limit.
+- The posted limit (`carrotMan.nRoadLimitSpeed`) counts only while somebody gives it:
+  a connected navigation app, or `carState.speedLimit` above 0. carrot-man keeps the
+  last road's value otherwise, and then the car does not roll.
+- It starts at the set speed, after one second with a free road. Any lead, a cut-in
+  candidate, a blinker, a lane change, ATC or a curve ends the gain, and the car
+  comes back to the set speed as it rolls or at 0.15 m/s^2 (0.25 over the ceiling). A
+  pedal, a stop, a lower set speed or another owner of the speed ends it at once.
+- While the car rolls, `cruiseCoastingTarget` is the MPC's cruise speed and
+  `cruiseCoastingPercent` is 0, so that the controller does not ease the way back.
+- However the roll ends, the controller's relief stays off until the car is back at the
+  set speed. It would hold the car above it, also over a posted limit that came down.
+- The road drag is that of an IONIQ 5 PE. Measure another car's before it uses this.
+
+Closed loop with the real planner and controller, the recorded drives and a car
+model, at 10 % (2026-12-26, not driven): in 37.6 h of cruise the car rolls at 4 of
+157 downhill places where the shipped code holds it, and in 7.5 h that were driven by
+hand at 1 of 129. No place brakes harder, comes closer to a car or passes a limit by
+more. At 143 of the 157 the set speed was already at or over the posted limit.
 
 The approach was informed by the historical
 [Twilsonco GM output-stage coasting implementation](https://github.com/prodigz/openpilot-twilsonco-archive/blob/f1660891c8e364b11f9518f1a907b33f4c615885/selfdrive/car/gm/carcontroller.py#L238-L258).

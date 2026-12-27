@@ -31,6 +31,8 @@ pub struct CarState {
     /// The stock navigation knows this road but no speed limit for it: alleys,
     /// housing estates. Few of them have a traffic light.
     pub navi_without_limit: bool,
+    /// The stock navigation's speed limit of now, km/h; 0 without one.
+    pub speed_limit: f64,
     /// card still owns a paddle stop (slowing, or handed to a light).
     pub paddle_stop_active: bool,
 }

@@ -14,6 +14,33 @@ pub(super) struct Conditions {
 }
 
 impl LongitudinalPlanner {
+    /// Plain cruise at the driver's set speed, with nothing else in charge.
+    pub(super) fn steady_cruise(
+        &self,
+        input: &Input<'_>,
+        carrot: &CarrotPlanner,
+        conditions: &Conditions,
+    ) -> bool {
+        let car = input.carrot.car;
+        self.vehicle.longitudinal_control
+            && !conditions.reset
+            && self.reset_decel_timer == 0
+            && input.coasting_checks
+            && self.mpc.mode == PlannerMode::Acc
+            && self.mpc.solution_status == 0
+            && !input.force_deceleration
+            && !self.should_stop
+            && !self.fcw
+            && !car.gas_pressed
+            && !car.brake_pressed
+            && car.carrot_cruise == 0
+            && !car.standstill
+            && carrot.soft_hold_active == 0
+            && carrot.eco_target_speed == 0.
+            && (self.cruise_kph - conditions.cruise_kph).abs() < 0.001
+            && (carrot.cruise_speed - conditions.cruise).abs() < 0.001
+    }
+
     pub(super) fn update_coasting(
         &mut self,
         input: &Input<'_>,
@@ -40,31 +67,16 @@ impl LongitudinalPlanner {
         });
         let no_lead =
             !radar.lead_one.status && !radar.lead_two.status && !radar.lead_cut_in_risk.status;
-        let enabled = self.vehicle.longitudinal_control
-            && !conditions.reset
-            && self.reset_decel_timer == 0
-            && input.coasting_checks
-            && self.mpc.mode == PlannerMode::Acc
+        let enabled = self.steady_cruise(input, carrot, &conditions)
             && self.mpc.source == MpcSource::Cruise
-            && self.mpc.solution_status == 0
+            && !self.downhill.over
             && current
-            && !input.force_deceleration
-            && !self.should_stop
-            && !self.fcw
-            && !car.gas_pressed
-            && !car.brake_pressed
-            && car.carrot_cruise == 0
-            && !car.standstill
-            && carrot.soft_hold_active == 0
             && no_lead
             && conditions.cutin.is_none()
             && !conditions.turn_blocked
             && !carrot.atc_active
             && !carrot.lane_change_active
-            && matches!(carrot.x_state, XState::Cruise | XState::E2eCruise)
-            && carrot.eco_target_speed == 0.
-            && (self.cruise_kph - conditions.cruise_kph).abs() < 0.001
-            && (carrot.cruise_speed - conditions.cruise).abs() < 0.001;
+            && matches!(carrot.x_state, XState::Cruise | XState::E2eCruise);
         self.coasting_target = self.coasting.update(&CoastingInput {
             enabled,
             restart: conditions.reset,

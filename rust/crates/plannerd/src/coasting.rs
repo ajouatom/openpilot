@@ -210,6 +210,24 @@ mod tests {
     }
 
     #[test]
+    fn a_set_speed_raised_on_a_roll_downhill_and_lowered_again_is_reached() {
+        let mut road = Road::at(90.);
+        road.input.speed = 97. / 3.6;
+        // The planner clears the plan on every cycle of a roll.
+        road.set(100.);
+        for _ in 0..40 {
+            road.plan.update(&road.input);
+            road.plan.reset();
+        }
+        road.set(95.);
+        assert_eq!(road.run(0.5), 0.);
+        while road.over() > 0. {
+            assert_eq!(road.run(DT), 0.);
+        }
+        assert!(road.run(2.) > 0.);
+    }
+
+    #[test]
     fn a_car_with_the_setting_at_zero_never_coasts() {
         let mut road = Road::at(100.);
         road.input.percent = 0.;

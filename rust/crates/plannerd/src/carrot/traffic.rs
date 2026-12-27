@@ -322,10 +322,6 @@ impl CarrotPlanner {
         }
         let held = std::mem::replace(&mut self.gas_pressed, car.gas_pressed);
         let pressed = car.gas_pressed && !held;
-        if !self.engaged {
-            // By hand the pedal only drives the car: it says nothing about the light.
-            self.traffic_starting_count = 0;
-        }
         match self.red_after_gas {
             // The second press means it, however soon it comes.
             Some(_) if pressed => self.red_after_gas = None,
