@@ -27,6 +27,8 @@ from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.tesla_turn_signals import TeslaTurnSignals
+from opendbc.car.tesla.tesla_controls import TeslaControls
+from opendbc.car.tesla.values import TeslaFlags
 from openpilot.selfdrive.car.voice_indicator import NativeVoiceIndicator, native_indicator
 from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
 from openpilot.selfdrive.car.hyundai_kick import KickOutput
@@ -184,6 +186,14 @@ class Car:
 
     self.mock_carstate = MockCarState()
     self.v_cruise_helper = VCruiseCarrot(self.CP) #VCruiseHelper(self.CP)
+    self.tesla_controls = None
+    if (self.CP.brand == "tesla" and not self.CP.passive and self.CP.flags & TeslaFlags.HAS_VEHICLE_BUS
+        and self.CP.carFingerprint in ("TESLA_MODEL_3", "TESLA_MODEL_Y")):
+      self.v_cruise_helper.tesla_sync = getattr(self.CI.CC, "speed_sync", None)
+      wheel, stalk = self.params.get_int("TeslaWheelHoldAction"), self.params.get_int("TeslaStalkHoldAction")
+      if wheel or stalk:
+        self.tesla_controls = TeslaControls(wheel, stalk)
+        self.tesla_lane_event = 0
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.experimental_mode = self.params.get_bool("ExperimentalMode")
@@ -216,6 +226,26 @@ class Car:
     self.apply_detail = {}
     self.runtime_diagnostics = RuntimeDiagnostics('card', cloudlog.event, peak_metric='state_tail_ms',
                                                   peak_metrics=('apply_ms',))
+
+  def _tesla_gesture(self, CS, packets, now):
+    if self.tesla_controls is None:
+      return
+    self.v_cruise_helper.tesla_action = None
+    if (not CS.canValid or CS.vehicleSensorsInvalid or CS.gearShifter != car.CarState.GearShifter.drive
+        or CS.buttonEvents or not self.sm.alive["carControl"] or not self.sm.valid["carControl"]):
+      self.tesla_lane_event = 0
+      self.tesla_controls.wheel.armed = self.tesla_controls.stalk.armed = False
+      return
+    action = self.tesla_controls.observe(packets, now)
+    if action in ("laneLeft", "laneRight") and self.sm["carControl"].latActive:
+      self.tesla_lane_event = now if action == "laneRight" else -now
+    if 0 <= now - abs(self.tesla_lane_event) < 100_000_000:
+      CS.teslaWheelLaneEvent = self.tesla_lane_event
+    if action == "AlwaysLateral" or (action == "ExperimentalMode" and self.CP.openpilotLongitudinalControl
+                                     and self.params.get_bool("ExperimentalModeConfirmed")):
+      self.params.put_bool_nonblocking(action, not self.params.get_bool(action))
+    elif action in ("gapAdjustCruise", "carrotCruise") and self.sm["carControl"].enabled:
+      self.v_cruise_helper.tesla_action = action
 
   def _log_tesla_signals(self, CS, now: int) -> None:
     changed = self.tesla_signals.status != self.tesla_signal_status
@@ -270,6 +300,7 @@ class Car:
       CS.autoTurnSignalReadyRequestId = self.tesla_signals.ready_request_id(signal_now)
       CS.autoTurnSignalStatus = self.tesla_signals.status if self.CP.brand == "tesla" else ""
       self._log_tesla_signals(CS, signal_now)
+      self._tesla_gesture(CS, can_list, signal_now)
     if self.sm.updated['customReservedRawData0']:
       try:
         self.xiaoge_vision_result = parse_xiaoge_vision_payload(bytes(self.sm['customReservedRawData0']))

@@ -13,6 +13,9 @@ class CarInterface(CarInterfaceBase):
   RadarInterface = RadarInterface
 
   def update(self, can_packets):
+    can_packets = list(can_packets)
+    if getattr(getattr(self, "CC", None), "speed_sync", None) is not None:
+      self.CC.speed_sync.observe(can_packets)
     # Keep the exact vehicle-bus idle frame as the only template for generated
     # speed-wheel messages. Repacking the DBC fields would lose unknown bits.
     for mono_time, frames in can_packets:
@@ -74,7 +77,14 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.LONG_CONTROL.value
       if candidate in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and Params().get_bool("TeslaCanTrafficStop"):
         ret.flags |= TeslaFlags.CAN_TRAFFIC_STOP.value
-      if has_vehicle_bus and Params().get_bool("TeslaAutoSpeedLimit"):
+      supported = candidate in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y)
+      if supported and Params().get_bool("TeslaDashSpeed"):
+        ret.flags |= TeslaFlags.DASH_SPEED.value
+      if (supported and fingerprint[CANBUS.vehicle].get(0x3DF) == 8 and
+          fingerprint[CANBUS.vehicle].get(0x3C2) == 8 and Params().get_bool("TeslaSpeedSync")):
+        ret.flags |= TeslaFlags.SPEED_SYNC.value
+        ret.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.SPEED_SYNC.value
+      elif has_vehicle_bus and Params().get_bool("TeslaAutoSpeedLimit"):
         ret.flags |= TeslaFlags.AUTO_SPEED_LIMIT.value
         ret.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.AUTO_SPEED_LIMIT.value
 

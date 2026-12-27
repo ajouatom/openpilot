@@ -2,6 +2,7 @@
 
 #include "safety_declarations.h"
 #include "safety_tesla_turn_signals.h"
+#include "safety_tesla_speed_sync.h"
 
 static bool tesla_longitudinal = false;
 static bool tesla_stock_aeb = false;
@@ -38,6 +39,7 @@ static int tesla_get_steer_ctrl_type(const int ctrl_type) {
 
 static void tesla_rx_hook(const CANPacket_t *to_push) {
   tesla_turn_rx(to_push);
+  tesla_sync_rx(to_push);
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
 
@@ -247,26 +249,38 @@ static bool tesla_tx_hook(const CANPacket_t *to_send) {
     }
   }
 
-  if (addr == 0x3C2U) {
-    const uint8_t tick = GET_BYTE(to_send, 3) & 0x3FU;
-    const bool tick_allowed = (tick == 1U) || (tick == 0x3FU);
-    bool template_matches = tesla_speed_button_rx_template_valid;
-    for (int i = 0; i < 8; i++) {
-      if (i == 3) {
-        template_matches &= (GET_BYTE(to_send, i) & 0xC0U) == (tesla_speed_button_rx_template[i] & 0xC0U);
-      } else {
-        template_matches &= GET_BYTE(to_send, i) == tesla_speed_button_rx_template[i];
-      }
-    }
-    const uint32_t now = microsecond_timer_get();
-    const bool template_fresh = get_ts_elapsed(now, tesla_speed_button_rx_timestamp) <= 1500000U;
-    const bool rate_allowed = !tesla_speed_button_last_tx_valid ||
-                              (get_ts_elapsed(now, tesla_speed_button_last_tx_timestamp) >= 250000U);
-    if (!(tesla_auto_speed_limit && controls_allowed && tick_allowed && template_matches && template_fresh && rate_allowed)) {
+  if (addr == 0x213U) {
+    if (violation || !tesla_sync_cmd_tx(to_send, tesla_stock_aeb, tesla_summon, tesla_stock_steering_control)) {
       violation = true;
+    }
+  }
+
+  if (addr == 0x3C2U) {
+    if (tesla_sync_enabled) {
+      if (violation || !tesla_sync_tx(to_send, tesla_stock_aeb, tesla_summon, tesla_stock_steering_control)) {
+        violation = true;
+      }
     } else {
-      tesla_speed_button_last_tx_valid = true;
-      tesla_speed_button_last_tx_timestamp = now;
+      const uint8_t tick = GET_BYTE(to_send, 3) & 0x3FU;
+      const bool tick_allowed = (tick == 1U) || (tick == 0x3FU);
+      bool template_matches = tesla_speed_button_rx_template_valid;
+      for (int i = 0; i < 8; i++) {
+        if (i == 3) {
+          template_matches &= (GET_BYTE(to_send, i) & 0xC0U) == (tesla_speed_button_rx_template[i] & 0xC0U);
+        } else {
+          template_matches &= GET_BYTE(to_send, i) == tesla_speed_button_rx_template[i];
+        }
+      }
+      const uint32_t now = microsecond_timer_get();
+      const bool template_fresh = get_ts_elapsed(now, tesla_speed_button_rx_timestamp) <= 1500000U;
+      const bool rate_allowed = !tesla_speed_button_last_tx_valid ||
+                                (get_ts_elapsed(now, tesla_speed_button_last_tx_timestamp) >= 250000U);
+      if (!(tesla_auto_speed_limit && controls_allowed && tick_allowed && template_matches && template_fresh && rate_allowed)) {
+        violation = true;
+      } else {
+        tesla_speed_button_last_tx_valid = true;
+        tesla_speed_button_last_tx_timestamp = now;
+      }
     }
   }
 
@@ -331,6 +345,14 @@ static safety_config tesla_init(uint16_t param) {
     {0x3C2, 1, 8},  // VCLEFT_switchStatus
     {0x3E9, 1, 8},  // DAS_bodyControls, separately gated by AUTO_TURN_SIGNALS
   };
+  static const CanMsg TESLA_M3_Y_SPEED_SYNC_TX_MSGS[] = {
+    {0x488, 0, 4},  // DAS_steeringControl
+    {0x2b9, 0, 8},  // DAS_control
+    {0x27D, 0, 3},  // APS_eacMonitor
+    {0x213, 1, 3},  // UI_cruiseControl, gated by TESLA_FLAG_SPEED_SYNC
+    {0x3C2, 1, 8},  // VCLEFT_switchStatus, gated by TESLA_FLAG_SPEED_SYNC
+    {0x3E9, 1, 8},  // DAS_bodyControls, separately gated by AUTO_TURN_SIGNALS
+  };
 
   const uint16_t TESLA_FLAG_FSD_14 = 2;
   const uint16_t TESLA_FLAG_AUTO_SPEED_LIMIT = 4;
@@ -347,10 +369,12 @@ static safety_config tesla_init(uint16_t param) {
   tesla_turn_cancel_count = 0U;
   tesla_turn_cancel_started = 0U;
 
+  tesla_longitudinal = false;
 #ifdef ALLOW_DEBUG
   const int TESLA_FLAG_LONGITUDINAL_CONTROL = 1;
   tesla_longitudinal = GET_FLAG(param, TESLA_FLAG_LONGITUDINAL_CONTROL);
 #endif
+  tesla_sync_configure(param, tesla_longitudinal, tesla_hw4_gen2);
 
   tesla_stock_aeb = false;
   tesla_stock_steering_control = false;
@@ -386,10 +410,16 @@ static safety_config tesla_init(uint16_t param) {
   };
 
   if (tesla_hw4_gen2) {
+    if (tesla_sync_enabled) {
+      return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks_gen2, TESLA_M3_Y_SPEED_SYNC_TX_MSGS);
+    }
     if (tesla_longitudinal && tesla_auto_speed_limit) {
       return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks_gen2, TESLA_M3_Y_AUTO_SPEED_TX_MSGS);
     }
     return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks_gen2, TESLA_M3_Y_TX_MSGS);
+  }
+  if (tesla_sync_enabled) {
+    return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks, TESLA_M3_Y_SPEED_SYNC_TX_MSGS);
   }
   if (tesla_longitudinal && tesla_auto_speed_limit) {
     return BUILD_SAFETY_CFG(tesla_model3_y_rx_checks, TESLA_M3_Y_AUTO_SPEED_TX_MSGS);

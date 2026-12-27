@@ -13,6 +13,7 @@ from opendbc.safety.tests.common import CANPackerPanda
 MSG_DAS_steeringControl = 0x488
 MSG_APS_eacMonitor = 0x27d
 MSG_DAS_Control = 0x2b9
+MSG_UI_CRUISE_CONTROL = 0x213
 MSG_VCLEFT_SWITCH_STATUS = 0x3C2
 OBSERVED_SPEED_WHEEL_IDLE = bytes.fromhex("010000c000000000")
 
@@ -404,6 +405,15 @@ class TestTeslaAutoSpeedLimitSafety(TestTeslaLongitudinalSafety):
         self.assertFalse(self._tx(self._speed_wheel_msg(1)))
 
 
+class TestTeslaSpeedSyncSafety(TestTeslaLongitudinalSafety):
+  TX_MSGS = [*TestTeslaLongitudinalSafety.TX_MSGS, [MSG_UI_CRUISE_CONTROL, 1], [MSG_VCLEFT_SWITCH_STATUS, 1]]
+
+  def setUp(self):
+    super().setUp()
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, TeslaSafetyFlags.LONG_CONTROL | TeslaSafetyFlags.SPEED_SYNC)
+    self.safety.init_tests()
+
+
 class Gen2SafetyMixin:
   def setUp(self):
     super().setUp()
@@ -421,6 +431,10 @@ class TestTeslaGen2LongitudinalSafety(Gen2SafetyMixin, TestTeslaLongitudinalSafe
 
 
 class TestTeslaGen2AutoSpeedLimitSafety(Gen2SafetyMixin, TestTeslaAutoSpeedLimitSafety):
+  pass
+
+
+class TestTeslaGen2SpeedSyncSafety(Gen2SafetyMixin, TestTeslaSpeedSyncSafety):
   pass
 
 
