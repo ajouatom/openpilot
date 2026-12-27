@@ -128,6 +128,8 @@ pub(crate) struct Calibration {
     pub calibrated: bool,
     pub rpy: Option<[f32; 3]>,
     pub wide_from_device: Option<[f32; 3]>,
+    /// 바닥에서 카메라까지(m)
+    pub height: Option<f32>,
 }
 
 impl Calibration {
@@ -135,6 +137,7 @@ impl Calibration {
         self.calibrated = m.get_cal_status() == Ok(Status::Calibrated);
         self.rpy = read_three(m.get_rpy_calib()?);
         self.wide_from_device = read_three(m.get_wide_from_device_euler()?);
+        self.height = m.get_height()?.iter().next().filter(|height| (0.5..3.0).contains(height));
         Ok(())
     }
 }

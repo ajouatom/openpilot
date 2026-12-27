@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { choose } from './engine.mjs';
 import { preferenceLabels } from '../apps/web/src/device/preferences/labels.ts';
 import { uploadLabels } from '../apps/web/src/device/preferences/upload-labels.ts';
 
@@ -19,10 +20,7 @@ const openLayout = async page => {
 export async function exercisePreferences(page, base, check) {
   await page.goto(base + '/drive');
   const t = preferenceLabels[await page.locator('html').getAttribute('lang')];
-  const select = async (label, option) => {
-    await page.getByRole('combobox', { name: label, exact: true }).click();
-    await page.getByRole('listbox', { name: label, exact: true }).getByRole('option', { name: option, exact: true }).click();
-  };
+  const select = (label, option) => choose(page.getByRole('combobox', { name: label, exact: true }), option);
   const enabled = value => page.locator('main [data-value="' + value + '"]:enabled').waitFor();
   const toggle = async label => {
     const target = page.getByRole('switch', { name: label, exact: true });
@@ -47,7 +45,7 @@ export async function exercisePreferences(page, base, check) {
   await page.locator('.app-theme-toggle').click();
   const dialog = page.locator('dialog[open]');
   // One choice changes this browser at once and becomes the first language of others.
-  const choose = async lang => {
+  const chooseLanguage = async lang => {
     const [response] = await Promise.all([
       page.waitForResponse(reply => reply.url() === base + prefs && reply.request().method() === 'PATCH'),
       dialog.locator('.app-sheet-option[lang=' + lang + ']').click(),
@@ -57,9 +55,9 @@ export async function exercisePreferences(page, base, check) {
     await dialog.locator('.app-sheet-option[lang=' + lang + '][aria-pressed=true]').waitFor();
     await response.finished();
   };
-  await choose('en');
+  await chooseLanguage('en');
   await check?.('language');
-  await choose('ko');
+  await chooseLanguage('ko');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await page.locator('nav a[href="/logs"]:visible').click();

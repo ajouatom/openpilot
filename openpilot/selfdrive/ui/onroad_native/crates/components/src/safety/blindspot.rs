@@ -8,7 +8,7 @@ use crate::road::{RoadScene, joined};
 use crate::state::blindspot_color;
 use crate::tokens::blindspot::{self, Tokens};
 use crate::tokens::path;
-use crate::{Linger, Settle, Shown, Stay, Ui, ease_out, far_end, lerp, point_at, share};
+use crate::{Linger, Settle, Shown, Stay, Ui, beside, ease_out, far_end, lerp, share};
 
 /// 잠깐 끊긴 옆 차를 이어 두는 시간(초). 새로 잡힌 것은 늦추지 않는다
 const HOLD: f32 = 0.5;
@@ -68,23 +68,23 @@ impl<'a> Wall<'a> {
         Self { scene, lane, outward, on_path, t, lift: path::get(device).lift, near: t.near, end }
     }
 
-    /// `distance` 앞에서 빛이 선 자리의 옆과 높이(m).
-    fn foot(&self, distance: f32) -> (f32, f32) {
-        let p = point_at(&self.scene.road.path, distance);
-        let (y, z) = (p.y + self.outward * self.t.path_offset, p.z + self.lift);
+    /// `distance` 앞에서 빛이 선 바닥.
+    fn foot(&self, distance: f32) -> Point3 {
+        let p = beside(&self.scene.road.path, distance, self.outward * self.t.path_offset);
+        let p = Point3 { z: p.z + self.lift, ..p };
         if self.on_path >= 1.0 {
-            return (y, z);
+            return p;
         }
-        let q = point_at(self.lane, distance);
-        let beside = q.y + self.outward * self.t.lane_offset;
-        (lerp(beside, y, self.on_path), lerp(q.z, z, self.on_path))
+        let q = beside(self.lane, distance, self.outward * self.t.lane_offset);
+        let mix = |from: f32, to: f32| lerp(from, to, self.on_path);
+        Point3 { x: mix(q.x, p.x), y: mix(q.y, p.y), z: mix(q.z, p.z) }
     }
 
     /// `distance` 앞에서 바닥 위 `height` 미터. 화면 한 장보다 더 벗어나면 버린다.
     fn at(&self, distance: f32, height: f32) -> Option<Point> {
-        let (y, z) = self.foot(distance);
+        let foot = self.foot(distance);
         let (w, h) = (self.scene.view.w, self.scene.view.h);
-        let at = self.scene.projection.project(distance, y, z - height)?;
+        let at = self.scene.projection.project(foot.x, foot.y, foot.z - height)?;
         ((-w..=w * 2.0).contains(&at.x) && (-h..=h * 2.0).contains(&at.y)).then_some(at)
     }
 

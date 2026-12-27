@@ -89,6 +89,9 @@ export function createPlayback(opts: Options) {
     if (!supported() || document.hidden) return;
     if (failed()) setAttempt(value => value + 1);
     setFailed(false);
+    // Otherwise the iPhone's silent switch mutes the alerts without a sign.
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = 'playback';
     try {
       if (!context || context.state === 'closed') {
         context = new Audio({ latencyHint: 'interactive' });

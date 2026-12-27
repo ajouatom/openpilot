@@ -5,7 +5,6 @@ use scene::{Painter, Point, Rgba, Ribbon, RoadProjection};
 
 use super::RoadScene;
 use super::band::{Fade, Rows, heights, stripe};
-use crate::state::DriveState;
 use crate::tokens::lane_line::{self, Tokens};
 use crate::tokens::path;
 use crate::{Ambient, Settle, Ui, dashes, far_end, smooth_line};
@@ -133,7 +132,7 @@ struct Stripe<'a> {
 impl Stripe<'_> {
     /// 선에서 옆으로 `sides` 미터만큼 벌어진 띠.
     fn band(&self, sides: [f32; 2]) -> Rows {
-        stripe(self.projection, self.line, sides)
+        stripe(self.projection, self.line, sides, 0.0)
     }
 
     /// 멀어질수록 옅어지는 띠. 진하기는 `span` 높이를 따라 바뀐다.
@@ -164,7 +163,7 @@ impl Stripe<'_> {
         let under = (lane.half * t.under_scale, t.under.alpha(self.ambient.under(t.under_alpha)));
         for dash in dashes(self.line, offset, dash, gap) {
             for (half, color) in [under, (lane.half, lane.color.alpha(lane.strength))] {
-                let rows = apart(&stripe(self.projection, &dash, [-half, half]));
+                let rows = apart(&stripe(self.projection, &dash, [-half, half], 0.0));
                 p.even_ribbon(Ribbon::new(&rows), |_| color);
             }
         }
@@ -211,10 +210,10 @@ impl LaneLine {
             return;
         }
         let farthest = far_end(&road.lanes[0]).clamp(10.0, 95.0);
-        let lock = match ui.drive {
-            _ if ui.now.car.brake_lights => colors.brake,
-            DriveState::Override => colors.override_,
-            _ => colors.on,
+        let lock = if ui.now.car.brake_lights {
+            colors.brake
+        } else {
+            colors.override_.mix(colors.on, scene.tint.share())
         };
         let locked = scene.lane_mode && scene.leaving < 1.0;
         let lock = locked.then_some((lock, 1.0 - scene.leaving));

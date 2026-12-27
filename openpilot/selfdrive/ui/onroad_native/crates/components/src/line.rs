@@ -49,17 +49,64 @@ pub fn smooth_line(line: &[Point3]) -> Line {
 fn across(line: &[Point3], i: usize) -> [f32; 2] {
     let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if dx <= 0.0 {
-        return [0.0, 1.0];
-    }
-    let length = (dx * dx + dy * dy).sqrt();
-    [-dy / length, dx / length]
+    let length = dx.hypot(dy);
+    // 멈춰 있으면 점들이 한자리에 모여 방향이 없다.
+    if length > 0.05 { [-dy / length, dx / length] } else { [0.0, 1.0] }
 }
 
 /// `i`번째 점에서 선과 직각으로 `by` 미터 떨어진 점. 굽은 길에서도 폭이 고르다.
 pub fn aside(line: &[Point3], i: usize, by: f32) -> Point3 {
     let (p, [ahead, right]) = (line[i], across(line, i));
     Point3 { x: p.x + ahead * by, y: p.y + right * by, z: p.z }
+}
+
+/// 선 위 `distance` 미터 앞에서 선과 직각으로 `by` 미터 떨어진 점.
+pub fn beside(line: &[Point3], distance: f32, by: f32) -> Point3 {
+    let p = point_at(line, distance);
+    let (Some(first), Some(last)) = (line.first(), line.last()) else {
+        return Point3 { y: p.y + by, ..p };
+    };
+    let (from, to) = ((distance - 0.5).max(first.x), (distance + 0.5).min(last.x));
+    if by == 0.0 || to <= from {
+        return Point3 { y: p.y + by, ..p };
+    }
+    let (dx, dy) = (to - from, point_at(line, to).y - point_at(line, from).y);
+    let length = dx.hypot(dy);
+    Point3 { x: distance - dy / length * by, y: p.y + dx / length * by, z: p.z }
+}
+
+/// 내 차에서 곧게 잰 거리가 `reach`를 넘기 전까지의 선. 되돌아 굽은 길도 끊기지 않는다.
+pub fn within_reach(line: &[Point3], reach: f32) -> Line {
+    let mut out = Line::new();
+    for p in line.iter().skip_while(|p| p.x < 0.0) {
+        let far = p.x.hypot(p.y);
+        if far <= reach {
+            let _ = out.try_push(*p);
+            continue;
+        }
+        if let Some(last) = out.last().copied() {
+            let near = last.x.hypot(last.y);
+            let k = ((reach - near) / (far - near)).clamp(0.0, 1.0);
+            if k > 0.01 {
+                let end =
+                    Point3 { x: lerp(last.x, p.x, k), y: lerp(last.y, p.y, k), z: lerp(last.z, p.z, k) };
+                let _ = out.try_push(end);
+            }
+        }
+        break;
+    }
+    out
+}
+
+/// 짧은 선을 가던 쪽으로 `by` 미터 더 잇는다. 멈춰 있으면 점들이 한자리에 모여 방향이 없으므로 곧게 잇는다.
+pub fn extend(line: &mut Line, by: f32) {
+    let Some(last) = line.last().copied().filter(|_| by > 0.0) else { return };
+    let before = line.iter().rev().find(|p| (last.x - p.x).hypot(last.y - p.y) > 0.3);
+    let heading = before.map_or(0.0, |p| {
+        (last.y - p.y).atan2(last.x - p.x) * ((last.x.hypot(last.y) - 1.0) / 3.0).clamp(0.0, 1.0)
+    });
+    let (sin, cos) = heading.sin_cos();
+    let _ = line.try_push(Point3 { x: last.x + cos * by, y: last.y + sin * by, z: last.z });
 }
 
 pub fn far_end(line: &[Point3]) -> f32 {
@@ -152,6 +199,8 @@ impl Taken {
 
 #[cfg(test)]
 mod tests {
+    use core::f32::consts::PI;
+
     use super::*;
 
     fn line(points: &[(f32, f32)]) -> Line {
@@ -201,6 +250,63 @@ mod tests {
             let toward = [-line[i].x, 50.0 - line[i].y];
             assert!((dx * toward[0] + dy * toward[1]) / (0.2 * 50.0) > 0.998, "{i}");
         }
+    }
+
+    /// 반지름 6 m 로 왼쪽으로 돌아 나오는 길. 1 m 마다 한 점
+    fn u_turn() -> Line {
+        let on = |s: f32| {
+            let turned = ((s - 4.0) / 6.0).clamp(0.0, PI);
+            let after = (s - 4.0 - 6.0 * PI).max(0.0);
+            Point3 { x: s.min(4.0) + 6.0 * turned.sin() - after, y: 6.0 * turned.cos() - 6.0, z: 0.0 }
+        };
+        (0..34).map(|i| on(i as f32)).collect()
+    }
+
+    #[test]
+    fn a_road_that_turns_back_is_not_cut() {
+        let road = u_turn();
+        assert_eq!(within_reach(&road, 40.0).len(), road.len());
+        // 끝까지 폭이 고르고, 오른쪽 변은 늘 바깥이다.
+        for i in 1..road.len() {
+            let (a, b) = (aside(&road, i, -0.9), aside(&road, i, 0.9));
+            assert!(((b.x - a.x).hypot(b.y - a.y) - 1.8).abs() < 1e-3);
+            let far = |p: Point3| (p.x - 4.0).hypot(p.y + 6.0);
+            assert!(!(8..20).contains(&i) || far(b) > far(a), "{i}");
+        }
+    }
+
+    #[test]
+    fn the_reach_ends_the_line_at_that_distance() {
+        let near = within_reach(&ramp(), 25.0);
+        let last = near.last().unwrap();
+        assert!((last.x.hypot(last.y) - 25.0).abs() < 0.05);
+        let straight = line(&[(-3.0, 0.0), (0.0, 0.0), (9.0, 0.0)]);
+        assert_eq!(within_reach(&straight, 5.0), line(&[(0.0, 0.0), (5.0, 0.0)]));
+        assert!(within_reach(&line(&[(30.0, 0.0)]), 5.0).is_empty());
+    }
+
+    #[test]
+    fn a_short_line_goes_on_the_way_it_went() {
+        let mut stopped = line(&[(0.0, 0.0), (0.01, 0.02), (0.02, -0.01)]);
+        extend(&mut stopped, 8.0);
+        assert!((stopped[3].x - 8.02).abs() < 1e-4 && (stopped[3].y + 0.01).abs() < 1e-4);
+        let mut turning = line(&[(0.0, 0.0), (3.0, 0.0), (5.0, 2.0)]);
+        extend(&mut turning, 2.0);
+        let step = turning[3].x - 5.0;
+        assert!((step - 2.0_f32.sqrt()).abs() < 1e-3 && (turning[3].y - 2.0 - step).abs() < 1e-3);
+        extend(&mut turning, 0.0);
+        assert_eq!(turning.len(), 4);
+    }
+
+    #[test]
+    fn beside_is_square_to_the_line() {
+        let road = ramp();
+        for x in [5.0, 12.0, 25.0] {
+            let (p, q) = (point_at(&road, x), beside(&road, x, 0.9));
+            assert!(((q.x - p.x).hypot(q.y - p.y) - 0.9).abs() < 1e-4);
+            assert!((q.x.hypot(q.y - 50.0) - 49.1).abs() < 0.05, "{x}");
+        }
+        assert_eq!(beside(&road, 12.0, 0.0), point_at(&road, 12.0));
     }
 
     #[test]

@@ -301,7 +301,7 @@ fn observed(name: &str, spec: &SettingSpec, levels: u8, raw: String) -> Option<S
                 let max = i64::from(levels);
                 if n <= 0 { max } else { n.clamp(2, max) }
             } else {
-                n
+                allowed(spec, n)
             };
             SettingValue::Number(n)
         }
@@ -322,6 +322,24 @@ pub(crate) fn valid_setting(spec: &SettingSpec, value: &SettingValue) -> bool {
     }
 }
 
+/// A range can become narrower than what an earlier version saved. Offer the
+/// nearest allowed value, so the setting can still be seen and changed.
+#[cfg(unix)]
+fn allowed(spec: &SettingSpec, raw: i64) -> i64 {
+    let SettingValue::Number(default) = spec.default else {
+        return raw;
+    };
+    if valid_number(spec, default, raw) {
+        return raw;
+    }
+    let near = raw.max(spec.min.unwrap_or(raw));
+    let near = near.min(spec.max.unwrap_or(near));
+    [near, near.max(spec.nonzero_min.unwrap_or(near))]
+        .into_iter()
+        .find(|&n| valid_number(spec, default, n))
+        .unwrap_or(default)
+}
+
 // Sentinels and the automatic default can lie outside the editable range.
 #[cfg(unix)]
 fn valid_number(spec: &SettingSpec, default: i64, raw: i64) -> bool {
@@ -336,6 +354,29 @@ fn valid_number(spec: &SettingSpec, default: i64, raw: i64) -> bool {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_value_outside_a_narrowed_range_is_shown_as_the_nearest_allowed_one() {
+        let spec = |default, min, max, nonzero_min| {
+            let mut spec = serde_json::from_value::<SettingSpec>(serde_json::json!({
+                "default": default, "min": min, "max": max, "step": 1,
+            }))
+            .unwrap();
+            spec.nonzero_min = nonzero_min;
+            spec
+        };
+        let stopping = spec(-50, -100, -50, None);
+        for (raw, shown) in [(0, -50), (-49, -50), (-300, -100), (-70, -70)] {
+            assert_eq!(allowed(&stopping, raw), shown);
+        }
+        let ratio = spec(0, 0, 200, Some(30));
+        for (raw, shown) in [(0, 0), (10, 30), (900, 200), (-5, 0), (31, 31)] {
+            assert_eq!(allowed(&ratio, raw), shown);
+        }
+        // An automatic default outside the range stays what it is.
+        assert_eq!(allowed(&spec(-1, 5, 9, None), -1), -1);
+    }
 
     #[test]
     fn a_missing_or_broken_catalog_falls_back_to_the_next() {

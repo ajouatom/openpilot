@@ -9,7 +9,7 @@ use crate::number::{distance_text, miles_text};
 use crate::shell::{Language, sidebar};
 use crate::state::{DriveState, is_full_alert};
 use crate::tokens::layout;
-use crate::{Ambient, Words};
+use crate::{Ambient, Words, lerp};
 
 /// 도로 화면이 놓이는 크기(px). 기기는 늘 [`crate::size`]이고, 웹은 보이는 크기에 맞춰 C3 배치를 넓히거나 좁힌다.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,9 +176,14 @@ impl<'a> Ui<'a> {
         alert.system.map_or((&alert.text1, &alert.text2), |system| self.language.alert(system))
     }
 
-    /// 밤에 눌러 둔 색. 전체 화면 경고 중에는 누르지 않는다.
+    /// 밤에 끌어올린 색. 전체 화면 경고 중에는 그대로 둔다.
     pub fn ink(&self, color: Rgba) -> Rgba {
         if self.calm { color } else { self.ambient.ink(color) }
+    }
+
+    /// 밖이 어두운 만큼 `day`에서 `night`로 옮긴 값.
+    pub fn night(&self, day: f32, night: f32) -> f32 {
+        if self.calm { day } else { lerp(day, night, self.ambient.dark) }
     }
 }
 

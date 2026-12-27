@@ -266,7 +266,15 @@ mod tests {
         assert_eq!(fs::read(root.join("old.ts")).unwrap(), b"new");
         // A recording cut short by power loss has no index and no writer.
         drop(recorder);
-        let plan = scan();
+        // A program that another test starts holds the closed files until its own exec.
+        let mut plan = scan();
+        for _ in 0..100 {
+            if plan.skipped() == 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            plan = scan();
+        }
         assert_eq!((plan.count(), plan.skipped()), (3, 1));
         assert_eq!(plan.apply(), 3);
         fs::remove_file(root.join("link.ts")).unwrap();

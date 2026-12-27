@@ -16,9 +16,11 @@ on:
       - 'openpilot/selfdrive/ui/translations/languages.json'
       - 'scripts/carrot_web_watchdog.sh'
       - 'scripts/carrot_web_native.sh'
+      - 'scripts/carrot_recovery.sh'
       - 'scripts/finish_update.sh'
       - 'openpilot/selfdrive/carrot/carrot_server.py'
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
+      - 'openpilot/system/tests/test_carrot_recovery.py'
       - 'openpilot/system/tests/test_finish_update.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
@@ -88,9 +90,10 @@ jobs:
           - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 844}
           - {arch: x86_64, os: ubuntu-24.04, part: browser, width: 1280}
           - {arch: x86_64, os: ubuntu-24.04, part: host}
+          - {arch: x86_64, os: ubuntu-24.04, part: host, engine: webkit}
           - {arch: x86_64, os: ubuntu-24.04, part: package}
           - {arch: aarch64, os: ubuntu-24.04-arm, part: package}
-    name: ${{ matrix.part }} (${{ matrix.arch }}${{ matrix.width && format(', {0} px', matrix.width) }})
+    name: ${{ matrix.part }} (${{ matrix.arch }}${{ matrix.width && format(', {0} px', matrix.width) }}${{ matrix.engine && format(', {0}', matrix.engine) }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -160,6 +163,7 @@ jobs:
           bash -n ../../../../launch_chffrplus.sh
           bash -n ../../../../scripts/carrot_web_watchdog.sh
           bash -n ../../../../scripts/carrot_web_native.sh
+          bash -n ../../../../scripts/carrot_recovery.sh
           bash -n deploy/trial/carrot_web_watchdog.sh
       - name: Check Carrot Vision
         if: matrix.part == 'vision'
@@ -177,7 +181,7 @@ jobs:
         working-directory: openpilot/system/tests
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE"
-          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_finish_update.py test_launch_order.py
+          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_carrot_recovery.py test_finish_update.py test_launch_order.py
       - name: Install the media and Android tools
         if: matrix.part == 'browser' || matrix.part == 'host'
         run: |
@@ -195,15 +199,19 @@ jobs:
         run: node web/scripts/browser.mjs
       - name: Exercise integrated stores and two-tab conflicts
         if: matrix.part == 'host'
+        env:
+          CARROT_TEST_ENGINE: ${{ matrix.engine }}
         run: |
+          # iPhones have no other engine, whatever browser is installed.
+          if [[ $CARROT_TEST_ENGINE ]]; then (cd web && pnpm exec playwright-core install --with-deps "$CARROT_TEST_ENGINE"); fi
           cargo build --locked -p carrot-web --example trial_host
           npm ci --prefix ../../../../tools/carrot_assistant --ignore-scripts --no-audit --no-fund
           node integration-tests/host.mjs target/debug/examples/trial_host
       - name: Exercise the drive screen in Chrome
-        if: matrix.part == 'host'
+        if: matrix.part == 'host' && !matrix.engine
         run: node web/scripts/vision-screen-browser.mjs
       - name: Exercise the road video over failing links
-        if: matrix.part == 'host'
+        if: matrix.part == 'host' && !matrix.engine
         run: |
           cargo build --locked -p carrot-web --example stream_host --example sample_vision
           node web/scripts/road-video-browser.mjs target/debug/examples/stream_host

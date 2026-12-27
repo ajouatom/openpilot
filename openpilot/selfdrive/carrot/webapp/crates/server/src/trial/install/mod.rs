@@ -5,7 +5,7 @@ mod stage;
 
 use super::{
     Entry,
-    state::{ATTEMPTED, NEXT, Selection, Slot, Store},
+    state::{NEXT, Selection, Slot, Store},
     verify::{self, Verified},
 };
 use std::{env::consts::ARCH, fs, io, path::PathBuf};
@@ -110,11 +110,8 @@ pub(super) fn run(store: &Store, source: Option<&str>) -> io::Result<()> {
 
     // After rollback, the confirmed build and the last attempt differ.
     // Replaying the confirmed build would erase the failed attempt on boot.
-    let attempted = root.join(ATTEMPTED);
-    if (next.try_exists()? && fs::read(&next)? == request)
-        || (attempted.try_exists()? && fs::read(attempted)? == request)
-        || store.target(Slot::Good)? == Some(selection)
-    {
+    // Queueing an interrupted one again would also restart its count of tries.
+    if store.handled(&selection)? {
         return Ok(());
     }
     stage.queue(&next, &request)

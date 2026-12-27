@@ -9,6 +9,20 @@ use serde_json::{Map, Value};
 /// An immutable view. Unknown or private fields are never returned to a caller.
 pub struct WebSettings(Map<String, Value>);
 
+/// The choices of a remote support session, under the names of the previous web.
+const SUPPORT: [(&str, &str, &[&str]); 3] = [
+    (
+        "support_permission_mode",
+        "approve_each",
+        &["approve_each", "allow_all"],
+    ),
+    ("support_ttl_seconds", "1800", &["900", "1800", "3600"]),
+    (
+        "support_command_timeout_seconds",
+        "30",
+        &["15", "30", "60", "120"],
+    ),
+];
 const REBOOT_MODES: &[&str] = &["off", "park", "disengaged"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +80,14 @@ impl WebSettings {
                 self.boolean_or("drive_hud_visible", true)?.into(),
             ),
         ]);
+        for (key, default, choices) in SUPPORT {
+            let value = if self.0.contains_key(key) {
+                self.choice(key, choices)?
+            } else {
+                default.to_owned()
+            };
+            values.insert(key.into(), value.into());
+        }
         self.add_layout_fields(&mut values);
         Ok(values)
     }

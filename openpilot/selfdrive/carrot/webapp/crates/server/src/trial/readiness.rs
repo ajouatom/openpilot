@@ -339,7 +339,8 @@ fn every_writer_has_a_decision_and_live_features_follow_their_switch() {
         "assistant_drive",
         "assistant_settings",
         "assistant_tools",
-        "preview_backup", // allowed in every mode
+        "preview_backup",     // allowed in every mode
+        "save_recovery_push", // only on port 6999
     ];
     let schema: Value =
         serde_json::from_slice(include_bytes!("../../../../schemas/openapi.json")).unwrap();

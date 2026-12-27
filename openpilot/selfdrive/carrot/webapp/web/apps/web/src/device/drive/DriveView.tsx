@@ -19,7 +19,6 @@ import type { DeviceStream } from '../stream';
 import { driveLabels } from './labels';
 import { toolsLabels } from './tools-labels';
 import type { createLayout } from './layout';
-import { displayMode } from './display';
 import { createRoad } from './road';
 import { createNavi } from './navi/session';
 import { Pane } from './Pane';
@@ -57,7 +56,7 @@ export function DriveView(props: {
     return (view.mode !== 'area_2' && view.area1 === content)
       || (view.mode !== 'area_1' && view.area2 === content);
   }
-  const road = createRoad(() => canWatch() && shows('vision'), () => props.locale, () => displayMode(source.data()?.vision_display_mode));
+  const road = createRoad(() => canWatch() && shows('vision'), () => props.locale, () => source.data()?.vision_display_mode ?? 'normal');
   const navi = createNavi(() => canNavigate() && shows('navigation'), () => supportsFeature(props.features, 'navi_diagnostic'));
   const [panel, setPanel] = createSignal<'layout' | 'destination' | 'billing'>();
   const close = () => setPanel(undefined);

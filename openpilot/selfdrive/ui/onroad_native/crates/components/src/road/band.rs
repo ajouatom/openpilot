@@ -10,22 +10,12 @@ use crate::{aside, lerp};
 pub(crate) const MAX_ROWS: usize = 48;
 pub(crate) type Rows = ArrayVec<[Point; 2], MAX_ROWS>;
 
-/// 선에서 옆으로 `sides` 미터만큼 벌어진 띠. 한쪽이라도 화면에서 너무 멀면 그 줄을 버린다.
-pub(crate) fn band(projection: &RoadProjection, line: &[Point3], sides: [f32; 2], lift: f32) -> Rows {
-    line.iter()
-        .filter_map(|p| {
-            let side = |y| projection.visible(p.x, p.y + y, p.z + lift);
-            Some([side(sides[0])?, side(sides[1])?])
-        })
-        .take(MAX_ROWS)
-        .collect()
-}
-
-/// 선을 따라 폭이 고른 띠. `sides`는 선에서 직각으로 잰 자리(m)다.
-pub(crate) fn stripe(projection: &RoadProjection, line: &[Point3], sides: [f32; 2]) -> Rows {
+/// 선을 따라 폭이 고른 띠. `sides`는 선에서 직각으로, `lift`는 아래로 잰 자리(m)다.
+/// 한쪽이라도 화면에서 너무 멀면 그 줄을 버린다.
+pub(crate) fn stripe(projection: &RoadProjection, line: &[Point3], sides: [f32; 2], lift: f32) -> Rows {
     let seen = |i, by| {
         let p = aside(line, i, by);
-        projection.visible(p.x, p.y, p.z)
+        projection.visible(p.x, p.y, p.z + lift)
     };
     (0..line.len()).filter_map(|i| Some([seen(i, sides[0])?, seen(i, sides[1])?])).take(MAX_ROWS).collect()
 }
