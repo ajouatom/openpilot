@@ -5,7 +5,7 @@ const deletedKey = 'cw-logs-hidden-v1';
 const segmentSortKey = 'cw-logs-segment-sort-v1';
 
 function readSegmentSort() {
-  try { return localStorage.getItem(segmentSortKey) === 'desc'; } catch { return false; }
+  try { return localStorage.getItem(segmentSortKey) !== 'asc'; } catch { return true; }
 }
 
 function readRecent(): string {

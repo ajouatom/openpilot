@@ -15,7 +15,7 @@ const wideQuery = '(min-width: 900px)';
 const memory: Record<Order, PageMemory<DashcamRoute>> = { asc: createMemory(), desc: createMemory() };
 
 function savedOrder(): Order {
-  try { return localStorage.getItem(sortKey) === 'desc' ? 'desc' : 'asc'; } catch { return 'asc'; }
+  try { return localStorage.getItem(sortKey) === 'asc' ? 'asc' : 'desc'; } catch { return 'desc'; }
 }
 
 /** `done` runs after the transfer was accepted, never when the dialog is dismissed. */
