@@ -18,6 +18,7 @@ import { verifyLifecycle } from './lifecycle.mjs';
 import { verifyCommands } from './commands.mjs';
 import { verifyTerminal } from './terminal.mjs';
 import { verifySupport } from './support.mjs';
+import { verifyRecovery } from './recovery.mjs';
 import { verifyPower } from './power.mjs';
 import { checkAssistantHost } from './assistant.mjs';
 import { compileAndroid, discover, restoreAndroid } from './android.mjs';
@@ -100,7 +101,7 @@ function snapshot(directory = root) {
 
 async function browser(url, phase) {
   // Keep the loopback diagnostic service responsive while Chrome exercises the relay.
-  const args = phase === 'support' ? ['web/scripts/support-browser.mjs', url] : ['web/scripts/host-browser.mjs', url, phase];
+  const args = ['support', 'recovery'].includes(phase) ? [`web/scripts/${phase}-browser.mjs`, url] : ['web/scripts/host-browser.mjs', url, phase];
   const child = spawn(process.execPath, args, { stdio: 'inherit', timeout: 90000 });
   const [code, signal] = await once(child, 'close');
   assert.equal(code, 0, 'host browser ' + phase + ' stopped with ' + (signal ?? code));
@@ -249,6 +250,25 @@ try {
   await withHost('read', async (_, url) => {
     const name = await fetch(url + '/api/params_bulk?names=CarName', { redirect: 'error' });
     assert.deepEqual(await name.json(), { ok: true, values: { CarName: 0 } });
+    const path = url + '/api/params_bulk?names=ClusterHud,ClusterHudConnected,ClusterHudDebug,IsOnroad';
+    async function demand(values) {
+      const res = await fetch(path, { redirect: 'error', headers: { 'Accept-Encoding': 'identity' } });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('content-encoding'), null);
+      const body = await res.text();
+      assert.equal(Number(res.headers.get('content-length')), Buffer.byteLength(body));
+      assert.deepEqual(JSON.parse(body), { ok: true, values });
+    }
+    await demand({ ClusterHud: 0, ClusterHudConnected: false, ClusterHudDebug: 0, IsOnroad: false });
+    const fields = { ClusterHud: '1', ClusterHudConnected: '1', ClusterHudDebug: '0', IsOnroad: '1' };
+    for (const [key, value] of Object.entries(fields)) writeFileSync(join(androidRoot, 'params/d', key), value);
+    await demand({ ClusterHud: 1, ClusterHudConnected: true, ClusterHudDebug: 0, IsOnroad: true });
+    writeFileSync(join(androidRoot, 'params/d/ClusterHudConnected'), '2');
+    await demand({ ClusterHud: 1, ClusterHudConnected: false, ClusterHudDebug: 0, IsOnroad: true });
+    for (const suffix of [',private', '&names=CarName', ',CarName']) {
+      assert.equal((await fetch(path + suffix)).status, 404);
+    }
   }, { directory: androidDir });
   await restoreAndroid(androidRoot, run => withHost('full', run, { directory: androidDir }), android);
   await limited('read');
@@ -275,6 +295,11 @@ try {
     stageStatic(supportDir);
     await verifySupport(supportRoot, (mode, run) => withHost(mode, run, { directory: supportDir, graceful: true }),
       url => browser(url, 'support'));
+    const recoveryDir = mkdtempSync(join(dir, 'recovery-'));
+    const recoveryRoot = prepareHost(recoveryDir);
+    stageStatic(recoveryDir);
+    await verifyRecovery(recoveryRoot, (mode, run) => withHost(mode, run, { directory: recoveryDir, graceful: true }),
+      url => browser(url, 'recovery'));
   }
   const powerDir = mkdtempSync(join(dir, 'power-'));
   await verifyPower(prepareHost(powerDir), (mode, run) => withHost(mode, run, { directory: powerDir }));
@@ -359,6 +384,7 @@ try {
       drive_hud_visible: true, carrot_navi_split_ratio: '0.70', carrot_navi_vertical_split_ratio: '0.50',
       carrot_navi_horizontal_mode: 'split', carrot_navi_horizontal_area_1: 'vision', carrot_navi_horizontal_area_2: 'navigation',
       carrot_navi_vertical_mode: 'split', carrot_navi_vertical_area_1: 'vision', carrot_navi_vertical_area_2: 'navigation',
+      support_permission_mode: 'approve_each', support_ttl_seconds: '1800', support_command_timeout_seconds: '30',
     });
   });
   assert.deepEqual(snapshot(), saved);

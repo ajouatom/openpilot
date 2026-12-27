@@ -1,16 +1,18 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { Badge, Button, Dialog, Spinner, type BadgeTone } from '@carrot/ui';
-import type { Job } from '@carrot/protocol';
+import type { Job, SettingsSnapshot } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { NotificationRow } from '@/shared/ui/notification';
 import { TransferDialog } from '../logs/upload/TransferDialog';
 import { uploadLabels } from '../logs/upload/labels';
 import { auditHref, labels as menuLabels } from '../menus';
 import { copy as settingsCopy } from '../settings/labels';
+import { catalogLinks, itemTitle } from '../settings/queries';
 import { short } from '../update/describe';
 import { labels as updateLabels } from '../update/labels';
 import { labels } from './labels';
-import { active, type JobInbox, type UpdateNotice } from './source';
+import type { News } from './news';
+import { active, type JobInbox } from './source';
 import { relativeTime } from './time';
 
 const targets = {
@@ -19,30 +21,55 @@ const targets = {
   assistant_tools: { href: '/system/diagnostics/assistant', label: 'assistant' },
   log_upload: { href: '/logs', label: 'navLogs' },
 } as const;
-const updateId = 'update';
+/** The names of a large change would hide the list. */
+const namesShown = 12;
 
 const tones: Record<Job['status'], BadgeTone> = {
   queued: 'neutral', running: 'accent', cancel_requested: 'warning', cancel_refused: 'warning',
   succeeded: 'success', partial_failure: 'warning', failed: 'danger', canceled: 'neutral', interrupted: 'warning',
 };
 
-function UpdateChanges(props: { update: UpdateNotice; locale: Locale; open: () => void }) {
+function NewsDetail(props: { news: News; locale: Locale; settings: SettingsSnapshot | undefined; visit: (href: string) => void }) {
   const t = () => labels[props.locale];
+  const target = () => props.news.kind === 'settings' ? { href: '/settings', label: 'navSettings' as const } : targets.git_update;
+  const links = createMemo(() => props.settings ? catalogLinks(props.settings) : new Map<string, string>());
+  const Names = (part: { label: string; names: readonly string[] }) => (
+    <Show when={part.names.length}>
+      <strong>{part.label}</strong>
+      <For each={part.names.slice(0, namesShown)}>{name => {
+        const item = () => props.settings?.items[name];
+        return <span>
+          <Show when={item() && links().get(name)} fallback={<code>{name}</code>}>{href =>
+            <a href={href()} data-reveal="">{itemTitle(item()!, name, props.locale)}</a>
+          }</Show>
+        </span>;
+      }}</For>
+      <Show when={part.names.length > namesShown}><span>{t().more(part.names.length - namesShown)}</span></Show>
+    </Show>
+  );
   return <>
-    <div class="notification-result__changes">
-      <strong>{t().changes(props.update.count)}</strong>
-      <code>{short(props.update.before)} → {short(props.update.after)}</code>
-      <For each={props.update.commits}>{commit => <span><code>{short(commit.hash)}</code> {commit.message}</span>}</For>
-    </div>
+    <Show when={props.news.kind === 'update' && props.news}>{update =>
+      <div class="notification-result__changes">
+        <strong>{t().changes(update().count)}</strong>
+        <code>{short(update().before)} → {short(update().after)}</code>
+        <For each={update().commits}>{commit => <span><code>{short(commit.hash)}</code> {commit.message}</span>}</For>
+      </div>
+    }</Show>
+    <Show when={props.news.kind === 'settings' && props.news}>{change =>
+      <div class="notification-result__changes">
+        <Names label={t().added} names={change().added} />
+        <Names label={t().removed} names={change().removed} />
+      </div>
+    }</Show>
     <div class="notification-result__actions">
-      <Button size="sm" class="notification-result__open" onClick={props.open}>
-        {t().visit(menuLabels[props.locale].update)}
+      <Button size="sm" class="notification-result__open" onClick={() => props.visit(target().href)}>
+        {t().visit(menuLabels[props.locale][target().label])}
       </Button>
     </div>
   </>;
 }
 
-export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () => void; visit: (href: string) => void }) {
+export function JobCenter(props: { inbox: JobInbox; settings: SettingsSnapshot | undefined; locale: Locale; close: () => void; visit: (href: string) => void }) {
   const { inbox } = props;
   const [expanded, setExpanded] = createSignal('');
   const [confirm, setConfirm] = createSignal(false);
@@ -52,9 +79,9 @@ export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () =>
   const time = createMemo(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'short', timeStyle: 'short' }));
   const percent = createMemo(() => new Intl.NumberFormat(props.locale, { style: 'percent' }));
   const finished = () => inbox.canClear() && inbox.ids().some(id => !active(inbox.entries().get(id)!));
-  // An update can be put away here. Finished jobs need the device to allow it.
-  const clearable = () => !inbox.failed() && (finished() || !!inbox.update() && (inbox.canClear() || !inbox.ids().length));
-  const count = () => inbox.ids().length + Number(!!inbox.update());
+  // News can be put away here. Finished jobs need the device to allow it.
+  const clearable = () => !inbox.failed() && (finished() || !!inbox.news().length && (inbox.canClear() || !inbox.ids().length));
+  const count = () => inbox.ids().length + inbox.news().length;
   const [now, setNow] = createSignal(Date.now());
   onSettled(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -71,7 +98,7 @@ export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () =>
   }
   async function clear() {
     if (finished() && !await inbox.change()) return;
-    inbox.clearUpdate();
+    inbox.clearNews();
     setConfirm(false);
     if (!inbox.entries().has(expanded())) setExpanded('');
     focus();
@@ -117,6 +144,26 @@ export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () =>
             </Show>
           </div>
           <ul class="app-sheet-list">
+            <For each={inbox.news()} keyed={item => item.id}>{news => {
+              const item = () => news();
+              const words = () => {
+                const current = item();
+                if (current.kind === 'restart') return { title: t().restartTitle, body: t().restartBody };
+                if (current.kind === 'update') return { title: t().updateTitle, body: t().updateBody };
+                return { title: t().settingsTitle, body: t().settingsBody(current.added.length, current.removed.length) };
+              };
+              return (
+                <NotificationRow id={item().kind} noticeId={item().kind} expanded={expanded() === item().id}
+                  autofocus={item().id === inbox.news()[0]?.id && !inbox.failed()} title={words().title} body={words().body}
+                  unread={!inbox.newsRead(item())} unreadLabel={t().unread} progressLabel={t().progress}
+                  onToggle={() => {
+                    inbox.markNews(item());
+                    setExpanded(expanded() === item().id ? '' : item().id);
+                  }}>
+                  <NewsDetail news={item()} locale={props.locale} settings={props.settings} visit={props.visit} />
+                </NotificationRow>
+              );
+            }}</For>
             <For each={inbox.ids()}>{id => {
               const job = () => inbox.entries().get(id)!;
               const notice = () => job().notice;
@@ -140,7 +187,7 @@ export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () =>
               };
               return (
                 <NotificationRow id={id} status={status()} expanded={expanded() === id}
-                  autofocus={id === inbox.ids()[0] && !inbox.failed()}
+                  autofocus={!inbox.news().length && id === inbox.ids()[0] && !inbox.failed()}
                   title={notice() ? settingsCopy[props.locale].copyJson : t().kind[job().kind]} unread={!inbox.read(job())} unreadLabel={t().unread}
                   onToggle={() => {
                     inbox.mark(job());
@@ -188,17 +235,6 @@ export function JobCenter(props: { inbox: JobInbox; locale: Locale; close: () =>
                 </NotificationRow>
               );
             }}</For>
-            <Show when={inbox.update()}>{update =>
-              <NotificationRow id={updateId} noticeId={updateId} expanded={expanded() === updateId}
-                autofocus={!inbox.ids().length} title={t().updateTitle} body={t().updateBody}
-                unread={inbox.updateUnread()} unreadLabel={t().unread} progressLabel={t().progress}
-                onToggle={() => {
-                  inbox.markUpdate();
-                  setExpanded(expanded() === updateId ? '' : updateId);
-                }}>
-                <UpdateChanges update={update()} locale={props.locale} open={() => props.visit(targets.git_update.href)} />
-              </NotificationRow>
-            }</Show>
           </ul>
         </Show>
       </div>

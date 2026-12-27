@@ -54,10 +54,11 @@ export function dashcamFrameUrl(segment: string, kind: 'thumbnail' | 'preview') 
   return endpoint(route, { segment }).href;
 }
 
+// With "no-referrer", Safari and Firefox send "Origin: null" and the server refuses every change.
 export function send(url: URL, method: Method, body?: unknown, signal = AbortSignal.timeout(defaultTimeoutMs)) {
   const response = fetch(url, {
     method: method.toUpperCase(), signal, mode: 'same-origin', credentials: 'omit',
-    cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
     ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
   if (method !== 'get' && !reports.includes(url.pathname)) {

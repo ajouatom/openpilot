@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const stream = '/api/v1/support/stream';
 const start = { type: 'start', ttl_seconds: 1800, command_timeout_seconds: 30, permission_mode: 'approve_each', note: '점검' };
-const request = action => ({ type: 'request', action });
+const run = command => ({ type: 'request', request: { kind: 'run', command } });
 const auth = pin => ({ type: 'auth', pin });
 const guestPath = session => '/ws/support_terminal/' + session.session_id;
 const get = (url, headers) => fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
@@ -21,27 +21,42 @@ async function until(label, check) {
   assert.fail('Timed out waiting for ' + label);
 }
 
+/** The shell breaks a line where the row ends, which depends on the length of its prompt. */
+const plain = text => text.replace(/\x1b\[[\d;?]*[a-zA-Z]|\s/g, '');
+
 async function connect(base, path) {
   const socket = new WebSocket(base.replace('http:', 'ws:') + path, { headers: { Origin: base } });
   const messages = [];
+  let output = '';
+  socket.binaryType = 'arraybuffer';
   socket.onmessage = ({ data }) => messages.push(data);
   await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
   const send = command => socket.send(JSON.stringify(command));
   const next = (type, matches = () => true) => until(type, () => {
     while (messages.length) {
       const data = messages.shift();
-      if (path === '/api/v1/terminal/stream' && typeof data !== 'string') continue;
-      assert.equal(typeof data, 'string');
+      if (typeof data !== 'string') {
+        assert.notEqual(path, stream);
+        output += new TextDecoder().decode(data);
+        continue;
+      }
       const event = JSON.parse(data);
-      if (path === '/api/v1/terminal/stream' && event.type === 'path') continue;
       if (event.type === type && matches(event)) return event;
-      // Owner snapshots may arrive between responses. Never skip guest events.
-      assert.ok(path === stream && event.type === 'active', 'Unexpected ' + event.type + ' waiting for ' + type);
+      // Snapshots, sizes and the folder may arrive at any time. Never skip a decision or an error.
+      const passing = path === stream ? ['active', 'starting', 'typing'] : ['path', 'ready', 'screen', 'resize', 'typing'];
+      assert.ok(passing.includes(event.type), 'Unexpected ' + event.type + ' waiting for ' + type);
     }
     assert.notEqual(socket.readyState, WebSocket.CLOSED, 'Disconnected waiting for ' + type);
   });
   return {
     send, next, close: () => socket.close(),
+    /** Read the terminal until it shows this. */
+    shows: text => until('terminal output', () => {
+      while (messages.length && typeof messages[0] !== 'string') output += new TextDecoder().decode(messages.shift());
+      if (messages.length && ['screen', 'resize', 'path'].includes(JSON.parse(messages[0]).type)) messages.shift();
+      return plain(output).includes(plain(text));
+    }),
+    type: text => socket.send(Buffer.from(text)),
     closed: () => until('socket close', () => socket.readyState === WebSocket.CLOSED),
     async denied(command, code) {
       send(command);
@@ -52,7 +67,8 @@ async function connect(base, path) {
 
 async function begin(owner, base, mode = 'approve_each') {
   owner.send({ ...start, permission_mode: mode });
-  const session = await owner.next('active', event => 'pin' in event);
+  await owner.next('starting');
+  const session = await owner.next('active');
   assert.match(session.session_id, /^[0-9a-f]{32}$/);
   assert.ok(typeof session.pin === 'string' && /^\d{6}$/.test(session.pin));
   const { origin } = new URL(session.guest_url);
@@ -62,6 +78,8 @@ async function begin(owner, base, mode = 'approve_each') {
   assert.equal(session.permission_mode, mode);
   assert.equal(session.command_timeout_seconds, start.command_timeout_seconds);
   assert.equal(session.note, start.note);
+  // A host without a tunnel tells nobody and stays on this computer.
+  assert.equal(session.notice, 'off');
   assert.ok(session.expires_in > 0 && session.expires_in <= start.ttl_seconds);
   assert.equal(session.guest_count, 0);
   assert.deepEqual(session.pending, []);
@@ -150,7 +168,8 @@ async function checkIsolation(session, base) {
   }
   assert.equal((await get(base + stream, { Origin: origin })).status, 403);
   const outsider = await connect(origin, guestPath(session));
-  await outsider.denied(request('status'), 'forbidden');
+  await outsider.denied(run('id'), 'forbidden');
+  await outsider.denied({ type: 'input', data: 'id\r' }, 'forbidden');
   outsider.close();
 }
 
@@ -159,35 +178,44 @@ async function approvals(owner, session, base) {
   const terminal = await connect(base, '/api/v1/terminal/stream');
   terminal.send({ type: 'attach', cols: 103, rows: 32 });
   await terminal.next('ready');
+  terminal.type('echo own-$((40 + 2))\r');
+  await terminal.shows('own-42');
   const guest = await joinGuest(session);
+  const screen = await guest.next('screen');
+  assert.deepEqual([screen.cols, screen.rows], [103, 32], 'A guest must not resize the terminal');
+  await guest.shows('own-42');
   await guest.denied(auth(session.pin), 'conflict');
-  async function pending(action) {
-    guest.send(request(action));
-    const { request_id, action: pendingAction, expires_in } = await guest.next('pending');
+  guest.send({ type: 'typing', text: 'echo ap' });
+  assert.equal((await owner.next('typing')).text, 'echo ap');
+  async function pending(command) {
+    guest.send(run(command));
+    const { request_id, expires_in } = await guest.next('pending');
     assert.match(request_id, /^[0-9a-f]{32}$/);
-    assert.equal(pendingAction, action);
     assert.ok(expires_in > 0 && expires_in <= session.command_timeout_seconds);
     const state = await owner.next('active', event => event.pending.some(item => item.request_id === request_id));
     assert.equal(state.guest_count, 1);
-    assert.ok(!('pin' in state));
+    assert.equal(state.pin, session.pin);
     assert.equal(state.pending.length, 1);
-    assert.equal(state.pending[0].action, action);
+    assert.deepEqual(state.pending[0].request, { kind: 'run', command });
     return { type: 'decide', session_id, request_id, approve: true };
   }
-  for (const [action, reading] of [
-    ['size', { cols: 103, rows: 32 }], ['status', { alive: true, clients: 1 }], ['status', null],
-  ]) {
-    const decision = await pending(action);
+  for (const [command, shown] of [['echo approved-$((40 + 2))', 'approved-42'], ['echo refused-$((40 + 2))', '']]) {
+    const decision = await pending(command);
     await guest.denied(decision, 'invalid');
-    await guest.denied(request('status'), 'busy');
     await owner.denied({ ...decision, session_id: '0'.repeat(32) }, 'conflict');
-    owner.send({ ...decision, approve: !!reading });
-    const result = { type: 'result', request_id: decision.request_id, action, outcome: reading ? 'approved' : 'rejected' };
-    if (reading) result.terminal = reading;
-    assert.deepEqual(await guest.next('result'), result);
+    owner.send({ ...decision, approve: !!shown });
+    const outcome = shown ? 'approved' : 'rejected';
+    assert.deepEqual(await guest.next('result'), { type: 'result', request_id: decision.request_id, outcome });
+    if (shown) await Promise.all([guest.shows(shown), terminal.shows(shown)]);
     await owner.denied(decision, 'conflict');
   }
-  const abandoned = await pending('size');
+  // Nothing but the approved line has reached the shell.
+  terminal.type('echo last-$((40 + 2))\r');
+  await terminal.shows('last-42');
+  assert.ok(!await Promise.race([terminal.shows('refused-').then(() => true, () => false), wait(300, false)]));
+  for (const command of ['', 'a\nb', '\x1b[8mhidden', 'a\u202eb']) await guest.denied(run(command), 'invalid');
+  await guest.denied({ type: 'input', data: 'id\r' }, 'forbidden');
+  const abandoned = await pending('id');
   guest.close();
   const left = await owner.next('active', event => event.guest_count === 0);
   assert.deepEqual(left.pending, []);
@@ -202,8 +230,11 @@ async function lockout(session) {
   // Switching sockets must not reset the session's attempt limit.
   for (let i = 1; i <= 5; i++) {
     const guest = await connect(session.origin, guestPath(session));
-    await guest.denied(wrong, i < 5 ? 'forbidden' : 'unavailable');
-    if (i < 5) guest.close();
+    if (i < 5) {
+      guest.send(wrong);
+      assert.deepEqual(await guest.next('denied'), { type: 'denied', remaining: 5 - i });
+      guest.close();
+    } else await guest.denied(wrong, 'unavailable');
     await guest.closed();
   }
   const locked = await connect(session.origin, guestPath(session));
@@ -212,29 +243,32 @@ async function lockout(session) {
 }
 
 async function automatic(owner, session, api) {
-  const first = await joinGuest(session);
-  const second = await joinGuest(session, false);
-  await second.denied(request('size'), 'busy');
-  const { alive, clients, cols, rows } = await api('terminal/status');
-  assert.equal(alive, false);
-  for (const [guest, action] of [[first, 'status'], [second, 'size']]) {
-    guest.send(request(action));
-    const result = await guest.next('result');
-    assert.match(result.request_id, /^[0-9a-f]{32}$/);
-    const terminal = action === 'status' ? { alive, clients } : { cols, rows };
-    assert.deepEqual(result, { type: 'result', action, request_id: result.request_id, outcome: 'approved', terminal });
-    if (guest === first) {
-      first.close();
-      assert.equal((await second.next('ready')).control_granted, true);
-    }
-  }
-  await second.denied(request('input'), 'invalid');
-  await stop(owner, session, second);
   assert.equal((await api('terminal/status')).alive, false);
+  // The first guest opens the shell when there is none.
+  const first = await joinGuest(session);
+  await first.next('screen');
+  const second = await joinGuest(session, false);
+  await second.next('screen');
+  await second.denied(run('id'), 'busy');
+  await second.denied({ type: 'input', data: 'id\r' }, 'forbidden');
+  first.send({ type: 'input', data: 'echo typed-$((40 + 2))\r' });
+  await Promise.all([first.shows('typed-42'), second.shows('typed-42')]);
+  first.close();
+  await second.next('ready', event => event.control_granted);
+  second.send(run('echo asked-$((40 + 2))'));
+  assert.equal((await second.next('result')).outcome, 'approved');
+  await second.shows('asked-42');
+  // With no owner page open, nothing runs.
+  owner.close();
+  await second.next('ready', event => !event.owner_present);
+  await second.denied({ type: 'input', data: 'id\r' }, 'conflict');
+  await second.denied(run('id'), 'conflict');
+  return second;
 }
 
 export async function verifySupport(root, host, browser) {
-  mkdirSync(join(root, 'terminal'));
+  // An ordinary shell, so that a command shows what it did.
+  mkdirSync(join(root, 'terminal/login'), { recursive: true });
   await host('read', async api => {
     assert.ok(!(await api('capabilities')).supported_features.includes('support_stream'));
     await api('support/stream', 'GET', undefined, 503);
@@ -255,7 +289,7 @@ export async function verifySupport(root, host, browser) {
     const owner = await connect(base, stream);
     const resumed = await owner.next('active');
     assert.equal(resumed.session_id, session.session_id);
-    assert.ok(!('pin' in resumed));
+    assert.equal(resumed.pin, session.pin);
     await checkIsolation(session, base);
     await approvals(owner, session, base);
     await lockout(session);
@@ -265,9 +299,18 @@ export async function verifySupport(root, host, browser) {
     assert.notEqual(next.session_id, session.session_id);
     assert.equal((await get(next.origin + new URL(session.guest_url).pathname)).status, 404);
     await owner.denied({ type: 'stop', session_id: session.session_id }, 'conflict');
-    await automatic(owner, next, api);
-    owner.close();
+    const guest = await automatic(owner, next, api);
     await owner.closed();
+    const back = await connect(base, stream);
+    await guest.next('ready', event => event.owner_present);
+    await stop(back, next, guest);
+    const shell = await connect(base, '/api/v1/terminal/stream');
+    shell.send({ type: 'attach', cols: 100, rows: 30 });
+    await shell.next('ready');
+    shell.send({ type: 'end' });
+    await shell.next('exit');
+    back.close();
+    await back.closed();
     await browser(base);
 
     // Leave a guest and owner attached across the host's graceful shutdown.

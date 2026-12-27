@@ -34,7 +34,7 @@ test('typed routes encode one segment and separate bodyless operations from JSON
   for (const [url, init] of calls) {
     assert.equal(url.origin, location.origin);
     assert.deepEqual([init.mode, init.credentials, init.cache, init.redirect, init.referrerPolicy],
-      ['same-origin', 'omit', 'no-store', 'error', 'no-referrer']);
+      ['same-origin', 'omit', 'no-store', 'error', 'same-origin']);
     if (init.method !== 'PATCH') {
       assert.equal(init.headers, undefined);
       assert.equal(init.body, undefined);

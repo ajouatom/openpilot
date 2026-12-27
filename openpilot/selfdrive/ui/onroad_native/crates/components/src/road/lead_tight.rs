@@ -1,23 +1,17 @@
-//! 기기보다 좁은 화면에서 앞차 박스와 거리 숫자의 자리. 둘 다 속도·표지판·카드에 닿지 않는다.
+//! 기기보다 좁은 화면에서 거리 숫자의 자리. 박스는 늘 차에 붙어 있고 숫자만 속도·표지판·카드를 피한다.
 
 use scene::{Point, Rect};
 
 use super::RoadScene;
-use super::lead_place::{LeadPlace, bound, fit_between};
+use super::lead_place::LeadPlace;
 use crate::layout::spare;
 use crate::screen::road::from_screen;
-use crate::tokens::lead_box::{Tokens, c3};
+use crate::tokens::lead_box::c3;
 use crate::tokens::{metric, speed_limit};
-use crate::{Settle, Ui, lerp, share};
+use crate::{Settle, Ui, lerp};
 
 /// 박스와 다른 글자 사이
 const APART: f32 = 12.0;
-/// 숫자를 안에 담을 수 있는 가장 좁은 박스의 반폭
-const LEAST_HALF: f32 = 84.0;
-/// 박스 아래에 적는 숫자가 쓰는 높이
-const DIGITS: f32 = 62.0;
-/// 글자 옆으로 비키기 시작하는 높이의 폭
-const EASE_IN: f32 = 40.0;
 /// 숫자와 다른 글자 사이
 const DIGITS_APART: f32 = 14.0;
 /// 더 나은 자리가 비어도 이만큼 기다렸다가 옮긴다. 지금 자리가 막히면 바로 옮긴다(초)
@@ -31,32 +25,6 @@ pub(super) fn between_words(ui: &Ui<'_>, scene: &RoadScene<'_>) -> Option<Rect> 
     let end = guide.turn_area(ui).map_or(guide.sign.x - speed_limit::C3.radius, |turn| turn.x);
     let (x, end) = (words.right() + APART, end - APART);
     (end > x).then(|| from_screen(ui, Rect::new(x, words.y, end - x, ui.height() - words.y)))
-}
-
-/// 박스가 아래 글자의 높이까지 내려오면 속도 묶음과 회전 안내 사이로 들인다.
-pub(super) fn beside_words(
-    ui: &Ui<'_>,
-    scene: &RoadScene<'_>,
-    place: LeadPlace,
-    ceiling: f32,
-    t: &Tokens,
-) -> LeadPlace {
-    let top = from_screen(ui, scene.layout.speed.words(ui)).y;
-    let low = share(place.y + DIGITS, top - EASE_IN, top);
-    let room = between_words(ui, scene).filter(|room| room.w >= LEAST_HALF * 2.0);
-    // 앞차가 글자 뒤에 있으면 글자 위에서 멈춘다. 그 위에도 자리가 없을 때만 옆으로 옮긴다.
-    let above = spare::middle(ui, scene.layout);
-    let has_above = ceiling + t.min_height + DIGITS + APART * 2.0 <= top
-        && (above.x + LEAST_HALF..above.right() - LEAST_HALF).contains(&place.x);
-    if let Some(room) = room
-        && (!has_above || (room.x..room.right()).contains(&place.x))
-    {
-        let (left, right) = (room.x, room.right());
-        let x0 = bound(place.x - place.half, left, right - LEAST_HALF * 2.0);
-        let x1 = bound(place.x + place.half, x0 + LEAST_HALF * 2.0, right);
-        return place.mix(LeadPlace { x: (x0 + x1) / 2.0, half: (x1 - x0) / 2.0, ..place }, low);
-    }
-    fit_between(place, ceiling, top - APART, t)
 }
 
 /// 숫자가 놓이는 자리. 테두리 위에는 적지 않는다.

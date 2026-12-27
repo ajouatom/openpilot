@@ -484,7 +484,7 @@ impl Attempt {
 }
 
 /// As the device's own clock shows it. Rust has no time zones of its own.
-fn local_time() -> String {
+pub(crate) fn local_time() -> String {
     Command::new("/usr/bin/date")
         .arg("+%Y-%m-%d %H:%M:%S")
         .output()

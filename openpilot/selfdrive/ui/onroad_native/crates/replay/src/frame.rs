@@ -274,6 +274,7 @@ fn read_plan(raw: &Value) -> Plan {
     Plan {
         follow_distance: follow_distance.filter(|distance| *distance > 0.0),
         traffic_state: integer_or(&raw["longTrafficState"], integer_or(&raw["trafficState"], 0)),
+        slowdown_kph: single(&raw["slowdownKph"]),
     }
 }
 

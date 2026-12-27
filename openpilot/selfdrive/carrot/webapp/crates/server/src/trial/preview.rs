@@ -9,8 +9,8 @@ use carrot_platform::{
 use carrot_web::{
     http::{
         Access, Bluetooth, Dashcam, Diagnostics, Heartbeat, HostSources, Maintenance,
-        NetworkSource, Obd, Pairing, PopularConfig, Power, Research, SettingsRoot, Terminal,
-        UploadConfig, VisionRelay, router_with_maintenance,
+        NetworkSource, Obd, Pairing, PopularConfig, Power, Remote, Research, SettingsRoot,
+        Terminal, UploadConfig, VisionRelay, router_with_maintenance,
     },
     jobs::JobStore,
     system::SystemSource,
@@ -58,7 +58,7 @@ fn heartbeat(port: u16) -> Option<Heartbeat> {
 
 /// A damaged history, or one from a newer release after a rollback, costs only
 /// the history. Keep the file. One that another process holds is not damaged.
-fn history(ledger: &Path) -> io::Result<JobStore> {
+pub(super) fn history(ledger: &Path) -> io::Result<JobStore> {
     if JobStore::read_only(ledger).is_err() {
         eprintln!("the job history is not readable, starting a new one");
         fs::rename(
@@ -69,26 +69,50 @@ fn history(ledger: &Path) -> io::Result<JobStore> {
     JobStore::open(ledger).map_err(|_| io::Error::other("preview job store unavailable"))
 }
 
+/// The places outside the web's own directory.
+pub(super) struct Paths<'a> {
+    pub data: &'a Path,
+    pub system: &'a Path,
+    pub repository: PathBuf,
+    /// Shared with the build, see launch_chffrplus.sh and common/repo_update.py.
+    pub lock: PathBuf,
+    pub on_device: bool,
+}
+
+impl<'a> Paths<'a> {
+    pub fn new(root: &'a Path) -> io::Result<Self> {
+        let data = root
+            .parent()
+            .ok_or_else(|| io::Error::other("invalid data root"))?;
+        let system = data
+            .parent()
+            .ok_or_else(|| io::Error::other("invalid system root"))?;
+        let on_device = system == Path::new("/");
+        // Rehearsals must never inherit an absolute lock path from the machine
+        // running the test.
+        let lock = env::var_os("CARROT_REPO_LOCK_PATH")
+            .filter(|path| on_device && !path.is_empty())
+            .map(Into::into)
+            .unwrap_or_else(|| system.join("tmp/carrot_repo_update.lock"));
+        Ok(Self {
+            data,
+            system,
+            repository: data.join("openpilot"),
+            lock,
+            on_device,
+        })
+    }
+}
+
 /// `live` is the private directory for the collector sockets, unless switched off.
 pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::Result<Host> {
-    let data = root
-        .parent()
-        .ok_or_else(|| io::Error::other("invalid data root"))?;
-    let system = data
-        .parent()
-        .ok_or_else(|| io::Error::other("invalid system root"))?;
-    let repository = data.join("openpilot");
-    // Match launch_chffrplus.sh and common/repo_update.py. Rehearsals must
-    // never inherit an absolute lock path from the machine running the test.
-    let on_device = system == Path::new("/");
-    let lock = if on_device {
-        env::var_os("CARROT_REPO_LOCK_PATH")
-            .filter(|path| !path.is_empty())
-            .map(Into::into)
-    } else {
-        None
-    }
-    .unwrap_or_else(|| system.join("tmp/carrot_repo_update.lock"));
+    let Paths {
+        data,
+        system,
+        repository,
+        lock,
+        on_device,
+    } = Paths::new(root)?;
     // The normal device reader owns a separate, possibly unreadable history.
     // Never recover or overwrite that history when the preview starts.
     let ledger = root.join("jobs-7000");
@@ -178,6 +202,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         sources.pairing = Some(Pairing::new("python3".into(), repository.clone(), connect));
         // Stopping Maintenance ends its session.
         sources.terminal = Some(Terminal::login_shell(repository.clone(), addr));
+        sources.remote = Some(Remote::device(data, false));
         sources.diagnostics = Some(Diagnostics::device(repository, media));
         sources.heartbeat = heartbeat(addr.port());
         sources.popular = popular();
@@ -194,6 +219,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     // other readers.
     let telemetry = live.as_ref().map(|live| {
         sources.navi = Some(live.navi.clone());
+        sources.feeds = Some(live.feeds.clone());
         sources.road = Some(live.road.clone());
         sources.cabin = Some(live.cabin.clone());
         live.telemetry.clone()

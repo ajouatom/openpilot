@@ -155,7 +155,14 @@ CANParser verification and Panda state evidence are private under
 `.analysis/archive/2026-11-09/casper-scc-1ef4/` and excluded from publication.
 Unrelated working-tree changes were preserved.
 
-## Implemented fault admission follow-up
+## Update on 2026-12-27
+
+CarState still records the Casper EV SCC, FCA and lead diagnostics. They no
+longer generate dedicated disengagement or no-entry events. The shared Panda
+CAN fault monitor remains active. This changes the response to the signals
+and leaves the cause of the intermittent input fault unresolved.
+
+## Implemented fault admission follow-up (historical)
 
 The recorded event checks only admitted relay failure, safety mismatches and
 message validity/timeout failures; they did not consume CAN interrupt faults or
