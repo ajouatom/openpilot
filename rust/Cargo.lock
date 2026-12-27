@@ -3888,6 +3888,7 @@ dependencies = [
  "chrono",
  "cxx",
  "cxx-build",
+ "libloading",
  "num-traits",
  "openpilot-carrot-recovery",
  "openpilot-hardware-control",

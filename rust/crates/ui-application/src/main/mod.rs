@@ -138,7 +138,58 @@ impl Main {
         diagnostics: &mut openpilot_startup_ui::diagnostics::Diagnostics,
         renderer: &mut openpilot_startup_ui::renderer::Renderer,
     ) -> Result<(), Error> {
-        self.recording.update(diagnostics, renderer)
+        self.recording
+            .update(&mut recording::Raylib(diagnostics, renderer))
+    }
+    /// The road is drawn by the onroad library; raylib only covers its place.
+    pub fn use_native_road(&mut self) -> Result<(), Error> {
+        self.with_road(|road| {
+            road.use_native();
+            Ok(())
+        })
+    }
+    fn with_road<T>(
+        &mut self,
+        run: impl FnOnce(&mut Road) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        match &mut self.layout {
+            Layout::Big(big) => run(&mut big.road),
+            Layout::Compact(compact) => run(&mut *compact.road.get_mut::<Road>()?),
+        }
+    }
+    /// The road is what this layout shows, and nothing is moving over it.
+    pub fn shows_road(&mut self) -> Result<bool, Error> {
+        match &self.layout {
+            Layout::Big(big) => Ok(big.mode == Mode::Onroad),
+            Layout::Compact(_) => self.with_road(|road| Ok(road.settled())),
+        }
+    }
+    /// A tap that nothing on the native road used. The C3 sidebar is part of
+    /// the native road, so only the C4 goes home.
+    pub fn road_tapped(&mut self) -> Result<(), Error> {
+        self.with_road(|road| {
+            road.tapped();
+            Ok(())
+        })
+    }
+    /// Runs in place of painting while the onroad library draws.
+    pub fn update_without_render(
+        &mut self,
+        root: &WidgetHandle,
+        onboarding: &WidgetHandle,
+        stack: &openpilot_ui_framework::stack::NavigationStack,
+        frame: &Frame<'_>,
+        host: &mut openpilot_startup_ui::onroad::Host,
+    ) -> Result<(), Error> {
+        self.tick(root, onboarding, stack, frame)?;
+        if let Layout::Big(big) = &mut self.layout {
+            big.transition(self.context.ui.borrow().started, frame);
+        }
+        self.recording.rendered = true;
+        self.recording.update(host)?;
+        let recording = self.recording.active();
+        let draw_time = host.draw_time();
+        self.with_road(|road| road.native_tick(recording, draw_time))
     }
     pub fn events(
         &mut self,

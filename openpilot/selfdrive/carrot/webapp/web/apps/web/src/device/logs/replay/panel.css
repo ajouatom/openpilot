@@ -1,0 +1,23 @@
+@layer cw.patterns {
+  .replay-side .replay-side__body[data-tab] {
+    flex: 1 1 0;
+    overflow: auto;
+    min-width: 0;
+  }
+
+  .replay-side__body .replay-graph__track:focus-within {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  .replay-side__body .replay-extrema .cw-btn,
+  .replay-side__body .replay-forward__nearest {
+    white-space: normal;
+  }
+
+  @container (max-width: 15rem) {
+    .log-player .replay-side__tabs button {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+}

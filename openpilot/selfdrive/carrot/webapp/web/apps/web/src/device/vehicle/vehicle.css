@@ -1,0 +1,17 @@
+@layer cw.patterns {
+  .vehicle-picker .cw-dialog__body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .vehicle-picker .app-sheet-option:disabled {
+    cursor: default;
+    transform: none;
+  }
+
+  .vehicle-picker .app-sheet-option:disabled[aria-pressed="false"] {
+    background: var(--cw-bg-surface);
+    color: var(--cw-fg-muted);
+    border-color: var(--cw-border-subtle);
+  }
+}

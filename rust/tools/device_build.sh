@@ -160,9 +160,34 @@ if [[ ! -f $sdk/.id || $(<"$sdk/.id") != "$sdk_id" ]]; then
   unpack sdk "$sdk" || fail 'Could not unpack build tools'
   echo "$sdk_id" > "$sdk/.id"
 fi
+# Git holds these as LFS pointers. Carrot Web's updater resets the checkout, and
+# AGNOS 20.8 has no git-lfs, so the unpacked files turn into their pointers
+# again. A copy is kept here; without a matching one the bundle is unpacked.
+lfs_files=(openpilot/selfdrive/carrot/web/assets/alert_camera.svg
+  openpilot/selfdrive/carrot/web/assets/alert_police.svg
+  openpilot/selfdrive/carrot/xiaoge/assets/lane.onnx
+  openpilot/selfdrive/carrot/xiaoge/assets/v_asm_model.onnx)
+is_pointer() { [[ -f $1 && $(stat -c %s "$1") -lt 1024 ]] && grep -aq '^version https://git-lfs' "$1"; }
+restore_lfs() {  # 1 when a file is still a pointer
+  local file copy oid missing=0
+  for file in "${lfs_files[@]}"; do
+    copy=$store/lfs-files/${file##*/}
+    if is_pointer "$file"; then
+      oid=$(sed -n 's/^oid sha256://p' "$file")
+      if [[ -f $copy && $(sha256sum "$copy" | cut -d' ' -f1) == "$oid" ]]; then
+        cp "$copy" "$file.tmp" && mv "$file.tmp" "$file" || missing=1
+      else
+        missing=1
+      fi
+    elif [[ -f $file ]] && ! cmp -s "$file" "$copy"; then
+      mkdir -p "$store/lfs-files" && cp "$file" "$copy.tmp" && mv "$copy.tmp" "$copy"
+    fi
+  done
+  return $missing
+}
 assets_id=$(bundle_id assets)
 assets_stamp=rust/bin/.assets
-if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]]; then
+if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]] || ! restore_lfs; then
   status 'Preparing runtime files'
   if [[ -L rust/bin ]]; then
     rm rust/bin || fail 'Could not replace the packaged runtime link'
@@ -172,6 +197,7 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
   # The unpacked models equal their LFS pointers through the clean filter;
   # refreshing the index is enough for Git to see the checkout as unchanged.
   git update-index -q --refresh || true
+  restore_lfs || true
   install_update_helper
   start_ui
 fi

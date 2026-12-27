@@ -1,0 +1,9 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .destination-page {
+    align-content: start;
+    gap: var(--cw-space-4);
+    overflow-wrap: anywhere;
+  }
+}

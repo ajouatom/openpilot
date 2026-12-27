@@ -1,0 +1,27 @@
+[package]
+name = "raster"
+description = "그릴 것의 목록을 GLES 나 CPU 로 그린다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+png.workspace = true
+scene.workspace = true
+swash.workspace = true
+
+# webgl 은 glow 와 같은 이름으로 쓴다. lib.rs 를 본다.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glow.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+webgl.workspace = true
+
+[dev-dependencies]
+platform.workspace = true
+
+[lints]
+workspace = true

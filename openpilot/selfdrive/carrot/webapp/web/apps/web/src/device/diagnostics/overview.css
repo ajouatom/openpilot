@@ -1,0 +1,18 @@
+@layer cw.patterns {
+  .diag-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    min-width: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .diag-page .system-row__chevron {
+      transition: transform var(--cw-motion-duration-fast) var(--cw-motion-ease-standard);
+    }
+  }
+
+  .diag-page .system-row[aria-expanded="true"] .system-row__chevron {
+    transform: rotate(90deg);
+  }
+}

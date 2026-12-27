@@ -733,7 +733,7 @@ impl Monitor {
         }
     }
 
-    async fn run(mut self) {
+    async fn run(&mut self) {
         let mut registration: Option<(Address, Vec<u8>)> = None;
         let mut next_config = 0.;
         loop {
@@ -821,13 +821,42 @@ impl Monitor {
     }
 }
 
-/// Starts the monitor on its own thread and runtime.
-pub fn start() -> Arc<Shared> {
-    let shared = Arc::new(Shared {
+fn new_monitor(shared: Arc<Shared>) -> Monitor {
+    Monitor {
+        shared,
+        owner: Owner::new("S3 BLE"),
+        client: Bluez::new(None),
+        owned: None,
+        worker: None,
+        intent: Intent::new(monotonic()),
+        attrs: None,
+        session: None,
+        next_start: 0.,
+        source: None,
+        params: None,
+        sent: VecDeque::with_capacity(6),
+        next_badge: 0.,
+        last_display: None,
+        proven_at: -10.,
+        last_command: None,
+        last_signal_at: monotonic(),
+        firmware_image: None,
+        firmware_checked: None,
+        firmware_next: 0.,
+    }
+}
+
+fn new_shared() -> Arc<Shared> {
+    Arc::new(Shared {
         state: Mutex::new("idle".into()),
         firmware: Mutex::new("waiting".into()),
         next_discovery: Mutex::new(0.),
-    });
+    })
+}
+
+/// Starts the monitor on its own thread and runtime.
+pub fn start() -> Arc<Shared> {
+    let shared = new_shared();
     let monitor_shared = Arc::clone(&shared);
     let started = std::thread::Builder::new()
         .name("b1-monitor".into())
@@ -838,34 +867,63 @@ pub fn start() -> Arc<Shared> {
             else {
                 return;
             };
-            runtime.block_on(
-                Monitor {
-                    shared: monitor_shared,
-                    owner: Owner::new("S3 BLE"),
-                    client: Bluez::new(None),
-                    owned: None,
-                    worker: None,
-                    intent: Intent::new(monotonic()),
-                    attrs: None,
-                    session: None,
-                    next_start: 0.,
-                    source: None,
-                    params: None,
-                    sent: VecDeque::with_capacity(6),
-                    next_badge: 0.,
-                    last_display: None,
-                    proven_at: -10.,
-                    last_command: None,
-                    last_signal_at: monotonic(),
-                    firmware_image: None,
-                    firmware_checked: None,
-                    firmware_next: 0.,
-                }
-                .run(),
-            );
+            runtime.block_on(new_monitor(monitor_shared).run());
         });
     if let Err(error) = started {
         eprintln!("B1 monitor startup: {error}");
     }
     shared
+}
+
+/// `--b1-controller LOCK`: the same monitor for the new Carrot Web, which has no
+/// board code of its own. It reports `{"state","firmware"}` lines, takes
+/// `discover`, and stops when the web closes the pipe. False: already running.
+pub async fn controller(lock: &std::path::Path) -> std::io::Result<bool> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    if let Some(parent) = lock.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(lock)?;
+    if file.try_lock().is_err() {
+        return Ok(false);
+    }
+    let shared = new_shared();
+    let mut monitor = new_monitor(Arc::clone(&shared));
+    let commands = async {
+        let mut lines = BufReader::new(tokio::io::stdin()).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line == "discover" {
+                if let Ok(mut next) = shared.next_discovery.lock() {
+                    *next = 0.;
+                }
+            }
+        }
+    };
+    let report = async {
+        let read = |slot: &Mutex<String>| {
+            slot.lock()
+                .map(|text| text.chars().take(200).collect::<String>())
+                .unwrap_or_default()
+        };
+        let mut previous = (String::new(), String::new());
+        loop {
+            let current = (read(&shared.state), read(&shared.firmware));
+            if current != previous {
+                println!("{}", json!({"state": current.0, "firmware": current.1}));
+                previous = current;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::select! {
+        () = commands => {}
+        () = report => {}
+        () = monitor.run() => {}
+    }
+    // Ends the indicator lease and disconnects the board.
+    monitor.release().await;
+    Ok(true)
 }

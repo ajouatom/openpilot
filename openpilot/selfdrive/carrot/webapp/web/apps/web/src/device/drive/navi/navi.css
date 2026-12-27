@@ -1,0 +1,94 @@
+@layer cw.patterns {
+  .device-pane.drive-navi {
+    isolation: isolate;
+    container-type: size;
+    overflow: hidden;
+  }
+
+  .device-pane .drive-navi__map {
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  .device-pane[data-map="live"] .drive-navi__map {
+    visibility: visible;
+    background: var(--cw-drive-workspace-stage-live-bg);
+  }
+
+  .drive-navi__video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .device-pane .drive-navi__guidance {
+    inset-block-start: var(--cw-drive-empty-state-inset);
+    inset-inline-start: var(--cw-drive-empty-state-inset);
+    max-width: calc(100% - 2 * var(--cw-drive-empty-state-inset));
+    width: fit-content;
+    max-height: calc(100% - 2 * var(--cw-drive-empty-state-inset));
+    overflow: auto;
+    padding: var(--cw-space-2) var(--cw-space-3);
+    gap: var(--cw-space-2);
+  }
+
+  .device-pane .drive-navi__instruction {
+    font-size: var(--cw-text-size-md);
+    word-break: keep-all;
+  }
+
+  .drive-navi__notices,
+  .drive-navi__junction {
+    position: absolute;
+    inset-block-end: calc(var(--cw-size-touch) + var(--cw-space-9));
+    display: flex;
+    flex-direction: column;
+    gap: var(--cw-space-2);
+    pointer-events: none;
+  }
+
+  .drive-navi__notices {
+    inset-inline-end: var(--cw-drive-empty-state-inset);
+    align-items: end;
+  }
+
+  .drive-navi__junction {
+    inset-inline-start: var(--cw-drive-empty-state-inset);
+    align-items: start;
+  }
+
+  .drive-navi__overlay {
+    object-fit: contain;
+    max-width: 32cqi;
+    max-height: 14cqb;
+  }
+
+  .drive-navi__junction .drive-navi__overlay {
+    max-width: 52cqi;
+    max-height: 20cqb;
+  }
+
+  .drive-navi__guidance .drive-navi__overlay {
+    max-width: 28cqi;
+    max-height: var(--cw-size-touch);
+  }
+
+  @container (max-height: 10rem) or (max-width: 10rem) {
+    .device-pane .drive-navi__guidance .drive-pane__eyebrow { display: none; }
+  }
+
+  .device-pane.drive-mapbox[data-map-status="ready"] {
+    overflow: hidden;
+    background: var(--cw-drive-workspace-stage-live-bg);
+  }
+
+  .device-pane .drive-mapbox__search {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: var(--cw-drive-empty-state-inset);
+    inset-inline-start: var(--cw-drive-empty-state-inset);
+  }
+
+  /* The dock handle sits on the bottom edge of the last pane. */
+  .device-pane .device-map__credits { inset-block-end: auto; inset-block-start: 0; }
+}

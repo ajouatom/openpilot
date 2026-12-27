@@ -96,6 +96,45 @@ fn delay(duration: Duration, stopped: &AtomicBool) {
     }
 }
 
+/// The new Carrot Web, a release under `web_prebuilt` that its own script
+/// checks, installs and rolls back. The setting keeps the previous web as an option.
+fn native_wanted(repository: &Path, port: &str, setting: Option<&str>, on_device: bool) -> bool {
+    on_device
+        && port == "7000"
+        && repository == Path::new("/data/openpilot")
+        && setting.is_none_or(|value| value.trim() != "0")
+}
+
+/// Runs until it is stopped (true) or gives up, when the previous web takes over.
+fn native(repository: &Path, port: &str, stopped: &AtomicBool) -> bool {
+    let setting = fs::read_to_string("/data/params/d/CarrotWebMode").ok();
+    let on_device = Path::new("/AGNOS").exists() && Path::new("/TICI").exists();
+    if !native_wanted(repository, port, setting.as_deref(), on_device)
+        || env::var("CARROT_WEB_FALLBACK").is_ok_and(|value| value == "1")
+    {
+        return false;
+    }
+    println!("[carrot_web] starting the new Carrot Web");
+    let child = Command::new("bash")
+        .arg(repository.join("scripts/carrot_web_native.sh"))
+        .arg(repository)
+        .arg("external")
+        .current_dir(repository)
+        .env_remove("CARROT_BOOT_LOCK_FD")
+        .spawn();
+    match child
+        .map_err(Error::from)
+        .and_then(|child| Server(child).finish(stopped))
+    {
+        Ok(status) if status.success() => return true,
+        Ok(status) => {
+            eprintln!("[carrot_web] the new Carrot Web gave up ({status}); using the previous one");
+        }
+        Err(error) => eprintln!("[carrot_web] the new Carrot Web did not start: {error}"),
+    }
+    stopped.load(Ordering::Relaxed)
+}
+
 fn path(variable: &str, fallback: &str) -> PathBuf {
     env::var_os(variable).map_or_else(|| fallback.into(), PathBuf::from)
 }
@@ -131,6 +170,10 @@ pub fn main() -> Result<(), Error> {
     let stopped = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, Arc::clone(&stopped))?;
+    }
+    // Its selector takes the same owner lock, so this one must not hold it yet.
+    if native(&repository, &port, &stopped) {
+        return Ok(());
     }
     let Some(_owner) = Owner::acquire(
         &path("CARROT_WEB_LOCK_FILE", "/tmp/carrot_web_watchdog.lock"),
@@ -171,4 +214,20 @@ pub fn main() -> Result<(), Error> {
         delay(interval, &stopped);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_web_is_the_default_only_on_a_device() {
+        let repository = Path::new("/data/openpilot");
+        assert!(native_wanted(repository, "7000", None, true));
+        assert!(native_wanted(repository, "7000", Some("1"), true));
+        assert!(!native_wanted(repository, "7000", Some("0\n"), true));
+        assert!(!native_wanted(repository, "7001", None, true));
+        assert!(!native_wanted(repository, "7000", None, false));
+        assert!(!native_wanted(Path::new("/home/x"), "7000", None, true));
+    }
 }

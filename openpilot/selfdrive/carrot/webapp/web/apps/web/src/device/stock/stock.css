@@ -1,0 +1,82 @@
+@layer cw.patterns {
+  .stock-panel {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+  }
+
+  .stock-panel .system-row__side {
+    flex-basis: 45%;
+  }
+
+  .stock-panel__bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cw-space-2);
+  }
+
+  .driver-camera, .device-pairing {
+    display: grid;
+    min-width: 0;
+    gap: var(--cw-space-3);
+  }
+
+  .driver-camera > p, .device-pairing > p { margin: 0; }
+
+  .driver-camera__picture {
+    position: relative;
+    aspect-ratio: 1928 / 1208;
+    overflow: hidden;
+    border-radius: var(--cw-radius-md);
+    background: var(--cw-stage-bg);
+  }
+
+  .driver-camera__video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform: scaleX(-1);
+    /* The button for another look lies below it. */
+    pointer-events: none;
+  }
+
+  .driver-camera:not([data-driver-camera="live"]) .driver-camera__video { opacity: 0; }
+  .driver-camera[data-driver-camera="live"] .driver-camera__state { display: none; }
+
+  .driver-camera__state {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: var(--cw-space-2);
+    padding: var(--cw-space-3);
+    color: var(--cw-stage-fg);
+    text-align: center;
+  }
+
+  .device-pairing__code {
+    /* Large enough for another phone to photograph every module. */
+    width: min(100%, max(46dvh, 20rem));
+    justify-self: center;
+  }
+
+  .stock-document {
+    display: grid;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  .stock-document > * { margin: 0; }
+  .stock-document h3 { font-size: var(--cw-text-size-lg); }
+  .stock-document h4 {
+    margin-top: var(--cw-space-2);
+    font-size: var(--cw-text-size-md);
+  }
+  .stock-document h5 { font-size: inherit; }
+}

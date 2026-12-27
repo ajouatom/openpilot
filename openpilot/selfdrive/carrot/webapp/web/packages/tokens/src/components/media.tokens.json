@@ -1,0 +1,44 @@
+{
+  "$description": "@carrot/ui MediaControls on a fixed dark media surface.",
+  "media": {
+    "panel": {
+      "bg": { "$type": "color", "$value": "{stage.bg}" },
+      "border": { "$type": "color", "$value": "{stage.border}" },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.overlay}" },
+      "padding": { "$type": "dimension", "$value": "{space.2}" },
+      "gap": { "$type": "dimension", "$value": "{space.2}" }
+    },
+    "time": {
+      "fg": { "$type": "color", "$value": "{hud.text}" },
+      "size": { "$type": "dimension", "$value": "{slider.label.size}" },
+      "weight": { "$type": "fontWeight", "$value": "{slider.value.weight}" }
+    },
+    "seek": {
+      "hit": { "$type": "dimension", "$value": "{size.touch}" },
+      "track": { "$type": "color", "$value": "{stage.track}" },
+      "fill": { "$type": "color", "$value": "{hud.path}" },
+      "height": { "$type": "dimension", "$value": "{slider.track.height}" },
+      "radius": { "$type": "dimension", "$value": "{slider.track.radius}" },
+      "thumb": {
+        "size": { "$type": "dimension", "$value": "{slider.thumb.size}" },
+        "radius": { "$type": "dimension", "$value": "{slider.thumb.radius}" },
+        "bg": { "$type": "color", "$value": "{stage.fg}" },
+        "border": { "$type": "color", "$value": "{stage.bg}" },
+        "border-width": { "$type": "dimension", "$value": "{slider.thumb.border-width}" }
+      },
+      "disabled-opacity": { "$type": "number", "$value": "{slider.disabled.opacity}" }
+    },
+    "play": {
+      "bg": { "$type": "color", "$value": "{accent.bg.default}" },
+      "hover": { "$type": "color", "$value": "{accent.bg.hover}" },
+      "active": { "$type": "color", "$value": "{accent.bg.active}" },
+      "fg": { "$type": "color", "$value": "{fg.on-accent}" }
+    },
+    "focus": { "$type": "color", "$value": "{stage.focus}" },
+    "fade": {
+      "duration": { "$type": "duration", "$value": "{motion.duration.fast}" },
+      "ease": { "$type": "cubicBezier", "$value": "{motion.ease.standard}" }
+    }
+  }
+}

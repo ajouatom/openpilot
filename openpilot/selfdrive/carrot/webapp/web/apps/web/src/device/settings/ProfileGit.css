@@ -1,0 +1,8 @@
+@layer cw.patterns {
+  .profile-git .cw-btn {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

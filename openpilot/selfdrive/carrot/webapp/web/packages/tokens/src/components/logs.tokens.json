@@ -1,0 +1,104 @@
+{
+  "$description": "Logs header action cluster (compact dashcam/recording tab switcher), legacy-style route cards with always-visible left checkboxes, preview/row overflow menus (using shared dropdown.* tokens), contextual selection actions, recording previews with Download and a file info/delete menu, file info dialog and send dialog component tokens (semantic/component references only). The page header uses shared .cw-page-head layout; recording lives in the Drive dock. The legacy logs.menu.* and logs.tabbar.menu-size entries remain reserved for compatibility after the top Logs menu was removed.",
+  "logs": {
+    "control-height": { "$type": "dimension", "$value": "{control.height.sm}" },
+    "tabbar": {
+      "gap": { "$type": "dimension", "$value": "{space.2}" },
+      "menu-size": { "$type": "dimension", "$value": "{control.height.sm}" }
+    },
+    "menu": {
+      "gap": { "$type": "dimension", "$value": "{space.2}" },
+      "radios-gap": { "$type": "dimension", "$value": "{space.1}" },
+      "divider": { "$type": "color", "$value": "{border.subtle}" },
+      "divider-width": { "$type": "dimension", "$value": "{border.width.thin}" },
+      "divider-padding": { "$type": "dimension", "$value": "{space.3}" },
+      "label-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "label-size": { "$type": "dimension", "$value": "{text.size.xs}" },
+      "label-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" },
+      "label-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "count-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "count-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "head-gap-y": { "$type": "dimension", "$value": "{space.2}" },
+      "head-gap-x": { "$type": "dimension", "$value": "{space.3}" }
+    },
+    "thumb": {
+      "width": { "$type": "dimension", "$value": "{size.thumb.sm.width}" },
+      "height": { "$type": "dimension", "$value": "{size.thumb.sm.height}" },
+      "radius": { "$type": "dimension", "$value": "{radius.lg}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "bg": { "$type": "color", "$value": "{bg.inset}" },
+      "fg": { "$type": "color", "$value": "{fg.muted}" }
+    },
+    "preview": {
+      "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+      "bg": { "$type": "color", "$value": "{bg.inset}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "hover-border": { "$type": "color", "$value": "{accent.bg.default}" },
+      "glow": {
+        "$type": "color",
+        "$value": "color-mix(in oklab, {accent.bg.default} 16%, transparent)"
+      },
+      "grid": {
+        "$type": "color",
+        "$value": "color-mix(in oklab, {border.default} 26%, transparent)"
+      },
+      "icon-bg": { "$type": "color", "$value": "{bg.surface}" },
+      "icon-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "icon-radius": { "$type": "dimension", "$value": "{radius.xl}" },
+      "icon-size": { "$type": "dimension", "$value": "{size.icon.lg}" },
+      "label-fg": { "$type": "color", "$value": "{fg.muted}" }
+    },
+    "card": {
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "list-gap": { "$type": "dimension", "$value": "{space.3}" },
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "padding": { "$type": "dimension", "$value": "{space.3}" },
+      "title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "title-size": { "$type": "dimension", "$value": "{text.size.lg}" },
+      "title-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" },
+      "title-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "meta-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "meta-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "meta-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "actions-gap": { "$type": "dimension", "$value": "{space.1}" },
+      "segment-gap": { "$type": "dimension", "$value": "{space.2}" },
+      "segment-bg": { "$type": "color", "$value": "{bg.inset}" },
+      "segment-border": { "$type": "color", "$value": "{border.subtle}" },
+      "segment-radius": { "$type": "dimension", "$value": "{radius.xl}" },
+      "segment-padding": { "$type": "dimension", "$value": "{space.2}" },
+      "segment-selected-bg": { "$type": "color", "$value": "{accent.soft.bg}" },
+      "segment-title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "segment-title-size": { "$type": "dimension", "$value": "{text.size.sm}" },
+      "segment-title-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" },
+      "segment-title-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "segment-meta-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "segment-meta-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "segment-meta-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "selection-gap": { "$type": "dimension", "$value": "{space.2}" },
+      "selection-count-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "selection-count-size": { "$type": "dimension", "$value": "{text.size.2xs}" }
+    },
+    "file": {
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "padding": { "$type": "dimension", "$value": "{space.3}" },
+      "gap": { "$type": "dimension", "$value": "{space.2}" },
+      "summary-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "summary-size": { "$type": "dimension", "$value": "{text.size.xs}" },
+      "summary-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" },
+      "summary-leading": { "$type": "number", "$value": "{text.leading.snug}" },
+      "row-bg": { "$type": "color", "$value": "{bg.inset}" },
+      "row-radius": { "$type": "dimension", "$value": "{radius.lg}" },
+      "row-padding": { "$type": "dimension", "$value": "{space.2}" },
+      "row-gap": { "$type": "dimension", "$value": "{space.3}" },
+      "label-fg": { "$type": "color", "$value": "{fg.muted}" }
+    },
+    "send": {
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "legend-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "targets-gap": { "$type": "dimension", "$value": "{space.1}" }
+    }
+  }
+}

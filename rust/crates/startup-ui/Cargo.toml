@@ -8,18 +8,19 @@ publish = false
 
 [features]
 default = ["native"]
-native = ["dep:cxx", "dep:openpilot-carrot-recovery", "dep:openpilot-startup-recovery"]
+native = ["dep:cxx", "dep:libloading", "dep:openpilot-carrot-recovery", "dep:openpilot-startup-recovery"]
 
 [dependencies]
 sha2 = "0.10"
 openpilot-carrot-recovery = { path = "../carrot-recovery", optional = true }
 openpilot-startup-recovery = { path = "../startup-recovery", optional = true }
 cxx = { version = "1", optional = true }
+libloading = { version = "0.8", optional = true }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 num-traits = "0.2"
-rustix = { version = "1", features = ["fs", "event", "process", "pipe", "stdio", "time"] }
+rustix = { version = "1", features = ["fs", "event", "net", "process", "pipe", "stdio", "thread", "time"] }
 openpilot-process-supervision = { path = "../process-supervision" }
 openpilot-registration = { path = "../registration" }
 openpilot-hardware-info = { path = "../hardware-info" }

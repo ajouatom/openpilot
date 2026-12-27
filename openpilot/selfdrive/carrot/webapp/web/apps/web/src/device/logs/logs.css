@@ -1,0 +1,94 @@
+@layer cw.patterns {
+  .device-logs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-3);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-logs__status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--cw-space-2);
+    color: var(--cw-fg-muted);
+  }
+
+  .device-logs__status:not(.logs-load-more) {
+    padding: var(--cw-logs-card-padding);
+  }
+
+  .device-logs__more .logs-empty {
+    margin: var(--cw-logs-card-padding);
+  }
+
+  .device-logs__row-loading {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--cw-logs-card-padding);
+    min-height: var(--_row-height);
+  }
+
+  /* Hold the height of rows that are not mounted, so scrolling past does not move the page. */
+  .device-logs__released .logs-card__selection {
+    box-sizing: border-box;
+    min-height: var(--_selection-height);
+  }
+
+  .device-logs__frame,
+  .device-logs__frame .logs-frame,
+  .device-logs__frame-loading {
+    position: absolute;
+    inset: 0;
+  }
+
+  .device-logs__frame {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+
+  .device-logs__frame[data-state="loading"] .logs-frame[data-thumb] {
+    visibility: hidden;
+  }
+
+  /* The trip time sits on the picture, so its placeholder follows the stage and not the page theme. */
+  .device-logs__frame-loading {
+    --cw-skeleton-bg: var(--cw-stage-border);
+    --cw-skeleton-highlight: color-mix(in oklab, var(--cw-stage-track) 40%, transparent);
+  }
+
+  .device-logs__no-frame {
+    display: grid;
+    justify-items: center;
+    gap: var(--cw-space-1);
+    color: var(--cw-stage-fg-muted);
+    font-size: var(--cw-text-size-xs);
+  }
+
+  .logs-segment-tile__thumb .device-logs__no-frame .cw-icon {
+    position: static;
+    color: inherit;
+    background: none;
+  }
+
+  .device-logs__frame[data-state="empty"] { background: var(--cw-stage-border); }
+
+  /* A row has room for one mark. Without a picture the camera explains more than another play sign. */
+  .logs-segment-tile__thumb:has([data-state="empty"]) > .cw-icon { display: none; }
+
+  /* The play mark already covers the middle of the picture. */
+  .logs-preview .device-logs__frame[data-state="empty"] {
+    align-items: end;
+    padding-block-end: var(--cw-space-3);
+  }
+
+  .log-trip__partial {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--cw-space-1);
+  }
+}

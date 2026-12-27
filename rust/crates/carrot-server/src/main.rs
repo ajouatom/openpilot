@@ -107,7 +107,39 @@ async fn run() -> Result<(), Error> {
     .await
 }
 
+/// For the new Carrot Web: only the Carrot-B1 board, no server.
+fn b1_controller(lock: &std::path::Path) -> i32 {
+    // Status 3 as in the original controller: another one holds the board.
+    let run = || -> std::io::Result<bool> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let ran = runtime.block_on(openpilot_carrot_server::b1::controller(lock))?;
+        // A read of the closed pipe can still occupy a blocking thread.
+        runtime.shutdown_background();
+        Ok(ran)
+    };
+    match run() {
+        Ok(true) => 0,
+        Ok(false) => 3,
+        Err(error) => {
+            eprintln!("B1 controller: {error}");
+            1
+        }
+    }
+}
+
 fn main() {
+    let mut arguments = env::args_os().skip(1);
+    if arguments
+        .next()
+        .is_some_and(|name| name == "--b1-controller")
+    {
+        let lock = arguments
+            .next()
+            .unwrap_or_else(|| "/dev/shm/b1-monitor.lock".into());
+        std::process::exit(b1_controller(std::path::Path::new(&lock)));
+    }
     if let Err(error) = openpilot_managed_entry::runtime(
         "openpilot.selfdrive.carrot.carrot_server",
         "carrot_server",

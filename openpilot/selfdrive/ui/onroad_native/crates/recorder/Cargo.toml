@@ -1,0 +1,17 @@
+[package]
+name = "recorder"
+description = "화면 녹화: 그림 주고받기, 영상 압축 칩, mp4"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true

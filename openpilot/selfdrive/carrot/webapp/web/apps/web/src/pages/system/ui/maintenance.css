@@ -1,0 +1,16 @@
+@layer cw.patterns {
+  .maintenance-simulation {
+    min-width: 0;
+    padding-inline: var(--cw-system-list-padding);
+  }
+
+  .maintenance-simulation summary {
+    min-height: var(--cw-size-touch);
+    padding: var(--cw-space-3) var(--cw-system-row-padding-x);
+    cursor: pointer;
+  }
+
+  .maintenance-simulation[open] {
+    padding-bottom: var(--cw-space-2);
+  }
+}

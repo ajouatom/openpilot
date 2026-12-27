@@ -31,7 +31,25 @@ fn run() -> Result<(), openpilot_ui_application::Error> {
     runtime.run()?;
     Ok(())
 }
+/// The process that compresses a screen recording is this program again.
+fn screen_recorder(arguments: &[String]) -> std::process::ExitCode {
+    let code = match openpilot_startup_ui::onroad::recorder_child(arguments) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    };
+    std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
 fn main() -> std::process::ExitCode {
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    if let Some((_, arguments)) = arguments
+        .split_first()
+        .filter(|(first, _)| *first == openpilot_startup_ui::onroad::RECORDER_ARGUMENT)
+    {
+        return screen_recorder(arguments);
+    }
     match openpilot_managed_entry::runtime("openpilot.selfdrive.ui.ui", "ui", || {
         run().map_err(openpilot_managed_entry::StepError::raised)
     }) {

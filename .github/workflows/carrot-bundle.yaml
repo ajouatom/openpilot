@@ -1,0 +1,99 @@
+name: Carrot Web and onroad UI bundle
+# Compiles the two parts a device receives ready-made in Git: the new Carrot Web
+# (openpilot/selfdrive/carrot/web_prebuilt) and the Modern onroad renderer
+# (openpilot/selfdrive/ui/onroad_native/prebuilt). Started by pushing a commit to
+# a bundle/* branch of bin9208/openpilot-rust. The two artifacts are then
+# committed with rust/tools/carrot_bundle.sh.
+on:
+  push:
+    branches: ['bundle/**']
+permissions:
+  contents: read
+concurrency:
+  group: carrot-bundle-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GIT_LFS_SKIP_SMUDGE: '1'
+jobs:
+  onroad:
+    if: ${{ github.repository == 'bin9208/openpilot-rust' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: openpilot/selfdrive/ui/onroad_native
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Cap'n Proto
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends capnproto clang
+          rustup toolchain install
+      - name: Build the device library
+        env:
+          CARROT_ONROAD_PC: 0
+        run: |
+          cargo build --release --locked --offline
+          out="$RUNNER_TEMP/onroad"
+          mkdir -p "$out"
+          cp target/release/libcarrot_onroad.so "$out/"
+          python3 tools/input_hash.py write "$out"
+          python3 tools/input_hash.py check "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onroad-aarch64
+          path: ${{ runner.temp }}/onroad
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    if: ${{ github.repository == 'bin9208/openpilot-rust' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: openpilot/selfdrive/carrot/webapp
+    env:
+      CARROT_WEB_BUILD_ID: ${{ github.sha }}-aarch64-candidate
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: openpilot/selfdrive/carrot/webapp/web/.node-version
+          package-manager-cache: false
+      - name: Prepare the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends capnproto clang python3-pip python3-venv
+          rustup show active-toolchain
+          (cd ../vision && rustup toolchain install && rustup target add wasm32-unknown-unknown)
+      - name: Build the pages
+        working-directory: openpilot/selfdrive/carrot/webapp/web
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Build the programs
+        run: |
+          bash deploy/build-vision.sh
+          bash deploy/build-native.sh --candidate
+          export CARROT_WEB_NATIVE_DIR="$PWD/out/native"
+          source "$CARROT_WEB_NATIVE_DIR/venv/bin/activate"
+          cargo build --locked --release -p cereal-bridge --bin carrot-collector
+          cargo build --locked --release -p carrot-web --features candidate --bin carrot-web
+          node deploy/preflight.mjs --candidate
+          node deploy/bundle.mjs "$RUNNER_TEMP/carrot-web-candidate-aarch64" "$RUNNER_TEMP/delivery"
+      - name: Install and start it like a device
+        run: bash integration-tests/candidate.sh "$RUNNER_TEMP/carrot-web-candidate-aarch64"
+      - name: Archive with the file modes
+        run: tar -C "$RUNNER_TEMP/delivery/web_prebuilt/aarch64" -cf "$RUNNER_TEMP/web_prebuilt.tar" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-aarch64
+          path: ${{ runner.temp }}/web_prebuilt.tar
+          if-no-files-found: error
+          retention-days: 7

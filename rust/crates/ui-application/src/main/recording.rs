@@ -1,7 +1,38 @@
 use crate::{cache::TimedCache, context::Context, params::Read, state::messages};
-use openpilot_startup_ui::{diagnostics::Diagnostics, renderer::Renderer};
+use openpilot_startup_ui::{diagnostics::Diagnostics, onroad::Host, renderer::Renderer};
 use openpilot_ui_framework::Error;
 use std::{cell::Cell, rc::Rc};
+/// Whatever draws the screen records it.
+pub trait Screen {
+    fn is_recording(&mut self) -> bool;
+    fn start(&mut self) -> Result<(), Error>;
+    fn stop(&mut self) -> Result<(), Error>;
+}
+pub struct Raylib<'a>(pub &'a mut Diagnostics, pub &'a mut Renderer);
+impl Screen for Raylib<'_> {
+    fn is_recording(&mut self) -> bool {
+        self.0.is_recording()
+    }
+    fn start(&mut self) -> Result<(), Error> {
+        Ok(self.0.start_recording(self.1)?)
+    }
+    fn stop(&mut self) -> Result<(), Error> {
+        Ok(self.0.stop_recording()?)
+    }
+}
+impl Screen for Host {
+    fn is_recording(&mut self) -> bool {
+        Host::is_recording(self)
+    }
+    fn start(&mut self) -> Result<(), Error> {
+        self.start_recording();
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<(), Error> {
+        self.stop_recording();
+        Ok(())
+    }
+}
 pub(super) struct Recording {
     context: Context,
     active: Rc<Cell<bool>>,
@@ -22,8 +53,8 @@ impl Recording {
             rendered: false,
         }
     }
-    fn sync(&mut self, requested: bool, diagnostics: &Diagnostics) -> Result<bool, Error> {
-        let recording = diagnostics.is_recording();
+    fn sync(&mut self, requested: bool, screen: &mut dyn Screen) -> Result<bool, Error> {
+        let recording = screen.is_recording();
         self.active.set(recording);
         if requested != recording {
             self.context
@@ -36,11 +67,7 @@ impl Recording {
         }
         Ok(recording)
     }
-    pub fn update(
-        &mut self,
-        diagnostics: &mut Diagnostics,
-        renderer: &mut Renderer,
-    ) -> Result<(), Error> {
+    pub fn update(&mut self, screen: &mut dyn Screen) -> Result<(), Error> {
         if !std::mem::take(&mut self.rendered) {
             return Ok(());
         }
@@ -54,11 +81,11 @@ impl Recording {
         };
         let started = self.context.ui.borrow().started;
         if requested && (!self.context.big || started) {
-            diagnostics.start_recording(renderer)?;
+            screen.start()?;
         } else {
-            diagnostics.stop_recording()?;
+            screen.stop()?;
         }
-        self.sync(requested, diagnostics)?;
+        self.sync(requested, screen)?;
         let command = {
             let sm = self.context.messages.borrow();
             let message = messages::carrot_man(&sm.state)?;
@@ -92,8 +119,8 @@ impl Recording {
         );
         if !started {
             if !self.context.big {
-                diagnostics.stop_recording()?;
-                self.sync(requested, diagnostics)?;
+                screen.stop()?;
+                self.sync(requested, screen)?;
             }
             return Ok(());
         }
@@ -101,12 +128,13 @@ impl Recording {
             return Ok(());
         }
         match command.2.to_uppercase().as_str() {
-            "START" => diagnostics.start_recording(renderer)?,
-            "STOP" => diagnostics.stop_recording()?,
-            "TOGGLE" => diagnostics.toggle_recording(renderer)?,
+            "START" => screen.start()?,
+            "STOP" => screen.stop()?,
+            "TOGGLE" if screen.is_recording() => screen.stop()?,
+            "TOGGLE" => screen.start()?,
             _ => {}
         }
-        self.sync(requested, diagnostics)?;
+        self.sync(requested, screen)?;
         Ok(())
     }
 }

@@ -14,6 +14,17 @@ if [[ $(uname -m) == aarch64 ]]; then
       echo 'Jetlink early USB power setup failed; the native launcher will retry after installation.' >&2
     fi
   fi
+  # A power cut can leave an update from Carrot Web with half old and half new
+  # files. Finish it before anything is built, once per boot; this script may be
+  # one of those files, so start the finished one. Never blocks a normal start.
+  if [[ -z "${CARROT_UPDATE_FINISHED:-}" && -f "$RUST_LAUNCH_ROOT/scripts/finish_update.sh" ]]; then
+    export CARROT_UPDATE_FINISHED=1
+    flock -w 60 -E 0 "${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}" \
+      bash "$RUST_LAUNCH_ROOT/scripts/finish_update.sh" "$RUST_LAUNCH_ROOT"
+    if [[ $? == 10 ]]; then
+      exec bash "$RUST_LAUNCH_ROOT/launch_openpilot.sh" "$@"
+    fi
+  fi
   bash "$RUST_LAUNCH_ROOT/rust/tools/device_build.sh" || exit $?
 fi
 export LD_LIBRARY_PATH="$RUST_LAUNCH_ROOT/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

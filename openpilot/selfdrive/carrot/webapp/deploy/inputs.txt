@@ -1,0 +1,21 @@
+# What the Carrot Web package is built from. preflight.mjs records a digest of
+# every line, so a package can be compared with a checkout.
+openpilot/selfdrive/carrot/webapp/Cargo.*
+openpilot/selfdrive/carrot/webapp/crates/**
+openpilot/selfdrive/carrot/webapp/deploy/**
+openpilot/selfdrive/carrot/webapp/schemas/**
+openpilot/selfdrive/carrot/webapp/web/**
+openpilot/selfdrive/carrot/vision/**
+openpilot/selfdrive/ui/onroad_native/Cargo.toml
+openpilot/selfdrive/ui/onroad_native/assets/**
+openpilot/selfdrive/ui/onroad_native/crates/**
+openpilot/selfdrive/ui/translations/languages.json
+openpilot/selfdrive/carrot_settings.json
+rust/crates/carrot-server/src/egpu_library.rs
+rust/crates/jetlink/src/jetson_pick.rs
+rust/crates/usbgpu/src/library.rs
+openpilot/cereal/**
+openpilot/common/params_keys.h
+msgq_repo/**
+opendbc_repo/opendbc/car/**/*.capnp
+uv.lock

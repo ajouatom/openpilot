@@ -1,0 +1,43 @@
+import type { DeviceLocale } from '@carrot/device-entry';
+
+export const messages = {
+  ko: {
+    title: '새 Carrot Web으로 전환',
+    idle: '기기를 다시 시작하면 이 주소에서 새 웹을 사용할 수 있습니다.',
+    restart: '기기 다시 시작',
+    check: '새 웹 연결 확인',
+    confirm: '기기를 다시 시작할까요? 연결이 잠시 끊깁니다.',
+    sending: '기기에 다시 시작을 요청하고 있습니다.',
+    waiting: '기기가 요청을 받았습니다. 새 웹에 연결되면 화면이 열립니다.',
+    uncertain: '기기가 요청을 받았는지 알 수 없습니다. 새 웹에 연결되는지 확인하고 있습니다.',
+    checking: '새 웹에 연결되는지 확인하고 있습니다.',
+    rejected: '기기가 다시 시작 요청을 거부했습니다. 기기 상태를 확인한 뒤 다시 시도하세요.',
+    unavailable: '새 웹에 연결할 수 없습니다. 기기와 같은 네트워크에 연결한 뒤 다시 확인하세요.',
+  },
+  en: {
+    title: 'Switch to the new Carrot Web',
+    idle: 'Restart the device to open the new web interface at this address.',
+    restart: 'Restart device',
+    check: 'Check connection',
+    confirm: 'Restart the device? You’ll lose the connection briefly.',
+    sending: 'Sending the restart request…',
+    waiting: 'The device accepted the request. The new interface will open when it’s ready.',
+    uncertain: 'Couldn’t confirm the restart request. Checking for the new interface…',
+    checking: 'Checking for the new interface…',
+    rejected: 'The device rejected the request. Check the device and try again.',
+    unavailable: 'Can’t reach the new interface. Connect to the same network as the device and check again.',
+  },
+  'zh-Hans': {
+    title: '切换到新版 Carrot Web',
+    idle: '重启设备后，即可通过当前地址使用新版网页。',
+    restart: '重启设备',
+    check: '检查连接',
+    confirm: '要重启设备吗？连接将暂时中断。',
+    sending: '正在发送重启请求。',
+    waiting: '设备已接受请求。连接成功后将打开新版网页。',
+    uncertain: '无法确认设备是否收到重启请求。正在尝试连接新版网页。',
+    checking: '正在检查新版网页的连接状态。',
+    rejected: '设备拒绝了请求。请检查设备状态后重试。',
+    unavailable: '无法连接新版网页。请连接到与设备相同的网络后重试。',
+  },
+} satisfies Record<DeviceLocale, Record<string, string>>;

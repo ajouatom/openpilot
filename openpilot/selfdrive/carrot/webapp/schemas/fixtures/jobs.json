@@ -1,0 +1,13 @@
+{
+  "jobs": [
+    { "job_id": "9", "request_id": "r9", "kind": "git_update", "status": "queued", "cancelable": false, "total": 1, "succeeded": 0, "failed": 0, "created_at_ms": 109, "updated_at_ms": 109 },
+    { "job_id": "8", "request_id": "r8", "kind": "diagnostics", "status": "running", "cancelable": true, "total": 2, "succeeded": 1, "failed": 0, "created_at_ms": 100, "updated_at_ms": 108 },
+    { "job_id": "7", "request_id": "r7", "kind": "log_upload", "status": "cancel_requested", "cancelable": false, "total": 3, "succeeded": 1, "failed": 0, "created_at_ms": 100, "updated_at_ms": 107 },
+    { "job_id": "6", "request_id": "r6", "kind": "diagnostics", "status": "cancel_refused", "cancelable": false, "total": 2, "succeeded": 0, "failed": 0, "created_at_ms": 100, "updated_at_ms": 106 },
+    { "job_id": "5", "request_id": "r5", "kind": "git_update", "git": { "action": "install", "outcome": "applied", "head": "04c3bc808", "target": "1f2e3d4c5" }, "status": "succeeded", "cancelable": false, "total": 1, "succeeded": 1, "failed": 0, "created_at_ms": 100, "updated_at_ms": 105 },
+    { "job_id": "4", "request_id": "r4", "kind": "log_upload", "status": "partial_failure", "cancelable": false, "total": 3, "succeeded": 2, "failed": 1, "created_at_ms": 100, "updated_at_ms": 104 },
+    { "job_id": "3", "request_id": "r3", "kind": "assistant_tools", "status": "failed", "cancelable": false, "total": 1, "succeeded": 0, "failed": 1, "created_at_ms": 100, "updated_at_ms": 103 },
+    { "job_id": "2", "request_id": "r2", "kind": "diagnostics", "status": "canceled", "cancelable": false, "total": 2, "succeeded": 1, "failed": 0, "created_at_ms": 100, "updated_at_ms": 102 },
+    { "job_id": "1", "request_id": "r1", "kind": "git_update", "status": "interrupted", "cancelable": false, "total": 1, "succeeded": 0, "failed": 0, "created_at_ms": 100, "updated_at_ms": 101 }
+  ]
+}

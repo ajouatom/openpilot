@@ -1,0 +1,46 @@
+@layer cw.patterns {
+  .device-models,
+  .device-models__stack,
+  .device-models__group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .device-models {
+    gap: var(--cw-system-stack-gap);
+  }
+
+  .device-models__stack {
+    gap: var(--cw-space-5);
+  }
+
+  .device-models__tabs {
+    --cw-tabs-tab-padding-x: var(--cw-space-1);
+    min-width: 0;
+  }
+
+  .device-models__panel {
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  [data-kind=external] .system-row__side {
+    white-space: nowrap;
+  }
+
+  .device-models__detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--cw-space-2);
+    padding: var(--cw-space-3);
+    overflow-wrap: anywhere;
+    background: var(--cw-bg-inset);
+    border-radius: var(--cw-system-row-radius);
+  }
+}

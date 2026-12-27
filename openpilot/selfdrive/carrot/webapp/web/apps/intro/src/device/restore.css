@@ -1,0 +1,30 @@
+@layer cw.intro {
+  .intro-restore-step {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .intro-restore-step textarea {
+    min-width: 0;
+    width: 100%;
+    min-height: var(--cw-intro-field-height);
+    padding: var(--cw-space-2) var(--cw-field-padding-x);
+    color: var(--cw-field-fg-default);
+    background: var(--cw-field-bg-default);
+    border: var(--cw-field-border-width) solid var(--cw-field-border-default);
+    border-radius: var(--cw-field-radius);
+    font: var(--cw-field-font-size) / var(--cw-field-font-leading) var(--cw-field-font-family);
+    resize: vertical;
+    user-select: text;
+  }
+
+  .intro-restore-step__changes {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+
+  .intro-restore-step__changes .cw-checkbox {
+    width: 100%;
+    padding: var(--cw-space-2);
+  }
+}

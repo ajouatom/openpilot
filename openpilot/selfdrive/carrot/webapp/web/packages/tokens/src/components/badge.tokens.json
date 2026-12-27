@@ -1,0 +1,75 @@
+{
+  "$description": "@carrot/ui badge component tokens (v0 draft; component -> semantic/component references only)",
+  "badge": {
+    "bg": {
+      "neutral": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "success": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "warning": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      },
+      "accent": {
+        "$type": "color",
+        "$value": "{bg.inset}"
+      }
+    },
+    "fg": {
+      "neutral": {
+        "$type": "color",
+        "$value": "{fg.muted}"
+      },
+      "success": {
+        "$type": "color",
+        "$value": "{status.success.fg}"
+      },
+      "warning": {
+        "$type": "color",
+        "$value": "{status.warning.fg}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{status.danger.fg}"
+      },
+      "accent": {
+        "$type": "color",
+        "$value": "{accent.fg.default}"
+      }
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.lg}"
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.2}"
+    },
+    "padding-y": {
+      "$type": "dimension",
+      "$value": "{space.1}"
+    },
+    "font": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.2xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      }
+    }
+  }
+}
