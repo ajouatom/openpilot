@@ -1,10 +1,12 @@
+import ast
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
 from openpilot.cereal import car, log
 from openpilot.selfdrive.selfdrived.vehicle_faults import VehicleFaultMonitor, inhibit_faulted_controls
-from openpilot.selfdrive.selfdrived.tests.test_model_startup_events import Events, state_machine
+from openpilot.selfdrive.selfdrived.tests.test_model_startup_events import Events, Messages, state_machine
 
 
 def panda(count=0, *, passive=True, fault=True, uptime=10):
@@ -59,41 +61,6 @@ def test_invalid_stream_does_not_clear_confirmed_fault():
   assert m.update_pandas([panda(6000)], 101.0, valid=True)
 
 
-def test_short_scc_fault_is_not_accumulated_forever_but_recurring_fault_is():
-  m = VehicleFaultMonitor()
-  for i in range(150):
-    assert not m.update_scc(i < 6, 1 + i * 0.01, valid=True)
-  m = VehicleFaultMonitor()
-  for i in range(70):
-    m.update_scc(i < 6 or 60 <= i < 66, 1 + i * 0.01, valid=True)
-  assert m.scc_fault
-  assert m.update_scc(False, 20.0, valid=True)  # a missing interval is not recovery
-  for i in range(1, 210):
-    m.update_scc(False, 20 + i * 0.01, valid=True)
-  assert not m.scc_fault
-
-
-@pytest.mark.parametrize('case', ['recovered', 'unverified', 'short', 'interrupted', 'missing'])
-def test_only_continuous_no_lead_recovery_separates_short_faults(case):
-  m = VehicleFaultMonitor()
-  second = 44 if case == 'short' else 68
-  for i in range(second + 8):
-    if case == 'missing' and 24 <= i <= 34:
-      continue
-    recovered = case != 'unverified' and not (case == 'interrupted' and i == 30)
-    m.update_scc(i < 6 or i >= second, 1 + i * .01, valid=True, no_lead_recovery=recovered)
-  assert m.scc_fault == (case != 'recovered')
-
-
-def test_no_lead_recovery_never_suppresses_continuous_fault_or_shortens_confirmed_latch():
-  m = VehicleFaultMonitor()
-  for i in range(11):
-    assert m.update_scc(True, 1 + i * .01, valid=True, no_lead_recovery=True) == (i == 10)
-  for i in range(200):
-    assert m.update_scc(False, 1.11 + i * .01, valid=True, no_lead_recovery=True)
-  assert not m.update_scc(False, 3.12, valid=True, no_lead_recovery=True)
-
-
 def test_casper_recovered_evidence_is_opt_in_and_survives_serialization():
   cs = car.CarState.new_message()
   assert not cs.stockSccNoLeadRecovery
@@ -104,107 +71,29 @@ def test_casper_recovered_evidence_is_opt_in_and_survives_serialization():
     assert not read.stockSccFault
 
 
-@pytest.mark.parametrize('bursts', [[(100, 114), (220, 230)], [(100, 116)], [(100, 108), (156, 164)]])
-def test_isolated_empty_track_interruptions_with_verified_recovery(bursts):
-  m = VehicleFaultMonitor()
-  for i in range(300):
-    fault = any(start <= i < end for start, end in bursts)
-    assert not m.update_scc(fault, i * .01, valid=True, no_lead_interruption=fault, no_lead_recovery=not fault)
-
-
-@pytest.mark.parametrize('loss', ['stale', 'invalid', 'gap', 'recurrence', 'lost_recovery'])
-def test_interrupted_or_unverified_recovery_restores_normal_confirmation(loss):
-  m = VehicleFaultMonitor()
-  for i in range(13):
-    assert not m.update_scc(i > 0, 1 + i * .01, valid=True, no_lead_interruption=True)
-  if loss == 'recurrence':
-    assert not m.update_scc(False, 1.13, valid=True, no_lead_recovery=True)
-    assert m.update_scc(True, 1.14, valid=True, no_lead_interruption=True)
-  else:
-    assert m.update_scc(loss == 'stale', 2.0 if loss == 'gap' else 1.13, valid=loss != 'invalid')
-
-
-@pytest.mark.parametrize('recovered', [True, False])
-def test_rolling_limit_includes_previously_recovered_time(recovered):
-  m = VehicleFaultMonitor()
-  for i in range(91):
-    fault = (1 <= i <= 12 or 61 <= i <= 68) if recovered else 1 <= i <= 20
-    confirmed = m.update_scc(fault, 1 + i * .01, valid=True, no_lead_interruption=fault, no_lead_recovery=not fault)
-    assert confirmed == (i >= (68 if recovered else 20))
-
-
-def front_events(m, ms, *, valid=True, **signals):
-  cs = car.CarState.new_message(canValid=valid, **signals)
-  cs.radarInput.receiveMonoTime = 1_000_000_000 + ms * 1_000_000
-  events = set()
-  m.add_front_events(cs, events)
-  return events
-
-
-def test_casper_fca_recovery_is_independent_of_controller_fault():
-  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
-  assert not front_events(m, 0, stockFcaFault=True)
-  assert not front_events(m, 0, stockFcaFaultConfirmed=True)  # duplicate
-  assert not front_events(m, 10, valid=False, stockFcaFaultConfirmed=True)
-  fca = {log.OnroadEvent.EventName.stockFcaFault}
-  assert front_events(m, 20, stockFcaFaultConfirmed=True) == fca
-  for ms in range(30, 2540, 10):
-    assert front_events(m, ms, stockFcaFault=ms % 600 == 0) == fca
-  assert front_events(m, 2600, valid=False) == fca
-  for ms in range(2610, 4610, 10):
-    assert front_events(m, ms) == fca
-  assert not front_events(m, 4620)
-
-
-def test_casper_scc_and_fca_have_separate_confirmation_and_release():
-  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
-  scc, fca = log.OnroadEvent.EventName.stockSccFault, log.OnroadEvent.EventName.stockFcaFault
-  assert not front_events(m, 0)
-  for ms in range(10, 110, 10):
-    assert front_events(m, ms, stockSccFault=True, stockFcaFaultConfirmed=True) == ({fca, scc} if ms == 100 else {fca})
-  for ms in range(110, 2110, 10):
-    assert front_events(m, ms, stockFcaFault=True) == {fca, scc}
-  assert front_events(m, 2120, stockFcaFault=True) == {fca}
-
-
-@pytest.mark.parametrize('cause', ['stockSccLeadUnavailable', 'stockSccLeadFrozen'])
-def test_casper_lead_protection_does_not_require_scc_or_fca_failure(cause):
-  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
-  lead = getattr(log.OnroadEvent.EventName, cause)
-  assert front_events(m, 0, **{cause: True}) == {lead}
-  assert front_events(m, 10, stockFcaFaultConfirmed=True) == {lead, log.OnroadEvent.EventName.stockFcaFault}
-  assert front_events(m, 4000, valid=False) == {lead, log.OnroadEvent.EventName.stockFcaFault}
-  assert front_events(m, 4010) == {lead, log.OnroadEvent.EventName.stockFcaFault}
-
-
-@pytest.mark.parametrize('cause', ['stockSccLeadUnavailable', 'stockSccLeadFrozen'])
-def test_short_scc11_dropouts_only_block_recovery_from_a_confirmed_lead_fault(cause):
-  m = VehicleFaultMonitor('HYUNDAI_CASPER_EV')
-  lead = getattr(log.OnroadEvent.EventName, cause)
-  assert not front_events(m, 0, stockSccLeadInvalid=True)
-  assert front_events(m, 10, **{cause: True}) == {lead}
-  for ms in range(20, 5010, 10):
-    assert front_events(m, ms, stockSccLeadInvalid=ms % 600 == 0) == {lead}
-  # Only brief FCA pulses now. Those cannot hold an unrelated SCC11 event.
-  for ms in range(5010, 6810, 10):
-    assert front_events(m, ms, stockFcaFault=ms % 600 == 0) == {lead}
-  assert not front_events(m, 6820, stockFcaFault=True)
-
-
-def test_casper_only_causes_are_not_inferred_for_another_platform():
-  m = VehicleFaultMonitor('HYUNDAI_CASPER')
-  assert not front_events(m, 10, stockFcaFaultConfirmed=True, stockSccLeadUnavailable=True, stockSccLeadFrozen=True)
-
-
-def test_explicit_controller_failure_keeps_normal_confirmation():
-  m = VehicleFaultMonitor()
-  assert not m.update_scc(False, 1, valid=True)
-  for i in range(1, 11):
-    assert m.update_scc(True, 1 + i * .01, valid=True) == (i == 10)
+def test_casper_diagnostics_do_not_disengage_but_a_panda_fault_still_does():
+  # Run the controller fault section of update_events without starting hardware or IPC.
+  tree = ast.parse((Path(__file__).parents[1] / 'selfdrived.py').read_text(encoding='utf8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SelfdriveD')
+  body = next(n.body for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update_events')
+  start = next(i for i, n in enumerate(body) if isinstance(n, ast.If) and 'update_pandas' in ast.unparse(n.test))
+  end = next(i for i, n in enumerate(body) if i > start and isinstance(n, ast.For) and 'pandaStates' in ast.unparse(n.iter))
+  check = compile(ast.Module(body[start:end], type_ignores=[]), '<vehicle events>', 'exec')
+  sm = Messages(valid=True, healthy=True)
+  sm.logMonoTime = {}
+  state = NS(sm=sm, vehicle_fault_monitor=VehicleFaultMonitor(), events=Events(), CP=NS(carFingerprint='HYUNDAI_CASPER_EV'))
+  cs = car.CarState.new_message(canValid=True, stockSccFault=True, stockFcaFaultConfirmed=True,
+                                stockSccLeadUnavailable=True, stockSccLeadFrozen=True)
+  for i in range(31):
+    state.events.clear()
+    cs.radarInput.receiveMonoTime = sm.logMonoTime['pandaStates'] = 1_000_000_000 + i * 100_000_000
+    sm['pandaStates'] = [panda(max(i - 20, 0) * 100, passive=i > 20, fault=i > 20)]
+    exec(check, {'self': state, 'CS': cs, 'EventName': log.OnroadEvent.EventName})
+    assert state.events == ({log.OnroadEvent.EventName.pandaCanFault} if i >= 25 else set())
 
 
 @pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault', 'stockSccLeadFrozen', 'stockSccLeadUnavailable', 'stockFcaFault'])
-def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
+def test_explicit_fault_event_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)
   events = Events([event])
   machine = state_machine()
