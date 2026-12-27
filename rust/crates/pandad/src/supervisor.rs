@@ -1,4 +1,4 @@
-use crate::health::Health;
+use crate::{dos_recovery::DosRecovery, health::Health};
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Fault {
@@ -55,6 +55,21 @@ pub trait Backend {
     fn put_signatures(&mut self, signatures: &[u8]) -> Result<(), Fault>;
     fn put_bool(&mut self, key: &str) -> Result<(), Fault>;
     fn run_child(&mut self, serials: &[String]) -> Result<(), Fault>;
+    /// A C3 that is not driving.
+    fn dos_eligible(&mut self) -> Result<bool, Fault> {
+        Ok(false)
+    }
+    /// The serial of the only internal DOS, when it cannot answer USB reads.
+    fn unresponsive_dos(&mut self) -> Result<Option<String>, Fault> {
+        Ok(None)
+    }
+    /// Its serial in DFU, once the images to restore are proven usable.
+    fn dos_dfu_serial(&mut self, _serial: &str) -> Result<Option<String>, Fault> {
+        Ok(None)
+    }
+    fn dfu_is_f4(&mut self, _serial: &str) -> Result<bool, Fault> {
+        Ok(false)
+    }
 }
 
 fn signature_prefix(bytes: &[u8]) -> String {
@@ -65,9 +80,13 @@ fn signature_prefix(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn flash_panda<B: Backend>(backend: &mut B, serial: &str) -> Result<B::Device, Fault> {
+pub fn flash_panda<B: Backend>(
+    backend: &mut B,
+    serial: &str,
+    allow_recovery: bool,
+) -> Result<B::Device, Fault> {
     let mut panda = match backend.connect(serial) {
-        Err(error @ Fault::Protocol(_)) => {
+        Err(error @ Fault::Protocol(_)) if allow_recovery => {
             backend.log(Log::Warning(
                 "detected protocol mismatch, reflashing panda".into(),
             ))?;
@@ -101,7 +120,7 @@ pub fn flash_panda<B: Backend>(backend: &mut B, serial: &str) -> Result<B::Devic
             panda.flash()?;
             backend.log(Log::Info("Done flashing".into()))?;
         }
-        if panda.bootstub() {
+        if panda.bootstub() && allow_recovery {
             let version = panda.version()?;
             backend.log(Log::DevelopmentBootloader { version, internal })?;
             if internal {
@@ -127,11 +146,15 @@ pub fn flash_panda<B: Backend>(backend: &mut B, serial: &str) -> Result<B::Devic
     Ok(panda)
 }
 
-pub fn flash_all<B: Backend>(backend: &mut B, serials: &[String]) -> Result<Vec<B::Device>, Fault> {
+pub fn flash_all<B: Backend>(
+    backend: &mut B,
+    serials: &[String],
+    allow_recovery: bool,
+) -> Result<Vec<B::Device>, Fault> {
     let mut pandas = Vec::new();
     let result = (|| {
         for serial in serials {
-            pandas.push(flash_panda(backend, serial)?);
+            pandas.push(flash_panda(backend, serial, allow_recovery)?);
         }
         let mut keyed = Vec::with_capacity(pandas.len());
         for (index, panda) in pandas.iter_mut().enumerate() {
@@ -167,6 +190,7 @@ pub struct Supervisor {
     count: u64,
     first_run: bool,
     missing: u64,
+    dos: DosRecovery,
 }
 
 impl Default for Supervisor {
@@ -175,6 +199,7 @@ impl Default for Supervisor {
             count: 0,
             first_run: true,
             missing: 0,
+            dos: DosRecovery::default(),
         }
     }
 }
@@ -183,6 +208,7 @@ impl Supervisor {
     pub fn step<B: Backend>(&mut self, backend: &mut B) -> Result<(), Fault> {
         let mut pandas = Vec::new();
         let setup = self.setup(backend, &mut pandas);
+        let unread = self.first_run && matches!(&setup, Err(Fault::Pipe(_) | Fault::Other(_)));
         let outcome = match setup {
             Ok(serials) => Ok(serials),
             Err(error) => {
@@ -198,7 +224,21 @@ impl Supervisor {
         for panda in &mut pandas {
             panda.close()?;
         }
-        if let Some(serials) = outcome? {
+        let outcome = outcome?;
+        if !unread {
+            self.dos.clear_failures();
+        } else if let Err(error) = self.dos.failed(backend) {
+            self.dos.clear_failures();
+            backend.log(Log::Exception("C3 USB recovery check failed", error))?;
+            backend.sleep(1)?;
+        }
+        if let Some(serials) = outcome {
+            if self.dos.targeted() {
+                backend.log(Log::Info(
+                    "C3 DOS reconnected, firmware signature and health verified".into(),
+                ))?;
+                self.dos = DosRecovery::default();
+            }
             self.first_run = false;
             backend.run_child(&serials)?;
         }
@@ -213,7 +253,17 @@ impl Supervisor {
         self.count += 1;
         backend.log(Log::Connect { count: self.count })?;
         backend.remove_signatures()?;
-        if self.missing > 0 {
+        if self.dos.targeted() {
+            // The generic missing-device fallback would undo the identity
+            // checks, or erase a second time.
+            if !backend.dos_eligible()? {
+                backend.sleep(3)?;
+                return Ok(None);
+            }
+            if self.missing > 0 {
+                backend.sleep(1)?;
+            }
+        } else if self.missing > 0 {
             if self.missing == 3 {
                 backend.log(Log::Info(
                     "No pandas found, putting internal panda into DFU".into(),
@@ -228,12 +278,18 @@ impl Supervisor {
             backend.sleep(3)?;
         }
         let dfu = backend.dfu_list()?;
-        for serial in &dfu {
-            backend.log(Log::Info(format!(
-                "Panda in DFU mode found, flashing recovery {}",
-                serial.as_deref().unwrap_or("None")
-            )))?;
-            backend.dfu_recover(serial.as_deref())?;
+        if self.dos.targeted() {
+            if !dfu.is_empty() {
+                self.dos.recover(backend, &dfu)?;
+            }
+        } else {
+            for serial in &dfu {
+                backend.log(Log::Info(format!(
+                    "Panda in DFU mode found, flashing recovery {}",
+                    serial.as_deref().unwrap_or("None")
+                )))?;
+                backend.dfu_recover(serial.as_deref())?;
+            }
         }
         if !dfu.is_empty() {
             backend.sleep(1)?;
@@ -244,7 +300,7 @@ impl Supervisor {
             return Ok(None);
         }
         backend.log(Log::Found(serials.clone()))?;
-        *pandas = flash_all(backend, &serials)?;
+        *pandas = flash_all(backend, &serials, !self.dos.targeted())?;
         if backend.has_internal()? {
             let mut included = false;
             for panda in pandas.iter_mut() {

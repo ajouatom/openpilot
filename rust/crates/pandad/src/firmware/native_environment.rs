@@ -194,6 +194,20 @@ impl NativeEnvironment {
         }
     }
 
+    pub fn unresponsive_dos(&self) -> Result<Option<String>, Fault> {
+        usb::unresponsive_dos(self.api.clone())
+    }
+
+    pub fn usb_dfu_is_f4(&self, serial: &str) -> Result<bool, Fault> {
+        if usb::dfu_list(self.api.clone()) != [Some(serial.to_owned())] {
+            return Ok(false);
+        }
+        Ok(
+            usb::dfu_connect(self.api.clone(), Some(serial))?
+                .is_some_and(|(_, mcu)| mcu == Mcu::F4),
+        )
+    }
+
     fn recover_usb(&mut self, handle: &mut UsbHandle, mcu: Mcu) -> Result<(), Fault> {
         let code = self.file_read(&self.firmware.join(mcu.bootstub_filename()), None)?;
         DfuUsb {

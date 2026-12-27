@@ -182,6 +182,70 @@ pub fn list(
     Ok(serials)
 }
 
+/// The serial of the only DOS on the bus, when its application runs but does
+/// not answer. This reads the USB descriptor on its own, because the vendor
+/// requests are what fails. No device, two, or one that cannot be claimed is
+/// no proof of a bad application.
+pub fn unresponsive_dos(api: Arc<Api>) -> Result<Option<String>, Fault> {
+    use crate::health::Health;
+    const DOS: u8 = 6;
+    let context = raw::Context::new(api).map_err(fault)?;
+    let devices = context.devices().map_err(fault)?;
+    let mut found = None;
+    for index in 0..devices.len() {
+        let device = devices
+            .get(index)
+            .ok_or_else(|| Fault::Other("USB device entry is null".into()))?;
+        let Ok(descriptor) = device.descriptor() else {
+            continue;
+        };
+        if panda(descriptor)
+            && descriptor.product == 0xddcc
+            && descriptor.bcd == u16::from(DOS) << 8
+        {
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = Some((device, descriptor));
+        }
+    }
+    let Some((device, descriptor)) = found else {
+        return Ok(None);
+    };
+    let mut handle = device.open().map_err(fault)?;
+    let Some(serial) = handle
+        .ascii_string(descriptor.serial_index)
+        .map_err(fault)?
+    else {
+        return Ok(None);
+    };
+    handle.auto_detach(true).map_err(fault)?;
+    handle.claim(0).map_err(fault)?;
+    let mut read = |request, length| match handle.control_read(0xc0, request, 0, 0, length, 1000) {
+        Ok(reply) => Ok(reply),
+        // It left the bus or belongs to someone else.
+        Err(
+            error @ Error::Usb {
+                code: -3 | -4 | -6, ..
+            },
+        ) => Err(fault(error)),
+        Err(Error::Usb { .. }) => Ok(Vec::new()),
+        Err(error) => Err(fault(error)),
+    };
+    let hardware = read(0xc1, 64)?;
+    if hardware != [DOS] {
+        return Ok(hardware.is_empty().then_some(serial));
+    }
+    let versions = read(0xdd, 3)?;
+    let silent = versions.len() != 3
+        || read(0xd6, 64)?.is_empty()
+        || read(0xd3, 64)?.len() != 64
+        || read(0xd4, 64)?.len() != 64
+        || (versions[0] == Health::PACKET_VERSION
+            && read(0xd2, Health::PACKET_SIZE)?.len() != Health::PACKET_SIZE);
+    Ok(silent.then_some(serial))
+}
+
 pub fn descriptor_mcu(descriptor: &str) -> Result<Mcu, Fault> {
     if !descriptor.starts_with("@Internal Flash") {
         return Err(Fault::Other(

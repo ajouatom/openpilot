@@ -3,10 +3,13 @@ mod logs;
 pub use logs::record;
 
 use crate::{
+    dos_recovery::check_f4_images,
     firmware::{
         client::{Client, Environment},
+        dfu_serial,
         native_environment::{stderr_logger, NativeEnvironment},
         native_spi::Pool,
+        Mcu,
     },
     supervisor::{Backend, Fault, Log, Supervisor},
 };
@@ -43,6 +46,7 @@ pub struct NativeBackend {
     environment: NativeEnvironment,
     params: Params,
     hardware: HardwareControl,
+    tici: bool,
     platform: LinuxPlatform,
     logger: Logger,
     children: child::Children,
@@ -50,9 +54,12 @@ pub struct NativeBackend {
 }
 impl NativeBackend {
     pub fn new(config: &Config) -> Result<Self, Fault> {
+        let mut tici = false;
         let hardware = if config.root.join("TICI").is_file() {
             let board = Tici::with_paths(HardwarePaths::under(&config.root));
-            HardwareControl::board(&board.get_device_type().map_err(fault)?)
+            let model = board.get_device_type().map_err(fault)?;
+            tici = model == "tici";
+            HardwareControl::board(&model)
         } else {
             HardwareControl::pc()
         };
@@ -77,6 +84,7 @@ impl NativeBackend {
             ),
             params,
             hardware,
+            tici,
             platform: LinuxPlatform::new(
                 &config.root,
                 ProcessCommands {
@@ -189,6 +197,30 @@ impl Backend for NativeBackend {
             })
             .map_err(fault)?;
         self.flush_interrupts()
+    }
+    fn dos_eligible(&mut self) -> Result<bool, Fault> {
+        Ok(self.tici
+            && self.hardware.has_internal_panda()
+            && self.params.get_bool("IsOffroad").map_err(fault)?
+            && !self.params.get_bool("IsOnroad").map_err(fault)?)
+    }
+    fn unresponsive_dos(&mut self) -> Result<Option<String>, Fault> {
+        self.environment.unresponsive_dos()
+    }
+    fn dos_dfu_serial(&mut self, serial: &str) -> Result<Option<String>, Fault> {
+        let wake = self.tesla_wake_enabled()?;
+        let folder = self.environment.firmware_dir().to_owned();
+        let boot = self
+            .environment
+            .file_read(&folder.join(Mcu::F4.bootstub_filename()), None)?;
+        let app = self
+            .environment
+            .file_read(&folder.join(Mcu::F4.app_filename_for_wake(wake)), None)?;
+        check_f4_images(&boot, &app)?;
+        dfu_serial(serial, Mcu::F4).map_err(fault)
+    }
+    fn dfu_is_f4(&mut self, serial: &str) -> Result<bool, Fault> {
+        self.environment.usb_dfu_is_f4(serial)
     }
 }
 

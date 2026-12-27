@@ -1,6 +1,7 @@
 pub mod can;
 pub mod can_io;
 pub mod device;
+pub mod dos_recovery;
 pub mod firmware;
 pub mod health;
 pub mod inputs;
