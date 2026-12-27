@@ -8,7 +8,7 @@ use crate::{
     },
     lever::{
         lever_maneuver, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
-        LEVER_LATCHED, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
+        LATCH_SPRING_FRAMES, LEVER_LATCHED, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     rear_release::rear_release_distance,
     side::SideState,
@@ -123,10 +123,20 @@ pub struct DesireHelper {
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
     crossing: LaneCrossing,
-    /// `crossing` for desireLog: it also watches laneChangeFinishing and never
-    /// decides anything.
+    /// `crossing` for desireLog and `lane_change_refused`: it also watches
+    /// laneChangeFinishing.
     #[serde(skip)]
     logged_crossing: LaneCrossing,
+    /// The lever gave a request up: no lamp is the driver's until it moves again.
+    #[serde(skip)]
+    lever_spent: bool,
+    /// The side the lever was last latched to, and for how many frames it is not.
+    #[serde(skip)]
+    last_latch: (u8, u32),
+    /// The driver ended a running change in this frame: drivingd takes it out of
+    /// the model's memory.
+    #[serde(skip)]
+    pub lane_change_refused: bool,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -219,6 +229,10 @@ pub struct Tesla {
     driver_counts: Option<[u8; 2]>,
     manual_direction: u8,
     manual_grace: f64,
+    /// `driver_lamps` of the last frame, and whether both are on because the lever was
+    /// moved over the other side's lamp.
+    lamps: u8,
+    over_other: bool,
     journey: crate::indicator::tesla_turn::TeslaTurnJourney,
 }
 
@@ -275,6 +289,9 @@ impl Default for DesireHelper {
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
             logged_crossing: LaneCrossing::default(),
+            lever_spent: false,
+            last_latch: (0, u32::MAX),
+            lane_change_refused: false,
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -375,9 +392,29 @@ impl DesireHelper {
         } else {
             0
         };
+        let before = std::mem::replace(&mut t.lamps, driver_lamps);
         if driver_lamps == 3 {
-            t.manual_direction = 0;
-            t.manual_grace = 0.;
+            // Hazards end a press. The other side's lamp does not where it was on alone
+            // when this one was asked for: carState holds it for 0.5 s after it went out.
+            let asked = match (valid && car.turn_signal_driver_valid, driver) {
+                (false, _) => 0,
+                (true, 0) => press,
+                (true, side) => side,
+            };
+            let side = if asked != 0 {
+                asked
+            } else {
+                t.manual_direction
+            };
+            if before != 3 {
+                t.over_other = before != 0 && before + side == 3;
+            }
+            t.manual_grace = match asked {
+                _ if !t.over_other => 0.,
+                0 => t.manual_grace - DT,
+                _ => 1.,
+            };
+            t.manual_direction = if t.manual_grace > 0. { side } else { 0 };
             lamp
         } else if !valid || !car.turn_signal_driver_valid {
             t.manual_direction = 0;
@@ -687,6 +724,7 @@ impl DesireHelper {
 
     /// Side of a lever press since the last update. The lamp cannot show a press while
     /// already flashing; the counters can, and never miss a press between updates.
+    /// With both lamps on it may only end a request, see `update`.
     fn stalk_press(&mut self, car: &crate::types::Car, valid: bool) -> u8 {
         let counts = car.stalk_counts;
         let Some(last) = self.stalk_counts.replace(counts) else {
@@ -694,11 +732,7 @@ impl DesireHelper {
         };
         if self.tesla.enabled || self.kick_uses_stalk() {
             let (left, right) = (counts[0] != last[0], counts[1] != last[1]);
-            if (car.left_blinker && car.right_blinker)
-                || !valid
-                || !car.turn_signal_driver_valid
-                || left == right
-            {
+            if !valid || !car.turn_signal_driver_valid || left == right {
                 return 0;
             }
             let direction = if left { 1 } else { 2 };
@@ -855,6 +889,7 @@ impl DesireHelper {
     ) -> Result<u8, InvalidModel> {
         // An update that fails validation leaves no gates of an older frame.
         self.gates = Gates::default();
+        self.lane_change_refused = false;
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
         let by_rule = std::mem::take(&mut self.rule_turn);
@@ -899,6 +934,7 @@ impl DesireHelper {
         // The driver's lane-crossing Kick sends its lamp without a journal.
         // Require independent stalk evidence even when the mask is empty.
         let driver_input_valid = !self.kick_stalk || (input.indicator.valid && car.can_valid);
+        let (last_lamps, last_asked) = (self.tesla.lamps, self.tesla.manual_direction);
         let mut driver = if self.tesla.enabled || self.kick_uses_stalk() {
             let driver_lamps = if self.kick_stalk { raw_lamps } else { lamp };
             // Grace bridges a press to its first flash only. Once a
@@ -949,10 +985,17 @@ impl DesireHelper {
             self.tbt_lane_input = self.tbt_lane_signal && self.bluetooth_lane_signal == 0;
         }
         let mut driver_changed = driver != self.driver_blinker_state;
-        self.driver_blinker_state = driver;
+        let last_driver = std::mem::replace(&mut self.driver_blinker_state, driver);
         let mut driver_enabled = matches!(driver, 1 | 2) && self.config.need_torque >= 0;
         let previous_state = self.lane_change_state;
-        let physical_stalk_press = self.stalk_press(car, driver_input_valid);
+        let pressed = self.stalk_press(car, driver_input_valid);
+        // With both lamps on a press asks for nothing: they may be the hazards.
+        let physical_stalk_press =
+            if raw_lamps == 3 && (self.tesla.enabled || self.kick_uses_stalk()) {
+                0
+            } else {
+                pressed
+            };
         let stalk_press = if self.kick_stalk && car.turn_signal_driver_valid {
             physical_stalk_press
         } else {
@@ -975,6 +1018,51 @@ impl DesireHelper {
             self.config.delay_tenths * 0.1,
         ) {
             // One-touch request timed out: ignore the lamp until it goes dark.
+            driver_enabled = false;
+            driver_changed = false;
+        }
+        // The lever to the other side gives up the driver's waiting change, or any change
+        // before its line. A tap asks for nothing else, however late its lamp follows;
+        // latched, or pressed again, the lever asks for its side as always.
+        let (latch_side, unlatched) = self.last_latch;
+        let latched = lever == LEVER_LATCHED;
+        let latches = latched && unlatched != 0;
+        self.last_latch = if latched {
+            (car.turn_signal_driver_direction, 0)
+        } else {
+            // The first press tells whether the lever sprang.
+            let side = if pressed == 0 { latch_side } else { 0 };
+            (side, unlatched.saturating_add(1))
+        };
+        if pressed != 0 || latches {
+            self.lever_spent = false;
+        }
+        let side = self.lane_change_direction;
+        let other = |asked: u8| side != 0 && asked != 0 && asked != side;
+        let runs = matches!(previous_state, State::Starting | State::Finishing)
+            && self.logged_crossing.since < 0.;
+        let waits = previous_state == State::PreLaneChange && last_driver == side;
+        // Let go, a latched lever can spring into the other detent (6f/35): that refuses no
+        // running change and asks for nothing.
+        let sprung = pressed + latch_side == 3 && unlatched < LATCH_SPRING_FRAMES;
+        if sprung {
+            self.lever_spent = !latched;
+        }
+        let refused = (runs || waits)
+            && (other(pressed) && !sprung || latches && other(car.turn_signal_driver_direction));
+        // Against the lamp that our Kick lit for a lane change by hand a tap means that
+        // lamp: 4 of 4 drivers stayed, 6 of 6 who latched the lever went (100 h).
+        let kick_lamp = previous_state == State::Off
+            && last_asked == 0
+            && self.boundary_indicator.blocked == 0
+            && pressed != 0
+            && last_lamps + pressed == 3;
+        if refused || kick_lamp {
+            self.lever_spent = !latched;
+            self.lane_change_refused = refused && runs;
+            self.double_tap = DoubleTap::default();
+        }
+        if refused || self.lever_spent && !authorized_remote {
             driver_enabled = false;
             driver_changed = false;
         }
@@ -1223,7 +1311,8 @@ impl DesireHelper {
         let right_change = self.lane_change_direction == 2;
         let cancel_atc = self.atc_lane_change
             && matches!(previous_state, State::Starting | State::Finishing)
-            && ((left_change && self.atc_type == "fork left canceled")
+            && (refused
+                || (left_change && self.atc_type == "fork left canceled")
                 || (right_change && self.atc_type == "fork right canceled")
                 || (car.steering_pressed
                     && ((left_change && car.steering_torque < 0.)
@@ -1242,6 +1331,7 @@ impl DesireHelper {
             && car.v_ego.is_finite()
             && car.v_ego >= 0.;
         let blocked = cancel_atc
+            || refused
             || !input.lateral_active
             || self.lane_change_timer > 10.0
             || trailer
@@ -3221,6 +3311,82 @@ mod atc_tests {
         }
     }
 
+    /// The Kick's own left lamp is on and the driver moves the lever to the right:
+    /// carState shows both lamps until its 0.5 s hold of ours runs out.
+    #[test]
+    fn the_lever_against_the_kicks_own_lamp_asks_only_latched_or_pressed_again() {
+        // (presses, latched at the end, frames with both lamps) -> does the right change start?
+        let run = |presses: &[usize], latched: bool, both: usize| {
+            let mut d = Drive::road();
+            d.helper.kick_supported = true;
+            d.helper.kick_stalk = true;
+            d.helper.indicator_config.kick = true;
+            d.input.indicator.valid = true;
+            d.input.car.can_valid = true;
+            d.input.car.turn_signal_driver_valid = true;
+            d.input.car.right_lane_line = 10;
+            d.input.car.left_blinker = true;
+            assert_eq!(d.step(20), State::Off, "our own lamp asks for nothing");
+            for frame in 0..3 + both {
+                let press = presses.contains(&frame);
+                d.input.car.stalk_counts[1] += u8::from(press);
+                d.input.car.turn_signal_driver_direction = if press || latched { 2 } else { 0 };
+                d.input.car.blinker_lever = if latched { 2 } else { u8::from(press) };
+                d.input.car.right_blinker = frame >= 3;
+                assert_eq!(d.step(1), State::Off, "{presses:?} {frame}");
+            }
+            d.input.car.left_blinker = false;
+            d.step(5);
+            (d.helper.lane_change_state == State::Starting)
+                .then_some(d.helper.lane_change_direction)
+        };
+        assert_eq!(run(&[], false, 12), None);
+        assert_eq!(run(&[0], false, 12), None, "a tap means the lamp");
+        assert_eq!(run(&[0], true, 12), Some(2));
+        assert_eq!(run(&[0, 6], false, 12), Some(2));
+        assert_eq!(run(&[0, 2], false, 12), Some(2), "before its lamp follows");
+        // Hazards that stay on forget it.
+        assert_eq!(run(&[0, 6], false, 30), None);
+    }
+
+    /// The driver's own left lamp outlasts his change, which his hand ended. His tap to
+    /// the right is not lost while both lamps show (o0006/88: over that line 1.9 s later).
+    #[test]
+    fn a_tap_against_the_drivers_leftover_lamp_asks_for_its_side() {
+        for (both, starts, twice) in [
+            (0, true, false),
+            (12, true, false),
+            (30, false, false),
+            (12, true, true),
+        ] {
+            let mut d = Drive::road();
+            d.helper.kick_stalk = true;
+            d.helper.indicator_config.kick = true;
+            d.input.indicator.valid = true;
+            d.input.car.turn_signal_driver_valid = true;
+            d.input.car.right_lane_line = 10;
+            d.step(1);
+            d.input.car.left_blinker = true;
+            d.input.car.stalk_counts[0] += 1;
+            assert_eq!(d.step(2), State::Starting);
+            d.input.car.steering_pressed = true;
+            d.input.car.steering_torque = -400.;
+            assert_eq!(d.step(6), State::Off);
+            d.input.car.steering_pressed = false;
+            d.input.car.stalk_counts[1] += 1;
+            if twice {
+                // Pressed again before its lamp follows (3a/47).
+                assert_eq!(d.step(2), State::Off);
+                d.input.car.stalk_counts[1] += 1;
+                assert_eq!(d.step(1), State::Off);
+            }
+            d.input.car.right_blinker = true;
+            assert_eq!(d.step(both), State::Off);
+            d.input.car.left_blinker = false;
+            assert_eq!(d.step(5) == State::Starting, starts, "{both}");
+        }
+    }
+
     /// `TestAtcNoPreLaneMove`.
     #[test]
     fn prepare_guidance_never_moves_and_a_left_fork_stays_manual() {
@@ -3303,6 +3469,29 @@ mod atc_tests {
                 }
             }
         }
+    }
+
+    /// A change that only the route waits for has no lamp: the driver's tap to the other
+    /// side means that side.
+    #[test]
+    fn a_tap_away_from_a_waiting_atc_change_asks_for_its_side() {
+        let mut d = Drive::new();
+        d.input.car.left_lane_line = 10;
+        d.input.car.stalk_counts[0] += 1;
+        d.input.car.left_blinker = true;
+        assert_eq!(d.step(2), State::Starting);
+        assert_eq!(d.helper.lane_change_direction, 1);
+    }
+
+    /// So does the lever to the other side.
+    #[test]
+    fn the_lever_to_the_other_side_ends_an_atc_change() {
+        let mut d = Drive::started_right();
+        d.input.car.stalk_counts[0] += 1;
+        assert_eq!(d.step(1), State::Off);
+        assert!(d.helper.lane_change_refused);
+        assert_eq!((d.helper.atc_active, d.helper.auto_turn_signal), (2, 0));
+        assert_eq!(d.step(40), State::Off, "ATC does not ask again by itself");
     }
 
     #[test]
