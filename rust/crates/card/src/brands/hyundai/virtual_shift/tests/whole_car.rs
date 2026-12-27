@@ -596,7 +596,15 @@ fn a_planner_that_brakes_harder_than_the_engine_is_not_slowed_down() {
 fn behind_a_car_the_engine_mode_brakes_as_hard_as_the_plan_wants() {
     for (leads, counts) in [
         (Some([Some((40., -5.)), None]), true),
-        (Some([None, Some((40., 1.))]), true),
+        (Some([None, Some((32., -3.))]), true),
+        (Some([Some((90., 8.)), Some((32., -3.))]), true),
+        (Some([Some((15., 1.)), None]), true), // near, and only just goes away
+        (Some([Some((9., 3.)), None]), true),  // has cut in, faster than we are
+        (Some([Some((90., -16.)), None]), true), // stands
+        (Some([Some((115., 8.)), None]), false), // goes away: braking for something else
+        (Some([None, Some((85., 7.))]), false),
+        (Some([Some((115., 8.)), Some((85., 7.))]), false),
+        (Some([Some((70., -1.)), None]), false),
         (Some([None; 2]), false), // a limit, a light or a bend
         (None, false),            // radarState has stopped
     ] {
@@ -629,6 +637,34 @@ fn behind_a_car_the_engine_mode_brakes_as_hard_as_the_plan_wants() {
         (car.accel, car.target) = (-4., -4.32);
         car.run(100);
         assert!(sent(car.last().accel, -4.), "{:?}", car.last());
+    }
+}
+
+/// The car ahead speeds up or is gone: what was added for it goes as it came, 3 m/s3.
+#[test]
+fn the_braking_for_a_car_ahead_goes_as_it_came() {
+    for gone in [Some([Some((115., 8.)), None]), Some([None; 2]), None] {
+        let mut car = Rig::driving();
+        (car.accel, car.target) = (0.5, -2.);
+        car.run(2000);
+        let engine = car.last().accel;
+        car.leads = Some([Some((32., -3.)), None]);
+        car.run(100);
+        car.clear();
+        car.leads = gone;
+        car.run(150); // radarState counts for 0.2 s more
+        let asked: Vec<f64> = car.scc.iter().map(|scc| scc.accel).collect();
+        assert!(sent(asked[0], -2.) && sent(car.last().accel, engine));
+        assert!(asked.windows(2).all(|two| two[1] - two[0] < 0.071));
+        // Never more than the target, and never less than accel.
+        car.leads = Some([Some((32., -3.)), None]);
+        car.run(100);
+        (car.leads, car.target) = (gone, -0.4);
+        car.run(30);
+        assert!(car.last().accel > engine.min(-0.4) - 0.02);
+        car.accel = -3.;
+        car.run(2);
+        assert!(sent(car.last().accel, -3.));
     }
 }
 

@@ -579,6 +579,18 @@ struct Situation<'a> {
     paddles_up: bool,
 }
 
+/// This car makes openpilot brake: it is nearer than the distance the planner keeps to one
+/// of its speed (`desired_distance`): 2 s, 6 m, and what it takes to slow down to it. The
+/// planner starts long before it brakes hard, at some 1 m/s2. For a car that goes away its
+/// own 2.5 m/s2 count, or one that has just cut in would be let go of too soon.
+fn slows(lead: &Lead, kph: f64) -> bool {
+    let speed = kph / 3.6;
+    let ahead = (speed + lead.v_rel).max(0.);
+    let brakes = if lead.v_rel < 0. { 1. } else { 2.5 };
+    let keeps = (speed.powi(2) - ahead.powi(2)) / (2. * brakes) + 2. * speed + 6.;
+    lead.status && lead.d_rel < keeps
+}
+
 /// More than a second of travel away and more than four seconds to contact.
 fn room(lead: &Lead, kph: f64) -> bool {
     !lead.status || (lead.d_rel > kph / 3.6 && lead.d_rel > 4. * (-lead.v_rel).max(0.))
@@ -669,7 +681,7 @@ pub struct Orders {
     pub shake: bool,
     /// Panda presses the button of the car's speed limiter.
     pub press: bool,
-    /// A car is ahead, in a fresh radarState.
+    /// A car ahead makes openpilot brake (`slows`), in a fresh radarState.
     pub lead: bool,
 }
 
@@ -865,7 +877,7 @@ impl VirtualShift {
             press,
             lead: i
                 .leads
-                .is_some_and(|leads| leads.iter().any(|lead| lead.status)),
+                .is_some_and(|leads| leads.iter().any(|lead| slows(lead, i.kph))),
             request: self.trial.as_mut().and_then(|trial| {
                 let paddles_up = i.paddles_up && !waits;
                 trial.update(&Situation { paddles_up, ..*i }, redline, torque)
