@@ -11,7 +11,11 @@
 //! It is read when the web starts, so restart the web after writing or removing
 //! it. The recovery copy never reads a queue.
 use carrot_platform::Params;
-use carrot_web::{RoadHub, Source, http::NaviHub, telemetry::Telemetry};
+use carrot_web::{
+    RoadHub, Source,
+    http::{FeedHub, NaviHub},
+    telemetry::Telemetry,
+};
 use rustix::fs::{Mode, OFlags, open};
 use std::{
     env,
@@ -35,9 +39,10 @@ use tokio::{
 const SWITCH: &str = "live-queue";
 const CAPTURE: &str = "capture.sock";
 const NAVI: &str = "navi.sock";
+const FEEDS: &str = "feeds.sock";
 const ROAD: &str = "road.sock";
 const CABIN: &str = "cabin.sock";
-const SOCKETS: [&str; 4] = [CAPTURE, NAVI, ROAD, CABIN];
+const SOCKETS: [&str; 5] = [CAPTURE, NAVI, FEEDS, ROAD, CABIN];
 const READY: Duration = Duration::from_secs(5);
 /// Closing stdin releases the slots. A kill leaks one per queue, so it is the
 /// last resort and the restarts of one web process are counted.
@@ -63,6 +68,8 @@ pub(super) fn selected(root: &Path) -> bool {
 pub(super) struct Live {
     pub telemetry: Telemetry,
     pub navi: NaviHub,
+    /// Reads a queue only while another program asks for it.
+    pub feeds: FeedHub,
     pub road: RoadHub,
     /// The driver camera, only while the car is off.
     pub cabin: RoadHub,
@@ -116,6 +123,8 @@ impl Live {
         let (stop, signal) = watch::channel(false);
         let (navi, run) =
             NaviHub::supervised(UnixListener::bind(dir.join(NAVI))?, params()?, signal);
+        let (feeds, run_feeds) =
+            FeedHub::supervised(UnixListener::bind(dir.join(FEEDS))?, stop.subscribe());
         let vision = |name| Source {
             socket: dir.join(name),
             program: program.with_file_name("carrot-vision"),
@@ -124,12 +133,14 @@ impl Live {
         let (cabin, run_cabin) = RoadHub::cabin(vision(CABIN), params()?, stop.subscribe())?;
         let serve: Vec<(_, Task)> = vec![
             ("navigation", Box::pin(run)),
+            ("data", Box::pin(run_feeds)),
             ("road video", Box::pin(run_road)),
             ("driver camera", Box::pin(run_cabin)),
         ];
         Ok(Self {
             telemetry,
             navi,
+            feeds,
             road,
             cabin,
             receive: Box::pin(receive),
@@ -150,6 +161,7 @@ impl Live {
         let purposes = [
             ("telemetry", &["--reattach", "--manager-state"][..]),
             ("navigation", &["--navi"]),
+            ("data", &["--feeds"]),
         ];
         for (name, modes) in purposes {
             let mut command = self.collectors.command(modes);

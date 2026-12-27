@@ -214,3 +214,12 @@ pub enum StreamFrame {
     /// The cursor is the last event sent. Discard local data until the next snapshot.
     Gap { stream_epoch: String, cursor: u64 },
 }
+
+/// One entry of what another program may subscribe to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DataService {
+    pub name: String,
+    /// The fastest rate that is sent. The car may publish less often.
+    pub max_hz: u16,
+}

@@ -30,7 +30,7 @@ function pid(camera) {
 }
 
 async function startHost() {
-  for (const name of ['capture.sock', 'navi.sock', 'road.sock', 'cabin.sock']) rmSync(join(dir, name), { force: true });
+  for (const name of ['capture.sock', 'navi.sock', 'feeds.sock', 'road.sock', 'cabin.sock']) rmSync(join(dir, name), { force: true });
   host = spawn(join(dir, 'stream_host'), port ? [port] : [], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
   const [line] = await once(createInterface({ input: host.stdout }), 'line', { signal: AbortSignal.timeout(10000) });
   port = new URL(line).port;
