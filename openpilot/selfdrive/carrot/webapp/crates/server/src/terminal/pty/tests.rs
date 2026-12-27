@@ -1,4 +1,5 @@
 use super::*;
+use rustix::process::test_kill_process;
 
 fn fixture(source: &str) -> Pty {
     let mut cmd = command(Path::new("/usr/bin/python3"));
@@ -77,4 +78,36 @@ signal.pause()
         WaitIdOptions::EXITED | WaitIdOptions::NOHANG,
     );
     assert!(matches!(result, Err(Errno::CHILD)));
+}
+
+#[tokio::test]
+async fn shutdown_ends_the_jobs_of_a_shell_that_did_not() {
+    let pty = fixture(
+        r#"
+import os, signal, subprocess
+signal.signal(signal.SIGHUP, lambda *_: None)
+job = subprocess.Popen(["/bin/sleep", "300"], preexec_fn=os.setpgrp)
+print(f"{job.pid:07}")
+while True: signal.pause()
+"#,
+    );
+    let mut line = [0; 9];
+    let mut read = 0;
+    while read < line.len() {
+        read += timeout(Duration::from_secs(3), pty.read(&mut line[read..]))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let job = std::str::from_utf8(&line[..7]).unwrap().parse().unwrap();
+    let job = Pid::from_raw(job).unwrap();
+    test_kill_process(job).unwrap();
+    pty.shutdown().await.unwrap();
+    timeout(Duration::from_secs(3), async {
+        while test_kill_process(job).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

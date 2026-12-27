@@ -29,6 +29,8 @@ pub(super) const ANDROID_GIT_STATUS: &str = "/api/tools/git_status";
 
 #[cfg(unix)]
 mod legacy;
+#[cfg(target_os = "linux")]
+pub(super) use legacy::component;
 
 /// Android reads the badge without a query. Only the old web client's
 /// explicit refresh may run the same read-only comparison as CHECK_UPDATE.

@@ -171,6 +171,29 @@ impl Pty {
         }
     }
 
+    /// A busy device can end the shell before it has told its background jobs, which
+    /// have groups of their own. As in any terminal, nohup and setsid keep a job.
+    fn hang_up_jobs(&self) {
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let job = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse().ok());
+            let Some(job) = job.and_then(Pid::from_raw).filter(|job| *job != self.pid) else {
+                continue;
+            };
+            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+            // The name may hold anything. State, parent, group and session follow it.
+            let session = stat
+                .rsplit(')')
+                .next()
+                .and_then(|rest| rest.split_whitespace().nth(3));
+            if session.and_then(|id| id.parse().ok()) == Some(self.pid()) {
+                let _ = kill_process(job, Signal::HUP);
+            }
+        }
+    }
+
     pub(super) async fn shutdown(mut self) -> io::Result<()> {
         // Bash forwards the hangup to its background jobs, but can sleep through one that
         // arrives between a command and the next prompt. Repeat it before killing.
@@ -183,6 +206,7 @@ impl Pty {
                 break;
             }
         }
+        self.hang_up_jobs();
         self.signal_group(Signal::KILL)?;
         timeout(Duration::from_secs(1), self.child.wait()).await??;
         Ok(())
