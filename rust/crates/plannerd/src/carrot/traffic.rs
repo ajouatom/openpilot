@@ -87,6 +87,66 @@ impl PlanEnd {
     }
 }
 
+/// With the cruise cancelled no lamp lights by itself, but card keeps the lamp of a lane
+/// change on up to the line. That says nothing about a junction, so `doubtful_red`
+/// counts a lamp there only for as long as the lever alone lights it.
+#[derive(Debug, Default)]
+pub(super) struct LeverLamp {
+    counts: [u8; 2],
+    /// Model frames (20 Hz) for which the lamp is still the lever's own.
+    frames: u32,
+}
+impl LeverLamp {
+    /// The longest carState showed it in 100 h of drives: 2.7 s from a one-touch press,
+    /// 0.9 s from letting a latched lever go.
+    const PRESSED: u32 = 54;
+    const RELEASED: u32 = 18;
+    fn update(&mut self, car: &crate::car_state::CarState, model_updated: bool) {
+        if std::mem::replace(&mut self.counts, car.stalk_counts) != car.stalk_counts {
+            self.frames = Self::PRESSED;
+        } else if car.blinker_lever != 0 {
+            self.frames = self.frames.max(Self::RELEASED);
+        } else if model_updated {
+            self.frames = self.frames.saturating_sub(1);
+        }
+    }
+    fn signals(&self, car: &crate::car_state::CarState) -> bool {
+        let (left, right) = (car.left_blinker, car.right_blinker);
+        left && right || (left || right) && (!car.cruise_cancel_state || self.frames > 0)
+    }
+    #[cfg(test)]
+    pub(super) fn after(counts: [u8; 2], frames: u32) -> Self {
+        Self { counts, frames }
+    }
+}
+
+#[test]
+fn the_lamp_is_the_levers_own_for_as_long_as_the_car_keeps_it_on() {
+    let mut car = crate::car_state::CarState {
+        right_blinker: true,
+        cruise_cancel_state: true,
+        ..Default::default()
+    };
+    let mut lamp = LeverLamp::default();
+    let mut lit = |car: &crate::car_state::CarState| {
+        (0..200)
+            .take_while(|_| {
+                // The planner may run twice on one camera frame.
+                lamp.update(car, false);
+                lamp.update(car, true);
+                lamp.signals(car)
+            })
+            .count()
+    };
+    assert_eq!(lit(&car), 0);
+    car.stalk_counts[1] = 1;
+    assert_eq!(lit(&car), 53);
+    car.blinker_lever = 2;
+    assert_eq!(lit(&car), 200);
+    car.blinker_lever = 0;
+    assert_eq!(lit(&car), 17);
+}
+
 impl CarrotPlanner {
     pub(super) fn check_stopping(
         &mut self,
@@ -94,6 +154,7 @@ impl CarrotPlanner {
         cruise: f64,
         resumed: bool,
     ) -> Result<(), Error> {
+        self.lever_lamp.update(input.car, self.model_updated);
         let velocities = &input.model.velocity.x;
         let last_v = *velocities
             .last()
@@ -210,7 +271,7 @@ impl CarrotPlanner {
                 && self.planned_stop.begun())
             && (car.v_ego < PLAN_ALONE_SPEED
                 || !self.planned_stop.holds()
-                || car.navi_without_limit && !(car.left_blinker || car.right_blinker))
+                || car.navi_without_limit && !self.lever_lamp.signals(car))
     }
 
     /// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again, and

@@ -16,6 +16,12 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         steering_pressed: value.get_steering_pressed(),
         left_blinker: value.get_left_blinker(),
         right_blinker: value.get_right_blinker(),
+        blinker_lever: value.get_blinker_lever(),
+        stalk_counts: [
+            value.get_left_blinker_stalk_count(),
+            value.get_right_blinker_stalk_count(),
+        ],
+        cruise_cancel_state: value.get_cruise_cancel_state(),
         left_blindspot: value.get_left_blindspot(),
         right_blindspot: value.get_right_blindspot(),
         soft_hold_active: i32::from(value.get_soft_hold_active()),

@@ -115,6 +115,7 @@ pub struct CarrotPlanner {
     frames_since_red: u64,
     /// The camera helper looks now, also while the driver's gas suspends control.
     camera_looks: bool,
+    lever_lamp: traffic::LeverLamp,
     frames_since_camera_red: u64,
     frames_since_camera_green: u64,
     pub comfort_brake: f64,
@@ -197,6 +198,7 @@ impl CarrotPlanner {
             stop_sign_count: 0,
             frames_since_red: u64::MAX,
             camera_looks: false,
+            lever_lamp: traffic::LeverLamp::default(),
             frames_since_camera_red: u64::MAX,
             frames_since_camera_green: u64::MAX,
             comfort_brake: 2.4,
@@ -681,6 +683,27 @@ mod stop_release_tests {
             c.navi_without_limit = true;
             c.left_blinker = true;
         })?);
+        // With the cruise cancelled a lamp counts while the lever lights it, not while
+        // card keeps it on up to the line; hazards always do.
+        for (lever, frames, both, counts) in [
+            (0, 0, false, false),
+            (0, 0, true, true),
+            (0, 16, false, true),
+            (2, 0, false, true),
+        ] {
+            let change = |p: &mut CarrotPlanner, c: &mut CarState| {
+                p.lever_lamp = traffic::LeverLamp::after(c.stalk_counts, frames);
+                c.navi_without_limit = true;
+                (c.left_blinker, c.right_blinker) = (both, true);
+                c.cruise_cancel_state = true;
+                c.blinker_lever = lever;
+            };
+            assert_eq!(look(estate, &change)?, counts, "{lever} {frames} {both}");
+            assert!(look(estate, &|p, c| {
+                change(p, c);
+                c.cruise_cancel_state = false;
+            })?);
+        }
         // At walking pace as well: at a light, not in a car park.
         let creep = [2.4, 1.6];
         assert!(!look(creep, &nothing)?);

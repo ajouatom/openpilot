@@ -186,6 +186,9 @@ impl CruiseCarrot {
             }
         }
         for &(bt, pressed) in &events {
+            if bt == Button::Cancel && pressed {
+                self.s._cancel_button_count = self.s._cancel_button_count.wrapping_add(1);
+            }
             if [Button::PaddleLeft, Button::PaddleRight].contains(&bt) && pressed {
                 button = bt;
                 self.s.long_pressed = false;
@@ -775,6 +778,21 @@ mod tests {
         c.s._cancel_button_mode = 1;
         assert_eq!(press(&mut c, Button::Cancel), "disabled");
         assert!(!c.s._lat_enabled);
+    }
+
+    #[test]
+    fn every_cancel_press_counts_also_when_the_cruise_is_cancelled() {
+        let mut c = super::super::pedals::tests::cruise();
+        c.s._cancel_button_count = 254;
+        for (button, count) in [
+            (Button::Cancel, 255),
+            (Button::Cancel, 0),
+            (Button::LfaButton, 0),
+        ] {
+            press(&mut c, button);
+            assert_eq!(c.s._cancel_button_count, count);
+            assert!(c.s._cruise_cancel_state);
+        }
     }
 
     #[test]

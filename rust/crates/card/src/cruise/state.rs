@@ -36,6 +36,8 @@ pub(super) struct CruiseState {
     pub soft_hold_on_cancel: bool,
     pub _cruise_ready: bool,
     pub _cruise_cancel_state: bool,
+    /// Presses of CANCEL (carState.cancelButtonCount).
+    pub _cancel_button_count: u8,
     pub _pause_auto_speed_up: bool,
     pub _activate_cruise: i16,
     pub _cruise_available: bool,
@@ -154,6 +156,7 @@ impl CruiseState {
             soft_hold_on_cancel: soft_hold,
             _cruise_ready: false,
             _cruise_cancel_state: false,
+            _cancel_button_count: 0,
             _pause_auto_speed_up: false,
             _activate_cruise: 0,
             _cruise_available: false,

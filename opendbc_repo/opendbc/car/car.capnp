@@ -347,6 +347,8 @@ struct CarState {
   virtualShiftAuto @161 :Bool; # D: the gearbox shifts by itself. False while the paddles shift.
   virtualShiftRange @162 :UInt8; # VirtualShiftRange, the revs D uses: 0 eco, 1 normal, 2 sport.
 
+  cancelButtonCount @163 :UInt8; # +1 (wrapping) on every CANCEL press, also while cruiseCancelState is already set
+
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
     side @1 :UInt8; # stubs: 0 unknown, 1 left, 2 right; tapers: 0

@@ -3,6 +3,8 @@ use crate::types::{State, DT};
 
 pub const LEVER_ONE_TOUCH: u8 = 1;
 pub const LEVER_LATCHED: u8 = 2;
+/// Model frames (0.5 s) in which a latched lever let go can spring over.
+pub const LATCH_SPRING_FRAMES: u32 = 10;
 const TURN_SIGNAL_FLASH_S: f64 = 0.8;
 const LEVER_REQUEST_FLASHES: f64 = 5.0;
 pub const LEVER_REQUEST_WAIT_S: f64 = LEVER_REQUEST_FLASHES * TURN_SIGNAL_FLASH_S;

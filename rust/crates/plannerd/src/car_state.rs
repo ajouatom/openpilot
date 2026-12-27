@@ -16,6 +16,10 @@ pub struct CarState {
     pub steering_pressed: bool,
     pub left_blinker: bool,
     pub right_blinker: bool,
+    /// Lever position (0 released) and its presses to the left and right.
+    pub blinker_lever: u8,
+    pub stalk_counts: [u8; 2],
+    pub cruise_cancel_state: bool,
     pub left_blindspot: bool,
     pub right_blindspot: bool,
     pub soft_hold_active: i32,

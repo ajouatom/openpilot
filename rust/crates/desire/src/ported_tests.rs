@@ -196,3 +196,308 @@ fn a_held_kick_lever_keeps_the_next_lane_torque_and_queue_rules() {
         assert_eq!(step(&mut helper, &road), State::Starting, "{request}");
     }
 }
+
+/// A left change that waits beside a car (`runs`: on its way, short of the line)
+/// on a Kick car whose lever is neutral again.
+fn left_change(runs: bool) -> (DesireHelper, Input) {
+    let (mut helper, mut road) = kick_road();
+    road.car.left_blindspot = !runs;
+    road.car.left_blinker = true;
+    road.car.stalk_counts[0] += 1;
+    road.lane_change_prob = 0.5;
+    assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+    let state = if runs {
+        State::Starting
+    } else {
+        State::PreLaneChange
+    };
+    for _ in 0..10 {
+        assert_eq!(step(&mut helper, &road), state);
+    }
+    (helper, road)
+}
+
+/// Report 12 of the outside review: a tap to the other side, both lamps for `both`
+/// frames from `late` frames after it (carState holds ours), then the other alone.
+#[test]
+fn a_tap_to_the_other_side_ends_the_change_and_asks_for_nothing() {
+    for (runs, late, both) in [false, true]
+        .into_iter()
+        .flat_map(|r| [0, 1, 3].map(|l| (r, l)))
+        .flat_map(|(r, l)| (0..36).map(move |b| (r, l, b)))
+    {
+        let (mut helper, mut road) = left_change(runs);
+        let case = format!("{runs} {late} {both}");
+        road.car.stalk_counts[1] += 1;
+        for frame in 0..late + both + 40 {
+            road.car.right_blinker = frame >= late;
+            road.car.left_blinker = frame < late + both;
+            assert_eq!(step(&mut helper, &road), State::Off, "{case} {frame}");
+            assert_eq!(helper.lane_change_refused, runs && frame == 0, "{case}");
+            assert_eq!((helper.desire, helper.blinker_hold_direction), (0, 0));
+        }
+        // Pressed once more, the lever asks for its side.
+        road.car.stalk_counts[1] += 1;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange, "{case}");
+        assert_eq!(step(&mut helper, &road), State::Starting, "{case}");
+        assert_eq!(helper.lane_change_direction, 2);
+    }
+}
+
+#[test]
+fn a_lever_latched_to_the_other_side_starts_there_once_its_lamp_is_alone() {
+    for (runs, straight) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut helper, mut road) = left_change(runs);
+        road.car.stalk_counts[1] += 1;
+        road.car.turn_signal_driver_direction = 2;
+        road.car.right_blinker = true;
+        road.car.blinker_lever = if straight { 2 } else { 1 };
+        assert_eq!(step(&mut helper, &road), State::Off);
+        road.car.blinker_lever = 2;
+        for _ in 0..12 {
+            assert_eq!(step(&mut helper, &road), State::Off, "both lamps");
+        }
+        road.car.left_blinker = false;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+        assert_eq!(helper.lane_change_direction, 2);
+    }
+}
+
+#[test]
+fn over_the_line_a_tap_to_the_other_side_leaves_the_change_alone() {
+    // With both lamps on it does not ask for the next lane either: they may be the hazards.
+    for (both, next) in [(false, 2), (true, 0)] {
+        let (mut helper, mut road) = left_change(true);
+        for y in [0.4, 3.] {
+            road.model.lane_lines[1].iter_mut().for_each(|v| *v = -y);
+            step(&mut helper, &road);
+        }
+        road.car.stalk_counts[1] += 1;
+        road.car.right_blinker = both;
+        assert_eq!(step(&mut helper, &road), State::Starting);
+        assert!(!helper.lane_change_refused);
+        assert_eq!(helper.blinker_hold_direction, next);
+    }
+}
+
+#[test]
+fn a_latched_lever_let_go_that_springs_over_ends_nothing() {
+    for (frames, ends) in [(1, false), (9, false), (10, true)] {
+        let (mut helper, mut road) = left_change(true);
+        road.car.blinker_lever = 2;
+        road.car.turn_signal_driver_direction = 1;
+        step(&mut helper, &road);
+        road.car.blinker_lever = 0;
+        road.car.turn_signal_driver_direction = 0;
+        for _ in 0..frames {
+            assert_eq!(step(&mut helper, &road), State::Starting);
+        }
+        road.car.stalk_counts[1] += 1;
+        assert_eq!(step(&mut helper, &road) == State::Off, ends, "{frames}");
+        // Latched there it is no spring (3a/42: over that line 3.4 s later).
+        road.car.blinker_lever = 2;
+        road.car.turn_signal_driver_direction = 2;
+        assert_eq!(step(&mut helper, &road), State::Off, "{frames}");
+    }
+}
+
+#[test]
+fn a_latched_lever_let_go_that_springs_over_asks_for_nothing() {
+    for (stage, frames, both) in ["waits", "runs", "over"]
+        .into_iter()
+        .flat_map(|s| [1, 9].map(|f| (s, f)))
+        .flat_map(|(s, f)| [0, 1, 3, 10, 30].map(|b| (s, f, b)))
+    {
+        let (mut helper, mut road) = left_change(stage != "waits");
+        road.car.blinker_lever = 2;
+        road.car.turn_signal_driver_direction = 1;
+        step(&mut helper, &road);
+        if stage == "over" {
+            for y in [0.4, 3.] {
+                road.model.lane_lines[1].iter_mut().for_each(|v| *v = -y);
+                step(&mut helper, &road);
+            }
+            road.lane_change_prob = 0.;
+        }
+        road.car.blinker_lever = 0;
+        road.car.turn_signal_driver_direction = 0;
+        for _ in 0..frames {
+            step(&mut helper, &road);
+        }
+        road.car.stalk_counts[1] += 1;
+        for frame in 0..both + 40 {
+            let tap = frame < 3;
+            road.car.blinker_lever = u8::from(tap);
+            road.car.turn_signal_driver_direction = if tap { 2 } else { 0 };
+            road.car.right_blinker = true;
+            road.car.left_blinker = frame < both;
+            let state = step(&mut helper, &road);
+            let case = format!("{stage} {frames} {both} {frame}");
+            assert_ne!(helper.lane_change_direction, 2, "{case}");
+            assert!(stage != "runs" || state == State::Starting, "{case}");
+        }
+        if stage != "runs" {
+            assert_eq!(helper.lane_change_state, State::Off);
+            // Pressed once more, the lever asks for its side.
+            road.car.stalk_counts[1] += 1;
+            assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+            assert_eq!(helper.lane_change_direction, 2);
+        }
+    }
+}
+
+#[test]
+fn over_the_line_a_lever_latched_across_at_once_asks_for_its_side() {
+    let (mut helper, mut road) = left_change(true);
+    road.car.blinker_lever = 2;
+    road.car.turn_signal_driver_direction = 1;
+    for y in [0.4, 3.] {
+        road.model.lane_lines[1].iter_mut().for_each(|v| *v = -y);
+        step(&mut helper, &road);
+    }
+    road.lane_change_prob = 0.;
+    road.car.blinker_lever = 0;
+    road.car.turn_signal_driver_direction = 0;
+    step(&mut helper, &road);
+    road.car.stalk_counts[1] += 1;
+    road.car.blinker_lever = 2;
+    road.car.turn_signal_driver_direction = 2;
+    road.car.left_blinker = false;
+    road.car.right_blinker = true;
+    for _ in 0..40 {
+        step(&mut helper, &road);
+    }
+    assert_eq!(helper.lane_change_direction, 2);
+}
+
+/// 3a/47: let go on the left, the lever was pressed twice to the right at once.
+#[test]
+fn only_the_first_tap_after_a_latched_lever_is_its_spring() {
+    for runs in [false, true] {
+        let (mut helper, mut road) = left_change(runs);
+        road.car.blinker_lever = 2;
+        road.car.turn_signal_driver_direction = 1;
+        step(&mut helper, &road);
+        road.car.blinker_lever = 0;
+        road.car.turn_signal_driver_direction = 0;
+        for _ in 0..2 {
+            road.car.stalk_counts[1] += 1;
+            for _ in 0..4 {
+                step(&mut helper, &road);
+            }
+        }
+        assert_eq!(helper.lane_change_state, State::Off);
+        road.car.left_blinker = false;
+        road.car.right_blinker = true;
+        step(&mut helper, &road);
+        // A second tap that refuses the running change asks for nothing itself.
+        assert_eq!(helper.lane_change_direction, if runs { 0 } else { 2 });
+        assert_eq!(helper.lane_change_double, !runs);
+    }
+}
+
+#[test]
+fn a_double_press_ends_with_the_change_it_belongs_to() {
+    let (mut helper, mut road) = left_change(false);
+    for _ in 0..2 {
+        road.car.stalk_counts[0] += 1;
+        step(&mut helper, &road);
+    }
+    assert!(helper.lane_change_double);
+    road.car.stalk_counts[1] += 1;
+    step(&mut helper, &road);
+    assert!(!helper.lane_change_double);
+}
+
+/// A lamp in the journal, lit for the route or a voice request, is none of the
+/// lever's: a tap to the other side asks for its side, also after both lamps.
+#[test]
+fn a_tap_against_a_journalled_lamp_asks_for_its_side() {
+    for both in [0, 8] {
+        let (mut helper, mut road) = kick_road();
+        helper.boundary_indicator.own(road.indicator.now, 1);
+        road.car.left_blinker = true;
+        step(&mut helper, &road);
+        road.car.stalk_counts[1] += 1;
+        road.car.right_blinker = true;
+        for _ in 0..both {
+            assert_eq!(step(&mut helper, &road), State::Off);
+        }
+        road.car.left_blinker = false;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange, "{both}");
+        assert_eq!(helper.lane_change_direction, 2);
+    }
+}
+
+/// Hazards have no lever behind them: they never end a running change and never
+/// ask for one, whatever lamp of ours was on.
+#[test]
+fn hazards_are_no_request() {
+    let (mut helper, mut road) = left_change(true);
+    road.car.right_blinker = true;
+    for _ in 0..20 {
+        assert_eq!(step(&mut helper, &road), State::Starting);
+    }
+    assert!(!helper.lane_change_refused);
+    for tap_first in [false, true] {
+        let (mut helper, mut road) = kick_road();
+        // A press that was not over a lamp of ours is forgotten.
+        road.car.stalk_counts[1] += u8::from(tap_first);
+        step(&mut helper, &road);
+        road.car.left_blinker = true;
+        road.car.right_blinker = true;
+        for _ in 0..12 {
+            assert_eq!(step(&mut helper, &road), State::Off);
+        }
+        // One pressed while they flash as well.
+        road.car.stalk_counts[1] += u8::from(!tap_first);
+        step(&mut helper, &road);
+        road.car.left_blinker = false;
+        for _ in 0..10 {
+            assert_eq!(step(&mut helper, &road), State::Off, "{tap_first}");
+        }
+    }
+}
+
+/// CANCEL ends a waiting change with its lamp, and only the lever brings one back:
+/// not the clear lane, not the lamp, not a lever that was latched all along.
+#[test]
+fn cancel_ends_a_waiting_change_until_the_lever_moves() {
+    for (latched, already) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut helper, mut road) = left_change(false);
+        road.car.cruise_cancel_state = already;
+        road.car.blinker_lever = if latched { 2 } else { 0 };
+        road.car.turn_signal_driver_direction = u8::from(latched);
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange, "no press");
+        road.car.cancel_button_count += 1;
+        road.car.cruise_cancel_state = true;
+        for frame in 0..80 {
+            road.car.left_blindspot = frame < 20;
+            assert_eq!(step(&mut helper, &road), State::Off, "{latched} {frame}");
+            assert_eq!((helper.desire, helper.blinker_hold_direction), (0, 0));
+        }
+        // The cruise is still cancelled: that alone stops no new lever.
+        road.car.stalk_counts[0] += 1;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+    }
+}
+
+/// A change under way goes on after CANCEL, as before, but the next lane asked for
+/// during it is given up.
+#[test]
+fn cancel_leaves_a_running_change_and_takes_the_next_lane_back() {
+    for cancel in [false, true] {
+        let (mut helper, mut road) = left_change(true);
+        for y in [0.4, 3.] {
+            road.model.lane_lines[1].iter_mut().for_each(|v| *v = -y);
+            step(&mut helper, &road);
+        }
+        road.car.stalk_counts[0] += 1;
+        step(&mut helper, &road);
+        assert_eq!(helper.blinker_hold_direction, 1);
+        road.car.cancel_button_count += u8::from(cancel);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+        assert_eq!(helper.blinker_hold_direction, u8::from(!cancel));
+    }
+}

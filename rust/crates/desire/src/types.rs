@@ -94,6 +94,7 @@ pub struct Car {
     /// OEM lane type observation time (ns); zero means unknown.
     pub lane_line_info_mono_time: u64,
     pub cruise_cancel_state: bool,
+    pub cancel_button_count: u8,
     pub auto_blinker_paused: bool,
     /// joongyu01/carrot-wip-dev: carState.naviTunnel or naviRoundabout. Lane
     /// changes are banned there, so nothing starts without the driver's own
@@ -135,6 +136,7 @@ impl Default for Car {
             steer_fault_permanent: false,
             lane_line_info_mono_time: 0,
             cruise_cancel_state: false,
+            cancel_button_count: 0,
             auto_blinker_paused: false,
             lane_change_banned: false,
             turn_signal_driver_valid: false,
