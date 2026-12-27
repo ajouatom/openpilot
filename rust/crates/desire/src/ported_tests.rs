@@ -108,7 +108,7 @@ fn a_lamp_that_is_already_on_owns_nothing() {
     }
 }
 
-fn kick_road() -> (DesireHelper, Input) {
+pub(crate) fn kick_road() -> (DesireHelper, Input) {
     let mut road = three_lanes();
     road.indicator.valid = true;
     road.indicator.config = Some(crate::types::IndicatorConfig {
