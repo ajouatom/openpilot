@@ -70,6 +70,7 @@ def test_manual_priority_and_fallback():
   sync.submit("decelCruise", N, True, 30, 140)
   sync.observe([(N + MS, [(0x3C2, WHEEL[:3] + b"\xc1" + WHEEL[4:], 1)])])
   assert not sync.update(cc, cs, N + 30 * MS) and sync.request is None
+  assert sync.status == "wheel busy/invalid"
   sync, cc, cs = ready()
   sync.submit("decelCruise", N, True, 30, 140)
   assert sync.update(cc, cs, N + 30 * MS)[0][0] == 0x213
@@ -81,6 +82,54 @@ def test_manual_priority_and_fallback():
     if i < 11:
       assert not frames
   assert frames == [(0x3C2, WHEEL[:3] + b"\xff" + WHEEL[4:], 1)]
+  assert sync.status == "wheel fallback: waiting for DI"
+
+
+def test_sync_status_only_reports_observed_change():
+  sync, cc, cs = ready()
+  sync.submit("accelCruise", N, False, 30, 140)
+  assert sync.status == "units mismatch" and not sync.request
+  sync.submit("accelCruise", N, True, 30, 140)
+  assert sync.status == "queued"
+  sync.update(cc, cs, N + 30 * MS)
+  assert sync.status == "UI: waiting for DI"
+  sync.observe([(N + 60 * MS, [feedback(79, 2)])])
+  assert sync.status == "DI changed: 79 km/h"
+
+
+@pytest.mark.parametrize("pressed,count,expected", [(86, 2, "laneLeft"), (89, 1, "gapAdjustCruise"),
+                                                   (86, 8, None), (89, 8, "carrotCruise"), (86, 6, None)])
+def test_independent_wheel_actions(pressed, count, expected):
+  controls = TeslaControls(1, 0, (1, 2, 1, 4, 0, 0))
+  events = []
+  for i, position in enumerate([85] + [pressed] * count + [85]):
+    stamp = N + i * 100 * MS
+    data = bytes((41, position)) + WHEEL[2:]
+    if event := controls.observe([(stamp, [(0x3C2, data, 1)])], stamp):
+      events.append(event)
+  assert events == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("positions,engaged_at,expected", [
+  ([3], 0, "gapAdjustCruise"), ([3, 4, 3], 0, "carrotCruise"), ([4], 5, None),
+  ([3] * 8, 0, "AlwaysLateral"), ([3, 4] + [3] * 6, 0, None), ([3, 1], 0, None),
+])
+def test_stalk_tap_requires_prior_engagement_and_uses_deepest_detent(positions, engaged_at, expected):
+  controls = TeslaControls(0, 1, (0, 0, 0, 0, 1, 2))
+  events = []
+  for i, position in enumerate([0] * 6 + positions + [0]):
+    stamp = N + i * 100 * MS
+    data = bytes((0, position << 4 | i, 0))
+    if event := controls.observe([(stamp, [(0x229, data, 1)])], stamp, engaged=i >= engaged_at):
+      events.append(event)
+  assert events == ([expected] if expected else [])
+
+
+def test_stale_or_reversed_tap_not_replayed():
+  controls = TeslaControls(0, 0, (1, 1, 0, 0, 0, 0))
+  for i, position in [(0, 85), (1, 86), (4, 85), (5, 86), (6, 89), (7, 85)]:
+    stamp = N + i * 100 * MS
+    assert not controls.observe([(stamp, [(0x3C2, bytes((41, position)) + WHEEL[2:], 1)])], stamp)
 
 
 @pytest.mark.parametrize("addr,action", [(0x3C2, "laneLeft"), (0x229, "carrotCruise")])

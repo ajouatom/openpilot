@@ -680,6 +680,8 @@ class VCruiseCarrot:
       if CC.enabled and CC.longActive and self.assistant_speed_valid and CS.cruiseState.enabled:
         self.tesla_sync.submit(remote, time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
                                self.is_metric, max(30, self._cruise_speed_min), self._cruise_speed_max)
+      else:
+        self.tesla_sync.report("longitudinal inactive/invalid", time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)))
       remote = None
     voice_speed = self._read_assistant_speed(CS, CC, v_cruise_kph, remote)
     assistant_end, assistant_cpu_end = time.monotonic_ns(), time.thread_time_ns()

@@ -20,7 +20,15 @@ The former behavior could repeatedly report `0x39D IBST_status not valid` and ma
 
 On Model 3/Y, these options default off and require a full restart. `TeslaSpeedSync` requires alpha longitudinal, Vehicle CAN (both 0x3DF and 0x3C2), matching display units and updated Panda firmware. Map the ring to RES/+ and SET/−. While moving with longitudinal control engaged, a short action requests one display unit; a long action requests the next five-unit mark. It cannot engage cruise. Carrot follows native feedback, including manual changes, rather than a predicted speed. This replaces DAS wheel adjustment and local/voice speed selection. A missing UI response permits one wheel fallback after one second; manual input or invalid data cancels pending work. Verify actual speed yourself.
 
-`TeslaDashSpeed` learns display overread in ten steady-speed bands with alpha longitudinal. It can only lower the unmodified cruise target. `TeslaWheelHoldAction` maps a 0.6 s right-wheel tilt to a lane request through normal eligibility checks or a gap cycle. `TeslaStalkHoldAction` maps a 0.6 s first-detent down hold to Always Lateral, previously confirmed Experimental Mode with OP longitudinal, or CarrotCruise activation. Both gestures need Vehicle CAN; they do not suppress factory actions. Short stalk taps remain stock and the three-finger shortcut is unchanged. These options have not been road validated.
+With sync selected, the Carrot status line (`carState.logCarrot`) reports startup requirements, queued requests, waiting for dashboard (DI) feedback, interruptions and timeouts. A DI change is a reported set speed, not measured road speed or proof that the ring caused it.
+
+`TeslaDashSpeed` learns display overread in ten steady-speed bands with alpha longitudinal. It can only lower the unmodified cruise target.
+
+In Drive with Vehicle CAN, assign each right-wheel direction separately: release before 0.6 s for `TeslaWheelLeftTap` or `TeslaWheelRightTap`. `TeslaWheelLeftHold` and `TeslaWheelRightHold` default to the shared `TeslaWheelHoldAction` at 0.6 s; override either side with Off, a same-side lane request, gap cycle or CarrotCruise. Lane requests require active steering assistance and normal checks. Gap and CarrotCruise require active controls.
+
+`TeslaStalkHalfTap` and `TeslaStalkFullTap` can cycle the gap or select CarrotCruise after cruise has been active for 0.5 s. Release before 0.6 s; the deepest down detent counts. `TeslaStalkHoldAction` applies only to holding the first detent for 0.6 s: Always Lateral, previously confirmed Experimental Mode with OP longitudinal, or CarrotCruise. Factory actions are not suppressed. The three-finger shortcut is unchanged. These options have not been road validated.
+
+`TeslaBlindspotAlert` adds a low-priority visual and audible advisory in Drive when one indicator is on and that side reports a blind spot. Select steering assistance only or include manual driving. `TeslaBlindspotMuteStopped` suppresses only this extra advisory when stopped or below 0.5 m/s. It does not change lane checks or existing warnings. Silence never indicates a clear lane.
 
 ## Automatic cruise set speed
 
