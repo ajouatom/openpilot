@@ -162,9 +162,9 @@ impl Predicate {
             Updated => params.get_bool("SoftwareMenu")? && !params.get_bool("DisableUpdates")?,
             DriverMonitoring => started || params.get_bool("IsDriverViewEnabled")?,
             DriverMonitoringModel => {
-                (started
-                    && params.get_bool("DriverMonitoringEnabled")?
-                    && !params.get_bool("DriverMonitoringSessionDisabled")?)
+                // The three-CANCEL session marker only pauses inference inside
+                // dmonitoringmodeld, so the model stays loaded for a re-enable.
+                (started && params.get_bool("DriverMonitoringEnabled")?)
                     || params.get_bool("IsDriverViewEnabled")?
             }
             // signal_color_shadow.requested(): the production flag is

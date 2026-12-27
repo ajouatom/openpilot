@@ -75,8 +75,8 @@ def and_(*fns):
   return lambda *args: all(fn(*args) for fn in fns)
 
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
-  return (started and params.get_bool("DriverMonitoringEnabled") and
-          not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
+  # The three-CANCEL session marker only pauses inference inside dmonitoringmodeld.
+  return (started and params.get_bool("DriverMonitoringEnabled")) or params.get_bool("IsDriverViewEnabled")
 
 
 def enable_dm(started, params, CP: car.CarParams) -> bool:

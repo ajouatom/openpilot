@@ -224,6 +224,25 @@ impl Controller {
         self.filter_automatic = filter;
         Ok(())
     }
+    /// Fresh monitoring state for a re-enable during the drive.
+    fn restart(&mut self, params: &Params) -> Result<(), Error> {
+        self.monitoring = DriverMonitoring2::new(
+            params.get_bool("IsRhdDetected")?,
+            params.get_bool("AlwaysOnDM")?,
+            setting(params, "DriverMonitoringMode")? == 1,
+        );
+        self.monitoring.monitor.too_distracted = params.get_bool("DriverTooDistracted")?;
+        self.strict = true;
+        self.clear = false;
+        self.response_pending = false;
+        self.traffic = TrafficContext::default();
+        self.inputs = InteractionEdges::default();
+        self.cancel = CancelPressSequence::default();
+        self.automatic = AutomaticCancelFilter::default();
+        self.camera = CameraAvailability::default();
+        self.touch = SteeringTouchEvidence::default();
+        Ok(())
+    }
     pub fn refresh(&mut self, params: &Params) -> Result<(), Error> {
         let now = monotonic();
         if now >= self.next_mode_check {
@@ -236,21 +255,7 @@ impl Controller {
             let enabled = params.get_bool("DriverMonitoringEnabled")?
                 && !params.get_bool("DriverMonitoringSessionDisabled")?;
             if enabled && !self.enabled {
-                self.monitoring = DriverMonitoring2::new(
-                    params.get_bool("IsRhdDetected")?,
-                    params.get_bool("AlwaysOnDM")?,
-                    setting(params, "DriverMonitoringMode")? == 1,
-                );
-                self.monitoring.monitor.too_distracted = params.get_bool("DriverTooDistracted")?;
-                self.strict = true;
-                self.clear = false;
-                self.response_pending = false;
-                self.traffic = TrafficContext::default();
-                self.inputs = InteractionEdges::default();
-                self.cancel = CancelPressSequence::default();
-                self.automatic = AutomaticCancelFilter::default();
-                self.camera = CameraAvailability::default();
-                self.touch = SteeringTouchEvidence::default();
+                self.restart(params)?;
             }
             self.enabled = enabled;
             self.monitoring.monitor.always_on = params.get_bool("AlwaysOnDM")?;
@@ -308,9 +313,21 @@ impl Controller {
         } else {
             raw
         };
-        if self.enabled && self.cancel.update(time, &physical) {
-            self.enabled = false;
-            params.put_bool("DriverMonitoringSessionDisabled", true)?;
+        if self.cancel.update(time, &physical) {
+            if self.enabled {
+                self.enabled = false;
+                params.put_bool("DriverMonitoringSessionDisabled", true)?;
+            } else if params.get_bool("DriverMonitoringEnabled")?
+                && params.get_bool("DriverMonitoringSessionDisabled")?
+                && !std::path::Path::new(TEST_DISABLE).exists()
+            {
+                // carrot-wip cd8bfa6bb: the same three presses bring a
+                // session-disabled monitor back. One turned off in the
+                // settings is never touched.
+                params.put_bool("DriverMonitoringSessionDisabled", false)?;
+                self.restart(params)?;
+                self.enabled = true;
+            }
         }
         let buttons: Vec<_> = physical
             .into_iter()

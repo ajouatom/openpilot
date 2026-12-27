@@ -60,6 +60,8 @@ pub struct CarSpecificEvents {
     silent_steer_warning: u64,
     cruise_buttons: VecDeque<bool>,
     do_shutdown: bool,
+    /// Some(frames) while a cancel press that began in P is held.
+    park_cancel_frames: Option<u32>,
     frame: u64,
     mute_door: bool,
     mute_seatbelt: bool,
@@ -81,6 +83,7 @@ impl CarSpecificEvents {
             silent_steer_warning: 1,
             cruise_buttons: VecDeque::with_capacity(HYUNDAI_PREV_BUTTON_SAMPLES),
             do_shutdown: false,
+            park_cancel_frames: None,
             frame: 0,
             mute_door: false,
             mute_seatbelt: false,

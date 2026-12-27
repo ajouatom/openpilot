@@ -19,7 +19,8 @@ pub struct Status {
     pub command: Option<(String, String, bool, bool, bool)>,
     pub control: Option<LegacyFields>,
     pub phone: Option<Phone>,
-    pub epoch: Option<(Result<i64, &'static str>, String)>,
+    pub epoch: Option<Result<i64, &'static str>>,
+    pub timezone: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub struct LegacyFrame {
@@ -113,18 +114,21 @@ pub fn status(value: &Value, now: f64) -> Result<Status, Error> {
     let epoch = value
         .get("epochTime")
         .filter(|v| !v.is_null())
-        .map(|epoch| {
-            (
-                integer(epoch).ok_or("invalid epoch time"),
-                value.get("timezone").map_or("Asia/Seoul".into(), py_text),
-            )
-        });
+        .map(|epoch| integer(epoch).ok_or("invalid epoch time"));
+    // Omitted means "keep the current zone", never Seoul (carrot-wip 7c5bf0861).
+    let timezone = value
+        .get("timezone")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|zone| !zone.is_empty())
+        .map(str::to_owned);
     Ok(Status {
         index,
         command,
         control: parse_legacy(value, now),
         phone,
         epoch,
+        timezone,
     })
 }
 

@@ -5,6 +5,9 @@ use super::{
 use crate::{events::Catalog, state::EventType};
 use openpilot_cereal::log_capnp::onroad_event::EventName;
 
+/// 1 s of 100 Hz selfdrived frames.
+const PARK_SHUTDOWN_HOLD_FRAMES: u32 = 100;
+
 /// The source accepts extra_gears but never reads it; it imposes no extra gear gate.
 pub struct CommonOptions<'a> {
     pub extra_gears: &'a [GearShifter],
@@ -90,12 +93,20 @@ impl CarSpecificEvents {
                 && (options.allow_button_cancel || !self.cp.pcm_cruise)
             {
                 events.push(EventName::ButtonCancel);
-                if cs.gear_shifter == GearShifter::Park && !self.do_shutdown {
-                    self.do_shutdown = true;
-                    params
-                        .put_bool("DoShutdown", true)
-                        .map_err(Error::Parameter)?;
-                }
+                self.park_cancel_frames = button.pressed.then_some(0);
+            }
+        }
+        // carrot-wip 7236134df: in P, shut down only after CANCEL is held for
+        // 1 s. A brush of the button used to power the device down.
+        if cs.gear_shifter != GearShifter::Park {
+            self.park_cancel_frames = None;
+        } else if let Some(frames) = &mut self.park_cancel_frames {
+            *frames = frames.saturating_add(1);
+            if *frames >= PARK_SHUTDOWN_HOLD_FRAMES && !self.do_shutdown {
+                self.do_shutdown = true;
+                params
+                    .put_bool("DoShutdown", true)
+                    .map_err(Error::Parameter)?;
             }
         }
         self.steering_unpressed = if cs.steering_pressed {

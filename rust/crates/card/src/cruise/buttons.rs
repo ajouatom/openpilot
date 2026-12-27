@@ -508,7 +508,12 @@ impl CruiseCarrot {
                     if !self.openpilot_longitudinal {
                         levels = maximum;
                     }
-                    let personality = if remote.as_deref() == Some("gapAdjustCruise")
+                    // openpilot longitudinal cycles its own gap (carrot-wip
+                    // 08a12dedb): the camera changes pcmCruiseGap 64-90 ms
+                    // after this release frame, so reading it here lost the
+                    // press. CameraGapSync then brings the camera along.
+                    let personality = if self.openpilot_longitudinal
+                        || remote.as_deref() == Some("gapAdjustCruise")
                         || cs.get_pcm_cruise_gap() == 0
                         || levels < maximum
                     {

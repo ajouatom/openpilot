@@ -110,7 +110,7 @@ impl CruiseCarrot {
             return Ok(());
         }
         let unit = if is_metric { 1. } else { 1.609344 };
-        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?) * unit;
+        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?); // a mode number, not a speed
         self.s.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")?;
         self.s.auto_gas_tok_speed = f64::from(self.int("AutoGasTokSpeed")?) * unit;
         self.s.auto_gas_cancel_speed = f64::from(self.int("AutoGasCancelSpeed")?) * unit;

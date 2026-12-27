@@ -15,6 +15,8 @@ pub enum Error {
     Cereal(#[from] capnp::Error),
     #[error("driver daemon output: {0}")]
     Output(#[from] openpilot_modeld::parse::ParseError),
+    #[error("driver daemon params: {0}")]
+    Params(#[from] openpilot_params::Error),
     #[error("driver daemon contract: {0}")]
     Contract(&'static str),
 }

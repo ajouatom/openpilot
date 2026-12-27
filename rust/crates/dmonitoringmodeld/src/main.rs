@@ -8,6 +8,7 @@ use openpilot_messaging::services;
 use openpilot_model_runtime::catalog::{Catalog, Kind};
 use openpilot_modeld::driver_wire::DriverTiming;
 use openpilot_msgq::{Publisher, Subscriber, VisionClient, VisionStream};
+use openpilot_params::Params;
 use std::{
     env,
     path::PathBuf,
@@ -108,6 +109,34 @@ fn run(options: Options) -> Result<(), Error> {
     result
 }
 
+/// Pauses inference while three CANCEL presses have turned the monitor off for
+/// this drive (carrot-wip cd8bfa6bb). The process and its model stay loaded, so
+/// the same gesture brings monitoring back at once.
+struct SessionPause {
+    params: Params,
+    next: Option<Instant>,
+    paused: bool,
+}
+
+impl SessionPause {
+    fn new(params: Params) -> Self {
+        Self {
+            params,
+            next: None,
+            paused: false,
+        }
+    }
+    fn update(&mut self, now: Instant) -> Result<bool, Error> {
+        if self.next.is_none_or(|next| now >= next) {
+            self.next = Some(now + Duration::from_millis(500));
+            // Driver View keeps the face preview.
+            self.paused = self.params.get_bool("DriverMonitoringSessionDisabled")?
+                && !self.params.get_bool("IsDriverViewEnabled")?;
+        }
+        Ok(self.paused)
+    }
+}
+
 // A new process reloads imports and model state after the established stream changes.
 fn camera_ready(client: &VisionClient, stop: &AtomicBool) -> Result<bool, Error> {
     if stop.load(Ordering::Relaxed) {
@@ -192,6 +221,12 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
     .then(openpilot_jetlink::phase::Gate::device);
     let mut diagnostics =
         openpilot_logging::runtime::RuntimeDiagnostics::new("dmonitoringmodeld", 1.0);
+    // process_replay infers the marker from dm2Disabled, which stationary
+    // pauses also set, so a replay never pauses.
+    let mut pause = match env::var_os("REPLAY") {
+        Some(_) => None,
+        None => Some(SessionPause::new(Params::for_runtime()?)),
+    };
     while !stop.load(Ordering::Relaxed) {
         let loop_started = Instant::now();
         let cpu_started = thread_cpu();
@@ -208,6 +243,18 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
         let metadata = *frame.metadata();
         if let Some(message) = subscriber.receive(Duration::ZERO)? {
             calibration.update(&message)?;
+        }
+        // A session-disabled monitor keeps receiving frames but leaves the GPU idle.
+        if let Some(pause) = &mut pause {
+            let was = pause.paused;
+            if pause.update(camera_received)? {
+                continue;
+            }
+            if was {
+                // A new timing window, so the pause does not read as one slow second.
+                diagnostics =
+                    openpilot_logging::runtime::RuntimeDiagnostics::new("dmonitoringmodeld", 1.0);
+            }
         }
         let start = Instant::now();
         if let Some(phase) = &mut phase {
