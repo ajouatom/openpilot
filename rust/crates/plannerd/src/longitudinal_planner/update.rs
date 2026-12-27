@@ -1,9 +1,11 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
     carrot::{TrafficState, XState},
-    lead_obstacles, longitudinal_mpc, stop_go_assist,
+    lead_obstacles, longitudinal_mpc,
+    queue_follow::Queue,
+    stop_go_assist,
     turn_accel::{self, TurnInput},
-    types::{MpcSource, PlannerMode},
+    types::{MpcSource, Personality, PlannerMode},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -198,6 +200,11 @@ impl LongitudinalPlanner {
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
+        let rolling_relief = self.rolling_relief(
+            input,
+            carrot,
+            !reset && !input.force_deceleration && cutin.is_none() && turn_limits[1] > 0.,
+        );
         let warning = self.mpc.update(
             longitudinal_mpc::Input {
                 carrot,
@@ -219,10 +226,18 @@ impl LongitudinalPlanner {
                     && !input.force_deceleration
                     && !self.should_stop,
                 tesla_stop_distance,
+                rolling_relief,
             },
             mono_clock,
         )?;
         self.targets(input, carrot, reset, parameters)?;
+        self.apply_lead_margin(
+            input,
+            carrot,
+            reset || rolling_relief > 0.,
+            turn_limits[0],
+            mono_clock(),
+        );
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
         self.update_coasting(
             input,
@@ -313,6 +328,94 @@ impl LongitudinalPlanner {
             self.model_course_active = false;
         }
         Ok(warning)
+    }
+
+    /// carrot-wip `queue_follow`: only on the shortest gap with the strongest
+    /// response, behind one radar lead, with nothing else shaping the speed.
+    fn rolling_relief(&mut self, input: &Input<'_>, carrot: &CarrotPlanner, clear: bool) -> f64 {
+        let car = input.carrot.car;
+        let radar = input.carrot.radar;
+        let enabled = clear
+            && carrot.config.lead_follow_refine
+            && input.lead_follow.queue
+            && carrot.lead_response == 5
+            && input.carrot.personality == Personality::Aggressive
+            && self.mpc.mode == PlannerMode::Acc
+            && !carrot.lane_change_active
+            && !self.fcw
+            && self.mpc.solution_status == 0
+            && carrot.soft_hold_active == 0
+            && !radar.lead_two.status
+            && !radar.lead_cut_in_risk.status
+            && carrot.stop_distance >= 1000.
+            && carrot.cruise_speed > 0.
+            && carrot.x_state == XState::Lead
+            && !carrot.carrot_stay_stop
+            && carrot.user_stop_distance < 0.
+            && !carrot.prepare_control_active
+            && !carrot.start_decision.as_ref().is_some_and(|d| d.hold)
+            && !matches!(carrot.signal_observation_color, 1 | 3)
+            && !self.stop_line_decision.as_ref().is_some_and(|d| d.active);
+        self.queue_follow.update(
+            &Queue {
+                enabled,
+                stopping: self.should_stop,
+                car_ready: input.lead_follow.released
+                    && input.tesla.can_valid
+                    && !car.gas_pressed
+                    && !car.brake_pressed
+                    && car.soft_hold_active == 0,
+                standstill: car.standstill,
+                ego_speed: car.v_ego,
+                ego_accel: car.a_ego,
+                now: input.carrot.radar_ns as f64 * 1e-9,
+                stop_distance: carrot.config.stop_distance,
+            },
+            &radar.lead_one,
+        )
+    }
+
+    /// carrot-wip `lead_margin`: deepen the braking target only. The MPC
+    /// trajectory, the stop state and FCW stay untouched.
+    fn apply_lead_margin(
+        &mut self,
+        input: &Input<'_>,
+        carrot: &CarrotPlanner,
+        blocked: bool,
+        minimum: f64,
+        now: f64,
+    ) {
+        let car = input.carrot.car;
+        let enabled = !blocked
+            && carrot.config.lead_follow_refine
+            && input.lead_follow.margin
+            && self.vehicle.longitudinal_control
+            && self.mpc.mode == PlannerMode::Acc
+            && self.mpc.source == MpcSource::Lead0
+            && self.mpc.solution_status == 0
+            && !self.stop_line_decision.as_ref().is_some_and(|d| d.active)
+            && !self.tesla_blended
+            && !self.fcw
+            && !self.should_stop
+            && self.reset_decel_timer == 0
+            && !input.force_deceleration
+            && !carrot.lane_change_active
+            && !car.gas_pressed
+            && !car.brake_pressed
+            && !car.standstill
+            && !car.left_blinker
+            && !car.right_blinker
+            && input.tesla.can_valid
+            && input.tesla.drive;
+        self.target_acceleration = self.lead_margin.apply(
+            now,
+            self.target_acceleration,
+            enabled,
+            &input.carrot.radar.lead_one,
+            car.v_ego,
+            self.mpc.desired_distance,
+            minimum,
+        );
     }
 
     fn apply_stop_go_assist(

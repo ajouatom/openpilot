@@ -47,8 +47,21 @@ pub struct Input<'a> {
     /// `carControl.longActive` and all checks of carState, carControl,
     /// selfdriveState, controlsState and modelV2.
     pub long_active_checks: bool,
+    /// Extra conditions of the carrot-wip lead-follow refinements.
+    pub lead_follow: LeadFollow,
     /// carState `logMonoTime`-domain now (boot time ns).
     pub boot_ns: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LeadFollow {
+    /// All checks pass, openpilot commands the speed, the radar and car states
+    /// belong together and nothing is cutting in.
+    pub queue: bool,
+    /// No brake hold or parking brake.
+    pub released: bool,
+    /// openpilot (not Parallax) commands the speed on inputs under 150 ms old.
+    pub margin: bool,
 }
 
 // Camera and live radar wakeups may share one radarState selection.
@@ -120,6 +133,8 @@ pub struct LongitudinalPlanner {
     coasting_param_time: f64,
     pub coasting_target: f64,
     since_standstill: f64,
+    queue_follow: crate::queue_follow::QueueFollow,
+    lead_margin: crate::lead_margin::LeadMargin,
     signal_constraints: crate::signal::longitudinal::Constraints,
     pub(crate) model_course: Option<crate::signal::course::Session>,
     /// `ModelVSignalDecel` lowered the target this cycle.
@@ -183,6 +198,8 @@ impl LongitudinalPlanner {
             coasting_target: 0.,
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
+            queue_follow: Default::default(),
+            lead_margin: Default::default(),
             signal_constraints: crate::signal::longitudinal::Constraints::default(),
             model_course: crate::signal::course::Session::for_vehicle(vehicle.model_course),
             model_course_active: false,

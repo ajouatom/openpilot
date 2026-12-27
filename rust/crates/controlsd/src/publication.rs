@@ -108,6 +108,7 @@ pub fn publish(
         cs.set_lateral_plan_mono_time(input.model_time);
         cs.set_desired_curvature(controls.desired as f32);
         cs.set_desired_curvature_target(controls.target as f32);
+        cs.set_parallax_steering_active(command.parallax_steers);
         cs.set_long_control_state(state(controls.longitudinal.state));
         cs.set_up_accel_cmd(controls.longitudinal.pid.p as f32);
         cs.set_ui_accel_cmd(controls.longitudinal.pid.i as f32);

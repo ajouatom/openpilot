@@ -41,10 +41,12 @@ impl DrivingMode {
     pub fn from_setting(value: i32) -> Self {
         Self::try_from(value).unwrap_or(Self::Normal)
     }
-    pub fn lead_response(self, requested: i32) -> i32 {
+    /// `refined` is `LeadFollowRefine`: only Eco softens the chosen response.
+    pub fn lead_response(self, requested: i32, refined: bool) -> i32 {
         let ceiling = match self {
             Self::Eco => 2,
-            Self::Safe => 3,
+            Self::Safe if !refined => 3,
+            Self::Safe => 5,
             Self::Normal | Self::High => 5,
         };
         requested.clamp(0, ceiling)

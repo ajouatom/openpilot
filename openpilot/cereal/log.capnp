@@ -872,6 +872,8 @@ struct ControlsState @0x97ff69c53601abf1 {
   # model's action plus corrections, before the 0.1 s filter). lagd measures
   # the lateral delay from this, so the delay includes that filter.
   desiredCurvatureTarget @68 :Float32;
+  # True when desiredCurvature came from the Parallax steering request.
+  parallaxSteeringActive @69 :Bool;
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;

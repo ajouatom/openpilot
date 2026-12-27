@@ -77,7 +77,9 @@ fn mode_never_increases_or_enables_user_response() {
         (DrivingMode::High, 5),
     ] {
         for requested in 0..6 {
-            assert_eq!(mode.lead_response(requested), requested.min(ceiling));
+            assert_eq!(mode.lead_response(requested, false), requested.min(ceiling));
+            let refined = if ceiling == 3 { 5 } else { ceiling };
+            assert_eq!(mode.lead_response(requested, true), requested.min(refined));
         }
     }
 }

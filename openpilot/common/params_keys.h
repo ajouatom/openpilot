@@ -198,6 +198,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
     {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
+    {"CarrotUiRenderer", {PERSISTENT, INT, "1"}},
+    {"CarrotWebMode", {PERSISTENT, INT, "1"}},
     {"ScreenOn", {PERSISTENT, BOOL, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
@@ -402,6 +404,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"StopGoLongAssist", {PERSISTENT, INT, "0"}},
     {"StopGoStopStrength", {PERSISTENT, INT, "5"}},
     {"StopGoStartStrength", {PERSISTENT, INT, "5"}},
+    {"LeadFollowRefine", {PERSISTENT, INT, "1"}},
     {"SpeedTFFactor", {PERSISTENT, INT, "10"}},
     {"AChangeCostStarting", {PERSISTENT, INT, "10"}},
     {"TrafficStopDistanceAdjust", {PERSISTENT, INT, "-150"}},

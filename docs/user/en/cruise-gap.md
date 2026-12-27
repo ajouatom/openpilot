@@ -48,11 +48,11 @@ Modes set maximum acceleration, braking allowance and base time gap, and cap the
 | Value | Mode | Max acceleration | `comfort_brake` | Time gap | Lead response cap |
 |---:|---|---:|---:|---:|---:|
 | 1 | Eco | ×0.9 | ×1.0 | ×1.1 | 2 |
-| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 3 |
+| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | Selected value (3 with `LeadFollowRefine` 0) |
 | 3 | Normal | ×1.0 | ×1.0 | ×1.0 | Selected value |
 | 4 | High | ×1.2 | ×1.0 | ×1.0 | Selected value |
 
-The gap-specific `LeadAccelResponseTF1`–`TF4` choice or common `LeadAccelResponse` is resolved before the mode cap. A selected 5 becomes 3 in Safe or 2 in Eco, while lower choices such as 1 and 0 are never raised. The same caps apply in manual modes, without changing stored settings.
+The gap-specific `LeadAccelResponseTF1`–`TF4` choice or common `LeadAccelResponse` is resolved before the mode cap. A selected 5 becomes 2 in Eco (and 3 in Safe with `LeadFollowRefine` 0), while lower choices such as 1 and 0 are never raised. The same caps apply in manual modes, without changing stored settings.
 
 A smaller `comfort_brake` increases the calculated stopping-distance term. Every response level retains user TF, `SpeedTFFactor` and the mode gap multiplier; temporary gap-recovery headroom and deceleration allowance remain separate.
 
@@ -365,6 +365,8 @@ A zero SCC acceleration request does not guarantee zero regeneration or braking.
 ### Carrot Cruise Mode (`CarrotCruiseMode`)
 
 Experimental assistance with the supported Jetlink Springbock base or Springbock with the developer’s NOO v8 add-ons. The default is **0**.
+
+The Parallax version is [V4.2.25](https://github.com/commaai/openpilot/commit/447460e7c6281ad2551ccdf8ced7885c07cc6279). Its steering and speed predictions differ from V4.2.6. With a phone, updating the comma is enough. With a Jetson, park, switch off the ignition and update both devices together. The model may change lanes or turn unexpectedly, drift within a highway lane or fail to stop for pedestrians, so always be ready to take over. It uses no map and no side or cabin camera view.
 
 | Mode | Parallax requests |
 | --- | --- |

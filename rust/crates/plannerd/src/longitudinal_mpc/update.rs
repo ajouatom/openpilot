@@ -129,7 +129,7 @@ impl LongitudinalMpc {
                 1.0
             },
         })?;
-        let comfort_reliefs = self.gaps(
+        let (comfort_reliefs, queue_trial) = self.gaps(
             &input,
             mode,
             following,
@@ -174,19 +174,26 @@ impl LongitudinalMpc {
         let mut warning = self.run(clock)?;
         if comfort_reliefs.iter().flatten().any(|v| *v != 0.)
             && self.solution_status == 0
-            && self.comfort_states.iter().any(|state| state.relief > 0.)
+            && (queue_trial || self.comfort_states.iter().any(|state| state.relief > 0.))
         {
             let reserve_ok = [lead0, lead1].iter().enumerate().all(|(index, lead)| {
                 if !comfort_reliefs.iter().any(|row| row[index] != 0.) {
                     return true;
                 }
-                let gaps = std::array::from_fn(|i| lead[i][0] - self.x[i][0]);
-                let danger = std::array::from_fn(|i| {
+                let gaps: [f64; 13] = std::array::from_fn(|i| lead[i][0] - self.x[i][0]);
+                let danger: [f64; 13] = std::array::from_fn(|i| {
                     physical[i][index]
                         - self.x[i][0]
                         - self.parameters[i][5]
                             * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                 });
+                if queue_trial {
+                    return (0..13).all(|i| {
+                        gaps[i].is_finite()
+                            && danger[i].is_finite()
+                            && (TIMES[i] > 3. || (gaps[i] >= stop && danger[i] >= 0.5))
+                    });
+                }
                 crate::braking_gap::has_reserve(&self.speed, &gaps, &danger, &TIMES, stop)
             });
             if !reserve_ok {

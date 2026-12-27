@@ -41,6 +41,8 @@ pub struct Input<'a> {
     pub cutout_enabled: bool,
     /// carrot's Tesla stop-line endpoint (already less STOP_BUFFER).
     pub tesla_stop_distance: Option<f64>,
+    /// Rolling queue preference, metres (`queue_follow`).
+    pub rolling_relief: f64,
 }
 
 pub struct LongitudinalMpc {

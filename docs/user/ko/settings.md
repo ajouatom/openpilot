@@ -285,6 +285,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [가속 성향·속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
 | [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | 정지 위치, 정지 진입과 재출발 특성 |
 | [정차·출발 보정](#stop-go-assist) | `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength` | 앞차 뒤 저속 감속·정지 보정과 앞차 출발 즉시 따라가기(시험, 기본 꺼짐) |
+| [앞차 추종 다듬기](#lead-follow-refine) | `LeadFollowRefine` | 재진입·접근 감속, 정체 서행 차간, 안전 모드 추종응답성(기본 켜짐) |
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
 | [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
@@ -292,6 +293,10 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 
 <a id="stop-go-assist"></a>
 `StopGoLongAssist`(정차·출발 롱컨 보정)는 기본값 `0`(꺼짐)입니다. `1`은 차간 안쪽에서 느린 앞차에 다가갈 때 차간을 최대 0.3초 늘리고(45km/h 이하, 65km/h까지 서서히 줄어듦), 3m/s 미만에서 정지한 앞차 뒤 제동이 약하면 정지 거리에 맞춰 최대 -1.5m/s²까지 보강하며, CAN-FD 차량에서 정지 후 SCC의 정차 유지 확인 없이 차가 다시 움직이면 -0.5m/s² 제동을 요청합니다. `2`는 여기에 더해 정지 후 3초 이내에 레이더 앞차가 출발하면(속도 차 0.3m/s, 가속 0.1m/s², 거리 2.5m 초과) 정지 거리를 기다리지 않고 최대 1.2m/s²로 바로 출발합니다. 신호 정지·빨간불·E2E 정지 중에는 출발 보정을 하지 않습니다. `3`은 정지한 앞차 뒤 2m/s 이하에서 감속을 부드럽게 풀어 조금 더 가까이(앞차와 최소 2.5m) 설 수 있습니다. `StopGoStopStrength`·`StopGoStartStrength`(0~10, 기본 5 = 위 기준값)는 정지 보정(추가 차간 0.06~0.6초, 제동 보강 상한 -0.7~-2.5m/s²)과 출발 보정(0.4~2.2m/s², 플래너 가속 상한 이내)의 세기이며 `0`은 해당 보정만 끕니다. 가속·브레이크 페달, 소프트 홀드, 차로 변경 중에는 동작하지 않습니다. 실차 검증 전 시험 기능입니다.
+
+<a id="lead-follow-refine"></a>
+
+`LeadFollowRefine`(앞차 추종 다듬기)는 기본값 `1`(켜짐)이고 `0`이면 아래 네 가지가 모두 이전 동작으로 돌아갑니다. 재부팅 없이 적용됩니다. ① 다가가는 앞차가 느려지고 있을 때 크루즈가 막 켜진 뒤 0.3초 동안 최대 -0.35m/s²로 먼저 감속하고, 가속 페달을 놓은 직후 8m 안의 느려지는 앞차 쪽으로 가속하지 않습니다(현대·기아·제네시스, 3m/s 미만). 자동 크루즈가 `1`이고 3m/s 미만이면 크루즈를 조금 일찍 켤 수도 있습니다. ② 14~79km/h에서 차간이 모자란 채 앞차에 계속 다가가면 감속을 최대 0.45m/s² 더합니다(-1.8m/s²까지). ③ 차간 1단계, 추종응답성 5로 2초 넘게 서행하는 정체 구간에서 차간을 최대 0.5m 줄입니다. 정지 위치는 그대로입니다. ④ 안전 모드에서도 추종응답성 4~5를 그대로 씁니다. 레이더 앞차가 있는 오픈파일럿 ACC에서만 작동하고, 순정 크루즈와 Parallax가 속도를 맡는 동안에는 작동하지 않습니다.
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 
@@ -419,7 +424,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 |---|---|---|
 | 정보 표시 | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더 정보와 진단 그래프 |
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
-| 밝기·주행화면 | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, C4 화면 끄기, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
+| 밝기·주행화면 | `ShowCustomBrightness`, `CarrotUiRenderer`, `CarrotWebMode`, `ScreenOn`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, C4 화면 끄기, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
 | 외부 HUD·화면·카메라 | `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
@@ -446,6 +451,10 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 상대속도는 음수일 때 앞차와 가까워지고 양수일 때 멀어집니다. 앞차가 검출되지 않으면 앞차 값은 0으로 표시되며, 이 설정은 진단 표시만 바꾸고 차량 제어에는 영향을 주지 않습니다.
 
 `ShowCustomBrightness=0`은 주변 밝기에 따른 자동 조절입니다. `ShowCameraWithCluster=0`은 외부 HUD 연결 중 본체 카메라를 숨기는 기존 기본 동작이고, `1`은 본체 카메라 영상을 표시합니다. `ClusterHud` 계열은 지원되는 외부 HUD를 연결한 경우에만 사용하세요.
+
+`CarrotUiRenderer`(온로드 그래픽)는 주행 화면을 그리는 방식입니다. `1`(기본)은 새로 만든 모던 화면, `0`은 기존 레거시 화면이며 재부팅 후 적용됩니다. 설정·홈·당근웹 QR 화면은 어느 값에서도 같습니다. 모던 화면이 시작하지 못하면 그 부팅은 레거시로 표시하고, 세 부팅을 이어서 실패하거나 그리는 중에 기기가 두 번 꺼지면 계속 레거시를 씁니다. 설정값을 다시 저장하면 새로 시도합니다. 주행 화면 지도(`ShowNavMap`)는 레거시에만 있어 지도를 켜면 이 값과 상관없이 레거시로 표시합니다. 이유는 로그의 `onroad renderer` 줄에 남습니다.
+
+`CarrotWebMode`(당근웹 선택)는 `http://기기주소:7000`에서 여는 웹을 고릅니다. `1`(기본)은 새 당근웹, `0`은 기존 당근웹이며 재부팅 후 같은 주소에서 씁니다. 새 당근웹이 시작하지 못하면 기존 당근웹이 대신 켜집니다. AR 표시는 기존 웹에만 있습니다.
 
 `ScreenOn`(화면 켜기)은 기본 켜짐입니다. 끄면 C4 화면과 백라이트를 오프로드와 주행 중 모두 끕니다. 화면을 터치하면 5초간 켜지고, 주행 중 경고가 뜨면 경고가 떠 있는 동안 켜집니다. 경고음과 주행 기능은 그대로 동작합니다. 다시 켜면 약 5초 안에 화면이 켜집니다. C3/C3X에는 적용되지 않습니다.
 

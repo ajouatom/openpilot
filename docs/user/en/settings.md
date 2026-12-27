@@ -281,6 +281,7 @@ In Speed cameras, set separate completion times of 3–20 seconds for external a
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | Stop position, stop entry, and restart behavior |
 | [Stop & go assist](#stop-go-assist) | `StopGoLongAssist`, `StopGoStopStrength`, `StopGoStartStrength` | Low-speed slowing and stopping behind a lead, and following a departing lead at once (trial, off by default) |
+| [Lead follow refinements](#lead-follow-refine) | `LeadFollowRefine` | Re-entry and approach braking, queue gap, Safe-mode responsiveness (on by default) |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Gap times, lane-change relief using selected leads, and deceleration margin (default 0%) |
 | [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
@@ -304,6 +305,10 @@ Deceleration preview operates independently of the response level. During active
 
 <a id="stop-go-assist"></a>
 `StopGoLongAssist` (stop & go longitudinal assist) defaults to `0` (off). `1` adds up to 0.3 s of following time when closing on a slower lead inside the gap (up to 45 km/h, fading out by 65 km/h), strengthens weak braking behind a stopped lead below 3 m/s to fit the stop distance (down to -1.5 m/s²), and on CAN FD cars requests -0.5 m/s² braking if the car moves again after a stop that SCC has not confirmed as held. `2` also starts at once, without waiting for the stop distance, when a radar lead pulls away within 3 s of standstill (more than 0.3 m/s faster, 0.1 m/s² accelerating and 2.5 m away), up to 1.2 m/s²; it never does so during a signal stop, red light or E2E stop. `3` also eases the deceleration below 2 m/s behind a stopped lead, so the car may stop a little closer (at least 2.5 m from the lead). `StopGoStopStrength` and `StopGoStartStrength` (0–10, default 5 = the values above) scale the stop assist (0.06–0.6 s extra gap, braking floor -0.7 to -2.5 m/s²) and the departure assist (0.4–2.2 m/s², within the planner acceleration cap); `0` turns that part off. It does not act with the accelerator or brake pressed, during soft hold or a lane change. Trial feature, not yet verified on a car.
+
+<a id="lead-follow-refine"></a>
+
+`LeadFollowRefine` (lead follow refinements) defaults to `1` (on); `0` returns all four behaviors below to how they were. It applies without a reboot. (1) Behind a slowing lead, the car brakes early, up to -0.35 m/s², for the first 0.3 s after cruise engages, and does not accelerate toward a slowing lead within 8 m just after the accelerator is released (Hyundai/Kia/Genesis, below 3 m/s). With auto cruise at `1` and below 3 m/s it may also engage cruise slightly earlier. (2) At 14–79 km/h, while still closing on a lead with too little gap, it adds up to 0.45 m/s² of braking (down to -1.8 m/s²). (3) When crawling in a queue for over 2 s on gap 1 with following responsiveness 5, it follows up to 0.5 m closer; the stop position does not change. (4) Safe mode keeps following responsiveness 4–5. It acts only in openpilot ACC behind a radar lead, not with stock cruise or while Parallax controls the speed.
 
 `StoppingAccel` is adjustable again: default `-50`, range `-100 to -50`, step `10`. The stored value is multiplied by 0.01, with the same bounds enforced by control. Original stop-entry and braking behavior and vehicle-specific soft hold are restored; changes apply within about one second. See [Stopping and restarting](cruise-gap.md#stop-resume).
 
@@ -423,7 +428,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 |---|---|---|
 | Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode` | Debug, tire, time, lane, and radar information, diagnostic plots |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
-| Brightness/on-road view | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, turning the C4 screen off, camera/model composition, and the on-device camera while the external HUD is connected |
+| Brightness/on-road view | `ShowCustomBrightness`, `CarrotUiRenderer`, `CarrotWebMode`, `ScreenOn`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, turning the C4 screen off, camera/model composition, and the on-device camera while the external HUD is connected |
 | External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
@@ -434,6 +439,10 @@ or Toyota corner-radar support. See the [display conditions](radar.md).
 USB external HUD output is fixed at **10 FPS**; while the eGPU is active, rendering, encoding, and USB output switch to **5 FPS**. Changes to eGPU activity apply automatically; changing the H.264 encoder rate restarts the HUD. `ClusterNaviMapFps` remains a separate setting for Android map input.
 
 Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority normal scheduling (nice 19). Offroad, both return to CPUs 0–3 so CPUs 4–7 can enter power save; always-on debug output follows the same rule. FPS selection, CPU selection, and realtime priority settings have been removed, and previously stored values are ignored. Actual refresh rates may fall below the output cap under load.
+
+`CarrotUiRenderer` (Onroad Graphics) selects what draws the driving view: `1` (default) is the new Modern view and `0` the Legacy view. It applies after a reboot. Settings, home and the Carrot Web QR page are the same with either value. If Modern cannot start, that boot uses Legacy; after three failed boots in a row, or two device power losses while it was drawing, Legacy stays in use. Saving the setting again retries. The driving-view map (`ShowNavMap`) exists only in Legacy, so turning the map on uses Legacy whatever this value is. The reason is in the `onroad renderer` log lines.
+
+`CarrotWebMode` (Carrot Web Version) selects the web served at `http://device-address:7000`: `1` (default) is the new Carrot Web and `0` the previous one. It applies after a reboot at the same address. The previous web starts if the new one cannot. AR overlays exist only in the previous web.
 
 `ShowNavMap` shows a Mapbox map at the right of the driving view, heading up: `0` off, `1` minimap (navigation night map), `2` satellite map, with the route drawn in blue when there is one. It needs a Mapbox Public key. mapsd downloads the tiles and keeps them on the device for 30 days (up to 256 MB); the screen decodes a tile only when it comes into view and moves and rotates it on the GPU.
 

@@ -72,6 +72,7 @@ impl Decoded {
         views: &Views<'_>,
         radar: &'a Radar,
         radar_valid: bool,
+        now: f64,
     ) -> Result<longitudinal_planner::Input<'a>, Error> {
         let control = views.controls()?;
         let selfdrive = views.selfdrive()?;
@@ -131,8 +132,54 @@ impl Decoded {
                     "modelV2",
                 ])?,
             boot_ns: boot_ns(),
+            lead_follow: lead_follow(views, radar_valid, now)?,
         })
     }
+}
+
+/// The message conditions of carrot-wip's queue and margin refinements.
+fn lead_follow(
+    views: &Views<'_>,
+    radar_valid: bool,
+    now: f64,
+) -> Result<longitudinal_planner::LeadFollow, Error> {
+    let control = views.control()?;
+    let long_active = control.get_long_active();
+    let stamp = |name| Ok::<_, Error>(views.0.topic(name)?.log_mono_time);
+    let recent = |name: &str| {
+        views
+            .0
+            .topic(name)
+            .is_ok_and(|t| t.valid && (0. ..0.15).contains(&(now - t.log_mono_time as f64 * 1e-9)))
+    };
+    let car = views.car()?;
+    Ok(longitudinal_planner::LeadFollow {
+        queue: long_active
+            && radar_valid
+            && views.radar()?.get_leads_cut_in()?.is_empty()
+            && views.0.all_checks(&[
+                "carControl",
+                "carState",
+                "radarState",
+                "modelV2",
+                "controlsState",
+                "selfdriveState",
+            ])?
+            && stamp("radarState")?.abs_diff(stamp("carState")?) <= 150_000_000,
+        released: !car.get_brake_hold_active() && !car.get_parking_brake(),
+        margin: long_active
+            && !control.get_actuators()?.get_parallax_active()
+            && views.selfdrive()?.get_enabled()
+            && [
+                "carState",
+                "carControl",
+                "radarState",
+                "controlsState",
+                "selfdriveState",
+            ]
+            .into_iter()
+            .all(recent),
+    })
 }
 
 /// carrot `CLOCK_BOOTTIME` ns, the domain of CAN sample times.

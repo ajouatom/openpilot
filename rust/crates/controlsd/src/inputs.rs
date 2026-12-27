@@ -165,6 +165,9 @@ pub struct Pose {
 #[derive(Default)]
 pub struct Inputs {
     pub startup: openpilot_control_policy::lateral_readiness::State,
+    /// carrot-wip lead entry preview: this cycle's lead, and carState is fresh.
+    pub lead_entry: openpilot_messaging::lead_entry::Sample,
+    pub car_fresh: bool,
     pub car: CarState,
     pub live: LiveParameters,
     pub torque: TorqueParameters,

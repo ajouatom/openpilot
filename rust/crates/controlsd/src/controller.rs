@@ -16,6 +16,7 @@ use openpilot_control_policy::{
     pid::{Gain, Gains, Multiplicative, Pid, Step},
     vehicle::VehicleModel,
 };
+use openpilot_messaging::lead_entry::{LeadEntryPreview, CRAWL_LIMIT};
 
 /// The laneless smoothing of the model's curvature in controlsd (carrot c4-v1).
 /// lagd measures the lateral delay from the curvature before this filter
@@ -127,6 +128,8 @@ pub struct Command {
     pub right: bool,
     /// Parallax's request is in this command.
     pub parallax: bool,
+    /// Parallax set the steering target this frame.
+    pub parallax_steers: bool,
     /// `carControl.assistantLaneSignalId` for a native voice indicator.
     pub assistant_id: String,
     pub accel: f32,
@@ -169,6 +172,7 @@ pub struct Controls {
     pub pocket_hold: crate::pocket_hold::PocketHold,
     /// When an admitted Parallax request steers (see `parallax.rs`).
     pub parallax_steering: crate::parallax::Steering,
+    pub lead_entry: LeadEntryPreview,
     pub turn_speed: i32,
     pub calibration: [f64; 3],
     pub pose: Option<Pose>,
@@ -232,6 +236,7 @@ impl Controls {
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
             parallax_steering: crate::parallax::Steering::default(),
+            lead_entry: LeadEntryPreview::new(true),
             turn_speed,
             calibration: [0.; 3],
             pose: None,
@@ -317,6 +322,26 @@ impl Controls {
         )?;
         let parallax = crate::parallax::candidate(input, loc_active, params)?;
         let parallax_steers = self.parallax_steering.select(input, parallax, lateral);
+        self.longitudinal.entry = if params.integer("LeadFollowRefine")? != 0 {
+            // A moving pedal override can supply measurements, never a command.
+            let moving = cs.speed >= CRAWL_LIMIT;
+            let allowed = (moving || (lateral && !self.config.pcm_cruise))
+                && (!input.selfdrive.enabled
+                    || longitudinal
+                    || (moving && (cs.gas || self.longitudinal.recent_gas > 0.90)))
+                && self.config.openpilot_long
+                && parallax.is_none()
+                && !cs.cancel
+                && input.car_fresh;
+            let accel = self
+                .lead_entry
+                .update(&input.lead_entry, input.now, allowed, longitudinal);
+            Some(crate::longitudinal::Entry {
+                accel: accel.filter(|_| longitudinal),
+            })
+        } else {
+            None
+        };
         let [accel, target, jerk] =
             self.longitudinal
                 .update(&self.config, params, loc_active, input, parallax, limits)?;
@@ -507,6 +532,7 @@ impl Controls {
             longitudinal,
             left,
             right,
+            parallax_steers,
             parallax: parallax
                 .is_some_and(|r| !r.decel_only() || self.longitudinal.parallax_trim > 0.),
             assistant_id: assistant_id.to_owned(),

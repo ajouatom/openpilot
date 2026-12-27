@@ -1,4 +1,5 @@
 pub mod frequency;
+pub mod lead_entry;
 #[cfg(feature = "native")]
 pub mod runtime;
 pub mod services;

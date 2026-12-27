@@ -298,6 +298,14 @@ impl CruiseCarrot {
                                 false,
                                 false,
                             );
+                        } else if self.preview_accel.is_some() && self.s._activate_cruise == 0 {
+                            self.control(
+                                1,
+                                CancelTimer::Immediate,
+                                "Cruise on (lead preview)",
+                                false,
+                                false,
+                            );
                         } else {
                             self.add_log(&format!(
                                 "leadCar d={:.1},v={:.1},{v:.1}, {safe:.1}",
@@ -519,6 +527,9 @@ pub(super) mod tests {
             assistant_speed: AssistantSpeed::new(0.),
             assistant_speed_valid: false,
             long_active: false,
+            lead_entry: None,
+            preview_accel: None,
+            lead_follow_refine: true,
             parallax_mode: 0,
             parallax_curves: false,
             parallax_auto: Default::default(),

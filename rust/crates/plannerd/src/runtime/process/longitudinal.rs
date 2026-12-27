@@ -74,7 +74,7 @@ impl Planner {
             live.log_mono_time,
             live_mask,
         )?;
-        let input = decoded.longitudinal(views, &stopping, radar_valid)?;
+        let input = decoded.longitudinal(views, &stopping, radar_valid, clock.monotonic())?;
         let mut signals = super::super::signals::Source::new(
             &mut self.signals,
             views,

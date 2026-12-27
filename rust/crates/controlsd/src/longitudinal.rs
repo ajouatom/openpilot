@@ -8,6 +8,7 @@ use openpilot_control_policy::{
     math::{clip, minimum},
     pid::{Gains, Pid, Step},
 };
+use openpilot_messaging::lead_entry::MAX_ENTRY_BRAKE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -16,12 +17,21 @@ pub enum State {
     Stopping,
     Starting,
 }
+/// What the lead entry preview asks for in this cycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub accel: Option<f64>,
+}
 pub struct Longitudinal {
     pub state: State,
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
     pub parallax_trim: f64,
+    /// Counts down from 1 s after the gas pedal was last pressed.
+    pub recent_gas: f64,
+    /// carrot-wip `lead_entry` handover; `None` with `LeadFollowRefine` 0.
+    pub entry: Option<Entry>,
     pub stopping_accel: f64,
     pub reads: u8,
 }
@@ -77,6 +87,8 @@ impl Longitudinal {
             last: 0.,
             correction: 0.,
             parallax_trim: 0.,
+            recent_gas: 0.,
+            entry: None,
             stopping_accel: 0.,
             reads: 0,
         };
@@ -138,6 +150,11 @@ impl Longitudinal {
         parallax: Option<Parallax>,
         limits: [f64; 2],
     ) -> Result<[f64; 3], Error> {
+        self.recent_gas = if input.car.gas {
+            1.
+        } else {
+            (self.recent_gas - 0.01).max(0.)
+        };
         self.reads += 1;
         if self.reads >= 100 {
             self.reads = 0;
@@ -150,7 +167,7 @@ impl Longitudinal {
         let plan = &input.longitudinal;
         let (acceleration, speed, stop) = crate::parallax::targets(parallax, input);
         self.transition(config, active, input, stop);
-        let output = match self.state {
+        let mut output = match self.state {
             State::Off => {
                 self.reset();
                 0.
@@ -201,6 +218,38 @@ impl Longitudinal {
                 output
             }
         };
+        if let Some(entry) = self.entry.filter(|_| self.state == State::Pid) {
+            // On re-entry the reset plan can still hold the driver's own
+            // acceleration: never push toward a close, slowing lead then.
+            let lead = &input.radar.lead;
+            if config.brand == "hyundai"
+                && !ray_pedal_control(config)
+                && self.recent_gas > 0.
+                && output > 0.
+                && !input.car.gas
+                && input.car.speed > 0.3
+                && input.car.speed < 3.
+                && lead.status
+                && lead.radar
+                && lead.distance > 0.
+                && lead.distance < 8.
+                && lead.relative_speed < -0.2
+            {
+                output = 0.;
+            }
+            // A preview may replace stale propulsion, never soften braking.
+            if let Some(accel) = entry.accel.filter(|accel| {
+                active
+                    && !stop
+                    && !input.car.gas
+                    && !input.car.brake
+                    && parallax.is_none()
+                    && (0. ..=0.12).contains(&input.plan_age)
+                    && (-MAX_ENTRY_BRAKE..=0.).contains(accel)
+            }) {
+                output = output.min(accel);
+            }
+        }
         self.parallax_trim =
             if active && self.state == State::Pid && !stop && (0. ..=0.2).contains(&input.plan_age)
             {

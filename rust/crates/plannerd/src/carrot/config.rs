@@ -20,6 +20,8 @@ pub struct Config {
     pub stop_go_stop_strength: i32,
     pub stop_go_start_strength: i32,
     pub vehicle_navi_junction_assist: bool,
+    /// `LeadFollowRefine`: carrot-wip's queue, margin and response changes.
+    pub lead_follow_refine: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             stop_go_stop_strength: 5,
             stop_go_start_strength: 5,
             vehicle_navi_junction_assist: false,
+            lead_follow_refine: true,
         }
     }
 }
@@ -78,6 +81,7 @@ impl CarrotPlanner {
                 if gaps.iter().all(|gap| gap.is_finite() && *gap > 0.) {
                     self.config.gaps.gaps = gaps;
                 }
+                self.config.lead_follow_refine = parameters.integer("LeadFollowRefine")? != 0;
                 self.config.response_base = parameters.integer("LeadAccelResponse")?.clamp(0, 5);
                 for (index, key) in [
                     "LeadAccelResponseTF1",
