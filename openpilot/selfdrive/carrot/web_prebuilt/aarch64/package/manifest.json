@@ -1,8 +1,8 @@
 {
   "kind": "native-read-only",
   "cereal": {
-    "abi": 6,
-    "header_sha256": "b8e8af669cf1eaccf34bf500d8cad8aa795f09bd997d0ce44af05c91ff214299",
+    "abi": 7,
+    "header_sha256": "ef4901f914cdc48ca8ae223aea508e8797a3d921df2b070f20fd854a5db44046",
     "services_sha256": "26dad294f3735b1cf8b9edc64aac77dde817236490a47ffda2be4cd6ab48ae3a",
     "schemas": {
       "openpilot/cereal/log.capnp": {
@@ -158,7 +158,7 @@
     "openpilot/system/tests/test_carrot_recovery.py": "ac7ae4004cee08e702e2608eb4bce4c2fa2fb5a2a95f15b46c7cd84037e018ac",
     "openpilot/system/tests/test_finish_update.py": "5cc05fa1cc7ffe5b758f737fb698d80a012ec99e94b5fcd4d2e8e171d120bffd",
     "openpilot/system/tests/test_launch_order.py": "49033c4878190cd6508c32718ef933656bac4ebb2d230fa0a7ea53b80f2b540d",
-    "openpilot/selfdrive/carrot/webapp/**": "e37b155142eb74d186f9d32a895a3663b04084aef680c7c503920d87b7e174a9",
+    "openpilot/selfdrive/carrot/webapp/**": "4d0c005075efb021234e0216ec1b64b1091b5b6668557e3b4b91c0204b23abd7",
     "openpilot/selfdrive/carrot/vision/**": "c896a62cc954ce0aa86830d83a8eca7cdf7c43144e4f649e621aec854666c6ec",
     "openpilot/selfdrive/ui/onroad_native/Cargo.toml": "ec4a1e11d1d0221dc85bb92a9c69467c6f8860c8f4259695ee56f758c3b85709",
     "openpilot/selfdrive/ui/onroad_native/assets/**": "3ee73acb857a4c342e939fc9abf10ae0185c26b5f02f272dbe75e817fa763227",
@@ -200,11 +200,11 @@
     "pyproject.toml": "01ce32de8321ab2c34d7fcbb60c73ed25505bdbd0eb7991033ebf03b70558d92",
     "uv.lock": "e7890237e2298525248ab49164088627b9707d7110aefe9c2c9a01f3e10a5d7b"
   },
-  "build_id": "6bf76e69131631a9013c0f1681117a93b8779c29-aarch64-candidate",
-  "server_build_id": "6bf76e69131631a9013c0f1681117a93b8779c29-aarch64-candidate",
+  "build_id": "da46406bcba06f90e91759845a5eab3e47487cc8-aarch64-candidate",
+  "server_build_id": "da46406bcba06f90e91759845a5eab3e47487cc8-aarch64-candidate",
   "protocol_version": 1,
   "api_version": "1.0.0",
-  "openpilot_commit": "6bf76e69131631a9013c0f1681117a93b8779c29",
+  "openpilot_commit": "da46406bcba06f90e91759845a5eab3e47487cc8",
   "arch": "aarch64",
   "token_rule": "0.2.0",
   "inputs_sha256": {
@@ -214,9 +214,9 @@
     "web/pnpm-workspace.yaml": "5dbe97d9c5babc9518b23baa4795e3157b2b17386d147f490a477cfa50aa80fd",
     "web/package.json": "0fbebd7fa9eac7b83af1575a8b88cdf158099e3c1ea411bc7d3fc3f1797d0020",
     "web/.node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
-    "schemas/openapi.json": "58d14b3df341da51b835cd651592e40c1919260b014bc53c4d549adbd1f8ec64",
+    "schemas/openapi.json": "8c486faadadce6e960aaa98fdd50f81944e35feda9673b32c7e00ab9812dfd9b",
     "languages.json": "46f5510bdda495843eac5b7ea64d66edf335dceb752be027076f443f337ba2c5",
-    "schemas/cereal.lock.json": "e0ecae6527b38f1cf0426471422cc062805be665ae6232cae418456d6f02aade",
+    "schemas/cereal.lock.json": "090302a4c3c4210041ad25ebffbb6401933fb9bcd1911e70373dbd387bbdb7c7",
     "schemas/agnos.lock.json": "b25c1bc4a21c3f0fbf51b5153c502bdf534bad5c273381facc743446e13356b3",
     "uv.lock": "3d3a7e31e04e654a86ed332fb8b97d67f5648905ee0b276bc53cfbc87fe5dcdf",
     "carrot_settings.json": "f7efcaa425fa3a16388ffb279e9f810ec83364b7fbcbd6718d343e4b86ff02d4",
@@ -227,8 +227,8 @@
     "log.capnp": "3b02158f50a4e2a1b3cd5ac60079903c66bcf3f9a3bb23cbd95b2c06ca923fa1"
   },
   "files_sha256": {
-    "carrot-web": "96ba95e0cd0a43f1c9a49f69044ebb49cd64da067c3ba5be8af739c4020f7be8",
-    "carrot-collector": "ef2d285ff6a689af1455cf8428f2178c296288f107824945d9ef2d73b0ee6a9c",
+    "carrot-web": "95c361bdff35aa668cd7395de11e9da99531032343b694a7c778a00e367fe21b",
+    "carrot-collector": "9154be82277649b7892cff7c23eb014888ffef8d85cc175eb3adc4e0c8794996",
     "carrot-vision": "df2e32d0eca992265c714fd5c417d9080736d3c2461063e03e2a4f2d91cc8a60",
     "handoff.html": "a114067e9e73216d12f8bf253a9373dd9f441fbc3c4cf1b04f34a8e028784810",
     "tokens.css": "bdada4421ab12ac4645fd6fe6bcaac4b51acd4da7eb5ee19656119860ecc6416",
