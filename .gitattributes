@@ -39,5 +39,5 @@ rust/runtime-libs/*.so.* binary
 openpilot/selfdrive/ui/onroad_native/vendor/** -text
 
 # Ready-made device files are checked by hash; keep their exact bytes.
-openpilot/selfdrive/ui/onroad_native/prebuilt/** -diff -merge -text
-openpilot/selfdrive/carrot/web_prebuilt/** -diff -merge -text
+openpilot/selfdrive/ui/onroad_native/prebuilt/** -diff -merge -text -filter
+openpilot/selfdrive/carrot/web_prebuilt/** -diff -merge -text -filter

@@ -21,6 +21,17 @@ Select the white carrot icon on the device to show a large QR code for its curre
 
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
+<a id="web-version"></a>
+## Choosing the web and falling back
+
+The new Carrot Web is the default. Change it under **Settings → Display → Brightness & View → Carrot Web Version** (`CarrotWebMode`); it applies at the same address after a reboot while parked.
+
+In the new web, **Drive** has live video and the HUD, **Logs** replays, analyses and uploads segments, and **System** has updates, models, backup, restore and diagnostics.
+
+For the AR view and the navigation map page (`/navigation`) of the previous web, set it to `0` and reboot. If the new web cannot start, the previous one starts instead. If you cannot connect, check the device's current IP address and network first. The new web answers only on the private IPv4 address of Wi-Fi or Ethernet. The recovery page on port 6999 is unchanged.
+
+The menus described below are those of the previous web.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.
