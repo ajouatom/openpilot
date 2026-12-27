@@ -1,0 +1,295 @@
+{
+  "kind": "native-read-only",
+  "cereal": {
+    "abi": 7,
+    "header_sha256": "ef4901f914cdc48ca8ae223aea508e8797a3d921df2b070f20fd854a5db44046",
+    "services_sha256": "5038d4e2cffdbeef21e17f1e71ca4c292be217006fd304686ed6679b8f0bbc38",
+    "schemas": {
+      "openpilot/cereal/log.capnp": {
+        "sha256": "0e1ba60e9ee1a0f10d347fbf0b8a500a692e4dbd1b9f3e5407053dde44c52578",
+        "imports": [
+          "/include/c++.capnp",
+          "/car.capnp",
+          "deprecated.capnp",
+          "custom.capnp"
+        ]
+      },
+      "openpilot/cereal/deprecated.capnp": {
+        "sha256": "65079ff035a29c4c267d07ef7240c316c7eaa81b52f795142ed7603489a61355",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "openpilot/cereal/custom.capnp": {
+        "sha256": "92ca0c32df96ca7f03a5bf63490645624b66d5e073b7ae36d218a9579b4cfe06",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "opendbc_repo/opendbc/car/car.capnp": {
+        "sha256": "9816c735447f43cba9d1aeeb5861532e3427e7f8e5a1da4bb28de6146a9e2a1c",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "opendbc_repo/opendbc/car/include/c++.capnp": {
+        "sha256": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
+        "imports": []
+      }
+    }
+  },
+  "abi": {
+    "interpreter": "/lib/ld-linux-aarch64.so.1",
+    "programs": {
+      "carrot-web": {
+        "libgcc_s.so.1": [
+          "GCC_3.3",
+          "GCC_3.0",
+          "GCC_4.2.0"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.29",
+          "GLIBC_2.17"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.32",
+          "GLIBC_2.27",
+          "GLIBC_2.38",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.29",
+          "GLIBC_2.39",
+          "GLIBC_2.30",
+          "GLIBC_2.28",
+          "GLIBC_2.34",
+          "GLIBC_2.33",
+          "GLIBC_2.17"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      },
+      "carrot-collector": {
+        "libgcc_s.so.1": [
+          "GCC_4.2.0",
+          "GCC_3.3",
+          "GCC_3.0"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.28",
+          "GLIBC_2.38",
+          "GLIBC_2.30",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.36",
+          "GLIBC_2.17"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      },
+      "carrot-vision": {
+        "libgcc_s.so.1": [
+          "GCC_4.2.0",
+          "GCC_3.3",
+          "GCC_3.0"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.35",
+          "GLIBC_2.17"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.28",
+          "GLIBC_2.38",
+          "GLIBC_2.30",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.33",
+          "GLIBC_2.32",
+          "GLIBC_2.36",
+          "GLIBC_2.17",
+          "GLIBC_2.34"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      }
+    },
+    "targets": {
+      "19.8-carrot-bt1": "375c5d22335770ac08750660bb5b29a3331c550d6a9875b35f36b88af792ea44",
+      "20.8-carrot-bt1": "39d2657fed4594647b1a13dfbb65af9f57cd7c6a77065e901211ea34144e334f"
+    }
+  },
+  "toolchain": {
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: aarch64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
+    "capnp": "Cap'n Proto version 1.0.1",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "libc": "glibc 2.39",
+    "node": "v24.22.1"
+  },
+  "native_sha256": {
+    "services.h": "02d58831e905b8fb988bacf94726b80a71bec31b04ac0ca8a61ad4e4d3df4a72",
+    "libmsgq.a": "5dc82ac6c77cc5542b0b1ed514f2cf3e8d4b82acecc04c3e28bab4fca2e759d3",
+    "libcereal.a": "fb7e9ae2718e45be5da76c0a239e7ee2cfe5a009819d48c8ec1fef973d174e26",
+    "libcapnp.a": "dc8e8e7d34ea1f59b3c6a0a201c90891e8cbc041ab74de6b4f76b19e5b967241",
+    "libkj.a": "d124da6fe62d4a6db1f93dc26da3ad7b5f8a528d9562e564d91f918f5ef82f17",
+    "libstdc++.a": "9704d2aa1d2231e3c66e730a34fc75de02393c10125565b67d933d93b6937a42"
+  },
+  "source_groups_sha256": {
+    "openpilot/selfdrive/carrot/webapp/Cargo.*": "2f77146483ada4e35450808d62626b5f3d2781b54a8aeb7fefe7d4a192c8164c",
+    "openpilot/selfdrive/carrot/webapp/crates/**": "4bb190b7009a98e59cde328bb8a3b4225fc514dc4a30bb65d35dc34cc6a86a06",
+    "openpilot/selfdrive/carrot/webapp/deploy/**": "70a549e5678ab6032253429057a8c7f45636886da47e847693ae7f9f1e3a8ed9",
+    "openpilot/selfdrive/carrot/webapp/schemas/**": "ece7c4be086f416f33470bee815aa0363d2c9e64c7efe63af65c372a6f3798d8",
+    "openpilot/selfdrive/carrot/webapp/web/**": "725fc52a591201ace2b6a429d80fa8d7533d22401f507e34fd3eaffc056b7f37",
+    "openpilot/selfdrive/carrot/vision/**": "c896a62cc954ce0aa86830d83a8eca7cdf7c43144e4f649e621aec854666c6ec",
+    "openpilot/selfdrive/ui/onroad_native/Cargo.toml": "ec4a1e11d1d0221dc85bb92a9c69467c6f8860c8f4259695ee56f758c3b85709",
+    "openpilot/selfdrive/ui/onroad_native/assets/**": "3ee73acb857a4c342e939fc9abf10ae0185c26b5f02f272dbe75e817fa763227",
+    "openpilot/selfdrive/ui/onroad_native/crates/**": "aecbd45014c3b1e9bb763bdbc1c9e2d7e208f5b02c81ba5d163d5b1604ccdf89",
+    "openpilot/selfdrive/ui/translations/languages.json": "37109f37ae116adfda01565ea9072dcd4a7308459417af211259db3fe091e4a5",
+    "openpilot/selfdrive/carrot_settings.json": "5360e39e0c831ef6a237ecc89a84b4eefebfa3ed3dd8e17c616c1a465d3624f0",
+    "rust/crates/carrot-server/src/egpu_library.rs": "4c2e5d220d18aa781fef02a1928b2c30a25c1b8b0d611bc0871790751315784c",
+    "rust/crates/jetlink/src/jetson_pick.rs": "b8ae4e7d07324508d305976ed9d3885b1df7578e378bbf16c500c6c756fcf5a6",
+    "rust/crates/usbgpu/src/library.rs": "082017db9fb7a9a16f1e8230c773294fe7ec2d198e7e5f94f7c09f43615f88c8",
+    "openpilot/cereal/**": "0d0bb94ac18eb926f4cca949136d56cb3cafc214c5f4666d88a9744f43471647",
+    "openpilot/common/params_keys.h": "02768418589cbfdcf9b169dbbe1a0c72bedfb7c0f0ca547c732390e7a59dee54",
+    "msgq_repo/**": "2953e17830ed3821c22aa8ca042defae6fbbf01cdc7d4a657a421e8e39af6514",
+    "opendbc_repo/opendbc/car/**/*.capnp": "1a02e279cfba2948cf96426ac505b285f92ea108065e7f8c389e302a22bb0e2f",
+    "uv.lock": "e7890237e2298525248ab49164088627b9707d7110aefe9c2c9a01f3e10a5d7b"
+  },
+  "build_id": "754f021e2bf03e4f8c25f72d2558f26f80119283-aarch64-candidate",
+  "server_build_id": "754f021e2bf03e4f8c25f72d2558f26f80119283-aarch64-candidate",
+  "protocol_version": 1,
+  "api_version": "1.0.0",
+  "openpilot_commit": "754f021e2bf03e4f8c25f72d2558f26f80119283",
+  "arch": "aarch64",
+  "token_rule": "0.2.0",
+  "inputs_sha256": {
+    "Cargo.lock": "1caa4764c467f1a846b250133040cad47d4bbdc5411aa08b31a0d3b49d024f6c",
+    "rust-toolchain.toml": "f53198ae4fdecfd87da36fe431c771b54c51e975d01c0e99f653bc14d5d48211",
+    "web/pnpm-lock.yaml": "224674450479e0b407c8bc3b4792b8fd74b18f0ade2ed259b357dbe54ccd8ec1",
+    "web/pnpm-workspace.yaml": "5dbe97d9c5babc9518b23baa4795e3157b2b17386d147f490a477cfa50aa80fd",
+    "web/package.json": "0fbebd7fa9eac7b83af1575a8b88cdf158099e3c1ea411bc7d3fc3f1797d0020",
+    "web/.node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
+    "schemas/openapi.json": "0f167f079d5cebf1540be98c4588fd099b1c370932eaa35cc2e015adbcee3722",
+    "languages.json": "46f5510bdda495843eac5b7ea64d66edf335dceb752be027076f443f337ba2c5",
+    "schemas/cereal.lock.json": "adb7f7e25f908a8b600d336e0e5e516f68f4012f3b05c3a2a98a9cfa86676f2d",
+    "schemas/agnos.lock.json": "b25c1bc4a21c3f0fbf51b5153c502bdf534bad5c273381facc743446e13356b3",
+    "uv.lock": "3d3a7e31e04e654a86ed332fb8b97d67f5648905ee0b276bc53cfbc87fe5dcdf",
+    "carrot_settings.json": "9395d776d96b2a7ff6e5835d64e2af3153b3c942fab93d12db6ba273c56489c5",
+    "car.capnp": "9816c735447f43cba9d1aeeb5861532e3427e7f8e5a1da4bb28de6146a9e2a1c",
+    "carrot-server/src/egpu_library.rs": "fecb1c3efe0c47b72ed4eec4f90165f7910f9effd07a3b8622a906f1354e8393",
+    "jetlink/src/jetson_pick.rs": "175311aca60d7560489a113919dcb762485a7e2df112721daaa94394642ac764",
+    "usbgpu/src/library.rs": "b0433edeb884964b12c0f983753995c830fa576ae505ef9c9d8e860540362425",
+    "params_keys.h": "b6d8b36f29d205c6eb2c099aa59ab259a9a6248c6d134dc5c0f901a0a6e3e641",
+    "log.capnp": "0e1ba60e9ee1a0f10d347fbf0b8a500a692e4dbd1b9f3e5407053dde44c52578"
+  },
+  "files_sha256": {
+    "carrot-web": "02aabf9ce16d44ea3ebc87a59545b7c7ce5c756df08289d1cda042095494f713",
+    "carrot-collector": "fec18de8088c2bc24617e8bcc29897820ed2eec7486a54bcc7d0d56bc05ca774",
+    "carrot-vision": "f2565fd8bcf4d0cc0346c43872caedbf98fc8e7bad06ca0f5be235097cff692c",
+    "handoff.html": "a114067e9e73216d12f8bf253a9373dd9f441fbc3c4cf1b04f34a8e028784810",
+    "tokens.css": "bdada4421ab12ac4645fd6fe6bcaac4b51acd4da7eb5ee19656119860ecc6416",
+    "tokens.manifest.json": "69d495a11d670e4b55b0da75a2307d11a6b7d332b895a47b8540ca8767030757",
+    "static/licenses/Pretendard-OFL.txt": "cc2582fa6dbd72ddfd229e709c0bae635f75a151ed1787adab9729a531b48a1f",
+    "static/licenses/replay.txt": "16a86169e7cafd3ace52b2df73d8c05346e27d669045179652d5259d2f48bdaa",
+    "static/licenses/terminal.txt": "df4b519a3c74d7ec0c9bcd19e29037415060fea360ddcf204da14788edbb98bf",
+    "static/licenses/backup.txt": "9e28b6b2862b1e19ec3c824e7c0129f32b151eab2bf9a8c5ec77870b292e6509",
+    "static/assets/PretendardVariable-CJuje-Rk.woff2": "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf": "503d8e64b033b64be21284842231655258837b5212ef5807b482e420de243b68",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf.gz": "0a33ce47233799b37c817acf53dc2ba4a74ff0951fdc34ec530dc644960ad7ef",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf.br": "0cdb8597b02569542ea63811a93b4d0f5962056932c1d7f68cc1a79d8ab72902",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg": "85ab5fb143686761e0c28e128c9ef1c0664c6d18037bbdae0580a45e07fd7b64",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg.gz": "f58a4e5eb1443934dc95bca19f1462b9cb2e8b70d7dae5448661937e17ff2391",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg.br": "ea90d972d3a344dca6e2ead55f736106342b253ab582980908c8643863c2c5dc",
+    "static/assets/carrot_replay-BrQTS1bR.wasm": "83e1e89be497dd61a5f710bdfd8cf07ec6f6a1d64e905b6bd3774bb61e910c53",
+    "static/assets/carrot_replay-BrQTS1bR.wasm.gz": "e9119aa23729f98aba70d620946fb80b0f8dae2f7b688bc3f4bd7afc9277821c",
+    "static/assets/carrot_replay-BrQTS1bR.wasm.br": "4f6f2560501c8ad0b30bc29f2067cd5af7e83b83e3a7252aa8f843367f118936",
+    "static/assets/carrot_vision-xP2lULLk.wasm": "256e07c3400c0043223468010a175d6cd57b0db00a158a27cbf75934e9e8e37a",
+    "static/assets/carrot_vision-xP2lULLk.wasm.gz": "fd55505e376733b2fc4d31c3b8db61322b2002503fdd6000c8fad236638894f4",
+    "static/assets/carrot_vision-xP2lULLk.wasm.br": "92012bad4fed194c572912ffc81524ae9bc4df5f6d0a460e88af452833a86f07",
+    "static/assets/favicon-DsINeqb2.svg": "96c105fa4b35fb7cd80372d8207ce157a9a7afa00ac539e9c0da473ccb0fd373",
+    "static/assets/favicon-DsINeqb2.svg.gz": "0dad869136d4f57c1e31607a25d23b3f78dd7ac2652af1485d90a6241e50f5a5",
+    "static/assets/favicon-DsINeqb2.svg.br": "d6e3ba67ec71b5e91dfb2a9acbd5a299b71af68b242a4e98d63b338fabf54889",
+    "static/assets/index-CEgXXFrt.css": "50fc17f6bee0780ea996ebbd821c885ed303a0cfbf7b7d8115cb0e9aca91e355",
+    "static/assets/index-CEgXXFrt.css.gz": "992f9f8fc8b4434d977bc4b600c7a1a183f9443df7961a7d5eb9bc3de9ec2bd9",
+    "static/assets/index-CEgXXFrt.css.br": "74ac9f2466c22dfba206dc7d70c1a8c5884b2701acafbe3335f860f52b8e8976",
+    "static/assets/index-CxAc0EKJ.js": "0f36b5bdbcd79ecaf039a6b0f0c5f42a2b3891b0f07eb5735183e115dcf3109f",
+    "static/assets/index-CxAc0EKJ.js.gz": "b5e693ee9823de0a19d4e4222d1a03a9e34207dd12ace4db4b69b2994726571a",
+    "static/assets/index-CxAc0EKJ.js.br": "8468e18bdc741fdbec2499ec84de8d34e9e9d05aa2be75315404f26384639bf3",
+    "static/assets/jsQR-DPqJLbY3.js": "75ce32a2665af6751c9cab8cb636eb79876b3898f583a8a3494d874dea752cee",
+    "static/assets/jsQR-DPqJLbY3.js.gz": "4a86b58176cf2e94541ff8f773ed061d239f4b676557a94ffba115ac7162df19",
+    "static/assets/jsQR-DPqJLbY3.js.br": "792a60071d3e0c9636d506b44abdac37bdfd394de852987ec4194f88e12a0621",
+    "static/assets/log.worker-CiBAo04x.js": "6862a443fc91bcc740e50ea7b3dc82be9bab4d582d64c141efc28c1d63096a56",
+    "static/assets/log.worker-CiBAo04x.js.gz": "ee23614655742b8fc28627539b0c8bb43a5f2eb02813725a582d4622c6a7d6fe",
+    "static/assets/log.worker-CiBAo04x.js.br": "a5d4aa014a3a26bf137f13a64fcb84e6bd112211ff51301ecb960228047d4e51",
+    "static/assets/owner-4vXhxe8m.css": "6110727443f652c08d8f2d9b35c3cd87c53afda56441d9dbc90c95bcbd8d6ad3",
+    "static/assets/owner-4vXhxe8m.css.gz": "888ba9b43eb501fc85a8d046df9f54d8b60f1ef641a22aa00904fb0218fb2789",
+    "static/assets/owner-4vXhxe8m.css.br": "c76d4bc884b2bc9ac39e872b15cc6e4973ff59f1d6a94c053f30b4032ee93a87",
+    "static/assets/owner-DG5ZC8nU.js": "31a484b1b4c0a013429fc698d352cfee13026b3f31ad65e3526e24a418dad8dd",
+    "static/assets/owner-DG5ZC8nU.js.gz": "5076adfa9ef1ca3fa37fa220aeeb95ecc9575f1e4edf569356d5d22f72f693f4",
+    "static/assets/owner-DG5ZC8nU.js.br": "21e7c92550a659b70423821ed4839ac4d30ca75fd93d197c950c8ee25655834e",
+    "static/assets/photo-bPzmcLDg.js": "ec08cd8c599a9b95a38dbcc9435b09e5e01cf959bd93c9746a952cdf9087a02a",
+    "static/assets/photo-bPzmcLDg.js.gz": "8b9bdb9ba9e6fb6388553071ce0169b75be1f77b8fc74a8b594525b264421216",
+    "static/assets/photo-bPzmcLDg.js.br": "81fb870ab3cffbf6141a7be3d9fd23cd8b6b811c4b6672044aa4b58b04953b33",
+    "static/assets/qrcode-uVlbXh3o.js": "f469b90a903aa00ab39a0ab7aa672d2d54df7009db821ac80de0113a04239a8c",
+    "static/assets/qrcode-uVlbXh3o.js.gz": "9a6440b0304265c5882a232eebe4f57236e56be84d3ce6861493d7f00b023e28",
+    "static/assets/qrcode-uVlbXh3o.js.br": "4c5037a61a3cf8ce576b1a0017cdbdf61d16f219b11259d112f652872b2bee3f",
+    "static/assets/recovery-ChjJAwXi.js": "c81846339731c71ed8ad2f747c660eb3cfe0f24d9b3ca69e5a5420ab7e1312b4",
+    "static/assets/recovery-ChjJAwXi.js.gz": "148800643a8f95edc4551b72bfa9e79a8e9a28f07894bc8020ab02b331210c01",
+    "static/assets/recovery-ChjJAwXi.js.br": "06dcf8f92cc42e6d4eca56a0ed5bb3ba7a82b86bc8c4f98f6cdda4c19e2db22d",
+    "static/assets/recovery-DnrKogJS.css": "fb796ed73cca5bff2fe2d338235a345f85d2638af6a8a11ae348b74c3f145d01",
+    "static/assets/recovery-DnrKogJS.css.gz": "faf0e1c24a5336c84f8e606f3d85ba259fef17285fa570d71a61b2f1f94b9f60",
+    "static/assets/recovery-DnrKogJS.css.br": "9f3df5bef103c42b32963e3ffa476d42e7e58901f8e80122b237a8c32dd81466",
+    "static/assets/terminal-CgwgOmOz.js": "65d717b5fe83387ee62fa773518d0d7ac52c9afafee08a3e1fb38ed0238ed042",
+    "static/assets/terminal-CgwgOmOz.js.gz": "0df431fdd11af35608d20d8f9e567b64ca5993b661fbc295d8a97e96b5d2eb07",
+    "static/assets/terminal-CgwgOmOz.js.br": "de7c2fea02fa706f9c44122078dc19632c3292847bf6de742b8c0156b83bec2c",
+    "static/assets/terminal-Dh176ljM.css": "d118c83003d5deb03384dbad764a9fb35a988eb39e3465f9735e4acb7f3acbbe",
+    "static/assets/terminal-Dh176ljM.css.gz": "0c6caaba8f94d44a77943b5b617e359d448a7a28b019e168944f2699635b0f66",
+    "static/assets/terminal-Dh176ljM.css.br": "86630635e42652d9e5f3f531ce22fc32649257497b81a0fdd99fe45743c6bee7",
+    "static/assets/video.worker-CA7c7AQC.js": "de36bba475f5a001f014710232fa3a3e3d314c2c597f641ce531987572e10371",
+    "static/assets/video.worker-CA7c7AQC.js.gz": "6597ffd289504b7db5209f1779c3df3ccb6cd75d637b43966b4114bf0fc57605",
+    "static/assets/video.worker-CA7c7AQC.js.br": "a069b0dadf4a8f6e46c43e7dc58246d233b71cbc44fd24d093955a54a0a0dbff",
+    "static/assets/workspace-B0a6JXLW.js": "68a5fb988ee549bf483fc91c3dd4974d67bf43c7b684887ee3654f8ce36cf2d6",
+    "static/assets/workspace-B0a6JXLW.js.gz": "e57dd9626ec979ef381fb6c54dea674a0a3f573450c2bf384edb734e418124ad",
+    "static/assets/workspace-B0a6JXLW.js.br": "f5d9c64c8bce24d5cc31b7e6cf19f4dce2ba7dd7ffaebc836546a1fea1236e0f",
+    "static/assets/workspace-C4nJ31hM.css": "dd995f1c22a265399745a84c2044619381f7376dca310f3c4c3fc096fd873fe2",
+    "static/assets/workspace-C4nJ31hM.css.gz": "9e74073ceeda381811ed9a6cc4160c70fd97772be8a9e722e12a540e7eb6c5df",
+    "static/assets/workspace-C4nJ31hM.css.br": "15323e690db45773cf0e65483d88df63ac15cd71d16b343221937929d3ab8850",
+    "static/index.html": "72c585903897ec9d772271acf3930de82ab40e2a92ccb257a86ae0131ec8b5a5",
+    "static/recovery.html": "0228590da358de575222ce1d5bc0ffc5d4eb4a5546d58406c77df0efc64629db",
+    "static/support/assets/PretendardVariable-CJuje-Rk.woff2": "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4",
+    "static/support/assets/favicon-DsINeqb2.svg": "96c105fa4b35fb7cd80372d8207ce157a9a7afa00ac539e9c0da473ccb0fd373",
+    "static/support/assets/favicon-DsINeqb2.svg.gz": "0dad869136d4f57c1e31607a25d23b3f78dd7ac2652af1485d90a6241e50f5a5",
+    "static/support/assets/favicon-DsINeqb2.svg.br": "d6e3ba67ec71b5e91dfb2a9acbd5a299b71af68b242a4e98d63b338fabf54889",
+    "static/support/assets/guest-CuBFts8u.css": "c345962c1d83f9b22dc6fbe40579e17e2d9da25f61dc1c6621471a7732810eb0",
+    "static/support/assets/guest-CuBFts8u.css.gz": "128e7dc58abc7b7262f8c917ad5d6bbdff3521cc7fc4a935bfd36e7537dd3a7e",
+    "static/support/assets/guest-CuBFts8u.css.br": "3b1e7744722e6cbaea8f20507d52ec822f3631508b6dc094e50340492d5f6108",
+    "static/support/assets/guest-g7d2zpvH.js": "2318b2f2106481fa2b1415952a474f84636d6e9ac4f868c5d53dee737ea7a009",
+    "static/support/assets/guest-g7d2zpvH.js.gz": "2609fe8c38c8640c368b4d33f9c080bfbb6e267378231eb3176154ba74aba54f",
+    "static/support/assets/guest-g7d2zpvH.js.br": "2d0b600c8cf6810458aaa365905deada6c30b824d5d0c1c94cc611cbf1f5bafa",
+    "static/support/guest.html": "f85cac5d5c3353dc0fbd8007bf8880365b3b1a65bc4a01c00dbd4de99d08e5ed",
+    "static/assets/LuckiestGuy-Regular-CDUD-bSx.woff2": "4e2b13f344f30dc361da9524683ab7610b17cd31b2ec24c4805e837c69b571da",
+    "static/assets/carrot-emblem-CfEkxQm9.svg": "a1102b56315219d5e10274bfa48db6d0219ef1705364623f4d533ad5dd1e7765",
+    "static/assets/carrot-emblem-CfEkxQm9.svg.gz": "07d0299faa4626f4e34a8d09abc829b5df39d312be6854ee3bf5e32b060588ca",
+    "static/assets/carrot-emblem-CfEkxQm9.svg.br": "542f0c4c8a30c23a0930fb99a2e581a9e8f412199b5a5a3dd6d4f6a6c3464851",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg": "e413b2968f3f062a1d4802491c953aebb5161b28c6676fe31394e4789f989f1b",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg.gz": "4cf8cf5f622dfc10b9fc58ac15a6cbe5e55373c455bed2b38139e0331252d381",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg.br": "5e4d9e609d14fbd68b6f57da21e817dc3f2b684998b785e3d3032082fe216a86",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg": "2e9adcd971e56854f2f8f28f64fcf1fa24ee676be9e55865f4e3c271f474e444",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg.gz": "293f922b0972614e411756227e3df1c5c7d0e4b57412d4fb6a3eed26ababc482",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg.br": "dbd4aa6bcf0613a2864d3076f736f461af9b0f7a5174b583956e4f87a1002dc1",
+    "static/assets/index-BGTIx3_Z.css": "e4eb81e7a99ce3d4b0361da7fcd4312df6c3981b1533504bded449ba73bae9d1",
+    "static/assets/index-BGTIx3_Z.css.gz": "7f722e2601a06542c984912a9af161b9581b84938fb29a99d99db17f55c18e28",
+    "static/assets/index-BGTIx3_Z.css.br": "5ce2451d944f6398b17e0b9e580bdfa25fa8a76906907dcad41986bb50d6aadd",
+    "static/assets/index-CL5YkKXj.js": "0ee328205004294930700da8c45286207aa1ad784d6301a1c2dccf0f6736e977",
+    "static/assets/index-CL5YkKXj.js.gz": "41602d12ad69883020e7f9698e22b7f6f64be1f50e67590dc44106a2a13c7af6",
+    "static/assets/index-CL5YkKXj.js.br": "1d5f7fcbf9dc2ffbd4d655ceeeaefb183abe0766842c019af3995e9536b89cb2",
+    "static/assets/jsQR-CxPRmgjX.js": "6626254edceaf11e02efc74566ea61d983b9af681c43bb3de520a982a0d91dcb",
+    "static/assets/jsQR-CxPRmgjX.js.gz": "deef69d9690407db1c4001c515237ce4267d770827035fcb244dfddadba07c67",
+    "static/assets/jsQR-CxPRmgjX.js.br": "20f60e4b2225ee5e070c6631fdbac96c772a7a164b65836fa0ad3039e2123790",
+    "static/intro.html": "ce5512ab5805dd3fa21aae4a7b61304353d23e666a1c56a32e4320693853bbf6"
+  }
+}

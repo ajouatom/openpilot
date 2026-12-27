@@ -1,0 +1,1 @@
+* -text -eol -filter -ident -working-tree-encoding -diff -merge -export-subst
