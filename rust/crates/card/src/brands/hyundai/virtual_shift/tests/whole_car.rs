@@ -1022,9 +1022,15 @@ fn a_paddle_does_not_let_go_of_the_brakes() {
             assert_eq!(car.modes(), [1], "{feel} {paddles:?} {cycles}");
             assert!(car.scc.iter().all(|scc| scc.accel < -1.98));
             assert!(!car.pause.contains(&true), "the planner starts anew");
-            // Nor does feel 2 add its moment of more braking to that which is needed.
-            assert!(sent(car.lowest(), -2.), "{feel}: {}", car.lowest());
-            assert!(car.jerks.iter().all(|jerk| *jerk < 12.6), "{feel}");
+            // Feel 1 has its moment of more braking, but not for a held paddle. Feel 2 adds
+            // nothing to braking that is needed.
+            let drag = feel == "1" && paddles == DOWN && cycles == 10;
+            let low = car.lowest();
+            assert!(sent(low, if drag { -3. } else { -2. }), "{feel}: {low}");
+            let harder = car.scc.iter().filter(|scc| scc.accel < -2.02).count();
+            assert_eq!((9..=11).contains(&harder), drag, "0.2 s: {harder}");
+            assert_eq!(car.jerks.iter().any(|jerk| *jerk > 12.6), drag, "{feel}");
+            assert!(sent(car.last().accel, -2.));
         }
     }
     // This panda may not hide the paddles, so the cluster warns: still better.
@@ -1075,7 +1081,7 @@ fn only_what_the_planner_wants_keeps_the_brakes_on() {
 
 /// Route 6f seg 24: 52.3 km/h, a car 56 m ahead, 12.4 m/s slower. Feel 2 sent -2.78.
 #[test]
-fn a_shift_down_adds_nothing_to_braking_that_is_needed() {
+fn only_feel_1_adds_to_braking_that_is_needed() {
     for feel in ["1", "2"] {
         let mut car = Rig::driving();
         car.put("VirtualShiftFeel", feel);
@@ -1083,7 +1089,11 @@ fn a_shift_down_adds_nothing_to_braking_that_is_needed() {
         car.wanting(-1.4, -1.5756, false);
         car.press(DOWN);
         assert_eq!(car.modes(), [1], "{feel}");
-        assert!(car.lowest() > -1.59, "{feel}: {}", car.lowest());
+        // Feel 1 has no gap here and is felt as 1.2 m/s2 more, for 0.2 s.
+        let least = if feel == "1" { -1.59 - 1.2 } else { -1.59 };
+        assert!(car.lowest() > least, "{feel}: {}", car.lowest());
+        assert_eq!(car.lowest() < -2.5, feel == "1", "{}", car.lowest());
+        assert!(car.last().accel > -1.59);
         // The need begins in the gap: the braking is back, and nothing more.
         car.wanting(0., 0., false);
         car.paddles = DOWN;
@@ -1217,6 +1227,45 @@ fn a_paddle_that_keeps_the_brakes_brakes_no_less_than_the_gap_did_behind_it() {
     assert!(sent(car.scc[back].accel, -0.4), "{:?}", car.scc[back]);
 }
 
+/// Route 73 seg 9, 17.6 s: -4.00 m/s2 behind a car that brakes hard. More is not possible,
+/// and less must not come of it.
+#[test]
+fn a_shift_down_in_the_hardest_braking_takes_nothing_from_it() {
+    for (feel, plan) in [("1", -4.), ("2", -4.), ("1", -3.3), ("2", -3.3)] {
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        car.wanting(plan, plan - 0.32, true);
+        car.press(DOWN);
+        assert_eq!(car.modes(), [1]);
+        let drag = car.jerks.iter().any(|jerk| *jerk > 12.6);
+        assert_eq!(drag, feel == "1", "{feel} {plan}");
+        assert!(car.lowest() > -4.001, "{feel} {plan}: {}", car.lowest());
+        let weakest = car.scc.iter().fold(-9_f64, |most, scc| most.max(scc.accel));
+        assert!(weakest < plan + 0.0101, "{feel} {plan}: {weakest}");
+    }
+}
+
+/// Route 73 seg 9, 36.9 s: two shifts down within 0.26 s, and braking was wanted only at
+/// the first. The rest of its drag came behind the gap of the second.
+#[test]
+fn the_next_press_ends_the_drag_of_the_last_one() {
+    let mut car = Rig::driving();
+    car.wanting(-0.6, -0.6, false);
+    car.paddles = DOWN;
+    car.run(10);
+    car.paddles = [false; 2];
+    car.run(16);
+    assert!(car.jerks.iter().any(|jerk| *jerk > 12.6), "a drag");
+    (car.accel, car.target) = (-0.2, -0.2); // under `NEEDED`
+    car.paddles = DOWN;
+    car.run(10);
+    car.clear();
+    car.paddles = [false; 2];
+    car.run(100);
+    assert_eq!(car.modes(), [0, 1]);
+    assert!(car.jerks.iter().all(|jerk| *jerk < 12.6));
+}
+
 #[test]
 fn a_press_that_kept_the_brakes_opens_no_gap_later() {
     let mut car = Rig::driving();
@@ -1236,7 +1285,7 @@ fn a_press_that_kept_the_brakes_opens_no_gap_later() {
 #[test]
 fn both_paddles_do_not_let_go_of_the_brakes_either() {
     let mut car = Rig::driving();
-    // One is a little early: it shifts, and that is taken back.
+    // One is a little early: it shifts, and that is taken back without a drag.
     car.wanting(-2., -2., false);
     car.paddles = DOWN;
     car.run(6);

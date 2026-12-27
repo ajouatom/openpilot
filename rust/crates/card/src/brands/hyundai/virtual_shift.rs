@@ -12,8 +12,8 @@
 //! - A paddle opens the gap it always did: ACCMode 0 while it is down and a moment
 //!   on (`paddle_hold`). The car falls back to its own regen and is caught again.
 //!   That needs i-PEDAL. Not while openpilot has to brake (`brakes`): then the paddles
-//!   only shift. The planner goes on in the gap, and the gap ends as soon as it wants
-//!   the brakes.
+//!   only shift, and feel 1 brakes harder for a moment on a shift down. The planner goes
+//!   on in the gap, and the gap ends as soon as it wants the brakes.
 //! - `VirtualShiftFeel` picks how a shift is felt, for D's upshifts too: `Feel`.
 //! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
 //!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
@@ -865,7 +865,9 @@ impl VirtualShift {
         self.redline = i.engaged && (self.limited || self.early);
         let waits = self.waits(i.engaged, foot, i.fcw);
         let (redline, torque) = (self.redline, self.wheel.torque);
-        let drags = self.drag > 0 && i.paddles_up;
+        // Feel 1 has no gap here, so the paddle may still be down: a held one or a pair gets none.
+        let released = self.feel != Feel::Cut || self.shifter.tapped();
+        let drags = self.drag > 0 && i.paddles_up && released;
         self.drag -= u8::from(drags);
         let drag = if self.drag >= DRAG_BACK { DRAG } else { 0. };
         let shakes = self.shake > 0 || (self.limiter > 0 && (self.limiter - 1) / RATTLE % 2 == 0);
@@ -972,10 +974,13 @@ pub fn update(
     if felt {
         shift.shake = SHAKE;
     }
-    if press == Press::Down && !foot && kph > DRAG_KPH && shift.feel == Feel::Push {
+    // Feel 1 has it only where the paddle leaves no gap.
+    let drags = shift.feel == Feel::Push || shift.feel == Feel::Cut && shift.brakes;
+    let next = shift.feel == Feel::Cut && press != Press::None;
+    if press == Press::Down && !foot && kph > DRAG_KPH && drags {
         shift.drag = DRAG_CYCLES + DRAG_BACK;
-    } else if shift.shifter.left.held || shift.shifter.right.held {
-        shift.drag = 0; // much too late
+    } else if next || shift.shifter.left.held || shift.shifter.right.held {
+        shift.drag = 0; // much too late, or that of the press before
     }
     shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
     if gear > 0 && !shift.own_gap && state.paddle == 0 && shift.shifter.tapped() {
@@ -1103,8 +1108,8 @@ fn situation(
         && !cs.get_gas_pressed()
         && !cs.get_brake_pressed()
         && (fcw || wants || shift.brakes && state.paddle > 0);
-    if shift.brakes && shift.drag > DRAG_BACK {
-        // The feel of a shift never lies on top of braking that is needed.
+    if shift.brakes && shift.drag > DRAG_BACK && shift.feel != Feel::Cut {
+        // Feel 2 never lies on top of braking that is needed. Feel 1 is made for it.
         shift.drag = 0;
     }
     if !shift.active() {
