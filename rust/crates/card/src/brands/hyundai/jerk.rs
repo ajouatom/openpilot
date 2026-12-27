@@ -44,6 +44,8 @@ pub struct HyundaiJerk {
     pub band_lower: f64,
     pub carrot_cruise: u8,
     pub carrot_accel: f64,
+    /// How much of the target that accel hides was asked for because of a car ahead (m/s2).
+    for_lead: f64,
     history: VecDeque<f64>,
     error_values: [f64; 40],
     after_paddle: AfterPaddle,
@@ -59,6 +61,7 @@ impl Default for HyundaiJerk {
             band_lower: 0.,
             carrot_cruise: 1,
             carrot_accel: 0.,
+            for_lead: 0.,
             history: VecDeque::with_capacity(50),
             error_values: [0.; 40],
             after_paddle: AfterPaddle::NONE,
@@ -89,7 +92,7 @@ pub struct CruiseInput {
     pub stopping: bool,
     pub speed: f64,
     pub target_accel: f64,
-    /// A car is ahead: in the engine mode the target counts too.
+    /// A car ahead makes openpilot brake: in the engine mode the target counts too.
     pub lead: bool,
     pub accel: f64,
     pub measured_accel: f64,
@@ -205,6 +208,7 @@ impl HyundaiJerk {
             i.decel
         };
         self.carrot_cruise = 0;
+        let for_lead = std::mem::take(&mut self.for_lead);
         if i.carrot_cruise > 0
             && !i.override_active
             && !i.parallax
@@ -223,14 +227,22 @@ impl HyundaiJerk {
                     // Slowed by the engine the car falls behind the speed of the plan. That
                     // error is in accel and hides braking: what was sent was 0.3 m/s2 or more
                     // weaker than the target for 12 of the 183 s in which the plan wanted over
-                    // 0.7 (12-22 to 12-24). Behind a car the target counts like the engine,
-                    // eased in as well: one that comes into view is no jolt. With nothing
-                    // ahead it would brake for limits and lights that turn green.
-                    let wanted = if i.lead { i.target_accel } else { 0. };
+                    // 0.7 (12-22 to 12-24). Behind a car that has to be braked for the target counts
+                    // like the engine, eased in as well: one that comes into view is no jolt.
+                    // Else it would brake for limits and lights that turn green. And it goes
+                    // as it came: a car that speeds up again is no jolt either.
+                    let hidden = (i.accel - i.target_accel).max(0.);
+                    let more = if i.lead {
+                        hidden
+                    } else {
+                        (for_lead - 0.03).clamp(0., hidden)
+                    };
                     let eased = (-decel * 0.01)
-                        .min(wanted)
+                        .min(i.accel - more)
                         .max(self.carrot_accel.min(0.) - 0.03);
-                    i.accel.min(eased)
+                    let request = i.accel.min(eased);
+                    self.for_lead = more.min(i.accel - request);
+                    request
                 } else {
                     i.accel.min(-decel * 0.01).max(self.carrot_accel - 0.01)
                 };

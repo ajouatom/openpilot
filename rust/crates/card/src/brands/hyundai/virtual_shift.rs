@@ -12,8 +12,8 @@
 //! - A paddle opens the gap it always did: ACCMode 0 while it is down and a moment
 //!   on (`paddle_hold`). The car falls back to its own regen and is caught again.
 //!   That needs i-PEDAL. Not while openpilot has to brake (`brakes`): then the paddles
-//!   only shift. The planner goes on in the gap, and the gap ends as soon as it wants
-//!   the brakes.
+//!   only shift, and feel 1 brakes harder for a moment on a shift down. The planner goes
+//!   on in the gap, and the gap ends as soon as it wants the brakes.
 //! - `VirtualShiftFeel` picks how a shift is felt, for D's upshifts too: `Feel`.
 //! - The cluster warns about a paddle that it sees while SCC is on. Cut within 5 ms
 //!   it did in 17 % of the presses, 10 ms later in 55 %, never cut in 74 %, and with
@@ -79,8 +79,10 @@ pub(super) const TAP_GAP: u8 = 10;
 /// a lane departure (0.15 to 3.7 s). At the redline it does so on and off.
 const SHAKE: u8 = 15;
 const RATTLE: u16 = 10;
-/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes.
+/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes, and below
+/// which it goes on so: a plan that wavers around the first is still braking.
 const NEED: f64 = -0.5;
+const NEEDED: f64 = -0.3;
 /// More braking for a shift down with the foot off (m/s2), for how long, and how long
 /// the jerk limits stay open to let go of it.
 const DRAG: f64 = 1.2;
@@ -577,6 +579,18 @@ struct Situation<'a> {
     paddles_up: bool,
 }
 
+/// This car makes openpilot brake: it is nearer than the distance the planner keeps to one
+/// of its speed (`desired_distance`): 2 s, 6 m, and what it takes to slow down to it. The
+/// planner starts long before it brakes hard, at some 1 m/s2. For a car that goes away its
+/// own 2.5 m/s2 count, or one that has just cut in would be let go of too soon.
+fn slows(lead: &Lead, kph: f64) -> bool {
+    let speed = kph / 3.6;
+    let ahead = (speed + lead.v_rel).max(0.);
+    let brakes = if lead.v_rel < 0. { 1. } else { 2.5 };
+    let keeps = (speed.powi(2) - ahead.powi(2)) / (2. * brakes) + 2. * speed + 6.;
+    lead.status && lead.d_rel < keeps
+}
+
 /// More than a second of travel away and more than four seconds to contact.
 fn room(lead: &Lead, kph: f64) -> bool {
     !lead.status || (lead.d_rel > kph / 3.6 && lead.d_rel > 4. * (-lead.v_rel).max(0.))
@@ -667,7 +681,7 @@ pub struct Orders {
     pub shake: bool,
     /// Panda presses the button of the car's speed limiter.
     pub press: bool,
-    /// A car is ahead, in a fresh radarState.
+    /// A car ahead makes openpilot brake (`slows`), in a fresh radarState.
     pub lead: bool,
 }
 
@@ -851,8 +865,9 @@ impl VirtualShift {
         self.redline = i.engaged && (self.limited || self.early);
         let waits = self.waits(i.engaged, foot, i.fcw);
         let (redline, torque) = (self.redline, self.wheel.torque);
-        // Without a gap a paddle may still be down: a held one or a pair gets no drag.
-        let drags = self.drag > 0 && i.paddles_up && self.shifter.tapped();
+        // Feel 1 has no gap here, so the paddle may still be down: a held one or a pair gets none.
+        let released = self.feel != Feel::Cut || self.shifter.tapped();
+        let drags = self.drag > 0 && i.paddles_up && released;
         self.drag -= u8::from(drags);
         let drag = if self.drag >= DRAG_BACK { DRAG } else { 0. };
         let shakes = self.shake > 0 || (self.limiter > 0 && (self.limiter - 1) / RATTLE % 2 == 0);
@@ -864,7 +879,7 @@ impl VirtualShift {
             press,
             lead: i
                 .leads
-                .is_some_and(|leads| leads.iter().any(|lead| lead.status)),
+                .is_some_and(|leads| leads.iter().any(|lead| slows(lead, i.kph))),
             request: self.trial.as_mut().and_then(|trial| {
                 let paddles_up = i.paddles_up && !waits;
                 trial.update(&Situation { paddles_up, ..*i }, redline, torque)
@@ -959,10 +974,13 @@ pub fn update(
     if felt {
         shift.shake = SHAKE;
     }
-    if press == Press::Down && !foot && kph > DRAG_KPH && shift.feel == Feel::Push {
+    // Feel 1 has it only where the paddle leaves no gap.
+    let drags = shift.feel == Feel::Push || shift.feel == Feel::Cut && shift.brakes;
+    let next = shift.feel == Feel::Cut && press != Press::None;
+    if press == Press::Down && !foot && kph > DRAG_KPH && drags {
         shift.drag = DRAG_CYCLES + DRAG_BACK;
-    } else if shift.shifter.left.held || shift.shifter.right.held {
-        shift.drag = 0; // much too late
+    } else if next || shift.shifter.left.held || shift.shifter.right.held {
+        shift.drag = 0; // much too late, or that of the press before
     }
     shift.own_gap &= state.paddle_hold > 0 && state.paddle == 0;
     if gear > 0 && !shift.own_gap && state.paddle == 0 && shift.shifter.tapped() {
@@ -1084,11 +1102,16 @@ fn situation(
     let planner = f64::from(actuators.get_a_target());
     let shift = &mut state.virtual_shift;
     // The target too: accel follows it late.
-    let wants = f64::from(actuators.get_accel()) < NEED || planner < NEED;
+    let least = if shift.brakes { NEEDED } else { NEED };
+    let wants = f64::from(actuators.get_accel()).min(planner) <= least;
     shift.brakes = cc.get_enabled()
         && !cs.get_gas_pressed()
         && !cs.get_brake_pressed()
         && (fcw || wants || shift.brakes && state.paddle > 0);
+    if shift.brakes && shift.drag > DRAG_BACK && shift.feel != Feel::Cut {
+        // Feel 2 never lies on top of braking that is needed. Feel 1 is made for it.
+        shift.drag = 0;
+    }
     if !shift.active() {
         shift.engaged = cc.get_enabled();
         (shift.redline, shift.early, shift.limited) = (false, false, false);
