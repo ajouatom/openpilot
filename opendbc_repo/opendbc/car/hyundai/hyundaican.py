@@ -1,4 +1,5 @@
 import copy
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.crc import CRC8J1850, mk_crc8_fun
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
@@ -154,7 +155,37 @@ def create_clu11(packer, frame, clu11, button, CP):
   return packer.make_can_msg("CLU11", bus, values)
 
 
-def create_lfahda_mfc(packer, CC, blinking_signal):
+def navi_limit_display(enabled, CS, hud_control, set_speed):
+  """순정 내비 제한속도에 따른 계기판 AUTO/설정 속도 색. (HDA 설정 속도, SCC11 Navi_SCC_Camera_Act)를 돌려준다.
+
+  순정과 같은 규칙:
+    운전자 설정 == 제한속도          -> AUTO와 숫자 모두 녹색 (LFAHDA_MFC HDA_Active=1, HDA_VSetReq=제한속도)
+    카메라 때문에 제한속도로 붙잡는 중 -> AUTO만 녹색 (Camera_Act=2)
+    그 외                            -> 모두 흰색 (Camera_Act=1)
+  set_speed는 계기판에 보내는 속도라 카메라 감속 중에는 제한속도로 낮아진다. 운전자 설정은 speedcam_v_cruise로 본다.
+  Camera_Act가 None이면 레이더 값을 그대로 쓴다. NaviLimitDisplay가 꺼져 있으면 navi_road_limit이 늘 0이라 여기에 해당한다.
+  """
+  if (not enabled or CS.scc11 is None or CS.scc11["Navi_SCC_Camera_Act"] <= 0 or
+      not CS.is_metric or CS.navi_road_limit <= 0):
+    CS.navi_limit_holding = False
+    return 0, None
+
+  limit = CS.navi_road_limit
+  driver_set = int(round(CS.speedcam_v_cruise))
+  shown = int(round(set_speed))
+  if driver_set == limit and shown == limit:
+    CS.navi_limit_holding = False
+    return limit, 1
+
+  camera = (CS.out.speedLimit > 0 and CS.out.speedLimitDistance > 0) or hud_control.activeCarrot in (3, 4)
+  # 앞차 때문에 제한속도보다 느리게 갈 때는 흰색이다. 켜짐/꺼짐 기준을 다르게 해서 깜빡임을 막는다.
+  margin = 5 if CS.navi_limit_holding else 2
+  CS.navi_limit_holding = (camera and limit - 1 <= shown < driver_set and
+                           CS.out.vEgoCluster * CV.MS_TO_KPH >= shown - margin)
+  return 0, 2 if CS.navi_limit_holding else 1
+
+
+def create_lfahda_mfc(packer, CC, blinking_signal, hda_set_speed=0):
   activeCarrot = CC.hudControl.activeCarrot
   dm_alert = getattr(CC.hudControl, "driverMonitoringAlert", 0)
   values = {
@@ -168,6 +199,10 @@ def create_lfahda_mfc(packer, CC, blinking_signal):
     "HDA_Icon_Wheel" : 1 if CC.latActive else 0,
     #"HDA_Chime" : 1 if CC.latActive else 0, # comment for K9 chime,
   }
+  if hda_set_speed > 0:
+    values["HDA_Active"] = 1
+    values["HDA_Icon_State"] = 2
+    values["HDA_VSetReq"] = hda_set_speed
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
 def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_speed, stopping, long_override, suppress_casper_ev_fca, CS, soft_hold_mode):
@@ -220,6 +255,9 @@ def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_
     values["ACC_ObjRelSpd"] = hud_control.leadRelSpeed
     values["ACC_ObjDist"] = int(hud_control.leadDistance)
     values["DriverAlertDisplay"] = 0
+    camera_act = navi_limit_display(enabled, CS, hud_control, set_speed)[1]
+    if camera_act is not None:
+      values["Navi_SCC_Camera_Act"] = camera_act
     commands.append(packer.make_can_msg("SCC11", 0, values))
 
   if CS.scc12 is not None:
