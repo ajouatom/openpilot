@@ -108,7 +108,10 @@ void process_can(uint8_t can_number) {
         CANx->TSR |= CAN_TSR_RQCP0;
       }
 
-      if (can_pop(can_queues[bus_number], &to_send)) {
+      #ifdef PANDA
+      can_tx_slot_free(bus_number);
+      #endif
+      if (can_tx_pop(bus_number, &to_send)) {
         if (can_check_checksum(&to_send)) {
           can_health[can_number].total_tx_cnt += 1U;
           // only send if we have received a packet
@@ -118,6 +121,9 @@ void process_can(uint8_t can_number) {
           BYTE_ARRAY_TO_WORD(CANx->sTxMailBox[0].TDHR, &to_send.data[4]);
           // Send request TXRQ
           CANx->sTxMailBox[0].TIR |= 0x1U;
+          #ifdef PANDA
+          can_tx_requested(bus_number, to_send.addr);
+          #endif
         } else {
           can_health[can_number].total_tx_checksum_error_cnt += 1U;
         }
