@@ -219,24 +219,28 @@ impl CarrotPlanner {
                 clock,
             )?;
         }
-        if self.engaged {
-            // Under this pedal the engine mode, not the driver, switched the cruise on:
-            // the driver still goes on past the red, as with a second press.
-            if self.gas_by_hand > 0 && input.car.gas_pressed && input.car.engine_cruise_returns {
-                self.traffic_starting_count = self.gas_by_hand;
-                self.red_after_gas = None;
-            }
-            self.gas_by_hand = 0;
+        // By hand the pedal only drives the car: it says nothing about the light.
+        // After `transition`, which starts the count on this same frame.
+        let count = if self.engaged {
+            0
         } else {
-            // By hand the pedal only drives the car: it says nothing about the light.
-            // After `transition`, which starts the count on this same frame.
-            let count = std::mem::take(&mut self.traffic_starting_count);
-            self.gas_by_hand = if count > 0 && input.car.gas_pressed {
+            std::mem::take(&mut self.traffic_starting_count)
+        };
+        self.gas_by_hand =
+            if !input.car.gas_pressed || (self.engaged && !input.car.engine_cruise_returns) {
+                0
+            } else if count > 0 {
                 count
             } else {
                 self.gas_by_hand
                     .saturating_sub(u32::from(self.model_updated))
             };
+        // Under this pedal the engine mode, not the driver, switched the cruise on. Down
+        // for more than 0.5 s it is no brush: the driver goes on past the red, as with a
+        // second press.
+        if self.engaged && (1..=190).contains(&self.gas_by_hand) {
+            self.traffic_starting_count = self.gas_by_hand;
+            self.red_after_gas = None;
         }
         // A lead handover or a driver override still ends the stop immediately.
         if (matches!(self.traffic_state, TrafficState::Off | TrafficState::Green) && !stop_hold)

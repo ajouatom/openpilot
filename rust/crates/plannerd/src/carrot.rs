@@ -109,7 +109,8 @@ pub struct CarrotPlanner {
     red_after_gas: Option<u32>,
     /// The pedal in the last cycle.
     gas_pressed: bool,
-    /// The rest of the 10 s of a pedal that ended a stop with the cruise off.
+    /// The rest of the 10 s of a pedal that ended a stop with the cruise off, while it
+    /// is down.
     gas_by_hand: u32,
     start_sign_count: u64,
     stop_sign_count: u64,
@@ -1055,9 +1056,13 @@ mod stop_release_tests {
         let cases = [
             (NO, [0, 0], true, 1),
             // Down before it: the rest of the 10 s from the press, however long it is held.
-            ([4, 1], [0, 1], true, 200),
-            ([4, 6], [0, 12], true, 184),
-            ([4, 150], [0, 40], true, 12),
+            // For 0.5 s or less it is a brush, and the red counts as if it had not been.
+            ([4, 1], [0, 1], true, 1),
+            ([4, 6], [0, 4], true, 1),
+            ([4, 6], [0, 5], true, 190),
+            ([4, 10], [0, 1], true, 190),
+            ([4, 6], [0, 12], true, 183),
+            ([4, 150], [0, 40], true, 11),
             ([4, 150], [0, 60], true, 1),
             // Let go before it, or down with it or after it: as with the cruise on.
             ([4, 6], NO, true, 1),
@@ -1099,6 +1104,20 @@ mod stop_release_tests {
         a.plan([90., 7.]);
         a.red = true;
         run(&mut a, 20, false, true);
+        a.car.engine_cruise_returns = true;
+        a.frame(true, true);
+        assert!(a.stop_begins(20).is_some());
+        // Nor one that comes after the pedal that ended a stop was let go.
+        let mut a = Approach::fast();
+        run(&mut a, 2, false, false);
+        run(&mut a, 12, false, true);
+        a.plan([140., 12.]);
+        a.red = false;
+        run(&mut a, 20, false, false);
+        run(&mut a, 12, false, true);
+        a.plan([90., 7.]);
+        a.red = true;
+        run(&mut a, 12, false, true);
         a.car.engine_cruise_returns = true;
         a.frame(true, true);
         assert!(a.stop_begins(20).is_some());
