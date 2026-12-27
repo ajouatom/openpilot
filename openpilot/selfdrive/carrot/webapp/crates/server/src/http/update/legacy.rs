@@ -8,7 +8,7 @@ use carrot_protocol::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn component(raw: &str) -> Option<String> {
+pub(in crate::http) fn component(raw: &str) -> Option<String> {
     let mut bytes = raw.bytes();
     let mut value = Vec::new();
     while let Some(byte) = bytes.next() {

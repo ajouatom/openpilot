@@ -219,6 +219,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     // other readers.
     let telemetry = live.as_ref().map(|live| {
         sources.navi = Some(live.navi.clone());
+        sources.feeds = Some(live.feeds.clone());
         sources.road = Some(live.road.clone());
         sources.cabin = Some(live.cabin.clone());
         live.telemetry.clone()
