@@ -301,7 +301,10 @@ impl Service {
                 lock: file,
                 stopped,
             };
-            match context.read().await {
+            let result = context.read().await;
+            // A stopped git's own children may keep the inherited lock a moment longer.
+            let _ = rustix::fs::flock(&*context.lock, rustix::fs::FlockOperation::Unlock);
+            match result {
                 Ok(status) => {
                     *service.cache.lock().map_err(|_| Failure::Cache)? = Some(status.clone());
                     Ok::<_, Failure>(status)
