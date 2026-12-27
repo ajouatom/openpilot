@@ -12,10 +12,14 @@ pub(super) const RLOG_NAMES: &[&str] = &["rlog.zst", "rlog.bz2", "rlog"];
 pub(super) const QLOG_NAMES: &[&str] = &["qlog.zst", "qlog.bz2", "qlog"];
 pub(super) const QCAMERA_NAMES: &[&str] = &["qcamera.ts", "qcamera.mp4"];
 
+/// Full-resolution driver camera, recorded only with RecordFront. Single download only.
+pub(super) const DRIVER_NAMES: &[&str] = &["dcamera.hevc"];
+
 pub(super) fn names(kind: &str) -> &'static [&'static str] {
     match kind {
         "road" => ROAD_NAMES,
         "wide" => WIDE_NAMES,
+        "driver" => DRIVER_NAMES,
         "rlog" => RLOG_NAMES,
         "qlog" => QLOG_NAMES,
         "qcamera" => QCAMERA_NAMES,

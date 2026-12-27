@@ -289,6 +289,14 @@ async fn preview_reports_gaps_and_lock_scope_and_preserves_single_downloads() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), expected);
     }
+    // Nothing recorded while RecordFront is off.
+    let driver = "download/route-a--0/driver";
+    let missing = server.get(driver).send().await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    fs::write(root.join("route-a--0/dcamera.hevc"), b"driver").unwrap();
+    let response = server.get(driver).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap(), "driver");
     let partial = server
         .get("download/route-a--0/road")
         .header("range", "bytes=1-3")

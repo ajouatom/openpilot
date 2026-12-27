@@ -1809,6 +1809,7 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
       { label: dashcamDownloadLabel(), value: "download_range" },
       { label: `fcamera ${getUIText("download", "Download")}`, value: "download_road" },
       { label: `ecamera ${getUIText("download", "Download")}`, value: "download_wide" },
+      { label: `dcamera ${getUIText("download", "Download")}`, value: "download_driver" },
       { label: `qcamera ${getUIText("download", "Download")}`, value: "download_qcamera" },
       { label: `rlog ${getUIText("download", "Download")}`, value: "download_rlog" },
       { label: `qlog ${getUIText("download", "Download")}`, value: "download_qlog" },
