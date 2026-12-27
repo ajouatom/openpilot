@@ -110,7 +110,6 @@ mod tests {
         let mut settings = Settings { priority };
         let mut planner = CarrotPlanner::new(&mut settings).unwrap();
         planner.paddle.enabled = priority;
-        planner.engaged = true;
         (planner, settings)
     }
 
