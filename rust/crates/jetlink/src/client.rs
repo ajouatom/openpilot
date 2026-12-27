@@ -1312,7 +1312,7 @@ impl<T: Transport> Client<T> {
         identity.insert("runtime_version".to_owned(), "1.22.0".to_owned());
         Ok(identity)
     }
-    /// Upstream `noo_v8.py::warm_parallax`: exercise V4.2.6 before serving IPC
+    /// Upstream `noo_v8.py::warm_parallax`: exercise V4.2.25 before serving IPC
     /// with 36 contiguous synthetic frames and confirm the reset frame clears it.
     fn warm_parallax(&mut self, mode: crate::parallax_wire::Mode) -> Result<u32, Error> {
         let warped = vec![0u8; contract::WARPED_BYTES];
@@ -2685,7 +2685,7 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[1][32..32 + h1.length as usize]).unwrap();
         assert_eq!(
             manifest["source_commit"],
-            "61263f3e465f4a6cf06065744364f1596f0309a6"
+            "5464db606e7ffb466571506115b85c81d788e53a"
         );
         assert_eq!(manifest["model"]["sha256"], crate::parallax_wire::MODEL_SHA);
     }

@@ -5,7 +5,6 @@ use crate::{
     cells::{Occupancy, PastFrame, Pose, Slot, CELLS, WIDTH},
     head::{Head, Observation, Output, LAMPS, MEMORY, MEMORY_WIDTH, PAST, PAST_STRIDE, SLOTS},
     math::{Error, Weights},
-    side::{Encoder, STRIPS},
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -21,9 +20,6 @@ const SLOT_S: [f64; 4] = [0.5, 1., 1.5, 3.];
 const SLACK_M: f64 = 8.;
 const LAMP_NEVER_S: f64 = 60.;
 const LAMP_NEVER_M: f64 = 500.;
-/// The camera grid the head reads is one frame old.
-const SOURCE_LAG: u64 = 1;
-const SIDE_PAST: u64 = 10;
 /// Lamp rows the head reads: now and 0.5, 1 and 1.5 s back.
 const LAMP_TICKS: usize = 31;
 /// Rows of the camera model's output this context reads.
@@ -56,7 +52,6 @@ impl Motion {
 /// `PoseBank` row, with what the frame gives a history slot.
 struct Row {
     tick: u64,
-    frame: u64,
     station: f64,
     pose: [f64; 3],
     slot: Option<Arc<Slot>>,
@@ -102,7 +97,6 @@ pub struct Context {
     pub audio: Option<crate::audio::Features>,
     head: Head,
     occupancy: Occupancy,
-    encoder: Encoder,
     grid_mean: Vec<f32>,
     grid_std: Vec<f32>,
     mean: Vec<f32>,
@@ -137,9 +131,6 @@ struct State {
     lamp_s: f64,
     lamp_m: f64,
     past: BTreeMap<u64, PastFrame>,
-    strips: BTreeMap<u64, Vec<u8>>,
-    /// The side view of each frame as the head's cells.
-    tokens: BTreeMap<u64, Arc<Vec<f32>>>,
 }
 
 impl Context {
@@ -149,7 +140,6 @@ impl Context {
             head: Head::load(&w)?,
             audio: None,
             occupancy: Occupancy::load(&w)?,
-            encoder: Encoder::load(&w)?,
             grid_mean: w.values("ctx.grid_mean")?,
             grid_std: w.values("ctx.grid_std")?,
             mean: w.values("ctx.mean")?,
@@ -160,33 +150,6 @@ impl Context {
     }
     pub fn reset(&mut self) {
         self.state = State::default();
-    }
-
-    /// This frame's side strips; the frame before it is encoded now, as it is
-    /// the one the next forecast reads.
-    pub fn add_strips(&mut self, frame: u64, strips: Vec<u8>) {
-        if strips.len() != STRIPS {
-            return;
-        }
-        let state = &mut self.state;
-        state.strips.insert(frame, strips);
-        state.strips = state.strips.split_off(&frame.saturating_sub(24));
-        let Some(source) = frame.checked_sub(SOURCE_LAG) else {
-            return;
-        };
-        let Some(now) = state.strips.get(&source) else {
-            return;
-        };
-        let before = source
-            .checked_sub(SIDE_PAST)
-            .and_then(|f| state.strips.get(&f))
-            .unwrap_or(now);
-        let tokens = self.encoder.tokens(now, before);
-        state
-            .tokens
-            .insert(source, Arc::new(self.head.side_cells(&tokens)));
-        let oldest = state.rows.front().map_or(frame, |row| row.frame);
-        state.tokens = state.tokens.split_off(&oldest.saturating_sub(24));
     }
 
     /// Starts one camera frame: the forecast when it is `wanted`, or None
@@ -320,7 +283,7 @@ impl Context {
     }
 
     fn advance(&mut self, frame: u64, timestamp: u64, motion: Motion) {
-        let slots = self.state.advance(frame, motion);
+        let slots = self.state.advance(motion);
         self.state.last = Some((frame, timestamp));
         self.state.pending = Some((frame, slots));
     }
@@ -337,8 +300,6 @@ impl Context {
         };
         let mut cells = vec![0.; SLOTS * CELLS * WIDTH];
         let mut slot_valid = [false; SLOTS];
-        let mut poses = [[0.; 4]; SLOTS];
-        let mut side: [Option<Arc<Vec<f32>>>; SLOTS] = Default::default();
         // A slot without a frame is masked: its contents are never read.
         for (index, (slot, cells)) in source
             .slots
@@ -353,10 +314,6 @@ impl Context {
             let Some(stored) = &row.slot else { continue };
             self.occupancy.cells(stored, *pose, cells);
             slot_valid[index] = true;
-            poses[index] = *pose;
-            side[index] = (0..=4)
-                .filter_map(|back| row.frame.checked_sub(back))
-                .find_map(|frame| state.tokens.get(&frame).cloned());
         }
         let (memory, memory_valid) = state.memories();
         let past = std::array::from_fn(|k| {
@@ -374,8 +331,6 @@ impl Context {
                 memory_valid,
                 cells: &cells,
                 slot_valid,
-                side,
-                poses,
                 past,
             },
             self.audio.as_ref(),
@@ -403,7 +358,7 @@ impl State {
     }
 
     /// `History.advance` and `PoseBank.step`.
-    fn advance(&mut self, frame: u64, motion: Motion) -> Slots {
+    fn advance(&mut self, motion: Motion) -> Slots {
         let (speed, yaw_rate) = (motion.speed.max(0.), motion.speed * motion.curvature);
         self.tick = if self.started { self.tick + 1 } else { 0 };
         let now = Self::seconds(self.tick);
@@ -432,7 +387,6 @@ impl State {
         (self.speed, self.yaw_rate) = (speed, yaw_rate);
         self.rows.push_back(Row {
             tick: self.tick,
-            frame,
             station,
             pose,
             slot: None,
@@ -463,10 +417,6 @@ impl State {
         let at = self.rows.partition_point(|row| row.tick < limit);
         if let (Some(row), Some(later)) = (self.rows.get(at), self.rows.get(at + 4)) {
             if later.tick == row.tick + 4 && later.station == row.station {
-                // A frame without its own side view reads the one before.
-                if self.tokens.contains_key(&(row.frame + 1)) {
-                    self.tokens.remove(&row.frame);
-                }
                 self.rows.remove(at);
             }
         }

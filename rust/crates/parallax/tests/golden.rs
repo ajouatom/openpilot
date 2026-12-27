@@ -68,13 +68,7 @@ fn forecasts_match_the_original_over_a_drive() {
         for (i, x) in vision[..3072].iter_mut().enumerate() {
             *x = (0.21 * i as f64 + 0.09 * t).sin() as f32;
         }
-        let strips = (0..12800u64)
-            .map(|i| ((i * 7 + i / 80 * 5 + f * 13 + (i * i / 97) % 31) % 256) as u8)
-            .collect();
         let started = std::time::Instant::now();
-        if !(400..440).contains(&f) {
-            context.add_strips(f, strips);
-        }
         let forecast = context.begin(f, f * 50_000_000, motion, true).unwrap();
         assert_eq!(forecast.is_some(), f >= 30, "{f}");
         if let Some(want) = next.filter(|want| want["frame"].as_u64() == Some(f)) {

@@ -523,15 +523,7 @@ pub fn run(
             if external.host_parallax().is_none() {
                 // Local head (phone v3): runs while the phone has this frame, on
                 // the features of the frame before.
-                let layout = extra_frame.buffer.layout;
-                let wide = calibrated.map(|rpy| parallax::Wide {
-                    luma: extra_frame.buffer.bytes(),
-                    stride: layout.stride,
-                    width: layout.width,
-                    height: layout.height,
-                    rpy,
-                });
-                parallax.step(external.take_row(), wide, external_frame)?;
+                parallax.step(external.take_row(), external_frame)?;
             }
         }
         let prediction = if external_frame {

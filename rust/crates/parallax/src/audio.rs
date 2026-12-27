@@ -279,19 +279,17 @@ mod tests {
         }
         let read = Reader::load(&Weights::embedded().unwrap()).unwrap();
         let out = read.read(&[1.; 32], &f);
-        // V4.2.6's training left the microphone's reading about 1e-24, so
-        // compare to audio.py relatively.
         for (v, w) in out.iter().step_by(13).zip([
-            1.4166724e-25,
-            1.6598136e-24,
-            -1.2489279e-24,
-            -6.776892e-25,
-            8.5306393e-25,
-            -6.7294795e-25,
-            2.6850355e-25,
-            6.2281007e-25,
+            -0.263_465_58,
+            0.183_830_7,
+            0.203_621_72,
+            -1.153_868_4,
+            0.392_539_5,
+            0.651_662_35,
+            -1.345_725_7,
+            0.906_589_75,
         ]) {
-            assert!((v - w).abs() <= 1e-4 * w.abs(), "{v} {w}");
+            assert!((v - w).abs() <= 1e-5, "{v} {w}");
         }
         assert!(audio.features(time + 151 * MS).is_none());
         audio.alert(time - 1600 * MS, 4);

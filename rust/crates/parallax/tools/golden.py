@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path[:0] = sys.argv[1:3]
-from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
-from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
+from openpilot.selfdrive.modeld.parallax.rev425.context.v4 import V4Context
+from openpilot.selfdrive.modeld.parallax.rev425.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
 from openpilot.selfdrive.modeld.parallax.vision.side import SideStrips
 import noo_math, noo_ref
@@ -28,16 +28,13 @@ def drive(f):
     left, right = f // 40 % 5 == 1, f // 55 % 4 == 2
     grid = 1.5 * np.sin(0.37 * i16 + 0.05 * f) * np.cos(0.0013 * i16 * (1 + f % 7))
     early = np.sin(0.21 * i3 + 0.09 * f)
-    i = np.arange(12800)
-    strips = (i * 7 + i // 80 * 5 + f * 13 + (i * i // 97) % 31) % 256
-    return speed, curvature, left, right, grid.astype(np.float32), early.astype(np.float32), strips.astype(np.uint8).reshape(2, 80, 80)
+    return speed, curvature, left, right, grid.astype(np.float32), early.astype(np.float32)
 
 def parallax():
     runner = ParallaxRunner(V4Context(max_bridge=1), V4Head()); out = []
     for f in range(FRAMES):
         if f == 250: continue  # one skipped camera frame
-        speed, curvature, left, right, grid, early, strips = drive(f)
-        if not 400 <= f < 440: runner.prepare_side(f, strips)
+        speed, curvature, left, right, grid, early = drive(f)
         runner.set_blindspot(f // 70 % 3 == 1, f // 90 % 3 == 2)
         runner.context.rhd = f >= 480
         r = runner.begin(f, f * 50_000_000, speed, curvature, left, right)

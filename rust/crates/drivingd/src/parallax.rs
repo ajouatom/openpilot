@@ -306,12 +306,7 @@ impl Parallax {
     /// The head's frame, after the phone got its own: first the camera row
     /// of the frame before (`row`), then this frame. `wanted`: the phone's
     /// model drives, so a forecast can be used.
-    pub fn step(
-        &mut self,
-        row: Option<Row>,
-        wide: Option<Wide>,
-        wanted: bool,
-    ) -> Result<(), Error> {
+    pub fn step(&mut self, row: Option<Row>, wanted: bool) -> Result<(), Error> {
         let Some(context) = &mut self.context else {
             return Ok(());
         };
@@ -341,11 +336,7 @@ impl Parallax {
         if self.mode == 0 {
             context.reset();
         } else if let Some((frame, motion)) = self.sample {
-            let strips = wide.and_then(|wide| self.strips(&wide));
             let context = self.context.as_mut().expect("local Parallax context");
-            if let Some(strips) = strips {
-                context.add_strips(frame.id.into(), strips);
-            }
             self.forecast = context
                 .begin(frame.id.into(), frame.eof, motion, wanted && self.mode != 0)
                 .ok()
@@ -612,7 +603,7 @@ impl Parallax {
     }
 }
 
-/// The wide camera's brightness, for the side view.
+/// The wide camera's brightness, for a Jetson's side view.
 pub struct Wide<'a> {
     pub luma: &'a [u8],
     pub stride: usize,

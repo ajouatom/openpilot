@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut alone, mut both) = (Readout::default(), Readout::default());
     let mut out = Vec::new();
     let mut spent = [0f64; 2];
-    for ((row, strips), m) in rows
+    for ((row, _strips), m) in rows
         .chunks_exact(width)
         .zip(strips.chunks_exact(STRIPS))
         .zip(meta.chunks_exact(57))
@@ -59,7 +59,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             right_hand_drive: false,
         };
         let started = std::time::Instant::now();
-        context.add_strips(frame, strips.to_vec());
         let forecast = context.begin(frame, eof, motion, true)?;
         spent[0] += started.elapsed().as_secs_f64();
         let mut values = row.to_vec();

@@ -1,11 +1,11 @@
-//! heads/v4.py V4.2.6. The motion mask is all zero, so that branch is
-//! constant. Missing or masked audio contributes exactly zero.
+//! rev425/heads/v4.py V4.2.25 as Carrot runs it: no map, no cabin camera and
+//! no answer of the newest slot's side net, which leaves out the side view
+//! altogether. The motion mask is all zero, so that branch is constant.
+//! Missing or masked audio contributes exactly zero.
 use crate::{
-    cells::{PastFrame, PastTable, Pose, CELLS, COMPONENTS, SPATIAL, WIDTH},
+    cells::{PastFrame, PastTable, CELLS, COMPONENTS, SPATIAL, WIDTH},
     math::{add_scaled, dot, softmax, Error, Linear, Norm, Weights},
-    side::{FOV_DEG, TOKENS, YAW_DEG},
 };
-use std::sync::Arc;
 
 pub const SLOTS: usize = 8;
 pub const PAST: usize = 16;
@@ -16,8 +16,10 @@ pub const MEMORY_WIDTH: usize = 72;
 const GLIMPSES: usize = 8;
 const LOOKS: usize = 4;
 const SALIENCY: usize = 4;
-const SEEN: usize = CELLS + TOKENS;
-const SIDE_LEARNED: usize = 28;
+/// Cells of one slot in `read_where`: the camera's, then the unused views'.
+const PLACES: usize = 343;
+/// Peaks of the camera's cells, then of the unused views' (left at zero).
+const PEAKS: usize = 5;
 const ROOT: usize = 96;
 const SIGNAL: usize = 16;
 const SCALE: [f32; 6] = [1., 5., 1., 2., 2., 10.];
@@ -35,8 +37,6 @@ pub struct Observation<'a> {
     /// `[8, 128, 36]`.
     pub cells: &'a [f32],
     pub slot_valid: [bool; SLOTS],
-    pub side: [Option<Arc<Vec<f32>>>; SLOTS],
-    pub poses: [Pose; SLOTS],
     pub past: [Option<&'a PastFrame>; PAST],
 }
 
@@ -46,8 +46,9 @@ pub struct Output {
     /// speed change (m/s), heading change (°).
     pub values: [f32; 6],
     /// At `HORIZONS` times: time (s), forward (m), right (m), speed (m/s),
-    /// acceleration (m/s²), heading right (°). Speed and forward are relative
-    /// to the present speed until `plan` adds it.
+    /// acceleration (m/s²), heading right (°). The first forward value is the
+    /// speed the head sees now; `plan` moves the speeds to the measured one
+    /// and drives them along the headings.
     plan: [[f32; 6]; HORIZONS],
     /// Left and right blinker on, now and 2, 4 ... 10 s ahead.
     pub blinkers: [[f32; 2]; 6],
@@ -65,8 +66,22 @@ pub struct Scene {
 impl Output {
     #[must_use]
     pub fn plan(&self, speed: f32) -> [[f32; 6]; HORIZONS] {
-        self.plan
-            .map(|[t, x, y, v, a, heading]| [t, x + speed * t, y, v + speed, a, heading])
+        let shift = f64::from(speed) - f64::from(self.plan[0][1]);
+        let (mut time, mut before, mut heading, mut forward) = (0., f64::from(speed), 0., 0.);
+        self.plan.map(|[t, _, y, v, a, turned]| {
+            let (now, next) = (f64::from(v) + shift, f64::from(turned).to_radians());
+            // `distance_driven`: eight steps between two points.
+            let mean = (0..8)
+                .map(|step| {
+                    let u = (f64::from(step) + 0.5) / 8.;
+                    (before + (now - before) * u) * (heading + (next - heading) * u).cos()
+                })
+                .sum::<f64>()
+                / 8.;
+            forward += mean * (f64::from(t) - time);
+            (time, before, heading) = (f64::from(t), now, next);
+            [t, forward as f32, y, now as f32, a, turned]
+        })
     }
 }
 
@@ -140,8 +155,6 @@ pub struct Head {
     spatial: Linear,
     gridout: Linear,
     memory: [Linear; 3],
-    side_cell: Linear,
-    side_slot: Vec<f32>,
     read_score: Linear,
     read_where: Vec<f32>,
     read_out: (Norm, Linear),
@@ -152,6 +165,8 @@ pub struct Head {
     look: Linear,
     mix: Linear,
     plan: Branch,
+    /// Acceleration and yaw rate, read from the plan.
+    request_path: Linear,
     blinkers: Branch,
     lane: Branch,
     lead: Branch,
@@ -168,6 +183,8 @@ impl Head {
         if w.fixed::<6>("scale")? != SCALE
             || w.values("ctx.past_count")? != [PAST as f32]
             || w.values("ctx.past_stride")? != [PAST_STRIDE as f32]
+            || w.values("plan_own_speed")?.is_empty()
+            || w.values("read_where")?.len() != SALIENCY * SLOTS * PLACES
         {
             return Err(Error("weights are of another head"));
         }
@@ -193,8 +210,6 @@ impl Head {
                 w.linear("memoryv")?,
                 w.linear("memoryout")?,
             ],
-            side_cell: w.linear("side_cell")?,
-            side_slot: w.values("side_slot")?,
             read_score: w.linear("read_score")?,
             read_where: w.values("read_where")?,
             read_out: (w.norm("read_out.0")?, w.linear("read_out.2")?),
@@ -205,6 +220,7 @@ impl Head {
             look: w.linear("look")?,
             mix: w.linear("mix.1")?,
             plan: Branch::load(w, "plan_head")?,
+            request_path: w.linear("request_path")?,
             blinkers: Branch::load(w, "blink_head")?,
             lane: Branch::load(w, "lane_head")?,
             lead: Branch::load(w, "lead_head")?,
@@ -220,13 +236,6 @@ impl Head {
     pub fn past(&self) -> &PastTable {
         &self.past
     }
-    /// The side view's tokens as this head's cells, without the slot's term:
-    /// done once per frame.
-    #[must_use]
-    pub fn side_cells(&self, tokens: &[f32]) -> Vec<f32> {
-        self.side_cell.apply(tokens)
-    }
-
     /// The newest and past grids, read with the request `ask`.
     fn glimpse(&self, ask: &[f32], input: &Observation) -> Vec<f32> {
         let content = self.content.apply(ask);
@@ -305,66 +314,19 @@ impl Head {
         (features, out)
     }
 
-    /// The slots' camera cells, with the side view's after them when any slot
-    /// has it, and which of them may be read.
-    fn all_cells(&self, input: &Observation) -> (Vec<f32>, usize, Vec<bool>) {
-        let side = input.side.iter().any(Option::is_some);
-        let per = if side { SEEN } else { CELLS };
-        let mut cells = vec![0.; SLOTS * per * WIDTH];
-        let mut open = vec![false; SLOTS * per];
-        for slot in 0..SLOTS {
-            let cells = &mut cells[slot * per * WIDTH..][..per * WIDTH];
-            cells[..CELLS * WIDTH]
-                .copy_from_slice(&input.cells[slot * CELLS * WIDTH..][..CELLS * WIDTH]);
-            let open = &mut open[slot * per..][..per];
-            open[..CELLS].fill(input.slot_valid[slot]);
-            let Some(learned) = &input.side[slot] else {
-                continue;
-            };
-            open[CELLS..].fill(input.slot_valid[slot]);
-            let [dx, dy, yaw, age] = input.poses[slot];
-            let term = &self.side_slot[slot * SIDE_LEARNED..][..SIDE_LEARNED];
-            for (token, (cell, learned)) in cells[CELLS * WIDTH..]
-                .chunks_exact_mut(WIDTH)
-                .zip(learned.chunks_exact(SIDE_LEARNED))
-                .enumerate()
-            {
-                for (cell, (l, t)) in cell.iter_mut().zip(learned.iter().zip(term)) {
-                    *cell = l + t;
-                }
-                let across = (f64::from((token % 5) as u8) + 0.5) / 5. * FOV_DEG - FOV_DEG / 2.;
-                let bearing = if token < TOKENS / 2 {
-                    -(YAW_DEG + across)
-                } else {
-                    YAW_DEG + across
-                };
-                let bearing = bearing.to_radians() as f32 + yaw;
-                cell[SIDE_LEARNED..].copy_from_slice(&[
-                    dx / 40.,
-                    dy / 15.,
-                    (token % 25 / 5) as f32 / 2. - 1.,
-                    bearing.sin() * 3.5,
-                    bearing.cos(),
-                    age.max(0.).ln_1p() / 3.,
-                    yaw.sin(),
-                    yaw.cos() - 1.,
-                ]);
-            }
-        }
-        (cells, per, open)
-    }
-
     /// `content_read`: the strongest cells, so one car is not averaged away.
-    fn strongest(&self, cells: &[f32], per: usize, open: &[bool]) -> Vec<f32> {
-        let mut x = vec![0.; (SALIENCY + 3) * WIDTH];
+    fn strongest(&self, input: &Observation) -> Vec<f32> {
+        let cells = input.cells;
+        let mut x = vec![0.; (SALIENCY + PEAKS) * WIDTH];
         let scores = self.read_score.apply(cells);
         for (head, seen) in x[..SALIENCY * WIDTH].chunks_exact_mut(WIDTH).enumerate() {
-            let mut score: Vec<f32> = (0..SLOTS * per)
+            let mut score: Vec<f32> = (0..SLOTS * CELLS)
                 .map(|cell| {
-                    if !open[cell] {
+                    let slot = cell / CELLS;
+                    if !input.slot_valid[slot] {
                         return f32::NEG_INFINITY;
                     }
-                    let place = self.read_where[(head * SLOTS + cell / per) * SEEN + cell % per];
+                    let place = self.read_where[(head * SLOTS + slot) * PLACES + cell % CELLS];
                     (scores[cell * SALIENCY + head] + place) / 0.25
                 })
                 .collect();
@@ -373,29 +335,16 @@ impl Head {
                 add_scaled(seen, *score, cell);
             }
         }
-        // The peak of each number over the newest two slots: ahead, left, right.
-        for (group, range) in [
-            0..CELLS,
-            CELLS..CELLS + TOKENS / 2,
-            CELLS + TOKENS / 2..SEEN,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut peak = [f32::NEG_INFINITY; WIDTH];
-            for cell in (0..2).flat_map(|slot| range.clone().map(move |cell| (slot, cell))) {
-                let (slot, cell) = cell;
-                if cell >= per || !open[slot * per + cell] {
-                    continue;
-                }
-                for (peak, x) in peak.iter_mut().zip(&cells[(slot * per + cell) * WIDTH..]) {
-                    *peak = peak.max(*x);
-                }
+        // The peak of each number over the newest two slots. The newest is
+        // always there.
+        let peak = &mut x[SALIENCY * WIDTH..][..WIDTH];
+        peak.fill(f32::NEG_INFINITY);
+        for slot in (0..2).filter(|slot| input.slot_valid[*slot]) {
+            for cell in cells[slot * CELLS * WIDTH..][..CELLS * WIDTH].chunks_exact(WIDTH) {
+                peak.iter_mut()
+                    .zip(cell)
+                    .for_each(|(peak, x)| *peak = peak.max(*x));
             }
-            let out = &mut x[(SALIENCY + group) * WIDTH..][..WIDTH];
-            out.iter_mut()
-                .zip(peak)
-                .for_each(|(o, p)| *o = if p.is_finite() { p } else { 0. });
         }
         self.read_out.1.apply(&self.read_out.0.apply(&x))
     }
@@ -460,8 +409,8 @@ impl Head {
         if let Some(features) = audio {
             add_scaled(&mut root, 0.10, &self.audio.read(&ask, features));
         }
-        let (cells, per, open) = self.all_cells(input);
-        add_scaled(&mut root, 1., &self.strongest(&cells, per, &open));
+        let cells = input.cells;
+        add_scaled(&mut root, 1., &self.strongest(input));
         debug_assert_eq!((root.len(), signal.len()), (ROOT, SIGNAL));
         let (mut features, mut out) = self.decode(&root, &signal);
         for _ in 0..2 {
@@ -472,9 +421,9 @@ impl Head {
             for (ray, view) in rays.chunks_exact(WIDTH).zip(view.chunks_exact_mut(WIDTH)) {
                 let mut score: Vec<f32> = cells
                     .chunks_exact(WIDTH)
-                    .zip(&open)
-                    .map(|(cell, open)| {
-                        if *open {
+                    .enumerate()
+                    .map(|(at, cell)| {
+                        if input.slot_valid[at / CELLS] {
                             dot(ray, cell) / 6.
                         } else {
                             f32::NEG_INFINITY
@@ -491,6 +440,7 @@ impl Head {
             (features, out) = self.decode(&looked, &signal);
         }
         let plan = self.plan.apply(&features);
+        out[..2].copy_from_slice(&self.request_path.apply(&plan));
         let blinkers = self.blinkers.apply(&features);
         let values: [f32; 6] = std::array::from_fn(|i| out[i] * SCALE[i]);
         if !values
