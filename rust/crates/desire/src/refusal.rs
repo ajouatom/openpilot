@@ -476,6 +476,62 @@ mod helper_tests {
         }
     }
 
+    /// Kick off: once a lamp of our own is gone, no memory of it eats the lever.
+    #[test]
+    fn a_lamp_of_our_own_leaves_nothing_against_the_lever_with_the_kick_off() {
+        let (mut helper, mut road) = started("stalk", 1);
+        lamp(&mut road, 0);
+        road.lateral_active = false;
+        step(&mut helper, &road);
+        road.lateral_active = true;
+        helper.boundary_indicator.own(road.indicator.now, 1);
+        lamp(&mut road, 1);
+        step(&mut helper, &road);
+        lamp(&mut road, 0);
+        helper.boundary_indicator.blocked = 0;
+        for _ in 0..120 {
+            step(&mut helper, &road);
+        }
+        press(&mut road, 2, 1);
+        lamp(&mut road, 2);
+        for _ in 0..3 {
+            step(&mut helper, &road);
+        }
+        assert_eq!(helper.lane_change_direction, 2);
+    }
+
+    /// A turn to the left is announced for the end of the block. The lever that gives the
+    /// change to the left up, its lamp `late` or not, does not let that turn in.
+    #[test]
+    fn the_lever_that_ends_a_change_does_not_begin_the_turn_announced_to_that_side() {
+        for (side, other) in [(1, 2), (2, 1)] {
+            for late in [0, 1, 4] {
+                let (mut helper, mut road) = started("kick", side);
+                road.car.v_ego = 10.5;
+                road.model.road_edges = [vec![-9.; 33], vec![9.; 33]];
+                road.navigation.x_dist_to_turn = 15.;
+                let name = if side == 1 { "turn left" } else { "turn right" };
+                road.navigation.atc_type = name.into();
+                assert_eq!(step(&mut helper, &road), State::Starting);
+                assert_eq!(step(&mut helper, &road), State::Starting);
+                press(&mut road, other, 1);
+                for frame in 0..60 {
+                    if frame == 3 {
+                        press(&mut road, 0, 0);
+                    }
+                    if frame == late {
+                        (road.car.left_blinker, road.car.right_blinker) = (true, true);
+                    }
+                    if frame == 12 {
+                        lamp(&mut road, other);
+                    }
+                    assert_eq!(step(&mut helper, &road), State::Off);
+                    assert_eq!(helper.desire, 0, "{side} {late} {frame}");
+                }
+            }
+        }
+    }
+
     /// The lever latched to the left turns the car there. Let go, it springs to the right,
     /// or it is pressed there: the turn ends, nothing is left for the model to forget and
     /// only the press asks for the lane on the right.

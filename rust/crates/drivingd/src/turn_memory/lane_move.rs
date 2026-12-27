@@ -88,9 +88,17 @@ pub struct LaneMove {
     hold: Option<Hold>,
     /// A notice has ended on that side and the score has not let go since.
     ended: [bool; 2],
+    /// The driver refused a lane change he had asked for: nothing is told until the score,
+    /// which the car on its way to that line still holds up, has let go.
+    refused: [bool; 2],
 }
 
 impl LaneMove {
+    pub fn refuse(&mut self) {
+        self.end();
+        self.refused = [true; 2];
+    }
+
     fn end(&mut self) {
         if let Some(hold) = self.hold.take() {
             self.ended[hold.side] = true;
@@ -107,6 +115,7 @@ impl LaneMove {
             *self = Self {
                 last: Some(now),
                 ended: self.ended,
+                refused: self.refused,
                 ..Self::default()
             };
             return None;
@@ -141,6 +150,7 @@ impl LaneMove {
             let push = if side == 0 { car.torque } else { -car.torque };
             // The next attempt.
             self.ended[side] &= view.over[side] >= GONE;
+            self.refused[side] &= view.over[side] >= GONE;
             let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 // In the next lane both lines move over at once, or this one is farther off and
@@ -171,6 +181,7 @@ impl LaneMove {
                 && free
                 && view.over[side] > TOLD
                 && (!self.ended[side] || rate > AGAIN)
+                && !self.refused[side]
                 && view.dashed[side]
                 && view.edge[side] - near > ROOM
             {

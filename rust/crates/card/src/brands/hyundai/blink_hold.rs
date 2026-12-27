@@ -381,6 +381,35 @@ mod tests {
         assert!(held(30, 2, until(4)));
     }
 
+    /// The hand or the lever ends the change in the model: the held lamp goes with it, also
+    /// where the lever stays latched, and the car's own lamp does not bring it back.
+    #[test]
+    fn a_change_given_up_takes_its_lamp_along() {
+        for (side, other) in [(1, 2), (2, 1)] {
+            for (latched, tap) in [(false, false), (true, false), (false, true)] {
+                let (mut manual, mut i) = started(side);
+                i.frame += 5;
+                i.driver = if latched { side } else { 0 };
+                assert!(manual.update(i));
+                (i.side, i.desire, i.changing) = (0, 0, false);
+                if tap {
+                    i.driver = other;
+                    i.counts[usize::from(other - 1)] += 1;
+                }
+                for tick in 0..60 {
+                    i.frame += 5;
+                    i.lamp = match tick {
+                        _ if !tap => side,
+                        0..12 => 3,
+                        _ => other,
+                    };
+                    assert!(!manual.update(i), "{side} {latched} {tap} {tick}");
+                    assert_eq!(BlinkHold::default().update(i.desire, None, i.requested), 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn lamp_and_desire_alone_do_not_authorize_a_hold() {
         let mut manual = ManualHold::default();

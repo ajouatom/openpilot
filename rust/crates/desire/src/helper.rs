@@ -964,6 +964,7 @@ impl DesireHelper {
             }
         } else {
             if self.kick_stalk {
+                self.tesla.lamps = 0;
                 self.tesla.manual_direction = 0;
                 self.tesla.manual_grace = 0.;
                 self.tesla.driver_counts = Some(car.stalk_counts);
@@ -1105,6 +1106,16 @@ impl DesireHelper {
         if gave_up || spent && !authorized_remote {
             driver_enabled = false;
             driver_changed = false;
+        }
+        // The route's request to the side the lever gives up goes with it, as it does once
+        // the lamp of the other side is on.
+        let kind = input.navigation.atc_type.as_str();
+        let sides = [
+            ["turn left", "fork left", "atc left"],
+            ["turn right", "fork right", "atc right"],
+        ];
+        if refused && sides[usize::from(side) - 1].contains(&kind) {
+            self.atc_active = 2;
         }
         // The hand refuses a change before its line by its own measure.
         let push = match car.steering_torque {

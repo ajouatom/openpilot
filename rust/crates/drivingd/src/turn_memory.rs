@@ -244,6 +244,9 @@ impl TurnMemory {
     }
 
     fn lane(&mut self, f: &Frame) -> Change {
+        if f.refused && f.desire == 0 {
+            self.lane.refuse();
+        }
         let side = self.lane.update(f.now, f.car.as_ref(), self.view.as_ref());
         match (self.lane_side, side) {
             // A pulse on a dropped camera frame never reaches the model, and a
@@ -1304,6 +1307,71 @@ mod tests {
         assert_eq!(m.run(30, f), Change::Unchanged);
         assert_eq!(m.run(1, f), Change::Release);
         assert!(!m.m.holding());
+    }
+
+    /// The car is still on its way over when the lever or the hand gives the change up, and
+    /// the lamp of the other side follows some frames later: that is no change by hand.
+    #[test]
+    fn a_refused_lane_change_is_not_taken_for_one_by_hand() {
+        for refused in [false, true] {
+            let (mut m, f) = moving();
+            for _ in 0..20 {
+                nearer(&mut m, Frame { car: None, ..f });
+            }
+            let change = nearer(&mut m, Frame { refused, ..f });
+            assert_eq!(change == Change::Release, refused);
+            let told = (0..12).any(|_| nearer(&mut m, f) == Change::Pulse(4));
+            assert_ne!(change == Change::Pulse(4) || told, refused);
+            // The next one is, once the score has let go.
+            m.m.view.as_mut().unwrap().line = [1.6, 1.4];
+            assert_ne!(nearer(&mut m, f), Change::Pulse(4));
+            assert!(!refused || (0..30).any(|_| nearer(&mut m, f) == Change::Pulse(4)));
+        }
+        // Told already, it is forgotten with the refusal.
+        let (mut m, f) = moving();
+        while nearer(&mut m, f) == Change::Unchanged {}
+        assert_eq!(
+            nearer(&mut m, Frame { refused: true, ..f }),
+            Change::Release
+        );
+        assert!(!m.m.holding());
+        assert_eq!(nearer(&mut m, f), Change::Unchanged);
+    }
+
+    /// The lever gives up a lane change: nothing of a turn comes or goes with it. One that
+    /// the driver refused stays refused, one still announced can be asked for as before.
+    #[test]
+    fn a_refused_lane_change_leaves_the_turns_memory_alone() {
+        let announced = 0b1000;
+        for spent in [0, announced] {
+            let idle = Frame {
+                desire: 0,
+                asks: announced,
+                intent: Intent::Ended,
+                ..RIGHT
+            };
+            let mut m = Drive::default();
+            m.m.spent = spent;
+            m.run(1, idle);
+            let told = Frame {
+                refused: true,
+                ..idle
+            };
+            assert_eq!(m.run(1, told), Change::Release);
+            assert_eq!((m.m.spent, m.m.direction), (spent, 0));
+            assert_eq!(m.run(20, idle), Change::Unchanged);
+            let edge = Frame {
+                asks: announced,
+                edge: true,
+                ..RIGHT
+            };
+            let turn = if spent == 0 {
+                Change::Enter(2)
+            } else {
+                Change::Skip
+            };
+            assert_eq!(m.run(1, edge), turn);
+        }
     }
 
     #[test]
