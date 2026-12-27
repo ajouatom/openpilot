@@ -106,7 +106,11 @@ fn explicit_upload_survives_rotation_but_remains_bound_to_selected_files() {
     fs::remove_dir_all(first).unwrap();
     assert_eq!(preview(&mut catalog).unwrap().stamp, original.stamp);
     let missing = ["307".into(), "312".into()];
-    assert!(catalog.upload(A, &revision, false, &missing, false).is_err());
+    assert!(
+        catalog
+            .upload(A, &revision, false, &missing, false)
+            .is_err()
+    );
     fs::write(selected.join("rlog.zst"), b"replacement recording").unwrap();
     assert_ne!(preview(&mut catalog).unwrap().stamp, original.stamp);
     fs::remove_dir_all(selected).unwrap();
