@@ -1,4 +1,5 @@
 import { createMemo } from 'solid-js';
+import type { SystemSnapshot, UpdateReport } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { labels as systemLabels } from '../system/labels';
 import type { createSystemSource } from '../system/source';
@@ -9,6 +10,14 @@ export type SystemSource = ReturnType<typeof createSystemSource>;
 
 export const short = (hash: string) => hash.slice(0, 9);
 export const joined = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+
+/** What was started at boot against the files now on the device. */
+export function needsRestart({ software, failed_fields }: Pick<SystemSnapshot, 'software' | 'failed_fields'>, files: Pick<UpdateReport, 'head' | 'branch'>) {
+  const read = (key: 'branch' | 'commit') => failed_fields.includes(key) ? undefined : software[key]?.trim();
+  const branch = read('branch');
+  const commit = read('commit');
+  return !!((commit && !files.head.startsWith(commit.toLowerCase())) || (branch && branch !== (files.branch ?? 'HEAD')));
+}
 
 /** Files on the device can move ahead of the software that was started at boot. */
 export function createRunning(system: SystemSource, source: UpdateSource, locale: () => Locale) {
@@ -21,10 +30,7 @@ export function createRunning(system: SystemSource, source: UpdateSource, locale
     const branch = read('branch');
     const commit = read('commit');
     const data = source.state() === 'error' ? undefined : source.report();
-    const restart = !!data && !!(
-      (commit && !data.head.startsWith(commit.toLowerCase())) ||
-      (branch && branch !== (data.branch ?? 'HEAD'))
-    );
+    const restart = !!data && needsRestart(snapshot, data);
     const errors = snapshot.failed_fields.filter(key => key === 'branch' || key === 'commit');
     const text = joined(branch, commit && short(commit), ...errors.map(key => info[key] + ' (' + info.failed + ')'));
     return { text: text || info.missing, commit, restart };

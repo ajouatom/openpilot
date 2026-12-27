@@ -27,6 +27,7 @@ const catalog = resolve('../../carrot_settings.json');
 const current = local('current-7000');
 const next = local('next-7000.json');
 const pending = local('trying-7000.json');
+const interrupted = local('interrupted-7000');
 const stable = local('stable-7000.json');
 const boot = resolve('deploy/trial');
 const release = build => local('releases/7000/' + build);
@@ -183,24 +184,29 @@ async function exercise() {
     unlinkSync(checkout);
     assert.equal(spawnSync('mkfifo', [checkout]).status, 0);
     select(candidate);
-    const owner = launch('external');
-    try {
-      await until('request was not consumed', () => existsSync(pending));
-      if (switched) {
-        // Release the selector. The replacement owner must re-check the source.
-        const writer = spawn('sh', ['-c', 'printf %s "$1" > "$2"', 'boot-test', sha, checkout]);
-        assert.deepEqual(await outcome(writer), [0, null]);
-        await until('link was not switched', () => readlinkSync(current) === release(candidate));
+    // A start that was cut short is tried twice more, then given up.
+    for (const starts of [0, 1, 2]) {
+      const owner = launch('external');
+      try {
+        await until('request was not consumed', () => existsSync(pending) &&
+          (starts ? existsSync(interrupted) && read(interrupted).length === starts : !existsSync(interrupted)));
+        if (switched) {
+          // Release the selector. The replacement owner must re-check the source.
+          const writer = spawn('sh', ['-c', 'printf %s "$1" > "$2"', 'boot-test', sha, checkout]);
+          assert.deepEqual(await outcome(writer), [0, null]);
+          await until('link was not switched', () => readlinkSync(current) === release(candidate));
+        }
+        assert.equal(readlinkSync(current), release(switched ? candidate : baseline));
+        assert.equal(JSON.parse(read(stable)).good.build, baseline);
+      } finally {
+        owner.kill('SIGKILL');
+        assert.deepEqual(await outcome(owner), [null, 'SIGKILL']);
       }
-      assert.equal(readlinkSync(current), release(switched ? candidate : baseline));
-      assert.equal(JSON.parse(read(stable)).good.build, baseline);
-    } finally {
-      owner.kill('SIGKILL');
-      assert.deepEqual(await outcome(owner), [null, 'SIGKILL']);
-      unlinkSync(checkout);
-      put(checkout, sha);
     }
+    unlinkSync(checkout);
+    put(checkout, sha);
     await cycle('external', baseline);
+    assert.equal(existsSync(interrupted), false);
   }
   console.log('Boot: first fallback, manager exec, exclusive owner, interrupted link changes passed');
 

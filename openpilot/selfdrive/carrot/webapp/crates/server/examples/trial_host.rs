@@ -103,6 +103,7 @@ async fn main() -> std::io::Result<()> {
     let lifecycle = full && root.join("lifecycle").is_dir();
     let terminal = cfg!(target_os = "linux") && full && root.join("terminal").is_dir();
     let enabled = lifecycle || terminal;
+    let recovery = root.join("recovery");
     // Model the installed app's exact authority while keeping TCP on loopback.
     let android = root.join("android-authority");
     let authority = if full && android.is_file() {
@@ -184,7 +185,13 @@ async fn main() -> std::io::Result<()> {
         guide: Some(carrot_platform::TrainingGuide::open(&root.join("training")).unwrap()),
         repository: Some(root.join("checkout")),
         repository_lock: full.then(|| root.join("git.lock")),
-        check_remote: full && !enabled,
+        check_remote: full && (!enabled || recovery.is_dir()),
+        recovery: (full && recovery.is_dir()).then(|| {
+            let restarted = recovery.join("restarted");
+            carrot_web::http::Recovery::rehearsal(&root.join("data"), move || {
+                std::fs::write(&restarted, "")
+            })
+        }),
         write_update_policy: full,
         write_preferences: full,
         ..Default::default()

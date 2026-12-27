@@ -18,7 +18,7 @@ const ko = {
   settingsLoading: '설정을 불러오는 중…', settingsFailed: '설정을 불러오지 못했습니다.',
   settingsUnsupported: '이 서버에서는 설정 조회를 지원하지 않습니다.',
   trip: '주행 요약', replay: '영상 재생', destination: '목적지',
-  systemBackToList: '시스템 목록으로', toDiagnostics: '진단으로 돌아가기', updateTip: '업데이트 가능',
+  systemBackToList: '시스템 목록으로', toDiagnostics: '진단으로 돌아가기',
 };
 type Labels = Record<keyof typeof ko, string>;
 const en: Labels = {
@@ -33,7 +33,7 @@ const en: Labels = {
   settingsLoading: 'Loading settings…', settingsFailed: 'Could not load settings.',
   settingsUnsupported: 'This server does not support reading settings.',
   trip: 'Trip summary', replay: 'Video player', destination: 'Destination',
-  systemBackToList: 'Back to system', toDiagnostics: 'Back to diagnostics', updateTip: 'Update available',
+  systemBackToList: 'Back to system', toDiagnostics: 'Back to diagnostics',
 };
 const zh: Labels = {
   ...zhShell,
@@ -46,7 +46,7 @@ const zh: Labels = {
   settingsLoading: '正在加载设置…', settingsFailed: '无法加载设置。',
   settingsUnsupported: '此服务器不支持读取设置。',
   trip: '行程摘要', replay: '视频播放', destination: '目的地',
-  systemBackToList: '返回系统列表', toDiagnostics: '返回诊断', updateTip: '有可用更新',
+  systemBackToList: '返回系统列表', toDiagnostics: '返回诊断',
 };
 function localize(locale: Locale, shell: Labels) {
   const { profile, audit, favorites, modified } = copy[locale];

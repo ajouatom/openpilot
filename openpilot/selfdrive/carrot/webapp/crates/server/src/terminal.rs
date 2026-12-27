@@ -66,6 +66,17 @@ impl Terminal {
         Ok(attachment)
     }
 
+    /// Type for someone who has no tab of their own.
+    pub async fn input(&self, bytes: Vec<u8>) -> io::Result<()> {
+        self.attach(100, 30).await?.input(bytes).await
+    }
+
+    pub async fn forget(&self) {
+        if let Some(session) = &self.host.lock().await.session {
+            session.forget();
+        }
+    }
+
     pub async fn status(&self) -> Status {
         let host = self.host.lock().await;
         host.session

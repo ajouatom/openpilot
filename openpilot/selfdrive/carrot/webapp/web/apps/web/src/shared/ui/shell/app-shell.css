@@ -330,9 +330,9 @@
     font-weight: var(--cw-text-weight-semibold);
   }
 
-  /* Narrow bars keep icon controls and optional REC; the inline tip would crowd them out. */
+  /* A phone has room for the inline tip only without the other states. The bell counts it either way. */
   @media (max-width: 480px) {
-    .app-tip {
+    .app-topbar:has(.app-rec, .support-status) .app-tip {
       display: none;
     }
   }
