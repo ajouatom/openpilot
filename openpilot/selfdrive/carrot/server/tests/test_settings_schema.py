@@ -94,8 +94,10 @@ def test_tesla_switches_have_a_dedicated_browser_group(settings):
     "TeslaAutoTurnSignals", "TeslaCanTrafficStop", "TeslaManualLaneSignals",
     "TeslaModelDesireSignals", "TeslaModelPathSignals", "TeslaAutoSpeedLimit",
     "TeslaSpeedSync", "TeslaDashSpeed", "TeslaWheelHoldAction", "TeslaStalkHoldAction",
+    "TeslaWheelLeftTap", "TeslaWheelRightTap", "TeslaWheelLeftHold", "TeslaWheelRightHold",
+    "TeslaStalkHalfTap", "TeslaStalkFullTap", "TeslaBlindspotAlert", "TeslaBlindspotMuteStopped",
   ]
-  assert tesla["count"] == 10
+  assert tesla["count"] == len(expected)
   assert tesla["sections"][0]["items"] == expected
   for category in categories:
     for group in category["groups"]:
@@ -105,6 +107,10 @@ def test_tesla_switches_have_a_dedicated_browser_group(settings):
   assert (wheel["control"], wheel["default"], wheel["min"], wheel["max"]) == ("toggle", 0, 0, 1)
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"TeslaAutoSpeedLimit", {PERSISTENT, BOOL, "0"}}' in params_keys
+  for key in expected[10:]:
+    kind = "BOOL" if by_name[key]["control"] == "toggle" else "INT"
+    assert by_name[key]["default"] == 0
+    assert f'{{"{key}", {{PERSISTENT, {kind}, "0"}}}}' in params_keys
   assert '{"TeslaSpeedSync", {PERSISTENT, BOOL, "0"}}' in params_keys
   assert '{"TeslaDashSpeed", {PERSISTENT, BOOL, "0"}}' in params_keys
   assert '{"TeslaWheelHoldAction", {PERSISTENT, INT, "0"}}' in params_keys

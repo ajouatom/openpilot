@@ -180,6 +180,12 @@ class Alert:
 EmptyAlert = Alert("" , "", AlertStatus.normal, AlertSize.none, Priority.LOWEST,
                    VisualAlert.none, AudibleAlert.none, 0)
 
+TeslaBlindspotAlert = Alert("Car Detected in Blindspot", "", AlertStatus.userPrompt, AlertSize.small,
+                            Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, .1)
+TeslaBlindspotAlert.alert_type = "teslaBlindspot/advisory"
+TeslaBlindspotAlert.event_type = "teslaBlindspot"
+
+
 class NoEntryAlert(Alert):
   def __init__(self, alert_text_2: str,
                alert_text_1: str = tr_noop("openpilot Unavailable"),

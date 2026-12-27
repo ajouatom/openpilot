@@ -27,7 +27,7 @@ from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.tesla_turn_signals import TeslaTurnSignals
-from opendbc.car.tesla.tesla_controls import TeslaControls
+from opendbc.car.tesla.tesla_controls import STALK_KEYS, WHEEL_KEYS, TeslaControls
 from opendbc.car.tesla.values import TeslaFlags
 from openpilot.selfdrive.car.voice_indicator import NativeVoiceIndicator, native_indicator
 from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
@@ -187,13 +187,23 @@ class Car:
     self.mock_carstate = MockCarState()
     self.v_cruise_helper = VCruiseCarrot(self.CP) #VCruiseHelper(self.CP)
     self.tesla_controls = None
+    self.tesla_sync_info = ""
     if (self.CP.brand == "tesla" and not self.CP.passive and self.CP.flags & TeslaFlags.HAS_VEHICLE_BUS
         and self.CP.carFingerprint in ("TESLA_MODEL_3", "TESLA_MODEL_Y")):
       self.v_cruise_helper.tesla_sync = getattr(self.CI.CC, "speed_sync", None)
       wheel, stalk = self.params.get_int("TeslaWheelHoldAction"), self.params.get_int("TeslaStalkHoldAction")
-      if wheel or stalk:
-        self.tesla_controls = TeslaControls(wheel, stalk)
+      assignments = tuple(self.params.get_int(key) for key in WHEEL_KEYS + STALK_KEYS)
+      if wheel or stalk or any(assignments):
+        self.tesla_controls = TeslaControls(wheel, stalk, assignments)
         self.tesla_lane_event = 0
+    if self.CP.brand == "tesla" and self.params.get_bool("TeslaSpeedSync"):
+      vehicle_can = bool(self.CP.flags & TeslaFlags.HAS_VEHICLE_BUS)
+      self.tesla_sync_info = ("Vehicle CAN missing" if not vehicle_can else
+                              "Alpha Long required" if not self.CP.openpilotLongitudinalControl else
+                              "CAN profile/control unavailable" if self.v_cruise_helper.tesla_sync is None else "Vehicle CAN + Long configured")
+      self.tesla_sync_start = 0
+      cloudlog.event("tesla_speed_sync", vehicle_can=vehicle_can, longitudinal=self.CP.openpilotLongitudinalControl,
+                     configured=self.v_cruise_helper.tesla_sync is not None)
 
     self.is_metric = self.params.get_bool("IsMetric")
     self.experimental_mode = self.params.get_bool("ExperimentalMode")
@@ -231,12 +241,13 @@ class Car:
     if self.tesla_controls is None:
       return
     self.v_cruise_helper.tesla_action = None
-    if (not CS.canValid or CS.vehicleSensorsInvalid or CS.gearShifter != car.CarState.GearShifter.drive
-        or CS.buttonEvents or not self.sm.alive["carControl"] or not self.sm.valid["carControl"]):
+    if (not CS.canValid or CS.canTimeout or CS.vehicleSensorsInvalid or CS.gearShifter != car.CarState.GearShifter.drive
+        or CS.buttonEvents or not self.sm.alive["carControl"] or not self.sm.valid["carControl"]
+        or not 0 <= now - self.sm.logMonoTime["carControl"] <= 200_000_000):
       self.tesla_lane_event = 0
-      self.tesla_controls.wheel.armed = self.tesla_controls.stalk.armed = False
+      self.tesla_controls.reset()
       return
-    action = self.tesla_controls.observe(packets, now)
+    action = self.tesla_controls.observe(packets, now, engaged=self.sm["carControl"].enabled and CS.cruiseState.enabled)
     if action in ("laneLeft", "laneRight") and self.sm["carControl"].latActive:
       self.tesla_lane_event = now if action == "laneRight" else -now
     if 0 <= now - abs(self.tesla_lane_event) < 100_000_000:
@@ -359,6 +370,13 @@ class Car:
       v_cruise_kph = self.v_cruise_helper.v_cruise_kph
       v_cruise_cluster_kph = self.v_cruise_helper.v_cruise_cluster_kph
     CS.logCarrot = self.v_cruise_helper.log
+    if self.tesla_sync_info:
+      self.tesla_sync_start = self.tesla_sync_start or signal_now
+      sync = self.v_cruise_helper.tesla_sync
+      if sync and sync.status and 0 <= signal_now - sync.status_ns < 3_000_000_000:
+        CS.logCarrot = f"Tesla sync: {sync.status}  {CS.logCarrot}".rstrip()
+      elif 0 <= signal_now - self.tesla_sync_start < 8_000_000_000:
+        CS.logCarrot = f"Tesla sync: {self.tesla_sync_info}  {CS.logCarrot}".rstrip()
     CS.vCruise = float(v_cruise_kph)
     CS.vCruiseCluster = float(v_cruise_cluster_kph)
     CS.softHoldActive = self.v_cruise_helper._soft_hold_active

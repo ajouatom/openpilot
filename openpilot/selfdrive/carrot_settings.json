@@ -115,7 +115,15 @@
                 "TeslaSpeedSync",
                 "TeslaDashSpeed",
                 "TeslaWheelHoldAction",
-                "TeslaStalkHoldAction"
+                "TeslaStalkHoldAction",
+                "TeslaWheelLeftTap",
+                "TeslaWheelRightTap",
+                "TeslaWheelLeftHold",
+                "TeslaWheelRightHold",
+                "TeslaStalkHalfTap",
+                "TeslaStalkFullTap",
+                "TeslaBlindspotAlert",
+                "TeslaBlindspotMuteStopped"
               ]
             }
           ]
@@ -2458,6 +2466,279 @@
           "切换跟车时距"
         ]
       }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelLeftTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 왼쪽 짧게 밀기",
+      "descr": "0.6초 미만으로 밀고 놓으면 실행. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Wheel Left Tap",
+      "edescr": "Release before 0.6 s to trigger. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右滚轮向左短拨",
+      "cdescr": "不足 0.6 秒松开触发。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelRightTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 오른쪽 짧게 밀기",
+      "descr": "0.6초 미만으로 밀고 놓으면 실행. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Wheel Right Tap",
+      "edescr": "Release before 0.6 s to trigger. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右滚轮向右短拨",
+      "cdescr": "不足 0.6 秒松开触发。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelLeftHold",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 왼쪽 길게 밀기",
+      "descr": "0.6초 유지 시 공통 설정 대체 가능. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Wheel Left Hold",
+      "edescr": "Override the shared action after 0.6 s. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右滚轮向左长拨",
+      "cdescr": "保持 0.6 秒，可覆盖左右共用长拨设置。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 4,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "공통 길게 밀기 설정 사용",
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Use shared wheel hold setting",
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "沿用左右长拨设置",
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelRightHold",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 오른쪽 길게 밀기",
+      "descr": "0.6초 유지 시 공통 설정 대체 가능. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Wheel Right Hold",
+      "edescr": "Override the shared action after 0.6 s. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右滚轮向右长拨",
+      "cdescr": "保持 0.6 秒，可覆盖左右共用长拨设置。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 4,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "공통 길게 밀기 설정 사용",
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Use shared wheel hold setting",
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "沿用左右长拨设置",
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaStalkHalfTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 레버 아래 1단 짧게",
+      "descr": "크루즈 활성 0.5초 이후 아래로 0.6초 미만 조작. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Stalk Half Tap",
+      "edescr": "Down for less than 0.6 s after 0.5 s of active cruise. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右怀挡下拨一挡短按",
+      "cdescr": "巡航已开启至少 0.5 秒后下拨，不足 0.6 秒松开。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaStalkFullTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 레버 아래 2단 짧게",
+      "descr": "크루즈 활성 0.5초 이후 아래로 0.6초 미만 조작. 차량 CAN 및 재시작 필요. 순정 동작 유지.",
+      "etitle": "Tesla Stalk Full Tap",
+      "edescr": "Down for less than 0.6 s after 0.5 s of active cruise. Vehicle CAN and restart required. Stock actions remain.",
+      "ctitle": "特斯拉右怀挡下拨二挡短按",
+      "cdescr": "巡航已开启至少 0.5 秒后下拨，不足 0.6 秒松开。需车身 CAN，重启生效，不屏蔽原车功能。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotAlert",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 방향지시등 사각지대 알림",
+      "descr": "D에서 방향지시등과 같은 쪽에 차량 감지 시 표시와 알림음. 차로변경 제어와 별개. 재시작 필요.",
+      "etitle": "Tesla Signal Blind Spot Alert",
+      "edescr": "Visual and audible advisory in Drive when the indicated side is occupied. Does not change lane control. Restart required.",
+      "ctitle": "特斯拉打灯同侧盲区提醒",
+      "cdescr": "D 挡单侧打灯且同侧盲区有车时显示并提示音，不改变变道控制。重启生效。",
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "조향 보조 중",
+          "수동 운전 포함"
+        ],
+        "en": [
+          "Off",
+          "Lateral active",
+          "Include manual driving"
+        ],
+        "zh": [
+          "关闭",
+          "仅辅助转向时",
+          "包括手动驾驶"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotMuteStopped",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 정차 중 사각지대 알림 끄기",
+      "descr": "정차 또는 0.5 m/s 미만에서 추가 알림만 끔. 기존 경고 유지. 재시작 필요.",
+      "etitle": "Tesla Mute Blind Spot Advisory at Rest",
+      "edescr": "Suppress only the extra advisory at standstill or below 0.5 m/s. Existing warnings remain. Restart required.",
+      "ctitle": "特斯拉停车时静默盲区提醒",
+      "cdescr": "停车或低于 0.5 m/s 时仅关闭附加提示，保留原有警告。重启生效。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "시작",

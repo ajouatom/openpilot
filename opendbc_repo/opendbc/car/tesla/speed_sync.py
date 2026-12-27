@@ -34,8 +34,15 @@ class SpeedSynchronizer:
     self.refill_ns = 0
     self.ui_counter = 0
     self.block_until = 0
+    self.status = ""
+    self.status_ns = 0
 
-  def cancel(self, stamp):
+  def report(self, reason, stamp):
+    self.status, self.status_ns = reason, stamp
+
+  def cancel(self, stamp, reason="control unavailable"):
+    if self.pending or self.request:
+      self.report(reason, stamp)
     self.pending = self.request = None
     self.block_until = max(self.block_until, stamp + 600 * MS)
 
@@ -43,20 +50,20 @@ class SpeedSynchronizer:
     for stamp, frames in packets:
       for addr, data, bus in frames:
         if bus == 193 and addr in (0x213, 0x3C2):
-          self.cancel(stamp)
+          self.cancel(stamp, "CAN rejected")
         elif bus == 1 and addr == 0x3C2:
           if len(data) == 8 and data[0] & 3 == 0:
             continue
           if stamp <= self.wheel_ns or not neutral_wheel(data):
             self.wheel = None
-            self.cancel(stamp)
+            self.cancel(stamp, "wheel busy/invalid")
           else:
             self.wheel = bytes(data)
           self.wheel_ns = stamp
         elif bus == 1 and addr == 0x213:
           if stamp <= self.ui_ns or len(data) != 3 or data[2] != (data[0] + data[1] + 0x15) & 255 or data[0] & 7:
             self.ui = self.release = None
-            self.cancel(stamp)
+            self.cancel(stamp, "UI busy/invalid")
           else:
             self.ui = bytes(data)
             self.ui_counter = data[1] & 15
@@ -67,7 +74,7 @@ class SpeedSynchronizer:
   def _feedback(self, data, stamp):
     if stamp <= self.di_ns or len(data) != 8 or data[0] != (0x88 + sum(data[1:])) & 255:
       self.native = None
-      self.cancel(stamp)
+      self.cancel(stamp, "invalid feedback")
       return
     previous, self.counter = self.counter, data[1] & 15
     self.di_ns = stamp
@@ -76,9 +83,11 @@ class SpeedSynchronizer:
         (data[1] >> 4) & 7 not in (2, 4) or (data[3] >> 1) & 15 in (3, 4, 9) or
         not 1 < speed < 254 or self.units not in (None, units)):
       self.native = None
-      self.cancel(stamp)
+      self.cancel(stamp, "invalid cruise state")
     else:
       if self.native != speed:
+        if self.pending or self.request:
+          self.report(f"DI changed: {speed:g} {'km/h' if units else 'mph'}", stamp)
         self.pending = self.request = None
       self.native = speed
     self.units = units
@@ -86,6 +95,13 @@ class SpeedSynchronizer:
   def submit(self, button, now, metric, minimum, maximum):
     if (button not in BUTTONS or self.native is None or self.units != int(metric) or self.pending or self.request
         or now < self.block_until or not 0 <= now - self.di_ns <= 250 * MS):
+      if not (self.pending or self.request):
+        if self.native is None or not 0 <= now - self.di_ns <= 250 * MS:
+          self.report("no fresh DI", now)
+        elif self.units != int(metric):
+          self.report("units mismatch", now)
+        else:
+          self.report("input blocked", now)
       return
     ticks = BUTTONS[button]
     target = self.native + ticks
@@ -94,6 +110,9 @@ class SpeedSynchronizer:
     scale = 1 if metric else 1.609344
     if all(minimum <= speed * scale <= maximum for speed in (target, self.native + ticks)):
       self.request = (now, ticks)
+      self.report("queued", now)
+    else:
+      self.report("speed out of range", now)
 
   def update(self, CC, CS, now):
     out = CS.out
@@ -108,7 +127,9 @@ class SpeedSynchronizer:
             and (not self.last_ns or 0 <= now - self.last_ns <= 100 * MS))
     self.last_ns = now
     if not safe:
-      self.cancel(now)
+      self.cancel(now, "stale DI" if now - self.di_ns > 250 * MS else
+                  "wheel unavailable" if self.wheel is None or now - self.wheel_ns > 150 * MS else
+                  "driver override" if out.gasPressed or out.brakePressed else "control unavailable")
     if self.release:
       sent, frame = self.release
       self.release = None
@@ -127,17 +148,20 @@ class SpeedSynchronizer:
         return []
       self.pending = None
       if not primary or now - sent > 1100 * MS or self.di_ns <= sent + 800 * MS:
+        self.report("no DI change", now)
         return []
       fallback = True
     elif self.request:
       stamp, ticks = self.request
       if not 0 <= now - stamp <= 100 * MS:
         self.request = None
+        self.report("request expired", now)
         return []
     else:
       return []
     if not self.tokens:
       self.request = None
+      self.report("rate limited", now)
       return []
     primary = not fallback and self.ui is not None and self.ui[0] & 8 and 0 <= now - self.ui_ns <= 1150 * MS
     if primary:
@@ -154,6 +178,7 @@ class SpeedSynchronizer:
       frame = CanData(0x3C2, bytes(data), 1)
     self.request = None
     self.pending = (now, ticks, bool(primary))
+    self.report("UI: waiting for DI" if primary else "wheel fallback: waiting for DI" if fallback else "wheel: waiting for DI", now)
     self.block_until = now + 20 * MS
     self.tokens -= 1
     return [frame]
