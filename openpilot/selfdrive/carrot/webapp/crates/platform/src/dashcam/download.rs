@@ -40,7 +40,7 @@ impl Catalog {
     ) -> Result<DownloadPlan, Error> {
         let root: Arc<Path> = self.root.as_path().into();
         let view = self.view()?;
-        let selected = view.selected(route, revision, all, ids)?;
+        let selected = view.selected(route, Some(revision), all, ids)?;
         let mut segments = Vec::with_capacity(selected.len());
         let mut indices = Vec::with_capacity(selected.len());
         let mut files = Vec::new();

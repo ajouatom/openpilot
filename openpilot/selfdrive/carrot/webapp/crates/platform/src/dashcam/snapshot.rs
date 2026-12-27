@@ -14,7 +14,7 @@ impl index::View<'_> {
     pub(super) fn selected(
         &self,
         route: &str,
-        revision: &str,
+        revision: Option<&str>,
         all: bool,
         ids: &[String],
     ) -> Result<Vec<&Name>, Error> {
@@ -22,7 +22,7 @@ impl index::View<'_> {
             return Err(Error::Invalid);
         }
         let names = self.route(route)?;
-        if revision != index::segment_revision(names) {
+        if revision.is_some_and(|expected| expected != index::segment_revision(names)) {
             return Err(Error::Missing);
         }
         if ids.len() > names.len() {

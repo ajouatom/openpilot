@@ -167,7 +167,10 @@ impl Catalog {
     ) -> Result<UploadPlan, Error> {
         let root: Arc<Path> = self.root.as_path().into();
         let view = self.view()?;
-        let names = view.selected(route, revision, all, ids)?;
+        // Only "all except" depends on the membership of the whole route.
+        // Resolve explicit IDs afresh on preview, retry and submit. The plan
+        // stamp still binds the exact files and directories shown to the user.
+        let names = view.selected(route, all.then_some(revision), all, ids)?;
         UploadPlan::collect(
             &root,
             &view,
