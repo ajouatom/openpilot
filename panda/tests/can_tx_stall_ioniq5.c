@@ -42,13 +42,14 @@ static FDCAN_GlobalTypeDef *cans[] = {&regs[0], &regs[1], &regs[2]};
 #define TAIL 1500000U
 #define NEVER 0xFFFFFFFFU
 
-typedef struct { uint32_t t; uint32_t addr; uint32_t host; uint8_t counter; uint8_t request; } Sent;
+typedef struct { uint32_t t; uint32_t taken; uint32_t addr; uint32_t host; uint8_t counter; uint8_t request; } Sent;
 static Sent wire[8192];
 static unsigned int wired;
 static uint32_t origin, now;          // the firmware's timer is origin + now
 static CANPacket_t slot;
 static uint32_t slot_since;
 static bool slot_full, strict = true;
+static unsigned int reserve;          // extra 0x1A0 at the start: they stay in the camera-paced queue, so every later one is that much older
 #define CHECK(expr) do { if (strict) { assert(expr); } } while (0)
 
 static bool motion(uint32_t addr) { return (addr == 0xCBU) || (addr == 0x12AU) || (addr == 0x1A0U) || (addr == 0x110U); }
@@ -75,7 +76,7 @@ static void bus(bool stalled) {
   if (slot_full && !stalled && ((now - slot_since) >= STEP)) {
     Sent *s = &wire[wired++];
     assert(wired < (sizeof(wire) / sizeof(wire[0])));
-    *s = (Sent){.t = now, .addr = slot.addr, .counter = hyundai_canfd_get_counter(&slot), .request = slot.data[16]};
+    *s = (Sent){.t = now, .taken = slot_since, .addr = slot.addr, .counter = hyundai_canfd_get_counter(&slot), .request = slot.data[16]};
     if (motion(slot.addr)) {
       memcpy(&s->host, &slot.data[stamp_at(slot.addr)], 4);
     }
@@ -142,6 +143,7 @@ static void drive(uint32_t start, uint32_t stall, uint32_t release, uint32_t pau
   }
   slot_full = false;
   wired = 0U;
+  uint32_t extra = reserve;
   for (uint32_t t = 0U; t < end; t += STEP) {
     set_time(t);
     bus((t >= stall) && (t < release));
@@ -161,6 +163,7 @@ static void drive(uint32_t start, uint32_t stall, uint32_t release, uint32_t pau
         send(&hide, 0U, false);
         if ((t % 20000U) == 3000U) {
           host(0x1A0U, 13U);
+          for (; (t > 100000U) && (extra > 0U); extra--) { host(0x1A0U, 13U); }
         }
       }
     }
@@ -182,66 +185,106 @@ static void drive(uint32_t start, uint32_t stall, uint32_t release, uint32_t pau
 
 static const uint32_t ORIGINS[] = {1000000U, 0U - (WARM + 60000U), 0U - WARM, 0U - (WARM + 1U)};  // the timer wraps in the stall
 
-static void test_stall(uint32_t length) {
+typedef struct { unsigned int old, burst, skipped[6]; uint32_t oldest, held, no_steer, no_speed, fresh; } Stall;
+
+// A command's age counts from the moment the Panda got it from the host to the moment the transmitter takes it.
+static Stall measure_stall(uint32_t start, uint32_t length) {
   static const uint32_t IDS[] = {0xCBU, 0x12AU, 0x1A0U, 0x160U, 0x16AU, 0x1CFU};
+  static const uint32_t PERIOD[] = {10000U, 10000U, 20000U};
   const uint32_t release = WARM + length;
-  for (unsigned int o = 0U; o < (sizeof(ORIGINS) / sizeof(ORIGINS[0])); o++) {
-    drive(ORIGINS[o], WARM, release, NEVER, NEVER, release + TAIL);
-    unsigned int old = 0U, burst = 0U;
-    uint32_t oldest = 0U, fresh = 0U, last = 0U;
-    bool in_mailbox = true;  // the frame the hardware already had is not ours to take back
+  Stall r = {0};
+  drive(start, WARM, release, NEVER, NEVER, release + TAIL);
+  uint32_t fresh = 0U, last = 0U, speed = 0U, last_speed = 0U;
+  bool in_mailbox = true;  // the frame the hardware already had is not ours to take back
+  for (unsigned int i = 0U; i < wired; i++) {
+    const Sent *s = &wire[i];
+    if (s->t < release) {
+      last = (s->addr == 0xCBU) ? s->t : last;
+      last_speed = (s->addr == 0x1A0U) ? s->t : last_speed;
+      continue;
+    }
+    speed = ((speed == 0U) && (s->addr == 0x1A0U)) ? s->t : speed;
+    const uint32_t age = motion(s->addr) ? (s->taken - (s->host - 1U)) : 0U;
+    if (in_mailbox) {
+      in_mailbox = false;
+      r.held = motion(s->addr) ? (s->t - (s->host - 1U)) : 0U;
+      if ((s->addr == 0xCBU) && (length < 10000U)) { fresh = s->t; }
+      continue;
+    }
+    if (!motion(s->addr)) { continue; }
+    if (age >= 100000U) {
+      r.old++;
+    } else if ((fresh == 0U) && (s->addr == 0xCBU)) {
+      fresh = s->t;
+    } else {
+    }
+    r.oldest = (age > r.oldest) ? age : r.oldest;
+    r.burst += (s->t < (release + 20000U)) ? 1U : 0U;
+  }
+  r.fresh = fresh - release;
+  r.no_steer = fresh - last;
+  r.no_speed = speed - last_speed;
+  for (unsigned int k = 0U; k < 6U; k++) {
+    const Sent *before = NULL;
     for (unsigned int i = 0U; i < wired; i++) {
       const Sent *s = &wire[i];
-      if (s->t < release) {
-        last = (s->addr == 0xCBU) ? s->t : last;
-        continue;
+      if ((s->addr != IDS[k]) || (s->t < (WARM / 2U))) { continue; }
+      if (k < 3U) { CHECK(s->host != 0U); }  // never the camera's own command
+      if (before != NULL) {
+        const uint8_t mask = (k == 5U) ? 0xFU : 0xFFU;
+        const uint8_t gap = (uint8_t)(s->counter - before->counter - 1U) & mask;
+        CHECK((k >= 3U) || (s->host >= before->host));  // never back to an earlier request
+        r.skipped[k] += gap;
+        // a stall too short to call the backlog off costs only commands that were too old themselves
+        if ((k < 3U) && (gap > 0U) && (length < 100000U)) { CHECK((s->taken - (s->host - 1U - PERIOD[k])) >= 100000U); }
+        if (s->addr == 0x16AU) { CHECK(s->request == (((s->counter & 1U) == 0U) ? 0x60U : 0U)); }
       }
-      if (in_mailbox || !motion(s->addr)) {
-        in_mailbox = false;
-        continue;
-      }
-      const uint32_t age = s->t - (s->host - 1U);
-      if (age >= 100000U) {
-        old++;
-        oldest = (age > oldest) ? age : oldest;
-      } else if ((fresh == 0U) && (s->addr == 0xCBU)) {
-        fresh = s->t;
-      } else {
-      }
-      burst += (s->t < (release + 20000U)) ? 1U : 0U;
+      before = s;
     }
-    unsigned int skipped[6] = {0U};
-    for (unsigned int k = 0U; k < 6U; k++) {
-      const Sent *before = NULL;
-      for (unsigned int i = 0U; i < wired; i++) {
-        const Sent *s = &wire[i];
-        if ((s->addr != IDS[k]) || (s->t < (WARM / 2U))) { continue; }
-        if (k < 3U) { CHECK(s->host != 0U); }  // never the camera's own command
-        if (before != NULL) {
-          const uint8_t mask = (k == 5U) ? 0xFU : 0xFFU;
-          CHECK((k >= 3U) || (s->host >= before->host));  // never back to an earlier request
-          skipped[k] += (uint8_t)(s->counter - before->counter - 1U) & mask;
-          if (s->addr == 0x16AU) { CHECK(s->request == (((s->counter & 1U) == 0U) ? 0x60U : 0U)); }
-        }
-        before = s;
-      }
-      CHECK((before != NULL) && (before->t > (release + TAIL - 41000U)));
-    }
-    printf("stall %u ms: old commands %u (oldest %u ms), commands in the first 20 ms %u, no 0xCB for %u ms, %u after the release, skipped",
-           length / 1000U, old, oldest / 1000U, burst, (fresh - last) / 1000U, (fresh - release) / 1000U);
-    for (unsigned int k = 0U; k < 6U; k++) { printf(" %x:%u", IDS[k], skipped[k]); }
-    printf("\n");
-    CHECK(old == 0U);
-    if (length < 100000U) {
-      for (unsigned int k = 0U; k < 6U; k++) { CHECK(skipped[k] == 0U); }  // late, but all of it
+    CHECK((before != NULL) && (before->t > (release + TAIL - 41000U)));
+  }
+  if (length <= 500000U) {  // later the ring is full and refuses what is new, as before
+    CHECK((r.skipped[3] == 0U) && (r.skipped[4] == 0U) && (r.skipped[5] == 0U));
+  }
+  return r;
+}
+
+static void print_stall(uint32_t length, const Stall *r) {
+  printf("stall %.2f ms: old commands %u (oldest %.2f ms, in the transmitter %.2f ms), commands in the first 20 ms %u, no 0xCB for %.2f ms, no 0x1A0 for %.2f ms, 0xCB %.2f ms after the release, skipped",
+         length / 1000.0, r->old, r->oldest / 1000.0, r->held / 1000.0, r->burst, r->no_steer / 1000.0, r->no_speed / 1000.0, r->fresh / 1000.0);
+  printf(" cb:%u 12a:%u 1a0:%u 160:%u 16a:%u 1cf:%u\n", r->skipped[0], r->skipped[1], r->skipped[2], r->skipped[3], r->skipped[4], r->skipped[5]);
+}
+
+static void test_stall(uint32_t length, bool print) {
+  for (unsigned int o = 0U; o < (sizeof(ORIGINS) / sizeof(ORIGINS[0])); o++) {
+    const Stall r = measure_stall(ORIGINS[o], length);
+    if (print || !strict) { print_stall(length, &r); }
+    CHECK(r.old == 0U);
+    if (length <= 80000U) {
+      CHECK((r.skipped[0] + r.skipped[1] + r.skipped[2]) == 0U);  // late, but all of it
+    } else if (length >= 100000U) {
+      CHECK(r.burst <= 6U);
+      CHECK(r.fresh < 60000U);
     } else {
-      CHECK(burst <= 6U);
-      CHECK((fresh - release) < 60000U);
-      if (length <= 500000U) {  // later the ring is full and refuses what is new, as before
-        CHECK((skipped[3] == 0U) && (skipped[4] == 0U) && (skipped[5] == 0U));
-      }
     }
   }
+}
+
+// The healthy 0x1A0 queue four deep, so that its commands are over 0.1 s old before they reach the ring.
+static void test_reserve(uint32_t length) {
+  reserve = 4U;
+  for (unsigned int o = 0U; o < (sizeof(ORIGINS) / sizeof(ORIGINS[0])); o++) {
+    const Stall r = measure_stall(ORIGINS[o], length);
+    if (!strict) { printf("reserve "); print_stall(length, &r); }
+    if (length < 20000U) {
+      CHECK((r.old > 0U) && (r.skipped[2] == 0U));  // old as they are, they are the newest there is
+    } else if (length < 100000U) {
+      CHECK(r.oldest < 125000U);                 // the queue's own 102 ms and less than one period here
+      CHECK(r.no_speed < (length + 30000U));     // the newest always goes
+    } else {
+    }
+  }
+  reserve = 0U;
 }
 
 // Camera and host both silent: a command left in the camera-paced queue must not greet the camera's return.
@@ -287,11 +330,14 @@ static void test_slot(void) {
 int main(int argc, char **argv) {
   (void)argv;
   strict = argc == 1;
-  test_stall(0U);
-  test_stall(50000U);
-  test_stall(110000U);
-  test_stall(500000U);
-  test_stall(2000000U);
+  test_stall(0U, true);
+  test_stall(50000U, true);
+  test_stall(99750U, true);
+  test_stall(110000U, true);
+  test_stall(500000U, true);
+  test_stall(2000000U, true);
+  for (uint32_t length = 0U; length <= 110000U; length += STEP) { test_stall(length, false); }
+  for (uint32_t length = 0U; length <= 110000U; length += STEP) { test_reserve(length); }
   test_pause(50000U);
   test_pause(110000U);
   test_pause(500000U);

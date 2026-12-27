@@ -16,6 +16,7 @@ typedef struct {
 
 typedef struct {
   uint32_t queued_us[CAN_TX_BUFFER_SIZE];
+  uint32_t made_us[CAN_TX_BUFFER_SIZE];  // when the host's command reached the Panda
   bool motion[CAN_TX_BUFFER_SIZE];
   uint32_t discard_left;
   bool stalled;
@@ -61,6 +62,14 @@ static bool can_tx_push(uint8_t bus, const CANPacket_t *pkt, bool forwarded) {
   if (pushed) {
     m->queued_us[slot] = microsecond_timer_get();
     m->motion[slot] = can_tx_motion(bus, pkt, forwarded);
+    m->made_us[slot] = m->queued_us[slot];
+    #ifdef CANFD
+    // A forwarded motion frame has just come out of the camera-paced FIFO, where it already waited.
+    const CanfdBufferedFwd *st = (forwarded && m->motion[slot]) ? canfd_bfwd_find((int)pkt->addr, bus) : NULL;
+    if (st != NULL) {
+      m->made_us[slot] = st->last_pkt_us;
+    }
+    #endif
     const uint32_t depth = CAN_TX_BUFFER_SIZE - 1U - can_slots_empty(q);
     if (depth > m->stats.peak) {
       m->stats.peak = depth;
@@ -96,7 +105,11 @@ static bool can_tx_pop(uint8_t bus, CANPacket_t *pkt) {
     if ((m->discard_left == 0U) && (age >= CAN_TX_STALL_US)) {
       m->discard_left = CAN_TX_BUFFER_SIZE - 1U - can_slots_empty(q);
     }
-    const bool discard = (m->discard_left > 0U) && m->motion[slot];
+    // A shorter stall costs only the commands that are too old themselves. Age alone must not decide: in normal
+    // driving one 0x1A0 in eleven is over 0.1 s old before it gets here. 20 ms in this ring is the slowest
+    // command's period, so a newer one is already waiting behind it.
+    const bool late = (age >= CAN_TX_REPORT_US) && ((now - m->made_us[slot]) >= CAN_TX_STALL_US);
+    const bool discard = ((m->discard_left > 0U) || late) && m->motion[slot];
     if (m->discard_left > 0U) {
       m->discard_left--;
     }
