@@ -319,10 +319,19 @@ export async function checkDashcam(page, base) {
 
     await checkLinks();
     await page.evaluate(() => localStorage.removeItem('cw-logs-segment-sort-v1'));
-    await page.goto(base + '/logs');
-    await open();
-    await tile(42).waitFor();
-    assert.equal(await list.locator('[data-segment]').first().getAttribute('data-segment'), id(42));
+    const viewport = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 575, height: 1000 });
+      await page.goto(base + '/logs');
+      await open();
+      await tile(42).waitFor();
+      assert.equal(await list.locator('[data-segment]').first().getAttribute('data-segment'), id(42));
+      const visible = await list.evaluate(el => Array.from(el.querySelectorAll('[data-segment]'))
+        .filter(row => row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1).length);
+      assert.equal(visible, 10, 'a tall phone should show ten full segments');
+    } finally {
+      await page.setViewportSize(viewport);
+    }
     mode = 'error';
     await page.reload();
     const retry = logs.locator('[data-error=routes] button');

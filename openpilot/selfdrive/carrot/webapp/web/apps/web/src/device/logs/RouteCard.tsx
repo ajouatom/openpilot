@@ -183,7 +183,8 @@ function SegmentList(props: List & { scroll: { top: number } }) {
         onScroll={event => { scroll.top = event.currentTarget.scrollTop; }}>
         <For each={segments.items()}>{item => <SegmentRow {...props} item={item} />}</For>
         <Show when={!segments.page() && !segments.failed()}>
-          <For each={Array.from({ length: Math.min(3, props.route.count) })}>{() =>
+          {/* Reserve the expanded height before scrollIntoView, even on a slow connection. */}
+          <For each={Array.from({ length: Math.min(catalog.wide() ? 3 : 10, props.route.count) })}>{() =>
             <li class="logs-segment-tile device-logs__row-loading"><Skeleton shape="text" /></li>
           }</For>
         </Show>
