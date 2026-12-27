@@ -92,7 +92,7 @@ impl CruiseCarrot {
             self.control(
                 1,
                 CancelTimer::Bypass,
-                "Cruise on (virtual gears)",
+                openpilot_control_policy::ENGINE_CRUISE_RETURNS,
                 false,
                 true,
             );
@@ -707,6 +707,50 @@ pub(super) mod tests {
             // A request a cycle, twice a second, until the cruise is on.
             assert!(!expected || asked == 4, "{asked}");
         }
+    }
+
+    /// The planner looks at the log up to 0.1 s after the request. A brake replaces it,
+    /// so the driver's own button after that is not taken for the engine mode.
+    #[test]
+    fn the_log_tells_of_the_engine_modes_cruise_until_a_brake() {
+        use openpilot_cereal::{car_capnp::car_state, log_capnp::event};
+        use openpilot_messaging::state::State;
+
+        let mut c = cruise();
+        c.s._cruise_available = true;
+        c.s.cruise_state_available_last = true;
+        let mut sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+        let mut message = capnp::message::Builder::new_default();
+        let mut cs = message.init_root::<car_state::Builder<'_>>();
+        cs.set_can_valid(true);
+        cs.reborrow().init_cruise_state().set_available(true);
+        cs.set_v_ego(50. / 3.6);
+        cs.set_v_ego_cluster(50. / 3.6);
+        cs.set_virtual_gear(3);
+        cs.set_gear_shifter(car_state::GearShifter::Drive);
+        let (mut on, mut told) = (true, Vec::new());
+        for index in 0..300 {
+            // The brake ends the cruise at 1 s and again at 2.6 s; the pedal from 1.3 s.
+            let braking = (100..120).contains(&index) || index >= 260;
+            cs.set_brake_pressed(braking);
+            cs.set_gas_pressed((130..260).contains(&index));
+            let now = 10. + f64::from(index) * 0.01;
+            let mut control = capnp::message::Builder::new_default();
+            let mut event = control.init_root::<event::Builder<'_>>();
+            event.set_valid(true);
+            let mut cc = event.init_car_control();
+            cc.set_enabled(on);
+            cc.set_long_active(on);
+            sm.update(now, &[capnp::serialize::write_message_to_words(&control)])
+                .unwrap();
+            c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                .unwrap();
+            on = !braking && (on || c.s._activate_cruise > 0);
+            if c.s.log == openpilot_control_policy::ENGINE_CRUISE_RETURNS {
+                told.push(index);
+            }
+        }
+        assert_eq!(told, (149..260).collect::<Vec<_>>());
     }
 
     #[test]

@@ -34,6 +34,24 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
             && value.get_vehicle_navi_speed() == 0.,
         speed_limit: f64::from(value.get_speed_limit()),
         paddle_stop_active: value.get_paddle_stop_active(),
+        engine_cruise_returns: value
+            .get_log_carrot()
+            .is_ok_and(|log| log == openpilot_control_policy::ENGINE_CRUISE_RETURNS),
+    }
+}
+
+#[test]
+fn the_cruise_that_the_engine_mode_asks_for_is_told_by_its_log() {
+    let mut message = capnp::message::Builder::new_default();
+    let mut cs = message.init_root::<car_state::Builder<'_>>();
+    for (log, expected) in [
+        ("", false),
+        ("Cruise on (gas pressed)", false),
+        (openpilot_control_policy::ENGINE_CRUISE_RETURNS, true),
+    ] {
+        cs.set_log_carrot(log);
+        let car = state(cs.reborrow_as_reader());
+        assert_eq!(car.engine_cruise_returns, expected, "{log}");
     }
 }
 

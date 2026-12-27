@@ -219,10 +219,24 @@ impl CarrotPlanner {
                 clock,
             )?;
         }
-        if !self.engaged {
+        if self.engaged {
+            // Under this pedal the engine mode, not the driver, switched the cruise on:
+            // the driver still goes on past the red, as with a second press.
+            if self.gas_by_hand > 0 && input.car.gas_pressed && input.car.engine_cruise_returns {
+                self.traffic_starting_count = self.gas_by_hand;
+                self.red_after_gas = None;
+            }
+            self.gas_by_hand = 0;
+        } else {
             // By hand the pedal only drives the car: it says nothing about the light.
             // After `transition`, which starts the count on this same frame.
-            self.traffic_starting_count = 0;
+            let count = std::mem::take(&mut self.traffic_starting_count);
+            self.gas_by_hand = if count > 0 && input.car.gas_pressed {
+                count
+            } else {
+                self.gas_by_hand
+                    .saturating_sub(u32::from(self.model_updated))
+            };
         }
         // A lead handover or a driver override still ends the stop immediately.
         if (matches!(self.traffic_state, TrafficState::Off | TrafficState::Green) && !stop_hold)

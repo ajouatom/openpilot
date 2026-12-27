@@ -35,4 +35,6 @@ pub struct CarState {
     pub speed_limit: f64,
     /// card still owns a paddle stop (slowing, or handed to a light).
     pub paddle_stop_active: bool,
+    /// The engine mode has just asked for the cruise by itself.
+    pub engine_cruise_returns: bool,
 }

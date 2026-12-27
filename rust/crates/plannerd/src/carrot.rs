@@ -109,6 +109,8 @@ pub struct CarrotPlanner {
     red_after_gas: Option<u32>,
     /// The pedal in the last cycle.
     gas_pressed: bool,
+    /// The rest of the 10 s of a pedal that ended a stop with the cruise off.
+    gas_by_hand: u32,
     start_sign_count: u64,
     stop_sign_count: u64,
     /// Camera frames since the model last read a red stop (u64::MAX: none yet).
@@ -195,6 +197,7 @@ impl CarrotPlanner {
             engaged: false,
             red_after_gas: None,
             gas_pressed: false,
+            gas_by_hand: 0,
             start_sign_count: 0,
             stop_sign_count: 0,
             frames_since_red: u64::MAX,
@@ -1035,6 +1038,70 @@ mod stop_release_tests {
                 }
             }
         }
+    }
+
+    /// A brake ends the cruise and the driver accelerates to pass the red; the engine
+    /// mode switches the cruise on under the pedal.
+    #[test]
+    fn a_pedal_under_which_the_car_switches_the_cruise_on_passes_the_red() {
+        const NO: [usize; 2] = [0, 0];
+        let run = |a: &mut Approach, frames: usize, engaged: bool, gas: bool| {
+            for _ in 0..frames {
+                a.frame(engaged, gas);
+            }
+        };
+        // Frames of (foot off, pedal) with the cruise off, then with it on; does the
+        // car switch it on; frames until the stop is back.
+        let cases = [
+            (NO, [0, 0], true, 1),
+            // Down before it: the rest of the 10 s from the press, however long it is held.
+            ([4, 1], [0, 1], true, 200),
+            ([4, 6], [0, 12], true, 184),
+            ([4, 150], [0, 40], true, 12),
+            ([4, 150], [0, 60], true, 1),
+            // Let go before it, or down with it or after it: as with the cruise on.
+            ([4, 6], NO, true, 1),
+            ([4, 0], [0, 6], true, 10),
+            ([4, 0], [1, 6], true, 10),
+            ([4, 0], [9, 6], true, 10),
+            // The driver switches it on.
+            ([4, 6], [0, 12], false, 1),
+        ];
+        for steps in [1, 2] {
+            for ([wait, by_hand], [pause, held], by_itself, back) in cases {
+                let mut a = Approach::at(steps, 12., [90., 7.], true);
+                a.car.brake_pressed = true;
+                run(&mut a, 8, false, false);
+                a.car.brake_pressed = false;
+                run(&mut a, wait, false, false);
+                run(&mut a, by_hand, false, true);
+                a.car.engine_cruise_returns = by_itself;
+                run(&mut a, pause, true, false);
+                run(&mut a, held, true, true);
+                let name = format!("{steps} {wait} {by_hand} {pause} {held} {by_itself}");
+                assert_eq!(a.stop_begins(300), Some(back), "{name}");
+                // The next pedal is a first one, unless one came with the cruise on.
+                a.pedal(7);
+                let next = if back == 10 { 194 } else { 10 };
+                assert_eq!(a.stop_begins(300), Some(next), "{name}");
+            }
+        }
+        // Only a pedal that ended a stop by hand: not one for a light that turns red under
+        // it, however lately the driver passed another one with the cruise on.
+        let mut a = Approach::fast();
+        a.pedal(7);
+        a.stop_begins(5);
+        a.pedal(7);
+        a.plan([140., 12.]);
+        a.red = false;
+        run(&mut a, 20, false, false);
+        a.frame(false, true);
+        a.plan([90., 7.]);
+        a.red = true;
+        run(&mut a, 20, false, true);
+        a.car.engine_cruise_returns = true;
+        a.frame(true, true);
+        assert!(a.stop_begins(20).is_some());
     }
 
     #[test]
