@@ -1,6 +1,7 @@
 import os
 import platform
 import importlib.util
+from functools import cache
 
 from openpilot.cereal import car
 from openpilot.common.params import Params
@@ -58,6 +59,13 @@ def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
+
+@cache
+def jetlink_at_startup() -> bool:
+  return "JETLINK_TRANSPORT" in os.environ or os.path.lexists("/data/jetlink-transport") or Params().get_int("JetlinkTransport") != 3
+
+def jetlink_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return jetlink_at_startup()
 
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
@@ -143,7 +151,7 @@ procs = [
 
   PythonProcess("modeld", "openpilot.carrot.model_selector.modeld_runner", only_onroad),
   PythonProcess("signalcolord", "openpilot.selfdrive.modeld.signal_color_shadow", signal_color_observer, spawn=True),
-  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
+  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", jetlink_enabled, enabled=TICI, restart_if_crash=True),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", enable_dm_model, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),
