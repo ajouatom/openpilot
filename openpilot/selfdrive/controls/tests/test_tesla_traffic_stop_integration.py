@@ -117,7 +117,8 @@ def planner_factory(native, monkeypatch):
 
     def update(t, *, light="red", distance=30.):
       clock[0] = N + round(t * 1e9)
-      sm.logMonoTime = {"carState": clock[0], "radarState": clock[0]}
+      sm.valid = dict.fromkeys(sm, sm.healthy)
+      sm.logMonoTime = dict.fromkeys(sm, clock[0])
       sm['carState'].teslaTrafficControl.sampleMonoTime = clock[0]
       sm['carState'].teslaTrafficControl.light = light
       sm['carState'].teslaTrafficControl.stopLineDistance = distance
@@ -126,6 +127,31 @@ def planner_factory(native, monkeypatch):
       return planner
     return planner, sm, carrot, update
   return create
+
+
+@pytest.mark.parametrize("limit,ratio,expected", [(72., 1., 19.7), (54., 1., 15.), (72., .98, 19.6)])
+def test_dash_compensates_only_unadjusted_cruise(planner_factory, tmp_path, monkeypatch, limit, ratio, expected):
+  from opendbc.car.tesla.dash_speed import DashSpeed
+
+  planner, sm, carrot, update = planner_factory(enabled=False, speed=20.)
+  planner.tesla_dash = DashSpeed("TESLA_MODEL_Y", tmp_path / "dash.json")
+  for speed in (18., 22.):
+    for _ in range(600):
+      planner.tesla_dash.observe(speed, speed + .3, 0.)
+  sm.updated = dict.fromkeys(sm, True)
+  sm["carState"].vCluRatio = ratio
+  carrot.update = lambda *args: limit
+  solve = planner.mpc.update
+  targets = []
+
+  def capture(*args, **kwargs):
+    targets.append(args[3])
+    return solve(*args, **kwargs)
+
+  monkeypatch.setattr(planner.mpc, "update", capture)
+  update(0.)
+  assert targets == pytest.approx([expected], abs=.01)
+  assert planner.mpc.solution_status == 0
 
 
 @pytest.mark.parametrize('retired_level', [1, 2, 3])
