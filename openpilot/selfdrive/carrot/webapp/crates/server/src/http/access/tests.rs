@@ -76,7 +76,7 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
     assert_eq!(
         data["values"],
         serde_json::json!({
-            "AutoTurnControlSpeedTurn":80,"CruiseGapLevels":3,"SoundLanguageSetting":"auto","SoundVolumeAdjust":0
+            "AutoTurnControlSpeedTurn":80,"CenterToFrontRatio":31,"CruiseGapLevels":3,"SoundLanguageSetting":"auto","SoundVolumeAdjust":0
         })
     );
     let gaps = &data["items"]["CruiseGapLevels"];
@@ -88,7 +88,10 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
     fs::write(dir.join("AutoTurnControlSpeedTurn"), "999").unwrap();
     let next = send(&app, read(), StatusCode::OK).await;
     assert!(next["is_metric"].is_null());
-    assert!(next["values"].get("AutoTurnControlSpeedTurn").is_none());
+    // Saved before the range became narrower.
+    let speed = &next["items"]["AutoTurnControlSpeedTurn"];
+    assert!(speed["max"].as_i64().unwrap() < 999);
+    assert_eq!(next["values"]["AutoTurnControlSpeedTurn"], speed["max"]);
     assert_eq!(next["values"]["CruiseGapLevels"], 4);
     assert_eq!(fs::read(dir.join("CruiseGapLevels")).unwrap(), b"0");
     fs::remove_dir_all(&root).unwrap();
@@ -157,7 +160,7 @@ async fn local_preferences_read_and_patch_without_login() {
     )
     .unwrap();
     let saved = send(&app, patch(valid), StatusCode::OK).await;
-    assert_eq!(saved.as_object().unwrap().len(), 15);
+    assert_eq!(saved.as_object().unwrap().len(), 18);
     assert_eq!(saved["web_language"], "ko");
     assert_eq!(saved["web_sound_volume"], "0.35");
     assert_eq!(saved["replay_hud_visible"], true);
@@ -532,4 +535,46 @@ async fn only_the_cavdy_socket_client_may_omit_origin_on_the_legacy_navigation_p
     same.headers_mut()
         .insert("origin", HeaderValue::from_static(ORIGIN));
     send(&app, same, StatusCode::SERVICE_UNAVAILABLE).await;
+}
+
+#[tokio::test]
+async fn car_data_opens_to_programs_and_to_this_page_but_not_to_other_pages() {
+    let ask = |path: &str, headers: &[(&'static str, &'static str)]| {
+        let mut request = Request::builder().uri(path).header("Host", HOST);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    // No car data is attached, so a request that passes the guard answers 503.
+    let app = router(access());
+    let upgrade = ("Upgrade", "websocket");
+    for path in [
+        "/ws/compact_state?services=carState",
+        "/ws/raw/carState",
+        "/ws/raw_multiplex?services=carState",
+        "/ws/camera/road",
+        "/api/v1/data?services=carState",
+    ] {
+        for (status, headers) in [
+            (StatusCode::SERVICE_UNAVAILABLE, vec![upgrade]),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                vec![upgrade, ("Origin", ORIGIN)],
+            ),
+            (StatusCode::FORBIDDEN, vec![]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Origin", OTHER)]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Origin", "null")]),
+            (StatusCode::FORBIDDEN, vec![upgrade, ("Cookie", "a=b")]),
+            (
+                StatusCode::FORBIDDEN,
+                vec![upgrade, ("Sec-Fetch-Mode", "websocket")],
+            ),
+        ] {
+            send(&app, ask(path, &headers), status).await;
+        }
+    }
+    let list = "/api/v1/data/services";
+    send(&app, ask(list, &[]), StatusCode::SERVICE_UNAVAILABLE).await;
+    send(&app, ask(list, &[("Origin", OTHER)]), StatusCode::FORBIDDEN).await;
 }

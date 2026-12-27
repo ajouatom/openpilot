@@ -22,15 +22,15 @@ Select the white carrot icon on the device to show a large QR code for its curre
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
 <a id="web-version"></a>
-## Selecting Modern Carrot Web
+## Choosing and recovering Carrot Web
 
-In the existing interface, open Settings → Display → Brightness & View → Carrot Web Version. Select `1` and reboot while parked. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
+Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches both Carrot Web and Onroad Graphics to Modern (`1`) once. Later updates preserve each selection. Reboot while parked after changing either setting. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
 
 Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
 
 For AR overlays or external remote terminal support, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
 
-The following sections describe the default Legacy interface.
+The following sections describe the Legacy interface available for recovery.
 
 ## Pages at a glance
 
@@ -289,7 +289,7 @@ The optional CD210 signal observer is unavailable on Scarab and K-model Nav.
 
 The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbock and Springbock NOO v8.
 
-When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.14 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.25 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
 
 A USB connection alone does not guarantee a compatible Jetson runtime. The internal model stays in use if the profiles do not match. The new v8 runtime can serve standard Springbock + Parallax at the same version without running v8 route corrections. Switching from the standard runtime to v8 requires its dedicated files. Park, switch off the ignition, connect to the internet and update and restart both devices.
 

@@ -167,7 +167,7 @@ These 133 top-level settings (145 including detail and search-only entries) can 
 | Auto cruise | `AutoCruiseControl`, `AutoGasTokSpeed`, `AutoGasCancelSpeed`, `AutoGasSyncSpeed`, `CruiseOnDist` | Automatic cruise activation and accelerator-pedal behavior |
 
 - `AlwaysLateral` permits lateral control even when cruise is not engaged. Tesla's three-finger screen contact toggles it live instead of Experimental Mode; OFF does not disengage steering under active driving control. On supported Tesla vehicles it can also steer at true standstill in a forward-driving gear; moving below the minimum steering speed remains restricted. See [Tesla engagement](tesla.md#engagement-and-standstill).
-- Confirmed persistent CAN-controller errors or recurring Casper front-safety-system faults trigger an alert and disable always-on steering too; re-engagement is blocked until the fault clears.
+- A confirmed persistent CAN controller fault triggers an alert and disables Always Lateral. Steering cannot re-engage until the fault clears.
 - Always Lateral waits for the first confirmation of valid model, vehicle-parameter, pose, and other required inputs after system startup. Once confirmed, this startup check ends; later input interruptions or disengagement/reengagement do not rearm it. Existing runtime safety handling remains unchanged. Expiry of the startup waiting period alone does not pass this check.
 - `AutoEngage`: `0` off, `1` lateral on, `2` lateral on with cruise ready.
 - `TeslaAutoTurnSignals`: default OFF, reboot required. On supported Model 3/Y with vehicle CAN and valid physical stalk input, turn lamps start with turn desire, not navigation preparation or distance alone. Measured heading and wheel return govern completion; only confirmed turns can wait at standstill under fresh lateral permission. Automatic lane changes retain preparation-stage lamp confirmation. It does not authorize steering or departure. See [Tesla automatic turn signals](tesla.md#automatic-turn-signals) for prerequisites and closed-course validation.
@@ -300,7 +300,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 
 [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) 0 keeps standard control. In mode 3, set [LFA Button Mode](buttons-presets.md#button-modes) to 2, then tap and release LFA. Gray **Carrot** on comma four means standby. Engage regular cruise separately. With CarrotPilot controlling speed, the label turns green when Parallax assists, for example on approach to a signal stop or a guided turn.
 
-V4.2.14 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
+V4.2.25 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
 
 **Steering research (Jetson)** is off by default. It supports left-hand-drive vehicles with comma four, a USB-connected Jetson running Springbock NOO v8, Carrot Cruise Mode 1–3 and logging enabled. While parked, open Carrot Web on the same trusted network, go to **Driving → Cruise & Gap → Carrot Cruise**, enable the option and restart both devices with internet access.
 
@@ -480,10 +480,11 @@ The Replay event timeline also identifies Carrot Navi connection and route-sessi
 <a id="system"></a>
 ### Choosing the on-road display and Carrot Web
 
-Open Settings → Display → Brightness & View. Both choices default to `0` and work independently. Change them while parked and reboot the device.
+Open Settings → Display → Brightness & View. The two choices work independently. Change them while parked and reboot the device.
 
-- **Onroad Graphics** (`CarrotUiRenderer`) selects the existing view at `0` or the experimental Modern driving view at `1`. Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same. The UI falls back to Legacy if Modern cannot start.
-- **Carrot Web Version** (`CarrotWebMode`) selects the existing interface at `0` or the experimental Modern web interface at `1`. Modern supports the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
+- The first boot with this update switches both **Onroad Graphics** and **Carrot Web Version** to Modern (`1`), even if you previously selected Legacy (`0`). This happens once. Subsequent reboots and updates preserve each setting independently.
+- **Onroad Graphics** (`CarrotUiRenderer`) defaults to Modern (`1`). Modern changes the layout of speed, lead distance, lanes, turn guidance and alerts. Home and Settings stay the same. The UI falls back to Legacy if Modern cannot start.
+- **Carrot Web Version** (`CarrotWebMode`) defaults to Modern (`1`) on the standard external web service on comma 3, 3X and 4. See [connection and recovery](carrot-web.md#web-version).
 
 Check the display, alerts and touch response while parked. To switch back, select `0` for the affected option and reboot.
 

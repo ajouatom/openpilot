@@ -2,7 +2,7 @@ use super::{contract, retained, run, verify::tests as fixture};
 use crate::trial::{
     Entry,
     state::{NEXT, Slot, Store},
-    verify::digest,
+    verify::{self, digest},
 };
 use std::{
     env::consts::ARCH,
@@ -35,7 +35,12 @@ impl Host {
         let (repo, root) = (data.join("openpilot"), data.join("carrot"));
         fixture::put(&repo.join(CATALOG), fixture::CATALOG, 0o600);
         fs::create_dir(&root).unwrap();
-        let store = Store::open(Entry::Rehearsal(None), root.clone(), data.join("watch")).unwrap();
+        let store = Store::open(
+            Entry::Rehearsal(Some([192, 0, 2, 10].into())),
+            root.clone(),
+            data.join("watch"),
+        )
+        .unwrap();
         Self {
             data,
             repo,
@@ -105,10 +110,70 @@ fn a_changed_package_is_refused_before_it_is_queued() {
     ];
     for (name, change) in changes {
         host.deliver('a');
+        // The recovery page looks at the same files where they were delivered.
+        let package = host.delivery().join("package");
+        verify::complete(&package).unwrap();
         change(&host.delivery().join(name));
+        let intact = verify::complete(&package).is_ok();
+        assert_eq!(intact, name == "release.json", "{name}");
         assert!(run(&host.store, None).is_err(), "{name}");
         assert_eq!(host.queued(), "", "{name}");
     }
+}
+
+#[test]
+fn an_interrupted_first_start_is_tried_again_but_not_forever() {
+    let host = Host::new();
+    let build = host.deliver('a');
+    run(&host.store, None).unwrap();
+    for _ in 0..3 {
+        assert_eq!(host.store.begin().unwrap(), Slot::Proposed);
+        // The same delivery is still in progress, whoever asks.
+        run(&host.store, None).unwrap();
+        assert_eq!(host.queued(), "");
+    }
+    assert_eq!(host.store.begin().unwrap(), Slot::Good);
+    // A new delivery starts with a clean record.
+    let second = host.deliver('b');
+    run(&host.store, None).unwrap();
+    assert_ne!(second, build);
+    for _ in 0..3 {
+        assert_eq!(host.store.begin().unwrap(), Slot::Proposed);
+    }
+}
+
+#[test]
+fn a_rejected_release_is_only_given_up_when_another_one_works() {
+    let host = Host::new();
+    let first = host.deliver('a');
+    let start = |build: &str, accepted| {
+        run(&host.store, None).unwrap();
+        assert!(host.queued().contains(build));
+        assert_eq!(host.store.begin().unwrap(), Slot::Proposed);
+        let selected = host.store.target(Slot::Proposed).unwrap().unwrap();
+        let dir = host.store.check(&selected, Slot::Proposed).unwrap().dir;
+        host.store.point(Slot::Proposed, &dir).unwrap();
+        let slot = if accepted {
+            Slot::Proposed
+        } else {
+            Slot::Bootstrap
+        };
+        host.store.accept(&selected, slot).unwrap();
+    };
+    // Only the recovery web answered: every launch may try the release again.
+    start(&first, false);
+    start(&first, true);
+    let second = host.deliver('b');
+    run(&host.store, None).unwrap();
+    host.store.begin().unwrap();
+    let selected = host.store.target(Slot::Proposed).unwrap().unwrap();
+    let dir = host.store.check(&selected, Slot::Proposed).unwrap().dir;
+    host.store.point(Slot::Proposed, &dir).unwrap();
+    let good = host.store.target(Slot::Good).unwrap().unwrap();
+    host.store.accept(&good, Slot::Good).unwrap();
+    assert!(good.build == first && selected.build == second);
+    run(&host.store, None).unwrap();
+    assert_eq!(host.queued(), "");
 }
 
 #[test]

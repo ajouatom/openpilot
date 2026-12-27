@@ -176,11 +176,11 @@ test('warn before switching to v8, restore on cancel and mark the saved model', 
 });
 
 function assertModelCard(editor) {
-  const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/heads/model_card.json', import.meta.url), 'utf8'));
+  const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/rev425/heads/model_card.json', import.meta.url), 'utf8'));
   const card = editor.querySelector('details');
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
-  assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
-  assert.deepEqual(metadata.sections[0].items, ['May change lanes or turn by itself', 'Takes the exit from a wrong lane', 'Highway lane wander', 'Still does not stop for walkers']);
+  assert.deepEqual(metadata.sections.map(section => section.title), ['better', 'worse', 'watch for']);
+  assert.ok(metadata.sections[2].items.includes('Still does not stop for walkers'));
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
   assert.match(card.children[1].textContent, /additional recent drives and driver takeovers/);

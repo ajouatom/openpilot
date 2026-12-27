@@ -2,7 +2,7 @@
 import math
 import time
 
-from openpilot.selfdrive.car.parallax_auto import DECEL_ONLY, REQUESTS
+from openpilot.selfdrive.car.parallax_auto import DECEL_ONLY, LONG_ONLY, REQUESTS
 from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
 
 FRAME_BUDGET = .050
@@ -38,7 +38,7 @@ def valid_input(mode, sm, main, extra, calibrated, now):
 
 def wire_mode(cs, mode):
   if mode == 3:
-    return 1 if cs.parallaxAutoState in DECEL_ONLY else 2
+    return 1 if cs.parallaxAutoState in LONG_ONLY else 2
   return mode
 
 
@@ -79,7 +79,7 @@ def publish(outputs, action, mode, sm, main, extra, calibrated, started):
   action.parallaxAcceleration = float(accel)
   if mode == 3:
     action.parallaxSection = cs.parallaxAutoState
-  action.parallaxShouldStop = bool(stop) and not (mode == 3 and actual == 1)
+  action.parallaxShouldStop = bool(stop) and not (mode == 3 and cs.parallaxAutoState in DECEL_ONLY)
   if actual == 2:
     action.parallaxCurvature = float(curvature)
   action.parallaxMode = mode

@@ -202,6 +202,8 @@ export async function checkDashcam(page, base) {
 
     await checkRecordings(page, base);
     if (width === 1280) await checkRecordingLink(page, base);
+    // The chronological playback fixtures exercise an explicitly saved oldest-first preference.
+    await page.evaluate(() => localStorage.setItem('cw-logs-segment-sort-v1', 'asc'));
     await page.goto(base + '/logs');
     const heading = logs.locator('h1');
     await heading.waitFor();
@@ -223,6 +225,8 @@ export async function checkDashcam(page, base) {
     });
     await check(0).press('Space');
     assert.ok(await check(0).isChecked());
+    const thumb = await tile(0).locator('.logs-segment-tile__thumb').boundingBox();
+    assert.ok(thumb.width >= 96 && thumb.height >= 56, 'segment thumbnails must stay legible');
     await tile(0).locator('img[data-thumb]').evaluate(img => img.decode());
     await tile(1).scrollIntoViewIfNeeded();
     await tile(1).locator('[data-no-thumb]').waitFor();
@@ -314,7 +318,20 @@ export async function checkDashcam(page, base) {
     await card.waitFor();
 
     await checkLinks();
-    await page.goto(base + '/logs');
+    await page.evaluate(() => localStorage.removeItem('cw-logs-segment-sort-v1'));
+    const viewport = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 575, height: 1000 });
+      await page.goto(base + '/logs');
+      await open();
+      await tile(42).waitFor();
+      assert.equal(await list.locator('[data-segment]').first().getAttribute('data-segment'), id(42));
+      const visible = await list.evaluate(el => Array.from(el.querySelectorAll('[data-segment]'))
+        .filter(row => row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1).length);
+      assert.equal(visible, 10, 'a tall phone should show ten full segments');
+    } finally {
+      await page.setViewportSize(viewport);
+    }
     mode = 'error';
     await page.reload();
     const retry = logs.locator('[data-error=routes] button');

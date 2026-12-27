@@ -9,7 +9,7 @@
 async fn main() -> std::io::Result<()> {
     use carrot_web::{
         RoadHub, Source,
-        http::{Access, HostSources, NaviHub, SettingsRoot, router_with_sources},
+        http::{Access, FeedHub, HostSources, NaviHub, SettingsRoot, router_with_sources},
         jobs::JobStore,
         telemetry::Telemetry,
     };
@@ -34,6 +34,8 @@ async fn main() -> std::io::Result<()> {
         program: program.clone(),
     };
     let mut cameras = tokio::task::JoinSet::new();
+    let (feeds, run) = FeedHub::supervised(UnixListener::bind("feeds.sock")?, signal.clone());
+    cameras.spawn(run);
     let (road, run) = RoadHub::road(vision("road.sock"), params(), signal.clone())?;
     cameras.spawn(run);
     let (cabin, run) = RoadHub::cabin(vision("cabin.sock"), params(), signal)?;
@@ -47,6 +49,7 @@ async fn main() -> std::io::Result<()> {
         readings,
         HostSources {
             navi: Some(navi),
+            feeds: Some(feeds),
             road: Some(road),
             cabin: Some(cabin),
             ..HostSources::default()

@@ -18,6 +18,7 @@ use crate::{Layer, Linger, Phase, Taken, Ui};
 #[derive(Default)]
 pub(super) struct Parts {
     driving: Phase,
+    tint: road::TintMemory,
     leaving: Linger,
     reach: road::Reach,
     edge: road::road_edge::RoadEdge,
@@ -147,6 +148,7 @@ impl Parts {
             view: road::view(ui),
             lane_mode: driving && now.road.lane_mode,
             driving: self.driving.follow(ui, driving),
+            tint: self.tint.follow(ui),
             leaving: self.leaving.follow(ui, state::is_leaving_lane(now), LEAVE_HOLD, LEAVE_FADE),
             // C4 는 좁아서 큰 카드가 뜨면 도로 위 글자가 물러난다. 경로·차선·BSD·앞차는 남는다.
             yielding: !ui.is_c3() && layout.cards.is_above,

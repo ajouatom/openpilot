@@ -1,7 +1,8 @@
 //! One live session. The listener owns socket lifetimes and drops this state on stop.
 use carrot_protocol::support::{
-    SupportAction, SupportClose, SupportError, SupportGuestCommand, SupportGuestEvent, SupportMode,
-    SupportOutcome, SupportOwnerCommand, SupportOwnerEvent, SupportPending, SupportReading,
+    SupportClose, SupportError, SupportGuestCommand, SupportGuestEvent, SupportKey, SupportMode,
+    SupportNotice, SupportOutcome, SupportOwnerCommand, SupportOwnerEvent, SupportPending,
+    SupportRequest,
 };
 use std::time::Duration;
 use tokio::time::Instant;
@@ -11,48 +12,164 @@ mod tests;
 
 pub(super) type Peer = u64;
 const PIN_FAILURE_LIMIT: u8 = 5;
+/// As in the previous web. A longer line does not fit a terminal's own line buffer.
+const COMMAND_LIMIT: usize = 4000;
+const NOTE_LIMIT: usize = 500;
+/// Lines pasted together wait side by side.
+const WAITING_LIMIT: usize = 16;
+/// As in the previous web. The shell has the same commands under this name.
+const SHORTCUT: &str = "::";
 
 #[derive(Default)]
 pub(super) struct Update {
     pub guests: Vec<(Peer, SupportGuestEvent)>,
     /// The owner snapshot changed.
     pub changed: bool,
+    /// Type this into the terminal, then report the outcome with `finish`.
+    pub run: Option<Run>,
+}
+
+pub(super) struct Run {
+    peer: Peer,
+    id: String,
+    pub input: Vec<u8>,
+    /// The next guest starts on an empty screen as well.
+    pub clears: bool,
+}
+
+impl Run {
+    pub(super) fn finish(self, typed: bool) -> (Peer, SupportGuestEvent) {
+        let outcome = if typed {
+            SupportOutcome::Approved
+        } else {
+            SupportOutcome::Failed
+        };
+        (self.peer, result(self.id, outcome))
+    }
+}
+
+fn result(request_id: String, outcome: SupportOutcome) -> SupportGuestEvent {
+    SupportGuestEvent::Result {
+        request_id,
+        outcome,
+    }
 }
 
 struct Request {
     id: String,
-    action: SupportAction,
+    ask: SupportRequest,
     deadline: Instant,
 }
 
 impl Request {
-    fn finish(
-        self,
-        outcome: SupportOutcome,
-        terminal: Option<SupportReading>,
-    ) -> SupportGuestEvent {
-        SupportGuestEvent::Result {
-            request_id: self.id,
-            action: self.action,
-            outcome,
-            terminal: terminal.map(|value| value.scoped(self.action)),
+    fn run(self, peer: Peer) -> Run {
+        let clears = matches!(
+            self.ask,
+            SupportRequest::Key {
+                key: SupportKey::Clear
+            }
+        );
+        let input = match self.ask {
+            SupportRequest::Run { command } => typed(command) + "\r",
+            SupportRequest::Key {
+                key: SupportKey::CtrlC,
+            } => "\x03".into(),
+            SupportRequest::Key {
+                key: SupportKey::Clear,
+            } => "clear\r".into(),
+        };
+        Run {
+            peer,
+            id: self.id,
+            input: input.into(),
+            clears,
         }
     }
 }
 
+fn typed(command: String) -> String {
+    match command.trim().strip_prefix(SHORTCUT).map(str::trim) {
+        Some("") => "carrot help".into(),
+        Some(rest) => format!("carrot {rest}"),
+        None => command,
+    }
+}
+
+/// The owner approves what is on screen. Refuse everything that shows as something
+/// else: more lines, terminal codes and invisible or reordering characters.
+fn plain(command: &str) -> bool {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}'
+                | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+    };
+    !command.trim().is_empty()
+        && command.chars().count() <= COMMAND_LIMIT
+        && !command.chars().any(hidden)
+}
+
+enum Asked {
+    Waits(SupportGuestEvent),
+    Runs(Run),
+}
+
 struct Guest {
     peer: Peer,
-    pending: Option<Request>,
+    pending: Vec<Request>,
+}
+
+/// The end of what someone writes, without anything a terminal would obey.
+pub(super) fn draft(text: &str) -> String {
+    let mut text: Vec<_> = text.chars().filter(|c| !c.is_control()).collect();
+    text.drain(..text.len().saturating_sub(160));
+    text.into_iter().collect()
+}
+
+/// The owner's checked choices. The time only starts once a guest can join.
+pub(super) struct Plan {
+    pub id: String,
+    pub ttl: u32,
+    pub mode: SupportMode,
+    pub timeout: u32,
+    pub note: String,
+}
+
+impl Plan {
+    pub(super) fn new(cmd: SupportOwnerCommand) -> Result<Self, SupportError> {
+        let SupportOwnerCommand::Start {
+            ttl_seconds,
+            command_timeout_seconds,
+            permission_mode,
+            note,
+        } = cmd
+        else {
+            return Err(SupportError::Invalid);
+        };
+        if !matches!(ttl_seconds, 900 | 1800 | 3600)
+            || !matches!(command_timeout_seconds, 15 | 30 | 60 | 120)
+            || note.chars().count() > NOTE_LIMIT
+            || note.chars().any(char::is_control)
+        {
+            return Err(SupportError::Invalid);
+        }
+        Ok(Self {
+            id: random_id()?,
+            ttl: ttl_seconds,
+            mode: permission_mode,
+            timeout: command_timeout_seconds,
+            note,
+        })
+    }
 }
 
 pub(super) struct Session {
-    id: String,
+    plan: Plan,
+    url: String,
     pin: String,
+    pub notice: SupportNotice,
     failures: u8,
     deadline: Instant,
-    mode: SupportMode,
-    timeout: u32,
-    note: String,
+    owner: bool,
     // Authentication order doubles as the allow_all controller queue.
     guests: Vec<Guest>,
 }
@@ -80,36 +197,38 @@ fn remaining(deadline: Instant, now: Instant) -> u32 {
 }
 
 impl Session {
-    pub(super) fn start(cmd: SupportOwnerCommand, now: Instant) -> Result<Self, SupportError> {
-        let SupportOwnerCommand::Start {
-            ttl_seconds,
-            command_timeout_seconds,
-            permission_mode,
-            note,
-        } = cmd
-        else {
-            return Err(SupportError::Invalid);
-        };
-        if !matches!(ttl_seconds, 900 | 1800 | 3600)
-            || !matches!(command_timeout_seconds, 15 | 30 | 60 | 120)
-            || note.chars().count() > 160
-        {
-            return Err(SupportError::Invalid);
-        }
+    pub(super) fn start(
+        plan: Plan,
+        url: String,
+        notice: SupportNotice,
+        now: Instant,
+    ) -> Result<Self, SupportError> {
         Ok(Self {
-            id: random_id()?,
+            url,
             pin: random_pin()?,
+            notice,
             failures: 0,
-            deadline: now + Duration::from_secs(ttl_seconds.into()),
-            mode: permission_mode,
-            timeout: command_timeout_seconds,
-            note,
+            deadline: now + Duration::from_secs(plan.ttl.into()),
+            owner: true,
             guests: Vec::new(),
+            plan,
         })
     }
 
     pub(super) fn id(&self) -> &str {
-        &self.id
+        &self.plan.id
+    }
+
+    pub(super) fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    pub(super) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(super) fn pin(&self) -> &str {
+        &self.pin
     }
 
     pub(super) fn expired(&self, now: Instant) -> bool {
@@ -119,34 +238,40 @@ impl Session {
     pub(super) fn next_deadline(&self) -> Instant {
         self.guests
             .iter()
-            .filter_map(|guest| guest.pending.as_ref().map(|request| request.deadline))
+            .flat_map(|guest| guest.pending.iter().map(|request| request.deadline))
             .fold(self.deadline, Instant::min)
     }
 
-    pub(super) fn snapshot(&self, url: &str, reveal_pin: bool, now: Instant) -> SupportOwnerEvent {
+    pub(super) fn snapshot(&self, now: Instant) -> SupportOwnerEvent {
         if self.expired(now) {
-            return SupportOwnerEvent::Idle {};
+            return SupportOwnerEvent::Idle { failed: None };
         }
-        let pending = self
+        let mut waiting: Vec<_> = self
             .guests
             .iter()
-            .filter_map(|guest| guest.pending.as_ref())
+            .flat_map(|guest| &guest.pending)
             .filter(|request| request.deadline > now)
+            .collect();
+        // Every request waits equally long, so this is the order they came in.
+        waiting.sort_by_key(|request| request.deadline);
+        let pending = waiting
+            .into_iter()
             .map(|request| SupportPending {
                 request_id: request.id.clone(),
-                action: request.action,
+                request: request.ask.clone(),
                 expires_in: remaining(request.deadline, now),
             })
             .collect();
         SupportOwnerEvent::Active {
-            session_id: self.id.clone(),
-            guest_url: url.to_owned(),
-            pin: reveal_pin.then(|| self.pin.clone()),
-            permission_mode: self.mode,
+            session_id: self.plan.id.clone(),
+            guest_url: self.url.clone(),
+            pin: self.pin.clone(),
+            permission_mode: self.plan.mode,
             expires_in: remaining(self.deadline, now),
             guest_count: self.guests.len() as u32,
-            command_timeout_seconds: self.timeout,
-            note: self.note.clone(),
+            command_timeout_seconds: self.plan.timeout,
+            note: self.plan.note.clone(),
+            notice: self.notice,
             pending,
         }
     }
@@ -154,11 +279,14 @@ impl Session {
     pub(super) fn expire_pending(&mut self, now: Instant) -> Update {
         let mut update = Update::default();
         for guest in &mut self.guests {
-            if let Some(request) = guest.pending.take_if(|request| request.deadline <= now) {
+            for request in guest
+                .pending
+                .extract_if(.., |request| request.deadline <= now)
+            {
                 update.changed = true;
                 update
                     .guests
-                    .push((guest.peer, request.finish(SupportOutcome::Expired, None)));
+                    .push((guest.peer, result(request.id, SupportOutcome::Expired)));
             }
         }
         update
@@ -170,52 +298,101 @@ impl Session {
             self.guests.remove(index);
             update.changed = true;
             if index == 0
-                && matches!(self.mode, SupportMode::AllowAll)
+                && matches!(self.plan.mode, SupportMode::AllowAll)
                 && !self.expired(now)
-                && let Some(next) = self.guests.first()
+                && !self.guests.is_empty()
             {
-                update.guests.push((next.peer, self.ready(true, now)));
+                update
+                    .guests
+                    .push((self.guests[0].peer, self.ready(0, now)));
             }
         }
         update
     }
 
-    fn ready(&self, control_granted: bool, now: Instant) -> SupportGuestEvent {
+    /// Guests wait while nobody can see what they do.
+    pub(super) fn attend(&mut self, owner: bool, now: Instant) -> Update {
+        let mut update = Update::default();
+        if self.owner != owner {
+            self.owner = owner;
+            for (index, guest) in self.guests.iter().enumerate() {
+                update.guests.push((guest.peer, self.ready(index, now)));
+            }
+        }
+        update
+    }
+
+    fn granted(&self, index: usize) -> bool {
+        index == 0 || matches!(self.plan.mode, SupportMode::ApproveEach)
+    }
+
+    fn ready(&self, index: usize, now: Instant) -> SupportGuestEvent {
         SupportGuestEvent::Ready {
-            permission_mode: self.mode,
+            permission_mode: self.plan.mode,
             expires_in: remaining(self.deadline, now),
-            control_granted,
+            command_timeout_seconds: self.plan.timeout,
+            control_granted: self.granted(index),
+            owner_present: self.owner,
         }
     }
 
-    pub(super) fn guest(
-        &mut self,
-        peer: Peer,
-        cmd: SupportGuestCommand,
-        reading: &SupportReading,
-        now: Instant,
-    ) -> Update {
+    /// Whether this guest's keystrokes may reach the terminal as they are.
+    pub(super) fn types(&self, peer: Peer, now: Instant) -> Result<(), SupportError> {
+        let first = self.guests.first().is_some_and(|guest| guest.peer == peer);
+        if !first || !matches!(self.plan.mode, SupportMode::AllowAll) || self.expired(now) {
+            return Err(SupportError::Forbidden);
+        }
+        if !self.owner {
+            return Err(SupportError::Conflict);
+        }
+        Ok(())
+    }
+
+    /// The end of what a guest is writing, for the owner to follow.
+    pub(super) fn draft(&self, peer: Peer, text: &str) -> Option<String> {
+        let index = self.guests.iter().position(|guest| guest.peer == peer)?;
+        self.granted(index).then(|| draft(text))
+    }
+
+    pub(super) fn joined(&self, peer: Peer) -> bool {
+        self.guests.iter().any(|guest| guest.peer == peer)
+    }
+
+    pub(super) fn mode(&self) -> SupportMode {
+        self.plan.mode
+    }
+
+    pub(super) fn guest(&mut self, peer: Peer, cmd: SupportGuestCommand, now: Instant) -> Update {
         if self.expired(now) {
             let closed = SupportGuestEvent::Closed {
                 reason: SupportClose::Expired,
             };
             return Update {
                 guests: vec![(peer, closed)],
-                changed: false,
+                ..Update::default()
             };
         }
         let mut update = self.expire_pending(now);
         let index = self.guests.iter().position(|guest| guest.peer == peer);
-        let result = match (index, cmd) {
+        let event = match (index, cmd) {
             (Some(_), SupportGuestCommand::Auth { .. }) => Err(SupportError::Conflict),
-            (Some(i), SupportGuestCommand::Request { action }) => {
-                self.request(i, action, reading, now)
+            (Some(i), SupportGuestCommand::Request { request }) => {
+                match self.request(i, request, now) {
+                    Ok(Asked::Waits(event)) => Ok(event),
+                    Ok(Asked::Runs(run)) => {
+                        update.run = Some(run);
+                        return update;
+                    }
+                    Err(code) => Err(code),
+                }
             }
+            // The host passes these on by itself.
+            (Some(_), _) => Err(SupportError::Invalid),
             (None, _) if self.failures >= PIN_FAILURE_LIMIT => Err(SupportError::Unavailable),
             (None, SupportGuestCommand::Auth { pin }) => self.join(peer, pin, now),
-            (None, SupportGuestCommand::Request { .. }) => Err(SupportError::Forbidden),
+            (None, _) => Err(SupportError::Forbidden),
         };
-        let event = result.unwrap_or_else(|code| SupportGuestEvent::Error { code });
+        let event = event.unwrap_or_else(|code| SupportGuestEvent::Error { code });
         update.changed |= matches!(
             event,
             SupportGuestEvent::Ready { .. } | SupportGuestEvent::Pending { .. }
@@ -232,55 +409,59 @@ impl Session {
     ) -> Result<SupportGuestEvent, SupportError> {
         if pin != self.pin {
             self.failures += 1;
-            return Err(if self.failures >= PIN_FAILURE_LIMIT {
-                SupportError::Unavailable
-            } else {
-                SupportError::Forbidden
+            let remaining = PIN_FAILURE_LIMIT - self.failures;
+            if remaining == 0 {
+                return Err(SupportError::Unavailable);
+            }
+            return Ok(SupportGuestEvent::Denied {
+                remaining: remaining.into(),
             });
         }
-        let granted = self.guests.is_empty() || matches!(self.mode, SupportMode::ApproveEach);
         self.guests.push(Guest {
             peer,
-            pending: None,
+            pending: Vec::new(),
         });
-        Ok(self.ready(granted, now))
+        Ok(self.ready(self.guests.len() - 1, now))
     }
 
     fn request(
         &mut self,
         index: usize,
-        action: SupportAction,
-        reading: &SupportReading,
+        ask: SupportRequest,
         now: Instant,
-    ) -> Result<SupportGuestEvent, SupportError> {
-        let automatic = matches!(self.mode, SupportMode::AllowAll);
+    ) -> Result<Asked, SupportError> {
+        if matches!(&ask, SupportRequest::Run { command } if !plain(command)) {
+            return Err(SupportError::Invalid);
+        }
+        if !self.owner {
+            return Err(SupportError::Conflict);
+        }
+        let granted = self.granted(index);
         let guest = &mut self.guests[index];
-        if (automatic && index != 0) || guest.pending.is_some() {
+        if !granted || guest.pending.len() >= WAITING_LIMIT {
             return Err(SupportError::Busy);
         }
         let request = Request {
             id: random_id()?,
-            action,
+            ask,
             deadline: self
                 .deadline
-                .min(now + Duration::from_secs(self.timeout.into())),
+                .min(now + Duration::from_secs(self.plan.timeout.into())),
         };
-        if automatic {
-            return Ok(request.finish(SupportOutcome::Approved, Some(reading.clone())));
+        if matches!(self.plan.mode, SupportMode::AllowAll) {
+            return Ok(Asked::Runs(request.run(guest.peer)));
         }
         let event = SupportGuestEvent::Pending {
             request_id: request.id.clone(),
-            action,
             expires_in: remaining(request.deadline, now),
         };
-        guest.pending = Some(request);
-        Ok(event)
+        guest.pending.push(request);
+        Ok(Asked::Waits(event))
     }
 
     pub(super) fn decide(
         &mut self,
         cmd: SupportOwnerCommand,
-        reading: &SupportReading,
         now: Instant,
     ) -> Result<Update, SupportError> {
         let SupportOwnerCommand::Decide {
@@ -291,24 +472,27 @@ impl Session {
         else {
             return Err(SupportError::Invalid);
         };
-        if self.id != session_id || self.expired(now) {
+        if self.plan.id != session_id || self.expired(now) {
             return Err(SupportError::Conflict);
         }
         // A delayed timer tick must never extend the approval window.
         for guest in &mut self.guests {
-            if let Some(request) = guest
+            let found = guest
                 .pending
-                .take_if(|r| r.id == request_id && r.deadline > now)
-            {
-                let event = if approve {
-                    request.finish(SupportOutcome::Approved, Some(reading.clone()))
-                } else {
-                    request.finish(SupportOutcome::Rejected, None)
-                };
-                return Ok(Update {
-                    guests: vec![(guest.peer, event)],
+                .iter()
+                .position(|r| r.id == request_id && r.deadline > now);
+            if let Some(request) = found.map(|index| guest.pending.remove(index)) {
+                let mut update = Update {
                     changed: true,
-                });
+                    ..Update::default()
+                };
+                if approve {
+                    update.run = Some(request.run(guest.peer));
+                } else {
+                    let event = result(request.id, SupportOutcome::Rejected);
+                    update.guests.push((guest.peer, event));
+                }
+                return Ok(update);
             }
         }
         Err(SupportError::Conflict)

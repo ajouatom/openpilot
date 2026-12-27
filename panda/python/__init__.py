@@ -163,8 +163,13 @@ class Panda:
     else:
         self._connect_serial = serial
 
-    # connect and set mcu type
-    self.connect(claim)
+    # A failed first control read must not leave the interface claimed for
+    # the next connection or a diagnostic probe.
+    try:
+      self.connect(claim)
+    except Exception:
+      self.close()
+      raise
 
   def _cli_select_panda(self):
     dfu_pandas = PandaDFU.list()
@@ -217,6 +222,8 @@ class Panda:
     if self._handle is None:
       raise Exception("failed to connect to panda")
 
+    self._handle_open = True
+    self._usb_dos = bcd == self.HW_TYPE_DOS
     # Some fallback logic to determine panda and MCU type for old bootstubs,
     # since we now support multiple MCUs and need to know which fw to flash.
     # Three cases to consider:
@@ -236,7 +243,6 @@ class Panda:
 
     self._serial = serial
     self._connect_serial = serial
-    self._handle_open = True
     self._mcu_type = self.get_mcu_type()
     self.health_version, self.can_version, self.can_health_version = self.get_packets_versions()
     logger.debug("connected")
@@ -412,18 +418,21 @@ class Panda:
     if self._handle_open:
       self.close()
 
-    success = False
-    # wait up to 15 seconds
+    # On DOS, wait=True can loop forever in enumeration, or retry 150
+    # consecutive 15-second control timeouts. Return the actual last error
+    # to pandad so a failed startup reset can be diagnosed.
+    dos = self._usb_dos
+    deadline = time.monotonic() + 15
     for _ in range(15*10):
       try:
-        self.connect(claim=False, wait=True)
-        success = True
-        break
+        self.connect(claim=False, wait=not dos)
+        return
       except Exception:
-        pass
+        if dos and time.monotonic() >= deadline:
+          self.close()
+          raise
       time.sleep(0.1)
-    if not success:
-      raise Exception("reconnect failed")
+    raise Exception("reconnect failed")
 
   @staticmethod
   def flasher_present(handle: BaseHandle) -> bool:

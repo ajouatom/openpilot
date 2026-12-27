@@ -118,14 +118,6 @@ pub(crate) fn words(ui: &Ui<'_>, layout: &Layout) -> ArrayVec<Rect, 24> {
     words
 }
 
-/// 위쪽 글자와 분기 배지 사이로 도로만 보이는 폭.
-pub(crate) fn middle(ui: &Ui<'_>, layout: &Layout) -> Rect {
-    let clock = status::clock::wide_area(ui).filter(|_| layout.shown.has(Layer::Clock));
-    let badge = Some(junction_area(ui)).filter(|_| !ui.now.navigation.junction.is_empty());
-    let left = [clock, badge].into_iter().flatten().map(|area| area.right()).fold(0.0, f32::max);
-    Rect::new(left, 0.0, corner_area(ui).x - left, ui.height())
-}
-
 fn centered(ui: &Ui<'_>, half: f32, y: f32, h: f32) -> Rect {
     Rect::new(ui.width() / 2.0 - half, y, half * 2.0, h)
 }

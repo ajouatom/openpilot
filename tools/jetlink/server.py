@@ -58,6 +58,9 @@ from jetlink.server.session import Session
 from jetlink.server import main as server
 
 
+LAB_BUILD = (Path(__file__).resolve().parents[2] / 'STEERING_LAB').is_file()
+
+
 class DisplayTelemetry:
   def __init__(self, original):
     self.original = original
@@ -73,7 +76,7 @@ class DisplayTelemetry:
     except (OSError, ValueError, KeyError, TypeError):
       pass
     return {**self.original.read(), 'carrot_hud_connected': connected,
-            **({'study426': self.study} if self.study is not None else {}),
+            **({('studyEntry3' if LAB_BUILD else 'study426'): self.study} if self.study is not None else {}),
             **({'carrot_blinker': self.blinker.telemetry()} if self.blinker is not None and self.blinker.worker is not None else {}),
             **({'carrot_health': self.health.read()} if self.health else {})}
 
@@ -93,6 +96,10 @@ class CarrotSession(Session):
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
+    # Only the separately signed lab build contains this observer.
+    if LAB_BUILD:
+      from jetlink.park_host import ParkObserver
+      self.host.shadow_view_sink = ParkObserver()
     self.request_chunks = request_chunks.Receiver()
     self.deferred_maps = deferred_map.Receiver()
     self.deferred_negotiated = False

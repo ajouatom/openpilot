@@ -1,0 +1,27 @@
+@layer cw.patterns {
+  .terminal-clipboard__text {
+    display: block;
+    width: 100%;
+    max-height: 60dvh;
+    margin-top: var(--cw-space-2);
+    padding: var(--cw-space-3);
+    background: var(--cw-system-terminal-bg);
+    color: var(--cw-system-terminal-fg);
+    border: var(--cw-border-width-thin) solid var(--cw-system-terminal-bar-border);
+    border-radius: var(--cw-radius-md);
+    font: var(--cw-text-size-xs) / var(--cw-text-leading-snug) var(--cw-text-family-mono);
+    resize: vertical;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  /* A smaller field makes a phone zoom in when it gets the focus. */
+  .terminal-clipboard__text:not(:read-only) {
+    font-size: var(--cw-text-size-md);
+  }
+
+  .terminal-clipboard__text:focus-visible {
+    outline: var(--cw-focus-width) solid var(--cw-focus-ring);
+    outline-offset: var(--cw-focus-offset);
+  }
+}

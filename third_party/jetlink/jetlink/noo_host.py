@@ -65,7 +65,11 @@ class Policy:
       self.resources = stack.pop_all()
     self.study = None
     try:
-      from tools.jetlink.study.sender import Sender
+      from pathlib import Path as LocalPath
+      if (LocalPath(__file__).resolve().parents[3] / 'STEERING_LAB').is_file():
+        from tools.jetlink.study.lab.sender import Sender
+      else:
+        from tools.jetlink.study.sender import Sender
       self.study = Sender()
     except Exception:
       pass

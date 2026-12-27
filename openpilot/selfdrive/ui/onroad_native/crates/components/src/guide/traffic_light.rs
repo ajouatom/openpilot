@@ -90,8 +90,8 @@ impl TrafficLight {
         let center = Point::new(rest.x, top + t.height / 2.0);
         let p = &mut p.faded(shown);
         draw_glow(p, center, &now);
-        draw_body(p, center);
-        draw_lenses(p, center, &now);
+        draw_body(ui, p, center);
+        draw_lenses(ui, p, center, &now);
         draw_pause(p, center, now.in_turn(Seen::Paused));
     }
 
@@ -173,28 +173,34 @@ fn trace_pill(path: &mut IconBuilder<'_>, width: f32, height: f32) {
     path.close();
 }
 
-fn draw_body(p: &mut Painter<'_>, center: Point) {
+/// 깜깜한 영상 위에서는 검은 몸통이 묻힌다. 몸통, 둘레, 꺼진 렌즈를 밝혀 등 모양과 켜진 자리를 남긴다.
+fn draw_body(ui: &Ui<'_>, p: &mut Painter<'_>, center: Point) {
     let t = traffic_light::C3;
+    let body_alpha = ui.night(t.body_alpha, t.night_body_alpha);
     let body = Rect::new(center.x - t.width / 2.0, center.y - t.height / 2.0, t.width, t.height);
     // canvas 의 그림자는 그리는 것만큼 옅어진다.
-    let shadow = color::SCRIM.alpha(plate::SHADOW_ALPHA * t.body_alpha);
+    let shadow = color::SCRIM.alpha(plate::SHADOW_ALPHA * body_alpha);
     p.soft_shadow(body, t.height / 2.0, t.shadow_y, t.shadow_blur, shadow);
-    p.icon(center, t.body.alpha(t.body_alpha), None, |icon| {
+    let color = t.body.mix(t.night_body, ui.night(0.0, 1.0)).alpha(body_alpha);
+    p.icon(center, color, None, |icon| {
         icon.fill(|path| trace_pill(path, t.width, t.height));
     });
-    p.icon(center, t.rim.alpha(t.rim_alpha), None, |icon| {
+    let rim = t.rim.alpha(ui.night(t.rim_alpha, t.night_rim_alpha));
+    p.icon(center, rim, None, |icon| {
         icon.stroke(t.rim_width, Cap::Butt, |path| trace_pill(path, t.width, t.height));
     });
 }
 
-fn draw_lenses(p: &mut Painter<'_>, center: Point, now: &Settled<Seen>) {
+fn draw_lenses(ui: &Ui<'_>, p: &mut Painter<'_>, center: Point, now: &Settled<Seen>) {
     let t = traffic_light::C3;
+    let dim = ui.night(t.dim_alpha, t.night_dim_alpha);
     let lenses = [(Seen::Red, t.red), (Seen::Amber, t.amber), (Seen::Green, t.green)];
     for (column, (seen, color)) in [-1.0, 0.0, 1.0].into_iter().zip(lenses) {
         let (lens, lit) = (lens(center, column), now.in_turn(seen));
-        p.fill_circle(lens, t.lens, color.alpha(t.dim_alpha));
+        p.fill_circle(lens, t.lens, color.alpha(dim));
         if lit > 0.0 {
-            p.fill_circle(lens, t.lens * t.lit_scale, color.alpha(lit));
+            let bright = color.mix(t.shine, ui.night(0.0, t.night_lit_mix));
+            p.fill_circle(lens, t.lens * t.lit_scale, bright.alpha(lit));
             let shine = Point::new(lens.x - t.lens * 0.26, lens.y - t.lens * 0.26);
             p.fill_circle(shine, t.lens * 0.28, t.shine.alpha(t.shine_alpha * lit));
         }

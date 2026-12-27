@@ -22,7 +22,8 @@ pub fn draw(ui: &Ui<'_>, card: &Card, pose: &Pose, p: &mut Painter<'_>) {
     // canvas 의 그림자는 그리는 것만큼 옅어진다.
     p.soft_shadow(area, radius, t.shadow_y, t.shadow_blur, color::SCRIM.alpha(t.shadow_alpha * body.a));
     p.fill_rounded(area, radius, body);
-    p.stroke_rounded(area, radius, t.rim_width, t.rim.alpha(t.rim_alpha));
+    let rim = t.rim.alpha(ui.night(t.rim_alpha, t.night_rim_alpha));
+    p.stroke_rounded(area, radius, t.rim_width, rim);
 
     let p = &mut p.faded(pose.ink);
     // 꺾쇠는 가려는 쪽에 붙는다.

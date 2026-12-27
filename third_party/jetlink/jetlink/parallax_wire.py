@@ -8,9 +8,9 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-STANDARD_CAPABILITY = 'carrot_parallax_v4214_bsd'
-NOO_CAPABILITY = 'carrot_springbock_noo_v8_px4214_bsd'
-WEIGHTS_SHA = '9d7d0728e778b81c0b0a1ace2e61c86081c672a3d770d14cda9a0bacfca98fe6'
+STANDARD_CAPABILITY = 'carrot_parallax_v4225_bsd'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px4225_bsd'
+WEIGHTS_SHA = '4e49f4939dae55b89e26fe1405ece6fd6cab50d66d7602eb0c2592d4e1f7a5ce'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 
@@ -130,10 +130,10 @@ class HostPolicy:
   def __init__(self, spec):
     validate(spec)
     from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
-    from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
-    from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
+    from openpilot.selfdrive.modeld.parallax.rev425.context.v4 import V4Context
+    from openpilot.selfdrive.modeld.parallax.rev425.heads.v4 import V4Head, WEIGHTS
     if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
-      raise ValueError('Parallax V4.2.14 weights do not match the USB policy')
+      raise ValueError('Parallax V4.2.25 weights do not match the USB policy')
     self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
@@ -170,7 +170,7 @@ class HostPolicy:
       strips, audio = sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
-      # V4.2.14 forecasts from the preceding real frame. Finish this frame only
+      # V4.2.25 forecasts from the preceding real frame. Finish this frame only
       # after Springbock has returned its validated, unmodified camera row.
       # NOO route data is not a Navigation Alpha feature. Use the official no-map path.
       self.runner.nav = None

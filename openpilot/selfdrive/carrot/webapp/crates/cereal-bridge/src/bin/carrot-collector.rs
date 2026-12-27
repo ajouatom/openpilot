@@ -3,6 +3,7 @@
 //!
 //! --reattach      keep running while publishers are absent and rejoin them
 //! --navi          serve navigation frames on demand instead of the telemetry
+//! --feeds         serve other programs on demand instead of the telemetry
 //! --device-queue  read the vehicle's own queues, see trial/live.rs
 //! --manager-state add the manager heartbeat to the telemetry
 use cereal_bridge::{
@@ -305,6 +306,7 @@ impl Source {
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     navi: bool,
+    feeds: bool,
     manager: bool,
     reattach: bool,
     device_queue: bool,
@@ -316,6 +318,7 @@ impl Options {
         for arg in args {
             let flag = match arg.as_str() {
                 "--navi" => &mut options.navi,
+                "--feeds" => &mut options.feeds,
                 "--manager-state" => &mut options.manager,
                 "--reattach" => &mut options.reattach,
                 "--device-queue" => &mut options.device_queue,
@@ -323,10 +326,11 @@ impl Options {
             };
             *flag = true;
         }
-        if options.navi && options.manager {
+        let purposes = [options.navi, options.feeds, options.manager];
+        if purposes.into_iter().filter(|purpose| *purpose).count() > 1 {
             return Err(io::Error::other("one collector serves one purpose"));
         }
-        if options.device_queue && !options.navi && !options.reattach {
+        if options.device_queue && !options.navi && !options.feeds && !options.reattach {
             return Err(io::Error::other("a device reader must reattach"));
         }
         Ok(options)
@@ -341,6 +345,9 @@ fn main() -> io::Result<()> {
     }
     if options.navi {
         return cereal_bridge::run_navi_collector();
+    }
+    if options.feeds {
+        return cereal_bridge::run_feed_collector();
     }
     let output = UnixDatagram::unbound()?;
     output.connect("capture.sock")?;
@@ -422,12 +429,15 @@ fn only_explicit_and_compatible_modes_start() {
     let device = parse(&["--reattach", "--device-queue"]).unwrap();
     assert!(device.reattach && device.device_queue && !device.manager);
     assert!(parse(&["--navi", "--device-queue"]).is_ok());
+    assert!(parse(&["--feeds", "--device-queue"]).is_ok());
     assert!(parse(&["--manager-state"]).unwrap().manager);
     let web = parse(&["--reattach", "--manager-state", "--device-queue"]).unwrap();
     assert!(web.manager && web.reattach && web.device_queue);
     for refused in [
         &["--device-queue"][..],
         &["--manager-state", "--navi"],
+        &["--manager-state", "--feeds"],
+        &["--feeds", "--navi"],
         &["--road"],
         &["--device"],
     ] {

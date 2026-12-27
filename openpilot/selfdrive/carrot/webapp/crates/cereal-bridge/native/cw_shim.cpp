@@ -33,22 +33,24 @@ struct cw_subscription {
   ~cw_subscription() { if (!attached) msgq_close_queue(&queue); }
 };
 
-static cw_subscription *subscribe(const char *name, uint64_t event_type, bool existing) try {
+enum class Reader { fresh, collector, feed };
+
+static cw_subscription *subscribe(const char *name, uint64_t event_type, Reader reader) try {
   if (!name || event_type != capnp::typeId<cereal::Event>()) return nullptr;
   const auto found = services.find(name);
   if (found == services.end()) return nullptr;
   const std::string_view service(name);
-  // Both sources are declared at 0 Hz. Never divide by their nominal rate.
-  const bool irregular = service == "uiDebug" || service == "carrotMan";
-  if (!irregular && found->second.frequency <= 0) return nullptr;
+  // Some sources are declared at 0 Hz. Never divide by their nominal rate.
+  const bool irregular = found->second.frequency <= 0;
+  if (irregular && reader != Reader::feed && service != "uiDebug" && service != "carrotMan") return nullptr;
   auto sub = std::make_unique<cw_subscription>();
-  if (existing) {
-    if (!irregular && service != "selfdriveState" && service != "carState" && service != "deviceState" &&
+  if (reader != Reader::fresh) {
+    if (reader == Reader::collector && !irregular && service != "selfdriveState" && service != "carState" && service != "deviceState" &&
         service != "radarState" && service != "roadCameraState" && service != "liveCalibration" &&
         service != "accelerometer" && service != "managerState" &&
         service != "carrotNavi" && service != "carrotNaviMedia") return nullptr;
     sub->attached = std::make_unique<cw::Attached>();
-    if (!sub->attached->attach(name, found->second.queue_size)) return nullptr;
+    if (!sub->attached->attach(name, found->second.queue_size, reader == Reader::feed)) return nullptr;
   } else {
     if (!cw::fresh_endpoint(name) || msgq_new_queue(&sub->queue, name, found->second.queue_size) != 0) return nullptr;
     msgq_init_subscriber(&sub->queue);
@@ -62,11 +64,15 @@ static cw_subscription *subscribe(const char *name, uint64_t event_type, bool ex
 }
 
 cw_subscription *cw_open(const char *name, uint64_t event_type) {
-  return subscribe(name, event_type, false);
+  return subscribe(name, event_type, Reader::fresh);
 }
 
 cw_subscription *cw_attach(const char *name, uint64_t event_type) {
-  return subscribe(name, event_type, true);
+  return subscribe(name, event_type, Reader::collector);
+}
+
+cw_subscription *cw_attach_feed(const char *name, uint64_t event_type) {
+  return subscribe(name, event_type, Reader::feed);
 }
 
 static int read_fresh(cw_subscription *sub, uint32_t timeout_ms, uint8_t *bytes, size_t capacity) {

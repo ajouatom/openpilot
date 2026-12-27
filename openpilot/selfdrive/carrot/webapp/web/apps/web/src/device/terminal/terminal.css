@@ -30,6 +30,11 @@
     }
   }
 
+  /* A guest's request takes the row above the keys. */
+  .system-terminal-shell[data-terminal] {
+    grid-template-rows: auto minmax(var(--cw-size-touch), 1fr) auto auto;
+  }
+
   .system-terminal-shell[data-terminal] .terminal-screen {
     padding: var(--cw-space-2);
   }

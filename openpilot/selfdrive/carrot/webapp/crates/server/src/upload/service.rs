@@ -92,7 +92,8 @@ pub(super) fn describe(item: &UploadSegment) -> UploadSegmentInfo {
     }
 }
 
-fn metadata(params: &Params) -> Value {
+/// What the receiver and the support channels are told about this device.
+pub(crate) fn metadata(params: &Params) -> Value {
     let text = |name| params.system_text(name).ok().flatten().unwrap_or_default();
     let car = params
         .vehicle_profile()

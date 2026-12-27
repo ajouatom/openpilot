@@ -327,6 +327,102 @@
         }
       }
     },
+    "/api/v1/data": {
+      "get": {
+        "tags": [],
+        "summary": "The car's messages for another program. The first message is\n`{\"type\":\"hello\",\"protocol_version\":1,\"format\":…,\"services\":[…]}`. Each one after\nit is the newest of its service, and a slow program misses the ones between.",
+        "description": "`json`: text, `{\"service\":…,\"log_mono_time\":\"…\",\"valid\":…,\"data\":{…}}`. Unknown\nnumbers are null, 64-bit integers are strings and blobs are left out.\n`raw`: binary, one byte with the length of the service name, the name, and the\ncereal event in Cap'n Proto.",
+        "operationId": "data_stream",
+        "parameters": [
+          {
+            "name": "services",
+            "in": "query",
+            "description": "Comma-separated names from /api/v1/data/services",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "json, or raw. json if left out",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hz",
+            "in": "query",
+            "description": "At most this many messages a second for each service, 1 to 100",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgraded"
+          },
+          "503": {
+            "description": "Too many programs, or no car data",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upgrade refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data/services": {
+      "get": {
+        "tags": [],
+        "summary": "What /api/v1/data can send, and how often at most.",
+        "operationId": "data_services",
+        "responses": {
+          "200": {
+            "description": "Services",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DataService"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "No car data",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/device/guide/{page}": {
       "get": {
         "tags": [],
@@ -3084,6 +3180,70 @@
         }
       }
     },
+    "/api/v1/recovery/push": {
+      "get": {
+        "tags": [],
+        "operationId": "recovery_push",
+        "responses": {
+          "200": {
+            "description": "Whether the phone hears of the recovery page at each start",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryPush"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "save_recovery_push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryPushPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The setting as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryPush"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/audit": {
       "get": {
         "tags": [],
@@ -3771,7 +3931,7 @@
         "operationId": "support_stream",
         "responses": {
           "101": {
-            "description": "Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent."
+            "description": "Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent and the terminal output as binary frames."
           },
           "default": {
             "description": "Upgrade refused",
@@ -7401,6 +7561,25 @@
           }
         }
       },
+      "DataService": {
+        "type": "object",
+        "description": "One entry of what another program may subscribe to.",
+        "required": [
+          "name",
+          "max_hz"
+        ],
+        "properties": {
+          "max_hz": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The fastest rate that is sent. The car may publish less often.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Destination": {
         "type": "object",
         "required": [
@@ -9866,6 +10045,14 @@
         },
         "additionalProperties": false
       },
+      "PushState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "unregistered",
+          "unavailable"
+        ]
+      },
       "Reading": {
         "oneOf": [
           {
@@ -10170,6 +10357,33 @@
         }
       },
       "RecordingRequest": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecoveryPush": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "state"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PushState"
+          }
+        }
+      },
+      "RecoveryPushPatch": {
         "type": "object",
         "required": [
           "enabled"
@@ -11803,18 +12017,19 @@
           }
         ]
       },
-      "SupportAction": {
-        "type": "string",
-        "enum": [
-          "status",
-          "size"
-        ]
-      },
       "SupportClose": {
         "type": "string",
         "enum": [
           "expired",
           "stopped"
+        ]
+      },
+      "SupportDuration": {
+        "type": "string",
+        "enum": [
+          "900",
+          "1800",
+          "3600"
         ]
       },
       "SupportError": {
@@ -11850,17 +12065,69 @@
           {
             "type": "object",
             "required": [
-              "action",
+              "request",
               "type"
             ],
             "properties": {
-              "action": {
-                "$ref": "#/components/schemas/SupportAction"
+              "request": {
+                "$ref": "#/components/schemas/SupportRequest"
               },
               "type": {
                 "type": "string",
                 "enum": [
                   "request"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Keystrokes. Refused unless the owner allows everything.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "input"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Ends the session for everyone.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "stop"
                 ]
               }
             }
@@ -11874,10 +12141,17 @@
             "required": [
               "permission_mode",
               "expires_in",
+              "command_timeout_seconds",
               "control_granted",
+              "owner_present",
               "type"
             ],
             "properties": {
+              "command_timeout_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
               "control_granted": {
                 "type": "boolean"
               },
@@ -11885,6 +12159,10 @@
                 "type": "integer",
                 "format": "int32",
                 "minimum": 0
+              },
+              "owner_present": {
+                "type": "boolean",
+                "description": "Nothing runs while no owner looks at the device's web."
               },
               "permission_mode": {
                 "$ref": "#/components/schemas/SupportMode"
@@ -11899,16 +12177,105 @@
           },
           {
             "type": "object",
+            "description": "The PIN was wrong. So many tries are left.",
+            "required": [
+              "remaining",
+              "type"
+            ],
+            "properties": {
+              "remaining": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "denied"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What the owner is writing. Empty once it stops.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The output that follows starts on an empty screen.",
+            "required": [
+              "cols",
+              "rows",
+              "type"
+            ],
+            "properties": {
+              "cols": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "screen"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "cols",
+              "rows",
+              "type"
+            ],
+            "properties": {
+              "cols": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resize"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "request_id",
-              "action",
               "expires_in",
               "type"
             ],
             "properties": {
-              "action": {
-                "$ref": "#/components/schemas/SupportAction"
-              },
               "expires_in": {
                 "type": "integer",
                 "format": "int32",
@@ -11929,29 +12296,15 @@
             "type": "object",
             "required": [
               "request_id",
-              "action",
               "outcome",
               "type"
             ],
             "properties": {
-              "action": {
-                "$ref": "#/components/schemas/SupportAction"
-              },
               "outcome": {
                 "$ref": "#/components/schemas/SupportOutcome"
               },
               "request_id": {
                 "type": "string"
-              },
-              "terminal": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/SupportReading"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               },
               "type": {
                 "type": "string",
@@ -11997,6 +12350,15 @@
               }
             }
           }
+        ],
+        "description": "Binary frames beside these carry the terminal's output."
+      },
+      "SupportKey": {
+        "type": "string",
+        "description": "Keys that need no line of their own.",
+        "enum": [
+          "ctrl_c",
+          "clear"
         ]
       },
       "SupportMode": {
@@ -12006,12 +12368,23 @@
           "allow_all"
         ]
       },
+      "SupportNotice": {
+        "type": "string",
+        "description": "Whether the support channel received the address and the PIN.",
+        "enum": [
+          "off",
+          "sending",
+          "sent",
+          "failed"
+        ]
+      },
       "SupportOutcome": {
         "type": "string",
         "enum": [
           "approved",
           "rejected",
-          "expired"
+          "expired",
+          "failed"
         ]
       },
       "SupportOwnerCommand": {
@@ -12093,6 +12466,25 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "What the owner is writing. Guests only see it when they may type too.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing"
+                ]
+              }
+            }
           }
         ]
       },
@@ -12104,6 +12496,17 @@
               "type"
             ],
             "properties": {
+              "failed": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SupportStep",
+                    "description": "Where the last start stopped."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -12116,12 +12519,45 @@
             "type": "object",
             "required": [
               "session_id",
+              "step",
+              "type"
+            ],
+            "properties": {
+              "percent": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Of the download, once its size is known.",
+                "minimum": 0
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/components/schemas/SupportStep"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "starting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session_id",
               "guest_url",
+              "pin",
               "permission_mode",
               "expires_in",
               "guest_count",
               "command_timeout_seconds",
               "note",
+              "notice",
               "pending",
               "type"
             ],
@@ -12147,6 +12583,9 @@
               "note": {
                 "type": "string"
               },
+              "notice": {
+                "$ref": "#/components/schemas/SupportNotice"
+              },
               "pending": {
                 "type": "array",
                 "items": {
@@ -12157,10 +12596,7 @@
                 "$ref": "#/components/schemas/SupportMode"
               },
               "pin": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "string"
               },
               "session_id": {
                 "type": "string"
@@ -12169,6 +12605,25 @@
                 "type": "string",
                 "enum": [
                   "active"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What a guest is writing. Empty once it stops.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "typing"
                 ]
               }
             }
@@ -12197,57 +12652,81 @@
         "type": "object",
         "required": [
           "request_id",
-          "action",
+          "request",
           "expires_in"
         ],
         "properties": {
-          "action": {
-            "$ref": "#/components/schemas/SupportAction"
-          },
           "expires_in": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "request": {
+            "$ref": "#/components/schemas/SupportRequest"
           },
           "request_id": {
             "type": "string"
           }
         }
       },
-      "SupportReading": {
-        "type": "object",
-        "properties": {
-          "alive": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "clients": {
-            "type": [
-              "integer",
-              "null"
+      "SupportRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "command",
+              "kind"
             ],
-            "format": "int32",
-            "minimum": 0
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "run"
+                ]
+              }
+            }
           },
-          "cols": {
-            "type": [
-              "integer",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "kind"
             ],
-            "format": "int32",
-            "minimum": 0
-          },
-          "rows": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "minimum": 0
+            "properties": {
+              "key": {
+                "$ref": "#/components/schemas/SupportKey"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "key"
+                ]
+              }
+            }
           }
-        }
+        ],
+        "description": "What a guest wants to happen in the owner's terminal."
+      },
+      "SupportStep": {
+        "type": "string",
+        "description": "What a session is waiting for before a guest can join.",
+        "enum": [
+          "page",
+          "download",
+          "tunnel"
+        ]
+      },
+      "SupportTimeout": {
+        "type": "string",
+        "enum": [
+          "15",
+          "30",
+          "60",
+          "120"
+        ]
       },
       "SystemConnectivity": {
         "type": "object",
@@ -13363,7 +13842,10 @@
           "carrot_navi_vertical_mode",
           "carrot_navi_vertical_area_1",
           "carrot_navi_vertical_area_2",
-          "carrot_navi_vertical_split_ratio"
+          "carrot_navi_vertical_split_ratio",
+          "support_permission_mode",
+          "support_ttl_seconds",
+          "support_command_timeout_seconds"
         ],
         "properties": {
           "carrot_navi_horizontal_area_1": {
@@ -13400,6 +13882,16 @@
           },
           "replay_insights_tab": {
             "$ref": "#/components/schemas/InsightsTab"
+          },
+          "support_command_timeout_seconds": {
+            "$ref": "#/components/schemas/SupportTimeout"
+          },
+          "support_permission_mode": {
+            "$ref": "#/components/schemas/SupportMode",
+            "description": "The last choices for a remote support session."
+          },
+          "support_ttl_seconds": {
+            "$ref": "#/components/schemas/SupportDuration"
           },
           "vision_display_mode": {
             "$ref": "#/components/schemas/DisplayMode"
@@ -13452,6 +13944,15 @@
           },
           "replay_insights_tab": {
             "$ref": "#/components/schemas/InsightsTab"
+          },
+          "support_command_timeout_seconds": {
+            "$ref": "#/components/schemas/SupportTimeout"
+          },
+          "support_permission_mode": {
+            "$ref": "#/components/schemas/SupportMode"
+          },
+          "support_ttl_seconds": {
+            "$ref": "#/components/schemas/SupportDuration"
           },
           "vision_display_mode": {
             "$ref": "#/components/schemas/DisplayMode"

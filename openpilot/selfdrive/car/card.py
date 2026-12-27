@@ -374,6 +374,8 @@ class Car:
     CS.paddleStopActive = bool(self.v_cruise_helper._paddle_decel_active or self.v_cruise_helper._paddle_resume_kph > 0)
     CS.parallaxAutoState = (self.v_cruise_helper.parallax_auto.state(CS, self.sm, time.monotonic(), self.v_cruise_helper.parallax_curves)
                             if self.v_cruise_helper._carrot_cruise_mode == 3 else 0)
+    if hasattr(self.v_cruise_helper.parallax_auto, 'crossing_track'):
+      CS.parallaxCrossingTrackId = self.v_cruise_helper.parallax_auto.crossing_track(CS.parallaxAutoState)
 
     self.CI.CS.softHoldActive = CS.softHoldActive
     state_done_ns = time.monotonic_ns()

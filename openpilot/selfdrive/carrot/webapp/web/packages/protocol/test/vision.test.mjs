@@ -54,7 +54,7 @@ test('legacy diagnostics stay on the current origin and only send supported fiel
   const calls = fetch.mock.calls.map(({ arguments: [url, init] }) => {
     assert.equal(url.origin, location.origin);
     assert.deepEqual([init.mode, init.credentials, init.cache, init.redirect, init.referrerPolicy],
-      ['same-origin', 'omit', 'no-store', 'error', 'no-referrer']);
+      ['same-origin', 'omit', 'no-store', 'error', 'same-origin']);
     if (init.method === 'POST') assert.equal(new Headers(init.headers).get('content-type'), 'application/json');
     else assert.equal(init.body, undefined);
     return [init.method, url.pathname + url.search, init.body ? JSON.parse(init.body) : null];

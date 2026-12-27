@@ -209,6 +209,7 @@ def test_watchdog_allows_only_one_instance(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
 @pytest.mark.parametrize("mode,port,native,expected", [
+  (None, "7000", True, "native"), (None, "7001", True, "python"), (None, "7000", False, "python"),
   ("0", "7000", True, "python"), ("1", "7000", True, "native"), ("2", "7000", True, "python"),
   ("1", "7001", True, "python"), ("1", "7000", False, "python"), ("", "7000", True, "python"),
 ])
@@ -221,7 +222,8 @@ def test_boot_selects_only_one_web(tmp_path, mode, port, native, expected):
   (tmp_path / "AGNOS").touch()
   (tmp_path / "TICI").touch()
   (tmp_path / "data/params/d").mkdir(parents=True)
-  (tmp_path / "data/params/d/CarrotWebMode").write_text(mode)
+  if mode is not None:
+    (tmp_path / "data/params/d/CarrotWebMode").write_text(mode)
   scripts = tmp_path / "data/openpilot/scripts"
   scripts.mkdir(parents=True)
   if native:
