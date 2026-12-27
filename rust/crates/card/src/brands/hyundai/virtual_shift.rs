@@ -1103,8 +1103,8 @@ fn situation(
         && !cs.get_gas_pressed()
         && !cs.get_brake_pressed()
         && (fcw || wants || shift.brakes && state.paddle > 0);
-    if shift.brakes && shift.drag == DRAG_CYCLES + DRAG_BACK {
-        // The feel of a shift never starts on top of braking that is needed.
+    if shift.brakes && shift.drag > DRAG_BACK {
+        // The feel of a shift never lies on top of braking that is needed.
         shift.drag = 0;
     }
     if !shift.active() {

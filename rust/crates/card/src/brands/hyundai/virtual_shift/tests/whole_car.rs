@@ -1102,6 +1102,47 @@ fn a_shift_down_adds_nothing_to_braking_that_is_needed() {
     }
 }
 
+/// Route 6f seg 28: a shift down under the brake pedal, and 0.17 s later the cruise was back
+/// behind a car. The drag had run on meanwhile, and feel 2 sent -2.80 for a plan of -1.55.
+#[test]
+fn a_drag_that_has_begun_ends_once_braking_is_needed() {
+    for feel in ["1", "2"] {
+        // Cycles from the paddle to the cruise.
+        for (late, plan) in [(17, -1.5), (32, -1.5), (32, -0.9)] {
+            let mut car = Rig::driving();
+            car.put("VirtualShiftFeel", feel);
+            car.leads = Some([Some((43., -6.7)), None]);
+            (car.brake, car.enabled) = (true, false);
+            car.wanting(plan, plan, false);
+            car.paddles = DOWN;
+            car.run(10);
+            car.paddles = [false; 2];
+            car.run(late - 12);
+            car.brake = false;
+            car.run(2);
+            car.clear();
+            car.enabled = true;
+            car.run(100);
+            let low = car.lowest();
+            assert!(sent(low, plan), "{feel} {late} {plan}: {low}");
+        }
+        // The need begins when the gap is over and the drag is on.
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        car.leads = Some([Some((40., -6.)), None]);
+        car.wanting(0., 0., false);
+        car.paddles = DOWN;
+        car.run(10);
+        car.paddles = [false; 2];
+        car.run(18);
+        assert_eq!(car.lowest() < -1.5, feel == "2", "{}", car.lowest());
+        car.clear();
+        (car.accel, car.target) = (-1.5, -1.5);
+        car.run(100);
+        assert!(sent(car.lowest(), -1.5), "{feel}: {}", car.lowest());
+    }
+}
+
 /// 60 km/h, a car 40 m ahead, 6 m/s slower: -0.51 kept the brakes on, -0.50 let go.
 #[test]
 fn a_plan_that_wavers_around_the_need_does_not_let_go_of_the_brakes() {
