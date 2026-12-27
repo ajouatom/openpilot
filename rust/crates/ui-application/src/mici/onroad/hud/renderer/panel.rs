@@ -2,7 +2,10 @@
 //! The navigation notice uses the camera area below the diagnostic row.
 use super::*;
 use crate::{
-    mici::onroad::layout::{fit_text, HEADER, LANE_GUIDANCE, SPEED, SPEED_HEADER},
+    mici::onroad::{
+        layout::{fit_text, HEADER, LANE_GUIDANCE, SPEED, SPEED_HEADER},
+        model_renderer::GUIDANCE_AGE,
+    },
     onroad::hud::presentation::{self, SetSpeed},
     paint::color,
     params::Read,
@@ -420,6 +423,13 @@ impl Hud {
     /// Kind, side and distance of the junction that the car's navigation announces.
     pub(crate) fn junction(&self) -> Result<Option<(u64, u64, String)>, Error> {
         let messages = self.context.messages.borrow();
+        let topic = messages
+            .state
+            .topic("carrotMan")
+            .map_err(crate::Error::from)?;
+        if !topic.fresh((self.context.now_monotonic)(), GUIDANCE_AGE) {
+            return Ok(None);
+        }
         let man = messages::carrot_man(&messages.state)?;
         let kind = u64::from(man.get_vehicle_navi_junction_type());
         let side = u64::from(man.get_vehicle_navi_junction_side());

@@ -149,7 +149,7 @@ impl ModelRenderer {
         });
         let ui = context.ui.borrow();
         let metric = ui.realtime.value.is_metric;
-        let (limit, turn) = guidance(&input, started_frame, metric, rect)?;
+        let (limit, turn) = guidance(&input, time, started_frame, metric, rect)?;
         let shown = |area: &Rect| self.signs && signs::free(area, card);
         let limit = limit.filter(|_| shown(&signs::SIGN));
         let turn = turn.filter(|turn| shown(&turn.area));
@@ -203,16 +203,21 @@ impl ModelRenderer {
     }
 }
 
+/// Longest silence of carrotMan (20 Hz) that keeps its guidance, s.
+pub(crate) const GUIDANCE_AGE: f64 = 0.5;
+
 /// Speed limit and next turn of the navigation. Old news could send the driver
-/// the wrong way, so they go as soon as it stops.
+/// the wrong way, so they go soon after it stops. The age tells: carrotMan has
+/// no set rate, so its topic stays `alive` for ever.
 fn guidance(
     input: &Input<'_>,
+    now: f64,
     started_frame: i64,
     metric: bool,
     rect: Rect,
 ) -> Result<(Option<i32>, Option<signs::Turn>), Error> {
     let topic = input.messages.topic("carrotMan")?;
-    if !topic.alive || !topic.valid || topic.receive_frame < started_frame {
+    if !topic.fresh(now, GUIDANCE_AGE) || topic.receive_frame < started_frame {
         return Ok((None, None));
     }
     let man = crate::state::messages::carrot_man(input.messages)?;
@@ -381,5 +386,85 @@ impl Widget for ModelRenderer {
         self.overlay = overlay;
         result?;
         Ok(RenderResult::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::log_capnp::event;
+    use openpilot_messaging::state::{Options, State};
+
+    fn message(fill: impl FnOnce(event::Builder<'_>)) -> Vec<u8> {
+        let mut message = capnp::message::Builder::new_default();
+        let mut event = message.init_root::<event::Builder>();
+        event.set_valid(true);
+        fill(event);
+        capnp::serialize::write_message_to_words(&message)
+    }
+
+    /// A camera of 60 and a right turn in 320 m, told by an app.
+    fn navigation() -> Vec<u8> {
+        message(|event| {
+            let mut man = event.init_carrot_man();
+            man.set_external_navigation_connected(true);
+            man.set_x_spd_limit(60);
+            man.set_x_spd_type(1);
+            man.set_x_turn_info(2);
+            man.set_x_dist_to_turn(320);
+        })
+    }
+
+    #[test]
+    fn guidance_goes_when_carrot_man_stops_and_comes_back_with_it() -> Result<(), Error> {
+        let names = [
+            "modelV2",
+            "radarState",
+            "carState",
+            "carParams",
+            "liveCalibration",
+            "longitudinalPlan",
+            "lateralPlan",
+            "controlsState",
+            "selfdriveState",
+            "carOutput",
+            "carrotMan",
+        ];
+        let mut sm = State::new(&names, Options::default())?;
+        sm.update(
+            10.,
+            &[
+                message(|event| _ = event.init_model_v2()),
+                message(|event| _ = event.init_radar_state()),
+                message(|event| _ = event.init_car_state()),
+                message(|event| _ = event.init_car_params()),
+                message(|event| _ = event.init_live_calibration()),
+                message(|event| _ = event.init_longitudinal_plan()),
+                message(|event| _ = event.init_lateral_plan()),
+                message(|event| _ = event.init_controls_state()),
+                message(|event| _ = event.init_selfdrive_state()),
+                message(|event| _ = event.init_car_output()),
+                navigation(),
+            ],
+        )?;
+        let shown = |sm: &State, now, started_frame| -> Result<_, Error> {
+            let rect = Rect {
+                width: 362.,
+                height: 194.,
+                ..Rect::default()
+            };
+            let (limit, turn) = guidance(&Input::new(sm)?, now, started_frame, true, rect)?;
+            Ok((limit, turn.is_some()))
+        };
+        assert_eq!(shown(&sm, 10.4, 0)?, (Some(60), true));
+        let next_drive = sm.frame() + 1;
+        assert_eq!(shown(&sm, 10.4, next_drive)?, (None, false));
+        // Only the car goes on talking.
+        sm.update(10.6, &[message(|event| _ = event.init_car_state())])?;
+        assert!(sm.topic("carrotMan")?.alive);
+        assert_eq!(shown(&sm, 10.6, 0)?, (None, false));
+        sm.update(70., &[navigation()])?;
+        assert_eq!(shown(&sm, 70., 0)?, (Some(60), true));
+        Ok(())
     }
 }
