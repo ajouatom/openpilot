@@ -773,7 +773,9 @@ class CarController(CarControllerBase):
 
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
-        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, self.blinking_signal))
+        hda_set_speed = (hyundaican.navi_limit_display(CC.enabled, CS, hud_control, set_speed_in_units)[0]
+                         if self.CP.openpilotLongitudinalControl else 0)
+        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, self.blinking_signal, hda_set_speed))
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and self.pedal_interceptor is None:
