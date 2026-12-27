@@ -82,7 +82,17 @@ fn snapshot(
         models::{GpuRecovery, GpuStatus, ModelBlock, ModelKind},
     };
 
-    let files = source.models.as_ref().ok_or(ErrorCode::Unavailable)?;
+    let files = if source.recovers() {
+        match &op {
+            Operation::Read => (),
+            Operation::Select(change) if matches!(change.kind, ModelKind::Internal) => (),
+            _ => return Err(ErrorCode::Unavailable),
+        }
+        source.recovery_models.as_ref()
+    } else {
+        source.models.as_ref()
+    }
+    .ok_or(ErrorCode::Unavailable)?;
     if !matches!(op, Operation::Read) && !source.write_models {
         return Err(ErrorCode::Unavailable);
     }
@@ -108,6 +118,17 @@ fn snapshot(
             files.library().map_err(|_| ErrorCode::Unavailable)?
         }
     };
+
+    if source.recovers() {
+        return Ok(ModelSnapshot {
+            external: group(library.external),
+            internal: group(library.internal),
+            internal_failed: library.internal_failed,
+            jetson_fresh: false,
+            gpu: None,
+            jetlink: None,
+        });
+    }
 
     // A missing device signal is unknown. Boot selection alone cannot establish activity.
     let params = source.params().ok();

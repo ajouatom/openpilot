@@ -218,6 +218,8 @@ pub(super) struct SettingsSource {
     #[cfg(unix)]
     pub(super) models: Option<Arc<carrot_platform::models::ModelFiles>>,
     #[cfg(unix)]
+    pub(super) recovery_models: Option<Arc<carrot_platform::models::ModelFiles>>,
+    #[cfg(unix)]
     pub(super) write_models: bool,
     #[cfg(unix)]
     pub(super) updates: Option<crate::update::Updates>,
@@ -274,6 +276,8 @@ impl SettingsSource {
             recovery: None,
             #[cfg(unix)]
             models: None,
+            #[cfg(unix)]
+            recovery_models: None,
             #[cfg(unix)]
             write_models: false,
             #[cfg(unix)]
@@ -412,6 +416,11 @@ impl SettingsSource {
             | super::TMUX_DOWNLOAD
             | super::TMUX_SAVE
             | super::DEVICE_CLOCK => false,
+            #[cfg(unix)]
+            super::MODELS if self.recovers() => {
+                self.recovery_models.is_some()
+                    && (operation == stringify!(get_models) || self.write_models)
+            }
             #[cfg(unix)]
             super::MODELS | super::MODEL_RETRY => {
                 self.models.is_some() && (operation == stringify!(get_models) || self.write_models)

@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { prepareModels } from './models.mjs';
 
 function git(cwd, ...args) {
   return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
@@ -24,6 +25,7 @@ async function building(root, run) {
 }
 
 export async function verifyRecovery(root, withHost, browser) {
+  prepareModels(root);
   for (const path of ['recovery', 'terminal/login', 'diagnostics', 'remote', 'data/state']) mkdirSync(join(root, path), { recursive: true });
   writeFileSync(join(root, 'diagnostics/tmux.txt'), 'build output\n');
   const remote = join(root, 'remote');
@@ -46,6 +48,22 @@ export async function verifyRecovery(root, withHost, browser) {
     assert.match(await (await page('/')).text(), /<title>Carrot Recovery · 6999<\/title>/);
     for (const path of ['/settings', '/intro', '/recovery.html']) assert.equal((await page(path)).status, 404, path);
 
+    // The recovery host only changes the next internal choice, under the same
+    // stale-selection check as the main web. Never change the current boot.
+    const path = 'system/models';
+    const initial = await api(path);
+    assert.equal(initial.internal.pending, 'cd210');
+    assert.equal(initial.gpu, null);
+    const pin = { kind: 'internal', expected: initial.internal.pending, id: 'k-model' };
+    const pinned = await api(path, 'PATCH', pin);
+    assert.equal(pinned.internal.pending, pin.id);
+    assert.equal(pinned.internal.current, initial.internal.current);
+    await api(path, 'PATCH', pin, 409);
+    await api(path, 'PATCH', { kind: 'external', expected: initial.external.pending, id: initial.external.pending }, 503);
+    await api(path + '/retry', 'POST', { key: '0'.repeat(64) }, 503);
+    const reset = await api(path, 'PATCH', { kind: 'internal', expected: pin.id, id: initial.internal.pending });
+    assert.equal(reset.internal.pending, initial.internal.pending);
+
     // A build holds the files. Reading stays possible, and nothing is changed underneath it.
     const report = await api('system/update/check', 'POST');
     assert.equal(report.state, 'available');
@@ -57,6 +75,18 @@ export async function verifyRecovery(root, withHost, browser) {
       assert.equal((await api('system/update')).head, before);
       assert.equal((await api('system/update/apply', 'POST', install)).outcome, 'busy');
     });
+    assert.equal(git(checkout, 'rev-parse', 'HEAD'), before);
+
+    // Exercise both maintenance operations on this disposable checkout.
+    const maintenance = (action, key) => api('system/update/apply', 'POST', {
+      action, head: before, target: before, branch: report.branch, keep: true, key,
+    });
+    git(checkout, 'branch', 'unused');
+    assert.equal((await maintenance('cleanup', '0123456789abcdee')).outcome, 'unchanged');
+    assert.equal(git(checkout, 'branch', '--list', 'unused'), '');
+    writeFileSync(join(checkout, 'version'), 'broken');
+    assert.equal((await maintenance('repair', '0123456789abcded')).outcome, 'unchanged');
+    assert.equal(git(checkout, 'status', '--porcelain'), '');
     assert.equal(git(checkout, 'rev-parse', 'HEAD'), before);
 
     await browser(url);

@@ -47,6 +47,10 @@ export function RecoveryGit(props: { locale: Locale; features: Capabilities | un
       { label: t().history, detail: report() && short(report()!.head), disabled: !report(), onSelect: () => open('history') },
       { label: t().repository, detail: tools.repository(), disabled: busy() || !canListRemotes(), separatorBefore: true, onSelect: () => open('repository') },
       { label: t().sync, detail: 'git sync', disabled: busy() || !canCheck(), onSelect: sync.ask },
+      { label: t().confirm.cleanup.title, disabled: locked || !canApply() || !report()?.branch,
+        onSelect: () => tools.choose('cleanup', report()!.head) },
+      { label: t().confirm.repair.title, disabled: locked || !canApply(),
+        onSelect: () => tools.choose('repair', report()!.head) },
       { label: t().undo, detail: 'git reset', disabled: locked || !canApply(), onSelect: () => open('undo') },
       { label: t().reset, disabled: locked || !canApply(), onSelect: () => open('reset') },
     ];

@@ -30,7 +30,11 @@ Use **Drive** for live video and the HUD, **Logs** for playback, analysis and tr
 
 For AR overlays or external remote terminal support, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
 
-### Advanced Git in Modern Web
+### Advanced Git in Modern Web and recovery on port 6999
+
+On the modern recovery page, open **Git** for the actions below. To keep other local branches, use **Sync branch** alone. **Reset changes** and **Restore tracked files offline** are separate actions.
+
+Open **Tools → Internal model** to compare the current and next boot choices. Pick a model and press **Use on next boot** to save, or close the dialog to cancel. If the save succeeds but the status refresh fails, retry the refresh before choosing again. The running model stays unchanged. Reboot while parked and check the result. Use the main web page for external model changes and retries. Repeated recovery startup failures bring back the legacy page on port 6999.
 
 Park and open **System → Updates**. Manual and automatic installs stop if the device cannot verify a fast-forward.
 

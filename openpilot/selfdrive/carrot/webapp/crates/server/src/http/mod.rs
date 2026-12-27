@@ -612,7 +612,13 @@ pub fn router_with_maintenance(
     source.diagnostics = sources.diagnostics.map(std::sync::Arc::new);
     source.power = sources.power.map(std::sync::Arc::new);
     source.recovery = sources.recovery.map(std::sync::Arc::new);
-    source.models = sources.models.map(std::sync::Arc::new);
+    // Recovery can change the next internal model, but never starts the model
+    // maintenance worker or exports the GPU report while the device boots.
+    if source.recovers() {
+        source.recovery_models = sources.models.map(std::sync::Arc::new);
+    } else {
+        source.models = sources.models.map(std::sync::Arc::new);
+    }
     source.write_models = sources.write_models;
     source.write_update_policy = sources.write_update_policy;
     source.updates = sources.repository.map(|root| {
