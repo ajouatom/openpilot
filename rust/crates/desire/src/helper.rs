@@ -100,6 +100,8 @@ pub struct DesireHelper {
     one_lane: bool,
     #[serde(skip)]
     stalk_counts: Option<[u8; 2]>,
+    #[serde(skip)]
+    cancel_button_count: Option<u8>,
     /// A flash after a lamp dropout still belongs to the held lever.
     #[serde(skip)]
     last_lane_stalk: u8,
@@ -279,6 +281,7 @@ impl Default for DesireHelper {
             asked: LaneCrossing::default(),
             one_lane: false,
             stalk_counts: None,
+            cancel_button_count: None,
             last_lane_stalk: 0,
             queued_lane_change: 0,
             double_tap: DoubleTap::default(),
@@ -1057,12 +1060,24 @@ impl DesireHelper {
             && self.boundary_indicator.blocked == 0
             && pressed != 0
             && last_lamps + pressed == 3;
-        if refused || kick_lamp {
-            self.lever_spent = !latched;
+        // CANCEL gives up what the driver still waits for, the next lane included. Only
+        // the press counts: a lever moved after it asks as always.
+        let count = car.cancel_button_count;
+        let cancel = self
+            .cancel_button_count
+            .replace(count)
+            .is_some_and(|last| last != count);
+        if cancel {
+            self.queued_lane_change = 0;
+            self.double_tap = DoubleTap::default();
+        }
+        let gave_up = refused || cancel && waits;
+        if gave_up || kick_lamp {
+            self.lever_spent = cancel || !latched;
             self.lane_change_refused = refused && runs;
             self.double_tap = DoubleTap::default();
         }
-        if refused || self.lever_spent && !authorized_remote {
+        if gave_up || self.lever_spent && !authorized_remote {
             driver_enabled = false;
             driver_changed = false;
         }
@@ -1331,7 +1346,7 @@ impl DesireHelper {
             && car.v_ego.is_finite()
             && car.v_ego >= 0.;
         let blocked = cancel_atc
-            || refused
+            || gave_up
             || !input.lateral_active
             || self.lane_change_timer > 10.0
             || trailer
@@ -1910,6 +1925,8 @@ impl DesireHelper {
         };
         if !continuing || self.lane_change_direction != self.auto_turn_signal {
             self.auto_turn_signal = 0;
+            // Left behind, it made card take every later change for ATC's own.
+            self.auto_turn_signal_lane_change = false;
         }
         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
             if turning && matches!(self.atc_type.as_str(), "turn left" | "turn right") {
@@ -3562,6 +3579,10 @@ mod atc_tests {
             d.step_without_probability();
         }
         assert_eq!(d.helper.auto_turn_signal, 0);
+        assert!(
+            !d.helper.auto_turn_signal_lane_change,
+            "the next change may be the driver's"
+        );
         assert_eq!(
             d.helper.lane_change_state,
             State::PreLaneChange,

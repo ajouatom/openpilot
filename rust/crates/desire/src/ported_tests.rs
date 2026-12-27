@@ -458,3 +458,46 @@ fn hazards_are_no_request() {
         }
     }
 }
+
+/// CANCEL ends a waiting change with its lamp, and only the lever brings one back:
+/// not the clear lane, not the lamp, not a lever that was latched all along.
+#[test]
+fn cancel_ends_a_waiting_change_until_the_lever_moves() {
+    for (latched, already) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut helper, mut road) = left_change(false);
+        road.car.cruise_cancel_state = already;
+        road.car.blinker_lever = if latched { 2 } else { 0 };
+        road.car.turn_signal_driver_direction = u8::from(latched);
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange, "no press");
+        road.car.cancel_button_count += 1;
+        road.car.cruise_cancel_state = true;
+        for frame in 0..80 {
+            road.car.left_blindspot = frame < 20;
+            assert_eq!(step(&mut helper, &road), State::Off, "{latched} {frame}");
+            assert_eq!((helper.desire, helper.blinker_hold_direction), (0, 0));
+        }
+        // The cruise is still cancelled: that alone stops no new lever.
+        road.car.stalk_counts[0] += 1;
+        assert_eq!(step(&mut helper, &road), State::PreLaneChange);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+    }
+}
+
+/// A change under way goes on after CANCEL, as before, but the next lane asked for
+/// during it is given up.
+#[test]
+fn cancel_leaves_a_running_change_and_takes_the_next_lane_back() {
+    for cancel in [false, true] {
+        let (mut helper, mut road) = left_change(true);
+        for y in [0.4, 3.] {
+            road.model.lane_lines[1].iter_mut().for_each(|v| *v = -y);
+            step(&mut helper, &road);
+        }
+        road.car.stalk_counts[0] += 1;
+        step(&mut helper, &road);
+        assert_eq!(helper.blinker_hold_direction, 1);
+        road.car.cancel_button_count += u8::from(cancel);
+        assert_eq!(step(&mut helper, &road), State::Starting);
+        assert_eq!(helper.blinker_hold_direction, u8::from(!cancel));
+    }
+}
