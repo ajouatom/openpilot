@@ -954,14 +954,6 @@ fn a_shift_down_off_the_pedal_drags_for_a_moment() {
         car.run(140);
         assert_eq!(open(&car), 0, "{feel} {paddles:?} {cycles} {kph} {brakes}");
     }
-    // A planner that already brakes hard is not taken below -3.
-    let mut car = Rig::driving();
-    car.put("VirtualShiftFeel", "2");
-    (car.accel, car.target) = (-2.5, -2.5);
-    car.run(200);
-    car.clear();
-    car.press(DOWN);
-    assert!(sent(lowest(&car), -3.), "{}", lowest(&car));
 }
 
 impl Rig {
@@ -981,7 +973,7 @@ impl Rig {
 /// took -0.39 and -4.00 m/s2 to 0.
 #[test]
 fn a_paddle_does_not_let_go_of_the_brakes() {
-    for (feel, drags) in [("1", false), ("2", true), ("3", false)] {
+    for feel in ["1", "2", "3"] {
         let mut car = Rig::driving();
         car.put("VirtualShiftFeel", feel);
         for (paddles, cycles, gear) in [(UP, 10, 5), (DOWN, 10, 4), (DOWN, 60, 3)] {
@@ -994,13 +986,9 @@ fn a_paddle_does_not_let_go_of_the_brakes() {
             assert_eq!(car.modes(), [1], "{feel} {paddles:?} {cycles}");
             assert!(car.scc.iter().all(|scc| scc.accel < -1.98));
             assert!(!car.pause.contains(&true), "the planner starts anew");
-            // Feel 2 has its moment of more braking all the same, but not for a held paddle.
-            let drag = drags && paddles == DOWN && cycles == 10;
-            let low = car.lowest();
-            assert!(sent(low, if drag { -3. } else { -2. }), "{feel}: {low}");
-            let harder = car.scc.iter().filter(|scc| scc.accel < -2.02).count();
-            assert_eq!((9..=11).contains(&harder), drag, "0.2 s: {harder}");
-            assert!(sent(car.last().accel, -2.));
+            // Nor does feel 2 add its moment of more braking to that which is needed.
+            assert!(sent(car.lowest(), -2.), "{feel}: {}", car.lowest());
+            assert!(car.jerks.iter().all(|jerk| *jerk < 12.6), "{feel}");
         }
     }
     // This panda may not hide the paddles, so the cluster warns: still better.
@@ -1046,6 +1034,56 @@ fn only_what_the_planner_wants_keeps_the_brakes_on() {
         car.run(4);
         assert!(car.hyundai.state.paddle_gap());
         assert_eq!(car.last().mode, 0);
+    }
+}
+
+/// Route 6f seg 24: 52.3 km/h, a car 56 m ahead, 12.4 m/s slower. Feel 2 sent -2.78.
+#[test]
+fn a_shift_down_adds_nothing_to_braking_that_is_needed() {
+    for feel in ["1", "2"] {
+        let mut car = Rig::driving();
+        car.put("VirtualShiftFeel", feel);
+        (car.kph, car.leads) = (52.3, Some([Some((56.2, -12.4)), None]));
+        car.wanting(-1.4, -1.5756, false);
+        car.press(DOWN);
+        assert_eq!(car.modes(), [1], "{feel}");
+        assert!(car.lowest() > -1.59, "{feel}: {}", car.lowest());
+        // The need begins in the gap: the braking is back, and nothing more.
+        car.wanting(0., 0., false);
+        car.paddles = DOWN;
+        car.run(6);
+        (car.accel, car.target) = (-1.5, -1.5);
+        car.run(4);
+        car.paddles = [false; 2];
+        car.run(140);
+        assert_eq!(car.modes(), [1, 0, 1], "{feel}");
+        assert!(car.lowest() > -1.52, "{feel}: {}", car.lowest());
+        // Not needed any more: the shift is felt as ever.
+        car.wanting(0., 0., false);
+        car.press(DOWN);
+        assert_eq!(car.modes(), [1, 0, 1], "{feel}");
+        assert_eq!(car.jerks.iter().any(|jerk| *jerk > 12.6), feel == "2");
+    }
+}
+
+/// 60 km/h, a car 40 m ahead, 6 m/s slower: -0.51 kept the brakes on, -0.50 let go.
+#[test]
+fn a_plan_that_wavers_around_the_need_does_not_let_go_of_the_brakes() {
+    for (before, target, gap) in [
+        (-0.5, -0.5, false),
+        (-0.51, -0.49, false),
+        (-0.8, -0.31, false),
+        (-0.8, -0.29, true),
+        (-0.49, -0.49, true), // light braking from the start: the shift is felt
+        (0., -0.31, true),
+    ] {
+        let mut car = Rig::driving();
+        car.leads = Some([Some((40., -6.)), None]);
+        car.wanting(0., before, false);
+        car.wanting(0., target, false);
+        car.press(DOWN);
+        let modes: &[u8] = if gap { &[1, 0, 1] } else { &[1] };
+        assert_eq!(car.modes(), modes, "{before} {target}");
     }
 }
 

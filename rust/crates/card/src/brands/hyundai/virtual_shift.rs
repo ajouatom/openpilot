@@ -79,8 +79,10 @@ pub(super) const TAP_GAP: u8 = 10;
 /// a lane departure (0.15 to 3.7 s). At the redline it does so on and off.
 const SHAKE: u8 = 15;
 const RATTLE: u16 = 10;
-/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes.
+/// Wanted deceleration (m/s2) from which a paddle does not let go of the brakes, and below
+/// which it goes on so: a plan that wavers around the first is still braking.
 const NEED: f64 = -0.5;
+const NEEDED: f64 = -0.3;
 /// More braking for a shift down with the foot off (m/s2), for how long, and how long
 /// the jerk limits stay open to let go of it.
 const DRAG: f64 = 1.2;
@@ -851,8 +853,7 @@ impl VirtualShift {
         self.redline = i.engaged && (self.limited || self.early);
         let waits = self.waits(i.engaged, foot, i.fcw);
         let (redline, torque) = (self.redline, self.wheel.torque);
-        // Without a gap a paddle may still be down: a held one or a pair gets no drag.
-        let drags = self.drag > 0 && i.paddles_up && self.shifter.tapped();
+        let drags = self.drag > 0 && i.paddles_up;
         self.drag -= u8::from(drags);
         let drag = if self.drag >= DRAG_BACK { DRAG } else { 0. };
         let shakes = self.shake > 0 || (self.limiter > 0 && (self.limiter - 1) / RATTLE % 2 == 0);
@@ -1084,11 +1085,16 @@ fn situation(
     let planner = f64::from(actuators.get_a_target());
     let shift = &mut state.virtual_shift;
     // The target too: accel follows it late.
-    let wants = f64::from(actuators.get_accel()) < NEED || planner < NEED;
+    let least = if shift.brakes { NEEDED } else { NEED };
+    let wants = f64::from(actuators.get_accel()).min(planner) <= least;
     shift.brakes = cc.get_enabled()
         && !cs.get_gas_pressed()
         && !cs.get_brake_pressed()
         && (fcw || wants || shift.brakes && state.paddle > 0);
+    if shift.brakes && shift.drag == DRAG_CYCLES + DRAG_BACK {
+        // The feel of a shift never starts on top of braking that is needed.
+        shift.drag = 0;
+    }
     if !shift.active() {
         shift.engaged = cc.get_enabled();
         (shift.redline, shift.early, shift.limited) = (false, false, false);
