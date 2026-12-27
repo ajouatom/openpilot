@@ -97,7 +97,14 @@ def models(requested=None):
   from openpilot.common import big_model_catalog as catalog
   if requested is not None:
     catalog.select_internal(requested)
-    if catalog.internal_id(pending=True) != requested:
+    # A missing or invalid preference falls back to the default on normal reads.
+    # It must never count as confirmation of an explicit save.
+    expected = {"selected": requested}
+    try:
+      saved = json.loads((catalog.storage() / "internal-selection.json").read_text())
+    except (OSError, ValueError) as exc:
+      raise ValueError("Could not read back the saved model. Check the next boot selection.") from exc
+    if saved != expected:
       raise ValueError("Could not verify the saved model. Check the next boot selection.")
   return {"ok": True, "options": catalog.INTERNAL,
           "current": catalog.internal_id(), "selected": catalog.internal_id(pending=True)}

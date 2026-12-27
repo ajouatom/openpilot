@@ -115,3 +115,16 @@ def test_switch_updates_target_only_on_success(tmp_path):
   assert target.read_text() == "main"
   tools.run(tmp_path, tmp_path, "switch", "next")
   assert target.read_text() == "next"
+
+
+@pytest.mark.parametrize("requested", ["scarab", "cd210"])
+@pytest.mark.parametrize("contents", [None, "{", '{"selected":"k-model"}'])
+def test_model_requires_exact_readback(tmp_path, monkeypatch, requested, contents):
+  from openpilot.common import big_model_catalog as catalog
+
+  monkeypatch.setenv("CARROT_BIG_MODEL_DIR", str(tmp_path))
+  monkeypatch.setattr(catalog, "select_internal", lambda key: None)
+  if contents is not None:
+    (tmp_path / "internal-selection.json").write_text(contents)
+  with pytest.raises(ValueError, match="saved model"):
+    tools.models(requested)
