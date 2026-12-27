@@ -43,6 +43,7 @@ class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
                kick_supported=False):
     self.params = Params()
+    self.tesla_wheel_supported = fingerprint in ("TESLA_MODEL_3", "TESLA_MODEL_Y")
     self.external_indicator_supported = boundary_indicator_supported
     self.boundary_indicator_supported = boundary_indicator_supported or kick_supported
     self.boundary_indicator_enabled = False
@@ -569,6 +570,13 @@ class DesireHelper:
       driver_enabled = driver_changed = False  # one-touch request timed out: ignore the lamp until it goes dark
     remote = self.bluetooth_commands.read(allowed=(lateral_active and carstate.canValid and
       not below_lane_change_speed and not trailer_maneuver_blocked))
+    wheel_event = getattr(carstate, "teslaWheelLaneEvent", 0)
+    if wheel_event and self.tesla_wheel_supported and abs(wheel_event) > getattr(self, "last_wheel_event", 0):
+      self.last_wheel_event = abs(wheel_event)
+      age = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)) - abs(wheel_event)
+      if (not remote and lateral_active and carstate.canValid and not below_lane_change_speed and not trailer_maneuver_blocked
+          and not driver_enabled and not stalk_press and not lever and 0 <= age < 150_000_000):
+        remote = "laneRight" if wheel_event > 0 else "laneLeft"
     # Separate authenticated voice intent; never synthesize physical remote events,
     # steering torque or turn-signal acknowledgement. All normal FSM gates remain.
     assistant_direction = None

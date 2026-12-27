@@ -18,6 +18,17 @@ from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.tcp import TcpTransport
 
 
+@pytest.mark.parametrize('selection, expected', enumerate(('auto', 'direct', 'ios', 'off')))
+def test_carrot_transport_preference(scratch, selection, expected):
+  from types import SimpleNamespace
+  params = SimpleNamespace(get_int=lambda key: selection)
+  path = scratch / 'mode'
+  assert mobile.transport_mode({}, path, params=params) == expected
+  path.write_text('android')
+  assert mobile.transport_mode({}, path, params=params) == 'android'
+  assert mobile.transport_mode({'JETLINK_TRANSPORT': 'usb'}, path, params=params) == 'usb'
+
+
 @pytest.fixture
 def scratch():
   # Do not let pytest's default tmp_path write outside this project.

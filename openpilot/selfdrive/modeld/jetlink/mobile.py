@@ -1,7 +1,7 @@
 """Composite cable transport; manual Android/USB use the existing bulk path.
 
 Daemon API:
-  mode = transport_mode()                  # env, /data/jetlink-transport, then auto
+  mode = transport_mode()                  # env, /data/jetlink-transport, then Params
   setup_gadget(mode)                       # root helper, BEFORE opening ep0
   owner = FfsTransport(..., gadget=GADGET)  # descriptors and UDC bind, keep alive
   cable = MobileCable(owner).start()       # auto/ios, AFTER bind; network + listener
@@ -49,8 +49,8 @@ class MobileLinkError(RuntimeError):
   pass
 
 
-def transport_mode(environ=None, config_path=None):
-  """Read env override, optional persistent mode file, then default auto.
+def transport_mode(environ=None, config_path=None, *, params=None):
+  """Read env override, optional persistent mode file, then startup preference.
 
   Only a missing file is harmless: unreadable configuration propagates OSError,
   and empty/invalid values fail explicitly. No network or phone inference.
@@ -64,7 +64,11 @@ def transport_mode(environ=None, config_path=None):
     try:
       value = (MODE_FILE if config_path is None else Path(config_path)).read_text().strip()
     except FileNotFoundError:
-      value = 'auto'
+      if params is None and environ is os.environ and config_path is None:
+        from openpilot.common.params import Params
+        params = Params()
+      selection = params.get_int('JetlinkTransport') if params is not None else 0
+      return {0: 'auto', 1: 'direct', 2: 'ios', 3: 'off'}.get(selection, 'auto')
   if value not in ('auto', 'usb', 'android', 'ios'):
     raise ValueError(f'Jetlink transport (JETLINK_TRANSPORT or {config_path or MODE_FILE}) must be auto, usb, android or ios, not {value!r}')
   return value
@@ -95,7 +99,10 @@ def _root(script, *args):
 
 def setup_gadget(mode=None):
   """Run the existing plain setup for USB, or add NCM before ep0/UDC binding."""
-  mode = transport_mode() if mode is None else transport_mode({'JETLINK_TRANSPORT': mode})
+  mode = transport_mode() if mode is None else mode
+  if mode == 'off':
+    return mode
+  mode = 'usb' if mode == 'direct' else transport_mode({'JETLINK_TRANSPORT': mode})
   if mode in ('auto', 'ios'):
     _root('setup_mobile.sh', 'gadget')
   else:

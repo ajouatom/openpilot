@@ -510,10 +510,15 @@ def initial_protocol(mode):
 def main():
   global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, SESSION_DETACHED
   logging.basicConfig(level=logging.INFO)
-  TRANSPORT_MODE = transport_mode()
+  preference = transport_mode()
+  # Direct USB starts with the Mac v3 handshake even when a v2 Jetson model is pinned.
+  TRANSPORT_MODE = 'usb' if preference == 'direct' else preference
+  if TRANSPORT_MODE == 'off':
+    log.info('Jetlink disabled until restart')
+    return
   SESSION_MODE = TRANSPORT_MODE
   ACTIVE_UDC, SESSION_DETACHED = None, False
-  protocol = initial_protocol(TRANSPORT_MODE)
+  protocol = initial_protocol(preference)
   if TRANSPORT_MODE in ('ios', 'android'):
     if protocol.version != 3:
       raise ValueError('Phone Jetlink mode requires protocol 3')
@@ -566,7 +571,7 @@ def main():
         mobile_unavailable = False
         ACTIVE_UDC, SESSION_DETACHED = None, False
         # Forget a previous host's wire choice after a physical detach.
-        protocol = initial_protocol(TRANSPORT_MODE)
+        protocol = initial_protocol(preference)
         if TRANSPORT_MODE in ('ios', 'android'):
           protocol.automatic = False
         if cleanup_error:

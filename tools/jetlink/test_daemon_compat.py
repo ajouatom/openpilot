@@ -281,6 +281,13 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     assert 'cable.start' not in calls and 'teardown' not in calls
 
 
+def test_off_skips_gadget_and_handshake(monkeypatch):
+  monkeypatch.setattr(daemon, 'TRANSPORT_MODE', 'usb')
+  monkeypatch.setattr(daemon, 'transport_mode', lambda: 'off')
+  monkeypatch.setattr(daemon, 'initial_protocol', lambda mode: pytest.fail('disabled transport'))
+  daemon.main()
+
+
 def test_parallax_usb_prefers_compatible_boot_protocol(monkeypatch):
   from jetlink.parallax_wire import MODEL_SHA
   monkeypatch.delenv('JETLINK_PROTOCOL', raising=False)
@@ -289,7 +296,7 @@ def test_parallax_usb_prefers_compatible_boot_protocol(monkeypatch):
   assert choice.automatic and choice.version == 2
   choice.handshake_failed()
   assert choice.version == 3
-  for mode in ('auto', 'ios', 'android'):
+  for mode in ('auto', 'direct', 'ios', 'android'):
     assert daemon.initial_protocol(mode).version == 3
   monkeypatch.setenv('JETLINK_PROTOCOL', '3')
   assert daemon.initial_protocol('usb').version == 3
