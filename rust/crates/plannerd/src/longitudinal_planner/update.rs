@@ -266,11 +266,11 @@ impl LongitudinalPlanner {
         self.targets(input, carrot, reset, parameters)?;
         self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
         self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
+        // Also while the car rolls: it follows the set speed, to know a lower one.
+        self.update_coasting(input, carrot, conditions, mono_clock);
         if let Some(roll) = roll {
             self.coasting.reset();
             self.coasting_target = roll.speed;
-        } else {
-            self.update_coasting(input, carrot, conditions, mono_clock);
         }
         if let Some(decision) = self.stop_line_decision.clone().filter(|d| d.active) {
             self.coasting_target = 0.;
