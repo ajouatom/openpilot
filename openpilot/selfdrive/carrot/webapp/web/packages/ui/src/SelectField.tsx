@@ -18,8 +18,39 @@ export interface SelectFieldProps {
   class?: string;
 }
 
-/** Tokenized custom select trigger + top-layer listbox menu (works cleanly inside native <dialog>). */
+/** Without the top layer (Safari before 17), a dialog clips and shifts a custom list. */
+const topLayer = typeof HTMLElement === 'undefined' || 'showPopover' in HTMLElement.prototype;
+
+/** Tokenized select. Opens its own list in the top layer, or the browser's where there is none. */
 export function SelectField(props: SelectFieldProps) {
+  return topLayer ? <ListSelect {...props} /> : <NativeSelect {...props} />;
+}
+
+function NativeSelect(props: SelectFieldProps) {
+  return (
+    <span class={`cw-select-wrap${props.class ? ` ${props.class}` : ''}`}>
+      <select
+        class="cw-select cw-select--native"
+        aria-label={props.label}
+        data-value={props.value}
+        disabled={props.disabled}
+        onChange={(event) => {
+          const { value } = event.currentTarget;
+          // The owner decides. Show its value until it accepts the choice.
+          event.currentTarget.value = props.value;
+          if (value !== props.value) props.onChange(value);
+        }}
+      >
+        <For each={props.options}>
+          {(option) => <option value={option.value} selected={option.value === props.value}>{option.label}</option>}
+        </For>
+      </select>
+      <IconChevronDown class="cw-select__chevron" />
+    </span>
+  );
+}
+
+function ListSelect(props: SelectFieldProps) {
   const listboxId = createUniqueId();
   let triggerRef: HTMLButtonElement | undefined;
   let menuRef: HTMLDivElement | undefined;

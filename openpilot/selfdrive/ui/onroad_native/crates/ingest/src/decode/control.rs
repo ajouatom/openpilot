@@ -2,7 +2,7 @@ use capnp::Result;
 use model::{AlertStatus, Line};
 
 use super::model::read_line;
-use super::{finite, read_text};
+use super::{finite, number_at, read_text};
 use crate::car_capnp::car_control::h_u_d_control::{AudibleAlert, VisualAlert};
 use crate::log_capnp::{
     controls_state, lateral_plan, live_parameters_data, longitudinal_plan, selfdrive_state,
@@ -89,10 +89,15 @@ pub(crate) struct LongitudinalPlan {
     pub signal_suspended: bool,
     /// 0 없음 · 1 출발 막기 · 2 준비 · 3 초록 확인
     pub assist_action: u8,
+    /// 2.5초 뒤의 속도(m/s)
+    pub speed_ahead: Option<f32>,
 }
 
+/// 계획의 속도 17칸 가운데 2.5초 뒤인 마지막 칸.
+const AHEAD: u32 = 16;
+
 impl LongitudinalPlan {
-    pub fn read(&mut self, m: longitudinal_plan::Reader) {
+    pub fn read(&mut self, m: longitudinal_plan::Reader) -> Result<()> {
         self.x_state = m.get_x_state();
         self.traffic_state = m.get_traffic_state();
         self.cruise_target = finite(m.get_cruise_target()).unwrap_or_default();
@@ -100,6 +105,8 @@ impl LongitudinalPlan {
         self.driving_mode = m.get_my_driving_mode();
         self.signal_suspended = m.get_signal_detection_suspended();
         self.assist_action = m.get_signal_assist_action();
+        self.speed_ahead = number_at(m.get_speeds()?, AHEAD);
+        Ok(())
     }
 }
 

@@ -141,5 +141,20 @@ pub(crate) fn plan(frame: &Frame) -> Plan {
     Plan {
         follow_distance: (plan.desired_distance > 0.0).then_some(plan.desired_distance),
         traffic_state: plan.traffic_state,
+        slowdown_kph: slowdown(frame),
     }
+}
+
+/// 멈추기 직전에는 줄일 속도가 늘 남아 있어 뜻이 없다(m/s).
+const SLOWEST: f32 = 2.5;
+
+/// 당근이 2.5초 안에 줄이려는 속도(km/h).
+fn slowdown(frame: &Frame) -> Option<f32> {
+    let (msg, link) = (frame.msg, frame.link);
+    let mine = msg.control.long_active && link.alive(S::CarControl) && link.alive(S::CarState);
+    let known = link.healthy(S::LongitudinalPlan) && frame.this_drive(S::LongitudinalPlan);
+    if !mine || !known || msg.car.v_ego <= SLOWEST {
+        return None;
+    }
+    msg.plan.speed_ahead.map(|ahead| ((msg.car.v_ego - ahead) * KPH).max(0.0))
 }

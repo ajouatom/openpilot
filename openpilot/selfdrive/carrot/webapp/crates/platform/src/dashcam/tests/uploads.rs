@@ -78,6 +78,46 @@ fn upload_prefers_originals_and_only_adds_other_safe_files_on_request() {
 }
 
 #[test]
+fn explicit_upload_survives_rotation_but_remains_bound_to_selected_files() {
+    let root = Fixture::new();
+    let first = root.add(A, 307);
+    record(&first, "rlog", 700);
+    let selected = root.add(A, 312);
+    record(&selected, "rlog.zst", 800);
+    let mut catalog = Catalog::new(root.0.clone());
+    let revision = catalog.segments(A, 0, 1, false).unwrap().revision;
+    let ids = ["312".into()];
+    let preview = |catalog: &mut Catalog| catalog.upload(A, &revision, false, &ids, false);
+    let original = preview(&mut catalog).unwrap();
+    assert_eq!(original.segments.len(), 1);
+    assert_eq!(original.segments[0].segment, format!("{A}--312"));
+
+    record(&root.add(A, 313), "rlog", 900);
+    assert_eq!(preview(&mut catalog).unwrap().stamp, original.stamp);
+    assert!(matches!(
+        catalog.upload(A, &revision, true, &ids, false),
+        Err(Error::Missing)
+    ));
+    assert!(matches!(
+        catalog.download(A, &revision, false, &ids),
+        Err(Error::Missing)
+    ));
+
+    fs::remove_dir_all(first).unwrap();
+    assert_eq!(preview(&mut catalog).unwrap().stamp, original.stamp);
+    let missing = ["307".into(), "312".into()];
+    assert!(
+        catalog
+            .upload(A, &revision, false, &missing, false)
+            .is_err()
+    );
+    fs::write(selected.join("rlog.zst"), b"replacement recording").unwrap();
+    assert_ne!(preview(&mut catalog).unwrap().stamp, original.stamp);
+    fs::remove_dir_all(selected).unwrap();
+    assert!(preview(&mut catalog).is_err());
+}
+
+#[test]
 fn selected_shows_missing_logs_while_recent_skips_them_across_routes() {
     let root = Fixture::new();
     record(&root.add(OLD, 0), "rlog", 1_500);

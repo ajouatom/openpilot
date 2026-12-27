@@ -32,6 +32,7 @@ const MAX_ASSETS: usize = 128;
 const HTML: &str = "text/html; charset=utf-8";
 const REVALIDATE: &str = "no-cache";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// `connect-src` is added per listener: for Safari 15 'self' does not include its sockets.
 const CSP: &str = "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 // Keep these entry points aligned with the device router. Never use a global
@@ -84,6 +85,11 @@ const INTRO: &[&str] = &[
     "/intro/done",
 ];
 
+type Pages = &'static [(&'static str, &'static [&'static str])];
+const SITE: Pages = &[("index.html", WEB), ("intro.html", INTRO)];
+/// All that the recovery port shows.
+const RECOVERY: Pages = &[("recovery.html", &["/", "/index.html"])];
+
 fn static_root() -> Option<PathBuf> {
     let exe = std::env::current_exe()
         .ok()
@@ -91,9 +97,10 @@ fn static_root() -> Option<PathBuf> {
     Some(exe.parent()?.join("static"))
 }
 
-pub(super) fn routes(access: &Access) -> Router {
+pub(super) fn routes(access: &Access, recovery: bool) -> Router {
+    let pages = if recovery { RECOVERY } else { SITE };
     static_root()
-        .and_then(|root| bundle(access, &root))
+        .and_then(|root| bundle(access, &root, pages))
         .unwrap_or_default()
 }
 
@@ -119,13 +126,13 @@ fn guest_bundle(access: &Access, root: &Path, id: &str) -> Option<Router> {
     with_assets(app, access, &support, &mut remaining)
 }
 
-fn bundle(access: &Access, root: &Path) -> Option<Router> {
+fn bundle(access: &Access, root: &Path, pages: Pages) -> Option<Router> {
     if !plain_directory(root) {
         return None;
     }
     let mut remaining = MAX_BYTES;
     let mut app = Router::new();
-    for (name, paths) in [("index.html", WEB), ("intro.html", INTRO)] {
+    for &(name, paths) in pages {
         let variants = snapshot(root, name, &mut remaining)?;
         if name == "index.html" {
             app = app
@@ -363,6 +370,7 @@ fn resource(
     mime: &'static str,
     cache: &'static str,
 ) -> MethodRouter {
+    let policy = access.content_policy(CSP);
     let route = get(
         move |Extension(id): Extension<RequestId>, req: Request| async move {
             if mime == HTML {
@@ -404,10 +412,7 @@ fn resource(
             if let Some(coding) = variant.coding {
                 headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(coding));
             }
-            headers.insert(
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(CSP),
-            );
+            headers.insert(header::CONTENT_SECURITY_POLICY, policy);
             headers.insert(
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),

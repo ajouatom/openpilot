@@ -5,6 +5,7 @@ mod install;
 mod live;
 mod preview;
 mod readiness;
+pub(super) mod recovery;
 mod service;
 mod state;
 mod verify;
@@ -92,6 +93,14 @@ fn launch(store: &Store, lock: &File, mode: &str, mut slot: Slot) -> io::Result<
     }
 }
 
+/// This device still has the address it was started for.
+fn leased(store: &Store) -> io::Result<()> {
+    if let Entry::Device(Some(ip)) | Entry::Rehearsal(Some(ip)) = store.entry {
+        std::net::UdpSocket::bind((ip, 0))?;
+    }
+    Ok(())
+}
+
 async fn run_selected(store: &Store, mode: &str, slot: Slot) -> io::Result<()> {
     let selected = store
         .target(slot)?
@@ -127,9 +136,7 @@ pub(super) async fn run(kind: &str, args: impl Iterator<Item = String>) -> io::R
     if args.len() == 1 {
         // A stale DHCP address is not a failed release. Preserve the proposal
         // for a launch with a current lease, before changing any boot record.
-        if let Entry::Device(Some(ip)) | Entry::Rehearsal(Some(ip)) = store.entry {
-            std::net::UdpSocket::bind((ip, 0))?;
-        }
+        leased(&store)?;
         return launch(&store, &lock, mode, store.begin()?);
     }
     let slot = Slot::parse(&args[1])?;
@@ -148,6 +155,8 @@ pub(super) async fn run(kind: &str, args: impl Iterator<Item = String>) -> io::R
         if slot == Slot::Bootstrap {
             return Err(error);
         }
+        // The address left during the start. No release could answer now.
+        leased(&store)?;
         return launch(&store, &lock, mode, store.fallback(slot)?);
     }
     Ok(())

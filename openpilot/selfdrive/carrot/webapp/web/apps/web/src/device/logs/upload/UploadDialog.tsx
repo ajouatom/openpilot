@@ -23,11 +23,11 @@ export function UploadDialog(props: {
   const [all, setAll] = createSignal(false);
   const [attempt, retry] = createSignal(0);
   const [plan, setPlan] = createSignal<UploadPlan>();
-  const [error, setError] = createSignal<'error' | 'changed' | 'unknown'>();
+  const [error, setError] = createSignal<'error' | 'changed' | 'reselect' | 'unknown'>();
   const [sending, setSending] = createSignal(false);
   const [reading, setReading] = createSignal(true);
   /** A plan without files is as unusable as one that could not be read. */
-  const problem = () => error() ?? (!reading() && !plan()?.files ? 'error' : undefined);
+  const problem = () => error() ?? (!reading() && !plan()?.files ? 'empty' : undefined);
   const locked = () => sending() || error() === 'unknown';
   let disposed = false;
   onCleanup(() => { disposed = true; });
@@ -42,11 +42,11 @@ export function UploadDialog(props: {
       if (request.signal.aborted) return;
       setPlan(data);
       setReading(false);
-    }).catch(() => {
+    }).catch(reason => {
       if (request.signal.aborted) return;
       setPlan(undefined);
       setReading(false);
-      setError('error');
+      setError(reason instanceof HttpError && reason.status === 404 ? 'reselect' : 'error');
     });
     return () => request.abort();
   });
@@ -61,7 +61,8 @@ export function UploadDialog(props: {
     } catch (reason) {
       if (disposed) return;
       setPlan(undefined);
-      setError(reason instanceof HttpError && reason.status === 409 ? 'changed' : 'unknown');
+      if (reason instanceof HttpError && reason.status === 404) setError('reselect');
+      else setError(reason instanceof HttpError && reason.status === 409 ? 'changed' : 'unknown');
     } finally {
       if (!disposed) setSending(false);
     }
@@ -78,7 +79,7 @@ export function UploadDialog(props: {
       <Show when={props.label}><strong>{props.label}</strong></Show>
       <Show when={!problem()} fallback={<>
         <p role="alert">{t()[problem() || 'error']}</p>
-        <Show when={error() && error() !== 'unknown'}>
+        <Show when={problem() !== 'unknown' && problem() !== 'reselect'}>
           <Button size="sm" onClick={() => retry(n => n + 1)}>{logs().retry}</Button>
         </Show>
       </>}>

@@ -384,10 +384,15 @@
   }
 
   .logs-segment-list {
-    --_row-padding: var(--cw-logs-card-segment-padding);
-    --_row-height: calc(var(--cw-logs-control-height) + 2 * var(--_row-padding));
-    --_five-rows: calc(5 * var(--_row-height) + 4 * var(--cw-border-width-thin));
-    max-block-size: clamp(var(--_row-height), 45dvh, var(--_five-rows));
+    --_thumb-width: var(--cw-size-thumb-compact-width);
+    --_thumb-height: var(--cw-size-thumb-compact-height);
+    --_row-padding: var(--cw-space-1);
+    --_row-height: calc(var(--_thumb-height) + 2 * var(--_row-padding));
+    --_ten-rows: calc(10 * var(--_row-height) + 9 * var(--cw-border-width-thin));
+    /* Leave the selection tools and app navigation visible when the list opens. */
+    --_bottom-nav: 0px;
+    --_available: calc(100dvh - var(--cw-navigation-appbar-height) - var(--_bottom-nav) - var(--_selection-height) - var(--cw-space-4));
+    max-block-size: clamp(var(--_row-height), var(--_available), var(--_ten-rows));
     overflow-y: auto;
     /* Let wheel and touch gestures continue down the page at either edge. */
     overscroll-behavior-y: auto;
@@ -402,7 +407,7 @@
      layout. A focused row must not contain its viewport-positioned menu. */
   .logs-segment-tile:not(:focus-within):not(:has(.cw-action-menu__panel)) {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto var(--cw-logs-control-height);
+    contain-intrinsic-block-size: auto var(--_thumb-height);
   }
 
   .logs-segment-tile {
@@ -461,6 +466,8 @@
   }
 
   .logs-segment-tile__thumb {
+    width: var(--_thumb-width);
+    height: var(--_thumb-height);
     background: var(--cw-stage-bg);
   }
 
@@ -796,13 +803,22 @@
     }
   }
 
+  @media (max-width: 639px) {
+    .logs-segment-list {
+      --_bottom-nav: calc(var(--cw-navigation-bottomnav-height) + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  @container (max-width: 359px) {
+    .logs-segment-list {
+      --_thumb-width: var(--cw-size-thumb-md-width);
+      --_thumb-height: var(--cw-size-thumb-md-height);
+    }
+  }
+
   @media (max-width: 559px) {
     .logs-card__selection {
       padding-inline-end: var(--cw-space-1);
-    }
-
-    .logs-segment-list {
-      --_row-padding: var(--cw-space-1);
     }
 
     .logs-segment-tile__copy {

@@ -14,8 +14,11 @@ use std::{
 };
 
 pub(super) const NEXT: &str = "next-7000.json";
-pub(super) const ATTEMPTED: &str = "attempted-7000.json";
+const ATTEMPTED: &str = "attempted-7000.json";
 const PENDING: &str = "trying-7000.json";
+/// Starts of the pending release that ended without a verdict.
+const INTERRUPTED: &str = "interrupted-7000";
+const MAX_INTERRUPTED: usize = 2;
 const STABLE: &str = "stable-7000.json";
 const CURRENT: &str = "current-7000";
 
@@ -94,16 +97,32 @@ impl Store {
         self.directory.sync_all()
     }
 
-    // Move intent out of the queue before touching the active link. An
-    // interrupted attempt must never be replayed by the next launcher.
+    // Move intent out of the queue before touching the active link. A verdict
+    // removes the pending record. One that is still here was cut short by a power
+    // loss or a new address, which says nothing about the release: try it again,
+    // but not without end, because the release itself may be what ends the device.
     pub fn begin(&self) -> io::Result<Slot> {
         let next = self.root.join(NEXT);
+        let interrupted = self.root.join(INTERRUPTED);
         if next.try_exists()? {
+            remove(&interrupted)?;
             self.replace(&next, PENDING)?;
-            Ok(Slot::Proposed)
-        } else {
-            Ok(Slot::Good)
+            return Ok(Slot::Proposed);
         }
+        if !self.root.join(PENDING).try_exists()? {
+            return Ok(Slot::Good);
+        }
+        let mut file = File::options()
+            .create(true)
+            .append(true)
+            .open(interrupted)?;
+        if file.metadata()?.len() >= MAX_INTERRUPTED as u64 {
+            return Ok(Slot::Good);
+        }
+        file.write_all(b".")?;
+        file.sync_all()?;
+        self.directory.sync_all()?;
+        Ok(Slot::Proposed)
     }
 
     fn stable(&self) -> io::Result<Stable> {
@@ -125,18 +144,27 @@ impl Store {
         })
     }
 
+    /// The release was started and rejected. Without any release to fall back on,
+    /// another try is better than staying on the read-only recovery web.
+    pub fn rejected(&self, selection: &Selection) -> io::Result<bool> {
+        Ok(self.stable()?.good.is_some() && self.recorded(ATTEMPTED, selection)?)
+    }
+
+    fn recorded(&self, name: &str, selection: &Selection) -> io::Result<bool> {
+        let record = self.root.join(name);
+        Ok(record.try_exists()?
+            && serde_json::from_slice::<Selection>(&fs::read(record)?)? == *selection)
+    }
+
     // A previous release may have been deliberately selected again via Git.
     // Only the active release and an already queued or attempted boot count.
     pub fn handled(&self, selection: &Selection) -> io::Result<bool> {
-        for name in [NEXT, PENDING, ATTEMPTED] {
-            let record = self.root.join(name);
-            if record.try_exists()?
-                && serde_json::from_slice::<Selection>(&fs::read(record)?)? == *selection
-            {
+        for name in [NEXT, PENDING] {
+            if self.recorded(name, selection)? {
                 return Ok(true);
             }
         }
-        Ok(self.stable()?.good.as_ref() == Some(selection))
+        Ok(self.rejected(selection)? || self.stable()?.good.as_ref() == Some(selection))
     }
 
     fn requires_approval(&self) -> io::Result<bool> {
@@ -226,6 +254,7 @@ impl Store {
 
     fn finish(&self) -> io::Result<()> {
         remove(&self.root.join(PENDING))?;
+        remove(&self.root.join(INTERRUPTED))?;
         self.directory.sync_all()
     }
 }

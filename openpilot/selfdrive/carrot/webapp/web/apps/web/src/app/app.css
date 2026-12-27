@@ -153,6 +153,14 @@
     user-select: text;
   }
 
+  /* Smaller text makes iOS zoom into the page on focus. */
+  @media (pointer: coarse) {
+    .cw-manual-field input,
+    .cw-manual-field textarea {
+      font-size: var(--cw-text-size-md);
+    }
+  }
+
   .cw-manual-field input:disabled {
     color: var(--cw-fg-muted);
   }

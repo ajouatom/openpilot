@@ -2,7 +2,7 @@ use std::ffi::c_int;
 use std::fs;
 use std::io::Read;
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use super::*;
 use crate::press::testing;
@@ -30,7 +30,7 @@ fn ignition_is_told_at_once_and_repeated() {
 }
 
 /// 받은 묶음을 짧게 적는다. 값만 온 것은 카메라를 기다리는 동안이라 뺀다.
-fn read(mut socket: UnixStream) -> Vec<(char, u32)> {
+fn read(mut socket: UnixStream, waiting: mpsc::Sender<()>) -> Vec<(char, u32)> {
     let mut out = Vec::new();
     let mut len = [0; 4];
     while socket.read_exact(&mut len).is_ok() {
@@ -46,15 +46,19 @@ fn read(mut socket: UnixStream) -> Vec<(char, u32)> {
                 assert_eq!(unit, if shot.key { testing::KEY } else { testing::DELTA });
                 (if shot.key { 'k' } else { 'p' }, shot.frame)
             }
-            Packet::State(state) => ('s', state as u32),
+            Packet::State(state) => {
+                let _ = waiting.send(());
+                ('s', state as u32)
+            }
             _ => continue,
         });
     }
     out
 }
 
-/// 두 번 켜지는 camerad. 두 번째에는 번호가 처음으로 돌아간다.
-fn cameras(orders: &Orders) {
+/// 두 번 켜지는 camerad. 두 번째에는 번호가 처음으로 돌아간다. 처음은 기다린다는 말을 듣고 켠다.
+fn cameras(orders: &Orders, waiting: mpsc::Receiver<()>) {
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     let road = CameraStream::Road as c_int;
     for first in [500, 0] {
         // SAFETY: 값만 넘긴다.
@@ -87,9 +91,11 @@ fn every_picture_carries_its_values_and_a_new_camera_starts_with_a_key() {
     let (outbox, writer) = Outbox::open(&ours, Arc::clone(&orders)).unwrap();
     let mut engine = Engine::open(Subject::Road, Device::C3, Press::new(testing::open), outbox).unwrap();
     let got = thread::scope(|scope| {
-        scope.spawn(|| cameras(&orders));
-        let reader = scope.spawn(|| read(theirs));
-        engine.run(&orders);
+        let (tell, waiting) = mpsc::channel();
+        let orders = &orders;
+        scope.spawn(move || cameras(orders, waiting));
+        let reader = scope.spawn(move || read(theirs, tell));
+        engine.run(orders);
         drop(engine);
         ours.shutdown(std::net::Shutdown::Both).unwrap();
         reader.join().unwrap()

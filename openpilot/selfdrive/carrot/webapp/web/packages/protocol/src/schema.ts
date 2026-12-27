@@ -1046,6 +1046,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/recovery/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["recovery_push"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["save_recovery_push"];
+        trace?: never;
+    };
     "/api/v1/settings/audit": {
         parameters: {
             query?: never;
@@ -3030,6 +3046,8 @@ export interface components {
             nonce: string;
             previous_origin: string;
         };
+        /** @enum {string} */
+        PushState: "ready" | "unregistered" | "unavailable";
         /** @description Only the fields used by the web client. Missing sensors are null, never a placeholder zero. */
         Reading: {
             /**
@@ -3122,6 +3140,13 @@ export interface components {
             requested: boolean;
         };
         RecordingRequest: {
+            enabled: boolean;
+        };
+        RecoveryPush: {
+            enabled: boolean;
+            state: components["schemas"]["PushState"];
+        };
+        RecoveryPushPatch: {
             enabled: boolean;
         };
         RemoteBranchRequest: {
@@ -3533,9 +3558,9 @@ export interface components {
             stream_epoch: string;
         };
         /** @enum {string} */
-        SupportAction: "status" | "size";
-        /** @enum {string} */
         SupportClose: "expired" | "stopped";
+        /** @enum {string} */
+        SupportDuration: "900" | "1800" | "3600";
         /** @enum {string} */
         SupportError: "invalid" | "conflict" | "forbidden" | "busy" | "unavailable";
         SupportGuestCommand: {
@@ -3543,29 +3568,65 @@ export interface components {
             /** @enum {string} */
             type: "auth";
         } | {
-            action: components["schemas"]["SupportAction"];
+            request: components["schemas"]["SupportRequest"];
             /** @enum {string} */
             type: "request";
+        } | {
+            data: string;
+            /** @enum {string} */
+            type: "input";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "typing";
+        } | {
+            /** @enum {string} */
+            type: "stop";
         };
+        /** @description Binary frames beside these carry the terminal's output. */
         SupportGuestEvent: {
+            /** Format: int32 */
+            command_timeout_seconds: number;
             control_granted: boolean;
             /** Format: int32 */
             expires_in: number;
+            /** @description Nothing runs while no owner looks at the device's web. */
+            owner_present: boolean;
             permission_mode: components["schemas"]["SupportMode"];
             /** @enum {string} */
             type: "ready";
         } | {
-            action: components["schemas"]["SupportAction"];
+            /** Format: int32 */
+            remaining: number;
+            /** @enum {string} */
+            type: "denied";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "typing";
+        } | {
+            /** Format: int32 */
+            cols: number;
+            /** Format: int32 */
+            rows: number;
+            /** @enum {string} */
+            type: "screen";
+        } | {
+            /** Format: int32 */
+            cols: number;
+            /** Format: int32 */
+            rows: number;
+            /** @enum {string} */
+            type: "resize";
+        } | {
             /** Format: int32 */
             expires_in: number;
             request_id: string;
             /** @enum {string} */
             type: "pending";
         } | {
-            action: components["schemas"]["SupportAction"];
             outcome: components["schemas"]["SupportOutcome"];
             request_id: string;
-            terminal?: components["schemas"]["SupportReading"] | null;
             /** @enum {string} */
             type: "result";
         } | {
@@ -3577,10 +3638,20 @@ export interface components {
             /** @enum {string} */
             type: "error";
         };
+        /**
+         * @description Keys that need no line of their own.
+         * @enum {string}
+         */
+        SupportKey: "ctrl_c" | "clear";
         /** @enum {string} */
         SupportMode: "approve_each" | "allow_all";
+        /**
+         * @description Whether the support channel received the address and the PIN.
+         * @enum {string}
+         */
+        SupportNotice: "off" | "sending" | "sent" | "failed";
         /** @enum {string} */
-        SupportOutcome: "approved" | "rejected" | "expired";
+        SupportOutcome: "approved" | "rejected" | "expired" | "failed";
         SupportOwnerCommand: {
             /** Format: int32 */
             command_timeout_seconds: number;
@@ -3600,10 +3671,25 @@ export interface components {
             session_id: string;
             /** @enum {string} */
             type: "decide";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "typing";
         };
         SupportOwnerEvent: {
+            failed?: components["schemas"]["SupportStep"] | null;
             /** @enum {string} */
             type: "idle";
+        } | {
+            /**
+             * Format: int32
+             * @description Of the download, once its size is known.
+             */
+            percent?: number | null;
+            session_id: string;
+            step: components["schemas"]["SupportStep"];
+            /** @enum {string} */
+            type: "starting";
         } | {
             /** Format: int32 */
             command_timeout_seconds: number;
@@ -3613,32 +3699,45 @@ export interface components {
             guest_count: number;
             guest_url: string;
             note: string;
+            notice: components["schemas"]["SupportNotice"];
             pending: components["schemas"]["SupportPending"][];
             permission_mode: components["schemas"]["SupportMode"];
-            pin?: string | null;
+            pin: string;
             session_id: string;
             /** @enum {string} */
             type: "active";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "typing";
         } | {
             code: components["schemas"]["SupportError"];
             /** @enum {string} */
             type: "error";
         };
         SupportPending: {
-            action: components["schemas"]["SupportAction"];
             /** Format: int32 */
             expires_in: number;
+            request: components["schemas"]["SupportRequest"];
             request_id: string;
         };
-        SupportReading: {
-            alive?: boolean | null;
-            /** Format: int32 */
-            clients?: number | null;
-            /** Format: int32 */
-            cols?: number | null;
-            /** Format: int32 */
-            rows?: number | null;
+        /** @description What a guest wants to happen in the owner's terminal. */
+        SupportRequest: {
+            command: string;
+            /** @enum {string} */
+            kind: "run";
+        } | {
+            key: components["schemas"]["SupportKey"];
+            /** @enum {string} */
+            kind: "key";
         };
+        /**
+         * @description What a session is waiting for before a guest can join.
+         * @enum {string}
+         */
+        SupportStep: "page" | "download" | "tunnel";
+        /** @enum {string} */
+        SupportTimeout: "15" | "30" | "60" | "120";
         SystemConnectivity: {
             carrier?: string | null;
             ipv4?: string | null;
@@ -3933,6 +4032,10 @@ export interface components {
             drive_hud_visible: boolean;
             replay_hud_visible: boolean;
             replay_insights_tab: components["schemas"]["InsightsTab"];
+            support_command_timeout_seconds: components["schemas"]["SupportTimeout"];
+            /** @description The last choices for a remote support session. */
+            support_permission_mode: components["schemas"]["SupportMode"];
+            support_ttl_seconds: components["schemas"]["SupportDuration"];
             vision_display_mode: components["schemas"]["DisplayMode"];
             web_language: components["schemas"]["WebLanguage"];
             web_sound_enabled: boolean;
@@ -3951,6 +4054,9 @@ export interface components {
             drive_hud_visible?: boolean;
             replay_hud_visible?: boolean;
             replay_insights_tab?: components["schemas"]["InsightsTab"];
+            support_command_timeout_seconds?: components["schemas"]["SupportTimeout"];
+            support_permission_mode?: components["schemas"]["SupportMode"];
+            support_ttl_seconds?: components["schemas"]["SupportDuration"];
             vision_display_mode?: components["schemas"]["DisplayMode"];
             web_language?: components["schemas"]["WebLanguage"];
             web_sound_enabled?: boolean;
@@ -6421,6 +6527,68 @@ export interface operations {
             };
         };
     };
+    recovery_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the phone hears of the recovery page at each start */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryPush"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    save_recovery_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryPushPatch"];
+            };
+        };
+        responses: {
+            /** @description The setting as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryPush"];
+                };
+            };
+            /** @description Request failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     settings_audit: {
         parameters: {
             query?: never;
@@ -7035,7 +7203,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent. */
+            /** @description Local support owner. SupportOwnerCommand and SupportOwnerEvent JSON messages. The separate guest listener accepts only SupportGuestCommand and replies with SupportGuestEvent and the terminal output as binary frames. */
             101: {
                 headers: {
                     [name: string]: unknown;
