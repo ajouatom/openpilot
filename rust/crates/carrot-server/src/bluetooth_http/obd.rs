@@ -156,16 +156,34 @@ mod tests {
         };
         let picked = format!(r#"{{"address": "{MAC}"}}"#);
 
-        // Not stationary: 409.
-        assert!(matches!(
-            post("obd-select", &picked).await,
-            Err(Failure::Http(StatusCode::CONFLICT, _))
-        ));
+        // Driving: every setup request passes on to BlueZ or the files, none is refused for the car's state.
         std::fs::write(
             runtime.join("status.json"),
-            r#"{"time": 99.5, "stationary": true}"#,
+            r#"{"time": 99.5, "stationary": false}"#,
         )
         .unwrap();
+        let config = service.config.clone();
+        let remote = r#"{"devices": {"AA:BB:CC:DD:EE:FF": {"profile": "generic", "enabled": true, "mapping": {}}}}"#;
+        std::fs::write(&config, remote).unwrap();
+        for on in [true, false] {
+            let learn = format!(r#"{{"address": "{MAC}", "enabled": {on}}}"#);
+            post("learn", &learn).await.unwrap();
+            let session = std::fs::read_to_string(runtime.join("learn.json")).unwrap();
+            assert_eq!(session.contains(MAC), on);
+        }
+        post("radio", r#"{"enabled": true}"#).await.unwrap();
+        for operation in [
+            "scan",
+            "pair",
+            "connect",
+            "disconnect",
+            "forget",
+            "car-select",
+            "b1-register",
+        ] {
+            let refused = post(operation, &picked).await;
+            assert!(matches!(refused, Err(Failure::Bluez(_))), "{operation}");
+        }
         // A bad address: 400.
         assert!(matches!(
             post("obd-select", r#"{"address": "bad"}"#).await,

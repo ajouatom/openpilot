@@ -187,3 +187,91 @@ fn the_daemon_sends_a_held_bvm_toggle_in_reverse_but_no_other_long_press() {
     assert!(journal("blinker.json").contains("bvmRight"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_key_learned_on_the_road_does_not_drive_the_car() {
+    // Setup has no speed, gear or cruise condition, so the learn session itself has to keep the press away.
+    let mac = "00:11:22:33:44:55";
+    let config = format!(
+        r#"{{"devices":{{"{mac}":{{"profile":"generic","enabled":true,"mapping":{{"key:115":"accelCruise"}}}}}}}}"#
+    );
+    let config = Config::parse(&config).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Engine::new(dir.path(), config.clone()).unwrap();
+    engine.update(VehicleSnapshot {
+        device_alive: true,
+        started: true,
+        car_alive: true,
+        car_valid: true,
+        can_valid: true,
+        controls_alive: true,
+        enabled: true,
+        gear_drive: true,
+        v_ego: 30.,
+        ..VehicleSnapshot::default()
+    });
+    assert!(!engine.gates().hold_blocked && !engine.gates().stationary);
+    let address = crate::Address::parse(mac).unwrap();
+    let inputs = indexmap::IndexMap::from([("remote".to_owned(), address.clone())]);
+    // The daemon opens the input again when a session starts or ends, with the keys held at that moment.
+    let session = |engine: &mut Engine, until: Option<f64>, held: &[u16], at: f64| {
+        let learn = until.map(|until| {
+            let text = format!(r#"{{"address": "{mac}", "until": {until}}}"#);
+            openpilot_logmessaged::JsonValue::parse(&text).unwrap()
+        });
+        assert_eq!(
+            engine
+                .reload(config.clone(), learn, &inputs, Seconds(at))
+                .open
+                .len(),
+            1
+        );
+        let held = held.iter().copied().collect();
+        engine
+            .connect("remote", &address, &held, Seconds(at))
+            .unwrap();
+    };
+    let key = |engine: &mut Engine, down: i32, at: f64| {
+        for (kind, code, value) in [(1, 115, down), (0, 0, 0)] {
+            let at = Seconds(at);
+            engine
+                .event(
+                    "remote",
+                    Event {
+                        kind,
+                        code,
+                        value,
+                        at,
+                    },
+                    at,
+                )
+                .unwrap();
+        }
+        engine
+            .flush("remote", Seconds(at + 0.36), Seconds(at + 0.36))
+            .unwrap();
+    };
+    let commands = || {
+        ["cruise.json", "attention.json", "lane.json", "blinker.json"]
+            .map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap())
+            .concat()
+            .matches("accelCruise")
+            .count()
+    };
+    session(&mut engine, Some(121.), &[], 1.);
+    key(&mut engine, 1, 2.);
+    key(&mut engine, 0, 2.1);
+    key(&mut engine, 1, 3.);
+    engine.write_status(Seconds(3.4)).unwrap();
+    let status = std::fs::read_to_string(dir.path().join("status.json")).unwrap();
+    assert!(
+        status.contains(r#""reason": "test""#) || status.contains(r#""reason":"test""#),
+        "{status}"
+    );
+    assert_eq!(commands(), 0);
+    session(&mut engine, None, &[115], 3.5); // the session ends with the key still down
+    key(&mut engine, 0, 4.);
+    assert_eq!(commands(), 0);
+    key(&mut engine, 1, 5.); // a new press drives again: one command, and its answer to the driver monitor
+    assert_eq!(commands(), 2);
+}

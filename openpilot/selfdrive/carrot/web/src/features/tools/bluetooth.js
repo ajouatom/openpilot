@@ -4,7 +4,7 @@ import { AUDIO_SINK, carDevices } from "./bluetooth_car.js";
 const WORDS = {
   ko: {
     obdHowTitle: "OBD2 동글 연결 순서",
-    obdSteps: "OBD 포트에 블루투스 ELM327 동글을 꽂습니다. 폰 앱은 끄세요(동글은 한 기기에만 붙습니다).\nJoongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다.\n정차·크루즈 해제 상태에서 ‘장치 검색 (30초)’을 누릅니다.\n내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다.\n폰에서 PIN(보통 1234)을 넣고 쓰던 동글이면 ‘OBD2 동글로 사용 (PIN 페어링)’을 눌러 PIN을 넣습니다.\n주행 중 1분 안에 화면 오른쪽 검은 칸에 타이어 압력·온도가 나오면 끝입니다. 진단기는 도구 > OBD 진단기에 있습니다.\n동글을 그만 쓰려면 ‘사용 안 함’, 바꾸려면 ‘삭제’를 누르고 새로 고릅니다.",
+    obdSteps: "OBD 포트에 블루투스 ELM327 동글을 꽂습니다. 폰 앱은 끄세요(동글은 한 기기에만 붙습니다).\nJoongyu Lab > 기기 > OBD 동글(BLE) 수집·타이어 표시를 켭니다.\n‘장치 검색 (30초)’을 누릅니다.\n내 동글을 찾아 ‘OBD2 동글로 사용’을 누릅니다. 페어링은 필요 없습니다.\n폰에서 PIN(보통 1234)을 넣고 쓰던 동글이면 ‘OBD2 동글로 사용 (PIN 페어링)’을 눌러 PIN을 넣습니다.\n주행 중 1분 안에 화면 오른쪽 검은 칸에 타이어 압력·온도가 나오면 끝입니다. 진단기는 도구 > OBD 진단기에 있습니다.\n동글을 그만 쓰려면 ‘사용 안 함’, 바꾸려면 ‘삭제’를 누르고 새로 고릅니다.",
     remoteHow: "블루투스 리모컨: ‘블루투스 리모컨으로 사용’을 누르면 페어링 후 리모컨 설정이 열립니다.",
     obdUse: "OBD2 동글로 사용", obdPinUse: "OBD2 동글로 사용 (PIN 페어링)", obdTag: "OBD2 동글", obdNone: "OBD2 동글: 선택 안 됨", obdOff: "사용 안 함", remoteUse: "블루투스 리모컨으로 사용", remoteSettings: "리모컨 설정",
     forgetConfirm: "이 장치의 저장된 연결 정보(페어링, 리모컨 매핑, OBD2 동글 지정)를 지웁니다. 장치는 다시 검색하면 목록에 나오고, 새로 고를 수 있습니다.", obdHint: "ELM327 추정 (FFF0)",
@@ -23,13 +23,13 @@ const WORDS = {
     fastHelp: "두 옵션을 끄면 키 버튼은 누르는 즉시 한 번 실행합니다. 터치 방향은 판별되는 즉시 실행하며, 터치 탭은 뗄 때 실행합니다. 꺼둔 동작의 매핑은 보존됩니다.",
     blinkHelp: "지원하는 젯슨 USB-CAN/B1 차량에서 실제 방향지시등을 조작합니다. 반대 방향을 빠르게 누르면 현재 점멸 종료 후 가장 최근 요청을 실행합니다(대기 최대 3.2초). 깜박이 자동제어 1·2에서는 5km/h 이하에서 켠 신호를 회전 완료까지 유지하며 같은 버튼으로 취소합니다. 순정 레버가 우선합니다. 실제 깜박이 입력에 기존 차로변경 설정이 반응할 수 있습니다.",
     title: "블루투스 연결", close: "닫기", scan: "장치 검색 (30초)", on: "블루투스 켜기", off: "블루투스 끄기",
-    help: "정차하고 크루즈를 해제한 상태에서 설정하세요. 매핑을 켜면 해당 장치의 원래 터치·키보드·볼륨 입력을 차단합니다. 차로변경은 기존 속도·측후방·조향 조건을 따릅니다. 휴대폰도 페어링할 수 있지만 통화·오디오·네트워크 기능은 제공하지 않습니다.",
+    help: "매핑을 켜면 해당 장치의 원래 터치·키보드·볼륨 입력을 차단합니다. 차로변경은 기존 속도·측후방·조향 조건을 따릅니다. 휴대폰도 페어링할 수 있지만 통화·오디오·네트워크 기능은 제공하지 않습니다.",
     empty: "장치를 페어링 모드로 놓고 검색하세요. 기존 휴대폰에 연결되어 있다면 그 연결을 해제하세요.",
     pair: "페어링", connect: "연결", disconnect: "연결 해제", forget: "삭제", paired: "페어링됨", connected: "연결됨",
     profile: "입력 종류", generic: "일반 키보드 / HID", enabled: "캐럿 매핑 사용 (원래 HID 입력 차단)",
     save: "매핑 저장", saved: "저장했습니다", test: "키 등록 / 시험 시작 (120초)", stop: "시험 종료", waiting: "시험 준비 중…",
     testing: "시험 중: 차량 명령은 보내지 않습니다. 버튼을 누르면 아래에 표시됩니다. 새 키는 자동으로 목록에 추가됩니다.",
-    idle: "입력 대기", blocked: "정차·크루즈 해제 상태 또는 입력 서비스가 확인되지 않아 설정할 수 없습니다.",
+    idle: "입력 대기",
     grabbed: "HID 입력 독점 중", inactive: "입력 독점 대기 (연결·매핑 사용 여부 확인)", learnHelp: "먼저 입력 종류와 매핑을 저장한 뒤 시험을 시작하세요. 일반 HID는 시험 중 버튼을 눌렀다 떼어 등록합니다. 변경한 기능은 다시 저장해야 적용됩니다. Yiser-J6의 길게 누르기 지원 여부는 리모컨이 보내는 실제 입력에 따라 다릅니다.",
     none: "사용 안 함", accelCruise: "크루즈 + (accelCruise)", decelCruise: "크루즈 − (decelCruise)",
     laneLeft: "왼쪽 차로변경", laneRight: "오른쪽 차로변경", paddleDecel: "패들 감속", gapAdjustCruise: "크루즈 갭",
@@ -52,7 +52,7 @@ const WORDS = {
   },
   en: {
     obdHowTitle: "Connecting the OBD2 dongle",
-    obdSteps: "Plug a Bluetooth ELM327 dongle into the OBD port. Close the phone app (the dongle accepts one device at a time).\nTurn on Joongyu Lab > Device > OBD dongle (BLE).\nStationary with cruise off, press ‘Scan devices (30s)’.\nFind your dongle and press ‘Use as OBD2 dongle’. No pairing is needed.\nA dongle that asked your phone for a PIN (usually 1234): press ‘Use as OBD2 dongle (PIN pairing)’ and enter the PIN.\nWhile driving, within a minute the tire pressure and temperature appear in the black column on the right of the screen. The diagnostic tool is under Tools > OBD diagnostics.\nTo stop using the dongle press ‘Not used’; to change dongles press ‘Delete’ and choose the new one.",
+    obdSteps: "Plug a Bluetooth ELM327 dongle into the OBD port. Close the phone app (the dongle accepts one device at a time).\nTurn on Joongyu Lab > Device > OBD dongle (BLE).\nPress ‘Scan devices (30s)’.\nFind your dongle and press ‘Use as OBD2 dongle’. No pairing is needed.\nA dongle that asked your phone for a PIN (usually 1234): press ‘Use as OBD2 dongle (PIN pairing)’ and enter the PIN.\nWhile driving, within a minute the tire pressure and temperature appear in the black column on the right of the screen. The diagnostic tool is under Tools > OBD diagnostics.\nTo stop using the dongle press ‘Not used’; to change dongles press ‘Delete’ and choose the new one.",
     remoteHow: "Bluetooth remote: press ‘Use as Bluetooth remote’; after pairing, the remote settings open.",
     obdUse: "Use as OBD2 dongle", obdPinUse: "Use as OBD2 dongle (PIN pairing)", obdTag: "OBD2 dongle", obdNone: "OBD2 dongle: none selected", obdOff: "Not used", remoteUse: "Use as Bluetooth remote", remoteSettings: "Remote settings",
     forgetConfirm: "Delete this device's saved connection (pairing, remote mapping, OBD2 dongle choice)? It shows up again when you scan, and you can choose it again.", obdHint: "likely ELM327 (FFF0)",
@@ -71,13 +71,13 @@ const WORDS = {
     fastHelp: "With both options off, keys fire once on press. Touch directions fire when identified; touch taps fire on release. Disabled gesture mappings are preserved.",
     blinkHelp: "Controls physical indicators on supported Jetson USB-CAN/B1 vehicles. Rapid opposite inputs keep the latest request until the current sequence ends (up to 3.2 seconds). Automatic turn signals mode 1/2 holds signals started at or below 5 km/h until turn completion; the same button cancels. The stock lever has priority. Existing lane-change settings may react to the actual indicators.",
     title: "Bluetooth connections", close: "Close", scan: "Scan devices (30s)", on: "Enable Bluetooth", off: "Disable Bluetooth",
-    help: "Configure while stationary with cruise disengaged. Enabling a mapping captures this device's original touch, keyboard and volume input. Lane changes retain existing speed, blind-spot and steering conditions. Phones can pair; calls, audio and networking are not provided.",
+    help: "Enabling a mapping captures this device's original touch, keyboard and volume input. Lane changes retain existing speed, blind-spot and steering conditions. Phones can pair; calls, audio and networking are not provided.",
     empty: "Put your device in pairing mode and scan. Disconnect it from its previous phone if needed.",
     pair: "Pair", connect: "Connect", disconnect: "Disconnect", forget: "Forget", paired: "Paired", connected: "Connected",
     profile: "Input profile", generic: "Generic keyboard / HID", enabled: "Use Carrot mapping (capture original HID input)",
     save: "Save mapping", saved: "Saved", test: "Learn / test keys (120s)", stop: "End test", waiting: "Preparing test…",
     testing: "Test mode: no vehicle commands. Press and release a button to see it below. New keys are added to the list automatically.",
-    idle: "Waiting for input", blocked: "Setup requires a fresh stationary, disengaged state and the input service.",
+    idle: "Waiting for input",
     grabbed: "Exclusive HID capture active", inactive: "Waiting for HID capture (check connection and mapping)",
     learnHelp: "Save the input profile and mapping before testing. Press and release each generic HID button during the test to learn it. Save again to apply edited actions. Long-press support on Yiser-J6 depends on the events reported by the remote.",
     none: "No action", accelCruise: "Cruise + (accelCruise)", decelCruise: "Cruise − (decelCruise)", laneLeft: "Lane change left", laneRight: "Lane change right",
@@ -100,7 +100,7 @@ const WORDS = {
   },
   zh: {
     obdHowTitle: "OBD2 适配器连接步骤",
-    obdSteps: "将蓝牙 ELM327 适配器插入 OBD 接口，并关闭手机 App（适配器同时只能连接一台设备）。\n开启 Joongyu Lab > 设备 > OBD 适配器(BLE)。\n在停车且退出巡航的状态下点击“扫描设备 (30秒)”。\n找到你的适配器并点击“用作 OBD2 适配器”，无需配对。\n手机连接时要求输入 PIN（通常为 1234）的适配器：点击“用作 OBD2 适配器 (PIN 配对)”并输入 PIN。\n行驶中一分钟内屏幕右侧黑色栏显示胎压和温度即完成。诊断工具在 工具 > OBD 诊断。\n停止使用适配器点击“不使用”，更换适配器时点击“删除”后重新选择。",
+    obdSteps: "将蓝牙 ELM327 适配器插入 OBD 接口，并关闭手机 App（适配器同时只能连接一台设备）。\n开启 Joongyu Lab > 设备 > OBD 适配器(BLE)。\n点击“扫描设备 (30秒)”。\n找到你的适配器并点击“用作 OBD2 适配器”，无需配对。\n手机连接时要求输入 PIN（通常为 1234）的适配器：点击“用作 OBD2 适配器 (PIN 配对)”并输入 PIN。\n行驶中一分钟内屏幕右侧黑色栏显示胎压和温度即完成。诊断工具在 工具 > OBD 诊断。\n停止使用适配器点击“不使用”，更换适配器时点击“删除”后重新选择。",
     remoteHow: "蓝牙遥控器：点击“用作蓝牙遥控器”，配对完成后会打开遥控器设置。",
     obdUse: "用作 OBD2 适配器", obdPinUse: "用作 OBD2 适配器 (PIN 配对)", obdTag: "OBD2 适配器", obdNone: "OBD2 适配器: 未选择", obdOff: "不使用", remoteUse: "用作蓝牙遥控器", remoteSettings: "遥控器设置",
     forgetConfirm: "删除该设备保存的连接信息（配对、遥控映射、OBD2 适配器选择）？重新扫描后仍会显示，可以重新选择。", obdHint: "疑似 ELM327 (FFF0)",
@@ -118,13 +118,13 @@ const WORDS = {
     fastHelp: "关闭这两个选项时，按键在按下时立即触发一次；触摸方向在识别后立即触发，轻触点击在松开时触发。已关闭手势的映射配置会保留。",
     blinkHelp: "在支持的 Jetson USB-CAN/B1 车辆上控制物理转向灯。快速按反方向会在当前闪烁结束后执行最新请求（最多等待 3.2 秒）。自动转向灯模式 1/2 在 5 km/h 以下开启的信号会保持到转弯完成，再按同侧按钮取消。原车拨杆优先。实际转向灯输入可能会触发已有变道设置。",
     title: "蓝牙连接", close: "关闭", scan: "扫描设备 (30秒)", on: "开启蓝牙", off: "关闭蓝牙",
-    help: "请在停车且退出巡航的状态下进行配置。启用映射会接管该设备原有的触摸、键盘和音量输入。变道仍遵循现有车速、盲区和转向条件。手机也可配对，但不提供通话、音频或网络功能。",
+    help: "启用映射会接管该设备原有的触摸、键盘和音量输入。变道仍遵循现有车速、盲区和转向条件。手机也可配对，但不提供通话、音频或网络功能。",
     empty: "请将设备置于配对模式后开始扫描。若已连接其他手机，请先断开。",
     pair: "配对", connect: "连接", disconnect: "断开连接", forget: "删除", paired: "已配对", connected: "已连接",
     profile: "输入类型", generic: "通用键盘 / HID", enabled: "启用 Carrot 映射（接管原 HID 输入）",
     save: "保存映射", saved: "已保存", test: "按键学习 / 测试 (120秒)", stop: "结束测试", waiting: "正在准备测试…",
     testing: "测试中：不会发送控车指令。按下并松开按钮即可在下方显示，新按键会自动加入列表。",
-    idle: "等待输入", blocked: "需要处于静止、未接管状态且输入服务已运行才能设置。",
+    idle: "等待输入",
     grabbed: "已独占接管 HID 输入", inactive: "等待接管 HID（请检查连接状态与是否启用映射）",
     learnHelp: "请先保存输入类型和映射配置，再开始测试。通用 HID 在测试期间按下并松开按键即可学习。修改功能后需再次保存生效。Yiser-J6 是否支持长按取决于遥控器实际发送的事件。",
     none: "不使用", accelCruise: "巡航 + (accelCruise)", decelCruise: "巡航 − (decelCruise)",
@@ -212,7 +212,7 @@ async function run(action) {
   finally { busy = false; lock(); }
 }
 function lock() {
-  dialog?.querySelectorAll('[data-mutation="true"]').forEach(e => { e.disabled = busy || !state?.runtime?.stationary || e.dataset.gestureDisabled === "true"; });
+  dialog?.querySelectorAll('[data-mutation="true"]').forEach(e => { e.disabled = busy || !state || e.dataset.gestureDisabled === "true"; });
 }
 function selectDevice(device) {
   if (dirty) { part("error").textContent = t("unsaved"); return; }
@@ -346,7 +346,7 @@ function renderPrompt() {
 async function refresh() {
   if (!dialog?.open) return;
   state = await api();
-  part("status").textContent = preparing ? t("carPreparing") : !state.runtime.stationary ? t("blocked") : state.available ? (state.adapters.some(a => a.discovering) ? t("scanning") : t("ready")) : t("unavailable");
+  part("status").textContent = preparing ? t("carPreparing") : state.available ? (state.adapters.some(a => a.discovering) ? t("scanning") : t("ready")) : t("unavailable");
   part("radio").textContent = t(state.radioEnabled ? "off" : "on");
   part("service").textContent = [state.error, !state.runtime.alive && t("noService"), ...Object.values(state.runtime.errors || {}),
     // a paired car has nothing to connect to until car_audio offers its sound: not a failed pairing

@@ -2,7 +2,7 @@
 //!
 //! Params only. soundd plays the comma speaker, car_audio the car and `web_sound/engine.rs` a phone; all follow these params,
 //! and whoever plays a listen request (EngineSoundPreview) writes 0 when it ends or the car moves. The switch, the sound and
-//! the output may change while driving, like any setting; listening and the Bluetooth part need the page's stationary guard.
+//! the output may change while driving, like any setting, and so may the car; only listening needs a stationary car.
 use super::{bad, obd, Failure, Service, Value};
 use crate::Error;
 use openpilot_bluetooth::{bluez::Device, Address};
@@ -49,9 +49,15 @@ pub(super) fn operation(path: &str) -> Option<&str> {
     .then_some(operation)
 }
 
-/// Only what touches the radio or makes a sound needs the car stopped; what ends it must always work.
-pub(super) fn needs_stationary(operation: &str) -> bool {
-    ["/preview", "/search"].contains(&operation)
+/// Only the listen button needs the car stopped: soundd ends a test sound as soon as the car moves.
+pub(super) fn allowed(operation: &str, service: &Service) -> Result<(), Failure> {
+    if operation == "/preview" && !service.stationary() {
+        return Err(Failure::Http(
+            hyper::StatusCode::CONFLICT,
+            "listening requires fresh stationary and disengaged state".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The page looks for or pairs the car: obdd lets the radio go (obdd `rest.rs`) and gives BR/EDR back, which a car needs.
@@ -472,17 +478,14 @@ mod tests {
         let page = Page::new();
         let runtime = page.root.path().join("runtime");
         let rests = |now| rest::resting(&page.params, &runtime, now);
-        assert_eq!(page.post("search", "{}").await, 409); // driving, or no word from the daemon
         assert!(!rests(NOW));
-        page.stationary(true);
+        page.stationary(false); // driving
         assert_eq!(page.post("search", "{}").await, 200);
         assert!(rests(NOW) && rests(NOW + 119.) && !rests(NOW + 120.));
-        page.stationary(false); // the car drives off: closing the page still gives the radio back
         assert_eq!(page.post("search-end", "{}").await, 200);
         assert!(!rests(NOW));
         assert_eq!(page.post("search-end", "{}").await, 200); // twice is fine
 
-        page.stationary(true);
         assert_eq!(page.post("search", "{}").await, 200);
         let mac = Address::parse(MAC).unwrap();
         assert!(select_scanned(&page.service, &mac, &[device(MAC, false)]).is_err());

@@ -110,7 +110,6 @@ impl Storage {
         register: bool,
     ) -> Result<B1Status, Failure> {
         let runtime = self.writer()?;
-        require_stationary(&self.runtime)?;
         // Coordinate with the updater's exclusive flock. Preserve its lock file,
         // pending seed and receipt even when the user forgets the enrollment.
         let flags =
