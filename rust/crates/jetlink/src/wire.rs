@@ -1,6 +1,8 @@
 //! Jetlink v2/v3 framing and FunctionFS descriptors.
 //! Ported from third_party/jetlink (MIT, Copyright (c) 2026 Zeph Leggett).
 use crate::Error;
+pub const WV_REQ: u16 = 0x4020;
+pub const WV_RESP: u16 = 0x4021;
 /// A stream selects one protocol before HELLO; version changes require reconnect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]

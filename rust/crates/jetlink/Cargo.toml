@@ -10,6 +10,7 @@ publish = false
 unsafe_op_in_unsafe_fn = "deny"
 
 [dependencies]
+crc32fast = "1"
 openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-modeld = { path = "../modeld" }

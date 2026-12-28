@@ -31,6 +31,7 @@ pub mod tcp;
 pub mod transition;
 pub mod wifi;
 pub mod wire;
+pub mod worldview;
 
 use std::time::Duration;
 

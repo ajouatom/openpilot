@@ -2840,9 +2840,9 @@ struct Event {
     nooInput @110 :Custom.NooInput;
     nooAux @111 :Custom.NooAux;
     nooStop @112 :Custom.NooStop;
-    customReserved6 @113 :Custom.CustomReserved6;
-    customReserved7 @114 :Custom.CustomReserved7;
-    customReserved8 @115 :Custom.CustomReserved8;
+    worldViewState @113 :Custom.WorldViewState;
+    worldViewPlan @114 :Custom.WorldViewPlan;
+    worldViewCanWatchdog @115 :Custom.WorldViewCanWatchdog;
     customReserved9 @116 :Custom.CustomReserved9;
     customReserved10 @136 :Custom.CustomReserved10;
     customReserved11 @137 :Custom.CustomReserved11;

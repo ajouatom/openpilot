@@ -1,0 +1,22 @@
+[package]
+name = "openpilot-worldviewd"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+openpilot-cereal = { path = "../cereal" }
+openpilot-params = { path = "../params" }
+openpilot-jetlink = { path = "../jetlink" }
+openpilot-messaging = { path = "../messaging" }
+openpilot-parallax = { path = "../parallax" }
+capnp = "=0.27.2"
+crc32fast = "1"
+rustix = { version = "1", features = ["time", "mm"] }
+signal-hook = "0.3"
+serde_json = "1"
+
+[dev-dependencies]
+flate2 = "1"
