@@ -1,8 +1,9 @@
-//! Reference candidate ranking, evaluated only for diagnostics.
+//! Reference candidate ranking and safety filter for worldview plans.
 use crate::{stabilize::Context, *};
 type Path = [[f32; 3]; 16];
 #[derive(Default)]
 pub struct Filter {
+    pub allow_no_bsd: bool,
     bends: Vec<f32>,
     last: Option<f32>,
     release: i32,
@@ -19,6 +20,7 @@ pub struct Plan {
     pub a: f32,
     pub path: Path,
     pub blocked: bool,
+    pub lat_blocked: bool,
 }
 fn sq(x: f32) -> f32 {
     x * x
@@ -50,7 +52,7 @@ struct Road {
     turn: [bool; 2],
 }
 impl Road {
-    fn read(t: &Tokens, c: &Context) -> Self {
+    fn read(t: &Tokens, c: &Context, allow_no_bsd: bool) -> Self {
         let active = |i: usize| t.mask[i] && t.lane[i][53] < 0.5;
         let points = |i: usize| {
             t.lane[i][..40]
@@ -107,7 +109,7 @@ impl Road {
         let v = t.ego[0];
         for (j, s) in [1., -1.].into_iter().enumerate() {
             neighbors[j] = lanes.iter().any(|z| (z + l - s * w).abs() < 0.4 * w);
-            blocked[j] = t.ego[62] < 0.5 || t.ego[60 + j] > 0.5;
+            blocked[j] = (!allow_no_bsd && t.ego[62] < 0.5) || t.ego[60 + j] > 0.5;
             for (i, q) in c.tracks.iter().enumerate() {
                 if !c.on[i] || q[2] <= 0.5 || q[0] <= -15. || q[0] >= 25. {
                     continue;
@@ -252,6 +254,7 @@ fn candidate(
             a,
             path: tr,
             blocked: false,
+            lat_blocked: false,
         },
         ..Default::default()
     };
@@ -342,6 +345,7 @@ fn candidate(
     q.score = score - pen - rest;
     q.confirmed = score - firm - rest;
     q.plan.blocked = q.hit || q.lat || curv || over || edge > 0.;
+    q.plan.lat_blocked = curv || edge > 0.8;
     q
 }
 impl Filter {
@@ -461,7 +465,7 @@ impl Filter {
     ) -> Plan {
         let v = t.ego[0];
         self.line(c, v);
-        let mut r = Road::read(t, c);
+        let mut r = Road::read(t, c, self.allow_no_bsd);
         self.bends.push(r.bend);
         if self.bends.len() > 5 {
             self.bends.remove(0);
@@ -591,5 +595,85 @@ impl Filter {
             plan.k = r.follow(v)
         }
         plan
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stabilize::Stabilizer;
+
+    fn straight_tokens(bsd_equipped: bool, left_bsd: bool, adjacent_car: bool) -> Tokens {
+        let mut t = Tokens::default();
+        t.ego[0] = 15.;
+        t.ego[60] = b(left_bsd);
+        t.ego[62] = b(bsd_equipped);
+        t.mask[160] = true;
+        for (idx, y) in [(0, 0.0f32), (1, 3.3f32)] {
+            for j in 0..10 {
+                t.lane[idx][4 * j..4 * j + 4].copy_from_slice(&[j as f32 * 5., y, 1., 0.]);
+            }
+            t.lane[idx][40] = 3.3;
+            t.mask[idx] = true;
+        }
+        if adjacent_car {
+            t.agent[0][..8].copy_from_slice(&[6., 3.3, 1., 0., 15., 0., 4.6, 1.9]);
+            t.agent[0][40] = 1.;
+            t.mask[96] = true;
+        }
+        t
+    }
+
+    fn lc_left_inputs() -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let mut res = vec![0.0f32; 24 * 48];
+        // Mode 4 (id/4 == 1 => left lane change): smooth +3.3m shift over 8s.
+        for j in 0..16 {
+            let f = ((j + 1) as f32 / 10.).clamp(0., 1.);
+            res[4 * 48 + 3 * j + 1] = 3.3 * f;
+        }
+        let mut mode = vec![0.0f32; 24];
+        mode[4] = 5.0;
+        let costs = vec![-10.0f32; 24 * 8];
+        (res, mode, costs)
+    }
+
+    #[test]
+    fn allow_no_bsd_enables_unequipped_lc_while_keeping_bsd_and_ttc_guards() {
+        let (res, mode, costs) = lc_left_inputs();
+
+        // Default (allow_no_bsd = false): bsd_equipped=0 blocks left lane change.
+        let mut t = straight_tokens(false, false, false);
+        let c = Stabilizer::default().step(&mut t);
+        let p_strict = Filter::default().step(&t, &c, &res, &mode, &costs);
+        assert_ne!(p_strict.pick / 4, 1);
+
+        // allow_no_bsd = true: bsd_equipped=0 permits left lane change when clear.
+        let mut t = straight_tokens(false, false, false);
+        let c = Stabilizer::default().step(&mut t);
+        let mut f = Filter {
+            allow_no_bsd: true,
+            ..Filter::default()
+        };
+        let p_open = f.step(&t, &c, &res, &mode, &costs);
+        assert_eq!(p_open.pick, 4);
+        assert!(!p_open.blocked);
+
+        // allow_no_bsd = true still respects an active BSD alert if present.
+        let mut t = straight_tokens(false, true, false);
+        let c = Stabilizer::default().step(&mut t);
+        let mut f = Filter {
+            allow_no_bsd: true,
+            ..Filter::default()
+        };
+        assert_ne!(f.step(&t, &c, &res, &mode, &costs).pick / 4, 1);
+
+        // allow_no_bsd = true still respects visible adjacent vehicle gap/TTC guard.
+        let mut t = straight_tokens(false, false, true);
+        let c = Stabilizer::default().step(&mut t);
+        let mut f = Filter {
+            allow_no_bsd: true,
+            ..Filter::default()
+        };
+        assert_ne!(f.step(&t, &c, &res, &mode, &costs).pick / 4, 1);
     }
 }

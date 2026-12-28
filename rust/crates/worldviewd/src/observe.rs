@@ -28,7 +28,7 @@ pub struct Observation {
 }
 impl Observation {
     pub fn align(&self) -> u8 {
-        if self.t.mask[0] {
+        if self.t.mask[0] || self.row.is_some() {
             1
         } else {
             2
@@ -164,11 +164,7 @@ impl Observation {
             },
         };
         if let (Some(g), Some(index)) = (fix, map) {
-            if g.get_has_fix()
-                && g.get_horizontal_accuracy() < 12.
-                && g.get_speed() > 2.
-                && obs.t.mask[0]
-            {
+            if g.get_has_fix() && g.get_horizontal_accuracy() < 12. && g.get_speed() > 0.5 {
                 obs.row = index.query(
                     &mut obs.t,
                     g.get_latitude(),
@@ -274,9 +270,16 @@ impl Observation {
                 && sig.get_visible()
                 && sig.get_distance_m() > 0
             {
+                let d = sig.get_distance_m() as f32 + FRONT;
+                if !t.mask[128] {
+                    t.element[0][0] = 1.;
+                    t.element[0][6] = d;
+                    t.element[0][13] = 0.6;
+                    t.mask[128] = true;
+                }
                 let l = &mut t.element[1];
                 l[2] = 1.;
-                l[6] = sig.get_distance_m() as f32 + FRONT;
+                l[6] = d;
                 l[8] = b(sig.get_red_valid() && sig.get_red_on());
                 l[10] = b(sig.get_green_valid() && sig.get_green_on());
                 l[11] = b(sig.get_left_valid() && sig.get_left_on());
@@ -363,10 +366,13 @@ impl Observation {
         }
     }
     pub fn pack(&self, session: u32, now: u64) -> Option<Vec<u8>> {
+        self.pack_with_flags(session, now, 0)
+    }
+    pub fn pack_with_flags(&self, session: u32, now: u64, flags: u16) -> Option<Vec<u8>> {
         let mut p = Vec::with_capacity(wire::REQ);
         p.extend(b"WVW2");
         p.extend(2u16.to_le_bytes());
-        p.extend(0u16.to_le_bytes());
+        p.extend(flags.to_le_bytes());
         p.extend(self.frame.to_le_bytes());
         p.extend(session.to_le_bytes());
         p.extend(self.time.to_le_bytes());

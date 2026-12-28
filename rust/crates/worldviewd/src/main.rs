@@ -1,4 +1,4 @@
-//! Diagnostic worldview observer. Publishers deliberately exclude actuator/plan owners.
+//! World-View planner daemon, CAN watchdog, and direct-control plan publisher.
 use openpilot_cereal::{
     custom_capnp::{
         world_view_plan::Intent,
@@ -11,6 +11,7 @@ use openpilot_messaging::{
     runtime::{PubMaster, SubMaster},
     state::{Options, Poll},
 };
+use openpilot_params::Params;
 use openpilot_worldviewd::{
     filter::{Filter, Plan},
     map::Index,
@@ -52,6 +53,45 @@ struct Stream {
     time: u64,
     reply: u64,
 }
+#[derive(Clone, Copy, Debug)]
+struct Policy {
+    direct_control: bool,
+    allow_no_bsd: bool,
+    allow_coarse_turn: bool,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            direct_control: true,
+            allow_no_bsd: true,
+            allow_coarse_turn: true,
+        }
+    }
+}
+impl Policy {
+    fn flags(self) -> u16 {
+        u16::from(self.direct_control)
+            | (u16::from(self.allow_no_bsd) << 1)
+            | (u16::from(self.allow_coarse_turn) << 2)
+    }
+    fn read(params: &Params) -> Self {
+        let flag = |key: &str| {
+            params
+                .get(key)
+                .ok()
+                .flatten()
+                .filter(|v| !v.is_empty())
+                .as_deref()
+                .unwrap_or(b"1")
+                == b"1"
+        };
+        Self {
+            direct_control: flag("WorldViewDirectControl"),
+            allow_no_bsd: flag("WorldViewAllowNoBsd"),
+            allow_coarse_turn: flag("WorldViewAllowCoarseTurn"),
+        }
+    }
+}
 #[derive(Default)]
 struct Replay {
     // Two alternating 10 Hz histories: do not halve dwell/confirmation intervals.
@@ -64,6 +104,7 @@ struct Replay {
     last_frame: Option<u32>,
     align: u8,
     reason: &'static str,
+    policy: Policy,
 }
 fn argmax(v: &[f32]) -> usize {
     (1..v.len()).fold(0, |j, i| if v[i] > v[j] { i } else { j })
@@ -119,6 +160,7 @@ impl Replay {
         if f.obs.time.saturating_sub(s.reply) > 150_000_000 {
             s.filter = Filter::default()
         }
+        s.filter.allow_no_bsd = self.policy.allow_no_bsd;
         s.reply = f.obs.time;
         let plan = s.filter.step(
             &f.obs.t,
@@ -134,12 +176,16 @@ impl Replay {
             self.reason = "nonfinite";
             return;
         }
-        self.reason = if self.align == 2 {
-            "lost"
+        self.reason = if !self.policy.direct_control {
+            "diagnostic_only"
+        } else if self.align == 2 {
+            "lost_lat_only"
+        } else if plan.lat_blocked {
+            "lat_blocked"
         } else if plan.blocked {
             "filtered"
         } else {
-            "diagnostic_only"
+            ""
         };
         self.last = Some(Answer {
             plan,
@@ -151,6 +197,36 @@ impl Replay {
             stop: argmax(&raw[1374..]) as u8,
         });
     }
+    fn activation(&self) -> (bool, bool, bool, bool, &'static str) {
+        if self.session == 0 {
+            return (false, false, false, true, "disconnected");
+        }
+        if !self.policy.direct_control {
+            return (false, false, false, true, "diagnostic_only");
+        }
+        let Some(a) = &self.last else {
+            return (false, false, false, true, self.reason);
+        };
+        let active_lon = true;
+        let align_lat_ok = self.align == 0 || (self.align == 1 && self.policy.allow_coarse_turn);
+        let active_lat = align_lat_ok && !a.plan.lat_blocked;
+        let active_lc =
+            active_lat && !a.plan.blocked && matches!(a.intent, Intent::LcLeft | Intent::LcRight);
+        let reason = if active_lat {
+            if a.plan.blocked {
+                "filtered"
+            } else {
+                ""
+            }
+        } else if self.align == 2 {
+            "lost_lat_only"
+        } else if !align_lat_ok {
+            "coarse_lat_disabled"
+        } else {
+            "lat_blocked"
+        };
+        (active_lat, active_lon, active_lc, a.plan.blocked, reason)
+    }
     fn tick(
         &mut self,
         mut obs: Observation,
@@ -159,8 +235,10 @@ impl Replay {
     ) -> Result<()> {
         let now = now_ns();
         if self.align != obs.align() {
-            self.clear("alignment");
-            self.align = obs.align()
+            // Preserve stabilizer/flashing-red history across brief vision lane-line dropouts.
+            self.last = None;
+            self.align = obs.align();
+            self.reason = "alignment";
         }
         let mut buf = [0; wire::RESP + 1];
         for _ in 0..8 {
@@ -204,7 +282,7 @@ impl Replay {
             let ctx = st.st.step(&mut obs.t);
             phase = ctx.phase;
             if self.session != 0 {
-                match obs.pack(self.session, now_ns()) {
+                match obs.pack_with_flags(self.session, now_ns(), self.policy.flags()) {
                     Some(p) if socket.send_to(&p, wire::PHONE).is_ok() => {
                         self.queue.push_back(Frame {
                             obs: Observation {
@@ -244,12 +322,9 @@ impl Replay {
         state.set_n_lanes(count(&obs.t.mask[..96]));
         state.set_n_agents(count(&obs.t.mask[96..128]));
         state.set_n_elements(count(&obs.t.mask[128..144]));
-        state.set_active_mode(1);
-        state.set_reject_reason(if self.session == 0 {
-            "disconnected"
-        } else {
-            self.reason
-        });
+        let (active_lat, active_lon, active_lc, safety_blocked, reject_reason) = self.activation();
+        state.set_active_mode(if self.policy.direct_control { 4 } else { 1 });
+        state.set_reject_reason(reject_reason);
         pm.send(
             "worldViewState",
             &capnp::serialize::write_message_to_words(&message),
@@ -259,14 +334,12 @@ impl Replay {
         root.set_log_mono_time(now);
         root.set_valid(self.last.is_some());
         let mut plan = root.init_world_view_plan();
-        // No control authorization. The event-level validity describes telemetry only.
-        plan.set_valid(false);
-        plan.set_safety_blocked(true);
-        plan.set_reject_reason(if self.session == 0 {
-            "disconnected"
-        } else {
-            self.reason
-        });
+        plan.set_valid(active_lat || active_lon);
+        plan.set_active_lat(active_lat);
+        plan.set_active_lon(active_lon);
+        plan.set_active_lane_change(active_lc);
+        plan.set_safety_blocked(safety_blocked);
+        plan.set_reject_reason(reject_reason);
         if let Some(a) = &self.last {
             plan.set_frame_id(a.frame);
             plan.set_capture_ns(a.time);
@@ -331,9 +404,20 @@ fn observer(stop: &AtomicBool) -> Result<()> {
         },
     )?;
     let mut pm = PubMaster::for_runtime(&["worldViewState", "worldViewPlan"])?;
+    let params = Params::for_runtime().ok();
     let mut replay = Replay::default();
+    if let Some(p) = &params {
+        replay.policy = Policy::read(p);
+    }
+    let mut ticks = 0u64;
     while !stop.load(Ordering::Relaxed) {
         sub.update(Duration::from_millis(55))?;
+        if ticks.is_multiple_of(20) {
+            if let Some(p) = &params {
+                replay.policy = Policy::read(p);
+            }
+        }
+        ticks = ticks.wrapping_add(1);
         let obs = Observation::read(&sub.state, now_ns(), index.as_ref()).unwrap_or_default();
         replay.tick(obs, &socket, &mut pm)?;
     }
@@ -416,5 +500,42 @@ mod tests {
         r.receive(&123u32.to_le_bytes(), 250);
         r.receive(&p, 300);
         assert!(r.last.is_none() && r.queue.is_empty());
+    }
+    #[test]
+    fn direct_control_activation_gates_and_policy_flags() {
+        let mut r = queued();
+        r.receive(&response(), 300);
+        assert_eq!(r.policy.flags(), 0b111);
+
+        // Default direct_control=true, COARSE + allow_coarse_turn=true => lat+lon active.
+        let (lat, lon, lc, _, _) = r.activation();
+        assert!(lat && lon && !lc);
+
+        // LcLeft intent when unblocked activates lane change.
+        if let Some(a) = &mut r.last {
+            a.intent = Intent::LcLeft;
+            a.plan.blocked = false;
+            a.plan.lat_blocked = false;
+        }
+        assert_eq!(r.activation(), (true, true, true, false, ""));
+
+        // LOST alignment keeps longitudinal active while disabling lateral & lane change.
+        r.align = 2;
+        assert_eq!(r.activation(), (false, true, false, false, "lost_lat_only"));
+
+        // COARSE with allow_coarse_turn=false disables lateral, keeps longitudinal.
+        r.align = 1;
+        r.policy.allow_coarse_turn = false;
+        assert_eq!(
+            r.activation(),
+            (false, true, false, false, "coarse_lat_disabled")
+        );
+
+        // direct_control=false disables all actuation cleanly.
+        r.policy.direct_control = false;
+        assert_eq!(
+            r.activation(),
+            (false, false, false, true, "diagnostic_only")
+        );
     }
 }

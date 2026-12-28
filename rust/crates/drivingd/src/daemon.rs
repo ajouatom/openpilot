@@ -195,6 +195,11 @@ pub fn run(
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)
         .with_assistant(&fingerprint, native_voice),
     );
+    let mut wv_policy = openpilot_driving_modeld::worldview::Policy::read(&params);
+    let mut wv_controller = openpilot_driving_modeld::worldview::Controller::default();
+    if wv_policy.direct_control && wv_policy.allow_no_bsd {
+        publication.desire.config.atc_without_bsd = true;
+    }
     let mut commands = CommandReader::new(
         Path::new("/dev/shm/carrot-bluetooth"),
         "lane",
@@ -236,6 +241,12 @@ pub fn run(
         let cpu_start = thread_cpu();
         if state.begin_iteration() {
             state.refresh(parameters::settings(&params)?);
+        }
+        if frame_count.is_multiple_of(20) {
+            wv_policy = openpilot_driving_modeld::worldview::Policy::read(&params);
+            if wv_policy.direct_control && wv_policy.allow_no_bsd {
+                publication.desire.config.atc_without_bsd = true;
+            }
         }
         camera_gap.received.clear();
         let Some(pair) =
@@ -640,6 +651,19 @@ pub fn run(
                 }
                 _ => None,
             };
+            let wv_sample = openpilot_driving_modeld::worldview::read(&subscribers.state, now);
+            let wv_decision = wv_controller.step(
+                wv_policy,
+                wv_sample,
+                sources.car.get_can_valid() && !sources.car.get_can_timeout(),
+                sources.control.get_lat_active(),
+                sources.car.get_steering_pressed(),
+                sources.car.get_steer_fault_temporary() || sources.car.get_steer_fault_permanent(),
+                sources.car.get_left_blinker(),
+                sources.car.get_right_blinker(),
+                publication.desire.lane_change_state == openpilot_desire::types::State::Off,
+            );
+            let wv_lc_cmd = wv_decision.lane_change_cmd;
             let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
@@ -662,7 +686,9 @@ pub fn run(
                         external.status.decision.source,
                         runtime.raw_predictions(),
                     )?,
-                    curvature: answer.as_ref().and_then(|answer| answer.noo_curvature),
+                    curvature: wv_decision
+                        .curvature
+                        .or_else(|| answer.as_ref().and_then(|answer| answer.noo_curvature)),
                 },
                 Sources {
                     car: sources.car,
@@ -688,7 +714,11 @@ pub fn run(
                     )?,
                 },
                 || config.clone().unwrap_or_default(),
-                |allowed| commands.read(allowed, process::monotonic()),
+                |allowed| {
+                    commands
+                        .read(allowed, process::monotonic())
+                        .or_else(|| allowed.then_some(wv_lc_cmd).flatten().map(str::to_owned))
+                },
             )?;
             model_valid = messages
                 .model

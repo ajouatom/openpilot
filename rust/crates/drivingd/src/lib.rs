@@ -22,6 +22,7 @@ pub mod state;
 pub mod usb_model;
 pub mod usb_selection;
 pub mod wire;
+pub mod worldview;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
