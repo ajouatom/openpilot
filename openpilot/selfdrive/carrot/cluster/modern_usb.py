@@ -130,8 +130,9 @@ def renderer_for(base, *, live=False):
             value = round(cr.display_speed(cr.clamp(speed, 0., cr.MAX_SPEED_KPH), self.is_metric))
             cruise = self._cruise_set_visible(state)
             override_visible = cruise and state.cruise_override_kph is not None
-            drive_color = WHITE if state.driver_override else ENGAGED if state.cruise_display_state == "engaged" else DIM
-            draw(self._cruise_set_speed_text(state), 17, 219, 77, drive_color if cruise else DIM,
+            engaged = state.cruise_display_state == "engaged"
+            set_color = WHITE if state.driver_override else GREEN if engaged else DIM
+            draw(self._cruise_set_speed_text(state), 17, 219, 77, set_color if cruise else DIM,
                  heavy=True, room=116 if override_visible else 196)
             if override_visible:
                 target = round(cr.display_speed(state.cruise_override_kph, self.is_metric))
@@ -156,8 +157,9 @@ def renderer_for(base, *, live=False):
             else:
                 self._draw_text_with_stroke(self._ellipsize_text(mode, 30, 163),81,435,30,state.carrot_cruise_color or WHITE,INK,2)
             if state.cruise_gap:
+                gap_color = WHITE if state.driver_override else ENGAGED if engaged else DIM
                 for i in range(4):
-                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, drive_color if i < state.cruise_gap else (82, 85, 87))
+                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
             if state.speed_limit_kph is not None:
                 limit = str(round(cr.display_speed(state.speed_limit_kph, self.is_metric)))
                 for r, color in ((47, WHITE), (44, (199, 39, 36)), (34, WHITE)):
