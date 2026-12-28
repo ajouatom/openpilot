@@ -73,6 +73,10 @@
   }
 
   .stock-document > * { margin: 0; }
+  .stock-document ul {
+    padding-inline-start: var(--cw-space-4);
+    list-style: disc;
+  }
   .stock-document h3 { font-size: var(--cw-text-size-lg); }
   .stock-document h4 {
     margin-top: var(--cw-space-2);

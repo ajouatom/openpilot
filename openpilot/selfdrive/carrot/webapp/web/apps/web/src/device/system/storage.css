@@ -1,0 +1,91 @@
+@layer cw.patterns {
+  .system-storage {
+    display: grid;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    padding: var(--cw-space-2) var(--cw-space-3) var(--cw-space-3);
+    background: var(--cw-system-aside-card-bg);
+    border: var(--cw-border-width-thin) solid var(--cw-system-aside-card-border);
+    border-radius: var(--cw-system-aside-card-radius);
+    box-shadow: var(--cw-system-aside-card-shadow);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .system-storage__line {
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-2);
+  }
+
+  .system-storage__line > .cw-btn { margin-inline-start: auto; }
+
+  .system-storage [data-kind='software'] { --swatch: var(--cw-viz-series-5); }
+  .system-storage [data-kind='carrot'] { --swatch: var(--cw-viz-series-4); }
+  .system-storage [data-kind='logs'] { --swatch: color-mix(in oklab, var(--cw-viz-series-1) 50%, var(--cw-viz-bg)); }
+  .system-storage [data-kind='video'] { --swatch: var(--cw-viz-series-1); }
+  .system-storage [data-kind='screen'] { --swatch: var(--cw-viz-series-3); }
+  .system-storage [data-kind='other'] { --swatch: var(--cw-viz-series-2); }
+
+  .system-storage__track {
+    display: flex;
+    gap: 1px;
+    height: var(--cw-space-5);
+    overflow: hidden;
+    border-radius: var(--cw-radius-md);
+    background: var(--cw-bg-inset);
+  }
+
+  .system-storage__track > div {
+    flex: none;
+    min-width: 1px;
+    background: var(--swatch);
+  }
+
+  .system-storage__free {
+    flex: 1 1 0;
+    min-width: 0;
+    align-self: center;
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-xs);
+    text-align: center;
+  }
+
+  .system-storage__legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: var(--cw-space-1) var(--cw-space-4);
+    margin: 0;
+    font-size: var(--cw-text-size-xs);
+  }
+
+  .system-storage__legend > div {
+    display: flex;
+    align-items: baseline;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .system-storage__legend > div::before {
+    content: '';
+    flex: none;
+    width: var(--cw-space-2);
+    height: var(--cw-space-2);
+    border-radius: var(--cw-radius-sm);
+    background: var(--swatch);
+  }
+
+  .system-storage__legend dt {
+    color: var(--cw-fg-muted);
+    word-break: keep-all;
+  }
+
+  .system-storage__legend dd {
+    margin: 0 0 0 auto;
+    white-space: nowrap;
+  }
+
+  /* One row: each size stays next to its own name. */
+  @media (min-width: 900px) {
+    .system-storage__legend dd { margin-inline-start: 0; }
+  }
+}

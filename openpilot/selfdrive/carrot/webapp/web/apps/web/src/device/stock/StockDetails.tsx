@@ -5,6 +5,7 @@ import { Dialog, IconChevronRight } from '@carrot/ui';
 import { TrainingGuide } from '@/shared/ui/training-guide';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriverCamera } from './DriverCamera';
+import { GpsSpeedState } from './GpsSpeedState';
 import type { Labels } from './labels';
 import { Pairing } from './Pairing';
 
@@ -71,6 +72,7 @@ export function StockDetails(props: { data: StockSnapshot; t: Labels; locale: Lo
         <Show when={detail() === 'status'}>
           <Dialog open title={props.t.dvCalibration} closeLabel={props.t.close} onClose={() => show(undefined)}>
             <p>{calibration(props.data.calibration, props.t)}</p>
+            <GpsSpeedState locale={props.locale} />
           </Dialog>
         </Show>
       </li>
