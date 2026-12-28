@@ -35,7 +35,8 @@ async function checkOverview(page, base, home, enabled, inspect) {
     await side(bluetooth, t.connected('1'));
     await side(row('ssh-keys'), t.keys('2'));
     await side(row('mapbox-token'), t.configured);
-    await side(link(home + '/assistant'), t.unavailable);
+    // The installed server answers the assistant, so this server gives no state for it.
+    assert.equal(await link(home + '/assistant').locator('.system-row__side').count(), 0);
     assert.equal(await page.locator('.device-connection').isVisible(), false);
     await inspect('overview');
 

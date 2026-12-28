@@ -210,7 +210,7 @@ export async function checkSettingEditors(page, base, trial, labels, checkAccess
 
   // The step preference has its own receipt. It must survive a fresh snapshot
   // without writing the setting or changing the version used by Save.
-  await open('ATC?group=ATC_GENERAL', speed);
+  await open('DRIVING?group=STEER', speed);
   const multiplier = row.locator('.cw-number-field__mult');
   const version = trial.versions[speed];
   assert.equal(await multiplier.innerText(), 'x1');

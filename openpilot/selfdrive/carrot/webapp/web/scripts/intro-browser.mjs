@@ -251,7 +251,7 @@ export async function checkIntro(page, base, checkAccessibility) {
         fresh.setDefaultTimeout(8000);
         await fresh.route(api, trial.respond);
         await fresh.goto(base + '/');
-        await fresh.locator('main [data-group$="group=ATC_GENERAL"]').waitFor();
+        await fresh.locator('main [data-group$="group=STEER"]').waitFor();
         assert.equal(fresh.url(), base + '/settings');
         assert.deepEqual(reads.slice(before), [state.revision]);
       } finally {

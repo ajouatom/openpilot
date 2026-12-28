@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 
 export async function checkSettingRows(page, base, trial, labels, checkAccessibility) {
-  const group = '/settings/ATC?group=ATC_GENERAL';
+  const group = '/settings/DRIVING?group=STEER';
   const favorites = '/settings?group=__favorites';
   const parent = 'AutoTurnControl';
   const child = 'AutoTurnControlRightLaneChange';

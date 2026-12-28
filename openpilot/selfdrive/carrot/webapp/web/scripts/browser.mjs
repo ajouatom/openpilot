@@ -196,6 +196,8 @@ try {
           const data = await response.json();
           return route.fulfill({ json: { ...data, is_metric: false, values: { AutoTurnControlSpeedTurn: 80 } } });
         }
+        // Features of the installed server, which does not run here.
+        if (/^\/api\/(?!v1\/)/.test(pathname)) return route.fulfill({ status: 503 });
         if (pathname === '/api/v1/jobs' || pathname.startsWith('/assets/') || request.isNavigationRequest()) return route.continue();
       }
       errors.push(origin === base ? 'Unexpected local request ' + pathname : 'External request');
@@ -305,11 +307,11 @@ try {
       await page.waitForURL(base + '/' + path);
       await checkPage('nav a[aria-current="page"][href="/' + path + '"]:visible');
       if (path === 'settings') {
-        await checkPage('main [data-group$="group=ATC_GENERAL"]');
+        await checkPage('main [data-group$="group=STEER"]');
         if (process.env.CARROT_SCREENSHOTS) {
           await page.screenshot({ path: resolve(process.env.CARROT_SCREENSHOTS, 'settings-' + width + '.png'), animations: 'disabled' });
         }
-        await page.locator('main [data-group$="group=ATC_GENERAL"]').click();
+        await page.locator('main [data-group$="group=STEER"]').click();
         await page.locator('main [data-setting="AutoTurnControl"] .setting-row__main').click();
         await page.locator('dialog[open] .setting-dialog__links button').first().click();
         await page.waitForURL(/item=AutoTurnControl.+$/);
@@ -364,7 +366,7 @@ try {
     await page.waitForURL(base + '/system');
     state = 'unsupported';
     const before = snapshots;
-    const detail = base + '/settings/ATC?group=ATC_GENERAL&item=AutoTurnControlSpeedTurn';
+    const detail = base + '/settings/DRIVING?group=STEER&item=AutoTurnControlSpeedTurn';
     await page.goto(detail);
     const retrySettings = page.locator('.device-connection[data-state="connected"] button:enabled');
     await retrySettings.waitFor();
