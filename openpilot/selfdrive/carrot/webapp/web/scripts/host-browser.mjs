@@ -114,9 +114,9 @@ async function chooseModel(page, api) {
   const pick = () => choose(select, other.name, false);
   await pick();
   await page.getByText(models.ko.conflict).waitFor();
-  await group.locator('[data-boot=pending]').filter({ hasText: newer.name }).waitFor();
+  await group.locator('[data-value="' + newer.id + '"]').waitFor();
   await pick();
-  await group.locator('[data-boot=pending]').filter({ hasText: other.name }).waitFor();
+  await group.locator('[data-value="' + other.id + '"]').waitFor();
   const saved = (await api('system/models')).internal;
   assert.equal(saved.current, internal.current);
   assert.equal(saved.pending, other.id);

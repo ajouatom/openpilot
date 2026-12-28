@@ -3,24 +3,25 @@ import type { ModelChoice, ModelSnapshot } from '@carrot/protocol';
 import { Button, Checkbox, ProgressBar, SelectField } from '@carrot/ui';
 import { SystemRow } from '../system-row';
 import type { Labels } from './labels';
+import { hostLine, hostOnly, installed, lastDrive, picked, resendable } from './library';
 import { chosen, description, nameOf, present, size } from './presentation';
 import type { ModelSource } from './source';
 
 // Both run the same driving model, on eGPU and Jetson.
 const cautioned = ['springbock', 'springbock-noo-v8'];
 // The head that Jetson runs with either model, and the start of its weight hash.
-const parallax = 'Jetson Parallax V4.2.25 · 4e49f4939dae';
+const parallax = 'Jetson Parallax V4.2.14 · 9d7d0728e778';
 
 type Props = { data: ModelSnapshot; t: Labels; source: ModelSource };
 
-function Files(props: { choice: ModelChoice; fresh: boolean; t: Labels }) {
+function Files(props: { choice: ModelChoice; hostOnly: boolean; fresh: boolean; t: Labels }) {
   const local = () => {
     const { downloaded, partial_bytes: partial, size: total } = props.choice;
     if (!downloaded && partial) return props.t.partial + ' ' + size(partial) + (total ? ' / ' + size(total) : '');
     return (total ? size(total) + ' · ' : '') + (downloaded ? props.t.downloaded : props.t.missing);
   };
   return <>
-    <Show when={!props.choice.jetson_only}><span>eGPU · {local()}</span></Show>
+    <Show when={!props.hostOnly && !props.choice.jetson_only}><span>eGPU · {local()}</span></Show>
     <span>Jetson · {!props.fresh ? props.t.unknown : props.choice.jetson_bytes ? size(props.choice.jetson_bytes) : props.t.missing}</span>
   </>;
 }
@@ -51,6 +52,10 @@ function External(props: Props) {
     const change = props.source.task();
     return change?.kind === 'external' && (props.source.busy() || props.source.result()?.state === 'saved') ? change.choice : undefined;
   };
+  const onlyHost = (id: string) => hostOnly(props.source.library(), id);
+  // An eGPU without a Jetlink host cannot run this model at all.
+  const useless = (id: string) => onlyHost(id) && !!props.data.gpu?.seen && !props.data.jetlink;
+  const chosenAlready = (id: string) => group().pending === id && !resendable(props.source.library(), id);
   const inline = () => task()?.id === open() && visible().includes(open()!);
   return (
     <section class="device-models__group" data-kind="external" aria-labelledby={heading}>
@@ -58,6 +63,11 @@ function External(props: Props) {
         <span data-boot="current">{nameOf(group(), group().current) ?? props.t.unknown}</span> → {props.t.pending}{' '}
         <span data-boot="pending">{nameOf(group(), group().pending)}</span></strong>
       <p class="cw-supporting-text">{props.t.hint}</p>
+      <Show when={props.source.library()}>{library => <>
+        <Show when={hostLine(library(), props.t)}>{line => <p data-host>{line()}</p>}</Show>
+        <Show when={picked(library(), props.t)}>{line => <p data-pick>{line()}</p>}</Show>
+      </>}</Show>
+      <p class="cw-supporting-text">{props.t.shared}</p>
       <Show when={caution()}>{names => <>
         <details data-parallax>
           <summary>{parallax} · {props.t.changes}</summary>
@@ -74,14 +84,14 @@ function External(props: Props) {
           return (
             <Show when={chosen(group(), id)}>{choice =>
               <li data-model={id}>
-                <SystemRow title={choice().name} detail={description(choice(), props.t)} status={status(id)}
+                <SystemRow title={choice().name} detail={description(choice(), onlyHost(id), props.t)} status={status(id)}
                   panel={panel} expanded={open() === id} onClick={() => setOpen(open() === id ? undefined : id)} />
                 <Show when={open() === id}>
                   <div id={panel} class="device-models__detail">
-                    <Files choice={choice()} fresh={props.data.jetson_fresh} t={props.t} />
+                    <Files choice={choice()} hostOnly={onlyHost(id)} fresh={props.data.jetson_fresh} t={props.t} />
                     <Show when={choice().jetson_only}><p>{props.t.experimental}</p></Show>
                     <Button variant="primary" aria-haspopup="dialog"
-                      disabled={group().pending === id || !props.source.canSelect() || props.source.busy()}
+                      disabled={chosenAlready(id) || useless(id) || !props.source.canSelect() || props.source.busy()}
                       onClick={() => props.source.ask({ kind: 'external', choice: choice(), expected: group().pending })}>{props.t.use}</Button>
                     <Show when={task()?.id === id}><Feedback name={choice().name} busy={props.source.busy()} t={props.t} /></Show>
                   </div>
@@ -101,22 +111,23 @@ function External(props: Props) {
 function Internal(props: Props) {
   const heading = createUniqueId();
   const group = () => props.data.internal;
-  const changed = () => group().current != null && group().pending !== group().current;
   function select(id: string) {
     const choice = chosen(group(), id);
-    if (choice) void props.source.apply({ kind: 'internal', choice, expected: group().pending });
+    if (choice && id !== group().pending) void props.source.apply({ kind: 'internal', choice, expected: group().pending });
   }
   return (
     <section class="device-models__group" data-kind="internal" aria-labelledby={heading}>
-      <strong id={heading}>{props.t.internal} · {props.t.current}{' '}
-        <span data-boot="current">{nameOf(group(), group().current) ?? props.t.unknown}</span></strong>
+      <strong id={heading}>{props.t.internal}</strong>
       <SelectField label={props.t.internal} value={group().pending} onChange={select}
         disabled={!props.source.canSelect()}
-        options={group().options.map(item => ({ value: item.id, label: item.noo ? item.name + ' · ' + props.t.noo : item.name }))} />
+        options={group().options.map(item => installed(props.source.library(), item.id) ? { value: item.id, label: item.name }
+          : { value: item.id, label: item.name + ' (' + props.t.notInstalled + ')', disabled: true })} />
       <p class="cw-supporting-text">{props.t.fallback}</p>
-      <Show when={props.data.internal_failed}><p role="status">{props.t.internalFailed}</p></Show>
-      <Show when={changed()}>
-        <p role="status">{props.t.saved} · {props.t.pending} <span data-boot="pending">{nameOf(group(), group().pending)}</span></p>
+      <Show when={props.source.library()}>{library =>
+        <Show when={lastDrive(library(), group().pending, props.t)}>{line => <p data-last>{line()}</p>}</Show>
+      }</Show>
+      <Show when={props.source.result()?.kind === 'internal' && props.source.result()?.state === 'saved'}>
+        <p role="status">{props.t.internalSaved}</p>
       </Show>
     </section>
   );

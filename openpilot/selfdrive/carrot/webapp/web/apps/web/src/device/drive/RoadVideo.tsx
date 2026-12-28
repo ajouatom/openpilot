@@ -63,7 +63,7 @@ export function RoadVideo(props: {
             </Show>
           } />
       }>
-        <NooBadge locale={props.locale} />
+        <Show when={props.hud}><NooBadge locale={props.locale} guided={road.guided} /></Show>
         <div class="drive-road__controls">
           <IconButton label={t().stop} variant="floating" class="drive-road__stop" onClick={road.stop}>
             <IconClose class="cw-icon" />

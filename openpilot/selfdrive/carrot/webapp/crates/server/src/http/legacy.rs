@@ -40,6 +40,7 @@ const READS: &[&str] = &[
     "/api/tools/storage",
     "/api/calibration_status",
     "/api/navigation/noo",
+    "/api/egpu/model",
 ];
 const WRITES: &[&str] = &[
     "/api/virtual-shift/enable",

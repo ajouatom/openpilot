@@ -90,13 +90,17 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
         ("d/GitBranch", "test-branch"),
         ("d/GitCommit", "123456789"),
         ("d/LastUpdateTime", "unrelated"),
+        (
+            "d/InternalDrivingModelStatus",
+            r#"{"selected":"cheddar","running":"cheddar","error":null}"#,
+        ),
         ("proc/uptime", "7380.82 20000.0\n"),
         ("proc/stat", "cpu 10 0 2\nbtime 1767315600\nprocesses 34\n"),
         ("proc/sys/kernel/random/boot_id", "boot-a\n"),
         ("sys/firmware/devicetree/base/model", "comma tizi\0"),
         (
             "models/boot-selection.json",
-            r#"{"boot":"boot-a","selected":"now","internal":"cheddar"}"#,
+            r#"{"boot":"boot-a","selected":"now"}"#,
         ),
         ("models/selection.json", r#"{"selected":"pending"}"#),
         (

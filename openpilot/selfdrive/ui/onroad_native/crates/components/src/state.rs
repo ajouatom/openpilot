@@ -2,7 +2,7 @@
 
 use model::{
     Alert, AlertSize, AlertStatus, Blindspot, ControlState, Lead, Navigation, Signal, SignalAssist,
-    SpeedLimits, UiSnapshot,
+    SpeedLimits, TireReading, UiSnapshot,
 };
 use scene::Rgba;
 
@@ -146,9 +146,15 @@ impl TrafficSignal {
     }
 }
 
+/// OBD 장치가 읽은 바퀴. 하나도 읽지 못했으면 없고, 그때는 차가 보낸 공기압을 쓴다.
+pub fn obd_tires(now: &UiSnapshot) -> Option<&[TireReading; 4]> {
+    let tires = &now.car.obd.as_ref()?.tires;
+    tires.iter().any(|tire| tire.pressure_psi.is_some()).then_some(tires)
+}
+
 /// 공기압을 보여줄지.
 pub fn shows_tire_pressure(now: &UiSnapshot) -> bool {
-    now.car.tires.is_some() && now.settings.show_tpms > 0
+    obd_tires(now).is_some() || now.car.tires.is_some() && now.settings.show_tpms > 0
 }
 
 #[cfg(test)]

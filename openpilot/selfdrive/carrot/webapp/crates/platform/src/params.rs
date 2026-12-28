@@ -9,6 +9,7 @@ use std::path::Path;
 mod backup;
 mod brightness;
 mod destination;
+mod internal_model;
 mod mapbox;
 mod navi;
 mod obd;

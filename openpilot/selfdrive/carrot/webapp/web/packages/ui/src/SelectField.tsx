@@ -5,6 +5,7 @@ import { watchPopup } from './popupEvents';
 export interface SelectOption {
   value: string;
   label: string;
+  disabled?: boolean;
 }
 
 export interface SelectFieldProps {
@@ -42,7 +43,7 @@ function NativeSelect(props: SelectFieldProps) {
         }}
       >
         <For each={props.options}>
-          {(option) => <option value={option.value} selected={option.value === props.value}>{option.label}</option>}
+          {(option) => <option value={option.value} selected={option.value === props.value} disabled={option.disabled}>{option.label}</option>}
         </For>
       </select>
       <IconChevronDown class="cw-select__chevron" />
@@ -130,7 +131,8 @@ function ListSelect(props: SelectFieldProps) {
     }
   };
 
-  const commit = (value: string) => {
+  const commit = ({ value, disabled }: SelectOption) => {
+    if (disabled) return;
     if (value !== props.value) props.onChange(value);
     closeMenu(true);
   };
@@ -209,7 +211,7 @@ function ListSelect(props: SelectFieldProps) {
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       const chosen = props.options[activeIndex()];
-      if (chosen) commit(chosen.value);
+      if (chosen) commit(chosen);
     } else if (event.key === 'Tab') {
       closeMenu(false);
     }
@@ -258,10 +260,11 @@ function ListSelect(props: SelectFieldProps) {
                 tabindex="-1"
                 class="cw-select__option"
                 aria-selected={isSelected() ? 'true' : 'false'}
+                aria-disabled={option.disabled ? 'true' : undefined}
                 data-active={isActive() ? 'true' : undefined}
                 onMouseMove={() => setActiveIndex(index())}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => commit(option.value)}
+                onClick={() => commit(option)}
               >
                 <span class="cw-select__option-label">{option.label}</span>
                 <Show when={isSelected()}>

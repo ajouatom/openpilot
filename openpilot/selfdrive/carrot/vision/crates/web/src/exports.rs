@@ -62,3 +62,9 @@ pub extern "C" fn screen_step(seconds: f64, video: u32, wide: u32) -> u32 {
 pub extern "C" fn screen_draw(texture: u32) -> u32 {
     with(|easel| easel.draw(glow::Texture::from_id(texture)).map(|()| 1))
 }
+
+/// 내비 앱이 목적지로 안내하는 중이면 1.
+#[unsafe(no_mangle)]
+pub extern "C" fn screen_guided() -> u32 {
+    with(|easel| Ok(easel.is_guided().into()))
+}

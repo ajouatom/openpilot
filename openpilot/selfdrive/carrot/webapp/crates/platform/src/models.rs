@@ -19,29 +19,10 @@ use std::{
     time::Duration,
 };
 
-// This branch keeps its model list in Rust: carrot-server/src/egpu_library.rs and
-// usbgpu/src/library.rs. The ids and their order match those files.
-const INTERNAL: &[(&str, &str)] = &[
-    ("cd210", "CD210"),
-    ("cheddar", "Cheddar"),
-    ("popv2", "POPv2"),
-    ("nd", "North Dakota"),
-    ("dtr6", "DTR6"),
-];
-const DEFAULT_INTERNAL: &str = "cd210";
 const DEFAULT_EXTERNAL: &str = "n16";
 const JETSON_ONLY: &[&str] = &["springbock-noo-v8"];
 
 const EXTERNAL_FILE: &str = "selection.json";
-const INTERNAL_FILE: &str = "internal-selection.json";
-
-/// An unknown selection runs the default, as in big_model_catalog.py.
-pub(crate) fn internal_name(id: &str) -> &'static str {
-    let find = |id| INTERNAL.iter().find(|(key, _)| *key == id);
-    find(id)
-        .or_else(|| find(DEFAULT_INTERNAL))
-        .map_or(DEFAULT_INTERNAL, |(_, name)| name)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelError {
@@ -66,9 +47,7 @@ pub struct ModelFiles {
 #[derive(Debug, Clone)]
 pub struct Library {
     pub external: Group,
-    pub internal: Group,
     pub jetson_fresh: bool,
-    pub internal_failed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -215,64 +194,29 @@ impl ModelFiles {
             })?,
             options,
         };
-        let options: Vec<_> = INTERNAL
-            .iter()
-            .map(|&(id, name)| Choice {
-                id: id.into(),
-                name: name.into(),
-                noo: false,
-                jetson_only: false,
-                size: None,
-                downloaded: false,
-                partial_bytes: 0,
-                jetson_bytes: None,
-            })
-            .collect();
-        let internal = Group {
-            current: boot["internal"]
-                .as_str()
-                .filter(|&id| options.iter().any(|choice| choice.id == id))
-                .map(str::to_owned),
-            pending: pending(storage, INTERNAL_FILE, DEFAULT_INTERNAL, |id| {
-                options.iter().any(|choice| choice.id == id)
-            })?,
-            options,
-        };
         Ok(Library {
             external,
-            internal,
             jetson_fresh: inventory.is_some(),
-            internal_failed: boot["internal_failed"] == true,
         })
     }
 
-    pub fn select(&self, internal: bool, id: &str, expected: &str) -> Result<Library, ModelError> {
+    pub fn select(&self, id: &str, expected: &str) -> Result<Library, ModelError> {
         let storage = Directory::open(&self.models)?;
         let _lock = lock_at(&storage)?;
-        let before = self.snapshot(Some(&storage))?;
-        let (name, group) = if internal {
-            (INTERNAL_FILE, before.internal)
-        } else {
-            (EXTERNAL_FILE, before.external)
-        };
+        let group = self.snapshot(Some(&storage))?.external;
         if !group.options.iter().any(|choice| choice.id == id) {
             return Err(ModelError::Invalid);
         }
         if group.pending != expected {
             return Err(ModelError::Conflict);
         }
-        write_selection(&storage, name, id)?;
+        write_selection(&storage, EXTERNAL_FILE, id)?;
         // Don't let a missing or malformed readback count as a saved default.
-        if json::<Value>(&storage, name, 64 * 1024)?["selected"] != id {
+        if json::<Value>(&storage, EXTERNAL_FILE, 64 * 1024)?["selected"] != id {
             return Err(ModelError::Conflict);
         }
         let after = self.snapshot(Some(&storage))?;
-        let saved = if internal {
-            &after.internal
-        } else {
-            &after.external
-        };
-        if saved.pending != id {
+        if after.external.pending != id {
             return Err(ModelError::Conflict);
         }
         Ok(after)
