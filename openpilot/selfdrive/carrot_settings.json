@@ -710,6 +710,7 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
+            "CarrotWebMode",
             "ShowModelView",
             "ShowCameraWithCluster"
           ]
@@ -5678,6 +5679,37 @@
       "default": 1,
       "unit": 1,
       "control": "toggle"
+    },
+    {
+      "group": "화면",
+      "name": "CarrotWebMode",
+      "title": "당근웹 선택(1)",
+      "descr": "당근웹 버전 선택\n0: 기존 당근웹(복구용)\n1: 새 당근웹(기본)\n재부팅 후 같은 주소에서 사용. 시작하지 못하면 기존 당근웹이 열림. AR 표시는 기존 웹에서만 제공",
+      "egroup": "DISPLAY",
+      "etitle": "Carrot Web Version(1)",
+      "edescr": "Choose the web interface.\n0: Legacy (recovery)\n1: Modern (default)\nReboot and reopen the same address. Legacy opens if Modern cannot start. AR overlays require Legacy.",
+      "cgroup": "显示",
+      "ctitle": "网页版本(1)",
+      "cdescr": "选择网页版本。\n0: 经典（恢复用）\n1: 现代（默认）\n重启后使用原地址。现代版无法启动时会打开经典版。仅经典版支持 AR 叠加。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 레거시",
+          "1 모던"
+        ],
+        "en": [
+          "0 Legacy",
+          "1 Modern"
+        ],
+        "zh": [
+          "0 经典",
+          "1 现代"
+        ]
+      }
     },
     {
       "group": "화면",

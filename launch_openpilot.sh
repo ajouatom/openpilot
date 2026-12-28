@@ -14,6 +14,17 @@ if [[ $(uname -m) == aarch64 ]]; then
       echo 'Jetlink early USB power setup failed; the native launcher will retry after installation.' >&2
     fi
   fi
+  # Before anything is built from half old and half new files. This launcher may
+  # be one of them, so start the finished one, at most once per boot.
+  if [[ -z ${CARROT_UPDATE_FINISHED:-} && -f $RUST_LAUNCH_ROOT/.git/carrot-update ]]; then
+    export CARROT_UPDATE_FINISHED=1
+    finished=0
+    flock -w 60 "${CARROT_REPO_LOCK_PATH:-/tmp/carrot_repo_update.lock}" timeout -k 5 600 \
+      bash "$RUST_LAUNCH_ROOT/scripts/finish_update.sh" "$RUST_LAUNCH_ROOT" || finished=$?
+    if [[ $finished == 10 && -f $RUST_LAUNCH_ROOT/launch_openpilot.sh ]]; then
+      cd "$RUST_LAUNCH_ROOT" && exec bash "$RUST_LAUNCH_ROOT/launch_openpilot.sh" "$@"
+    fi
+  fi
   bash "$RUST_LAUNCH_ROOT/rust/tools/device_build.sh" || exit $?
 fi
 export LD_LIBRARY_PATH="$RUST_LAUNCH_ROOT/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

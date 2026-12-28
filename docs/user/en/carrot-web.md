@@ -21,6 +21,19 @@ Select the white carrot icon on the device to show a large QR code for its curre
 
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
+<a id="web-version"></a>
+## Choosing and recovering Carrot Web
+
+Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version, then reboot while parked. Both versions use port 7000 on the device IP. Modern prefers the Wi-Fi address and also supports wired connections.
+
+Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
+
+If Modern cannot start, Legacy opens at the same address by itself. If Modern hangs without answering, this takes about five minutes. Legacy then stays until the next reboot, which tries Modern again. Driving and the device display keep working even when Carrot Web does not open.
+
+For AR overlays or external remote terminal support, select `0` and reboot. Check the current device address and network if you cannot connect. The recovery address on port 6999 remains available.
+
+The following sections describe the Legacy interface available for recovery.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.

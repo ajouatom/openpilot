@@ -204,7 +204,11 @@ impl Predicate {
                         .is_ok_and(|mode| mode == 1 || mode == 2)
             }
             ShareData => started && params.get_bool("ShareData")?,
-            WebRtc => params.get_bool("CarrotVisionEnabled")?,
+            // The native web sends its own video. Its start script keeps this link.
+            WebRtc => {
+                params.get_bool("CarrotVisionEnabled")?
+                    && !paths.exists("/dev/shm/carrot_web_native")
+            }
             C3xLite => started && params.get_bool("HardwareC3xLite")?,
             ClusterHud => caught(params.get_int("ClusterHud").map(|value| value == 1))?,
             // Onroad only: offroad (or param off) stops obdd, which releases the BLE

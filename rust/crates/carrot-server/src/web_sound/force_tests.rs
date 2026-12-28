@@ -17,7 +17,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::{error::ProtocolError, Error as WsError, Message};
 
-pub(super) fn error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn error(error: impl std::fmt::Display) -> Error {
     Error::Source(error.to_string())
 }
 
@@ -40,14 +40,14 @@ pub(super) fn cleanup(ipc: PathBuf, owned: tempfile::TempDir) -> std::io::Result
 }
 
 /// The queue prefix of this process, when it is the child that `isolated` started.
-pub(super) fn child() -> Option<String> {
+pub(crate) fn child() -> Option<String> {
     let prefix = std::env::var("OPENPILOT_PREFIX").ok()?;
     let own = std::env::var("CARROT_WEB_SOUND_FORCE_CHILD").ok();
     (prefix.starts_with("websound_") && own.as_ref() == Some(&prefix)).then_some(prefix)
 }
 
 /// Runs one test again, in a process with message queues of its own.
-pub(super) fn isolated(test: &str) -> Result<(), Error> {
+pub(crate) fn isolated(test: &str) -> Result<(), Error> {
     let prefix = format!("websound_{}", uuid::Uuid::new_v4().simple());
     let mut child = Command::new(std::env::current_exe()?)
         .args(["--exact", test, "--nocapture"])

@@ -30,6 +30,7 @@ impl Background {
         let git_status = app
             .git_status
             .clone()
+            .filter(|_| !app.config.backend)
             .map(|service| tokio::spawn(async move { service.run_loop(git_stopped).await }));
         let (auto_stop, auto_stopped) = watch::channel(false);
         let auto_update = app.auto_update.clone().map(|service| {
