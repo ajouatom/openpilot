@@ -131,17 +131,17 @@ def renderer_for(base, *, live=False):
             cruise = self._cruise_set_visible(state)
             override_visible = cruise and state.cruise_override_kph is not None
             drive_color = WHITE if state.driver_override else ENGAGED if state.cruise_display_state == "engaged" else DIM
-            draw(self._cruise_set_speed_text(state), 17, 199, 77, drive_color if cruise else DIM,
+            draw(self._cruise_set_speed_text(state), 17, 219, 77, drive_color if cruise else DIM,
                  heavy=True, room=116 if override_visible else 196)
             if override_visible:
                 target = round(cr.display_speed(state.cruise_override_kph, self.is_metric))
                 reason = state.cruise_override_label or ""
                 tint = GOLD if state.cruise_override_color_mode in (0, 2) else (230, 226, 218)
-                draw(target, 181, 205, 50, tint, heavy=True, align=.5, room=81)
+                draw(target, 181, 225, 50, tint, heavy=True, align=.5, room=81)
                 if reason.isascii():
-                    draw(reason, 181, 241, 25, tint, align=.5, room=98)
+                    draw(reason, 181, 185, 25, tint, align=.5, room=98)
                 else:
-                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 241, 23, tint, INK, 2, anchor="center")
+                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 185, 23, tint, INK, 2, anchor="center")
             right, baseline = draw(value, 110, 328, 202, align=.5, heavy=True, room=211)
             draw(cr.speed_unit(self.is_metric), right + 6, baseline - 10, 25)
             draw(state.gear_text, 34, 435, 46, heavy=True)
