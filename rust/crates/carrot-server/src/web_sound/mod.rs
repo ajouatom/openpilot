@@ -6,7 +6,7 @@ mod engine;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
-mod force_tests;
+pub(crate) mod force_tests;
 mod policy;
 mod runtime;
 mod settings;

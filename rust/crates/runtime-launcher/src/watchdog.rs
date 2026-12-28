@@ -1,4 +1,7 @@
+mod native;
+
 use crate::Error;
+use native::Native;
 use rustix::process::{kill_process, Pid, Signal};
 use std::{
     env,
@@ -61,7 +64,11 @@ pub(crate) struct Server(pub(crate) Child);
 
 impl Server {
     pub(crate) fn finish(&mut self, stopped: &AtomicBool) -> Result<ExitStatus, Error> {
-        while !stopped.load(Ordering::Relaxed) {
+        self.finish_when(|| stopped.load(Ordering::Relaxed))
+    }
+
+    fn finish_when(&mut self, mut stop: impl FnMut() -> bool) -> Result<ExitStatus, Error> {
+        while !stop() {
             if let Some(status) = self.0.try_wait()? {
                 return Ok(status);
             }
@@ -132,28 +139,65 @@ pub fn main() -> Result<(), Error> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, Arc::clone(&stopped))?;
     }
+    // The native web's own selector locks /tmp/carrot_web_watchdog.lock.
     let Some(_owner) = Owner::acquire(
-        &path("CARROT_WEB_LOCK_FILE", "/tmp/carrot_web_watchdog.lock"),
-        path("CARROT_WEB_PID_FILE", "/tmp/carrot_web_watchdog.pid"),
+        &path("CARROT_WEB_LOCK_FILE", "/tmp/carrot_web_rust.lock"),
+        path("CARROT_WEB_PID_FILE", "/tmp/carrot_web_rust.pid"),
     )?
     else {
         return Ok(());
     };
+    // The native web has only this port.
+    let native = (port == "7000"
+        && native::selected(
+            Path::new("/"),
+            &path("PARAMS_ROOT", "/data/params"),
+            &repository,
+        ))
+    .then(|| Native::new(&repository, "ip".into(), 7000, native::Timing::default()));
+    serve(&repository, &port, interval, native, &stopped)
+}
+
+/// One server at a time: behind the native web, or as the web itself.
+fn serve(
+    repository: &Path,
+    port: &str,
+    interval: Duration,
+    mut native: Option<Native>,
+    stopped: &AtomicBool,
+) -> Result<(), Error> {
     while !stopped.load(Ordering::Relaxed) {
-        match fs::canonicalize(&repository) {
+        if native.as_mut().is_some_and(Native::failed) {
+            eprintln!("[carrot_web] native web failed; carrot_server takes port {port}");
+            if let Some(native) = native.take() {
+                native.finish();
+            }
+        }
+        let (host, port) = match native {
+            Some(_) => ("127.0.0.1", native::BACKEND_PORT),
+            None => ("0.0.0.0", port),
+        };
+        match fs::canonicalize(repository) {
             Ok(current) => {
-                println!("[carrot_web] starting external carrot_server on port {port}");
-                let child = Command::new(current.join("rust/bin/openpilot-carrot-server"))
-                    .args(["--host", "0.0.0.0", "--port", &port])
+                println!("[carrot_web] starting external carrot_server on {host}:{port}");
+                let mut command = Command::new(current.join("rust/bin/openpilot-carrot-server"));
+                command
+                    .args(["--host", host, "--port", port])
                     .current_dir(&current)
                     .env("OPENPILOT_ROOT", &current)
                     .env("BASEDIR", &current)
                     .env("CARROT_WEB_EXTERNAL", "1")
-                    .env_remove("CARROT_BOOT_LOCK_FD")
-                    .spawn();
-                match child {
+                    .env_remove("CARROT_WEB_BACKEND")
+                    .env_remove("CARROT_BOOT_LOCK_FD");
+                if native.is_some() {
+                    command.env("CARROT_WEB_BACKEND", "1");
+                }
+                match command.spawn() {
                     Ok(child) => {
-                        let status = Server(child).finish(&stopped)?;
+                        let status = Server(child).finish_when(|| {
+                            stopped.load(Ordering::Relaxed)
+                                || native.as_mut().is_some_and(Native::failed)
+                        })?;
                         println!(
                             "[carrot_web] carrot_server exited {status}; restarting in {}s",
                             interval.as_secs_f64()
@@ -168,7 +212,13 @@ pub fn main() -> Result<(), Error> {
                 interval.as_secs_f64()
             ),
         }
-        delay(interval, &stopped);
+        delay(interval, stopped);
+    }
+    if let Some(native) = native {
+        native.finish();
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -62,11 +62,11 @@ impl Paths {
         for (key, value) in [
             (
                 "CARROT_WEB_PID_FILE",
-                self.temporary.join("carrot_web_watchdog.pid"),
+                self.temporary.join("carrot_web_rust.pid"),
             ),
             (
                 "CARROT_WEB_LOCK_FILE",
-                self.temporary.join("carrot_web_watchdog.lock"),
+                self.temporary.join("carrot_web_rust.lock"),
             ),
             ("CARROT_DATA_DIR", self.data.join("carrot")),
         ] {

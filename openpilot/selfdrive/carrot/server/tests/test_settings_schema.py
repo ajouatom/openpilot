@@ -449,12 +449,24 @@ def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
   brightness = next(group for group in display["groups"] if group["id"] == "DISP_BRIGHT")
   assert brightness["params"] == [
     "ShowCustomBrightness",
+    "CarrotWebMode",
     "ShowModelView",
     "ShowCameraWithCluster",
   ]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"ShowCameraWithCluster", {PERSISTENT, INT, "0"}}' in params_keys
+
+
+def test_native_web_is_the_default_and_legacy_the_recovery(settings):
+  item = next(p for p in settings["params"] if p["name"] == "CarrotWebMode")
+  assert (item["min"], item["max"], item["default"]) == (0, 1, 1)
+  assert '{"CarrotWebMode", {PERSISTENT, INT, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for prefix, recovery, default in (("", "복구", "기본"), ("e", "recovery", "default"), ("c", "恢复", "默认")):
+    assert item[prefix + "title"].endswith("(1)")
+    lines = item[prefix + "descr"].splitlines()
+    assert lines[1].startswith("0:") and recovery in lines[1]
+    assert lines[2].startswith("1:") and default in lines[2]
 
 
 def test_carrot_radar_is_fixed_without_mode_or_sensitivity(settings, params):

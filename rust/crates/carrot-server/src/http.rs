@@ -101,15 +101,17 @@ impl Application {
         git_status: Arc<crate::git_status::Service>,
     ) -> Arc<Self> {
         let heartbeat_params = params.native_params().cloned();
-        let auto_update = crate::auto_update_runtime::Runtime::new(
-            &config,
-            heartbeat_params.clone(),
-            Arc::clone(&git_status),
-        );
+        let auto_update = (!config.backend).then(|| {
+            crate::auto_update_runtime::Runtime::new(
+                &config,
+                heartbeat_params.clone(),
+                Arc::clone(&git_status),
+            )
+        });
         let mut application = Self::initialize(config, params, Some(git_status));
         application.heartbeat_params = heartbeat_params;
-        application.auto_update = Some(auto_update);
-        application.network_refresh = true;
+        application.auto_update = auto_update;
+        application.network_refresh = !application.config.backend;
         application.tools = Some(crate::tools::service::Service::new(
             crate::tools::config::Config::original(&application),
         ));
@@ -134,7 +136,10 @@ impl Application {
             Ok(service) => (Some(service), None),
             Err(error) => (None, Some(error.to_string())),
         };
-        let web_navi = crate::web_navi::Service::start(params.native_params().cloned()).ok();
+        // Its start resets the map profile that the native web's viewers share.
+        let web_navi = (!config.backend)
+            .then(|| crate::web_navi::Service::start(params.native_params().cloned()).ok())
+            .flatten();
         crate::egpu_library::start_maintenance(&config.repository, params.native_params().cloned());
         crate::web_settings::forget_stored_upload_default(&config.state.join("web_settings.json"));
         crate::egpu_library::ensure_default_app_pick(&config.repository);
@@ -254,5 +259,46 @@ impl Application {
                     })
                 })
                 .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::web_sound::force_tests::{child, error, isolated};
+
+    #[test]
+    fn behind_the_native_web_it_neither_updates_nor_touches_the_map_profile() -> Result<(), Error> {
+        let test =
+            "http::tests::behind_the_native_web_it_neither_updates_nor_touches_the_map_profile";
+        let Some(prefix) = child() else {
+            return isolated(test);
+        };
+        let ipc = std::path::PathBuf::from(format!("/dev/shm/msgq_{prefix}"));
+        std::fs::create_dir(&ipc)?;
+        for backend in [false, true] {
+            let owned = tempfile::tempdir()?;
+            let root = owned.path();
+            let mut config = Config::at(root, &root.join("data"), &root.join("settings"));
+            config.backend = backend;
+            let params = openpilot_params::Params::for_runtime_at(&root.join("params"))?;
+            params.put("CarrotNaviHudMapProfile", b"1").map_err(error)?;
+            let git = crate::git_status::Service::original(root.join("launcher"));
+            let app = Application::for_runtime(
+                config.clone(),
+                Backend::native(params.clone(), config.state),
+                git,
+            );
+            assert_eq!(app.auto_update.is_none(), backend);
+            assert_eq!(app.network_refresh, !backend);
+            assert_eq!(app.web_navi.is_none(), backend);
+            // What only this server has stays: heartbeat, tools and live data.
+            assert!(app.heartbeat_params.is_some() && app.tools.is_some() && app.live.is_some());
+            if backend {
+                let profile = params.get("CarrotNaviHudMapProfile").map_err(error)?;
+                assert_eq!(profile.as_deref(), Some(&b"1"[..]));
+            }
+        }
+        Ok(std::fs::remove_dir_all(ipc)?)
     }
 }

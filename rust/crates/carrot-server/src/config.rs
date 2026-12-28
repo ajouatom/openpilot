@@ -47,6 +47,8 @@ pub struct Config {
     pub state: PathBuf,
     pub legacy_state: PathBuf,
     pub params_backup: PathBuf,
+    /// Behind the native web, which updates the checkout itself.
+    pub backend: bool,
 }
 
 impl Config {
@@ -61,6 +63,7 @@ impl Config {
             state: data.join("state"),
             legacy_state: PathBuf::from("/data/openpilot/openpilot/selfdrive/carrot/data/state"),
             params_backup: PathBuf::from("/data/media/params_backup.json"),
+            backend: false,
         }
     }
 
@@ -72,7 +75,10 @@ impl Config {
         let data = env::var_os("CARROT_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| "/data/carrot".into());
-        Self::at(repository, &data, &settings)
+        Self {
+            backend: env::var_os("CARROT_WEB_BACKEND").is_some_and(|value| value == "1"),
+            ..Self::at(repository, &data, &settings)
+        }
     }
 
     pub fn validate(&self) -> Result<(), crate::Error> {
