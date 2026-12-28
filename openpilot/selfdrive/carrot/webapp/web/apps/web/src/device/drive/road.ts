@@ -68,6 +68,12 @@ export function createRoad(visible: () => boolean, locale: () => Locale, display
     status, active, video, canvas, filmed, display,
     /** Only the bare video can be shown. */
     bare: () => canvas.state() === 'failed',
+    /** The navigation app guides to a destination. */
+    guided() {
+      let guided = false;
+      canvas.use(screen => { guided = screen.guided(); });
+      return guided;
+    },
     start() { setActive(true); },
     stop() { setActive(false); },
   };

@@ -93,6 +93,29 @@
     z-index: var(--cw-z-sticky);
   }
 
+  /* Beside the controls, as in the device's own badge: green on a route, orange without its map. */
+  .device-pane .drive-noo {
+    position: absolute;
+    inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), 13cqh);
+    inset-inline-start: var(--cw-drive-empty-state-inset);
+    z-index: var(--cw-z-sticky);
+    padding: var(--cw-space-1) var(--cw-space-2);
+    border-radius: var(--cw-radius-md);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: 1;
+    color: var(--cw-stage-fg);
+    background: var(--cw-stage-bg);
+  }
+
+  .drive-noo[data-state="active"] {
+    color: var(--cw-stage-bg);
+    background: var(--cw-hud-ok);
+  }
+
+  .drive-noo[data-state="no_map"] {
+    color: var(--cw-hud-warning);
+  }
+
   /* Keep live controls on one row in short panes and outside the divider hit area. */
   .drive-workspace__slot:has(.drive-road__controls) {
     container: live-road / size;
@@ -104,7 +127,7 @@
 
   /* The badge moves down with the picture when the pane is higher than it. A tall pane has free room above. */
   @container live-road (min-aspect-ratio: 1 / 1) {
-    .device-pane .drive-road__controls {
+    .device-pane :is(.drive-road__controls, .drive-noo) {
       --_picture: min(100cqh, 50cqw);
 
       inset-block-start: max(calc(var(--cw-size-touch) + var(--cw-space-3)), calc(50cqh - 0.33 * var(--_picture)));

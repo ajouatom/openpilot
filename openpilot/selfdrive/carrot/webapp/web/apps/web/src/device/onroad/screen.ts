@@ -27,6 +27,8 @@ export interface OnroadScreen {
   step(values: Uint8Array, seconds: number, shot: OnroadShot): boolean;
   /** Draws the last step, over the picture the video shows now. Does nothing when neither changed. */
   draw(video?: HTMLVideoElement): void;
+  /** Whether the navigation app guides to a destination, by the last values. */
+  guided(): boolean;
   /** Forgets what moved and what was shown before. */
   reset(): void;
   destroy(): void;
@@ -38,6 +40,7 @@ type ScreenExports = Exports & {
   screen_reset(): void;
   screen_step(seconds: number, video: number, wide: number): number;
   screen_draw(texture: number): number;
+  screen_guided(): number;
 };
 
 const loadModule = once(() => compile(moduleUrl));
@@ -114,6 +117,7 @@ export async function openOnroad(canvas: HTMLCanvasElement, { locale }: { locale
       call(() => must(wasm.screen_draw(covered ? pictureId : 0)));
       [stepped, drawn] = [false, covered];
     },
+    guided: () => call(() => wasm.screen_guided() !== 0),
     reset: () => call(() => wasm.screen_reset()),
     destroy() {
       if (!open) return;

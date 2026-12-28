@@ -95,6 +95,12 @@ impl Easel {
         self.screen.compose(frame, &self.fonts, &mut self.scene);
     }
 
+    /// 내비 앱이 목적지로 안내하는 중인지.
+    pub fn is_guided(&self) -> bool {
+        let turn = self.shown.as_ref().and_then(|shown| shown.snapshot.navigation.turn.as_ref());
+        turn.is_some_and(|turn| turn.goal_distance > 0.0)
+    }
+
     /// 마지막으로 만든 화면을 칠한다. 만든 것이 없으면 그대로 둔다.
     pub fn draw(&mut self, video: Option<glow::Texture>) -> Result<(), String> {
         let (Some(board), Some(shown)) = (&mut self.board, &self.shown) else { return Ok(()) };
