@@ -161,7 +161,7 @@ fn the_setting_and_the_device_select_the_native_web() {
         assert!(!selected());
         fs::write(file, "").unwrap();
     }
-    assert!(selected());
+    assert!(!selected(), "never chosen");
     let mode = root.path().join("d/CarrotWebMode");
     for (value, expected) in [
         ("1", true),
@@ -173,7 +173,6 @@ fn the_setting_and_the_device_select_the_native_web() {
         fs::write(&mode, value).unwrap();
         assert_eq!(selected(), expected, "{value:?}");
     }
-    // Unreadable is not absent.
     fs::remove_file(&mode).unwrap();
     fs::create_dir(&mode).unwrap();
     assert!(!selected());
