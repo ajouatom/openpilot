@@ -79,7 +79,9 @@ export function DiagnosticsView(props: Props) {
   }
   const remote = () => read('bluetooth_status', status().bluetooth,
     value => value === 'off' ? t().off : value ? t().connected(number(value)) : t().disconnected);
-  const account = () => read('assistant_connection', status().assistant, value => t()[value]);
+  // On the device the installed server answers the assistant, so this server offers no state of it.
+  const account = () => supportsFeature(props.features, 'assistant_connection')
+    ? read('assistant_connection', status().assistant, value => t()[value]) : undefined;
   const keys = () => read('read_ssh_keys', status().ssh, value => t().keys(number(value)));
   const mapbox = () => read('read_mapbox', status().mapbox, value => value ? t().configured : t().missing);
   const uploads = () => supportsFeature(props.features, 'read_upload_target') || supportsFeature(props.features, 'read_upload_preference');
@@ -112,6 +114,7 @@ export function DiagnosticsView(props: Props) {
         <ul class="system-list">
           <LinkRow href={home + '/mount'} title={t().mount} detail={t().mountDetail} />
           <LinkRow href={home + '/obd'} title={t().obd} detail={t().obdDetail} />
+          <LinkRow href={home + '/shift'} title={t().shift} detail={t().shiftDetail} />
           <Disclosure {...row('tmux')} title={t().tmux} detail={t().tmuxDetail}>
             <Show when={supportsFeature(props.features, 'capture_tmux')} fallback={<p role="status">{t().tmuxUnsupported}</p>}>
               <Tmux locale={props.locale} features={props.features} />

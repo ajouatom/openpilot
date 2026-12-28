@@ -87,6 +87,7 @@ export function resolveRoute(href: string, start: string): DeviceRoute | undefin
     if (path === '/system/vehicle') keep('from', /^intro$/);
     if (path === modelsPath) keep('panel', /^(library|gpu)$/);
     if (path === '/system/diagnostics') keepMenu('focus');
+    if (path === '/system/diagnostics/bluetooth') keep('mode', /^car$/);
   } else return;
   const search = selectors.toString();
   return { page, path, href: search ? path + '?' + search : path };

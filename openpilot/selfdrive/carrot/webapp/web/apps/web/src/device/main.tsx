@@ -8,6 +8,7 @@ import { NavigationDisplay } from './preferences/NavigationDisplay';
 import { DiagnosticsView, syncClockOnce } from './diagnostics';
 import { MountView } from './mount';
 import { ObdView } from './obd';
+import { ShiftView } from './shift';
 import { BluetoothView } from './bluetooth';
 import { AssistantView } from './assistant';
 import { createCommands } from './assistant/commands';
@@ -26,6 +27,7 @@ import { LogsView } from './logs/LogsView';
 import { toolsLabels } from './drive/tools-labels';
 import { createRecording } from './recording';
 import { createPlayback } from './sound';
+import { createEngineSound } from './sound/engine';
 import { createDeviceStream } from './stream';
 import { createNews } from './notifications/news';
 import { createJobInbox } from './notifications/source';
@@ -142,6 +144,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   const fromIntro = () => route().href === '/system/vehicle?from=intro';
   const mount = () => route().path === '/system/diagnostics/mount';
   const obd = () => route().path === '/system/diagnostics/obd';
+  const shift = () => route().path === '/system/diagnostics/shift';
   const bluetooth = () => route().path === '/system/diagnostics/bluetooth';
   const assistant = () => route().path === '/system/diagnostics/assistant';
   const diagnostics = () => route().path === '/system/diagnostics';
@@ -198,6 +201,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       && supportsFeature(settings.capabilities(), 'stream'),
     volume: () => Number(preferences.data()?.web_sound_volume ?? 0),
   });
+  const engine = createEngineSound({ volume: () => Number(preferences.data()?.web_sound_volume ?? 1) });
   const readsSystem = () => system() || towardSystem() || update() || diagnostics();
   const systemSource = createSystemSource(createMemo(() => readsSystem() ? settings.capabilities() : undefined), stream);
   const news = createNews(settings.capabilities, updates, () => {
@@ -399,7 +403,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
               link={new URLSearchParams(route().href.split('?')[1]).get('panel')} takeLink={() => nav.navigate('/drive', true)} />
           </Show>
           <ConnectionStatus initial={props.initial} locale={locale()} onCapabilities={settings.setCapabilities}
-            hideConnected={terminal() || driving() || !!dashcam() || destination() || mount() || obd() || bluetooth() || diagnostics() || (needsSettings() && !!settings.snapshot()) || settingsStart() || loading()
+            hideConnected={terminal() || driving() || !!dashcam() || destination() || mount() || obd() || shift() || bluetooth() || diagnostics() || (needsSettings() && !!settings.snapshot()) || settingsStart() || loading()
               || assistant() || models() || power() || backup() || system() || update() || playback()
               || (preferenceArea() === 'upload' && preferences.supported()) || route().path === '/system/device'} connectedLabel={connectionLabel()}
               hideChecking={starting()} onChecked={() => setChecked(true)} />
@@ -415,8 +419,10 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={obd() && settings.capabilities()}>{features =>
             <ObdView locale={locale()} features={features()} />
           }</Show>
+          <Show when={shift()}><ShiftView locale={locale()} engine={engine} /></Show>
           <Show when={bluetooth() && settings.capabilities()}>{features =>
-            <BluetoothView locale={locale()} features={features()} onStatus={setHeaderStatus} />
+            <BluetoothView locale={locale()} features={features()}
+              car={new URLSearchParams(route().href.split('?')[1]).get('mode') === 'car'} onStatus={setHeaderStatus} />
           }</Show>
           <Show when={assistant() && settings.capabilities()}>{features =>
             <AssistantView locale={locale()} features={features()} commands={commands} onStatus={setHeaderStatus} />

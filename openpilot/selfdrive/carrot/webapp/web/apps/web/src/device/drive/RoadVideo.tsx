@@ -2,6 +2,7 @@ import { Show, createEffect } from 'solid-js';
 import { Button, IconButton, IconCamera, IconClose, IconDisplay, IconReset } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { DriveBlank } from '@/widgets/drive-workspace/tools';
+import { NooBadge } from './NooBadge';
 import { roadCopy, visionName } from './road-copy';
 import type { Road } from './road';
 import type { DisplayMode } from './screen';
@@ -62,6 +63,7 @@ export function RoadVideo(props: {
             </Show>
           } />
       }>
+        <NooBadge locale={props.locale} />
         <div class="drive-road__controls">
           <IconButton label={t().stop} variant="floating" class="drive-road__stop" onClick={road.stop}>
             <IconClose class="cw-icon" />

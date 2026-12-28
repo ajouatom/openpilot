@@ -1,0 +1,41 @@
+/** Features that the installed Rust server answers. Its addresses are listed in crates/server/src/http/legacy.rs. */
+
+/** `refused`: the car's state does not allow it now. `off`: nothing answers, and the device starts it again by itself. */
+type Problem = 'refused' | 'off' | 'failed';
+
+export class LegacyError extends Error {
+  readonly kind: Problem;
+
+  /** The message is the server's own text. It is empty when nothing answered. */
+  constructor(kind: Problem, message = '') {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+function reason(text: string) {
+  try {
+    return String(JSON.parse(text).error ?? '');
+  } catch {
+    return text;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+  } catch {
+    init.signal?.throwIfAborted();
+    throw new LegacyError('off');
+  }
+  if (response.ok) return response.json();
+  if (response.status === 503) throw new LegacyError('off');
+  throw new LegacyError(response.status === 409 ? 'refused' : 'failed', reason(await response.text()));
+}
+
+export const readLegacy = <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal });
+
+export const changeLegacy = <T>(path: string, body: object = {}, signal?: AbortSignal) => request<T>(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+});

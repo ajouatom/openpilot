@@ -18,6 +18,18 @@ test('CarrotAssist is a diagnostics destination and never carries credentials in
   assert.equal(parentMenu(currentMenu(initial)).href, '/system/diagnostics');
 });
 
+test('the gear shift page and the car mode of Bluetooth keep their addresses', () => {
+  const shift = '/system/diagnostics/shift';
+  for (const [locale, term] of [['ko', '기어비'], ['en', 'gear shift'], ['zh-Hans', '虚拟换挡']]) {
+    assert.ok(searchMenus(term, locale).some(item => item.href === shift), term);
+  }
+  assert.equal(parentMenu(currentMenu(open(shift).initial)).href, '/system/diagnostics');
+  const car = '/system/diagnostics/bluetooth?mode=car';
+  assert.equal(open(car).initial.href, car);
+  assert.equal(currentMenu(open(car).initial).labelKey, 'bluetooth');
+  assert.equal(open(car.replace('car', 'other')).initial.href, '/system/diagnostics/bluetooth');
+});
+
 test('the steering summary is found next to the backups', () => {
   for (const [locale, term] of [['ko', '조향 연구 요약'], ['en', 'steering summary'], ['zh-Hans', '转向研究摘要']]) {
     assert.ok(searchMenus(term, locale).some(item => item.href === '/system/backup'), term);

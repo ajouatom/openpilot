@@ -7,6 +7,7 @@ import { LoadingRows } from '@/shared/ui/loading';
 import { short } from '../update/describe';
 import { labels } from './labels';
 import type { createSystemSource } from './source';
+import { Storage } from './Storage';
 
 function describe(data: SystemSnapshot, locale: Locale) {
   const t = labels[locale];
@@ -108,6 +109,7 @@ export function SystemStatus(props: {
     }>{data =>
       <>
         <DeviceStatusBar title={t().title} rows={data().summary} onOpen={props.showInfo} />
+        <Storage locale={props.locale} />
         <Show when={props.infoOpen}>
           <DeviceInfoDialog open backBehavior="route" groups={data().groups} labels={t()} onClose={props.closeInfo}
             onCopied={props.copied} />

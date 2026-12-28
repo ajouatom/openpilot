@@ -7,12 +7,15 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { bluetoothLabels } from './labels';
 import { createBluetooth } from './session';
 import { Editor } from './Editor';
+import { CarMode } from './CarMode';
 import { Dongle, looksLikeDongle } from './Dongle';
 import { Pairing } from './Pairing';
 import '../../pages/bluetooth/bluetooth.css';
 import './styles.css';
 
-export function BluetoothView(props: { locale: Locale; features: Capabilities; onStatus: (text?: string) => void }) {
+export function BluetoothView(props: {
+  locale: Locale; features: Capabilities; car: boolean; onStatus: (text?: string) => void;
+}) {
   const bt = createBluetooth(() => props.features);
   const t = createMemo(() => bluetoothLabels(props.locale));
   const [editor, setEditor] = createSignal<RemoteDevice>();
@@ -211,6 +214,7 @@ export function BluetoothView(props: { locale: Locale; features: Capabilities; o
               </Show>
             </section>
           </div>
+          <CarMode locale={props.locale} open={props.car} />
           <Show when={typeof status().obd_address === 'string'}>
             <Dongle locale={props.locale} bt={bt} t={t()} disabled={disabled()} scanned={scan() === 'complete'} pair={pair} />
           </Show>

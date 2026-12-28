@@ -8,6 +8,7 @@ import { fileSize } from '../file-size';
 import { labels } from '../labels';
 import { uploadLabels } from './labels';
 import { previewUpload, startUpload, type UploadPlan, type UploadSource } from './session';
+import { DriveUpload } from './Drive';
 import { SegmentFiles } from './SegmentFiles';
 import './upload.css';
 
@@ -108,6 +109,7 @@ export function UploadDialog(props: {
           </>}</Show>
         </div>
       </Show>
+      <DriveUpload locale={props.locale} selection={props.selection} />
     </Dialog>
   );
 }

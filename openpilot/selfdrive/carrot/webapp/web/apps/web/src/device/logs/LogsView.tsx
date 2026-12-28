@@ -6,7 +6,9 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { createToast } from '@/shared/lib/toast';
 import { labels as menus } from '../menus';
 import { active, type JobInbox } from '../notifications/source';
+import { ByTimeDialog } from './download/ByTime';
 import { DownloadDialog } from './download/DownloadDialog';
+import { downloadLabels } from './download/labels';
 import { createRecordingCatalog } from './recordings/catalog';
 import { Recordings } from './recordings/Recordings';
 import { SegmentPlayer } from './replay/SegmentPlayer';
@@ -46,6 +48,7 @@ export function LogsView(props: {
   const upload = () => uploadLabels[props.locale];
   const count = () => screen() ? recordings.total() : catalog.routeTotal();
   const [transfers, showTransfers] = createSignal(false);
+  const [byTime, showByTime] = createSignal(false);
   const visit = (change: Partial<LogsLink>) =>
     props.navigate(logsHref({ screen: screen(), oldest: oldest(), ...change }), true);
   const player: Player = {
@@ -84,6 +87,7 @@ export function LogsView(props: {
         const label = upload().recent(recent);
         return { label, separatorBefore: i === 0, onSelect: () => catalog.openUpload({ source: { recent }, label }) };
       }));
+      items.push({ label: downloadLabels[props.locale].byTime, separatorBefore: true, onSelect: () => showByTime(true) });
     }
     if (props.inbox.supported() && props.inbox.canReadUpload()) items.push({
       label: upload().history, separatorBefore: true, onSelect: () => showTransfers(true),
@@ -129,6 +133,7 @@ export function LogsView(props: {
       <Show when={transfers()}>
         <TransferHistory inbox={props.inbox} locale={props.locale} close={() => showTransfers(false)} />
       </Show>
+      <Show when={byTime()}><ByTimeDialog locale={props.locale} close={() => showByTime(false)} /></Show>
       <Show when={!catalog.playback.item() && toast.message()}><Toast message={toast.message()} /></Show>
     </div>
   );
