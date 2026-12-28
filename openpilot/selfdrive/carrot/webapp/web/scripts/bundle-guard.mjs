@@ -26,6 +26,8 @@ export function checkModule(mode, path) {
   } else if (mode === 'device' && !guestModules.test(path)) {
     // The setup wizard shares only the visual template, never the mock state or router.
     if (/^apps\/intro\/src\/(?:app\/app\.css|pages\/intro\/intro\.css|shared\/i18n\/messages\.ts|shared\/brand\/index\.ts|shared\/ui\/(?:Brand|icons)\.tsx|features\/intro\/(?:presentation\.ts|components\/OptionCard\.tsx))$/.test(path)) return;
+    // The voice assistant is the installed web's own.
+    if (/^\.\.\/\.\.\/web\/src\/features\/tools\/(?:assistant(?:_[a-z]+)?|local_voice|spoken_setting)\.js$/.test(path)) return;
     if (onroad.test(path) || path === '../../../assets/offroad/fcc.html') return;
     if (shared.test(path) || deviceModules.test(path) || presentation.test(path) || driveView.test(path) || terminalView.test(path) || logsView.test(path)) return;
     // Only the offline image adapter is shared. Device backup formats are handled by Rust.

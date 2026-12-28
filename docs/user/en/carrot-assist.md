@@ -4,6 +4,8 @@
 
 CarrotAssist discovers a Carrot device on the local network, opens its Carrot Web interface, and invokes the phone's default Android assistant. Connecting the Carrot plugin to ChatGPT enables setting search, explanations and screen navigation. Additional permission enables live setting reads and bounded changes on clear setting/value commands.
 
+In the new Carrot Web, **Tools → ChatGPT assistant** below is **System → Diagnostics & connections → ChatGPT assistant**.
+
 ### Direct voice commands on the phone
 
 CarrotAssist 0.2.11 with updated Carrot Web can use Android 12+ on-device speech recognition when a recognizer and language model are available. Grant microphone permission once. Direct commands require no ChatGPT account, subscription or MCP registration. Free ChatGPT users and users without the MCP registration menu can use phone voice. Skip the pairing code. Fresh installations start with direct listening. Updating an app that was already in use preserves its previous mini voice behavior. Under the device name, enable **Listen for commands on this phone first** and **Start the voice assistant when Carrot Web connects**. The app greets you and listens. Tap the microphone to stop or restart listening.
