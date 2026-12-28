@@ -6,6 +6,8 @@ import numpy as np
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.tesla.dash_speed import DashSpeed
+from opendbc.car.tesla.values import TeslaFlags
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
@@ -60,6 +62,8 @@ def get_coast_accel(pitch):
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
+    self.tesla_dash = (DashSpeed(str(CP.carFingerprint)) if getattr(CP, "brand", "") == "tesla"
+                       and CP.openpilotLongitudinalControl and CP.flags & TeslaFlags.DASH_SPEED else None)
     self.mpc = LongitudinalMpc(dt=dt)
     self.fcw = False
     # VW MEB(ID.4/ID.5)에서만 True. 가속 오버라이드 중 출발 FCW 오탐을 끄기 위한 게이트.
@@ -200,6 +204,13 @@ class LongitudinalPlanner:
       v_cruise *= vCluRatio
 
     v_cruise_initialized = sm['carState'].vCruise != V_CRUISE_UNSET
+    if getattr(self, "tesla_dash", None) is not None:
+      cs = sm['carState']
+      if sm.updated['carState'] and sm.valid['carState'] and cs.canValid and not cs.vehicleSensorsInvalid:
+        self.tesla_dash.observe(cs.vEgo, cs.vEgoCluster, cs.aEgo, standstill=cs.standstill)
+        self.tesla_dash.maybe_save(time.monotonic())
+      if v_cruise_initialized and self.v_cruise_kph == v_cruise_kph and vCluRatio in (0, 1):
+        v_cruise = self.tesla_dash.planner_target(v_cruise)
 
     long_control_off = sm['controlsState'].longControlState == LongCtrlState.off
     force_slow_decel = sm['controlsState'].forceDecel

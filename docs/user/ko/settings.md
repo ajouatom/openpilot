@@ -163,7 +163,8 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
 | 시작 동작 | `AlwaysLateral`, `AutoEngage`, `DisableMinSteerSpeed` | 상시 조향, 주행 시작 시 자동 활성화, 저속 조향 제한 |
-| 주행 제어 > Tesla 전용 > Tesla 기능 | `TeslaAutoTurnSignals`, `TeslaCanTrafficStop`, `TeslaManualLaneSignals`, `TeslaModelDesireSignals`, `TeslaModelPathSignals`, `TeslaAutoSpeedLimit` | 여섯 독립 스위치, 기본 꺼짐, 변경 후 전체 재시작 |
+| 주행 제어 > Tesla 전용 > Tesla 기능 | `TeslaAutoTurnSignals`, `TeslaCanTrafficStop`, `TeslaManualLaneSignals`, `TeslaModelDesireSignals`, `TeslaModelPathSignals`, `TeslaAutoSpeedLimit`, `TeslaSpeedSync`, `TeslaDashSpeed`, `TeslaWheelHoldAction`, `TeslaStalkHoldAction`, `TeslaWheelLeftTap`, `TeslaWheelRightTap`, `TeslaWheelLeftHold`, `TeslaWheelRightHold`, `TeslaStalkHalfTap`, `TeslaStalkFullTap`, `TeslaBlindspotAlert`, `TeslaBlindspotMuteStopped` | [Tesla 설정](tesla.md), 기본 꺼짐, 전체 재시작 필요 |
+| 차량 > 장치 하드웨어 | `JetlinkTransport` | 자동(0), Mac/Jetson USB 직접 연결(1), iOS 유선(2), 꺼짐(3) 선택 후 재시작합니다. 환경변수와 설정 파일이 우선합니다. USB 직접 연결은 NCM 탐색만 생략하며 HELLO 제한 시간은 유지합니다. |
 | 오토크루즈 | `AutoCruiseControl`, `AutoGasTokSpeed`, `AutoGasCancelSpeed`, `AutoGasSyncSpeed`, `CruiseOnDist` | 크루즈 자동 활성화와 가속 페달 입력 시 동작 |
 
 - `AlwaysLateral`: 크루즈가 켜져 있지 않아도 조향 제어를 허용합니다. Tesla 화면의 세 손가락 접촉으로 실험 모드 대신 이 설정을 즉시 전환합니다. 끄더라도 활성 주행 제어의 조향까지 해제하지는 않습니다. 지원 Tesla 차량에서는 전진 기어의 실제 정차 상태에서도 조향할 수 있으며, 최소 조향 속도 이하로 이동할 때의 제한은 유지됩니다. [Tesla 제어 진입](tesla.md#engagement-and-standstill)을 참고하세요.
@@ -479,7 +480,9 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 설정 → 화면 표시 → 밝기·주행화면에서 두 항목을 독립적으로 선택합니다. 주차 중에 변경한 뒤 기기를 재부팅하세요.
 
 - 이 변경이 포함된 버전으로 처음 부팅할 때만 **온로드 그래픽**과 **당근웹 선택**을 모두 모던(`1`)으로 전환합니다. 기존에 레거시(`0`)를 선택했어도 한 번 전환됩니다. 이후에는 재부팅하거나 업데이트해도 두 설정에 각각 저장한 값을 유지합니다.
-- **온로드 그래픽**(`CarrotUiRenderer`)의 기본값은 모던(`1`)입니다. 속도, 앞차 거리, 차선, 회전 안내와 경고 표시의 배치가 바뀝니다. 홈과 설정은 그대로입니다. 모던 화면을 시작할 수 없으면 기존 화면으로 복귀합니다.
+- **온로드 그래픽**(`CarrotUiRenderer`)의 기본값은 모던(`1`)입니다. 속도, 앞차 거리, 차선, 회전 안내와 경고 표시의 배치가 바뀝니다. 홈과 설정은 그대로입니다.
+  - 모던 화면을 선택했고 현재 코드에 맞는 실행 파일이 없으면 부팅 중 기기에서 빌드합니다. Rust 도구가 없으면 약 100MB를 내려받아 부팅이 길어질 수 있습니다.
+  - 빌드하지 못하면 호환되는 이전 모던 화면을 사용합니다. 모던 화면을 시작할 수 없으면 기존 화면으로 복귀합니다.
 - **당근웹 선택**(`CarrotWebMode`)의 기본값은 새 당근웹(`1`)입니다. 콤마 3·3X·4의 기본 외부 웹 서버에서 지원합니다. [접속과 복구 방법](carrot-web.md#web-version)을 확인하세요.
 
 변경 후 주차 상태에서 화면과 경고 표시, 터치 반응을 먼저 확인하세요. 이전 버전으로 돌아가려면 해당 항목을 `0`으로 바꾸고 재부팅하세요.
