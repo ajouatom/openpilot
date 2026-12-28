@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn a_file_at_rest_is_read_once() {
-        let folder = Folder::new("rest");
+        let folder = Folder::new("at-rest");
         folder.write("value", "a");
         thread::sleep(SETTLED * 2);
         let mut reader = Reader::new(&folder, u64::MAX);
