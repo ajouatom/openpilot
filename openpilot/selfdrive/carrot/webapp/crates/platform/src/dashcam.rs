@@ -26,7 +26,8 @@ use std::path::{Path, PathBuf};
 pub use upload::{UploadFile, UploadPlan, UploadSegment};
 
 const SEGMENT_SECONDS: u64 = 60;
-const LOGGER: &str = "loggerd";
+/// As the kernel shows it: the first 15 letters of openpilot-loggerd.
+const LOGGER: &str = "openpilot-logge";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
