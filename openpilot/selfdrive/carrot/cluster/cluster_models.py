@@ -442,6 +442,8 @@ class ClusterUiState:
     disengage_risk: float = 0.0
     hard_brake_predicted: bool = False
     corner_blocked: tuple[bool, bool] = (False, False)
+    blindspot_confirmed: tuple[bool, bool] = (False, False)
+    driver_override: bool = False
     lane_change_available_left: bool | None = None
     lane_change_available_right: bool | None = None
     lane_change_prob: float = 0.0

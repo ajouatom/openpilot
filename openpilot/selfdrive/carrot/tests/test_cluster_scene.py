@@ -1094,3 +1094,36 @@ def test_usb_drive_layout_needs_fonts_and_a_forward_gear():
   for gear in ("P", "R", "N", None):
     assert not renderer._modern(replace(drive, gear_text=gear))
   assert not renderer._modern(replace(drive, onroad=False))
+
+
+@pytest.mark.parametrize(("distance", "relative", "color"), [
+  (24, 0, (247, 245, 242)), (11, 0, (247, 245, 242)), (10, 0, (245, 200, 76)),
+  (6.5, 0, (245, 200, 76)), (6, 0, (242, 103, 119)), (30, -5, (247, 245, 242)),
+  (30, -10, (245, 200, 76)), (30, -11, (242, 103, 119)), (30, None, (245, 200, 76)),
+])
+def test_usb_lead_colors_follow_c4_distance_and_closing_time(distance, relative, color):
+  from modern_usb import lead_text_color
+
+  vehicle = SimpleNamespace(longitudinal_m=distance, relative_speed_mps=relative, absolute_speed_kph=72.)
+  assert lead_text_color(vehicle, 108.) == color
+
+
+def test_usb_drive_path_has_only_the_c4_band_and_two_edges():
+  state = _cluster_state(model_path=tuple(ModelPathPoint(i, 0.) for i in range(60)), lfa_active=True)
+  body, left, right = build_cluster_scene(state, usb_drive=True).planned_path
+  assert body.right[0].x - body.left[0].x == pytest.approx(2 * (.5 + 1.22 / 3.) * .98)
+  assert all(a.x < 0 and b.x > 0 for a, b in zip(left.right, right.left, strict=True))
+  assert cluster_scene_state_key(state) != cluster_scene_state_key(replace(state, lfa_active=False))
+
+
+def test_usb_signal_disc_and_ring_share_center(monkeypatch):
+  from modern_usb import renderer_for
+  from openpilot.selfdrive.carrot import signal_display
+
+  monkeypatch.setattr(signal_display, "display_requested", lambda: True)
+  monkeypatch.setattr(signal_display, "signal_display_status", lambda: (1, False, True))
+  centers = []
+  for name in ("draw_ring", "draw_circle_v"):
+    monkeypatch.setattr(cluster_renderer.rl, name, lambda c, *_: centers.append((c.x, c.y)))
+  renderer_for(ClusterUiRenderer)()._draw_signal_lamp(2)
+  assert len(centers) == 3 and len(set(centers)) == 1

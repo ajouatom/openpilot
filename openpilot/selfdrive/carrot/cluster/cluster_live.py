@@ -489,6 +489,12 @@ class OpenpilotLiveSource:
             onroad=onroad,
             alert=self._live_cluster_alert(state.alert, onroad),
             corner_blocked=self._corner_blocked(now) if onroad else (False, False),
+            blindspot_confirmed=(
+                bool(safe_get(car_state, "leftBlindspotOem", False) and safe_get(car_state, "leftBlindspotOnnx", False)),
+                bool(safe_get(car_state, "rightBlindspotOem", False) and safe_get(car_state, "rightBlindspotOnnx", False)),
+            ) if safe_get(car_state, "blindspotSplitSourcesValid", False) else (False, False),
+            driver_override=bool(safe_get(car_state, "steeringPressed", False)
+                                 or str(safe_get(self._service_data("selfdriveState"), "state", "")) in ("preEnabled", "overriding")),
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
             external_nav_active=external_nav_active,
