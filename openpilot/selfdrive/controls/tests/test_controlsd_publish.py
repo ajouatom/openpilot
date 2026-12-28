@@ -9,7 +9,6 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.monitoring.dm_alerts import driver_monitoring_hud_alert
-from opendbc.car.hyundai.stop_object import signal_stop_object_requested
 from opendbc.car.hyundai.values import HyundaiFlags
 
 
@@ -54,7 +53,6 @@ def publish_fixture(brand, flags, enabled):
     'State': log.SelfdriveState.OpenpilotState,
     'get_carrot_man': get_carrot_man,
     'driver_monitoring_hud_alert': driver_monitoring_hud_alert,
-    'signal_stop_object_requested': signal_stop_object_requested,
     'messaging': NS(new_message=new_message),
   }
   exec(compile(ast.Module(body=[publish], type_ignores=[]), str(path), 'exec'), namespace)
@@ -96,8 +94,7 @@ def test_complete_publish_checks_message_age_and_publishes_both_services(brand, 
   publish()
   assert set(sent) == {'controlsState', 'carControl'}
   assert all(message.valid for message in sent.values())
-  expected = brand == 'hyundai' and flags != 0 and enabled and valid and 0 <= age <= 20
-  assert sent['carControl'].carControl.hudControl.signalStopObject == expected
+  assert not sent['carControl'].carControl.hudControl.signalStopObject
 
 
 @pytest.mark.parametrize('active', [False, True])
