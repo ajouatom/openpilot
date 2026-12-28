@@ -84,7 +84,7 @@ function carrotMan({ data }: Struct): Signals {
   // Match cruise.py's live-source guard: nRoadLimitSpeed can retain a boot
   // default or an old road's limit. xSpdLimit is a separate speed alert.
   const active = i32(data, 0);
-  if (active !== 1 && active !== 2 && !bit(data, 645)) return {}; // externalRouteActive
+  if (active !== 1 && active !== 2 && !bit(data, 646)) return {}; // externalRouteActive
   return { speedLimitKph: setting(i32(data, 1)) };
 }
 

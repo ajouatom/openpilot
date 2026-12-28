@@ -135,6 +135,12 @@ fn cover(ui: &Ui<'_>, view: Rect) -> f64 {
     f64::from((view.w / layout::c3::VIEW_WIDTH).max(view.h / layout::c3::VIEW_HEIGHT))
 }
 
+/// 작은 센서(1344 x 760)도 `view`를 다 덮는 가장 작은 배율. 모자라면 영상 끝줄이 번진다.
+fn fill(lens: Lens, view: Rect) -> f64 {
+    const EDGE: f64 = 10.0; // scene::projection 의 MARGIN 을 양쪽에
+    ((f64::from(view.w) + EDGE) / lens.width).max((f64::from(view.h) + EDGE) / lens.height)
+}
+
 /// 카메라가 달린 자세와 화면 크기로 정한 도로 좌표 변환. `eye`는 지금 깔린 영상의 카메라다.
 pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
     let (now, device) = (ui.now, ui.device);
@@ -161,7 +167,7 @@ pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
     let calibration = now.road.calibration;
     RoadProjection::new(View {
         lens,
-        zoom: zoom * cover(ui, content),
+        zoom: (zoom * cover(ui, content)).max(fill(lens, content)),
         shift_y: if device == Device::C4 { 20.0 } else { 0.0 },
         content,
         rpy: calibration.rpy.unwrap_or_default(),
@@ -172,6 +178,28 @@ pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sensor_covers_the_view() {
+        let content = Rect::new(30.0, 30.0, 2100.0, 1020.0);
+        for (width, height, focal, zoom, kept) in [
+            (1928.0, 1208.0, 2648.0, 1.1, true),
+            (1344.0, 760.0, 1141.5, 1.1, false),
+            (1344.0, 760.0, 425.25, 2.0, true),
+        ] {
+            let lens = Lens { width, height, focal };
+            let fitted = f64::max(zoom, fill(lens, content));
+            assert_eq!(fitted == zoom, kept, "{width} {zoom}");
+            for rpy in [[0.0; 3], [0.0, 0.05, 0.05], [0.0, -0.05, -0.05]] {
+                let view = View { lens, zoom: fitted, shift_y: 0.0, content, rpy, wide_from_device: None };
+                let video = RoadProjection::new(view).video_rect(content);
+                assert!(video.x <= content.x && video.right() >= content.right(), "{width} {video:?}");
+                assert!(video.y <= content.y && video.bottom() >= content.bottom(), "{width} {video:?}");
+            }
+            let old = View { lens, zoom, shift_y: 0.0, content, rpy: [0.0; 3], wide_from_device: None };
+            println!("old {width} zoom {zoom}: {:?}", RoadProjection::new(old).video_rect(content));
+        }
+    }
 
     #[test]
     fn the_camera_does_not_flip_between_the_two_speeds() {

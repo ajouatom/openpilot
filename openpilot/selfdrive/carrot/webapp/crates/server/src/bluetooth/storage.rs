@@ -76,6 +76,10 @@ fn valid_action(action: &str) -> bool {
             | "blinkerRight"
             | "paddleDecel"
             | "carrotCruise"
+            | "hazard"
+            | "hazardFast"
+            | "bvmLeft"
+            | "bvmRight"
     ) || matches!(
         action.strip_suffix("Long").unwrap_or(action),
         "accelCruise" | "decelCruise" | "gapAdjustCruise" | "lfaButton" | "cancel"
@@ -378,7 +382,8 @@ mod tests {
     fn config() -> RemoteConfig {
         decode(
             A,
-            json!({"profile": "generic", "mapping": {"key:30@long": "blinkerLeft"}}),
+            json!({"profile": "generic", "mapping": {"key:30@long": "blinkerLeft", "key:31": "hazard",
+                "key:32": "hazardFast", "key:33": "bvmLeft", "key:34@long": "bvmRight"}}),
         )
         .unwrap()
     }
