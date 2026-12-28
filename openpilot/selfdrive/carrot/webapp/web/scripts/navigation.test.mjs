@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createDeviceNavigation } from '../apps/web/src/device/navigation.ts';
 import { descriptionLines, favoritesHref, searchSettings, settingsPage } from '../apps/web/src/device/settings/queries.ts';
 import { sourceLabel } from '../apps/web/src/device/settings/historyLabels.ts';
-import { currentMenu, parentMenu, topMenu } from '../apps/web/src/device/menus.ts';
+import { currentMenu, parentMenu, submenu, topMenu } from '../apps/web/src/device/menus.ts';
 import { searchMenus } from '../apps/web/src/device/search/menus.ts';
 import { categoryIndex, createIndex, settingIndex } from '../apps/web/src/device/search/rank.ts';
 import { deviceGroups, stockEn, stockKo, stockZh } from '../apps/web/src/shared/lib/stock-copy/index.ts';
@@ -28,6 +29,14 @@ test('the gear shift page and the car mode of Bluetooth keep their addresses', (
   assert.equal(open(car).initial.href, car);
   assert.equal(currentMenu(open(car).initial).labelKey, 'bluetooth');
   assert.equal(open(car.replace('car', 'other')).initial.href, '/system/diagnostics/bluetooth');
+});
+
+test('the server answers the address of every menu, so a reload stays on the page', () => {
+  const pages = readFileSync(new URL('../../crates/server/src/http/static_files.rs', import.meta.url), 'utf8');
+  const walk = menu => [menu, ...submenu(menu).flatMap(walk)];
+  const paths = walk({ href: '/system' }).map(menu => menu.href.split('?')[0]);
+  assert.ok(paths.includes('/system/diagnostics/shift'));
+  for (const path of paths) assert.ok(pages.includes(`"${path}"`), path);
 });
 
 test('the steering summary is found next to the backups', () => {

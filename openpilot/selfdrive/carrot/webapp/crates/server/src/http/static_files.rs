@@ -65,6 +65,7 @@ const WEB: &[&str] = &[
     "/system/update/git",
     "/system/diagnostics/mount",
     "/system/diagnostics/obd",
+    "/system/diagnostics/shift",
     "/system/diagnostics/assistant",
     "/system/diagnostics/bluetooth",
     "/settings/{id}",
