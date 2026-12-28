@@ -111,7 +111,19 @@
                 "TeslaManualLaneSignals",
                 "TeslaModelDesireSignals",
                 "TeslaModelPathSignals",
-                "TeslaAutoSpeedLimit"
+                "TeslaAutoSpeedLimit",
+                "TeslaSpeedSync",
+                "TeslaDashSpeed",
+                "TeslaWheelHoldAction",
+                "TeslaStalkHoldAction",
+                "TeslaWheelLeftTap",
+                "TeslaWheelRightTap",
+                "TeslaWheelLeftHold",
+                "TeslaWheelRightHold",
+                "TeslaStalkHalfTap",
+                "TeslaStalkFullTap",
+                "TeslaBlindspotAlert",
+                "TeslaBlindspotMuteStopped"
               ]
             }
           ]
@@ -612,7 +624,8 @@
           "zh": "设备硬件",
           "params": [
             "CommaPedalEnabled",
-            "HardwareC3xLite"
+            "HardwareC3xLite",
+            "JetlinkTransport"
           ]
         }
       ]
@@ -2386,6 +2399,398 @@
     },
     {
       "group": "시작",
+      "name": "TeslaSpeedSync",
+      "title": "Tesla 크루즈 속도 동기화",
+      "descr": "링 RES/SET으로 순정 설정속도 조절. 짧게 1단위, 길게 다음 5단위 요청. 수동 입력 우선. DAS 자동 휠과 자체·음성 속도 설정을 대체함.\nModel 3/Y 차량 CAN, alpha 종제어, 재시작 필요.",
+      "egroup": "START",
+      "etitle": "Tesla Cruise Speed Sync",
+      "edescr": "Model 3/Y with Vehicle CAN and alpha longitudinal. Ring RES/SET requests one unit or the next five-unit mark while engaged. Manual input wins. Native feedback replaces DAS wheel and local/voice speed selection. Restart required.",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉巡航车速双向同步",
+      "cdescr": "Model 3/Y 需车身 CAN 和 alpha 纵向控制。巡航中指环 RES/SET 短按调一格、长按请求下一个 5 的整数档。以原车反馈为准，手拨优先，取代 DAS 自动滚轮及软件、语音设速。需重启。",
+      "related": ["TeslaAutoSpeedLimit", "TeslaDashSpeed"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "TeslaDashSpeed",
+      "title": "Tesla 계기판 속도 보정",
+      "descr": "alpha 종제어 사용 시 정속 구간의 표시 오차를 학습해 순항 목표속도만 낮추는 보정. 재시작 필요.",
+      "egroup": "START",
+      "etitle": "Tesla Dash Speed Match",
+      "edescr": "Learn display overread at steady speeds with alpha longitudinal. Only lowers the unmodified cruise target. Restart required.",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉表显车速误差补偿",
+      "cdescr": "开启 alpha 纵向控制时分段学习匀速表显偏差，仅下调未受其他限速约束的巡航目标。需重启。",
+      "related": ["TeslaSpeedSync"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "medium"
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelHoldAction",
+      "title": "Tesla 우측 휠 길게 밀기",
+      "descr": "우측 휠을 좌우로 0.6초 밀면 실행. 차량 CAN 및 재시작 필요.\n0: 사용 안 함\n1: 좌·우 자동 차로변경\n2: 차간거리 단계 전환",
+      "egroup": "START",
+      "etitle": "Tesla Right Wheel Hold",
+      "edescr": "Hold the right wheel left or right for 0.6 s. Vehicle CAN and restart required.\n0: Off\n1: Left/right lane change\n2: Cycle following gap",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉右滚轮左右长拨",
+      "cdescr": "右滚轮左右长拨 0.6 秒。需车身 CAN，重启生效。\n0: 关闭\n1: 左右自动变道\n2: 切换跟车时距",
+      "related": ["TeslaWheelLeftHold", "TeslaWheelRightHold"],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "사용 안 함",
+          "좌·우 자동 차로변경",
+          "차간거리 단계 전환"
+        ],
+        "en": [
+          "Off",
+          "Left/right lane change",
+          "Cycle following gap"
+        ],
+        "zh": [
+          "关闭",
+          "左右自动变道",
+          "切换跟车时距"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelLeftTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 왼쪽 짧게 밀기",
+      "descr": "0.6초 미만으로 밀고 놓으면 실행. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 끔\n1: 해당 방향 차로변경 요청\n2: 차간거리 전환\n3: 당근 크루즈",
+      "etitle": "Tesla Wheel Left Tap",
+      "edescr": "Release before 0.6 s to trigger. Vehicle CAN and restart required. Stock actions remain.\n0: Off\n1: Request lane change in this direction\n2: Cycle gap\n3: CarrotCruise",
+      "ctitle": "特斯拉右滚轮向左短拨",
+      "cdescr": "不足 0.6 秒松开触发。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 关闭\n1: 请求同向变道\n2: 切换跟车间距\n3: CarrotCruise",
+      "related": ["TeslaWheelLeftHold"],
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelRightTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 오른쪽 짧게 밀기",
+      "descr": "0.6초 미만으로 밀고 놓으면 실행. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 끔\n1: 해당 방향 차로변경 요청\n2: 차간거리 전환\n3: 당근 크루즈",
+      "etitle": "Tesla Wheel Right Tap",
+      "edescr": "Release before 0.6 s to trigger. Vehicle CAN and restart required. Stock actions remain.\n0: Off\n1: Request lane change in this direction\n2: Cycle gap\n3: CarrotCruise",
+      "ctitle": "特斯拉右滚轮向右短拨",
+      "cdescr": "不足 0.6 秒松开触发。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 关闭\n1: 请求同向变道\n2: 切换跟车间距\n3: CarrotCruise",
+      "related": ["TeslaWheelRightHold"],
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelLeftHold",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 왼쪽 길게 밀기",
+      "descr": "0.6초 유지 시 공통 설정 대체 가능. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 공통 길게 밀기 설정 사용\n1: 끔\n2: 해당 방향 차로변경 요청\n3: 차간거리 전환\n4: 당근 크루즈",
+      "etitle": "Tesla Wheel Left Hold",
+      "edescr": "Override the shared action after 0.6 s. Vehicle CAN and restart required. Stock actions remain.\n0: Use shared wheel hold setting\n1: Off\n2: Request lane change in this direction\n3: Cycle gap\n4: CarrotCruise",
+      "ctitle": "特斯拉右滚轮向左长拨",
+      "cdescr": "保持 0.6 秒，可覆盖左右共用长拨设置。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 沿用左右长拨设置\n1: 关闭\n2: 请求同向变道\n3: 切换跟车间距\n4: CarrotCruise",
+      "related": ["TeslaWheelHoldAction", "TeslaWheelLeftTap"],
+      "min": 0,
+      "max": 4,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "공통 길게 밀기 설정 사용",
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Use shared wheel hold setting",
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "沿用左右长拨设置",
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaWheelRightHold",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 휠 오른쪽 길게 밀기",
+      "descr": "0.6초 유지 시 공통 설정 대체 가능. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 공통 길게 밀기 설정 사용\n1: 끔\n2: 해당 방향 차로변경 요청\n3: 차간거리 전환\n4: 당근 크루즈",
+      "etitle": "Tesla Wheel Right Hold",
+      "edescr": "Override the shared action after 0.6 s. Vehicle CAN and restart required. Stock actions remain.\n0: Use shared wheel hold setting\n1: Off\n2: Request lane change in this direction\n3: Cycle gap\n4: CarrotCruise",
+      "ctitle": "特斯拉右滚轮向右长拨",
+      "cdescr": "保持 0.6 秒，可覆盖左右共用长拨设置。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 沿用左右长拨设置\n1: 关闭\n2: 请求同向变道\n3: 切换跟车间距\n4: CarrotCruise",
+      "related": ["TeslaWheelHoldAction", "TeslaWheelRightTap"],
+      "min": 0,
+      "max": 4,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "공통 길게 밀기 설정 사용",
+          "끔",
+          "해당 방향 차로변경 요청",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Use shared wheel hold setting",
+          "Off",
+          "Request lane change in this direction",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "沿用左右长拨设置",
+          "关闭",
+          "请求同向变道",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaStalkHalfTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 레버 아래 1단 짧게",
+      "descr": "크루즈 활성 0.5초 이후 아래로 0.6초 미만 조작. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 끔\n1: 차간거리 전환\n2: 당근 크루즈",
+      "etitle": "Tesla Stalk Half Tap",
+      "edescr": "Down for less than 0.6 s after 0.5 s of active cruise. Vehicle CAN and restart required. Stock actions remain.\n0: Off\n1: Cycle gap\n2: CarrotCruise",
+      "ctitle": "特斯拉右怀挡下拨一挡短按",
+      "cdescr": "巡航已开启至少 0.5 秒后下拨，不足 0.6 秒松开。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 关闭\n1: 切换跟车间距\n2: CarrotCruise",
+      "related": ["TeslaStalkFullTap", "TeslaStalkHoldAction"],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaStalkFullTap",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 우측 레버 아래 2단 짧게",
+      "descr": "크루즈 활성 0.5초 이후 아래로 0.6초 미만 조작. 차량 CAN 및 재시작 필요. 순정 동작 유지.\n0: 끔\n1: 차간거리 전환\n2: 당근 크루즈",
+      "etitle": "Tesla Stalk Full Tap",
+      "edescr": "Down for less than 0.6 s after 0.5 s of active cruise. Vehicle CAN and restart required. Stock actions remain.\n0: Off\n1: Cycle gap\n2: CarrotCruise",
+      "ctitle": "特斯拉右怀挡下拨二挡短按",
+      "cdescr": "巡航已开启至少 0.5 秒后下拨，不足 0.6 秒松开。需车身 CAN，重启生效，不屏蔽原车功能。\n0: 关闭\n1: 切换跟车间距\n2: CarrotCruise",
+      "related": ["TeslaStalkHalfTap", "TeslaStalkHoldAction"],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "차간거리 전환",
+          "당근 크루즈"
+        ],
+        "en": [
+          "Off",
+          "Cycle gap",
+          "CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "切换跟车间距",
+          "CarrotCruise"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotAlert",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 방향지시등 사각지대 알림",
+      "descr": "D에서 방향지시등과 같은 쪽에 차량 감지 시 표시와 알림음. 차로변경 제어와 별개. 재시작 필요.\n0: 끔\n1: 조향 보조 중\n2: 수동 운전 포함",
+      "etitle": "Tesla Signal Blind Spot Alert",
+      "edescr": "Visual and audible advisory in Drive when the indicated side is occupied. Does not change lane control. Restart required.\n0: Off\n1: Lateral active\n2: Include manual driving",
+      "ctitle": "特斯拉打灯同侧盲区提醒",
+      "cdescr": "D 挡单侧打灯且同侧盲区有车时显示并提示音，不改变变道控制。重启生效。\n0: 关闭\n1: 仅辅助转向时\n2: 包括手动驾驶",
+      "related": ["TeslaBlindspotMuteStopped"],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "끔",
+          "조향 보조 중",
+          "수동 운전 포함"
+        ],
+        "en": [
+          "Off",
+          "Lateral active",
+          "Include manual driving"
+        ],
+        "zh": [
+          "关闭",
+          "仅辅助转向时",
+          "包括手动驾驶"
+        ]
+      }
+    },
+    {
+      "group": "시작",
+      "name": "TeslaBlindspotMuteStopped",
+      "egroup": "START",
+      "cgroup": "启动设置",
+      "title": "Tesla 정차 중 사각지대 알림 끄기",
+      "descr": "정차 또는 0.5 m/s 미만에서 추가 알림만 끔. 기존 경고 유지. 재시작 필요.",
+      "etitle": "Tesla Mute Blind Spot Advisory at Rest",
+      "edescr": "Suppress only the extra advisory at standstill or below 0.5 m/s. Existing warnings remain. Restart required.",
+      "ctitle": "特斯拉停车时静默盲区提醒",
+      "cdescr": "停车或低于 0.5 m/s 时仅关闭附加提示，保留原有警告。重启生效。",
+      "related": ["TeslaBlindspotAlert"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "시작",
+      "name": "TeslaStalkHoldAction",
+      "title": "Tesla 기어 레버 아래로 길게 당김",
+      "descr": "우측 레버 아래 1단을 0.6초 유지하면 실행. 실험 모드는 사전 확인과 OP 종제어 필요. 순정 동작 유지. 차량 CAN 및 재시작 필요.\n0: 사용 안 함\n1: 상시 조향 전환\n2: 실험 모드 전환\n3: 당근 크루즈 활성화",
+      "egroup": "START",
+      "etitle": "Tesla Right Stalk Down Hold",
+      "edescr": "Hold the first down detent for 0.6 s. Experimental Mode requires confirmation and OP longitudinal. Stock actions remain. Vehicle CAN and restart required.\n0: Off\n1: Toggle Always Lateral\n2: Toggle Experimental Mode\n3: Activate CarrotCruise",
+      "cgroup": "启动设置",
+      "ctitle": "特斯拉右怀挡下拨长按",
+      "cdescr": "右怀挡下拨一档保持 0.6 秒。实验模式需事先确认并开启 OP 纵向控制。保留原车功能。需车身 CAN，重启生效。\n0: 关闭\n1: 切换常驻横向\n2: 切换实验模式\n3: 开启胡萝卜定速",
+      "related": ["TeslaStalkHalfTap", "TeslaStalkFullTap"],
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "사용 안 함",
+          "상시 조향 전환",
+          "실험 모드 전환",
+          "당근 크루즈 활성화"
+        ],
+        "en": [
+          "Off",
+          "Toggle Always Lateral",
+          "Toggle Experimental Mode",
+          "Activate CarrotCruise"
+        ],
+        "zh": [
+          "关闭",
+          "切换常驻横向",
+          "切换实验模式",
+          "开启胡萝卜定速"
+        ]
+      }
+    },
+    {
+      "group": "시작",
       "name": "TeslaCanTrafficStop",
       "title": "Tesla CAN 빨간불 정지",
       "descr": "Model 3/Y 종제어 중 차량이 감지한 빨간불로 정지를 보조함.\n늦게 감지하면 멈추지 못할 수 있음. 재시작 필요. 폐쇄 시험장 전용.",
@@ -3496,6 +3901,43 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "JetlinkTransport",
+      "title": "Jetlink 외부 연산 연결",
+      "descr": "외부 연산 장치 연결 방식 선택. 환경변수와 설정 파일 우선. USB 직접 연결은 NCM 탐색을 건너뜀. 재시작 필요.\n0: 자동 탐색\n1: USB 직접 연결 (Mac/Jetson)\n2: iOS 유선 전용\n3: 사용 안 함",
+      "egroup": "START",
+      "etitle": "Jetlink External Compute Mode",
+      "edescr": "Choose the external compute link. Environment and mode file take priority. Direct USB skips NCM discovery. Restart required.\n0: Auto\n1: Direct USB (Mac/Jetson)\n2: iOS Cable Only\n3: Off",
+      "cgroup": "启动设置",
+      "ctitle": "Jetlink 外接算力连接模式",
+      "cdescr": "选择外接算力连接方式。环境变量和配置文件优先。USB 直连跳过 NCM 探测。需重启。\n0: 自动探测\n1: USB 直连 (Mac/Jetson)\n2: 仅 iOS 有线\n3: 关闭",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "자동 탐색",
+          "USB 직접 연결 (Mac/Jetson)",
+          "iOS 유선 전용",
+          "사용 안 함"
+        ],
+        "en": [
+          "Auto",
+          "Direct USB (Mac/Jetson)",
+          "iOS Cable Only",
+          "Off"
+        ],
+        "zh": [
+          "自动探测",
+          "USB 直连 (Mac/Jetson)",
+          "仅 iOS 有线",
+          "关闭"
+        ]
+      }
     },
     {
       "group": "시작",

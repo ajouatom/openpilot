@@ -1,5 +1,7 @@
 # Driver monitoring
 
+The [Tesla blind spot advisory](tesla.md#automatic-cruise-speed) does not replace driver monitoring. Muting that advisory at rest does not mute driver attention warnings.
+
 Selecting Parallax steering in [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect. Driver monitoring continues when driver steering or an active lane change returns steering to the normal path. The green Carrot label alone does not identify which steering path is active.
 
 In mode 3, toggling Carrot standby with the LFA button, adding deceleration for a curve or stopped vehicle, and returning to regular cruise all preserve monitoring alerts. Selecting Springbock NOO v8 leaves the driver monitoring model and settings unchanged. Keep watching the road and be ready to take control throughout each transition.
