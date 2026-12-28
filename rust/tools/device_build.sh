@@ -35,6 +35,9 @@ if [[ ${1:-} == --ci-prebuilt ]]; then
 elif [[ $# != 0 ]]; then
   exit 2
 else
+  # Carrot Web asks for this preparation and a reboot. It refuses another request
+  # while this one is there.
+  rm -f /data/rebuild_all.request || true
   # A trial that never reached manager initialization must not be retried.
   if [[ -e rust/.prebuilt-pending || -d rust/.prebuilt-previous || -d rust/.prebuilt-download ]]; then
     [[ ! -e rust/.prebuilt-pending ]] || prebuilt=0
