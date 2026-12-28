@@ -10,7 +10,7 @@ from openpilot.selfdrive.modeld.parallax.rev425.heads.v4 import V4Head, weights,
 import hashlib
 
 ROOT = Path(__file__).resolve().parent
-SHA = '4e49f4939dae55b89e26fe1405ece6fd6cab50d66d7602eb0c2592d4e1f7a5ce'
+SHA = 'cc6e7c9996120d2c56bf865b892affbf3d8fb25bdea07be3837583abce67444c'
 
 
 def path(plan):
@@ -67,7 +67,7 @@ class Estimator:
              and len(self.history) == 11 and 1 <= v <= 10 and abs(i5) < 0.5
              and 400000000 <= t - self.history[0][2] <= 600000000)
     pred = self.r.begin(frame, eof, v, k, l, r, history_only=not valid)
-    # V4.2.25 masks all motion columns. The actual stock plan is provided independently below.
+    # V4.4.3 masks all motion columns. The actual stock plan is provided independently below.
     self.r.context.finish(
       np.zeros(4), np.zeros((2, 5)), f[:16384].reshape(32, 512), f[16384:19456].reshape(128, 24), f[19456:]
     )

@@ -1,4 +1,4 @@
-"""Isolated V4.2.25 timing/forecast worker. No USB driving reply and no logging of images."""
+"""Isolated V4.4.3 timing/forecast worker. No USB driving reply and no logging of images."""
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 import numpy as np
