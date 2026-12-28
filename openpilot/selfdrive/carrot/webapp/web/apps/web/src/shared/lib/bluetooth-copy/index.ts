@@ -4,9 +4,11 @@ export type Gesture = (typeof gestures)[number];
 export const actions = [
   'none', 'accelCruise', 'decelCruise', 'gapAdjustCruise', 'lfaButton', 'cancel',
   'accelCruiseLong', 'decelCruiseLong', 'gapAdjustCruiseLong', 'lfaButtonLong', 'cancelLong',
-  'laneLeft', 'laneRight', 'blinkerLeft', 'blinkerRight', 'paddleDecel', 'carrotCruise',
+  'laneLeft', 'laneRight', 'blinkerLeft', 'blinkerRight', 'paddleDecel', 'carrotCruise', 'bvmLeft', 'bvmRight',
 ] as const;
-export type Action = (typeof actions)[number];
+/** Kept when a mapping has them, but not offered: this version does nothing on them. */
+export const savedActions = ['hazard', 'hazardFast'] as const;
+export type Action = (typeof actions | typeof savedActions)[number];
 
 export const j6Mapping = {
   up: 'accelCruise', down: 'decelCruise', left: 'laneLeft', right: 'laneRight',
@@ -70,6 +72,10 @@ export const remoteCopy = {
     bluetoothBlinkerRight: '오른쪽 방향지시등',
     bluetoothPaddleDecel: '패들 감속',
     bluetoothCarrotCruise: 'CarrotCruise',
+    bluetoothBvmLeft: '왼쪽 사각지대 화면 켜기/끄기',
+    bluetoothBvmRight: '오른쪽 사각지대 화면 켜기/끄기',
+    bluetoothHazard: '비상등 (이 버전에서는 작동 안 함)',
+    bluetoothHazardFast: '비상등 빠르게 (이 버전에서는 작동 안 함)',
   },
   en: {
     bluetoothRadio: 'Bluetooth',
@@ -127,6 +133,10 @@ export const remoteCopy = {
     bluetoothBlinkerRight: 'Right indicator',
     bluetoothPaddleDecel: 'Paddle deceleration',
     bluetoothCarrotCruise: 'CarrotCruise',
+    bluetoothBvmLeft: 'Left blind-spot view on/off',
+    bluetoothBvmRight: 'Right blind-spot view on/off',
+    bluetoothHazard: 'Hazard lights (does nothing in this version)',
+    bluetoothHazardFast: 'Fast hazard lights (does nothing in this version)',
   },
   'zh-Hans': {
     bluetoothRadio: '蓝牙',
@@ -184,5 +194,9 @@ export const remoteCopy = {
     bluetoothBlinkerRight: '右转向灯',
     bluetoothPaddleDecel: '拨片减速',
     bluetoothCarrotCruise: 'CarrotCruise',
+    bluetoothBvmLeft: '左侧盲区画面 开/关',
+    bluetoothBvmRight: '右侧盲区画面 开/关',
+    bluetoothHazard: '危险报警灯（此版本不起作用）',
+    bluetoothHazardFast: '快速危险报警灯（此版本不起作用）',
   },
 } as const;

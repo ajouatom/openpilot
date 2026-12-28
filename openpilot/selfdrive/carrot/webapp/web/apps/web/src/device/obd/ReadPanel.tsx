@@ -2,10 +2,14 @@ import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { apiJson, HttpError, type ObdReply, type ObdRequest, type ObdStatus } from '@carrot/protocol';
 import { Button, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
-import { decodeReply, didLabel, pidLabel, supportedPids } from './decoder';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { LegacyError, changeLegacy } from '../legacy';
+import { decodeReply, didLabel, faultCodes, pidLabel, supportedPids } from './decoder';
 import type { Labels, ReadView } from './labels';
 
-type Result = ObdRequest & { reply: ObdReply };
+type Result = ObdRequest & { reply: ObdReply; note?: string };
+/** The installed server's answer. It saves the codes on the device before it clears them. */
+type Cleared = { ok: boolean; response: string; raw?: string | null; backup: string };
 type Read = (ecu: string, req: string) => Promise<ObdReply>;
 
 async function standard(ecu: string, read: Read) {
@@ -33,9 +37,10 @@ function ids(status: ObdStatus, full: boolean) {
 export function ReadPanel(props: { view: ReadView; status: ObdStatus; locale: Locale; t: Labels }) {
   const [full, setFull] = createSignal(false);
   const [rows, setRows] = createSignal<Result[]>([]);
-  const [phase, setPhase] = createSignal<'reading' | 'done' | 'timeout' | 'requestError'>();
+  const [phase, setPhase] = createSignal<'reading' | 'clearing' | 'done' | 'timeout' | 'requestError'>();
   const [pending, setPending] = createSignal('');
   let current: AbortController | undefined;
+  const [clearing, setClearing] = createSignal<Result>();
   const reading = () => phase() === 'reading';
   const available = () => props.view === 'standard' ? /^[0-9A-F]{3}$/.test(props.status.mode01)
     : props.status.ecus.length && (props.view === 'faults' || ids(props.status, full()).length);
@@ -89,11 +94,39 @@ export function ReadPanel(props: { view: ReadView; status: ObdStatus; locale: Lo
     }
   };
 
+  const name = (ecu: string) => props.status.ecus.find(item => item.ecu === ecu)?.name;
+  const clearFaults = async () => {
+    const row = clearing();
+    setClearing(undefined);
+    if (!row || phase() !== 'done') return;
+    const { ecu, req } = row;
+    current = new AbortController();
+    const { signal } = current;
+    setPhase('clearing');
+    const update = (changes: Partial<Result>) => setRows(previous => previous.map(item => item.ecu === ecu ? { ...item, ...changes } : item));
+    try {
+      const { ok, response, raw, backup } = await changeLegacy<Cleared>('/api/obd/clear', { ecu }, signal);
+      update({ note: props.t.response + ': ' + [ok ? props.t.cleared : response, raw].filter(Boolean).join(' ') + ' · ' + props.t.backup + ': ' + backup });
+    } catch (error) {
+      if (signal.aborted) return;
+      const { kind, message } = error instanceof LegacyError ? error : { kind: 'failed', message: '' };
+      // The server's reasons are Korean.
+      update({ note: props.locale === 'ko' && message || (kind === 'refused' ? props.t.clearRefused : props.t.requestError) });
+      return setPhase('done');
+    }
+    try {
+      setPending(ecu + ' · ' + req);
+      update({ reply: await apiJson('post', '/api/v1/obd/request', { signal, timeoutMs: 25000, body: { ecu, req } }) });
+      setPhase('done');
+    } catch {
+      if (!signal.aborted) setPhase('requestError');
+    }
+  };
+
   const title = (row: Result) => {
     const id = row.req.slice(2);
-    const name = props.status.ecus.find(item => item.ecu === row.ecu)?.name;
     if (row.req.startsWith('01')) return '01 ' + id + (pidLabel(id, props.locale) === id ? '' : ' · ' + pidLabel(id, props.locale));
-    return [row.ecu, name, row.req.startsWith('22') && didLabel(id, props.locale)].filter(Boolean).join(' · ');
+    return [row.ecu, name(row.ecu), row.req.startsWith('22') && didLabel(id, props.locale)].filter(Boolean).join(' · ');
   };
   return (
     <div class="bt-stack">
@@ -104,13 +137,14 @@ export function ReadPanel(props: { view: ReadView; status: ObdStatus; locale: Lo
             onChange={value => { clear(); setFull(value); }} />
         </div>
       </Show>
-      <Button size="sm" class="obd-read" disabled={!available() && !phase()} onClick={run}>
+      <Button size="sm" class="obd-read" disabled={(!available() && !phase()) || phase() === 'clearing'} onClick={run}>
         {reading() ? props.t.cancel : phase() === 'done' ? props.t.clear : props.t.read}
       </Button>
       <Show when={!available()}><p role="status">{props.t.none}</p></Show>
       <Show when={reading()}>
         <p data-obd="progress" role="status">{props.t.reading}</p>
       </Show>
+      <Show when={props.view === 'faults'}><p class="cw-supporting-text">{props.t.clearHint}</p></Show>
       <Show when={phase() === 'requestError' || phase() === 'timeout'}>
         <p role="alert" data-obd="error">{phase() === 'timeout' ? props.t.timeout : props.t.requestError} ({pending()})</p>
       </Show>
@@ -121,10 +155,19 @@ export function ReadPanel(props: { view: ReadView; status: ObdStatus; locale: Lo
             <div data-ecu={row.ecu} data-req={row.req}>
               <dt class="cw-supporting-text">{title(row)}</dt>
               <dd class="cw-section-label">{decodeReply(row.req, row.reply, props.locale, row.ecu)}</dd>
+              <Show when={props.view === 'faults' && row.reply.ok && faultCodes(row.reply.hex).length}>
+                <dd class="obd-clear-row"><Button size="sm" variant="danger" class="obd-clear" disabled={phase() !== 'done'} aria-haspopup="dialog"
+                  aria-label={props.t.clearFaults + ' · ' + title(row)} onClick={() => setClearing(row)}>{props.t.clearFaults}</Button></dd>
+              </Show>
+              <Show when={row.note}>{note => <dd class="cw-supporting-text obd-note"><span role="status">{note()}</span></dd>}</Show>
             </div>
           }</For>
         </dl>
       </Show>
+      <ConfirmDialog class="obd-confirm-clear" open={!!clearing()} title={props.t.clearFaults}
+        body={clearing() ? [props.t.clearWarning, title(clearing()!), faultCodes(clearing()!.reply.hex).join('\n'), props.t.clearBackup].join('\n\n') : ''}
+        confirmLabel={props.t.clearFaults} cancelLabel={props.t.cancel} closeLabel={props.t.cancel}
+        onConfirm={() => void clearFaults()} onClose={() => setClearing(undefined)} />
     </div>
   );
 }

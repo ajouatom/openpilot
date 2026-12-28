@@ -1,12 +1,17 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
-import { Button } from '@carrot/ui';
-import type { RemoteDevice } from '@carrot/protocol';
+import { Button, Switch } from '@carrot/ui';
+import type { RemoteDevice, SettingsSnapshot } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { labels as menus } from '../menus';
 import { labels } from '../obd/labels';
+import { editableSetting, type SaveSetting } from '../settings/edits';
+import { copy } from '../settings/labels';
 import type { Bluetooth } from './session';
 import type { Labels } from './labels';
+
+// The device connects to the chosen dongle only while this setting is on.
+const collecting = 'ObdBleDongle';
 
 type Row = Pick<RemoteDevice, 'address' | 'name'> & Partial<Pick<RemoteDevice, 'paired' | 'connected'>>;
 
@@ -15,6 +20,7 @@ export const looksLikeDongle = (name: string) => /obd|elm.?327|vgate|i?car.?pro|
 
 export function Dongle(props: {
   locale: Locale; bt: Bluetooth; t: Labels; disabled: boolean; scanned: boolean; pair: (address: string) => void;
+  snapshot?: SettingsSnapshot; save: SaveSetting;
 }) {
   const [remove, setRemove] = createSignal<Row>();
   const current = () => props.bt.status()?.obd_address ?? '';
@@ -30,7 +36,21 @@ export function Dongle(props: {
     // A saved dongle can be out of range or the radio may be off.
     return current() ? [selected ?? { address: current(), name: '' }, ...others] : others;
   });
-  const select = (address: string) => props.bt.request({ action: 'dongle', previous: current(), address });
+  const [problem, setProblem] = createSignal<Exclude<Awaited<ReturnType<SaveSetting>>, 'saved' | 'replaced'>>();
+  const on = () => props.snapshot?.values[collecting] === 1;
+  const setting = () => props.snapshot && editableSetting(props.snapshot, collecting);
+  async function collect(enabled: boolean) {
+    setProblem(undefined);
+    if (enabled === on()) return;
+    const version = setting()?.version;
+    const result = version ? await props.save(collecting, enabled ? 1 : 0, version) : 'failed';
+    setProblem(result === 'saved' || result === 'replaced' ? undefined : result);
+  }
+  // Choosing a dongle also starts collecting. Leaving it keeps the setting, as the installed page does.
+  async function select(address: string) {
+    const after = await props.bt.request({ action: 'dongle', previous: current(), address });
+    if (address && after?.obd_address === address) await collect(true);
+  }
   function forget() {
     const row = remove();
     setRemove(undefined);
@@ -45,6 +65,14 @@ export function Dongle(props: {
         <a class="cw-btn cw-btn--secondary cw-btn--sm" href="/system/diagnostics/obd">{menus[props.locale].obd}</a>
       </div>
       <p class="cw-supporting-text">{props.t.dongleHint}</p>
+      <Show when={setting()}>
+        <div class="bt-toggle" data-bt="collecting">
+          <span class="cw-section-label">{props.t.dongleCollect}</span>
+          <Switch label={props.t.dongleCollect} checked={on()} onChange={enabled => void collect(enabled)} />
+        </div>
+        <Show when={current() && !on()}><p role="status">{props.t.dongleIdle}</p></Show>
+      </Show>
+      <Show when={problem()}>{key => <p role="alert">{props.t.dongleCollect} · {copy[props.locale][key()]}</p>}</Show>
       <For each={rows()} keyed={row => row.address}>{device => {
         const address = device().address;
         const name = () => device().name || address;

@@ -322,6 +322,7 @@ impl Host {
                     files.forget(&mac)?;
                     if let Some(params) = dongles {
                         params.clear_obd_if_selected(&mac)?;
+                        params.clear_car_if_selected(&mac)?;
                     }
                     Ok(())
                 })

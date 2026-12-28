@@ -22,7 +22,7 @@ impl Service {
             return Err(bad("object required"));
         }
         let _mutation = self.mutation.lock().await;
-        super::http::guard(request, self)?;
+        super::http::own_page(request)?;
         let mut client = self.client.lock().await;
         match operation {
             "b1-register" => {

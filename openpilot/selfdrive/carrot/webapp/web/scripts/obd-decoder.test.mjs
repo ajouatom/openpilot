@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decodeDid, decodeReply, didLabel, errorLabel, pidLabel, supportedPids } from '../apps/web/src/device/obd/decoder.ts';
+import { decodeDid, decodeReply, didLabel, errorLabel, faultCodes, pidLabel, supportedPids } from '../apps/web/src/device/obd/decoder.ts';
 import { formatNumber, liveMetrics, tireMetrics } from '../apps/web/src/device/obd/numbers.ts';
 
 const read = (id, hex, locale = 'en') => decodeReply(id, { ok: true, hex, error: '' }, locale);
@@ -96,4 +96,9 @@ test('Negative responses and link errors are translated, unknown errors do not e
   assert.equal(decodeReply('1902FF', { ok: false, error: 'negative_22', hex: '' }, 'en'), 'NRC 22 · Conditions not met');
   assert.equal(errorLabel('negative_ab', 'en'), 'NRC AB · Request rejected');
   assert.equal(errorLabel('unknown', 'ko'), '알 수 없는 응답');
+});
+
+test('Clearing is offered only for codes that a whole report contains', () => {
+  assert.deepEqual(faultCodes('FFC101002FD18A0108'), ['U0101-00', 'U118A-01']);
+  for (const hex of ['FF', 'FF00000000', 'FFC101', '', 'NO DATA']) assert.deepEqual(faultCodes(hex), [], hex);
 });

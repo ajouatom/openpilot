@@ -151,6 +151,25 @@ export async function checkObd(page, base, checkAccessibility) {
     await select('faults');
     await run(live.ecus.map(({ ecu }) => ({ ecu, req: '1902FF' })), /P0123/);
     assert.match(await results.locator('[data-ecu="' + live.mode01 + '"] dd').innerText(), /^(응답 없음|No response|无响应)$/);
+    // Only an ECU with codes can be cleared, after a question, and its codes are read again.
+    assert.equal(await panel.locator('.obd-clear').count(), 1);
+    const cleared = [];
+    const clear = route => {
+      cleared.push(route.request().postDataJSON());
+      return width === 1280 ? route.fulfill({ status: 409, body: 'refused' })
+        : route.fulfill({ json: { ok: true, response: '54', raw: '54', backup: '/backup.json', before: [] } });
+    };
+    await page.route(base + '/api/obd/clear', clear);
+    await results.locator('[data-ecu="7E4"] .obd-clear').click();
+    await inspect('clear');
+    assert.deepEqual(cleared, []);
+    if (width !== 1280) expected.push({ ecu: '7E4', req: '1902FF' });
+    await page.locator('dialog.obd-confirm-clear .cw-btn--danger').click();
+    await results.locator('.obd-note').filter({ hasText: width === 1280 ? /P/ : '/backup.json' }).waitFor();
+    await results.locator('.obd-clear:enabled').waitFor();
+    assert.deepEqual(cleared, [{ ecu: '7E4' }]);
+    assert.deepEqual(reads, expected);
+    await page.unroute(base + '/api/obd/clear', clear);
     await select('modules');
     if (width === 1280) await panel.locator('.obd-full').getByRole('switch').click();
     const ids = width === 1280 ? live.ident : live.quick_ident;

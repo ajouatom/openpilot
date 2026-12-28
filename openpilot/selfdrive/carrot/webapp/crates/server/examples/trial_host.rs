@@ -158,6 +158,10 @@ async fn main() -> std::io::Result<()> {
         }),
         diagnostics: (full && root.join("diagnostics").is_dir())
             .then(|| carrot_web::http::Diagnostics::trial(root.join("diagnostics"))),
+        // A private bus with its own BlueZ, never the computer's radio.
+        #[cfg(target_os = "linux")]
+        bluetooth: env::var_os("CARROT_TRIAL_BLUETOOTH")
+            .map(|_| carrot_web::http::Bluetooth::system(full)),
         #[cfg(target_os = "linux")]
         obd: root
             .join("obd_diag")

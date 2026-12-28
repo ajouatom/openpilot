@@ -1,4 +1,5 @@
-//! Stationary-only HTTP setup from server/features/bluetooth.py; input remains daemon-owned.
+//! HTTP setup from server/features/bluetooth.py, at any speed and in any gear: a second person sets it up on the road.
+//! Input remains daemon-owned.
 mod commands;
 mod http;
 mod mutate;

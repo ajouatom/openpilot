@@ -5,6 +5,8 @@ use super::{
 use rustix::fs::{AtFlags, unlinkat};
 
 const KEY: &str = "ObdBleAddress";
+const CAR: &str = "CarAudioAddress";
+const SOUND: &str = "VirtualShiftOutput";
 
 fn normalize(value: &str) -> Option<String> {
     let address = value.to_ascii_uppercase();
@@ -25,8 +27,8 @@ impl Params {
     }
 
     // Distinguish a legacy empty file from an absent key when clearing.
-    fn stored_obd(&self) -> Result<Option<String>, ReadError> {
-        let bytes = match self.value(KEY, MAX_SETTING_TEXT) {
+    fn stored_address(&self, key: &str) -> Result<Option<String>, ReadError> {
+        let bytes = match self.value(key, MAX_SETTING_TEXT) {
             Ok(bytes) => bytes,
             Err(ReadError::MissingKey) => return Ok(None),
             Err(error) => return Err(error),
@@ -38,7 +40,7 @@ impl Params {
     }
 
     pub fn obd_address(&self) -> Result<String, ReadError> {
-        Ok(self.stored_obd()?.unwrap_or_default())
+        Ok(self.stored_address(KEY)?.unwrap_or_default())
     }
 
     pub fn obd_onroad(&self) -> Result<bool, ReadError> {
@@ -54,13 +56,13 @@ impl Params {
         let previous = normalize(previous).ok_or(WriteError::Forbidden)?;
         let address = normalize(address).ok_or(WriteError::Forbidden)?;
         let _guard = lock(&self.1)?;
-        let current = self.stored_obd()?;
+        let current = self.stored_address(KEY)?;
         if current.as_deref().unwrap_or_default() != previous {
             return Err(WriteError::Conflict);
         }
         if address.is_empty() {
             return if current.is_some() {
-                self.remove_obd()
+                self.remove_address(KEY)
             } else {
                 Ok(())
             };
@@ -81,16 +83,28 @@ impl Params {
             .ok_or(WriteError::Forbidden)?;
         let _guard = lock(&self.1)?;
         if self.obd_address()? == address {
-            self.remove_obd()?;
+            self.remove_address(KEY)?;
         }
         Ok(())
     }
 
-    fn remove_obd(&self) -> Result<(), WriteError> {
+    /// The same for the car speaker. Without its car the engine sound comes back to the comma.
+    pub fn clear_car_if_selected(&self, address: &str) -> Result<(), WriteError> {
+        let _guard = lock(&self.1)?;
+        if self.stored_address(CAR)?.as_deref() == Some(address) {
+            self.remove_address(CAR)?;
+            if self.value(SOUND, 32).as_deref() == Ok(b"1") {
+                replace(&self.1, &self.0, SOUND, "0")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_address(&self, key: &str) -> Result<(), WriteError> {
         let Self(namespace, ..) = self;
-        unlinkat(&namespace.0, KEY, AtFlags::empty()).map_err(ReadError::from)?;
+        unlinkat(&namespace.0, key, AtFlags::empty()).map_err(ReadError::from)?;
         namespace.0.sync_all().map_err(ReadError::from)?;
-        if self.stored_obd()?.is_some() {
+        if self.stored_address(key)?.is_some() {
             return Err(WriteError::Conflict);
         }
         Ok(())
@@ -151,6 +165,25 @@ mod tests {
         fs::write(&key, "").unwrap();
         params.select_obd("", "").unwrap();
         assert!(!key.exists());
+    }
+
+    #[test]
+    fn forgetting_the_car_brings_the_sound_back_unless_a_phone_plays_it() {
+        let trial = Trial::new();
+        let params = Params::open(&trial.0, "d").unwrap();
+        let (car, sound) = (
+            trial.0.join("active").join(CAR),
+            trial.0.join("active").join(SOUND),
+        );
+        params.clear_car_if_selected(A).unwrap();
+        for (output, after) in [("1", "0"), ("2", "2")] {
+            fs::write(&car, A).unwrap();
+            fs::write(&sound, output).unwrap();
+            params.clear_car_if_selected(B).unwrap();
+            assert!(car.exists() && fs::read_to_string(&sound).unwrap() == output);
+            params.clear_car_if_selected(A).unwrap();
+            assert!(!car.exists() && fs::read_to_string(&sound).unwrap() == after);
+        }
     }
 
     #[test]

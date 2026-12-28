@@ -94,6 +94,18 @@ fn parked() -> bool {
             .is_some_and(|t| (0. ..2.).contains(&(monotonic() - t)))
 }
 
+/// Searching unasked waits for a stop: every 30 s of a drive its scan would take radio time from a remote in use.
+/// A board picked on the page in the last two minutes is registered at any speed.
+fn may_enroll(stopped: bool, setup: &str) -> bool {
+    let picked = || {
+        let changed = std::fs::metadata(setup).and_then(|file| file.modified());
+        let age = changed.ok().and_then(|time| time.elapsed().ok());
+        read_json(setup)["selected"].is_string()
+            && age.is_some_and(|age| age < Duration::from_secs(120))
+    };
+    stopped || picked()
+}
+
 fn params_flag(params: &Params, key: &str) -> bool {
     params.get_bool(key).unwrap_or(false)
 }
@@ -293,7 +305,8 @@ impl Monitor {
         let Some((image, target)) = self.firmware_image.clone() else {
             return Err("no image".into());
         };
-        if !self.idle() || maintenance_active() {
+        // A new image stops the indicators for a while, so it is the one thing here that waits for a stop.
+        if !parked() || !self.idle() || maintenance_active() {
             return Ok("waiting for indicators");
         }
         let report = if self
@@ -355,6 +368,7 @@ impl Monitor {
             || meta.version != 2
             || meta.state > 1
             || meta.lamps != 0
+            || !parked()
             || !self.idle()
         {
             return Ok("waiting for indicators");
@@ -634,7 +648,7 @@ impl Monitor {
         Ok(())
     }
 
-    /// Automatic setup while parked; only an explicitly selected device can
+    /// Automatic setup (`may_enroll`); only an explicitly selected device can
     /// break a tie, and scanning never takes a HID remote.
     async fn enroll(&mut self) -> Result<(), String> {
         let setup = read_json(SETUP);
@@ -642,7 +656,7 @@ impl Monitor {
             .get("disabled")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            || !parked()
+            || !may_enroll(parked(), SETUP)
             || !radio_present()
             || !radio_enabled().await
         {
@@ -650,7 +664,7 @@ impl Monitor {
         }
         self.client.scan().await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_secs(5)).await;
-        if !parked() {
+        if !may_enroll(parked(), SETUP) {
             return Ok(());
         }
         let snapshot = self.client.snapshot().await.map_err(|e| e.to_string())?;
@@ -682,17 +696,19 @@ impl Monitor {
                 return Ok(());
             }
         }
-        if !parked() {
+        if !may_enroll(parked(), SETUP) {
             return Ok(());
         }
         for _ in 0..10 {
             let _ = self.discover(&mac).await;
-            if self.attrs.is_some() || !parked() {
+            if self.attrs.is_some() || !may_enroll(parked(), SETUP) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        if !parked() || !self.attrs.as_ref().is_some_and(|a| a.contains_key(CLAIM)) {
+        if !may_enroll(parked(), SETUP)
+            || !self.attrs.as_ref().is_some_and(|a| a.contains_key(CLAIM))
+        {
             return Ok(());
         }
         // Save the proposed key before writing to the board; a retry after
@@ -715,7 +731,7 @@ impl Monitor {
             hex::decode(staged["seed"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
         let key = Sha256::digest(&seed).to_vec();
         let first = self.report(Duration::from_secs(10)).await?;
-        if first.nonce == 0 || !parked() {
+        if first.nonce == 0 || !may_enroll(parked(), SETUP) {
             return Ok(());
         }
         let mut claim = first.nonce.to_le_bytes().to_vec();
@@ -740,7 +756,7 @@ impl Monitor {
         let proof = self.report(Duration::from_secs(10)).await?;
         if proof.nonce == report.nonce
             && proof.last_seq == seq
-            && parked()
+            && may_enroll(parked(), SETUP)
             && read_json(SETUP) == setup
         {
             atomic_json(
@@ -929,6 +945,26 @@ pub fn start() -> Arc<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_registers_only_a_board_picked_just_now() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("b1-discovery.json");
+        let setup = path.to_str().unwrap();
+        assert!(may_enroll(true, setup) && !may_enroll(false, setup)); // nothing picked: only at a stop
+        for (text, moving) in [
+            (r#"{"selected": "AA:BB:CC:DD:EE:FF"}"#, true),
+            (r#"{"disabled": true}"#, false),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(may_enroll(false, setup), moving, "{text}");
+        }
+        std::fs::write(&path, r#"{"selected": "AA:BB:CC:DD:EE:FF"}"#).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(121);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(old).unwrap();
+        assert!(!may_enroll(false, setup) && may_enroll(true, setup));
+    }
 
     /// test_owned_hold_renews_before_slow_metadata_read's offroad,
     /// CanfdBlinkerControl and CanfdBlinkerKick: no output lease, so nothing

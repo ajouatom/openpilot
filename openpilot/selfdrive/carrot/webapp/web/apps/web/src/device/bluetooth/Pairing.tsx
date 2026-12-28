@@ -1,11 +1,19 @@
 import { Show, createSignal, onCleanup } from 'solid-js';
 import { Button, Dialog, Spinner, Switch } from '@carrot/ui';
 import { looksLikeDongle } from './Dongle';
+import type { BluetoothChange, BluetoothStatus, RemoteDevice } from '@carrot/protocol';
 import type { Labels } from './labels';
 import type { Bluetooth } from './session';
 
+/** The part of a session that one pairing needs. The car's comes from the installed server. */
+type Source = {
+  busy: () => boolean; error: () => ReturnType<Bluetooth['error']>; refresh: () => void;
+  status: () => { devices: Pick<RemoteDevice, 'address' | 'name'>[]; prompt?: BluetoothStatus['prompt'] } | undefined;
+  request: (body: BluetoothChange) => Promise<unknown>;
+};
+
 export function Pairing(props: {
-  address: string; bt: Bluetooth; t: Labels; openSettings: boolean; setOpenSettings: (open: boolean) => void;
+  address: string; bt: Source; t: Labels; openSettings?: boolean; setOpenSettings?: (open: boolean) => void;
 }) {
   const { bt, address } = props;
   const name = () => bt.status()?.devices.find(device => device.address === address)?.name || address;
@@ -80,12 +88,12 @@ export function Pairing(props: {
             );
           }}
         </Show>
-        <Show when={!looksLikeDongle(name())}>
+        <Show when={!looksLikeDongle(name()) && props.setOpenSettings}>{change =>
           <div class="bt-toggle">
             <span>{props.t.openSettings}</span>
-            <Switch label={props.t.openSettings} checked={props.openSettings} onChange={props.setOpenSettings} />
+            <Switch label={props.t.openSettings} checked={!!props.openSettings} onChange={change()} />
           </div>
-        </Show>
+        }</Show>
       </div>
     </Dialog>
   );

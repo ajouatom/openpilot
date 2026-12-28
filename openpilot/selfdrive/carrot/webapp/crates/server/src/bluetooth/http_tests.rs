@@ -229,20 +229,16 @@ async fn board_selection_observes_the_owner_and_shutdown_releases_discovery() {
         request(&app, register.clone(), 400).await;
     }
     bus.advertise(true, true).await;
-    request(&app, register.clone(), 409).await;
-    assert!(!root.0.join("b1-discovery.json").exists());
     let report = |name: &str, value: Value| {
         let temp = root.0.join("tmp");
         fs::write(&temp, value.to_string()).unwrap();
         fs::rename(&temp, root.0.join(name)).unwrap();
     };
-    let parked = || {
-        report(
-            "runtime/status.json",
-            json!({"stationary":true, "time":super::storage::now()}),
-        )
-    };
-    parked();
+    // Registration has no speed, gear or cruise condition.
+    report(
+        "runtime/status.json",
+        json!({"stationary":false, "time":super::storage::now()}),
+    );
     let selected = request(&app, register.clone(), 200).await;
     assert_eq!(selected["devices"][0]["b1"], true);
     assert_eq!(selected["devices"][0]["paired"], false);
@@ -266,7 +262,6 @@ async fn board_selection_observes_the_owner_and_shutdown_releases_discovery() {
         linked["b1"],
         json!({"address": ADDRESS, "selected": ADDRESS, "state":"ready", "firmware":"current"})
     );
-    parked();
     assert_eq!(request(&app, register, 200).await["b1"]["address"], ADDRESS);
     report(
         "carrot-b1-link.json",
@@ -275,11 +270,9 @@ async fn board_selection_observes_the_owner_and_shutdown_releases_discovery() {
     wait(&app, |s| s["b1"]["state"] == "offline").await;
     let ota = fs::File::open(root.0.join("runtime/b1-ota.lock")).unwrap();
     ota.try_lock().unwrap();
-    parked();
     request(&app, forget.clone(), 409).await;
     assert!(root.0.join("b1-monitor.json").exists());
     drop(ota);
-    parked();
     request(
         &app,
         json!({"action":"b1_forget", "address":"02:ff:ff:ff:ff:ff"}),

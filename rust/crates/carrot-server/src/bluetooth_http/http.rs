@@ -18,7 +18,7 @@ pub fn matches(path: &str) -> bool {
 }
 
 /// JSON from this device's own page.
-fn own_page<T>(request: &Request<T>) -> Result<(), Failure> {
+pub(super) fn own_page<T>(request: &Request<T>) -> Result<(), Failure> {
     let header = |name| {
         request
             .headers()
@@ -45,17 +45,6 @@ fn own_page<T>(request: &Request<T>) -> Result<(), Failure> {
         return Err(Failure::Http(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "application/json required".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn guard<T>(request: &Request<T>, service: &Service) -> Result<(), Failure> {
-    own_page(request)?;
-    if !service.runtime()?.get("stationary").truth() {
-        return Err(Failure::Http(
-            StatusCode::CONFLICT,
-            "setup requires fresh stationary and disengaged state".into(),
         ));
     }
     Ok(())
@@ -184,12 +173,10 @@ pub async fn handle(request: Request<RequestBody>, service: Arc<Service>) -> Res
     } else if is_status {
         status(&service).await
     } else {
-        let allowed = match shift {
-            Some(operation) if !super::virtual_shift::needs_stationary(operation) => {
-                own_page(&request)
-            }
-            _ => guard(&request, &service),
-        };
+        let allowed = own_page(&request).and_then(|()| match shift {
+            Some(operation) => super::virtual_shift::allowed(operation, &service),
+            None => Ok(()),
+        });
         if let Err(error) = allowed {
             return failure(error, head, false);
         }

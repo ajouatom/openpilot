@@ -155,7 +155,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
   // Settings are the largest answer. Read them before they are opened: once the first
   // page is there, and when a finger touches a link to them after a change.
   const [settingsAhead, setSettingsAhead] = createSignal(false);
-  const settings = createSettingsSource(() => needsSettings() || hasTypedQuery() || settingsAhead());
+  const settings = createSettingsSource(() => needsSettings() || bluetooth() || hasTypedQuery() || settingsAhead());
   const readSettingsAhead = () => { if (!settings.known()) setSettingsAhead(true); };
   const preferences = createPreferences(settings.capabilities);
   const locale = createMemo(() => {
@@ -422,7 +422,8 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
           <Show when={shift()}><ShiftView locale={locale()} engine={engine} /></Show>
           <Show when={bluetooth() && settings.capabilities()}>{features =>
             <BluetoothView locale={locale()} features={features()}
-              car={new URLSearchParams(route().href.split('?')[1]).get('mode') === 'car'} onStatus={setHeaderStatus} />
+              car={new URLSearchParams(route().href.split('?')[1]).get('mode') === 'car'}
+              snapshot={settings.snapshot()} save={settings.save} onStatus={setHeaderStatus} />
           }</Show>
           <Show when={assistant() && settings.capabilities()}>{features =>
             <AssistantView locale={locale()} features={features()} commands={commands} onStatus={setHeaderStatus} />
