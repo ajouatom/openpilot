@@ -4,6 +4,7 @@ import type { Locale } from '@/shared/lib/shell-copy';
 import { gitToolsPath, infoHref } from '../menus';
 import { catalogLinks } from '../settings/queries';
 import type { createSettingsSource } from '../settings';
+import { phoneRelay, remote } from './relay';
 import { restoredToken, roleKey, validToken } from './session';
 
 type Commands = Extract<AssistantReply, { status: 'commands' }>;
@@ -111,15 +112,67 @@ export function createCommands(host: Host) {
   const succeeded = (receipt: Receipt) => receipt.channel === 'screen' ? receipt.opened
     : receipt.outcome.status === 'result' && receipt.outcome.result.status !== 'failed';
 
-  createEffect(() => supportsFeature(host.settings.capabilities(), 'assistant_connection'), supported => {
+  const direct = () => phoneRelay(host.settings.capabilities());
+  createEffect(() => direct() || supportsFeature(host.settings.capabilities(), 'assistant_connection'), supported => {
     if (!supported) return;
     let timer: number | undefined;
     let busy = false;
     let stopped = false;
     let delay = intervalMs;
+    const current = (token: string) => !stopped && !document.hidden && token === restoredToken();
+    let previous: { id: string; owner: string } | undefined;
+
+    async function drive(token: string, command: Command) {
+      if (!current(token) || !validToken(command.id) || (command.operation !== 'execute' && command.operation !== 'status')
+        || !Number.isSafeInteger(command.expires_at) || command.expires_at <= Date.now() || command.expires_at - Date.now() > 5000) return;
+      const { id } = command;
+      const start = performance.now();
+      async function dispatch() {
+        try {
+          const grant = localStorage.getItem(roleKey('drive'));
+          if (!validToken(grant)) return { id, status: 'rejected', reason: 'device_permission' };
+          // A missing receipt can only cause a status read. Never re-execute it.
+          const repeated = previous?.id === id && previous.owner === token;
+          previous = { id, owner: token };
+          const reply = await apiJson('post', '/api/v1/assistant/drive', {
+            body: { action: 'execute', token: grant, command: repeated ? { ...command, operation: 'status' } : command },
+            timeoutMs: Math.min(3000, Math.max(1, command.expires_at - Date.now())),
+          });
+          if (reply.status === 'drive' && reply.id === id) {
+            const { status: _, state, ...result } = reply;
+            return { ...result, status: state };
+          }
+          if (reply.status === 'blocked') return { id, status: 'rejected', reason: reply.reason };
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 403) return { id, status: 'rejected', reason: 'device_permission' };
+        }
+        return { id, status: 'unverified', reason: 'connection_failed' };
+      }
+      const result = await dispatch();
+      if (stopped || token !== restoredToken()) return;
+      setReceived({ channel: 'drive', at: Date.now(), done: ['waiting', 'running', 'completed', 'applied', 'unchanged'].includes(result.status) });
+      await remote('drive_ack', token, { id, result, local_http_ms: performance.now() - start });
+    }
+
+    async function speeds(token: string, id: string) {
+      if (!current(token) || !validToken(id)) return;
+      async function read() {
+        try {
+          const grant = localStorage.getItem(roleKey('drive'));
+          if (!validToken(grant)) return { status: 'unavailable', reason: 'device_permission' };
+          const reply = await apiJson('post', '/api/v1/assistant/drive', { body: { action: 'speeds', token: grant }, timeoutMs: 3000 });
+          if (reply.status === 'speeds') return { ...reply, status: 'ok' };
+          return { status: 'unavailable', reason: 'no_fresh_data' };
+        } catch (error) {
+          return { status: 'unavailable', reason: error instanceof HttpError && error.status === 403 ? 'device_permission' : 'connection_failed' };
+        }
+      }
+      const result = await read();
+      if (!stopped && token === restoredToken()) await remote('speed_read_ack', token, { id, result });
+    }
 
     async function answer(browser_token: string, id: string, expires: number, run: () => Promise<Receipt | undefined>) {
-      if (stopped || document.hidden || Date.now() >= expires) return;
+      if (!current(browser_token) || !validToken(id) || !Number.isSafeInteger(expires) || Date.now() >= expires) return;
       let receipt = receipts.get(id)?.receipt;
       if (!receipt) {
         receipt = await run();
@@ -130,6 +183,19 @@ export function createCommands(host: Host) {
           host.settings.reload();
       }
       // The relay may have dropped the request meanwhile. A lost answer is sent again with the next poll.
+      if (stopped || browser_token !== restoredToken()) return;
+      if (direct()) {
+        if (receipt.channel === 'screen') {
+          await remote('ack', browser_token, { id, status: receipt.opened ? 'opened' : 'unavailable' });
+        } else {
+          const { outcome } = receipt;
+          const result = outcome.status === 'result' ? outcome.result : {
+            status: 'failed', error: outcome.status === 'blocked' ? outcome.reason : outcome.status === 'denied' ? 'device_permission' : 'unverified',
+          };
+          await remote(receipt.channel === 'settings' ? 'settings_ack' : 'tools_ack', browser_token, { id, result });
+        }
+        return;
+      }
       await apiJson('post', path, { body: { action: 'acknowledge', browser_token, id, receipt } }).catch(() => {});
     }
 
@@ -146,7 +212,7 @@ export function createCommands(host: Host) {
           return outcome && { channel: 'tools', outcome };
         });
       }
-      if (screen && !occupied()) {
+      if (screen && /^[A-Za-z][A-Za-z0-9_]{0,100}$/.test(screen.name) && !occupied()) {
         await answer(token, screen.id, screen.expires_at, async () => ({ channel: 'screen', opened: await runScreen(screen.name) }));
       }
     }
@@ -156,6 +222,19 @@ export function createCommands(host: Host) {
       if (busy || stopped || document.hidden || !token || token === lost()) return;
       busy = true;
       try {
+        if (direct()) {
+          const wait = validToken(localStorage.getItem(roleKey('drive')));
+          const data = await remote(wait ? 'poll_wait' : 'poll', token);
+          delay = wait ? 1000 : intervalMs;
+          if (!current(token)) return;
+          for (const [id, { expires }] of receipts) if (expires <= Date.now()) receipts.delete(id);
+          if (data.drive_command) await drive(token, data.drive_command);
+          if (data.speed_read) await speeds(token, data.speed_read.id);
+          await take(token, { status: 'commands', drive_refused: false,
+            settings: data.settings_command, tools: data.tools_command,
+            screen: data.command?.status === 'queued' ? data.command : undefined });
+          return;
+        }
         const reply = await apiJson('post', path, { body: { action: 'poll', browser_token: token }, timeoutMs: 15000 });
         delay = intervalMs;
         if (restoredToken() !== token) return;
@@ -165,9 +244,10 @@ export function createCommands(host: Host) {
           if (reply.drive_refused) setReceived({ channel: 'drive', done: false, at: Date.now() });
           await take(token, reply);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 401 && current(token)) setLost(token);
         // Another visible page may have asked first, or the relay is away.
-        delay = Math.min(slowMs, delay * 2);
+        delay = direct() ? Math.min(4000, delay * 2) : Math.min(slowMs, delay * 2);
       } finally {
         busy = false;
       }
@@ -178,16 +258,21 @@ export function createCommands(host: Host) {
       if (stopped || document.hidden) return;
       timer = window.setTimeout(() => void poll().finally(schedule), delay);
     }
-    document.addEventListener('visibilitychange', schedule);
-    schedule();
+    function resume() {
+      clearTimeout(timer);
+      if (direct() && !document.hidden && !busy) void poll().finally(schedule);
+      else schedule();
+    }
+    document.addEventListener('visibilitychange', resume);
+    resume();
     return () => {
       stopped = true;
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', schedule);
+      document.removeEventListener('visibilitychange', resume);
     };
   });
 
-  return { received, lost };
+  return { received, lost, direct };
 }
 
 export type CommandSource = ReturnType<typeof createCommands>;

@@ -13,13 +13,22 @@ const localIdentifiers = new Set([
   'http://sr', 'https://action/',
 ]);
 
+// The device assistant uses the phone's internet connection. No guest or demo endpoint.
+const assistantTargets = new Set([
+  'https://carrot-mcp.shind0.synology.me/bridge/',
+  'https://carrot-mcp.shind0.synology.me/account/mcp',
+  'https://chatgpt.com/plugins',
+  'https://chatgpt.com/settings/plugins-settings',
+  'https://play.google.com/store/apps/details?id=com.openai.chatgpt',
+]);
+
 export function inspectText(mode, name, text) {
   // Never print the value that triggered a failure.
   const forbidden = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[\w-]{20,}|Bearer\s+[a-z0-9._~-]{12,}|(?:password|secret|api[_-]?key|access[_-]?token)["']?\s*[:=]\s*["'][^"']{8,}["']|\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.(?:\d{1,3}\.){1,2}\d{1,3}\b/i;
   assert.ok(!forbidden.test(text), 'Possible credential or local address in ' + name);
   if (name.endsWith('.txt')) return; // license references
   for (const [url] of text.matchAll(/(?:https?|wss?):\/\/[^\s"'\x60<>]+/gi)) {
-    assert.ok(localIdentifiers.has(url), 'Unexpected network target in ' + name);
+    assert.ok(localIdentifiers.has(url) || (mode === 'device' && name.endsWith('.js') && assistantTargets.has(url)), 'Unexpected network target in ' + name);
   }
   if (mode === 'demo' || mode === 'guest') {
     assert.ok(!/\/api\//i.test(text), 'Device API in ' + name);
