@@ -29,6 +29,7 @@ PROTOCOL_VERSION = 2
 CATALOG_REVISION = 1
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 CONTROL_WEBSOCKET_HEARTBEAT_S = 5.0
+FIRST_ITEM_TIMEOUT_S = 15.0
 STREAM_WEBSOCKET_HEARTBEAT_S = 10.0
 BIND_RETRY_COUNT = 10
 BIND_RETRY_INTERVAL_S = 0.5
@@ -570,6 +571,13 @@ class CarrotNaviReceiver:
       self._mark_state_changed_locked()
       return True
 
+  def _session_started_locked(self) -> bool:
+    return self._control_connections > 0 and self._session_received_count > 0
+
+  def waiting_for_first_item(self, session_id: str) -> bool:
+    with self._lock:
+      return self._session_id == session_id and not self._session_received_count
+
   def control_connected(self) -> None:
     with self._lock:
       self._control_connections += 1
@@ -795,7 +803,7 @@ class CarrotNaviReceiver:
       return {
         "generation": self._state_generation,
         "session_id": self._session_id or "",
-        "connected": self._control_connections > 0 and self._session_id is not None,
+        "connected": self._session_started_locked(),
         "items": items,
       }
 
@@ -857,7 +865,7 @@ class CarrotNaviReceiver:
     """
     with self._lock:
       return {
-        "connected": self._control_connections > 0 and self._session_id is not None,
+        "connected": self._session_started_locked(),
         "session_id": self._session_id or "",
         "app_version": self._app_version,
         "manifest_revision": int(self._manifest["revision"]) if self._manifest else 0,
@@ -1092,6 +1100,15 @@ async def latest(request: web.Request) -> web.Response:
   return web.json_response(request.app[RECEIVER_KEY].latest())
 
 
+async def _check_first_item(receiver: CarrotNaviReceiver, ws: web.WebSocketResponse, session_id: str) -> None:
+  # A working control heartbeat does not guarantee that the phone opened any
+  # data streams. Only check startup: on-change streams may legitimately go quiet.
+  await asyncio.sleep(FIRST_ITEM_TIMEOUT_S)
+  if not ws.closed and receiver.waiting_for_first_item(session_id):
+    print("[carrot_navi][WS] no data after manifest; requesting reconnect", flush=True)
+    await _safe_close_websocket(ws, 1012, b"no navigation data after manifest")
+
+
 async def ws_control(request: web.Request) -> web.WebSocketResponse:
   receiver = request.app[RECEIVER_KEY]
   owner = request.app[CONTROL_OWNER_KEY]
@@ -1104,7 +1121,7 @@ async def ws_control(request: web.Request) -> web.WebSocketResponse:
   )
   await ws.prepare(request)
   _track_websocket(request, ws)
-  receiver.control_connected()
+  startup = None
   print(f"[carrot_navi][WS] control connected peer={peer} app={app_version}", flush=True)
   try:
     async for message in ws:
@@ -1125,7 +1142,12 @@ async def ws_control(request: web.Request) -> web.WebSocketResponse:
             await _safe_close_websocket(ws, 1013, b"navigation receiver busy")
             break
           manifest = receiver.negotiate(payload, app_version)
+          if startup is None:
+            receiver.control_connected()
+          else:
+            startup.cancel()
           owner.socket = ws
+          startup = asyncio.create_task(_check_first_item(receiver, ws, manifest["session_id"]))
           if not await _safe_send_json(ws, manifest):
             break
         else:
@@ -1140,7 +1162,9 @@ async def ws_control(request: web.Request) -> web.WebSocketResponse:
   finally:
     if owner.socket is ws:
       owner.socket = None
-    receiver.control_disconnected()
+    if startup is not None:
+      receiver.control_disconnected()
+      startup.cancel()
     _untrack_websocket(request, ws)
     print(f"[carrot_navi][WS] control disconnected peer={peer} app={app_version}", flush=True)
   return ws
