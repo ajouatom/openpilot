@@ -13,8 +13,8 @@ class CarInterface(CarInterfaceBase):
   RadarInterface = RadarInterface
 
   def update(self, can_packets):
-    can_packets = list(can_packets)
     if getattr(getattr(self, "CC", None), "speed_sync", None) is not None:
+      can_packets = list(can_packets)
       self.CC.speed_sync.observe(can_packets)
     # Keep the exact vehicle-bus idle frame as the only template for generated
     # speed-wheel messages. Repacking the DBC fields would lose unknown bits.

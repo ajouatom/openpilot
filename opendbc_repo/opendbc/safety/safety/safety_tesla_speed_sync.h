@@ -13,7 +13,6 @@
 #define TESLA_SYNC_UI_FRESH_US 1200000U
 #define TESLA_SYNC_SCROLL_QUIET_US 300000U
 #define TESLA_SYNC_CMD_SPACING_US 15000U
-#define TESLA_SYNC_CMD_OPEN_MAX 12U
 
 static bool tesla_sync_enabled = false;
 static bool tesla_sync_hw4_gen2 = false;
@@ -47,7 +46,8 @@ static bool tesla_sync_scroll_seen = false;
 static bool tesla_sync_cmd_asserted = false;
 static bool tesla_sync_cmd_sent = false;
 static uint32_t tesla_sync_cmd_ts = 0U;
-static unsigned int tesla_sync_cmd_open = 0U;
+static uint32_t tesla_sync_drive_ts = 0U;
+static uint32_t tesla_sync_occupant_ts = 0U;
 
 static bool tesla_sync_msg_valid(const CANPacket_t *msg, int addr, int bus) {
   return (GET_ADDR(msg) == addr) && (GET_BUS(msg) == bus) &&
@@ -97,7 +97,8 @@ static void tesla_sync_configure(uint16_t param, bool longitudinal, bool hw4_gen
   tesla_sync_cmd_asserted = false;
   tesla_sync_cmd_sent = false;
   tesla_sync_cmd_ts = 0U;
-  tesla_sync_cmd_open = 0U;
+  tesla_sync_drive_ts = 0U;
+  tesla_sync_occupant_ts = 0U;
 }
 
 static void tesla_sync_refill(uint32_t now) {
@@ -145,10 +146,15 @@ static void tesla_sync_rx(const CANPacket_t *msg) {
   }
 
   if (tesla_sync_msg_valid(msg, 0x213, 1)) {
+    if (GET_LEN(msg) != 3U) {
+      tesla_sync_ui_seen = false;
+      tesla_sync_cmd_asserted = false;
+      return;
+    }
     const uint8_t b0 = GET_BYTE(msg, 0);
     const uint8_t b1 = GET_BYTE(msg, 1);
     const uint8_t checksum = (uint8_t)(b0 + b1 + 0x15U);
-    tesla_sync_ui_seen = (GET_LEN(msg) == 3U) && (GET_BYTE(msg, 2) == checksum);
+    tesla_sync_ui_seen = GET_BYTE(msg, 2) == checksum;
     if (tesla_sync_ui_seen) {
       tesla_sync_ui[0] = b0;
       tesla_sync_ui[1] = b1;
@@ -160,24 +166,31 @@ static void tesla_sync_rx(const CANPacket_t *msg) {
     }
   }
 
-  if (tesla_sync_msg_valid(msg, 0x118, 0) && (GET_LEN(msg) == 8U)) {
-    tesla_sync_drive = ((GET_BYTE(msg, 2) >> 5U) & 7U) == 4U;
+  if (tesla_sync_msg_valid(msg, 0x118, 0)) {
+    tesla_sync_drive = (GET_LEN(msg) == 8U) && (((GET_BYTE(msg, 2) >> 5U) & 7U) == 4U);
+    tesla_sync_drive_ts = microsecond_timer_get();
   }
 
-  if (!tesla_sync_hw4_gen2 && tesla_sync_msg_valid(msg, 0x311, 0) && (GET_LEN(msg) == 7U)) {
-    tesla_sync_occupant = GET_BIT(msg, 13U) && !GET_BIT(msg, 28U);
+  if (!tesla_sync_hw4_gen2 && tesla_sync_msg_valid(msg, 0x311, 0)) {
+    tesla_sync_occupant = (GET_LEN(msg) == 7U) && GET_BIT(msg, 13U) && !GET_BIT(msg, 28U);
+    tesla_sync_occupant_ts = microsecond_timer_get();
   }
 
-  if (tesla_sync_hw4_gen2 && tesla_sync_msg_valid(msg, 0x1E5, 0) && (GET_LEN(msg) == 8U)) {
-    tesla_sync_occupant = GET_BIT(msg, 18U);
+  if (tesla_sync_hw4_gen2 && tesla_sync_msg_valid(msg, 0x1E5, 0)) {
+    tesla_sync_occupant = (GET_LEN(msg) == 8U) && GET_BIT(msg, 18U);
+    tesla_sync_occupant_ts = microsecond_timer_get();
   }
 
   if (tesla_sync_msg_valid(msg, 0x286, 0)) {
+    if (GET_LEN(msg) != 8U) {
+      tesla_sync_di_valid = false;
+      return;
+    }
     unsigned int checksum = 0x88U;
     for (int i = 1; i < 8; i++) {
       checksum += GET_BYTE(msg, i);
     }
-    if ((GET_LEN(msg) != 8U) || (GET_BYTE(msg, 0) != (uint8_t)checksum)) {
+    if (GET_BYTE(msg, 0) != (uint8_t)checksum) {
       tesla_sync_di_valid = false;
       return;
     }
@@ -200,9 +213,6 @@ static void tesla_sync_rx(const CANPacket_t *msg) {
         tesla_sync_pending = false;
         tesla_sync_blocked = false;
         tesla_sync_steps = 0U;
-      }
-      if (speed != tesla_sync_speed) {
-        tesla_sync_cmd_open = 0U;
       }
       if (tesla_sync_pending && (units != tesla_sync_sent_units)) {
         tesla_sync_blocked = true;
@@ -232,6 +242,8 @@ static bool tesla_sync_step_allowed(uint32_t now, bool stock_aeb, bool autopark,
          tesla_sync_drive && tesla_sync_occupant && tesla_sync_native_active && tesla_sync_di_valid &&
          tesla_sync_seen && tesla_sync_neutral && !tesla_sync_blocked && !tesla_sync_pending && !tesla_sync_cmd_asserted &&
          (tesla_sync_tokens > 0U) && (tesla_sync_speed > 2) && (tesla_sync_speed < 508) &&
+         (get_ts_elapsed(now, tesla_sync_drive_ts) <= 250000U) &&
+         (get_ts_elapsed(now, tesla_sync_occupant_ts) <= 500000U) &&
          (get_ts_elapsed(now, tesla_sync_wheel_ts) <= 250000U) &&
          (get_ts_elapsed(now, tesla_sync_di_ts) <= 250000U);
 }
@@ -253,21 +265,21 @@ static bool tesla_sync_cmd_tx(const CANPacket_t *msg, bool stock_aeb, bool autop
       tesla_sync_cmd_asserted = false;
     }
   } else {
-    if ((tesla_sync_cmd_open > 0U) && (get_ts_elapsed(now, tesla_sync_cmd_ts) > TESLA_SYNC_PENDING_TIMEOUT_US)) {
-      tesla_sync_cmd_open = 0U;
-    }
     const bool allowed = tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas);
     const bool spacing_ok = !tesla_sync_cmd_sent ||
                             (get_ts_elapsed(now, tesla_sync_cmd_ts) >= TESLA_SYNC_CMD_SPACING_US);
     valid = valid && allowed && (tick <= 4U) && ((b0 & 8U) != 0U) &&
-            (tesla_sync_cmd_open < TESLA_SYNC_CMD_OPEN_MAX) &&
             (get_ts_elapsed(now, tesla_sync_ui_ts) <= TESLA_SYNC_UI_FRESH_US) &&
             spacing_ok;
     if (valid) {
       tesla_sync_cmd_asserted = true;
       tesla_sync_cmd_sent = true;
       tesla_sync_cmd_ts = now;
-      tesla_sync_cmd_open++;
+      // Releasing the UI button does not confirm a change. Both senders
+      // wait for DI feedback or timeout before a new request is allowed.
+      tesla_sync_pending = true;
+      tesla_sync_sent_units = tesla_sync_units;
+      tesla_sync_sent_ts = now;
       tesla_sync_tokens--;
     }
   }

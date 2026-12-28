@@ -65,7 +65,13 @@ def transport_mode(environ=None, config_path=None, *, params=None):
       value = (MODE_FILE if config_path is None else Path(config_path)).read_text().strip()
     except FileNotFoundError:
       if params is None and environ is os.environ and config_path is None:
-        from openpilot.common.params import Params
+        try:
+          from openpilot.common.params import Params
+        except ModuleNotFoundError as exc:
+          # Standalone host tools can run without building the device Params extension.
+          if exc.name != "openpilot.common.params_pyx" or Path("/TICI").exists():
+            raise
+          return "auto"
         params = Params()
       selection = params.get_int('JetlinkTransport') if params is not None else 0
       return {0: 'auto', 1: 'direct', 2: 'ios', 3: 'off'}.get(selection, 'auto')

@@ -140,7 +140,7 @@ class TestTeslaSpeedSyncGate(unittest.TestCase):
         self.assertFalse(self.tx_ui(1))
         self.assertFalse(self.tx_wheel(1))
 
-  def test_ui_cruise_control_commands_spacing_checksum_and_open_cap(self):
+  def test_ui_cruise_control_commands_spacing_checksum_and_feedback(self):
     for cmd in (1, 2, 3, 4):
       self.reset(TeslaSafetyFlags.LONG_CONTROL | TeslaSafetyFlags.SPEED_SYNC)
       self.assertTrue(self.tx_ui(cmd))
@@ -154,6 +154,7 @@ class TestTeslaSpeedSyncGate(unittest.TestCase):
       # A second neutral release when nothing is asserted is denied
       self.assertFalse(self.tx_ui(0))
       # 15ms minimum spacing enforced even starting from timer == 0
+      self.rx_di(half_speed=122)
       self.advance(14_999)
       self.assertFalse(self.tx_ui(cmd))
       self.advance(1)
@@ -175,27 +176,52 @@ class TestTeslaSpeedSyncGate(unittest.TestCase):
     bad_upper = make_ui_frame(1, (self.ui_counter + 1) & 0x0F, template=bytes((UI_IDLE_BASE[0] ^ 0x08, UI_IDLE_BASE[1], 0)))
     self.assertFalse(self.tx_raw(MSG_UI_CRUISE, 1, bad_upper))
 
-    # At most 12 unacknowledged steps until DI_state speed updates
-    self.reset(TeslaSafetyFlags.LONG_CONTROL | TeslaSafetyFlags.SPEED_SYNC)
-    for _ in range(12):
-      self.advance(20_000)
-      self.feed_ready(half_speed=120)
-      self.assertTrue(self.tx_ui(1))
-      self.assertTrue(self.tx_ui(0))
-    self.advance(20_000)
-    self.feed_ready(half_speed=120)
-    self.assertFalse(self.tx_ui(1))
-    # Once DI_state speed moves, open counter resets
-    self.advance(20_000)
-    self.feed_ready(half_speed=122)
-    self.assertTrue(self.tx_ui(1))
+  def test_ui_and_wheel_share_one_pending_request(self):
+    self.assertTrue(self.tx_ui())
     self.assertTrue(self.tx_ui(0))
+    self.advance(20_000)
+    self.feed_ready()
+    self.assertFalse(self.tx_ui())
+    self.assertFalse(self.tx_wheel())
+    self.rx_di(half_speed=122)
+    self.assertTrue(self.tx_ui())
+    self.assertTrue(self.tx_ui(0))
+    self.advance(800_000)
+    self.feed_ready(half_speed=122)
+    self.assertFalse(self.tx_wheel())
+    self.advance(200_000)
+    self.feed_ready(half_speed=122)
+    self.assertTrue(self.tx_wheel())
+
+  def test_stale_gear_or_occupant_blocks_both_paths(self):
+    for variant in (0, TeslaSafetyFlags.HW4_GEN2):
+      for gear_stale in (True, False):
+        self.reset(TeslaSafetyFlags.LONG_CONTROL | TeslaSafetyFlags.SPEED_SYNC | variant)
+        self.advance(250_001 if gear_stale else 500_001)
+        if not gear_stale:
+          self.rx_party("DI_systemStatus", 0, {"DI_gear": 4})
+        self.rx_di()
+        self.rx_wheel()
+        self.rx_ui()
+        self.assertFalse(self.tx_ui())
+        self.assertFalse(self.tx_wheel())
+        self.feed_ready()
+        self.assertTrue(self.tx_ui())
+
+  def test_ui_unit_change_while_pending_blocks_wheel(self):
+    self.assertTrue(self.tx_ui())
+    self.assertTrue(self.tx_ui(0))
+    self.advance(20_000)
+    self.feed_ready(units=0, half_speed=100)
+    self.assertFalse(self.tx_ui())
+    self.assertFalse(self.tx_wheel())
 
   def test_driver_wheel_scroll_quiets_ui_commands_for_300ms(self):
     self.rx_wheel(1)  # Driver scrolls wheel
     self.rx_wheel(0)  # Wheel returns to neutral
     self.assertFalse(self.tx_ui(1))
     self.advance(300_000)
+    self.rx_party("DI_systemStatus", 0, {"DI_gear": 4})
     self.rx_di(state=2, half_speed=122)
     self.rx_wheel(0)
     self.assertFalse(self.tx_ui(1))
@@ -237,12 +263,11 @@ class TestTeslaSpeedSyncGate(unittest.TestCase):
     self.assertTrue(self.tx_wheel(1))
 
   def test_token_bucket_exhaustion_and_refill(self):
-    # Drain all 30 tokens using UI commands with DI speed answering every 6 steps
+    # Drain all 30 tokens using UI commands with DI speed answering every step
     speed = 100
     for i in range(30):
       self.advance(20_000)
-      if i % 6 == 0:
-        speed += 2
+      speed += 2
       self.feed_ready(half_speed=speed)
       self.assertTrue(self.tx_ui(1), f"step {i}")
       self.assertTrue(self.tx_ui(0), f"release {i}")

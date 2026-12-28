@@ -18,7 +18,7 @@ from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.tcp import TcpTransport
 
 
-@pytest.mark.parametrize('selection, expected', enumerate(('auto', 'direct', 'ios', 'off')))
+@pytest.mark.parametrize('selection, expected', list(enumerate(('auto', 'direct', 'ios', 'off'))))
 def test_carrot_transport_preference(scratch, selection, expected):
   from types import SimpleNamespace
   params = SimpleNamespace(get_int=lambda key: selection)
