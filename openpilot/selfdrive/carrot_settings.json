@@ -3506,7 +3506,24 @@
       "max": 2,
       "default": 0,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "options": {
+        "ko": [
+          "끄기",
+          "미니맵",
+          "위성지도"
+        ],
+        "en": [
+          "Off",
+          "Minimap",
+          "Satellite map"
+        ],
+        "zh": [
+          "关闭",
+          "小地图",
+          "卫星地图"
+        ]
+      }
     },
     {
       "group": "레인리스/레인모드",

@@ -4,7 +4,7 @@ import { NumberField, SegmentedControl, SelectField, Switch } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { fitsSettingSegments } from '@/shared/lib/setting-controls';
 import { copy } from './labels';
-import { settingUnits, settingValue } from './queries';
+import { settingUnits, settingValue, valueGuide } from './queries';
 
 export type Value = SettingsSnapshot['values'][string];
 type Item = SettingsSnapshot['items'][string];
@@ -49,7 +49,8 @@ function control(props: Parameters<typeof ValueField>[0]) {
   const language = props.name === 'SoundLanguageSetting';
   const shortRange = !item.display_unit && min != null && max != null && step === 1
     && max - min >= 2 && max - min <= 4 && typeof item.default === 'number' && item.default >= min;
-  if (language || item.options || shortRange) {
+  const guided = !isSettingSwitch(item) && !!valueGuide(item, 'ko');
+  if (language || item.options || guided || shortRange) {
     const values = language ? languages(props.value)
       : Array.from({ length: 1 + ((max ?? 0) - (min ?? 0)) / step }, (_, i) => (min ?? 0) + i * step);
     // The list stays the same while its labels follow the language. A new list would drop the focus.
@@ -57,7 +58,7 @@ function control(props: Parameters<typeof ValueField>[0]) {
       value: String(value), get label() { return settingValue(props.snapshot, props.name, props.locale, value); },
     }));
     // Keep long labels in a listbox, including after changing the page language.
-    const compact = !language && values.length >= 2
+    const compact = !language && !guided && values.length >= 2
       && (item.options ? fitsSettingSegments(Object.values(item.options)) : !!shortRange);
     const change = (value: string) => props.change(language ? value : Number(value));
     const selected = () => language && (props.value === 'zh-CHS' || props.value === 'zh-Hans')
