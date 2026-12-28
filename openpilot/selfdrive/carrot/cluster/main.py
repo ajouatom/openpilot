@@ -847,7 +847,11 @@ def run_demo(
     hud_debug_param_reader = ClusterHudOutputGateParamReader() if hud_mode_watch is not None or input_mode == "live" else None
     hud_output_gate_param_reader = hud_debug_param_reader if hud_mode_watch is not None else None
     active_hud_debug_mode = hud_debug_param_reader.read_mode() if hud_debug_param_reader is not None else 0
-    renderer = ClusterUiRenderer(
+    renderer_type = ClusterUiRenderer
+    if output_mode in ("usb", "both"):
+        from modern_usb import renderer_for
+        renderer_type = renderer_for(renderer_type, live=input_mode == "live")
+    renderer = renderer_type(
         frame_width,
         frame_height,
         target_fps=max(0, int(round(target_fps))),

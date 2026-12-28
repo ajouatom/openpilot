@@ -103,6 +103,7 @@ class SnapshotBuilder:
     from openpilot.common.jetson_model import selected_release
     self.host_release = selected_release(release_file)
     self.camera = None
+    self.eyes = None
     from hud_nav_map import NavPreviewPublisher
     self.nav_map = NavPreviewPublisher() if nav_map else None
     from openpilot.selfdrive.carrot.cluster.cluster_system_monitor import NetworkAddressProvider
@@ -175,6 +176,13 @@ class SnapshotBuilder:
       preview = self.nav_map.packet(self.settings.get('ClusterHudScreenMode') == 'Nw==')
       if preview is not None:
         record['nav_map_preview'] = preview
+    if self.sm.alive['carState'] and self.sm.valid['carState'] and str(self.sm['carState'].gearShifter) == 'drive':
+      from openpilot.selfdrive.carrot.cluster.usb_dm import EyeSource
+      if self.eyes is None:
+        self.eyes = EyeSource()
+      eyes = self.eyes.sample()
+      if eyes:
+        record['dm_eyes'] = eyes
     return encode_snapshot(record)
 
 
@@ -184,6 +192,9 @@ def encode_snapshot(record):
     # Older HUD bundles know the driver-indicator origin and turning reason.
     record = dict(record, indicator_display=dict(indicator, origin='manual'))
   data = json.dumps(record, separators=(',', ':')).encode()
+  if len(data) > 96 * 1024 and 'dm_eyes' in record:
+    record.pop('dm_eyes')
+    data = json.dumps(record, separators=(',', ':')).encode()
   if len(data) > 96 * 1024:
     # Optional signal metadata must not evict an existing camera or NAV image.
     record.pop('indicator_display', None)

@@ -74,6 +74,7 @@ pub(crate) fn update(out: &mut UiSnapshot, frame: &Frame, watch: &DriverCameraWa
     road::radar_targets(&mut out.road.radar, frame);
     out.road.stop_object = hazard::stop_object(frame);
     out.car.blindspot = hazard::blindspot(frame);
+    out.car.corner_blocked = hazard::corner_blocked(frame);
     out.car.lane_changing = hazard::lane_changing(frame);
     out.car.obd = device::obd(frame);
     if frame.changed(&[S::CarrotMan, S::CarrotNavi, S::ControlsState, S::CarState, S::LongitudinalPlan]) {
