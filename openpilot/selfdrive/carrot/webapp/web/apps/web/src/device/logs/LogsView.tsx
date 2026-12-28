@@ -48,7 +48,6 @@ export function LogsView(props: {
   const upload = () => uploadLabels[props.locale];
   const count = () => screen() ? recordings.total() : catalog.routeTotal();
   const [transfers, showTransfers] = createSignal(false);
-  const [byTime, showByTime] = createSignal(false);
   const visit = (change: Partial<LogsLink>) =>
     props.navigate(logsHref({ screen: screen(), oldest: oldest(), ...change }), true);
   const player: Player = {
@@ -87,7 +86,7 @@ export function LogsView(props: {
         const label = upload().recent(recent);
         return { label, separatorBefore: i === 0, onSelect: () => catalog.openUpload({ source: { recent }, label }) };
       }));
-      items.push({ label: downloadLabels[props.locale].byTime, separatorBefore: true, onSelect: () => showByTime(true) });
+      items.push({ label: downloadLabels[props.locale].byTime, separatorBefore: true, onSelect: () => catalog.openByTime() });
     }
     if (props.inbox.supported() && props.inbox.canReadUpload()) items.push({
       label: upload().history, separatorBefore: true, onSelect: () => showTransfers(true),
@@ -133,7 +132,9 @@ export function LogsView(props: {
       <Show when={transfers()}>
         <TransferHistory inbox={props.inbox} locale={props.locale} close={() => showTransfers(false)} />
       </Show>
-      <Show when={byTime()}><ByTimeDialog locale={props.locale} close={() => showByTime(false)} /></Show>
+      <Show keyed when={catalog.byTime()}>{({ span }) =>
+        <ByTimeDialog locale={props.locale} span={span} close={catalog.closeByTime} />
+      }</Show>
       <Show when={!catalog.playback.item() && toast.message()}><Toast message={toast.message()} /></Show>
     </div>
   );
@@ -170,15 +171,15 @@ function DashcamList(props: {
       }</Show>
       <Show keyed when={catalog.upload()}>{({ source, label, done }) =>
         <UploadDialog selection={source} label={label} locale={props.locale} close={catalog.closeUpload}
-          accepted={id => {
+          accepted={(id, drive) => {
             catalog.closeUpload();
             done?.();
-            catalog.openSent(id);
+            catalog.openSent(id, drive);
             void props.inbox.refresh();
           }} />
       }</Show>
-      <Show keyed when={catalog.sent()}>{id =>
-        <TransferDialog id={id} inbox={props.inbox} locale={props.locale} close={catalog.closeSent} />
+      <Show keyed when={catalog.sent()}>{({ id, drive }) =>
+        <TransferDialog id={id} drive={drive} inbox={props.inbox} locale={props.locale} close={catalog.closeSent} />
       }</Show>
       <Show keyed when={catalog.download()}>{({ source, done, single }) =>
         <DownloadDialog selection={source} single={!!single} convert={catalog.canConvert} locale={props.locale}

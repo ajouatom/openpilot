@@ -1,6 +1,7 @@
 import { createSignal, onCleanup } from 'solid-js';
 import { apiJson, createMemory, supportsFeature, type Capabilities, type DashcamRoute } from '@carrot/protocol';
 
+import type { TimeSpan } from './download/by-time';
 import type { UploadSource } from './upload/session';
 import { routeId, type Order, type SegmentSelection } from './snapshot';
 import { createPages, type PageMemory } from './pages';
@@ -30,10 +31,11 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
   const canConvert = supportsFeature(features, 'dashcam_video');
   const [download, setDownload] = createSignal<Transfer<SegmentSelection>>();
   const [upload, setUpload] = createSignal<Transfer<UploadSource>>();
-  const [sent, setSent] = createSignal<string>();
+  const [sent, setSent] = createSignal<{ id: string; drive: boolean }>();
   const canUpload = (['preview_log_upload', 'start_log_upload', 'read_log_upload', 'retry_log_upload', 'cancel_job'] as const)
     .every(feature => supportsFeature(features, feature));
   const [trip, setTrip] = createSignal<DashcamRoute>();
+  const [byTime, setByTime] = createSignal<{ span?: TimeSpan }>();
   const canRead = supportsFeature(features, 'read_dashcam_recent');
   const canMark = canRead && supportsFeature(features, 'mark_dashcam_recent');
   const [order, changeOrder] = createSignal<Order>(savedOrder());
@@ -80,7 +82,8 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
     canDownload, download, openDownload: (transfer: Transfer<SegmentSelection>) => { setDownload(transfer); }, closeDownload: () => setDownload(undefined),
     canUpload, upload, openUpload: (transfer: Transfer<UploadSource>) => { setUpload(transfer); }, closeUpload: () => setUpload(undefined),
     /** The transfer that was just started, by its job. */
-    sent, openSent: (id: string) => { setSent(id); }, closeSent: () => setSent(undefined),
+    sent, openSent: (id: string, drive = false) => { setSent({ id, drive }); }, closeSent: () => setSent(undefined),
+    byTime, openByTime: (span?: TimeSpan) => { setByTime({ span }); }, closeByTime: () => setByTime(undefined),
     trip, openTrip: setTrip, closeTrip: () => setTrip(undefined),
     canPlay, canConvert, playback, supported, wide, order, setOrder, refresh, segmentsOf,
     routes: routes.items, routeTotal: routes.total, loadingRoutes: routes.loading, routeError: routes.failed,

@@ -1,37 +1,49 @@
-import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js';
 import { HttpError } from '@carrot/protocol';
 import { Button, Dialog, Radio, Spinner } from '@carrot/ui';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { LoadingDelay } from '@/shared/ui/loading';
+import { LegacyError } from '../../legacy';
 import { downloadLabels } from '../download/labels';
 import { fileSize } from '../file-size';
 import { labels } from '../labels';
+import { driveConfigured, startDrive } from './drive-job';
 import { uploadLabels } from './labels';
 import { previewUpload, startUpload, type UploadPlan, type UploadSource } from './session';
-import { DriveUpload } from './Drive';
 import { SegmentFiles } from './SegmentFiles';
 import './upload.css';
 
 export function UploadDialog(props: {
   locale: Locale; selection: UploadSource; label?: string; close: () => void;
   /** The device accepted the job and goes on without this page. */
-  accepted: (id: string) => void;
+  accepted: (id: string, drive?: boolean) => void;
 }) {
   const t = () => uploadLabels[props.locale];
   const logs = () => labels[props.locale];
   const files = () => downloadLabels[props.locale];
   const group = createUniqueId();
+  const place = createUniqueId();
+  const [configured, setConfigured] = createSignal(false);
+  const [drive, setDrive] = createSignal(false);
+  /** What the device said when it did not start the transfer to Google Drive. */
+  const [refusal, setRefusal] = createSignal('');
   const [all, setAll] = createSignal(false);
   const [attempt, retry] = createSignal(0);
   const [plan, setPlan] = createSignal<UploadPlan>();
-  const [error, setError] = createSignal<'error' | 'changed' | 'reselect' | 'unknown'>();
+  const [error, setError] = createSignal<'error' | 'changed' | 'reselect' | 'unknown' | 'driveError'>();
   const [sending, setSending] = createSignal(false);
   const [reading, setReading] = createSignal(true);
   /** A plan without files is as unusable as one that could not be read. */
   const problem = () => error() ?? (!reading() && !plan()?.files ? 'empty' : undefined);
   const locked = () => sending() || error() === 'unknown';
   let disposed = false;
-  onCleanup(() => { disposed = true; });
+  const opened = new AbortController();
+  onCleanup(() => {
+    disposed = true;
+    opened.abort();
+  });
+  // Without an answer only the upload server is offered.
+  onSettled(() => { void driveConfigured(opened.signal).then(yes => { if (!disposed) setConfigured(yes); }, () => {}); });
 
   createEffect(() => ({
     source: props.selection, all: all(), attempt: attempt(),
@@ -57,12 +69,20 @@ export function UploadDialog(props: {
     if (!current?.files || reading() || locked()) return;
     setSending(true);
     try {
+      if (drive()) {
+        const id = await startDrive(current.segments.map(item => item.segment), all());
+        if (!disposed) props.accepted(id, true);
+        return;
+      }
       const { job_id } = await startUpload(current);
       if (!disposed) props.accepted(job_id);
     } catch (reason) {
       if (disposed) return;
       setPlan(undefined);
-      if (reason instanceof HttpError && reason.status === 404) setError('reselect');
+      if (reason instanceof LegacyError && reason.kind !== 'off') {
+        setRefusal(reason.message);
+        setError('driveError');
+      } else if (reason instanceof HttpError && reason.status === 404) setError('reselect');
       else setError(reason instanceof HttpError && reason.status === 409 ? 'changed' : 'unknown');
     } finally {
       if (!disposed) setSending(false);
@@ -80,14 +100,25 @@ export function UploadDialog(props: {
       <Show when={props.label}><strong>{props.label}</strong></Show>
       <Show when={!problem()} fallback={<>
         <p role="alert">{t()[problem() || 'error']}</p>
+        <Show when={problem() === 'driveError'}><p class="cw-supporting-text">{refusal()}</p></Show>
         <Show when={problem() !== 'unknown' && problem() !== 'reselect'}>
           <Button size="sm" onClick={() => retry(n => n + 1)}>{logs().retry}</Button>
         </Show>
       </>}>
-        <div class="log-send__server">
-          <span class="log-send__legend">{t().server}</span>
-          <bdi dir="ltr">{plan()?.target ?? '—'}</bdi>
-        </div>
+        <Show when={configured()} fallback={
+          <div class="log-send__server">
+            <span class="log-send__legend">{t().server}</span>
+            <bdi dir="ltr">{plan()?.target ?? '—'}</bdi>
+          </div>
+        }>
+          <fieldset class="log-send__scope">
+            <legend class="log-send__legend">{t().where}</legend>
+            <Radio name={place} value="web" label={t().server} description={plan()?.target}
+              checked={!drive()} disabled={locked()} onChange={() => setDrive(false)} />
+            <Radio name={place} value="drive" label={t().drive}
+              checked={drive()} disabled={locked()} onChange={() => setDrive(true)} />
+          </fieldset>
+        </Show>
         <fieldset class="log-send__scope">
           <legend class="log-send__legend">{t().scope}</legend>
           <Radio name={group} value="default" label={t().standard} description={t().standardHint}
@@ -109,7 +140,6 @@ export function UploadDialog(props: {
           </>}</Show>
         </div>
       </Show>
-      <DriveUpload locale={props.locale} selection={props.selection} />
     </Dialog>
   );
 }

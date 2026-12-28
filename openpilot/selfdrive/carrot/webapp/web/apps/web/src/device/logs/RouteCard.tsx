@@ -59,6 +59,7 @@ function SegmentRow(props: List & { item: DashcamSegment }) {
     const transfers: ActionMenuItem[] = [];
     if (catalog.canUpload) transfers.push({ label: uploadLabels[props.locale].send, onSelect: send });
     if (catalog.canDownload) transfers.push({ label: downloadLabels[props.locale].save, onSelect: save });
+    if (item.start > 0) transfers.push({ label: downloadLabels[props.locale].byTime, onSelect: () => catalog.openByTime(item) });
     return [...items, ...transfers.map((entry, i) => ({ ...entry, separatorBefore: i === 0 && items.length > 0 }))];
   };
   return (
@@ -253,6 +254,7 @@ export function RouteCard(props: Omit<View, 'segments'> & { failed: (message: st
       label: downloadLabels[props.locale].save, separatorBefore: items.length === 1 && !catalog.canUpload,
       onSelect: () => void all(catalog.openDownload),
     });
+    if (route.start > 0) items.push({ label: downloadLabels[props.locale].byTime, onSelect: () => catalog.openByTime(route) });
     return items;
   };
   const selected = () => segments.selectedCount();
