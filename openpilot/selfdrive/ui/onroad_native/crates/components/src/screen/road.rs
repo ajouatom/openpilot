@@ -12,6 +12,7 @@ use crate::layout::Layout;
 use crate::road::{self, PathSurface, RoadScene};
 use crate::safety::blindspot::Blindspot;
 use crate::state;
+use crate::status::battery;
 use crate::tokens::{path, road_layer};
 use crate::{Layer, Linger, Phase, Taken, Ui};
 
@@ -259,6 +260,9 @@ fn reserve_hud(ui: &Ui<'_>, scene: &mut RoadScene<'_>) {
     }
     if !scene.layout.cards.rects.is_empty() {
         scene.taken.add(Rect::new(180.0, 0.0, ui.width() - 420.0, scene.layout.cards.end));
+    }
+    if let Some(area) = battery::area(ui).filter(|_| scene.layout.shown.has(Layer::TirePressure)) {
+        scene.taken.add(from_screen(ui, area));
     }
     if ui.is_tight() {
         let area = scene.layout.guide.as_ref().and_then(|guide| guide.turn_area(ui));

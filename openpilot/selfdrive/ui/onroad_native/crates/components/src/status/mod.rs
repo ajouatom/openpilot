@@ -1,5 +1,6 @@
 //! 상태.
 
+pub mod battery;
 pub mod clock;
 pub mod compute_badge;
 pub mod device_status;

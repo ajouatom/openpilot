@@ -110,6 +110,7 @@ pub(crate) fn words(ui: &Ui<'_>, layout: &Layout) -> ArrayVec<Rect, 24> {
         shown(Layer::LaneGuide, lane_area(ui, &layout.dock)),
         shown(Layer::LaneMode, Some(mode_area(ui, &layout.dock))),
         shown(Layer::CarrotMark, Some(corner_area(ui))),
+        shown(Layer::TirePressure, status::battery::area(ui)),
         shown(Layer::JunctionBadge, Some(junction_area(ui)).filter(|_| has_badge)),
         shown(Layer::Clock, status::clock::wide_area(ui)),
         Some(rows).filter(|_| !ui.is_low()),

@@ -133,6 +133,9 @@ impl Parts {
             if has(Layer::ComputeBadge) {
                 self.compute_badge.draw(ui, layout, p);
             }
+            if has(Layer::TirePressure) {
+                status::battery::draw(ui, p);
+            }
         }
         if has(Layer::Plot) {
             self.plot.draw(ui, layout, p);
