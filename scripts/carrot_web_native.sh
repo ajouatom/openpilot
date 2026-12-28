@@ -18,6 +18,12 @@ trust="$root/trust/7000"
 delivery=openpilot/selfdrive/carrot/web_prebuilt/aarch64
 package="$repo/$delivery"
 export CARROT_WEB_CORES="${CARROT_WEB_CORES:-0,1,2}" CARROT_WEB_WATCHDOG_PID=$$
+# Match the legacy web's 30 s GitHub ID registration. Treat overrides as a
+# pair: never forward a custom token to the default host or fill an opt-out.
+if [[ ! -v CARROT_WEB_HEARTBEAT_URL && ! -v CARROT_WEB_HEARTBEAT_TOKEN ]]; then
+  export CARROT_WEB_HEARTBEAT_URL=https://shind0.synology.me/carrot/api_heartbeat.php
+  export CARROT_WEB_HEARTBEAT_TOKEN=12345678
+fi
 stopping=0
 trap 'stopping=1' INT TERM
 

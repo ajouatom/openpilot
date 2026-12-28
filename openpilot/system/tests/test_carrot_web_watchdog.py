@@ -237,6 +237,24 @@ def test_boot_selects_only_one_web(tmp_path, mode, port, native, expected):
   assert choose() == "python"
 
 
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires Bash")
+@pytest.mark.parametrize("overrides", [
+  {}, {"URL": "https://example.invalid/register", "TOKEN": "custom"},
+  {"URL": "https://example.invalid/register"}, {"TOKEN": "custom"}, {"URL": ""}, {"TOKEN": ""},
+])
+def test_native_heartbeat_environment(overrides):
+  source = (Path(BASEDIR) / "scripts/carrot_web_native.sh").read_text(encoding="utf8")
+  # Stop before installation. A child sees only exported values, like the native server.
+  prefix = "CARROT_WEB_HEARTBEAT_"
+  env = {k: v for k, v in os.environ.items() if not k.startswith(prefix)}
+  env.update({prefix + k: v for k, v in overrides.items()})
+  probe = """bash -c 'echo "${CARROT_WEB_HEARTBEAT_URL-unset}"; echo "${CARROT_WEB_HEARTBEAT_TOKEN-unset}"'"""
+  output = subprocess.check_output(["bash", "-c", source[:source.index("marker=/dev/shm/")] + probe],
+                                   env=env, text=True, timeout=5)
+  expected = overrides or {"URL": "https://shind0.synology.me/carrot/api_heartbeat.php", "TOKEN": "12345678"}
+  assert output.splitlines() == [expected.get("URL", "unset"), expected.get("TOKEN", "unset")]
+
+
 def test_native_vision_ownership_follows_the_running_server():
   import ast
   from types import SimpleNamespace
