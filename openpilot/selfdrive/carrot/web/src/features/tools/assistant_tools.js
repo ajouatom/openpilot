@@ -100,7 +100,7 @@ export async function executeToolsCommand(command) {
     if (!credential) throw new Error(t('tools_required', 'Allow Tools access in Carrot Web > Tools > ChatGPT assistant first.'));
     const { ok, ...value } = await local('execute', { command });
     result = value;
-    if (result.status === 'open_requested') result = { ...result, status: result.action === 'naver_map' ? await openNaverMap(command.id, command.expires_at) : await openToolPanel(result.action) };
+    if (result.status === 'open_requested') result = { ...result, status: result.action === 'naver_map' ? await openNaverMap(command.id, command.expires_at) : await (globalThis.openAssistantPanel || openToolPanel)(result.action) };
     if (['running', 'requested'].includes(result.status)) {
       try { globalThis.CarrotToolsRuntime?.logNotice?.(t('tools_started', 'Voice Tools request accepted. Check the Tools history for progress.'), { label: result.action }); } catch {}
     }

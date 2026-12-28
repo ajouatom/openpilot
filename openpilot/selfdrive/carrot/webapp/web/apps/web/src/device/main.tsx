@@ -11,11 +11,11 @@ import { ObdView } from './obd';
 import { ShiftView } from './shift';
 import { BluetoothView } from './bluetooth';
 import { AssistantView } from './assistant';
-import { createCommands } from './assistant/commands';
 import { installVoice, type PhoneSearch } from './assistant/voice';
 import { DetailHeader } from '@/shared/ui/detail-header';
 import { emblemSquareUrl } from '@/shared/brand';
 import { createLayerHistory } from '@/shared/lib/layer-history';
+import { createToast } from '@/shared/lib/toast';
 import { LOCALES, type Locale } from '@/shared/lib/shell-copy';
 import { classifyRouteTransition, runRouteViewTransition } from '../shared/navigation/routeTransition';
 import { setThemeMode, themeMode } from '@/shared/theme';
@@ -37,7 +37,7 @@ import { labels as notifications } from './notifications/labels';
 import { infoHref, isSystemHome, createDeviceNavigation, type DeviceRoute, type Restoration } from './navigation';
 import { currentMenu, gitToolsPath, isVision, labels, modelsPath, navigationDisplayPath, parentMenu, submenu, topMenu, visionPath, type Menu } from './menus';
 import { supportsFeature } from '@carrot/protocol';
-import { IconRecord } from '@carrot/ui';
+import { IconRecord, Toast } from '@carrot/ui';
 import { LoadingRows } from '@/shared/ui/loading';
 import { createSettingsSource, SettingsStart, SettingsView, settingsTitle } from './settings';
 import { listOf } from './settings/queries';
@@ -272,10 +272,17 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
     document.title = value.title + ' · ' + t('appName');
   });
 
-  const commands = createCommands({ settings, locale, navigate: href => nav.navigate(href) });
+  const toast = createToast();
+  installVoice({
+    settings, locale, search: query, show: setQuery, navigate: href => nav.navigate(href), notify: toast.show,
+    reveal(href) {
+      setQuery(undefined);
+      setFoundSetting(href);
+      nav.navigate(listOf(href));
+    },
+  });
 
   onSettled(() => {
-    const stopVoice = installVoice({ settings, locale, search: query, show: setQuery, navigate: href => nav.navigate(href) });
     function click(event: MouseEvent) {
       if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       // Native dialogs return focus to the element that was active when they opened.
@@ -333,7 +340,6 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       document.removeEventListener('click', click);
       document.removeEventListener('keydown', key);
       focusLayout?.disconnect();
-      stopVoice();
       nav.dispose();
     };
   });
@@ -424,9 +430,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
             <BluetoothView locale={locale()} features={features()}
               car={new URLSearchParams(route().href.split('?')[1]).get('mode') === 'car'} onStatus={setHeaderStatus} />
           }</Show>
-          <Show when={assistant() && settings.capabilities()}>{features =>
-            <AssistantView locale={locale()} features={features()} commands={commands} onStatus={setHeaderStatus} />
-          }</Show>
+          <Show when={assistant()}><AssistantView locale={locale()} /></Show>
           <Show when={diagnostics() && settings.capabilities()}>{features =>
             <DiagnosticsView locale={locale()} features={features()} href={route().href}
               restored={diagnosticsRestored()} navigate={nav.navigate} />
@@ -471,6 +475,7 @@ function DeviceApp(props: { initial?: NonNullable<Awaited<ReturnType<typeof home
       </Show>
       <MenuSearch query={query()} change={setQuery} locale={locale()} features={settings.capabilities()}
         snapshot={settings.snapshot()} settingsStatus={settings.status()} reloadSettings={settings.reload} />
+      <Toast message={toast.message()} />
     </>
   );
 }
