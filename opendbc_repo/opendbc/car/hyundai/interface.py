@@ -258,6 +258,12 @@ class CarInterface(CarInterfaceBase):
       if 1348 in fingerprint[0]:
         ret.extFlags |= HyundaiExtFlags.NAVI_CLUSTER.value
         print("$$$$ NaviCluster = True")
+      # The same 0x485 address also exists with a different 8-byte layout.
+      # Do not change SEND_LFA or enable new messages for this display option.
+      if (ret.openpilotLongitudinalControl and ret.flags & HyundaiFlags.CAMERA_SCC and
+          fingerprint[0].get(0x544) == 8 and fingerprint[2].get(0x420) == 8 and
+          fingerprint[2].get(0x485) == 4 and params.get_int("NaviLimitDisplay") == 1):
+        ret.extFlags |= HyundaiExtFlags.NAVI_LIMIT_DISPLAY.value
       if 1157 in fingerprint[0] or 1157 in fingerprint[2]:
         ret.extFlags |= HyundaiExtFlags.HAS_LFAHDA.value
         print("$$$$ HasLFAHDA")
