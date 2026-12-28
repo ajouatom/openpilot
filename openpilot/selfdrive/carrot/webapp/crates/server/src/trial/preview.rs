@@ -173,9 +173,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         write_update_policy: true,
         check_remote: true,
         system: Some(SystemSource::new(system, &models, &catalog)),
-        // Without a relay on the device there is nobody to grant a role to, and
-        // command execution stays an isolated trial. Only the installed app's
-        // move of existing grants to a new address is needed here.
+        // The installed browser reaches the relay over the phone's data connection.
         restore_assistant: true,
         models: Some(ModelFiles::new(system, &models, &catalog)),
         write_models: true,
@@ -193,6 +191,13 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
     if on_device {
         // These reach fixed system paths, the system bus or an outside address.
         // A rehearsal must never find them on the machine that runs it.
+        if addr.port() == 7000
+            && matches!(addr.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_link_local())
+        {
+            sources.assistant_runtime = Some(shared.join("carrot-bluetooth"));
+            sources.assistant_media = Some(media.clone());
+            sources.assistant_device = Some(repository.clone());
+        }
         sources.network = Some(NetworkSource::wlan0());
         sources.power = sources.power.map(Power::with_services);
         // The launcher's own interpreter, which has the controller's packages.

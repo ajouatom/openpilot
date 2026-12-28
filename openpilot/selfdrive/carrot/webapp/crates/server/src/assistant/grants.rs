@@ -216,6 +216,7 @@ fn update(
 ) -> Result<(), ErrorCode> {
     let files = StateFiles::open(root).map_err(|_| Unavailable)?;
     let mut changes = Vec::new();
+    let mut drive_owner = None;
     for &(role, credential) in credentials {
         let file = role.store();
         let mut grants = read_grants(&files, file)?;
@@ -238,11 +239,19 @@ fn update(
                 grants.remove(&owner);
             }
         }
+        if role == Role::Drive {
+            drive_owner = Some(owner);
+        }
         changes.push((file, encode(grants)?));
     }
 
     // Hold the state lock across validation and every atomic replacement. If a
     // later write fails, retry accepts either binding and skips completed files.
+    if let Some(owner) = drive_owner
+        && root == Path::new("/data/carrot")
+    {
+        cancel_pending(Path::new("/dev/shm/carrot-assistant-lane"), &owner)?;
+    }
     for (file, bytes) in changes {
         files.write(file, &bytes).map_err(|_| Unavailable)?;
     }
@@ -290,4 +299,30 @@ pub(crate) fn revoke(
         &named_credentials(credentials)?,
         Change::Revoke,
     )
+}
+
+// Match the controller's existing cancellation protocol on revoke and address move.
+fn cancel_pending(base: &Path, owner: &str) -> Result<(), ErrorCode> {
+    use std::{fs, io::ErrorKind};
+    for dir in [base.to_owned(), base.join("speed")] {
+        let bytes = match fs::read(dir.join("request.json")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return Err(Unavailable),
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if value["owner"] == owner
+            && let Some(id) = value["id"].as_str().filter(|id| valid_token(id))
+        {
+            let tmp = dir.join(format!(
+                ".cancel-{:016x}",
+                getrandom::u64().map_err(|_| Unavailable)?
+            ));
+            fs::write(&tmp, serde_json::json!({"id":id}).to_string()).map_err(|_| Unavailable)?;
+            fs::rename(tmp, dir.join("cancel.json")).map_err(|_| Unavailable)?;
+        }
+    }
+    Ok(())
 }
