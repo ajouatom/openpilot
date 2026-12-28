@@ -284,6 +284,18 @@ def _get_ev_mode_state(cp: CANParser) -> tuple[bool, bool]:
   return active, valid
 
 
+def _cluster_road_limit(cp, cp_cam, speed_limit):
+  # A cached SCC11 does not mean the car is still displaying AUTO.
+  now = cp._last_update_nanos
+  nav_ts = cp.ts_nanos.get("Navi_HU", {}).get("SpeedLim_Nav_Clu", 0)
+  scc_ts = cp_cam.ts_nanos.get("SCC11", {}).get("Navi_SCC_Camera_Act", 0)
+  if (nav_ts > 0 and 0 <= now - nav_ts < 2_000_000_000 and len(cp.dat.get(0x544, b"")) == 8 and
+      scc_ts > 0 and 0 <= now - scc_ts <= 200_000_000 and len(cp_cam.dat.get(0x420, b"")) == 8 and
+      0 < speed_limit < 255):
+    return int(speed_limit)
+  return 0
+
+
 def is_canfd_navi_camera_active(values) -> bool:
   return bool(int(values.get("CAMERA_STATUS", 0)) & CANFD_NAVI_CAMERA_ACTIVE_BIT)
 
@@ -484,8 +496,6 @@ class CarState(CarStateBase):
     # MODE 버튼으로 순정 리미트(SLD)를 고르면 openpilot 크루즈 메인도 끈다(일반 CAN, 옵션·기본 꺼짐).
     self.mode_limiter_sync = self.op_params.get_int("ModeLimiterSync") == 1
     self.sld_main_down = False
-    # 순정 내비 제한속도를 계기판 AUTO·설정 속도 색으로 표시한다(일반 CAN 카메라 SCC 롱컨, 옵션·기본 꺼짐).
-    self.navi_limit_display = self.op_params.get_int("NaviLimitDisplay") == 1
     # The APRK ack watch (_update_aprk) adds optional SPAS1/SPAS2/APRK_DIAG_RESP parser entries, so it runs only when
     # CANFD_BLINKER_KICK is set (CanfdBlinkerKick on at fingerprint time, KICK_CARS, camera-SCC harness: interface.py);
     # without it the parsers stay exactly as in carrot-wip. Like panda's Kick allowlist, it follows the next start.
@@ -1065,10 +1075,8 @@ class CarState(CarStateBase):
       speedLimitCam = cp.vl["Navi_HU"]["SpeedLim_Nav_Cam"]
       ret.speedLimit = speedLimit if speedLimit < 255 and speedLimitCam == 1 else 0
       speed_limit_cam = speedLimitCam == 1
-      if self.navi_limit_display:
-        # 카메라가 없을 때도 나오는 도로 제한속도. 계기판 표시용이라 2초 넘게 안 오면 버린다.
-        navi_age = cp._last_update_nanos - cp.ts_nanos["Navi_HU"]["SpeedLim_Nav_Clu"]
-        self.navi_road_limit = int(speedLimit) if 0 < speedLimit < 255 and navi_age < 2_000_000_000 else 0
+      if self.CP.extFlags & HyundaiExtFlags.NAVI_LIMIT_DISPLAY:
+        self.navi_road_limit = _cluster_road_limit(cp, cp_cam, speedLimit)
     else:
       ret.speedLimit = 0
       ret.speedLimitDistance = 0

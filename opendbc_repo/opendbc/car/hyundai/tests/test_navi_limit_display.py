@@ -6,11 +6,13 @@ from opendbc.can import CANPacker
 from opendbc.can.parser import get_raw_value
 from opendbc.car import structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.hyundai import hyundaican
+from opendbc.car.hyundai import carstate, hyundaican, interface
+from opendbc.car.hyundai.values import CAR, HyundaiExtFlags
 
 
 def make_carstate(*, limit=70, driver_set=82, speed=80, camera=True, radar_act=1, is_metric=True):
-  out = NS(speedLimit=limit if camera else 0, speedLimitDistance=300 if camera else 0, vEgoCluster=speed * CV.KPH_TO_MS)
+  out = NS(canValid=True, canTimeout=False, cruiseState=NS(available=True),
+           speedLimit=limit if camera else 0, speedLimitDistance=300 if camera else 0, vEgoCluster=speed * CV.KPH_TO_MS)
   return NS(navi_road_limit=limit, navi_limit_holding=False, is_metric=is_metric, scc11={"Navi_SCC_Camera_Act": radar_act},
             speedcam_v_cruise=float(driver_set), out=out)
 
@@ -80,3 +82,79 @@ def test_lfahda_mfc_matches_stock_limit_frame_and_is_unchanged_by_default():
   expected = {key: get_raw_value(baseline[1], sig) for key, sig in sigs.items()}
   # 순정 로그 0x485 = 166e0012 (설정 110 = 제한속도 110)
   assert values == expected | {'HDA_Active': 1, 'HDA_Icon_State': 2, 'HDA_VSetReq': 110}
+
+@pytest.mark.parametrize("model", [CAR.HYUNDAI_KONA_EV, CAR.KIA_NIRO_EV, CAR.HYUNDAI_SONATA, CAR.HYUNDAI_PALISADE])
+@pytest.mark.parametrize("option,camera,nav,scc,lfa,expected", [
+  (1, 1, 8, 8, 4, True), (0, 1, 8, 8, 4, False), (1, 0, 8, 8, 4, False),
+  (1, 1, 8, 8, 8, False), (1, 1, 4, 8, 4, False), (1, 1, 8, 4, 4, False), (1, 1, 8, 8, 0, False),
+])
+def test_classic_profile(monkeypatch, model, option, camera, nav, scc, lfa, expected):
+  values = {"HyundaiCameraSCC": camera, "NaviLimitDisplay": option}
+  monkeypatch.setattr(interface, "Params", lambda: NS(get_int=lambda name: values.get(name, 0), get_bool=lambda name: False))
+  fp = {0: {0x544: nav}, 1: {}, 2: {0x420: scc, **({0x485: lfa} if lfa else {})}}
+  cp = interface.CarInterface.get_params(model, fp, [], False, False, False)
+  assert bool(cp.extFlags & HyundaiExtFlags.NAVI_LIMIT_DISPLAY) == expected
+
+
+@pytest.mark.parametrize("nav_age,scc_age,dlc,expected", [
+  (0, 0, 8, 80), (1_999_999_999, 200_000_000, 8, 80), (2_000_000_000, 0, 8, 0),
+  (-1, 0, 8, 0), (0, -1, 8, 0), (0, 200_000_001, 8, 0), (0, 0, 4, 0),
+])
+def test_only_fresh_display_inputs(nav_age, scc_age, dlc, expected):
+  now = 5_000_000_000
+  pt = NS(_last_update_nanos=now, dat={0x544: bytes(dlc)}, ts_nanos={"Navi_HU": {"SpeedLim_Nav_Clu": now - nav_age}})
+  cam = NS(dat={0x420: bytes(8)}, ts_nanos={"SCC11": {"Navi_SCC_Camera_Act": now - scc_age}})
+  assert carstate._cluster_road_limit(pt, cam, 80) == expected
+  for value in (0, 255):
+    assert carstate._cluster_road_limit(pt, cam, value) == 0
+  cam.ts_nanos.clear()
+  assert carstate._cluster_road_limit(pt, cam, 80) == 0
+
+
+@pytest.mark.parametrize("blink", [False, True])
+@pytest.mark.parametrize("active", range(7))
+def test_existing_camera_blink_and_driver_warnings(packer_hda, blink, active):
+  cc = structs.CarControl()
+  cc.enabled = cc.latActive = True
+  cc.hudControl.activeCarrot = active
+  cc.hudControl.driverMonitoringAlert = 3
+  base = hyundaican.create_lfahda_mfc(packer_hda, cc, blink)
+  changed = hyundaican.create_lfahda_mfc(packer_hda, cc, blink, 80)
+  assert base == hyundaican.create_lfahda_mfc(packer_hda, cc, blink, 0)
+  sigs = packer_hda.dbc.addr_to_msg[base[0]].sigs
+  for key, sig in sigs.items():
+    if key not in ("HDA_VSetReq", "HDA_Active", "HDA_Icon_State"):
+      assert get_raw_value(changed[1], sig) == get_raw_value(base[1], sig)
+  assert get_raw_value(changed[1], sigs["HDA_Icon_State"]) == (0 if active == 3 and blink else 2)
+
+
+@pytest.fixture(scope="module")
+def packer_hda():
+  return CANPacker("hyundai_kia_generic")
+
+
+def test_camera_changes_only_display_bits(packer_hda):
+  cc = structs.CarControl()
+  cs = make_carstate()
+  cs.scc12, cs.scc14, cs.fca11 = {}, {}, None
+  cs.softHoldActive = cs.paddle_button_prev = 0
+  cs.out.brakeHoldActive = cs.out.brakePressed = False
+  jerk = NS(carrot_cruise=0, cb_upper=0, cb_lower=0, jerk_u=1, jerk_l=1)
+  args = (packer_hda, True, -0.5, jerk, 3, cc.hudControl, 70, False, False, False, cs, 0)
+  original = hyundaican.create_acc_commands_scc(*args)
+  updated = hyundaican.create_acc_commands_scc(*args, camera_act=display(cs, 70)[1])
+  assert original[1:] == updated[1:]  # SCC12 and SCC14 include acceleration, jerk and checksum
+  assert original[0][0] == updated[0][0] == 0x420
+  assert original[0][1][:7] == updated[0][1][:7]
+  assert original[0][1][7] ^ updated[0][1][7] == 0x30
+  assert cs.scc11 == {"Navi_SCC_Camera_Act": 1}
+
+
+def test_invalid_or_reserved_status_returns_to_stock():
+  cs = make_carstate(radar_act=3)
+  assert display(cs, 70) == (0, None)
+  cs.scc11["Navi_SCC_Camera_Act"] = 1
+  assert display(cs, 70) == (0, 2)
+  cs.out.canValid = False
+  assert display(cs, 70) == (0, None)
+  assert not cs.navi_limit_holding

@@ -165,8 +165,9 @@ def navi_limit_display(enabled, CS, hud_control, set_speed):
   set_speed는 계기판에 보내는 속도라 카메라 감속 중에는 제한속도로 낮아진다. 운전자 설정은 speedcam_v_cruise로 본다.
   Camera_Act가 None이면 레이더 값을 그대로 쓴다. NaviLimitDisplay가 꺼져 있으면 navi_road_limit이 늘 0이라 여기에 해당한다.
   """
-  if (not enabled or CS.scc11 is None or CS.scc11["Navi_SCC_Camera_Act"] <= 0 or
-      not CS.is_metric or CS.navi_road_limit <= 0):
+  if (not enabled or not CS.out.canValid or CS.out.canTimeout or not CS.out.cruiseState.available or
+      CS.scc11 is None or CS.scc11.get("Navi_SCC_Camera_Act") not in (1, 2) or
+      not CS.is_metric or CS.navi_road_limit <= 0 or not 0 < CS.speedcam_v_cruise < 255):
     CS.navi_limit_holding = False
     return 0, None
 
@@ -191,21 +192,17 @@ def create_lfahda_mfc(packer, CC, blinking_signal, hda_set_speed=0):
   values = {
     "LFA_Icon_State": 2 if CC.latActive else 1 if CC.enabled else 0,
     "LFA_SysWarning": (6 if dm_alert == 3 else 5) if dm_alert in (1, 2, 3) else 0,
-    #"HDA_Active": 1 if activeCarrot >= 2 else 0,
-    #"HDA_Icon_State": 2 if activeCarrot == 3 and blinking_signal else 2 if activeCarrot >= 2 else 0,
-    "HDA_Icon_State": 0 if activeCarrot == 3 and blinking_signal else 2 if activeCarrot >= 1 else 0,
-    "HDA_VSetReq": 0, #set_speed_in_units if activeCarrot >= 2 else 0,
+    # Keep the existing camera blink even when the driver set speed matches the limit.
+    "HDA_Icon_State": 0 if activeCarrot == 3 and blinking_signal else 2 if activeCarrot >= 1 or hda_set_speed > 0 else 0,
+    "HDA_Active": int(hda_set_speed > 0),
+    "HDA_VSetReq": hda_set_speed,
     "HDA_USM" : 2,
     "HDA_Icon_Wheel" : 1 if CC.latActive else 0,
     #"HDA_Chime" : 1 if CC.latActive else 0, # comment for K9 chime,
   }
-  if hda_set_speed > 0:
-    values["HDA_Active"] = 1
-    values["HDA_Icon_State"] = 2
-    values["HDA_VSetReq"] = hda_set_speed
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
-def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_speed, stopping, long_override, suppress_casper_ev_fca, CS, soft_hold_mode):
+def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_speed, stopping, long_override, suppress_casper_ev_fca, CS, soft_hold_mode, *, camera_act=None):
   from opendbc.car.hyundai.carcontroller import HyundaiJerk
   cruise_available = CS.out.cruiseState.available
   if CS.paddle_button_prev > 0:
@@ -255,7 +252,6 @@ def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_
     values["ACC_ObjRelSpd"] = hud_control.leadRelSpeed
     values["ACC_ObjDist"] = int(hud_control.leadDistance)
     values["DriverAlertDisplay"] = 0
-    camera_act = navi_limit_display(enabled, CS, hud_control, set_speed)[1]
     if camera_act is not None:
       values["Navi_SCC_Camera_Act"] = camera_act
     commands.append(packer.make_can_msg("SCC11", 0, values))
