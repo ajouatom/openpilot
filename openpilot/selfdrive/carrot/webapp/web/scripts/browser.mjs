@@ -38,6 +38,7 @@ import { checkDiagnostics } from './diagnostics-browser.mjs';
 import { checkTerminal } from './terminal-browser.mjs';
 import { checkSshKeys } from './ssh-keys-browser.mjs';
 import { checkObd } from './obd-browser.mjs';
+import { checkShift } from './shift-browser.mjs';
 import { checkMount } from './mount-browser.mjs';
 import { checkBluetooth } from './bluetooth-browser.mjs';
 import { checkDashcam } from './dashcam-browser.mjs';
@@ -488,6 +489,7 @@ try {
     await run('intro', () => checkIntro(page, base, checkAccessibility));
     await run('bluetooth', () => checkBluetooth(page, base, checkAccessibility));
     await run('obd', () => checkObd(page, base, checkAccessibility));
+    await run('shift', () => checkShift(page, base, checkAccessibility));
     await run('mount', () => checkMount(context, base, inspectPage, axe));
     await run('ssh-keys', () => checkSshKeys(page, base, checkAccessibility));
     await run('assistant', () => checkAssistant(page, base, checkAccessibility));

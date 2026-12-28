@@ -1,0 +1,35 @@
+@layer cw.patterns {
+  .shift-choices {
+    display: grid;
+    gap: var(--cw-space-1);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .shift-choices legend { margin-bottom: var(--cw-space-2); padding: 0; }
+  .shift-choices .cw-radio { flex: 1; }
+  .shift-choices .cw-btn { flex: none; }
+  .shift-caution { color: var(--cw-status-warning-fg); }
+  .shift-gears {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: end;
+    gap: var(--cw-space-2);
+  }
+  .shift-gears label:nth-child(n + 9) { grid-column: span 2; }
+  .shift-tone {
+    display: grid;
+    grid-template-columns: 6em minmax(0, 1fr) 2.5em;
+    align-items: center;
+    gap: var(--cw-space-3);
+  }
+  .shift-tone input {
+    width: 100%;
+    min-width: 0;
+    height: var(--cw-size-touch);
+    margin: 0;
+    accent-color: var(--cw-accent-bg-default);
+  }
+  .shift-tone output { text-align: end; font-variant-numeric: tabular-nums; }
+}
