@@ -1,16 +1,14 @@
-//! 레이더 표시. 레이더가 잡은 주변 차의 속도를 차 지붕 위에 적는다.
-//! 판을 깔지 않아 그 차가 가려지지 않는다.
+//! 레이더 표시. 레이더가 잡은 주변 차의 속도를 차 지붕 위에 작게 적는다.
+//! 서로 겹쳐도 옮기지 않는다. 옮기면 어느 차의 숫자인지 알 수 없다.
 
 use core::f32::consts::PI;
 use core::fmt::Write;
 
 use arrayvec::{ArrayString, ArrayVec};
 use model::{Lead, RadarTarget};
-use scene::{Painter, Point, Rect, Rgba, Ribbon};
+use scene::{Painter, Point, Rgba, Ribbon};
 
 use super::RoadScene;
-use super::lead_place::bound;
-use crate::tokens::color::status;
 use crate::tokens::font::weight;
 use crate::tokens::radar_target::{self, Tokens};
 use crate::{Look, Ui, point_at, round, state};
@@ -63,7 +61,7 @@ pub fn resolve(ui: &Ui<'_>, target: &RadarTarget) -> Option<Mark> {
     let color = if still {
         t.color
     } else if oncoming {
-        status::DANGER
+        t.oncoming
     } else if target.speed < ui.now.car.v_ego_mps - t.closing {
         t.caution
     } else {
@@ -78,7 +76,7 @@ struct Seen {
     mark: Mark,
 }
 
-/// 화면 안에 있는 대상들. 가까운 차가 먼저 자리를 갖는다.
+/// 화면 안에 있는 대상들. 먼 차부터 그려서 겹치면 가까운 차가 위에 온다.
 fn visible(ui: &Ui<'_>, scene: &RoadScene<'_>, t: &Tokens) -> ArrayVec<Seen, 48> {
     let lane = &scene.road.lanes[2];
     // 차선 점은 이미 도로 바닥 높이다.
@@ -89,47 +87,24 @@ fn visible(ui: &Ui<'_>, scene: &RoadScene<'_>, t: &Tokens) -> ArrayVec<Seen, 48>
         let height = if is_still(target, t) { t.still_height } else { t.car_height };
         let z = point_at(ground, target.distance).z + lift - height;
         let (x, y) = (target.distance, -target.lateral);
-        let (at, area) = match ui.is_c3() {
-            true => {
-                let area = Rect::new(view.x + 56.0, 190.0, view.w - 112.0, view.h - 440.0);
-                (scene.projection.visible(x, y, z)?, area)
-            }
-            false => {
-                let area = Rect::new(-360.0, -40.0, view.w + 720.0, view.h + 80.0);
-                (scene.projection.project(x, y, z)?, area)
-            }
-        };
-        let inside = at.x >= area.x && at.x <= area.right() && at.y >= area.y && at.y <= area.bottom();
+        let at = scene.projection.visible(x, y, z)?;
+        let inside = at.x >= view.x && at.x <= view.right() && at.y >= view.y && at.y <= view.bottom();
         inside.then_some(Seen { distance: target.distance, at, mark })
     };
     let mut out: ArrayVec<Seen, 48> = scene.road.radar.iter().filter_map(see).collect();
-    out.sort_unstable_by(|a, b| a.distance.total_cmp(&b.distance));
+    out.sort_unstable_by(|a, b| b.distance.total_cmp(&a.distance));
     out
 }
 
-pub fn draw(ui: &Ui<'_>, scene: &mut RoadScene<'_>, p: &mut Painter<'_>) {
+pub fn draw(ui: &Ui<'_>, scene: &RoadScene<'_>, p: &mut Painter<'_>) {
     let t = radar_target::get(ui.device);
-    let view = scene.view;
-    let lowest = view.h - t.row_height;
-    // 옆 여백 · 지붕과의 사이 · 처음 자리의 위아래 한계 · 옮긴 자리의 위아래 한계
-    let (margin, above, first, moved) = match ui.is_c3() {
-        true => (28.0, 6.0, [190.0, lowest - 250.0], [186.0, lowest - 248.0]),
-        false => (10.0, 2.0, [80.0, lowest - 94.0], [78.0, lowest - 92.0]),
-    };
     for Seen { at, mark, .. } in visible(ui, scene, t) {
         let width = ui.text_width(&mark.text, t.size, weight::VALUE);
-        let rect = Rect::new(
-            bound(at.x - width / 2.0, view.x + margin, view.right() - width - margin),
-            bound(at.y - t.row_height - above, first[0], first[1]),
-            width + 12.0,
-            t.row_height,
-        );
-        let Some(spot) = scene.taken.claim(rect, t.gap, moved[0], moved[1], -1.0) else { continue };
-        let x = spot.center().x;
-        let bar = Point::new(x, spot.bottom() + t.bar);
+        let bottom = at.y - t.above;
+        let bar = Point::new(at.x, bottom + t.bar);
         draw_bar(bar, (width * 0.55).max(t.bar_min), mark.color, t, p);
         let look = Look::value(t.size, mark.color).centered();
-        ui.text(p, &mark.text, x, spot.y + t.row_height * 0.78, look);
+        ui.text(p, &mark.text, at.x, bottom - t.row_height * 0.22, look);
     }
 }
 
@@ -221,7 +196,7 @@ mod tests {
         for device in [Device::C3, Device::C4] {
             let ui = ui(&now, device, 0.0, &fonts);
             let color = |speed| resolve(&ui, &RadarTarget { speed, ..CAR }).unwrap().color;
-            assert_eq!(color(-20.0), status::DANGER);
+            assert_eq!(color(-20.0), radar_target::get(device).oncoming);
             // 거의 멈춘 것은 방향을 믿지 않는다.
             assert_eq!(color(-1.0), radar_target::get(device).color);
         }

@@ -17,7 +17,7 @@ pub fn draw(ui: &Ui<'_>, projection: &RoadProjection, area: Rect, has_video: boo
         return;
     }
     let plain = CameraView {
-        rect: projection.video_rect(area),
+        rect: projection.video_rect(),
         clip: area,
         gamma: t.gamma,
         saturation: 1.0,

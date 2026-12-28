@@ -6,6 +6,7 @@ use scene::{Fonts, Rgba};
 
 use crate::layout::Row;
 use crate::number::{distance_text, miles_text};
+use crate::road::Framing;
 use crate::shell::{Language, sidebar};
 use crate::state::{DriveState, is_full_alert};
 use crate::tokens::layout;
@@ -41,6 +42,7 @@ pub struct Ui<'a> {
     pub now: &'a UiSnapshot,
     pub device: Device,
     pub room: Room,
+    pub framing: Framing,
     /// C3 에서 왼쪽 사이드바가 열려 있음
     beside_sidebar: bool,
     /// 위쪽을 덮은 안내의 아래 끝. 없으면 0
@@ -71,6 +73,7 @@ impl<'a> Ui<'a> {
             now,
             device,
             room: Room::of(device),
+            framing: Framing::default(),
             beside_sidebar: false,
             covered: 0.0,
             time,
@@ -86,6 +89,10 @@ impl<'a> Ui<'a> {
 
     pub(crate) fn within(self, room: Room) -> Self {
         Self { room, ..self }
+    }
+
+    pub(crate) fn framed(self, framing: Framing) -> Self {
+        Self { framing, ..self }
     }
 
     /// 사이드바가 열려 그만큼 좁아진 화면.

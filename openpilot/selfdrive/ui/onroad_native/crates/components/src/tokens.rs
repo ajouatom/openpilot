@@ -2155,6 +2155,8 @@ pub mod radar_target {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
+        /// 차 지붕과의 사이
+        pub above: f32,
         pub bar: f32,
         pub bar_alpha: f32,
         pub bar_mid: f32,
@@ -2166,9 +2168,11 @@ pub mod radar_target {
         /// 내 차보다 이만큼 느리면 주의 m/s
         pub closing: f32,
         pub color: Rgba,
-        pub gap: f32,
         pub halo_alpha: f32,
+        /// 마주 오는 차
+        pub oncoming: Rgba,
         pub row_height: f32,
+        /// 다른 글자보다 작게 두어 도로를 덜 가린다
         pub size: f32,
         /// 멈춘 물체 높이 m
         pub still_height: f32,
@@ -2177,35 +2181,37 @@ pub mod radar_target {
     }
 
     pub const C3: Tokens = Tokens {
-        bar: 4.0,
+        above: 6.0,
+        bar: 3.0,
         bar_alpha: 0.78,
         bar_mid: 0.55,
-        bar_min: 28.0,
+        bar_min: 16.0,
         car_height: 1.75,
         caution: Rgba::hex(0xF5C84C),
         closing: 2.5,
         color: Rgba::hex(0xF7F5F2),
-        gap: 10.0,
         halo_alpha: 0.36,
-        row_height: 62.0,
-        size: 60.0,
+        oncoming: Rgba::hex(0xF0384E),
+        row_height: 38.0,
+        size: 36.0,
         still_height: 0.6,
         still_speed: 3.0,
     };
 
     pub const C4: Tokens = Tokens {
-        bar: 2.0,
+        above: 2.0,
+        bar: 1.5,
         bar_alpha: 0.78,
         bar_mid: 0.55,
-        bar_min: 10.0,
+        bar_min: 7.0,
         car_height: 1.75,
         caution: Rgba::hex(0xF5C84C),
         closing: 2.5,
         color: Rgba::hex(0xF7F5F2),
-        gap: 4.0,
         halo_alpha: 0.36,
-        row_height: 22.0,
-        size: 28.0,
+        oncoming: Rgba::hex(0xF0384E),
+        row_height: 15.0,
+        size: 18.0,
         still_height: 0.6,
         still_speed: 3.0,
     };

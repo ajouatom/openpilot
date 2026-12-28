@@ -2,7 +2,7 @@ name: Carrot Web preflight
 
 on:
   push:
-    branches: [carrot-wip]
+    branches: [carrot-wip, jominki354/workspace]
     paths:
       - '.github/workflows/carrot-web.yaml'
       - 'launch_chffrplus.sh'
