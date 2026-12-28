@@ -18,7 +18,8 @@ from openpilot.common.lateral_geometry_params import migrate_lateral_geometry_pa
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.repo_update import release_boot_lock
 from openpilot.common.text_window import TextWindow
-from openpilot.system.hardware import HARDWARE
+from openpilot.system.hardware import AGNOS, HARDWARE
+from openpilot.system.loggerd.boot_cleanup import clear_recording_locks
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
@@ -271,6 +272,14 @@ def main() -> None:
   try:
     update_status = manager_init()
     write_supported_cars_files()
+    # Hold the startup lock until cleanup finishes, before deleter or loggerd can start.
+    if AGNOS and os.getenv("PREPAREONLY") is None:
+      try:
+        cleared = clear_recording_locks(Paths.log_root(), Paths.shm_path())
+        if cleared:
+          cloudlog.info(f"Cleared {cleared} stale recording locks")
+      except OSError:
+        cloudlog.exception("Could not clear stale recording locks")
   finally:
     release_boot_lock()
 

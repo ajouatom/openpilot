@@ -10,9 +10,10 @@ pub fn resolve(ui: &Ui<'_>) -> (&'static str, Rgba) {
     let t = tokens::drive_mode::get(ui.device);
     let car = &ui.now.car;
     match car.carrot_cruise_state {
-        CarrotCruiseState::Active => ("CARROT", t.carrot),
+        CarrotCruiseState::Active => ("Carrot", t.carrot),
+        CarrotCruiseState::Steering => ("Carrot+", t.carrot),
         // 기다리는 동안에는 색을 넣지 않아 아직 쓰지 않는 것을 알린다.
-        CarrotCruiseState::Waiting => ("CARROT", t.mode),
+        CarrotCruiseState::Waiting => ("Carrot", t.mode),
         CarrotCruiseState::None => (car.driving_mode.map_or("", |mode| ui.words.mode(mode)), t.mode),
     }
 }

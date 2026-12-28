@@ -8,6 +8,7 @@ import type { CommandSource } from './commands';
 import { createConnection } from './connection';
 import { labels } from './labels';
 import { createPermission } from './permission';
+import { accountAddress, phoneRelay } from './relay';
 import { roles } from './session';
 import './styles.css';
 
@@ -45,11 +46,25 @@ function ApprovalCode(props: { locale: Locale; keep: boolean; code: { value: str
 }
 
 function Setup(props: { locale: Locale }) {
+  let address!: HTMLInputElement;
+  const [copied, setCopied] = createSignal<boolean>();
   const t = () => labels[props.locale];
   return (
     <details>
       <summary>{t().setup}</summary>
-      <p class="cw-supporting-text">{t().guide}</p>
+      <div class="as-stack">
+        <a href="https://chatgpt.com/plugins" rel="noopener noreferrer" target="_blank">{t().plugins}</a>
+        <p class="cw-supporting-text">{t().guide}</p>
+        <div class="as-actions">
+          <label class="cw-manual-field"><input ref={address} readonly value={accountAddress}
+            aria-label={t().address} onFocus={event => event.currentTarget.select()} /></label>
+          <Button variant="secondary" onClick={() => setCopied(copyField(address, accountAddress))}>{t().address}</Button>
+        </div>
+        <p class="cw-supporting-text" role="status">{copied() === undefined ? '' : copied() ? t().copied : t().manual}</p>
+        <p class="cw-supporting-text">{t().reconnect}</p>
+        <a href="https://chatgpt.com/settings/plugins-settings" rel="noopener noreferrer" target="_blank">{t().access}</a>
+        <a href="https://play.google.com/store/apps/details?id=com.openai.chatgpt" rel="noopener noreferrer" target="_blank">{t().install}</a>
+      </div>
       <p class="cw-supporting-text">{t().approvals}</p>
     </details>
   );
@@ -60,7 +75,7 @@ function Connection(props: {
   commands: CommandSource; onStatus: (text?: string) => void;
 }) {
   const t = () => labels[props.locale];
-  const model = createConnection(props.disconnecting, props.commands.lost);
+  const model = createConnection(props.commands.direct(), props.disconnecting, props.commands.lost);
   const active = () => model.state() === 'linked' || model.state() === 'screen';
   const session = () => active() || model.state() === 'pending' || model.state() === 'unknown';
   // A tap while a request runs is ignored, so the button keeps the focus.
@@ -157,7 +172,7 @@ function Voice(props: { locale: Locale; commands: CommandSource }) {
   const result = () => {
     const last = props.commands.received();
     if (!last) return;
-    const text = last.channel === 'drive' ? t().driveFailed : t()[`${last.channel}${last.done ? 'Done' : 'Failed'}`];
+    const text = t()[`${last.channel}${last.done ? 'Done' : 'Failed'}`];
     return { text, time: new Date(last.at).toLocaleTimeString(props.locale) };
   };
   return (
@@ -194,7 +209,7 @@ export function AssistantView(props: { locale: Locale; features: Capabilities; c
   return (
     <div class="assistant-view as-layout">
       <div class="as-stack">
-        <Show when={supportsFeature(props.features, 'assistant_connection')}
+        <Show when={phoneRelay(props.features) || supportsFeature(props.features, 'assistant_connection')}
           fallback={<Unsupported locale={props.locale} onStatus={props.onStatus} />}>
           <Connection locale={props.locale} changing={visible().some(item => item.model.state() === 'checking')}
             disconnecting={setDisconnecting} commands={props.commands} onStatus={props.onStatus} />

@@ -1,5 +1,7 @@
 //! Account connection and address migration are independent of command execution.
 #[cfg(target_os = "linux")]
+pub(crate) mod device;
+#[cfg(target_os = "linux")]
 pub(crate) mod execution;
 pub(crate) mod grants;
 #[cfg(target_os = "linux")]

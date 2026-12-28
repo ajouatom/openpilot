@@ -44,6 +44,21 @@ pub(crate) fn blindspot(frame: &Frame) -> Sides<Blindspot> {
     )
 }
 
+/// 표시만 한다. 차로 폭이나 도로 끝 때문에 차로변경이 막힌 경우는 제외한다.
+pub(crate) fn corner_blocked(frame: &Frame) -> [bool; 2] {
+    let fresh = [S::CarState, S::ModelV2, S::RadarState].into_iter().all(|s| {
+        frame.link.healthy(s)
+            && frame.this_drive(s)
+            && (0.0..0.35).contains(&frame.link.received_age(s))
+            && (0.0..0.35).contains(&frame.link.logged_age(s))
+    });
+    if fresh && frame.msg.car.gear == crate::decode::Gear::Drive {
+        frame.msg.model.corner_blocked
+    } else {
+        [false; 2]
+    }
+}
+
 /// 당근이 차선을 옮기는 중인가. 옮기려고 기다리는 동안은 아니다.
 pub(crate) fn lane_changing(frame: &Frame) -> bool {
     frame.link.valid(S::ModelV2) && frame.this_drive(S::ModelV2) && frame.msg.model.moving_lanes

@@ -78,6 +78,9 @@ const PREVIEW: &[&str] = &[
     "request_obd_read",
     "assistant_proof",
     "assistant_move",
+    "assistant_tools",
+    "assistant_settings",
+    "assistant_drive",
     "run_terminal_command",
 ];
 
@@ -336,9 +339,6 @@ fn every_writer_has_a_decision_and_live_features_follow_their_switch() {
     // Not offered by a device release. Move a name to PREVIEW with its source.
     const HELD: &[&str] = &[
         "assistant_connection",
-        "assistant_drive",
-        "assistant_settings",
-        "assistant_tools",
         "preview_backup",     // allowed in every mode
         "save_recovery_push", // only on port 6999
     ];

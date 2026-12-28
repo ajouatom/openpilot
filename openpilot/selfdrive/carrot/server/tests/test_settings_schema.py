@@ -85,14 +85,30 @@ def test_model_v_signal_trial_is_an_opt_in_speed_switch(settings):
   assert name not in filter_param_backup_values({name: 1})
 
 
+def test_navi_limit_display_is_opt_in(settings):
+  _, by_name, _ = group_index(settings)
+  item = by_name["NaviLimitDisplay"]
+  assert (item["control"], item["default"], item["min"], item["max"]) == ("toggle", 0, 0, 1)
+  assert item["related"] == ["HyundaiCameraSCC"]
+  assert '{"NaviLimitDisplay", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for key in ("descr", "edescr", "cdescr"):
+    assert "AUTO" in item[key] and "km/h" in item[key]
+    assert [line.split(": ")[0] for line in item[key].splitlines()[-2:]] == ["0", "1"]
+
+
 def test_tesla_switches_have_a_dedicated_browser_group(settings):
   _, by_name, _ = group_index(settings)
   categories = build_menu_categories(settings, by_name)
   driving = next(category for category in categories if category["id"] == "DRIVING")
   tesla = next(group for group in driving["groups"] if group["id"] == "TESLA")
-  expected = ["TeslaAutoTurnSignals", "TeslaCanTrafficStop", "TeslaManualLaneSignals",
-              "TeslaModelDesireSignals", "TeslaModelPathSignals", "TeslaAutoSpeedLimit"]
-  assert tesla["count"] == 6
+  expected = [
+    "TeslaAutoTurnSignals", "TeslaCanTrafficStop", "TeslaManualLaneSignals",
+    "TeslaModelDesireSignals", "TeslaModelPathSignals", "TeslaAutoSpeedLimit",
+    "TeslaSpeedSync", "TeslaDashSpeed", "TeslaWheelHoldAction", "TeslaStalkHoldAction",
+    "TeslaWheelLeftTap", "TeslaWheelRightTap", "TeslaWheelLeftHold", "TeslaWheelRightHold",
+    "TeslaStalkHalfTap", "TeslaStalkFullTap", "TeslaBlindspotAlert", "TeslaBlindspotMuteStopped",
+  ]
+  assert tesla["count"] == len(expected)
   assert tesla["sections"][0]["items"] == expected
   for category in categories:
     for group in category["groups"]:
@@ -100,7 +116,24 @@ def test_tesla_switches_have_a_dedicated_browser_group(settings):
         assert not set(expected).intersection(name for section in group["sections"] for name in section["items"])
   wheel = by_name["TeslaAutoSpeedLimit"]
   assert (wheel["control"], wheel["default"], wheel["min"], wheel["max"]) == ("toggle", 0, 0, 1)
-  assert '{"TeslaAutoSpeedLimit", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"TeslaAutoSpeedLimit", {PERSISTENT, BOOL, "0"}}' in params_keys
+  assert by_name["TeslaSpeedSync"]["related"] == ["TeslaAutoSpeedLimit", "TeslaDashSpeed"]
+  assert by_name["TeslaBlindspotAlert"]["related"] == ["TeslaBlindspotMuteStopped"]
+  assert by_name["TeslaWheelHoldAction"]["related"] == ["TeslaWheelLeftHold", "TeslaWheelRightHold"]
+  for key in [*expected[6:], "JetlinkTransport"]:
+    entry = by_name[key]
+    for locale, description in (("ko", "descr"), ("en", "edescr"), ("zh", "cdescr")):
+      if entry["control"] == "select":
+        assert entry[description].splitlines()[1:] == [f"{i}: {choice}" for i, choice in enumerate(entry["options"][locale])]
+  for key in expected[6:]:
+    kind = "BOOL" if by_name[key]["control"] == "toggle" else "INT"
+    assert by_name[key]["default"] == 0
+    assert f'{{"{key}", {{PERSISTENT, {kind}, "0"}}}}' in params_keys
+  assert '{"TeslaSpeedSync", {PERSISTENT, BOOL, "0"}}' in params_keys
+  assert '{"TeslaDashSpeed", {PERSISTENT, BOOL, "0"}}' in params_keys
+  assert '{"TeslaWheelHoldAction", {PERSISTENT, INT, "0"}}' in params_keys
+  assert '{"TeslaStalkHoldAction", {PERSISTENT, INT, "0"}}' in params_keys
 
 
 @pytest.mark.parametrize("maximum", (3, 4))
@@ -405,9 +438,15 @@ def test_c3x_lite_hardware_setting_is_exposed(settings, params):
   assert c3x_lite["control"] == "toggle"
   assert c3x_lite["risk"] == "high"
 
+  jetlink = by_name["JetlinkTransport"]
+  assert (jetlink["min"], jetlink["max"], jetlink["default"]) == (0, 3, 0)
+  assert jetlink["control"] == "select"
+  assert all(len(jetlink["options"][locale]) == 4 for locale in ("ko", "en", "zh"))
+  assert '{"JetlinkTransport", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+
   vehicle = next(category for category in settings["menu"] if category["id"] == "VEHICLE")
   device_hardware = next(group for group in vehicle["groups"] if group["id"] == "VEH_DEVICE")
-  assert device_hardware["params"] == ["CommaPedalEnabled", "HardwareC3xLite"]
+  assert device_hardware["params"] == ["CommaPedalEnabled", "HardwareC3xLite", "JetlinkTransport"]
 
 
 def test_comma_pedal_toggle_is_default_off_and_under_device_hardware(settings, params):

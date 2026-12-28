@@ -284,6 +284,18 @@ def _get_ev_mode_state(cp: CANParser) -> tuple[bool, bool]:
   return active, valid
 
 
+def _cluster_road_limit(cp, cp_cam, speed_limit):
+  # A cached SCC11 does not mean the car is still displaying AUTO.
+  now = cp._last_update_nanos
+  nav_ts = cp.ts_nanos.get("Navi_HU", {}).get("SpeedLim_Nav_Clu", 0)
+  scc_ts = cp_cam.ts_nanos.get("SCC11", {}).get("Navi_SCC_Camera_Act", 0)
+  if (nav_ts > 0 and 0 <= now - nav_ts < 2_000_000_000 and len(cp.dat.get(0x544, b"")) == 8 and
+      scc_ts > 0 and 0 <= now - scc_ts <= 200_000_000 and len(cp_cam.dat.get(0x420, b"")) == 8 and
+      0 < speed_limit < 255):
+    return int(speed_limit)
+  return 0
+
+
 def is_canfd_navi_camera_active(values) -> bool:
   return bool(int(values.get("CAMERA_STATUS", 0)) & CANFD_NAVI_CAMERA_ACTIVE_BIT)
 
@@ -341,6 +353,8 @@ class CarState(CarStateBase):
     self.fca11 = None
     self.casper_scc_monitor = CasperSccMonitor() if CP.carFingerprint == CAR.HYUNDAI_CASPER_EV else None
     self.scc11 = None
+    self.navi_road_limit = 0  # 순정 내비 도로 제한속도(Navi_HU), 0이면 없음
+    self.navi_limit_holding = False  # 카메라 때문에 제한속도로 붙잡는 중(계기판 AUTO 녹색)
     self.scc12 = None
     self.scc13 = None
     self.scc14 = None
@@ -1061,6 +1075,8 @@ class CarState(CarStateBase):
       speedLimitCam = cp.vl["Navi_HU"]["SpeedLim_Nav_Cam"]
       ret.speedLimit = speedLimit if speedLimit < 255 and speedLimitCam == 1 else 0
       speed_limit_cam = speedLimitCam == 1
+      if self.CP.extFlags & HyundaiExtFlags.NAVI_LIMIT_DISPLAY:
+        self.navi_road_limit = _cluster_road_limit(cp, cp_cam, speedLimit)
     else:
       ret.speedLimit = 0
       ret.speedLimitDistance = 0

@@ -106,8 +106,16 @@ fn carrot_cruise(frame: &Frame) -> CarrotCruiseState {
     match car.carrot_section {
         0 if car.carrot_cruise => CarrotCruiseState::Active,
         // 구간이 정해져도 제어가 받아 쓰기 전에는 작동이 아니다.
-        1 | 3 | 4 | 5 if applied => CarrotCruiseState::Active,
-        1 | 3 | 4 | 5 | 6 => CarrotCruiseState::Waiting,
+        1 | 3
+            if applied
+                && frame.msg.control.lat_active
+                && frame.link.healthy(S::ControlsState)
+                && frame.msg.controls.parallax_steering =>
+        {
+            CarrotCruiseState::Steering
+        }
+        1 | 3 | 4 | 5 | 7 | 8 if applied => CarrotCruiseState::Active,
+        1 | 3 | 4 | 5 | 6 | 7 | 8 => CarrotCruiseState::Waiting,
         _ => CarrotCruiseState::None,
     }
 }

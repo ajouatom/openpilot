@@ -4,9 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from openpilot.cereal import log
+from openpilot.cereal import car, log
 from openpilot.selfdrive.selfdrived import events
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
+from openpilot.selfdrive.selfdrived.tesla_blindspot import blindspot_advisory
 
 
 EMPTY = events.EmptyAlert
@@ -18,6 +19,7 @@ def ready_check(*, replay=False, simulation=False, method_name='update_system_re
   cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SelfdriveD')
   method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method_name)
   namespace = {'EventName': log.OnroadEvent.EventName, 'ET': events.ET,
+               'TeslaBlindspotAlert': events.TeslaBlindspotAlert, 'blindspot_advisory': blindspot_advisory,
                'DT_CTRL': 0.01, 'EmptyAlert': EMPTY, 'REPLAY': replay, 'SIMULATION': simulation,
                'LONGITUDINAL_PERSONALITY_MAP': {1: 'standard'}}
   exec(compile(ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[])), str(path), 'exec'), namespace)
@@ -28,7 +30,7 @@ class Messages(dict):
   frame = 100
   healthy = True
 
-  def all_checks(self):
+  def all_checks(self, services=None):
     return self.healthy
 
 
@@ -47,7 +49,7 @@ class Events:
 
 
 def drive():
-  state = SimpleNamespace(initialized=True, CP=SimpleNamespace(passive=False),
+  state = SimpleNamespace(initialized=True, CP=SimpleNamespace(passive=False), tesla_blindspot=0,
                           sm=Messages(deviceState=SimpleNamespace(started=True)),
                           events=Events(), AM=SimpleNamespace(current_alert=EMPTY),
                           system_ready_alerted=False, system_ready_since=None, updates=[])
@@ -161,3 +163,34 @@ def test_real_event_and_alert_manager_delivery_and_warning_priority():
   state.events.add(log.OnroadEvent.EventName.driverDistracted3)
   state.update_alerts(cs)
   assert state.AM.current_alert.audible_alert == events.AudibleAlert.warningImmediate
+
+
+@pytest.mark.parametrize('mode,active,expected', [(0, True, False), (1, False, False), (1, True, True), (2, False, True)])
+def test_tesla_blindspot_alert_is_presentation_only(mode, active, expected):
+  state, _ = drive()
+  state.tesla_blindspot, state.tesla_mute_stopped = mode, True
+  state.car_state_valid, state.car_state_time_s = True, 10.
+  state.sm['carControl'] = SimpleNamespace(latActive=active)
+  state.sm.logMonoTime = dict.fromkeys(state.sm, 10_000_000_000)
+  state.events, state.AM = events.Events(), AlertManager()
+  state.enabled, state.is_metric, state.personality = active, True, 1
+  state.state_machine = SimpleNamespace(current_alert_types=[events.ET.PERMANENT], soft_disable_timer=0)
+  cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=10., leftBlinker=True, leftBlindspot=True)
+  update = ready_check(replay=True, method_name='update_alerts')
+  update(state, cs)
+  assert (state.AM.current_alert is events.TeslaBlindspotAlert) == expected
+  assert not state.events.names
+  state.events.add(log.OnroadEvent.EventName.driverDistracted3)
+  update(state, cs)
+  assert state.AM.current_alert.audible_alert == events.AudibleAlert.warningImmediate
+  state.events.clear()
+  state.sm.frame += 1000
+  for field, value in [('rightBlinker', True), ('standstill', True), ('leftBlindspot', False), ('canValid', False)]:
+    state.sm.frame += 1
+    setattr(cs, field, value)
+    update(state, cs)
+    assert state.AM.current_alert is EMPTY
+    setattr(cs, field, not value)
+  state.sm.logMonoTime['carControl'] -= 300_000_000
+  update(state, cs)
+  assert state.AM.current_alert is EMPTY

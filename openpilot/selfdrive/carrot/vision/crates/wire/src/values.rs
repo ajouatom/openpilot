@@ -118,7 +118,7 @@ fields! {
     Blindspot { oem, vision }
     Car {
         speed_kph, set_speed_kph, v_ego_mps, lost, gear, steering_angle_deg, steering_pressed, blinker,
-        blindspot, lane_changing, brake_lights, brake_hold, soft_hold, carrot_cruise_state, driving_mode, gap,
+        blindspot, corner_blocked, lane_changing, brake_lights, brake_hold, soft_hold, carrot_cruise_state, driving_mode, gap,
         tires, obd,
     }
     TirePressure { front, rear }
@@ -168,7 +168,7 @@ choices! {
     SystemAlert { StartupPending, TakeControl, Unresponsive, Blindspot }
     SpeedOverrideKind { Normal, Eco, Slowdown, VehicleNavi, ExternalNavi }
     DrivingMode { Eco, Safe, Normal, High }
-    CarrotCruiseState { None, Waiting, Active }
+    CarrotCruiseState { None, Waiting, Active, Steering }
     ObdProfile { Other, Electric }
     LeadSource { Vision, Scc, Track }
     RoadSensor { Unknown, Ar0231, Ox03c10, Os04c10 }
@@ -460,6 +460,8 @@ mod tests {
         now.car.speed_kph = 83.4;
         now.car.gear = ArrayString::from("D").unwrap();
         now.car.blindspot.right.vision = true;
+        now.car.corner_blocked = [true, false];
+        now.car.carrot_cruise_state = CarrotCruiseState::Steering;
         now.car.obd = Some(Obd { pack_voltage: Some(691.5), ..Obd::default() });
         now.road.path = line(0.0);
         now.road.lanes = [-5.2, -1.7, 1.8, 5.3].map(line);
