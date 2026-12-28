@@ -458,15 +458,15 @@ def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
   assert '{"ShowCameraWithCluster", {PERSISTENT, INT, "0"}}' in params_keys
 
 
-def test_native_web_is_the_default_and_legacy_the_recovery(settings):
+def test_installed_web_is_the_default_and_the_native_web_a_choice(settings):
   item = next(p for p in settings["params"] if p["name"] == "CarrotWebMode")
-  assert (item["min"], item["max"], item["default"]) == (0, 1, 1)
-  assert '{"CarrotWebMode", {PERSISTENT, INT, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  for prefix, recovery, default in (("", "복구", "기본"), ("e", "recovery", "default"), ("c", "恢复", "默认")):
-    assert item[prefix + "title"].endswith("(1)")
+  assert (item["min"], item["max"], item["default"]) == (0, 1, 0)
+  assert '{"CarrotWebMode", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for prefix, default in (("", "기본"), ("e", "default"), ("c", "默认")):
+    assert item[prefix + "title"].endswith("(0)")
     lines = item[prefix + "descr"].splitlines()
-    assert lines[1].startswith("0:") and recovery in lines[1]
-    assert lines[2].startswith("1:") and default in lines[2]
+    assert lines[1].startswith("0:") and default in lines[1]
+    assert lines[2].startswith("1:") and default not in lines[2]
 
 
 def test_carrot_radar_is_fixed_without_mode_or_sensitivity(settings, params):

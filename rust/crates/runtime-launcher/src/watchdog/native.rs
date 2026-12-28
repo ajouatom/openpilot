@@ -22,11 +22,9 @@ pub(super) fn selected(system: &Path, params: &Path, repository: &Path) -> bool 
         .iter()
         .all(|file| system.join(file).is_file())
         && repository.join(SCRIPT).is_file()
-        // The manager writes the default only later. Any other content is Legacy.
-        && match fs::read_to_string(params.join("d/CarrotWebMode")) {
-            Ok(mode) => mode.trim_end() == "1",
-            Err(error) => error.kind() == io::ErrorKind::NotFound,
-        }
+        // Only the user's own choice of 1: absent or anything else is today's web.
+        && fs::read_to_string(params.join("d/CarrotWebMode"))
+            .is_ok_and(|mode| mode.trim_end() == "1")
 }
 
 pub(super) struct Timing {

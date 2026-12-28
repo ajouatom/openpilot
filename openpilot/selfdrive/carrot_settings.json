@@ -5700,30 +5700,30 @@
     {
       "group": "화면",
       "name": "CarrotWebMode",
-      "title": "당근웹 선택(1)",
-      "descr": "당근웹 버전 선택\n0: 기존 당근웹(복구용)\n1: 새 당근웹(기본)\n재부팅 후 같은 주소에서 사용. 시작하지 못하면 기존 당근웹이 열림. AR 표시는 기존 웹에서만 제공",
+      "title": "당근웹 선택(0)",
+      "descr": "당근웹 버전 선택\n0: 지금 당근웹(기본)\n1: 새 당근웹\n재부팅 후 같은 주소에서 사용. 새 웹이 시작하지 못하면 지금 웹이 열림. AR 표시는 지금 웹에서만 제공",
       "egroup": "DISPLAY",
-      "etitle": "Carrot Web Version(1)",
-      "edescr": "Choose the web interface.\n0: Legacy (recovery)\n1: Modern (default)\nReboot and reopen the same address. Legacy opens if Modern cannot start. AR overlays require Legacy.",
+      "etitle": "Carrot Web Version(0)",
+      "edescr": "Choose the web interface.\n0: Current (default)\n1: Modern\nReboot and reopen the same address. Current opens if Modern cannot start. AR overlays require Current.",
       "cgroup": "显示",
-      "ctitle": "网页版本(1)",
-      "cdescr": "选择网页版本。\n0: 经典（恢复用）\n1: 现代（默认）\n重启后使用原地址。现代版无法启动时会打开经典版。仅经典版支持 AR 叠加。",
+      "ctitle": "网页版本(0)",
+      "cdescr": "选择网页版本。\n0: 当前版（默认）\n1: 现代\n重启后使用原地址。现代版无法启动时会打开当前版。仅当前版支持 AR 叠加。",
       "min": 0,
       "max": 1,
-      "default": 1,
+      "default": 0,
       "unit": 1,
       "control": "select",
       "options": {
         "ko": [
-          "0 레거시",
-          "1 모던"
+          "0 지금 웹",
+          "1 새 웹"
         ],
         "en": [
-          "0 Legacy",
+          "0 Current",
           "1 Modern"
         ],
         "zh": [
-          "0 经典",
+          "0 当前版",
           "1 现代"
         ]
       }

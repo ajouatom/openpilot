@@ -462,7 +462,7 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 
 `ShowRouteInfo` 설명에 남아 있는 APN 표기는 경로 정보 입력 상태를 뜻합니다. 이를 CarrotMan 또는 CarrotLink 지원 안내로 해석하면 안 됩니다.
 
-**당근웹 선택**(`CarrotWebMode`)의 기본값은 새 당근웹(`1`)입니다. 재부팅하면 적용됩니다. [접속과 복구 방법](carrot-web.md#web-version)을 확인하세요.
+**당근웹 선택**(`CarrotWebMode`)의 기본값은 지금 당근웹(`0`)입니다. `1`을 고르고 재부팅하면 새 당근웹이 열립니다. [접속과 복구 방법](carrot-web.md#web-version)을 확인하세요.
 
 `ShowCustomBrightness=0`은 주변 밝기에 따른 자동 조절입니다. `ShowCameraWithCluster=0`은 외부 HUD 연결 중 본체 카메라를 숨기는 기존 기본 동작이고, `1`은 본체 카메라 영상을 표시합니다. `ClusterHud` 계열은 지원되는 외부 HUD를 연결한 경우에만 사용하세요.
 
