@@ -1,0 +1,39 @@
+{
+  "$description": "@carrot/ui spinner component tokens (v0 draft; component -> semantic/component references only)",
+  "spinner": {
+    "size": {
+      "sm": {
+        "$type": "dimension",
+        "$value": "{size.icon.sm}"
+      },
+      "md": {
+        "$type": "dimension",
+        "$value": "{size.icon.md}"
+      },
+      "lg": {
+        "$type": "dimension",
+        "$value": "{size.icon.lg}"
+      }
+    },
+    "stroke": {
+      "$type": "dimension",
+      "$value": "{border.width.thick}"
+    },
+    "track": {
+      "$type": "color",
+      "$value": "{progress.track}"
+    },
+    "active": {
+      "$type": "color",
+      "$value": "{progress.active}"
+    },
+    "duration": {
+      "$type": "duration",
+      "$value": "{motion.loading.spin}"
+    },
+    "ease": {
+      "$type": "cubicBezier",
+      "$value": "{motion.ease.linear}"
+    }
+  }
+}

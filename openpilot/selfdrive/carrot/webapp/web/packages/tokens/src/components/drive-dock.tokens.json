@@ -1,0 +1,24 @@
+{
+  "$description": "Drive workspace floating toolbar component tokens (generic layout/sound dock; quiet themed surface with subtle outer edge)",
+  "drive-dock": {
+    "bg": { "$type": "color", "$value": "{bg.surface}" },
+    "border": { "$type": "color", "$value": "{border.default}" },
+    "border-width": { "$type": "dimension", "$value": "{border.width.thin}" },
+    "shadow": { "$type": "shadow", "$value": "{shadow.floating}" },
+    "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+    "padding": { "$type": "dimension", "$value": "{space.1}" },
+    "gap": { "$type": "dimension", "$value": "{space.1}" },
+    "inset": { "$type": "dimension", "$value": "{space.4}" },
+    "inset-compact": { "$type": "dimension", "$value": "{space.3}" },
+    "button": {
+      "gap": { "$type": "dimension", "$value": "{space.1}" },
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "bg-default": { "$type": "color", "$value": "{bg.transparent}" },
+      "bg-hover": { "$type": "color", "$value": "{bg.hover}" },
+      "bg-active": { "$type": "color", "$value": "{bg.active}" },
+      "border": { "$type": "color", "$value": "{bg.transparent}" },
+      "pressed-bg": { "$type": "color", "$value": "{accent.soft.bg}" },
+      "pressed-fg": { "$type": "color", "$value": "{accent.soft.fg}" }
+    }
+  }
+}

@@ -1,0 +1,241 @@
+@layer cw.tokens, cw.base, cw.components, cw.layout, cw.patterns, cw.utilities;
+
+@layer cw.patterns {
+  .mount-stage {
+    /* 3D 그림이 읽는 색. 기기는 무채색, 맞출 자리는 초록, 벗어난 창은 빨강이다. */
+    --_mount-bg: var(--cw-bg-canvas);
+    --_mount-body: var(--cw-fg-subtle);
+    --_mount-screen: var(--cw-bg-raised);
+    --_mount-guide: var(--cw-fg-subtle);
+    --_mount-pad: var(--cw-bg-surface);
+    --_mount-good: var(--cw-status-success-fg);
+    --_mount-bad: var(--cw-status-danger-fg);
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    container: mount-stage / size;
+  }
+
+  [data-theme='light'] .mount-stage {
+    --_mount-screen: var(--cw-fg-default);
+  }
+
+  .mount-stage__view {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+
+  .mount-stage__view:active {
+    cursor: grabbing;
+  }
+
+  .mount-stage :is(.mount-stage__view, .mount-pad):focus-visible {
+    outline-offset: calc(-1 * var(--cw-focus-width));
+  }
+
+  .mount-icon {
+    flex: none;
+    width: var(--cw-size-icon-sm);
+    height: var(--cw-size-icon-sm);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mount-tag {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cw-space-1);
+    padding-inline: var(--cw-space-1);
+    border-radius: var(--cw-radius-md);
+    background: var(--cw-bg-canvas);
+    color: var(--cw-status-danger-fg);
+    font-size: var(--cw-text-size-sm);
+    font-weight: var(--cw-text-weight-semibold);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+
+  /* The letters grow with the picture. */
+  @container mount-stage (min-width: 520px) and (min-height: 440px) {
+    .mount-tag {
+      font-size: var(--cw-text-size-lg);
+    }
+  }
+
+  @container mount-stage (min-width: 800px) and (min-height: 640px) {
+    .mount-tag {
+      font-size: var(--cw-text-size-xl);
+    }
+  }
+
+  .mount-pad {
+    position: absolute;
+    inset: auto auto 0 0;
+    width: clamp(112px, 34%, 156px);
+    aspect-ratio: 1;
+    border-radius: var(--cw-radius-xl);
+    touch-action: none;
+    user-select: none;
+    cursor: move;
+  }
+
+  @media (max-height: 640px) {
+    .mount-pad {
+      width: 96px;
+    }
+  }
+
+  .mount-pad__hit {
+    fill: transparent;
+  }
+
+  .mount-pad__track {
+    fill: none;
+    stroke: var(--cw-border-strong);
+  }
+
+  .mount-pad__zero {
+    stroke: var(--cw-fg-subtle);
+  }
+
+  .mount-pad__knob {
+    fill: var(--cw-fg-muted);
+  }
+
+  .mount-readings {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-block: var(--cw-space-3);
+    border: var(--cw-border-width-thin) solid var(--cw-card-border);
+    border-radius: var(--cw-card-radius);
+    background: var(--cw-card-bg);
+    box-shadow: var(--cw-card-shadow);
+  }
+
+  .mount-readings > div {
+    display: grid;
+    justify-items: center;
+    gap: var(--cw-space-1);
+    min-width: 0;
+  }
+
+  .mount-readings > div + div {
+    border-inline-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+  }
+
+  .mount-readings dd {
+    display: flex;
+    align-items: center;
+    gap: var(--cw-space-1);
+    color: var(--cw-fg-muted);
+  }
+
+  .mount-readings [data-level='good'] dd {
+    color: var(--cw-status-success-fg);
+  }
+
+  .mount-readings [data-level='bad'] dd {
+    color: var(--cw-status-danger-fg);
+  }
+
+  .mount-readings__value {
+    font-size: var(--cw-text-size-xl);
+    font-weight: var(--cw-text-weight-semibold);
+    line-height: var(--cw-text-leading-tight);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The page fills what the bars leave. A low screen keeps the smallest picture and scrolls. */
+  .mount-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - var(--cw-navigation-appbar-height) - var(--_app-bottom-inset, 0px));
+    margin-block-end: calc(-1 * var(--app-main-pad-bottom));
+    padding-block-end: var(--cw-space-3);
+  }
+
+  .mount-page {
+    display: grid;
+    flex: 1;
+    grid-template-rows: auto minmax(var(--_mount-stage-min, 232px), 1fr);
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  .mount-page__side {
+    display: grid;
+    align-content: start;
+    gap: var(--cw-space-2);
+    min-width: 0;
+  }
+
+  @media (max-width: 639px) {
+    .mount-shell {
+      margin-block-end: calc(var(--_app-bottom-inset, 0px) - var(--app-main-pad-bottom));
+    }
+  }
+
+  /* A wide or turned screen puts the numbers on the right. A tall one keeps them on top. */
+  @media (min-width: 640px) and (orientation: landscape) {
+    .mount-page {
+      --_mount-stage-min: 220px;
+      grid-template-columns: minmax(0, 1fr) clamp(180px, 26%, 280px);
+      grid-template-rows: minmax(var(--_mount-stage-min), 1fr);
+      gap: var(--cw-space-4);
+    }
+
+    .mount-page__side {
+      grid-area: 1 / 2;
+    }
+
+    .mount-page > .mount-stage {
+      grid-area: 1 / 1;
+    }
+
+    .mount-page .mount-readings {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0 var(--cw-card-padding);
+    }
+
+    .mount-page .mount-readings > div {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: var(--cw-control-height-lg);
+    }
+
+    .mount-page .mount-readings > div + div {
+      border-inline-start: 0;
+      border-block-start: var(--cw-border-width-thin) solid var(--cw-border-subtle);
+    }
+  }
+
+  @media (min-width: 640px) and (min-height: 700px) {
+    .mount-page .mount-readings__value {
+      font-size: var(--cw-text-size-2xl);
+    }
+
+    .mount-page .mount-readings .mount-icon {
+      width: var(--cw-size-icon-md);
+      height: var(--cw-size-icon-md);
+    }
+  }
+
+  @media (min-width: 640px) and (min-height: 700px) and (orientation: landscape) {
+    .mount-page .mount-readings > div {
+      padding-block: var(--cw-space-3);
+    }
+  }
+}

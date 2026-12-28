@@ -1,0 +1,58 @@
+import { createEffect, createMemo, createSignal } from 'solid-js';
+import { connectStream, supportsFeature, type Capabilities, type StateSample, type StreamState, type StreamTopic } from '@carrot/protocol';
+
+export type DeviceStream = () => StreamState | null | undefined;
+
+/** Nothing for a reading that is missing, invalid or older than its source allows. */
+export function fresh(sample?: StateSample) {
+  return sample?.valid && !sample.stale && sample.age_ms < sample.ttl_ms ? sample.payload : undefined;
+}
+
+type Subscription = { build: string; topics: StreamTopic[] };
+
+/** One owner for the tab. Only a new build or a change of topics needs a new socket. */
+export function createDeviceStream(features: () => Capabilities | undefined, system: () => boolean,
+  driving: () => boolean, soundEnabled: () => boolean, mounting: () => boolean): DeviceStream {
+  const subscription = createMemo<Subscription | undefined>(previous => {
+    const caps = features();
+    if (!caps || !supportsFeature(caps, 'stream') || typeof WebSocket === 'undefined') return;
+    const topics: StreamTopic[] = [];
+    if (supportsFeature(caps, 'list_jobs')) topics.push('jobs');
+    if (supportsFeature(caps, 'system_status') && system()) topics.push('deviceState');
+    // For the charts beside the video. The video brings its own readings.
+    if (driving()) topics.push('carState', 'radarState');
+    // The lean of the device, what it learned while driving, and what decides its limits.
+    if (mounting()) topics.push('accelerometer', 'liveCalibration', 'carState', 'roadCameraState', 'deviceState');
+    // Recorder state belongs to the shell. Audio is opt-in, including outside Drive.
+    if (supportsFeature(caps, 'request_recording')) topics.push('uiDebug');
+    if (supportsFeature(caps, 'read_sound_config') && supportsFeature(caps, 'read_sound_asset') && soundEnabled()) {
+      for (const topic of ['selfdriveState', 'carrotMan'] as const) if (!topics.includes(topic)) topics.push(topic);
+    }
+    if (!topics.length) return;
+    const build = caps.server_build_id;
+    if (previous?.build === build && previous.topics.length === topics.length
+      && topics.every((topic, i) => previous.topics[i] === topic)) return previous;
+    return { build, topics };
+  });
+  const [latest, setLatest] = createSignal<{ source: Subscription; state: StreamState | null }>();
+
+  createEffect(subscription, source => {
+    setLatest(undefined);
+    if (!source) return;
+    const { topics } = source;
+    let pending = true;
+    const stop = connectStream(state => {
+      // A hello is not a snapshot. Once connected, a gap clears every consumer.
+      if (pending && state?.seq === null) return;
+      pending = false;
+      setLatest({ source, state: state?.seq === null ? null : state });
+      if (state && !topics.some(topic => state.hello.supported_features.includes(topic))) stop();
+    }, topics, source.build);
+    return stop;
+  });
+
+  return () => {
+    const update = latest();
+    return update && update.source === subscription() ? update.state : undefined;
+  };
+}

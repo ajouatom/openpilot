@@ -1,0 +1,6 @@
+# 외부 crate 는 온로드 화면과 같은 것을 쓴다.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "../../ui/onroad_native/vendor"

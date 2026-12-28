@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Carrot Pilot</title>
+    <script>
+      // Resolve theme and language before first paint so neither flashes.
+      (function () {
+        try {
+          var mode = localStorage.getItem('cw-theme-mode');
+          var savedTheme = mode || localStorage.getItem('cw-theme');
+          var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+          var theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : prefersLight ? 'light' : 'dark';
+          document.documentElement.dataset.theme = theme;
+          var savedLocale = localStorage.getItem('cw-locale');
+          if (savedLocale === 'ko' || savedLocale === 'en' || savedLocale === 'zh-Hans') {
+            document.documentElement.lang = savedLocale;
+          }
+        } catch (error) {
+          // Keep the markup defaults.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Carrot Pilot first-run setup needs JavaScript. / Carrot Pilot 첫 설정에는 JavaScript가 필요합니다.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

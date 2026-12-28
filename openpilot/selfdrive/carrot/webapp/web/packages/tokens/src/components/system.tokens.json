@@ -1,0 +1,183 @@
+{
+  "$description": "System L0 section cards, device status/activity aside, L1 task rows, details disclosure, terminal shell/keys and back link component tokens (semantic/component references only)",
+  "system": {
+    "back": {
+      "min-height": { "$type": "dimension", "$value": "{size.touch}" },
+      "padding-x": { "$type": "dimension", "$value": "{space.2}" },
+      "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "fg-hover": { "$type": "color", "$value": "{fg.default}" },
+      "bg-hover": { "$type": "color", "$value": "{bg.hover}" }
+    },
+    "layout": {
+      "gap": { "$type": "dimension", "$value": "{space.4}" },
+      "gap-wide": { "$type": "dimension", "$value": "{space.6}" },
+      "aside-width": { "$type": "dimension", "$value": "{layout.aside}" }
+    },
+    "stack": {
+      "gap": { "$type": "dimension", "$value": "{space.4}" }
+    },
+    "card": {
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "danger-border": {
+        "$type": "color",
+        "$value": "color-mix(in oklab, {status.danger.fg} 38%, {border.subtle})"
+      },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "padding": { "$type": "dimension", "$value": "{space.2}" },
+      "title-fg": { "$type": "color", "$value": "{fg.subtle}" },
+      "title-danger-fg": { "$type": "color", "$value": "{status.danger.fg}" },
+      "title-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "title-padding-x": { "$type": "dimension", "$value": "{space.4}" },
+      "title-padding-y": { "$type": "dimension", "$value": "{space.3}" },
+      "title-gap": { "$type": "dimension", "$value": "{space.1}" },
+      "list-gap": { "$type": "dimension", "$value": "{space.1}" },
+      "note-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "note-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "note-padding-x": { "$type": "dimension", "$value": "{space.4}" },
+      "note-padding-y": { "$type": "dimension", "$value": "{space.3}" }
+    },
+    "aside": {
+      "gap": { "$type": "dimension", "$value": "{space.4}" },
+      "card-bg": { "$type": "color", "$value": "{bg.surface}" },
+      "card-border": { "$type": "color", "$value": "{border.subtle}" },
+      "card-radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "card-shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "card-padding": { "$type": "dimension", "$value": "{space.5}" },
+      "card-gap": { "$type": "dimension", "$value": "{space.2}" },
+      "title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "title-size": { "$type": "dimension", "$value": "{text.size.sm}" }
+    },
+    "status": {
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "row-padding-y": { "$type": "dimension", "$value": "{space.3}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "label-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "label-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "value-fg": { "$type": "color", "$value": "{fg.default}" },
+      "value-size": { "$type": "dimension", "$value": "{text.size.sm}" }
+    },
+    "activity": {
+      "gap": { "$type": "dimension", "$value": "{space.1}" },
+      "row-padding-y": { "$type": "dimension", "$value": "{space.3}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "title-size": { "$type": "dimension", "$value": "{text.size.sm}" },
+      "time-fg": { "$type": "color", "$value": "{fg.subtle}" },
+      "time-size": { "$type": "dimension", "$value": "{text.size.2xs}" }
+    },
+    "list": {
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "padding": { "$type": "dimension", "$value": "{space.1}" },
+      "gap": { "$type": "dimension", "$value": "{space.1}" }
+    },
+    "row": {
+      "min-height": { "$type": "dimension", "$value": "{control.height.lg}" },
+      "padding-x": { "$type": "dimension", "$value": "{space.4}" },
+      "padding-y": { "$type": "dimension", "$value": "{space.2}" },
+      "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "bg-hover": { "$type": "color", "$value": "{bg.hover}" },
+      "bg-active": { "$type": "color", "$value": "{bg.active}" },
+      "title-fg": { "$type": "color", "$value": "{fg.default}" },
+      "title-size": { "$type": "dimension", "$value": "{text.size.sm}" },
+      "desc-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "desc-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "side-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "side-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "chevron-fg": { "$type": "color", "$value": "{fg.subtle}" }
+    },
+    "actions": {
+      "gap": { "$type": "dimension", "$value": "{space.2}" }
+    },
+    "meta": {
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "family": { "$type": "fontFamily", "$value": "{text.family-mono}" },
+      "size": { "$type": "dimension", "$value": "{text.size.2xs}" }
+    },
+    "details": {
+      "margin-top": { "$type": "dimension", "$value": "{space.4}" },
+      "padding-x": { "$type": "dimension", "$value": "{space.4}" },
+      "padding-y": { "$type": "dimension", "$value": "{space.3}" },
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "border": { "$type": "color", "$value": "{border.subtle}" },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "summary-min-height": { "$type": "dimension", "$value": "{control.height.sm}" },
+      "summary-fg": { "$type": "color", "$value": "{fg.muted}" },
+      "summary-fg-hover": { "$type": "color", "$value": "{fg.default}" },
+      "summary-size": { "$type": "dimension", "$value": "{text.size.xs}" }
+    },
+    "terminal": {
+      "bg": { "$type": "color", "$value": "{bg.surface}" },
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "fg-muted": { "$type": "color", "$value": "{fg.muted}" },
+      "border": { "$type": "color", "$value": "{border.default}" },
+      "radius": { "$type": "dimension", "$value": "{radius.2xl}" },
+      "padding": { "$type": "dimension", "$value": "{space.4}" },
+      "gap": { "$type": "dimension", "$value": "{space.3}" },
+      "font-size": { "$type": "dimension", "$value": { "value": 12, "unit": "px" } },
+      "line-height": { "$type": "number", "$value": "{text.leading.normal}" },
+      "shadow": { "$type": "shadow", "$value": "{shadow.raised}" },
+      "bar-gap": { "$type": "dimension", "$value": "{space.3}" },
+      "bar-border": { "$type": "color", "$value": "{border.default}" },
+      "bar-padding-bottom": { "$type": "dimension", "$value": "{space.3}" },
+      "status-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "dot-size": { "$type": "dimension", "$value": "{space.2}" },
+      "dot-bg": { "$type": "color", "$value": "{status.success.fg}" },
+      "path-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "path-code-bg": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "path-code-fg": { "$type": "color", "$value": "{fg.default}" },
+      "path-code-padding-x": { "$type": "dimension", "$value": "{space.2}" },
+      "path-code-padding-y": { "$type": "dimension", "$value": "{space.1}" },
+      "path-code-radius": { "$type": "dimension", "$value": "{radius.sm}" },
+      "reconnect-min-height": { "$type": "dimension", "$value": "{size.touch}" },
+      "reconnect-padding-x": { "$type": "dimension", "$value": "{space.3}" },
+      "reconnect-radius": { "$type": "dimension", "$value": "{radius.lg}" },
+      "reconnect-bg": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "reconnect-bg-hover": {
+        "$type": "color",
+        "$value": "{bg.active}"
+      },
+      "reconnect-border": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "reconnect-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "keys-gap": { "$type": "dimension", "$value": "{space.1}" },
+      "keys-padding-top": { "$type": "dimension", "$value": "{space.3}" },
+      "keys-border": { "$type": "color", "$value": "{border.default}" },
+      "key-min-height": { "$type": "dimension", "$value": "{size.touch}" },
+      "key-min-width": { "$type": "dimension", "$value": "{size.touch}" },
+      "key-padding-x": { "$type": "dimension", "$value": "{space.2}" },
+      "key-radius": { "$type": "dimension", "$value": "{radius.md}" },
+      "key-bg": {
+        "$type": "color",
+        "$value": "{bg.hover}"
+      },
+      "key-bg-hover": {
+        "$type": "color",
+        "$value": "{bg.active}"
+      },
+      "key-border": {
+        "$type": "color",
+        "$value": "{border.strong}"
+      },
+      "key-fg": { "$type": "color", "$value": "{fg.default}" },
+      "key-size": { "$type": "dimension", "$value": "{text.size.2xs}" },
+      "key-focus": { "$type": "color", "$value": "{focus.ring}" }
+    }
+  }
+}

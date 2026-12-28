@@ -1,0 +1,60 @@
+@layer cw.base {
+  body {
+    margin: 0;
+    background: var(--cw-bg-canvas);
+    color: var(--cw-fg-default);
+    font-family: var(--cw-text-family);
+    font-size: var(--cw-text-size-md);
+    line-height: var(--cw-text-leading-normal);
+  }
+
+  .device-intro {
+    display: grid;
+    min-block-size: 100dvh;
+    place-items: center;
+    box-sizing: border-box;
+    padding: var(--cw-space-5);
+  }
+
+  .device-intro main {
+    max-inline-size: min(100%, 32ch);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
+    justify-items: center;
+  }
+
+  .device-intro img {
+    inline-size: var(--cw-control-height-lg);
+  }
+
+  .device-connection {
+    display: grid;
+    justify-items: start;
+    align-items: center;
+    gap: var(--cw-space-3);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .device-intro .device-connection {
+    justify-items: center;
+  }
+
+  .device-connection p {
+    margin: 0;
+    color: var(--cw-fg-muted);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .device-connection .cw-spinner {
+    margin-inline-end: var(--cw-space-2);
+    vertical-align: middle;
+  }
+
+  @media (min-width: 640px) {
+    .app-main .device-connection {
+      grid-template-columns: 1fr auto;
+    }
+  }
+}

@@ -1,0 +1,47 @@
+@layer cw.intro {
+  .intro-title {
+    scroll-margin-block-start: calc(var(--cw-control-height-lg) + var(--cw-space-6) + env(safe-area-inset-top, 0px));
+  }
+
+  .intro-step .cw-btn,
+  .intro-vehicle,
+  .intro-car__results strong {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .intro-vehicle {
+    color: var(--cw-fg-muted);
+    font-size: var(--cw-text-size-sm);
+  }
+
+  .intro-vehicle:empty {
+    display: none;
+  }
+
+  .intro-summary__label {
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 519px) {
+    .intro-summary__row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--cw-space-1);
+    }
+
+    .intro-summary__value {
+      max-width: 100%;
+      justify-content: flex-start;
+      text-align: start;
+    }
+
+    .intro-step[data-step="welcome"] .intro-actions--split > .cw-btn {
+      width: 100%;
+    }
+  }
+}

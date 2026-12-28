@@ -1,0 +1,27 @@
+{
+  "$description": "@carrot/ui alert-dialog component tokens (high-stakes destructive confirmation dialog)",
+  "alert-dialog": {
+    "scrim": { "$type": "color", "$value": "{bg.scrim}" },
+    "bg": { "$type": "color", "$value": "{bg.surface}" },
+    "border": { "$type": "color", "$value": "{border.default}" },
+    "radius": { "$type": "dimension", "$value": "{radius.3xl}" },
+    "shadow": { "$type": "shadow", "$value": "{shadow.overlay}" },
+    "padding": { "$type": "dimension", "$value": "{space.6}" },
+    "gap": { "$type": "dimension", "$value": "{space.4}" },
+    "max-width": { "$type": "dimension", "$value": "{layout.modal}" },
+    "icon": {
+      "bg": { "$type": "color", "$value": "{bg.inset}" },
+      "fg": { "$type": "color", "$value": "{status.danger.fg}" },
+      "radius": { "$type": "dimension", "$value": "{radius.xl}" }
+    },
+    "title": {
+      "fg": { "$type": "color", "$value": "{fg.default}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.lg}" },
+      "font-weight": { "$type": "fontWeight", "$value": "{text.weight.semibold}" }
+    },
+    "desc": {
+      "fg": { "$type": "color", "$value": "{fg.muted}" },
+      "font-size": { "$type": "dimension", "$value": "{text.size.sm}" }
+    }
+  }
+}

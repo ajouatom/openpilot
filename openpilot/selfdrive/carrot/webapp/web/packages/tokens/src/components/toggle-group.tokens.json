@@ -1,0 +1,21 @@
+{
+  "$description": "@carrot/ui toggle-group component tokens (compact toolbar toggle buttons for stage/filter controls)",
+  "toggle-group": {
+    "bg": { "$type": "color", "$value": "{bg.inset}" },
+    "border": { "$type": "color", "$value": "{border.subtle}" },
+    "border-width": { "$type": "dimension", "$value": "{border.width.thin}" },
+    "radius": { "$type": "dimension", "$value": "{radius.xl}" },
+    "padding": { "$type": "dimension", "$value": "{space.1}" },
+    "gap": { "$type": "dimension", "$value": "{space.1}" },
+    "item": {
+      "height": { "$type": "dimension", "$value": "{control.height.xs}" },
+      "padding-x": { "$type": "dimension", "$value": "{space.3}" },
+      "radius": { "$type": "dimension", "$value": "{radius.lg}" },
+      "fg-default": { "$type": "color", "$value": "{fg.muted}" },
+      "fg-hover": { "$type": "color", "$value": "{fg.default}" },
+      "fg-pressed": { "$type": "color", "$value": "{accent.soft.fg}" },
+      "bg-hover": { "$type": "color", "$value": "{bg.hover}" },
+      "bg-pressed": { "$type": "color", "$value": "{accent.soft.bg}" }
+    }
+  }
+}

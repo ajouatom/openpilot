@@ -1,0 +1,51 @@
+{
+  "$description": "@carrot/ui tooltip component tokens (v0 draft; component -> semantic/component references only)",
+  "tooltip": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.raised}"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "{border.default}"
+    },
+    "fg": {
+      "$type": "color",
+      "$value": "{fg.default}"
+    },
+    "shadow": {
+      "$type": "shadow",
+      "$value": "{shadow.floating}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.xl}"
+    },
+    "padding-x": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "padding-y": {
+      "$type": "dimension",
+      "$value": "{space.2}"
+    },
+    "font": {
+      "size": {
+        "$type": "dimension",
+        "$value": "{text.size.xs}"
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": "{text.weight.medium}"
+      },
+      "leading": {
+        "$type": "number",
+        "$value": "{text.leading.snug}"
+      }
+    },
+    "border-width": {
+      "$type": "dimension",
+      "$value": "{border.width.thin}"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$description": "@carrot/ui skeleton component tokens (v0 draft; component -> semantic/component references only)",
+  "skeleton": {
+    "bg": {
+      "$type": "color",
+      "$value": "{bg.inset}"
+    },
+    "highlight": {
+      "$type": "color",
+      "$value": "{bg.active}"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "{radius.xl}"
+    },
+    "duration": {
+      "$type": "duration",
+      "$value": "{motion.loading.shimmer}"
+    },
+    "ease": {
+      "$type": "cubicBezier",
+      "$value": "{motion.ease.linear}"
+    },
+    "line-height": {
+      "$type": "dimension",
+      "$value": "{space.3}"
+    },
+    "gap": {
+      "$type": "dimension",
+      "$value": "{space.2}"
+    }
+  }
+}

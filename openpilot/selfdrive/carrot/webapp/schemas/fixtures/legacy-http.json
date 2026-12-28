@@ -1,0 +1,51 @@
+[
+  {
+    "method": "GET", "path": "/api/params_bulk?names=ShowCustomBrightness", "status": 200,
+    "response": { "ok": true, "values": { "ShowCustomBrightness": 60 } },
+    "expected": { "values": { "ShowCustomBrightness": 60 } }
+  },
+  {
+    "method": "GET", "path": "/api/params_bulk", "status": 400,
+    "response": { "ok": false, "error": "missing names" },
+    "expected": { "code": "INVALID_REQUEST" }
+  },
+  {
+    "method": "POST", "path": "/api/param_set", "status": 403,
+    "response": { "ok": false, "error": "driver monitoring is controlled by the vehicle CANCEL gesture" },
+    "expected": { "code": "FORBIDDEN" }
+  },
+  {
+    "method": "GET", "path": "/api/tools/jobs", "status": 200,
+    "response": { "ok": true, "jobs": [] },
+    "expected": { "jobs": [] }
+  },
+  {
+    "method": "POST", "path": "/api/tools/start", "status": 400,
+    "response": { "ok": false, "error": "unknown action: sample_unknown", "error_code": "UNKNOWN_TOOL_ACTION" },
+    "expected": { "code": "UNKNOWN_TOOL_ACTION" }
+  },
+  {
+    "method": "GET", "path": "/api/tools/job?id=000000000000", "status": 404,
+    "response": { "ok": false, "error": "job not found" },
+    "expected": { "code": "NOT_FOUND" }
+  },
+  {
+    "method": "GET", "path": "/api/dashcam/upload/job", "status": 400,
+    "response": { "ok": false, "error": "missing job id" },
+    "expected": { "code": "INVALID_REQUEST" }
+  },
+  {
+    "method": "POST", "path": "/api/intro/apply_preset", "status": 500,
+    "response": { "ok": false, "error": "some params failed", "preset": "test", "applied": { "Saved": 3 }, "failed": { "Failed": "internal exception" } },
+    "expected": { "code": "PARTIAL_FAILURE", "result": { "applied": ["Saved"], "failed": ["Failed"], "incomplete": false } }
+  },
+  {
+    "method": "POST", "path": "/api/setting_profiles/apply", "status": 200,
+    "response": {
+      "ok": true,
+      "preview": { "entries": [{ "key": "Saved", "apply": true }, { "key": "Skipped", "apply": false }, { "key": "Failed", "apply": true }] },
+      "result": { "ok_cnt": 1, "fail_cnt": 1, "fails": [{ "key": "Failed", "err": "internal exception" }] }
+    },
+    "expected": { "code": "PARTIAL_FAILURE", "result": { "applied": ["Saved"], "failed": ["Failed"], "incomplete": false } }
+  }
+]

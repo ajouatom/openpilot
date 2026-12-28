@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "defaults": { "top": "CARROT", "bottom": "PILOT" },
+  "presets": [
+    { "top": "CARROT", "bottom": "PILOT" },
+    { "top": "CARROT", "bottom": "ASSIST" },
+    { "top": "CARROT", "bottom": "WEB" },
+    { "top": "CARROT", "bottom": "RECOVERY" },
+    { "top": "CARROT", "bottom": "7000" }
+  ],
+  "viewBox": { "size": 1024, "offset": [124.5, 118.5] },
+  "label": {
+    "top": {
+      "maxSize": 126,
+      "minSize": 48,
+      "fitRatio": 0.94,
+      "trackingMax": 0.055,
+      "tracking": 1.6,
+      "stroke": 18,
+      "arc": { "cx": 392, "cy": 410, "r": 315, "startAngle": 226, "endAngle": 314, "sweep": 1 }
+    },
+    "bottom": {
+      "maxSize": 146,
+      "minSize": 48,
+      "fitRatio": 0.9,
+      "trackingMax": 0.075,
+      "tracking": 10.95,
+      "stroke": 20,
+      "arc": { "cx": 388, "cy": 340, "r": 446, "startAngle": 124, "endAngle": 56, "sweep": 0 }
+    }
+  },
+  "lockup": {
+    "topSize": 76,
+    "bottomSize": 38,
+    "topTrackingEm": 0,
+    "bottomTrackingEm": 0.14,
+    "topBaseline": 81,
+    "bottomBaseline": 134,
+    "accent": { "ink": "#A23E15", "paper": "#FFA77C" }
+  }
+}

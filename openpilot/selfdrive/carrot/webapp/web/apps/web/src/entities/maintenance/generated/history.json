@@ -1,0 +1,1002 @@
+[
+  {
+    "hash": "04c3bc808",
+    "committedAt": "2026-12-20T22:17:03+09:00",
+    "message": "C3X: avoid a second raylib color correction after AGNOS 20.8 display calibration"
+  },
+  {
+    "hash": "5737c130d",
+    "committedAt": "2026-12-20T21:55:56+09:00",
+    "message": "Publish signed NOO v8 host with corrected Parallax history spacing"
+  },
+  {
+    "hash": "70aafcf42",
+    "committedAt": "2026-12-20T21:54:09+09:00",
+    "message": "Pin signed Parallax host with 8-frame vision history spacing"
+  },
+  {
+    "hash": "4118bbfde",
+    "committedAt": "2026-12-20T21:54:01+09:00",
+    "message": "Align Parallax V4.0.7 with the 0.4 s training grid interval (comma 0e1c46f1d9) and fix control test imports"
+  },
+  {
+    "hash": "db28363f1",
+    "committedAt": "2026-12-20T21:39:40+09:00",
+    "message": "Initialize mocked TensorRT state taps and verify device input ordering across reset"
+  },
+  {
+    "hash": "27a54429b",
+    "committedAt": "2026-12-20T21:38:52+09:00",
+    "message": "Explain Jetson-only navigation and driver monitoring during PX READY transitions"
+  },
+  {
+    "hash": "0fc277c47",
+    "committedAt": "2026-12-20T21:36:44+09:00",
+    "message": "Publish signed Springbock NOO v8 for Jetson with model selection warnings and updated cruise guides"
+  },
+  {
+    "hash": "53fbf107c",
+    "committedAt": "2026-12-20T21:31:38+09:00",
+    "message": "Pin the signed Springbock Parallax V4.0.7 runtime"
+  },
+  {
+    "hash": "2ad8b8436",
+    "committedAt": "2026-12-20T21:31:24+09:00",
+    "message": "Integrate Parallax V4.0.7, gate automatic assistance and prepare Jetson NOO v8 and startup warmup"
+  },
+  {
+    "hash": "683732e11",
+    "committedAt": "2026-12-20T19:47:38+09:00",
+    "message": "Add K-model Nav as an optional internal driving model"
+  },
+  {
+    "hash": "4b7f46aab",
+    "committedAt": "2026-12-20T16:24:08+09:00",
+    "message": "Pin the signed Jetson V4.0.4 release for Parallax modes 1 through 3"
+  },
+  {
+    "hash": "b52e89249",
+    "committedAt": "2026-12-20T16:22:16+09:00",
+    "message": "Run Parallax V4.0.4 on Jetson with side views, masked microphone input and a matching USB handshake"
+  },
+  {
+    "hash": "cbaed02f6",
+    "committedAt": "2026-12-20T16:15:44+09:00",
+    "message": "Use one Parallax runtime and keep the four Carrot Cruise modes"
+  },
+  {
+    "hash": "6ec7a87f9",
+    "committedAt": "2026-12-20T15:57:43+09:00",
+    "message": "Pin the signed optional V4.0.2 Jetson runtime and document selection and rollback"
+  },
+  {
+    "hash": "5e07b2ef9",
+    "committedAt": "2026-12-20T15:50:49+09:00",
+    "message": "Support boot-selected Parallax V4.0.2 on Jetson with versioned predictions and v3 defaults"
+  },
+  {
+    "hash": "7bba04cb6",
+    "committedAt": "2026-12-20T15:40:47+09:00",
+    "message": "Update the offline Parallax comparison to V4.0.2 from comma 58889e870c"
+  },
+  {
+    "hash": "9886e19c4",
+    "committedAt": "2026-12-20T15:37:11+09:00",
+    "message": "Start Parallax mode 3 off and show LFA readiness and actual use on comma four"
+  },
+  {
+    "hash": "1f44dad61",
+    "committedAt": "2026-12-20T15:30:25+09:00",
+    "message": "Summarize major public changes since December 5 and add release log guidance"
+  },
+  {
+    "hash": "c79044114",
+    "committedAt": "2026-12-20T15:30:12+09:00",
+    "message": "Refresh the offline Parallax V4.0.1 comparison from comma 035f6ef994"
+  },
+  {
+    "hash": "a44c8c6b7",
+    "committedAt": "2026-12-20T13:13:09+09:00",
+    "message": "Pin the signed Jetson side history update for Personal v3.10.4"
+  },
+  {
+    "hash": "c335f5e14",
+    "committedAt": "2026-12-20T13:12:46+09:00",
+    "message": "Combine wide camera sampling and reuse side tokens for at most four frames"
+  },
+  {
+    "hash": "3f1b84bce",
+    "committedAt": "2026-12-20T13:00:00+09:00",
+    "message": "Pin signed Parallax v3.10.4 runtime and document mode 3 transitions"
+  },
+  {
+    "hash": "d91ead93a",
+    "committedAt": "2026-12-20T12:59:03+09:00",
+    "message": "Update Jetlink Parallax to Personal v3.10.4 with calibrated side views and offline V4.0 fixtures"
+  },
+  {
+    "hash": "0a758d422",
+    "committedAt": "2026-12-20T12:44:28+09:00",
+    "message": "Finish an active Parallax turn or lane change beyond the TBT point"
+  },
+  {
+    "hash": "d0eb1529a",
+    "committedAt": "2026-12-20T12:35:56+09:00",
+    "message": "Add opt-in Parallax mode 3 for signal stops and upcoming route maneuvers"
+  },
+  {
+    "hash": "9f6125be6",
+    "committedAt": "2026-12-20T12:25:57+09:00",
+    "message": "Toggle Carrot Cruise on short LFA presses in Parallax modes only"
+  },
+  {
+    "hash": "30e69c658",
+    "committedAt": "2026-12-20T11:29:07+09:00",
+    "message": "Pin signed stock SD startup for parallax"
+  },
+  {
+    "hash": "e4a129d6c",
+    "committedAt": "2026-12-20T11:28:56+09:00",
+    "message": "Pin signed stock SD startup for springbock"
+  },
+  {
+    "hash": "db046c12b",
+    "committedAt": "2026-12-20T11:28:45+09:00",
+    "message": "Pin signed stock SD startup for light-speed-2"
+  },
+  {
+    "hash": "8d2badb25",
+    "committedAt": "2026-12-20T11:28:34+09:00",
+    "message": "Pin signed stock SD startup for light-speed"
+  },
+  {
+    "hash": "c004e71c8",
+    "committedAt": "2026-12-20T11:28:23+09:00",
+    "message": "Pin signed stock SD startup for md-v3"
+  },
+  {
+    "hash": "84fdde8a7",
+    "committedAt": "2026-12-20T11:28:12+09:00",
+    "message": "Pin signed stock SD startup for n16"
+  },
+  {
+    "hash": "ec383fda9",
+    "committedAt": "2026-12-20T11:27:43+09:00",
+    "message": "Prepare CUDA and tune the existing stock Orin SD boot after release approval"
+  },
+  {
+    "hash": "8ab916ca7",
+    "committedAt": "2026-12-20T11:27:42+09:00",
+    "message": "Bound stock speed-up across asynchronous limit changes and guard OBD watch requests"
+  },
+  {
+    "hash": "f8c812b7c",
+    "committedAt": "2026-12-20T11:16:34+09:00",
+    "message": "Merge remote-tracking branch 'origin/pr653dec' into HEAD"
+  },
+  {
+    "hash": "a71b08ad5",
+    "committedAt": "2026-12-20T11:16:33+09:00",
+    "message": "Merge remote-tracking branch 'origin/pr654dec' into HEAD"
+  },
+  {
+    "hash": "fdd40af75",
+    "committedAt": "2026-12-20T10:08:46+09:00",
+    "message": "Pin signed JetLink runtime for Parallax v3.10.2"
+  },
+  {
+    "hash": "0d5441863",
+    "committedAt": "2026-12-20T10:08:36+09:00",
+    "message": "Update Springbock Parallax to Personal v3.10.2 and check path predictions"
+  },
+  {
+    "hash": "d33e2b8c7",
+    "committedAt": "2026-12-20T10:06:00+09:00",
+    "message": "Ship SD warmup for the signed Springbock Parallax release"
+  },
+  {
+    "hash": "2265a917f",
+    "committedAt": "2026-12-20T10:05:45+09:00",
+    "message": "Overlap protected Orin SD engine reads with startup while retaining release approval"
+  },
+  {
+    "hash": "156a75d76",
+    "committedAt": "2026-12-20T09:47:35+09:00",
+    "message": "Pin signed JetLink runtime for Parallax v3.10.1"
+  },
+  {
+    "hash": "59c235edb",
+    "committedAt": "2026-12-20T09:45:25+09:00",
+    "message": "Require matching Parallax 3.10.1 peers for the shared vision graph"
+  },
+  {
+    "hash": "09d56825f",
+    "committedAt": "2026-12-20T09:42:00+09:00",
+    "message": "Update opt-in Springbock Parallax to Personal v3.10.1 and use the 5 Hz context slots"
+  },
+  {
+    "hash": "bf5b339c5",
+    "committedAt": "2026-12-19T23:30:02+09:00",
+    "message": "fix: prevent AGNOS 20.8 boot.service failure on timezone symlinks"
+  },
+  {
+    "hash": "57b7b4228",
+    "committedAt": "2026-12-19T23:12:08+09:00",
+    "message": "BLE OBD dongle (ELM327): obdData logging, Carrot Web OBD diag (read-only), drive HUD badge and C4 side column"
+  },
+  {
+    "hash": "c894a5976",
+    "committedAt": "2026-12-19T22:58:41+09:00",
+    "message": "Carrot Web dashcam: download the driver camera (dcamera) from the segment menu"
+  },
+  {
+    "hash": "cd8bfa6bb",
+    "committedAt": "2026-12-19T22:56:59+09:00",
+    "message": "DM: three more CANCEL presses re-enable a session-disabled DM; pause inference instead of stopping the process"
+  },
+  {
+    "hash": "643a3d12b",
+    "committedAt": "2026-12-19T22:53:29+09:00",
+    "message": "Carrot Web git tools: shallow-safe fetch and branch list on depth-1 clones"
+  },
+  {
+    "hash": "7236134df",
+    "committedAt": "2026-12-19T22:52:20+09:00",
+    "message": "car_specific: shut down in P only after holding CANCEL for 1 s"
+  },
+  {
+    "hash": "5d3f83bd2",
+    "committedAt": "2026-12-19T22:52:02+09:00",
+    "message": "cruise: model speed-up raises the cruise only up to a live road limit"
+  },
+  {
+    "hash": "08a12dedb",
+    "committedAt": "2026-12-19T22:49:19+09:00",
+    "message": "cruise: openpilot long cycles its own gap again (GAP presses were lost)"
+  },
+  {
+    "hash": "342659560",
+    "committedAt": "2026-12-19T17:04:12+09:00",
+    "message": "Ship AGNOS 20.8 Bluetooth on C3X and C4 and retain 19.8 for C3"
+  },
+  {
+    "hash": "73cf6df94",
+    "committedAt": "2026-12-19T16:53:34+09:00",
+    "message": "UI: show just jetSON on the green active badge"
+  },
+  {
+    "hash": "a9b907f0f",
+    "committedAt": "2026-12-19T14:37:52+09:00",
+    "message": "Casper EV: separate FCA, SCC controller and lead-data fault events"
+  },
+  {
+    "hash": "abcf29be3",
+    "committedAt": "2026-12-19T14:36:09+09:00",
+    "message": "Web: keep dashcam seconds visible in narrow localized time inputs"
+  },
+  {
+    "hash": "e1bb6af6a",
+    "committedAt": "2026-12-19T14:30:55+09:00",
+    "message": "Web and USB HUD: distinguish active slowdowns and share the map preview (#642)"
+  },
+  {
+    "hash": "5b311a8c1",
+    "committedAt": "2026-12-19T14:24:32+09:00",
+    "message": "Carrot Web: preview and stream whole dashcam segments by KST range (#638)"
+  },
+  {
+    "hash": "dc4d5aa03",
+    "committedAt": "2026-12-19T14:24:01+09:00",
+    "message": "hardwared: reconcile NetworkMetered on hardware samples (#650)"
+  },
+  {
+    "hash": "ac0cbfdb1",
+    "committedAt": "2026-12-19T14:22:20+09:00",
+    "message": "proclogd: sleep until the next due smaps sample when idle"
+  },
+  {
+    "hash": "3f8d2fefa",
+    "committedAt": "2026-12-19T10:20:40+09:00",
+    "message": "Keep active Parallax cruise on speed changes and document driver controls"
+  },
+  {
+    "hash": "e36cbff87",
+    "committedAt": "2026-12-19T10:14:56+09:00",
+    "message": "Pin the signed Personal v3.9 Jetson host for opt-in Carrot Cruise"
+  },
+  {
+    "hash": "675a8584f",
+    "committedAt": "2026-12-19T10:14:37+09:00",
+    "message": "Keep fresh passive context across pedal and cruise transitions and filter stopped wheel-speed residue in Drive"
+  },
+  {
+    "hash": "99af6ce1c",
+    "committedAt": "2026-12-19T10:12:10+09:00",
+    "message": "Port Personal v3.9 head, context and low-speed curvature to the pinned Jetson vision graph"
+  },
+  {
+    "hash": "8507eebf2",
+    "committedAt": "2026-12-19T10:10:11+09:00",
+    "message": "Overlap parked comma four warp preparation with Jetson startup; retain connection gates"
+  },
+  {
+    "hash": "562c031a6",
+    "committedAt": "2026-12-18T17:21:27+09:00",
+    "message": "Select the signed Personal v3.5 Jetson build for opt-in Carrot Cruise"
+  },
+  {
+    "hash": "7a68cbf69",
+    "committedAt": "2026-12-18T17:16:08+09:00",
+    "message": "Run comma Personal v3.5 on Jetson with same-frame traffic convention and drain a pending boot selection"
+  },
+  {
+    "hash": "d726715ff",
+    "committedAt": "2026-12-18T17:03:57+09:00",
+    "message": "Overlap Jetson engine reads, reuse a pinned PEAK build and defer redundant Wi-Fi waits"
+  },
+  {
+    "hash": "33ee97e7e",
+    "committedAt": "2026-12-18T15:57:45+09:00",
+    "message": "Supply the Carrot Cruise gate to isolated controller startup tests"
+  },
+  {
+    "hash": "5e122fe04",
+    "committedAt": "2026-12-18T15:47:14+09:00",
+    "message": "Exercise current Jetlink interfaces and keep the release builder compatible with capnproto"
+  },
+  {
+    "hash": "b0b013724",
+    "committedAt": "2026-12-18T15:40:37+09:00",
+    "message": "Use concise Korean setup wording for the Parallax setting"
+  },
+  {
+    "hash": "f5305b803",
+    "committedAt": "2026-12-18T15:36:47+09:00",
+    "message": "Try Jetlink v2 first for USB-only Parallax boots and reconnects"
+  },
+  {
+    "hash": "f38d5badb",
+    "committedAt": "2026-12-18T15:31:42+09:00",
+    "message": "Pin the signed Springbock Parallax server and test boot-level opt-in"
+  },
+  {
+    "hash": "6ad5ef586",
+    "committedAt": "2026-12-18T15:27:14+09:00",
+    "message": "Add opt-in Jetson Parallax for Carrot Cruise and verify cached comma four camera warps"
+  },
+  {
+    "hash": "490c2fa88",
+    "committedAt": "2026-12-18T13:24:28+09:00",
+    "message": "Remember explicit model speed assist choices across drives and manager restarts"
+  },
+  {
+    "hash": "2a12d238d",
+    "committedAt": "2026-12-18T13:13:02+09:00",
+    "message": "Gate the model speed trial by longitudinal capability across vehicle brands"
+  },
+  {
+    "hash": "5e4acd63a",
+    "committedAt": "2026-12-18T13:07:41+09:00",
+    "message": "Offer a per-drive model speed assist for closed-course red-light approaches on bends"
+  },
+  {
+    "hash": "c3e55c30f",
+    "committedAt": "2026-12-18T12:44:16+09:00",
+    "message": "Compare brief model speed mismatches in an independent bend shadow trial"
+  },
+  {
+    "hash": "31c47c6a7",
+    "committedAt": "2026-12-18T12:44:16+09:00",
+    "message": "Share grayscale morphology across traffic light housing thresholds"
+  },
+  {
+    "hash": "3796df645",
+    "committedAt": "2026-12-18T12:44:16+09:00",
+    "message": "Reduce idle command I/O and avoid waiting for a busy Kick acquisition lock in card"
+  },
+  {
+    "hash": "72eebd8f0",
+    "committedAt": "2026-12-18T12:24:21+09:00",
+    "message": "Require 2.5 m of road-edge clearance when starting a manual right lane signal"
+  },
+  {
+    "hash": "1d47e32c9",
+    "committedAt": "2026-12-18T08:55:54+09:00",
+    "message": "Casper EV: retire isolated SCC11 interruptions after stable no-target recovery"
+  },
+  {
+    "hash": "d57273642",
+    "committedAt": "2026-12-17T11:27:51+09:00",
+    "message": "Carrot: reduce repeated navigation and curve work at 20 Hz"
+  },
+  {
+    "hash": "44540dd5e",
+    "committedAt": "2026-12-17T10:01:43+09:00",
+    "message": "ATC: recheck newly opened right lanes on repeat changes"
+  },
+  {
+    "hash": "a8506841a",
+    "committedAt": "2026-12-16T23:07:47+09:00",
+    "message": "Prime modeld QCOM before Jetlink handoff from the isolated Scarab worker"
+  },
+  {
+    "hash": "d5f168dbe",
+    "committedAt": "2026-12-16T22:54:52+09:00",
+    "message": "Shorten Carrot Web setting descriptions and link related controls in KO, EN and ZH"
+  },
+  {
+    "hash": "4feb9705b",
+    "committedAt": "2026-12-16T22:46:27+09:00",
+    "message": "Exercise the native USB memset matcher on Springbock tinygrad"
+  },
+  {
+    "hash": "19f408ab8",
+    "committedAt": "2026-12-16T22:42:12+09:00",
+    "message": "Merge remote-tracking branch 'origin/carrot-wip' into carrot-wip"
+  },
+  {
+    "hash": "9a12ad73f",
+    "committedAt": "2026-12-16T22:42:05+09:00",
+    "message": "Offer Scarab alongside CD210 and Springbock on Jetson and eGPU with pinned runtimes"
+  },
+  {
+    "hash": "9d4b76f81",
+    "committedAt": "2026-12-16T22:26:22+09:00",
+    "message": "Stage the verified Springbock ONNX contract for the signed Jetson host"
+  },
+  {
+    "hash": "2a2b7adf7",
+    "committedAt": "2026-12-16T22:21:57+09:00",
+    "message": "Log shadow model-speed limits during red-light approaches"
+  },
+  {
+    "hash": "61cd4b89f",
+    "committedAt": "2026-12-16T21:27:43+09:00",
+    "message": "ATC: honor LaneLineCheck at lane openings without a fixed solid-line hold"
+  },
+  {
+    "hash": "c05440c4f",
+    "committedAt": "2026-12-16T15:19:33+09:00",
+    "message": "Casper EV: distinguish FCA indications, SCC12 faults and frozen SCC11 tracks"
+  },
+  {
+    "hash": "b6abb9632",
+    "committedAt": "2026-12-15T21:16:16+09:00",
+    "message": "Casper EV: bound confirmation of paired no-target SCC and FCA interruptions"
+  },
+  {
+    "hash": "0966542ea",
+    "committedAt": "2026-12-15T17:35:31+09:00",
+    "message": "Hyundai: separate recovered Casper EV no-target FCA interruptions"
+  },
+  {
+    "hash": "da550a805",
+    "committedAt": "2026-12-14T10:53:35+09:00",
+    "message": "Hyundai: isolate 2027 GV80 PE firmware, navigation and GNSS support (#627)"
+  },
+  {
+    "hash": "3e287f234",
+    "committedAt": "2026-12-14T10:45:50+09:00",
+    "message": "Fix stock route matching across unbranched map vertices (#622)"
+  },
+  {
+    "hash": "b6bf879e6",
+    "committedAt": "2026-12-14T10:44:17+09:00",
+    "message": "Hyundai: write section speed as a Python float to CarState (#624)"
+  },
+  {
+    "hash": "960874fd2",
+    "committedAt": "2026-12-13T10:51:08+09:00",
+    "message": "Document route lead and ATC cancellation in both settings indexes"
+  },
+  {
+    "hash": "fc3d9d146",
+    "committedAt": "2026-12-13T10:49:07+09:00",
+    "message": "Cancel executing ATC lane changes on countersteer and start route slowing earlier"
+  },
+  {
+    "hash": "a5350e34c",
+    "committedAt": "2026-12-12T19:36:27+09:00",
+    "message": "Fix route braking after pedal release and through compact turns"
+  },
+  {
+    "hash": "afc25184a",
+    "committedAt": "2026-12-12T09:41:42+09:00",
+    "message": "fix: plan route braking from curve position and speed gap"
+  },
+  {
+    "hash": "251b46e89",
+    "committedAt": "2026-12-11T21:59:32+09:00",
+    "message": "test: run Mapbox tile regressions in native Linux CI"
+  },
+  {
+    "hash": "0bf62edd4",
+    "committedAt": "2026-12-11T21:58:00+09:00",
+    "message": "fix: integrate PR622 ATC preparation removal and Mapbox recovery"
+  },
+  {
+    "hash": "9f212fae5",
+    "committedAt": "2026-12-11T20:00:45+09:00",
+    "message": "fix: admit verified Carnival lever input for Panda indicators"
+  },
+  {
+    "hash": "4f5d82ffa",
+    "committedAt": "2026-12-11T18:19:13+09:00",
+    "message": "Improve route curve geometry and distance-based speed planning"
+  },
+  {
+    "hash": "dfcb8ec00",
+    "committedAt": "2026-12-11T16:11:28+09:00",
+    "message": "Preview navigation route turn reductions five seconds earlier"
+  },
+  {
+    "hash": "b03fa2054",
+    "committedAt": "2026-12-11T13:50:43+09:00",
+    "message": "Clarify restored navigation deceleration settings in both guides"
+  },
+  {
+    "hash": "3efb002e6",
+    "committedAt": "2026-12-11T13:49:55+09:00",
+    "message": "Trace wall and CPU time inside card command application"
+  },
+  {
+    "hash": "6da07a159",
+    "committedAt": "2026-12-11T13:49:54+09:00",
+    "message": "Restore configured camera and speed-bump deceleration curves"
+  },
+  {
+    "hash": "94c18aa77",
+    "committedAt": "2026-12-10T19:11:36+09:00",
+    "message": "Restore selfdrived core6 after parked C4 scheduling trials"
+  },
+  {
+    "hash": "9518ffdc5",
+    "committedAt": "2026-12-10T07:59:24+09:00",
+    "message": "Integrate Tesla Gen2 recognition with legacy compatibility guards (#620)"
+  },
+  {
+    "hash": "d76101f75",
+    "committedAt": "2026-12-10T07:58:33+09:00",
+    "message": "Merge PR #618 with bounded Bosch scan-gap interpolation"
+  },
+  {
+    "hash": "1aebc9dc4",
+    "committedAt": "2026-12-10T07:13:13+09:00",
+    "message": "Announce lane changes only when initiated by ATC"
+  },
+  {
+    "hash": "cbd254dd6",
+    "committedAt": "2026-12-09T22:52:07+09:00",
+    "message": "Merge remote-tracking branch 'upstream/carrot-wip' into heatagain/bosch-incomplete-scan-grace"
+  },
+  {
+    "hash": "083ac63f0",
+    "committedAt": "2026-12-09T22:04:33+09:00",
+    "message": "주행 프로세스와 백그라운드 작업의 CPU 코어 재배치 (#617)"
+  },
+  {
+    "hash": "3dd1b6058",
+    "committedAt": "2026-12-09T19:59:03+09:00",
+    "message": "hyundai: skip single isolated incomplete Bosch radar scan"
+  },
+  {
+    "hash": "f8c42651c",
+    "committedAt": "2026-12-09T18:33:13+09:00",
+    "message": "fix"
+  },
+  {
+    "hash": "cfb4b1606",
+    "committedAt": "2026-12-09T15:46:46+09:00",
+    "message": "Expose ATC settings directly and share verified navigation receive fields"
+  },
+  {
+    "hash": "253d2fc59",
+    "committedAt": "2026-12-09T15:36:33+09:00",
+    "message": "Merge PR #616: expand EV4 receive-only signal definitions"
+  },
+  {
+    "hash": "dafbf6e4f",
+    "committedAt": "2026-12-09T15:35:36+09:00",
+    "message": "Merge PR #615: EV4 map lane count receive definition"
+  },
+  {
+    "hash": "f6a80d282",
+    "committedAt": "2026-12-09T13:21:40+09:00",
+    "message": "EV4 수신 DBC에 크루즈 표시·도로 형태·차로 수 등 신호 17개 추가"
+  },
+  {
+    "hash": "c3e50706f",
+    "committedAt": "2026-12-09T13:02:05+09:00",
+    "message": "Keep ADASIS ATC hints out of explicit-TBT speed policies"
+  },
+  {
+    "hash": "34c677ef6",
+    "committedAt": "2026-12-09T12:59:54+09:00",
+    "message": "Connect selected-route ADASIS turns to optional vNAVI ATC"
+  },
+  {
+    "hash": "69a5c9ed9",
+    "committedAt": "2026-12-09T12:56:53+09:00",
+    "message": "EV4 수신 DBC에 휠 회전 방향과 조향각, 버스별 신호 추가"
+  },
+  {
+    "hash": "b428e03fb",
+    "committedAt": "2026-12-09T12:34:17+09:00",
+    "message": "fix: preserve stock navigation route across legacy padding"
+  },
+  {
+    "hash": "6f05b04a5",
+    "committedAt": "2026-12-09T12:30:14+09:00",
+    "message": "EV4 순정 내비 지도 차선 수 DBC 정의 추가"
+  },
+  {
+    "hash": "13ff4306a",
+    "committedAt": "2026-12-09T12:21:31+09:00",
+    "message": "fix: preserve Hyundai navigation stubs within received bursts"
+  },
+  {
+    "hash": "d7fc350c6",
+    "committedAt": "2026-12-09T07:47:02+09:00",
+    "message": "test: run native Bluetooth integration in the car suite"
+  },
+  {
+    "hash": "5ab1b474d",
+    "committedAt": "2026-12-09T07:42:47+09:00",
+    "message": "fix: keep Bluetooth indicators through lane changes and three flashes"
+  },
+  {
+    "hash": "40d6e529a",
+    "committedAt": "2026-12-08T20:17:55+09:00",
+    "message": "fix: admit explicit Bluetooth indicator taps to native lane changes"
+  },
+  {
+    "hash": "1670a1891",
+    "committedAt": "2026-12-08T18:57:54+09:00",
+    "message": "Fix CarrotAssist backup restore and QR file workflows"
+  },
+  {
+    "hash": "bc5d547fd",
+    "committedAt": "2026-12-08T12:37:22+09:00",
+    "message": "fix: keep navigation running when optional Params keys are unregistered"
+  },
+  {
+    "hash": "97a019195",
+    "committedAt": "2026-12-08T12:10:21+09:00",
+    "message": "fix: preserve standalone Hyundai CAN-FD parser construction"
+  },
+  {
+    "hash": "7398143e5",
+    "committedAt": "2026-12-08T12:02:11+09:00",
+    "message": "ci: run stock route integration with native messaging dependencies"
+  },
+  {
+    "hash": "3cb724322",
+    "committedAt": "2026-12-08T11:59:11+09:00",
+    "message": "Merge PR #610: stock navigation with guarded common CAN-FD support"
+  },
+  {
+    "hash": "e7fc0c803",
+    "committedAt": "2026-12-08T10:58:23+09:00",
+    "message": "vNAVI 경로주행 스위치를 기본 꺼짐으로 적용"
+  },
+  {
+    "hash": "1cf494712",
+    "committedAt": "2026-12-07T23:11:46+09:00",
+    "message": "Port Hyundai stock navigation and EV4 ATC from carrot-vnavi"
+  },
+  {
+    "hash": "0502bff33",
+    "committedAt": "2026-12-07T22:28:19+09:00",
+    "message": "Merge PR #606: CAN-FD receive definitions with compatible TBT variants"
+  },
+  {
+    "hash": "6ffcf82f0",
+    "committedAt": "2026-12-07T22:22:59+09:00",
+    "message": "Merge PR #604: domestic GV80 JX1 firmware fingerprints"
+  },
+  {
+    "hash": "53a66fb09",
+    "committedAt": "2026-12-07T10:30:19+09:00",
+    "message": "Hyundai CAN-FD: include verified EV4 receive signals and radar headers"
+  },
+  {
+    "hash": "623efb481",
+    "committedAt": "2026-12-07T08:35:01+09:00",
+    "message": "Hyundai CAN-FD: add EV4 motor, power and navigation DBC definitions"
+  },
+  {
+    "hash": "b86192cdd",
+    "committedAt": "2026-12-06T19:49:57+09:00",
+    "message": "현대: 구형 GV80(JX1) 내수 FW 핑거프린트 추가"
+  },
+  {
+    "hash": "abbe9fa52",
+    "committedAt": "2026-12-06T10:00:00+09:00",
+    "message": "Merge PR #594: camera MDPS feedback for K7 Hybrid variants"
+  },
+  {
+    "hash": "b124b3cc7",
+    "committedAt": "2026-12-06T09:59:27+09:00",
+    "message": "Merge PR #600: Chinese web localization and Tesla speed wheel during navigation"
+  },
+  {
+    "hash": "e3a54a596",
+    "committedAt": "2026-12-05T19:38:54+08:00",
+    "message": "Potential fix for pull request finding 'Translate base monitor state without altering suffixes or unknown states'"
+  },
+  {
+    "hash": "8fec13ec3",
+    "committedAt": "2026-12-05T19:21:41+08:00",
+    "message": "Allow TeslaAutoSpeedLimit to run during active Carrot navigation"
+  },
+  {
+    "hash": "d0272309b",
+    "committedAt": "2026-12-05T19:21:41+08:00",
+    "message": "Complete Chinese localization for Carrot Web and Bluetooth modal"
+  },
+  {
+    "hash": "b32b2dc47",
+    "committedAt": "2026-12-05T11:02:28+09:00",
+    "message": "Retire duplicate host SPAS indicators and clarify Panda send modes"
+  },
+  {
+    "hash": "28827bbf9",
+    "committedAt": "2026-12-05T09:15:41+09:00",
+    "message": "Restore ordinary dashed ATC repeats and real-message lane audio"
+  },
+  {
+    "hash": "66a728aee",
+    "committedAt": "2026-12-02T16:42:55+09:00",
+    "message": "Install logging dependency for offline audio CI"
+  },
+  {
+    "hash": "6aef25016",
+    "committedAt": "2026-12-02T16:41:12+09:00",
+    "message": "Cover navigation receipt validity in modeld integration fixture"
+  },
+  {
+    "hash": "563bcf440",
+    "committedAt": "2026-12-02T16:39:09+09:00",
+    "message": "Recheck safe dashed ATC lanes and announce actual starts"
+  },
+  {
+    "hash": "4e9f9869a",
+    "committedAt": "2026-12-02T13:59:01+09:00",
+    "message": "controls(lat): damp low-speed (<30 km/h) laneless steering wobble"
+  },
+  {
+    "hash": "2e2c28f30",
+    "committedAt": "2026-12-02T13:59:00+09:00",
+    "message": "navigation: skip notification enum 28 and cap maneuver distance for nav model"
+  },
+  {
+    "hash": "0a99089dc",
+    "committedAt": "2026-12-02T08:15:06+09:00",
+    "message": "Hyundai: send MDPS12 to camera on Kia K7 Hybrid"
+  },
+  {
+    "hash": "88cf5e9de",
+    "committedAt": "2026-12-01T17:46:02+09:00",
+    "message": "Clarify PR592 local platform skips [skip ci]"
+  },
+  {
+    "hash": "136b8f881",
+    "committedAt": "2026-12-01T17:44:59+09:00",
+    "message": "Render CJK navigation text and validated TMAP lane guidance"
+  },
+  {
+    "hash": "2c380c9be",
+    "committedAt": "2026-11-29T20:18:42+09:00",
+    "message": "Use literal fixtures in navigation coexistence tests"
+  },
+  {
+    "hash": "c5bbdfd8f",
+    "committedAt": "2026-11-29T20:16:22+09:00",
+    "message": "Allow Mapbox guidance alongside Waze speed information"
+  },
+  {
+    "hash": "34932eba9",
+    "committedAt": "2026-11-29T18:06:32+09:00",
+    "message": "Backport ARS510 velocity and target decoding fixes"
+  },
+  {
+    "hash": "80844a266",
+    "committedAt": "2026-11-29T17:58:05+09:00",
+    "message": "Respect selected speed and distance units in Carrot Web and cruise holds"
+  },
+  {
+    "hash": "24dc80b89",
+    "committedAt": "2026-11-29T17:32:42+09:00",
+    "message": "Explain ignition-off requirement while Jetson waits for model"
+  },
+  {
+    "hash": "d1a4be183",
+    "committedAt": "2026-11-29T17:09:20+09:00",
+    "message": "Preserve indicators across near-line reassignment and finish TBT turns earlier"
+  },
+  {
+    "hash": "5a745f058",
+    "committedAt": "2026-11-29T16:29:08+09:00",
+    "message": "Add voice gap-level commands and concise CarrotAssist receipts"
+  },
+  {
+    "hash": "befd99656",
+    "committedAt": "2026-11-27T12:35:36+09:00",
+    "message": "Apply PR #591 with validated stock-navigation control guards"
+  },
+  {
+    "hash": "4dedacb13",
+    "committedAt": "2026-11-27T12:35:36+09:00",
+    "message": "Apply PR #590 alternate stock navigation protocol support"
+  },
+  {
+    "hash": "51058773b",
+    "committedAt": "2026-11-27T12:35:36+09:00",
+    "message": "Apply PR #589 with shared fresh CAN-FD signal handling"
+  },
+  {
+    "hash": "d80033e91",
+    "committedAt": "2026-11-27T12:35:36+09:00",
+    "message": "Apply PR #588 with repeated-interruption and recovery guards"
+  },
+  {
+    "hash": "5914f0a45",
+    "committedAt": "2026-11-27T10:58:06+09:00",
+    "message": "Fix CarrotAssist consecutive driving requests and fresh speed reads"
+  },
+  {
+    "hash": "993b7b2c3",
+    "committedAt": "2026-11-27T10:11:46+09:00",
+    "message": "Warn about Mapbox usage charges before search and key setup"
+  },
+  {
+    "hash": "47b1d349c",
+    "committedAt": "2026-11-26T07:23:10+09:00",
+    "message": "Drain persistent Hyundai CAN-FD steering backlog without amplifying steps"
+  },
+  {
+    "hash": "2e8908ef8",
+    "committedAt": "2026-11-25T07:14:49+09:00",
+    "message": "Prepare pyserial before AGNOS updater initialization"
+  },
+  {
+    "hash": "6a9225b54",
+    "committedAt": "2026-11-23T21:38:19+09:00",
+    "message": "Preserve fresh PV5 stock cluster lane markings"
+  },
+  {
+    "hash": "839140999",
+    "committedAt": "2026-11-22T14:40:37+09:00",
+    "message": "Update ATC web setting test for the 2000m maximum"
+  },
+  {
+    "hash": "bd6e53745",
+    "committedAt": "2026-11-22T14:37:52+09:00",
+    "message": "Fix native ATC lane signal admission and extend highway distance to 2000m"
+  },
+  {
+    "hash": "77dd33357",
+    "committedAt": "2026-11-21T16:08:50+09:00",
+    "message": "Invalidate idle APRK probe memory when output is disabled"
+  },
+  {
+    "hash": "bf11c1388",
+    "committedAt": "2026-11-21T16:03:53+09:00",
+    "message": "Reduce repeated indicator probe delay and recover blocked turn peaks"
+  },
+  {
+    "hash": "5c970aa51",
+    "committedAt": "2026-11-20T23:16:58+09:00",
+    "message": "Restore CD210 as the internal driving model"
+  },
+  {
+    "hash": "3d43de5ca",
+    "committedAt": "2026-11-20T22:51:28+09:00",
+    "message": "Honor the selected stock HDA2 SCC topology on CAN-FD platforms"
+  },
+  {
+    "hash": "b617edae6",
+    "committedAt": "2026-11-20T22:43:48+09:00",
+    "message": "Load UI and diagnostic helpers before live checkout updates"
+  },
+  {
+    "hash": "ad0943c0f",
+    "committedAt": "2026-11-20T12:55:14+09:00",
+    "message": "Merge PR583: share alternate navigation profiles across CAN-FD models"
+  },
+  {
+    "hash": "8300c95f8",
+    "committedAt": "2026-11-20T07:26:55+09:00",
+    "message": "Remove manual indicator marking gates and recover turns after short attempts"
+  },
+  {
+    "hash": "34ce0aa17",
+    "committedAt": "2026-11-19T19:47:51+09:00",
+    "message": "Record bounded Fairy Tale Jetson build attempt and recovery"
+  },
+  {
+    "hash": "eaf75cec9",
+    "committedAt": "2026-11-19T19:13:41+09:00",
+    "message": "Record installed Cheddar validation and Fairy Tale model review"
+  },
+  {
+    "hash": "93c5c6afa",
+    "committedAt": "2026-11-19T13:07:39+09:00",
+    "message": "Preserve tightly packed PC camera inputs in the Cheddar adapter"
+  },
+  {
+    "hash": "1f5418676",
+    "committedAt": "2026-11-19T12:56:28+09:00",
+    "message": "Validate the SCons-built Cheddar bundle through its production worker"
+  },
+  {
+    "hash": "c41856d5b",
+    "committedAt": "2026-11-19T12:55:40+09:00",
+    "message": "Release internal shared frame storage when modeld exits abruptly"
+  },
+  {
+    "hash": "1a307a02e",
+    "committedAt": "2026-11-19T12:53:42+09:00",
+    "message": "Use Cheddar as the internal driving model"
+  },
+  {
+    "hash": "94de4532a",
+    "committedAt": "2026-11-19T12:50:07+09:00",
+    "message": "Use the upstream LLVM backend for Cheddar CPU validation"
+  },
+  {
+    "hash": "4d67595b5",
+    "committedAt": "2026-11-19T12:48:49+09:00",
+    "message": "Compare compiled Cheddar state aliases against separate feedback"
+  },
+  {
+    "hash": "ec1a6d858",
+    "committedAt": "2026-11-19T12:48:10+09:00",
+    "message": "Materialize recurrent values before testing output aliases"
+  },
+  {
+    "hash": "6484ea476",
+    "committedAt": "2026-11-19T12:46:14+09:00",
+    "message": "Accept weightless JITs in internal runtime serialization checks"
+  },
+  {
+    "hash": "231b3d1f6",
+    "committedAt": "2026-11-19T12:45:02+09:00",
+    "message": "Integrate an isolated Cheddar compiler and internal GPU worker"
+  },
+  {
+    "hash": "a76e989f2",
+    "committedAt": "2026-11-18T22:30:18+09:00",
+    "message": "현대: GV80 순정네비 정보는 0x4BE가 아니라 0x4B8로 온다"
+  },
+  {
+    "hash": "add10a592",
+    "committedAt": "2026-11-18T21:26:00+09:00",
+    "message": "hyundai: enable wrapped vNAVI (0x093/0x099/0x364) for Genesis GV80"
+  },
+  {
+    "hash": "a9811adce",
+    "committedAt": "2026-11-18T15:28:22+09:00",
+    "message": "Coalesce ONNX history gathers to avoid oversized QCOM shaders"
+  },
+  {
+    "hash": "e676f501b",
+    "committedAt": "2026-11-18T13:12:46+09:00",
+    "message": "Reuse radar association calculations without dropping track history"
+  },
+  {
+    "hash": "446fa7962",
+    "committedAt": "2026-11-18T08:37:34+09:00",
+    "message": "Document Cheddar compatibility and native execution review"
+  },
+  {
+    "hash": "171f80bf7",
+    "committedAt": "2026-11-18T07:43:47+09:00",
+    "message": "Preserve manual indicator holds through bounded boundary jitter and consecutive turns"
+  },
+  {
+    "hash": "acb8816fe",
+    "committedAt": "2026-11-18T07:26:05+09:00",
+    "message": "Require fresh CAN admission after native indicator ownership handoff"
+  }
+]

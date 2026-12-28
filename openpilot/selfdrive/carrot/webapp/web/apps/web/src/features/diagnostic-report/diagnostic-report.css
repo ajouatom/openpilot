@@ -1,0 +1,19 @@
+@layer cw.patterns {
+  .system-report {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--cw-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .system-report > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .system-report .cw-btn {
+    white-space: normal;
+  }
+}
