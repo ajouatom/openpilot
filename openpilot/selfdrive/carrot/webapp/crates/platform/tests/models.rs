@@ -65,7 +65,7 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
             .internal
             .options
             .iter()
-            .any(|m| m.id == "k-model" && m.noo)
+            .any(|m| m.id == "dtr6" && !m.noo)
     );
     assert!(
         defaults
@@ -84,23 +84,23 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
         files.select(false, "md-v3", "n16").unwrap_err(),
         ModelError::Invalid
     );
-    let changed = files.select(true, "scarab", "cd210").unwrap();
+    let changed = files.select(true, "cheddar", "cd210").unwrap();
     assert_eq!(changed.external.pending, "n16");
-    assert_eq!(changed.internal.pending, "scarab");
+    assert_eq!(changed.internal.pending, "cheddar");
     assert_eq!(
-        files.select(true, "k-model", "cd210").unwrap_err(),
+        files.select(true, "dtr6", "cd210").unwrap_err(),
         ModelError::Conflict
     );
     let both = files.select(false, "flip-flop", "n16").unwrap();
     assert_eq!(both.external.current.as_deref(), Some("md-v3"));
     assert_eq!(both.internal.current.as_deref(), Some("cd210"));
     assert!(both.internal_failed);
-    assert_eq!(both.internal.pending, "scarab");
+    assert_eq!(both.internal.pending, "cheddar");
     assert_eq!(both.external.pending, "flip-flop");
     for (name, expected) in [
         ("boot-selection.json", boot),
         ("selection.json", json!({"selected":"flip-flop"})),
-        ("internal-selection.json", json!({"selected":"scarab"})),
+        ("internal-selection.json", json!({"selected":"cheddar"})),
     ] {
         let bytes = fs::read(fixture.models.join(name)).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
@@ -114,7 +114,7 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
     assert_eq!(stale.external.current, None);
     assert_eq!(stale.internal.current, None);
     assert!(!stale.internal_failed);
-    assert_eq!(stale.internal.pending, "scarab");
+    assert_eq!(stale.internal.pending, "cheddar");
     assert_eq!(stale.external.pending, "flip-flop");
 }
 

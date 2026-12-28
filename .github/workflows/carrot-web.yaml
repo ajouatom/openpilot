@@ -16,11 +16,9 @@ on:
       - 'openpilot/selfdrive/ui/translations/languages.json'
       - 'scripts/carrot_web_watchdog.sh'
       - 'scripts/carrot_web_native.sh'
-      - 'scripts/carrot_recovery.sh'
       - 'scripts/finish_update.sh'
       - 'openpilot/selfdrive/carrot/carrot_server.py'
       - 'openpilot/system/tests/test_carrot_web_watchdog.py'
-      - 'openpilot/system/tests/test_carrot_recovery.py'
       - 'openpilot/system/tests/test_finish_update.py'
       - 'openpilot/system/tests/test_launch_order.py'
       - 'openpilot/selfdrive/carrot/webapp/**'
@@ -45,7 +43,7 @@ on:
       - 'tools/carrot_assistant/package*.json'
       - 'openpilot/selfdrive/carrot/web/src/features/drive/core/content_catalog.json'
       - 'openpilot/selfdrive/carrot_settings.json'
-      - 'openpilot/selfdrive/modeld/model_library.py'
+      - 'rust/crates/carrot-server/src/popular_values/defaults.rs'
       - 'openpilot/selfdrive/modeld/model_catalog/**'
       - 'openpilot/selfdrive/assets/training/**'
       - 'openpilot/selfdrive/assets/offroad/fcc.html'
@@ -163,7 +161,6 @@ jobs:
           bash -n ../../../../launch_chffrplus.sh
           bash -n ../../../../scripts/carrot_web_watchdog.sh
           bash -n ../../../../scripts/carrot_web_native.sh
-          bash -n ../../../../scripts/carrot_recovery.sh
           bash -n deploy/trial/carrot_web_watchdog.sh
       - name: Check Carrot Vision
         if: matrix.part == 'vision'
@@ -181,7 +178,7 @@ jobs:
         working-directory: openpilot/system/tests
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE"
-          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_carrot_recovery.py test_finish_update.py test_launch_order.py
+          /usr/bin/python3 -m pytest -q --noconftest -c /dev/null test_carrot_web_watchdog.py test_finish_update.py test_launch_order.py
       - name: Install the media and Android tools
         if: matrix.part == 'browser' || matrix.part == 'host'
         run: |

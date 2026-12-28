@@ -187,7 +187,7 @@ mod tests {
         for (key, value) in untouched.into_iter().chain([
             ("ShowCustomBrightness", "37"),
             ("SoundLanguageSetting", "ko"),
-            ("ModelVSignalDecel", "1"),
+            ("AtcGapSeek", "1"),
             ("CruiseGapLevels", "2"),
         ]) {
             fs::write(dir.join(key), value).unwrap();

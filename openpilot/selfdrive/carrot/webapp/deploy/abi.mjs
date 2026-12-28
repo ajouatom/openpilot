@@ -59,7 +59,7 @@ export function nativeAbi(dir, arch) {
     const lock = JSON.parse(readFileSync(abiFile));
     for (const name of images) {
       const target = lock[name];
-      assert.equal(target.system_sha256, systemImage(name).hash_raw, 'recheck AGNOS ' + name);
+      // Not agnos.json: this branch pins 19.8 there, but a C4 may already run the locked 20.8.
       assert.equal(target.interpreter, loader[arch]);
       for (const needed of Object.values(needs)) matchAbi(needed, target);
       targets[target.version] = target.system_sha256;

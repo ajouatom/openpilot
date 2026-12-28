@@ -96,7 +96,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
         ("sys/firmware/devicetree/base/model", "comma tizi\0"),
         (
             "models/boot-selection.json",
-            r#"{"boot":"boot-a","selected":"now","internal":"scarab"}"#,
+            r#"{"boot":"boot-a","selected":"now","internal":"cheddar"}"#,
         ),
         ("models/selection.json", r#"{"selected":"pending"}"#),
         (
@@ -117,7 +117,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     let status = read(&app).await;
     assert_eq!(status["software"]["version"], "0.11.0");
     assert_eq!(status["software"]["branch"], "test-branch");
-    assert_eq!(status["software"]["model"], "Scarab");
+    assert_eq!(status["software"]["model"], "Cheddar");
     assert_eq!(status["software"]["last_update"], "1767312000");
     assert_eq!(status["identity"]["hardware_serial"], "SERIAL");
     assert_eq!(status["identity"]["position"], "> 0.3°");
@@ -137,7 +137,7 @@ async fn snapshot_uses_boot_selection_and_only_expected_support_fields() {
     f.write("sys/bus/usb/devices/2-1/idVendor", "add1\n");
     f.write("sys/bus/usb/devices/2-1/idProduct", "0001\n");
     f.write("sys/bus/usb/devices/2-1/speed", "10000\n");
-    assert_eq!(read(&app).await["software"]["model"], "Scarab");
+    assert_eq!(read(&app).await["software"]["model"], "Cheddar");
     fs::remove_file(f.0.join("d/UsbGpuActive")).unwrap();
     assert_eq!(read(&app).await["software"]["model"], "Active");
 

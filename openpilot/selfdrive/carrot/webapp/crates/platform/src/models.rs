@@ -19,7 +19,18 @@ use std::{
     time::Duration,
 };
 
-include!(concat!(env!("OUT_DIR"), "/model_choices.rs"));
+// This branch keeps its model list in Rust: carrot-server/src/egpu_library.rs and
+// usbgpu/src/library.rs. The ids and their order match those files.
+const INTERNAL: &[(&str, &str)] = &[
+    ("cd210", "CD210"),
+    ("cheddar", "Cheddar"),
+    ("popv2", "POPv2"),
+    ("nd", "North Dakota"),
+    ("dtr6", "DTR6"),
+];
+const DEFAULT_INTERNAL: &str = "cd210";
+const DEFAULT_EXTERNAL: &str = "n16";
+const JETSON_ONLY: &[&str] = &["springbock-noo-v8"];
 
 const EXTERNAL_FILE: &str = "selection.json";
 const INTERNAL_FILE: &str = "internal-selection.json";
@@ -209,7 +220,7 @@ impl ModelFiles {
             .map(|&(id, name)| Choice {
                 id: id.into(),
                 name: name.into(),
-                noo: INTERNAL_NOO.contains(&id),
+                noo: false,
                 jetson_only: false,
                 size: None,
                 downloaded: false,

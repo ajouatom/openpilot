@@ -55,8 +55,6 @@ test('preflight package admission rehearsal', async t => {
   const inputs = {
     'schemas/openapi.json': 'schemas/openapi.json',
     'car.capnp': '../../../../opendbc_repo/opendbc/car/car.capnp',
-    'big_model_catalog.py': '../../../common/big_model_catalog.py',
-    'model_library.py': '../../modeld/model_library.py',
     'params_keys.h': '../../../common/params_keys.h',
     'log.capnp': '../../../cereal/log.capnp',
     'languages.json': '../../ui/translations/languages.json',

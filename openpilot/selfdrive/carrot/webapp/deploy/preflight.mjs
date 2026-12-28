@@ -79,8 +79,6 @@ const manifest = {
     'uv.lock': digest('../../../../uv.lock'),
     'carrot_settings.json': digest('../../carrot_settings.json'),
     'car.capnp': digest('../../../../opendbc_repo/opendbc/car/car.capnp'),
-    'big_model_catalog.py': digest('../../../common/big_model_catalog.py'),
-    'model_library.py': digest('../../modeld/model_library.py'),
     'params_keys.h': digest('../../../common/params_keys.h'),
     'log.capnp': digest('../../../cereal/log.capnp'),
   },

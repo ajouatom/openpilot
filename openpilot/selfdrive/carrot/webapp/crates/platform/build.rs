@@ -28,13 +28,6 @@ fn main() {
     let root = here.ancestors().nth(6).expect("openpilot source tree");
     // Extract branch metadata without importing device modules.
     extract(
-        &here.join("model_choices.py"),
-        &[
-            root.join("openpilot/common/big_model_catalog.py"),
-            root.join("openpilot/selfdrive/modeld/model_library.py"),
-        ],
-    );
-    extract(
         &here.join("backup_keys.py"),
         &[
             root.join("openpilot/common/params_keys.h"),

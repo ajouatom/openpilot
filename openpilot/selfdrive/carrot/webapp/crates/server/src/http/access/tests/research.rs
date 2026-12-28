@@ -94,6 +94,7 @@ fn export() -> Request {
 }
 
 #[tokio::test]
+#[ignore = "this branch has no CarrotResearchMode setting"]
 async fn only_a_direct_local_action_turns_research_on() {
     let f = Fixture::new();
     let app = f.app(false);

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { abiFile, images, matchAbi, nativeAbi, programs, systemImage } from '../deploy/abi.mjs';
+import { abiFile, images, matchAbi, nativeAbi, programs } from '../deploy/abi.mjs';
 import { digest, nativeInputs, sourceGroups } from '../deploy/inputs.mjs';
 import { checkCereal } from '../schemas/cereal.mjs';
 
@@ -41,7 +41,7 @@ test('workflow tracks sources, language metadata, schema imports and both target
   const groups = sourceGroups();
   assert.deepEqual(manifest.source_groups_sha256, groups);
   for (const pattern of ['openpilot/selfdrive/carrot/webapp/**', 'openpilot/selfdrive/carrot/vision/**', 'openpilot/selfdrive/ui/translations/languages.json',
-    'openpilot/common/**', 'openpilot/selfdrive/carrot_settings.json', 'openpilot/selfdrive/modeld/model_library.py',
+    'openpilot/common/**', 'openpilot/selfdrive/carrot_settings.json',
     'openpilot/cereal/**', 'msgq_repo/**', 'opendbc_repo/opendbc/car/**/*.capnp', 'uv.lock',
     ...images.map(name => 'openpilot/system/hardware/tici/' + name + '.json')]) {
     assert.ok(groups[pattern], pattern);
@@ -53,7 +53,6 @@ test('ABI check rejects absent libraries and unknown symbol versions even on a P
   const profiles = JSON.parse(readFileSync(abiFile));
   for (const name of images) {
     const target = profiles[name];
-    assert.equal(target.system_sha256, systemImage(name).hash_raw);
     assert.throws(() => matchAbi({ 'unavailable.so': [] }, target), /unsupported dependency/);
     assert.throws(() => matchAbi({ 'libc.so.6': ['GLIBC_UNKNOWN'] }, target), /GLIBC_UNKNOWN/);
   }
