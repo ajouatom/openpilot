@@ -53,6 +53,7 @@ jobs:
             openpilot/selfdrive/car/tests/test_spas_interface.py \
             opendbc_repo/opendbc/car/tesla/tests \
             opendbc_repo/opendbc/safety/tests/test_tesla.py \
+            opendbc_repo/opendbc/safety/tests/test_tesla_speed_sync.py \
             opendbc_repo/opendbc/safety/tests/test_tesla_turn_signals.py \
             openpilot/selfdrive/car/tests/test_tesla_turn_signals.py \
             openpilot/selfdrive/car/tests/test_tesla_signal_card.py \

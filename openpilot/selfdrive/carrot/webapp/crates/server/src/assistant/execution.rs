@@ -30,14 +30,16 @@ const MAX_RECEIPTS: usize = 1000;
 pub(crate) struct Commands {
     pub(crate) media: PathBuf,
     pub(crate) jobs: JobStore,
+    pub(crate) device: Option<super::device::Device>,
     ledger: Mutex<Ledger>,
 }
 
 impl Commands {
-    pub(crate) fn new(media: PathBuf, jobs: JobStore) -> Self {
+    pub(crate) fn new(media: PathBuf, jobs: JobStore, repository: Option<PathBuf>) -> Self {
         Self {
             media,
             jobs,
+            device: repository.map(super::device::Device::new),
             ledger: Mutex::default(),
         }
     }

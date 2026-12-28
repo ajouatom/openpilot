@@ -180,7 +180,7 @@ def test_automatic_lane_change_cannot_start_without_matching_lamp_confirmation(s
 
 
 @pytest.mark.parametrize("direction", [1, 2])
-@pytest.mark.parametrize("source", ["app", "bluetooth"])
+@pytest.mark.parametrize("source", ["app", "bluetooth", "wheel"])
 @pytest.mark.parametrize("wait", ["delay", "bsd", "torque"])
 @pytest.mark.parametrize("template_period", [20, 40], ids=["1s", "2s"])
 def test_single_app_action_waits_then_emits_through_all_lane_phases_with_native_safety(setup, direction, source, wait,
@@ -193,7 +193,11 @@ def test_single_app_action_waits_then_emits_through_all_lane_phases_with_native_
   from openpilot.selfdrive.car.tesla_turn_signals import BODY, FRONT, UI, TeslaTurnSignals
 
   app_request(setup, direction)
-  if source == "bluetooth":
+  if source == "wheel":
+    setup.carrot_man.carrotCmd = ""
+    setup.helper.tesla_wheel_supported = True
+    setup.test_monkeypatch.setattr("openpilot.selfdrive.controls.lib.desire_helper.time.clock_gettime_ns", lambda clock: now)
+  elif source == "bluetooth":
     setup.carrot_man.carrotCmd = ""
     setup.helper.bluetooth_commands.read.side_effect = ["laneLeft" if direction == 1 else "laneRight"] + [None] * 199
   h = setup.helper
@@ -219,6 +223,7 @@ def test_single_app_action_waits_then_emits_through_all_lane_phases_with_native_
     side.lane_change_available = not side.bsd_hold_counter
     torque = (1. if direction == 1 else -1.) if wait == "torque" and frame >= 30 else 0.
     step(setup, prob=.5 if frame < 70 else 0., steeringPressed=bool(torque), steeringTorque=torque,
+         teslaWheelLaneEvent=(-N if direction == 1 else N) if source == "wheel" and frame < 2 else 0,
          autoTurnSignalReadyRequestId=core.ready_request_id(now))
     if frame == 0:
       request = h.auto_signal_request_id

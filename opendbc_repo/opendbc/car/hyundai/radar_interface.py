@@ -24,6 +24,7 @@ SCC_TID = 0
 RADAR_START_ADDR = 0x500
 RADAR_MSG_COUNT = 64
 RADAR_REQUIRED_MSG_COUNT = 32
+MANDO_HALF_PERIOD_NS = 25_000_000  # 20 Hz. Bound a missing tail to half a scan.
 RADAR_MSG_COUNT4 = 8
 RADAR_GROUP4_MAX_LONG_DIST = 325.0
 RADAR_GROUP4_MAX_YREL = 6.0
@@ -198,14 +199,17 @@ def get_radar_can_parser(CP, radar_tracks, msg_start_addr, msg_count, required_m
     messages = [(f"RADAR_TRACK_{addr:x}", 20) for addr in range(msg_start_addr, msg_start_addr + msg_count)]
     return CANParser('hyundai_canfd_radar_generated', messages, CAN.ACAN)
   else:
-    # Legacy Mando radars expose either 32 or 64 consecutive slots. Keep the
-    # first 32 mandatory for timing/CAN validity and accept the upper bank when
-    # present, so a 32-slot radar remains fully compatible.
+    # Only the first 32 Mando slots are known at startup. A complete 64-slot
+    # scan enables timing and liveness checks on the second bank as well.
     messages = [(f"RADAR_TRACK_{addr:x}", 20 if index < required_msg_count else math.nan)
                 for index, addr in enumerate(range(msg_start_addr, msg_start_addr + msg_count))]
   #return CANParser(DBC[CP.carFingerprint][Bus.radar], messages, 1)
     dbc_name = 'hyundai_kia_denso_front_radar_generated' if radar_group4 else 'hyundai_kia_mando_front_radar_generated'
-    return CANParser(dbc_name, messages, 1)
+    parser = CANParser(dbc_name, messages, 1)
+    if not radar_group4:
+      for state in parser.message_states.values():
+        state.enforce_size = True
+    return parser
 
 def get_corner_object_can_parser(CP, enabled):
   if not enabled or not (CP.flags & HyundaiFlags.CANFD):
@@ -619,6 +623,9 @@ class RadarInterface(RadarInterfaceBase):
     self.trigger_msg_scc = 416 if self.canfd else 0x420
 
     self.trigger_msg_tracks = self.radar_start_addr + self.radar_required_msg_count - 1
+    self.mando_scan_start = None
+    self.mando_scan_ids = set()
+    self.mando_tail_since = None
     self.trigger_msg_corner_objects = CORNER_OBJECT_235_START_ADDR + CORNER_OBJECT_235_MSG_COUNT - 1
     self.trigger_msg_corner_objects_180 = CORNER_OBJECT_180_START_ADDR + CORNER_OBJECT_180_MSG_COUNT - 1
     self.trigger_msg_corner_objects_430 = CORNER_OBJECT_430_RIGHT_START_ADDR + CORNER_OBJECT_430_MSG_COUNT_PER_SIDE - 1
@@ -768,6 +775,52 @@ class RadarInterface(RadarInterfaceBase):
       bosch_append_points(ret, objects, self.v_ego, self._bosch_now_ns, alias, a_lead_by_pid)
     return ret
 
+  def _mando_tracks_ready(self, updated: set[int], now: int) -> bool:
+    # The same 64-slot scan may straddle two card batches or fit in one.
+    # Detect the layout independently of publication, which initially consumes
+    # the lower bank before the upper bank may have arrived.
+    lower_end = RADAR_START_ADDR + RADAR_REQUIRED_MSG_COUNT - 1
+    upper_end = RADAR_START_ADDR + RADAR_MSG_COUNT - 1
+    states = self.rcp_tracks.message_states
+    if RADAR_START_ADDR in updated:
+      self.mando_scan_start = states[RADAR_START_ADDR].timestamps[-1]
+      # A delayed card batch may contain the previous tail before this scan.
+      updated = {addr for addr in updated if states[addr].timestamps[-1] >= self.mando_scan_start}
+      self.mando_scan_ids.clear()
+      self.updated_tracks.clear()
+      self.mando_tail_since = None
+
+    if self.trigger_msg_tracks == lower_end:
+      self.updated_tracks.update(updated)
+      ready = lower_end in updated
+      if self.mando_scan_start is not None:
+        self.mando_scan_ids.update(updated)
+        if (upper_end in updated and len(self.mando_scan_ids) == RADAR_MSG_COUNT and
+            0 <= states[upper_end].timestamps[-1] - self.mando_scan_start <= MANDO_HALF_PERIOD_NS):
+          self.trigger_msg_tracks = upper_end
+          self.radar_required_msg_count = RADAR_MSG_COUNT
+          for addr in range(lower_end + 1, upper_end + 1):
+            state = states[addr]
+            state.ignore_alive = False
+            state.frequency = 20
+            state.timeout_threshold = states[lower_end].timeout_threshold
+          if not ready:
+            # The lower half was already published. Never emit a second scan.
+            self.updated_tracks.clear()
+      return ready
+
+    if lower_end in updated or (self.mando_tail_since is None and any(addr <= lower_end for addr in updated)):
+      self.mando_tail_since = now
+    if self.mando_tail_since is None:
+      return False
+    self.updated_tracks.update(updated)
+    if upper_end not in updated and now - self.mando_tail_since < MANDO_HALF_PERIOD_NS:
+      return False
+    # A lost terminal frame must not stall the entire radar stream. Publish
+    # only measured slots and let the parser flag sustained message loss.
+    self.mando_tail_since = None
+    return True
+
   def update(self, can_strings):
     self.frame += 1
     if self.radar_off_can or (self.bosch is None and self.rcp_tracks is None and self.rcp_scc is None and self.rcp_corner_objects is None and self.rcp_corner_objects_180 is None and self.rcp_corner_objects_430 is None):
@@ -792,8 +845,13 @@ class RadarInterface(RadarInterfaceBase):
         track_ready = True
     if self.radar_tracks and self.rcp_tracks is not None:
       vls_t = self.rcp_tracks.update(can_strings)
-      self.updated_tracks.update(vls_t)
-      track_ready = self.trigger_msg_tracks in self.updated_tracks
+      if not self.canfd and not self.radar_group4:
+        if can_strings:
+          now = can_strings[-1][0] if isinstance(can_strings[0], (list, tuple)) else can_strings[0]
+          track_ready = self._mando_tracks_ready(vls_t, now)
+      else:
+        self.updated_tracks.update(vls_t)
+        track_ready = self.trigger_msg_tracks in self.updated_tracks
 
     corner_ready = False
     if self.rcp_corner_objects is not None:
@@ -914,8 +972,6 @@ class RadarInterface(RadarInterfaceBase):
 
       msg = self.rcp_tracks.vl[f"RADAR_TRACK_{addr:x}"]
       track_state = 0
-      optional_track_stale = (addr >= self.radar_start_addr + self.radar_required_msg_count and
-                              addr not in updated_messages)
 
       if self.radar_group1:
         valid = msg['VALID_CNT1'] > 10
@@ -938,12 +994,8 @@ class RadarInterface(RadarInterfaceBase):
         valid = (msg['OBJECT_STATE'] == 3 and 0.2 < msg['LONG_DIST'] < RADAR_GROUP4_MAX_LONG_DIST and
                  abs(msg['LAT_DIST']) <= RADAR_GROUP4_MAX_YREL)
       else:
-        valid = msg['STATE'] in (3, 4)
-
-      # Optional slots do not participate in CAN validity. Therefore explicitly
-      # require a fresh frame in each radar cycle instead of retaining a valid
-      # object from the last cycle if the upper bank stops transmitting.
-      valid = valid and not optional_track_stale
+        # Only report measurements from this scan, including on a tail timeout.
+        valid = addr in updated_messages and msg['STATE'] in (3, 4)
 
       self.pts[t_id].measured = bool(valid)
       if not valid:

@@ -46,6 +46,26 @@ pub enum AssistantPermissionReply {
         #[serde(skip_serializing_if = "Option::is_none")]
         history_failed: Option<bool>,
     },
+    /// The controller's receipt. A waiting request is not a completed manoeuvre.
+    Drive {
+        id: String,
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        previous: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        current: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+    },
+    Speeds {
+        vehicle_speed_kph: Option<f64>,
+        set_speed_kph: Option<f64>,
+        sample_age_ms: u64,
+    },
     Classified {
         target: AssistantTarget,
     },
