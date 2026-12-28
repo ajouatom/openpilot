@@ -1,10 +1,10 @@
 //! JetLink's service, which talks to an external computer. Manager starts it again
 //! as soon as it ends, and an interrupt lets it release the cable first.
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-use std::fs;
+use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt, path::Path};
 
-/// Manager names the process after its Python module.
-const NAME: &str = "openpilot.selfdrive.modeld.jetlink.daemon";
+/// The file that manager starts, by its full path.
+const NAME: &str = "jetlinkd-rs";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Service {
@@ -20,7 +20,8 @@ struct Entry {
 
 fn entry(pid: u32, name: &str) -> Option<Entry> {
     let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    if line.split(|&byte| byte == 0).next()? != name.as_bytes() {
+    let program = Path::new(OsStr::from_bytes(line.split(|&byte| byte == 0).next()?));
+    if program.file_name() != Some(OsStr::new(name)) {
         return None;
     }
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -92,7 +93,7 @@ mod tests {
         // A helper under the service has the same name.
         let script = format!("trap 'exit 7' INT; (exec -a {name} sleep 30) & wait");
         let mut service = Command::new("bash")
-            .arg0(&name)
+            .arg0(format!("/data/openpilot/rust/bin/{name}"))
             .args(["-c", &script])
             .spawn()
             .unwrap();

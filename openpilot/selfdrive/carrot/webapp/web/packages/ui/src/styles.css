@@ -1354,6 +1354,10 @@
     outline-offset: calc(-1 * var(--cw-focus-width));
   }
 
+  .cw-select__option[aria-disabled="true"] {
+    color: var(--cw-fg-muted);
+  }
+
   .cw-select__option[aria-selected="true"] {
     background: var(--cw-accent-soft-bg);
     color: var(--cw-accent-soft-fg);

@@ -12,7 +12,9 @@ export async function checkModels(page, base, checkAccessibility) {
   const api = base + '/api/v1/system/models';
   const diagnostics = base + '/api/v1/diagnostics/egpu';
   const report = { model_id: 'springbock', sha256: 'f'.repeat(64), failure: { phase: 'load', error: 'failed to load' } };
-  const endpoint = url => url.href === diagnostics || url.href === api || url.href === api + '/retry';
+  // The installed server saves the external choice, because it also hands it to the Jetlink app.
+  const installed = base + '/api/egpu/model';
+  const endpoint = url => url.href.startsWith(installed) || url.href === diagnostics || url.href === api || url.href === api + '/retry';
   const capabilities = base + '/api/v1/capabilities';
   const key = 'ab'.repeat(32);
   const gpu = {
@@ -26,14 +28,25 @@ export async function checkModels(page, base, checkAccessibility) {
       choice('light-speed', 'Light Speed', { noo: true, size: 120000000 }),
       choice('springbock-noo-v8', 'Springbock NOO v8', { noo: true, jetson_only: true }),
     ] },
-    internal: { current: 'standard', pending: 'standard', options: [
-      choice('standard', 'Standard'), choice('nav', 'K-model Nav', { noo: true }),
+    internal: { current: 'cd210', pending: 'cd210', options: [
+      choice('cd210', 'CD210'), choice('popv2', 'POPv2'), choice('dtr6', 'DTR6'),
     ] },
     jetson_fresh: true, internal_failed: false, gpu,
     jetlink: {
       host: 'jetson', state: 'ready', severity: 'ok', stage: null, detail: null, usb_block: null, update: null,
       addresses: ['192.168.60.2'], temperature: 61.4, active: true, fresh: true,
     },
+  };
+  const known = (id, name, extra) => ({ id, name, noo: false, host_only: false, jetson_sha256: id.padEnd(64, '0'), ...extra });
+  const library = {
+    effective: 'springbock',
+    models: [known('springbock', 'Springbock', { host_only: true }), known('flip-flop', 'Flip Flop'), known('light-speed', 'Light Speed')],
+    internal_model: {
+      models: [{ id: 'cd210', name: 'CD210', available: true }, { id: 'popv2', name: 'POPv2', available: true },
+        { id: 'dtr6', name: 'DTR6', available: false }],
+      last: { selected: 'cd210', running: 'cd210', error: null },
+    },
+    app_pick: { model: 'flip-flop', failed: false },
   };
   const writes = [];
   const features = async route => {
@@ -49,6 +62,15 @@ export async function checkModels(page, base, checkAccessibility) {
     if (request.url() === diagnostics) {
       assert.equal(request.method(), 'GET');
       return gpu.failure_phase ? route.fulfill({ json: report }) : route.fulfill({ status: 404 });
+    }
+    if (request.url() === installed) return route.fulfill({ json: { ok: true, library, jetlink: null } });
+    if (request.url() === installed + '/library') {
+      assert.equal(request.method(), 'POST');
+      const body = request.postDataJSON();
+      writes.push(body);
+      snapshot.external.pending = library.app_pick.model = body.model;
+      library.app_pick.failed = false;
+      return route.fulfill({ json: { ok: true, library } });
     }
     if (request.url() === api + '/retry') {
       assert.equal(request.method(), 'POST');
@@ -70,7 +92,7 @@ export async function checkModels(page, base, checkAccessibility) {
       path: resolve(process.env.CARROT_SCREENSHOTS, name + '-' + page.viewportSize().width + '.png'),
     });
   };
-  await page.route(capabilities, features, { times: 4 });
+  await page.route(capabilities, features, { times: 6 });
   await page.route(endpoint, respond);
   try {
     await page.goto(url);
@@ -120,9 +142,24 @@ export async function checkModels(page, base, checkAccessibility) {
     await boots('external', 'Springbock', 'Light Speed');
     assert.equal(await row.getAttribute('aria-expanded'), 'true');
     assert.ok(await use.isDisabled());
-    await group('internal').getByRole('combobox').click();
-    await page.getByRole('option', { name: /K-model Nav/ }).click();
-    await boots('internal', 'Standard', 'K-model Nav');
+    await group('external').locator('[data-pick]').getByText(t.appPick + ': Light Speed').waitFor();
+    // A choice that did not reach the app can be sent again.
+    library.app_pick.failed = true;
+    await page.reload();
+    await group('external').getByText(t.appPickFailed).waitFor();
+    await row.click();
+    await use.click();
+    await confirm.click();
+    await group('external').getByText(t.appPickFailed).waitFor({ state: 'detached' });
+    const combobox = group('internal').getByRole('combobox');
+    await combobox.click();
+    assert.equal(await page.getByRole('option', { name: 'DTR6 (' + t.notInstalled + ')' }).getAttribute('aria-disabled'), 'true');
+    await page.getByRole('option', { name: 'POPv2' }).click();
+    await group('internal').locator('[data-last]').getByText(t.lastDrive + ': CD210 · POPv2 ' + t.internalNext).waitFor();
+    await group('internal').getByText(t.internalSaved).waitFor();
+    library.internal_model.last = { selected: 'popv2', running: 'cd210', error: 'no bundle' };
+    await page.reload();
+    await group('internal').getByText('POPv2 ' + t.internalFailed + ' (no bundle)').waitFor();
     await shot('models');
     await panel.getByRole('tab', { name: 'eGPU' }).click();
     await page.waitForURL(url + '?panel=gpu');
@@ -159,8 +196,9 @@ export async function checkModels(page, base, checkAccessibility) {
     await panel.getByText(t.queued).waitFor();
     assert.equal(await panel.locator('[data-action=retry-model]').count(), 0);
     assert.deepEqual(writes, [
-      { kind: 'external', id: 'light-speed', expected: 'flip-flop' },
-      { kind: 'internal', id: 'nav', expected: 'standard' },
+      { action: 'select', model: 'light-speed' },
+      { action: 'select', model: 'light-speed' },
+      { kind: 'internal', id: 'popv2', expected: 'cd210' },
       { key },
     ]);
     // Reload the deep link with the packaged host's real capabilities and stop polling before teardown.

@@ -7,8 +7,9 @@ export const chosen = (group: ModelGroup, id?: string | null) => group.options.f
 export const nameOf = (group: ModelGroup, id?: string | null) => chosen(group, id)?.name ?? id ?? undefined;
 export const present = (item: ModelChoice, fresh: boolean) => item.downloaded || (fresh && !!item.jetson_bytes);
 
-export function description(item: ModelChoice, t: Labels) {
+export function description(item: ModelChoice, hostOnly: boolean, t: Labels) {
   const details = [item.noo ? t.noo : t.noNav];
+  if (hostOnly) details.push(t.noEgpu);
   if (item.size != null) details.push(size(item.size));
   if (item.downloaded) details.push(t.downloaded);
   else if (item.partial_bytes) details.push(t.partial);

@@ -3,9 +3,12 @@ import {
   apiJson, createMemory, HttpError, supportsFeature, type Capabilities, type GpuStatus, type ModelChoice,
   type ModelGroup, type ModelSnapshot, type paths,
 } from '@carrot/protocol';
+import { changeLegacy, LegacyError, readLegacy } from '../legacy';
+import type { ModelLibrary } from './library';
 
 const models = '/api/v1/system/models' satisfies keyof paths;
 const retry = '/api/v1/system/models/retry' satisfies keyof paths;
+const details = '/api/egpu/model';
 export type Kind = 'external' | 'internal';
 export type Change =
   | { kind: Kind; choice: ModelChoice; expected: string }
@@ -63,10 +66,13 @@ async function submit(change: Change): Promise<ModelSnapshot | Failure> {
       return data.gpu?.retry_pending ? data : 'failed';
     }
     const { kind, expected, choice } = change;
-    const data = validate(await apiJson('patch', models, { body: { kind, expected, id: choice.id } }));
+    // The installed server also hands an external model to the Jetlink app.
+    if (kind === 'external') await changeLegacy(details + '/library', { action: 'select', model: choice.id });
+    const data = validate(kind === 'external' ? await apiJson('get', models, { signal: AbortSignal.timeout(6000) })
+      : await apiJson('patch', models, { body: { kind, expected, id: choice.id } }));
     return data[kind].pending === choice.id ? data : 'conflict';
   } catch (error) {
-    if (error instanceof HttpError && error.status === 409) return 'conflict';
+    if (error instanceof HttpError ? error.status === 409 : error instanceof LegacyError && error.kind === 'refused') return 'conflict';
     if (error instanceof HttpError && error.status === 403) return 'forbidden';
     return 'failed';
   }
@@ -82,6 +88,7 @@ const memory = createMemory<ModelSnapshot>();
 
 export function createModelSource(features: () => Capabilities | undefined, panel: () => Panel | undefined) {
   const [snapshot, setSnapshot] = createSignal<ModelSnapshot>();
+  const [library, setLibrary] = createSignal<ModelLibrary>();
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'error' | 'unsupported'>('loading');
   const [result, setResult] = createSignal<Outcome>();
   const [busy, setBusy] = createSignal(false);
@@ -112,6 +119,13 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     schedule();
   }
 
+  /** Only adds to the snapshot, so the page works without it. */
+  async function look(signal: AbortSignal) {
+    if (panel() !== 'library') return;
+    const data = await readLegacy<ModelLibrary>(details, signal).catch(() => undefined);
+    if (!signal.aborted) setLibrary(data);
+  }
+
   function refresh() {
     if (preview() || busy()) return;
     void load();
@@ -125,6 +139,7 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     try {
       if (pending) await pending;
       signal.throwIfAborted();
+      void look(signal);
       const mark = memory.mark();
       const data = validate(await apiJson('get', models, { signal, timeoutMs: 6000 }));
       signal.throwIfAborted();
@@ -180,7 +195,7 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     if (busy() || pending || !change || !data || !signal || signal.aborted) return;
     if (change.kind === 'retry'
       ? !canRetry() || retryKey(data.gpu) !== change.key
-      : !canSelect() || data[change.kind].pending !== change.expected || change.choice.id === change.expected
+      : !canSelect() || data[change.kind].pending !== change.expected
         || !data[change.kind].options.includes(change.choice)) return;
     setPreview(undefined);
     setBusy(true);
@@ -198,12 +213,13 @@ export function createModelSource(features: () => Capabilities | undefined, pane
       void load();
     } else {
       publish(receipt);
+      void look(signal);
       setResult({ kind: change.kind, state: 'saved' });
     }
   }
 
   return {
-    snapshot, status, result, busy, preview, task, canSelect, canRetry, canReport, ask, apply,
+    snapshot, library, status, result, busy, preview, task, canSelect, canRetry, canReport, ask, apply,
     confirm: () => apply(preview()),
     cancel() { setPreview(undefined); schedule(); },
     reload() {

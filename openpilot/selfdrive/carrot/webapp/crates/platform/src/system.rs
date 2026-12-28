@@ -1,9 +1,6 @@
 //! The host supplies the system, model storage and catalog roots. Reads never
 //! initialize storage or accept a filename from an HTTP request.
-use crate::{
-    Directory, ReadError,
-    models::{ModelFiles, internal_name},
-};
+use crate::{Directory, ReadError, models::ModelFiles};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -20,7 +17,6 @@ pub struct SystemFiles {
 struct BootSelection {
     boot: String,
     selected: String,
-    internal: Option<String>,
 }
 #[derive(Deserialize)]
 struct CatalogEntry {
@@ -138,16 +134,12 @@ impl SystemFiles {
     }
 
     /// boot-selection.json is frozen at launch. Pending preferences can differ.
-    pub fn boot_model(&self, external: bool) -> Result<Option<String>, ReadError> {
+    pub fn boot_model(&self) -> Result<Option<String>, ReadError> {
         let selection = Directory::open(&self.models)?.read("boot-selection.json", 64 * 1024)?;
         let selection: BootSelection =
             serde_json::from_slice(&selection).map_err(|_| ReadError::Malformed)?;
         if selection.boot != Self::boot_id(&self.root)? {
             return Ok(None);
-        }
-        if !external {
-            let name = internal_name(selection.internal.as_deref().unwrap_or_default());
-            return Ok(Some(name.to_owned()));
         }
         let catalog = Directory::open(&self.catalog)?.read("catalog.json", 512 * 1024)?;
         let catalog: BTreeMap<String, CatalogEntry> =

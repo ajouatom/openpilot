@@ -92,13 +92,16 @@ fn snapshot(
         ModelError::Read(_) => ErrorCode::Unavailable,
     };
     let library = match op {
-        Operation::Select(change) => files
-            .select(
-                matches!(change.kind, ModelKind::Internal),
-                &change.id,
-                &change.expected,
-            )
-            .map_err(error)?,
+        Operation::Select(change) => match change.kind {
+            ModelKind::External => files.select(&change.id, &change.expected).map_err(error)?,
+            ModelKind::Internal => {
+                let params = source.params()?;
+                params
+                    .select_internal_model(&change.id, &change.expected)
+                    .map_err(error)?;
+                files.library().map_err(|_| ErrorCode::Unavailable)?
+            }
+        },
         Operation::Read => files.library().map_err(|_| ErrorCode::Unavailable)?,
         Operation::Retry(change) => {
             if change.key.len() != 64 || !change.key.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -110,8 +113,9 @@ fn snapshot(
     };
 
     // A missing device signal is unknown. Boot selection alone cannot establish activity.
-    let params = source.params().ok();
-    let flag = |name| match params.as_ref()?.setting_int(name).ok()? {
+    let params = source.params()?;
+    let (internal, internal_failed) = params.internal_model();
+    let flag = |name| match params.setting_int(name).ok()? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
@@ -165,8 +169,8 @@ fn snapshot(
     });
     Ok(ModelSnapshot {
         external: group(library.external),
-        internal: group(library.internal),
-        internal_failed: library.internal_failed,
+        internal: group(internal),
+        internal_failed,
         jetson_fresh: library.jetson_fresh,
         gpu,
         jetlink: files.jetlink().map(jetlink),

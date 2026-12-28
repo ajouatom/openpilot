@@ -50,14 +50,18 @@ fn read<T>(failed: &mut Vec<String>, field: &str, result: Result<T, ReadError>) 
     }
 }
 
-/// Which of the two boot selections to name. A loading GPU already counts.
+/// The external model or the comma's own. A loading GPU already counts.
 fn boot_model(params: &Params, files: &SystemFiles) -> Result<Option<String>, ReadError> {
     let flag = |name| params.setting_int(name).ok().map(|value| value == 1);
     let gpu = match (flag("UsbGpuActive"), flag("UsbGpuLoading")) {
         (Some(true), _) | (_, Some(true)) => Some(true),
         (active, _) => active,
     };
-    files.boot_model(files.external_model(gpu))
+    if files.external_model(gpu) {
+        files.boot_model()
+    } else {
+        Ok(Some(params.internal_model_name()))
+    }
 }
 
 pub(crate) fn snapshot(

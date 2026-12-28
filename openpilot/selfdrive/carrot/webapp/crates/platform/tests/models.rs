@@ -56,17 +56,8 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
     let files = &fixture.files;
     let defaults = files.library().unwrap();
     assert!(!fixture.models.exists());
-    assert_eq!(defaults.internal.current, None);
     assert_eq!(defaults.external.current, None);
-    assert_eq!(defaults.internal.pending, "cd210");
     assert_eq!(defaults.external.pending, "n16");
-    assert!(
-        defaults
-            .internal
-            .options
-            .iter()
-            .any(|m| m.id == "dtr6" && !m.noo)
-    );
     assert!(
         defaults
             .external
@@ -77,30 +68,23 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
     assert!(!defaults.external.options.iter().any(|m| m.id == "md-v3"));
 
     fs::create_dir(&fixture.models).unwrap();
-    let boot = json!({"boot":"test-boot", "selected":"md-v3", "internal":"cd210", "internal_failed": true});
+    let boot = json!({"boot":"test-boot", "selected":"md-v3"});
     fixture.write("boot-selection.json", boot.clone());
     fixture.write("selection.json", json!({"selected":"md-v3"}));
     assert_eq!(
-        files.select(false, "md-v3", "n16").unwrap_err(),
+        files.select("md-v3", "n16").unwrap_err(),
         ModelError::Invalid
     );
-    let changed = files.select(true, "cheddar", "cd210").unwrap();
-    assert_eq!(changed.external.pending, "n16");
-    assert_eq!(changed.internal.pending, "cheddar");
     assert_eq!(
-        files.select(true, "dtr6", "cd210").unwrap_err(),
+        files.select("light-speed", "springbock").unwrap_err(),
         ModelError::Conflict
     );
-    let both = files.select(false, "flip-flop", "n16").unwrap();
-    assert_eq!(both.external.current.as_deref(), Some("md-v3"));
-    assert_eq!(both.internal.current.as_deref(), Some("cd210"));
-    assert!(both.internal_failed);
-    assert_eq!(both.internal.pending, "cheddar");
-    assert_eq!(both.external.pending, "flip-flop");
+    let changed = files.select("flip-flop", "n16").unwrap();
+    assert_eq!(changed.external.current.as_deref(), Some("md-v3"));
+    assert_eq!(changed.external.pending, "flip-flop");
     for (name, expected) in [
         ("boot-selection.json", boot),
         ("selection.json", json!({"selected":"flip-flop"})),
-        ("internal-selection.json", json!({"selected":"cheddar"})),
     ] {
         let bytes = fs::read(fixture.models.join(name)).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
@@ -112,9 +96,6 @@ fn frozen_and_pending_choices_are_independent_and_retired_models_cannot_be_selec
     .unwrap();
     let stale = files.library().unwrap();
     assert_eq!(stale.external.current, None);
-    assert_eq!(stale.internal.current, None);
-    assert!(!stale.internal_failed);
-    assert_eq!(stale.internal.pending, "cheddar");
     assert_eq!(stale.external.pending, "flip-flop");
 }
 
@@ -176,7 +157,7 @@ fn native_lock_contention_and_unsafe_destinations_do_not_replace_a_preference() 
     fs::create_dir(&fixture.models).unwrap();
     let lock = fs::File::create(fixture.models.join(".library.lock")).unwrap();
     carrot_platform::lock_exclusive(&lock, std::time::Duration::ZERO).unwrap();
-    let save = || fixture.files.select(false, "springbock", "n16");
+    let save = || fixture.files.select("springbock", "n16");
     assert!(matches!(save(), Err(ModelError::Read(_))));
     let path = fixture.models.join("selection.json");
     assert!(!path.exists());
