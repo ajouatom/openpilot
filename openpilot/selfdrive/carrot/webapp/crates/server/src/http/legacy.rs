@@ -135,12 +135,13 @@ async fn forward(Extension(backend): Extension<Backend>, request: Request) -> Re
     let Some(port) = backend.port else {
         return unavailable();
     };
-    let Ok(slot) = backend.slots.try_acquire_owned() else {
-        return unavailable();
-    };
     let (parts, body) = request.into_parts();
     let Ok(body) = to_bytes(body, MAX_REQUEST).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    // Only now: a phone that left in the middle of a request must not keep a slot.
+    let Ok(slot) = backend.slots.try_acquire_owned() else {
+        return unavailable();
     };
     let (reply, receive) = oneshot::channel();
     tokio::task::spawn_blocking(move || {

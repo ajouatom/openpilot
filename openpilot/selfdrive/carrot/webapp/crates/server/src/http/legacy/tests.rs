@@ -112,6 +112,10 @@ async fn only_listed_addresses_of_the_own_page_reach_the_installed_server() {
         ("POST", "/api/bluetooth/config", ORIGIN, 2, 404),
         ("POST", "/api/assistant/drive/other", ORIGIN, 2, 404),
         ("GET", "/api/tools/storage/", ORIGIN, 0, 404),
+        ("GET", "/api/tools/storage/../jobs", ORIGIN, 0, 404),
+        ("GET", "/api/bluetooth%2f..%2ftools%2fjobs", ORIGIN, 0, 404),
+        ("GET", "/api/%62luetooth", ORIGIN, 0, 404),
+        ("GET", "/api//bluetooth", ORIGIN, 0, 404),
         ("GET", "/api/obd/clear", ORIGIN, 0, 405),
         ("HEAD", "/api/dashcam/download-range", ORIGIN, 0, 405),
         ("POST", "/api/obd/clear", "http://other.invalid", 2, 403),
@@ -149,6 +153,27 @@ async fn requests_pass_unchanged_and_only_the_assistant_keeps_its_token() {
                 "authorization": token, "cookie": null})
         );
     }
+}
+
+#[tokio::test]
+async fn requests_that_never_finish_arriving_leave_room_for_others() {
+    let port = installed(Default::default()).await;
+    let web = web(Access::new(HOST.parse().unwrap()), Some(port));
+    let unfinished = (0..SLOTS).map(|_| {
+        let request = Request::post("/api/virtual-shift/stop")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, ORIGIN)
+            .body(Body::from_stream(futures_util::stream::pending::<
+                io::Result<Bytes>,
+            >()))
+            .unwrap();
+        tokio::spawn(web.clone().oneshot(request))
+    });
+    let unfinished: Vec<_> = unfinished.collect();
+    tokio::task::yield_now().await;
+    let response = send(&web, "GET", "/api/bluetooth", ORIGIN, vec![]).await;
+    assert_eq!(response.status(), 409);
+    assert!(unfinished.iter().all(|request| !request.is_finished()));
 }
 
 #[tokio::test]
