@@ -8,15 +8,32 @@ from cluster_renderer import rl, rl_color
 
 WHITE = (247, 245, 242)
 GREEN = (82, 242, 154)
-GOLD = (255, 204, 68)
+GOLD = (245, 200, 76)
+DANGER = (240, 56, 78)
+ENGAGED = (240, 130, 62)
+DIM = (154, 148, 138)
 MUTED = (170, 182, 198)
 INK = (6, 10, 14)
 FONT_DIR = Path(__file__).parent / "assets/fonts"
 
 
+def lead_text_color(vehicle, ego_kph):
+    """C4 lead_box::LeadLevel, in metres and seconds."""
+    distance = vehicle.longitudinal_m
+    if distance is None or distance < 0:
+        return WHITE
+    relative = getattr(vehicle, "relative_speed_mps", None)
+    if relative is None and vehicle.absolute_speed_kph is not None:
+        relative = (vehicle.absolute_speed_kph - ego_kph) / 3.6
+    ttc = distance / -relative if relative is not None and relative < -0.3 else float("inf")
+    if distance < 6.5 or ttc < 3.0:
+        return (242, 103, 119)  # C4 mixes danger with 25% primary text.
+    return GOLD if distance < 11.0 or ttc < 6.0 else WHITE
+
+
 def renderer_for(base, *, live=False):
     class DriveRenderer(base):
-        _drive = False
+        _ego_kph = 0.
         _faces = None
 
         def open(self, *args, **kwargs):
@@ -53,37 +70,40 @@ def renderer_for(base, *, live=False):
                                              cr.CLUSTER_SCREEN_MODE_NAV_MODEL))
 
         def _font_for_text(self, text):
-            if self._drive and all(ord(c) in self._glyphs for c in text):
+            if self._usb_drive and all(ord(c) in self._glyphs for c in text):
                 return self._faces[800]
             return super()._font_for_text(text)
 
         def render(self, state, signal_lights=None):
-            self._drive = self._modern(state)
+            self._usb_drive = bool(self._modern(state))
+            self._ego_kph = state.speed_kph
             try:
                 super().render(state, signal_lights)
             finally:
-                self._drive = False
+                self._usb_drive = False
 
-        def _scene_for_state(self, state, highlight_lane_lit, theme):
-            scene = super()._scene_for_state(state, highlight_lane_lit, theme)
-            if not self._drive or not scene.planned_path:
-                return scene
-            # Reuse the projected path edges, including the existing cut-off at a blocking lead.
-            edge = next((s for s in scene.planned_path if s.color == theme.path_shadow), None)
-            if edge is None:
-                return scene
-            on = state.lfa_active
-            tint = (245, 138, 69) if on else (212, 207, 197)
-            strips = [replace(edge, color=(*tint, 61 if on else 31))]
-            for side in ("left", "right"):
-                outer = getattr(edge, side)
-                inner = tuple(replace(a, x=a.x*.94 + b.x*.06, y=a.y*.94 + b.y*.06)
-                              for a, b in zip(outer, edge.right if side == "left" else edge.left))
-                strips.append(replace(edge, **{side: outer, "right" if side == "left" else "left": inner},
-                                      color=(*tint, 240 if on else 180)))
-            strips.extend(s for s in scene.planned_path if s.color not in
-                          (theme.path_shadow, theme.path_body, theme.path_highlight))
-            return replace(scene, planned_path=tuple(strips))
+        def _draw_side_warnings(self, state):
+            # Keep the warning on the driving panel even when its map swaps sides.
+            width = cr.NAVI_LIVE_PANEL_X
+            for i, active in enumerate((state.left_blindspot, state.right_blindspot)):
+                if not active:
+                    continue
+                color = DANGER if state.blindspot_confirmed[i] else GOLD
+                bright, clear = rl_color(color, 155), rl_color(color, 0)
+                rl.draw_rectangle_gradient_h(width - 48 if i else 0, 0, 48, cr.DESIGN_HEIGHT,
+                                             clear if i else bright, bright if i else clear)
+                rl.draw_rectangle(width - 5 if i else 0, 0, 5, cr.DESIGN_HEIGHT, rl_color(color))
+
+        def _draw_signal_lamp(self, state):
+            from openpilot.selfdrive.carrot.signal_display import display_requested, signal_display_status
+            center = rl.Vector2(1010, 60)
+            if display_requested():
+                color, held, _ = signal_display_status()
+                rgb = ((160, 165, 170), (255, 75, 75), (60, 255, 120), (255, 185, 40))[color]
+                rl.draw_ring(center, 31, 35, 0, 360, 64, rl_color(INK))
+                rl.draw_ring(center, 32, 35, 0, 360, 64, rl_color(rgb, 140 if held else 255))
+            if state in (1, 2):
+                rl.draw_circle_v(center, 27, rl_color(DANGER if state == 1 else (66, 194, 133)))
 
         def _type(self, value, x, y, size, color=WHITE, *, align=.0, heavy=False, shadow=True, room=0):
             text = str(value)
@@ -102,25 +122,26 @@ def renderer_for(base, *, live=False):
             return x + extent.x, y + extent.y * .8
 
         def _draw_speed_block(self, state, *, tpms_offset_x=0.0):
-            if not self._drive:
+            if not self._usb_drive:
                 return super()._draw_speed_block(state, tpms_offset_x=tpms_offset_x)
+            self._draw_side_warnings(state)
             draw = self._type
             speed = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
             value = round(cr.display_speed(cr.clamp(speed, 0., cr.MAX_SPEED_KPH), self.is_metric))
-            theme = self._current_theme()
             cruise = self._cruise_set_visible(state)
             override_visible = cruise and state.cruise_override_kph is not None
-            draw(self._cruise_set_speed_text(state), 17, 199, 77,
-                 self._cruise_set_color(state, theme) if cruise else MUTED, heavy=True, room=116 if override_visible else 196)
+            drive_color = WHITE if state.driver_override else ENGAGED if state.cruise_display_state == "engaged" else DIM
+            draw(self._cruise_set_speed_text(state), 17, 199, 77, drive_color if cruise else DIM,
+                 heavy=True, room=116 if override_visible else 196)
             if override_visible:
                 target = round(cr.display_speed(state.cruise_override_kph, self.is_metric))
                 reason = state.cruise_override_label or ""
-                tint = {1: cr.GREEN, 2: cr.CRUISE_OVERRIDE_APPLY_COLOR, 3: cr.VEHICLE_NAVI, 4: cr.AMBER}
-                draw(target, 181, 205, 50, tint.get(state.cruise_override_color_mode, GOLD), heavy=True, align=.5, room=81)
+                tint = GOLD if state.cruise_override_color_mode in (0, 2) else (230, 226, 218)
+                draw(target, 181, 205, 50, tint, heavy=True, align=.5, room=81)
                 if reason.isascii():
-                    draw(reason, 181, 241, 25, align=.5, room=98)
+                    draw(reason, 181, 241, 25, tint, align=.5, room=98)
                 else:
-                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 241, 23, WHITE, INK, 2, anchor="center")
+                    self._draw_text_with_stroke(self._ellipsize_text(reason, 23, 98), 181, 241, 23, tint, INK, 2, anchor="center")
             right, baseline = draw(value, 110, 328, 202, align=.5, heavy=True, room=211)
             draw(cr.speed_unit(self.is_metric), right + 6, baseline - 10, 25)
             draw(state.gear_text, 34, 435, 46, heavy=True)
@@ -136,18 +157,13 @@ def renderer_for(base, *, live=False):
                 self._draw_text_with_stroke(self._ellipsize_text(mode, 30, 163),81,435,30,state.carrot_cruise_color or WHITE,INK,2)
             if state.cruise_gap:
                 for i in range(4):
-                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, WHITE if i < state.cruise_gap else (82, 85, 87))
+                    self._rounded_rect(266 + i * 29, 428, 24, 14, 5, drive_color if i < state.cruise_gap else (82, 85, 87))
             if state.speed_limit_kph is not None:
                 limit = str(round(cr.display_speed(state.speed_limit_kph, self.is_metric)))
                 for r, color in ((47, WHITE), (44, (199, 39, 36)), (34, WHITE)):
                     rl.draw_circle(853, 64, r, rl_color(color))
                 draw(limit, 853, 65, 43, INK, heavy=True, align=.5, shadow=False, room=58)
-            rl.rl_push_matrix()
-            rl.rl_translatef(1010, 60, 0.)
-            rl.rl_scalef(1.65, 1.65, 1.)
-            rl.rl_translatef(-cr.SPEED_MODEL_TRAFFIC_CENTER_X, -cr.SPEED_MODEL_TRAFFIC_CENTER_Y, 0.)
-            self._draw_model_traffic_state(state.traffic_state)
-            rl.rl_pop_matrix()
+            self._draw_signal_lamp(state.traffic_state)
             self._draw_ev_mode_indicator(state, center_x=right + 37, center_y=baseline - 45)
             rl.rl_push_matrix()
             rl.rl_translatef(tpms_offset_x, 0., 0.)
@@ -162,15 +178,15 @@ def renderer_for(base, *, live=False):
                                             INK, 2, anchor="center")
 
         def _draw_accel_block(self, state):
-            if not self._drive:
+            if not self._usb_drive:
                 super()._draw_accel_block(state)
 
         def _draw_steering_output_block(self, state):
-            if not self._drive:
+            if not self._usb_drive:
                 super()._draw_steering_output_block(state)
 
         def _draw_drive_status(self, state):
-            if not self._drive:
+            if not self._usb_drive:
                 return super()._draw_drive_status(state)
             self._draw_lfa_status_icon(state, 100)
             if state.center_clock_text:
@@ -235,18 +251,19 @@ def renderer_for(base, *, live=False):
             else:
                 # Match the original pearl eyes. An unknown eyelid has no pupil.
                 for ex, openness in ((cx - 25, left), (cx + 25, right)):
-                    h = 46 * (openness if openness is not None else 1)
+                    h = 22 * (openness if openness is not None else 1)
                     eye = color if warning or openness is not None else unknown
-                    rl.draw_rectangle_rounded(rl.Rectangle(ex-19, cy-h/2-1, 38, h+2), 1, 12, rl_color(INK))
-                    rl.draw_rectangle_rounded(rl.Rectangle(ex-18, cy-h/2, 36, h), 1, 12, rl_color(eye))
+                    rl.draw_ellipse(ex, int(cy), 20, h + 2, rl_color(INK))
+                    rl.draw_ellipse(ex, int(cy), 18, h, rl_color(eye))
                     if openness is not None and openness > .22:
-                        px, py = ex + x * 6.72, cy + y * h * .12
-                        rl.draw_rectangle_rounded(rl.Rectangle(px-9, py-h*.24, 18, h*.48), 1, 10, rl_color((58,53,48)))
-                        rl.draw_circle_v(rl.Vector2(px+3,py-h*.096), min(18,h*.48)*.14, rl_color(pearl))
+                        px, py = round(ex + x * 5), round(cy + y * h * .14)
+                        radius = min(10, h * .55)
+                        rl.draw_circle(px, py, radius, rl_color((42, 36, 32)))
+                        rl.draw_circle_v(rl.Vector2(px+radius*.28, py-radius*.32), radius*.28, rl_color(WHITE))
             self._type(label, cx, cy + 37, 21, color, align=.5)
 
         def _camera_vehicle_metric(self, vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two):
-            if not (self._drive and cr.vehicle_has_lead_one_metrics(vehicle) and not vehicle.cut_in):
+            if not (self._usb_drive and cr.vehicle_has_lead_one_metrics(vehicle) and not vehicle.cut_in):
                 return super()._camera_vehicle_metric(vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two)
             stopped = cr.camera_overlay_vehicle_is_stopped(vehicle)
             if not stopped and not cr.radar_info_shows_vehicle(radar_info_mode):
@@ -259,12 +276,12 @@ def renderer_for(base, *, live=False):
             if vehicle.longitudinal_m is not None:
                 distance = cr.format_radar_distance(vehicle.longitudinal_m, self.is_metric)
                 lines.append(cr.VehicleMetricLine(distance, x, marker.y + marker.height + 25, 39))
-            return cr.VehicleMetricLabel(vehicle, tuple(lines), GOLD, 1.5) if lines else None
+            return cr.VehicleMetricLabel(vehicle, tuple(lines), lead_text_color(vehicle, self._ego_kph), 1.5) if lines else None
 
         def _draw_vehicle_metric_labels(self, labels, bounds=None):
-            if self._drive and bounds is None:
+            if self._usb_drive and bounds is None:
                 labels = [
-                    replace(label, color=GOLD, lines=tuple(
+                    replace(label, color=lead_text_color(label.vehicle, self._ego_kph), lines=tuple(
                         replace(line, size=37, y=label.lines[-1].y - 8 - i * 40)
                         for i, line in enumerate(label.lines)))
                     if cr.vehicle_has_lead_one_metrics(label.vehicle) and not label.vehicle.cut_in else label
@@ -273,11 +290,11 @@ def renderer_for(base, *, live=False):
             return super()._draw_vehicle_metric_labels(labels, bounds)
 
         def _draw_center_clock(self, state, **kwargs):
-            if not self._drive:
+            if not self._usb_drive:
                 return super()._draw_center_clock(state, **kwargs)
 
         def _draw_git_status(self, status, network_address=None, actual_fps=None):
-            if not self._drive:
+            if not self._usb_drive:
                 return super()._draw_git_status(status, network_address, actual_fps)
             if network_address:
                 self._type(network_address, 862, 444, 23, align=1., room=170)
@@ -313,13 +330,13 @@ def renderer_for(base, *, live=False):
                     (report.hard_accel_count, report.hard_brake_count, report.hard_corner_count))):
                 text(label, 33 + i * 150, 430, 24, MUTED)
                 text(count, 145 + i * 150, 430, 33, GOLD if count else WHITE, align=1.)
-            old = self._drive
-            self._drive = True
+            old = self._usb_drive
+            self._usb_drive = True
             try:
                 self._draw_system_health_card(state, self._system_stats.sample(), x+497, 9, 284, 459,
                                               panel_bg=(14,18,24), panel_outline=(35,43,54), text_color=WHITE,
                                               muted_color=MUTED, target_fill=(14,18,24))
             finally:
-                self._drive = old
+                self._usb_drive = old
 
     return DriveRenderer
