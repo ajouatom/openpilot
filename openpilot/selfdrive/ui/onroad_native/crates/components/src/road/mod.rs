@@ -196,8 +196,6 @@ mod tests {
                 assert!(video.x <= content.x && video.right() >= content.right(), "{width} {video:?}");
                 assert!(video.y <= content.y && video.bottom() >= content.bottom(), "{width} {video:?}");
             }
-            let old = View { lens, zoom, shift_y: 0.0, content, rpy: [0.0; 3], wide_from_device: None };
-            println!("old {width} zoom {zoom}: {:?}", RoadProjection::new(old).video_rect(content));
         }
     }
 
