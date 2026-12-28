@@ -179,8 +179,7 @@ impl Power {
             Action::Uninstall => Kind::Uninstall,
             Action::RestartGpu => Kind::GpuCycle,
         };
-        // The user may restart the device at any time, also when this state cannot be read.
-        if kind != Kind::Reboot {
+        if !kind.always_allowed() {
             match params.setting_int("IsEngaged") {
                 Ok(0) => (),
                 Ok(1) => return Err(Conflict),

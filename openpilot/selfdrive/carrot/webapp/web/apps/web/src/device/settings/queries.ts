@@ -53,6 +53,16 @@ export function descriptionLines(item: Pick<Item, 'description'>, locale: Locale
   return text.split(/\s+(?=\d+:\s)/).map(line => line.trim()).filter(Boolean);
 }
 
+/** What each number means, for a setting whose text has one "0: ..." line for every value. */
+export function valueGuide(item: Item, locale: Locale) {
+  const { min, max } = item;
+  if (item.options || min == null || max == null) return;
+  const lines = item.description[lang(locale)].trim().split(/\r?\n/).map(line => /^\s*(-?\d+)\s*[:：]\s*(\S.*)$/.exec(line));
+  const first = lines.findIndex(Boolean);
+  const guide = first < 0 ? [] : lines.slice(first, first + max - min + 1);
+  if (guide.length === max - min + 1 && guide.every((line, i) => line?.[1] === String(min + i))) return guide.map(line => line![2]);
+}
+
 /** The catalog only says this in prose. */
 export function needsRestart(item: Pick<Item, 'description'>) {
   return /(?:reboot|restart) required|restart the vehicle/i.test(item.description.en);
@@ -121,6 +131,8 @@ export function settingValue(
   if (zero) return zero;
   const step = item.unit && item.unit > 0 ? item.unit : 1;
   if (item.options) return item.options[key][(value - (item.min ?? 0)) / step] || String(value);
+  const meaning = valueGuide(item, locale)?.[value - (item.min ?? 0)];
+  if (meaning) return value + ' · ' + meaning;
   if (item.control === 'toggle' || (item.min === 0 && item.max === 1)) {
     return value === 0 ? t.off : value === 1 ? t.on : String(value);
   }
@@ -238,7 +250,7 @@ function settingDetail(snapshot: SettingsSnapshot, name: string, locale: Locale)
   return {
     name, default: settingValue(snapshot, name, locale, item.default),
     range: item.min == null || item.max == null ? '—'
-      : [item.min, item.max].map(value => value === 0 && zeroLabel(item, name, locale)
+      : [item.min, item.max].map(value => (value === 0 && zeroLabel(item, name, locale)) || valueGuide(item, locale)
         ? measured(snapshot, item, value, locale) : settingValue(snapshot, name, locale, value)).join(' – '),
   };
 }

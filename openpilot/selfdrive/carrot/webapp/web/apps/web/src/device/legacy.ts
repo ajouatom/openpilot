@@ -5,17 +5,20 @@ type Problem = 'refused' | 'off' | 'failed';
 
 export class LegacyError extends Error {
   readonly kind: Problem;
+  /** The whole answer, when the server sent an object. */
+  readonly answer: unknown;
 
   /** The message is the server's own text. It is empty when nothing answered. */
-  constructor(kind: Problem, message = '') {
-    super(message);
+  constructor(kind: Problem, answer?: unknown) {
+    super(typeof answer === 'string' ? answer : String((answer as { error?: unknown } | undefined)?.error ?? ''));
     this.kind = kind;
+    this.answer = answer;
   }
 }
 
-function reason(text: string) {
+function parsed(text: string): unknown {
   try {
-    return String(JSON.parse(text).error ?? '');
+    return JSON.parse(text);
   } catch {
     return text;
   }
@@ -31,7 +34,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   }
   if (response.ok) return response.json();
   if (response.status === 503) throw new LegacyError('off');
-  throw new LegacyError(response.status === 409 ? 'refused' : 'failed', reason(await response.text()));
+  throw new LegacyError(response.status === 409 ? 'refused' : 'failed', parsed(await response.text()));
 }
 
 export const readLegacy = <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal });
