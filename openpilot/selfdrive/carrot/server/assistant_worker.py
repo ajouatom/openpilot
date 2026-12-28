@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
@@ -108,7 +109,17 @@ async def serve(sock):
     await writer.wait_closed()
 
 
+def configure_device_imports():
+  # The native host starts this module with only the checkout on PYTHONPATH.
+  # AGNOS installs the web dependencies in pydeps, outside its read-only venv.
+  deps = str(Path(__file__).resolve().parents[4] / 'pydeps')
+  if Path(deps).is_dir() and deps not in sys.path:
+    sys.path.insert(0, deps)
+    os.environ['PYTHONPATH'] = os.pathsep.join(filter(None, (deps, os.environ.get('PYTHONPATH'))))
+
+
 if __name__ == '__main__':
+  configure_device_imports()
   channel = socket.socket(fileno=os.dup(0))
   with open(os.devnull, 'rb') as null:
     os.dup2(null.fileno(), 0)

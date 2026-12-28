@@ -77,3 +77,18 @@ def test_tools_only_after_confirmation(tmp_path):
   assert asyncio.run(worker.request(commit))['status'] == 'running'
   assert asyncio.run(worker.request(commit))['status'] == 'running'
   assert started == [{'action': 'git_pull'}]
+
+
+def test_device_worker_loads_checkout_dependencies_once(monkeypatch, tmp_path):
+  import os
+  import sys
+  from openpilot.selfdrive.carrot.server import assistant_worker
+
+  (tmp_path / 'pydeps').mkdir()
+  monkeypatch.setattr(assistant_worker, '__file__', str(tmp_path / 'openpilot/selfdrive/carrot/server/assistant_worker.py'))
+  monkeypatch.setattr(sys, 'path', sys.path.copy())
+  monkeypatch.setenv('PYTHONPATH', str(tmp_path))
+  assistant_worker.configure_device_imports()
+  assistant_worker.configure_device_imports()
+  assert sys.path[0] == str(tmp_path / 'pydeps')
+  assert os.environ['PYTHONPATH'].split(os.pathsep) == [str(tmp_path / 'pydeps'), str(tmp_path)]
