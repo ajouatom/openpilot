@@ -3547,15 +3547,19 @@ def lane_highlight_color(route_mode: bool) -> Color:
 
 
 def bsd_lane_marking_offsets(state: ClusterUiState) -> tuple[float, ...]:
+    return _blocked_offsets(state, state.left_blindspot, state.right_blindspot)
+
+
+def _blocked_offsets(state: ClusterUiState, left: bool, right: bool) -> tuple[float, ...]:
     offsets: list[float] = []
-    if state.left_blindspot:
+    if left:
         lane_center_offset = (
             state.highlight_lane_offset
             if state.highlight_lane == "left" and state.highlight_lane_offset is not None
             else -1.0
         )
         offsets.append(lane_center_offset + 0.5)
-    if state.right_blindspot:
+    if right:
         lane_center_offset = (
             state.highlight_lane_offset
             if state.highlight_lane == "right" and state.highlight_lane_offset is not None
@@ -3568,9 +3572,12 @@ def bsd_lane_marking_offsets(state: ClusterUiState) -> tuple[float, ...]:
 def lane_marking_color_for_state(
     marking: LaneMarking,
     bsd_marking_offsets: tuple[float, ...],
+    corner_offsets: tuple[float, ...] = (),
 ) -> tuple[int, int, int]:
     if any(abs(marking.offset - offset) <= BSD_LANE_MARKING_MATCH_TOLERANCE for offset in bsd_marking_offsets):
         return RED
+    if any(abs(marking.offset - offset) <= BSD_LANE_MARKING_MATCH_TOLERANCE for offset in corner_offsets):
+        return (255, 134, 28)
     return marking.color
 
 
@@ -3608,6 +3615,7 @@ SCENE_STATE_FIELDS = (
     "extra_right_lane_visible",
     "left_blindspot",
     "right_blindspot",
+    "corner_blocked",
     "model_path",
     "route_overlay",
     "detected_vehicles",
@@ -3738,6 +3746,7 @@ def build_cluster_scene(
     lane_offset_ms = 0.0
     lane_collect_ms = 0.0
     bsd_marking_offsets = bsd_lane_marking_offsets(state)
+    corner_offsets = _blocked_offsets(state, *state.corner_blocked)
     for marking in state.lanes:
         if not marking.visible:
             continue
@@ -3749,7 +3758,7 @@ def build_cluster_scene(
             ),
             (
                 marking.width,
-                rgba(lane_marking_color_for_state(marking, bsd_marking_offsets)),
+                rgba(lane_marking_color_for_state(marking, bsd_marking_offsets, corner_offsets)),
                 LANE_MARKING_HEIGHT_M,
             ),
         )

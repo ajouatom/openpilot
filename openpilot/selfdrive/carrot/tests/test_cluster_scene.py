@@ -1070,3 +1070,27 @@ def test_corner_radar_detail_mode_still_obeys_display_budget() -> None:
 
   assert len(displayed) == cluster_scene.CORNER_RADAR_DISPLAY_POINT_LIMIT
   assert len({point.label for point in displayed}) == len(displayed)
+
+
+def test_corner_warning_is_per_side_and_does_not_replace_bsd():
+  state = _cluster_state(left_blindspot=True, corner_blocked=(True, True))
+  bsd = cluster_scene.bsd_lane_marking_offsets(state)
+  corner = cluster_scene._blocked_offsets(state, *state.corner_blocked)
+  assert cluster_scene.lane_marking_color_for_state(LaneMarking(-0.5), bsd, corner) == cluster_scene.RED
+  assert cluster_scene.lane_marking_color_for_state(LaneMarking(0.5), bsd, corner) == (255, 134, 28)
+  far = LaneMarking(1.5)
+  assert cluster_scene.lane_marking_color_for_state(far, bsd, corner) == far.color
+  assert "corner_blocked" in SCENE_STATE_FIELDS
+
+
+def test_usb_drive_layout_needs_fonts_and_a_forward_gear():
+  from modern_usb import renderer_for
+
+  renderer = renderer_for(ClusterUiRenderer)()
+  drive = _cluster_state(gear_text="D", onroad=True)
+  assert not renderer._modern(drive)
+  renderer._faces = {800: object(), 900: object()}
+  assert renderer._modern(drive)
+  for gear in ("P", "R", "N", None):
+    assert not renderer._modern(replace(drive, gear_text=gear))
+  assert not renderer._modern(replace(drive, onroad=False))
