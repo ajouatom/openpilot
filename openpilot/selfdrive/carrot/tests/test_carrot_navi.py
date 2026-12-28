@@ -977,3 +977,48 @@ def test_payload_rejects_encoded_or_invalid_road_limit():
   speed = speed_payload(300)
   assert speed["roadLimitValid"] is False
   assert speed["roadLimitKph"] == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_navigation_session_releases_control_without_reviving_old_data(monkeypatch):
+  from openpilot.selfdrive.carrot import carrot_navi
+
+  monkeypatch.setattr(carrot_navi, "FIRST_ITEM_TIMEOUT_S", .2, raising=False)
+  receiver = CarrotNaviReceiver()
+  async with TestClient(TestServer(create_app(receiver))) as client:
+    path = "/api/navi/ws/v2/control/test"
+    first = await client.ws_connect(path)
+    await first.send_json(requirements_query())
+    previous = await first.receive_json()
+    await first.close()
+    idle = await client.ws_connect(path)
+    assert not receiver.cereal_snapshot()["connected"]
+    empty = await client.ws_connect(path)
+    await empty.send_json(requirements_query())
+    assert (await empty.receive_json())["session_id"] != previous["session_id"]
+    assert not receiver.cereal_snapshot()["connected"]
+    closed = await empty.receive(timeout=1)
+    assert closed.type == WSMsgType.CLOSE and closed.data == 1012
+    await empty.close()
+
+    live = await client.ws_connect(path)
+    await live.send_json(requirements_query())
+    manifest = await live.receive_json()
+    sid = manifest["session_id"]
+    stream = next(item for item in manifest["streams"] if item["name"] == "vehicle")
+    item = await client.ws_connect(f"/api/navi/ws/v2/json/{sid}/vehicle")
+    await item.send_json(dict(type="item_update", protocol_version=2, session_id=sid,
+                              manifest_revision=manifest["revision"], schema_version=1, kind="json", name="vehicle",
+                              stream_handle=stream["stream_handle"], sequence=1, source_timestamp_ms=1234, sent_at_ms=1235,
+                              present=True, value={"speed_kph": 42.}))
+    await asyncio.sleep(.3)
+    assert receiver.cereal_snapshot()["connected"]
+    assert receiver.health()["session_received_count"] == 1
+    await live.close()
+    for _ in range(50):
+      if not receiver.cereal_snapshot()["connected"]:
+        break
+      await asyncio.sleep(.01)
+    assert not receiver.cereal_snapshot()["connected"]
+    await item.close()
+    await idle.close()
