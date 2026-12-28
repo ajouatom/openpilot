@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onSettled } from 'solid-js';
-import { apiJson, HttpError, type AssistantReply, type AssistantRequest } from '@carrot/protocol';
+import { connection } from './relay';
+import { HttpError, type AssistantReply, type AssistantRequest } from '@carrot/protocol';
 import { clearCredentials, clearSession, disconnectCredentials, restoredToken, sessionKey, storeSession, validToken } from './session';
 
 type State = 'idle' | 'checking' | 'unknown' | 'pending' | 'linked' | 'screen' | 'expired' | 'disconnected';
@@ -17,7 +18,7 @@ function failure(error: unknown, action: Action): Failure {
   return action === 'inspect' ? 'checkFailed' : action === 'disconnect' ? 'disconnectFailed' : 'codeFailed';
 }
 
-export function createConnection(disconnecting: (busy: boolean) => void, lost: () => string | undefined) {
+export function createConnection(direct: boolean, disconnecting: (busy: boolean) => void, lost: () => string | undefined) {
   let saved = restoredToken();
   let token = saved;
   let request: { controller: AbortController; background: boolean } | undefined;
@@ -123,7 +124,7 @@ export function createConnection(disconnecting: (busy: boolean) => void, lost: (
 
     async function send(body: AssistantRequest) {
       if (restoredToken() !== saved) return restore();
-      const reply = await apiJson('post', '/api/v1/assistant/connection', { body, signal, timeoutMs: 15000 });
+      const reply = await connection(direct, body, signal);
       if (signal.aborted || document.hidden) return;
       if (restoredToken() !== saved) return restore();
       return reply;

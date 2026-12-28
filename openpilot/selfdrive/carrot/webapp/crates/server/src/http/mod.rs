@@ -495,7 +495,10 @@ pub struct HostSources {
     /// Opt into local role grants and classification using the existing daemon status directory.
     #[cfg(target_os = "linux")]
     pub assistant_runtime: Option<std::path::PathBuf>,
-    /// Opt in to command execution only with an isolated trial media root.
+    /// Only the device host supplies a checkout for the local CarrotAssist worker.
+    #[cfg(target_os = "linux")]
+    pub assistant_device: Option<std::path::PathBuf>,
+    /// Enable the command ledger and the backup directory.
     #[cfg(target_os = "linux")]
     pub assistant_media: Option<std::path::PathBuf>,
     pub network: Option<NetworkSource>,
@@ -582,6 +585,9 @@ pub fn router_with_maintenance(
                 std::sync::Arc::new(crate::assistant::execution::Commands::new(
                     media,
                     jobs.clone(),
+                    sources
+                        .assistant_device
+                        .filter(|_| crate::assistant::grants::local_origin(&access.origin)),
                 ))
             });
     }

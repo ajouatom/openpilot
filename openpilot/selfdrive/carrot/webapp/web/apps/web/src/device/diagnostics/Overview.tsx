@@ -8,6 +8,7 @@ import { MapboxView } from '../mapbox';
 import { UploadPreference } from '../preferences';
 import { SshKeysView } from '../ssh';
 import { overviewLabels } from './overview-labels';
+import { phoneRelay } from '../assistant/relay';
 import { createStatuses } from './status';
 import { Tmux } from './Tmux';
 import './depth.css';
@@ -74,7 +75,8 @@ export function DiagnosticsView(props: Props) {
 
   // Loading stays blank. A failed read is never shown as zero or disconnected.
   function read<T>(feature: Parameters<typeof supportsFeature>[1], value: T | null | undefined, format: (value: T) => string) {
-    if (!supportsFeature(props.features, feature)) return t().unavailable;
+    if (!supportsFeature(props.features, feature)
+      && !(feature === 'assistant_connection' && phoneRelay(props.features))) return t().unavailable;
     return value === undefined ? undefined : value === null ? t().unknown : format(value);
   }
   const remote = () => read('bluetooth_status', status().bluetooth,
