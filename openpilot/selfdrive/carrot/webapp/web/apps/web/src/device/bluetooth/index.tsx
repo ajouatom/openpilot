@@ -1,9 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Button, Spinner, Switch } from '@carrot/ui';
 import { LoadingRows } from '@/shared/ui/loading';
-import type { Capabilities, RemoteDevice } from '@carrot/protocol';
+import type { Capabilities, RemoteDevice, SettingsSnapshot } from '@carrot/protocol';
 import type { Locale } from '@/shared/lib/shell-copy';
 import { ConfirmDialog } from '../ConfirmDialog';
+import type { SaveSetting } from '../settings/edits';
 import { bluetoothLabels } from './labels';
 import { createBluetooth } from './session';
 import { Editor } from './Editor';
@@ -14,7 +15,7 @@ import '../../pages/bluetooth/bluetooth.css';
 import './styles.css';
 
 export function BluetoothView(props: {
-  locale: Locale; features: Capabilities; car: boolean; onStatus: (text?: string) => void;
+  locale: Locale; features: Capabilities; car: boolean; snapshot?: SettingsSnapshot; save: SaveSetting; onStatus: (text?: string) => void;
 }) {
   const bt = createBluetooth(() => props.features);
   const t = createMemo(() => bluetoothLabels(props.locale));
@@ -137,86 +138,95 @@ export function BluetoothView(props: {
                 status().devices.find(device => device.address === address())?.name || address()}</p>
             }</Show>
           </section>
-          <div class="bt-layout">
-            <section class="bt-stack bt-panel" aria-labelledby="bt-paired">
-              <h2 class="cw-section-title" id="bt-paired">{t().bluetoothRegistered}</h2>
-              <Show when={!paired().length && !current()}>
-                <p class="cw-supporting-text">{ready() ? t().bluetoothEmpty : t().pairedOff}</p>
-              </Show>
-              <For each={paired()} keyed={remote => remote.address}>{device => {
-                const address = device().address;
-                const name = () => device().name || address;
-                const connect = () => device().connected ? t().bluetoothDisconnect : t().bluetoothConnect;
-                return (
-                  <article data-device={address} class="bt-device bt-stack">
-                    <h3 class="cw-section-label">{name()}</h3>
-                    <p class="cw-supporting-text">{[
-                      device().connected ? t().bluetoothConnected : t().bluetoothDisconnected,
-                      device().battery != null && t().bluetoothBattery.replace('{level}', String(device().battery)),
-                      device().config?.enabled ? t().bluetoothMappingOn : t().bluetoothMappingOff,
-                    ].filter(Boolean).join(' · ')}</p>
-                    <div class="bt-actions">
-                      <Button size="sm" variant="secondary" class={device().connected ? 'bt-disconnect' : 'bt-connect'} disabled={disabled()}
-                        aria-label={connect() + ' · ' + name()}
-                        onClick={() => void bt.request({ action: device().connected ? 'disconnect' : 'connect', address })}>
-                        {connect()}
-                      </Button>
-                      <Button size="sm" variant="secondary" class="bt-edit" aria-haspopup="dialog" aria-label={t().bluetoothDetails + ' · ' + name()}
-                        disabled={blocked() || (!!status().learning && status().learning !== address)}
-                        onClick={() => setEditor(device())}>{t().bluetoothDetails}</Button>
-                      <Button size="sm" class="bt-forget" variant="weak" disabled={disabled()} aria-haspopup="dialog"
-                        aria-label={t().bluetoothForget + ' · ' + name()} onClick={() => setForget(device())}>
-                        {t().bluetoothForget}
-                      </Button>
-                    </div>
-                  </article>
-                );
-              }}</For>
-              {monitor()}
-            </section>
-            <section class="bt-stack bt-panel" aria-labelledby="bt-nearby">
-              <div class="bt-actions bt-scan">
-                <h2 class="cw-section-title" id="bt-nearby">{t().bluetoothDiscover}</h2>
-                <Button size="sm" variant="primary" disabled={disabled()} onClick={() => void search()}>
-                  {scan() === 'searching' ? t().cancel : scan() === 'complete' ? t().bluetoothScanAgain : t().bluetoothScan}
-                </Button>
-              </div>
-              <Show when={scan() === 'idle'}><p class="cw-supporting-text">{t().scanHint}</p></Show>
-              <Show when={scan() === 'searching'}>
-                <div class="bt-actions cw-supporting-text" role="status"><Spinner size="sm" />{t().scanning}</div>
-              </Show>
-              <Show when={scan() === 'complete'}>
-                <Show when={!nearby().length}><p role="status" class="cw-supporting-text">{t().bluetoothNoResults}</p></Show>
-                <Show when={!current() && ['multiple', 'claimed'].includes(b1()?.state ?? '')}>
-                  <p role="status" class="cw-supporting-text">{t().b1} · {summary()}</p>
+          <Show when={!props.car} fallback={<CarMode t={t()} bt={bt} disabled={disabled()} />}>
+            <div class="bt-layout">
+              <section class="bt-stack bt-panel" aria-labelledby="bt-paired">
+                <h2 class="cw-section-title" id="bt-paired">{t().bluetoothRegistered}</h2>
+                <Show when={!paired().length && !current()}>
+                  <p class="cw-supporting-text">{ready() ? t().bluetoothEmpty : t().pairedOff}</p>
                 </Show>
-                <For each={nearby()} keyed={remote => remote.address}>{device =>
-                  <div class="bt-device bt-actions" data-device={device().address}>
-                    <h3 class="cw-section-label">
-                      {device().name ? alike(device()) ? device().name + ' · ' + device().address : device().name : device().address}
-                    </h3>
-                    <Show when={device().b1} fallback={
-                      <Button size="sm" variant="secondary" class="bt-pair" aria-haspopup="dialog" disabled={disabled()}
-                        aria-label={t().bluetoothPair + ' · ' + (device().name || device().address)}
-                        onClick={() => pair(device().address)}>
-                        {t().bluetoothPair}
-                      </Button>
-                    }>
-                      <Show when={!current()} fallback={<p class="cw-supporting-text">{t().b1Replace}</p>}>
-                        <Button size="sm" variant="secondary" class="bt-b1-select" disabled={disabled() || b1()?.state === 'updating'}
-                          onClick={() => void bt.request({ action: 'b1_register', address: device().address })}>
-                          {t().b1Select}
+                <For each={paired()} keyed={remote => remote.address}>{device => {
+                  const address = device().address;
+                  const name = () => device().name || address;
+                  const connect = () => device().connected ? t().bluetoothDisconnect : t().bluetoothConnect;
+                  return (
+                    <article data-device={address} class="bt-device bt-stack">
+                      <h3 class="cw-section-label">{name()}</h3>
+                      <p class="cw-supporting-text">{[
+                        device().connected ? t().bluetoothConnected : t().bluetoothDisconnected,
+                        device().battery != null && t().bluetoothBattery.replace('{level}', String(device().battery)),
+                        device().config?.enabled ? t().bluetoothMappingOn : t().bluetoothMappingOff,
+                      ].filter(Boolean).join(' · ')}</p>
+                      <div class="bt-actions">
+                        <Button size="sm" variant="secondary" class={device().connected ? 'bt-disconnect' : 'bt-connect'} disabled={disabled()}
+                          aria-label={connect() + ' · ' + name()}
+                          onClick={() => void bt.request({ action: device().connected ? 'disconnect' : 'connect', address })}>
+                          {connect()}
                         </Button>
+                        <Button size="sm" variant="secondary" class="bt-edit" aria-haspopup="dialog" aria-label={t().bluetoothDetails + ' · ' + name()}
+                          disabled={blocked() || (!!status().learning && status().learning !== address)}
+                          onClick={() => setEditor(device())}>{t().bluetoothDetails}</Button>
+                        <Button size="sm" class="bt-forget" variant="weak" disabled={disabled()} aria-haspopup="dialog"
+                          aria-label={t().bluetoothForget + ' · ' + name()} onClick={() => setForget(device())}>
+                          {t().bluetoothForget}
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                }}</For>
+                {monitor()}
+              </section>
+              <section class="bt-stack bt-panel" aria-labelledby="bt-nearby">
+                <div class="bt-actions bt-scan">
+                  <h2 class="cw-section-title" id="bt-nearby">{t().bluetoothDiscover}</h2>
+                  <Button size="sm" variant="primary" disabled={disabled()} onClick={() => void search()}>
+                    {scan() === 'searching' ? t().cancel : scan() === 'complete' ? t().bluetoothScanAgain : t().bluetoothScan}
+                  </Button>
+                </div>
+                <Show when={scan() === 'idle'}><p class="cw-supporting-text">{t().scanHint}</p></Show>
+                <Show when={scan() === 'searching'}>
+                  <div class="bt-actions cw-supporting-text" role="status"><Spinner size="sm" />{t().scanning}</div>
+                </Show>
+                <Show when={scan() === 'complete'}>
+                  <Show when={!nearby().length}><p role="status" class="cw-supporting-text">{t().bluetoothNoResults}</p></Show>
+                  <Show when={!current() && ['multiple', 'claimed'].includes(b1()?.state ?? '')}>
+                    <p role="status" class="cw-supporting-text">{t().b1} · {summary()}</p>
+                  </Show>
+                  <For each={nearby()} keyed={remote => remote.address}>{device =>
+                    <div class="bt-device bt-actions" data-device={device().address}>
+                      <h3 class="cw-section-label">
+                        {device().name ? alike(device()) ? device().name + ' · ' + device().address : device().name : device().address}
+                      </h3>
+                      <Show when={device().b1} fallback={
+                        <Button size="sm" variant="secondary" class="bt-pair" aria-haspopup="dialog" disabled={disabled()}
+                          aria-label={t().bluetoothPair + ' · ' + (device().name || device().address)}
+                          onClick={() => pair(device().address)}>
+                          {t().bluetoothPair}
+                        </Button>
+                      }>
+                        <Show when={!current()} fallback={<p class="cw-supporting-text">{t().b1Replace}</p>}>
+                          <Button size="sm" variant="secondary" class="bt-b1-select" disabled={disabled() || b1()?.state === 'updating'}
+                            onClick={() => void bt.request({ action: 'b1_register', address: device().address })}>
+                            {t().b1Select}
+                          </Button>
+                        </Show>
                       </Show>
-                    </Show>
-                  </div>
-                }</For>
-              </Show>
+                    </div>
+                  }</For>
+                </Show>
+              </section>
+            </div>
+            <Show when={typeof status().obd_address === 'string'}>
+              <Dongle locale={props.locale} bt={bt} t={t()} disabled={disabled()} scanned={scan() === 'complete'} pair={pair}
+                snapshot={props.snapshot} save={props.save} />
+            </Show>
+            <section class="bt-stack bt-panel" aria-labelledby="bt-car-link">
+              <div class="bt-actions bt-scan">
+                <h2 class="cw-section-title" id="bt-car-link">{t().carTag}</h2>
+                <a class="cw-btn cw-btn--secondary cw-btn--sm" href="/system/diagnostics/bluetooth?mode=car">{t().carTitle}</a>
+              </div>
+              <p class="cw-supporting-text">{t().carAbout}</p>
             </section>
-          </div>
-          <CarMode locale={props.locale} open={props.car} />
-          <Show when={typeof status().obd_address === 'string'}>
-            <Dongle locale={props.locale} bt={bt} t={t()} disabled={disabled()} scanned={scan() === 'complete'} pair={pair} />
           </Show>
           <Show keyed when={bt.writable() && status().pairing}>{address =>
             <Pairing address={address} bt={bt} t={t()} openSettings={afterPair()} setOpenSettings={setAfterPair} />

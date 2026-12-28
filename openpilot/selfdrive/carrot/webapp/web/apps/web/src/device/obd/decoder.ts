@@ -93,20 +93,32 @@ const flags: Words[] = [
   ['경고등 요청', 'Warning light requested', '请求点亮故障灯'],
 ];
 
-function dtcs(data: DataView, locale: Locale) {
+function faults(data: DataView) {
   // 59 02 has one availability mask, then four bytes per DTC. A fragment is not a clean report.
   if ((data.byteLength - 1) % 4) return;
-  const lines: string[] = [];
+  const found: { code: string; status: number }[] = [];
   for (let i = 1; i < data.byteLength; i += 4) {
     const bits = data.getUint16(i);
     const subtype = data.getUint8(i + 2);
     if (!bits && !subtype) continue;
-    const status = data.getUint8(i + 3);
     const code = 'PCBU'[bits >> 14] + (bits & 0x3fff).toString(16).padStart(4, '0').toUpperCase();
-    const active = flags.filter((_, index) => status & (1 << index)).map(label => local(label, locale));
-    lines.push([code + '-' + byte(subtype), byte(status), ...active].join(' · '));
+    found.push({ code: code + '-' + byte(subtype), status: data.getUint8(i + 3) });
   }
-  return lines.join('\n') || local(['고장코드 없음', 'No trouble codes', '无故障码'], locale);
+  return found;
+}
+
+export const faultCodes = (hex: string) => {
+  const data = payload(hex);
+  return (data && faults(data) || []).map(fault => fault.code);
+};
+
+function dtcs(data: DataView, locale: Locale) {
+  const found = faults(data);
+  if (!found) return;
+  return found.map(({ code, status }) => {
+    const active = flags.filter((_, index) => status & (1 << index)).map(label => local(label, locale));
+    return [code, byte(status), ...active].join(' · ');
+  }).join('\n') || local(['고장코드 없음', 'No trouble codes', '无故障码'], locale);
 }
 
 const identifiers: Record<string, Words> = {

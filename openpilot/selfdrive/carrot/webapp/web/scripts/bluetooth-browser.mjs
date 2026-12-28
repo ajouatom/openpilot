@@ -147,10 +147,10 @@ export async function checkBluetooth(page, base, checkAccessibility) {
     await binding.press('Enter');
     await binding.press('End');
     await binding.press('Enter');
-    assert.equal(await binding.getAttribute('data-value'), 'carrotCruise');
+    assert.equal(await binding.getAttribute('data-value'), 'bvmRight');
     assert.ok(await learn.isDisabled());
     await inspect('bluetooth-editor', editor);
-    const config = { ...paired.config, enabled: true, mapping: { ...paired.config.mapping, [token]: 'carrotCruise' } };
+    const config = { ...paired.config, enabled: true, mapping: { ...paired.config.mapping, [token]: 'bvmRight' } };
     await change(save, { action: 'save', address, config }, { devices: [{ ...connected, config }] });
     await editor.locator('.bt-learn:enabled').waitFor();
     const disconnected = { devices: [{ ...paired, config }] };

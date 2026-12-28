@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { Button, Dialog, SelectField, Switch } from '@carrot/ui';
 import type { RemoteConfig, RemoteDevice } from '@carrot/protocol';
-import { actions, gestures, j6Mapping, type Action, type Gesture } from '@/shared/lib/bluetooth-copy';
+import { actions, gestures, j6Mapping, savedActions, type Action, type Gesture } from '@/shared/lib/bluetooth-copy';
 import type { Labels } from './labels';
 import type { Bluetooth } from './session';
 
@@ -34,6 +34,13 @@ export function Editor(props: { device: RemoteDevice; bt: Bluetooth; t: Labels; 
   const [selected, select] = createSignal('');
   const [learned, setLearned] = createSignal<string[]>([]);
   const learning = () => bt.status()?.learning === address;
+  // The device ends a session by itself after two minutes, and the buttons control the car again.
+  let started = 0;
+  const [expired, setExpired] = createSignal(false);
+  const left = () => bt.status() && started ? Math.max(0, Math.ceil(120 - (Date.now() - started) / 1000)) : undefined;
+  createEffect(learning, (now, before) => {
+    if (before && !now) setExpired(true);
+  });
   const receiving = () => learning() && current()?.connected && !bt.error() && !unavailable();
   const token = () => receiving() ? bt.status()?.button : null;
   const base = (value: string) => value.split('@')[0];
@@ -44,7 +51,9 @@ export function Editor(props: { device: RemoteDevice; bt: Bluetooth; t: Labels; 
   const key = () => keys().includes(selected()) ? selected() : keys()[0] ?? '';
   const label = (value: string) => props.t[keyLabels[value as keyof typeof keyLabels]] ?? value;
   const press = (kind: Gesture) => key() + (kind === 'single' ? '' : '@' + kind);
-  const options = createMemo(() => actions.map(value => ({
+  const options = createMemo(() => [
+    ...actions, ...savedActions.filter(value => Object.values(draft().mapping).includes(value)),
+  ].map(value => ({
     value, label: props.t[`bluetooth${value[0].toUpperCase()}${value.slice(1)}` as `bluetooth${Capitalize<Action>}`],
   })));
   const unavailable = () => !current() || !bt.status()?.available || !bt.status()?.enabled;
@@ -53,6 +62,8 @@ export function Editor(props: { device: RemoteDevice; bt: Bluetooth; t: Labels; 
   const learn = async (enabled: boolean) => {
     const after = await bt.request({ action: 'learn', enabled, address });
     setStopFailed(!enabled && (!after || after.learning === address));
+    if (enabled && after) started = Date.now();
+    setExpired(false);
     return after;
   };
   // Only the daemon can supply new HID tokens. Keep the base button after learning stops.
@@ -163,8 +174,9 @@ export function Editor(props: { device: RemoteDevice; bt: Bluetooth; t: Labels; 
               <p role="status" data-bt="disconnected">{props.t.bluetoothDisconnected}</p>
             </Show>
             <Show when={!learning() || receiving()}>
-              <p class="cw-supporting-text">{learning() ? props.t.learning : props.t.learnHint}</p>
+              <p class="cw-supporting-text">{learning() ? props.t.learning + (left() == null ? '' : ' (' + left() + 's)') : props.t.learnHint}</p>
             </Show>
+            <Show when={expired() && current()?.config?.enabled}><p role="alert">{props.t.learnExpired}</p></Show>
             <Show when={stopFailed() && learning()}><p role="alert">{props.t.stopError}</p></Show>
             <div class="bt-actions">
               <Button size="sm" variant="secondary" class="bt-learn" disabled={!learning() && !canLearn()}
