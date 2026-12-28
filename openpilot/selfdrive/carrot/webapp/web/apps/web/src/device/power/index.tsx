@@ -38,6 +38,9 @@ function Counts(props: { data: PowerPreview | PowerReceipt; t: Labels; locale: L
 /** Neither of these destroys anything. */
 const harmless = (action: PowerAction) => action === 'compile_restart' || action === 'restart_gpu';
 
+/** Works while the car is driving, so the question says what ends. */
+const disconnects = (action: PowerAction) => action === 'reboot' || action === 'shutdown';
+
 function createPowerControls(props: Props & { disabled?: (action?: PowerAction) => boolean; subject?: string }) {
   const t = () => labels[props.locale];
   const source = createPowerSource(() => props.features);
@@ -80,7 +83,7 @@ function createPowerControls(props: Props & { disabled?: (action?: PowerAction) 
     <Show keyed when={source.action()}>{action =>
       <ConfirmDialog title={t().actions[action][0]} lead={harmless(action) ? props.subject : undefined}
         variant={harmless(action) ? 'primary' : 'danger'}
-        body={t().actions[action][2] + (action === 'reboot' ? ' ' + t().disconnect : harmless(action) ? '' : ' ' + t().irreversible)}
+        body={t().actions[action][2] + (disconnects(action) ? ' ' + t().disconnect : harmless(action) ? '' : ' ' + t().irreversible)}
         confirmLabel={t().actions[action][1]} cancelLabel={t().cancel} closeLabel={t().close}
         disabled={disabled() || !source.preview()?.count} onConfirm={confirm} onClose={source.cancel}>
         <div role="status" class="app-prefs-group power-check">
@@ -218,7 +221,7 @@ export function createStockPower(props: Props & { disabled: boolean }) {
           <p id={description}>
             {destroys(action) ? t().actions[action][2] : t().run.replace('{action}', title(action))}
           </p>
-          <Show when={action === 'reboot'}><p>{t().disconnect}</p></Show>
+          <Show when={disconnects(action)}><p>{t().disconnect}</p></Show>
           <Show when={source.error() ?? (source.preview()?.count === 0 ? 'empty' as const : undefined)}>{state =>
             <p role="alert" data-power-state={state()}>{t()[state()]}</p>
           }</Show>

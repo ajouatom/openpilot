@@ -1,5 +1,5 @@
 //! Hand requests to manager and the launcher. Recheck engagement under the native lock,
-//! except for the plain reboot, which the user may always confirm.
+//! except for the plain reboot and power off, which the user may always confirm.
 use super::{
     Params, WriteError,
     storage::{lock, version},
@@ -44,6 +44,14 @@ pub enum Kind {
     Uninstall,
     /// The driving processes start again and give a failed USB GPU another chance.
     GpuCycle,
+}
+
+impl Kind {
+    /// The user may restart or switch off the device at any time, also while driving
+    /// and when that state cannot be read.
+    pub fn always_allowed(self) -> bool {
+        matches!(self, Self::Reboot | Self::Shutdown)
+    }
 }
 
 /// Counts published changes. A manager request does not confirm device execution.
@@ -261,7 +269,7 @@ fn publish_flag(
 }
 
 fn ensure_allowed(params: &Params, kind: Kind) -> Result<(), WriteError> {
-    if kind == Kind::Reboot {
+    if kind.always_allowed() {
         return Ok(());
     }
     match params.value("IsEngaged", 1)?.as_slice() {
@@ -407,7 +415,6 @@ mod tests {
     fn engagement_is_checked_again_before_mutation() {
         for kind in [
             Kind::IdleReboot,
-            Kind::Shutdown,
             Kind::Rebuild,
             Kind::Calibration,
             Kind::CameraCalibration,
@@ -446,15 +453,17 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_reboot_does_not_depend_on_engagement() {
-        for value in [Some("1"), Some("x"), None] {
-            let f = Fixture::new();
-            match value {
-                Some(value) => fs::write(f.key("IsEngaged"), value).unwrap(),
-                None => fs::remove_file(f.key("IsEngaged")).unwrap(),
+    fn a_confirmed_reboot_or_power_off_does_not_depend_on_engagement() {
+        for (kind, key) in [(Kind::Reboot, REBOOT), (Kind::Shutdown, SHUTDOWN)] {
+            for value in [Some("1"), Some("x"), None] {
+                let f = Fixture::new();
+                match value {
+                    Some(value) => fs::write(f.key("IsEngaged"), value).unwrap(),
+                    None => fs::remove_file(f.key("IsEngaged")).unwrap(),
+                }
+                assert!(f.plan(kind).apply().unwrap().requested);
+                assert_eq!(fs::read(f.key(key)).unwrap(), b"1");
             }
-            assert!(f.plan(Kind::Reboot).apply().unwrap().requested);
-            assert_eq!(fs::read(f.key(REBOOT)).unwrap(), b"1");
         }
     }
 
