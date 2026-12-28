@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { kstFields, kstToday, rangeQuery, spanLabel } from '../apps/web/src/device/logs/download/by-time.ts';
+import { kstFields, kstToday, rangeQuery, spanLabel, spanOf } from '../apps/web/src/device/logs/download/by-time.ts';
 import { drivePercent, driveJobId, forgetDriveJob, startDrive } from '../apps/web/src/device/logs/upload/drive-job.ts';
 import { settingValue, valueGuide } from '../apps/web/src/device/settings/queries.ts';
 import { describeGpsSpeed } from '../apps/web/src/device/stock/gps-speed.ts';
@@ -17,6 +17,12 @@ test('a time range is Korean time whatever the zone of the phone', () => {
   for (const until of ['2026-12-28T10:00:00', '2026-12-28T09:59:59', 'T']) {
     assert.equal(rangeQuery('2026-12-28T10:00:00', until, ['wide']), undefined, until);
   }
+});
+
+test('ticked segments of several drives become one time range', () => {
+  const at = (start, end) => ({ start, end });
+  assert.deepEqual(spanOf([at(500, 560), at(100, 160), at(0, 0)]), at(100, 560));
+  assert.equal(spanOf([at(0, 0)]), undefined); // the clock was not set yet
 });
 
 test('used space that nothing explains is other, and a broken reading shows nothing', () => {

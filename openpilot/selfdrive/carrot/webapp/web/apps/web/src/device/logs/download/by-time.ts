@@ -25,6 +25,12 @@ export function kstToday(now = Date.now()): TimeSpan {
   return { start, end: start + 24 * 60 * 60 };
 }
 
+/** Nothing when none of them has a known time. */
+export function spanOf(items: readonly TimeSpan[]): TimeSpan | undefined {
+  const known = items.filter(({ start, end }) => start > 0 && end > start);
+  return known.length ? { start: Math.min(...known.map(item => item.start)), end: Math.max(...known.map(item => item.end)) } : undefined;
+}
+
 const label = (epoch: number) => Object.values(kstFields(epoch)).join(' ');
 export const spanLabel = ({ startEpoch, endEpoch }: Epochs) => label(startEpoch) + ' – ' + label(endEpoch);
 

@@ -3,8 +3,8 @@ import type { DashcamRoute, DashcamSegment } from '@carrot/protocol';
 import { createPages } from './pages';
 import { capture, segmentId, segmentPage, type Order, type SegmentSelection } from './snapshot';
 
-// In all mode the set contains exclusions, including after a page or sort change.
-export type Selection = { revision: string; all: boolean; ids: Set<string> };
+// In all mode the map contains exclusions, including after a page or sort change.
+export type Selection = { revision: string; all: boolean; ids: Map<string, DashcamSegment> };
 
 /** One card's segments. Checks live in the catalog, so they outlast an off-screen or refreshed card. */
 export function createSegments(route: DashcamRoute, order: () => Order,
@@ -50,14 +50,14 @@ export function createSegments(route: DashcamRoute, order: () => Order,
     const page = pages.page();
     if (!page || !pages.has(item.segment)) return;
     const current = selection();
-    const ids = new Set<string>(current?.ids);
-    if (!ids.delete(item.segment)) ids.add(item.segment);
+    const ids = new Map(current?.ids);
+    if (!ids.delete(item.segment)) ids.set(item.segment, item);
     save({ revision: page.revision, all: current?.all ?? false, ids });
   }
 
   function toggleAll() {
     const page = pages.page();
-    if (page?.total) save(allSelected() === true ? undefined : { revision: page.revision, all: true, ids: new Set() });
+    if (page?.total) save(allSelected() === true ? undefined : { revision: page.revision, all: true, ids: new Map() });
   }
 
   function captureSelected(): SegmentSelection | undefined {
@@ -66,7 +66,7 @@ export function createSegments(route: DashcamRoute, order: () => Order,
     if (!value || !count) return;
     return {
       route: route.route, revision: value.revision, count, all: value.all,
-      ids: Array.from(value.ids, name => name.slice(route.route.length + 2)),
+      ids: Array.from(value.ids.keys(), name => name.slice(route.route.length + 2)),
     };
   }
 

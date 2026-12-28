@@ -1,7 +1,7 @@
 import { createSignal, onCleanup } from 'solid-js';
 import { apiJson, createMemory, supportsFeature, type Capabilities, type DashcamRoute } from '@carrot/protocol';
 
-import type { TimeSpan } from './download/by-time';
+import { spanOf, type TimeSpan } from './download/by-time';
 import type { UploadSource } from './upload/session';
 import { routeId, type Order, type SegmentSelection } from './snapshot';
 import { createPages, type PageMemory } from './pages';
@@ -73,6 +73,12 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
     }));
   }
 
+  /** From the first to the last ticked segment of all drives. A drive ticked as a whole counts from end to end. */
+  function selectedSpan() {
+    return spanOf([...selections()].flatMap(([id, { all, ids }]): readonly TimeSpan[] =>
+      all ? routes.items().filter(item => item.route === id) : [...ids.values()]));
+  }
+
   function refresh() {
     void loadRoutes(true);
     history.refresh();
@@ -83,7 +89,7 @@ export function createLogCatalog(features: Capabilities, sort: () => Order, vide
     canUpload, upload, openUpload: (transfer: Transfer<UploadSource>) => { setUpload(transfer); }, closeUpload: () => setUpload(undefined),
     /** The transfer that was just started, by its job. */
     sent, openSent: (id: string, drive = false) => { setSent({ id, drive }); }, closeSent: () => setSent(undefined),
-    byTime, openByTime: (span?: TimeSpan) => { setByTime({ span }); }, closeByTime: () => setByTime(undefined),
+    byTime, openByTime: (span: TimeSpan | undefined = selectedSpan()) => { setByTime({ span }); }, closeByTime: () => setByTime(undefined),
     trip, openTrip: setTrip, closeTrip: () => setTrip(undefined),
     canPlay, canConvert, playback, supported, wide, order, setOrder, refresh, segmentsOf,
     routes: routes.items, routeTotal: routes.total, loadingRoutes: routes.loading, routeError: routes.failed,

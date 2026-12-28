@@ -90,6 +90,7 @@ async function poll() {
     // Do not interrupt editing or another dialog. A pending request expires on the server.
     const active = document.activeElement;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName) && !active.readOnly) return;
+    if (globalThis.assistantOccupied?.()) return;
     if (document.querySelector('.app-dialog:not([hidden])')) {
       // The connection panel itself must not block the first requested screen.
       if (document.getElementById('assistantPanel')) document.getElementById('appDialogConfirm')?.click();

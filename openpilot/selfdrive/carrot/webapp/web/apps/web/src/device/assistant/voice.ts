@@ -92,7 +92,7 @@ export function installVoice(host: VoiceHost) {
   Object.assign(globalThis, {
     getUIText: (key: string, fallback: string) =>
       (labels[host.locale()] as Record<string, string>)[key.replace(/^assistant_/, '')] ?? fallback,
-    openAssistantSetting, openAssistantPanel, findPhoneSettings, phoneSearchResultName,
+    assistantOccupied: occupied, openAssistantSetting, openAssistantPanel, findPhoneSettings, phoneSearchResultName,
     applyRestoredSettingValuesToRenderedItems: host.settings.reload,
     CarrotToolsRuntime: { logNotice: host.notify },
     CarrotLocalVoice: createLocalVoice(openAssistantSetting, driveAccessEnabled, executeDriveCommand, Date.now,
