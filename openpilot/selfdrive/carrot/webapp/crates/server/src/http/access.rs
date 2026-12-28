@@ -30,6 +30,8 @@ pub(super) enum Policy {
     Maintenance,
 }
 
+const RELAY: &str = "https://carrot-mcp.shind0.synology.me";
+
 /// The app identifies itself with this viewer name on both navigation sockets.
 pub(super) const CAVDY: &str = "cavdy-navdy";
 
@@ -91,10 +93,11 @@ impl Access {
         }
     }
 
-    /// The page may talk to this server only, over HTTP and over its sockets.
+    /// The page may talk to this server, over HTTP and over its sockets, and to the
+    /// voice assistant's relay (ASSISTANT_RELAY in the installed web's assistant_policy.js).
     pub(super) fn content_policy(&self, rest: &str) -> HeaderValue {
         let sockets = self.origin.replacen("http", "ws", 1);
-        HeaderValue::try_from(format!("{rest}; connect-src 'self' {sockets}"))
+        HeaderValue::try_from(format!("{rest}; connect-src 'self' {sockets} {RELAY}"))
             .expect("a listening address is plain text")
     }
 
@@ -177,7 +180,11 @@ async fn enforce(
     if let Err(code) = access.check(policy, &request) {
         return failure(id, StatusCode::FORBIDDEN, code);
     }
-    for key in ["authorization", "cookie", "proxy-authorization"] {
+    // The installed server's voice grants are bearer tokens. Nothing here reads them.
+    if !request.uri().path().starts_with("/api/assistant/") {
+        request.headers_mut().remove("authorization");
+    }
+    for key in ["cookie", "proxy-authorization"] {
         request.headers_mut().remove(key);
     }
     next.run(request).await

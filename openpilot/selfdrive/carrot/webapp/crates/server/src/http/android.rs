@@ -1,17 +1,11 @@
 //! Compatibility requests issued by the installed Android app, outside the v1 API.
 use super::{
     Access, Policy, RequestId, SettingsSource,
-    assistant::{assistant_move, assistant_proof},
     backup::{ANDROID_BACKUP, download_backup},
     not_found,
     update::{ANDROID_GIT_STATUS, android_git_status},
 };
-use axum::{
-    Extension, Router,
-    extract::RawQuery,
-    response::Response,
-    routing::{get, post},
-};
+use axum::{Extension, Router, extract::RawQuery, response::Response, routing::get};
 use carrot_protocol::ErrorCode;
 
 pub(super) fn routes(access: &Access) -> Router {
@@ -27,14 +21,6 @@ pub(super) fn routes(access: &Access) -> Router {
         .route(
             ANDROID_BACKUP,
             access.guard(Policy::Read, get(download_backup)),
-        )
-        .route(
-            "/api/assistant/connection/proof",
-            access.guard(Policy::Maintenance, post(assistant_proof)),
-        )
-        .route(
-            "/api/assistant/connection/move",
-            access.guard(Policy::Maintenance, post(assistant_move)),
         )
 }
 

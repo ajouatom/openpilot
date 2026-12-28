@@ -75,7 +75,9 @@ async fn only_published_paths_serve_the_snapshot_and_revalidate() {
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(
-        csp.ends_with("; connect-src 'self' ws://127.0.0.1:31337"),
+        csp.ends_with(
+            "; connect-src 'self' ws://127.0.0.1:31337 https://carrot-mcp.shind0.synology.me"
+        ),
         "{csp}"
     );
     assert!(csp.contains("img-src 'self' blob:;"));

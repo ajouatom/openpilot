@@ -33,6 +33,8 @@ carrot-platform = { path = "../platform" }
 cereal-bridge = { path = "../cereal-bridge", default-features = false }
 flate2 = "1"
 futures-util = "0.3"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tokio = { workspace = true, features = ["fs", "io-util"] }
 httpdate = "1"
 ring = "0.17"

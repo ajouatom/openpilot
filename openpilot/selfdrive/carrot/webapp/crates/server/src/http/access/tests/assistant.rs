@@ -10,8 +10,8 @@ use std::fs;
 
 const OLD: &str = "http://10.225.84.19:7000";
 const NEXT: &str = "http://192.168.0.178:7000";
-const PROOF: &str = "/api/assistant/connection/proof";
-const MOVE: &str = "/api/assistant/connection/move";
+const PROOF: &str = crate::http::ASSISTANT_PROOF;
+const MOVE: &str = crate::http::ASSISTANT_MOVE;
 
 fn android(path: &str, body: impl ToString) -> Request {
     Request::builder()
@@ -110,23 +110,5 @@ async fn installed_app_can_restore_only_existing_grants_on_the_verified_device()
     let moved = send(&app, android(MOVE, &transfer), StatusCode::OK).await;
     assert_eq!(moved, json!({"ok":true,"moved":["settings"]}));
     assert_eq!(binding(), NEXT);
-    assert_eq!(
-        send(
-            &app,
-            android(crate::http::ASSISTANT_PROOF, &challenge),
-            StatusCode::OK
-        )
-        .await,
-        reply
-    );
-    assert_eq!(
-        send(
-            &app,
-            android(crate::http::ASSISTANT_MOVE, &transfer),
-            StatusCode::OK
-        )
-        .await,
-        moved
-    );
     fs::remove_dir_all(root).unwrap();
 }

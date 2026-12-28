@@ -251,6 +251,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "model",
  "ring",
  "rustix",

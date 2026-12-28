@@ -35,6 +35,8 @@ mod feeds;
 #[cfg(unix)]
 mod file_range;
 mod job_routes;
+#[cfg(unix)]
+mod legacy;
 mod models;
 mod navi;
 mod obd;
@@ -521,6 +523,8 @@ pub struct HostSources {
     pub road: Option<RoadHub>,
     /// The driver camera while the car is off.
     pub cabin: Option<RoadHub>,
+    /// Loopback port of the installed Rust server, for the addresses in legacy.rs.
+    pub legacy: Option<u16>,
     pub dashcam: Option<Dashcam>,
     pub recordings: Option<carrot_platform::dashcam::recordings::Recordings>,
     pub delete_recordings: bool,
@@ -652,6 +656,7 @@ pub fn router_with_maintenance(
                 vision: sources.vision,
                 road: sources.road,
                 cabin: sources.cabin,
+                legacy: sources.legacy,
                 logs: LogSources {
                     dashcam: sources.dashcam,
                     recordings: sources
@@ -675,6 +680,8 @@ struct VideoSources {
     vision: Option<VisionRelay>,
     road: Option<RoadHub>,
     cabin: Option<RoadHub>,
+    #[cfg(unix)]
+    legacy: Option<u16>,
     logs: LogSources,
     navi: Option<NaviHub>,
     feeds: Option<FeedHub>,
@@ -688,12 +695,15 @@ fn assemble(
     telemetry: crate::telemetry::Telemetry,
     video: VideoSources,
 ) -> Router {
-    api(access.clone())
+    let router = api(access.clone())
         .merge(android::routes(&access))
         .merge(commands::legacy_routes(&access))
         .merge(terminal::legacy_routes(&access))
         .merge(diagnostics::legacy_routes(&access))
-        .layer(DefaultBodyLimit::max(4096))
+        .layer(DefaultBodyLimit::max(4096));
+    #[cfg(unix)]
+    let router = router.merge(legacy::routes(&access, video.legacy));
+    router
         .merge(vision::routes(&access, video.vision))
         .merge(navi::legacy_routes(&access))
         .merge(feeds::legacy_routes(&access))

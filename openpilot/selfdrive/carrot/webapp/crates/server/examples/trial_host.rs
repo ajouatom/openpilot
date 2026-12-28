@@ -176,6 +176,7 @@ async fn main() -> std::io::Result<()> {
         dashcam,
         uploads: full.then(|| carrot_web::http::UploadConfig::loopback(port("upload-notice-port"))),
         vision,
+        legacy: port("legacy-port"),
         models: Some(carrot_platform::models::ModelFiles::new(
             &root,
             &root.join("models"),

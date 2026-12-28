@@ -9,8 +9,8 @@ use carrot_platform::{
 use carrot_web::{
     http::{
         Access, Bluetooth, Dashcam, Diagnostics, Heartbeat, HostSources, Maintenance,
-        NetworkSource, Obd, Pairing, PopularConfig, Power, Remote, Research, SettingsRoot,
-        Terminal, UploadConfig, VisionRelay, router_with_maintenance,
+        NetworkSource, Obd, Pairing, PopularConfig, Power, Remote, SettingsRoot, Terminal,
+        UploadConfig, VisionRelay, router_with_maintenance,
     },
     jobs::JobStore,
     system::SystemSource,
@@ -20,6 +20,12 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
 };
+
+#[path = "../../../../../../../../rust/crates/carrot-server/src/popular_values/defaults.rs"]
+mod installed;
+
+/// Where the watchdog (rust/crates/runtime-launcher) puts the installed Rust server.
+const LEGACY_PORT: u16 = 7001;
 
 pub(super) struct Host {
     pub router: axum::Router,
@@ -33,8 +39,7 @@ fn setting(name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// The old web also carried built-in addresses and keys. They are not copied:
-/// a device that sets none of these variables sends nothing.
+/// A device that sets none of these variables sends nothing.
 fn popular() -> Option<PopularConfig> {
     let base = setting("CARROT_PARAM_VALUE_URL").map(|url| url.trim_end_matches('/').to_owned());
     let address = |name, page| {
@@ -46,6 +51,22 @@ fn popular() -> Option<PopularConfig> {
         access_headers: setting("CARROT_PARAM_VALUE_CF_ID")
             .zip(setting("CARROT_PARAM_VALUE_CF_SECRET")),
     })
+}
+
+/// Same reading address as the installed web. The server behind this one sends the values.
+fn installed_popular() -> PopularConfig {
+    use installed::*;
+    PopularConfig {
+        popular_url: format!(
+            "{}/api/carrot-settings/popular",
+            decode(DEFAULT_BASE_URL_BYTES, DEFAULT_BASE_URL_KEY)
+        ),
+        snapshot_url: None,
+        access_headers: Some((
+            decode(DEFAULT_CF_ACCESS_ID_BYTES, DEFAULT_CF_ACCESS_ID_KEY),
+            decode(DEFAULT_CF_ACCESS_SECRET_BYTES, DEFAULT_CF_ACCESS_SECRET_KEY),
+        )),
+    }
 }
 
 fn heartbeat(port: u16) -> Option<Heartbeat> {
@@ -173,10 +194,6 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         write_update_policy: true,
         check_remote: true,
         system: Some(SystemSource::new(system, &models, &catalog)),
-        // Without a relay on the device there is nobody to grant a role to, and
-        // command execution stays an isolated trial. Only the installed app's
-        // move of existing grants to a new address is needed here.
-        restore_assistant: true,
         models: Some(ModelFiles::new(system, &models, &catalog)),
         write_models: true,
         guide: TrainingGuide::open(&assets.join("training")).ok(),
@@ -195,9 +212,9 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         // A rehearsal must never find them on the machine that runs it.
         sources.network = Some(NetworkSource::wlan0());
         sources.power = sources.power.map(Power::with_services);
-        // The launcher's own interpreter, which has the controller's packages.
-        sources.bluetooth = Some(Bluetooth::device("python3".into(), repository.clone()));
-        sources.research = Some(Research::new("python3".into(), repository.clone()));
+        // The installed Rust server runs the Carrot-B1 controller and owns the voice grants.
+        sources.legacy = Some(LEGACY_PORT);
+        sources.bluetooth = Some(Bluetooth::system(true));
         let connect = env::var_os("COMMA_CONNECT_ENABLED").is_some_and(|value| value == "1");
         sources.pairing = Some(Pairing::new("python3".into(), repository.clone(), connect));
         // Stopping Maintenance ends its session.
@@ -205,7 +222,7 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         sources.remote = Some(Remote::device(data, false));
         sources.diagnostics = Some(Diagnostics::device(repository, media));
         sources.heartbeat = heartbeat(addr.port());
-        sources.popular = popular();
+        sources.popular = popular().or_else(|| Some(installed_popular()));
         // One snapshot per boot, only where an owner configured its receiver.
         sources.popular_boot_root = sources
             .popular
