@@ -65,7 +65,7 @@ function openPhoneMap(command: Command): Promise<boolean> {
 export function createCommands(host: Host) {
   const [received, setReceived] = createSignal<Received>();
   const [lost, setLost] = createSignal<string>();
-  const receipts = new Map<string, { expires: number; receipt: Receipt }>();
+  const receipts = new Map<string, { owner: string; expires: number; receipt: Receipt }>();
 
   async function open(href: string) {
     host.navigate(href);
@@ -173,14 +173,18 @@ export function createCommands(host: Host) {
 
     async function answer(browser_token: string, id: string, expires: number, run: () => Promise<Receipt | undefined>) {
       if (!current(browser_token) || !validToken(id) || !Number.isSafeInteger(expires) || Date.now() >= expires) return;
-      let receipt = receipts.get(id)?.receipt;
+      const cached = receipts.get(id);
+      let receipt = cached?.owner === browser_token ? cached.receipt : undefined;
       if (!receipt) {
         receipt = await run();
         if (!receipt) return;
-        receipts.set(id, { expires, receipt });
+        receipts.set(id, { owner: browser_token, expires, receipt });
         setReceived({ channel: receipt.channel, done: succeeded(receipt), at: Date.now() });
-        if (receipt.channel === 'settings' && receipt.outcome.status === 'result' && receipt.outcome.result.status === 'applied')
+        if (receipt.channel === 'settings' && receipt.outcome.status === 'result' && receipt.outcome.result.status === 'applied') {
           host.settings.reload();
+          if (direct() && !occupied() && current(browser_token))
+            void runScreen(receipt.outcome.result.name).catch(() => {});
+        }
       }
       // The relay may have dropped the request meanwhile. A lost answer is sent again with the next poll.
       if (stopped || browser_token !== restoredToken()) return;
