@@ -298,16 +298,38 @@ impl Storage {
 
     pub(super) fn learn(&self, mac: &str, enabled: bool) -> Result<(), Failure> {
         let mac = address(mac)?;
-        let _lock = self.writer()?;
+        let lock = self.writer()?;
         if !self.configs()?.contains_key(&mac) {
             return Err(Failure::Missing);
         }
         if !enabled {
             return self.end(Some(&mac));
         }
-        let session = json!({"address": mac, "until": now() + SESSION});
-        publish(&self.runtime.join("learn.json"), &session)?;
-        self.cancel_pending(&mac)
+        let start = now();
+        let until = start + SESSION;
+        publish(
+            &self.runtime.join("learn.json"),
+            &json!({"address": mac, "until": until}),
+        )?;
+        self.cancel_pending(&mac)?;
+        drop(lock);
+        // The daemon looks for a session every 0.25 s, and until then a press drives the car.
+        // The page says that it does not as soon as this returns.
+        while now() - start < 1.0
+            && self
+                .daemon()
+                .is_some_and(|state| !taken(&state, &mac, until))
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// What the running daemon last wrote.
+    fn daemon(&self) -> Option<Value> {
+        let state = read(&self.runtime.join("status.json")).ok().flatten()?;
+        (state["stopped"] != true && (0.0..2.0).contains(&(now() - state["time"].as_f64()?)))
+            .then_some(state)
     }
 
     pub(super) fn runtime(&self) -> (Option<String>, Option<String>) {
@@ -321,22 +343,24 @@ impl Storage {
         if !valid_address(mac) || !(0.0..SESSION).contains(&(now() - (until - SESSION))) {
             return (None, None);
         }
-        let button = read(&self.runtime.join("status.json"))
-            .ok()
-            .flatten()
-            .and_then(|state| learned(&state, mac, until));
+        let button = self.daemon().and_then(|state| learned(&state, mac, until));
         (Some(mac.into()), button)
     }
+}
+
+/// Whether the daemon keeps the presses of this session from the car.
+fn taken(state: &Value, mac: &str, until: f64) -> bool {
+    let session = &state["learning"];
+    session["address"] == mac
+        && session["until"]
+            .as_f64()
+            .is_some_and(|end| (end - until).abs() <= 1e-9)
 }
 
 fn learned(state: &Value, mac: &str, until: f64) -> Option<String> {
     let stamp = state["time"].as_f64()?;
     let start = until - SESSION;
-    if state["stopped"] == true
-        || !(0.0..2.0).contains(&(now() - stamp))
-        || state["learning"]["address"] != mac
-        || (state["learning"]["until"].as_f64()? - until).abs() > 1e-9
-    {
+    if !taken(state, mac, until) {
         return None;
     }
     let event = state["last_events"]
@@ -476,6 +500,31 @@ mod tests {
     }
 
     #[test]
+    fn learning_starts_when_the_daemon_holds_the_presses_back() {
+        let root = Fixture::new();
+        let store = root.storage();
+        store.save(A, config()).unwrap();
+        let status = store.runtime.join("status.json");
+        let driving = || json!({"time": now(), "learning": {}});
+        publish(&status, &driving()).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(250));
+                let session = read(&store.runtime.join("learn.json")).unwrap();
+                publish(&status, &json!({"time": now(), "learning": session})).unwrap();
+            });
+            store.learn(A, true).unwrap();
+            let session = read(&store.runtime.join("learn.json")).unwrap().unwrap();
+            assert_eq!(read(&status).unwrap().unwrap()["learning"], session);
+        });
+        // A daemon that never answers does not hold the page for long.
+        publish(&status, &driving()).unwrap();
+        let start = now();
+        store.learn(A, true).unwrap();
+        assert!((1.0..2.0).contains(&(now() - start)));
+    }
+
+    #[test]
     fn learning_requires_a_fresh_matching_test_and_stops_immediately() {
         let root = Fixture::new();
         let store = root.storage();
@@ -513,7 +562,8 @@ mod tests {
         }
         let mut stale = state.clone();
         stale["time"] = json!(stamp - 3.0);
-        assert_eq!(learned(&stale, A, until), None);
+        publish(&status, &stale).unwrap();
+        assert_eq!(store.runtime(), pending);
         store.cancel(B).unwrap();
         assert_eq!(store.runtime().0.as_deref(), Some(A));
         store.learn(A, false).unwrap();
