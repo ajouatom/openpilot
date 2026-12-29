@@ -429,3 +429,18 @@ def test_only_populated_lists_clear_without_losing_aliases_or_batch_samples():
   assert len(ref) == 1
   parser2.update([5, []])
   assert ref == []
+
+
+def test_cached_counter_and_checksum_do_not_share_sender_state():
+  first = CANPacker('hyundai_canfd_generated')
+  second = CANPacker('hyundai_canfd_generated')
+  msg = first.dbc.name_to_msg['SCC_CONTROL']
+  assert msg is second.dbc.name_to_msg['SCC_CONTROL']
+  assert msg.counter is msg.sigs['COUNTER']
+  assert msg.checksum is msg.sigs['CHECKSUM']
+  reference = CANPacker('hyundai_canfd_generated')
+  for packer, rx, counter in [(first, 254, 255), (second, 10, 11), (first, 1, 0), (second, None, 12)]:
+    data = packer.pack(msg.address, {}, rx_counter=rx)
+    assert data == reference.pack_python(msg.address, {'COUNTER': counter})
+    assert data[2] == counter
+    assert int.from_bytes(data[:2], 'little') == msg.checksum.calc_checksum(msg.address, msg.checksum, bytearray(data))

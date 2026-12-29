@@ -631,7 +631,8 @@ class Car:
       floats = ('CarrotCruiseDecel', 'CarrotCruiseAtcDecel')
       ints += ('VehicleNaviCanControl', 'VehicleNaviCurveSpeedFactor', 'AutoCurveSpeedLowerLimit', 'VehicleNaviCurveCtrlEnd',
                'AutoNaviSpeedCtrlMode', 'EnableCornerRadar', 'CanfdBlinkerKickMode', 'HyundaiCameraSCC',
-               'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode')
+               'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'LaneLineCheck', 'CcncClusterDisplay',
+               'CcncTrafficBackground')
       bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
                'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
                'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl')
