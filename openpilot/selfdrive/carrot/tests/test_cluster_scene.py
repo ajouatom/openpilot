@@ -525,9 +525,9 @@ def test_large_metrics_preserve_visibility_and_missing_speed_rules(metric_render
   assert dict(labels) == expected
 
 
-@pytest.mark.parametrize("distance", [8.0, 80.0, 220.0])
+@pytest.mark.parametrize("distance,expected", [(8.0, "8.0 m"), (8.25, "8.3 m"), (80.0, "80 m"), (220.0, "220 m")])
 @pytest.mark.parametrize("label,primary,size", [("L1", True, 24), ("L2", True, 17), ("CUT-IN", True, 17), ("RF", False, 15)])
-def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance, label, primary, size):
+def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance, expected, label, primary, size):
   renderer, labels = metric_renderer
   vehicle = _metric_vehicle(label, distance=distance, primary=primary, cut_in=label == "CUT-IN")
   projection = SimpleNamespace(dest=cluster_renderer.rl.Rectangle(0.0, 0.0, 1124.0, 480.0))
@@ -535,7 +535,7 @@ def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance
   assert len(labels) == 1
   assert labels[0][1] == size
   assert labels[0][0].endswith("90 km/h")
-  assert f"{distance:.0f} m" in labels[0][0]
+  assert expected in labels[0][0]
 
 
 def test_large_lead_labels_stay_in_view_and_suppress_only_overlapping_vehicle_text(metric_renderer, monkeypatch):

@@ -62,6 +62,14 @@ def test_cluster_language_supports_korean_and_english_only(value, expected):
   assert normalize_cluster_language(value) == expected
 
 
+@pytest.mark.parametrize(("meters", "label"), [
+  (7.0, "7.0 m"), (7.25, "7.3 m"), (9.94, "9.9 m"), (9.99, "10.0 m"),
+  (10.0, "10 m"), (10.5, "11 m"), (110.74, "111 m"),
+])
+def test_only_nearby_cars_show_tenths(meters, label):
+  assert format_radar_distance(meters, True) == label
+
+
 def test_metric_and_imperial_display_conversions():
   assert normalize_metric_setting(None) is True
   assert normalize_metric_setting(b"1") is True
@@ -70,6 +78,8 @@ def test_metric_and_imperial_display_conversions():
   assert display_speed(100.0, False) == pytest.approx(62.1371192)
   assert speed_unit(True) == "km/h"
   assert speed_unit(False) == "mph"
+  assert format_radar_distance(7.25, False) == "24 ft"
+  assert format_navi_distance(7.25, True) == "7 m"
   assert format_radar_distance(100.0, True) == "100 m"
   assert format_radar_distance(100.0, False) == "328 ft"
   assert format_navi_distance(50.0, False) == "164 ft"
