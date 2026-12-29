@@ -16,7 +16,7 @@ function languages(original: Value) {
 }
 
 // Suggestions and direct input must obey the same domain as the controls.
-// A numeric step is a button increment, not a restriction on integer input.
+// The catalog step only spaces the choices of a list. It does not restrict integer input.
 export function validValue(item: Item, name: string, value: Value) {
   if (name === 'SoundLanguageSetting') return typeof value === 'string' && languages(value).includes(value);
   const { min, max, unit, nonzero_min } = item;
@@ -88,7 +88,7 @@ function control(props: Parameters<typeof ValueField>[0]) {
   return (
     <NumberField label={props.label} size="sm" disabled={props.disabled} onChange={change}
       value={units().display(Number(props.value))} min={units().display(lower)} max={units().display(max)}
-      step={units().converted ? units().step : step} unit={units().sentinel(Number(props.value)) ? undefined : units().unit}
+      step={units().step} unit={units().sentinel(Number(props.value)) ? undefined : units().unit}
       multipliers={props.onMultiplierChange ? props.snapshot.unit_cycle ?? undefined : multipliers}
       multiplierIndex={props.onMultiplierChange ? props.snapshot.unit_indices?.[props.name] ?? 0 : undefined}
       onMultiplierChange={props.onMultiplierChange}

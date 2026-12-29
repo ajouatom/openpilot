@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use components::Eye;
+use components::{Eye, Framing};
 use raster::glow;
 
 use crate::easel::Easel;
@@ -32,10 +32,16 @@ pub extern "C" fn screen_open(korean: u32) -> u32 {
     }))
 }
 
-/// 보이는 크기(CSS px)와 캔버스의 폭(px). 캔버스의 높이를 준다.
+/// 보이는 크기(CSS px)와 캔버스의 폭(px), 영상의 크기. 캔버스의 높이를 준다.
+/// `camera`는 영상 전체가 보이는 크기의 몇 배인지이고, 0 이면 기기와 같고 음수면 꽉 채운다.
 #[unsafe(no_mangle)]
-pub extern "C" fn screen_resize(width: f32, height: f32, pixels: u32) -> u32 {
-    with(|easel| easel.resize(width.max(1.0), height.max(1.0), pixels.max(1)))
+pub extern "C" fn screen_resize(width: f32, height: f32, pixels: u32, camera: f32) -> u32 {
+    let framing = match camera {
+        0.0 => Framing::Device,
+        share if share > 0.0 => Framing::Whole(share),
+        _ => Framing::Fill,
+    };
+    with(|easel| easel.resize(width.max(1.0), height.max(1.0), pixels.max(1), framing))
 }
 
 #[unsafe(no_mangle)]
