@@ -1,9 +1,12 @@
 """Exercise production startup gating without device-only process imports."""
 import ast
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from openpilot.common.runtime_diagnostics import PhaseTiming
 
 
 def sample_method(*, simulation=False, replay=False):
@@ -36,9 +39,23 @@ def startup(frame, *, healthy=False, can_valid=True):
   sm.frame = frame
   sm.valid = sm.alive = sm.freq_ok = {'modelV2': healthy}
   sm.ignore_alive, sm.ignore_valid = [], []
-  return SimpleNamespace(sm=sm, initialized=False, enabled=False, use_wide_camera=True,
+  return SimpleNamespace(sm=sm, timing=PhaseTiming(), initialized=False, enabled=False, use_wide_camera=True,
                          CS_prev=SimpleNamespace(canValid=can_valid), car_state_sock=None,
                          state_machine=SimpleNamespace(state='disabled'), mismatch_counter=0)
+
+
+def test_submaster_stall_is_separate_from_car_state_wait(monkeypatch):
+  sample, _ = sample_method()
+  state = startup(700)
+  times = iter([0, 10_000_000, 158_000_000])
+  cpu = iter([0, 100_000, 2_100_000])
+  with monkeypatch.context() as patch:
+    patch.setattr(time, "monotonic_ns", lambda: next(times))
+    patch.setattr(time, "thread_time_ns", lambda: next(cpu))
+    state.timing.reset()
+    sample(state)
+  assert state.work_start_ns == 10_000_000
+  assert state.timing.metrics == {"receive_ms": 10., "receive_cpu_ms": 0.1, "sm_update_ms": 148., "sm_update_cpu_ms": 2.}
 
 
 @pytest.mark.parametrize('frame', [601, 870, 999, 1000])

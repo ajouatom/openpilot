@@ -8,6 +8,7 @@ import pytest
 
 from openpilot.cereal import car, log
 from openpilot.common.impact_dashcam import FEEDBACK_KEY, NOTICE_KEY, REBOOT_KEY, ImpactDashcam
+from openpilot.common.runtime_diagnostics import PhaseTiming
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.selfdrive.selfdrived.impact_detector import IMPACT_ACCEL, ImpactDetector
 
@@ -239,7 +240,7 @@ def test_selfdrive_step_disables_and_blocks_reentry():
   def update_events(_cs):
     events.clear()
     events.add(log.OnroadEvent.EventName.buttonEnable)
-  drive = SimpleNamespace(data_sample=lambda: object(), update_impact_dashcam=lambda cs: None,
+  drive = SimpleNamespace(timing=PhaseTiming(), data_sample=lambda: object(), update_impact_dashcam=lambda cs: None,
     update_events=update_events, impact_dashcam=SimpleNamespace(pending=False, committed=True), events=events,
     CP=SimpleNamespace(passive=False), initialized=True, state_machine=state_machine,
     update_alerts=lambda cs: None, update_system_ready_alert=lambda cs: None,

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.cereal import log
+from openpilot.common.runtime_diagnostics import PhaseTiming
 from openpilot.selfdrive.selfdrived import events
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.tests.test_system_ready import drive, ready_check
@@ -134,6 +135,7 @@ def test_actual_step_schedules_ready_chime_before_nnff(session):
   state.sm.frame = 900
   ready = ready_check()
   step = ready_check(method_name='step')
+  state.timing = PhaseTiming()
   state.data_sample = lambda: cs
   state.update_impact_dashcam = lambda cs: None
   state.update_events = lambda cs: state.events.clear()
