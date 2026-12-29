@@ -103,6 +103,11 @@ class Car:
 
     self.can_rcv_cum_timeout_counter = 0
 
+    # Touch pycapnp's reader type check and reader-to-builder copy before
+    # the first controller call. Only scratch messages are used here.
+    _ = isinstance(log.RadarState.new_message().as_reader(), log.RadarState.Reader)
+    car.CarControl.Actuators.new_message().as_reader().as_builder()
+
     self.CC_prev = car.CarControl.new_message()
     self.CS_prev = car.CarState.new_message()
     self.initialized_prev = False
