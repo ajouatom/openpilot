@@ -2003,6 +2003,27 @@ export interface components {
             /** @enum {string} */
             status: "result";
         } | {
+            /** Format: double */
+            current?: number | null;
+            direction?: string | null;
+            id: string;
+            /** Format: double */
+            previous?: number | null;
+            reason?: string | null;
+            state: string;
+            /** @enum {string} */
+            status: "drive";
+            unit?: string | null;
+        } | {
+            /** Format: int64 */
+            sample_age_ms: number;
+            /** Format: double */
+            set_speed_kph?: number | null;
+            /** @enum {string} */
+            status: "speeds";
+            /** Format: double */
+            vehicle_speed_kph?: number | null;
+        } | {
             /** @enum {string} */
             status: "classified";
             target: components["schemas"]["AssistantTarget"];

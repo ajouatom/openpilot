@@ -68,6 +68,22 @@ class Writer:
       raise ValueError('bounded USB packet sizes')
     data = b''.join(packets)
     sizes = [min(self.quantum, len(p)-at) for p in packets for at in range(0, len(p), self.quantum)]
+    self._submit(data, sizes, budget)
+
+  def send_batch(self, data, budget):
+    # packet_batch() builds full 32 KiB envelopes followed by one padded
+    # tail. Both supported AIO quanta divide that envelope size exactly.
+    if self.context is None:
+      raise RuntimeError('bounded USB writer closed')
+    if not isinstance(data, bytes) or not 0 < len(data) <= 34 * 32768:
+      raise ValueError('bounded USB batch size')
+    count, tail = divmod(len(data), self.quantum)
+    sizes = [self.quantum] * count
+    if tail:
+      sizes.append(tail)
+    self._submit(data, sizes, budget)
+
+  def _submit(self, data, sizes, budget):
     lengths = (ctypes.c_uint32 * len(sizes))(*sizes)
     result = self.lib.jetlink_writer_send(self.context, data, len(data), lengths, len(sizes), budget)
     if result < 0:

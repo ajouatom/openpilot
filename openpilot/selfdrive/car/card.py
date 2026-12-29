@@ -691,7 +691,9 @@ class Car:
   def card_thread(self):
     e = threading.Event()
     t = threading.Thread(target=self.params_thread, args=(e, ))
+    assistant = threading.Thread(target=self.v_cruise_helper.assistant_speed.run, args=(e,), name="assistant-io", daemon=True)
     try:
+      assistant.start()
       t.start()
       while True:
         #start = time.monotonic()
@@ -702,6 +704,7 @@ class Car:
     finally:
       e.set()
       t.join()
+      assistant.join(timeout=0.1)
     
 def main():
   # Share core5 with lower-priority radard, leaving isolated core6 for camera work.

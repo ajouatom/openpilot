@@ -1,6 +1,8 @@
-# Parallax V4.2.25 for Carrot Cruise
+# Parallax V4.4.3 for Carrot Cruise
 
-[Upstream V4.2.25](https://github.com/commaai/openpilot/commit/447460e7c6281ad2551ccdf8ced7885c07cc6279) was trained with additional recent drives and driver takeovers. Extra wide and cabin window inputs are for the optional shadow comparison only. Carrot runs Parallax without a map. NOO v8 keeps its separate route input. The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. Carrot does not issue blinker or reverse requests. Training uses a warm start for Big features and a request loss weight of 0.1 in both stages. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The opt-in NOO study still evaluates V4.2.7 separately. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v4225_bsd` and `carrot_springbock_noo_v8_px4225_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+[Upstream V4.4.3](https://github.com/commaai/openpilot/commit/92c7aaef6a52dbbe29e3f288a78c306ec1a36f40) adds simulator training across different speeds and turn directions. The model can start early at red lights, miss pedestrians, fail at exits or U-turns, or fail to change lanes even with the blinker on. The model may keep a blinker prediction active for up to three seconds longer. Carrot does not issue blinker or reverse requests from this head.
+
+Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v443_bsd` and `carrot_springbock_noo_v8_px443_bsd`, respectively. The vision ONNX, feature layout, 2,214-float reply, control eligibility and cruise modes are unchanged. Extra wide and cabin-window inputs remain opt-in and shadow-only. Carrot runs Parallax without a map. NOO v8 retains its separate route input. The opt-in NOO study evaluates V4.2.7 separately.
 
 ## Map input
 

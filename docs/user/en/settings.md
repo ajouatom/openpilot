@@ -301,7 +301,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 
 [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) 0 keeps standard control. In mode 3, set [LFA Button Mode](buttons-presets.md#button-modes) to 2, then tap and release LFA. Gray **Carrot** on comma four means standby. Engage regular cruise separately. With CarrotPilot controlling speed, the label turns green when Parallax assists, for example on approach to a signal stop or a guided turn.
 
-V4.2.25 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
+V4.4.3 highway lane centering requires eligible Parallax steering. Mode 1 and deceleration-only sections exclude it. Review the version and cautions in the [model dialog](carrot-web.md).
 
 **Steering research (Jetson)** is off by default. It supports left-hand-drive vehicles with comma four, a USB-connected Jetson running Springbock NOO v8, Carrot Cruise Mode 1–3 and logging enabled. While parked, open Carrot Web on the same trusted network, go to **Driving → Cruise & Gap → Carrot Cruise**, enable the option and restart both devices with internet access.
 
@@ -344,7 +344,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC connection, LDWS behavior, and speed-event haptics |
+| Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera`, `NaviLimitDisplay` | SCC connection, LDWS behavior, speed-event haptics, and the cluster AUTO green display |
 | CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse`, `ClusterLaneTest`, `ClusterLaneTestValue` | HDA2 selection, cluster direct send, CAN FD diagnostics, HDP, and a cluster display test |
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity` | SCC radar, front-track orientation, corner radar, and Carrot Radar processing and cut-in sensitivity |
 | Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `DmPreviewAlways`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
@@ -353,6 +353,10 @@ These settings describe the car, harness, and device hardware configuration. Do 
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `CarrotRadarMode`, `CarrotRadarCutInSensitivity`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
+
+`NaviLimitDisplay` defaults to off. Restart after changing it. On compatible classic CAN Hyundai/Kia vehicles with camera SCC and openpilot longitudinal control, the option applies while the stock cluster shows `AUTO`. When the selected and displayed speeds match the stock navigation limit, both `AUTO` and the digits turn green. During camera slowdown, only `AUTO` turns green. Existing blinking and driver alerts remain active.
+
+The display requires a 4-byte `LFAHDA_MFC` and compatible 8-byte `SCC11` and `Navi_HU` messages. CAN-FD and mph clusters are excluded. The previous display returns when stock AUTO is off or data expires. Acceleration, braking and steering are unchanged.
 
 `CanfdHDA2`: Enable only for an HDA2 vehicle and harness. With `HyundaiCameraSCC=0`, the stock HDA2 SCC connection takes precedence over the vehicle's HDA1 CameraSCC default. An explicit CameraSCC wiring setting retains its selected connection. Confirm the vehicle and harness while parked, then restart after changing.
 

@@ -23,9 +23,11 @@ export async function direction(action: string, id: string, expires_at: number) 
   const token = grant('drive');
   if (!token) return 'permission';
   try {
-    await execute('drive', token, { action, id, expires_at, operation: 'execute' });
-    // The current protocol has tool job results but no verified lane-change receipt.
-    return 'unverified';
+    const reply = await apiJson('post', '/api/v1/assistant/drive', {
+      body: { action: 'execute', token, command: { action, id, expires_at, operation: 'execute' } },
+      timeoutMs: Math.max(1, expires_at - Date.now()),
+    });
+    return reply.status === 'drive' && reply.id === id ? reply.state : 'unverified';
   } catch (error) {
     return error instanceof HttpError && error.status === 403 ? 'permission' : 'unverified';
   }

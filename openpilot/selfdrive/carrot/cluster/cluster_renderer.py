@@ -2561,13 +2561,15 @@ class ClusterUiRenderer:
             self._draw_scene(scene, state)
             self._profile_add("render_world.draw_scene", profile_stage)
 
+    _usb_drive = False
+
     def _scene_for_state(
         self,
         state: ClusterUiState,
         highlight_lane_lit: bool,
         theme: ClusterTheme,
     ) -> ClusterScene:
-        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled())
+        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled(), self._usb_drive)
         if self._scene_cache is not None and cache_key == self._scene_cache_key:
             return self._scene_cache
         scene = build_cluster_scene(
@@ -2575,6 +2577,7 @@ class ClusterUiRenderer:
             self._profile_add_elapsed if self.profile_enabled else None,
             highlight_lane_lit=highlight_lane_lit,
             theme=theme,
+            usb_drive=self._usb_drive,
         )
         self._scene_cache_key = cache_key
         self._scene_cache = scene
@@ -3129,6 +3132,18 @@ class ClusterUiRenderer:
             rl_color(ring_base, ring_alpha),
         )
 
+        metric = self._camera_vehicle_metric(vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two)
+        if metric is not None:
+            if metric_labels is None:
+                self._draw_vehicle_metric_labels([metric], (
+                    projection.dest.x, projection.dest.y,
+                    projection.dest.x + projection.dest.width, projection.dest.y + projection.dest.height,
+                ))
+            else:
+                metric_labels.append(metric)
+
+    def _camera_vehicle_metric(self, vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two):
+        emphasized = vehicle.primary or vehicle.cut_in
         label = self._vehicle_overlay_label(vehicle, radar_info_mode)
         if label:
             label_size = LEAD_ONE_DISTANCE_FONT_SIZE if vehicle_has_lead_one_metrics(vehicle) else 17 if emphasized else 15
@@ -3138,18 +3153,12 @@ class ClusterUiRenderer:
                 label_y = marker.y - 18.0
             elif lead_two:
                 label_y = marker.y + marker.height + 16.0
-            metric = VehicleMetricLabel(
+            return VehicleMetricLabel(
                 vehicle,
                 (VehicleMetricLine(label, marker.x + marker.width * 0.5, max(14.0, label_y), label_size),),
                 label_color,
             )
-            if metric_labels is None:
-                self._draw_vehicle_metric_labels([metric], (
-                    projection.dest.x, projection.dest.y,
-                    projection.dest.x + projection.dest.width, projection.dest.y + projection.dest.height,
-                ))
-            else:
-                metric_labels.append(metric)
+        return None
 
     def _vehicle_overlay_label(self, vehicle: VehicleBox, radar_info_mode: int) -> str:
         parts: list[str] = []

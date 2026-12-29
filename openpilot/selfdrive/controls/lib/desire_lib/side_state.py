@@ -79,6 +79,7 @@ class SideState:
   # obstacles
   object_detected_count: int = 0
   side_object_detected: bool = False
+  corner_blocked: bool = False  # Display attribution only, never a control input.
 
   # BSD hold (after detection)
   bsd_hold_counter: int = 0
@@ -152,9 +153,10 @@ class SideState:
     radar_objects = tuple(radar_objects)
     corner_objects = tuple(obj for obj in radar_objects if self._is_corner_radar_object(obj))
     primary_object_detected = self._side_lead_is_unsafe(v_ego, radar_obj)
-    object_detected = primary_object_detected or any(
+    corner_detected = (primary_object_detected and self._is_corner_radar_object(radar_obj)) or any(
       self._side_lead_is_unsafe(v_ego, obj) for obj in corner_objects
     )
+    object_detected = primary_object_detected or corner_detected
     if object_detected:
       self.object_detected_count = max(1, self.object_detected_count + 1)
     else:
@@ -187,6 +189,9 @@ class SideState:
     else:
       self.bsd_hold_counter = 0
       self._reset_bsd_receding_track()
+
+    # Follow the existing object hold and its early release, including a change of source.
+    self.corner_blocked = self.side_object_detected and (corner_detected if object_detected else self.corner_blocked)
 
   @staticmethod
   def rear_release_distance(front_dist: float, rear_dist: float, vision_blindspot: bool) -> float:

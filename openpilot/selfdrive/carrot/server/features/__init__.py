@@ -1,42 +1,43 @@
 from aiohttp import web
 
-from . import (
-  assistant_connection,
-  assistant_drive,
-  assistant_settings,
-  assistant_tools,
-  bluetooth,
-  carrot_navi,
-  cars,
-  dashcam,
-  egpu_model,
-  intro,
-  mapbox_tokens,
-  navigation,
-  obd_diag,
-  params,
-  screenrecord,
-  settings,
-  setting_favorites,
-  setting_popular_values,
-  setting_profiles,
-  ssh_keys,
-  static,
-  stream,
-  support_terminal,
-  system,
-  terminal,
-  tools,
-  vision_diag,
-  vision_test,
-  web_sound,
-  web_settings,
-  ws,
-  xiaoge,
-)
-
 
 def register_all(app: web.Application) -> None:
+  # The device voice worker imports individual features without starting the web app.
+  from . import (
+    assistant_connection,
+    assistant_drive,
+    assistant_settings,
+    assistant_tools,
+    bluetooth,
+    carrot_navi,
+    cars,
+    dashcam,
+    egpu_model,
+    intro,
+    mapbox_tokens,
+    navigation,
+    obd_diag,
+    params,
+    screenrecord,
+    settings,
+    setting_favorites,
+    setting_popular_values,
+    setting_profiles,
+    ssh_keys,
+    static,
+    stream,
+    support_terminal,
+    system,
+    terminal,
+    tools,
+    vision_diag,
+    vision_test,
+    web_sound,
+    web_settings,
+    ws,
+    xiaoge,
+  )
+
   assistant_connection.register(app)
   assistant_drive.register(app)
   assistant_settings.register(app)

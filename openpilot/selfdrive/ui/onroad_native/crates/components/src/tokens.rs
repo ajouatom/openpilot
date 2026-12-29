@@ -952,7 +952,7 @@ pub mod drive_mode {
     }
 
     pub const C3: Tokens = Tokens {
-        carrot: Rgba::hex(0xF7F5F2),
+        carrot: Rgba::hex(0x52F29A),
         gap: 18.0,
         gear: Rgba::hex(0xF7F5F2),
         mode: Rgba::hex(0xE6E2DA),
@@ -960,7 +960,7 @@ pub mod drive_mode {
     };
 
     pub const C4: Tokens = Tokens {
-        carrot: Rgba::hex(0xF7F5F2),
+        carrot: Rgba::hex(0x52F29A),
         gap: 7.5,
         gear: Rgba::hex(0xF7F5F2),
         mode: Rgba::hex(0xE6E2DA),

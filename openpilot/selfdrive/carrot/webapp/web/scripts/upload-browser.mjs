@@ -129,6 +129,9 @@ export async function checkUploads(page, api, card, check, route) {
     assert.deepEqual(previews[1], { ...selected, include_all: true });
     assert.deepEqual(writes, []);
     await inspect('upload');
+    // A valid status reply used to leave an endless spinner on older WebViews.
+    const canParse = await page.evaluateHandle(() => Object.getOwnPropertyDescriptor(URL, 'canParse'));
+    await page.evaluate(() => Reflect.deleteProperty(URL, 'canParse'));
     await send.click();
     // The device owns an accepted transfer: the dialog and the checks are done, its own window follows it.
     await dialog.waitFor({ state: 'detached' });
@@ -138,6 +141,10 @@ export async function checkUploads(page, api, card, check, route) {
     finish = true;
     const report = single.locator('.log-job__share textarea');
     await report.waitFor();
+    await page.evaluate(descriptor => {
+      if (descriptor) Object.defineProperty(URL, 'canParse', descriptor);
+    }, canParse);
+    await canParse.dispose();
     assert.equal(await report.inputValue(), share_text);
     await single.locator('[data-notified=true]').waitFor();
     await single.locator('.log-job__copy').click();

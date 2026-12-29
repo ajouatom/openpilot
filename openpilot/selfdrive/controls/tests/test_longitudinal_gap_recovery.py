@@ -51,10 +51,10 @@ def load_mpc_update(path):
   ns['FCW_IDXS'] = ns['T_IDXS'] < 5
   ns['PRED_DANGER_IDXS'] = (ns['T_IDXS'] > .2) & (ns['T_IDXS'] < 3.)
   tree = ast.parse(path.read_text(encoding='utf-8'))
-  jerk_cost = next(node for node in tree.body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == 'J_EGO_COST' for target in node.targets))
+  constants = [node for node in tree.body if isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id in ('J_EGO_COST', 'MOVING_LEAD_DANGER_MAX') for target in node.targets)]
   nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and not node.name.startswith('gen_')]
-  exec(compile(ast.Module(body=[jerk_cost]+nodes, type_ignores=[]), str(path), 'exec'), ns)
+  exec(compile(ast.Module(body=constants+nodes, type_ignores=[]), str(path), 'exec'), ns)
   cls = ns['LongitudinalMpc']
   cls.run = lambda self: None
   return cls
@@ -62,7 +62,8 @@ def load_mpc_update(path):
 
 def run_update(cls, level=1, *, distance=45.15, speed=79.04/3.6, lead_speed=None,
                frames=10, status=True, radar=True, enabled=True, reset=False, lane_change=False, mode='acc', lead_index=0,
-               lead_accel=0., driving_mode=3, ego_accel=0., gap_enabled=True, relative_speed=None, stop_distance=6., stop_strengths=None):
+               lead_accel=0., driving_mode=3, ego_accel=0., gap_enabled=True, relative_speed=None, stop_distance=6.,
+               moving_lead_enabled=True, stop_x=1000., existing=None, stop_strengths=None):
   if lead_speed is None:
     lead_speed = speed-1.96
   lead = SimpleNamespace(status=status, radar=radar, radarTrackId=49, dRel=distance, vLead=lead_speed,
@@ -71,16 +72,16 @@ def run_update(cls, level=1, *, distance=45.15, speed=79.04/3.6, lead_speed=None
   absent = SimpleNamespace(status=False, radar=False, radarTrackId=-1, vRel=0., aLeadK=0., modelProb=0.)
   rs = SimpleNamespace(leadOne=lead if lead_index == 0 else absent, leadTwo=lead if lead_index == 1 else absent)
   carrot = SimpleNamespace(leadAccelResponse=level, myDrivingMode=driving_mode, jerk_factor=1., comfort_brake=2.4, stop_distance=stop_distance,
-                           mode=mode, v_cruise=30., stop_dist=1000., trafficStopDistanceAdjust=0., lane_change_active=lane_change,
+                           mode=mode, v_cruise=30., stop_dist=stop_x, trafficStopDistanceAdjust=0., lane_change_active=lane_change,
                            get_T_FOLLOW=lambda *args, **kwargs: .65)
-  mpc = cls(mode=mode)
+  mpc = existing if existing is not None else cls(mode=mode)
   mpc.set_cur_state(speed, ego_accel)
   mpc.set_accel_limits(-1.2, 2.)
   for strength in stop_strengths if stop_strengths is not None else (0,) * 20:
     carrot.stopGoAssist = 1
     carrot.stopGoStopStrength = strength
     mpc.update(carrot, reset, rs, 30., *(np.zeros(13) for _ in range(4)), lead_accel_response_enabled=enabled, lead_gap_enabled=gap_enabled and enabled,
-               lead_track_frames=(frames, frames))
+               lead_track_frames=(frames, frames), moving_lead_enabled=moving_lead_enabled)
   return mpc
 
 
@@ -99,6 +100,62 @@ def test_zero_stop_strength_clears_existing_mpc_extra(mpc_class):
   assert disabled.close_extra == 0.0
   assert disabled.t_follow == 0.65
   assert disabled.solver.weights[0, 'W'][0, 0] == 5.0
+
+
+def test_moving_lead_scales_only_the_danger_bound(mpc_class):
+  factors = []
+  for speed in (0., 3., 7., 13.):
+    args = dict(distance=14., speed=14., lead_speed=speed)
+    old = run_update(mpc_class, moving_lead_enabled=False, **args)
+    new = run_update(mpc_class, **args)
+    assert new.source == old.source == 'lead0'
+    np.testing.assert_array_equal(new.params[:, [0,1,2,3,4,6,7]], old.params[:, [0,1,2,3,4,6,7]])
+    np.testing.assert_array_equal(new.yref, old.yref)
+    safe = 14.**2 / 4.8 + .65 * 14. + 6.
+    factors.append(new.params[0,5])
+    assert factors[-1] == pytest.approx(min(.90, .8 + .2 * speed**2 / 5. / safe))
+  assert factors[0] == .8 and factors[-1] == .9
+  assert np.all(np.diff(factors) > 0.)
+
+
+@pytest.mark.parametrize('kwargs', [{'reset': True}, {'frames': 1}, {'radar': False}, {'status': False},
+                                    {'lead_index': 1}, {'lane_change': True}, {'moving_lead_enabled': False},
+                                    {'stop_x': 1.}, {'distance': 150.}, {'lead_speed': 0., 'lead_accel': 1.},
+                                    {'relative_speed': .2}, {'relative_speed': -.1}, {'relative_speed': np.nan}])
+def test_moving_lead_factor_clears_on_ineligible_update(mpc_class, kwargs):
+  args = dict(distance=14., speed=14., lead_speed=12.)
+  mpc = run_update(mpc_class, **args)
+  assert mpc.params[0,5] > .8
+  run_update(mpc_class, existing=mpc, **(args | kwargs))
+  np.testing.assert_array_equal(mpc.params[:,5], .8)
+
+
+def test_moving_lead_uses_measured_closing_speed(mpc_class):
+  # A stuck SCC target can report 10.4 m and +0.2 m/s while planned ego
+  # speed exceeds its reported speed. Do not amplify that discrepancy.
+  factors = [run_update(mpc_class, speed=16., distance=10.4, lead_speed=15., relative_speed=rel).params[0,5]
+             for rel in (.2, 0., -.1, -.45, -.8, -2.)]
+  np.testing.assert_allclose(factors, [.8, .8, .8, .85, .9, .9])
+
+
+def test_moving_lead_ends_at_predicted_stop_or_other_obstacle(mpc_class):
+  args = dict(distance=12., speed=14., lead_speed=8.)
+  mpc = run_update(mpc_class, stop_x=38., **args)
+  assert mpc.params[0,5] > .8
+  assert mpc.params[-1,5] == .8
+  # Margin reporting must use the actual per-node constraints, including a
+  # later node where the signal has taken priority over the physical lead.
+  mpc.x_sol[:,1] = 14.
+  obstacle = np.full(13, 100.)
+  obstacle[6] = 20.
+  mpc.update_predicted_danger_margin(SimpleNamespace(status=True), obstacle, .65, 2.4, 6.)
+  assert mpc.params[6,5] == .8
+  assert mpc.predicted_danger_margin == pytest.approx(20. - .8 * (14.**2 / 4.8 + .65 * 14. + 6.))
+  stopped = run_update(mpc_class, distance=12., speed=14., lead_speed=2., lead_accel=-5.)
+  assert stopped.params[0,5] > .8
+  assert stopped.params[-1,5] == .8
+  blended = run_update(mpc_class, mode='blended', **args)
+  np.testing.assert_array_equal(blended.params[:,5], 1.)
 
 
 @pytest.mark.parametrize('level', range(6))

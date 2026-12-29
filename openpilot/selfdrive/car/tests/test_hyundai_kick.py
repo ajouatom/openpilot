@@ -168,11 +168,11 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
   from openpilot.common.tbt_signal import bluetooth_lane_direction
   from pathlib import Path
   path = Path(__file__).parents[2] / 'controls/lib/desire_helper.py'
-  method = next(node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
-                if isinstance(node, ast.FunctionDef) and node.name == '_update_params_periodic')
+  methods = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+             if isinstance(node, ast.FunctionDef) and node.name in ('_update_params_periodic', 'read_indicator_settings')]
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
            'lane_request':kick.lane_request, 'bluetooth_lane_direction':bluetooth_lane_direction, 'BLINKER_NONE':0}
-  exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
+  exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
     bools['CanfdBlinkerKick'] = native
@@ -184,11 +184,13 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
     helper = NS(frame=100, kick_supported=native, external_indicator_supported=not native,
                 boundary_indicator_supported=True, indicator_journal_time=0.,
                 params=NS(get_bool=lambda key, bools=bools:bools.get(key, False), get_int=get_int, get_float=lambda key:0.))
-    scope['_update_params_periodic'](helper)
-    assert helper.manual_indicator_minimum == (2. if native else 0.)
-    for name in ('boundary_indicator_enabled', 'manual_turn_indicator_enabled', 'model_desire_indicator_enabled', 'model_path_indicator_enabled'):
-      assert getattr(helper, name) == (selected and mode in (1, 2))
-    assert 'CanfdBlinkerKickModelMode' not in reads
+    helper.read_indicator_settings = scope['read_indicator_settings'].__get__(helper)
+    for snapshot in (None, helper.read_indicator_settings()):
+      scope['_update_params_periodic'](helper, snapshot)
+      assert helper.manual_indicator_minimum == (2. if native else 0.)
+      for name in ('boundary_indicator_enabled', 'manual_turn_indicator_enabled', 'model_desire_indicator_enabled', 'model_path_indicator_enabled'):
+        assert getattr(helper, name) == (selected and mode in (1, 2))
+      assert 'CanfdBlinkerKickModelMode' not in reads
 
 
 def test_kick_uses_advertised_common_voice_route():

@@ -1,5 +1,6 @@
 import { createEffect, createSignal } from 'solid-js';
 import { apiJson, supportsFeature, type Capabilities } from '@carrot/protocol';
+import { connection, phoneRelay } from '../assistant/relay';
 import { restoredToken } from '../assistant/session';
 
 // A value stays undefined while loading. Null means that the device could not confirm it.
@@ -30,12 +31,10 @@ const readers = {
   }],
 } as const;
 
-async function assistant(signal: AbortSignal): Promise<Statuses['assistant']> {
+async function assistant(direct: boolean, signal: AbortSignal): Promise<Statuses['assistant']> {
   const browser_token = restoredToken();
   if (!browser_token) return 'disconnected';
-  const reply = await apiJson('post', '/api/v1/assistant/connection', {
-    signal, timeoutMs: 15000, body: { action: 'inspect', browser_token },
-  });
+  const reply = await connection(direct, { action: 'inspect', browser_token }, signal);
   const status = reply?.status;
   return status === 'pending' || status === 'linked' || status === 'screen' || status === 'expired' ? status : null;
 }
@@ -62,8 +61,9 @@ export function createStatuses(features: () => Capabilities) {
     }
     // The session check goes through the relay, so only repeat it when the page returns.
     async function inspect() {
-      if (supportsFeature(capabilities, 'assistant_connection')) {
-        put({ assistant: await assistant(signal).catch(() => null) });
+      const direct = phoneRelay(capabilities);
+      if (direct || supportsFeature(capabilities, 'assistant_connection')) {
+        put({ assistant: await assistant(direct, signal).catch(() => null) });
       }
     }
     function visibility() {

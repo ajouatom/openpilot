@@ -342,6 +342,13 @@ class LongitudinalPlanner:
       ),
       lead_track_frames=lead_track_frames,
       measured_a_ego=sm['carState'].aEgo,
+      moving_lead_enabled=(
+        self.CP.openpilotLongitudinalControl and sm['carControl'].longActive
+        and not reset_state and not force_slow_decel and not self.output_should_stop
+        and not sm['carState'].gasPressed and not sm['carState'].brakePressed
+        and sm.all_checks(service_list=['carControl', 'carState', 'radarState'])
+        and abs(sm.logMonoTime['radarState'] - sm.logMonoTime['carState']) <= 150_000_000
+      ),
       tesla_stop_distance=(
         max(0.0, self.tesla_traffic_decision.distance - STOP_BUFFER)
         if self.tesla_traffic_decision is not None and self.tesla_traffic_decision.active else None

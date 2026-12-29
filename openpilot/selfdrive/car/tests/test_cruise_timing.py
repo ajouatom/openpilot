@@ -23,7 +23,7 @@ def test_full_cruise_localizes_wait_and_clears_previous_frame(full_helper, monke
   owner, method = {
     'params': (helper, 'update_params'),
     'bluetooth': (helper.bluetooth_commands, 'read'),
-    'assistant': (helper.assistant_speed, 'read'),
+    'assistant': (helper, '_read_assistant_speed'),
     'finish': (helper.assistant_speed, 'finish'),
   }[phase]
   original = getattr(owner, method)

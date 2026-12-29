@@ -22,7 +22,7 @@ def make_car_state(left_blinker=False):
 class TestDesireHelperDriverIntent:
   def setup_method(self):
     self.helper = DesireHelper()
-    self.helper._update_params_periodic = lambda: None
+    self.helper._update_params_periodic = lambda indicator_settings=None: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
     self.helper.laneChangeNeedTorque = 0
@@ -113,7 +113,7 @@ class TestDesireHelperDriverIntent:
 class TestAtcNoPreLaneMove:
   def setup_method(self):
     self.helper = DesireHelper()
-    self.helper._update_params_periodic = lambda: None
+    self.helper._update_params_periodic = lambda indicator_settings=None: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
     self.helper.laneChangeNeedTorque = 0

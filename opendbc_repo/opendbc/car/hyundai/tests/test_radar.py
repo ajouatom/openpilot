@@ -122,6 +122,10 @@ class TestBoschRectangularCertificate:
 
 
 class TestMandoRadar:
+  lower = [(addr, bytes(8), 1) for addr in range(0x500, 0x520)]
+  upper = [(addr, bytes(8), 1) for addr in range(0x520, 0x53F)]
+  tail = (0x53F, bytes.fromhex("0060589b03fec0b2"), 1)
+
   @staticmethod
   def make_interface(monkeypatch):
     class FakeParams:
@@ -168,6 +172,80 @@ class TestMandoRadar:
     radar_data = radar_interface.update([0, lower_bank])
     assert not radar_data.errors.canError
     assert all(point.trackId != 77 for point in radar_data.points)
+
+  @pytest.mark.parametrize("split_first", [False, True])
+  def test_detect_full_bank_once_and_follow_split_scan_boundary(self, monkeypatch, split_first):
+    radar = self.make_interface(monkeypatch)
+    full = self.lower + self.upper + [self.tail]
+    if split_first:
+      assert radar.update([(0, self.lower)]) is not None
+      assert radar.update([(10_000_000, full[32:])]) is None
+    else:
+      assert radar.update([(0, full)]) is not None
+    assert radar.trigger_msg_tracks == 0x53F
+    assert radar.radar_required_msg_count == 64
+    assert not radar.rcp_tracks.message_states[0x520].ignore_alive
+    assert not radar.rcp_tracks.message_states[0x53F].ignore_alive
+    # Grandeur IG HEV: 0x51F and 0x53F sometimes arrive together and
+    # sometimes land in adjacent card updates, even on consecutive scans.
+    for i, split in enumerate((37, 29, 34, 64, 32, 63, 41, 28), 1):
+      t = i * 50_000_000
+      result = radar.update([(t, full[:split])])
+      if split < len(full):
+        assert result is None
+        result = radar.update([(t + 10_000_000, full[split:])])
+      assert not result.errors.canError
+      assert [p.trackId for p in result.points] == [95]
+
+  def test_incomplete_or_wrong_bus_does_not_identify_upper_bank(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    for i, tail in enumerate(([], [(0x53F, self.tail[1], 0)], [(0x53F, self.tail[1][:7], 1)], [self.tail])):
+      # The final scan has the terminal address but no intervening upper slots.
+      result = radar.update([i * 50_000_000, self.lower + (self.upper if i < 3 else []) + tail])
+      assert result is not None and not result.errors.canError
+      assert radar.trigger_msg_tracks == 0x51F
+    assert not radar.update([200_000_000, self.lower]).points
+
+  def test_missing_lower_end_does_not_drop_upper_or_reuse_lower(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    lower = self.lower[:-1] + [(0x51F, self.tail[1], 1)]
+    upper = self.upper + [self.tail]
+    assert [p.trackId for p in radar.update([1, lower + upper]).points] == [63, 95]
+    assert radar.update([50_000_000, lower[:-1]]) is None
+    assert [p.trackId for p in radar.update([60_000_000, upper]).points] == [95]
+
+  def test_batch_across_scans_does_not_merge_old_tail(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    upper = self.upper + [self.tail]
+    result = radar.update([(10_000_000, upper), (50_000_000, self.lower)])
+    assert not result.points
+    assert radar.trigger_msg_tracks == 0x51F
+    assert radar.update([(60_000_000, upper)]) is None
+    assert radar.trigger_msg_tracks == 0x53F
+    assert radar.update([(65_000_000, upper), (100_000_000, self.lower)]) is None
+    assert [p.trackId for p in radar.update([110_000_000, upper]).points] == [95]
+
+  def test_late_upper_bank_is_not_detection_evidence(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    assert radar.update([0, self.lower]) is not None
+    assert radar.update([40_000_000, self.upper + [self.tail]]) is None
+    assert radar.trigger_msg_tracks == 0x51F
+    assert not radar.update([50_000_000, self.lower]).points
+
+  def test_missing_tail_expires_and_recovers_without_replaying_old_target(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    full = self.lower + self.upper + [self.tail]
+    assert radar.update([1, full]).points[0].trackId == 95
+    for i in range(1, 18):
+      t = i * 50_000_000
+      assert radar.update([t, full[:-1]]) is None
+      result = radar.update([t + 30_000_000, []])
+      assert not result.points
+      assert radar.update([t + 31_000_000, [self.tail] if i == 1 else []]) is None
+    assert result.errors.canError
+    restored = radar.update([900_000_000, full])
+    assert not restored.errors.canError
+    assert [p.trackId for p in restored.points] == [95]
 
 
 class TestCanfdGroup2Radar:

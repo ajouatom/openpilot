@@ -56,6 +56,23 @@ impl SettingsSource {
                 self.assistant_check(&check)
             })
         };
+        if let Some(device) = self
+            .assistant_commands
+            .as_ref()
+            .and_then(|commands| commands.device.as_ref())
+        {
+            match (&input, role) {
+                (Request::Execute { token, command, .. }, Role::Drive | Role::Tools) => {
+                    let _ledger = self.command_lock()?;
+                    return device.run(root, origin, role, token, Some(command));
+                }
+                (Request::Speeds { token }, Role::Drive) => {
+                    let _ledger = self.command_lock()?;
+                    return device.run(root, origin, role, token, None);
+                }
+                _ => {}
+            }
+        }
         match input {
             Request::Execute {
                 token,

@@ -5,7 +5,14 @@ export type UploadSource = SegmentSelection | { recent: number };
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 /** The template and people name a server by its host. */
-export const host = (target: string) => URL.canParse(target) ? new URL(target).host : target;
+export function host(target: string): string {
+  // Some device browsers support URL but lack the newer static canParse method.
+  try {
+    return new URL(target).host || target;
+  } catch {
+    return target;
+  }
+}
 const text = (value: string) => typeof value === 'string' && value.trim().length > 0;
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
 

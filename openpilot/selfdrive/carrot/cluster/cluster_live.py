@@ -487,6 +487,13 @@ class OpenpilotLiveSource:
             state,
             onroad=onroad,
             alert=self._live_cluster_alert(state.alert, onroad),
+            corner_blocked=self._corner_blocked(now) if onroad else (False, False),
+            blindspot_confirmed=(
+                bool(safe_get(car_state, "leftBlindspotOem", False) and safe_get(car_state, "leftBlindspotOnnx", False)),
+                bool(safe_get(car_state, "rightBlindspotOem", False) and safe_get(car_state, "rightBlindspotOnnx", False)),
+            ) if safe_get(car_state, "blindspotSplitSourcesValid", False) else (False, False),
+            driver_override=bool(safe_get(car_state, "steeringPressed", False)
+                                 or str(safe_get(self._service_data("selfdriveState"), "state", "")) in ("preEnabled", "overriding")),
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
             external_nav_active=external_nav_active,
@@ -1257,6 +1264,17 @@ class OpenpilotLiveSource:
         except Exception:
             return default
         return value if value >= 0 else default
+
+    def _corner_blocked(self, now: float) -> tuple[bool, bool]:
+        if str(safe_get(self._service_data("carState"), "gearShifter", "")) != "drive":
+            return False, False
+        for name in ("carState", "radarState", "modelV2"):
+            received = self._service_receive_time(name)
+            if not (self._service_valid(name) and self._service_alive(name) and received is not None
+                    and 0 <= now - received < .35 and 0 <= now - self._service_time(name) < .35):
+                return False, False
+        meta = safe_get(self._service_data("modelV2"), "meta")
+        return bool(safe_get(meta, "cornerBlockedLeft", False)), bool(safe_get(meta, "cornerBlockedRight", False))
 
     def _service_data(self, service: str) -> Any | None:
         try:

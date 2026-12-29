@@ -273,3 +273,20 @@ def test_desire_helper_passes_each_side_its_own_rear_distance():
   except (AttributeError, TypeError):
     pass
   assert seen == {"left": (False, 3.0), "right": (True, 0.0)}
+
+
+def test_corner_display_follows_the_blocking_source_and_hold():
+  side = SideState("right")
+  settle_clear(side)
+  primary = lead(3.0, 0.0, 25.0)
+  corner = lead(3.0, 0.0, 25.0, track_id=1661)
+  side.update_obstacles(25.0, primary, False, False, radar_objects=(corner,))
+  assert side.side_object_detected and side.corner_blocked
+  settle_clear(side, 1)
+  assert side.corner_blocked
+  side.update_obstacles(25.0, primary, False, False)
+  assert side.side_object_detected and not side.corner_blocked
+  side.update_obstacles(25.0, corner, False, False)
+  assert side.corner_blocked
+  settle_clear(side)
+  assert not side.side_object_detected and not side.corner_blocked

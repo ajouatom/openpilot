@@ -85,6 +85,17 @@ def test_model_v_signal_trial_is_an_opt_in_speed_switch(settings):
   assert name not in filter_param_backup_values({name: 1})
 
 
+def test_navi_limit_display_is_opt_in(settings):
+  _, by_name, _ = group_index(settings)
+  item = by_name["NaviLimitDisplay"]
+  assert (item["control"], item["default"], item["min"], item["max"]) == ("toggle", 0, 0, 1)
+  assert item["related"] == ["HyundaiCameraSCC"]
+  assert '{"NaviLimitDisplay", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for key in ("descr", "edescr", "cdescr"):
+    assert "AUTO" in item[key] and "km/h" in item[key]
+    assert [line.split(": ")[0] for line in item[key].splitlines()[-2:]] == ["0", "1"]
+
+
 def test_tesla_switches_have_a_dedicated_browser_group(settings):
   _, by_name, _ = group_index(settings)
   categories = build_menu_categories(settings, by_name)
