@@ -47,7 +47,8 @@ impl SetSpeed {
         }
         let left = age.map_or(0.0, |age| 1.0 - ease_out((age + HEAD_START) / motion::ROLL));
         let y = s.y + self.up * s.size * TRAVEL * left;
-        ui.number(p, &s.text, s.x, y, Look::value(s.size, s.color.mix(t.flash, lit)));
+        let look = Look { snug: !ui.is_c3(), ..Look::value(s.size, s.color.mix(t.flash, lit)) };
+        ui.number(p, &s.text, s.x, y, look);
     }
 }
 

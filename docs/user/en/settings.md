@@ -108,7 +108,7 @@ Each entry in `carrot_settings.json` contains:
 | `title` | Title shown in Carrot Web |
 | `descr` | Direction of adjustment, mode numbers, and cautions |
 | `min` / `max` | Allowed range |
-| `unit` | Step used by the `+` and `-` controls |
+| `unit` | Suggested size of one change. In Carrot Web, `+` and `-` move by the `x1` to `x100` shown on the button |
 | `default` | Initial catalog value |
 
 ### The current value comes first
