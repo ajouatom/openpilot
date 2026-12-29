@@ -17,6 +17,7 @@ mod coasting;
 mod downhill;
 mod gas;
 mod queue;
+mod stop_go;
 mod target;
 mod update;
 

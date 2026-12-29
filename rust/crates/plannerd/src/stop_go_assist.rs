@@ -1,10 +1,14 @@
-//! Low-speed stop & go corrections on the planner's output acceleration
+//! Low-speed stop & go limits on the acceleration in the MPC's plan
 //! (`StopGoLongAssist`: 1 stop guard, 2 also departure go, 3 also soft stop).
+//! The MPC gets them before it solves, so what it plans is what is published.
 //!
 //! Ported from `joongyu01/carrot-wip-dev` (`openpilot/selfdrive/controls/lib/stop_go_assist.py`),
 //! extended with 0..=10 `StopGoStopStrength` and `StopGoStartStrength` (`5` = 100% baseline).
 
-use crate::lead::Lead;
+use crate::{
+    lead::{Lead, TIMES},
+    types::MpcSource,
+};
 
 pub const LOW_SPEED: f64 = 3.0;
 pub const STOP_GUARD_LEAD_SPEED: f64 = 0.3;
@@ -19,11 +23,31 @@ pub const SOFT_MIN_GAP: f64 = 2.5;
 pub const STOP_SLIDE: f64 = 0.5;
 
 pub const DEPART_WINDOW: f64 = 3.0;
-pub const DEPART_ACCEL: f64 = 1.2;
 pub const DEPART_LEAD_DV: f64 = 0.3;
 pub const DEPART_LEAD_ACCEL: f64 = 0.1;
 pub const DEPART_MIN_GAP: f64 = 2.5;
-pub const DEFAULT_STRENGTH: i32 = 5;
+
+/// How far into the plan the limits reach: past the actuator delay. After that
+/// the plan is the MPC's own.
+const HORIZON: f64 = 0.7;
+/// The limits leave the acceleration that the plan starts with at this jerk.
+/// The target, which looks ahead by the actuator delay, still moves by a third
+/// of a m/s2 in the first cycle.
+const JERK: f64 = 1.0;
+/// Seconds in which the guard's limit is reached where `JERK` takes longer. It
+/// comes too late otherwise: behind a lead that stops again while the car still
+/// speeds up, or when the car engages while it rolls at a stopped lead.
+const GUARD_RISE: f64 = 0.3;
+/// The guard holds the plan only where the stop needs more braking than this.
+/// It never lets the target above zero, which is also its own condition: behind
+/// a stopped lead that is still far it would not end, and the car would creep.
+const GUARD_NEED: f64 = 0.2;
+/// Seconds in which a departure stronger than the baseline builds up, so that
+/// its strength is felt from the start.
+const DEPART_RISE: f64 = 1.2;
+/// Seconds in which a departure takes up the lead's speed: it fades out as the
+/// two speeds meet, or as the lead brakes again.
+const MATCH_TIME: f64 = 1.0;
 
 pub fn stop_guard_min_accel(level: i32) -> f64 {
     let clamped = level.clamp(0, 10);
@@ -43,12 +67,12 @@ pub fn depart_accel(level: i32) -> f64 {
     }
 }
 
-fn stopped_lead(a_target: f64, v_ego: f64, lead: &Lead, top_speed: f64) -> bool {
-    0.1 < v_ego
-        && v_ego < top_speed
-        && a_target <= 0.0
-        && lead.status
-        && lead.v_lead.abs() < STOP_GUARD_LEAD_SPEED
+fn stopped_lead(hook: &Hook<'_>, top_speed: f64) -> bool {
+    0.1 < hook.v_ego
+        && hook.v_ego < top_speed
+        && hook.a_target <= 0.0
+        && hook.lead.status
+        && hook.lead.v_lead.abs() < STOP_GUARD_LEAD_SPEED
 }
 
 fn stop_accel(v_ego: f64, room: f64) -> f64 {
@@ -67,48 +91,59 @@ fn guard_room(lead: &Lead, stop_distance: f64) -> f64 {
     (lead.d_rel - stop_distance).max(slide)
 }
 
-pub fn stop_guard(a_target: f64, v_ego: f64, lead: &Lead, stop_distance: f64) -> f64 {
-    stop_guard_scaled(a_target, v_ego, lead, stop_distance, DEFAULT_STRENGTH)
+/// The most acceleration behind a stopped lead: what still stops at the guard's
+/// stop point.
+fn stop_guard(hook: &Hook<'_>) -> Option<f64> {
+    let need = stop_accel(hook.v_ego, guard_room(hook.lead, hook.stop_distance));
+    (stopped_lead(hook, LOW_SPEED) && need < -GUARD_NEED)
+        .then(|| stop_guard_min_accel(hook.stop_strength).max(need))
 }
 
-pub fn stop_guard_scaled(
-    a_target: f64,
-    v_ego: f64,
-    lead: &Lead,
-    stop_distance: f64,
-    level: i32,
-) -> f64 {
-    if level.clamp(0, 10) == 0 || !stopped_lead(a_target, v_ego, lead, LOW_SPEED) {
-        return a_target;
-    }
-    let min_accel = stop_guard_min_accel(level);
-    a_target.min(min_accel.max(stop_accel(v_ego, guard_room(lead, stop_distance))))
+/// The hardest braking of the last metre, where the minimum gap leaves room.
+fn soft_stop(hook: &Hook<'_>) -> Option<f64> {
+    let room = hook.lead.d_rel - SOFT_MIN_GAP;
+    (stopped_lead(hook, SOFT_SPEED) && room > STOP_GUARD_MIN_GAP).then(|| {
+        let frac = ((hook.v_ego - SOFT_END_SPEED) / (SOFT_SPEED - SOFT_END_SPEED)).clamp(0.0, 1.0);
+        let floor = SOFT_END_ACCEL + (STOP_GUARD_MIN_ACCEL - SOFT_END_ACCEL) * frac;
+        floor.min(stop_accel(hook.v_ego, room))
+    })
 }
 
-pub fn soft_stop(a_target: f64, v_ego: f64, lead: &Lead) -> f64 {
-    if !stopped_lead(a_target, v_ego, lead, SOFT_SPEED)
-        || lead.d_rel - SOFT_MIN_GAP <= STOP_GUARD_MIN_GAP
-    {
-        return a_target;
-    }
-    let frac = ((v_ego - SOFT_END_SPEED) / (SOFT_SPEED - SOFT_END_SPEED)).clamp(0.0, 1.0);
-    let floor = SOFT_END_ACCEL + (STOP_GUARD_MIN_ACCEL - SOFT_END_ACCEL) * frac;
-    a_target.max(floor.min(stop_accel(v_ego, lead.d_rel - SOFT_MIN_GAP)))
-}
-
-pub fn departure_go(v_ego: f64, lead: &Lead, since_standstill: f64, track_stable: bool) -> bool {
-    since_standstill <= DEPART_WINDOW
-        && v_ego < LOW_SPEED
-        && track_stable
+/// Whether the car departs behind a lead that pulls away. `departing` keeps a
+/// departure going while the lead is no longer ahead by the margins that start
+/// one, and while the set speed is the nearer limit.
+fn departs(hook: &Hook<'_>, source: MpcSource, departing: bool) -> bool {
+    let lead = hook.lead;
+    let dv = lead.v_lead - hook.v_ego;
+    let ahead = if departing {
+        matches!(source, MpcSource::Lead0 | MpcSource::Cruise) && dv > 0.0
+    } else {
+        source == MpcSource::Lead0 && dv > DEPART_LEAD_DV && lead.a_lead_k > DEPART_LEAD_ACCEL
+    };
+    hook.mode >= 2
+        && hook.start_strength > 0
+        && hook.lead_one_only
+        && !hook.signal_stop
+        && hook.since_standstill <= DEPART_WINDOW
+        && hook.v_ego < LOW_SPEED.min(hook.v_cruise)
+        && hook.track_stable
         && lead.status
         && lead.radar
-        && lead.v_lead - v_ego > DEPART_LEAD_DV
-        && lead.a_lead_k > DEPART_LEAD_ACCEL
         && lead.d_rel > DEPART_MIN_GAP
+        && ahead
 }
 
-/// What `LongitudinalPlanner.apply_stop_go_assist` reads
-/// (joongyu01 `longitudinal_planner.py`).
+/// The least acceleration of a departure: it takes up the lead's speed, and
+/// waits while the lead does not speed up.
+fn departure_go(hook: &Hook<'_>) -> Option<f64> {
+    let lead = hook.lead;
+    let accel = depart_accel(hook.start_strength)
+        .min((hook.v_cruise - hook.v_ego) / HORIZON)
+        .min((lead.v_lead - hook.v_ego) / MATCH_TIME + lead.a_lead_k);
+    (lead.a_lead_k > 0.0 && accel > 0.0).then_some(accel)
+}
+
+/// What the assist reads before the MPC solves.
 #[derive(Clone, Copy, Debug)]
 pub struct Hook<'a> {
     /// `StopGoLongAssist`.
@@ -117,91 +152,77 @@ pub struct Hook<'a> {
     pub start_strength: i32,
     /// Reset, not ACC, a pedal, soft hold or a lane change.
     pub blocked: bool,
-    /// The plan is constrained by leadOne only: no forced deceleration, MPC
-    /// source lead0 and no leadTwo. Other obstacles keep their braking.
-    pub allow_relax: bool,
+    /// No forced deceleration and no leadTwo: only then may the car brake less
+    /// or go.
+    pub lead_one_only: bool,
     /// e2eStop/e2eStopped, a red light (`CarrotPlanner::departure_red`) or a
     /// stop line: no go toward it.
     pub signal_stop: bool,
     pub lead: &'a Lead,
     pub v_ego: f64,
+    /// The published target of the cycle before.
+    pub a_target: f64,
     pub stop_distance: f64,
     pub v_cruise: f64,
-    pub accel_max: f64,
     pub since_standstill: f64,
     pub track_stable: bool,
-    pub dt: f64,
 }
 
-/// The planner outputs the hook corrects.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Output {
-    pub a_target: f64,
-    pub v_target_now: f64,
-    pub a_desired: f64,
-    pub should_stop: bool,
-}
-
-pub fn apply(hook: &Hook<'_>, mut out: Output) -> Output {
+/// Narrows the acceleration limits of the MPC stages (`[least, most, ..]`) to
+/// what the assist asks for. `start` is the acceleration the plan starts with.
+/// Returns whether a departure is under way, for the next cycle.
+pub fn limit_stages(
+    hook: &Hook<'_>,
+    source: MpcSource,
+    start: f64,
+    departing: bool,
+    stages: &mut [[f64; 8]; 13],
+) -> bool {
     // Stop strength 0 turns the whole assist off: the departure boost is only
     // allowed together with the stop guard.
     if hook.mode <= 0 || hook.stop_strength == 0 || hook.blocked {
-        return out;
+        return false;
     }
-    let mut a_target = stop_guard_scaled(
-        out.a_target,
-        hook.v_ego,
-        hook.lead,
-        hook.stop_distance,
-        hook.stop_strength,
-    );
-    if hook.mode >= 3 && hook.allow_relax {
-        a_target = soft_stop(a_target, hook.v_ego, hook.lead);
-    }
-    // A lead pulling away overrides the MPC's own shouldStop, which holds the
-    // car while the gap is under the stop distance.
-    if hook.mode >= 2
-        && hook.start_strength > 0
-        && hook.allow_relax
-        && hook.v_cruise > hook.v_ego
-        && hook.accel_max > 0.0
-        && !hook.signal_stop
-        && departure_go(
-            hook.v_ego,
-            hook.lead,
-            hook.since_standstill,
-            hook.track_stable,
-        )
-    {
-        out.should_stop = false;
-        let cap = depart_accel(hook.start_strength)
-            .min(hook.accel_max)
-            .min((hook.v_cruise - hook.v_ego) / hook.dt);
-        a_target = a_target.max(cap);
-    }
-    if a_target != out.a_target {
-        // Keep the PID speed term and the next MPC start from undoing the correction.
-        let v_next = (hook.v_ego + a_target * hook.dt).max(0.0);
-        if a_target < out.a_target {
-            out.v_target_now = out.v_target_now.min(v_next);
-            out.a_desired = out.a_desired.min(a_target);
-        } else {
-            out.v_target_now = out.v_target_now.max(v_next);
-            out.a_desired = out.a_desired.max(a_target);
+    let guard = stop_guard(hook);
+    let soft = (hook.mode >= 3 && hook.lead_one_only && source == MpcSource::Lead0)
+        .then(|| soft_stop(hook))
+        .flatten();
+    let departing = departs(hook, source, departing);
+    let go = departing.then(|| departure_go(hook)).flatten();
+    let go_jerk = JERK.max(depart_accel(hook.start_strength) / DEPART_RISE);
+    for (stage, time) in stages.iter_mut().zip(TIMES).skip(1) {
+        if time > HORIZON {
+            break;
         }
-        out.a_target = a_target;
+        let [least, most, ..] = stage;
+        // Not past the end of the stop: the speed may not go below zero there.
+        if let Some(accel) = guard.filter(|a| hook.v_ego + a * time > 0.0) {
+            let jerk = JERK.max((start - accel) / GUARD_RISE);
+            *most = most.min(accel.max(start - jerk * time));
+        }
+        if let Some(accel) = soft {
+            *least = least.max(accel.min(start + JERK * time));
+            *most = most.max(*least);
+        }
+        if let Some(accel) = go.filter(|_| *most > 0.0) {
+            *least = least.max(accel.min(*most).min(start.max(0.0) + go_jerk * time));
+        }
     }
-    out
+    departing
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn lead(d_rel: f64, v_lead: f64, a_lead_k: f64, radar: bool) -> Lead {
+    const STOP: f64 = 4.3;
+    const LEAST: f64 = -4.0;
+    const MOST: f64 = 1.65;
+
+    fn lead(d_rel: f64, v_lead: f64, a_lead_k: f64) -> Lead {
         Lead {
             status: true,
-            radar,
+            radar: true,
             d_rel,
             v_lead,
             a_lead_k,
@@ -209,483 +230,482 @@ mod tests {
         }
     }
 
-    #[test]
-    fn stop_guard_strengthens_weak_low_speed_braking() {
-        let stopped = lead(7.0, 0.0, 0.0, true);
-        let out = stop_guard(-0.2, 2.0, &stopped, 5.0);
-        assert!((out - -1.0).abs() < 1e-9);
-        assert_eq!(stop_guard(-1.4, 2.0, &stopped, 5.0), -1.4);
-    }
-
-    #[test]
-    fn stop_guard_and_depart_accel_scale_0_to_10() {
-        assert_eq!(stop_guard_min_accel(0), 0.0);
-        assert!((stop_guard_min_accel(1) - -0.7).abs() < 1e-9);
-        assert!((stop_guard_min_accel(5) - STOP_GUARD_MIN_ACCEL).abs() < 1e-9);
-        assert!((stop_guard_min_accel(10) - -2.5).abs() < 1e-9);
-
-        let tight = lead(5.5, 0.0, 0.0, true);
-        assert_eq!(stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 0), -0.2);
-        assert!((stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 5) - -1.5).abs() < 1e-9);
-        assert!((stop_guard_scaled(-0.2, 2.0, &tight, 5.0, 10) - -2.5).abs() < 1e-9);
-
-        assert_eq!(depart_accel(0), 0.0);
-        assert!((depart_accel(1) - 0.4).abs() < 1e-9);
-        assert!((depart_accel(5) - DEPART_ACCEL).abs() < 1e-9);
-        assert!((depart_accel(10) - 2.2).abs() < 1e-9);
-    }
-
-    #[test]
-    fn soft_stop_eases_but_respects_min_gap() {
-        let stopped = lead(5.0, 0.0, 0.0, true);
-        let out = soft_stop(-1.2, 0.5, &stopped);
-        assert!((out - SOFT_END_ACCEL).abs() < 1e-9);
-        let close = lead(2.6, 0.0, 0.0, true);
-        assert_eq!(soft_stop(-1.2, 0.5, &close), -1.2);
-    }
-
-    #[test]
-    fn departure_go_requires_stable_radar_lead_pulling_away() {
-        let moving = lead(3.5, 1.0, 0.2, true);
-        assert!(departure_go(0.0, &moving, 0.5, true));
-        assert!(!departure_go(0.0, &moving, 0.5, false));
-        assert!(!departure_go(0.0, &moving, 3.5, true));
-        let vision = lead(3.5, 1.0, 0.2, false);
-        assert!(!departure_go(0.0, &vision, 0.5, true));
-    }
-
-    // Scenarios of joongyu01 `controls/tests/test_stop_go_assist.py`.
-    const STOP: f64 = 4.3;
-    const MIN: f64 = SOFT_MIN_GAP;
-
-    fn stopped(d_rel: f64) -> Lead {
-        lead(d_rel, 0.0, 0.0, true)
-    }
-
-    fn no_lead(d_rel: f64) -> Lead {
-        Lead {
-            status: false,
-            ..stopped(d_rel)
+    /// Braking at 0.3 m/s2 behind `lead`, which never left standstill.
+    fn braking(lead: &Lead, v_ego: f64) -> Hook<'_> {
+        Hook {
+            mode: 3,
+            stop_strength: 5,
+            start_strength: 5,
+            blocked: false,
+            lead_one_only: true,
+            signal_stop: false,
+            lead,
+            v_ego,
+            a_target: -0.3,
+            stop_distance: STOP,
+            v_cruise: 10.0,
+            since_standstill: f64::INFINITY,
+            track_stable: true,
         }
+    }
+
+    /// Standing behind `lead`, 0.55 s after standstill was last seen.
+    fn standing(lead: &Lead) -> Hook<'_> {
+        Hook {
+            a_target: 0.0,
+            since_standstill: 0.55,
+            ..braking(lead, 0.0)
+        }
+    }
+
+    /// The limits of all stages and whether the car departs.
+    fn limits(
+        hook: &Hook<'_>,
+        source: MpcSource,
+        start: f64,
+        departing: bool,
+    ) -> ([[f64; 2]; 13], bool) {
+        let mut stages = [[LEAST, MOST, 7., 7., 7., 7., 7., 7.]; 13];
+        let departing = limit_stages(hook, source, start, departing, &mut stages);
+        assert!(stages.iter().all(|row| row[2..] == [7.; 6]));
+        (stages.map(|row| [row[0], row[1]]), departing)
+    }
+
+    /// The limits at the last stage of the horizon, far enough from `start`.
+    fn settled(hook: &Hook<'_>, start: f64) -> [f64; 2] {
+        limits(hook, MpcSource::Lead0, start, false).0[3]
     }
 
     fn near(actual: f64, expected: f64) {
         assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
     }
 
+    const FREE: [f64; 2] = [LEAST, MOST];
+
     #[test]
-    fn stop_guard_brakes_to_stop_distance() {
-        // 0.9 m/s with 0.58 m left needs -0.7; the MPC only asked for -0.3.
-        near(
-            stop_guard(-0.3, 0.9, &stopped(STOP + 0.58), STOP),
-            -0.9 * 0.9 / (2.0 * 0.58),
-        );
+    fn strengths_scale_0_to_10() {
+        for (level, brake, go) in [
+            (0, 0.0, 0.0),
+            (1, -0.7, 0.4),
+            (5, -1.5, 1.2),
+            (10, -2.5, 2.2),
+        ] {
+            near(stop_guard_min_accel(level), brake);
+            near(depart_accel(level), go);
+        }
     }
 
-    /// One stop point for the guard: the stop distance, sliding on by at most
-    /// `STOP_SLIDE`, and never past the soft stop's minimum gap.
     #[test]
-    fn guard_stop_point_slides_without_a_step() {
-        for stop in [4.0, STOP, 5.5] {
-            let mut previous = guard_room(&stopped(12.0), stop);
-            for cm in (270..1200).rev() {
-                let gap = f64::from(cm) / 100.0;
-                let room = guard_room(&stopped(gap), stop);
-                assert!((0.0..=0.0101).contains(&(previous - room)), "{gap}");
-                assert!(room <= gap - MIN + 1e-9, "{gap}: past the minimum gap");
-                assert!(room <= (gap - stop).max(0.0) + STOP_SLIDE + 1e-9, "{gap}");
-                if gap >= stop + STOP_SLIDE {
-                    near(room, gap - stop);
-                }
-                previous = room;
+    fn guard_limits_the_plan_to_a_stop_at_the_stop_distance() {
+        let ahead = lead(STOP + 0.58, 0.0, 0.0);
+        let hook = Hook {
+            mode: 1,
+            ..braking(&ahead, 0.9)
+        };
+        // It may only brake more, and leaves the plan after the horizon alone.
+        let (rows, _) = limits(&hook, MpcSource::Lead0, -0.7, false);
+        for (i, row) in rows.into_iter().enumerate() {
+            let expected = if (1..=3).contains(&i) {
+                -0.81 / 1.16
+            } else {
+                MOST
+            };
+            near(row[0], LEAST);
+            near(row[1], expected);
+        }
+        // Any source: another obstacle does not take the guard away.
+        assert_eq!(limits(&hook, MpcSource::Cruise, -0.7, false).0, rows);
+    }
+
+    #[test]
+    fn limits_leave_the_present_acceleration_without_a_jump() {
+        let ahead = lead(3.3, 0.0, 0.0);
+        let hook = Hook {
+            mode: 1,
+            ..braking(&ahead, 1.2)
+        };
+        for (start, jerk) in [(-1.3, 1.0), (-0.3, 1.2 / 0.3)] {
+            let (rows, _) = limits(&hook, MpcSource::Lead0, start, false);
+            for i in 1..=3 {
+                near(rows[i][1], (start - jerk * TIMES[i]).max(-1.5));
+            }
+        }
+        let ahead = lead(STOP + 1.0, 0.0, 0.0);
+        let (rows, _) = limits(&braking(&ahead, 0.6), MpcSource::Lead0, -1.5, false);
+        for i in 1..=3 {
+            near(rows[i][0], -1.5 + TIMES[i]);
+        }
+        let ahead = lead(3.9, 0.7, 0.9);
+        for start in [-0.3, 0.0, 0.4] {
+            let (rows, _) = limits(&standing(&ahead), MpcSource::Lead0, start, false);
+            for i in 1..=3 {
+                near(rows[i][0], start.max(0.0) + TIMES[i]);
             }
         }
     }
 
-    /// IONIQ 5 PE route 00000068 25:49: the lead settles 3.7 m ahead of a
-    /// 0.6 m/s crawl. The correction stops short of the soft stop's floor
-    /// (-0.57, where the two used to meet) and still ends over 2.5 m.
     #[test]
-    fn guard_and_soft_stop_agree_inside_the_stop_distance() {
-        let ahead = stopped(3.7);
-        let guarded = stop_guard(-0.3, 0.6, &ahead, 4.0);
-        near(guarded, -0.45);
-        near(soft_stop(guarded, 0.6, &ahead), guarded);
-        // Too fast for the slid stop point: the soft floor still decides.
-        let fast = stop_guard(-0.3, 1.0, &ahead, 4.0);
-        near(fast, -1.25);
-        near(soft_stop(fast, 1.0, &ahead), -0.5 - 0.5 / 1.5);
-    }
-
-    #[test]
-    fn stop_guard_conditions() {
-        for (a_target, v_ego, ahead, expected) in [
-            // already inside the stop distance: capped
-            (-0.3, 0.9, stopped(STOP - 1.0), -1.5),
-            // never weakens stronger braking
-            (-2.0, 0.9, stopped(STOP + 0.58), -2.0),
-            // does not create braking the planner did not ask for
-            (0.2, 0.9, stopped(STOP + 0.58), 0.2),
-            // above the low-speed range
-            (-0.3, 3.5, stopped(STOP + 0.58), -0.3),
-            // standstill
-            (-0.3, 0.05, stopped(STOP + 0.58), -0.3),
-            // lead still moving
-            (-0.3, 0.9, lead(STOP + 0.58, 0.5, 0.0, true), -0.3),
-            (-0.3, 0.9, no_lead(STOP + 0.58), -0.3),
+    fn guard_conditions() {
+        let near_stop = lead(STOP + 0.58, 0.0, 0.0);
+        for hook in [
+            // above the low speed range, and standstill
+            braking(&near_stop, 3.5),
+            braking(&near_stop, 0.05),
+            // the plan accelerates
+            Hook {
+                a_target: 0.1,
+                ..braking(&near_stop, 0.9)
+            },
+            // off, by mode or by strength
+            Hook {
+                mode: 0,
+                ..braking(&near_stop, 0.9)
+            },
+            Hook {
+                stop_strength: 0,
+                ..braking(&near_stop, 0.9)
+            },
+            Hook {
+                blocked: true,
+                ..braking(&near_stop, 0.9)
+            },
+            // lead still moving, or none
+            braking(&lead(STOP + 0.58, 0.5, 0.0), 0.9),
+            braking(
+                &Lead {
+                    status: false,
+                    ..near_stop
+                },
+                0.9,
+            ),
         ] {
-            near(stop_guard(a_target, v_ego, &ahead, STOP), expected);
+            assert_eq!(settled(&hook, -1.0), FREE);
         }
     }
 
     #[test]
-    fn soft_stop_eases_the_last_metre_when_there_is_room() {
-        // -1.2 at StopReq was a jolt. With room the decel eases to -0.5 at
-        // 0.5 m/s and -1.0 at 1.25 m/s.
-        near(soft_stop(-1.2, 0.5, &stopped(STOP + 1.0)), -0.5);
-        near(soft_stop(-1.4, 1.25, &stopped(STOP + 2.0)), -1.0);
-        // 0.74 m/s, 2.93 m from the stopped lead (inside the stop distance):
-        // -1.43 is eased and the car stops ~2.5 m behind it.
-        near(soft_stop(-1.43, 0.74, &stopped(2.93)), -0.5 - 0.24 / 1.5);
+    fn guard_lets_the_car_close_up_behind_a_lead_that_stopped_far_ahead() {
+        // route o0074 5/370.6: 0.9 m/s, 17 m. Held at zero, the car creeps up.
+        for (gap, expected) in [(17.0, MOST), (STOP + 2.1, MOST), (STOP + 1.9, -0.81 / 3.8)] {
+            let ahead = lead(gap, 0.0, 0.0);
+            let hook = Hook {
+                a_target: 0.0,
+                ..braking(&ahead, 0.9)
+            };
+            near(settled(&hook, -0.3)[1], expected);
+        }
+    }
+
+    #[test]
+    fn guard_ends_where_the_speed_would_pass_zero() {
+        let ahead = lead(2.0, 0.0, 0.0);
+        let hook = Hook {
+            mode: 1,
+            ..braking(&ahead, 0.7)
+        };
+        // -1.225 m/s2 ends 0.7 m/s within the horizon.
+        let (rows, _) = limits(&hook, MpcSource::Lead0, -1.0, false);
+        let held = [1, 2, 3].map(|i| rows[i][1] < 0.0);
+        assert_eq!(held, [1, 2, 3].map(|i| TIMES[i] < 0.7 / 1.225));
+        assert!(held.contains(&true) && held.contains(&false));
+    }
+
+    #[test]
+    fn guard_braking_is_capped_by_its_strength() {
+        let ahead = lead(3.3, 0.0, 0.0);
+        for (stop_strength, expected) in [(1, -0.7), (5, -1.5), (10, -2.5)] {
+            let hook = Hook {
+                mode: 1,
+                stop_strength,
+                ..braking(&ahead, 1.6)
+            };
+            near(settled(&hook, -3.0)[1], expected);
+        }
+    }
+
+    #[test]
+    fn guard_slides_its_stop_point_when_the_stop_distance_is_out_of_reach() {
+        // IONIQ 5 PE route 00000068 25:49, stop distance 4.0 m.
+        let ahead = lead(3.7, 0.0, 0.0);
+        let hook = Hook {
+            mode: 1,
+            stop_distance: 4.0,
+            ..braking(&ahead, 0.6)
+        };
+        near(settled(&hook, -0.5)[1], -0.36 / (2.0 * 0.4));
+    }
+
+    #[test]
+    fn soft_stop_limits_the_braking_of_the_last_metre_when_there_is_room() {
+        for (gap, v_ego, expected) in [
+            (STOP + 1.0, 0.5, -0.5),
+            (STOP + 2.0, 1.25, -1.0),
+            // eases only to what still stops at the minimum gap
+            (SOFT_MIN_GAP + 0.4, 1.0, -1.0 / 0.8),
+            // inside the stop distance: soft stop over the guard
+            (2.93, 0.74, -0.5 - 0.24 / 1.5),
+        ] {
+            let ahead = lead(gap, 0.0, 0.0);
+            let [least, most] = settled(&braking(&ahead, v_ego), -1.0);
+            near(least, expected);
+            assert!(most >= least);
+        }
     }
 
     #[test]
     fn soft_stop_conditions() {
-        for (a_target, v_ego, ahead, expected) in [
-            // no room left before the minimum gap: full braking
-            (-1.5, 1.0, stopped(MIN + 0.1), -1.5),
-            // little room: eases only to what still stops at the minimum gap
-            (-1.5, 1.0, stopped(MIN + 0.4), -1.0 / (2.0 * 0.4)),
-            // never strengthens (the guard does)
-            (-0.3, 1.0, stopped(MIN + 0.4), -0.3),
-            // already gentle
-            (-0.4, 0.5, stopped(STOP + 1.0), -0.4),
-            // above the soft range: the guard's job
-            (-1.2, 2.5, stopped(STOP + 3.0), -1.2),
-            // lead still moving
-            (-1.2, 0.5, lead(STOP + 1.0, 0.5, 0.0, true), -1.2),
-            // no lead (red light): untouched
-            (-1.2, 0.5, no_lead(STOP + 1.0), -1.2),
+        let roomy = lead(STOP + 1.0, 0.0, 0.0);
+        let hook = braking(&roomy, 0.5);
+        for (hook, source) in [
+            (Hook { mode: 2, ..hook }, MpcSource::Lead0),
+            // other obstacles keep their braking
+            (
+                Hook {
+                    lead_one_only: false,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (hook, MpcSource::E2e),
+            // no room before the minimum gap
+            (
+                Hook {
+                    lead: &lead(SOFT_MIN_GAP + 0.1, 0.0, 0.0),
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
         ] {
-            near(soft_stop(a_target, v_ego, &ahead), expected);
+            assert_eq!(limits(&hook, source, -1.2, false).0[3][0], LEAST);
         }
     }
 
     #[test]
-    fn soft_stop_closed_loop_keeps_the_minimum_gap() {
-        // Stopped lead from 3 m/s with guard + soft stop: a planner that
-        // brakes -1.5 only in the last 2 m ("late"), or -0.8 throughout.
+    fn guard_and_soft_stop_end_between_the_minimum_gap_and_the_stop_distance() {
+        // Stopped lead from 3 m/s, with a planner that brakes -1.5 only in the
+        // last 2 m ("late"), or -0.8 throughout.
         for late in [true, false] {
             for gap in [2.0, 3.0, 4.5, 6.0] {
-                let (mut v, mut d, dt) = (3.0_f64, STOP + gap, 0.01);
-                let mut at_stop_req = None;
+                let (mut v, mut d, mut a, dt) = (3.0_f64, STOP + gap, -0.5_f64, 0.05);
                 while v > 0.05 {
-                    let a_plan = if !late {
+                    let plan: f64 = if !late {
                         -0.8
                     } else if d - STOP < 2.0 {
                         -1.5
                     } else {
                         -0.5
                     };
-                    let ahead = stopped(d);
-                    let a = soft_stop(stop_guard(a_plan, v, &ahead, STOP), v, &ahead);
-                    if v < 0.7 && at_stop_req.is_none() {
-                        // decel when StopReq starts: the car carries it into the stop
-                        at_stop_req = Some(a);
-                    }
+                    let ahead = lead(d, 0.0, 0.0);
+                    let [least, most] = settled(
+                        &Hook {
+                            a_target: a,
+                            ..braking(&ahead, v)
+                        },
+                        a,
+                    );
+                    a = plan.min(most).max(least);
                     (v, d) = ((v + a * dt).max(0.0), d - v * dt);
                 }
-                assert!(d > MIN - 0.1, "{late} {gap}: {d}");
-                assert!(at_stop_req.unwrap() >= -0.7, "{late} {gap}");
+                assert!(d > SOFT_MIN_GAP - 0.1, "{late} {gap}: {d}");
             }
         }
     }
 
     #[test]
-    fn departure_go_toward_a_lead_pulling_away() {
-        // Lead creeping away at aLeadK 0.2 with the gap 3.3 m under the 4.0 m
-        // stop distance.
-        assert!(departure_go(0.0, &lead(3.3, 0.4, 0.2, true), 0.0, true));
-    }
-
-    #[test]
-    fn departure_go_conditions() {
-        let pulling_away = lead(3.3, 0.5, 0.6, true);
-        assert!(departure_go(0.0, &pulling_away, 0.5, true));
-        assert!(!departure_go(0.0, &pulling_away, 3.5, true));
-        assert!(!departure_go(3.0, &pulling_away, 0.5, true));
-        assert!(!departure_go(0.0, &pulling_away, 0.5, false));
-        for ahead in [
-            // lead not faster enough
-            lead(3.3, 0.2, 0.6, true),
-            // lead not accelerating
-            lead(3.3, 0.5, 0.05, true),
-            // too close even for a lead pulling away
-            lead(2.4, 0.5, 0.6, true),
-            // vision lead
-            lead(3.3, 0.5, 0.6, false),
+    fn departure_takes_up_the_speed_of_a_lead_that_pulls_away() {
+        // Inside the 4.3 m stop distance, where the MPC itself waits.
+        for (v_lead, a_lead, start, expected) in [
+            (0.4, 0.2, 0.0, 0.6),
+            (0.5, 0.9, 0.8, 1.2),
+            (1.0, 2.0, 0.8, 1.2),
         ] {
-            assert!(!departure_go(0.0, &ahead, 0.5, true));
-        }
-    }
-
-    /// `run_hook` of the Python test: 0.55 s after standstill, stopped ego
-    /// behind a tracked radar lead pulling away at 3.9 m.
-    struct Run {
-        mode: i32,
-        stop_strength: i32,
-        start_strength: i32,
-        blocked: bool,
-        allow_relax: bool,
-        signal_stop: bool,
-        should_stop: bool,
-        v: f64,
-        a: f64,
-        lead: Lead,
-        v_cruise: f64,
-        accel_max: f64,
-    }
-
-    impl Run {
-        fn new(mode: i32) -> Self {
-            Self {
-                mode,
-                stop_strength: 5,
-                start_strength: 5,
-                blocked: false,
-                allow_relax: true,
-                signal_stop: false,
-                should_stop: false,
-                v: 0.0,
-                a: 0.2,
-                lead: lead(3.9, 0.5, 0.6, true),
-                v_cruise: 10.0,
-                accel_max: 1.65,
-            }
-        }
-
-        fn go(&self) -> Output {
-            apply(
-                &Hook {
-                    mode: self.mode,
-                    stop_strength: self.stop_strength,
-                    start_strength: self.start_strength,
-                    blocked: self.blocked,
-                    allow_relax: self.allow_relax,
-                    signal_stop: self.signal_stop,
-                    lead: &self.lead,
-                    v_ego: self.v,
-                    stop_distance: STOP,
-                    v_cruise: self.v_cruise,
-                    accel_max: self.accel_max,
-                    since_standstill: 0.55,
-                    track_stable: true,
-                    dt: 0.05,
-                },
-                Output {
-                    a_target: self.a,
-                    v_target_now: self.v,
-                    a_desired: self.a,
-                    should_stop: self.should_stop,
-                },
-            )
+            let ahead = lead(3.3, v_lead, a_lead);
+            let (rows, departing) = limits(&standing(&ahead), MpcSource::Lead0, start, false);
+            assert!(departing);
+            near(rows[3][0], expected);
+            assert_eq!(rows[4], FREE);
         }
     }
 
     #[test]
-    fn hook_departure_go_and_pid_target() {
-        let out = Run::new(2).go();
-        near(out.a_target, 1.2);
-        near(out.a_desired, 1.2);
-        near(out.v_target_now, 1.2 * 0.05);
-    }
-
-    #[test]
-    fn hook_departure_overrides_the_mpc_stop_inside_the_stop_distance() {
-        let out = Run {
-            should_stop: true,
-            a: 0.0,
-            lead: lead(3.3, 0.4, 0.2, true),
-            ..Run::new(2)
-        }
-        .go();
-        assert!(!out.should_stop);
-        near(out.a_target, 1.2);
-    }
-
-    #[test]
-    fn hook_departure_gates() {
-        for run in [
-            Run::new(0),
-            Run::new(1),
-            // red light, e2eStop or e2eStopped
-            Run {
-                signal_stop: true,
-                ..Run::new(2)
-            },
-            Run {
-                stop_strength: 0,
-                start_strength: 10,
-                ..Run::new(3)
-            },
-            Run {
-                start_strength: 0,
-                ..Run::new(2)
-            },
-            // gas or brake
-            Run {
-                blocked: true,
-                ..Run::new(2)
-            },
+    fn departure_strength_and_caps() {
+        let ahead = lead(3.9, 3.0, 2.0);
+        for (start_strength, v_cruise, most, expected) in [
+            (1, 10.0, MOST, 0.4),
+            (5, 10.0, MOST, 1.2),
+            (10, 10.0, 2.5, 2.2),
+            (10, 10.0, MOST, MOST),
+            (10, 0.35, MOST, 0.5),
         ] {
-            let out = Run {
-                should_stop: true,
-                ..run
-            }
-            .go();
-            assert_eq!(out.a_target, 0.2);
-            assert!(out.should_stop);
-        }
-    }
-
-    #[test]
-    fn hook_stop_guard_lowers_pid_target() {
-        let out = Run {
-            v: 0.9,
-            a: -0.3,
-            lead: stopped(STOP + 0.58),
-            ..Run::new(1)
-        }
-        .go();
-        near(out.a_target, -0.81 / 1.16);
-        assert_eq!(out.a_desired, out.a_target);
-        assert!(out.v_target_now <= 0.9);
-    }
-
-    #[test]
-    fn hook_soft_stop_only_at_level_3() {
-        for (mode, expected) in [(1, -1.2), (2, -1.2), (3, -0.5)] {
-            let out = Run {
-                v: 0.5,
-                a: -1.2,
-                lead: stopped(STOP + 1.0),
-                ..Run::new(mode)
-            }
-            .go();
-            near(out.a_target, expected);
-            near(out.a_desired, expected);
-        }
-    }
-
-    #[test]
-    fn hook_boost_mode_also_guards() {
-        let out = Run {
-            v: 0.9,
-            a: -0.3,
-            lead: stopped(STOP + 0.58),
-            ..Run::new(2)
-        }
-        .go();
-        near(out.a_target, -0.81 / 1.16);
-    }
-
-    #[test]
-    fn departure_preserves_other_stop_constraints() {
-        for run in [
-            // forced deceleration, an MPC source other than lead0, a second lead
-            Run {
-                allow_relax: false,
-                ..Run::new(2)
-            },
-            Run {
-                v_cruise: 0.0,
-                ..Run::new(2)
-            },
-            Run {
-                accel_max: 0.0,
-                ..Run::new(2)
-            },
-        ] {
-            let out = Run {
-                a: -0.4,
-                should_stop: true,
-                ..run
-            }
-            .go();
-            assert_eq!(out.a_target, -0.4);
-            assert!(out.should_stop);
-        }
-    }
-
-    #[test]
-    fn soft_stop_preserves_other_braking_constraints() {
-        let out = Run {
-            allow_relax: false,
-            v: 0.5,
-            a: -1.2,
-            lead: stopped(STOP + 1.0),
-            ..Run::new(3)
-        }
-        .go();
-        assert_eq!(out.a_target, -1.2);
-    }
-
-    #[test]
-    fn departure_respects_cruise_speed() {
-        let out = Run {
-            a: 0.0,
-            v_cruise: 0.025,
-            start_strength: 10,
-            ..Run::new(2)
-        }
-        .go();
-        near(out.a_target, 0.5);
-    }
-
-    #[test]
-    fn departure_strength() {
-        for (strength, expected) in [(1, 0.4), (5, 1.2), (10, 2.2)] {
-            let depart = |accel_max| {
-                Run {
-                    a: 0.0,
-                    start_strength: strength,
-                    accel_max,
-                    ..Run::new(2)
-                }
-                .go()
-                .a_target
+            let hook = Hook {
+                start_strength,
+                v_cruise,
+                ..standing(&ahead)
             };
-            near(depart(2.5), expected);
-            near(depart(0.3), 0.3);
+            let mut stages = [[LEAST, most, 0., 0., 0., 0., 0., 0.]; 13];
+            assert!(limit_stages(
+                &hook,
+                MpcSource::Lead0,
+                2.0,
+                false,
+                &mut stages
+            ));
+            near(stages[3][0], expected);
+            assert_eq!(stages[3][1], most);
         }
     }
 
     #[test]
-    fn guard_when_lead_stops_after_departure() {
-        for (strength, expected) in [(0, -0.2), (1, -0.7), (5, -1.5), (10, -2.5)] {
-            let out = Run {
-                v: 1.2,
-                a: -0.2,
-                lead: stopped(3.3),
-                stop_strength: strength,
-                start_strength: 10,
-                ..Run::new(2)
+    fn departure_above_the_baseline_builds_up_faster() {
+        let ahead = lead(3.9, 3.0, 2.0);
+        for (start_strength, jerk) in [(1, 0.4 / TIMES[3]), (5, 1.0), (10, 2.2 / 1.2)] {
+            let hook = Hook {
+                start_strength,
+                ..standing(&ahead)
+            };
+            near(settled(&hook, 0.0)[0], jerk * TIMES[3]);
+        }
+    }
+
+    #[test]
+    fn departure_conditions() {
+        let ahead = lead(3.3, 0.5, 0.6);
+        let hook = standing(&ahead);
+        assert!(limits(&hook, MpcSource::Lead0, 0.0, false).1);
+        for (hook, source) in [
+            (Hook { mode: 1, ..hook }, MpcSource::Lead0),
+            (
+                Hook {
+                    start_strength: 0,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (
+                Hook {
+                    stop_strength: 0,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            // gas, brake, soft hold or a lane change
+            (
+                Hook {
+                    blocked: true,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            // red light, e2eStop or e2eStopped
+            (
+                Hook {
+                    signal_stop: true,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            // forced deceleration or a second lead
+            (
+                Hook {
+                    lead_one_only: false,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (hook, MpcSource::E2e),
+            (hook, MpcSource::Lead1),
+            (
+                Hook {
+                    v_cruise: 0.0,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (
+                Hook {
+                    since_standstill: 3.5,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (Hook { v_ego: 3.0, ..hook }, MpcSource::Lead0),
+            (
+                Hook {
+                    track_stable: false,
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            // not faster enough, too close, or a vision lead
+            (
+                Hook {
+                    lead: &lead(3.3, 0.0, 0.6),
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (
+                Hook {
+                    lead: &lead(2.4, 0.5, 0.6),
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+            (
+                Hook {
+                    lead: &Lead {
+                        radar: false,
+                        ..ahead
+                    },
+                    ..hook
+                },
+                MpcSource::Lead0,
+            ),
+        ] {
+            // Not even one that is under way goes on.
+            for departing in [false, true] {
+                let (rows, departing) = limits(&hook, source, 0.0, departing);
+                assert!(!departing);
+                assert_eq!(rows, [FREE; 13], "{hook:?} {source:?}");
             }
-            .go();
-            near(out.a_target, expected);
         }
     }
 
     #[test]
-    fn zero_stop_strength_disables_soft_stop() {
-        let out = Run {
-            v: 0.5,
-            a: -1.2,
-            lead: stopped(STOP + 1.0),
-            stop_strength: 0,
-            ..Run::new(3)
+    fn departure_goes_on_past_the_set_speed_source_and_fades_with_the_lead() {
+        // The margins and the source that start a departure do not end it.
+        let ahead = lead(4.5, 1.2, 0.05);
+        let hook = Hook {
+            v_ego: 1.0,
+            ..standing(&ahead)
+        };
+        assert!(!limits(&hook, MpcSource::Lead0, 1.0, false).1);
+        for source in [MpcSource::Lead0, MpcSource::Cruise] {
+            let (rows, departing) = limits(&hook, source, 1.0, true);
+            assert!(departing);
+            near(rows[3][0], 0.25);
         }
-        .go();
-        assert_eq!(out.a_target, -1.2);
+        let faster = lead(4.5, 2.0, 0.6);
+        assert!(!limits(&standing(&faster), MpcSource::Cruise, 0.0, false).1);
+        // A lead that brakes again gets no more acceleration. The departure ends
+        // when it is no faster than the car.
+        for (ahead, goes_on) in [(lead(4.5, 1.2, -0.1), true), (lead(4.5, 0.9, 0.3), false)] {
+            let hook = Hook {
+                lead: &ahead,
+                ..hook
+            };
+            let (rows, departing) = limits(&hook, MpcSource::Lead0, 1.0, true);
+            assert_eq!(departing, goes_on);
+            assert_eq!(rows, [FREE; 13]);
+        }
+    }
+
+    #[test]
+    fn departure_never_forces_a_car_that_may_not_accelerate() {
+        // A curve or the pre-deceleration for a cut-in holds the car back.
+        let ahead = lead(3.9, 1.0, 1.0);
+        let mut stages = [[LEAST, 0., 0., 0., 0., 0., 0., 0.]; 13];
+        limit_stages(&standing(&ahead), MpcSource::Lead0, 0.0, false, &mut stages);
+        assert_eq!(stages[3][0], LEAST);
     }
 }

@@ -3,7 +3,7 @@ use crate::{
     lead_close_brake,
     lead_response::{self, ResponseInput},
     solver::{Field, Statistic},
-    Error,
+    stop_go_assist, Error,
 };
 use openpilot_control_policy::math::{interp, maximum};
 
@@ -80,6 +80,13 @@ impl LongitudinalMpc {
             );
         }
         let obstacles = self.obstacles(&mut input, mode, cruise, stop_x, &physical, following)?;
+        self.departing = stop_go_assist::limit_stages(
+            &input.assist,
+            self.source,
+            acceleration,
+            self.departing,
+            &mut self.parameters,
+        );
         let lead_index = usize::from(self.source == MpcSource::Lead1);
         let response_lead = [&input.radar.lead_one, &input.radar.lead_two][lead_index];
         let request = lead_response::request(ResponseInput {

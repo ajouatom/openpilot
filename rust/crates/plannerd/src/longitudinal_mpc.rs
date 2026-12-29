@@ -43,6 +43,8 @@ pub struct Input<'a> {
     pub tesla_stop_distance: Option<f64>,
     /// `QueueFollow` comfort distance in metres, 0 when off.
     pub rolling_relief: f64,
+    /// `StopGoLongAssist`: narrows the acceleration bounds of the stages.
+    pub assist: crate::stop_go_assist::Hook<'a>,
 }
 
 pub struct LongitudinalMpc {
@@ -75,6 +77,8 @@ pub struct LongitudinalMpc {
     gap_predicted_speed: [f64; 13],
     pub gap_margins: [[f64; 2]; 13],
     pub close_extra: f64,
+    /// The departure of `stop_go_assist` is under way.
+    pub departing: bool,
     pub status: bool,
     pub crash_count: u64,
     pub solution_status: i32,
@@ -118,6 +122,7 @@ impl LongitudinalMpc {
             gap_predicted_speed: [0.; 13],
             gap_margins: [[0.; 2]; 13],
             close_extra: 0.,
+            departing: false,
             status: false,
             crash_count: 0,
             solution_status: 0,
@@ -169,6 +174,7 @@ impl LongitudinalMpc {
         self.gap_margins = [[0.; 2]; 13];
         // joongyu01 long_mpc.reset: the close-brake extra restarts with the solver.
         self.close_extra = 0.;
+        self.departing = false;
         self.initial = [0.; 3];
         self.set_weights(Weights::default())
     }

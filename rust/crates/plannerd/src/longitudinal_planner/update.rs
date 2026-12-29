@@ -1,8 +1,7 @@
 use super::{CarrotPlanner, Input, LongControlState, LongitudinalPlanner, Parameters};
 use crate::{
-    carrot::XState,
     downhill::ROLL_MAX,
-    lead_obstacles, longitudinal_mpc, stop_go_assist,
+    lead_obstacles, longitudinal_mpc,
     turn_accel::{self, TurnInput},
     types::{AccelLimiter, MpcSource, PlannerMode},
     Error,
@@ -228,6 +227,7 @@ impl LongitudinalPlanner {
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
+        let assist = self.stop_go_hook(input, carrot, reset, cruise);
         let warning = self.mpc.update(
             longitudinal_mpc::Input {
                 carrot,
@@ -250,6 +250,7 @@ impl LongitudinalPlanner {
                     && !self.should_stop,
                 tesla_stop_distance,
                 rolling_relief,
+                assist,
             },
             mono_clock,
         )?;
@@ -265,7 +266,6 @@ impl LongitudinalPlanner {
         };
         self.targets(input, carrot, reset, parameters)?;
         self.fcw |= gas.warn && !self.vehicle.volkswagen_meb;
-        self.apply_stop_go_assist(input, carrot, reset, turn_limits[1], cruise);
         // Also while the car rolls: it follows the set speed, to know a lower one.
         self.update_coasting(input, carrot, conditions, mono_clock);
         if let Some(roll) = roll {
@@ -304,60 +304,5 @@ impl LongitudinalPlanner {
             });
         }
         Ok(warning)
-    }
-
-    fn apply_stop_go_assist(
-        &mut self,
-        input: &Input<'_>,
-        carrot: &CarrotPlanner,
-        reset: bool,
-        accel_max: f64,
-        v_cruise: f64,
-    ) {
-        let car = input.carrot.car;
-        self.since_standstill = if car.standstill {
-            0.0
-        } else {
-            self.since_standstill + self.dt
-        };
-        // joongyu01 `apply_stop_go_assist`: the decision is `stop_go_assist::apply`.
-        let out = stop_go_assist::apply(
-            &stop_go_assist::Hook {
-                mode: carrot.config.stop_go_assist,
-                stop_strength: carrot.config.stop_go_stop_strength.clamp(0, 10),
-                start_strength: carrot.config.stop_go_start_strength.clamp(0, 10),
-                blocked: reset
-                    || self.mpc.mode != PlannerMode::Acc
-                    || car.gas_pressed
-                    || car.brake_pressed
-                    || carrot.soft_hold_active != 0
-                    || carrot.lane_change_active,
-                allow_relax: !input.force_deceleration
-                    && self.mpc.source == MpcSource::Lead0
-                    && !input.carrot.radar.lead_two.status,
-                // Neither may it cross a red stop line (Tesla CAN or the NOO model).
-                signal_stop: matches!(carrot.x_state, XState::E2eStop | XState::E2eStopped)
-                    || carrot.departure_red()
-                    || self.stop_line_decision.as_ref().is_some_and(|d| d.active),
-                lead: &input.carrot.radar.lead_one,
-                v_ego: car.v_ego,
-                stop_distance: carrot.config.stop_distance,
-                v_cruise,
-                accel_max,
-                since_standstill: self.since_standstill,
-                track_stable: self.track_frames[0] >= 3,
-                dt: self.dt,
-            },
-            stop_go_assist::Output {
-                a_target: self.target_acceleration,
-                v_target_now: self.target_speed,
-                a_desired: self.desired_acceleration,
-                should_stop: self.should_stop,
-            },
-        );
-        self.target_acceleration = out.a_target;
-        self.target_speed = out.v_target_now;
-        self.desired_acceleration = out.a_desired;
-        self.should_stop = out.should_stop;
     }
 }
