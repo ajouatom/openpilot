@@ -74,6 +74,19 @@ fn record(dir: &Path, name: &str, end: u64) {
 }
 
 #[test]
+fn recovered_counter_precedes_both_older_routes_even_with_an_earlier_timestamp() {
+    let root = Fixture::new();
+    let duplicate = "0000000f--aaaaaaaaaa";
+    for route in [A, duplicate] {
+        record(&root.add(route, 2), "rlog.zst", 5000);
+    }
+    record(&root.add(B, 0), "rlog.zst", 1000);
+    let page = Catalog::new(root.0.clone()).routes(0, 3, true).unwrap();
+    let routes: Vec<_> = page.items.iter().map(|item| item.route.as_str()).collect();
+    assert_eq!(routes, [B, A, duplicate]);
+}
+
+#[test]
 fn numeric_order_and_page_seed_preserve_short_duration() {
     let root = Fixture::new();
     record(&root.add(OLD, 0), "rlog.bz2", 5000);

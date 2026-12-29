@@ -232,6 +232,7 @@ Logs has `Dashcam` and `Screen Record` tabs.
 ### Dashcam
 
 - View a card and time range for each drive.
+- If the next drive number would repeat or precede a number still on the device, recording resumes after the highest retained number. Existing drives with duplicate numbers keep separate cards.
 - Expand a card to see segments of about one minute each.
 - Select a segment to play its road video.
 - The segment menu offers recorded-drive replay, log upload, and `qcamera`, `rlog`, or `qlog` download.

@@ -79,6 +79,15 @@ def test_range_download_matches_log_only_segments_at_both_edges(recordings):
   asyncio.run(exercise())
 
 
+def test_recovered_counter_keeps_both_old_routes_visible(recordings):
+  newer = "00000010--0000000001"
+  old = ["0000000f--fffffffffe", "0000000f--aaaaaaaaaa"]
+  for route in old:
+    recordings(f"{route}--2", "2026-06-05T10:00:00", **{"rlog.zst": b"log"})
+  recordings(f"{newer}--0", "2026-06-04T10:00:00", **{"rlog.zst": b"log"})
+  assert [row["route"] for row in catalog.build_routes()] == [newer, *old]
+
+
 def test_preview_selects_originals_across_routes_and_reports_gaps(recordings):
   recordings("route-a--0", "2026-12-12T00:00:00", **{
     "fcamera.hevc": b"original", "fcamera.mp4": b"copy", "ecamera.hevc": b"wide", "rlog.bz2": b"rlog",

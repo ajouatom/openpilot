@@ -1,3 +1,6 @@
+#include <filesystem>
+#include <fstream>
+
 #include "catch2/catch.hpp"
 #include "system/loggerd/logger.h"
 
@@ -72,4 +75,27 @@ TEST_CASE("logger") {
   for (int i = 0; i < segment_cnt; ++i) {
     verify_segment(log_root + "/" + route_name, i, segment_cnt, 1);
   }
+}
+
+TEST_CASE("recover the next route number from retained segment directories") {
+  namespace fs = std::filesystem;
+  char path[] = "/tmp/route-count-XXXXXX";
+  REQUIRE(mkdtemp(path) != nullptr);
+  const fs::path root(path);
+  CHECK(next_route_count(root, 0) == 0);
+  fs::create_directory(root / "0000000f--fffffffffe--2");
+  fs::create_directory(root / "0000000f--aaaaaaaaaa--1");
+  fs::create_directory(root / "2025-01-01--12-34-56--0");
+  fs::create_directory(root / "ff000000--aaaaaaaaag--0");
+  fs::create_directory(root / "ff000000--abcdef0000--1.tmp");
+  fs::create_directory(root / "ff000000--abcdef0000--4294967296");
+  fs::create_directory_symlink(root, root / "ff000000--abcdef0000--0");
+  std::ofstream{root / "ff000000--abcdef0000--1"};
+  CHECK(next_route_count(root, 0) == 16);
+  CHECK(next_route_count(root, 12) == 16);
+  CHECK(next_route_count(root, 25) == 25);
+  fs::create_directory(root / "ffffffff--abcdef0000--0");
+  CHECK(next_route_count(root, 0) == UINT32_MAX);
+  fs::remove_all(root);
+  CHECK(next_route_count(root, 42) == 42);
 }

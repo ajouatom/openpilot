@@ -33,5 +33,6 @@ protected:
 };
 
 kj::Array<capnp::word> logger_build_init_data();
-std::string logger_get_identifier(std::string key);
+uint32_t next_route_count(const std::string &root, uint32_t count);
+std::string logger_get_identifier(std::string key, const std::string &log_root = "");
 std::string zstd_decompress(const std::string &in);
