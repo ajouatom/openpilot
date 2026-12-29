@@ -1,8 +1,8 @@
-# Parallax V4.4.3 for Carrot Cruise
+# Parallax V4.4.4 for Carrot Cruise
 
-[Upstream V4.4.3](https://github.com/commaai/openpilot/commit/92c7aaef6a52dbbe29e3f288a78c306ec1a36f40) adds simulator training across different speeds and turn directions. The model can start early at red lights, miss pedestrians, fail at exits or U-turns, or fail to change lanes even with the blinker on. The model may keep a blinker prediction active for up to three seconds longer. Carrot does not issue blinker or reverse requests from this head.
+[Upstream V4.4.4](https://github.com/commaai/openpilot/commit/2dda8767a782bd36ccd607dab7116759318ac65a) was trained from V4.3.1 with 3,391 practice drives across 539 locations, including more difficult driving situations. The model can start early at red lights, miss pedestrians, fail at exits or U-turns, or fail to change lanes even with the blinker on. The model may keep a blinker prediction active for up to three seconds longer. Carrot does not issue blinker or reverse requests from this head.
 
-Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v443_bsd` and `carrot_springbock_noo_v8_px443_bsd`, respectively. The vision ONNX, feature layout, 2,214-float reply, control eligibility and cruise modes are unchanged. Extra wide and cabin-window inputs remain opt-in and shadow-only. Carrot runs Parallax without a map. NOO v8 retains its separate route input. The opt-in NOO study evaluates V4.2.7 separately.
+Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v444_bsd` and `carrot_springbock_noo_v8_px444_bsd`, respectively. The vision ONNX, feature layout, 2,214-float reply, control eligibility and cruise modes are unchanged. Carrot runs Parallax without a map. NOO v8 retains its separate route input.
 
 ## Map input
 

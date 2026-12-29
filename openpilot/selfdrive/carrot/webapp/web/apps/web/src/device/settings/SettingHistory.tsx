@@ -21,8 +21,6 @@ export function SettingHistory(props: {
   const total = () => props.history.data()?.total ?? 0;
   const format = (value: Value) => settingValue(props.snapshot, props.name, props.locale, value);
   const reversible = (entry: SettingChange, index: number) => index === 0 && !!props.undo
-    // The device accepts research consent only from its own switch.
-    && !(props.name === 'CarrotResearchMode' && entry.prev !== 0)
     && props.history.status() !== 'loading' && entry.next === props.snapshot.values[props.name] && entry.prev !== entry.next;
   return (
     <div class="setting-context-block">

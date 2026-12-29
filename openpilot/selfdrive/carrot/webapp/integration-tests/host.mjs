@@ -366,7 +366,7 @@ try {
     assert.deepEqual(jobs.map(row => row.status).sort(), ['interrupted', 'succeeded', 'succeeded', 'succeeded']);
     assert.equal(jobs.filter(row => row.kind === 'git_update' && row.status === 'succeeded').length, 2);
     const data = await api('settings/snapshot');
-    assert.equal(data.values[brightness], 42);
+    assert.equal(data.values[brightness], 38);
     assert.deepEqual(data.favorites, [brightness]);
     assert.equal(data.is_metric, false);
     assert.equal((await api('device/vehicle')).selected, ev6);

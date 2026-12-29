@@ -1,13 +1,10 @@
 //! Local HTTP origin and method checks.
-use std::{
-    convert::Infallible,
-    net::{IpAddr, SocketAddr},
-};
+use std::net::SocketAddr;
 
 use axum::{
     Extension,
-    extract::{ConnectInfo, FromRequestParts, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, request::Parts},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::Response,
     routing::MethodRouter,
@@ -147,28 +144,6 @@ impl Access {
             }
             _ => Err(ErrorCode::Forbidden),
         }
-    }
-}
-
-/// True only for a direct request from an address on the device's own network.
-/// A host that does not report its peers never qualifies.
-pub(super) struct LocalPeer(pub(super) bool);
-
-impl<S: Send + Sync> FromRequestParts<S> for LocalPeer {
-    type Rejection = Infallible;
-
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        let forwarded = ["forwarded", "x-forwarded-for"]
-            .iter()
-            .any(|name| parts.headers.contains_key(*name));
-        let near = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .is_some_and(|ConnectInfo(peer)| match peer.ip().to_canonical() {
-                IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
-                IpAddr::V6(_) => false,
-            });
-        Ok(Self(near && !forwarded))
     }
 }
 

@@ -161,6 +161,7 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
               isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "DH.update")
   sm = messages()
   sm['carState'] = car.CarState.new_message(latEnabled=True)
+  sm.updated = {'carState': True}
   sm['livePose'].angularVelocityDevice.valid = True
   sm['livePose'].angularVelocityDevice.z = -.2
   sm['carrotMan'], sm['radarState'] = None, None
@@ -178,6 +179,11 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
   exec(code, namespace)
   assert received[-1]["post_timing"] is namespace["post"]
   assert received[-1]["indicator_settings"] is None
+  assert received[-1]["carstate_updated"]
+  sm.updated["carState"] = False
+  exec(code, namespace)
+  assert not received[-1]["carstate_updated"]
+  sm.updated["carState"] = True
   assert received[-1]["turn_hold_allowed"]
   assert received[-1]["turn_pose"] == (N, .5)
   assert received[-1]["assistant_valid"]

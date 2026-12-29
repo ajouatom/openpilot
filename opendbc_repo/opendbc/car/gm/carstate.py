@@ -181,7 +181,8 @@ class CarState(CarStateBase):
       ret.vCluRatio = 0.96
     elif self.CP.flags & GMFlags.SPEED_RELATED_MSG.value:
       # kans: use cluster speed & vCluRatio(longitudialPlanner)
-      self.is_metric = Params().get_bool("IsMetric")
+      params = getattr(self, 'control_params', None) or Params()
+      self.is_metric = params.get_bool("IsMetric")
       speed_conv = CV.MPH_TO_MS if self.is_metric else CV.KPH_TO_MS
       cluSpeed = pt_cp.vl["SPEED_RELATED"]["ClusterSpeed"]
       ret.vEgoCluster = cluSpeed * speed_conv

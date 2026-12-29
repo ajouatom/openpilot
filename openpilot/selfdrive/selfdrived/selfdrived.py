@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import os
 import time
-import threading
 
 import openpilot.cereal.messaging as messaging
 
@@ -169,10 +168,6 @@ class SelfdriveD:
     self.atc_type_last = ""
     self.atc_lane_change_state_last = None
     self.atc_turn_start = 0
-    self.turn_study = None
-    if self.params.get_bool("CarrotResearchMode") and not self.params.get_bool("DisableLogging"):
-      from openpilot.selfdrive.selfdrived.turn_study import TurnStudy
-      self.turn_study = TurnStudy(cloudlog.event)
     self.atc_turn_direction = LaneChangeDirection.none
 
 
@@ -833,16 +828,6 @@ class SelfdriveD:
     self.update_nnff_alert(CS)
 
     self.publish_selfdriveState(CS)
-    if self.turn_study is not None:
-      try:
-        if self.params.get_bool("CarrotResearchMode") and not self.params.get_bool("DisableLogging"):
-          self.turn_study.sample(CS, self.sm, time.monotonic(), self.car_state_time_s)
-        else:
-          self.turn_study = None
-      except Exception:
-        self.turn_study = None
-        cloudlog.exception("turnChainStudy stopped")
-
     self.CS_prev = CS
 
   def read_personality_param(self):
@@ -851,24 +836,24 @@ class SelfdriveD:
     except (ValueError, TypeError):
       return log.LongitudinalPersonality.standard
 
-  def params_thread(self, evt):
-    while not evt.is_set():
-      self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      self.personality = self.read_personality_param()
-      time.sleep(0.1)
+  def _refresh_params(self):
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+    self.personality = self.read_personality_param()
 
   def run(self):
-    e = threading.Event()
-    t = threading.Thread(target=self.params_thread, args=(e, ))
+    from openpilot.common.control_io import ControlIO, Tuning
+
+    io = ControlIO()
+    self.params = Tuning(io, self.params, live=('UsbGpuLoading', 'UsbGpuActive', 'DisengageOnAccelerator'))
+    io.every(self._refresh_params, .1)
+    io.start()
     try:
-      t.start()
       while True:
         self.step()
         self.rk.monitor_time()
     finally:
-      e.set()
-      t.join()
+      io.close()
 
 
 def main():

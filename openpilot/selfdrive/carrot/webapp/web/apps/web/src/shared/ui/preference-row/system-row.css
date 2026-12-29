@@ -15,6 +15,18 @@
     min-width: 0;
   }
 
+  .system-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cw-system-actions-gap);
+    min-width: 0;
+  }
+
+  .system-actions .cw-btn {
+    text-decoration: none;
+  }
+
   .system-row {
     display: flex;
     align-items: center;

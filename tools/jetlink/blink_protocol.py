@@ -74,6 +74,10 @@ def encode(value):
 
 class Process:
   def __init__(self, script, *args):
+    self.encode, self.decode, self.limit = encode, None, LIMIT
+    if args == ('kick',):
+      from openpilot.selfdrive.carrot.indicator_messages import KICK_LIMIT, decode_packet, feedback_packet
+      self.encode, self.decode, self.limit = feedback_packet, decode_packet, KICK_LIMIT
     self.socket, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     self.socket.setblocking(False)
     try:
@@ -87,7 +91,7 @@ class Process:
 
   def send(self, value):
     try:
-      return self.socket.send(encode(value)) > 0
+      return self.socket.send(self.encode(value)) > 0
     except (OSError, ValueError):
       return False
 
@@ -95,13 +99,17 @@ class Process:
     value = None
     for _ in range(64):
       try:
-        raw = self.socket.recv(LIMIT+1)
+        raw = self.socket.recv(self.limit + 1)
         if not raw:
           break
-        if len(raw) <= LIMIT:
+        if self.decode is not None:
+          value = raw  # Kick snapshots supersede each other. Decode once per frame.
+        elif len(raw) <= self.limit:
           value = json.loads(raw)
       except (OSError, ValueError):
         break
+    if self.decode is not None and value is not None:
+      return self.decode(value) if len(value) <= self.limit else {}
     return value
 
   def close(self, *, wait=True):

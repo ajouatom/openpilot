@@ -369,6 +369,16 @@ class JoiningModel:
     self.small_runs = 0
     self.last_slow_log = 0.
 
+  def bind_io(self, io):
+    self.status_input = io.watch(state, .5)
+    self.publish_status = io.writer(self.write_status)
+
+  @staticmethod
+  def write_status(record):
+    tmp = MODEL_STATUS.with_suffix('.tmp')
+    tmp.write_text(json.dumps(record))
+    os.replace(tmp, MODEL_STATUS)
+
   def update(self, sm, metadata):
     self.camera_frame = getattr(metadata, 'frame_id', None)
     self.source_sof = metadata.timestamp_sof if self.phase_enabled else 0
@@ -380,16 +390,15 @@ class JoiningModel:
                             str(getattr(cs, 'gearShifter', '')) == 'park' and cs.standstill and abs(cs.vEgo) < .01 and
                             not (cc.enabled or cc.latActive or cc.longActive or sd.enabled or sd.active))
     if now >= self.next_status:
-      self.ready = state().get('state') == 'ready'
+      status = self.status_input.get(1., {}) if hasattr(self, 'status_input') else state()
+      self.ready = status.get('state') == 'ready'
       record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
                 'nav_model': 'nav_map' in self.spec.input_shapes or (px.V8 and self.spec.sha256 == PARALLAX_SHA),
                 'error': self.error, 'updated': now, 'warp_preparing': self.preparation is not None or self.priming is not None,
                 'execution': {'cpu_overlap': os.getenv('JETLINK_CPU_OVERLAP', '1') != '0',
                               'shared_input': getattr(self.client, 'shared', None) is not None,
                               'compact_reply': self.spec.sha256 == PARALLAX_SHA or bool(getattr(self.client, 'project_output', False))}}
-      tmp = MODEL_STATUS.with_suffix('.tmp')
-      tmp.write_text(json.dumps(record))
-      os.replace(tmp, MODEL_STATUS)
+      getattr(self, 'publish_status', self.write_status)(record)
       self.next_status = now + 1
 
   def set_nav_metadata(self, value):

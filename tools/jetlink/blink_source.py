@@ -12,7 +12,6 @@ from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspe
 from blink_protocol import LIMIT, encode, finite, fresh
 from blink_policy import Policy, AutomaticSignals
 from blink_voice import VoiceLaneSignal
-from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import ROOT as ASSISTANT_LANE_ROOT
 from blink_tbt import TbtBlinker, right_front_clear
 from blink_turn_location import observations as turn_observations, navigation_cancelled
 from blink_boundary import BoundaryEvents, vehicle_allowed as boundary_vehicle_allowed
@@ -85,8 +84,9 @@ def main(fd, ble=False, kick=False):
     except (AttributeError, OSError):
       pass
   from openpilot.cereal import messaging
+  from openpilot.selfdrive.carrot.indicator_messages import decode_packet, indicator_message, kick_packet
   from openpilot.selfdrive.carrot.bluetooth.model import RUNTIME, config, read_json, atomic_json
-  from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH, native_hold_supported
+  from openpilot.selfdrive.carrot.bluetooth.physical import native_hold_supported
   from openpilot.common.params import Params
   from openpilot.cereal import car
   with car.CarParams.from_bytes(Params().get('CarParams')) as cp:
@@ -110,15 +110,21 @@ def main(fd, ble=False, kick=False):
   policy, params = Policy(), Params()
   automatic = AutomaticSignals()
   voice, voice_tap = VoiceLaneSignal(), ObservationFeedback()
+  voice_device = {}
   tbt = TbtBlinker()
-  boundary = BoundaryEvents(read_json(RUNTIME/'boundary-indicator.json', {}))
-  observation = ObservationSignals(read_json(RUNTIME/'boundary-indicator.json', {}))
+  journal = read_json(RUNTIME/'boundary-indicator.json', {})
+  journal = journal if isinstance(journal, dict) else {}
+  boundary = BoundaryEvents(journal)
+  observation = ObservationSignals(journal)
+  service = 'carrotKickIndicator' if kick else 'carrotIndicator'
+  pm = messaging.PubMaster([service])
   low_speed_ownership, travel = LowSpeedOwnership(), Travel()
   display = Publisher()
   feedback, activated_id = {}, None
   observation_feedback, tap_echo = ObservationFeedback(), TapEcho()
   release_until = 0.
   def record_ownership(value):
+    nonlocal journal
     previous = read_json(RUNTIME/'boundary-indicator.json', {})
     previous = previous if isinstance(previous, dict) else {}
     stamp = previous.get('time')
@@ -126,6 +132,7 @@ def main(fd, ble=False, kick=False):
     if finite(stamp) and 0 <= time.monotonic()-stamp < 20 and type(mask) is int and mask in (1, 2, 3):
       value = {**value, 'mask':value.get('mask', value['direction']) | mask}
     atomic_json(RUNTIME/'boundary-indicator.json', value)
+    journal = value
   while True:
     now = time.monotonic()
     for _ in range(8):
@@ -135,7 +142,7 @@ def main(fd, ble=False, kick=False):
       if not raw:
         return
       try:
-        value = json.loads(raw) if len(raw) <= LIMIT else None
+        value = (decode_packet(raw, feedback=True) if kick else json.loads(raw)) if len(raw) <= LIMIT else None
         if isinstance(value, dict):
           feedback = value
       except ValueError:
@@ -225,7 +232,7 @@ def main(fd, ble=False, kick=False):
     # Bind a request to that worker for its lifetime, even across adapter handoff.
     voice.advertise(now, fingerprint, ok and mode == 2 and peer_fresh and feedback.get('state') in
       ('ready', 'waiting', 'sending', 'waiting_previous_signal', 'driver_override'),
-      lambda record: atomic_json(ASSISTANT_LANE_ROOT/'indicator-device.json', record))
+      voice_device.update)
     voice_auto = voice.select(meta, cs,
       allowed=(mode == 2 and auto_valid and sm['carControl'].latActive),
       peer_ready=peer_fresh and not feedback.get('lamps') and not feedback.get('accepted_id') and (
@@ -311,7 +318,7 @@ def main(fd, ble=False, kick=False):
         hold = None
     submitted = False
     try:
-      sock.send(encode({'stamp': now, 'ok': bool(ok), 'events': commands, 'hold': wire_hold(hold), 'devices':devices,
+      packet = {'stamp': now, 'ok': bool(ok), 'events': commands, 'hold': wire_hold(hold), 'devices':devices,
                         'activated':activated_id is not None, 'relights':policy.relights,
                         'b1_hold':ble and not native_hold,
                         'turn_phase':automatic.reason, 'turn_position':bool(automatic.journey.active and automatic.journey.active['target'] is not None),
@@ -321,18 +328,20 @@ def main(fd, ble=False, kick=False):
                         # observation holds remain isolated even with source=lane.
                         'tbt_lane_request': (hold['id'] if kick and hold and not voice_hold and
                           tbt_auto == ('lane', 'right') and hold['source'] == 'lane' and hold['direction'] == 'right' else None),
-                        'indicator_origin':hold['source'] if hold else None}))
+                        'indicator_origin':hold['source'] if hold else None}
+      sock.send(kick_packet(packet) if kick else encode(packet))
       submitted = True
-    except BlockingIOError:
+    except (BlockingIOError, ValueError):
       pass  # Never buffer commands for delivery after congestion.
+    signal = None
     if voice_hold and hold and hold['id'] == voice_hold['id']:
       # The board's own lamp observation can supply the missing carState lamp sample.
       receiver_hold = feedback.get('accepted_id') if ble and feedback.get('lamps') is not None else activated_id
       confirmation = submitted and ok and acknowledged and voice.confirmed(hold, receiver_hold, feedback, cs)
-      atomic_json(ASSISTANT_LANE_ROOT/'signal.json', {
+      signal = {
         'id': voice.request, 'route': voice.route, 'direction': voice.direction, 'time': now, 'confirmed': bool(confirmation),
-        'board_lamp': bool(ble and confirmation and feedback.get('lamps') is not None),
-        'tap': voice_tap.sent(now, feedback, submitted and ok)})
+        'tap': voice_tap.sent(now, feedback, submitted and ok)}
+    physical = None
     if mode:
       native_start = {}
       if (kick and submitted and ok and hold and hold['source'] == 'observation' and
@@ -340,11 +349,12 @@ def main(fd, ble=False, kick=False):
           fresh(feedback.get('first_sent'), now, 30.)):
         native_start = {'native_start': {'request': getattr(meta, 'observedIndicatorMonoTime', 0)/1e9,
                                         'direction': hold['direction'], 'time': feedback['first_sent']}}
-      atomic_json(HOLD_PATH, {'stamp':now, 'mode':mode, 'fingerprint':fingerprint,
+      physical = {'stamp':now, 'mode':mode, 'fingerprint':fingerprint,
                              'direction':hold['direction'] if hold and activated_id == hold['id'] else None,
                              'tap':observation_feedback.sent(now, feedback, submitted and ok),
                              **native_start,
-                             'override':native_hold and (activated_id is not None or now < release_until or (policy.suppressed and release_until > 0))})
+                             'override':native_hold and (activated_id is not None or now < release_until or (policy.suppressed and release_until > 0))}
+    pm.send(service, indicator_message(kick, now, journal, physical, voice_device, signal))
     time.sleep(max(0, now+.05-time.monotonic()))
 
 

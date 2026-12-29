@@ -81,8 +81,8 @@ class CarController(CarControllerBase):
 
   def update(self, CC, CS, now_nanos):
 
+    params = getattr(CS, 'control_params', None) or self.params_
     if self.frame % 50 == 0:
-      params = Params()
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
       steerDeltaDown = params.get_int("CustomSteerDeltaDown")
@@ -92,8 +92,8 @@ class CarController(CarControllerBase):
         self.params.STEER_DELTA_UP = steerDeltaUp
       if steerDeltaDown > 0:
         self.params.STEER_DELTA_DOWN = steerDeltaDown
-    self.long_pitch = Params().get_bool("LongPitch")
-    self.use_ev_tables = Params().get_bool("EVTable")
+    self.long_pitch = params.get_bool("LongPitch")
+    self.use_ev_tables = params.get_bool("EVTable")
 
     actuators = CC.actuators
     accel = brake_accel = actuators.accel
@@ -159,7 +159,7 @@ class CarController(CarControllerBase):
             apply_brake = self.brake_input(brake_force)
             # 브레이크신호 전송(롱컨 꺼짐)
             can_sends.append(gmcan.create_brake_command(self.packer_ch, CanBus.CHASSIS, apply_brake, idx))
-            Params().put_bool_nonblocking("ActivateCruiseAfterBrake", True) # cruise.py에 브레이크 ON신호 전달
+            self.params_.put_bool_nonblocking("ActivateCruiseAfterBrake", True) # cruise.py에 브레이크 ON신호 전달
             self.activateCruise_after_brake = True # 브레이크신호는 한번만 보내고 초기화
       else:
         auto_cruise_control = self.v_cruise_carrot.autoCruiseControl

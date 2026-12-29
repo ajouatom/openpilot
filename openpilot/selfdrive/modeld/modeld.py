@@ -447,13 +447,27 @@ def main(demo=False):
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event, peak_metric='postprocess_ms')
   post = PhaseTiming()
+  from openpilot.common.control_io import ControlIO, Tuning
   from openpilot.selfdrive.modeld.device_status import DeviceStatus
+
+  io = ControlIO()
+  DH.bind_cereal(io)
+  if hasattr(model, 'bind_io'):
+    model.bind_io(io)
+  DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
+                     floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
+  params = Tuning(io, params, live_ints=('CarrotCruiseMode',), live=('AlwaysLateral',),
+                  floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
+                  interval=1.)
+  io.start()
   status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)
   camera_gap = CameraGapTrace(cloudlog.event)
   while True:
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     frame += 1
     if frame % 100 == 0:
+      params.begin_frame()
+      DH.params.begin_frame()
       custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
       lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
       long_delay = params.get_float("LongActuatorDelay")*0.01
@@ -652,7 +666,7 @@ def main(demo=False):
                           DH.lane_change_state != log.LaneChangeState.off, now, enabled=lane_switch.update(now))
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.4.3'
+          modelv2_send.modelV2.parallaxHead = 'V4.4.4'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
@@ -687,7 +701,7 @@ def main(demo=False):
         turn_hold_allowed &= indicator_valid
       post.mark("indicator_context")
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
-                indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
+                carstate_updated=sm.updated['carState'], indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
                 assistant_valid=indicator_valid and sm.valid['radarState'] and sm.alive['radarState'] and
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,

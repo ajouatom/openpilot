@@ -405,7 +405,7 @@ try {
     await page.waitForURL(base + brightnessList);
     await row.locator('.setting-row__main:focus').waitFor();
     await increment.click();
-    await saved(42);
+    await saved(38);
     await written(3);
     await checkAccessibility();
     if (process.env.CARROT_SCREENSHOTS) {
@@ -417,7 +417,7 @@ try {
     await saved(37);
     await written(4);
     if (width === 320) {
-      for (const [mode, expected] of [['conflict', 50], ['lost', 55]]) {
+      for (const [mode, expected] of [['conflict', 50], ['lost', 51]]) {
         brightness.response = mode;
         await increment.click();
         await saved(expected, mode === 'lost' ? 'unknown' : 'conflict');

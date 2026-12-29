@@ -21,7 +21,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.carrot.xiaoge.lane_inference import DEFAULT_LANE_MODEL_PATH, LaneInference, prepare_lane_image
 from openpilot.selfdrive.carrot.xiaoge.nv12 import nv12_y_plane, pack_nv12
 from openpilot.selfdrive.carrot.xiaoge.v_asm_inference import DEFAULT_MODEL_PATH, VASMInference
-from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import XIAOGE_BLINDSPOT_TIMEOUT_NS, XIAOGE_LANE_TIMEOUT_NS
+from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import XIAOGE_BLINDSPOT_TIMEOUT_NS, XIAOGE_LANE_TIMEOUT_NS, validate_vision, write_vision
 
 try:
   import cv2
@@ -174,7 +174,7 @@ class VASMService:
     self.followup_until = {"left": 0.0, "right": 0.0}
     self.camera_error = "waiting for wide road camera"
     self.sm = messaging.SubMaster(["carState", "modelV2"])
-    self.pm = messaging.PubMaster(["customReservedRawData0"])
+    self.pm = messaging.PubMaster(["customReservedRawData0", "xiaogeVision"])
     self.vasm_gate = {
       "active": False,
       "side": "",
@@ -471,7 +471,7 @@ class VASMService:
     blindspot_valid = bool(valid_sides)
     blindspot_side = status["gate"]["side"] if status["gate"]["side"] in valid_sides else (valid_sides[0] if valid_sides else "")
     now_nanos = time.monotonic_ns()
-    payload = json.dumps({
+    data = {
       "type": "xiaogeVision",
       "version": 1,
       "lane": {
@@ -492,8 +492,13 @@ class VASMService:
           side: sides[side]["updatedMonoTimeNanos"] for side in ("left", "right")
         },
       },
-    }, separators=(",", ":")).encode()
+    }
+    vision = messaging.new_message("xiaogeVision", valid=True)
+    write_vision(vision.xiaogeVision, validate_vision(data))
+    # Keep the original, richer display packet for HUD and log consumers.
+    payload = json.dumps(data, separators=(",", ":")).encode()
     with self.publish_lock:
+      self.pm.send("xiaogeVision", vision)
       msg = messaging.new_message("customReservedRawData0", size=len(payload), valid=True)
       msg.customReservedRawData0 = payload
       self.pm.send("customReservedRawData0", msg)

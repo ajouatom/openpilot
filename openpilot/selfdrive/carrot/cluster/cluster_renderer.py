@@ -5342,16 +5342,6 @@ class ClusterUiRenderer:
         *,
         include_core_usage: bool = True,
     ) -> None:
-        # Optional Jetson research package. Use the git footer, never the warning layer.
-        try:
-            from tools.jetlink.study.lab.turn_readout import label
-            turn = label()
-            if turn:
-                self._draw_text(turn, GIT_STATUS_MARGIN + 6, DESIGN_HEIGHT - GIT_STATUS_BOTTOM_MARGIN - 25,
-                                23, (150, 214, 235))
-                return
-        except Exception:
-            pass
         if clean_ui_enabled():
             return  # EV6 HUD patch v6
         profile_stage = self._profile_start()

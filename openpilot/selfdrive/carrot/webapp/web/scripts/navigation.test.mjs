@@ -18,11 +18,6 @@ test('CarrotAssist is a diagnostics destination and never carries credentials in
   assert.equal(parentMenu(currentMenu(initial)).href, '/system/diagnostics');
 });
 
-test('the steering summary is found next to the backups', () => {
-  for (const [locale, term] of [['ko', '조향 연구 요약'], ['en', 'steering summary'], ['zh-Hans', '转向研究摘要']]) {
-    assert.ok(searchMenus(term, locale).some(item => item.href === '/system/backup'), term);
-  }
-});
 
 test('terminal remains searchable by its localized menu title', () => {
   for (const term of ['터미널', 'Terminal', '终端']) {

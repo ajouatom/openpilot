@@ -81,8 +81,8 @@ def run_reader(trace):
   errors = {}
   last_fire = {}
   learning = {}
-  previously_enabled = False
-  writer = CommandWriter()
+  previously_enabled = was_started = False
+  writer = CommandWriter(pm=messaging.PubMaster(['carrotButtons']))
   for channel in writer.events:
     writer.publish(channel)
 
@@ -186,6 +186,9 @@ def run_reader(trace):
       writer.prune({mac for _, mac, _ in opened.values()
                     if settings['devices'][mac]['enabled'] and learning.get('address') != mac} if started and car_ok else set(), now,
                    {f'{path}:{token}' for path, (_, _, decoder) in opened.items() for token in decoder.active_longs})
+      if started or was_started:
+        writer.broadcast(now)
+      was_started = started
       if now - last_status >= 0.2:
         last_status = now
         if trace.due(now):

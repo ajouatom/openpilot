@@ -165,13 +165,12 @@ def test_output_toggle_closes_worker_without_replaying_old_request(source_output
 @pytest.mark.parametrize('legacy_mode', [0, 1, 2, 3, 4])
 def test_common_detector_settings_match_external_output(mode, selected, legacy_mode):
   import ast
-  from openpilot.common.tbt_signal import bluetooth_lane_direction
   from pathlib import Path
   path = Path(__file__).parents[2] / 'controls/lib/desire_helper.py'
   methods = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
-             if isinstance(node, ast.FunctionDef) and node.name in ('_update_params_periodic', 'read_indicator_settings')]
+             if isinstance(node, ast.FunctionDef) and node.name in ('_update_params_periodic', 'read_indicator_settings', '_load_indicator_settings')]
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
-           'lane_request':kick.lane_request, 'bluetooth_lane_direction':bluetooth_lane_direction, 'BLINKER_NONE':0}
+           'BLINKER_NONE':0}
   exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), scope)
   for native in (False, True):
     bools = dict.fromkeys(('ManualLaneChangeIndicator', 'ManualTurnIndicator', 'ModelDesireIndicator', 'ModelPathIndicator'), selected)
@@ -184,6 +183,8 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
     helper = NS(frame=100, kick_supported=native, external_indicator_supported=not native,
                 boundary_indicator_supported=True, indicator_journal_time=0.,
                 params=NS(get_bool=lambda key, bools=bools:bools.get(key, False), get_int=get_int, get_float=lambda key:0.))
+    helper.journal = helper.kick_feedback = helper.indicator_config = None
+    helper._load_indicator_settings = scope['_load_indicator_settings'].__get__(helper)
     helper.read_indicator_settings = scope['read_indicator_settings'].__get__(helper)
     for snapshot in (None, helper.read_indicator_settings()):
       scope['_update_params_periodic'](helper, snapshot)
@@ -253,7 +254,6 @@ def test_journal_failure_blocks_lamp(output, monkeypatch):
 
 @pytest.mark.parametrize('handover', [False, True])
 def test_admitted_tbt_keeps_mask_with_short_permission_and_cancels_tail(source_output, monkeypatch, tmp_path, handover):
-  from openpilot.common.tbt_signal import lane_request
   gate, _, record, _, cs = source_output
   monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
   gate.owner.held = True
@@ -265,23 +265,24 @@ def test_admitted_tbt_keeps_mask_with_short_permission_and_cancels_tail(source_o
   assert gate.isolate(frames, model, 10.01) == []  # still waits for model acknowledgement
   path = tmp_path/'boundary-indicator.json'
   journal = kick.read_json(path, {})
-  assert journal['mask'] == 2 and lane_request(journal, 10.02) == 'hold-1'
+  assert journal['mask'] == 2 and 'tbt_lane_request' not in journal
+  assert not gate.lane_permission(10.02)
   model.meta.indicatorIsolationMask = 2
   assert gate.isolate(frames, model, 10.05) == frames
+  gate.feedback(cs, 10.05, frames)
   hold_record(record, 10.15, direction='right', started=10.)
   assert gate.request(cs, 10.15, True, True) == 4
   assert gate.isolate(frames, model, 10.15) == frames
-  assert lane_request(kick.read_json(path, {}), 10.16) == 'hold-1'
+  assert gate.lane_permission(10.16) == kick.TBT_RIGHT
   record.update(stamp=10.2, tbt_lane_request=None)
   if not handover: record['hold'] = None
   assert gate.request(cs, 10.2, True, True) == (4 if handover else 0)
   journal = kick.read_json(path, {})
-  assert journal['mask'] == 2 and lane_request(journal, 10.2) is None
+  assert journal['mask'] == 2 and not gate.lane_permission(10.2)
 
 
 @pytest.mark.parametrize('fault', ['missing', 'wrong_id', 'observation', 'old', 'other_mask', 'no_owner', 'left'])
 def test_tbt_permission_cannot_promote_other_lamps(source_output, monkeypatch, tmp_path, fault):
-  from openpilot.common.tbt_signal import lane_request
   gate, _, record, _, cs = source_output
   monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
   gate.owner.held = fault != 'no_owner'
@@ -293,20 +294,18 @@ def test_tbt_permission_cannot_promote_other_lamps(source_output, monkeypatch, t
   if fault == 'old': record['stamp'] = 9.
   model = NS(meta=NS(indicatorIsolationMask=2 if fault == 'other_mask' else 0))
   gate.isolate(submitted(side), model, 10.01)
-  assert lane_request(kick.read_json(tmp_path/'boundary-indicator.json', {}), 10.02) is None
+  gate.feedback(cs, 10.01, submitted(side))
+  assert not gate.lane_permission(10.02)
 
 
-@pytest.mark.parametrize('fault', ['expired', 'future', 'zero', 'missing_id', 'wrong_direction', 'wrong_mask'])
-def test_native_tbt_permission_is_bounded(fault):
-  from openpilot.common.tbt_signal import lane_request
-  journal = dict(time=10., direction=2, mask=2, tbt_lane_request='request')
-  if fault == 'expired': journal['time'] = 9.79
-  if fault == 'future': journal['time'] = 10.1
-  if fault == 'zero': journal['time'] = 0.
-  if fault == 'missing_id': journal.pop('tbt_lane_request')
-  if fault == 'wrong_direction': journal['direction'] = 1
-  if fault == 'wrong_mask': journal['mask'] = 1
-  assert lane_request(journal, 10.) is None
+@pytest.mark.parametrize('stamp', [0, 9790000000, 10100000000, 10000000000])
+@pytest.mark.parametrize('source', [0, 1, 2, 3, 4])
+def test_kick_car_state_wire_contract(source, stamp):
+  from openpilot.cereal import car
+  from openpilot.common.tbt_signal import lane_input
+  cs = car.CarState(kickLaneRequest=source, kickLaneRequestMonoTime=stamp)
+  with car.CarState.from_bytes(cs.to_bytes()) as decoded:
+    assert lane_input(decoded, 10.) == (source if stamp == 10000000000 and source in (1, 2, 3) else 0)
 
 
 def lever_frame(direction, stamp=10., bus=0):
@@ -473,18 +472,28 @@ def test_verified_driver_is_recognized_while_native_lamp_mask_is_active(output, 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='real fcntl ownership')
 @pytest.mark.parametrize('external_name', ['USB2CAN', 'BT2CAN'])
-def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path, external_name):
+@pytest.mark.parametrize('shared', [False, True])
+def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path, external_name, shared):
+  from openpilot.common.control_io import ControlIO
   gate, values = output
   clock = [10.]
   external = Owner(external_name, tmp_path, lambda: clock[0])
   gate.owner = Owner('CANFD Kick', tmp_path, lambda: clock[0], nonblocking_acquire=True)
+  io = ControlIO(lambda: clock[0])
+  if shared:
+    gate.bind_io(io)
   assert external.acquire(True)
   assert not gate.update(True, clock[0])
+  io.service()
+  assert not gate.owner.held
   external.release()
   clock[0] += .1
   assert not gate.update(True, clock[0])
+  io.service()
+  assert not gate.owner.held
   clock[0] += GRACE
   assert not gate.update(True, clock[0])  # Ownership alone cannot admit CAN output.
+  io.service()
   assert gate.owner.held
   clock[0] += .18
   prime_contract(gate, clock[0])
@@ -493,6 +502,8 @@ def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path,
   values['CanfdBlinkerKick'] = False
   assert not gate.update(True, clock[0])
   assert not external.acquire(True)
+  io.service()
+  assert not io.errors and not external.acquire(True)
   clock[0] += GRACE + .01
   assert external.acquire(True)
 
@@ -576,11 +587,13 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked, d
 
 def prime_contract(gate, now=10., fault=None):
   from opendbc.car.hyundai.spas import frame
-  gate.owner.held = True
+  if not isinstance(gate.owner, kick.KickLease):
+    gate.owner.held = True
   cs = NS(canValid=True)
   for counter in range(10):
     stamp = now - (9-counter)*.02
-    gate.owner.renewed = stamp
+    if not isinstance(gate.owner, kick.KickLease):
+      gate.owner.renewed = stamp
     packets = [frame(addr, counter if fault != 'counter' else 0, None, gate.bus) for addr in SPAS]
     if fault == 'missing':
       packets = packets[:1]
@@ -630,3 +643,41 @@ def test_active_kick_stops_on_invalid_stock_contract(output, counter, corrupt):
   gate.owner.renewed = 10.02
   gate.observe_driver([(10_020_000_000, [packet]), lever_frame(0, 10.02)], NS(canValid=True), 10.02)
   assert not gate.update(True, 10.02)
+
+
+@pytest.mark.parametrize('source', [1, 2, kick.TBT_RIGHT])
+def test_kick_car_state_revokes_before_journal_worker_runs(source_output, tmp_path, monkeypatch, source):
+  from openpilot.common.control_io import ControlIO
+  gate, _, record, _, cs = source_output
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  gate.bind_io(io)
+  gate.owner.acquire(True)
+  assert gate.request(cs, 10., True, True) == 0
+  io.service()
+  if source == kick.TBT_RIGHT:
+    hold_record(record, 10., direction='right')
+    record['tbt_lane_request'] = 'hold-1'
+  else:
+    event = {'id': 'button', 'time': 10., 'direction': 'left' if source == 1 else 'right', 'device': 'remote'}
+    record.update(stamp=10., ok=True, events=[event], devices=['remote'])
+  side = gate.request(cs, 10., True, True)
+  frames = submitted(side)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  assert not gate.isolate(frames, model, 10.)
+  io.service()
+  model.meta.indicatorIsolationMask = side - 2
+  now[0] = 10.04
+  assert gate.isolate(frames, model, io.clock()) == frames
+  gate.feedback(cs, io.clock(), frames)
+  now[0] = 10.05
+  gate.observe_driver([lever_frame(0, 10.049)], cs, io.clock())
+  assert cs.kickLaneRequest == source and cs.kickLaneRequestMonoTime > 0
+  record.update(devices=[], events=[], hold=None, tbt_lane_request=None)
+  assert not gate.request(cs, io.clock(), True, True)
+  now[0] = 10.06
+  gate.observe_driver([lever_frame(0, 10.059)], cs, io.clock())
+  assert not cs.kickLaneRequest and not cs.kickLaneRequestMonoTime
+  assert kick.read_json(tmp_path / 'boundary-indicator.json', {})['mask'] == side - 2
+  assert not io.errors

@@ -261,10 +261,47 @@ def test_usb_carrot_status_uses_live_controls_even_without_plan():
   assert color() is None
 
 
-def test_live_cluster_avoids_unused_gps_subscriptions_after_trace_removal() -> None:
+def test_live_cluster_subscribes_only_to_the_c3_gps_fix_source() -> None:
   assert "livePose" in LIVE_SERVICES_BASE
-  assert "gpsLocationExternal" not in LIVE_SERVICES_BASE
+  assert "gpsLocationExternal" in LIVE_SERVICES_BASE
   assert "gpsLocation" not in LIVE_SERVICES_BASE
+
+
+@pytest.mark.parametrize(("network", "strength", "kind", "dots"), [
+  ("wifi", "great", "Wi-Fi", 5), ("wifi", "good", "Wi-Fi", 4), ("wifi", "moderate", "Wi-Fi", 3),
+  ("wifi", "poor", "Wi-Fi", 2), ("wifi", "unknown", "Wi-Fi", 0), ("none", "unknown", "OFF", 0),
+  ("cell4G", "good", "4G", 4), ("cell5G", "great", "5G", 5), ("ethernet", "unknown", "LAN", 0),
+  ("unexpected", "unknown", "?", 0),
+])
+def test_usb_link_status_is_independent_of_phone_position_and_ip(network, strength, kind, dots):
+  source = object.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  data = {
+    "deviceState": SimpleNamespace(networkType=network, networkStrength=strength),
+    "gpsLocationExternal": SimpleNamespace(hasFix=False),
+    "carrotMan": SimpleNamespace(activeCarrot=2, externalRouteActive=True, vehicleNaviAvailable=True),
+    "carrotNavi": SimpleNamespace(connected=True, vehicle=SimpleNamespace(virtualGps=False, latitude=37., longitude=127.)),
+  }
+  source._service_data = data.get
+  source.sm = SimpleNamespace(alive=dict.fromkeys(data, True), valid=dict.fromkeys(data, True))
+  state = replace(standby_state(), network_connected=True)
+  hud = source._with_live_hud_state(state)
+  assert (hud.network_type, hud.network_strength) == (kind, dots)
+  assert hud.external_nav_active and hud.vehicle_navi_available and not hud.gps_fix
+  assert hud.external_route_active and hud.active_carrot == 2
+  data["gpsLocationExternal"].hasFix = True
+  data["carrotMan"].activeCarrot = 1
+  data["carrotMan"].externalRouteActive = False
+  hud = source._with_live_hud_state(state)
+  assert hud.gps_fix and not hud.external_route_active and hud.active_carrot == 1
+  for flags in (source.sm.alive, source.sm.valid):
+    flags.update(dict.fromkeys(data, False))
+    hud = source._with_live_hud_state(state)
+    assert not hud.gps_fix and not hud.external_route_active and not hud.active_carrot
+    assert (hud.network_type, hud.network_strength) == ("?", 0)
+    flags.update(dict.fromkeys(data, True))
 
 
 def test_live_cluster_uses_authoritative_recorded_cutin_without_recomputation() -> None:

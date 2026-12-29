@@ -89,7 +89,7 @@ class CarController(CarControllerBase):
     # *** control msgs ***
     can_sends = []
 
-    params = Params()
+    params = getattr(CS, 'control_params', None) or Params()
     steerMax = params.get_int("CustomSteerMax")
     steerDeltaUp = params.get_int("CustomSteerDeltaUp")
     steerDeltaDown = params.get_int("CustomSteerDeltaDown")
