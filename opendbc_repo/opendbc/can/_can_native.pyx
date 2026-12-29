@@ -2,8 +2,72 @@
 # distutils: language=c++
 """CAN integer loops. Keep Python arbitrary-width integers and rounding semantics."""
 import math
+from libc.stdint cimport int64_t
+from libcpp.vector cimport vector
+
 from opendbc.car.carlog import carlog
 from opendbc.can.dbc import SignalType
+
+
+cdef struct Slice:
+  int index, right, mask, left
+
+cdef struct Field:
+  int end
+  int64_t sign
+  double factor, offset
+  bint check
+
+
+cdef class Decoder:
+  """Compile fixed DBC bit locations once, preserving short-frame traversal order."""
+  cdef vector[Slice] slices
+  cdef vector[Field] fields
+  cdef list signals
+
+  def __init__(self, list signals):
+    cdef int i, width, lo, hi, msb, lsb
+    self.signals = signals
+    for sig in signals:
+      msb, lsb, width = sig.msb, sig.lsb, sig.size
+      if not 1 <= width <= 53:
+        raise ValueError("signal not exactly representable as a double")
+      i = msb // 8
+      while width:
+        lo = lsb % 8 if i == lsb // 8 else 0
+        hi = msb % 8 if i == msb // 8 else 7
+        if not (0 <= i < 64 and 0 < hi - lo + 1 <= width):
+          raise ValueError("invalid signal layout")
+        width -= hi - lo + 1
+        self.slices.push_back(Slice(i, lo, (1 << (hi - lo + 1)) - 1, width))
+        i += -1 if sig.is_little_endian else 1
+      sign = 1 << (sig.size - 1) if sig.is_signed else 0
+      self.fields.push_back(Field(self.slices.size(), sign, sig.factor, sig.offset,
+                                  sig.calc_checksum is not None or sig.type == SignalType.COUNTER))
+
+  def decode(self, bytes data not None):
+    cdef size_t i
+    cdef int j = 0
+    cdef int64_t value
+    cdef Field f
+    cdef Slice part
+    cdef list values = [], checks = []
+    for i in range(self.fields.size()):
+      f = self.fields[i]
+      value = 0
+      while j < f.end:
+        part = self.slices[j]
+        if part.index >= len(data):
+          break
+        value |= (<int64_t>((data[part.index] >> part.right) & part.mask)) << part.left
+        j += 1
+      j = f.end
+      value = (value ^ f.sign) - f.sign
+      if f.check:
+        checks.append((self.signals[i], value))
+      values.append(value * f.factor + f.offset)
+    return values, checks
+
 
 cdef object raw_value(object dat, object sig):
   cdef int i, bits, lsb, msb, size

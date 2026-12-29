@@ -2,6 +2,7 @@ import pytest
 import random
 
 from opendbc.can import CANPacker, CANParser
+from opendbc.can.parser import CAN_INVALID_CNT
 from opendbc.can.tests import TEST_DBC
 
 MAX_BAD_COUNTER = 5
@@ -47,22 +48,41 @@ class TestCanParserPacker:
       parser.update([0, [msg]])
       assert parser.vl["CAN_FD_MESSAGE"]["COUNTER"] == ((cnt + i) % 256)
 
+  def test_bus_timeout_after_activity(self):
+    parser = CANParser(TEST_DBC, [("CAN_FD_MESSAGE", 100)], 0)
+    # Unregistered traffic still counts as bus activity, independently of message validity.
+    parser.update([[1, [(0x789, b"", 0)]], [100_000_001, []]])
+    assert not parser.bus_timeout
+    parser.update([100_000_002, [(0x789, b"", 1)]])
+    assert parser.bus_timeout
+    parser.update([100_000_003, [(0x789, b"", 0)]])
+    assert not parser.bus_timeout
+    parser.update([200_000_004, []])
+    assert parser.bus_timeout
+
+  def test_bus_timeout_ignored_messages(self):
+    parser = CANParser(TEST_DBC, [("CAN_FD_MESSAGE", float("nan"))], 0)
+    parser.update([1, [(0x789, b"", 0)]])
+    assert not parser.bus_timeout
+    parser.update([1_000_000_001, []])
+    assert not parser.bus_timeout
+
   def test_parser_can_valid(self):
     msgs = [("CAN_FD_MESSAGE", 10), ]
     packer = CANPacker(TEST_DBC)
     parser = CANParser(TEST_DBC, msgs, 0)
 
-    # shouldn't be valid initially
-    assert not parser.can_valid
+    # This fork grants a newly registered message two seconds to appear.
+    start = parser.message_states[245].first_seen_nanos
+    parser.update([start + 1_999_999_999, []])
+    assert parser.can_valid
+    for i in range(CAN_INVALID_CNT):
+      parser.update([start + 2_000_000_000 + i, []])
+      assert parser.can_valid == (i + 1 < CAN_INVALID_CNT)
 
-    # not valid until the message is seen
-    for _ in range(100):
-      parser.update([0, []])
-      assert not parser.can_valid
-
-    # valid once seen
+    # A valid message clears the invalid count immediately.
     for i in range(1, 100):
-      t = int(0.01 * i * 1e9)
+      t = start + 2_000_000_000 + 10_000_000 * i
       msg = packer.make_can_msg("CAN_FD_MESSAGE", 0, {})
       parser.update([t, [msg]])
       assert parser.can_valid

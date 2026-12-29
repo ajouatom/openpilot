@@ -22,7 +22,7 @@ from opendbc.can import native as can_backend
 from opendbc.can._can_native import raw_values, set_value as native_set_value
 from opendbc.can.dbc import DBC, Signal
 from opendbc.can.packer import CANPacker, set_value
-from opendbc.can.parser import MessageState, get_raw_value
+from opendbc.can.parser import CANParser, MessageState, get_raw_value
 from openpilot.selfdrive.carrot.radar_motion import native as radar_backend
 from openpilot.selfdrive.carrot.radar_motion._motion_native import motion, nearest_segment
 from openpilot.selfdrive.carrot.radar_motion.predictor import _nearest_segment_python
@@ -52,7 +52,7 @@ def test_explicit_python_comparison_mode(monkeypatch):
       importlib.reload(can_backend)
       assert radar_backend.BACKEND == can_backend.BACKEND == 'python'
       assert radar_backend.motion is radar_backend.nearest_segment is None
-      assert can_backend.pack is can_backend.raw_values is None
+      assert can_backend.pack is can_backend.raw_values is can_backend.Decoder is None
   finally:
     importlib.reload(radar_backend)
     importlib.reload(can_backend)
@@ -149,11 +149,48 @@ def test_packing_and_decode_dbc(name):
       assert raw_values(a, list(msg.sigs.values())) == expected
 
 
+@pytest.mark.parametrize("little", [False, True])
+@pytest.mark.parametrize("width", [1, 7, 9, 16, 31, 32, 33, 52, 53])
+def test_compiled_decode(little, width):
+  rng = random.Random(width)
+  signals = []
+  for shift in range(8):
+    msb = shift + width - 1 if little else 7 - shift
+    lsb = shift if little else (shift + width - 1) ^ 7
+    signals.append(Signal("x", 0, msb, lsb, width, shift % 2 == 0, 0.01, -17.5, little, 1))
+  decoder = can_backend.Decoder(signals)
+  for size in range(10):
+    for data in (bytes(size), b"\xff" * size, rng.randbytes(size)):
+      vals, checks = decoder.decode(data)
+      expected = []
+      for sig in signals:
+        raw = get_raw_value(data, sig)
+        if sig.is_signed and raw & (1 << (width - 1)):
+          raw -= 1 << width
+        expected.append(raw)
+      assert checks == list(zip(signals, expected, strict=True))
+      exact(vals, [raw * 0.01 - 17.5 for raw in expected])
+
+
+def test_wide_signal_fallback(monkeypatch):
+  dbc = DBC("hyundai_canfd_generated")
+  msg = next(m for m in dbc.addr_to_msg.values() if m.size == 8)
+  monkeypatch.setattr(msg, "sigs", {"WIDE": Signal("WIDE", 7, 7, 56, 64, False, 1., 0., False)})
+  parser = CANParser(dbc.name, [(msg.address, 10)], 0)
+  state = parser.message_states[msg.address]
+  assert state.decoder is None
+  # Converting this uint64 directly to double can double-round on MSVC.
+  data = bytes.fromhex("8e28ed1ae9086582")
+  parser.update([1, [(msg.address, data, 0)]])
+  exact(parser.vl[msg.address]["WIDE"], float(int.from_bytes(data, "big")))
+
+
 def test_counter_checksum_rejection_state(monkeypatch):
   dbc = DBC('hyundai_canfd_generated')
   msg = next(m for m in dbc.addr_to_msg.values() if any(s.calc_checksum for s in m.sigs.values())
              and any(s.type == 1 for s in m.sigs.values()))
   states = [MessageState(msg.address, msg.name, msg.size, list(msg.sigs.values())) for _ in range(2)]
+  states[1].decoder = can_backend.Decoder(states[1].signals)
   packer = CANPacker('hyundai_canfd_generated')
   for n in range(100):
     data = packer.pack(msg.address, {})
@@ -166,4 +203,4 @@ def test_counter_checksum_rejection_state(monkeypatch):
       expected = states[0].parse(1_000_000_000 + n * 10_000_000, bytes(data))
     actual = states[1].parse(1_000_000_000 + n * 10_000_000, bytes(data))
     assert actual == expected
-    assert vars(states[0]) == vars(states[1])
+    assert states[0] == states[1]
