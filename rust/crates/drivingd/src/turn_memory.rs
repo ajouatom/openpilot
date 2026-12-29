@@ -45,6 +45,10 @@ const START_RUNS: u8 = 5;
 /// turn has begun. A turn that comes later brings it back with this much wheel:
 /// in 100 h of drives 7 of 11 such turns had lost their request.
 const LASTS: usize = 2 * WINDOW - OLD_AT;
+/// Runs (1.5 s) it then waits for the wheel. 12-28 18:11, behind a slow car, the turn began
+/// 0.3 s too late and the car steered back at a traffic island. In 105 h of drives nine
+/// turns began up to 0.8 s late.
+const WAITS: usize = 30;
 const BACK_WHEEL_DEG: f64 = 60.;
 /// Faster than this a latched lever is more likely a lane change.
 const MAX_SPEED: f64 = 25. / 3.6;
@@ -85,6 +89,8 @@ pub(super) struct TurnMemory {
     /// An old request came on stale inputs: it enters with the first valid ones.
     waiting: bool,
     holding: bool,
+    /// The turn had begun by `LASTS` and `WAITS`, or came later.
+    going: bool,
     turned: f64,
     held_m: f64,
     against: u8,
@@ -193,6 +199,7 @@ impl Frame {
 
 impl TurnMemory {
     fn let_go(&mut self) -> Change {
+        self.going = false;
         if std::mem::take(&mut self.entered) | std::mem::take(&mut self.holding) {
             Change::Release
         } else {
@@ -322,7 +329,7 @@ impl TurnMemory {
         }
         self.last_time = Some(f.now);
         self.turned += self.sign() * f.yaw_rate.unwrap_or(0.).to_degrees() * dt;
-        if self.holding && (self.rule || self.ticks > LASTS) {
+        if self.holding && (self.rule || self.going) {
             self.held_m += f.speed.max(0.) * dt;
         }
         self.against = if f.against {
@@ -367,11 +374,11 @@ impl TurnMemory {
             return self.cancel();
         }
         if !self.rule && self.ticks > LASTS {
-            let first = self.ticks == LASTS + 1;
-            let begun = self.missed == 0
+            let waits = self.holding && self.ticks <= LASTS + WAITS;
+            self.going |= self.missed == 0
                 && self.begun >= START_RUNS
-                && (first || f.wheel >= BACK_WHEEL_DEG);
-            if pushed || f.speed > MAX_SPEED || !(begun || self.holding && !first) {
+                && (waits || f.wheel >= BACK_WHEEL_DEG);
+            if pushed || f.speed > MAX_SPEED || !(self.going || waits) {
                 return self.let_go();
             }
         }
@@ -871,24 +878,21 @@ mod tests {
 
     #[test]
     fn a_hold_needs_a_turn_that_has_begun() {
-        let held = |mut m: Drive, f| m.run(1, f) == Change::Retain(2);
+        let held = |mut m: Drive, f| m.run(WAITS + 1, f) == Change::Retain(2);
         assert!(held(waited(RIGHT), RIGHT));
         // 12-22 08:10: 7 deg of wheel and a straight plan. No hold.
         let straight = Frame { wheel: 7., ..RIGHT };
         assert!(!held(waited(straight), straight));
-        // Not on its last runs only.
-        for (runs, expected) in [(START_RUNS - 1, false), (START_RUNS, true)] {
-            let mut m = Drive::default();
-            m.run(
-                1,
-                Frame {
-                    edge: true,
-                    ..straight
-                },
-            );
-            m.run(WINDOW - usize::from(runs), straight);
-            m.run(usize::from(runs) - 1, RIGHT);
-            assert_eq!(held(m, RIGHT), expected);
+        // 12-28 18:11: 8 deg after 5 s, 10 deg a moment later. Not on the last runs only.
+        for (runs, change) in [
+            (START_RUNS - 1, Change::Release),
+            (START_RUNS, Change::Retain(2)),
+        ] {
+            let mut m = waited(straight);
+            let runs = usize::from(runs);
+            assert_eq!(m.run(WAITS - runs, straight), Change::Retain(2));
+            assert_eq!(m.run(runs, RIGHT), Change::Retain(2));
+            assert_eq!(m.run(1, straight), change);
         }
         // Turned early in the request and straight again since: not begun.
         let mut m = Drive::default();
@@ -927,6 +931,7 @@ mod tests {
             let wheel = |wheel: f64| Frame { wheel, ..straight };
             let forgotten = || {
                 let mut m = waited(straight);
+                assert_eq!(m.run(WAITS, straight), Change::Retain(side));
                 assert_eq!(m.run(1, straight), Change::Release);
                 assert_eq!(m.run(100, wheel(59.)), Change::Unchanged);
                 m
@@ -939,7 +944,7 @@ mod tests {
             assert_eq!(m.run(100, wheel(60.)), Change::Unchanged, "once");
             // Not on a swerve, a fast road or while the driver swings out.
             let mut m = waited(straight);
-            m.run(20, straight);
+            m.run(WAITS + 20, straight);
             assert_eq!(m.run(4, wheel(60.)), Change::Unchanged);
             assert_eq!(m.run(1, wheel(60.)), Change::Retain(side));
             let fast = Frame {
