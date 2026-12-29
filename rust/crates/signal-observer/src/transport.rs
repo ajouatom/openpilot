@@ -80,7 +80,11 @@ pub fn start(record: &Value) -> Result<Value, Error> {
         }
         out.push(lamp);
     }
-    header(record, out)
+    let mut payload = header(record, out)?;
+    if let Some(wide) = record.get("wide") {
+        payload["wide"] = wide.clone();
+    }
+    Ok(payload)
 }
 pub fn prepare(record: &Value) -> Result<Value, Error> {
     header(record, tracks(record)?.cloned().collect())

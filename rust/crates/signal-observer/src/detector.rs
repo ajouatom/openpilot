@@ -205,7 +205,13 @@ pub fn day_proposals(
     gray: &[u8],
     conservative_green: bool,
 ) -> Result<Vec<Detection>, cv::Error> {
-    day_with_buffers(rgb, gray, conservative_green, &mut DayBuffers::default())
+    day_with_buffers(
+        rgb,
+        gray,
+        conservative_green,
+        &mut DayBuffers::default(),
+        false,
+    )
 }
 
 fn day_with_buffers(
@@ -213,6 +219,7 @@ fn day_with_buffers(
     gray: &[u8],
     conservative_green: bool,
     buffers: &mut DayBuffers,
+    night: bool,
 ) -> Result<Vec<Detection>, cv::Error> {
     rgb.view()?;
     let (w, h) = (rgb.width as i32, rgb.height as i32);
@@ -394,12 +401,20 @@ fn day_with_buffers(
         let contrast = median(&surround)
             .ok_or(cv::Error::Contract("day surround sample is empty"))?
             - interior;
-        if contrast < 8. || interior > 80. {
+        if contrast < 8. && !night || interior > 80. {
             continue;
         }
         let evidence = lamp_evidence_with(rgb, b, conservative_green)?;
         if evidence.raw == color && evidence.quality >= 0.25 {
-            let mut d = Detection::new(b, evidence, "day_color_core");
+            let mut d = Detection::new(
+                b,
+                evidence,
+                if night {
+                    "night_color_core"
+                } else {
+                    "day_color_core"
+                },
+            );
             d.contrast = Some(contrast);
             out.push(d);
         }
@@ -619,6 +634,7 @@ pub fn detect(
         daytime_cores,
         conservative_green,
         &mut DayBuffers::default(),
+        false,
     )
 }
 pub(crate) fn detect_with_buffers(
@@ -627,6 +643,7 @@ pub(crate) fn detect_with_buffers(
     daytime_cores: bool,
     conservative_green: bool,
     day: &mut DayBuffers,
+    wide: bool,
 ) -> Result<Vec<Detection>, cv::Error> {
     rgb.view()?;
     if gray.len() != rgb.width as usize * rgb.height as usize {
@@ -636,9 +653,15 @@ pub(crate) fn detect_with_buffers(
     let dark = crate::pixels::histogram_dark(&gray[..end * rgb.width as usize])?;
     let mut candidates = housing_proposals(rgb, gray, daytime_cores && !dark, conservative_green)?;
     let extra = if daytime_cores && !dark {
-        day_with_buffers(rgb, gray, conservative_green, day)?
+        day_with_buffers(rgb, gray, conservative_green, day, false)?
     } else {
-        night_proposals(rgb, gray, conservative_green, dark)?
+        let mut lamps = night_proposals(rgb, gray, conservative_green, dark)?;
+        if wide {
+            // Smaller and higher in this view, a red lamp is not white at night: it has no
+            // bright core, and no housing shows against the sky.
+            lamps.extend(day_with_buffers(rgb, gray, conservative_green, day, true)?);
+        }
+        lamps
     };
     for c in extra {
         if candidates
@@ -650,4 +673,38 @@ pub(crate) fn detect_with_buffers(
     }
     candidates.truncate(20);
     Ok(candidates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 12-29 06:11 (route 7d segment 5): a red over the first car, not white in the wide
+    /// camera's night picture.
+    #[test]
+    fn the_wide_view_finds_a_dim_red_at_night() {
+        cv::initialize(1).unwrap();
+        let (w, h) = (1344_i32, 760_i32);
+        let mut rgb = Rgb {
+            width: w as u32,
+            height: h as u32,
+            data: vec![6; (w * h * 3) as usize],
+        };
+        for y in 235..=245 {
+            for x in 810..=820 {
+                if (x - 815_i32).pow(2) + (y - 240_i32).pow(2) <= 20 {
+                    let i = (y * w + x) as usize * 3;
+                    rgb.data[i..i + 3].copy_from_slice(&[230, 25, 20]);
+                }
+            }
+        }
+        let gray = cv::rgb_to_gray(rgb.view().unwrap()).unwrap();
+        let find = |wide| {
+            let mut day = DayBuffers::default();
+            detect_with_buffers(&rgb, gray.view().data(), true, false, &mut day, wide).unwrap()
+        };
+        assert!(find(false).is_empty());
+        let found = find(true);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].evidence.raw, "red");
+    }
 }
