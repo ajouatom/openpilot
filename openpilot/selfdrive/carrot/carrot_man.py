@@ -2062,6 +2062,12 @@ def main():
   print("CarrotManager Started")
   #print("Carrot GitBranch = {}, {}".format(Params().get("GitBranch"), Params().get("GitCommitDate")))
   carrot_man = CarrotMan()
+  try:
+    from openpilot.selfdrive.carrot import owner_tbt_journal
+    if owner_tbt_journal.enabled(Params()):
+      threading.Thread(name="turn-journal", target=owner_tbt_journal.run, daemon=True).start()
+  except Exception:
+    print("[carrot_man] local navigation journal unavailable")
 
   print(f"CarrotMan {carrot_man}")
   threading.Thread(target=carrot_man.kisa_app_thread, daemon=True).start()

@@ -1022,3 +1022,40 @@ async def test_empty_navigation_session_releases_control_without_reviving_old_da
     assert not receiver.cereal_snapshot()["connected"]
     await item.close()
     await idle.close()
+
+
+@pytest.mark.asyncio
+async def test_control_pong_does_not_wait_for_obsolete_item_close(monkeypatch):
+  from openpilot.selfdrive.carrot import carrot_navi as navi
+  entered, release = asyncio.Event(), asyncio.Event()
+  original = navi._safe_close_websocket
+
+  async def delayed_close(ws, code, message):
+    if message == b"session replaced":
+      entered.set()
+      await release.wait()
+    await original(ws, code, message)
+
+  monkeypatch.setattr(navi, '_safe_close_websocket', delayed_close)
+  async with TestClient(TestServer(create_app())) as client:
+    control = await client.ws_connect('/api/navi/ws/v2/control/test', autoping=False)
+    await control.send_json(requirements_query())
+    first = await control.receive_json()
+    old = await client.ws_connect(f"/api/navi/ws/v2/json/{first['session_id']}/vehicle")
+    await control.send_json(requirements_query())
+    current = await control.receive_json()
+    assert current['session_id'] != first['session_id']
+    await asyncio.wait_for(entered.wait(), 1)
+    try:
+      await control.ping(b"new-session")
+      pong = await control.receive(timeout=.3)
+      assert pong.type == WSMsgType.PONG and pong.data == b"new-session"
+      fresh = await client.ws_connect(f"/api/navi/ws/v2/json/{current['session_id']}/vehicle")
+      counters = await (await client.get('/health')).json()
+      assert counters['item_connections'] == 1
+      assert counters['stream_totals']['retired'] == 1
+      assert not fresh.closed
+    finally:
+      release.set()
+    assert (await old.receive(timeout=1)).type in (WSMsgType.CLOSE, WSMsgType.CLOSED)
+    assert not fresh.closed
