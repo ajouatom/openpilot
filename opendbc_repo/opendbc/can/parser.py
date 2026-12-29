@@ -49,6 +49,9 @@ class MessageState:
   last_warning_log_nanos: int = 0
   decoder: object | None = field(default=None, init=False, repr=False, compare=False)
 
+  # Registered messages share the parser's address/name views.
+  outputs: tuple[list[str], dict, dict, dict] | None = field(default=None, init=False, repr=False, compare=False)
+
   def rate_limited_log(self, last_update_nanos: int, msg: str) -> None:
     if (last_update_nanos - self.last_warning_log_nanos) >= 1_000_000_000:
       carlog.warning(f"CANParser: {hex(self.address)} {self.name} {msg}")
@@ -98,12 +101,26 @@ class MessageState:
       return False
 
     if not self.vals:
-      self.vals = [0.0] * len(self.signals)
       self.all_vals = [[] for _ in self.signals]
+      # Bind history only after the first accepted frame. update() clears
+      # the lists in place, so subsequent samples need no dictionary rebinding.
+      if self.outputs is not None:
+        names, _, history, _ = self.outputs
+        history.update(zip(names, self.all_vals, strict=True))
 
-    for i, v in enumerate(tmp_vals):
-      self.vals[i] = v
-      self.all_vals[i].append(v)
+    self.vals[:] = tmp_vals
+    if self.outputs is None:
+      for samples, value in zip(self.all_vals, tmp_vals, strict=True):
+        samples.append(value)
+    else:
+      names, latest, _, timestamps = self.outputs
+      if native.publish is not None:
+        native.publish(names, tmp_vals, self.all_vals, latest, timestamps, nanos)
+      else:
+        for name, value, samples in zip(names, tmp_vals, self.all_vals, strict=True):
+          samples.append(value)
+          latest[name] = value
+          timestamps[name] = nanos
 
     self.timestamps.append(nanos)
 
@@ -208,6 +225,7 @@ class CANParser:
       ignore_alive=freq is not None and math.isnan(freq),
       ignore_counter=ignore_counter or self.ignore_counter,
     )
+    state.outputs = (signal_names, signals_dict, self.vl_all[msg.address], self.ts_nanos[msg.address])
     state.first_seen_nanos = time.monotonic_ns()  # 등록시 즉시 타임스탬프 설정
     if freq is not None and freq > 0:
       state.frequency = freq
@@ -278,17 +296,8 @@ class CANParser:
         if state.parse(t, dat):
           if address not in updated_addrs:
             self._updated_lists.extend(state.all_vals)
-          updated_addrs.add(address)
+            updated_addrs.add(address)
           self.dat[address] = bytes(dat)
-
-          vl_addr = self.vl[address]
-          vl_all_addr = self.vl_all[address]
-          ts_addr = self.ts_nanos[address]
-
-          for i, sig in enumerate(state.signals):
-            vl_addr[sig.name] = state.vals[i]
-            vl_all_addr[sig.name] = state.all_vals[i]
-            ts_addr[sig.name] = state.timestamps[-1]
 
       if not bus_empty:
         self.last_nonempty_nanos = t
