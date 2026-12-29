@@ -2,7 +2,10 @@
 # distutils: language=c++
 """CAN integer loops. Keep Python arbitrary-width integers and rounding semantics."""
 import math
-from libc.stdint cimport int64_t
+from functools import cache
+from cpython.long cimport PyLong_AsUnsignedLongLongMask
+from libc.math cimport floor
+from libc.stdint cimport int64_t, uint64_t
 from libcpp.vector cimport vector
 
 from opendbc.car.carlog import carlog
@@ -117,33 +120,93 @@ cpdef set_value(bytearray msg, object sig, object ival):
     i = i + 1 if little else i - 1
 
 
+cdef class WriteField:
+  """Immutable DBC slices, in the same LSB-first order as set_value."""
+  cdef object signal
+  cdef double offset, factor
+  cdef bint counter
+  cdef vector[Slice] slices
+
+  def __init__(self, sig, int length):
+    cdef int i, shift, width, used = 0
+    self.signal = sig
+    self.offset, self.factor = sig.offset, sig.factor
+    self.counter = sig.type == SignalType.COUNTER or sig.name == "COUNTER"
+    if not 0 < sig.size <= 64:
+      return
+    i, shift = divmod(sig.lsb, 8)
+    while 0 <= i < length and used < sig.size:
+      width = min(sig.size - used, 8 - shift)
+      self.slices.push_back(Slice(i, used, ((1 << width) - 1) << shift, shift))
+      used += width
+      shift = 0
+      i += 1 if sig.is_little_endian else -1
+
+  cdef void write_bits(self, bytearray data, uint64_t raw) except *:
+    cdef size_t j
+    cdef Slice part
+    for j in range(self.slices.size()):
+      part = self.slices[j]
+      data[part.index] = (data[part.index] & ~part.mask) | (((raw >> part.right) << part.left) & part.mask)
+
+  cdef void write_raw(self, bytearray data, object value) except *:
+    if not self.slices.empty() and type(value) is int:
+      self.write_bits(data, PyLong_AsUnsignedLongLongMask(value))
+    else:
+      set_value(data, self.signal, value)
+
+  cdef void write(self, bytearray data, object value) except *:
+    cdef double number, rounded
+    if (type(value) is float or type(value) is int or type(value) is bool) and not self.slices.empty():
+      number = value
+      rounded = floor((number - self.offset) / self.factor + 0.5)
+      if -9223372036854775808.0 <= rounded < 9223372036854775808.0:
+        self.write_bits(data, <uint64_t><int64_t>rounded)
+        return
+
+    # Preserve arbitrary precision, non-builtin numeric types and Python exceptions.
+    sig = self.signal
+    ival = int(math.floor((value - sig.offset) / sig.factor + 0.5))
+    if ival < 0:
+      ival = (1 << sig.size) + ival
+    set_value(data, sig, ival)
+
+
+@cache
+def prepare(dbc):
+  # Only transmit DBCs need these plans. No values or sender state are shared.
+  return {addr: {name: WriteField(sig, msg.size) for name, sig in msg.sigs.items()}
+          for addr, msg in dbc.addr_to_msg.items()}
+
+
 def pack(dbc, dict counters, address, dict values, rx_counter=None):
   msg = dbc.addr_to_msg.get(address)
   if msg is None:
     carlog.error(f"msg not found for {address=}")
     return bytearray()
+  cdef WriteField field
+  cdef dict fields = prepare(dbc)[address]
   dat = bytearray(msg.size)
   counter_set = False
   for name, value in values.items():
-    sig = msg.sigs.get(name)
-    if sig is None:
+    field = fields.get(name)
+    if field is None:
       carlog.error(f"unknown signal {name=} in {msg.name}")
       continue
-    ival = int(math.floor((value - sig.offset) / sig.factor + 0.5))
-    if ival < 0:
-      ival = (1 << sig.size) + ival
-    set_value(dat, sig, ival)
-    if sig.type == SignalType.COUNTER or sig.name == "COUNTER":
+    field.write(dat, value)
+    if field.counter:
       counters[address] = int(value)
       counter_set = True
   sig_counter = msg.counter
   if sig_counter and not counter_set:
     if address not in counters:
       counters[address] = 0 if rx_counter is None else (int(rx_counter) + 1) % (1 << sig_counter.size)
-    set_value(dat, sig_counter, counters[address])
+    field = fields[sig_counter.name]
+    field.write_raw(dat, counters[address])
     counters[address] = (counters[address] + 1) % (1 << sig_counter.size)
   sig_checksum = msg.checksum
   if sig_checksum and sig_checksum.calc_checksum:
     checksum = sig_checksum.calc_checksum(address, sig_checksum, dat)
-    set_value(dat, sig_checksum, checksum)
+    field = fields[sig_checksum.name]
+    field.write_raw(dat, checksum)
   return dat

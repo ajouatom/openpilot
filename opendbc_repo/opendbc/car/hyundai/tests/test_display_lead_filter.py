@@ -98,3 +98,27 @@ def test_both_senders_use_one_geometry_sample_per_control_tick(monkeypatch):
     if frame % 5 == 0:
       send_ccnc(monkeypatch, state, hud_lead=display, with_target=True)
   assert select.call_count == geometry.call_count == 20
+
+
+def test_shared_readers_skip_geometry_but_not_filter_ticks(monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.cereal import log
+  from opendbc.car.hyundai import hyundaicanfd as fd
+
+  def target(y):
+    return log.RadarState.new_message(leadOne={"status": True, "dRel": 30., "yRel": y}).as_reader()
+
+  sample = Mock(wraps=fd._display_snapshot)
+  monkeypatch.setattr(fd, "_display_snapshot", sample)
+  smooth = DisplayLeadLateralFilter()
+  model = log.ModelDataV2.new_message().as_reader()
+  assert smooth.update(target(0.), model).lateral == 0.
+  radar_state = target(-1.)
+  outputs = [smooth.update(radar_state, model).lateral for _ in range(10)]
+  assert sample.call_count == 2
+  assert all(a < b for a, b in zip(outputs, outputs[1:], strict=False))
+  model = log.ModelDataV2.new_message(position={"x": [0., 60.], "y": [0., 1.]}).as_reader()
+  assert smooth.update(radar_state, model).raw_lateral == 0.5
+  assert smooth.update(None, model).lead is None
+  assert smooth.update(radar_state, model).lateral == 0.5
+  assert sample.call_count == 5
