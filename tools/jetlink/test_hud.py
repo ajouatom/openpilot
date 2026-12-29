@@ -90,3 +90,22 @@ def test_optional_gps_never_displaces_dm_or_video():
   assert sent['cameras'] == data['cameras'] and sent['dm_eyes'] == data['dm_eyes']
   for field in ('events', 'received', 'mono', 'alive', 'valid'):
     assert key in data[field] and key not in sent[field]
+
+
+def test_jetson_speed_camera_age_is_relative_to_the_source_clock(monkeypatch):
+  from openpilot.cereal import log
+  import hud
+  key = 'carrotNavi'
+  event = log.Event.new_message(carrotNavi=dict(connected=True, speed=dict(
+    meta=dict(present=True, receivedMonoTimeNanos=98_000_000_000), sdiPresent=True,
+    sdiType=1, sdiSpeedLimitKph=90, sdiDistanceM=350)))
+  data = dict(events={key: base64.b64encode(event.to_bytes())}, sent=100., mono={key: 1},
+              alive={key: True}, valid={key: True}, received={key: 100.})
+  remote = hud.RemoteSubMaster([key])
+  for received in (40., 240.):
+    monkeypatch.setattr(hud, 'read_snapshot', lambda: (received, data))
+    data['mono'][key] += 1
+    remote.update()
+    speed = remote[key].speed
+    assert speed.meta.present and speed.meta.receivedMonoTimeNanos == (received - 2.) * 1e9
+    assert speed.sdiSpeedLimitKph == 90 and speed.sdiDistanceM == 350
