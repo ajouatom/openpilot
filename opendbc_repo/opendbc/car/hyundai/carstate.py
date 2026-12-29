@@ -212,6 +212,14 @@ BUTTONS_DICT = {Buttons.RES_ACCEL: ButtonType.accelCruise, Buttons.SET_DECEL: Bu
 
 GearShifter = structs.CarState.GearShifter
 
+NAVI_CURVE_LAYOUTS = {
+  CANFD_NAVI_PROSHORT_MSG: (0x094, 32), CANFD_NAVI_RAMP_MSG: (0x098, 16),
+  CANFD_NAVI_STUB_MSG: (0x09A, 24), CANFD_NAVI_SEGMENT_MSG: (0x099, 24),
+  LEGACY_NAVI_PROSHORT_MSG: (0x4BA, 8), LEGACY_NAVI_PROSHORT_4B7_MSG: (0x4B7, 8),
+  LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_RAMP_4DC_MSG: (0x4DC, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
+  "NEW_MSG_4B9": (0x4B9, 8), "HDA_INFO_4A3": (0x4A3, 8), CANFD_HDA_INFO_MSG: (0x364, 16),
+}
+
 READY_COUNT_OK = 200
 STOCK_ADOPT_FRAMES = int(30. / DT_CTRL)  # restart hand-over window after the device starts
 CANFD_CAMERA_TX_MESSAGES = (
@@ -2614,14 +2622,7 @@ class CarState(CarStateBase):
 
   @staticmethod
   def _vehicle_navi_curve_timestamp(cp, name):
-    layouts = {
-      CANFD_NAVI_PROSHORT_MSG: (0x094, 32), CANFD_NAVI_RAMP_MSG: (0x098, 16),
-      CANFD_NAVI_STUB_MSG: (0x09A, 24), CANFD_NAVI_SEGMENT_MSG: (0x099, 24),
-      LEGACY_NAVI_PROSHORT_MSG: (0x4BA, 8), LEGACY_NAVI_PROSHORT_4B7_MSG: (0x4B7, 8),
-      LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_RAMP_4DC_MSG: (0x4DC, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
-      "NEW_MSG_4B9": (0x4B9, 8), "HDA_INFO_4A3": (0x4A3, 8), CANFD_HDA_INFO_MSG: (0x364, 16),
-    }
-    address, size = layouts[name]
+    address, size = NAVI_CURVE_LAYOUTS[name]
     if len(cp.dat.get(address, b"")) != size:
       return 0
     stamp = CarState._vehicle_navi_message_timestamp(cp, name)
@@ -2917,12 +2918,13 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
-    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt)
+    hda_state = self._vehicle_navi_hda_state(cp)
+    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt, hda_state)
     # Geometry-derived turns are an ATC input only. Publish after existing
     # section/bump/ramp decisions, which require their original explicit TBT.
     turn_receiver = getattr(self, 'navi_turn', None)
     if turn_receiver is not None:
-      link_class, _, hda_fresh = self._vehicle_navi_hda_state(cp)
+      link_class, _, hda_fresh = hda_state
       turn = turn_receiver.update(cp, self.totalDistance, hda_fresh=hda_fresh, link_class=link_class,
                                   tbt_present=ret.vehicleNaviTurnSource == 1)
       if ret.vehicleNaviTurnSource == 0:
@@ -2931,7 +2933,7 @@ class CarState(CarStateBase):
           ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
     return camera_active
 
-  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt=None):
+  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt, hda_state):
     ret.speedBumpDistance = 0.0
     ret.schoolZoneActive = False
     ret.vehicleNaviActive = False
@@ -2960,7 +2962,7 @@ class CarState(CarStateBase):
     ret.vehicleNaviTurnDisplayType = 0
     ret.vehicleNaviTurnSource = 0
     now_ns = getattr(cp, "_last_update_nanos", 0)
-    link_class, frw_info, hda_fresh = self._vehicle_navi_hda_state(cp)
+    link_class, frw_info, hda_fresh = hda_state
     hda_map_cam = hda_fresh and self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("MapSource", 0)) == 2
     raw_hda_spd = int(self.hda_info_4a3.get("SPEED_LIMIT", 0)) if (hda_fresh and self.hda_info_4a3 is not None) else 0
     hda_spd_kph = raw_hda_spd * (1.0 if self.is_metric else CV.MPH_TO_KPH) if 0 < raw_hda_spd < 255 else 0.0
@@ -2969,13 +2971,13 @@ class CarState(CarStateBase):
     if self.canfd_wrapped_navi:
       self._update_pv5_navi_section(cp, cp_alt)
     self._update_ev4_navi_status(cp, cp_alt)
-    profile_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)
+    primary_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)
     profile_4b8_timestamp = 0
     if len(cp.dat.get(0x4b8, b"")) == 8:
       # The address alone is insufficient: other CAN-FD payload sizes must
       # not be decoded as this legacy profile, on any vehicle model.
       profile_4b8_timestamp = self._vehicle_navi_message_timestamp(cp, LEGACY_NAVI_PROFILE_4B8_MSG)
-      profile_timestamp = max(profile_timestamp, profile_4b8_timestamp)
+    profile_timestamp = max(primary_timestamp, profile_4b8_timestamp)
     hda_timestamp = self._vehicle_navi_message_timestamp(cp, self.hda_info_msg) if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else 0
     self.vehicleNaviAvailable = self.vehicleNaviAvailable or profile_timestamp > 0 or hda_timestamp > 0 or self.vehicleNaviSpeedZoneActive
     ret.vehicleNaviAvailable = self.vehicleNaviAvailable
@@ -3208,7 +3210,7 @@ class CarState(CarStateBase):
     # Both addresses use the same policy. Consume each new profile once and
     # in timestamp order so an older alternate cannot overwrite a newer zone.
     profiles = (
-      (self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg), self.navi_profile_4be, "vehicleNaviProfileTimestamp"),
+      (primary_timestamp, self.navi_profile_4be, "vehicleNaviProfileTimestamp"),
       (profile_4b8_timestamp, self.navi_profile_4b8, "vehicleNaviProfile4b8Timestamp"),
     )
     for timestamp, values, timestamp_attr in sorted(profiles, key=lambda profile: profile[0]):

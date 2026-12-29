@@ -1269,7 +1269,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
 
   md = CS.modelV2
   if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:
-    params = Params()
+    params = getattr(CS, 'control_params', None) or Params()
     create_ccnc_messages._lane_line_check = params.get_int("LaneLineCheck")
     # opt-in cluster display keys; 0 turns off only their own items (see the CcncClusterDisplay section above)
     create_ccnc_messages._cluster_display = params.get_int("CcncClusterDisplay") > 0
