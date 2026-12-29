@@ -254,16 +254,17 @@ def test_selfdrive_step_disables_and_blocks_reentry():
 def test_final_can_boundary_neutralizes_queued_control():
   path = Path(__file__).parents[2] / 'car/card.py'
   tree = ast.parse(path.read_text(encoding='utf-8'))
-  guard = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
-               and ast.unparse(n.test) == "self.params.get_bool('ImpactDashcamReboot')")
+  read = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+              and ast.unparse(n) == "impact_reboot = self.params.get_bool('ImpactDashcamReboot')")
+  guard = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and ast.unparse(n.test) == 'impact_reboot')
   cc = car.CarControl.new_message()
   cc.enabled = cc.latActive = cc.longActive = True
   cc.actuators.accel = 2.0
   cc.actuators.torque = 0.8
   cc.cruiseControl.resume = cc.cruiseControl.override = True
-  ns = {'self': SimpleNamespace(params={REBOOT_KEY: True}), 'CC': cc.as_reader(),
+  ns = {'self': SimpleNamespace(params=SimpleNamespace(get_bool={REBOOT_KEY: True}.__getitem__)), 'CC': cc.as_reader(),
         'CS': SimpleNamespace(cruiseState=SimpleNamespace(enabled=True)), 'car': car}
-  exec(compile(ast.fix_missing_locations(ast.Module(body=guard.body, type_ignores=[])), str(path), 'exec'), ns)
+  exec(compile(ast.fix_missing_locations(ast.Module(body=[read, guard], type_ignores=[])), str(path), 'exec'), ns)
   result = ns['CC']
   assert not result.enabled and not result.latActive and not result.longActive
   assert result.actuators.accel == result.actuators.torque == 0

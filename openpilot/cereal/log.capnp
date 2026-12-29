@@ -2700,6 +2700,109 @@ struct Touch {
   value @4 :Int32;
 }
 
+# Local control channels. Only the producer reads the originating files.
+struct CarrotButtons {
+  cruise @0 :List(Press);
+  lane @1 :List(Press);
+  attention @2 :List(Press);
+  struct Press {
+    id @0 :Text;
+    time @1 :Float64;
+    action @2 :Text;
+    repeat @3 :Bool;
+  }
+}
+
+struct CarrotTap {
+  id @0 :Text;
+  direction @1 :UInt8;
+  start @2 :Float64;
+  request @3 :Float64;
+  counts @4 :List(UInt8);
+}
+
+struct CarrotAssistant {
+  lane @0 :Request;
+  speed @1 :Request;
+  struct Request {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    action @3 :Text;
+    value @4 :Int32 = -1;
+    cancelled @5 :Text;
+  }
+}
+
+struct CarrotIndicator {
+  struct Device {
+    time @0 :Float64;
+    fingerprint @1 :Text;
+    route @2 :Text;
+  }
+  struct Signal {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    route @3 :Text;
+    confirmed @4 :Bool;
+    tap @5 :CarrotTap;
+  }
+  mask @0 :UInt8;
+  maskTime @1 :Float64;
+  mode @2 :UInt8;
+  fingerprint @3 :Text;
+  direction @4 :Text;
+  override @5 :Bool;
+  tap @6 :CarrotTap;
+  nativeStart @7 :Start;
+  device @8 :Device;
+  signal @9 :Signal;
+  struct Start {
+    direction @0 :Text;
+    time @1 :Float64;
+    request @2 :Float64;
+  }
+}
+
+struct CarrotKick {
+  ok @0 :Bool;
+  hold @1 :Intent;
+  events @2 :List(Intent);
+  devices @3 :List(Text);
+  tbtLaneRequest @4 :Text;
+  origin @5 :Text;
+  phase @6 :Text;
+  turnPhase @7 :Text;
+  struct Intent {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    device @3 :Text;
+    source @4 :Text;
+  }
+}
+
+struct CarrotKickFeedback {
+  state @0 :Text;
+  available @1 :Bool;
+  acceptedId @2 :Text;
+  firstSent @3 :Float64;
+}
+
+struct XiaogeVision {
+  leftLane @0 :Int8;
+  rightLane @1 :Int8;
+  laneValid @2 :Bool;
+  laneReceivedNanos @3 :UInt64;
+  leftBlindspot @4 :Bool;
+  rightBlindspot @5 :Bool;
+  blindspotValid @6 :Bool;
+  blindspotReceivedNanos @7 :UInt64;
+  leftBlindspotReceivedNanos @8 :UInt64;
+  rightBlindspotReceivedNanos @9 :UInt64;
+}
+
 struct Event {
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
@@ -2820,6 +2923,14 @@ struct Event {
     navRouteNavd @125 :NavRoute;
     navInstructionCarrot @126 :NavInstruction;
     customReservedRawData1 @154 :Data;
+    carrotButtons @155 :CarrotButtons;
+    carrotAssistant @156 :CarrotAssistant;
+    carrotIndicator @157 :CarrotIndicator;
+    carrotKickIndicator @158 :CarrotIndicator;
+    carrotKick @159 :CarrotKick;
+    carrotKickFeedback @160 :CarrotKickFeedback;
+    xiaogeVision @161 :XiaogeVision;
+    carrotNativeSignal @162 :CarrotIndicator.Signal;
 
     # DO change the name of the field and struct
     # DON'T change the ID (e.g. @107)

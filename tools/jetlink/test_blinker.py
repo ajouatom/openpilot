@@ -297,7 +297,8 @@ def test_source_uses_time_after_receiving_vehicle_messages(monkeypatch, ble, fin
   fake_params = types.ModuleType('openpilot.common.params')
   fake_params.Params = lambda: SimpleNamespace(get=lambda _:b'car-params', get_int=lambda _:0)
   fake_cereal = types.ModuleType('openpilot.cereal')
-  fake_cereal.messaging = SimpleNamespace(SubMaster=lambda _:sm)
+  from tools.jetlink import indicator_test_io as wire
+  fake_cereal.messaging = SimpleNamespace(SubMaster=lambda _:sm, PubMaster=wire.capture())
   fake_cereal.car = SimpleNamespace(CarParams=SimpleNamespace(from_bytes=lambda _:nullcontext(
     SimpleNamespace(carFingerprint=fingerprint, extFlags=HyundaiExtFlags(0)))))
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', fake_params)

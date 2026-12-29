@@ -32,28 +32,38 @@ class AssistantLane:
     self.inputs = self.preparation = None
     self.write_result = lambda value: atomic_json(self.root / 'result.json', value)
 
-  def bind_io(self, io):
-    self.inputs = io.watch(self._read_inputs, changes=(self.root / 'cancel.json',))
-    self.write_result = io.writer(self.write_result)
+  def bind_cereal(self, io, indicator, *, sock=None):
+    from openpilot.selfdrive.carrot.control_messages import Latest
+
+    self.indicator = indicator
+
+    def receive(value, stamp):
+      lane = value.lane
+      if not lane.id:
+        return {}, {}, {}
+      device = indicator().get('device', {}) if self.active is None and lane.id not in self.seen else {}
+      return {'id': lane.id, 'time': lane.time, 'direction': lane.direction}, device, {'id': lane.cancelled}
+
+    self.inputs = Latest('carrotAssistant', receive, self.clock, changes=(self.root / 'cancel.json',), sock=sock)
+    self.write_result = io.background.writer(self.write_result)
 
   def _read_inputs(self):
     command = read_json(self.root / 'request.json', {})
     active = self.active
     valid = isinstance(command, dict) and isinstance(command.get('id'), str)
     if active is None and (not valid or command['id'] in self.seen):
-      return {}, {}, {}, {}
+      return {}, {}, {}
     device = read_json(self.root / 'indicator-device.json', {}) if active is None and not self.native_signal else {}
-    signal = read_json(self.root / 'signal.json', {}) if active and 'signal_since' in active else {}
     cancel = read_json(self.root / 'cancel.json', {})
-    return command, device, signal, cancel
+    return command, device, cancel
 
   def _signal(self):
     if self.inputs is None:
       return read_json(self.root / 'signal.json', {})
     data = self.inputs.get(.1)
-    if not data or (isinstance(data[3], dict) and data[3].get('id') == self.signal_id):
+    if not data or (isinstance(data[2], dict) and data[2].get('id') == self.signal_id):
       return {}
-    return data[2]
+    return self.indicator().get('signal', {})
 
   def publish(self, status, reason=''):
     if self.active is None:
@@ -93,7 +103,7 @@ class AssistantLane:
     """Return (direction to request, cancel our not-yet-started preparation)."""
     sample = self.inputs.snapshot(.1) if self.inputs else None
     data = self._read_inputs() if self.inputs is None else (sample[1] if sample else None)
-    command, device, _, cancelled = data or ({}, {}, {}, {})
+    command, device, cancelled = data or ({}, {}, {})
     now = self.clock()
     if data is None:
       # A request made during an unobserved interval must not appear after recovery.
@@ -142,11 +152,11 @@ class AssistantLane:
       return True
     # Require a new observation since PRE and recheck revocation at the transition.
     sample = self.inputs.snapshot(.1)
-    if not self.active or sample is None or sample is self.preparation:
+    if not self.active or sample is None or self.preparation is None or sample[0] <= self.preparation[0]:
       return False
     data = sample[1]
     return (isinstance(data[0], dict) and data[0].get('id') == self.active['id'] and
-            not (isinstance(data[3], dict) and data[3].get('id') == self.active['id']))
+            not (isinstance(data[2], dict) and data[2].get('id') == self.active['id']))
 
   def indicator_route(self, now, available):
     if self.native_signal:

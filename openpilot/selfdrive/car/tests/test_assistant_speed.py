@@ -5,13 +5,14 @@ import time
 import pytest
 
 from openpilot.selfdrive.car.tests.test_toyota_pcm_mode0 import full_helper, make_cs, SubMaster, step as cruise_step  # noqa: F401
-from openpilot.selfdrive.carrot.assistant_speed import AssistantSpeed
+from openpilot.selfdrive.car.tests.control_transport import SpeedHarness
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 
 
 @pytest.fixture
 def voice(full_helper, tmp_path):  # noqa: F811 - imported pytest fixture
-  full_helper.assistant_speed = AssistantSpeed(tmp_path)
+  tmp_path = tmp_path / 'speed'
+  full_helper.assistant_speed = SpeedHarness(tmp_path)
   full_helper._cruise_speed_min = 30
   full_helper._cruise_speed_max = 160
   return full_helper, tmp_path
@@ -140,7 +141,7 @@ def test_unsafe_or_unavailable_state_rejects_and_never_runs_later(voice, conditi
 def test_stalled_assistant_io_never_blocks_cruise_or_replays_late_command(voice, monkeypatch, operation):
   helper, root = voice
   now = [time.monotonic()]
-  speed = helper.assistant_speed = AssistantSpeed(root, lambda: now[0])
+  speed = helper.assistant_speed = SpeedHarness(root, lambda: now[0])
   cs = make_cs()
   sm = state(cs)
   helper.params.values.update(LongitudinalPersonality=1, LongitudinalPersonalityMax=3, CruiseGapLevels=0)
@@ -158,10 +159,13 @@ def test_stalled_assistant_io_never_blocks_cruise_or_replays_late_command(voice,
     entered.set()
     assert release.wait(5)
 
-  def read(path, default):
-    if path.stem == operation:
+  from openpilot.selfdrive.carrot import assistant_publisher
+  original_read = assistant_publisher.read
+
+  def read(path):
+    if path.parent == root and path.stem == operation:
       stall()
-    return read_json(path, default)
+    return original_read(path)
 
   def write(path, result):
     stall()
@@ -169,11 +173,11 @@ def test_stalled_assistant_io_never_blocks_cruise_or_replays_late_command(voice,
 
   class WorkerParams:
     def get_int(self, key):
-      if key == 'LongitudinalPersonality':
+      if key == 'LongitudinalPersonality' and operation == 'gap':
         stall()
       return helper.params.get_int(key)
 
-  monkeypatch.setattr('openpilot.selfdrive.carrot.assistant_speed.read_json', read)
+  monkeypatch.setattr(assistant_publisher, 'read', read)
   if operation == 'result':
     monkeypatch.setattr('openpilot.selfdrive.carrot.assistant_speed.atomic_json', write)
   worker = threading.Thread(target=speed.service, args=(WorkerParams(),))
@@ -189,7 +193,8 @@ def test_stalled_assistant_io_never_blocks_cruise_or_replays_late_command(voice,
     release.set()
     worker.join(5)
   assert not worker.is_alive()
-  monkeypatch.setattr('openpilot.selfdrive.carrot.assistant_speed.read_json', read_json)
+  monkeypatch.setattr(assistant_publisher, 'read', original_read)
+  speed.service(helper.params)
   assert cruise_step(helper, cs, sm) == expected
   speed.service(helper.params)
   assert read_json(root / 'result.json')['status'] == ('applied' if operation == 'result' else 'expired')
@@ -232,7 +237,7 @@ def test_gap_feedback_cannot_override_next_driver_input(voice, monkeypatch):
 def test_restart_expiry_and_stale_handoff_are_consumed_once(voice, stamp, read_at, delay):
   helper, root = voice
   now = [100.]
-  speed = helper.assistant_speed = AssistantSpeed(root, lambda: now[0])
+  speed = helper.assistant_speed = SpeedHarness(root, lambda: now[0])
   atomic_json(root / 'request.json', {'id': 'a' * 43, 'time': stamp, 'action': 'speed_set', 'value': 100})
   now[0] = read_at
   speed.service(helper.params)

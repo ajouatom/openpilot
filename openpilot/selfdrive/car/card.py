@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import json
 import os
 import time
 
@@ -36,12 +35,11 @@ from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_c
 from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
   XiaogeVisionResult,
   apply_xiaoge_vision_result,
-  parse_xiaoge_vision_payload,
+  read_vision,
   xiaoge_blindspot_vision,
 )
 
 REPLAY = "REPLAY" in os.environ
-XIAOGE_LANE_ERROR_LOG_INTERVAL_NS = 5_000_000_000
 XIAOGE_SOURCE_HEARTBEAT_NS = 1_000_000_000
 
 EventName = log.OnroadEvent.EventName
@@ -87,9 +85,9 @@ class Car:
   def __init__(self, CI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
-                                   'radarState', 'modelV2', 'drivingModelData', 'customReservedRawData0',
+                                   'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
                                    'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1'])
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1', 'carrotNativeSignal'])
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -148,7 +146,7 @@ class Car:
     self.tesla_signal_status = None if self.CP.brand == "tesla" else self.tesla_signals.status
     self.tesla_signal_log_ns = 0
     stock_signal = native_indicator(self.CP)
-    self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
+    self.native_voice_indicator = NativeVoiceIndicator(stock_signal, self.pm) if stock_signal else None
     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
 
     if self.CP.secOcRequired:
@@ -225,7 +223,6 @@ class Car:
     self.xiaoge_blindspot_sources = (False, False, False, False)
     self.xiaoge_blindspot_sources_published = None
     self.xiaoge_blindspot_sources_published_ns = 0
-    self.xiaoge_vision_error_log_at_ns = 0
     self.card_diag_stage_names = ('decode', 'ci_update', 'sm_update', 'vision', 'state_tail',
                                   'state_total', 'publish', 'apply', 'sendcan', 'total')
     self.card_diag_stage_current = dict.fromkeys(self.card_diag_stage_names, 0)
@@ -311,14 +308,8 @@ class Car:
       CS.autoTurnSignalStatus = self.tesla_signals.status if self.CP.brand == "tesla" else ""
       self._log_tesla_signals(CS, signal_now)
       self._tesla_gesture(CS, can_list, signal_now)
-    if self.sm.updated['customReservedRawData0']:
-      try:
-        self.xiaoge_vision_result = parse_xiaoge_vision_payload(bytes(self.sm['customReservedRawData0']))
-      except (UnicodeDecodeError, ValueError, TypeError) as error:
-        self.xiaoge_vision_result = None
-        if sm_done_ns - self.xiaoge_vision_error_log_at_ns >= XIAOGE_LANE_ERROR_LOG_INTERVAL_NS:
-          cloudlog.warning(f"invalid Xiaoge vision payload: {error}")
-          self.xiaoge_vision_error_log_at_ns = sm_done_ns
+    if self.sm.updated['xiaogeVision']:
+      self.xiaoge_vision_result = read_vision(self.sm['xiaogeVision']) if self.sm.valid['xiaogeVision'] else None
     left_oem, right_oem = bool(CS.leftBlindspot), bool(CS.rightBlindspot)
     left_vision, right_vision = xiaoge_blindspot_vision(self.xiaoge_vision_result, sm_done_ns)
     self.xiaoge_blindspot_sources = (left_oem, right_oem, left_vision, right_vision)
@@ -355,6 +346,7 @@ class Car:
     # Restart hand-over: Hyundai CAN-FD camera-SCC carstate reports the stock SCC set speed while it waits to take a
     # cruising stock SCC over after a device restart (0 = nothing to adopt, and always 0 for other cars).
     self.v_cruise_helper.stock_adopt_kph = getattr(self.CI.CS, "stock_adopt_kph", 0.)
+    self.v_cruise_helper.assistant_speed.poll()
     self.v_cruise_helper.update_v_cruise(CS, self.sm, self.is_metric)
     #self.t3 = time.monotonic()
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
@@ -425,13 +417,11 @@ class Car:
     sources = self.xiaoge_blindspot_sources
     if sources != self.xiaoge_blindspot_sources_published or \
        now_ns - self.xiaoge_blindspot_sources_published_ns >= XIAOGE_SOURCE_HEARTBEAT_NS:
-      payload = json.dumps({
-        "type": "xiaogeBlindspotSources",
-        "version": 1,
-        "receivedMonoTimeNanos": now_ns,
-        "left": {"oem": sources[0], "vision": sources[2]},
-        "right": {"oem": sources[1], "vision": sources[3]},
-      }, separators=(",", ":")).encode()
+      # Legacy UI wire format. Only primitive booleans and the timestamp vary.
+      flag = (b'false', b'true')
+      payload = (b'{"type":"xiaogeBlindspotSources","version":1,"receivedMonoTimeNanos":%d,'
+                 b'"left":{"oem":%s,"vision":%s},"right":{"oem":%s,"vision":%s}}' %
+                 (now_ns, flag[sources[0]], flag[sources[2]], flag[sources[1]], flag[sources[3]]))
       source_msg = messaging.new_message("customReservedRawData1", size=len(payload), valid=True)
       source_msg.customReservedRawData1 = payload
       self.pm.send("customReservedRawData1", source_msg)
@@ -639,6 +629,12 @@ class Car:
                'AutoNaviSpeedBumpSpeed', 'AutoNaviSpeedBumpTime', 'AutoNaviSpeedBumpEndDistance', 'AutoNaviSpeedDecelRate',
                'AutoNaviSpeedSafetyFactor', 'CruiseButtonLongDelay')
       floats = ('CarrotCruiseDecel', 'CarrotCruiseAtcDecel')
+      ints += ('VehicleNaviCanControl', 'VehicleNaviCurveSpeedFactor', 'AutoCurveSpeedLowerLimit', 'VehicleNaviCurveCtrlEnd',
+               'AutoNaviSpeedCtrlMode', 'EnableCornerRadar', 'CanfdBlinkerKickMode', 'HyundaiCameraSCC',
+               'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode')
+      bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
+               'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
+               'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl')
     elif brand == 'gm':
       bools = ('LongPitch', 'EVTable', 'IsMetric')
     elif brand == 'mazda':
@@ -654,20 +650,21 @@ class Car:
   def card_thread(self):
     from openpilot.common.control_io import ControlIO, Tuning
 
-    io = ControlIO(split=True)
+    io = ControlIO(split=self.kick_output.configured)
+    self.params = Tuning(io, self.params, live=('ImpactDashcamReboot', 'AlwaysLateral', 'IsOnroad', 'CanfdBlinkerKick'))
+    self.kick_output.params = self.params
     if self.kick_output.configured:
       self.kick_output.bind_io(io)
-    if self.native_voice_indicator is not None:
-      self.native_voice_indicator.bind_io(io)
     helper = self.v_cruise_helper
     # Gap requests read and verify persisted settings, independent of CAN ownership.
-    helper.assistant_speed.bind_io(io.background, Params())
-    helper.bluetooth_commands.bind_io(io)
+    helper.assistant_speed.bind_cereal(io.background, Params())
+    helper.bluetooth_commands.bind_cereal()
     io.background.every(self._refresh_params, .1)
-    # Keep immediate engagement, pedal, hold and mode switches on their original path.
-    helper.params = Tuning(io, helper.params,
+    helper.params = Tuning(io, helper.params, live=('SoftHoldOnCancel', 'DisengageOnAccelerator', 'ActivateCruiseAfterBrake'),
                            ints=('AutoGasTokSpeed', 'AutoGasCancelSpeed', 'AutoGasSyncSpeed', 'UseLaneLineSpeed',
-                                 'CruiseSpeedUnit', 'CruiseButtonLongDelay', 'CruiseSpeedUnitBasic', 'AutoRoadSpeedLimitOffset'),
+                                 'CruiseSpeedUnit', 'CruiseButtonLongDelay', 'CruiseSpeedUnitBasic', 'AutoRoadSpeedLimitOffset',
+                                 'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'CruiseButtonMode', 'CarrotCruiseMode',
+                                 'CarrotCruiseSteeringMode', 'CancelButtonMode', 'LfaButtonMode', 'TurnSpeedControlMode'),
                            floats=('ApplyModelSpeed', 'AutoSpeedUptoRoadSpeedLimit', 'AutoRoadSpeedAdjust', 'AutoNaviSpeedSafetyFactor',
                                    'CruiseOnDist', 'CruiseSpeed1', 'CruiseSpeed2', 'CruiseSpeed3', 'CruiseSpeed4', 'CruiseSpeed5'))
     vehicle = self._vehicle_tuning(io)

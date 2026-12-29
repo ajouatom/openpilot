@@ -292,14 +292,35 @@ class Decoder:
 
 class CommandWriter:
   """One writer, bounded per-channel event journals; devices never overwrite peers."""
-  def __init__(self, root=RUNTIME):
-    self.root = root
+  def __init__(self, root=RUNTIME, *, pm=None):
+    self.root, self.pm = root, pm
+    self.last_batch = self.valid_after = 0.
     self.events = {'cruise': [], 'lane': [], 'attention': [], 'blinker': []}
     self.session = uuid.uuid4().hex
     self.sequence = 0
 
   def publish(self, channel):
-    atomic_json(self.root / f'{channel}.json', {'events': self.events[channel]})
+    # USB and BLE indicator adapters keep the original local journal contract.
+    if self.pm is None or channel == 'blinker':
+      atomic_json(self.root / f'{channel}.json', {'events': self.events[channel]})
+
+  def broadcast(self, now):
+    from openpilot.selfdrive.carrot.control_messages import event
+    if self.last_batch and now - self.last_batch > .06:
+      self.valid_after = now - .06
+    self.last_batch = now
+    msg = event('carrotButtons', now)
+    if any(self.events[k] for k in ('cruise', 'lane', 'attention')):
+      learning = read_json(self.root / 'learn.json', {})
+      cancelled = read_json(self.root / 'cancelled.json', {})
+      if not isinstance(learning, dict) or not isinstance(cancelled, dict):
+        msg.valid = False
+      else:
+        for channel in ('cruise', 'lane', 'attention'):
+          events = [{'id': e['id'], 'time': e['time'], 'action': e['action'], 'repeat': e['repeat']}
+                    for e in self.events[channel] if e['time'] >= self.valid_after and permitted(e, learning, cancelled, now)]
+          setattr(msg.carrotButtons, channel, events)
+    self.pm.send('carrotButtons', msg)
 
   def prune(self, addresses, now, active_holds=None):
     for channel, events in self.events.items():
@@ -325,9 +346,22 @@ class CommandWriter:
     self.publish(channel)
 
 
+def permitted(message, learning, cancelled, now):
+  address = message.get('address')
+  cutoff = cancelled.get(address, 0) if isinstance(cancelled, dict) else 0
+  if isinstance(cutoff, (int, float)) and message['time'] <= cutoff:
+    return False
+  if isinstance(learning, dict) and learning.get('address') == address:
+    until = learning.get('until', 0)
+    if isinstance(until, (int, float)) and until > now:
+      return False
+  return True
+
+
 class CommandReader:
   """Read at most once, reject startup leftovers and expired commands."""
   def __init__(self, channel, root=RUNTIME):
+    self.channel = channel
     self.path = Path(root) / f'{channel}.json'
     self.learning_path = self.path.parent / 'learn.json'
     self.cancelled_path = self.path.parent / 'cancelled.json'
@@ -338,8 +372,17 @@ class CommandReader:
     self.is_repeat = False
     self.inputs = None
 
-  def bind_io(self, io):
-    self.inputs = io.watch(lambda: self._receive(io.clock), changes=(self.path, self.cancelled_path, self.learning_path))
+  def bind_cereal(self, *, sock=None, clock=time.monotonic):
+    from openpilot.selfdrive.carrot.control_messages import Latest
+
+    def batch(value, stamp):
+      events = getattr(value, self.channel)
+      if len(events) > 64:
+        return (), {}, {}
+      return tuple({'id': e.id, 'time': e.time, 'action': e.action, 'repeat': e.repeat}
+                   for e in events if e.id and e.id not in self.seen), {}, {}
+
+    self.inputs = Latest('carrotButtons', batch, clock, changes=(self.cancelled_path, self.learning_path), sock=sock)
 
   def _fresh(self, message, now):
     created = message.get('time')
@@ -366,15 +409,11 @@ class CommandReader:
     if self.inputs is None:
       messages, learning, cancelled = self._receive(lambda: now)
     else:
-      item = self.inputs.latest
-      if item is None or not 0 <= self.inputs.clock() - item[0] <= .06:
+      item = self.inputs.snapshot(.06)
+      if item is None:
         self.started = max(self.started, now)
         return None
       messages, learning, cancelled = item[1]
-      if messages and not self.inputs.current(item):
-        # A replaced journal can be a disconnect/prune, an address-specific
-        # cancellation or a new press. Let the producer revalidate the batch.
-        return None
       now = max(now, self.inputs.clock())
     for message in messages:
       if message['id'] in self.seen:
@@ -383,14 +422,8 @@ class CommandReader:
       self.last_id = message['id']
       if not self._fresh(message, now):
         continue
-      created = message['time']
-      cutoff = cancelled.get(message.get('address'), 0) if isinstance(cancelled, dict) else 0
-      if isinstance(cutoff, (int, float)) and created <= cutoff:
+      if not permitted(message, learning, cancelled, now):
         continue
-      if isinstance(learning, dict) and learning.get('address') == message.get('address'):
-        until = learning.get('until', 0)
-        if isinstance(until, (int, float)) and until > now:
-          continue
       if allowed and message.get('action') in ACTIONS:
         self.is_repeat = bool(message.get('repeat', False))
         return message['action']

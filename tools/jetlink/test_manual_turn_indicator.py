@@ -315,7 +315,8 @@ def test_source_loop_uses_independent_option_with_lateral_control_off(monkeypatc
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', N(Params=lambda: N(
     get=lambda _: b'cp', get_int=lambda key: 1 if key == 'AutoBlinkerControl' else atc if key == 'AutoTurnControl' else 0,
     get_bool=lambda key: enabled and key == 'ManualTurnIndicator')))
-  monkeypatch.setitem(sys.modules, 'openpilot.cereal', N(messaging=N(SubMaster=lambda _: sm),
+  from tools.jetlink import indicator_test_io as wire
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', N(messaging=N(SubMaster=lambda _: sm, PubMaster=wire.capture()),
     car=N(CarParams=N(from_bytes=lambda _: nullcontext(N(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19))))))
   sock = N(setblocking=lambda _: None, recv=receive, send=lambda raw: sent.append(json.loads(raw)))
