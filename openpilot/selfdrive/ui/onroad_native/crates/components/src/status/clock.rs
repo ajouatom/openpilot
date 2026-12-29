@@ -64,7 +64,11 @@ pub fn draw(ui: &Ui<'_>, p: &mut Painter<'_>) {
 /// C3 에서 시각이 끝나는 자리. 같은 줄에 오는 것은 이보다 왼쪽으로 가지 않는다.
 pub(super) fn wide_end(ui: &Ui<'_>) -> f32 {
     let t = clock::C3;
-    let shown = if resolve(ui).time { ui.number_width("88:88", t.size, weight::TEXT) } else { 0.0 };
+    let shown = match resolve(ui) {
+        Parts { time: true, .. } => ui.number_width("88:88", t.size, weight::TEXT),
+        Parts { date: true, .. } => fit(ui, &t, weight::TEXT).width,
+        Parts { .. } => 0.0,
+    };
     layout::c3::PAD_X + shown
 }
 
@@ -81,25 +85,32 @@ pub(crate) fn wide_area(ui: &Ui<'_>) -> Option<Rect> {
     })
 }
 
+/// C3 녹화 표시의 자리. 둘 다 보이면 날짜 옆, 하나만 보이면 둘째 줄, 모두 끄면 첫 줄이다.
+fn wide_recording(parts: Parts, fit: &Fit) -> Point {
+    let (t, x) = (clock::C3, layout::c3::PAD_X);
+    match parts {
+        Parts { time: true, date: true } => Point::new(x + fit.width + t.rec_gap, t.rec_y),
+        Parts { time: false, date: false } => Point::new(x, t.y),
+        Parts { .. } => Point::new(x, t.date_y),
+    }
+}
+
 fn draw_wide(ui: &Ui<'_>, p: &mut Painter<'_>) {
     let t = clock::C3;
     let x = layout::c3::PAD_X;
     let parts = resolve(ui);
-    let both = (parts.time && parts.date).then(|| fit(ui, &t, weight::TEXT));
+    let fit = fit(ui, &t, weight::TEXT);
     if parts.time {
         let look = Look::text(t.size, t.color).tracking(t.tracking);
-        let slack = both.as_ref().map_or(0.0, |fit| fit.slack);
-        ui.number(p, &ui.now.clock.hm(), x - slack, t.y, look);
+        ui.number(p, &ui.now.clock.hm(), x - fit.slack, t.y, look);
     }
     if parts.date {
-        let (y, size) =
-            both.as_ref().map_or((clock::c3::DATE_ONLY_Y, t.date_size), |fit| (t.date_y, fit.date_size));
-        ui.text(p, &date_text(ui), x + 2.0, y, Look::text(size, t.color));
+        // 혼자 남으면 첫 줄로 올라온다.
+        let y = if parts.time { t.date_y } else { t.y };
+        ui.text(p, &date_text(ui), x + 2.0, y, Look::text(fit.date_size, t.color));
     }
-    // 시각 줄은 기기 상태가 바로 이어지므로 비어 있는 아랫줄에 둔다.
     if ui.now.recording {
-        let left = both.map_or(0.0, |fit| fit.width + t.rec_gap);
-        recording::draw(ui, Point::new(x + left, t.rec_y), false, p);
+        recording::draw(ui, wide_recording(parts, &fit), false, p);
     }
 }
 
@@ -192,6 +203,21 @@ mod tests {
             }
             assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
         }
+    }
+
+    /// 끈 것의 자리는 남은 것이 첫 줄부터 채운다.
+    #[test]
+    fn what_is_left_moves_up() {
+        let fonts = fonts();
+        let place = |mode| {
+            let now = snapshot(mode);
+            let ui = ui(&now, Device::C3, 0.0, &fonts);
+            (wide_recording(resolve(&ui), &fit(&ui, &clock::C3, weight::TEXT)), wide_end(&ui))
+        };
+        let [none, both, time, date] = [0, 1, 2, 3].map(place);
+        assert_eq!([none.0.y, time.0.y, date.0.y], [clock::C3.y, clock::C3.date_y, clock::C3.date_y]);
+        assert!(both.0.x > time.0.x && time.0.x == date.0.x);
+        assert!(none.1 == layout::c3::PAD_X && date.1 > none.1);
     }
 
     #[test]

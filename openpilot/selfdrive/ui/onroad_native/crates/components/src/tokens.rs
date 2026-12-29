@@ -129,6 +129,8 @@ pub mod color {
     pub mod status {
         use super::Rgba;
 
+        /// 당근 크루즈가 속도를 맡음
+        pub const CARROT: Rgba = Rgba::hex(0x52F29A);
         /// 주의
         pub const CAUTION: Rgba = Rgba::hex(0xF5C84C);
         /// 위험
@@ -699,11 +701,6 @@ pub mod clock {
         }
     }
 
-    /// C3 에만 있는 값
-    pub mod c3 {
-        pub const DATE_ONLY_Y: f32 = 118.0;
-    }
-
     /// C4 에만 있는 값
     pub mod c4 {
         pub const DATE_SIZE_ALONE: f32 = 28.0;
@@ -943,7 +940,7 @@ pub mod drive_mode {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
-        /// CARROT 크루즈
+        /// 당근 크루즈
         pub carrot: Rgba,
         pub gap: f32,
         pub gear: Rgba,
@@ -2155,10 +2152,8 @@ pub mod radar_target {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Tokens {
-        pub bar: f32,
-        pub bar_alpha: f32,
-        pub bar_mid: f32,
-        pub bar_min: f32,
+        /// 차 지붕에서 아래 글자 기준선까지
+        pub above: f32,
         /// 숫자를 놓는 높이 m
         pub car_height: f32,
         /// 내 차보다 느린 차
@@ -2166,9 +2161,9 @@ pub mod radar_target {
         /// 내 차보다 이만큼 느리면 주의 m/s
         pub closing: f32,
         pub color: Rgba,
-        pub gap: f32,
-        pub halo_alpha: f32,
-        pub row_height: f32,
+        /// 마주 오는 차
+        pub oncoming: Rgba,
+        /// 속도. 다른 글자보다 작게 두어 도로를 덜 가린다
         pub size: f32,
         /// 멈춘 물체 높이 m
         pub still_height: f32,
@@ -2177,35 +2172,25 @@ pub mod radar_target {
     }
 
     pub const C3: Tokens = Tokens {
-        bar: 4.0,
-        bar_alpha: 0.78,
-        bar_mid: 0.55,
-        bar_min: 28.0,
+        above: 8.0,
         car_height: 1.75,
         caution: Rgba::hex(0xF5C84C),
         closing: 2.5,
         color: Rgba::hex(0xF7F5F2),
-        gap: 10.0,
-        halo_alpha: 0.36,
-        row_height: 62.0,
-        size: 60.0,
+        oncoming: Rgba::hex(0xF0384E),
+        size: 30.0,
         still_height: 0.6,
         still_speed: 3.0,
     };
 
     pub const C4: Tokens = Tokens {
-        bar: 2.0,
-        bar_alpha: 0.78,
-        bar_mid: 0.55,
-        bar_min: 10.0,
+        above: 4.0,
         car_height: 1.75,
         caution: Rgba::hex(0xF5C84C),
         closing: 2.5,
         color: Rgba::hex(0xF7F5F2),
-        gap: 4.0,
-        halo_alpha: 0.36,
-        row_height: 22.0,
-        size: 28.0,
+        oncoming: Rgba::hex(0xF0384E),
+        size: 16.0,
         still_height: 0.6,
         still_speed: 3.0,
     };
@@ -2215,6 +2200,18 @@ pub mod radar_target {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
+    }
+
+    /// C3 에만 있는 값
+    pub mod c3 {
+        use super::Rgba;
+
+        /// 거리
+        pub const DISTANCE: Rgba = Rgba::hex(0xE6E2DA);
+        /// 속도 아래 거리
+        pub const DISTANCE_SIZE: f32 = 22.0;
+        /// 거리 기준선에서 속도 기준선까지
+        pub const LINE: f32 = 23.0;
     }
 }
 
@@ -2453,6 +2450,12 @@ pub mod set_speed {
             Device::C4 => &C4,
         }
     }
+
+    /// C4 에만 있는 값
+    pub mod c4 {
+        /// 세 자리일 때. 옆의 속도 이유가 밀리지 않게 줄인다
+        pub const SIZE_WIDE: f32 = 42.0;
+    }
 }
 
 pub mod side_column {
@@ -2624,7 +2627,7 @@ pub mod speed_block {
 
     /// C3 에만 있는 값
     pub mod c3 {
-        /// 현재속도에서 설정속도까지 옆으로 띄우는 폭
+        /// 설정속도 칸에서 현재속도까지 옆으로 띄우는 폭
         pub const SIDE: f32 = 22.0;
         /// 설정속도와 이유가 함께 쓰는 칸의 폭. 설정속도 숫자 칸 수
         pub const SIDE_DIGITS: f32 = 3.4;
@@ -2639,6 +2642,8 @@ pub mod speed_block {
         pub const LIFT: f32 = 12.0;
         /// 설정속도 높이를 정하는 기준 크기
         pub const LIFT_BASE: f32 = 100.0;
+        /// 설정속도 두 자리 폭에 더해 비워 두는 폭
+        pub const SET_SLACK: f32 = 9.0;
         pub const X: f32 = 14.0;
     }
 }
@@ -3055,26 +3060,6 @@ pub mod tire_trajectory {
             Device::C3 => &C3,
             Device::C4 => &C4,
         }
-    }
-
-    /// C3 에만 있는 값
-    pub mod c3 {
-        pub const GAUGE_ALPHA: f32 = 0.6;
-        pub const GAUGE_CENTER_ALPHA: f32 = 0.9;
-        pub const GAUGE_DOT: f32 = 7.0;
-        pub const GAUGE_HEIGHT: f32 = 4.0;
-        /// 쏠림 눈금 폭
-        pub const GAUGE_WIDTH: f32 = 124.0;
-        /// 쏠림 글자와 눈금의 진하기. 길에 스며들게 옅다
-        pub const LABEL_ALPHA: f32 = 0.5;
-        /// 판 안에서 글자 밑줄
-        pub const LABEL_BASE: f32 = 50.0;
-        /// 눕히기 전 판 높이
-        pub const LABEL_DEPTH: f32 = 84.0;
-        /// 눕힌 뒤 판 높이
-        pub const LABEL_HEIGHT: f32 = 58.0;
-        /// 눕히기 전 글자 크기
-        pub const LABEL_SIZE: f32 = 56.0;
     }
 }
 

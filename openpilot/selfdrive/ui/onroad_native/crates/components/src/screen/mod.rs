@@ -10,7 +10,7 @@ use scene::{Fonts, Painter, Point, Rect, Scene, Transform};
 
 use crate::ambient::AmbientFollower;
 use crate::layout::{CarrotCorner, Memory};
-use crate::road::Eye;
+use crate::road::{Eye, Framing};
 use crate::shell::impact::Impact;
 use crate::shell::{Language, bridge_badge, sidebar};
 use crate::tokens::{carrot_mark, color, layout};
@@ -53,6 +53,7 @@ enum Parts {
 pub struct Screen {
     device: Device,
     room: Room,
+    framing: Framing,
     words: &'static Words,
     ambient: AmbientFollower,
     memory: Memory,
@@ -73,6 +74,7 @@ impl Screen {
         Self {
             device,
             room: Room::of(device),
+            framing: Framing::default(),
             words: Words::for_language(language),
             ambient: AmbientFollower::default(),
             memory: Memory::default(),
@@ -98,6 +100,16 @@ impl Screen {
         }
     }
 
+    /// 카메라와 도로 그림의 크기만 바꾼다. 글자는 그대로다. C3 배치만 따른다.
+    pub fn frame(&mut self, framing: Framing) {
+        if let Parts::C3(parts) = &mut self.parts
+            && self.framing != framing
+        {
+            self.framing = framing;
+            parts.forget_places();
+        }
+    }
+
     /// 지금 화면을 `scene`에 새로 담는다.
     pub fn compose(&mut self, frame: Frame<'_>, fonts: &Fonts, scene: &mut Scene) {
         let Room { width, height } = self.room;
@@ -107,6 +119,7 @@ impl Screen {
         let open = self.touch.sidebar_open;
         let ui = Ui::new(frame.snapshot, self.device, frame.time, ambient, self.words, fonts)
             .within(self.room)
+            .framed(self.framing)
             .beside_sidebar(open)
             .covered_to(self.impact.covers(frame.snapshot, self.device))
             .speaking(self.language);
@@ -240,6 +253,32 @@ mod tests {
         let turned = core::array::from_fn(|i| if i < 39 { wide } else { tall });
         assert_eq!(last(turned), last([tall; 40]));
         assert_ne!(last(turned), last([wide; 40]));
+    }
+
+    /// 영상의 크기를 바꾸면 도로 그림만 따라가고 글자는 그대로다.
+    #[test]
+    fn the_camera_size_leaves_the_texts_alone() {
+        let fonts = fonts();
+        let mut snapshot = UiSnapshot::default();
+        snapshot.drive.started = true;
+        snapshot.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+        for room in [Room { width: 2337.0, height: 1080.0 }, Room { width: 1300.0, height: 2333.0 }] {
+            let drawn = |framing, layer| {
+                let (mut screen, mut scene) = (Screen::new(Device::C3, "ko"), Scene::default());
+                screen.resize(room);
+                screen.frame(framing);
+                let layers = Layers::only([layer]);
+                screen.compose(
+                    Frame { snapshot: &snapshot, time: 1.0, video: Some(Eye::Road), layers },
+                    &fonts,
+                    &mut scene,
+                );
+                (scene.glyphs.clone(), scene.vertices.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>())
+            };
+            let [whole, fill] = [Framing::Whole(1.0), Framing::Fill];
+            assert_eq!(drawn(whole, Layer::Speed), drawn(fill, Layer::Speed));
+            assert_ne!(drawn(whole, Layer::Path).1, drawn(fill, Layer::Path).1);
+        }
     }
 
     /// 아주 가까운 것은 바닥이 화면 아래로 나가도 사라지면 안 된다.

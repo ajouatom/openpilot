@@ -52,7 +52,9 @@ pub fn recording_x(ui: &Ui<'_>) -> f32 {
 
 impl CompactTop {
     pub fn new(ui: &Ui<'_>) -> Self {
-        let start = clock::compact_end(ui) + device_status::c4::CLOCK_GAP;
+        let end = clock::compact_end(ui);
+        // 시각과 날짜를 모두 끄면 그 자리에서 시작한다.
+        let start = if end > clock_tokens::c4::X { end + device_status::c4::CLOCK_GAP } else { end };
         let limit = match ui.now.recording {
             true => recording_x(ui) - clock_tokens::C4.rec_gap,
             false => ui.width() - link_status::c4::RIGHT_INSET,
@@ -128,6 +130,13 @@ mod tests {
             now.navigation.road_name = "route=3".into();
         });
         assert_eq!(hidden.line, None);
+    }
+
+    #[test]
+    fn the_rows_take_the_place_of_a_hidden_clock() {
+        let start = |mode| top(|now| now.settings.show_date_time = mode).start;
+        assert_eq!(start(0), clock_tokens::c4::X);
+        assert!(start(1) > start(0) + device_status::c4::CLOCK_GAP);
     }
 
     #[test]

@@ -248,7 +248,7 @@ async function settings(first, second, api) {
   await row(first).locator('.setting-row__favorite[aria-pressed=true]').waitFor();
 
   // One tap on a step button is one save. The second tab still holds the older version.
-  async function save(page, step, value, status, current = 42) {
+  async function save(page, step, value, status, current = 38) {
     const scope = row(page);
     const [write, read] = await Promise.all([
       page.waitForResponse('/api/v1/settings/value'),
@@ -268,22 +268,22 @@ async function settings(first, second, api) {
     await scope.locator('.cw-number-field__readout').getByText(String(current), { exact: true }).waitFor();
     return { before: patch.expected_version, after: refreshed.versions[name] };
   }
-  const winner = await save(first, 'increase', 42, 200);
+  const winner = await save(first, 'increase', 38, 200);
   assert.notEqual(winner.before, winner.after);
-  assert.deepEqual(await save(second, 'decrease', 32, 409), winner);
+  assert.deepEqual(await save(second, 'decrease', 36, 409), winner);
 
   const profile = (await api('settings/profiles')).profiles.find(row => row.name === '출발 전');
   assert.ok(profile);
   const detail = await api('settings/profiles/' + profile.id);
   assert.equal(detail.values[name], 37);
-  assert.equal(detail.current[name], 42);
+  assert.equal(detail.current[name], 38);
   const audit = await api('settings/audit');
   assert.equal(audit.comparison, 'different');
-  assert.deepEqual(audit.differences.map(({ name, prev, next }) => [name, prev, next]), [[name, 37, 42]]);
+  assert.deepEqual(audit.differences.map(({ name, prev, next }) => [name, prev, next]), [[name, 37, 38]]);
   const { changes, check } = await api('settings/history');
   assert.deepEqual([check.checked, check.broken_at], [3, null]);
   assert.deepEqual(changes.map(({ name, source, prev, next }) => [name, source, prev, next]), [
-    [name, 'web_ui', 37, 42], [name, 'restore', 42, 37], [name, 'restore', 37, 42],
+    [name, 'web_ui', 37, 38], [name, 'restore', 42, 37], [name, 'restore', 37, 42],
   ]);
   await checkInlineSettings(first, second, save, name);
 

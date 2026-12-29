@@ -121,6 +121,10 @@ function watchPage([bits, blind]) {
     if (!exports.screen_draw) return instance;
     let frame;
     return { exports: { ...exports,
+      screen_resize(width, height, pixels, camera) {
+        seen.size = { width, height, camera };
+        return exports.screen_resize(width, height, pixels, camera);
+      },
       screen_step(seconds, video, wide) { frame = Math.round(seconds * 20); return exports.screen_step(seconds, video, wide); },
       screen_draw(texture) {
         let picture;
@@ -213,23 +217,16 @@ async function open(width, height, { theme = 'dark', blind = false, scale = 2 } 
         ratio: Math.round(await canvas.evaluate(el => el.width / el.clientWidth) * 100) / 100 };
     },
     async modes(name) {
-      const wanted = {
-        normal: ({ width, height }) => Math.min(width, height * 2),
-        crop: ({ width }) => width,
-        fit: ({ width, height }) => Math.min(width, height * 2) * 0.94,
-      };
-      for (const [mode, width] of Object.entries(wanted)) {
+      // The screen fills its pane in every mode. Only the camera and the drawing on its road change their size.
+      for (const [mode, camera] of Object.entries({ normal: 1, crop: -1, fit: 0.94 })) {
         await page.locator('.drive-road__media[data-display=' + mode + ']').waitFor();
         await view.fresh();
         const box = await view.box();
-        assert.ok(Math.abs(box.width - width(box.pane)) < 0.1, mode + ': ' + JSON.stringify(box));
+        assert.ok(Math.abs(box.width - box.pane.width) < 0.1 && Math.abs(box.height - box.pane.height) < 0.1, mode + ': ' + JSON.stringify(box));
+        const last = await page.evaluate(() => window.seen.size);
+        assert.ok(Math.abs(last.camera - camera) < 1e-6, mode + ': ' + JSON.stringify(last));
         assert.match(await page.locator('.drive-stage').evaluate(el => getComputedStyle(el).backgroundColor), /^lab\(0\./, 'black around the picture');
-        assert.ok(Math.abs(box.height - (mode === 'crop' ? box.pane.height : box.width / 2)) < 2, mode + ': ' + JSON.stringify(box));
         assert.ok(box.ratio >= Math.min(scale, 2160 / Math.max(box.width, box.height)) - 0.02, 'blurred: ' + JSON.stringify(box));
-        const buttons = await page.locator('.drive-road__controls').boundingBox();
-        assert.ok(mode === 'crop' || buttons.y + buttons.height <= box.top || buttons.y >= box.top + 0.155 * box.height
-          || buttons.x >= box.right - 0.03 * box.width,
-          mode + ': the buttons cover the badge in the corner ' + JSON.stringify({ buttons, box }));
         await view.shot(name + '-' + mode);
         await page.locator('.drive-road__display').click();
       }
