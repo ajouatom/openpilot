@@ -11,6 +11,10 @@ from openpilot.selfdrive.car.tests.test_hyundai_kick import output, submitted  #
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, atomic_json, read_json
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
 
+# joongyu01/carrot-wip-dev: carrot-wip's KickOutput lease is inert here (HyundaiSafetyFlags.CANFD_BLINKER_KICK = 0,
+# see values.py), so a configured one is not tested; same skip as test_hyundai_kick.py.
+kick_inert = pytest.mark.skip(reason='KickOutput is inert on joongyu01/carrot-wip-dev (CANFD_BLINKER_KICK = 0)')
+
 
 def test_worker_isolation_and_frame_snapshot():
   now = [10.]
@@ -64,6 +68,7 @@ def test_disable_during_blocked_owner_acquisition():
     io.close()
 
 
+@kick_inert
 @pytest.mark.parametrize('mask', [0, 1, 2, 3])
 def test_kick_requires_current_lease_disk_and_model_ack(output, monkeypatch, tmp_path, mask):  # noqa: F811
   gate, _ = output
@@ -111,6 +116,7 @@ def test_journal_does_not_grant_on_io_failure_or_revoke(tmp_path, monkeypatch, f
   assert not journal.ready(1, now[0])
 
 
+@kick_inert
 def test_lease_stall_does_not_reuse_previous_mask(output, tmp_path, monkeypatch):  # noqa: F811
   gate, _ = output
   now = [10.]
@@ -177,6 +183,7 @@ def test_late_lane_command_never_reappears(tmp_path, delay):
   assert read_json(tmp_path / 'result.json')['status'] == 'expired'
 
 
+@kick_inert
 @pytest.mark.parametrize('side', [1, 2])
 def test_unmasked_request_can_send_on_first_model_confirmation(output, side, monkeypatch, tmp_path):  # noqa: F811
   gate, _ = output
@@ -407,6 +414,7 @@ def test_invalidation_across_processes_and_lost_directory(tmp_path):
   assert sample.get(5.) is None
 
 
+@kick_inert
 def test_slow_kick_start_does_not_block_lease_or_revive_a_disabled_session(output, monkeypatch):  # noqa: F811
   from threading import Thread
   gate, settings = output
