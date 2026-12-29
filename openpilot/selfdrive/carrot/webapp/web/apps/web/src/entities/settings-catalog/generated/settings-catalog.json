@@ -2,7 +2,7 @@
   "source": {
     "file": "openpilot/selfdrive/carrot_settings.json",
     "sha256": "4f2b13e8f609d7de344f7e8f9b75c4c1844f3156f69a86ab047c7856f434051b",
-    "commit": "a0b7c1a9c1ef74342c94bb1106cb4bbd4f565373"
+    "commit": "9622143602b3628bc50b53c0c479d5cdba9c0cf7"
   },
   "categories": [
     {
@@ -478,7 +478,7 @@
             "en": "Cruise & Gap",
             "zh": "巡航与车距"
           },
-          "count": 37,
+          "count": 36,
           "sections": [
             {
               "id": "CRUISE_ACCEL__CRUISE_DRIVE_MODE",
