@@ -15,8 +15,13 @@ export async function verifyRestore(root, runHost) {
   const original = { ShowCustomBrightness: '37', SoundLanguageSetting: 'auto' };
   const selected = { ShowCustomBrightness: '42', SoundLanguageSetting: 'ko' };
   const keys = Object.keys(selected);
-  const untouched = { CarName: 'MOCK', ShowModelView: '0', IsMetric: '1', DriverMonitoringEnabled: '1' };
+  const counters = {
+    RouteCount: '18', LastUpdateRouteCount: '18', UptimeOnroad: '300.5',
+    UptimeOffroad: '240.25', LastUpdateUptimeOnroad: '300.5',
+  };
+  const untouched = { ...counters, CarName: 'MOCK', ShowModelView: '0', IsMetric: '1', DriverMonitoringEnabled: '1' };
   const payload = JSON.stringify({
+    ...Object.fromEntries(Object.keys(counters).map(key => [key, '0'])),
     ...selected, ShowModelView: '2', IsMetric: '0', DriverMonitoringEnabled: '0',
     SoundVolumeAdjust: '75', PathOffset: '0',
   });
@@ -38,8 +43,8 @@ export async function verifyRestore(root, runHost) {
       ['ShowCustomBrightness', '37', '42'], ['ShowModelView', '0', '2'], ['SoundLanguageSetting', 'auto', 'ko'],
     ]);
     assert.equal(plan.same, 1); // The missing PathOffset matches its typed default.
-    assert.deepEqual(plan.skipped.sort(), ['DriverMonitoringEnabled', 'IsMetric', 'SoundVolumeAdjust']);
-    for (const invalid of [[], [keys[0], keys[0]], [...keys, 'IsMetric'], ['PathOffset'], ['Unknown']]) {
+    assert.deepEqual(plan.skipped.sort(), ['DriverMonitoringEnabled', 'IsMetric', 'SoundVolumeAdjust', ...Object.keys(counters)].sort());
+    for (const invalid of [Object.keys(counters), [], [keys[0], keys[0]], [...keys, 'IsMetric'], ['PathOffset'], ['Unknown']]) {
       assert.equal((await restore(api, payload, invalid, plan.revision, 400)).code, 'INVALID_REQUEST');
     }
 
