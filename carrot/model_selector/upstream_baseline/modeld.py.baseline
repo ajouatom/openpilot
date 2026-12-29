@@ -448,13 +448,26 @@ def main(demo=False):
   lat_delay_dynamic = lat_smooth_seconds
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event, peak_metric='postprocess_ms')
   post = PhaseTiming()
+  from openpilot.common.control_io import ControlIO, Tuning
   from openpilot.selfdrive.modeld.device_status import DeviceStatus
+
+  io = ControlIO()
+  DH.bind_io(io)
+  if hasattr(model, 'bind_io'):
+    model.bind_io(io)
+  DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
+                     floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
+  params = Tuning(io, params, floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
+                  interval=1.)
+  io.start()
   status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)
   camera_gap = CameraGapTrace(cloudlog.event)
   while True:
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     frame += 1
     if frame % 100 == 0:
+      params.begin_frame()
+      DH.params.begin_frame()
       custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
       lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
       long_delay = params.get_float("LongActuatorDelay")*0.01
