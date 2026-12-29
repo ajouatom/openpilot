@@ -13,10 +13,11 @@ private:
   msgq_queue_t * q = NULL;
   int timeout;
 public:
-  int connect(Context *context, std::string endpoint, std::string address, bool conflate=false, bool check_endpoint=true, size_t segment_size=0);
-  void setTimeout(int timeout);
+  int connect(Context *context, std::string endpoint, std::string address, bool conflate=false, bool check_endpoint=true, size_t segment_size=0) override;
+  void setTimeout(int timeout) override;
   msgq_queue_t * getQueue() {return q;}
-  Message *receive(bool non_blocking=false);
+  Message *receive(bool non_blocking=false) override;
+  bool supportsInlineReceive() const override { return true; }
   ~MSGQSubSocket();
 };
 

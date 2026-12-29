@@ -51,6 +51,7 @@ cdef extern from "msgq/ipc.h":
     SubSocket * create() nogil
     int connect(Context *, string, string, bool, bool, size_t) nogil
     Message * receive(bool) nogil
+    bool supportsInlineReceive()
     void setTimeout(int) nogil
 
   cdef cppclass PubSocket:

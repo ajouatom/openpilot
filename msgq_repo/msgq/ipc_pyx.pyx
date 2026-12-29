@@ -143,6 +143,27 @@ cdef class Poller:
     self.sub_sockets.append(socket)
     self.poller.registerSocket(socket.socket)
 
+  def recv_ready(self):
+    """Poll once at zero timeout. Keep the registered sockets alive through iteration."""
+    cdef vector[cppSubSocket *] ready = self.poller.poll(0)
+    cdef cppSubSocket *sock
+    cdef cppMessage *msg
+    for sock in ready:
+      if sock.supportsInlineReceive():
+        msg = sock.receive(True)
+      else:
+        with nogil:
+          msg = sock.receive(True)
+      if msg == NULL:
+        yield None
+      else:
+        try:
+          data = msg.getData()[:msg.getSize()]
+        finally:
+          del msg
+        # Let the caller decode each message before consuming the next socket.
+        yield data
+
   def poll(self, timeout):
     sockets = []
     cdef int t = timeout
