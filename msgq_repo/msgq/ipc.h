@@ -44,6 +44,7 @@ public:
   static SubSocket * create();
   static SubSocket * create(Context * context, std::string endpoint, std::string address="127.0.0.1", bool conflate=false, bool check_endpoint=true, size_t segment_size=0);
   virtual ~SubSocket(){}
+  virtual bool supportsInlineReceive() const { return false; }
 };
 
 class PubSocket {

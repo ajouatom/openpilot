@@ -86,7 +86,7 @@ class Car:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
                                    'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
-                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'])
+                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1', 'carrotNativeSignal'])
 
     self.can_rcv_cum_timeout_counter = 0

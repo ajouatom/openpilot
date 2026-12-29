@@ -125,6 +125,14 @@ jobs:
       - run: ./tools/op.sh setup
       - name: Build openpilot
         run: scons
+      - name: Check msgq receive order, replay synchronization and SubMaster health
+        run: >-
+          python -m pytest -o addopts='' -q
+          msgq_repo/msgq/tests/test_poller.py
+          msgq_repo/msgq/tests/test_messaging.py
+          openpilot/cereal/messaging/tests/test_messaging.py::TestMessaging::test_inline_recv
+          openpilot/cereal/messaging/tests/test_messaging.py::TestMessaging::test_inline_cancel_and_invalid_update
+          openpilot/cereal/messaging/tests/test_health_cache.py
       - name: Execute the SCons-built internal model and camera warps
         run: SEND_RAW_PRED=1 python tools/modeld/check_internal_model.py openpilot/selfdrive/modeld/models/driving_tinygrad.pkl
       - name: Check native offline cloud boundaries and C3 modem routing
