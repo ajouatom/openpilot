@@ -50,3 +50,14 @@ class TestInvalidCanMessages(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_background_stage_report_retains_field_names_and_units(capsys):
+  from openpilot.selfdrive.car.card_diagnostics import report_card_stages
+  names = ("decode", "ci_update", "sm_update", "vision", "state_tail", "state_total", "publish", "apply", "sendcan", "total")
+  report_card_stages((1, 50000, 20000, 2, 4, 100, dict.fromkeys(names, 1234), dict.fromkeys(names, 567)))
+  header, state, send = capsys.readouterr().out.splitlines()
+  assert header == "card_sendcan_diag: can_timeouts=1, loop_max_us=50000, process_max_us=20000, loop_over_12ms=2, process_over_5ms=4"
+  for line, group, labels in ((state, "state", ("decode", "ci", "sm", "vision", "tail", "state")),
+                              (send, "send", ("publish", "apply", "sendcan", "total"))):
+    assert line == f"card_stage_{group}_diag: " + ", ".join(f"{k}_avg_us=12, {k}_max_us=567" for k in labels)

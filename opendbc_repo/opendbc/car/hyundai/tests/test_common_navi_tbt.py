@@ -48,3 +48,29 @@ def test_common_tbt_factory_without_carstate(monkeypatch, model):
   assert standalone[Bus.navi].bus == parsers[Bus.navi].bus
   assert standalone[Bus.navi].dbc_name == CANFD_NAVI_TBT_DBC
   assert standalone[Bus.pt].dbc.addr_to_msg[0x2A3].size == 32
+
+
+def test_decode_once_per_receipt_but_keep_link_distance_and_expiry_live(monkeypatch):
+  from unittest.mock import Mock
+  state, parsers = _make_real_canfd_navi(monkeypatch, CAR.HYUNDAI_IONIQ_5)
+  receiver = parsers[Bus.navi]
+  decode = Mock(wraps=state._decode_vehicle_navi_tbt)
+  monkeypatch.setattr(state, "_decode_vehicle_navi_tbt", decode)
+  frame = CANPacker(CANFD_NAVI_TBT_DBC).make_can_msg(CANFD_NAVI_TBT_MSG, receiver.bus,
+    {"TBT_DISPLAY_TYPE": 0x47, "TBT_DISTANCE_TURN_POINT": 100})
+
+  def tick(ns, distance, link, frames):
+    receiver.update([(ns, frames)])
+    state.totalDistance = distance
+    ret = SimpleNamespace(vehicleNaviTurnInfo=-1, vEgo=0.)
+    state._update_vehicle_navi_tbt(parsers[Bus.pt], ret, link)
+    return ret
+
+  assert tick(1_000_000_000, 0., 5, [frame]).vehicleNaviTurnInfo == 1
+  assert tick(1_010_000_000, 2., 5, []).vehicleNaviTurnDistance == 98.
+  assert decode.call_count == 1
+  assert tick(1_020_000_000, 3., 1, []).vehicleNaviTurnInfo == 3
+  assert decode.call_count == 2
+  assert tick(3_000_000_001, 5., 1, []).vehicleNaviTurnInfo == -1
+  assert tick(3_100_000_000, 6., 1, [frame]).vehicleNaviTurnDistance == 100.
+  assert decode.call_count == 3

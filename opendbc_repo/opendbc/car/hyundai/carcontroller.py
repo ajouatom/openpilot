@@ -684,7 +684,7 @@ class CarController(CarControllerBase):
         self.canfd_toggle_adas(CC, CS)
       self.runtime_timing.mark('hyundai_canfd_lateral')
       if self.CP.openpilotLongitudinalControl:
-        hud_lateral = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
+        hud_lead = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
         self.hyundai_jerk.check_carrot_cruise(CC, CS, hud_control, stopping, accel, actuators.aTarget)
         self.runtime_timing.mark('hyundai_jerk')
@@ -693,7 +693,7 @@ class CarController(CarControllerBase):
           can_sends.extend(hyundaicanfd.create_ccnc_messages(
             self.CP, self.packer, self.CAN, self.frame, CC, CS, hud_control, apply_angle,
             left_lane_warning, right_lane_warning, self.enable_corner_radar, stopping,
-            self.canfd_debug, self.paddle_mode, hud_lateral=hud_lateral, now_nanos=now_nanos,
+            self.canfd_debug, self.paddle_mode, hud_lead=hud_lead, now_nanos=now_nanos,
           ))
           if hda2:
             can_sends.extend(hyundaicanfd.create_adrv_messages(self.CP, self.packer, self.CAN, self.frame))
@@ -709,7 +709,7 @@ class CarController(CarControllerBase):
             if not getattr(CS, "stock_adopt_pending", False):
               msg, self.accel_value_last = hyundaicanfd.create_acc_control_scc2(
                 self.packer, self.CAN, CC.enabled, self.accel_value_last, accel, stopping, CC.cruiseControl.override,
-                set_speed_in_units, hud_control, self.hyundai_jerk, CS, self.canfd_stopping, hud_lateral=hud_lateral,
+                set_speed_in_units, hud_control, self.hyundai_jerk, CS, self.canfd_stopping, hud_lead=hud_lead,
               )
             if msg is not None:
               can_sends.append(msg)

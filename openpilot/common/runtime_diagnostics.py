@@ -16,6 +16,7 @@ class RuntimeDiagnostics:
     self.frames = 0
     self.sched_path = Path(f'/proc/self/task/{threading.get_native_id()}/schedstat')
     self.sched_prev = self._schedstat()
+    self._submit = None
     try:
       self.schedstats_enabled = Path('/proc/sys/kernel/sched_schedstats').read_text().strip() == '1'
     except OSError:
@@ -56,8 +57,28 @@ class RuntimeDiagnostics:
                                    'metrics': {k: v for k, v in values.items() if math.isfinite(v)}}
     if now - self.started < self.interval:
       return
+    seconds, frames = now - self.started, self.frames
+    peak = {'peak_sample': self.peak_sample} if self.peak_sample is not None else {}
+    if self.peak_samples:
+      peak['peak_samples'] = self.peak_samples
+    self.peak_samples = {}
+    self.peak_sample = None
+    samples = self.samples
+    self.started, self.frames, self.samples = now, 0, {}
+    submit = self._submit or self._report
+    submit((now, seconds, frames, samples, dict(context or {}), peak))
+
+  def defer_reports(self, io):
+    # Only completed summaries cross threads. A stalled sink retains the
+    # newest interval, never a backlog of frames or a mutable live buffer.
+    self._submit = io.writer(self._report)
+
+  def _report(self, report):
+    now, seconds, frames, samples, context, peak = report
+    if self._submit is not None:
+      context['scheduler_sample_delay_ms'] = round((time.monotonic() - now) * 1000, 3)
     metrics = {k: {'mean': round(s / n, 3), 'max': round(mx, 3), 'count': n}
-               for k, (s, mx, n) in self.samples.items()}
+               for k, (s, mx, n) in samples.items()}
     sched = self._schedstat()
     scheduler = {}
     if len(sched) == len(self.sched_prev) == 3:
@@ -65,17 +86,10 @@ class RuntimeDiagnostics:
                    'runqueue_wait_ms': (sched[1] - self.sched_prev[1]) / 1e6,
                    'timeslices': sched[2] - self.sched_prev[2]}
     self.sched_prev = sched
-    seconds, frames = now - self.started, self.frames
-    peak = {'peak_sample': self.peak_sample} if self.peak_sample is not None else {}
-    if self.peak_samples:
-      peak['peak_samples'] = self.peak_samples
-    self.peak_samples = {}
-    self.peak_sample = None
-    self.started, self.frames, self.samples = now, 0, {}
     try:
       self.emit('runtimeTiming', component=self.component, pid=os.getpid(), mono_time=now,
                 seconds=round(seconds, 3), frames=frames, metrics=metrics, scheduler=scheduler,
-                schedstats_enabled=self.schedstats_enabled, **(context or {}), **peak)
+                schedstats_enabled=self.schedstats_enabled, **context, **peak)
     except Exception:
       # A logging failure must not interrupt model inference or control planning.
       pass

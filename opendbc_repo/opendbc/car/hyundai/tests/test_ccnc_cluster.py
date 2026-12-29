@@ -519,3 +519,15 @@ def test_cluster_settings_from_frame_snapshot_keep_refresh_cadence(monkeypatch):
     expected = frame == 100
     assert (fn._lane_line_check, fn._cluster_display, fn._traffic_background) == (int(expected), expected, expected)
   assert reads == ['LaneLineCheck', 'CcncClusterDisplay', 'CcncTrafficBackground'] * 2
+
+
+def test_non_display_tick_does_not_read_model_or_radar(monkeypatch):
+  monkeypatch.setattr(hyundaicanfd, "_display_lead", lambda _: pytest.fail("unexpected lead selection"))
+  monkeypatch.setattr(hyundaicanfd, "Params", cluster_params())
+  state = SimpleNamespace(out=structs.CarState(), lfahda_cluster=None, cruise_buttons_msg=None)
+  control = structs.CarControl()
+  for frame in (1, 2, 3, 4):
+    # Missing modelV2 would raise on even a single display-only read.
+    assert hyundaicanfd.create_ccnc_messages(
+      SimpleNamespace(flags=HyundaiFlags.CAMERA_SCC), None, None, frame, control, state,
+      control.hudControl, 0, False, False, 0, False, 0, 0) == []
