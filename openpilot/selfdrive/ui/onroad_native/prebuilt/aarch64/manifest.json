@@ -3,8 +3,8 @@
   "abi": 3,
   "arch": "aarch64",
   "rust": "1.94.1",
-  "inputs": "eb159ea630277f8606cd9114da0c81ef980853e07f8027745df1ea10366eb024",
-  "shared": "74ffa9789c8fbc6aef3f606f8e8fc2e21fe285d4982b5af8ddba3aa10cd4f603",
+  "inputs": "667dffe22d9b34c6dfacc5e7fdf4f755373439456bd4728d1857e9e54cc66c10",
+  "shared": "6f10c9a57730e82cc94546729b8d6c5a2672e2d0fabe394378b0e3096c126162",
   "host": "3feb8bcb7eb4f44237473e75c032f70702fa01087d3035f24d870ccce5e567ec",
   "assets": [
     "fonts/OFL.txt",
@@ -16,7 +16,7 @@
     "images/experimental.png"
   ],
   "files": {
-    "libcarrot_onroad.so": "9832fca96f279c33e42f3e26f4c53e895658db1dc40f2ec5bec6bba38bd62469"
+    "libcarrot_onroad.so": "abeba3699a3b2d41bd63fab788a9395ce4a8ff2056b76c909adb47555fd8b628"
   },
   "messages": {
     "Event": [
@@ -2404,6 +2404,10 @@
       "parallaxAutoState @149:UInt8",
       "parallaxCrossingTrackId @150:Int32=-1",
       "teslaWheelLaneEvent @151:Int64",
+      "kickLaneRequest @152:UInt8",
+      "kickLaneRequestMonoTime @153:UInt64",
+      "kickIndicatorMask @154:UInt8",
+      "kickIndicatorMaskMonoTime @155:UInt64",
       "errorsDEPRECATED @0:List(OnroadEventDEPRECATED.EventName)",
       "brakeLights @19:Bool",
       "steeringRateLimitedDEPRECATED @29:Bool",
