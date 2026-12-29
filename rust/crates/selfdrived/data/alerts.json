@@ -824,7 +824,7 @@
       "name": "laneChangeBlocked",
       "definitions": [
         {
-          "category": "warning",
+          "category": "permanent",
           "definition": {
             "kind": "static",
             "alert": {
@@ -5114,7 +5114,7 @@
       "name": "laneChangeBlocked",
       "definitions": [
         {
-          "category": "warning",
+          "category": "permanent",
           "definition": {
             "kind": "static",
             "alert": {

@@ -257,4 +257,29 @@ mod tests {
             );
         }
     }
+
+    /// Steering assist without cruise shows only `Permanent` alerts. drivingd
+    /// waits for a lane change only while it steers, so the blind spot needs
+    /// no other gate; the other lane notices stay with cruise.
+    #[test]
+    fn a_car_in_the_blind_spot_is_shown_with_steering_assist_alone() {
+        use EventName as E;
+        use EventType::{Permanent, Warning};
+        for mici in [false, true] {
+            let shown = |event, categories: &[EventType]| {
+                let mut events = Events::new(Catalog::load(mici).unwrap());
+                events.add(event, false);
+                events
+                    .create_alerts(categories, |_| Err(()), str::to_owned)
+                    .unwrap()
+                    .len()
+            };
+            assert_eq!(shown(E::LaneChangeBlocked, &[Permanent]), 1);
+            assert_eq!(shown(E::LaneChangeBlocked, &[Permanent, Warning]), 1);
+            for event in [E::PreLaneChangeLeft, E::PreLaneChangeRight, E::LaneChange] {
+                assert_eq!(shown(event, &[Permanent]), 0);
+                assert_eq!(shown(event, &[Permanent, Warning]), 1);
+            }
+        }
+    }
 }
