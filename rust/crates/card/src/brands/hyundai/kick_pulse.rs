@@ -78,6 +78,8 @@ pub struct Input<'a> {
     /// On the car that has it, in place of `lane_crossing`.
     pub score: Option<Score>,
     pub gear_drive: bool,
+    /// One CANCEL tap: the lamps openpilot starts wait. With `score` the
+    /// driver's own crossing still gets its lamp.
     pub auto_paused: bool,
     /// The model may not initiate a new lamp during a cruise CANCEL latch.
     pub cancel_latch: bool,
@@ -232,12 +234,15 @@ impl<C: Crossing> KickPulse<C> {
             4 => 7,
             _ => 0,
         };
-        let drive = input.gear_drive && !input.auto_paused && !input.lever && !input.trailer;
+        let drive = input.gear_drive && !input.lever && !input.trailer;
         let changing = input
             .model
             .as_ref()
             .is_some_and(|model| matches!(model.phase, Phase::Starting | Phase::Finishing));
-        let allowed = input.enabled && drive && !input.lamp && !input.tunnel && !changing;
+        // `lane_crossing` is wrong too often to pass a pause.
+        let paused = input.auto_paused && input.score.is_none();
+        let allowed =
+            input.enabled && drive && !paused && !input.lamp && !input.tunnel && !changing;
         if let Some(score) = input.score.filter(|_| self.worn != 0) {
             if score.over[usize::from(self.worn - 3)] < GONE {
                 self.worn = 0;
@@ -279,6 +284,7 @@ impl<C: Crossing> KickPulse<C> {
                 && input.enabled
                 && model_kick
                 && !input.cancel_latch
+                && !input.auto_paused
                 && drive
                 && !input.lamp
                 && !input.tunnel
@@ -332,7 +338,7 @@ impl<C: Crossing> KickPulse<C> {
         } else {
             self.hold_crossing(input, changing);
         }
-        if !drive && !self.remote_pulse {
+        if (!drive || input.auto_paused && !self.own) && !self.remote_pulse {
             self.end = self.end.min(frame);
             self.model_pulse = false;
         }
@@ -367,9 +373,9 @@ impl<C: Crossing> KickPulse<C> {
             return;
         }
         hold.frame_id = view.lines.frame_id;
-        // `changing` here is openpilot going on the same way: its lamp too.
+        // `changing` here is openpilot going on the same way: its lamp too, unless paused.
         let over = score.over[usize::from(self.side - 3)];
-        if hold.update(self.side, lines, over) || changing {
+        if hold.update(self.side, lines, over) || changing && !input.auto_paused {
             self.end = self.end.max(frame + MODEL_HOLD_GAP_FRAMES);
         } else {
             self.crossing_hold = None;
@@ -688,7 +694,7 @@ mod tests {
     #[test]
     fn a_crossing_hold_gives_way_to_the_driver_and_to_another_change() {
         let on_line = own(Some([-0.4, 2.8]));
-        // the lever, out of D, CANCEL: all of them drop `drive`
+        // the lever, out of D: both drop `drive`
         let stops = [
             Car {
                 lever: true,
@@ -696,10 +702,6 @@ mod tests {
             },
             Car {
                 drive: false,
-                ..on_line
-            },
-            Car {
-                paused: true,
                 ..on_line
             },
         ];
@@ -991,6 +993,49 @@ mod tests {
             ),
             4
         ));
+    }
+
+    /// One CANCEL tap paused the lamp of two changes by hand at 65 km/h (7e, 12-29).
+    #[test]
+    fn a_pause_keeps_the_lamp_of_a_crossing_by_hand_and_no_other() {
+        let paused = |car| Car {
+            paused: true,
+            ..car
+        };
+        let own = own(Some([-0.4, 2.8]));
+        // started in the pause, and the pause coming while it is lit
+        assert_eq!(lit(&Bench::default().run(200, paused(own), 3, 0)), 200);
+        let mut bench = Bench::default();
+        bench.run(50, own, 3, 0);
+        assert_eq!(lit(&bench.run(50, paused(own), 0, 0)), 50);
+        // openpilot going on the same way neither takes it over nor keeps it
+        let going_on = Car {
+            md: Some(lines(0.4, 2.8)),
+            ..OWN
+        };
+        let mut bench = Bench::default();
+        bench.run(10, paused(own), 3, 0);
+        assert_eq!(lit(&bench.run(50, paused(going_on), 0, 0)), 50);
+        let given_up = Car {
+            md: Some(lines(1.2, 2.)),
+            lamp: true,
+            ..OWN
+        };
+        let mut bench = Bench::default();
+        bench.run(100, own, 3, 0);
+        assert_eq!(lit(&bench.run(100, given_up, 0, 0)), 100);
+        assert!(lit(&bench.run(100, paused(given_up), 0, 0)) as u32 <= RUN_OUT);
+        // a change openpilot makes: not started, and cut
+        let model = Car {
+            md: Some(LEFT),
+            ..OWN
+        };
+        assert!(dark(&Bench::default().run(50, paused(model), 0, 0)));
+        let mut bench = Bench::default();
+        assert!(only(&bench.run(50, model, 0, 0), 3));
+        assert!(dark(&bench.run(50, paused(model), 0, 0)));
+        // the cars without the score
+        assert!(dark(&Bench::default().run(50, paused(CAR), 3, 0)));
     }
 
     #[test]
