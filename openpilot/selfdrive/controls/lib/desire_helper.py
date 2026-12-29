@@ -5,7 +5,7 @@ from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
-from openpilot.common.tbt_signal import lane_request, bluetooth_lane_direction
+from openpilot.common.tbt_signal import BT_LEFT, BT_RIGHT, TBT_RIGHT, lane_input
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, RUNTIME, read_json
 from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH
 from openpilot.selfdrive.controls.lib.desire_lib.boundary_indicator import BoundaryIndicator
@@ -62,6 +62,7 @@ class DesireHelper:
     # Only a car whose carcontroller may kick the lamp (CanfdBlinkerKick: HyundaiSafetyFlags.CANFD_BLINKER_KICK, set by
     # modeld from CarParams) takes lamp ownership for it; every other car keeps the previous lamp interpretation.
     self.kick_supported = kick_supported
+    self.kick_mode = None
     self.tbt_lane_signal = False
     self.tbt_lane_input = False
     self.bluetooth_lane_signal = BLINKER_NONE
@@ -161,7 +162,7 @@ class DesireHelper:
     if self.boundary_indicator_supported:
       self.journal = io.watch(lambda: read_json(RUNTIME / 'boundary-indicator.json', {}))
       self.hold = io.watch(lambda: read_json(HOLD_PATH, {}) if self.model_indicator.active else {})
-      self.indicator_config = io.watch(self._load_indicator_settings, .04)
+      self.indicator_config = io.background.watch(self._load_indicator_settings, .04)
 
   def read_indicator_settings(self):
     if self.indicator_config is not None:
@@ -191,8 +192,7 @@ class DesireHelper:
       journal = journal if isinstance(journal, dict) else {}
       stamp, direction = journal.get('time'), journal.get('mask', journal.get('direction'))
       now = time.monotonic()
-      self.tbt_lane_signal = bool(self.kick_supported and kick and mode == 2 and lane_request(journal, now))
-      self.bluetooth_lane_signal = bluetooth_lane_direction(journal, now) if self.kick_supported and kick else BLINKER_NONE
+      self.kick_mode = mode if self.kick_supported and kick else None
       if (type(stamp) in (int, float) and math.isfinite(stamp) and self.indicator_journal_time < stamp <= now and
           now-stamp < 20 and type(direction) is int and direction in (1, 2, 3)):
         self.boundary_indicator.own(now, direction)
@@ -515,10 +515,14 @@ class DesireHelper:
   # main update
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
-             indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
+             carstate_updated=True, indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
              indicator_yaw_rate=None, atc_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
     self._update_params_periodic(indicator_settings)
+    # A cached carState cannot renew permission if card stopped publishing after PRE.
+    source = lane_input(carstate, time.monotonic()) if self.kick_mode is not None and indicator_valid and carstate_updated else 0
+    self.tbt_lane_signal = self.kick_mode == 2 and source == TBT_RIGHT
+    self.bluetooth_lane_signal = source if source in (BT_LEFT, BT_RIGHT) else BLINKER_NONE
     if post_timing is not None:
       post_timing.mark("indicator_inputs")
     if self.boundary_indicator_supported:
@@ -973,7 +977,7 @@ class DesireHelper:
                 self.carrot_lane_change_count = 0
                 self.lane_change_state = LaneChangeState.off
                 self.lane_change_direction = LaneChangeDirection.none
-              if can_start:
+              if can_start and (not assistant_direction or self.assistant_lane.start_allowed()):
                 self.lane_change_state = LaneChangeState.laneChangeStarting
 
         elif self.lane_change_state == LaneChangeState.laneChangeStarting:

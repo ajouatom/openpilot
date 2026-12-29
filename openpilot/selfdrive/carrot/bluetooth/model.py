@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import uuid
 
@@ -50,6 +51,9 @@ def atomic_json(path, value, mode=0o600):
       json.dump(value, f, ensure_ascii=False)
       f.flush()
     os.replace(temporary, path)
+    if sys.platform != 'linux':
+      from openpilot.common.command_revision import notify_local
+      notify_local(path)
   finally:
     temporary.unlink(missing_ok=True)
 
@@ -335,7 +339,7 @@ class CommandReader:
     self.inputs = None
 
   def bind_io(self, io):
-    self.inputs = io.watch(lambda: self._receive(io.clock))
+    self.inputs = io.watch(lambda: self._receive(io.clock), changes=(self.path, self.cancelled_path, self.learning_path))
 
   def _fresh(self, message, now):
     created = message.get('time')
@@ -362,11 +366,15 @@ class CommandReader:
     if self.inputs is None:
       messages, learning, cancelled = self._receive(lambda: now)
     else:
-      data = self.inputs.get(.06)
-      if data is None:
+      item = self.inputs.latest
+      if item is None or not 0 <= self.inputs.clock() - item[0] <= .06:
         self.started = max(self.started, now)
         return None
-      messages, learning, cancelled = data
+      messages, learning, cancelled = item[1]
+      if messages and not self.inputs.current(item):
+        # A replaced journal can be a disconnect/prune, an address-specific
+        # cancellation or a new press. Let the producer revalidate the batch.
+        return None
       now = max(now, self.inputs.clock())
     for message in messages:
       if message['id'] in self.seen:

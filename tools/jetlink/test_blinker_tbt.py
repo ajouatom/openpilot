@@ -189,7 +189,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   if fault == 'steering': s['cs'].steeringPressed = True
   if fault == 'slow': s['cs'].vEgo = 20 / 3.6
   if fault == 'disabled': values['AutoBlinkerControl'] = 0
-  if fault == 'stale': journal['time'] = 9.
+  s['cs'].kickLaneRequest = 3 if native else 0
+  s['cs'].kickLaneRequestMonoTime = 9000000000 if fault == 'stale' else 10000000000
   h.update(s['cs'], s['model'], fault != 'inactive', .1, s['nav'], NS(), indicator_valid=True)
   assert h.lane_change_state == log.LaneChangeState.off
   s['cs'].rightBlinker = True  # actual lamp feedback, not a lane command
@@ -207,8 +208,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   if native:
     assert h.boundary_indicator.blocked == 2  # permission never deletes tail isolation
     # Revocation removes only automatic lamp intent, even while the lamp remains lit.
-    journal.pop('tbt_lane_request')
-    h._update_params_periodic()
+    s['cs'].kickLaneRequest = 0
+    h.update(s['cs'], s['model'], True, .1, s['nav'], NS(), indicator_valid=True)
     assert h._update_driver_blinker(s['cs'])[2] is False
 
 

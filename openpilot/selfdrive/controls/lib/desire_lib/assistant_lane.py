@@ -29,11 +29,11 @@ class AssistantLane:
     self.result = None
     self.last_tick = None
     self.tap_echo = TapEcho()
-    self.inputs = None
+    self.inputs = self.preparation = None
     self.write_result = lambda value: atomic_json(self.root / 'result.json', value)
 
   def bind_io(self, io):
-    self.inputs = io.watch(self._read_inputs)
+    self.inputs = io.watch(self._read_inputs, changes=(self.root / 'cancel.json',))
     self.write_result = io.writer(self.write_result)
 
   def _read_inputs(self):
@@ -91,7 +91,8 @@ class AssistantLane:
 
   def before(self, state):
     """Return (direction to request, cancel our not-yet-started preparation)."""
-    data = self._read_inputs() if self.inputs is None else self.inputs.get(.1)
+    sample = self.inputs.snapshot(.1) if self.inputs else None
+    data = self._read_inputs() if self.inputs is None else (sample[1] if sample else None)
     command, device, _, cancelled = data or ({}, {}, {}, {})
     now = self.clock()
     if data is None:
@@ -103,6 +104,7 @@ class AssistantLane:
         IDENTITY.fullmatch(command['id']) and command['id'] not in self.seen):
       self.seen.append(command['id'])
       if self.active is None:
+        self.preparation = sample
         self.active = {**command, 'began': False, 'finishing': False, 'crossed': False, 'accepted': now}
         stamp = command.get('time')
         if command.get('direction') not in ('left', 'right') or type(stamp) not in (float, int) or not self.started <= stamp <= now or now - stamp > 1:
@@ -134,6 +136,17 @@ class AssistantLane:
       return None, True
     self.publish('waiting', 'existing_lane_change_conditions')
     return active['direction'], False
+
+  def start_allowed(self):
+    if self.inputs is None:
+      return True
+    # Require a new observation since PRE and recheck revocation at the transition.
+    sample = self.inputs.snapshot(.1)
+    if not self.active or sample is None or sample is self.preparation:
+      return False
+    data = sample[1]
+    return (isinstance(data[0], dict) and data[0].get('id') == self.active['id'] and
+            not (isinstance(data[3], dict) and data[3].get('id') == self.active['id']))
 
   def indicator_route(self, now, available):
     if self.native_signal:

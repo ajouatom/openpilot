@@ -19,7 +19,8 @@ class AssistantSpeed:
     # Never wait on a file, a Params read or a worker lock in the control loop.
     self.inbox = deque(maxlen=1)
     self.outbox = deque(maxlen=1)
-    self.cancelled_id = None
+    self.cancelled_id = self.revision = None
+    self.last_poll = self.started
     self.gap_watch = None
     self.gap_observed = None
 
@@ -28,11 +29,17 @@ class AssistantSpeed:
     return bool(self.inbox) and self.active is None
 
   def bind_io(self, io, params):
+    from openpilot.common.command_revision import CommandRevision
+    self.revision = CommandRevision(self.root / 'cancel.json')
     io.every(lambda: self.service(params))
 
   def service(self, params):
     """File side only. No vehicle decisions here, including when the worker is late."""
     started = self.clock()
+    # Include a missed poll, not just time spent in this particular read.
+    if self.revision and started - self.last_poll > .03:
+      self.started = max(self.started, started - .03)
+    self.last_poll = started
     if self.outbox:
       result = self.outbox.popleft()
       try:
@@ -52,6 +59,9 @@ class AssistantSpeed:
       self.refresh_cancel()
       return
 
+    revision = self.revision.current() if self.revision else 0
+    if revision is None:
+      return
     command = read_json(self.request_path, {})
     if not isinstance(command, dict):
       return
@@ -68,7 +78,7 @@ class AssistantSpeed:
         pass
     self.refresh_cancel()
     self.seen.append(identity)
-    self.inbox.append((command, gap, started))
+    self.inbox.append((command, gap, started, revision))
 
   def refresh_cancel(self):
     cancelled = read_json(self.root / 'cancel.json', {})
@@ -90,11 +100,11 @@ class AssistantSpeed:
   def read(self, *, allowed, current, minimum, maximum):
     if not self.pending:
       return None
-    command, gap, started = self.inbox.popleft()
+    command, gap, started, revision = self.inbox.popleft()
     self.active = {**command, 'previous': float(current)}
     now, stamp = self.clock(), command.get('time')
     # Reject a stalled read or handoff after three control periods, even within the API TTL.
-    if command['id'] == self.cancelled_id:
+    if command['id'] == self.cancelled_id or (self.revision and self.revision.current() != revision):
       self.publish('cancelled', 'permission_revoked')
     elif type(stamp) not in (float, int) or not self.started <= stamp <= now or now - stamp > 1 or now - started > .03:
       self.publish('expired', 'request_expired')
