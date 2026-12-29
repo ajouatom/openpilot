@@ -78,15 +78,27 @@ def can_comm_callbacks(logcan: messaging.SubSocket, sendcan: messaging.PubSocket
   return can_recv, can_send
 
 
+def card_submaster() -> messaging.SubMaster:
+  # msgq checks for presence, even if the value is "0". Scope MAP_POPULATE to
+  # these subscriptions during single-threaded startup, before ControlIO starts.
+  inherited = "MSGQ_PREALLOC" in os.environ
+  os.environ.setdefault("MSGQ_PREALLOC", "1")
+  try:
+    return messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
+                                'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
+                                'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+  finally:
+    if not inherited:
+      os.environ.pop("MSGQ_PREALLOC", None)
+
+
 class Car:
   CI: CarInterfaceBase
   CP: car.CarParams
 
   def __init__(self, CI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
-                                   'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
-                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+    self.sm = card_submaster()
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1', 'carrotNativeSignal'])
 
     self.can_rcv_cum_timeout_counter = 0
