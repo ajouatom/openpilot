@@ -654,15 +654,16 @@ class Car:
   def card_thread(self):
     from openpilot.common.control_io import ControlIO, Tuning
 
-    io = ControlIO()
+    io = ControlIO(split=True)
     if self.kick_output.configured:
       self.kick_output.bind_io(io)
     if self.native_voice_indicator is not None:
       self.native_voice_indicator.bind_io(io)
     helper = self.v_cruise_helper
-    helper.assistant_speed.bind_io(io, Params())
+    # Gap requests read and verify persisted settings, independent of CAN ownership.
+    helper.assistant_speed.bind_io(io.background, Params())
     helper.bluetooth_commands.bind_io(io)
-    io.every(self._refresh_params, .1)
+    io.background.every(self._refresh_params, .1)
     # Keep immediate engagement, pedal, hold and mode switches on their original path.
     helper.params = Tuning(io, helper.params,
                            ints=('AutoGasTokSpeed', 'AutoGasCancelSpeed', 'AutoGasSyncSpeed', 'UseLaneLineSpeed',

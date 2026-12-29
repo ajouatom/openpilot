@@ -1,4 +1,4 @@
-"""One normal-priority I/O scheduler per control process.
+"""Normal-priority I/O scheduling by latency class.
 
 All registrations precede start(). A producer publishes a complete tuple by
 reference. Consumers never wait, perform a retry, or run a missed I/O job.
@@ -10,7 +10,9 @@ import time
 
 
 class ControlIO:
-  def __init__(self, clock=time.monotonic):
+  def __init__(self, clock=time.monotonic, *, split=False):
+    # Only card/modeld mix time-critical communication with slow storage.
+    self._background = ControlIO(clock) if split else None
     self.clock = clock
     self.jobs = []
     self.errors = 0
@@ -18,12 +20,16 @@ class ControlIO:
     self.stop = threading.Event()
     self.thread = None
 
+  @property
+  def background(self):
+    return self._background or self
+
   def every(self, callback, interval=0.):
     assert self.thread is None
     self.jobs.append([callback, interval, 0.])
 
-  def watch(self, read, interval=0.):
-    sample = Sample(self.clock, read)
+  def watch(self, read, interval=0., *, changes=()):
+    sample = Sample(self.clock, read, changes)
     self.every(sample.refresh, interval)
     return sample
 
@@ -64,9 +70,11 @@ class ControlIO:
         except Exception:
           pass
 
-  def start(self, period=.01):
+  def start(self, period=.01, *, name='control-io'):
     assert self.thread is None
-    self.thread = threading.Thread(target=self._run, args=(period,), name='control-io', daemon=True)
+    if self._background is not None:
+      self._background.start(period, name='settings-io')
+    self.thread = threading.Thread(target=self._run, args=(period,), name=name, daemon=True)
     self.thread.start()
 
   def _run(self, period):
@@ -79,29 +87,42 @@ class ControlIO:
 
   def close(self):
     self.stop.set()
+    if self._background is not None:
+      self._background.close()
     if self.thread is not None:
       self.thread.join(timeout=.1)
 
 
 class Sample:
-  def __init__(self, clock, read):
+  def __init__(self, clock, read, changes):
+    from openpilot.common.command_revision import CommandRevision
     self.clock, self.read = clock, read
+    self.revision = CommandRevision(*changes) if changes else None
     self.latest = None
 
   def refresh(self):
     started = self.clock()
     try:
-      self.latest = (started, self.read())
+      revision = self.revision.current() if self.revision else 0
+      if revision is not None:
+        self.latest = (started, self.read(), revision)
     except Exception:
       self.latest = None
       raise
 
-  def get(self, max_age, default=None):
+  def current(self, item):
+    return self.revision is None or item[2] == self.revision.current()
+
+  def snapshot(self, max_age):
     item = self.latest
     # Include time spent reading. Never extend a producer's own TTL here.
-    if item is not None and 0 <= self.clock() - item[0] <= max_age:
-      return item[1]
-    return default
+    if item is not None and 0 <= self.clock() - item[0] <= max_age and self.current(item):
+      return item
+    return None
+
+  def get(self, max_age, default=None):
+    item = self.snapshot(max_age)
+    return item[1] if item is not None else default
 
 
 class Tuning:
@@ -112,7 +133,7 @@ class Tuning:
                    for key in keys]
     self.refresh()
     self.begin_frame()
-    io.every(self.refresh, interval)
+    io.background.every(self.refresh, interval)
 
   def refresh(self):
     self.latest = {(kind, key): getattr(self.source, kind)(key) for kind, key in self.fields}
