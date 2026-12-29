@@ -8,6 +8,7 @@ use model::{Lead, RadarTarget};
 use scene::{Painter, Point, Rgba};
 
 use super::RoadScene;
+use super::lead_box::meters_text;
 use crate::tokens::radar_target::{self, Tokens, c3};
 use crate::{Look, Ui, point_at, round, state};
 
@@ -53,7 +54,7 @@ pub fn resolve(ui: &Ui<'_>, target: &RadarTarget) -> Option<Mark> {
     let (mut text, mut distance) = (ArrayString::new(), ArrayString::new());
     let _ = if still { write!(text, "*") } else { write!(text, "{sign}{speed}") };
     if ui.is_c3() && !still && mode >= WITH_DISTANCE {
-        let _ = write!(distance, "{}m", round(target.distance));
+        distance = meters_text(target.distance);
     }
     let color = if still {
         t.color
@@ -134,6 +135,9 @@ mod tests {
         assert_eq!(text(Device::C3, 0, CAR), None);
         assert_eq!(text(Device::C3, 1, CAR), shown("72", ""));
         assert_eq!(text(Device::C3, 2, CAR), shown("72", "42m"));
+        let near = RadarTarget { distance: 7.25, ..CAR };
+        assert_eq!(text(Device::C3, 2, near), shown("72", "7.3m"));
+        assert_eq!(text(Device::C4, 2, near), shown("72", ""));
         assert_eq!(text(Device::C3, 3, CAR), shown("72", "42m"));
         assert_eq!(text(Device::C4, 2, CAR), shown("72", ""));
         assert_eq!(text(Device::C3, 2, still), None);
