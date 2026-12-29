@@ -120,6 +120,8 @@ pub struct CarrotPlanner {
     lever_lamp: traffic::LeverLamp,
     frames_since_camera_red: u64,
     frames_since_camera_green: u64,
+    /// Frames for which the camera's last green was on without a break.
+    camera_green_frames: u64,
     pub comfort_brake: f64,
     pub soft_hold_active: i32,
     pub lane_change_active: bool,
@@ -203,6 +205,7 @@ impl CarrotPlanner {
             lever_lamp: traffic::LeverLamp::default(),
             frames_since_camera_red: u64::MAX,
             frames_since_camera_green: u64::MAX,
+            camera_green_frames: 0,
             comfort_brake: 2.4,
             soft_hold_active: 0,
             lane_change_active: false,
@@ -570,7 +573,9 @@ mod stop_release_tests {
         // With a red in view, after the driver's paddle and at a yellow any plan counts.
         assert_eq!(begins(hump, &red)?, Some(0));
         assert_eq!(begins(hump, &|p, _| p.paddle.stop = true)?, Some(0));
-        let yellow = |p: &mut CarrotPlanner, _: &mut CarState| p.frames_since_camera_green = 20;
+        let yellow = |p: &mut CarrotPlanner, _: &mut CarState| {
+            (p.frames_since_camera_green, p.camera_green_frames) = (20, 10);
+        };
         assert_eq!(begins(hump, &yellow)?, Some(0));
         // At 36 km/h the car must be about to stand at the red.
         let line = [90., 10., 2., -0.8, 0.];
@@ -650,10 +655,16 @@ mod stop_release_tests {
             Some(0)
         );
         assert_eq!(begins(red, true, &nothing)?, None);
-        // A yellow: the camera's green went out 0.2 to 3 s ago.
-        for (frames, first) in [(3, 10), (4, 0), (60, 0), (61, 10)] {
+        // A yellow: the camera's green went out 0.2 to 3 s ago, after half a second.
+        for (frames, lit, first) in [
+            (3, 10, 10),
+            (4, 10, 0),
+            (60, 10, 0),
+            (61, 10, 10),
+            (4, 9, 10),
+        ] {
             let change = |p: &mut CarrotPlanner, _: &mut CarState| {
-                p.frames_since_camera_green = frames;
+                (p.frames_since_camera_green, p.camera_green_frames) = (frames, lit);
             };
             assert_eq!(begins(red, false, &change)?, Some(first));
             assert!(!look(hump, &change)?);
@@ -721,13 +732,14 @@ mod stop_release_tests {
         let input = observation(&car, &model, &radar);
         let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
         // 12-23, route 71 segment 10: a red, a green beside it, the green alone, nothing.
-        for (i, (colors, red, green)) in [
-            (&["red"][..], 0, u64::MAX),
-            (&["red", "green"], 1, 0),
-            (&["green"], u64::MAX, 0),
-            (&[], u64::MAX, 1),
-            (&["red"], 0, 2),
-            (&[], 1, 3),
+        for (i, (colors, red, green, lit)) in [
+            (&["red"][..], 0, u64::MAX, 0),
+            (&["red", "green"], 1, 0, 1),
+            (&["green"], u64::MAX, 0, 2),
+            (&[], u64::MAX, 1, 2),
+            (&["red"], 0, 2, 2),
+            (&[], 1, 3, 2),
+            (&["green"], u64::MAX, 0, 1),
         ]
         .into_iter()
         .enumerate()
@@ -752,6 +764,7 @@ mod stop_release_tests {
             planner.signal_start(&input, Some(&read), false);
             assert_eq!(planner.frames_since_camera_red, red, "{i}");
             assert_eq!(planner.frames_since_camera_green, green, "{i}");
+            assert_eq!(planner.camera_green_frames, lit, "{i}");
         }
     }
 

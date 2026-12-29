@@ -203,6 +203,13 @@ impl CarrotPlanner {
             since(self.frames_since_camera_red, seen == Some(1))
         };
         let green = seen.is_some_and(|colors| colors & 2 != 0);
+        if green {
+            self.camera_green_frames = if self.frames_since_camera_green == 0 {
+                self.camera_green_frames.saturating_add(1)
+            } else {
+                1
+            };
+        }
         self.frames_since_camera_green = since(self.frames_since_camera_green, green);
         let mut decision = self.start_guard.update_vehicle(
             &request,

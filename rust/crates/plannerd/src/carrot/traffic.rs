@@ -16,6 +16,9 @@ const PLANNED_STOP: f64 = 0.6;
 const CAMERA_RED_FRAMES: u64 = 20;
 /// Frames after which a green that went out, with no red yet, is a yellow: 0.2 to 3 s.
 const CAMERA_YELLOW_FRAMES: std::ops::RangeInclusive<u64> = 4..=60;
+/// Frames for which that green must have been on without a break: a colour billboard read
+/// as a green flickers (12-28 18:29, route 7c segment 25: 0.4 s at most).
+const CAMERA_GREEN_FRAMES: u64 = 10;
 
 /// Below 35 km/h only the camera begins a stop: it names a red from 60 m on, and the
 /// model alone also stops in car parks, estates and alleys.
@@ -242,12 +245,17 @@ impl CarrotPlanner {
     /// In 98 h the light stop slowed the car for nothing at 37 places instead of 89, and
     /// made 349 of 520 real stops, before 348 (replay).
     fn sure(&self, car: &crate::car_state::CarState, plan: &PlanEnd, red: bool) -> bool {
-        let yellow = CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
-            && self.planned_stop.begun();
         self.paddle.stop
-            || yellow
+            || self.yellow()
             || red && car.v_ego * 3.6 >= 40.
             || plan.stands(car, red) >= if red { 2. } else { 1.1 }
+    }
+
+    /// A steady green has just gone out and the model plans a stop.
+    fn yellow(&self) -> bool {
+        CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
+            && self.camera_green_frames >= CAMERA_GREEN_FRAMES
+            && self.planned_stop.begun()
     }
 
     /// The model slows down, but not for a light: the camera looks and sees no red, and
@@ -267,8 +275,7 @@ impl CarrotPlanner {
         self.camera_looks
             && self.frames_since_camera_red > CAMERA_RED_FRAMES
             && !(self.paddle.stop || self.paddle.hint || self.paddle.moving_lead)
-            && !(CAMERA_YELLOW_FRAMES.contains(&self.frames_since_camera_green)
-                && self.planned_stop.begun())
+            && !self.yellow()
             && (car.v_ego < PLAN_ALONE_SPEED
                 || !self.planned_stop.holds()
                 || car.navi_without_limit && !self.lever_lamp.signals(car))
