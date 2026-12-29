@@ -9,6 +9,7 @@ on:
       - 'openpilot/selfdrive/controls/**'
       - 'openpilot/selfdrive/modeld/modeld.py'
       - 'openpilot/selfdrive/carrot/xiaoge_data.py'
+      - 'openpilot/common/control_io.py'
       - 'openpilot/selfdrive/carrot/assistant_speed.py'
       - 'openpilot/selfdrive/carrot/tests/test_xiaoge_data.py'
       - 'tools/signal_validation/**'
@@ -66,6 +67,7 @@ jobs:
             openpilot/selfdrive/controls/tests/test_parallax_steering.py \
             openpilot/selfdrive/selfdrived/tests/test_atc_lane_audio.py \
             openpilot/selfdrive/controls/tests/test_assistant_lane.py \
+            openpilot/selfdrive/car/tests/test_control_io.py \
             openpilot/selfdrive/car/tests/test_assistant_speed.py \
             openpilot/selfdrive/car/tests/test_cruise_timing.py \
             openpilot/common/tests/test_runtime_diagnostics.py \

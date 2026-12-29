@@ -2,7 +2,6 @@
 import json
 import os
 import time
-import threading
 
 import openpilot.cereal.messaging as messaging
 
@@ -622,30 +621,67 @@ class Car:
       **self.apply_detail,
     )
 
-  def params_thread(self, evt):
-    while not evt.is_set():
-      self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      time.sleep(0.1)
+  def _refresh_params(self):
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+
+  def _vehicle_tuning(self, io):
+    from openpilot.common.control_io import Tuning
+
+    brand = self.CP.brand
+    if brand not in ('gm', 'hyundai', 'toyota', 'honda', 'mazda'):
+      return None
+    ints = ('CustomSteerMax', 'CustomSteerDeltaUp', 'CustomSteerDeltaDown')
+    floats = bools = ()
+    if brand == 'hyundai':
+      ints += ('MaxAngleFrames', 'CustomSteerDeltaUpLC', 'CustomSteerDeltaDownLC', 'HDPuse', 'HapticFeedbackWhenSpeedCamera',
+               'CruiseButtonTest1', 'CruiseButtonTest2', 'CruiseButtonTest3', 'CanfdDebug', 'VehicleSpeedCameraDistanceTime',
+               'AutoNaviSpeedBumpSpeed', 'AutoNaviSpeedBumpTime', 'AutoNaviSpeedBumpEndDistance', 'AutoNaviSpeedDecelRate',
+               'AutoNaviSpeedSafetyFactor', 'CruiseButtonLongDelay')
+      floats = ('CarrotCruiseDecel', 'CarrotCruiseAtcDecel')
+    elif brand == 'gm':
+      bools = ('LongPitch', 'EVTable', 'IsMetric')
+    elif brand == 'mazda':
+      ints = ('SpeedFromPCM',)
+    vehicle = Tuning(io, self.params, ints=ints, floats=floats, bools=bools)
+    self.CI.CS.control_params = vehicle
+    if brand == 'hyundai':
+      self.CI.CS.op_params = vehicle
+      if self.CI.CC is not None:
+        self.CI.CC.hyundai_jerk.params = vehicle
+    return vehicle
 
   def card_thread(self):
-    e = threading.Event()
-    t = threading.Thread(target=self.params_thread, args=(e, ))
-    assistant = threading.Thread(target=self.v_cruise_helper.assistant_speed.run, args=(e,), name="assistant-io", daemon=True)
+    from openpilot.common.control_io import ControlIO, Tuning
+
+    io = ControlIO()
+    if self.kick_output.configured:
+      self.kick_output.bind_io(io)
+    if self.native_voice_indicator is not None:
+      self.native_voice_indicator.bind_io(io)
+    helper = self.v_cruise_helper
+    helper.assistant_speed.bind_io(io, Params())
+    helper.bluetooth_commands.bind_io(io)
+    io.every(self._refresh_params, .1)
+    # Keep immediate engagement, pedal, hold and mode switches on their original path.
+    helper.params = Tuning(io, helper.params,
+                           ints=('AutoGasTokSpeed', 'AutoGasCancelSpeed', 'AutoGasSyncSpeed', 'UseLaneLineSpeed',
+                                 'CruiseSpeedUnit', 'CruiseButtonLongDelay', 'CruiseSpeedUnitBasic', 'AutoRoadSpeedLimitOffset'),
+                           floats=('ApplyModelSpeed', 'AutoSpeedUptoRoadSpeedLimit', 'AutoRoadSpeedAdjust', 'AutoNaviSpeedSafetyFactor',
+                                   'CruiseOnDist', 'CruiseSpeed1', 'CruiseSpeed2', 'CruiseSpeed3', 'CruiseSpeed4', 'CruiseSpeed5'))
+    vehicle = self._vehicle_tuning(io)
+    io.start()
     try:
-      assistant.start()
-      t.start()
       while True:
-        #start = time.monotonic()
+        if vehicle is not None:
+          vehicle.begin_frame()
+        helper.params.begin_frame()
         self.step()
-        #if self.sm.frame % 100 == 0:
-        #  print(f"elapsed time = {(self.t1 - start)*1000.:.2f}, {(self.t2 - self.t1)*1000.:.2f}, {(self.t3 - self.t1)*1000.:.2f}, {(time.monotonic() - self.t1)*1000.:.2f}")
         self.rk.monitor_time()
     finally:
-      e.set()
-      t.join()
-      assistant.join(timeout=0.1)
-    
+      io.close()
+
+
 def main():
   # Share core5 with lower-priority radard, leaving isolated core6 for camera work.
   config_realtime_process(5, Priority.CTRL_HIGH)

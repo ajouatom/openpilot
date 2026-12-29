@@ -9,17 +9,25 @@ from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import Assistant
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 
 
-@pytest.fixture
-def voice(tmp_path):
+@pytest.fixture(params=[False, True], ids=["direct", "worker"])
+def voice(tmp_path, request):
+  from openpilot.common.control_io import ControlIO
+  shared = request.param
   base = StalkFixture()
   base.setup_method()
   helper = base.helper
   now = [100.]
   helper.assistant_lane = AssistantLane(tmp_path, lambda: now[0])
+  io = ControlIO(lambda: now[0])
+  if shared:
+    helper.assistant_lane.bind_io(io)
   cs = car.CarState(canValid=True, gearShifter='drive', vEgo=25, vehicleSensorsInvalid=False)
   def tick(**kwargs):
     now[0] += .05
+    io.service()
     helper.update(cs, SimpleNamespace(), True, kwargs.get('prob', .5), base.carrot_man, SimpleNamespace(), assistant_valid=kwargs.get('valid', True))
+    io.service()
+    assert not io.errors
     return helper.lane_change_state
   def request(direction='left'):
     atomic_json(tmp_path / 'request.json', {'id': 'a' * 43, 'time': now[0], 'direction': direction})
@@ -231,8 +239,12 @@ def test_native_signal_needs_transmitted_command_and_physical_lamp(voice, output
   helper, cs, tick, request, result = voice
   lane = helper.assistant_lane
   lane.native_signal = True
+  from openpilot.common.control_io import ControlIO
   driver = NativeVoiceIndicator(output, lane.root)
   now = lane.clock
+  sender = ControlIO(now)
+  if lane.inputs is not None:
+    driver.bind_io(sender)
   tick()
   request(direction)
   tick()
@@ -258,6 +270,10 @@ def test_native_signal_needs_transmitted_command_and_physical_lamp(voice, output
   assert tick() == log.LaneChangeState.preLaneChange
   lamps(True)
   driver.update(now(), cc, cs, body, [])
+  if lane.inputs is not None:
+    assert tick() == log.LaneChangeState.preLaneChange
+    sender.service()
+    assert not sender.errors
   assert tick() == log.LaneChangeState.laneChangeStarting
   assert result()['status'] == 'running'
 

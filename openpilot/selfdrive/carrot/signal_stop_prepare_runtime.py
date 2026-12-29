@@ -37,15 +37,22 @@ class SignalPrepareRuntime(SignalAssistRuntime):
     self.last_prepare_log = None
     self.course_observation = None
     self.yaw_deg_s = None
+    self.mode_input = None
     self.mode = None
     self.mode_since = -math.inf
+
+  def bind_io(self, io):
+    from openpilot.selfdrive.carrot.signal_mode import signal_mode
+    self.mode_input = io.watch(signal_mode)
+    super().bind_io(io)
 
   def read(self, sm, now=None):
     self.yaw_deg_s = None
     self.course_observation = None
     obs, context = super().read(sm, now)
     from openpilot.selfdrive.carrot.signal_mode import signal_mode
-    mode = signal_mode()
+    mode_input = getattr(self, 'mode_input', None)
+    mode = mode_input.get(.1, self.mode or 0) if mode_input is not None else signal_mode()
     if mode != self.mode:
       self.mode, self.mode_since = mode, context['now']
       self.prepare.reset('mode_change')

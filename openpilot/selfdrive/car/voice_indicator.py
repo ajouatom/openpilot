@@ -36,6 +36,10 @@ class NativeVoiceIndicator:
     self.request, self.sent, self.dark = '', False, False
     self.last_report = self.last_update = 0.
     self.last_confirmed = False
+    self.write_signal = lambda value: atomic_json(self.root / 'signal.json', value)
+
+  def bind_io(self, io):
+    self.write_signal = io.writer(self.write_signal)
 
   def update(self, now, cc, cs, car_state, frames):
     request = cc.assistantLaneSignalId
@@ -65,8 +69,8 @@ class NativeVoiceIndicator:
     if confirmed or self.last_confirmed:
       if confirmed != self.last_confirmed or now-self.last_report >= .1:
         try:
-          atomic_json(self.root/'signal.json', {'route':'native', 'id':request, 'direction':'left' if left else 'right',
-                                                'confirmed':confirmed, 'time':now})
+          self.write_signal({'route': 'native', 'id': request, 'direction': 'left' if left else 'right',
+                             'confirmed': confirmed, 'time': now})
         except OSError:
           pass  # Missing feedback must not interrupt the car loop or start a maneuver.
         self.last_report = now

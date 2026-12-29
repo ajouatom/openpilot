@@ -31,23 +31,35 @@ class HoldReader:
     self.next_mode = self.next_read = 0.
     self.mode, self.value = 0, {}
 
+  def bind_io(self, io):
+    if self.supported:
+      self.mode_input = io.watch(lambda: self.params.get_int('AutoBlinkerControl'), .2)
+      self.hold_input = io.watch(self._read_hold, .04)
+
+  def _read_hold(self):
+    try:
+      with self.path.open() as stream:
+        value = json.loads(stream.read(2049))
+      return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+      return {}
+
   def read(self, can_valid, now=None):
     if not self.supported:
       return 0
     now = time.monotonic() if now is None else now
-    if now >= self.next_mode:
+    if hasattr(self, 'hold_input'):
+      self.mode = self.mode_input.get(.4, self.mode)
+    elif now >= self.next_mode:
       self.mode = self.params.get_int('AutoBlinkerControl')
       self.next_mode = now+.2
     if self.mode not in (1, 2):
       return 0  # Preserve the existing lane-change hold when the feature is off.
     if not can_valid:
       return 1
-    if now >= self.next_read:
-      try:
-        with self.path.open() as stream:
-          value = json.loads(stream.read(2049))
-        self.value = value if isinstance(value, dict) else {}
-      except (OSError, ValueError):
-        self.value = {}
+    if hasattr(self, 'hold_input'):
+      self.value = self.hold_input.get(1.35, {})
+    elif now >= self.next_read:
+      self.value = self._read_hold()
       self.next_read = now+.05
     return lease_value(self.value, now, self.fingerprint)  # Recheck age even between reads.

@@ -56,6 +56,7 @@ class DesireHelper:
     self.model_desire_indicator_enabled = False
     self.model_path_indicator_enabled = False
     self.indicator_journal_time = 0.
+    self.journal = self.hold = self.indicator_config = None
     self.bluetooth_commands = CommandReader('lane')
     self.assistant_lane = AssistantLane(fingerprint=fingerprint, native_signal=native_voice_signal)
     # Only a car whose carcontroller may kick the lamp (CanfdBlinkerKick: HyundaiSafetyFlags.CANFD_BLINKER_KICK, set by
@@ -154,7 +155,20 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   # params/model
   # ─────────────────────────────────────────────
+  def bind_io(self, io):
+    self.assistant_lane.bind_io(io)
+    self.bluetooth_commands.bind_io(io)
+    if self.boundary_indicator_supported:
+      self.journal = io.watch(lambda: read_json(RUNTIME / 'boundary-indicator.json', {}))
+      self.hold = io.watch(lambda: read_json(HOLD_PATH, {}) if self.model_indicator.active else {})
+      self.indicator_config = io.watch(self._load_indicator_settings, .04)
+
   def read_indicator_settings(self):
+    if self.indicator_config is not None:
+      return self.indicator_config.get(.2, (0, False, False, False, False, False))
+    return self._load_indicator_settings()
+
+  def _load_indicator_settings(self):
     # Configuration only. Journal, lamp ownership and live commands are evaluated in update().
     mode = self.params.get_int("AutoBlinkerControl")
     kick = self.params.get_bool("CanfdBlinkerKick")
@@ -173,7 +187,8 @@ class DesireHelper:
       self.manual_indicator_minimum = 2. if self.kick_supported and kick else 0.
       # Low-speed TBT source waits for this ownership acknowledgement BEFORE
       # sending a lamp-only command. Also restores masks after process restart.
-      journal = read_json(RUNTIME/'boundary-indicator.json', {})
+      journal = self.journal.get(.1, {}) if self.journal is not None else read_json(RUNTIME/'boundary-indicator.json', {})
+      journal = journal if isinstance(journal, dict) else {}
       stamp, direction = journal.get('time'), journal.get('mask', journal.get('direction'))
       now = time.monotonic()
       self.tbt_lane_signal = bool(self.kick_supported and kick and mode == 2 and lane_request(journal, now))
@@ -519,12 +534,15 @@ class DesireHelper:
         busy=lamp_busy)
       if self.model_indicator.active and self.model_indicator.active.source == 'manual' and not self.boundary_indicator_enabled:
         self.model_indicator.active = None
+      feedback = None
+      if self.model_indicator.active:
+        feedback = self.hold.get(.1, {}) if self.hold is not None else read_json(HOLD_PATH, {})
       self.model_indicator.update(indicator_now, carstate, modeldata,
         valid=indicator_valid, lateral_active=lateral_active,
         desire_enabled=self.model_desire_indicator_enabled, path_enabled=self.model_path_indicator_enabled,
         busy=lamp_busy,
         isolation=self.boundary_indicator, manual_edge=self.boundary_indicator.request_direction, command_curvature=indicator_curvature,
-        feedback=read_json(HOLD_PATH, {}) if self.model_indicator.active else None,
+        feedback=feedback,
         manual_turn_enabled=self.manual_turn_indicator_enabled, yaw_rate=indicator_yaw_rate,
         manual_minimum=self.manual_indicator_minimum)
 

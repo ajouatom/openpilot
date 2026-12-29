@@ -165,7 +165,7 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
   from pathlib import Path
   path = Path(__file__).parents[2] / 'controls/lib/desire_helper.py'
   methods = [node for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
-             if isinstance(node, ast.FunctionDef) and node.name in ('_update_params_periodic', 'read_indicator_settings')]
+             if isinstance(node, ast.FunctionDef) and node.name in ('_update_params_periodic', 'read_indicator_settings', '_load_indicator_settings')]
   scope = {'RUNTIME':Path('.'), 'read_json':lambda *args:{}, 'time':NS(monotonic=lambda:10.), 'CV':NS(KPH_TO_MS=1/3.6),
            'lane_request':kick.lane_request, 'bluetooth_lane_direction':bluetooth_lane_direction, 'BLINKER_NONE':0}
   exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), scope)
@@ -180,6 +180,8 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
     helper = NS(frame=100, kick_supported=native, external_indicator_supported=not native,
                 boundary_indicator_supported=True, indicator_journal_time=0.,
                 params=NS(get_bool=lambda key, bools=bools:bools.get(key, False), get_int=get_int, get_float=lambda key:0.))
+    helper.journal = helper.indicator_config = None
+    helper._load_indicator_settings = scope['_load_indicator_settings'].__get__(helper)
     helper.read_indicator_settings = scope['read_indicator_settings'].__get__(helper)
     for snapshot in (None, helper.read_indicator_settings()):
       scope['_update_params_periodic'](helper, snapshot)
@@ -469,18 +471,28 @@ def test_verified_driver_is_recognized_while_native_lamp_mask_is_active(output, 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='real fcntl ownership')
 @pytest.mark.parametrize('external_name', ['USB2CAN', 'BT2CAN'])
-def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path, external_name):
+@pytest.mark.parametrize('shared', [False, True])
+def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path, external_name, shared):
+  from openpilot.common.control_io import ControlIO
   gate, values = output
   clock = [10.]
   external = Owner(external_name, tmp_path, lambda: clock[0])
   gate.owner = Owner('CANFD Kick', tmp_path, lambda: clock[0], nonblocking_acquire=True)
+  io = ControlIO(lambda: clock[0])
+  if shared:
+    gate.bind_io(io)
   assert external.acquire(True)
   assert not gate.update(True, clock[0])
+  io.service()
+  assert not gate.owner.held
   external.release()
   clock[0] += .1
   assert not gate.update(True, clock[0])
+  io.service()
+  assert not gate.owner.held
   clock[0] += GRACE
   assert not gate.update(True, clock[0])  # Ownership alone cannot admit CAN output.
+  io.service()
   assert gate.owner.held
   clock[0] += .18
   prime_contract(gate, clock[0])
@@ -489,6 +501,8 @@ def test_native_waits_for_external_release_and_receiver_expiry(output, tmp_path,
   values['CanfdBlinkerKick'] = False
   assert not gate.update(True, clock[0])
   assert not external.acquire(True)
+  io.service()
+  assert not io.errors and not external.acquire(True)
   clock[0] += GRACE + .01
   assert external.acquire(True)
 
@@ -572,11 +586,13 @@ def test_production_card_send_boundary(output, monkeypatch, tmp_path, blocked, d
 
 def prime_contract(gate, now=10., fault=None):
   from opendbc.car.hyundai.spas import frame
-  gate.owner.held = True
+  if not isinstance(gate.owner, kick.KickLease):
+    gate.owner.held = True
   cs = NS(canValid=True)
   for counter in range(10):
     stamp = now - (9-counter)*.02
-    gate.owner.renewed = stamp
+    if not isinstance(gate.owner, kick.KickLease):
+      gate.owner.renewed = stamp
     packets = [frame(addr, counter if fault != 'counter' else 0, None, gate.bus) for addr in SPAS]
     if fault == 'missing':
       packets = packets[:1]
