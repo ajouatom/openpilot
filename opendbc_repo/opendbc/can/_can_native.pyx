@@ -12,6 +12,19 @@ from opendbc.car.carlog import carlog
 from opendbc.can.dbc import SignalType
 
 
+def publish(list names, list values, list history, dict latest, dict timestamps, nanos):
+  """Commit one validated sample, keeping Python values and nanoseconds intact."""
+  cdef Py_ssize_t i
+  cdef list samples
+  for i in range(len(names)):
+    name = names[i]
+    value = values[i]
+    samples = history[i]
+    samples.append(value)
+    latest[name] = value
+    timestamps[name] = nanos
+
+
 cdef struct Slice:
   int index, right, mask, left
 
