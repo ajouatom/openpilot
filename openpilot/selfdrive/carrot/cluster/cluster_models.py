@@ -499,6 +499,11 @@ class ClusterUiState:
     disk_used_percent: float | None = None
     network_address: str | None = None
     network_connected: bool = False
+    network_type: str = "?"
+    network_strength: int = 0
+    gps_fix: bool = False
+    external_route_active: bool = False
+    active_carrot: int = 0
     egpu_active: bool = False
     external_compute_label: str = ''
     external_nav_active: bool = False

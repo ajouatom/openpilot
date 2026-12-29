@@ -14,7 +14,7 @@ MAX_HUD_BYTES = 512 * 1024
 HUD_PACKET = Path('/dev/shm/carrot-jetlink-hud.packet')
 HEADER = struct.Struct('<d')
 SERVICES = ('carState', 'carParams', 'modelV2', 'radarState', 'liveTracks', 'longitudinalPlan',
-            'lateralPlan', 'controlsState', 'selfdriveState', 'carControl', 'carOutput', 'deviceState',
+            'lateralPlan', 'controlsState', 'selfdriveState', 'carControl', 'carOutput', 'deviceState', 'gpsLocationExternal',
             'roadCameraState', 'cameraOdometry', 'liveCalibration', 'livePose', 'drivingModelData',
             'liveDelay', 'liveParameters', 'liveTorqueParameters', 'navInstruction', 'navInstructionCarrot',
             'navRoute', 'carrotMan', 'carrotNavi', 'wideRoadCameraState')
@@ -136,6 +136,17 @@ class SnapshotBuilder:
       self.camera = None
     return self.camera.latest if self.camera is not None else {}
 
+  def _update_events(self, log):
+    for name in SERVICES:
+      if self.sm.updated[name]:
+        event = log.Event.new_message(logMonoTime=self.sm.logMonoTime[name], valid=self.sm.valid[name])
+        if name == 'gpsLocationExternal':
+          # Send the C3 fix indicator only, never the receiver's position or motion.
+          event.init(name).hasFix = self.sm[name].hasFix
+        else:
+          setattr(event, name, self.sm[name])
+        self.cached[name] = base64.b64encode(event.to_bytes()).decode()
+
   def packet(self):
     from openpilot.cereal import log
     from openpilot.common.jetlink_status import badge
@@ -144,11 +155,7 @@ class SnapshotBuilder:
       return None
     self.next_send = now + .1 if now - self.next_send > .2 else self.next_send + .1
     self.sm.update(0)
-    for name in SERVICES:
-      if self.sm.updated[name]:
-        event = log.Event.new_message(logMonoTime=self.sm.logMonoTime[name], valid=self.sm.valid[name])
-        setattr(event, name, self.sm[name])
-        self.cached[name] = base64.b64encode(event.to_bytes()).decode()
+    self._update_events(log)
     if now >= self.next_params:
       self.settings = {}
       for key in PARAMS:
@@ -192,6 +199,11 @@ def encode_snapshot(record):
     # Older HUD bundles know the driver-indicator origin and turning reason.
     record = dict(record, indicator_display=dict(indicator, origin='manual'))
   data = json.dumps(record, separators=(',', ':')).encode()
+  if len(data) > 96 * 1024 and 'gpsLocationExternal' in record.get('events', {}):
+    # Optional GPS must not evict DM, camera or navigation data. Leave the cache intact.
+    record = dict(record, **{key: {k: v for k, v in record[key].items() if k != 'gpsLocationExternal'}
+                             for key in ('events', 'alive', 'valid', 'mono', 'received')})
+    data = json.dumps(record, separators=(',', ':')).encode()
   if len(data) > 96 * 1024 and 'dm_eyes' in record:
     record.pop('dm_eyes')
     data = json.dumps(record, separators=(',', ':')).encode()
