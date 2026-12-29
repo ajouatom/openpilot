@@ -110,7 +110,3 @@ This sound policy applies to modes 0 and 1 with camera or interaction monitoring
 SoftHold pauses driver assessment. The same pause applies during a fresh, confirmed signal stop or stop behind a stationary lead with active longitudinal control, standstill, raw and filtered speed below 0.1 m/s, and no accelerator input. A lead stop additionally requires a valid stationary lead within 40 m.
 
 The camera continues running; accumulated warnings and lockout are not cleared. Departure, a green signal, lead movement, or stale/invalid inputs resumes assessment on the next update. Stopping alone does not qualify.
-
-## Research participation and driver monitoring
-
-Turning off research participation stops optional camera comparisons and consecutive-turn research logging. Driver monitoring and attention alerts follow their existing settings. Pausing optional image processing because of latency does not pause driver monitoring.

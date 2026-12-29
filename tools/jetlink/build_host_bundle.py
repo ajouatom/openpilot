@@ -27,7 +27,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'third_party/jetlink', 'tools/jetlink']
 
 
-def export_members(source, target, model_spec=None, *, local_experiment=False, steering_study=False, steering_lab=False):
+def export_members(source, target, model_spec=None, *, local_experiment=False):
   # Installed bootstrap revisions read this legacy filename before running
   # any candidate code. Give them the selected pin too; the checkout keeps
   # the historical Cinque spec for Mac/phone compatibility and regression tests.
@@ -53,10 +53,6 @@ def export_members(source, target, model_spec=None, *, local_experiment=False, s
     entry.size = len(data)
     target.addfile(entry, io.BytesIO(data))
   for member in source:
-    if not steering_lab and member.name.startswith('tools/jetlink/study/lab/'):
-      continue
-    if not steering_study and member.name.startswith('tools/jetlink/study/'):
-      continue
     if ((model_spec is not None and member.name in (legacy, selected)) or
         (member.name == legacy and selected in source.getnames())):
       data = source.extractfile(model_spec or selected).read()
@@ -72,13 +68,7 @@ def main():
   parser.add_argument('--model-spec', help='Committed model_catalog spec to pin in this bundle only')
   parser.add_argument('--local-experiment', action='store_true', help='Include the local bench registration pin instead of a public build')
   parser.add_argument('--noo-v8', type=Path, metavar='DIR', help='Include the pinned turn.plan and curb.plan from DIR')
-  parser.add_argument('--steering-study', action='store_true', help='Include the optional NOO observer in the opt-in bundle')
-  parser.add_argument('--steering-lab', action='store_true', help='Include the optional camera and personal comparison suite')
   args = parser.parse_args()
-  if args.steering_lab and not args.steering_study:
-    parser.error('Lab requires the signed steering study')
-  if args.steering_study and not args.noo_v8:
-    parser.error('Steering study requires NOO v8')
   if args.noo_v8 and (args.local_experiment or args.model_spec != 'openpilot/selfdrive/modeld/model_catalog/parallax.json'):
     parser.error('NOO v8 requires the public Parallax model spec')
   git = ['git', '-c', f'safe.directory={ROOT.as_posix()}', '-C', str(ROOT)]
@@ -92,7 +82,7 @@ def main():
   archive = subprocess.check_output([*git, '-c', 'core.autocrlf=false', '-c', 'core.eol=lf',
                                      'archive', 'HEAD', *PATHS])
   with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as source, tarfile.open(args.output, 'w:gz') as target:
-    export_members(source, target, args.model_spec, local_experiment=args.local_experiment, steering_study=args.steering_study, steering_lab=args.steering_lab)
+    export_members(source, target, args.model_spec, local_experiment=args.local_experiment)
     if args.noo_v8:
       from jetlink.noo_host import PLANS
       for name, expected in PLANS.items():
@@ -102,8 +92,6 @@ def main():
         entry = tarfile.TarInfo(f'third_party/jetlink/jetlink/{name}.plan')
         entry.size = len(data)
         target.addfile(entry, io.BytesIO(data))
-    if args.steering_lab:
-      target.addfile(tarfile.TarInfo('STEERING_LAB'))
     entry = tarfile.TarInfo('SOURCE_COMMIT')
     entry.size = len(commit)
     target.addfile(entry, io.BytesIO(commit))

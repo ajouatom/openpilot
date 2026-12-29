@@ -168,10 +168,6 @@ class SelfdriveD:
     self.atc_type_last = ""
     self.atc_lane_change_state_last = None
     self.atc_turn_start = 0
-    self.turn_study = None
-    if self.params.get_bool("CarrotResearchMode") and not self.params.get_bool("DisableLogging"):
-      from openpilot.selfdrive.selfdrived.turn_study import TurnStudy
-      self.turn_study = TurnStudy(cloudlog.event)
     self.atc_turn_direction = LaneChangeDirection.none
 
 
@@ -830,16 +826,6 @@ class SelfdriveD:
     self.update_nnff_alert(CS)
 
     self.publish_selfdriveState(CS)
-    if self.turn_study is not None:
-      try:
-        if self.params.get_bool("CarrotResearchMode") and not self.params.get_bool("DisableLogging"):
-          self.turn_study.sample(CS, self.sm, time.monotonic(), self.car_state_time_s)
-        else:
-          self.turn_study = None
-      except Exception:
-        self.turn_study = None
-        cloudlog.exception("turnChainStudy stopped")
-
     self.CS_prev = CS
 
   def read_personality_param(self):

@@ -9,8 +9,8 @@ use carrot_platform::{
 use carrot_web::{
     http::{
         Access, Bluetooth, Dashcam, Diagnostics, Heartbeat, HostSources, Maintenance,
-        NetworkSource, Obd, Pairing, PopularConfig, Power, Remote, Research, SettingsRoot,
-        Terminal, UploadConfig, VisionRelay, router_with_maintenance,
+        NetworkSource, Obd, Pairing, PopularConfig, Power, Remote, SettingsRoot, Terminal,
+        UploadConfig, VisionRelay, router_with_maintenance,
     },
     jobs::JobStore,
     system::SystemSource,
@@ -202,7 +202,6 @@ pub(super) fn host(root: &Path, addr: SocketAddr, live: Option<PathBuf>) -> io::
         sources.power = sources.power.map(Power::with_services);
         // The launcher's own interpreter, which has the controller's packages.
         sources.bluetooth = Some(Bluetooth::device("python3".into(), repository.clone()));
-        sources.research = Some(Research::new("python3".into(), repository.clone()));
         let connect = env::var_os("COMMA_CONNECT_ENABLED").is_some_and(|value| value == "1");
         sources.pairing = Some(Pairing::new("python3".into(), repository.clone(), connect));
         // Stopping Maintenance ends its session.
