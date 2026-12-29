@@ -158,43 +158,6 @@ async function checkRestore(page, field, shot, trial, base, t) {
   }
 }
 
-async function checkSteering(page, base, field, shot, t) {
-  const path = base + '/api/v1/system/steering-summary';
-  const summary = { schema: 'test', scale: 1000000, fields: ['n'], horizons_ms: [200], groups: ['entry'], totals: [[1]] };
-  let status = 200;
-  let calls = 0;
-  const respond = route => {
-    assert.equal(route.request().method(), 'POST');
-    calls++;
-    return status === 200 ? route.fulfill({ json: summary }) : route.fulfill({
-      status, contentType: 'application/problem+json',
-      json: { type: 'about:blank', title: 'Error', status, request_id: '15', code: 'UNAVAILABLE' },
-    });
-  };
-  await page.route(path, respond);
-  try {
-    const dialog = page.locator('dialog[open]');
-    await field('steering').locator('button').click();
-    await dialog.getByText(t.steering.save).waitFor();
-    assert.equal(calls, 0);
-    await shot('backup-steering');
-    const save = dialog.getByRole('button', { name: t.steering.confirm, exact: true });
-    for (const [code, key] of [[403, 'permission'], [404, 'empty'], [409, 'offroad'], [422, 'failed']]) {
-      status = code;
-      await save.click();
-      await field('steering-error').filter({ hasText: t.steering[key] }).waitFor();
-    }
-    status = 200;
-    const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
-    assert.equal(download.suggestedFilename(), 'carrot-steering.json');
-    assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), summary);
-    await dialog.waitFor({ state: 'hidden' });
-    assert.equal(calls, 5);
-  } finally {
-    await page.unroute(path, respond);
-  }
-}
-
 export async function checkBackup(page, base, checkAccessibility) {
   const capabilities = base + '/api/v1/capabilities';
   const api = base + '/api/v1/system/backup';
@@ -208,7 +171,7 @@ export async function checkBackup(page, base, checkAccessibility) {
   let trial;
   const features = async route => {
     const data = await (await route.fetch()).json();
-    data.supported_features.push('download_backup', 'get_backup_qr', 'preview_backup', 'export_steering_summary');
+    data.supported_features.push('download_backup', 'get_backup_qr', 'preview_backup');
     if (trial) data.supported_features.push('restore_backup', 'previous_backup');
     return route.fulfill({ json: data });
   };
@@ -257,14 +220,13 @@ export async function checkBackup(page, base, checkAccessibility) {
     const t = labels[lang];
     assert.ok(await file.evaluate(link => link.hasAttribute('download')));
     assert.deepEqual(await page.locator('main .system-row').evaluateAll(rows => rows.map(row => row.dataset.backup)),
-      ['backup-file', 'restore-file', 'qr-backup', 'qr-restore', 'copy-values', 'view-values', 'steering']);
+      ['backup-file', 'restore-file', 'qr-backup', 'qr-restore', 'copy-values', 'view-values']);
     const row = id => field(id).locator('button');
     const close = async () => {
       await page.keyboard.press('Escape');
       await page.locator('dialog[open]').waitFor({ state: 'hidden' });
     };
     await shot('backup');
-    await checkSteering(page, base, field, shot, t);
     for (const id of ['copy-values', 'view-values']) {
       await row(id).click();
       await field('values').waitFor();

@@ -250,9 +250,7 @@ export async function checkSettingsJson(page, base, labels, checkAccessibility) 
   const path = base + '/api/v1/settings/snapshot';
   const [response] = await Promise.all([page.waitForResponse(path), summary.press('Enter')]);
   const snapshot = await response.json();
-  // Research consent belongs to one device and is not copied with the other values.
-  const names = snapshot.categories.flatMap(c => c.groups.flatMap(g => g.sections.flatMap(s => s.items)))
-    .filter(name => name !== 'CarrotResearchMode');
+  const names = snapshot.categories.flatMap(c => c.groups.flatMap(g => g.sections.flatMap(s => s.items)));
   const expected = () => JSON.stringify(Object.fromEntries(names.map(k => [k, snapshot.values[k] ?? ''])), null, 2);
   assert.equal(await field.inputValue(), expected());
   assert.equal(await field.isEditable(), false);

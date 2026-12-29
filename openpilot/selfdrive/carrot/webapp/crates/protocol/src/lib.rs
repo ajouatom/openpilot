@@ -19,7 +19,6 @@ pub mod power;
 pub mod preferences;
 pub mod profiles;
 pub mod recovery;
-pub mod research;
 pub mod settings;
 pub mod sound;
 pub mod ssh;

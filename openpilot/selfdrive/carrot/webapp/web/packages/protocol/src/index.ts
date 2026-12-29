@@ -49,7 +49,6 @@ export type PowerAction = components['schemas']['PowerAction'];
 export type PowerPreview = components['schemas']['PowerPreview'];
 export type PowerReceipt = components['schemas']['PowerReceipt'];
 export type RecoveryPush = components['schemas']['RecoveryPush'];
-export type SteeringSummary = components['schemas']['SteeringSummary'];
 export type DiagnosticCommand = components['schemas']['DiagnosticCommand'];
 export type DiagnosticRequest = components['schemas']['DiagnosticRequest'];
 export type SupportMode = components['schemas']['SupportMode'];

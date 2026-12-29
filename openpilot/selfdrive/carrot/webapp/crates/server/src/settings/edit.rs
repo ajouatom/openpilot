@@ -1,6 +1,6 @@
 //! Rules shared by snapshot visibility, conditional saves and step preferences.
 use super::{audit, catalog, observed, valid_setting};
-use carrot_platform::{BRIGHTNESS_KEY, Params, RESEARCH_MODE};
+use carrot_platform::{BRIGHTNESS_KEY, Params};
 use carrot_protocol::settings::{SettingPatch, SettingSpec, SettingValue, SettingsSnapshot};
 
 fn allowed(name: &str, spec: &SettingSpec) -> bool {
@@ -22,22 +22,11 @@ pub(super) fn supported(name: &str, spec: &SettingSpec, metric: Option<bool>) ->
     allowed(name, spec) && (!needs_units || metric.is_some())
 }
 
-/// Turning driving research on takes a person changing that one setting here.
-/// Undo, defaults and shared values may only turn it off.
-fn deliberate(patch: &SettingPatch) -> bool {
-    !enables_research(patch) || patch.source.is_none()
-}
-
-pub(crate) fn enables_research(patch: &SettingPatch) -> bool {
-    patch.name == RESEARCH_MODE && patch.value != SettingValue::Number(0)
-}
-
 // Reject invalid requests before opening a writable directory. Vehicle-specific
 // visibility, limits and the exact version are checked again inside the lock.
 pub(crate) fn valid_patch(patch: &SettingPatch, general: bool) -> bool {
     !patch.expected_version.is_empty()
         && (general || patch.name == BRIGHTNESS_KEY)
-        && deliberate(patch)
         && catalog()
             .and_then(|c| c.params.iter().find(|def| def.name == patch.name))
             .is_some_and(|def| {
@@ -127,25 +116,4 @@ pub(crate) fn versioned(
     let (raw, tag) = params.setting_with_version(name).ok()?;
     let value = observed(name, spec, levels, raw)?;
     Some((value, setting_version(name, tag, context)))
-}
-
-#[test]
-fn research_can_only_be_turned_on_directly() {
-    use carrot_protocol::settings::EditSource;
-    let patch = |name: &str, value, source| SettingPatch {
-        name: name.into(),
-        expected_version: "v".into(),
-        value: SettingValue::Number(value),
-        source,
-    };
-    assert!(deliberate(&patch(RESEARCH_MODE, 1, None)));
-    for source in [
-        EditSource::Undo,
-        EditSource::ResetDefaults,
-        EditSource::Popular,
-    ] {
-        assert!(!deliberate(&patch(RESEARCH_MODE, 1, Some(source))));
-        assert!(deliberate(&patch(RESEARCH_MODE, 0, Some(source))));
-        assert!(deliberate(&patch(BRIGHTNESS_KEY, 1, Some(source))));
-    }
 }

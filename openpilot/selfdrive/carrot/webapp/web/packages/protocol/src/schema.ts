@@ -1597,23 +1597,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/system/steering-summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pool the recorded steering comparison for this browser. Nothing is uploaded. */
-        post: operations["export_steering_summary"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/system/update": {
         parameters: {
             query?: never;
@@ -3541,17 +3524,6 @@ export interface components {
         };
         /** @enum {string} */
         StateTopic: "carState" | "deviceState" | "obdData" | "roadCameraState" | "liveCalibration" | "uiDebug" | "selfdriveState" | "carrotMan" | "radarState" | "accelerometer";
-        /** @description Pooled counts and error totals. Unknown fields are refused, so nothing else can leave the device. */
-        SteeringSummary: {
-            fields: string[];
-            groups: string[];
-            horizons_ms: number[];
-            /** Format: int32 */
-            scale: number;
-            schema: string;
-            /** @description One row for each horizon and group, with a column for each field. */
-            totals: number[][];
-        };
         StockControl: {
             confirm: boolean;
             key: string;
@@ -7800,71 +7772,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemSnapshot"];
-                };
-            };
-            /** @description Request failed */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    export_steering_summary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Pooled counts and error totals */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SteeringSummary"];
-                };
-            };
-            /** @description Research is off or the request is not from the local network */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description No comparison has been recorded */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description The ignition is on */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description The recorded files are not usable */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ApiError"];
                 };
             };
             /** @description Request failed */

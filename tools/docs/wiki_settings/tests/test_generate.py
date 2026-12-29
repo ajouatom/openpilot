@@ -89,7 +89,7 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
     self.assertIn("CarrotUiRenderer", result.index["settings"])
     self.assertIn("CarrotWebMode", result.index["settings"])
     self.assertIn("ModeLimiterSync", result.index["settings"])
-    self.assertIn("CarrotResearchMode", result.index["settings"])
+    self.assertIn("CarrotCruiseMode", result.index["settings"])
     self.assertIn("TeslaAutoSpeedLimit", result.index["settings"])
     self.assertIn("TeslaAutoTurnSignals", result.index["settings"])
     self.assertIn("NNFF", result.index["settings"])

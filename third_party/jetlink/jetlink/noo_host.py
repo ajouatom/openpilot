@@ -63,23 +63,8 @@ class Policy:
       self.history = np.zeros(1, np.float32)
       self.reset()
       self.resources = stack.pop_all()
-    self.study = None
-    try:
-      from pathlib import Path as LocalPath
-      if (LocalPath(__file__).resolve().parents[3] / 'STEERING_LAB').is_file():
-        from tools.jetlink.study.lab.sender import Sender
-      else:
-        from tools.jetlink.study.sender import Sender
-      self.study = Sender()
-    except Exception:
-      pass
 
   def close(self):
-    if getattr(self, 'study', None) is not None:
-      try:
-        self.study.close()
-      except Exception:
-        pass
     from jetlink.server.backends.trt import cudart
     cudart.stream_sync(self.stock.stream)
     self.stock.state_taps = ()

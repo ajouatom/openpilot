@@ -7,7 +7,6 @@ import { labels } from './labels';
 import { QrDialog } from './QrDialog';
 import { RestoreDialog } from './RestoreDialog';
 import { downloadPath } from './source';
-import { SteeringDialog } from './SteeringDialog';
 import { ValuesDialog } from './ValuesDialog';
 import './backup.css';
 
@@ -19,7 +18,6 @@ const features = {
   'copy-values': ['download_backup'],
   'view-values': ['download_backup'],
   previous: ['previous_backup', 'preview_backup', 'restore_backup'],
-  steering: ['export_steering_summary'],
 } as const;
 type Task = keyof typeof features;
 const tasks = Object.keys(features) as Task[];
@@ -61,9 +59,6 @@ export function BackupView(props: { locale: Locale; features: Capabilities | und
         <Show when={task() === 'qr-backup'}><QrDialog t={t()} close={close} /></Show>
         <Show when={task() === 'copy-values' || task() === 'view-values'}>
           <ValuesDialog t={t()} copy={task() === 'copy-values'} close={close} />
-        </Show>
-        <Show when={task() === 'steering'}>
-          <SteeringDialog t={t()} saved={() => setRequested(true)} close={close} />
         </Show>
         <Show keyed when={restore()}>{mode =>
           <RestoreDialog t={t()} locale={props.locale} mode={mode} trackRestore={props.trackRestore}
