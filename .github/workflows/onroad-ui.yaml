@@ -2,7 +2,7 @@ name: Onroad UI
 
 on:
   push:
-    branches: [carrot-wip, jominki354/workspace]
+    branches: [carrot-wip]
     paths:
       - 'openpilot/selfdrive/ui/**'
       - 'openpilot/cereal/**'

@@ -1,7 +1,7 @@
 name: Startup recovery checks
 on:
   push:
-    branches: [carrot-wip, carrot-nav, jominki354/workspace]
+    branches: [carrot-wip, carrot-nav]
     paths:
       - 'launch_chffrplus.sh'
       - 'SConstruct'
