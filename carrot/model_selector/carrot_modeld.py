@@ -520,7 +520,7 @@ def main(demo=False):
   post = PhaseTiming()
   from openpilot.common.control_io import ControlIO, Tuning
 
-  io = ControlIO()
+  io = ControlIO(split=True)
   DH.bind_io(io)
   DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
                      floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
@@ -660,7 +660,7 @@ def main(demo=False):
         turn_hold_allowed &= indicator_valid
       post.mark("indicator_context")
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
-                indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
+                carstate_updated=sm.updated['carState'], indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,
                 assistant_valid=indicator_valid and sm.valid['radarState'] and sm.alive['radarState'] and
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
