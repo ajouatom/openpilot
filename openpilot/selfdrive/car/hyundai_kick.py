@@ -135,6 +135,9 @@ class KickOutput:
     self.driver_counts = [0, 0]
     self.source_counts = None
     self.worker = None
+    self.source_session = None
+    self.source = (None, None)
+    self.managed = False
     self.worker_retry = self.feedback_at = 0.
     self.record = {}
     self.seen = deque(maxlen=256)
@@ -154,6 +157,30 @@ class KickOutput:
   def bind_io(self, io):
     self.owner = KickLease(io, self.owner)
     self.journal = KickJournal(io, self.owner)
+    self.managed = True
+    io.background.every(lambda: self._manage_source(io.clock()), .05)
+
+  def _manage_source(self, now):
+    # Only the settings worker starts, polls and reaps processes. A new
+    # enable session cannot inherit a source that was still starting at OFF.
+    wanted = self.source_session
+    session, worker = self.source
+    if worker is not None:
+      if session is not wanted or worker.process.poll() is not None:
+        self.source = (None, None)
+        self.worker_retry = now + 1.
+        worker.close()
+      return
+    if wanted is not None and now >= self.worker_retry:
+      try:
+        worker = Process('blink_source.py', 'kick')
+      except OSError:
+        self.worker_retry = now + 5.
+        return
+      if wanted is self.source_session:
+        self.source = (wanted, worker)
+      else:
+        worker.close()
 
   def lane_permission(self, now):
     # Permission belongs to this accepted transmission. Neither the lamp mask
@@ -220,6 +247,10 @@ class KickOutput:
     cs.turnSignalDriverValid = exclusive and self.driver_direction is not None and 0 <= now - self.driver_stamp < .35
     cs.turnSignalDriverDirection = self.driver_direction if cs.turnSignalDriverValid else 0
     permission = self.lane_permission(now) if cs.turnSignalDriverValid and not self.driver_direction else 0
+    if self.journal is not None:
+      ack = self.journal.confirmed
+      if ack is not None and self.journal.ready(ack[1], now):
+        cs.kickIndicatorMask, cs.kickIndicatorMaskMonoTime = ack[1], int(ack[2] * 1e9)
     cs.kickLaneRequest = permission
     cs.kickLaneRequestMonoTime = int(self.last_sent * 1e9) if permission else 0
     if self.stalk_address == ALT_STALK and cs.turnSignalDriverValid:
@@ -252,16 +283,16 @@ class KickOutput:
   def request(self, cs, now, initialized, ready, *, clock=None, model=None, lateral_active=False):
     """Translate the existing source's fresh hold/tap into a leased SPAS direction."""
     enabled = self.configured and self.params.get_bool('IsOnroad') and self.params.get_bool('CanfdBlinkerKick')
-    if self.worker is not None and (not enabled or self.worker.process.poll() is not None):
-      self.worker.close(wait=False)
-      self.worker = None
-      self.record = {}
-      self.worker_retry = now + 1.
-    if enabled and initialized and self.worker is None and now >= self.worker_retry:
-      try:
-        self.worker = Process('blink_source.py', 'kick')
-      except OSError:
-        self.worker_retry = now + 5.
+    if not enabled:
+      self.source_session = None
+    elif initialized and self.source_session is None:
+      self.source_session = object()
+    if not self.managed:
+      self._manage_source(now)
+    session, worker = self.source
+    worker = worker if session is self.source_session else None
+    if self.worker is not worker:
+      self.worker, self.record = worker, {}
     record = self.worker.latest() if self.worker is not None else None
     # The producer may publish while latest() drains the socket. Judge its
     # timestamp after the read, using the caller's live or replay clock.

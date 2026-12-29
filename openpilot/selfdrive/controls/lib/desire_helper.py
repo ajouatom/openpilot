@@ -56,7 +56,7 @@ class DesireHelper:
     self.model_desire_indicator_enabled = False
     self.model_path_indicator_enabled = False
     self.indicator_journal_time = 0.
-    self.journal = self.hold = self.indicator_config = None
+    self.journal = self.hold = self.kick_feedback = self.indicator_config = None
     self.bluetooth_commands = CommandReader('lane')
     self.assistant_lane = AssistantLane(fingerprint=fingerprint, native_signal=native_voice_signal)
     # Only a car whose carcontroller may kick the lamp (CanfdBlinkerKick: HyundaiSafetyFlags.CANFD_BLINKER_KICK, set by
@@ -156,13 +156,19 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   # params/model
   # ─────────────────────────────────────────────
-  def bind_io(self, io):
-    self.assistant_lane.bind_io(io)
-    self.bluetooth_commands.bind_io(io)
+  def bind_cereal(self, io):
+    from openpilot.selfdrive.carrot.control_messages import Latest
+    from openpilot.selfdrive.carrot.indicator_messages import indicator_state, read_signal
+    self.bluetooth_commands.bind_cereal()
+    self.journal = self.hold = Latest('carrotIndicator', indicator_state)
+    if self.assistant_lane.native_signal:
+      native = Latest('carrotNativeSignal', read_signal)
+      self.assistant_lane.bind_cereal(io, lambda: {'signal': native.get(.35, {})})
+    else:
+      self.assistant_lane.bind_cereal(io, lambda: self.hold.get(.6, {}))
     if self.boundary_indicator_supported:
-      self.journal = io.watch(lambda: read_json(RUNTIME / 'boundary-indicator.json', {}))
-      self.hold = io.watch(lambda: read_json(HOLD_PATH, {}) if self.model_indicator.active else {})
-      self.indicator_config = io.background.watch(self._load_indicator_settings, .04)
+      self.kick_feedback = Latest('carrotKickIndicator', indicator_state) if self.kick_supported else None
+      self.indicator_config = io.watch(self._load_indicator_settings, .04)
 
   def read_indicator_settings(self):
     if self.indicator_config is not None:
@@ -188,7 +194,9 @@ class DesireHelper:
       self.manual_indicator_minimum = 2. if self.kick_supported and kick else 0.
       # Low-speed TBT source waits for this ownership acknowledgement BEFORE
       # sending a lamp-only command. Also restores masks after process restart.
-      journal = self.journal.get(.1, {}) if self.journal is not None else read_json(RUNTIME/'boundary-indicator.json', {})
+      if self.kick_feedback is not None:
+        self.hold = self.kick_feedback if kick else self.journal
+      journal = self.hold.get(.1, {}) if self.journal is not None else read_json(RUNTIME/'boundary-indicator.json', {})
       journal = journal if isinstance(journal, dict) else {}
       stamp, direction = journal.get('time'), journal.get('mask', journal.get('direction'))
       now = time.monotonic()
@@ -519,6 +527,13 @@ class DesireHelper:
              indicator_yaw_rate=None, atc_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
     self._update_params_periodic(indicator_settings)
+    if self.kick_supported and carstate_updated:
+      stamp = getattr(carstate, 'kickIndicatorMaskMonoTime', 0) / 1e9
+      if self.indicator_journal_time < stamp and carstate.kickIndicatorMask in (1, 2):
+        now = time.monotonic()
+        if 0 <= now - stamp < .2:
+          self.boundary_indicator.own(now, carstate.kickIndicatorMask)
+          self.indicator_journal_time = stamp
     # A cached carState cannot renew permission if card stopped publishing after PRE.
     source = lane_input(carstate, time.monotonic()) if self.kick_mode is not None and indicator_valid and carstate_updated else 0
     self.tbt_lane_signal = self.kick_mode == 2 and source == TBT_RIGHT

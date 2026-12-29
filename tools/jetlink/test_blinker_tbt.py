@@ -273,7 +273,8 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
             'AutoTurnControlRightLaneChange': addon}
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS(
     get=lambda _: b'cp', get_int=lambda key: values.get(key, 0), get_bool=lambda key: bool(values.get(key, False)))))
-  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm),
+  from tools.jetlink import indicator_test_io as wire
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm, PubMaster=wire.capture()),
     car=NS(CarParams=NS(from_bytes=lambda _: nullcontext(NS(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19, radarUnavailable=front == 'unavailable'))))))
   # The native worker requires the existing configured safety capability.
@@ -281,7 +282,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
     sys.modules['openpilot.cereal'].car.CarParams.from_bytes = lambda _: nullcontext(NS(
       carFingerprint='PROTOCOL_MATCHED_CAR', brand='hyundai', passive=False, openpilotLongitudinalControl=True,
       extFlags=1 << 19, radarUnavailable=False, safetyConfigs=[NS(safetyParam=32768)]))
-  sock = NS(setblocking=lambda _: None, recv=lambda _: b'', send=lambda raw: sent.append(json.loads(raw)))
+  sock = NS(setblocking=lambda _: None, recv=lambda _: b'', send=lambda raw: sent.append(wire.command(raw, native)))
   monkeypatch.setattr(source.socket, 'socket', lambda **kw: sock)
   monkeypatch.setattr(source.select, 'select', lambda *args: ([sock] if len(sent) == 36 else [], [], []))
   monkeypatch.setattr(source.time, 'monotonic', lambda: clock[0])

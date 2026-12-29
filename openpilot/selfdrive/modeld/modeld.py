@@ -451,13 +451,14 @@ def main(demo=False):
   from openpilot.common.control_io import ControlIO, Tuning
   from openpilot.selfdrive.modeld.device_status import DeviceStatus
 
-  io = ControlIO(split=True)
-  DH.bind_io(io)
+  io = ControlIO()
+  DH.bind_cereal(io)
   if hasattr(model, 'bind_io'):
-    model.bind_io(io.background)
+    model.bind_io(io)
   DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
                      floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
-  params = Tuning(io, params, floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
+  params = Tuning(io, params, live_ints=('CarrotCruiseMode',), live=('AlwaysLateral',),
+                  floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
                   interval=1.)
   io.start()
   status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)

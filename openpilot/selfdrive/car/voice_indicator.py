@@ -2,8 +2,8 @@
 from openpilot.cereal import log
 from opendbc.car.hyundai.values import HyundaiFlags, HyundaiSafetyFlags
 from opendbc.car.volkswagen.values import VolkswagenFlags
-from openpilot.selfdrive.carrot.bluetooth.model import atomic_json
-from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import ROOT, IDENTITY
+from openpilot.selfdrive.carrot.control_messages import event
+from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import IDENTITY
 
 
 def set_lane_change_blinkers(cc, meta):
@@ -31,15 +31,11 @@ def native_indicator(cp):
 
 
 class NativeVoiceIndicator:
-  def __init__(self, output, root=ROOT):
-    self.output, self.root = output, root
+  def __init__(self, output, pm):
+    self.output, self.pm = output, pm
     self.request, self.sent, self.dark = '', False, False
     self.last_report = self.last_update = 0.
     self.last_confirmed = False
-    self.write_signal = lambda value: atomic_json(self.root / 'signal.json', value)
-
-  def bind_io(self, io):
-    self.write_signal = io.writer(self.write_signal)
 
   def update(self, now, cc, cs, car_state, frames):
     request = cc.assistantLaneSignalId
@@ -69,8 +65,10 @@ class NativeVoiceIndicator:
     if confirmed or self.last_confirmed:
       if confirmed != self.last_confirmed or now-self.last_report >= .1:
         try:
-          self.write_signal({'route': 'native', 'id': request, 'direction': 'left' if left else 'right',
-                             'confirmed': confirmed, 'time': now})
+          msg = event('carrotNativeSignal', now)
+          msg.carrotNativeSignal = {'route': 'native', 'id': request, 'direction': 'left' if left else 'right',
+                                    'confirmed': confirmed, 'time': now}
+          self.pm.send('carrotNativeSignal', msg)
         except OSError:
           pass  # Missing feedback must not interrupt the car loop or start a maneuver.
         self.last_report = now

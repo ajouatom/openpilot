@@ -404,15 +404,9 @@ def main():
   # race the 0.02 Hz carParams publication. Driver View remains nonblocking.
   cp_bytes = params.get("CarParams", block=params.get_bool("IsOnroad"))
   initial_car_params = messaging.log_from_bytes(cp_bytes, car.CarParams) if cp_bytes is not None else None
-  from openpilot.common.control_io import ControlIO
-  io = ControlIO()
   bluetooth = CommandReader('attention')
-  bluetooth.bind_io(io)
-  io.start(.02)
-  try:
-    run_dm2(params, experimental_mode(params), initial_car_params, bluetooth=bluetooth)
-  finally:
-    io.close()
+  bluetooth.bind_cereal()
+  run_dm2(params, experimental_mode(params), initial_car_params, bluetooth=bluetooth)
 
 
 if __name__ == '__main__':

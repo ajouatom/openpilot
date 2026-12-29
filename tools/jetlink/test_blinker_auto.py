@@ -317,7 +317,8 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
   fake_params=types.ModuleType('openpilot.common.params')
   fake_params.Params=lambda:NS(get=lambda _:b'cp',get_int=lambda _:1,get_bool=lambda _:True)
   fake_cereal=types.ModuleType('openpilot.cereal')
-  fake_cereal.messaging=NS(SubMaster=lambda _:sm)
+  from tools.jetlink import indicator_test_io as wire
+  fake_cereal.messaging=NS(SubMaster=lambda _:sm, PubMaster=wire.capture())
   fake_cereal.car=NS(CarParams=NS(from_bytes=lambda _:nullcontext(NS(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19,
       safetyConfigs=[NS(safetyParam=HyundaiSafetyFlags.CANFD_BLINKER_KICK)]))))
@@ -535,25 +536,26 @@ def test_tbt_source_preserves_confirmed_hold_through_receiver_override(monkeypat
     state = 'waiting' if 4 <= index < 8 and initial_ack else 'sending'
     if index >= 8:
       state = peer_after if peer_after != 'stale' else 'waiting'
-    return json.dumps({'stamp': 10.+index*.05 - (1. if index >= 8 and peer_after == 'stale' else 0.),
-      'state': state, 'accepted_id': hold['id'] if hold and initial_ack and 4 <= index < 8 else None}).encode()
+    return wire.feedback({'stamp': 10.+index*.05 - (1. if index >= 8 and peer_after == 'stale' else 0.),
+      'state': state, 'accepted_id': hold['id'] if hold and initial_ack and 4 <= index < 8 else None}, kick)
 
   sm.update = tick
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS(
     get=lambda _: b'cp', get_int=lambda key: 1 if key in ('AutoBlinkerControl','AutoTurnControl') else 0,
     get_bool=lambda key: key == 'AlwaysLateral')))
-  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm),
+  from tools.jetlink import indicator_test_io as wire
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm, PubMaster=wire.capture(leases.append)),
     car=NS(CarParams=NS(from_bytes=lambda _: nullcontext(NS(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19,
       safetyConfigs=[NS(safetyParam=HyundaiSafetyFlags.CANFD_BLINKER_KICK)]))))))
-  sock = NS(setblocking=lambda _: None, recv=receive, send=lambda raw: sent.append(json.loads(raw)))
+  sock = NS(setblocking=lambda _: None, recv=receive, send=lambda raw: sent.append(wire.command(raw, kick)))
   monkeypatch.setattr(source.socket, 'socket', lambda **kw: sock)
   monkeypatch.setattr(source.select, 'select', lambda *args: ([sock] if len(sent) not in received else [], [], []))
   monkeypatch.setattr(source.time, 'monotonic', lambda: clock[0])
   monkeypatch.setattr(source.time, 'sleep', lambda _: None)
   monkeypatch.setattr(model, 'read_json', lambda *args: {})
   monkeypatch.setattr(model, 'config', dict)
-  monkeypatch.setattr(model, 'atomic_json', lambda path, value: leases.append(value) if path.name == 'physical-hold.json' else None)
+  monkeypatch.setattr(model, 'atomic_json', lambda *args: None)
   source.main(0, kick=kick)
   assert len(leases) == 100
   assert all(not record['events'] for record in sent)

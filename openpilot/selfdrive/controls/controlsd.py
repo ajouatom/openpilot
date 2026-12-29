@@ -516,9 +516,8 @@ class Controls:
     from openpilot.common.control_io import ControlIO, Tuning
 
     io = ControlIO()
-    self.physical_blinker_hold.bind_io(io)
-    # Never cache AlwaysLateral, impact reboot or live control permissions.
-    self.params = Tuning(io, self.params,
+    self.physical_blinker_hold.bind_cereal(io)
+    self.params = Tuning(io, self.params, live=('AlwaysLateral', 'ImpactDashcamReboot'),
                          ints=('UseLaneLineCurveSpeed', 'LatSuspendAngleDeg', 'AutoTurnControlSpeedTurn', 'SpeedFromPCM', 'LateralTorqueCustom'),
                          floats=('SteerRatioRate', 'CustomSR', 'LatSmoothSec', 'SteerActuatorDelay', 'StoppingAccel',
                                  'LongTuningKpV', 'LongTuningKiV', 'LongTuningKf', 'LateralTorqueAccelFactor', 'LateralTorqueFriction',

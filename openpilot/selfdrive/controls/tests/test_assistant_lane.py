@@ -9,7 +9,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import Assistant
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 
 
-@pytest.fixture(params=[False, True], ids=["direct", "worker"])
+@pytest.fixture(params=[False, True], ids=["direct", "cereal"])
 def voice(tmp_path, request):
   from openpilot.common.control_io import ControlIO
   shared = request.param
@@ -20,7 +20,8 @@ def voice(tmp_path, request):
   helper.assistant_lane = AssistantLane(tmp_path, lambda: now[0])
   io = ControlIO(lambda: now[0])
   if shared:
-    helper.assistant_lane.bind_io(io)
+    from openpilot.selfdrive.car.tests.control_transport import connect_lane
+    connect_lane(helper.assistant_lane, io)
   cs = car.CarState(canValid=True, gearShifter='drive', vEgo=25, vehicleSensorsInvalid=False)
   def tick(**kwargs):
     now[0] += .05
@@ -239,12 +240,15 @@ def test_native_signal_needs_transmitted_command_and_physical_lamp(voice, output
   helper, cs, tick, request, result = voice
   lane = helper.assistant_lane
   lane.native_signal = True
-  from openpilot.common.control_io import ControlIO
-  driver = NativeVoiceIndicator(output, lane.root)
+  from openpilot.selfdrive.car.tests.control_transport import Socket
+  from openpilot.selfdrive.carrot.control_messages import Latest
+  from openpilot.selfdrive.carrot.indicator_messages import read_signal
   now = lane.clock
-  sender = ControlIO(now)
+  sender = Socket()
+  native = Latest('carrotNativeSignal', read_signal, now, sock=sender)
+  driver = NativeVoiceIndicator(output, sender)
   if lane.inputs is not None:
-    driver.bind_io(sender)
+    lane.indicator = lambda: {'signal': native.get(.35, {})}
   tick()
   request(direction)
   tick()
@@ -270,10 +274,8 @@ def test_native_signal_needs_transmitted_command_and_physical_lamp(voice, output
   assert tick() == log.LaneChangeState.preLaneChange
   lamps(True)
   driver.update(now(), cc, cs, body, [])
-  if lane.inputs is not None:
-    assert tick() == log.LaneChangeState.preLaneChange
-    sender.service()
-    assert not sender.errors
+  if lane.inputs is None:
+    atomic_json(lane.root / 'signal.json', native.get(.35))
   assert tick() == log.LaneChangeState.laneChangeStarting
   assert result()['status'] == 'running'
 

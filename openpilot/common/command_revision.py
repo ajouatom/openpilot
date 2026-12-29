@@ -15,8 +15,8 @@ import weakref
 
 
 _HEADER = struct.Struct('iIII')
-# inotify.h: close-write, moved-from/to, delete, delete-self, move-self.
-_WATCH = 0x008 | 0x040 | 0x080 | 0x200 | 0x400 | 0x800
+# inotify.h: modify, attrib, close-write, moved-from/to, create, delete, delete-self, move-self.
+_WATCH = 0x002 | 0x004 | 0x008 | 0x040 | 0x080 | 0x100 | 0x200 | 0x400 | 0x800
 _LOST = 0x400 | 0x800 | 0x2000 | 0x4000 | 0x8000  # directory, mount, overflow, ignored
 _BATCH = 8192
 

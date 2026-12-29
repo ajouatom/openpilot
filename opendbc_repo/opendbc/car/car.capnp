@@ -334,6 +334,8 @@ struct CarState {
   teslaWheelLaneEvent @151 :Int64; # signed boot ns: negative left, positive right; 0 absent
   kickLaneRequest @152 :UInt8; # 0 none, 1/2 explicit left/right remote tap, 3 admitted right TBT
   kickLaneRequestMonoTime @153 :UInt64; # monotonic ns, last matching submitted output
+  kickIndicatorMask @154 :UInt8; # persisted isolation only, never steering permission
+  kickIndicatorMaskMonoTime @155 :UInt64;
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

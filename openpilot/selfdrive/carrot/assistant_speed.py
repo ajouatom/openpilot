@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels
-from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
+from openpilot.selfdrive.carrot.bluetooth.model import atomic_json
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import ROOT, IDENTITY
 
 
@@ -17,29 +17,56 @@ class AssistantSpeed:
     self.active = None
     # One producer and one consumer. The API allows one outstanding intent.
     # Never wait on a file, a Params read or a worker lock in the control loop.
-    self.inbox = deque(maxlen=1)
+    self.inbox = self.cancelled_id = None
     self.outbox = deque(maxlen=1)
-    self.cancelled_id = self.revision = None
+    self.inputs = None
     self.last_poll = self.started
     self.gap_watch = None
     self.gap_observed = None
 
   @property
   def pending(self):
-    return bool(self.inbox) and self.active is None
+    return self.inbox is not None and self.active is None
 
-  def bind_io(self, io, params):
-    from openpilot.common.command_revision import CommandRevision
-    self.revision = CommandRevision(self.root / 'cancel.json')
-    io.every(lambda: self.service(params))
+  def bind_cereal(self, io, params, *, sock=None):
+    from openpilot.selfdrive.carrot.control_messages import Latest
 
-  def service(self, params):
-    """File side only. No vehicle decisions here, including when the worker is late."""
-    started = self.clock()
-    # Include a missed poll, not just time spent in this particular read.
-    if self.revision and started - self.last_poll > .03:
-      self.started = max(self.started, started - .03)
-    self.last_poll = started
+    def receive(value, stamp):
+      speed = value.speed
+      if not IDENTITY.fullmatch(speed.id):
+        return None
+      return {'id': speed.id, 'time': speed.time, 'action': speed.action, 'value': None if speed.value == -1 else speed.value}, speed.cancelled
+
+    self.inputs = Latest('carrotAssistant', receive, self.clock, changes=(self.root / 'cancel.json',), sock=sock)
+    keys = ('LongitudinalPersonality', 'CruiseGapLevels', 'LongitudinalPersonalityMax')
+    paths = tuple(Path(params.get_param_path(key)) for key in keys) if hasattr(type(params), 'get_param_path') else ()
+    self.gap_settings = io.watch(lambda: self._gap(params), .05, changes=paths)
+    io.every(lambda: self._feedback(params))
+
+  def poll(self):
+    if self.inputs is None:
+      return
+    now = self.clock()
+    if now - self.last_poll > .03:
+      self.started = max(self.started, now - .03)
+    self.last_poll = now
+    item = self.inputs.snapshot(.03)
+    if item is None:
+      self.started = max(self.started, self.clock())
+    elif item[1]:
+      command, cancel = item[1]
+      if cancel:
+        self.cancelled_id = cancel
+      if self.inbox is None and self.active is None and command['id'] not in self.seen:
+        self.seen.append(command['id'])
+        self.inbox = item
+
+  @staticmethod
+  def _gap(params):
+    return (params.get_int('LongitudinalPersonality') + 1,
+            cruise_gap_levels(params.get_int('CruiseGapLevels'), params.get_int('LongitudinalPersonalityMax')))
+
+  def _feedback(self, params):
     if self.outbox:
       result = self.outbox.popleft()
       try:
@@ -54,36 +81,6 @@ class AssistantSpeed:
       except (OSError, ValueError, TypeError):
         self.gap_observed = None
       return
-
-    if self.inbox:
-      self.refresh_cancel()
-      return
-
-    revision = self.revision.current() if self.revision else 0
-    if revision is None:
-      return
-    command = read_json(self.request_path, {})
-    if not isinstance(command, dict):
-      return
-    identity = command.get('id')
-    if (not isinstance(identity, str) or not IDENTITY.fullmatch(identity) or identity in self.seen or
-        not isinstance(command.get('action'), str)):
-      return
-    gap = None
-    if command.get('action') in ('gap_set', 'gap_min', 'gap_max'):
-      try:
-        gap = (params.get_int('LongitudinalPersonality') + 1,
-               cruise_gap_levels(params.get_int('CruiseGapLevels'), params.get_int('LongitudinalPersonalityMax')))
-      except (OSError, ValueError, TypeError):
-        pass
-    self.refresh_cancel()
-    self.seen.append(identity)
-    self.inbox.append((command, gap, started, revision))
-
-  def refresh_cancel(self):
-    cancelled = read_json(self.root / 'cancel.json', {})
-    if isinstance(cancelled, dict) and cancelled.get('id'):
-      self.cancelled_id = cancelled['id']
 
   def publish(self, status, reason='', current=None):
     if self.active is None:
@@ -100,17 +97,19 @@ class AssistantSpeed:
   def read(self, *, allowed, current, minimum, maximum):
     if not self.pending:
       return None
-    command, gap, started, revision = self.inbox.popleft()
+    item, self.inbox = self.inbox, None
+    command, _ = item[1]
     self.active = {**command, 'previous': float(current)}
     now, stamp = self.clock(), command.get('time')
     # Reject a stalled read or handoff after three control periods, even within the API TTL.
-    if command['id'] == self.cancelled_id or (self.revision and self.revision.current() != revision):
+    if command['id'] == self.cancelled_id or not self.inputs.current(item):
       self.publish('cancelled', 'permission_revoked')
-    elif type(stamp) not in (float, int) or not self.started <= stamp <= now or now - stamp > 1 or now - started > .03:
+    elif type(stamp) not in (float, int) or not self.started <= stamp <= now or now - stamp > 1 or not 0 <= now - item[0] <= .03:
       self.publish('expired', 'request_expired')
     elif not allowed:
       self.publish('rejected', 'cruise_inactive_or_driver_override')
     elif command.get('action') in ('gap_set', 'gap_min', 'gap_max'):
+      gap = self.gap_settings.get(.15)
       if gap is None:
         self.publish('rejected', 'gap_unavailable')
         return None

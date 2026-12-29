@@ -179,7 +179,7 @@ def test_common_detector_settings_match_external_output(mode, selected, legacy_m
     helper = NS(frame=100, kick_supported=native, external_indicator_supported=not native,
                 boundary_indicator_supported=True, indicator_journal_time=0.,
                 params=NS(get_bool=lambda key, bools=bools:bools.get(key, False), get_int=get_int, get_float=lambda key:0.))
-    helper.journal = helper.indicator_config = None
+    helper.journal = helper.kick_feedback = helper.indicator_config = None
     helper._load_indicator_settings = scope['_load_indicator_settings'].__get__(helper)
     helper.read_indicator_settings = scope['read_indicator_settings'].__get__(helper)
     for snapshot in (None, helper.read_indicator_settings()):
@@ -650,6 +650,7 @@ def test_kick_car_state_revokes_before_journal_worker_runs(source_output, tmp_pa
   io = ControlIO(lambda: now[0])
   gate.bind_io(io)
   gate.owner.acquire(True)
+  assert gate.request(cs, 10., True, True) == 0
   io.service()
   if source == kick.TBT_RIGHT:
     hold_record(record, 10., direction='right')

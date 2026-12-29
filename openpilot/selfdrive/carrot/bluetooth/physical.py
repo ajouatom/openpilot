@@ -31,10 +31,12 @@ class HoldReader:
     self.next_mode = self.next_read = 0.
     self.mode, self.value = 0, {}
 
-  def bind_io(self, io):
+  def bind_cereal(self, io):
     if self.supported:
+      from openpilot.selfdrive.carrot.control_messages import Latest
+      from openpilot.selfdrive.carrot.indicator_messages import indicator_state
       self.mode_input = io.watch(lambda: self.params.get_int('AutoBlinkerControl'), .2)
-      self.hold_input = io.watch(self._read_hold, .04)
+      self.hold_input = Latest('carrotIndicator', indicator_state)
 
   def _read_hold(self):
     try:

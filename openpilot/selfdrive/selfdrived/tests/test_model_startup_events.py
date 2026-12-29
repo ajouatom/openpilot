@@ -222,7 +222,7 @@ def test_early_engage_shows_initializing_while_gear_still_blocks_enable():
   events = Events({EventName.wrongGear, EventName.selfdriveInitializing, EventName.buttonEnable})
   events.create_alerts = lambda *args: [gear, initializing]
   state = SimpleNamespace(enabled=False, events=events, AM=manager, sm=SimpleNamespace(frame=1),
-                          CP=None, personality=0, is_metric=True,
+                          CP=None, personality=0, is_metric=True, tesla_blindspot=0,
                           state_machine=SimpleNamespace(current_alert_types=['noEntry'], soft_disable_timer=0))
   update(state, None)
   assert manager.current_alert.alert_type == 'selfdriveInitializing/noEntry'
@@ -241,7 +241,7 @@ def test_gear_alert_returns_after_initialization_and_disable_alerts_are_retained
   events = Events({EventName.wrongGear, EventName.buttonEnable})
   events.create_alerts = lambda *args: [gear]
   state = SimpleNamespace(enabled=False, events=events, AM=manager, sm=SimpleNamespace(frame=1),
-                          CP=None, personality=0, is_metric=True,
+                          CP=None, personality=0, is_metric=True, tesla_blindspot=0,
                           state_machine=SimpleNamespace(current_alert_types=['noEntry'], soft_disable_timer=0))
   update(state, None)
   assert manager.current_alert.alert_type == 'wrongGear/noEntry'

@@ -5,7 +5,7 @@ import pytest
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 from openpilot.selfdrive.carrot.server.services.assistant_drive import AssistantDrive
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
-from openpilot.selfdrive.carrot.assistant_speed import AssistantSpeed
+from openpilot.selfdrive.car.tests.control_transport import SpeedHarness as AssistantSpeed
 
 
 @pytest.fixture
