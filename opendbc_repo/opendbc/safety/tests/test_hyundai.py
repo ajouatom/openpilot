@@ -248,6 +248,43 @@ class TestHyundaiLongitudinalSafetyCameraSCC(HyundaiLongitudinalBase, TestHyunda
     self.safety.set_safety_hooks(CarParams.SafetyModel.hyundai, HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC)
     self.safety.init_tests()
 
+  def test_cn7_and_casper_cruise_sources(self):
+    def alt(button=0, main=False):
+      return libsafety_py.make_CANPacket(0x3EF, 0, bytes(7) + bytes([(button << 4) | (int(main) << 2)]))
+
+    base = HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CAMERA_SCC
+    # Reconfigure in both directions to catch a latched alternate source.
+    for clu11 in (False, True, False):
+      flags = base | (HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS if clu11 else HyundaiSafetyFlags.EV_GAS)
+      self.safety.set_safety_hooks(CarParams.SafetyModel.hyundai, flags)
+      self.safety.init_tests()
+      self._rx(alt())
+      # A different bus or malformed DLC must not toggle MAIN.
+      for addr, data in ((0x4F1, b"\x08" + bytes(3)), (0x3EF, bytes(7) + b"\x04")):
+        self._rx(libsafety_py.make_CANPacket(addr, 2, data))
+        self.assertFalse(self.safety.get_acc_main_on())
+        self._rx(libsafety_py.make_CANPacket(addr, 0, data[:-1]))
+        self.assertFalse(self.safety.get_acc_main_on())
+      selected, other = (self._button_msg, alt) if clu11 else (alt, self._button_msg)
+      self._rx(other(0, True))
+      self.assertFalse(self.safety.get_acc_main_on())
+      self._rx(selected(0, True))
+      self.assertTrue(self.safety.get_acc_main_on())
+      self._rx(selected(0))
+      for button in (1, 2):
+        self._rx(other(button))
+        self._rx(other(0))
+        self.assertFalse(self.safety.get_controls_allowed())
+        self._rx(selected(button))
+        self._rx(other(0))
+        self.assertFalse(self.safety.get_controls_allowed())
+        self._rx(selected(0))
+        self.assertTrue(self.safety.get_controls_allowed())
+        self._rx(other(4))
+        self.assertTrue(self.safety.get_controls_allowed())
+        self._rx(selected(4))
+        self.assertFalse(self.safety.get_controls_allowed())
+
   def _accel_msg(self, accel, aeb_req=False, aeb_decel=0):
     values = {
       "aReqRaw": accel,
