@@ -473,9 +473,20 @@ class DisplayLeadLateralFilter:
     self.filter = FirstOrderFilter(0.0, 0.4, DT_CTRL, initialized=False)
     self.target = None
     self.distance = None
+    self._radar = self._model = self._snapshot = None
 
   def update(self, radar_state, model_v2=None):
-    display = _display_snapshot(radar_state, model_v2)
+    # SubMaster replaces readers on receipt. Reuse geometry only for the same
+    # two readers, never for mutable inputs. Keep filtering at the control rate.
+    if self._snapshot is not None and radar_state is self._radar and model_v2 is self._model:
+      display = self._snapshot
+    else:
+      display = _display_snapshot(radar_state, model_v2)
+      if isinstance(radar_state, log.RadarState.Reader) and isinstance(model_v2, log.ModelDataV2.Reader):
+        self._radar, self._model, self._snapshot = radar_state, model_v2, display
+      else:
+        self._radar = self._model = self._snapshot = None
+
     lead = display.lead
     if lead is None:
       self.filter.initialized = False

@@ -42,6 +42,7 @@ def exact(actual, expected):
 
 def test_native_loaded():
   assert radar_backend.BACKEND == can_backend.BACKEND == 'cython'
+  assert can_backend.prepare is not None
 
 
 def test_explicit_python_comparison_mode(monkeypatch):
@@ -52,7 +53,7 @@ def test_explicit_python_comparison_mode(monkeypatch):
       importlib.reload(can_backend)
       assert radar_backend.BACKEND == can_backend.BACKEND == 'python'
       assert radar_backend.motion is radar_backend.nearest_segment is None
-      assert can_backend.pack is can_backend.raw_values is can_backend.Decoder is None
+      assert can_backend.pack is can_backend.raw_values is can_backend.Decoder is can_backend.prepare is None
   finally:
     importlib.reload(radar_backend)
     importlib.reload(can_backend)
@@ -204,3 +205,31 @@ def test_counter_checksum_rejection_state(monkeypatch):
     actual = states[1].parse(1_000_000_000 + n * 10_000_000, bytes(data))
     assert actual == expected
     assert states[0] == states[1]
+
+
+@pytest.mark.parametrize("little", [False, True])
+@pytest.mark.parametrize("width", [1, 7, 8, 9, 17, 32, 53, 63, 64, 65])
+def test_write_plan_rounding_truncation_and_alias_order(tmp_path, little, width):
+  path = tmp_path / "plan.dbc"
+  # The alias overlaps the start of VALUE. Supply both orders and omit fields
+  # on subsequent sends to catch stale bits and reordering by the encoder.
+  order = int(little)
+  start = 3 if little else 4
+  path.write_text(f'BO_ 1 TEST: 10 ECU\n'
+                  f' SG_ VALUE : {start}|{width}@{order}- (0.125,-2) [0|0] "" ECU\n'
+                  f' SG_ ALIAS : {start}|3@{order}+ (1,0) [0|0] "" ECU\n'
+                  f' SG_ COUNTER : 72|8@1+ (1,0) [0|0] "" ECU\n')
+  ref, fast = CANPacker(str(path)), CANPacker(str(path))
+  assert set(ref.dbc.addr_to_msg[1].sigs) == {"VALUE", "ALIAS", "COUNTER"}
+  assert can_backend.prepare(ref.dbc) is can_backend.prepare(fast.dbc)
+  values = [True, -(1 << 90), 1 << 80, -(1 << 60), 1 << 60]
+  for boundary in (-2.0625, -1.9375, -0.0625, 0.0625):
+    values.extend((math.nextafter(boundary, -math.inf), boundary, math.nextafter(boundary, math.inf)))
+  for value in values:
+    for fields in ({"VALUE": value, "ALIAS": 7}, {"ALIAS": 7, "VALUE": value}, {"COUNTER": -1}, {}):
+      assert fast.pack(1, fields, 254) == ref.pack_python(1, fields, 254)
+      assert ref.counters == fast.counters
+  for value, error in ((math.nan, ValueError), (math.inf, OverflowError), (1 << 2000, OverflowError)):
+    for pack in (fast.pack, ref.pack_python):
+      with pytest.raises(error):
+        pack(1, {"VALUE": value})

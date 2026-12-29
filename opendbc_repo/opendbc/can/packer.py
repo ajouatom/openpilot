@@ -8,6 +8,8 @@ from opendbc.can import native
 class CANPacker:
   def __init__(self, dbc_name: str):
     self.dbc = DBC(dbc_name)
+    if native.prepare is not None:
+      native.prepare(self.dbc)
     self.counters: dict[int, int] = {}
 
   def pack(self, address: int, values: dict[str, float], rx_counter: int | None = None) -> bytearray:
