@@ -108,11 +108,11 @@ jobs:
             openpilot/selfdrive/modeld/tests/test_jetlink.py openpilot/selfdrive/ui/tests/test_egl_shutdown.py \
             openpilot/common/tests/test_runtime_diagnostics.py \
             openpilot/selfdrive/modeld/tests/test_camera_sync.py \
-            openpilot/selfdrive/modeld/tests/test_camera_gap.py \
+            openpilot/selfdrive/modeld/tests/test_camera_gap.py openpilot/selfdrive/modeld/tests/test_device_status.py \
             openpilot/selfdrive/modeld/tests/test_jetlink_phase.py \
             openpilot/selfdrive/modeld/tests/test_jetlink_mac.py
           python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/selfdrive/carrot/tests -q \
-            openpilot/selfdrive/carrot/tests/test_carrot_navi.py \
+            openpilot/selfdrive/carrot/tests/test_carrot_navi.py openpilot/selfdrive/carrot/tests/test_nav_retry.py \
             openpilot/selfdrive/carrot/tests/test_cluster_scene.py
       - name: Protected storage with real loop filesystem and isolated mounts
         run: |

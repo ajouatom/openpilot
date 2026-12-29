@@ -20,6 +20,14 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.modeld.parallax.vision.camera425 import CameraViews
 
 
+def delayed(sm):
+  # Measure at publication, in the same clock domain as camera EOF. Sampling
+  # the current time here would add the phase offset of the research reader.
+  eof = sm['modelV2'].timestampEof
+  age = sm.logMonoTime['modelV2'] - eof
+  return not (eof > 0 and 0 < age < 90_000_000)
+
+
 def ready(pin):
   j, d = [json.loads(Path('/dev/shm/carrot-jetlink' + tail + '.json').read_text()) for tail in ('', '-model')]
   return (all(0 <= time.monotonic() - obj['updated'] < 2 for obj in (j, d))
@@ -44,6 +52,7 @@ def capture(p, sm, parent, pin):
   if not wc.connect(False) or not cc.connect(False):
     return
   recent = deque(maxlen=20)
+  pause_until = 0.
   di, dc = -1, None
   with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as sock:
     sock.settimeout(.5)
@@ -72,6 +81,14 @@ def capture(p, sm, parent, pin):
             return
         except BlockingIOError:
           break
+      if delayed(sm):
+        pause_until = time.monotonic() + .75
+      if time.monotonic() < pause_until:
+        # Drain without conversion while paused. Continue updating the guard
+        # on each wide frame, independently of the driving model.
+        cc.recv(0)
+        di, dc = -1, None
+        continue
       fid, sof, eof = wc.frame_id, wc.timestamp_sof, wc.timestamp_eof
       rpy = np.array(sm['liveCalibration'].rpyCalib)
       strips, wide = views.wide(buf, rpy)
@@ -87,6 +104,9 @@ def capture(p, sm, parent, pin):
       sm.update(0)
       if not enabled(p, sm):
         return
+      if delayed(sm):
+        pause_until = time.monotonic() + .75
+        continue
       if not 0 <= time.monotonic_ns() - sof < 100000000:
         continue
       try:

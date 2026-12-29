@@ -17,8 +17,10 @@ class PublishState:
     self.prev_brake_3ms2_probs = np.zeros(ModelConstants.FCW_3MS2_PROBS_WIDTH, dtype=np.float32)
 
 def fill_xyzt(builder, t, x, y, z, x_std=None, y_std=None, z_std=None):
-  builder.t = t
-  builder.x = x.tolist()
+  if t is not None:
+    builder.t = t
+  if x is not None:
+    builder.x = x.tolist()
   builder.y = y.tolist()
   builder.z = z.tolist()
   if x_std is not None:
@@ -29,8 +31,10 @@ def fill_xyzt(builder, t, x, y, z, x_std=None, y_std=None, z_std=None):
     builder.zStd = z_std.tolist()
 
 def fill_xyvat(builder, t, x, y, v, a, x_std=None, y_std=None, v_std=None, a_std=None):
-  builder.t = t
-  builder.x = x.tolist()
+  if t is not None:
+    builder.t = t
+  if x is not None:
+    builder.x = x.tolist()
   builder.y = y.tolist()
   builder.v = v.tolist()
   builder.a = a.tolist()
@@ -42,6 +46,23 @@ def fill_xyvat(builder, t, x, y, v, a, x_std=None, y_std=None, v_std=None, a_std
     builder.vStd = v_std.tolist()
   if a_std is not None:
     builder.aStd = a_std.tolist()
+
+# Same scaled least-squares solve as numpy.polynomial.polyfit. Only the
+# constant time grid and column scaling are shared. Never cache a prediction.
+_PATH_V = np.polynomial.polynomial.polyvander(ModelConstants.T_IDXS, ModelConstants.POLY_PATH_DEGREE)
+_PATH_SCALE = np.sqrt(np.square(_PATH_V.T).sum(1))
+_PATH_LHS = _PATH_V / _PATH_SCALE
+_PATH_RCOND = len(_PATH_V) * np.finfo(_PATH_V.dtype).eps
+
+
+def fill_plan_poly(builder, position):
+  # Wire positions are float32. Match the original readback into float64.
+  xyz = np.asarray(position, np.float32).astype(np.float64)
+  coeffs = (np.linalg.lstsq(_PATH_LHS, xyz, _PATH_RCOND)[0].T / _PATH_SCALE).T
+  builder.xCoefficients = coeffs[:, 0].tolist()
+  builder.yCoefficients = coeffs[:, 1].tolist()
+  builder.zCoefficients = coeffs[:, 2].tolist()
+
 
 def fill_xyz_poly(builder, degree, x, y, z):
   xyz = np.stack([x, y, z], axis=1)
@@ -56,7 +77,7 @@ def fill_lane_line_meta(builder, lane_lines, lane_line_probs):
   builder.rightY = lane_lines[2].y[0]
   builder.rightProb = lane_line_probs[2]
 
-def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capnp._DynamicStructBuilder) -> None:
+def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capnp._DynamicStructBuilder, *, position=None) -> None:
   msg.valid = modelv2_send.valid
   modelV2 = modelv2_send.modelV2
   driving_model_data = msg.drivingModelData
@@ -68,12 +89,53 @@ def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capn
   driving_model_data.meta.laneChangeState = modelV2.meta.laneChangeState
   driving_model_data.meta.laneChangeDirection = modelV2.meta.laneChangeDirection
   fill_lane_line_meta(driving_model_data.laneLineMeta, modelV2.laneLines, modelV2.laneLineProbs)
+  if position is not None:
+    fill_plan_poly(driving_model_data.path, position)
+    return
   fill_xyz_poly(driving_model_data.path, ModelConstants.POLY_PATH_DEGREE, modelV2.position.x, modelV2.position.y, modelV2.position.z)
+
+def _line_times(plan_x):
+  # X_IDXS is increasing. Even with a reversing plan, all intervals skipped
+  # for the previous target remain below the next one. Keep first crossings.
+  t, last = ModelConstants.T_IDXS, ModelConstants.IDX_N - 1
+  result = [0.0]
+  j = 0
+  for target in ModelConstants.X_IDXS[1:]:
+    while j < last and plan_x[j + 1] < target:
+      j += 1
+    if j == last:
+      result.extend([float(t[last])] * (last + 1 - len(result)))
+      break
+    dx = plan_x[j + 1] - plan_x[j]
+    if dx <= 1e-9:
+      value = t[j]
+    else:
+      p = (target - plan_x[j]) / dx
+      if p < 0.0:
+        p = 0.0
+      elif p > 1.0:
+        p = 1.0
+      value = p * t[j + 1] + (1.0 - p) * t[j]
+    result.append(max(result[-1], float(t[last] if math.isnan(value) else value)))
+  return result
+
+
+def prepare_model_layout(model):
+  # New per-frame builders only. Nothing depends on an outstanding reply.
+  for field in (model.position, model.velocity, model.acceleration, model.orientation, model.orientationRate):
+    field.t = ModelConstants.T_IDXS
+  for name, count in (('laneLines', 4), ('roadEdges', 2)):
+    for field in model.init(name, count):
+      field.x = ModelConstants.X_IDXS
+  for lead in model.init('leadsV3', 3):
+    lead.t = ModelConstants.LEAD_T_IDXS
+  model.meta.init('disengagePredictions').t = ModelConstants.META_T_IDXS
+
 
 def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, np.ndarray], action: log.ModelDataV2.Action,
                    publish_state: PublishState, vipc_frame_id: int, vipc_frame_id_extra: int,
                    frame_id: int, frame_drop: float, timestamp_eof: int, model_execution_time: float,
-                   valid: bool) -> None:
+                   valid: bool, *, layout_ready=False) -> None:
   frame_age = frame_id - vipc_frame_id if frame_id > vipc_frame_id else 0
   frame_drop_perc = frame_drop * 100
   msg.valid = valid
@@ -87,82 +149,45 @@ def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, 
   modelV2.modelExecutionTime = model_execution_time
 
   # plan
-  fill_xyzt(modelV2.position, ModelConstants.T_IDXS, *net_output_data['plan'][0,:,Plan.POSITION].T, *net_output_data['plan_stds'][0,:,Plan.POSITION].T)
-  fill_xyzt(modelV2.velocity, ModelConstants.T_IDXS, *net_output_data['plan'][0,:,Plan.VELOCITY].T)
-  fill_xyzt(modelV2.acceleration, ModelConstants.T_IDXS, *net_output_data['plan'][0,:,Plan.ACCELERATION].T)
-  fill_xyzt(modelV2.orientation, ModelConstants.T_IDXS, *net_output_data['plan'][0,:,Plan.T_FROM_CURRENT_EULER].T)
+  plan_t = None if layout_ready else ModelConstants.T_IDXS
+  fill_xyzt(modelV2.position, plan_t, *net_output_data['plan'][0,:,Plan.POSITION].T, *net_output_data['plan_stds'][0,:,Plan.POSITION].T)
+  fill_xyzt(modelV2.velocity, plan_t, *net_output_data['plan'][0,:,Plan.VELOCITY].T)
+  fill_xyzt(modelV2.acceleration, plan_t, *net_output_data['plan'][0,:,Plan.ACCELERATION].T)
+  fill_xyzt(modelV2.orientation, plan_t, *net_output_data['plan'][0,:,Plan.T_FROM_CURRENT_EULER].T)
   # Record the model's uncertainty for offline curve-policy comparison. This
   # publishes existing outputs; no controller consumes these stds yet.
-  fill_xyzt(modelV2.orientationRate, ModelConstants.T_IDXS, *net_output_data['plan'][0,:,Plan.ORIENTATION_RATE].T,
+  fill_xyzt(modelV2.orientationRate, plan_t, *net_output_data['plan'][0,:,Plan.ORIENTATION_RATE].T,
             *net_output_data['plan_stds'][0,:,Plan.ORIENTATION_RATE].T)
 
   # action
   modelV2.action = action
 
-  # times at X_IDXS of edges and lines aren't used
-  # LINE_T_IDXS: list[float] = []
+  LINE_T_IDXS = _line_times(net_output_data['plan'][0, :, Plan.POSITION][:, 0].tolist())
 
-  # times at X_IDXS according to model plan
-  LINE_T_IDXS = [np.nan] * ModelConstants.IDX_N
-  LINE_T_IDXS[0] = 0.0
-  plan_x = net_output_data['plan'][0, :, Plan.POSITION][:, 0].tolist()
-  Tmax = ModelConstants.T_IDXS[ModelConstants.IDX_N - 1]
-  for xidx in range(1, ModelConstants.IDX_N):
-    tidx = 0
-    # increment tidx until we find an element that's further away than the current xidx
-    while tidx < ModelConstants.IDX_N - 1 and plan_x[tidx + 1] < ModelConstants.X_IDXS[xidx]:
-      tidx += 1
-    if tidx == ModelConstants.IDX_N - 1:
-      for k in range(xidx, ModelConstants.IDX_N):
-        LINE_T_IDXS[k] = Tmax
-      break  
-    # interpolate to find `t` for the current xidx
-    current_x_val = plan_x[tidx]
-    next_x_val = plan_x[tidx + 1]
-
-    dx = next_x_val - current_x_val
-    if dx <= 1e-9:
-      LINE_T_IDXS[xidx] = ModelConstants.T_IDXS[tidx]
-    else:
-      p = (ModelConstants.X_IDXS[xidx] - current_x_val) / dx
-      if p < 0.0: p = 0.0                                   
-      elif p > 1.0: p = 1.0                                 
-      LINE_T_IDXS[xidx] = p * ModelConstants.T_IDXS[tidx + 1] + (1.0 - p) * ModelConstants.T_IDXS[tidx]
-
-    #p = (ModelConstants.X_IDXS[xidx] - current_x_val) / (next_x_val - current_x_val) if abs(
-    #  next_x_val - current_x_val) > 1e-9 else float('nan')
-    #LINE_T_IDXS[xidx] = p * ModelConstants.T_IDXS[tidx + 1] + (1 - p) * ModelConstants.T_IDXS[tidx]
-
-  LINE_T_IDXS = [float(Tmax if math.isnan(float(v)) else float(v)) for v in LINE_T_IDXS]
-
-  # 鍮꾨궡由?monotonic non-decreasing) 蹂댁젙 (?쒖닔 ?뚯씠?? numpy 遺덉궗??
-  running = LINE_T_IDXS[0]
-  for i in range(1, len(LINE_T_IDXS)):
-      if LINE_T_IDXS[i] < running:
-          LINE_T_IDXS[i] = running
-      else:
-          running = LINE_T_IDXS[i]
-
+  line_x = None if layout_ready else np.asarray(ModelConstants.X_IDXS)
   # lane lines
-  modelV2.init('laneLines', 4)
+  if not layout_ready:
+    modelV2.init('laneLines', 4)
   for i in range(4):
     lane_line = modelV2.laneLines[i]
-    fill_xyzt(lane_line, LINE_T_IDXS, np.array(ModelConstants.X_IDXS), net_output_data['lane_lines'][0,i,:,0], net_output_data['lane_lines'][0,i,:,1])
+    fill_xyzt(lane_line, LINE_T_IDXS, line_x, net_output_data['lane_lines'][0,i,:,0], net_output_data['lane_lines'][0,i,:,1])
   modelV2.laneLineStds = net_output_data['lane_lines_stds'][0,:,0,0].tolist()
   modelV2.laneLineProbs = net_output_data['lane_lines_prob'][0,1::2].tolist()
 
   # road edges
-  modelV2.init('roadEdges', 2)
+  if not layout_ready:
+    modelV2.init('roadEdges', 2)
   for i in range(2):
     road_edge = modelV2.roadEdges[i]
-    fill_xyzt(road_edge, LINE_T_IDXS, np.array(ModelConstants.X_IDXS), net_output_data['road_edges'][0,i,:,0], net_output_data['road_edges'][0,i,:,1])
+    fill_xyzt(road_edge, LINE_T_IDXS, line_x, net_output_data['road_edges'][0,i,:,0], net_output_data['road_edges'][0,i,:,1])
   modelV2.roadEdgeStds = net_output_data['road_edges_stds'][0,:,0,0].tolist()
 
   # leads
-  modelV2.init('leadsV3', 3)
+  if not layout_ready:
+    modelV2.init('leadsV3', 3)
   for i in range(3):
     lead = modelV2.leadsV3[i]
-    fill_xyvat(lead, ModelConstants.LEAD_T_IDXS, *net_output_data['lead'][0,i].T, *net_output_data['lead_stds'][0,i].T)
+    fill_xyvat(lead, None if layout_ready else ModelConstants.LEAD_T_IDXS, *net_output_data['lead'][0,i].T, *net_output_data['lead_stds'][0,i].T)
     lead.prob = net_output_data['lead_prob'][0,i].tolist()
     lead.probTime = ModelConstants.LEAD_T_OFFSETS[i]
 
@@ -175,9 +200,11 @@ def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, 
     meta.desireState = [0.0] * ModelConstants.DESIRE_PRED_WIDTH
   meta.desirePrediction = net_output_data['desire_pred'][0].reshape(-1).tolist()
   meta.engagedProb = net_output_data['meta'][0,Meta.ENGAGED].item()
-  meta.init('disengagePredictions')
+  if not layout_ready:
+    meta.init('disengagePredictions')
   disengage_predictions = meta.disengagePredictions
-  disengage_predictions.t = ModelConstants.META_T_IDXS
+  if not layout_ready:
+    disengage_predictions.t = ModelConstants.META_T_IDXS
   disengage_predictions.brakeDisengageProbs = net_output_data['meta'][0,Meta.BRAKE_DISENGAGE].tolist()
   disengage_predictions.gasDisengageProbs = net_output_data['meta'][0,Meta.GAS_DISENGAGE].tolist()
   disengage_predictions.steerOverrideProbs = net_output_data['meta'][0,Meta.STEER_OVERRIDE].tolist()

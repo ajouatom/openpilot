@@ -178,7 +178,11 @@ class Warp:
       if result._buffer() is not buf:
         raise ValueError('Jetlink warp output binding mismatch')
       self.cached_output = buf, result.uop
-    self._read_output(result, np.empty(SPEC.warped_shape, np.uint8))
+    pixels = self._read_output(result, np.empty(SPEC.warped_shape, np.uint8))
+    if self.cached_output is not None:
+      reference = self.read_result(result, np.empty_like(pixels))
+      if not np.array_equal(reference, pixels):
+        raise ValueError('Jetlink cached copy changed warp pixels')
     return (submitted - started) * 1000, (time.monotonic() - submitted) * 1000
 
   def save_prepared(self, path, width, height):
@@ -217,7 +221,13 @@ class Warp:
       buf = _invalidate_output(result, self.cached_output)
       if (output_buffer is not None and output_buffer.dtype == np.uint8 and output_buffer.shape == tuple(result.shape)
           and output_buffer.flags.c_contiguous and output_buffer.flags.writeable):
-        buf.copyout(memoryview(output_buffer).cast('B'))
+        # _invalidate_output already waited for this exact allocation and
+        # invalidated its cache. Avoid QCOMAllocator._do_copy's second sync.
+        dest = memoryview(output_buffer).cast('B')
+        if callable(getattr(buf._buf, 'cpu_view', None)) and buf.nbytes == dest.nbytes:
+          dest[:] = buf._buf.cpu_view().mv[:buf.nbytes]
+        else:
+          buf.copyout(dest)
         return output_buffer
     return self.read_result(result, output_buffer)
 
@@ -307,6 +317,7 @@ def prime_restored_warp(size, prepared, inputs, frames):
 
 
 class JoiningModel:
+  frame_setup = None
   warp_cache_enabled = False
   refresh_warp_cache = False
   prewarm_allowed = False
@@ -514,6 +525,8 @@ class JoiningModel:
                            output_buffer=self.client.image_buffer())
         warped = time.monotonic()
         map_options = {'nav_metadata': getattr(self, 'nav_metadata', None)} if getattr(self.client, 'deferred_nav', False) else {}
+        if self.frame_setup is not None and self.spec.sha256 == PARALLAX_SHA:
+          map_options['while_waiting'] = self.frame_setup
         result = self.client.infer(images, self.packed, self.frame, self.reset, source_sof=self.source_sof, **map_options)
         replied = time.monotonic()
         self.reset = False

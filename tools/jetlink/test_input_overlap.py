@@ -250,6 +250,17 @@ def test_warp_output_needs_completion_and_invalidation_every_frame(monkeypatch):
     assert warp._read_output(result, dst) is dst
     assert np.all(dst == i)
   assert calls == ['complete', 'invalidate', 'copy'] * 2
+  def direct():
+    assert calls[-2:] == ['complete', 'invalidate']
+    calls.append('direct')
+    return NS(mv=memoryview(bytes([len(calls)]) * 16))
+  buf.nbytes = dst.nbytes
+  buf._buf.cpu_view = direct
+  for i in (9, 12):
+    assert warp._read_output(result, dst) is dst
+    assert np.all(dst == i)
+  assert calls[-6:] == ['complete', 'invalidate', 'direct'] * 2
+
   def fail(*args, **kwargs):
     raise OSError('invalidate failed')
   kgsl.IOCTL_KGSL_GPUMEM_SYNC_CACHE = fail

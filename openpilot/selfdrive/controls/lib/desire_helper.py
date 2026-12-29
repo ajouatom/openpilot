@@ -161,17 +161,23 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   # params/model
   # ─────────────────────────────────────────────
-  def _update_params_periodic(self):
+  def read_indicator_settings(self):
+    # Configuration only. Journal, lamp ownership and live commands are evaluated in update().
+    mode = self.params.get_int("AutoBlinkerControl")
+    kick = self.params.get_bool("CanfdBlinkerKick")
+    supported = self.kick_supported if kick else self.external_indicator_supported
+    lamp_mode = supported and mode in (1, 2) and not self.params.get_bool("CanfdBlinkerControl")
+    return (mode, kick, lamp_mode and self.params.get_bool("ManualLaneChangeIndicator"),
+            lamp_mode and self.params.get_bool("ManualTurnIndicator"),
+            lamp_mode and self.params.get_bool("ModelDesireIndicator"),
+            lamp_mode and self.params.get_bool("ModelPathIndicator"))
+
+  def _update_params_periodic(self, indicator_settings=None):
     if self.kick_supported or self.boundary_indicator_supported and (self.frame == 1 or self.frame % 20 == 0):
-      mode = self.params.get_int("AutoBlinkerControl")
-      kick = self.params.get_bool("CanfdBlinkerKick")
+      (mode, kick, self.boundary_indicator_enabled, self.manual_turn_indicator_enabled,
+       self.model_desire_indicator_enabled, self.model_path_indicator_enabled) = (
+        self.read_indicator_settings() if indicator_settings is None else indicator_settings)
       self.manual_indicator_minimum = 2. if self.kick_supported and kick else 0.
-      supported = self.kick_supported if kick else self.external_indicator_supported
-      lamp_mode = supported and mode in (1, 2) and not self.params.get_bool("CanfdBlinkerControl")
-      self.boundary_indicator_enabled = lamp_mode and self.params.get_bool("ManualLaneChangeIndicator")
-      self.manual_turn_indicator_enabled = lamp_mode and self.params.get_bool("ManualTurnIndicator")
-      self.model_desire_indicator_enabled = lamp_mode and self.params.get_bool("ModelDesireIndicator")
-      self.model_path_indicator_enabled = lamp_mode and self.params.get_bool("ModelPathIndicator")
       # Low-speed TBT source waits for this ownership acknowledgement BEFORE
       # sending a lamp-only command. Also restores masks after process restart.
       journal = read_json(RUNTIME/'boundary-indicator.json', {})
@@ -502,9 +508,11 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
-             indicator_yaw_rate=None, atc_valid=False):
+             indicator_yaw_rate=None, atc_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
-    self._update_params_periodic()
+    self._update_params_periodic(indicator_settings)
+    if post_timing is not None:
+      post_timing.mark("indicator_inputs")
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
       # Reset parking maneuver evidence while CANCEL is latched. Keep updating
