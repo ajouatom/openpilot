@@ -2830,6 +2830,7 @@ dependencies = [
  "openpilot-parallax",
  "openpilot-params",
  "openpilot-usbgpu",
+ "openpilot-worldviewd",
  "rustix",
  "serde",
  "serde_json",

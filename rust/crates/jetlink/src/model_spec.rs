@@ -66,6 +66,23 @@ impl ModelSpec {
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
     }
+    /// Standalone unified WorldView-LS2 (`wvls2-1`) driving graph: 6 FP16 world-view
+    /// token inputs + 6 `wv_*` policy outputs + `noo_aux` inside one driving ONNX.
+    pub fn worldview(&self) -> bool {
+        self.stateful()
+            && !self.navigation()
+            && crate::worldview_u1::INPUT_SHAPES
+                .iter()
+                .all(|(name, shape)| {
+                    self.input_shapes
+                        .get(*name)
+                        .is_some_and(|got| got.as_slice() == *shape)
+                })
+            && crate::worldview_u1::OUTPUT_WIDTHS
+                .iter()
+                .all(|(name, width)| self.has(name, *width))
+            && self.has("noo_aux", crate::worldview_u1::NOO_AUX_WIDTH)
+    }
     /// The graph also returns the camera features Parallax reads.
     pub fn parallax(&self) -> bool {
         // The original Springbock exposes these same features without a
@@ -216,6 +233,12 @@ impl ModelSpec {
             "action_t",
             "nav_map",
             "navigation",
+            "wv_lane",
+            "wv_agent",
+            "wv_element",
+            "wv_route",
+            "wv_ego",
+            "wv_mask",
         ]
         .into_iter()
         .any(extra)
@@ -241,6 +264,20 @@ impl ModelSpec {
             {
                 return Err(Error::Contract("navigation inputs"));
             }
+            let has_any_wv_input = self
+                .input_shapes
+                .keys()
+                .any(|k| crate::worldview_u1::is_worldview_input(k));
+            let has_any_wv_output = self
+                .output_slices
+                .keys()
+                .any(|k| crate::worldview_u1::is_worldview_output(k));
+            if (has_any_wv_input || has_any_wv_output) && !self.worldview() {
+                return Err(Error::Contract(
+                    "incomplete or invalid WorldView-LS2 contract",
+                ));
+            }
+            let wv = self.worldview();
             let states = self
                 .input_shapes
                 .keys()
@@ -254,6 +291,7 @@ impl ModelSpec {
                         "navigation",
                     ]
                     .contains(&k.as_str())
+                        && !(wv && crate::worldview_u1::is_worldview_input(k))
                         && !extra(k)
                 })
                 .collect::<Vec<_>>();
@@ -268,6 +306,17 @@ impl ModelSpec {
                 return Err(Error::Contract("graph state contract"));
             }
         } else {
+            if self
+                .input_shapes
+                .keys()
+                .any(|k| crate::worldview_u1::is_worldview_input(k))
+                || self
+                    .output_slices
+                    .keys()
+                    .any(|k| crate::worldview_u1::is_worldview_output(k))
+            {
+                return Err(Error::Contract("WorldView-LS2 requires stateful graph"));
+            }
             let names = self
                 .input_shapes
                 .keys()

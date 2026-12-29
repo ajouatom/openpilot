@@ -196,7 +196,16 @@ pub fn run(
         .with_assistant(&fingerprint, native_voice),
     );
     let mut wv_policy = openpilot_driving_modeld::worldview::Policy::read(&params);
+    let mut wv_allow_coarse = params
+        .get("WorldViewAllowCoarseTurn")
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .as_deref()
+        .unwrap_or(b"1")
+        == b"1";
     let mut wv_controller = openpilot_driving_modeld::worldview::Controller::default();
+    let mut wv_unified = openpilot_driving_modeld::worldview_u1::UnifiedProcessor::default();
     if wv_policy.direct_control && wv_policy.allow_no_bsd {
         publication.desire.config.atc_without_bsd = true;
     }
@@ -244,6 +253,14 @@ pub fn run(
         }
         if frame_count.is_multiple_of(20) {
             wv_policy = openpilot_driving_modeld::worldview::Policy::read(&params);
+            wv_allow_coarse = params
+                .get("WorldViewAllowCoarseTurn")
+                .ok()
+                .flatten()
+                .filter(|v| !v.is_empty())
+                .as_deref()
+                .unwrap_or(b"1")
+                == b"1";
             if wv_policy.direct_control && wv_policy.allow_no_bsd {
                 publication.desire.config.atc_without_bsd = true;
             }
@@ -620,16 +637,17 @@ pub fn run(
         let inference_cpu_ms = (thread_cpu() - inference_cpu_start) * 1000.0;
         let published = prediction.is_some();
         let mut model_valid = false;
-        if let Some(prediction) = prediction {
+        if let Some(mut prediction) = prediction {
             // Use the current lines for desire, but commit the filter only once
             // this frame has passed the same publication deadline as modelV2.
-            let policy_trace = prediction.kr_lateral.as_ref().map(|t| (t, &navigation));
+            let kr_lateral_copy = prediction.kr_lateral;
+            let policy_trace = kr_lateral_copy.as_ref().map(|t| (t, &navigation));
             let mut noo_line_block = [false; 2];
-            let pending_aux = prediction.noo_aux.as_ref().map(|aux| {
+            let pending_aux = prediction.noo_aux.map(|aux| {
                 let aux_now = process::monotonic();
                 let mut next = noo_aux_filter.clone();
                 next.set_vision(noo_aux::read_vision(&subscribers.state, aux_now));
-                let out = next.update(aux, v_ego, aux_now);
+                let out = next.update(&aux, v_ego, aux_now);
                 noo_line_block = out.line_block;
                 (aux, next, out, (aux_now * 1e9) as u64, noo_aux::boot_ns())
             });
@@ -651,19 +669,49 @@ pub fn run(
                 }
                 _ => None,
             };
-            let wv_sample = openpilot_driving_modeld::worldview::read(&subscribers.state, now);
-            let wv_decision = wv_controller.step(
-                wv_policy,
-                wv_sample,
-                sources.car.get_can_valid() && !sources.car.get_can_timeout(),
-                sources.control.get_lat_active(),
-                sources.car.get_steering_pressed(),
-                sources.car.get_steer_fault_temporary() || sources.car.get_steer_fault_permanent(),
-                sources.car.get_left_blinker(),
-                sources.car.get_right_blinker(),
-                publication.desire.lane_change_state == openpilot_desire::types::State::Off,
-            );
-            let wv_lc_cmd = wv_decision.lane_change_cmd;
+            let (wv_curvature, wv_lc_cmd) = if let (Some(slices), Some(row)) = (
+                external.worldview_slices(),
+                (external.status.decision.source == openpilot_jetlink::transition::Source::Jetlink)
+                    .then(|| external.row())
+                    .flatten(),
+            ) {
+                let u = wv_unified.process(
+                    &mut prediction,
+                    row,
+                    slices,
+                    wv_policy,
+                    wv_allow_coarse,
+                    now,
+                    (external.status.execution_ms.max(0.0) * 1000.0) as u32,
+                    v_ego,
+                    lateral,
+                    longitudinal,
+                    sources.car.get_can_valid() && !sources.car.get_can_timeout(),
+                    sources.control.get_lat_active(),
+                    sources.car.get_steering_pressed(),
+                    sources.car.get_steer_fault_temporary()
+                        || sources.car.get_steer_fault_permanent(),
+                    sources.car.get_left_blinker(),
+                    sources.car.get_right_blinker(),
+                    publication.desire.lane_change_state == openpilot_desire::types::State::Off,
+                );
+                (u.curvature_override, u.lane_change_cmd)
+            } else {
+                let wv_sample = openpilot_driving_modeld::worldview::read(&subscribers.state, now);
+                let wv_decision = wv_controller.step(
+                    wv_policy,
+                    wv_sample,
+                    sources.car.get_can_valid() && !sources.car.get_can_timeout(),
+                    sources.control.get_lat_active(),
+                    sources.car.get_steering_pressed(),
+                    sources.car.get_steer_fault_temporary()
+                        || sources.car.get_steer_fault_permanent(),
+                    sources.car.get_left_blinker(),
+                    sources.car.get_right_blinker(),
+                    publication.desire.lane_change_state == openpilot_desire::types::State::Off,
+                );
+                (wv_decision.curvature, wv_decision.lane_change_cmd)
+            };
             let previous_action = state.previous_action;
             let mut messages = publication.build(
                 &mut state,
@@ -686,8 +734,7 @@ pub fn run(
                         external.status.decision.source,
                         runtime.raw_predictions(),
                     )?,
-                    curvature: wv_decision
-                        .curvature
+                    curvature: wv_curvature
                         .or_else(|| answer.as_ref().and_then(|answer| answer.noo_curvature)),
                 },
                 Sources {
@@ -734,7 +781,7 @@ pub fn run(
                 publishers.send(
                     "nooAux",
                     &noo_aux::message(
-                        aux,
+                        &aux,
                         &out,
                         frame.metadata.frame_id,
                         mono_ns,

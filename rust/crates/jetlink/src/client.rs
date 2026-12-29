@@ -1190,6 +1190,7 @@ impl<T: Transport> Client<T> {
         );
         let output_count = session.output_count()?;
         let has_noo_aux = session.spec.output_slices.contains_key("noo_aux");
+        let is_worldview_unified = session.spec.worldview();
         let ready_sha = session.spec.sha256.clone();
         let packed = session.resting_packed()?;
         self.session = Some(session);
@@ -1217,7 +1218,7 @@ impl<T: Transport> Client<T> {
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
-        if self.aux.is_some() && crate::worldview::offered(&hello) {
+        if !is_worldview_unified && self.aux.is_some() && crate::worldview::offered(&hello) {
             self.world = crate::worldview::Link::open().ok();
         }
         if aux_offered {
@@ -1479,13 +1480,20 @@ impl<T: Transport> Client<T> {
                 | if map.is_some() { NAV_MAP_FLAG } else { 0 };
             let map_sent = map.is_some();
             let image = map.as_deref().unwrap_or_default();
+            let wv_block = self
+                .session_contract()
+                .spec
+                .worldview()
+                .then(|| crate::worldview_u1::latest_wvu1_or_zero(crate::now_ns()));
+            let wv_bytes = wv_block.as_ref().map_or(&[][..], |b| b.as_slice());
             // The v2 codec expects compact map pixels before the navigation vector.
             let (controls, navigation) = if v2_map && map_sent {
                 packed.split_at(12)
             } else {
                 (packed, &packed[..0])
             };
-            let size = 8 + warped.len() + std::mem::size_of_val(packed) + image.len();
+            let size =
+                8 + warped.len() + std::mem::size_of_val(packed) + image.len() + wv_bytes.len();
             let seq = self.send_with(8, size, deadline, |bytes| {
                 bytes.extend(frame.to_le_bytes());
                 bytes.extend(flags.to_le_bytes());
@@ -1497,6 +1505,7 @@ impl<T: Transport> Client<T> {
                 for value in navigation {
                     bytes.extend(value.to_le_bytes());
                 }
+                bytes.extend_from_slice(wv_bytes);
             })?;
             (seq, map_sent, omitted)
         };

@@ -123,11 +123,8 @@ impl Controller {
             self.last_lc_intent = 0;
             return Decision::default();
         };
-        let curvature = Some(
-            sample
-                .desired_curvature
-                .clamp(-MAX_CURVATURE, MAX_CURVATURE),
-        );
+        // WorldView curvature is left-positive; openpilot desiredCurvature is right-positive.
+        let curvature = Some((-sample.desired_curvature).clamp(-MAX_CURVATURE, MAX_CURVATURE));
         let lc_intent = if sample.active_lane_change && matches!(sample.intent, 1 | 2) {
             sample.intent
         } else {
@@ -244,14 +241,14 @@ mod tests {
             desired_curvature: 0.04,
         });
 
-        // First frame emits curvature + one-shot laneLeft edge.
+        // First frame emits negated curvature (WorldView left+ -> openpilot right+) + one-shot laneLeft edge.
         let d1 = ctrl.step(policy, lc, true, true, false, false, false, false, true);
-        assert_eq!(d1.curvature, Some(0.04));
+        assert_eq!(d1.curvature, Some(-0.04));
         assert_eq!(d1.lane_change_cmd, Some("laneLeft"));
 
         // Held intent keeps curvature but does not re-emit laneLeft every frame.
         let d2 = ctrl.step(policy, lc, true, true, false, false, false, false, true);
-        assert_eq!(d2.curvature, Some(0.04));
+        assert_eq!(d2.curvature, Some(-0.04));
         assert_eq!(d2.lane_change_cmd, None);
 
         // Driver steering override immediately drops curvature and lane change.
@@ -275,7 +272,7 @@ mod tests {
             desired_curvature: 0.9,
         });
         let d5 = ctrl.step(policy, big, true, true, false, false, false, false, true);
-        assert_eq!(d5.curvature, Some(MAX_CURVATURE));
+        assert_eq!(d5.curvature, Some(-MAX_CURVATURE));
         assert_eq!(d5.lane_change_cmd, None);
     }
 }

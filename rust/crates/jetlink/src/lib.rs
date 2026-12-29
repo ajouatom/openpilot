@@ -32,6 +32,7 @@ pub mod transition;
 pub mod wifi;
 pub mod wire;
 pub mod worldview;
+pub mod worldview_u1;
 
 use std::time::Duration;
 

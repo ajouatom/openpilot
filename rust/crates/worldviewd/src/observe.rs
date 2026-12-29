@@ -85,10 +85,12 @@ impl Observation {
         z[1] = cs.get_a_ego();
         z[4] = b(cs.get_standstill());
         if let Some(CarControl(Ok(control))) = fresh(state, "carControl", now, 100) {
-            z[2] = control.get_current_curvature();
-            z[3] = control.get_actuators().ok()?.get_curvature();
+            // Openpilot curvature is right-positive; WorldView ego curvature is left-positive.
+            z[2] = -control.get_current_curvature();
+            z[3] = -control.get_actuators().ok()?.get_curvature();
         } else if v > 2. {
-            z[2] = -cs.get_yaw_rate() / v
+            // Hyundai CAN FD IMU yaw_rate is left-positive (CCW).
+            z[2] = cs.get_yaw_rate() / v
         }
         z[60] = b(cs.get_left_blindspot());
         z[61] = b(cs.get_right_blindspot());
@@ -367,6 +369,86 @@ impl Observation {
     }
     pub fn pack(&self, session: u32, now: u64) -> Option<Vec<u8>> {
         self.pack_with_flags(session, now, 0)
+    }
+    /// Pack normalized FP16 WorldView tokens into the unified `WVU1` wire block (15,386 B)
+    /// for standalone `WorldView-LS2` (`wvls2-1`).
+    pub fn pack_wvu1(&self) -> Option<[u8; openpilot_jetlink::worldview_u1::BLOCK_BYTES]> {
+        use openpilot_jetlink::worldview_u1 as u1;
+        let t = &self.t;
+        let mut halves = [0u16; u1::TOKEN_FLOATS];
+        let mut idx = 0usize;
+        let mut put = |x: f32, scale: f32| {
+            halves[idx] = to_half(if x.is_finite() {
+                (x / scale).clamp(-9., 9.)
+            } else {
+                f32::NAN
+            });
+            idx += 1;
+        };
+        for a in &t.lane {
+            for (i, &x) in a.iter().enumerate() {
+                put(
+                    x,
+                    match i {
+                        0..=39 if i % 4 < 2 => 50.,
+                        40 | 55 => 5.,
+                        49 => 30.,
+                        _ => 1.,
+                    },
+                )
+            }
+        }
+        for a in &t.agent {
+            for (i, &x) in a.iter().enumerate() {
+                put(
+                    x,
+                    match i {
+                        0..=39 => [50., 50., 1., 1., 30., 30., 5., 5.][i % 8],
+                        45 | 46 | 48 => 5.,
+                        _ => 1.,
+                    },
+                )
+            }
+        }
+        for a in &t.element {
+            for (i, &x) in a.iter().enumerate() {
+                put(
+                    x,
+                    match i {
+                        6 | 7 => 50.,
+                        12 => 30.,
+                        _ => 1.,
+                    },
+                )
+            }
+        }
+        for a in &t.route {
+            for (i, &x) in a.iter().enumerate() {
+                put(
+                    x,
+                    match i {
+                        0 | 1 => 50.,
+                        8 => 500.,
+                        9 => 5.,
+                        10 => 3.,
+                        _ => 1.,
+                    },
+                )
+            }
+        }
+        for (i, &x) in t.ego.iter().enumerate() {
+            put(
+                x,
+                if i < 60 {
+                    [30., 4., 0.2, 0.2, 1., 4.][i % 6]
+                } else {
+                    1.
+                },
+            )
+        }
+        debug_assert_eq!(idx, u1::TOKEN_FLOATS);
+        let mask: [bool; u1::MASK_COUNT] = t.mask[..u1::MASK_COUNT].try_into().ok()?;
+        u1::pack_block(&halves, &mask)
     }
     pub fn pack_with_flags(&self, session: u32, now: u64, flags: u16) -> Option<Vec<u8>> {
         let mut p = Vec::with_capacity(wire::REQ);

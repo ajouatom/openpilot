@@ -6,7 +6,7 @@ use openpilot_cereal::{
     },
     log_capnp::event,
 };
-use openpilot_jetlink::{now_ns, worldview as wire};
+use openpilot_jetlink::{now_ns, worldview as wire, worldview_u1 as u1};
 use openpilot_messaging::{
     runtime::{PubMaster, SubMaster},
     state::{Options, Poll},
@@ -281,6 +281,24 @@ impl Replay {
             st.old = Some(obs.t.clone());
             let ctx = st.st.step(&mut obs.t);
             phase = ctx.phase;
+            if let Some(wvu1) = obs.pack_wvu1() {
+                let count = |v: &[bool]| v.iter().filter(|x| **x).count() as u8;
+                let meta = u1::TokenMeta {
+                    stamp_ns: now_ns(),
+                    obs_time_ns: obs.time,
+                    frame_id: obs.frame,
+                    align: obs.align(),
+                    flash_phase: phase as u8,
+                    n_lanes: count(&obs.t.mask[..96]),
+                    n_agents: count(&obs.t.mask[96..128]),
+                    n_elements: count(&obs.t.mask[128..144]),
+                    map_hash: obs.hash,
+                    link_row: obs.row.unwrap_or(-1),
+                };
+                let extra = openpilot_worldviewd::encode_filter_state(&obs.t, &ctx);
+                let _ =
+                    u1::write_token_snapshot(Path::new(u1::SHM_TOKENS_PATH), &meta, &wvu1, &extra);
+            }
             if self.session != 0 {
                 match obs.pack_with_flags(self.session, now_ns(), self.policy.flags()) {
                     Some(p) if socket.send_to(&p, wire::PHONE).is_ok() => {
@@ -299,6 +317,11 @@ impl Replay {
         } else if obs.time == 0 {
             self.clear("no_observation")
         }
+        let unified = if self.session == 0 {
+            u1::read_plan_report(Path::new(u1::SHM_PLAN_PATH), now, u1::SHM_TTL_NS)
+        } else {
+            None
+        };
         let mut message = capnp::message::Builder::new_default();
         let mut root = message.init_root::<event::Builder>();
         root.set_log_mono_time(now);
@@ -306,8 +329,8 @@ impl Replay {
         let mut state = root.init_world_view_state();
         state.set_frame_id(obs.frame);
         state.set_session(self.session);
-        state.set_connected(self.session != 0);
-        state.set_negotiated(self.session != 0);
+        state.set_connected(self.session != 0 || unified.is_some());
+        state.set_negotiated(self.session != 0 || unified.is_some());
         state.set_map_hash(obs.hash);
         state.set_link_row(obs.row.unwrap_or(-1));
         state.set_align_state(if self.align == 1 {
@@ -322,9 +345,14 @@ impl Replay {
         state.set_n_lanes(count(&obs.t.mask[..96]));
         state.set_n_agents(count(&obs.t.mask[96..128]));
         state.set_n_elements(count(&obs.t.mask[128..144]));
-        let (active_lat, active_lon, active_lc, safety_blocked, reject_reason) = self.activation();
-        state.set_active_mode(if self.policy.direct_control { 4 } else { 1 });
-        state.set_reject_reason(reject_reason);
+        if let Some(rep) = &unified {
+            state.set_active_mode(if rep.direct_control { 5 } else { 1 });
+            state.set_reject_reason(&rep.reject_reason);
+        } else {
+            let (_, _, _, _, reject_reason) = self.activation();
+            state.set_active_mode(if self.policy.direct_control { 4 } else { 1 });
+            state.set_reject_reason(reject_reason);
+        }
         pm.send(
             "worldViewState",
             &capnp::serialize::write_message_to_words(&message),
@@ -332,31 +360,61 @@ impl Replay {
         let mut message = capnp::message::Builder::new_default();
         let mut root = message.init_root::<event::Builder>();
         root.set_log_mono_time(now);
-        root.set_valid(self.last.is_some());
-        let mut plan = root.init_world_view_plan();
-        plan.set_valid(active_lat || active_lon);
-        plan.set_active_lat(active_lat);
-        plan.set_active_lon(active_lon);
-        plan.set_active_lane_change(active_lc);
-        plan.set_safety_blocked(safety_blocked);
-        plan.set_reject_reason(reject_reason);
-        if let Some(a) = &self.last {
-            plan.set_frame_id(a.frame);
-            plan.set_capture_ns(a.time);
-            plan.set_infer_us(a.infer);
-            plan.set_backend_code(a.backend);
-            plan.set_best_mode(a.plan.pick as u8);
-            plan.set_intent(a.intent);
-            plan.set_stop_reason(a.stop);
-            plan.set_desired_accel(a.plan.a);
-            plan.set_desired_curvature(a.plan.k);
+        if let Some(rep) = &unified {
+            root.set_valid(rep.valid);
+            let mut plan = root.init_world_view_plan();
+            plan.set_valid(rep.valid);
+            plan.set_active_lat(rep.active_lat);
+            plan.set_active_lon(rep.active_lon);
+            plan.set_active_lane_change(rep.active_lane_change);
+            plan.set_safety_blocked(rep.safety_blocked);
+            plan.set_reject_reason(&rep.reject_reason);
+            plan.set_frame_id(rep.frame_id);
+            plan.set_capture_ns(rep.capture_ns);
+            plan.set_infer_us(rep.infer_us);
+            plan.set_backend_code(rep.backend_code);
+            plan.set_best_mode(rep.best_mode);
+            plan.set_intent(Intent::try_from(u16::from(rep.intent)).unwrap_or(Intent::Keep));
+            plan.set_stop_reason(rep.stop_reason);
+            plan.set_desired_accel(rep.desired_accel);
+            plan.set_desired_curvature(rep.desired_curvature);
             plan.reborrow().init_traj_x(16);
             plan.reborrow().init_traj_y(16);
             plan.reborrow().init_traj_v(16);
-            for (i, p) in a.plan.path.iter().enumerate() {
+            for (i, p) in rep.traj.iter().enumerate() {
                 plan.reborrow().get_traj_x()?.set(i as u32, p[0]);
                 plan.reborrow().get_traj_y()?.set(i as u32, p[1]);
                 plan.reborrow().get_traj_v()?.set(i as u32, p[2]);
+            }
+        } else {
+            let (active_lat, active_lon, active_lc, safety_blocked, reject_reason) =
+                self.activation();
+            root.set_valid(self.last.is_some());
+            let mut plan = root.init_world_view_plan();
+            plan.set_valid(active_lat || active_lon);
+            plan.set_active_lat(active_lat);
+            plan.set_active_lon(active_lon);
+            plan.set_active_lane_change(active_lc);
+            plan.set_safety_blocked(safety_blocked);
+            plan.set_reject_reason(reject_reason);
+            if let Some(a) = &self.last {
+                plan.set_frame_id(a.frame);
+                plan.set_capture_ns(a.time);
+                plan.set_infer_us(a.infer);
+                plan.set_backend_code(a.backend);
+                plan.set_best_mode(a.plan.pick as u8);
+                plan.set_intent(a.intent);
+                plan.set_stop_reason(a.stop);
+                plan.set_desired_accel(a.plan.a);
+                plan.set_desired_curvature(a.plan.k);
+                plan.reborrow().init_traj_x(16);
+                plan.reborrow().init_traj_y(16);
+                plan.reborrow().init_traj_v(16);
+                for (i, p) in a.plan.path.iter().enumerate() {
+                    plan.reborrow().get_traj_x()?.set(i as u32, p[0]);
+                    plan.reborrow().get_traj_y()?.set(i as u32, p[1]);
+                    plan.reborrow().get_traj_v()?.set(i as u32, p[2]);
+                }
             }
         }
         pm.send(
