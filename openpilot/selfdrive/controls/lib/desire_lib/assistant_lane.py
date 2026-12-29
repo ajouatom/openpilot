@@ -29,6 +29,31 @@ class AssistantLane:
     self.result = None
     self.last_tick = None
     self.tap_echo = TapEcho()
+    self.inputs = None
+    self.write_result = lambda value: atomic_json(self.root / 'result.json', value)
+
+  def bind_io(self, io):
+    self.inputs = io.watch(self._read_inputs)
+    self.write_result = io.writer(self.write_result)
+
+  def _read_inputs(self):
+    command = read_json(self.root / 'request.json', {})
+    active = self.active
+    valid = isinstance(command, dict) and isinstance(command.get('id'), str)
+    if active is None and (not valid or command['id'] in self.seen):
+      return {}, {}, {}, {}
+    device = read_json(self.root / 'indicator-device.json', {}) if active is None and not self.native_signal else {}
+    signal = read_json(self.root / 'signal.json', {}) if active and 'signal_since' in active else {}
+    cancel = read_json(self.root / 'cancel.json', {})
+    return command, device, signal, cancel
+
+  def _signal(self):
+    if self.inputs is None:
+      return read_json(self.root / 'signal.json', {})
+    data = self.inputs.get(.1)
+    if not data or (isinstance(data[3], dict) and data[3].get('id') == self.signal_id):
+      return {}
+    return data[2]
 
   def publish(self, status, reason=''):
     if self.active is None:
@@ -41,7 +66,7 @@ class AssistantLane:
     now = self.clock()
     if value != self.result or now - self.last_publish >= .25:
       try:
-        atomic_json(self.root / 'result.json', {**value, 'time': now})
+        self.write_result({**value, 'time': now})
         self.result, self.last_publish = value, now
       except OSError:
         pass  # Missing feedback cannot undo a rejection/cancellation.
@@ -66,11 +91,16 @@ class AssistantLane:
 
   def before(self, state):
     """Return (direction to request, cancel our not-yet-started preparation)."""
+    data = self._read_inputs() if self.inputs is None else self.inputs.get(.1)
+    command, device, _, cancelled = data or ({}, {}, {}, {})
     now = self.clock()
+    if data is None:
+      # A request made during an unobserved interval must not appear after recovery.
+      self.started = max(self.started, now)
     gap = self.last_tick is not None and now - self.last_tick > .35
     self.last_tick = now
-    command = read_json(self.root / 'request.json', {})
-    if isinstance(command, dict) and IDENTITY.fullmatch(str(command.get('id', ''))) and command['id'] not in self.seen:
+    if (isinstance(command, dict) and isinstance(command.get('id'), str) and
+        IDENTITY.fullmatch(command['id']) and command['id'] not in self.seen):
       self.seen.append(command['id'])
       if self.active is None:
         self.active = {**command, 'began': False, 'finishing': False, 'crossed': False, 'accepted': now}
@@ -80,14 +110,13 @@ class AssistantLane:
         elif state['phase'] != 'off':
           self.publish('rejected', 'maneuver_already_active')
         else:
-          self.active['signal_route'] = self.indicator_route(now)
+          self.active['signal_route'] = self.indicator_route(now, device)
           reason = self.blocked(state, command['direction'])
           if reason:
             self.publish('rejected', reason)
     if self.active is None:
       return None, False
     active = self.active
-    cancelled = read_json(self.root / 'cancel.json', {})
     if isinstance(cancelled, dict) and cancelled.get('id') == active['id']:
       self.publish('interrupted' if active['began'] else 'cancelled', 'permission_revoked')
       return None, not active['began']
@@ -99,17 +128,16 @@ class AssistantLane:
         self.publish('unverified', 'completion_not_observed')
       return None, False
     reason = self.blocked(state, active['direction'])
-    if reason or gap or now - active['accepted'] > 3:
+    if reason or gap or data is None or now - active['accepted'] > 3:
       timeout = 'indicator_not_confirmed' if self.signal_id else 'start_not_observed'
       self.publish('rejected' if reason else 'expired', reason or timeout)
       return None, True
     self.publish('waiting', 'existing_lane_change_conditions')
     return active['direction'], False
 
-  def indicator_route(self, now):
+  def indicator_route(self, now, available):
     if self.native_signal:
       return 'native'
-    available = read_json(self.root / 'indicator-device.json', {})
     if isinstance(available, dict) and self.fingerprint and available.get('fingerprint') == self.fingerprint:
       stamp, route = available.get('time'), available.get('route')
       if type(stamp) in (int, float) and 0 <= now - stamp < .6 and isinstance(route, str) and IDENTITY.fullmatch(route):
@@ -127,7 +155,7 @@ class AssistantLane:
   def own_tap(self, cs):
     if not self.signal_id or not cs.blinkerLever:
       return False
-    value = read_json(self.root / 'signal.json', {})
+    value = self._signal()
     if (not isinstance(value, dict) or value.get('id') != self.signal_id or value.get('route') != self.signal_route or
         value.get('direction') != self.active['direction']):
       return False
@@ -144,7 +172,8 @@ class AssistantLane:
     # requires vehicle feedback before the transition to laneChangeStarting.
     if self.signal_route != 'native':
       return True
-    feedback = read_json(self.root / 'signal.json', {})
+    feedback = self._signal()
+    now = self.clock()
     if not isinstance(feedback, dict):
       return False
     stamp = feedback.get('time')

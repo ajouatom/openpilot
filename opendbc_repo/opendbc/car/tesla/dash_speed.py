@@ -43,6 +43,7 @@ class DashSpeed:
     self.counts = [0] * len(BAND_STARTS)
     self._dirty = False
     self._last_save_s = 0.0
+    self.defer_save = self.saved = None
     self._load()
 
   def learned(self) -> bool:
@@ -96,21 +97,36 @@ class DashSpeed:
     if not self._dirty or now_s - self._last_save_s < SAVE_INTERVAL_S:
       return False
     self._last_save_s = now_s
-    return self.save(now_s)
+    if self.defer_save is None:
+      return self.save(now_s)
+    data = self.snapshot()
+    if self.saved == data:
+      self._dirty = False
+      return False
+    self.defer_save(data)
+    return True  # Submitted. A failed write remains eligible for retry.
 
-  def save(self, now_s: float = 0.0) -> bool:
-    data = {
+  def snapshot(self):
+    return {
       "version": SCHEMA_VERSION,
       "band_starts_mps": list(BAND_STARTS),
       "means_mps": [round(m, 5) for m in self.means],
       "counts": list(self.counts),
     }
+
+  def write_snapshot(self, data):
     try:
       self.path.parent.mkdir(parents=True, exist_ok=True)
       tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
       tmp.write_text(json.dumps(data, indent=2) + "\n")
       os.replace(tmp, self.path)
     except OSError:
+      return False
+    self.saved = data
+    return True
+
+  def save(self, now_s: float = 0.0) -> bool:
+    if not self.write_snapshot(self.snapshot()):
       return False
     self._dirty = False
     self._last_save_s = now_s

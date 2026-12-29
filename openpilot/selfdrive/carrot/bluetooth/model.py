@@ -332,6 +332,26 @@ class CommandReader:
     self.seen = deque(maxlen=128)
     self.last_check = 0.0
     self.is_repeat = False
+    self.inputs = None
+
+  def bind_io(self, io):
+    self.inputs = io.watch(lambda: self._receive(io.clock))
+
+  def _fresh(self, message, now):
+    created = message.get('time')
+    return isinstance(created, (int, float)) and self.started <= created <= now and now - created <= COMMAND_TTL
+
+  def _receive(self, clock):
+    payload = read_json(self.path, {})
+    messages = payload.get('events', [payload]) if isinstance(payload, dict) else []
+    if not isinstance(messages, list):
+      return (), {}, {}
+    now = clock()
+    events = tuple(m if self._fresh(m, now) else {'id': m['id']} for m in messages[-64:]
+                   if isinstance(m, dict) and isinstance(m.get('id'), str) and m['id'] not in self.seen)
+    if not any('time' in event for event in events):
+      return events, {}, {}
+    return events, read_json(self.learning_path, {}), read_json(self.cancelled_path, {})
 
   def read(self, allowed=True, now=None):
     self.is_repeat = False
@@ -339,27 +359,23 @@ class CommandReader:
     if now - self.last_check < 0.02:
       return None
     self.last_check = now
-    payload = read_json(self.path, {})
-    if not isinstance(payload, dict):
-      return None
-    messages = payload.get('events', [payload])
-    if not isinstance(messages, list):
-      return None
-    checked = False
-    for message in messages[-64:]:
-      if not isinstance(message, dict) or not isinstance(message.get('id'), str) or message['id'] in self.seen:
+    if self.inputs is None:
+      messages, learning, cancelled = self._receive(lambda: now)
+    else:
+      data = self.inputs.get(.06)
+      if data is None:
+        self.started = max(self.started, now)
+        return None
+      messages, learning, cancelled = data
+      now = max(now, self.inputs.clock())
+    for message in messages:
+      if message['id'] in self.seen:
         continue
       self.seen.append(message['id'])
       self.last_id = message['id']
-      created = message.get('time', 0)
-      if not isinstance(created, (int, float)) or not self.started <= created <= now or now - created > COMMAND_TTL:
+      if not self._fresh(message, now):
         continue
-      # Most polls are empty or already consumed. Never reuse permission
-      # information across polls, even for repeated presses from one device.
-      if not checked:
-        learning = read_json(self.learning_path, {})
-        cancelled = read_json(self.cancelled_path, {})
-        checked = True
+      created = message['time']
       cutoff = cancelled.get(message.get('address'), 0) if isinstance(cancelled, dict) else 0
       if isinstance(cutoff, (int, float)) and created <= cutoff:
         continue

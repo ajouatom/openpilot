@@ -68,10 +68,34 @@ def main():
   model_frame = 0
   last_longitudinal_trigger_mono_ns = 0
   diagnostics = RuntimeDiagnostics('plannerd', cloudlog.event)
+  from openpilot.common.control_io import ControlIO, Tuning
+
+  io = ControlIO()
+  for runtime in (carrot._start_runtime, carrot._signal_runtime, carrot._prepare_runtime):
+    if runtime is not None:
+      runtime.bind_io(io)
+  dash = longitudinal_planner.tesla_dash
+  if dash is not None:
+    dash.defer_save = io.writer(dash.write_snapshot)
+  tuning = Tuning(io, params,
+                  ints=('AdjustLaneOffset', 'PathOffset', 'UseLaneLineSpeed', 'CruiseCoastingPercent'),
+                  floats=('LatMpcInputOffset', 'LatMpcPathCost', 'LatMpcMotionCost', 'LatMpcAccelCost',
+                          'LatMpcJerkCost', 'LatMpcSteeringRateCost', 'LongActuatorDelay', 'VEgoStopping'))
+  longitudinal_planner.params = lateral_planner.params = lateral_planner.LP.params = tuning
+  carrot.params = Tuning(io, carrot.params, interval=1.,
+                          ints=('LeadAccelResponse', 'LeadAccelResponseTF1', 'LeadAccelResponseTF2', 'LeadAccelResponseTF3',
+                                'LeadAccelResponseTF4', 'SpeedTFFactor', 'CruiseEcoControl', 'AutoNaviSpeedDecelRate'),
+                          floats=('TFollowGap1', 'TFollowGap2', 'TFollowGap3', 'TFollowGap4', 'DynamicTFollowLC', 'TFollowDecelBoost',
+                                  'CruiseMaxVals0', 'CruiseMaxVals1', 'CruiseMaxVals2', 'CruiseMaxVals3', 'CruiseMaxVals4',
+                                  'CruiseMaxVals5', 'CruiseMaxVals6', 'StopDistanceCarrot', 'AChangeCostStarting',
+                                  'TrafficStopDistanceAdjust'))
+  io.start()
 
   while True:
     wait_start = time.monotonic()
     sm.update()
+    tuning.begin_frame()
+    carrot.params.begin_frame()
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     timings = {'poll_ms': (loop_start - wait_start) * 1000}
 

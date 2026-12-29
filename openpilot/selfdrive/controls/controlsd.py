@@ -513,8 +513,23 @@ class Controls:
     self.pm.send('carControl', cc_send)
 
   def run(self):
+    from openpilot.common.control_io import ControlIO, Tuning
+
+    io = ControlIO()
+    self.physical_blinker_hold.bind_io(io)
+    # Never cache AlwaysLateral, impact reboot or live control permissions.
+    self.params = Tuning(io, self.params,
+                         ints=('UseLaneLineCurveSpeed', 'LatSuspendAngleDeg', 'AutoTurnControlSpeedTurn', 'SpeedFromPCM', 'LateralTorqueCustom'),
+                         floats=('SteerRatioRate', 'CustomSR', 'LatSmoothSec', 'SteerActuatorDelay', 'StoppingAccel',
+                                 'LongTuningKpV', 'LongTuningKiV', 'LongTuningKf', 'LateralTorqueAccelFactor', 'LateralTorqueFriction',
+                                 'LateralTorqueKpV', 'LateralTorqueKiV', 'LateralTorqueKf', 'LateralTorqueKd'))
+    self.carrot_controls.params = self.LoC.params = self.params
+    if isinstance(self.LaC, LatControlTorque):
+      self.LaC.params = self.params
+    io.start()
     rk = Ratekeeper(100, print_delay_threshold=None)
     while True:
+      self.params.begin_frame()
       self.update()
       CC, lac_log = self.state_control()
       self.publish(CC, lac_log)

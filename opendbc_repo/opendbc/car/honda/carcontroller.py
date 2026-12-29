@@ -122,7 +122,7 @@ class CarController(CarControllerBase):
   def update(self, CC, CS, now_nanos):
 
     if self.frame % 50 == 0:
-      params = Params()
+      params = getattr(CS, 'control_params', None) or Params()
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
       steerDeltaDown = params.get_int("CustomSteerDeltaDown")

@@ -1,0 +1,248 @@
+"""Exercise the production worker handoff without requiring a vehicle."""
+from threading import Event, get_ident
+from types import SimpleNamespace as NS
+
+import pytest
+
+from openpilot.common.control_io import ControlIO, Tuning
+from openpilot.selfdrive.car import hyundai_kick as kick
+from openpilot.selfdrive.car.tests.test_hyundai_kick import output, submitted  # noqa: F401
+from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, atomic_json, read_json
+from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
+
+
+def test_worker_isolation_and_frame_snapshot():
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  source = {'offset': 1, 'override': 0}
+  tuning = Tuning(io, NS(get_int=source.__getitem__), ints=('offset',))
+  source.update(offset=2, override=1)
+  stale = io.watch(lambda: 3)
+  def fail():
+    raise OSError
+  io.every(fail)
+  written = []
+  publish = io.writer(written.append)
+  publish(1)
+  publish(2)
+  io.service()
+  assert io.errors == 1 and written == [2]
+  assert tuning.get_int('offset') == 1 and tuning.get_int('override') == 1
+  tuning.begin_frame()
+  assert tuning.get_int('offset') == 2
+  assert stale.get(.1) == 3
+  now[0] += .11
+  assert stale.get(.1) is None
+
+
+def test_disable_during_blocked_owner_acquisition():
+  entered, release, done = Event(), Event(), Event()
+  main = get_ident()
+  io = ControlIO()
+  def acquire(enabled):
+    assert get_ident() != main
+    if enabled:
+      entered.set()
+      assert release.wait(3.)
+      owner.renewed = io.clock()
+    owner.held = enabled
+  owner = NS(held=False, acquire=acquire)
+  lease = kick.KickLease(io, owner)
+  io.every(done.set)
+  lease.acquire(True)
+  io.start()
+  try:
+    assert entered.wait(2.)
+    lease.acquire(False)
+    assert not lease.held
+    release.set()
+    assert done.wait(2.)
+    assert not lease.held and not owner.held and not io.errors
+  finally:
+    release.set()
+    io.close()
+
+
+@pytest.mark.parametrize('mask', [0, 1, 2, 3])
+def test_kick_requires_current_lease_disk_and_model_ack(output, monkeypatch, tmp_path, mask):  # noqa: F811
+  gate, _ = output
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  model = NS(meta=NS(indicatorIsolationMask=mask))
+  gate.bind_io(io)
+  gate.update(True, now[0])
+  frames = submitted(3)
+  assert not gate.isolate(frames, model, now[0])
+  io.service()
+  assert gate.owner.held and not gate.isolate(frames, model, now[0])
+  io.service()
+  assert read_json(tmp_path / 'boundary-indicator.json')['mask'] == 1
+  assert gate.isolate(frames, model, now[0]) == (frames if mask & 1 else [])
+  assert not gate.isolate(submitted(4), model, now[0])
+  gate.update(False, now[0])
+  assert not gate.owner.held
+  io.service()
+  assert read_json(tmp_path / 'boundary-indicator.json')['mask'] == 1
+  assert not io.errors
+
+
+@pytest.mark.parametrize('fault', ['cancel', 'delay', 'write'])
+def test_journal_does_not_grant_on_io_failure_or_revoke(tmp_path, monkeypatch, fault):
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  lease = NS(session=object(), held=True, clock=io.clock)
+  journal = kick.KickJournal(io, lease)
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  def read(path, default):
+    if fault == 'cancel':
+      journal.revoke('bluetooth_lane_request', 'tap')
+    if fault == 'delay':
+      now[0] += .11
+    return {}
+  def fail(*args):
+    raise OSError
+  monkeypatch.setattr(kick, 'read_json', read)
+  monkeypatch.setattr(kick, 'atomic_json', fail)
+  journal.submit((now[0], 1, 'tap', None, True))
+  io.service()
+  assert io.errors == int(fault == 'write')
+  assert not journal.ready(1, now[0])
+
+
+def test_lease_stall_does_not_reuse_previous_mask(output, tmp_path, monkeypatch):  # noqa: F811
+  gate, _ = output
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  owner = gate.owner
+  gate.bind_io(io)
+  gate.update(True, now[0])
+  io.service()
+  gate.journal.submit((10., 1, None, None, False))
+  io.service()
+  assert gate.journal.ready(1, now[0])
+  previous = gate.owner.session
+  for t in (10.06, 10.12, 10.18, 10.24):
+    now[0] = t
+    gate.update(True, t)
+  assert not gate.owner.held and gate.owner.session is not previous
+  owner.renewed = now[0]
+  io.service()
+  assert gate.owner.held and not gate.journal.ready(1, now[0])
+
+
+@pytest.mark.parametrize('channel', ['cruise', 'lane', 'attention'])
+def test_button_edges_and_cancellation(tmp_path, channel):
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  button = CommandReader(channel, tmp_path)
+  button.started = 9.
+  button.bind_io(io)
+  def press(index):
+    return dict(id=str(index), address='remote', time=now[0], action='blinkerLeft')
+  atomic_json(button.path, dict(events=[press(1), press(2)]))
+  io.service()
+  assert button.read(now=10.) == 'blinkerLeft'
+  now[0] += .03
+  assert button.read(now=now[0]) == 'blinkerLeft'
+  atomic_json(button.path, dict(events=[press(3)]))
+  atomic_json(button.cancelled_path, {'remote': now[0]})
+  io.service()
+  now[0] += .03
+  assert button.read(now=now[0]) is None
+  atomic_json(button.path, dict(events=[press(4)]))
+  now[0] += .09
+  assert button.read(now=now[0]) is None
+  io.service()
+  now[0] += .03
+  assert button.read(now=now[0]) is None and not io.errors
+
+
+@pytest.mark.parametrize('delay', [.079, .15])
+def test_late_lane_command_never_reappears(tmp_path, delay):
+  now = [90.]
+  io = ControlIO(lambda: now[0])
+  lane = AssistantLane(tmp_path, io.clock, native_signal=True)
+  lane.bind_io(io)
+  now[0] = 100.
+  atomic_json(tmp_path / 'request.json', dict(time=99.05 if delay < .1 else 99.99, id='a' * 43, direction='left'))
+  io.service()
+  now[0] += delay
+  for _ in range(3):
+    assert lane.before({'phase': 'off'}) == (None, False)
+    io.service()
+  assert not io.errors
+  assert read_json(tmp_path / 'result.json')['status'] == 'expired'
+
+
+@pytest.mark.parametrize('side', [1, 2])
+def test_unmasked_request_can_send_on_first_model_confirmation(output, side, monkeypatch, tmp_path):  # noqa: F811
+  gate, _ = output
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  monkeypatch.setattr(kick, 'RUNTIME', tmp_path)
+  model = NS(meta=NS(indicatorIsolationMask=0))
+  gate.bind_io(io)
+  gate.update(True, now[0])
+  io.service()
+  frames = submitted(side + 2)
+  assert not gate.isolate(frames, model, now[0])
+  now[0] += .01
+  io.service()
+  assert not gate.isolate(frames, model, now[0])
+  now[0] += .04
+  model.meta.indicatorIsolationMask = side
+  assert gate.isolate(frames, model, now[0]) == frames
+  assert not io.errors
+
+
+@pytest.mark.parametrize('age', [.30, .379])
+def test_signal_age_includes_handoff_delay(tmp_path, age):
+  now = [100.]
+  io = ControlIO(lambda: now[0])
+  lane = AssistantLane(tmp_path, io.clock, native_signal=True)
+  lane.bind_io(io)
+  identity = 'a' * 43
+  lane.active = dict(direction='left', signal_route='native', id=identity, signal_since=99.5)
+  atomic_json(tmp_path / 'signal.json', dict(time=99.7, id=identity, direction='left', route='native', confirmed=True))
+  io.service()
+  now[0] = 99.7 + age
+  assert lane.request_signal('left', NS(rightBlinker=False)) == (age < .35)
+  atomic_json(tmp_path / 'cancel.json', dict(id=identity))
+  io.service()
+  assert not lane.request_signal('left', NS(rightBlinker=False))
+
+
+def test_signal_stall_is_missing_evidence_not_a_disable(tmp_path):
+  from openpilot.selfdrive.carrot.signal_assist_runtime import SignalAssistRuntime, publish_observation
+  from openpilot.selfdrive.carrot.tests.test_signal_assist_runtime import SM
+  flag, path = tmp_path / 'enable', tmp_path / 'obs'
+  flag.write_text('1')
+  now = [10.]
+  io = ControlIO(lambda: now[0])
+  runtime = SignalAssistRuntime(flag, path)
+  runtime.bind_io(io)
+  publish_observation({'tracks': []}, 1, 10., 'worker', path)
+  io.service()
+  assert runtime.read(SM(), now[0])[0]['timestamp'] == 10.
+  now[0] += .15
+  observation, context = runtime.read(SM(), now[0])
+  assert observation is None and context['enabled'] and not io.errors
+
+
+def test_dash_snapshot_does_not_change_while_queued(tmp_path):
+  from opendbc.car.tesla.dash_speed import DashSpeed, SAVE_INTERVAL_S
+  io = ControlIO()
+  dash = DashSpeed('car', tmp_path / 'dash.json')
+  dash.defer_save = io.writer(dash.write_snapshot)
+  dash.counts[0] = 5
+  dash._dirty = True
+  assert dash.maybe_save(SAVE_INTERVAL_S + 1.)
+  dash.counts[0] += 1
+  assert not dash.path.exists()
+  io.service()
+  assert read_json(dash.path)['counts'][0] == 5
+  assert dash.maybe_save(2 * SAVE_INTERVAL_S + 2.)
+  io.service()
+  assert read_json(dash.path)['counts'][0] == 6 and not io.errors

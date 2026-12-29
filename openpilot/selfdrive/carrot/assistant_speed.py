@@ -1,6 +1,5 @@
 """Consume a fresh, single speed intent; no engagement or pedal commands."""
 from collections import deque
-import os
 from pathlib import Path
 import time
 
@@ -28,14 +27,8 @@ class AssistantSpeed:
   def pending(self):
     return bool(self.inbox) and self.active is None
 
-  def run(self, stop):
-    from openpilot.common.params import Params
-    if hasattr(os, 'sched_setscheduler'):
-      os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
-    params = Params()
-    while not stop.is_set():
-      self.service(params)
-      stop.wait(.01)
+  def bind_io(self, io, params):
+    io.every(lambda: self.service(params))
 
   def service(self, params):
     """File side only. No vehicle decisions here, including when the worker is late."""

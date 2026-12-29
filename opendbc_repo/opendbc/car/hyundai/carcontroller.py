@@ -360,7 +360,7 @@ class CarController(CarControllerBase):
 
     self.runtime_timing.mark('hyundai_template')
     if self.frame % 50 == 0:
-      params = Params()
+      params = getattr(CS, 'control_params', None) or Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
