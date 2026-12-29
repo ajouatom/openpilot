@@ -5,7 +5,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 from opendbc.car.carlog import carlog
-from opendbc.can.dbc import DBC, Signal
+from opendbc.can.dbc import DBC, Signal, SignalType
 from opendbc.can import native
 
 
@@ -47,22 +47,18 @@ class MessageState:
   counter_fail: int = 0
   first_seen_nanos: int = 0
   last_warning_log_nanos: int = 0
+  decoder: object | None = field(default=None, init=False, repr=False, compare=False)
 
   def rate_limited_log(self, last_update_nanos: int, msg: str) -> None:
     if (last_update_nanos - self.last_warning_log_nanos) >= 1_000_000_000:
       carlog.warning(f"CANParser: {hex(self.address)} {self.name} {msg}")
       self.last_warning_log_nanos = last_update_nanos
 
-  def parse(self, nanos: int, dat: bytes) -> bool:
-    if self.enforce_size and len(dat) != self.size:
-      return False
-    tmp_vals: list[float] = [0.0] * len(self.signals)
-    checksum_failed = False
-    counter_failed = False
+  def _decode(self, dat: bytes):
+    if self.decoder is not None:
+      return self.decoder.decode(bytes(dat))
 
-    if self.first_seen_nanos == 0:
-      self.first_seen_nanos = nanos
-
+    values, checks = [], []
     decoded = native.raw_values(dat, self.signals) if native.raw_values is not None else None
     for i, sig in enumerate(self.signals):
       if decoded is not None:
@@ -70,19 +66,32 @@ class MessageState:
       else:
         tmp = get_raw_value(dat, sig)
         if sig.is_signed:
-          tmp -= ((tmp >> (sig.size - 1)) & 0x1) * (1 << sig.size)
+          tmp -= ((tmp >> (sig.size - 1)) & 1) * (1 << sig.size)
+      if sig.calc_checksum is not None or sig.type == SignalType.COUNTER:
+        checks.append((sig, tmp))
+      values.append(tmp * sig.factor + sig.offset)
+    return values, checks
 
+  def parse(self, nanos: int, dat: bytes) -> bool:
+    if self.enforce_size and len(dat) != self.size:
+      return False
+    checksum_failed = False
+    counter_failed = False
+
+    if self.first_seen_nanos == 0:
+      self.first_seen_nanos = nanos
+
+    tmp_vals, checks = self._decode(dat)
+    for sig, tmp in checks:
       if not self.ignore_checksum and sig.calc_checksum is not None:
         expected_checksum = sig.calc_checksum(self.address, sig, bytearray(dat))
         if tmp != expected_checksum:
           checksum_failed = True
           self.rate_limited_log(nanos, f"checksum failed: received {hex(tmp)}, calculated {hex(expected_checksum)}")
 
-      if not self.ignore_counter and sig.type == 1:  # COUNTER
+      if not self.ignore_counter and sig.type == SignalType.COUNTER:
         if not self.update_counter(tmp, sig.size):
           counter_failed = True
-
-      tmp_vals[i] = tmp * sig.factor + sig.offset
 
     # must have good counter and checksum to update data
     if checksum_failed or counter_failed:
@@ -207,10 +216,17 @@ class CANParser:
       freq = 1
     state.timeout_threshold = (1_000_000_000 / freq) * 10
 
+    # Wide signals keep the existing arbitrary-precision conversion and rounding.
+    if native.Decoder is not None and all(1 <= sig.size <= 53 for sig in state.signals):
+      state.decoder = native.Decoder(state.signals)
     self.message_states[msg.address] = state
 
   @property
   def bus_timeout(self) -> bool:
+    # A nonempty bus in this update has zero elapsed time for every possible timeout.
+    if self._last_update_nanos == self.last_nonempty_nanos:
+      return False
+
     ignore_alive = all(s.ignore_alive for s in self.message_states.values())
     bus_timeout_threshold = 500 * 1_000_000
     for st in self.message_states.values():
