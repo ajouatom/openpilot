@@ -520,11 +520,12 @@ def main(demo=False):
   post = PhaseTiming()
   from openpilot.common.control_io import ControlIO, Tuning
 
-  io = ControlIO(split=True)
-  DH.bind_io(io)
+  io = ControlIO()
+  DH.bind_cereal(io)
   DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
                      floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
-  params = Tuning(io, params, floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
+  params = Tuning(io, params, live_ints=('CarrotCruiseMode',), live=('AlwaysLateral',),
+                  floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
                   interval=1.)
   io.start()
   camera_gap = CameraGapTrace(cloudlog.event)
