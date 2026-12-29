@@ -394,7 +394,7 @@ def test_desire_helper_observes_manual_motion_during_navigation_preparation(monk
   t.setup_method()
   t.helper.boundary_indicator_supported = True
   t.helper.boundary_indicator_enabled = True
-  t.helper._update_params_periodic = lambda: None
+  t.helper._update_params_periodic = lambda indicator_settings=None: None
   t.helper.bluetooth_commands = N(read=lambda **kw: None)
   cs, md = scene()
   # The real helper passes the navigation-independent admission to the detector.
