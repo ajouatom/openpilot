@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai.carstate import CarState, _get_legacy_button_capabilities
-from opendbc.car.hyundai.values import Buttons, HyundaiFlags
+from opendbc.car.hyundai.values import Buttons, CAR, HyundaiFlags, HyundaiSafetyFlags
 
 
 def make_carstate(*, lfa_button=False, cruise_button_alt=False, lfa_button_alt=False):
@@ -31,6 +32,36 @@ def make_canfd_main_carstate(*, main_enabled=True, manual_main_off_latched=False
 ))
 def test_legacy_button_capabilities_follow_fingerprint(fingerprint, expected):
   assert _get_legacy_button_capabilities(fingerprint) == expected
+
+
+@pytest.mark.parametrize("car, clu_size, use_clu11", (
+  (CAR.HYUNDAI_ELANTRA_2021, 4, True),
+  (CAR.HYUNDAI_ELANTRA_2021, 8, False),
+  (CAR.HYUNDAI_CASPER_EV, 4, False),
+  (CAR.HYUNDAI_SONATA, 4, False),
+))
+def test_cruise_button_source_matches_panda(monkeypatch, car, clu_size, use_clu11):
+  from opendbc.car.hyundai import carstate, hyundaicanfd, interface
+
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x4F1: clu_size, 0x3EF: 8, 0x391: 8, 0x416: 8})
+  params = SimpleNamespace(get_int=lambda key: int(key == "HyundaiCameraSCC"), get_bool=lambda key: False,
+                           get=lambda key: str(fp), put_bool=lambda *args: None)
+  for module in (interface, carstate, hyundaicanfd):
+    monkeypatch.setattr(module, "Params", lambda: params)
+  cp = interface.CarInterface.get_params(car, fp, [], False, False, False)
+  cs = CarState(cp)
+  assert bool(cp.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS) == use_clu11
+  assert cs.CRUISE_BUTTON_ALT == (not use_clu11)
+  assert cs.HAS_LFA_BUTTON and cs.CRUISE_BUTTON_LFA
+  parser = SimpleNamespace(
+    vl={"CRUISE_BUTTON_LFA": {"CruiseSwLfa": 0}, "BCM_PO_11": {"LFA_Pressed": 0},
+        "CRUISE_BUTTON_ALT": {"CruiseSwState": Buttons.RES_ACCEL}},
+    vl_all={"CLU11": {"CF_Clu_CruiseSwState": [Buttons.SET_DECEL], "CF_Clu_CruiseSwMain": [1]},
+            "CRUISE_BUTTON_ALT": {"CruiseSwMain": [0]}},
+  )
+  assert cs._get_legacy_cruise_buttons(parser) == [Buttons.SET_DECEL if use_clu11 else Buttons.RES_ACCEL]
+  assert cs._get_legacy_main_buttons(parser) == [int(use_clu11)]
 
 
 def test_standard_button_messages_do_not_access_missing_alt_messages():

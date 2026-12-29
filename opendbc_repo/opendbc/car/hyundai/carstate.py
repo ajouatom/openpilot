@@ -269,10 +269,10 @@ def update_canfd_auto_hold_interlock_state(avh_state: int, avh_lamp: int, oem_ho
   return oem_hold_latched, release_grace_frames
 
 
-def _get_legacy_button_capabilities(fingerprint: dict[int, int]) -> tuple[bool, bool, bool]:
+def _get_legacy_button_capabilities(fingerprint: dict[int, int], *, clu11_cruise: bool = False) -> tuple[bool, bool, bool]:
   return (
     LEGACY_LFA_BUTTON_ADDR in fingerprint,
-    LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
+    not clu11_cruise and LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
     LEGACY_LFA_BUTTON_ALT_ADDR in fingerprint,
   )
 
@@ -603,8 +603,9 @@ class CarState(CarStateBase):
       ecu_disabled = True
 
 
+    clu11_cruise = any(cfg.safetyParam & HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS for cfg in CP.safetyConfigs)
     self.HAS_LFA_BUTTON, self.CRUISE_BUTTON_ALT, self.CRUISE_BUTTON_LFA = (
-      _get_legacy_button_capabilities(fingerprints[0])
+      _get_legacy_button_capabilities(fingerprints[0], clu11_cruise=clu11_cruise)
     )
 
     cam_bus = CanBus(CP).CAM
