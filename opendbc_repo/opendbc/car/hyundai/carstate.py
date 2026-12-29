@@ -29,7 +29,7 @@ from opendbc.car.pedal_interceptor import (PEDAL_INTERCEPTOR_BUS,
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -617,6 +617,10 @@ class CarState(CarStateBase):
 
     self.cp_bsm = None
     self.time_zone = "UTC"
+    if self.LOCAL_TIME and CP.flags & HyundaiFlags.CANFD:
+      # Warm the first LOCAL_TIME conversion before the control loop. A non-UTC
+      # offset exercises timestamp's UTC conversion without loading a zone file.
+      datetime(2000, 1, 1, tzinfo=timezone(timedelta(hours=1))).timestamp()
 
     self.cp = None
     self.cp_cam = None
