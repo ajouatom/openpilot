@@ -1,4 +1,4 @@
-//! 앞차 박스. 앞차를 네 변으로 감싸고 거리를 0.1 m 까지 적는다. 테두리 색은 무엇으로 잡은 차인지,
+//! 앞차 박스. 앞차를 네 변으로 감싸고 거리를 적는다. 테두리 색은 무엇으로 잡은 차인지,
 //! 숫자 색과 테두리 굵기는 얼마나 위험한지 알린다.
 
 use core::f64::consts::TAU;
@@ -73,12 +73,15 @@ fn source_colors(source: LeadSource, t: &Tokens) -> [Rgba; 2] {
 /// 주행 방식 글자의 기준선에서 숫자의 기준선까지
 const ABOVE_MODE: f32 = 76.0;
 
-/// 0.1 m 까지 적은 거리.
-pub(super) fn meters_text(meters: f32) -> ArrayString<16> {
+/// 차량 거리는 10 m 미만에서만 소수 한 자리로 표시한다.
+pub(super) fn meters_text(meters: f32) -> ArrayString<8> {
     let mut text = ArrayString::new();
-    // 딱 절반이면 JS 의 toFixed 처럼 올린다.
-    let tenths = (f64::from(meters) * 10.0 + 0.5).floor() / 10.0;
-    let _ = write!(text, "{tenths:.1}m");
+    let _ = if meters < 10.0 {
+        let near = (f64::from(meters) * 10.0).round() / 10.0;
+        write!(text, "{near:.1}m")
+    } else {
+        write!(text, "{}m", round(meters))
+    };
     text
 }
 
@@ -154,7 +157,7 @@ pub struct LeadBox {
 
 /// 거리 숫자와 그 자리.
 struct Digits {
-    text: ArrayString<16>,
+    text: ArrayString<8>,
     place: LeadText,
     width: f32,
     /// 아래 변에서 비울 폭. C4 는 숫자가 늘 박스 아래에 있다
@@ -382,10 +385,14 @@ mod tests {
     }
 
     #[test]
-    fn meters_round_half_up() {
-        assert_eq!(meters_text(12.25).as_str(), "12.3m");
+    fn only_nearby_cars_show_tenths() {
         assert_eq!(meters_text(7.0).as_str(), "7.0m");
-        assert_eq!(meters_text(110.74).as_str(), "110.7m");
+        assert_eq!(meters_text(7.25).as_str(), "7.3m");
+        assert_eq!(meters_text(9.94).as_str(), "9.9m");
+        assert_eq!(meters_text(9.99).as_str(), "10.0m");
+        assert_eq!(meters_text(10.0).as_str(), "10m");
+        assert_eq!(meters_text(10.5).as_str(), "11m");
+        assert_eq!(meters_text(110.74).as_str(), "111m");
     }
 
     #[test]
