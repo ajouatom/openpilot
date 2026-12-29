@@ -74,6 +74,7 @@ pub struct Matcher {
     pub _stationary_seed_score: f64,
     pub _stationary_path_outlier_since_s: Option<f64>,
     pub _stationary_front_departure_since_s: Option<f64>,
+    pub _stationary_moving_vision_since_s: Option<f64>,
     #[serde(serialize_with = "entries")]
     pub _observed_since_s: IndexMap<Identity, f64>,
     #[serde(serialize_with = "entries")]
