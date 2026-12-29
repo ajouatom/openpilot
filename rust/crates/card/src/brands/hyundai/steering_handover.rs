@@ -102,6 +102,9 @@ pub struct Input {
     pub steer_ratio: f64,
     pub active: bool,
     pub valid: bool,
+    /// The model is there but not sure of its path: until it is, a recovery only falls or
+    /// waits. It does not end either, because the older rule raises the ceiling regardless.
+    pub unsure: bool,
 }
 fn approach(value: f64, target: f64, step: f64) -> f64 {
     value + (-step).max(step.min(target - value))
@@ -124,6 +127,7 @@ impl SteeringHandover {
         let dt = self.last_time.map_or(0., |t| i.now - t);
         self.last_time = Some(i.now);
         let valid = i.valid
+            && !(i.unsure && self.state == Waiting)
             && [
                 i.now,
                 dt,
@@ -312,7 +316,8 @@ impl SteeringHandover {
         let hand = raw > 1. || raw > 0.6 && i.driver * i.command_error < 0.;
         self.push = if hand { self.push + dt } else { 0. };
         self.touched = matches!(self.state, Recover | Returning) && (self.touched || raw > 0.6);
-        let over = self.taken == 0. && (!self.touched || self.release >= 2.);
+        let over = !i.unsure && self.taken == 0. && (!self.touched || self.release >= 2.);
+        let ceiling = if i.unsure { self.cap } else { i.maximum };
         match self.state {
             Offering => {
                 let strength = raw.max(effort);
@@ -325,16 +330,16 @@ impl SteeringHandover {
                 };
                 let desired = i.minimum + (i.maximum.min(force_cap) - i.minimum) * error_quality;
                 if desired <= self.cap || (converging && yielding) {
-                    self.cap = approach(self.cap, desired, 110. * dt);
+                    self.cap = approach(self.cap, desired.min(ceiling), 110. * dt);
                 }
             }
-            Capture => self.cap = approach(self.cap, i.maximum.min(45.), 110. * dt),
+            Capture => self.cap = approach(self.cap, ceiling.min(45.), 110. * dt),
             Recover => {
                 let quality = 0.25_f64.max(1_f64.min(margin / margin.max(error).max(self.error)));
                 let rate = (i.maximum - i.minimum) / 0.5 * quality;
                 let rate = if self.touched { rate.min(150.) } else { rate };
                 if !hand {
-                    self.cap = approach(self.cap, i.maximum, rate * dt);
+                    self.cap = approach(self.cap, ceiling, rate * dt);
                 }
                 if self.cap == i.maximum && i.baseline == i.maximum && over {
                     self.state = Waiting;
@@ -358,7 +363,8 @@ impl SteeringHandover {
                     self.cap = approach(self.cap - self.taken, i.minimum, 2000. * dt);
                 } else {
                     if !hand {
-                        self.cap = approach(self.cap, self.cap.max(i.baseline), 110. * dt);
+                        let baseline = i.baseline.min(ceiling);
+                        self.cap = approach(self.cap, self.cap.max(baseline), 110. * dt);
                     }
                     if self.cap == i.baseline && over {
                         self.state = Waiting;
@@ -376,7 +382,7 @@ impl SteeringHandover {
             0.
         } else if raw > 1. || self.push > 0.025 {
             (self.taken + 2000. * dt).min(self.cap - i.minimum)
-        } else if hand {
+        } else if hand || i.unsure {
             self.taken
         } else {
             (self.taken - 90. * dt).max(0.)
@@ -385,11 +391,17 @@ impl SteeringHandover {
     }
 }
 
+/// Six model frames of 0.05 s and room for clock jitter: at 0.30 s the jitter decided about the sixth.
+const UNSURE_NS: u64 = 330_000_000;
+
 /// Source controller freshness clock advances only when model frameId changes.
 #[derive(Default)]
 pub struct ModelFreshness {
     pub frame: Option<u32>,
     pub time: u64,
+    /// When the model was last sure of its path.
+    pub sure: u64,
+    pub unsure: bool,
 }
 impl ModelFreshness {
     pub fn update(&mut self, frame: Option<u32>, y_std: Option<f64>, now: u64) -> bool {
@@ -397,10 +409,15 @@ impl ModelFreshness {
             self.frame = frame;
             self.time = now;
         }
-        frame.is_some()
+        let fresh = frame.is_some()
             && now >= self.time
             && now - self.time <= 150_000_000
-            && y_std.is_some_and(|value| value.is_finite() && (0. ..=0.3).contains(&value))
+            && y_std.is_some_and(|value| value.is_finite() && value >= 0.);
+        self.unsure = y_std.is_some_and(|value| value > 0.3);
+        if fresh && !self.unsure {
+            self.sure = now;
+        }
+        fresh && now.saturating_sub(self.sure) <= UNSURE_NS
     }
 }
 
@@ -417,10 +434,21 @@ mod tests {
         baseline: f64,
         /// No valid data from the car.
         lost: bool,
+        model: ModelFreshness,
+        y_std: f64,
+        /// The model sends no new frame.
+        stuck: bool,
     }
     impl Hand {
         fn feels(&mut self, force: f64, pressed: bool) -> f64 {
             self.now += 0.01;
+            let frame = if self.stuck {
+                self.model.frame.unwrap_or(0)
+            } else {
+                (self.now * 20.) as u32
+            };
+            let now = (self.now * 1e9) as u64;
+            let valid = self.model.update(Some(frame), Some(self.y_std), now);
             self.handover.update(Input {
                 mode: 3,
                 now: self.now,
@@ -436,7 +464,8 @@ mod tests {
                 wheelbase: 3.,
                 steer_ratio: 14.26,
                 active: true,
-                valid: !self.lost,
+                valid: valid && !self.lost,
+                unsure: self.model.unsure,
             })
         }
         fn holds(&mut self, cycles: usize, force: f64, pressed: bool) -> f64 {
@@ -588,6 +617,83 @@ mod tests {
             let left = hand.holds(7, -227., false);
             hand.lost = true;
             assert_eq!(hand.feels(-227., false), left);
+        }
+    }
+
+    #[test]
+    fn a_model_unsure_for_a_moment_only_pauses_the_recovery() {
+        for mut hand in Hand::both(100.) {
+            let (state, cap) = (hand.handover.state, hand.handover.cap);
+            hand.baseline = 249.;
+            hand.y_std = 0.32;
+            // Six frames, the next one 0.01 s late.
+            for _ in 0..31 {
+                assert_eq!(hand.feels(0., false), cap);
+            }
+            hand.y_std = 0.3;
+            assert!(hand.feels(0., false) > cap && hand.is(state));
+            // What a hand took stays taken too.
+            let left = hand.holds(5, -227., false);
+            hand.y_std = 0.32;
+            assert_eq!(hand.holds(20, 0., false), left);
+        }
+    }
+
+    #[test]
+    fn a_recovery_does_not_end_while_the_model_is_unsure() {
+        let mut hand = Hand::let_go(100.);
+        hand.holds(10, 400., true);
+        hand.holds(10, 0., false);
+        hand.y_std = 0.32;
+        assert_eq!(hand.holds(25, 0., false), 25.);
+        assert!(hand.is(State::Returning), "{:?}", hand.handover.state);
+        hand.baseline = 60.;
+        assert_eq!(hand.holds(5, 0., false), 25., "it must not rise");
+        hand.y_std = 0.;
+        hand.holds(40, 0., false);
+        assert!(hand.is(State::Waiting), "{:?}", hand.handover.state);
+    }
+
+    #[test]
+    fn a_hand_wins_as_fast_while_the_model_is_unsure() {
+        for mut hand in Hand::both(200.) {
+            let cap = hand.handover.cap;
+            hand.y_std = 0.32;
+            assert!((hand.holds(5, -227., false) - (cap - 60.)).abs() < 1e-6);
+            assert_eq!(hand.holds(7, 400., true), 25.);
+            assert!(hand.is(State::Blocked));
+        }
+    }
+
+    #[test]
+    fn a_model_unsure_for_long_or_gone_starts_the_recovery_over() {
+        let long: fn(&mut Hand) = |hand| hand.y_std = 0.32;
+        let gone: fn(&mut Hand) = |hand| hand.stuck = true;
+        for (lose, cycles) in [(long, 35), (gone, 21)] {
+            for mut hand in Hand::both(100.) {
+                hand.baseline = 249.;
+                lose(&mut hand);
+                hand.holds(cycles, 0., false);
+                assert!(hand.is(State::Blocked));
+                (hand.y_std, hand.stuck) = (0., false);
+                assert_eq!(hand.holds(20, 0., false), 25.);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unsure_model_starts_no_handover_and_raises_none() {
+        for (unsure_from, state) in [(3, State::Waiting), (5, State::Capture)] {
+            let mut hand = Hand {
+                baseline: 25.,
+                ..Hand::default()
+            };
+            hand.holds(50, 400., true);
+            hand.holds(unsure_from, 170., false);
+            let cap = hand.handover.cap;
+            hand.y_std = 0.32;
+            assert_eq!(hand.holds(5, 170., false), cap);
+            assert!(hand.is(state), "{:?}", hand.handover.state);
         }
     }
 

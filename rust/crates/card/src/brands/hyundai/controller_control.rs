@@ -121,6 +121,7 @@ impl Steering {
                     && !cs.get_steer_fault_temporary()
                     && !cs.get_steer_fault_permanent()
                     && valid_model,
+                unsure: self.model_clock.unsure,
             });
             if frame.is_multiple_of(100) || previous != self.handover.state {
                 self.logs.push(crate::core::VehicleLog {
