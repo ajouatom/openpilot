@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip('fcntl')
+from openpilot.selfdrive.car.tests.control_transport import Socket
 from openpilot.selfdrive.carrot.bluetooth import daemon
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, CommandWriter
 
@@ -31,7 +32,9 @@ def test_daemon_multiplexes_two_remotes_and_only_suppresses_device_under_test(tm
   real_read_json = daemon.read_json
   monkeypatch.setattr(daemon, 'RUNTIME', tmp_path)
   monkeypatch.setattr(daemon, 'config', lambda: settings)
-  monkeypatch.setattr(daemon, 'CommandWriter', lambda: CommandWriter(tmp_path))
+  sock = Socket()
+  monkeypatch.setattr(daemon.messaging, 'PubMaster', lambda _: sock)
+  monkeypatch.setattr(daemon, 'CommandWriter', lambda pm: CommandWriter(tmp_path, pm=pm))
   monkeypatch.setattr(daemon.time, 'monotonic', lambda: clock[0])
   monkeypatch.setattr(daemon, 'read_json', lambda path, default=None:
     {'address': first, 'until': 120} if learning and path.name == 'learn.json' else real_read_json(path, default))
@@ -74,10 +77,16 @@ def test_daemon_multiplexes_two_remotes_and_only_suppresses_device_under_test(tm
     daemon.main()
   reader = CommandReader('blinker' if physical else 'cruise', tmp_path)
   reader.started = 9
-  stamp = 10.4 if double and not fast else 10.1
+  stamp = clock[0]
+  if not physical:
+    assert not reader.path.exists()
+    reader.bind_cereal(sock=sock, clock=lambda: clock[0])
   if physical and (fast or not double):
     assert all(e['time'] == 10.001 for e in real_read_json(reader.path)['events'])
-  actions = [reader.read(now=stamp), reader.read(now=stamp + .03), reader.read(now=stamp + .06)]
+  actions = []
+  for delay in (0., .03, .06):
+    clock[0] = stamp + delay
+    actions.append(reader.read(now=clock[0]))
   assert actions == ([second_action, None, None] if learning else [first_action, second_action, None])
 
 
@@ -99,10 +108,12 @@ def test_held_speed_repeats_and_interruptions_remove_pending_ticks(tmp_path, mon
       sent.append((args[1], kwargs['repeat']))
       super().send(*args, **kwargs)
 
-  writer = Writer(tmp_path)
+  sock = Socket()
+  writer = Writer(tmp_path, pm=sock)
+  monkeypatch.setattr(daemon.messaging, 'PubMaster', lambda _: sock)
   monkeypatch.setattr(daemon, 'RUNTIME', tmp_path)
   monkeypatch.setattr(daemon, 'config', lambda: settings)
-  monkeypatch.setattr(daemon, 'CommandWriter', lambda: writer)
+  monkeypatch.setattr(daemon, 'CommandWriter', lambda pm: writer)
   monkeypatch.setattr(daemon.time, 'monotonic', lambda: clock[0])
   step = [-1]
 
@@ -155,3 +166,6 @@ def test_held_speed_repeats_and_interruptions_remove_pending_ticks(tmp_path, mon
   assert sent == [('accelCruiseLong', False), ('accelCruiseLong', True)]
   assert len(attention_events) == 1
   assert writer.events['cruise'] == []
+  from openpilot.cereal import log
+  with log.Event.from_bytes(sock.raw) as last:
+    assert last.valid and not len(last.carrotButtons.cruise)
