@@ -20,7 +20,7 @@ from opendbc.car.car_helpers import get_car
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
-from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
+from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, report_card_stages, should_log_card_diagnostics
 from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
@@ -212,6 +212,7 @@ class Car:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     self.card_diag_recv_ns = 0
     self.card_diag_prev_recv_ns = 0
+    self.report_stages = report_card_stages
     self.card_diag_frames = 0
     self.card_diag_loop_max_us = 0
     self.card_diag_process_max_us = 0
@@ -541,29 +542,9 @@ class Car:
       self.card_diag_frames += 1
       if self.card_diag_frames >= 100:
         if should_log_card_diagnostics(self.card_diag_loop_max_us, self.card_diag_process_max_us, self.card_diag_can_timeouts):
-          print(f"card_sendcan_diag: can_timeouts={self.card_diag_can_timeouts}, "
-                f"loop_max_us={self.card_diag_loop_max_us}, process_max_us={self.card_diag_process_max_us}, "
-                f"loop_over_12ms={self.card_diag_slow_loop}, process_over_5ms={self.card_diag_slow_process}")
-          print(f"card_stage_state_diag: decode_avg_us={self.card_diag_stage_sum_us['decode'] // self.card_diag_frames}, "
-                f"decode_max_us={self.card_diag_stage_max_us['decode']}, "
-                f"ci_avg_us={self.card_diag_stage_sum_us['ci_update'] // self.card_diag_frames}, "
-                f"ci_max_us={self.card_diag_stage_max_us['ci_update']}, "
-                f"sm_avg_us={self.card_diag_stage_sum_us['sm_update'] // self.card_diag_frames}, "
-                f"sm_max_us={self.card_diag_stage_max_us['sm_update']}, "
-                f"vision_avg_us={self.card_diag_stage_sum_us['vision'] // self.card_diag_frames}, "
-                f"vision_max_us={self.card_diag_stage_max_us['vision']}, "
-                f"tail_avg_us={self.card_diag_stage_sum_us['state_tail'] // self.card_diag_frames}, "
-                f"tail_max_us={self.card_diag_stage_max_us['state_tail']}, "
-                f"state_avg_us={self.card_diag_stage_sum_us['state_total'] // self.card_diag_frames}, "
-                f"state_max_us={self.card_diag_stage_max_us['state_total']}")
-          print(f"card_stage_send_diag: publish_avg_us={self.card_diag_stage_sum_us['publish'] // self.card_diag_frames}, "
-                f"publish_max_us={self.card_diag_stage_max_us['publish']}, "
-                f"apply_avg_us={self.card_diag_stage_sum_us['apply'] // self.card_diag_frames}, "
-                f"apply_max_us={self.card_diag_stage_max_us['apply']}, "
-                f"sendcan_avg_us={self.card_diag_stage_sum_us['sendcan'] // self.card_diag_frames}, "
-                f"sendcan_max_us={self.card_diag_stage_max_us['sendcan']}, "
-                f"total_avg_us={self.card_diag_stage_sum_us['total'] // self.card_diag_frames}, "
-                f"total_max_us={self.card_diag_stage_max_us['total']}")
+          self.report_stages((self.card_diag_can_timeouts, self.card_diag_loop_max_us, self.card_diag_process_max_us,
+                              self.card_diag_slow_loop, self.card_diag_slow_process, self.card_diag_frames,
+                              self.card_diag_stage_sum_us, self.card_diag_stage_max_us))
         self.card_diag_frames = 0
         self.card_diag_loop_max_us = 0
         self.card_diag_process_max_us = 0
@@ -669,6 +650,8 @@ class Car:
                            floats=('ApplyModelSpeed', 'AutoSpeedUptoRoadSpeedLimit', 'AutoRoadSpeedAdjust', 'AutoNaviSpeedSafetyFactor',
                                    'CruiseOnDist', 'CruiseSpeed1', 'CruiseSpeed2', 'CruiseSpeed3', 'CruiseSpeed4', 'CruiseSpeed5'))
     vehicle = self._vehicle_tuning(io)
+    self.report_stages = io.background.writer(report_card_stages)
+    self.runtime_diagnostics.defer_reports(io.background)
     io.start()
     try:
       while True:

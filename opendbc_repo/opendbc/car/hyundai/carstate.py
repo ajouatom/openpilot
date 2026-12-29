@@ -410,6 +410,7 @@ class CarState(CarStateBase):
     self.navi_stub_09a = None
     self.navi_tbt_2a3 = None
     self.vehicleNaviTbtAnchorKey = None
+    self._tbt_decode_key = self._tbt_decoded = None
     self.vehicleNaviTbtAnchorDist = 0.0
     self.vehicleNaviTbtAnchorOdom = 0.0
     self.vehicleNaviCarPlayTbtKey = None
@@ -2089,7 +2090,13 @@ class CarState(CarStateBase):
       return False
     pending = self._vehicle_navi_carplay_tbt_pending(navi_tbt, ts)
     ret.vehicleNaviTurnSource = 1  # Explicit TBT owns even unknown/cancel/pending icons.
-    decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+    # Only decoding is receipt-bound. Freshness, CarPlay pending, odometry
+    # and roundabout transitions still run on every control tick.
+    decode_key = (ts, dat, link_class)
+    if decode_key != self._tbt_decode_key:
+      self._tbt_decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+      self._tbt_decode_key = decode_key
+    decoded = self._tbt_decoded
     if decoded is not None and decoded["display_type"] in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES and not self.canfd_ev4_navi:
       decoded = None
     if pending or decoded is None:
@@ -2108,7 +2115,7 @@ class CarState(CarStateBase):
                   previous[2] <= VEHICLE_NAVI_ROUNDABOUT_ENTRY_MAX_M and link_class == VEHICLE_NAVI_ROUNDABOUT_LINK_CLASS)
       exiting = previous[1] == 0x43 and raw_dist < previous[2] + VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M
       if raw_dist <= VEHICLE_NAVI_ROUNDABOUT_EXIT_MAX_M and (entering or exiting):
-        decoded["turn_info"] = 10
+        decoded = {**decoded, "turn_info": 10}
     key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)), decoded["carplay"])
     if key != previous:
       # Only a genuine step-down of the same maneuver marks a rounding boundary; a fresh or changed maneuver
@@ -3008,11 +3015,14 @@ class CarState(CarStateBase):
       timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_segment_msg)
       # Both legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse
       # route updates. It neither invalidates the route nor renews its timeout.
-      empty_segment = all(
-        int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8))
-      if timestamp > 0 and not empty_segment:
-        self.vehicleNaviSegment4b9Seen = True
-      if timestamp > self.vehicleNaviSegmentTimestamp and not empty_segment:
+      # A first 4B9 also establishes ownership after a newer 4B5.
+      new_segment = timestamp > self.vehicleNaviSegmentTimestamp
+      if new_segment or (timestamp > 0 and not self.vehicleNaviSegment4b9Seen):
+        if all(int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8)):
+          new_segment = False
+        else:
+          self.vehicleNaviSegment4b9Seen = True
+      if new_segment:
         self.vehicleNaviSegmentTimestamp = timestamp
         segment = self._decode_vehicle_navi_segment(self.navi_segment_4b9)
         if self._vehicle_navi_curve_timestamp(cp, self.navi_segment_msg):
@@ -3209,12 +3219,15 @@ class CarState(CarStateBase):
 
     # Both addresses use the same policy. Consume each new profile once and
     # in timestamp order so an older alternate cannot overwrite a newer zone.
-    profiles = (
-      (primary_timestamp, self.navi_profile_4be, "vehicleNaviProfileTimestamp"),
-      (profile_4b8_timestamp, self.navi_profile_4b8, "vehicleNaviProfile4b8Timestamp"),
-    )
-    for timestamp, values, timestamp_attr in sorted(profiles, key=lambda profile: profile[0]):
-      if values is not None and timestamp > getattr(self, timestamp_attr):
+    profiles = []
+    if primary_timestamp > self.vehicleNaviProfileTimestamp:
+      profiles.append((primary_timestamp, self.navi_profile_4be, "vehicleNaviProfileTimestamp"))
+    if profile_4b8_timestamp > self.vehicleNaviProfile4b8Timestamp:
+      profiles.append((profile_4b8_timestamp, self.navi_profile_4b8, "vehicleNaviProfile4b8Timestamp"))
+    if len(profiles) == 2 and profile_4b8_timestamp < primary_timestamp:
+      profiles.reverse()
+    for timestamp, values, timestamp_attr in profiles:
+      if values is not None:
         setattr(self, timestamp_attr, timestamp)
         self._handle_vehicle_navi_profile(values, timestamp, ret, speed_limit_cam, on_controlled_access_road,
                                           hda_fresh=hda_fresh, now_ns=now_ns)
