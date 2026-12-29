@@ -72,6 +72,8 @@ pub struct Guard {
     /// Since when the car has been standing, and since when with a left turn in the model.
     still_since: Option<f64>,
     left_since: Option<f64>,
+    /// The model expected a left turn during this stop.
+    left_turn: bool,
     /// Standing with no car ahead: a green now is not for this lane.
     waiting: bool,
     /// Greens it waited through.
@@ -80,6 +82,10 @@ pub struct Guard {
     /// The model has wanted to go since the arrow is lit; its wish comes and goes.
     arrow_wish: bool,
     arrow_ours: bool,
+    /// The reds in the last road picture.
+    reds: Vec<[f64; 4]>,
+    /// The same rules on the wide camera's picture.
+    wide: Option<Box<Guard>>,
 }
 /// A lamp may be missed in between: a red tracked by its image alone has no arrow.
 const LAMP_GAP: f64 = 0.5;
@@ -110,11 +116,14 @@ impl Default for Guard {
             unrecognized_since: None,
             still_since: None,
             left_since: None,
+            left_turn: false,
             waiting: false,
             greens: Vec::new(),
             arrow: None,
             arrow_wish: false,
             arrow_ours: false,
+            reds: Vec::new(),
+            wide: None,
         }
     }
 }
@@ -184,6 +193,19 @@ fn anchor_matches(b: [f64; 4], id: Option<i64>, t: &Track) -> bool {
         && ((b[0] + b[2] - o[0] - o[2]) / 2.).abs() <= 0.25 * w
         && ((b[1] + b[3] - o[1] - o[3]) / 2.).abs() <= 0.25 * h
 }
+fn is_green(evidence: &str) -> bool {
+    ["green", "green_group", "green_transition", "green_wide"].contains(&evidence)
+}
+/// A box of the wide camera's picture in the road camera's, which is 2.7 times as large.
+fn in_road(b: [f64; 4]) -> [f64; 4] {
+    let place = |v: f64, centre: f64| centre + (v - centre) * 1141.5 / 425.25;
+    [
+        place(b[0], 672.),
+        place(b[1], 380.),
+        place(b[2], 672.),
+        place(b[3], 380.),
+    ]
+}
 fn separate(red: [f64; 4], a: [f64; 4], b: [f64; 4]) -> bool {
     red[2] - red[0] <= 0.7 * (a[2] - a[0]).min(b[2] - b[0])
         && red[3] - red[1] <= 0.7 * (a[3] - a[1]).min(b[3] - b[1])
@@ -211,6 +233,9 @@ impl Guard {
         for a in &mut self.anchors {
             a.pending.clear();
             a.count = 0;
+        }
+        if let Some(wide) = &mut self.wide {
+            wide.reset_votes();
         }
     }
     fn note_lamps(&mut self, tracks: &[Track], ts: f64) {
@@ -331,6 +356,40 @@ impl Guard {
         }
         None
     }
+    /// The lamps over the first car in line are above the road camera's picture or too
+    /// large in it: the wide camera's is read by the same rules, on its own.
+    fn look_wide(&mut self, now: f64, observation: Option<&Value>) {
+        let Some(value) = observation.and_then(|v| v.get("wide")) else {
+            self.wide = None;
+            return;
+        };
+        let wide = self.wide.get_or_insert_default();
+        wide.waiting = self.waiting;
+        let evidence = wide.observe(now, Some(value));
+        match evidence {
+            "repeated_or_reordered" => {}
+            // The observer goes on sending the last picture of a camera that stopped:
+            // nothing of it may stay, an arrow would hide the road picture's red.
+            "missing" | "malformed" | "stale_or_future" => self.wide = None,
+            _ => wide.green_evidence = is_green(evidence),
+        }
+    }
+    /// A green of the wide camera by the rules of the road picture releases this car,
+    /// unless a red in the road picture is not far beyond it.
+    fn wide_green(&self, now: f64) -> bool {
+        self.wide.as_ref().is_some_and(|wide| {
+            let ts = wide.timestamp;
+            wide.green_evidence
+                && (0. ..=OBSERVATION_MAX_AGE).contains(&(now - ts))
+                && wide.anchors.iter().any(|a| {
+                    let lamp = in_road(a.bounds);
+                    a.pending == "green"
+                        && a.count >= 3
+                        && ts - a.since >= 0.7 - 1e-9
+                        && self.reds.iter().all(|&red| separate(red, lamp, lamp))
+                })
+        })
+    }
     fn observe(&mut self, now: f64, value: Option<&Value>) -> &'static str {
         // Only consecutive, valid observer frames count as loss of color.
         // A missing service, a camera restart or invalid data breaks the run.
@@ -426,6 +485,11 @@ impl Guard {
             });
         }
         self.note_lamps(&tracks, ts);
+        self.reds = tracks
+            .iter()
+            .filter(|t| t.raw == "red")
+            .map(|t| t.bounds)
+            .collect();
         // Empty tracks are a valid observation. Invalid boxes are not.
         if unrecognized {
             self.unrecognized_since = if gap <= OBSERVATION_MAX_AGE {
@@ -612,6 +676,7 @@ impl Guard {
             self.anchors.clear();
             self.release_authorized = false;
             self.green_evidence = false;
+            self.wide = None;
             return decision(self.hold, "clock_discontinuity");
         }
         self.last_now = now;
@@ -639,7 +704,15 @@ impl Guard {
         let left = still && input.turn_left >= 0.2;
         self.left_since = left.then(|| self.left_since.unwrap_or(now));
         let left_lane = settled && self.left_since.is_some_and(|since| now - since >= 1.);
-        if self.left_arrow(input.model_green && settled, left_lane) {
+        self.left_turn |= left_lane;
+        self.look_wide(now, input.observation.as_ref().filter(|_| !input.lead));
+        let model_green = input.model_green && settled;
+        let mut arrow = self.left_arrow(model_green, left_lane);
+        if let Some(wide) = &mut self.wide {
+            arrow |= wide.left_arrow(model_green, left_lane);
+            wide.arrow_ours = arrow;
+        }
+        if arrow {
             // The red beside it is for the other lanes. Whether to go is left to the
             // model and the driver; without the arrow the red counts again.
             self.hold = false;
@@ -674,22 +747,28 @@ impl Guard {
                 ..Decision::default()
             };
         }
+        // It sees the straight green over a left-turn lane too (12-21 12:32, route 65
+        // segment 2): there only the arrow counts.
+        let wide = !self.left_turn && self.wide_green(now);
+        let evidence = if wide { "green_wide" } else { evidence };
         let mut released = false;
-        let green = ["green", "green_group", "green_transition"].contains(&evidence);
+        let green = is_green(evidence);
         if evidence != "repeated_or_reordered" {
             self.green_evidence = green;
         }
         if evidence == "red" {
             self.release_authorized = false;
             self.hold = self.hold || speed.abs() <= 0.3;
-        } else if green && self.hold {
+        } else if green && (self.hold || wide && !self.release_authorized) {
             released = true;
             self.hold = false;
             self.warned = false;
             self.release_authorized = true;
         }
         // Not while an arrow is lit: it may be ours in a moment.
-        let warn = self.hold && departure && !self.warned && self.arrow.is_none();
+        let arrow_lit =
+            self.arrow.is_some() || self.wide.as_ref().is_some_and(|w| w.arrow.is_some());
+        let warn = self.hold && departure && !self.warned && !arrow_lit;
         self.warned |= warn;
         Decision {
             hold: self.hold,
@@ -1042,5 +1121,212 @@ mod left_arrow_tests {
         let mut stop = Stop::default();
         stop.see(8., "green", GREEN);
         assert!(stop.see(0.5, "arrow", RED).iter().all(|d| !d.left_arrow));
+    }
+}
+
+/// The stop of 12-29 06:11 (route 7d segment 5): the lamps are above the road camera's
+/// picture, and it sees only the next junction's red.
+#[cfg(test)]
+mod wide_tests {
+    use super::*;
+    const FAR: [f64; 4] = [683., 309., 695., 315.];
+    const OURS: [f64; 4] = [812., 234., 856., 256.];
+    const BESIDE: [f64; 4] = [700., 234., 744., 256.];
+    const WALKERS: [f64; 4] = [890., 336., 906., 344.];
+
+    fn input(frame: i32, road: [f64; 4], wide: &Value) -> Input {
+        let now = 100. + f64::from(frame) / 5.;
+        Input {
+            now,
+            observation: Some(serde_json::json!({
+                "timestamp": now, "frame_id": frame, "session": "s",
+                "tracks": [{"box": road, "raw": "red", "id": 1, "seen_red": true}],
+                "wide": {"timestamp": now - 0.1, "frame_id": frame, "session": "s",
+                    "tracks": wide},
+            })),
+            enabled: true,
+            valid: true,
+            drive: true,
+            gas: false,
+            speed: 0.,
+            departure: false,
+            standstill_tap_time: 0.,
+            lead: false,
+            model_green: false,
+            turn_left: 0.,
+        }
+    }
+    /// 6 s of red, then 2 s of green over the car; the first release after the change.
+    fn released(road: [f64; 4], wide: impl Fn(bool) -> Value, lead: bool) -> Option<f64> {
+        run(road, wide, lead, 0.).0
+    }
+    fn run(
+        road: [f64; 4],
+        wide: impl Fn(bool) -> Value,
+        lead: bool,
+        turn_left: f64,
+    ) -> (Option<f64>, bool) {
+        let mut arrow = false;
+        let mut guard = Guard::default();
+        let (mut first, mut held) = (None, false);
+        for frame in 0..40 {
+            let green = frame >= 30;
+            let mut input = input(frame, road, &wide(green));
+            input.lead = lead;
+            // it comes and goes
+            if (10..20).contains(&frame) {
+                input.turn_left = turn_left;
+            }
+            let decision = guard.update(&input);
+            arrow |= decision.left_arrow;
+            held |= decision.hold;
+            assert!(!decision.released || green);
+            if decision.green_confirmed && !decision.hold {
+                first = first.or(Some(input.now - 106.));
+            }
+        }
+        assert!(held);
+        (first, arrow)
+    }
+    fn lamps(green: bool) -> Value {
+        let raw = if green { "green" } else { "red" };
+        serde_json::json!([{"box": OURS, "raw": raw, "id": 3, "seen_red": true},
+            {"box": BESIDE, "raw": raw, "id": 5, "seen_red": true},
+            {"box": WALKERS, "raw": "red", "id": 4, "seen_red": true}])
+    }
+
+    #[test]
+    fn the_wide_camera_releases_the_first_car() {
+        let after = released(FAR, lamps, false).unwrap();
+        assert!((0.7..=1.).contains(&after), "{after}");
+    }
+
+    #[test]
+    fn a_red_of_this_junction_in_either_picture_keeps_the_stop() {
+        assert_eq!(released([831., 150., 859., 164.], lamps, false), None);
+        let beside = |green| {
+            let mut v = lamps(green);
+            v[2]["box"] = serde_json::json!([900., 236., 940., 256.]);
+            v
+        };
+        assert_eq!(released(FAR, beside, false), None);
+        // A green it has not seen red, and a car ahead of it.
+        let new = |green| {
+            if green {
+                lamps(true)
+            } else {
+                serde_json::json!([])
+            }
+        };
+        assert_eq!(released(FAR, new, false), None);
+        assert_eq!(released(FAR, lamps, true), None);
+    }
+
+    #[test]
+    fn one_lamp_at_the_side_is_no_more_in_the_wide_picture() {
+        // The red in the middle is not read any more; the head beside it turns green.
+        let side = |green| {
+            let mut v = lamps(green);
+            if green {
+                v[1]["raw"] = "unknown".into();
+            }
+            v
+        };
+        assert_eq!(released(FAR, side, false), None);
+    }
+
+    #[test]
+    fn a_green_does_not_count_on_across_an_interruption() {
+        let release = |cut: fn(&mut Input)| {
+            let mut guard = Guard::default();
+            (0..50).find(|&frame| {
+                let mut input = input(frame, FAR, &lamps(frame >= 30));
+                // 0.4 s of green, then 0.4 s without.
+                if (33..35).contains(&frame) {
+                    cut(&mut input);
+                }
+                guard.update_vehicle(&input, true).released
+            })
+        };
+        assert_eq!(release(|_| ()), Some(34));
+        assert_eq!(release(|i| (i.gas, i.enabled) = (true, false)), Some(39));
+        assert_eq!(release(|i| i.valid = false), Some(39));
+        // After a jump of the clock the red has to be seen again, as in the road picture.
+        assert_eq!(release(|i| i.now -= 5.), None);
+    }
+
+    #[test]
+    fn an_arrow_of_the_wide_picture_sounds_once() {
+        let arrow = serde_json::json!([{"box": OURS, "raw": "red", "id": 3,
+            "seen_red": true, "arrow": true}]);
+        let mut guard = Guard::default();
+        let (mut began, mut warned) = (0, 0);
+        for frame in 0..150 {
+            let wide = if frame < 20 {
+                lamps(false)
+            } else {
+                arrow.clone()
+            };
+            let mut input = input(frame, FAR, &wide);
+            input.departure = true;
+            // It comes and goes, 2 s each.
+            input.turn_left = if frame % 20 < 10 { 0.3 } else { 0. };
+            let decision = guard.update(&input);
+            began += u32::from(decision.arrow_began);
+            warned += u32::from(decision.warn);
+        }
+        assert_eq!((began, warned), (1, 1));
+        // Not known yet whose arrow it is: no refusal for wanting to go.
+        let mut guard = Guard::default();
+        for frame in 0..20 {
+            let mut input = input(frame, FAR, &arrow);
+            input.departure = frame >= 5;
+            assert!(!guard.update(&input).warn);
+        }
+    }
+
+    #[test]
+    fn an_arrow_does_not_outlive_the_wide_pictures() {
+        let arrow = serde_json::json!([{"box": OURS, "raw": "red", "id": 3,
+            "seen_red": true, "arrow": true}]);
+        // The last picture again and again, one from the future, one without a time.
+        for time in [Some(105.7), Some(1000.), None] {
+            let mut guard = Guard::default();
+            for frame in 0..80 {
+                let mut input = input(frame, FAR, &arrow);
+                input.turn_left = 0.3;
+                input.departure = frame >= 60;
+                if frame >= 30 {
+                    let wide = &mut input.observation.as_mut().unwrap()["wide"];
+                    wide["timestamp"] = time.into();
+                    wide["frame_id"] = 29.into();
+                }
+                let decision = guard.update(&input);
+                if frame == 29 {
+                    assert!(decision.left_arrow && !decision.hold);
+                }
+                if frame >= 33 {
+                    assert!(!decision.left_arrow && decision.hold, "{time:?} {frame}");
+                    assert_eq!(decision.warn, frame == 60);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_left_turn_lane_only_the_arrow_counts() {
+        assert_eq!(run(FAR, lamps, false, 0.3), (None, false));
+        // It stood through the green of this head (12-29 06:14, route 7d segment 8).
+        let arrow = |late| {
+            serde_json::json!([{"box": OURS, "raw": if late { "red" } else { "green" },
+                "id": 3, "seen_red": late, "arrow": late}])
+        };
+        assert_eq!(run(FAR, arrow, false, 0.), (None, true));
+        let plain = |late| {
+            let mut v = arrow(late);
+            v[0]["arrow"] = false.into();
+            v
+        };
+        assert_eq!(run(FAR, plain, false, 0.), (None, false));
     }
 }

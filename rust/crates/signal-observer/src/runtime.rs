@@ -114,6 +114,7 @@ fn run_classical_selected(
     let mut camera_bytes = Vec::new();
     let mut road_pixels = None;
     let mut brake_observer = crate::lead_brake::runtime::Runtime::default();
+    let mut wide = crate::wide::Wide::default();
     let mut identity = session();
     let mut client = VisionClient::new("camerad", VisionStream::Road, true)?;
     let mut capture = CapturePolicy::default();
@@ -211,6 +212,7 @@ fn run_classical_selected(
                 },
                 event,
             );
+            wide.turn(false, meta.timestamp_eof);
             count += 1;
             thread::sleep(Duration::from_secs_f64(worker::next_delay(
                 now() - work_start,
@@ -242,7 +244,8 @@ fn run_classical_selected(
                 meta.stride,
                 meta.uv_offset,
                 stamp,
-                brake_observer.horizon(),
+                brake_observer.horizon(false),
+                false,
             )?;
             road = Some(pixels);
             result
@@ -265,8 +268,11 @@ fn run_classical_selected(
         let work_ms = (now() - work_start) * 1000.;
         let cpu_ms = (cpu() - cpu_start) * 1000.;
         let start_guard_transport = observation_requested(config, "start_guard_enabled", mode)?;
-        let record = json!({"mode":"tracking_observation","algorithm_sha256":algorithm,"stream":"road","frame_id":meta.frame_id,"frame_gap":gap,"timestamp_eof":meta.timestamp_eof,"recorded_monotonic_ns":recorded_monotonic_ns,"reference_width":1344,"reference_height":760,"input_age_ms":(i128::from(input_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"result_age_ms":(i128::from(result_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"work_ms":work_ms,"cpu_ms":cpu_ms,"tracks":result["tracks"],"daytime_comparison":true,"start_guard_transport":start_guard_transport,"assist_transport":false,"revalidated":true,"single_tracker":true,"verified_lamps":true,"session":identity,"prediction":if fresh{result["state"].clone()}else{json!("unknown")},"fresh":fresh,"reason":if fresh{result["reason"].clone()}else{json!("stale_result")},"control_permission":false});
+        let mut record = json!({"mode":"tracking_observation","algorithm_sha256":algorithm,"stream":"road","frame_id":meta.frame_id,"frame_gap":gap,"timestamp_eof":meta.timestamp_eof,"recorded_monotonic_ns":recorded_monotonic_ns,"reference_width":1344,"reference_height":760,"input_age_ms":(i128::from(input_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"result_age_ms":(i128::from(result_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"work_ms":work_ms,"cpu_ms":cpu_ms,"tracks":result["tracks"],"daytime_comparison":true,"start_guard_transport":start_guard_transport,"assist_transport":false,"revalidated":true,"single_tracker":true,"verified_lamps":true,"session":identity,"prediction":if fresh{result["state"].clone()}else{json!("unknown")},"fresh":fresh,"reason":if fresh{result["reason"].clone()}else{json!("stale_result")},"control_permission":false});
         event("signalTrackingShadow", record.clone())?;
+        if let Some(latest) = &wide.latest {
+            record["wide"] = latest.clone();
+        }
         publish_classical(config, &record, mode, event)?;
         if now() - last_file >= 1. {
             let temp = config.directory.join("tracking_latest.tmp");
@@ -298,9 +304,19 @@ fn run_classical_selected(
             event,
         );
         count += 1;
+        // The rest is for the road picture alone: with the wide one's it would miss the next.
+        let road_cpu = cpu() - cpu_start;
+        if wide.turn(brake_observer.first_in_line(), meta.timestamp_eof) {
+            wide.read(
+                road_pixels.get_or_insert_with(crate::process::RoadPixels::default),
+                brake_observer.horizon(true),
+                &identity,
+                event,
+            )?;
+        }
         thread::sleep(Duration::from_secs_f64(worker::next_delay(
             now() - work_start,
-            cpu() - cpu_start,
+            road_cpu,
         )));
     }
     if paused {

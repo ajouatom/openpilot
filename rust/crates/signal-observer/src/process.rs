@@ -36,16 +36,19 @@ const MIN_SIN_ELEVATION: f64 = 0.008727;
 /// signals (the lowest 0.21). On 90 approaches to a red two first saw it later,
 /// 129 and 95 m before the line; at 0.20 a dip in the road would cost 87 m of sight.
 const MIN_RED_DEG_PER_PX: f64 = 0.16;
+const ROAD_FOCAL: f64 = 1141.5;
+/// The wide camera's view is as large in pixels and 2.7 times as wide.
+const WIDE_FOCAL: f64 = 425.25;
 /// `down`: the calibrated road's vertical in camera axes (x forward, y right,
 /// z down). Calibration is the camera's mounting angle, so a grade is not in it.
-fn below_horizon(down: [f64; 3], b: [i32; 4], red: bool) -> bool {
+fn below_horizon(down: [f64; 3], b: [i32; 4], red: bool, focal: f64) -> bool {
     let ray = [
         1.,
-        (f64::from(b[0] + b[2]) / 2. - 672.) / 1141.5,
-        (f64::from(b[1] + b[3]) / 2. - 380.) / 1141.5,
+        (f64::from(b[0] + b[2]) / 2. - 672.) / focal,
+        (f64::from(b[1] + b[3]) / 2. - 380.) / focal,
     ];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let for_size = (MIN_RED_DEG_PER_PX * f64::from(b[3] - b[1])).to_radians();
+    let for_size = (MIN_RED_DEG_PER_PX * f64::from(b[3] - b[1]) * ROAD_FOCAL / focal).to_radians();
     let least = if red { for_size.sin() } else { 0. }.max(MIN_SIN_ELEVATION);
     -dot(down, ray) < least * dot(ray, ray).sqrt()
 }
@@ -64,6 +67,7 @@ impl Process {
         uv: usize,
         timestamp: f64,
         horizon: Option<[f64; 3]>,
+        wide: bool,
     ) -> Result<Value, Error> {
         pixels.ready = 0;
         pixels.prepare(
@@ -72,7 +76,8 @@ impl Process {
             uv,
             road_pixels::SEARCH_ROWS.max(self.search_end),
         )?;
-        let result = self.process_gray(&pixels.rgb, &pixels.gray, timestamp, true, horizon)?;
+        let result =
+            self.process_gray(&pixels.rgb, &pixels.gray, timestamp, true, horizon, wide)?;
         // Newly detected boxes at the lower edge can need additional template
         // padding next frame. Fill it before this frame's NV12 buffer is reused.
         pixels.prepare(raw, stride, uv, self.template_end)?;
@@ -98,7 +103,8 @@ impl Process {
         allow_green: bool,
     ) -> Result<Value, Error> {
         let gray = cv::rgb_to_gray(rgb.view()?)?;
-        let result = self.process_gray(rgb, gray.view().data(), timestamp, allow_green, None)?;
+        let result =
+            self.process_gray(rgb, gray.view().data(), timestamp, allow_green, None, false)?;
         self.previous_gray = Some((rgb.width, rgb.height, gray.into_data()));
         Ok(result)
     }
@@ -109,8 +115,10 @@ impl Process {
         timestamp: f64,
         allow_green: bool,
         horizon: Option<[f64; 3]>,
+        wide: bool,
     ) -> Result<Value, Error> {
-        let mut detections = detect_with_buffers(rgb, gray, true, false, &mut self.day)?;
+        let focal = if wide { WIDE_FOCAL } else { ROAD_FOCAL };
+        let mut detections = detect_with_buffers(rgb, gray, true, false, &mut self.day, wide)?;
         let state = self.tracker.snapshot();
         if let (Some((width, height, previous)), Some(last)) =
             (&self.previous_gray, state["last_timestamp"].as_f64())
@@ -273,7 +281,7 @@ impl Process {
         if let Some(down) = horizon {
             for d in &mut detections {
                 let raw = d.evidence.raw;
-                if raw != "unknown" && below_horizon(down, d.bounds, raw == "red") {
+                if raw != "unknown" && below_horizon(down, d.bounds, raw == "red", focal) {
                     d.evidence.raw = "unknown";
                     d.horizon_rejected = Some(true);
                 } else if raw == "red" && !deep_red(rgb, d.bounds) {
@@ -368,6 +376,7 @@ mod tests {
                         1. + i as f64 / 10.,
                         true,
                         *horizon,
+                        false,
                     )
                     .unwrap();
                 p.previous_gray = Some((1344, 760, gray.into_data()));
@@ -413,7 +422,7 @@ mod tests {
             lamp(&mut rgb, (700, 200), core, (49, [0, 200, 150]));
             let gray = cv::rgb_to_gray(rgb.view().unwrap()).unwrap();
             let out = Process::default()
-                .process_gray(&rgb, gray.view().data(), 1., true, horizon)
+                .process_gray(&rgb, gray.view().data(), 1., true, horizon, false)
                 .unwrap();
             let tracks = out["tracks"].as_array().unwrap().clone();
             let any = |key: &str, value: &str| tracks.iter().any(|t| t["evidence"][key] == value);
@@ -441,18 +450,36 @@ mod tests {
     fn half_a_degree_is_measured_from_the_calibrated_horizon() {
         let at = |x: i32, y: i32| [x - 20, y - 10, x + 20, y + 10];
         // tan(0.5 deg) * 1141.5 = 9.96 px above the principal point.
-        assert!(!below_horizon([0., 0., 1.], at(672, 370), false));
-        assert!(below_horizon([0., 0., 1.], at(672, 371), false));
+        assert!(!below_horizon(
+            [0., 0., 1.],
+            at(672, 370),
+            false,
+            ROAD_FOCAL
+        ));
+        assert!(below_horizon([0., 0., 1.], at(672, 371), false, ROAD_FOCAL));
         // Camera 1 deg nose down: the horizon is 19.9 px higher in the image.
         let a = 1_f64.to_radians();
         let down = [a.sin(), 0., a.cos()];
-        assert!(!below_horizon(down, at(672, 350), false));
-        assert!(below_horizon(down, at(672, 351), false));
+        assert!(!below_horizon(down, at(672, 350), false, ROAD_FOCAL));
+        assert!(below_horizon(down, at(672, 351), false, ROAD_FOCAL));
         // A red of 20 px needs 3.2 deg, 63.8 px; one of 6 px a small angle, 19.1 px.
-        assert!(!below_horizon([0., 0., 1.], at(672, 316), true));
-        assert!(below_horizon([0., 0., 1.], at(672, 317), true));
+        assert!(!below_horizon([0., 0., 1.], at(672, 316), true, ROAD_FOCAL));
+        assert!(below_horizon([0., 0., 1.], at(672, 317), true, ROAD_FOCAL));
         let far = |y: i32| [669, y - 3, 675, y + 3];
-        assert!(!below_horizon([0., 0., 1.], far(360), true));
-        assert!(below_horizon([0., 0., 1.], far(361), true));
+        assert!(!below_horizon([0., 0., 1.], far(360), true, ROAD_FOCAL));
+        assert!(below_horizon([0., 0., 1.], far(361), true, ROAD_FOCAL));
+        // 8 px of the wide view are 21.5 px here: 3.4 deg, 25.5 px over its centre.
+        assert!(!below_horizon(
+            [0., 0., 1.],
+            [668, 349, 676, 357],
+            true,
+            WIDE_FOCAL
+        ));
+        assert!(below_horizon(
+            [0., 0., 1.],
+            [668, 354, 676, 362],
+            true,
+            WIDE_FOCAL
+        ));
     }
 }

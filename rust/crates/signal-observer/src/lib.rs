@@ -17,6 +17,9 @@ pub mod backend;
 #[cfg(feature = "daemon")]
 pub mod runtime;
 
+#[cfg(feature = "daemon")]
+pub mod wide;
+
 #[cfg(feature = "native-skip-miri")]
 pub mod neural_sequence;
 
