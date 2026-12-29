@@ -183,7 +183,7 @@ function assertModelCard(editor) {
   assert.ok(metadata.sections[1].items.includes('Does not stop for walkers'));
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /966 additional simulator drives/);
+  assert.match(card.children[1].textContent, /3,391 practice drives across 539 locations/);
   assert.match(card.children[1].textContent, /Parallax without a map/);
   assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
