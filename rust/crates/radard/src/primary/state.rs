@@ -35,6 +35,7 @@ impl Matcher {
         self._stationary_seed_score = 0.;
         self._stationary_path_outlier_since_s = None;
         self._stationary_front_departure_since_s = None;
+        self._stationary_moving_vision_since_s = None;
         self._stationary_corner_supported = false;
         self._stationary_weak_pair_identity = None;
         self._stationary_weak_pair_last_vision_time_s = None;

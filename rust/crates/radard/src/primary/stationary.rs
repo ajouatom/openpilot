@@ -489,6 +489,23 @@ impl Matcher {
         } else {
             self._stationary_front_departure_since_s = None;
         }
+        // Nothing but its own track keeps this point while the camera follows a lead that drives away.
+        let contradicted = supported
+            .iter()
+            .all(|(point, _, _)| !point.has_identity(&identity))
+            && frame.vision.is_some_and(|vision| {
+                vision.probability < VISION_LEAD_HOLD_MIN_PROB
+                    && vision.velocity > STATIONARY_HELD_MOVING_VISION_MIN_SPEED_MPS
+            });
+        if contradicted {
+            let since = *self._stationary_moving_vision_since_s.get_or_insert(now);
+            if now - since >= STATIONARY_HELD_MOVING_VISION_RELEASE_S {
+                self.reset_stationary();
+                return None;
+            }
+        } else {
+            self._stationary_moving_vision_since_s = None;
+        }
         if let Some(vision) = frame.vision.filter(|_| current_vision_support) {
             self._stationary_seed_probability =
                 maximum(self._stationary_seed_probability, vision.probability);
@@ -554,5 +571,52 @@ mod tests {
         assert!(observe(0.9).is_none());
         assert!(observe(1.0).is_none());
         assert!(observe(1.16).is_some());
+    }
+
+    #[test]
+    fn held_front_point_is_dropped_once_the_camera_lead_keeps_driving_away() {
+        let path = Path::new(&[[0., 0.], [150., 0.]]).unwrap();
+        let front = Point {
+            source: "frontRadar".into(),
+            track_id: TrackId(50),
+            measured: true,
+            d_rel: 90.,
+            radar_track_state: 2,
+            ..Point::default()
+        };
+        let corner = Point {
+            source: "corner235".into(),
+            track_id: TrackId(7),
+            ..front.clone()
+        };
+        let held_frames = |velocity, points: &[Point]| {
+            let mut matcher = Matcher::default();
+            let mut observe = |tick: i32, probability, velocity| {
+                matcher
+                    .match_stationary(&Frame {
+                        vision: Some(VisionLead {
+                            probability,
+                            d_rel: 90.,
+                            velocity,
+                            ..VisionLead::default()
+                        }),
+                        points,
+                        path: &path,
+                        time: Some(f64::from(tick) * 0.05),
+                        prefer_corner: false,
+                        prefer_primary: true,
+                        yaw_rate: 0.,
+                        allowed_output_sources: None,
+                    })
+                    .is_some()
+            };
+            assert!((0..10).map(|tick| observe(tick, 0.9, 0.)).any(|held| held));
+            (10..60)
+                .filter(|tick| observe(*tick, 0.1, velocity))
+                .count()
+        };
+        assert_eq!(held_frames(12., &[front.clone()]), 20);
+        assert_eq!(held_frames(7., &[front.clone()]), 50);
+        assert_eq!(held_frames(12., &[front, corner]), 50);
     }
 }
