@@ -239,6 +239,8 @@ Logs has `Dashcam` and `Screen Record` tabs.
 - Check segments and use `Upload selected`, Select all, or range selection for a multi-segment upload.
 - The top-right Logs menu provides sorting and quick upload of the newest 2, 5, or 10 completed logs.
 
+When network or satellite time becomes available during recording, the dashcam uses elapsed time to recover earlier segment times in that drive. Without saved corrections, it uses file timestamps, which can be inaccurate.
+
 See [Sending Dashcam Logs for Analysis](dashcam-log-sharing.md) for the complete problem-selection and upload procedure.
 
 ### Screen Record

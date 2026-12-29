@@ -383,3 +383,29 @@ fn a_segment_change_never_shows_the_new_recording_early() {
     drop(rlog);
     assert_eq!(count(), 2);
 }
+
+#[test]
+fn late_clock_correction_updates_route_and_segment_without_renaming_files() {
+    use rustix::fs::{XattrFlags, fsetxattr};
+    let root = Fixture::new();
+    let segment = root.add(A, 0);
+    record(&segment, "qcamera.ts", 5000);
+    record(&segment, "rlog.zst", 5000);
+    let dir = File::open(&segment).unwrap();
+    let mut catalog = Catalog::new(root.0.clone());
+    let set =
+        |value: &[u8]| fsetxattr(&dir, "user.carrot.clock", value, XattrFlags::empty()).unwrap();
+    for raw in [
+        b"bad".as_slice(),
+        b"1760000060 1760000000",
+        b"9999999900 9999999960",
+    ] {
+        set(raw);
+        assert_eq!(catalog.routes(0, 1, true).unwrap().items[0].end, 5000);
+    }
+    set(b"1760000000 1760000014");
+    let route = &catalog.routes(0, 1, true).unwrap().items[0];
+    assert_eq!((route.start, route.end), (1760000000, 1760000014));
+    let item = &catalog.segments(A, 0, 1, true).unwrap().items[0];
+    assert_eq!((item.start, item.end), (route.start, route.end));
+}

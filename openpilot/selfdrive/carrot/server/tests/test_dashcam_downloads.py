@@ -367,3 +367,17 @@ def test_camera_lock_never_caches_the_in_progress_timestamp(recordings):
   os.utime(folder / "fcamera.hevc", (end, end))
   (folder / "fcamera.lock").unlink()
   assert downloads.range_plan(routes_index, start, end, ("road",))[1] == [(folder / "fcamera.hevc", "road")]
+
+
+def test_late_clock_correction_overrides_cached_mtime_without_touching_log(recordings):
+  name = "00000010--0123456789--0"
+  folder = recordings(name, "2026-06-01T12:00:00", **{"qcamera.ts": b"original"})
+  original = (folder / "qcamera.ts").stat().st_mtime_ns
+  old = catalog.route_time_bounds([name])
+  for raw in (b"bad", b"1760000060 1760000000", b"9999999900 9999999960"):
+    os.setxattr(folder, "user.carrot.clock", raw)
+    assert catalog.route_time_bounds([name]) == old
+  os.setxattr(folder, "user.carrot.clock", b"1760000000 1760000014")
+  assert catalog.route_time_bounds([name]) == (1760000000, 1760000014)
+  assert catalog.compute_segment_times([name])[name] == {"startEpoch": 1760000000, "endEpoch": 1760000014}
+  assert (folder / "qcamera.ts").stat().st_mtime_ns == original

@@ -9,12 +9,14 @@
 #include "common/params.h"
 #include "system/loggerd/encoder/encoder.h"
 #include "system/loggerd/loggerd.h"
+#include "system/loggerd/route_clock.h"
 #include "system/loggerd/video_writer.h"
 
 ExitHandler do_exit;
 
 struct LoggerdState {
   LoggerState logger;
+  RouteClock clock;
   std::atomic<double> last_camera_seen_tms{0.0};
   std::atomic<int> ready_to_rotate{0};  // count of encoders ready to rotate
   int max_waiting = 0;
@@ -22,7 +24,10 @@ struct LoggerdState {
 };
 
 void logger_rotate(LoggerdState *s) {
-  bool ret =s->logger.next();
+  const auto now = nanos_since_boot();
+  if (s->logger.segment() < 0) s->clock.start(now, nanos_since_epoch());
+  else s->clock.close_segment(s->logger.segmentPath(), now);
+  bool ret = s->logger.next();
   assert(ret);
   s->ready_to_rotate = 0;
   s->last_rotate_tms = millis_since_boot();
@@ -293,6 +298,14 @@ void loggerd_thread() {
       while (!do_exit && (msg = sock->receive(true))) {
         const bool in_qlog = service.freq != -1 && (service.counter++ % service.freq == 0);
 
+        if (service.name == "clocks") {
+          capnp::FlatArrayMessageReader reader(kj::arrayPtr(reinterpret_cast<const capnp::word *>(msg->getData()),
+                                                         msg->getSize() / sizeof(capnp::word)));
+          auto event = reader.getRoot<cereal::Event>();
+          if (event.isClocks()) {
+            s.clock.sample(event.getLogMonoTime(), event.getClocks().getWallTimeNanos(), event.getValid());
+          }
+        }
         if (service.record_audio) {
           capnp::FlatArrayMessageReader cmsg(kj::ArrayPtr<capnp::word>((capnp::word *)msg->getData(), msg->getSize() / sizeof(capnp::word)));
           auto event = cmsg.getRoot<cereal::Event>();
@@ -332,6 +345,7 @@ void loggerd_thread() {
   }
 
   LOGW("closing logger");
+  s.clock.close_segment(s.logger.segmentPath(), nanos_since_boot());
   s.logger.setExitSignal(do_exit.signal);
 
   if (do_exit.power_failure) {

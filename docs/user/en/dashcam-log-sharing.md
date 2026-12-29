@@ -53,6 +53,8 @@ Recent-log upload selects the newest completed segments regardless of the visibl
 
 Dashcam logs are shown as drive cards containing segments of about one minute each.
 
+Both versions of Carrot Web use corrected segment times when the clock synchronizes during a drive. For an unsynchronized drive or a copy missing correction data, the times come from file timestamps. Check the video before sending.
+
 1. Expand the drive card containing the occurrence date and time.
 2. Use the displayed segment times to locate the event.
 3. Select a segment to play its video, or use `Replay` from its menu to inspect it with recorded driving data.
