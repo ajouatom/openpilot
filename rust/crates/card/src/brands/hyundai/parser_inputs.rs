@@ -434,22 +434,29 @@ mod tests {
         let zone = super::super::state_canfd::hda_zone;
         assert_eq!(zone(&inputs, &empty).unwrap(), None);
         let mut packer = openpilot_can::packer::Packer::new(Arc::clone(&inputs.pt.dbc));
-        let data = packer
-            .pack("HDA_INFO_4A3", &[("CountryCode", 410.)], None)
-            .unwrap();
-        let frame = openpilot_can::Frame {
-            address: 0x4A3,
-            bus: 0,
-            data,
-        };
-        inputs
-            .update(&[Packet {
-                mono_time: 1_000_000_000,
-                frames: vec![frame],
-            }])
-            .unwrap();
-        let received = inputs.captured("hda_info_4a3").unwrap().unwrap();
-        assert_eq!(zone(&inputs, &received).unwrap(), Some("Asia/Seoul"));
+        // A cold head unit sends 1023 first: wait, or the clock stays on UTC for the whole drive.
+        for (mono_time, country, expected) in [
+            (1_000_000_000, 1023., None),
+            (1_200_000_000, 0., None),
+            (1_400_000_000, 410., Some("Asia/Seoul")),
+        ] {
+            let data = packer
+                .pack("HDA_INFO_4A3", &[("CountryCode", country)], None)
+                .unwrap();
+            let frame = openpilot_can::Frame {
+                address: 0x4A3,
+                bus: 0,
+                data,
+            };
+            inputs
+                .update(&[Packet {
+                    mono_time,
+                    frames: vec![frame],
+                }])
+                .unwrap();
+            let received = inputs.captured("hda_info_4a3").unwrap().unwrap();
+            assert_eq!(zone(&inputs, &received).unwrap(), expected, "{country}");
+        }
     }
 
     // joongyu01 test_canfd_tbt_variant / test_common_navi_tbt: checksum and the 24-byte layout.
