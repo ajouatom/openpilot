@@ -841,9 +841,7 @@ impl State {
         let dt = self.since.map_or(0., |_| input.t - self.now.t);
         if !ok || !input.active || !(0. ..GAP_S).contains(&dt) {
             *self = Self::default();
-            if !ok || !input.active {
-                return 0.;
-            }
+            return 0.;
         }
         self.since.get_or_insert(input.t);
         self.now.t = input.t;
@@ -1164,6 +1162,29 @@ mod tests {
                 steered(curvature, 0., true).to_bits(),
                 f64::to_bits(curvature)
             );
+        }
+    }
+
+    #[test]
+    fn a_frame_out_of_time_starts_over() {
+        for t in [99.95, 200., 100.] {
+            let mut state = State::default();
+            for t in [100., t, t + 0.05] {
+                let cut = state.step(&Step {
+                    t,
+                    speed: 6.,
+                    yaw_rate: 0.4,
+                    curvature: 0.03,
+                    path: &[[0., 0.], [10., 0.]],
+                    edge: &[[0., -3.5], [30., -3.5]],
+                    spread: 1.,
+                    hand_left: false,
+                    active: true,
+                });
+                assert_eq!(cut, 0.);
+            }
+            // At most the last 0.05 s, never the gap.
+            assert!((0. ..0.021).contains(&state.now.car.heading));
         }
     }
 
