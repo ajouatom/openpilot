@@ -123,6 +123,16 @@ class RemoteSubMaster:
         if reader.which() != name:
           raise ValueError('display service identity mismatch')
         self.data[name] = reader.as_builder()
+      if name == 'carrotNavi':
+        # The speed item's expiry uses the receiving HUD's monotonic clock.
+        # Shift its original receipt, never renew it on an unrelated navigation update.
+        meta = self.data[name].carrotNavi.speed.meta
+        if meta.present:
+          local_ns = meta.receivedMonoTimeNanos + round(shift * 1e9)
+          if meta.receivedMonoTimeNanos and 0 < local_ns <= round(received * 1e9):
+            meta.receivedMonoTimeNanos = local_ns
+          else:
+            meta.present = False
       self.generations[name] = mono
       self.updated[name] = True
 

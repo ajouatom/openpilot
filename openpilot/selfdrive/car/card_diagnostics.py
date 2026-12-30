@@ -17,3 +17,17 @@ def invalid_can_messages(can_parsers) -> str:
     bus_timeout = cp.bus_timeout  # property loops over every message; read once per parser
     names += [f"{s.name} 0x{s.address:X}" for s in cp.message_states.values() if not s.valid(cp._last_update_nanos, bus_timeout)]
   return ", ".join(names[:2])
+
+
+def report_card_stages(report):
+  timeouts, loop_max, process_max, slow_loop, slow_process, frames, sums, maxima = report
+
+  def stage(name, label=None):
+    label = label or name
+    return f"{label}_avg_us={sums[name] // frames}, {label}_max_us={maxima[name]}"
+
+  print(f"card_sendcan_diag: can_timeouts={timeouts}, loop_max_us={loop_max}, process_max_us={process_max}, "
+        f"loop_over_12ms={slow_loop}, process_over_5ms={slow_process}")
+  print(f"card_stage_state_diag: {stage('decode')}, {stage('ci_update', 'ci')}, {stage('sm_update', 'sm')}, "
+        f"{stage('vision')}, {stage('state_tail', 'tail')}, {stage('state_total', 'state')}")
+  print(f"card_stage_send_diag: {stage('publish')}, {stage('apply')}, {stage('sendcan')}, {stage('total')}")

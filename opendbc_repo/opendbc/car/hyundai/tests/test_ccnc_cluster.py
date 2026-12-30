@@ -745,3 +745,36 @@ def test_fast_hazard_request_is_switched_on_and_off():
   assert on[0] and not on[hyundaicanfd.HAZARD_FAST_ON] and sum(on) == 2 * hyundaicanfd.HAZARD_FAST_ON
   assert all(hyundaicanfd.hazard_request(1, f) for f in frames) and not any(hyundaicanfd.hazard_request(0, f) for f in frames)
   assert not any(hyundaicanfd.hazard_request(m, f) for m in (3, 4, 5, 10, 17) for f in frames)  # SPAS2-only: no 0x1ea bit 104
+
+
+def test_cluster_settings_from_frame_snapshot_keep_refresh_cadence(monkeypatch):
+  from openpilot.cereal import log
+  monkeypatch.setattr(hyundaicanfd, 'Params', lambda: pytest.fail("synchronous Params access"))
+  reads = []
+
+  def read(key):
+    reads.append(key)
+    return int(frame > 0)
+
+  state = SimpleNamespace(out=structs.CarState(), modelV2=log.ModelDataV2.new_message(),
+                          control_params=SimpleNamespace(get_int=read))
+  fn = hyundaicanfd.create_ccnc_messages
+  for name in ('_lane_line_check', '_lane_type_mode'):
+    monkeypatch.setattr(fn, name, 0, raising=False)  # restored afterwards
+  for frame in (0, 1, 99, 100):
+    fn(SimpleNamespace(flags=0), None, None, frame, None, state, None, 0, False, False, 0, False, 0, 0)
+    expected = frame == 100
+    assert (fn._lane_line_check, fn._lane_type_mode) == (int(expected), int(expected))
+  assert reads == ['LaneLineCheck', 'CcncLaneTypeDetection'] * 2
+
+
+def test_non_display_tick_does_not_read_model_or_radar(monkeypatch):
+  monkeypatch.setattr(hyundaicanfd, "_display_lead", lambda _: pytest.fail("unexpected lead selection"))
+  monkeypatch.setattr(hyundaicanfd, 'Params', lambda: SimpleNamespace(get_int=lambda key: 0, get=lambda key: '0'))
+  state = SimpleNamespace(out=structs.CarState(), lfahda_cluster=None, cruise_buttons_msg=None)
+  control = structs.CarControl()
+  for frame in (1, 2, 3, 4):
+    # Missing modelV2 would raise on even a single display-only read.
+    assert hyundaicanfd.create_ccnc_messages(
+      SimpleNamespace(flags=HyundaiFlags.CAMERA_SCC), None, None, frame, control, state,
+      control.hudControl, 0, False, False, 0, False, 0, 0) == []

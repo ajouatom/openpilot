@@ -1,12 +1,12 @@
 # CanfdBlinkerKick on the classic-CAN Palisade: while driving, the host's CGW1 (0x541) frame is held by the safety
 # model and sent right behind the next stock CGW1 (safety_rx_tx_hook) instead of being queued next to the BCM's own
 # 10 Hz frame (00000e46 10-27: bus errors at the start of direct sending). The parked PalisadeBlinkerTest takes the same
-# path; only CANFD_SPAS_DIRECT (CanfdBlinkerKickMode 2/3) sends directly.
+# path; only CLASSIC_CGW_DIRECT (CanfdBlinkerKickMode 2/3) sends directly.
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
 
 PARAM = 32768  # PALISADE_CGW_TEST, as interface.py sets it for every Palisade
-DIRECT = 1024  # CANFD_SPAS_DIRECT
+DIRECT = 4096  # CLASSIC_CGW_DIRECT
 CGW1 = 0x541
 STOCK = bytes([0x01, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00])
 

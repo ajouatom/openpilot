@@ -264,8 +264,10 @@ class CarInterface(CarInterfaceBase):
       if 1157 in fingerprint[0] or 1157 in fingerprint[2]:
         ret.extFlags |= HyundaiExtFlags.HAS_LFAHDA.value
         print("$$$$ HasLFAHDA")
-      if 1007 in fingerprint[0]:
-        print("#### cruiseButtonAlt")
+      # CN7 also broadcasts 0x3EF, but its physical cruise switches are on CLU11.
+      # Select one source at startup for both CarState and Panda, even if 0x3EF arrives late.
+      if candidate == CAR.HYUNDAI_ELANTRA_2021 and fingerprint[0].get(0x4F1) == 4:
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS.value
 
     print(f"$$$$ enableBsm = {ret.enableBsm}")
 
@@ -303,7 +305,7 @@ class CarInterface(CarInterfaceBase):
     if (not ret.flags & (HyundaiFlags.CANFD | HyundaiFlags.PEDAL_INTERCEPTOR) and 0x541 in fingerprint[0]):
       ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.PALISADE_CGW_TEST.value
       if params.get_bool("CanfdBlinkerKick") and params.get_int("CanfdBlinkerKickMode") in (2, 3):
-        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_SPAS_DIRECT.value
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CLASSIC_CGW_DIRECT.value
 
     # Car specific configuration overrides
 
@@ -318,8 +320,6 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, can_recv, can_send):
-
-    Params().put_int('LongitudinalPersonalityMax', 4)
 
     params = Params()
     bosch_passive = bool(CP.extFlags & HyundaiExtFlags.BOSCH_RADAR) and params.get_int("EnableRadarTracks") > 0

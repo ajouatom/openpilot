@@ -68,6 +68,7 @@ def renderer_for(base, *, live=False):
         def _modern(self, state):
             return (self._faces and len(self._faces) == 2 and state.onroad and state.gear_text in ("D", *"12345678")
                     and self.screen_mode in (cr.CLUSTER_SCREEN_MODE_DEFAULT, cr.CLUSTER_SCREEN_MODE_TRIP_REPORT,
+                                             cr.CLUSTER_SCREEN_MODE_DEBUG_SYSTEM,
                                              cr.CLUSTER_SCREEN_MODE_NAV_MODEL))
 
         def _font_for_text(self, text):
@@ -161,24 +162,50 @@ def renderer_for(base, *, live=False):
                 gap_color = WHITE if state.driver_override else ENGAGED if engaged else DIM
                 for i in range(4):
                     self._rounded_rect(266 + i * 29, 428, 24, 14, 5, gap_color if i < state.cruise_gap else (82, 85, 87))
-            if state.speed_limit_kph is not None:
-                limit = str(round(cr.display_speed(state.speed_limit_kph, self.is_metric)))
-                for r, color in ((47, WHITE), (44, (199, 39, 36)), (34, WHITE)):
-                    rl.draw_circle(853, 64, r, rl_color(color))
-                draw(limit, 853, 65, 43, INK, heavy=True, align=.5, shadow=False, room=58)
+            self._draw_speed_sign(state)
             self._draw_signal_lamp(state.traffic_state)
             self._draw_ev_mode_indicator(state, center_x=right + 37, center_y=baseline - 45)
             rl.rl_push_matrix()
             rl.rl_translatef(tpms_offset_x, 0., 0.)
             self._draw_tpms_status(state)
             rl.rl_pop_matrix()
+            badge_y = 187 if state.speed_camera else 144
             curve = state.vehicle_navi_curve_speed_kph
             if curve is not None and 0 < curve < 250:
                 draw(f"{'RAMP' if state.vehicle_navi_curve_is_ramp else 'CURVE'} {cr.display_speed(curve,self.is_metric):.0f}",
-                     900, 144, 28, cr.VEHICLE_NAVI, align=1.)
+                     900, badge_y, 28, cr.VEHICLE_NAVI, align=1.)
             if state.vehicle_navi_junction_badge:
-                self._draw_text_with_stroke(state.vehicle_navi_junction_badge, 850, 181, 25, cr.VEHICLE_NAVI,
+                self._draw_text_with_stroke(state.vehicle_navi_junction_badge, 850, badge_y + 37, 25, cr.VEHICLE_NAVI,
                                             INK, 2, anchor="center")
+
+        def _draw_speed_sign(self, state):
+            cx, cy = 860, 61
+            dark = (17, 21, 26)
+            limit, distance = state.speed_camera or (state.speed_limit_kph, None)
+            if limit:
+                if distance:
+                    rings = ((48, dark), (46, WHITE), (43, (224, 47, 52)), (34, WHITE))
+                else:
+                    rings = ((40, (177, 187, 197)), (37, (30, 34, 39)))
+                for radius, color in rings:
+                    rl.draw_circle(cx, cy, radius, rl_color(color))
+                self._type(round(cr.display_speed(limit, self.is_metric)), cx, cy + 1,
+                           49 if distance else 42, INK if distance else WHITE,
+                           heavy=True, align=.5, shadow=False, room=59)
+            if not distance:
+                return
+
+            # Old senders may provide only the distance. Keep the icon, never show a guessed limit.
+            y = 136 if limit else cy
+            self._rounded_rect(cx - 70, y - 22, 140, 45, 41, dark)
+            x = cx - 43
+            color = DANGER if distance <= 100 else GOLD
+            self._rounded_rect(x - 14, y - 9, 28, 20, 8, color)
+            self._rounded_rect(x - 8, y - 13, 13, 7, 4, color)
+            rl.draw_circle(x, y + 1, 7, rl_color(dark))
+            rl.draw_circle(x, y + 1, 4, rl_color(color))
+            self._type(cr.format_navi_distance(distance, self.is_metric), cx + 16, y + 1, 34,
+                       align=.5, shadow=False, room=83)
 
         def _draw_accel_block(self, state):
             if not self._usb_drive:

@@ -27,8 +27,10 @@ def test_classic_cars_with_a_stock_cgw1_get_the_cgw_kick(candidate):
   # Palisade only until 11-14: any classic model whose bus 0 carries a stock CGW1 (0x541) may forge it
   param = car_params(candidate, cgw1=True).safetyConfigs[-1].safetyParam
   assert param & HyundaiSafetyFlags.PALISADE_CGW_TEST
-  assert not param & HyundaiSafetyFlags.CANFD_SPAS_DIRECT  # mode 1: panda piggyback
-  assert car_params(candidate, cgw1=True, kick_mode=2).safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_SPAS_DIRECT
+  assert not param & HyundaiSafetyFlags.CLASSIC_CGW_DIRECT  # mode 1: panda piggyback
+  direct = car_params(candidate, cgw1=True, kick_mode=2).safetyConfigs[-1].safetyParam
+  assert direct & HyundaiSafetyFlags.CLASSIC_CGW_DIRECT
+  assert not direct & HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS  # the kick never moves the cruise buttons to CLU11
   assert not car_params(candidate, cgw1=False).safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.PALISADE_CGW_TEST
 
 

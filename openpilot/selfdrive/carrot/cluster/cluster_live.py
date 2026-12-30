@@ -56,6 +56,38 @@ ACCELERATION_DUE_TO_GRAVITY = 9.80665
 DEFAULT_MAX_LATERAL_ACCEL = 3.0
 SELFDRIVE_STATE_TIMEOUT_SECONDS = 5.0
 SELFDRIVE_UNRESPONSIVE_TIMEOUT_SECONDS = 10.0
+SPEED_CAMERA_TYPES = (0, 1, 7, 8, 75, 76)  # signal/speed, fixed, mobile, box, rear
+
+
+def speed_camera_info(car, link, navi, external: bool) -> tuple[int | None, int] | None:
+    """Use one source for both the camera and distance. Never infer a limit from desiredSpeed."""
+    if navi is not None:
+        speed = navi.speed
+        if speed is None or speed.section_active:
+            return None
+        cameras = (
+            (speed.sdi_type, speed.sdi_distance_m, speed.sdi_speed_limit_kph),
+            (speed.secondary_sdi_type, speed.secondary_sdi_distance_m, speed.secondary_sdi_speed_limit_kph),
+        )
+        return min(((limit, dist) for kind, dist, limit in cameras
+                    if kind in SPEED_CAMERA_TYPES and dist and dist > 0 and limit and 0 < limit <= 300),
+                   key=lambda item: item[1], default=None)
+
+    if external:
+        kind = safe_get(link, "xSpdType", -1)
+        distance = safe_get(link, "xSpdDist", 0)
+        if kind not in SPEED_CAMERA_TYPES or distance <= 0 or safe_get(link, "activeCarrot", 0) < 2:
+            return None
+        limit = safe_get(link, "xSpdPostedKph", 0)
+        return (limit if 0 < limit <= 300 else None, distance)
+
+    if safe_get(car, "schoolZoneActive", False) or safe_get(car, "vehicleNaviSectionActive", False):
+        return None
+    limit = safe_optional_float(car, "speedLimit")
+    distance = safe_optional_float(car, "speedLimitDistance")
+    if limit and 1 <= limit <= 250 and distance and 0 < distance < math.inf:
+        return round(limit), max(1, round(distance))
+    return None
 
 
 def deceleration_source_display_label(source: str | None) -> str:
@@ -449,6 +481,12 @@ class OpenpilotLiveSource:
             navi_live,
         )
 
+        speed_camera = speed_camera_info(
+            car_state if self._service_alive("carState") and self._service_valid("carState") else None,
+            None if carrot_navi_connected else link, navi_live if carrot_navi_connected else None,
+            external_nav_active or bool(safe_get(link, "activeCarrot", 0)),
+        )
+
         cruise_override_kph = None
         cruise_override_label = None
         cruise_override_color_mode = 0
@@ -516,6 +554,7 @@ class OpenpilotLiveSource:
             vehicle_navi_available=vehicle_navi_available,
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,
+            speed_camera=speed_camera,
             navi_live=navi_live,
             navi_dashboard=navi_dashboard,
             steering_output=steering_output,

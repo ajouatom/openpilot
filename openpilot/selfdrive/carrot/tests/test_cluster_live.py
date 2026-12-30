@@ -464,3 +464,49 @@ def test_corner_warning_requires_fresh_drive_inputs_and_supports_old_messages():
   for gear in ("park", "reverse", "neutral"):
     sm["carState"].gearShifter = gear
     assert source._corner_blocked(10.1) == (False, False)
+
+
+@pytest.mark.parametrize("kind", [0, 1, 7, 8, 75, 76])
+def test_usb_camera_uses_posted_limit_even_with_cruise_off(kind):
+  source = object.__new__(OpenpilotLiveSource)
+  source._max_lateral_accel, source._energy_gauge_label = 3., "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _: None
+  cm = SimpleNamespace(activeCarrot=3, xSpdType=kind, xSpdLimit=96, xSpdPostedKph=90, xSpdDist=350)
+  car = SimpleNamespace(speedLimit=80, speedLimitDistance=120.)
+  source._service_data = {"carState": car, "carrotMan": cm}.get
+  source._service_alive = source._service_valid = lambda key: key in ("carrotMan", "carState")
+  state = replace(standby_state(), speed_limit_kph=100, speed_limit_source="v")
+  hud = source._with_live_hud_state(state)
+  assert hud.speed_camera == (90, 350) and hud.cruise_override_kph is None
+  del cm.xSpdPostedKph
+  assert source._with_live_hud_state(state).speed_camera == (None, 350)
+  cm.xSpdDist = 0
+  hud = source._with_live_hud_state(state)
+  assert hud.speed_camera is None and hud.speed_limit_kph == 100
+  cm.activeCarrot = 0
+  assert source._with_live_hud_state(state).speed_camera == (80, 120)
+  source._service_valid = lambda _: False
+  assert source._with_live_hud_state(state).speed_camera is None
+
+
+@pytest.mark.parametrize("kind", [-1, 2, 3, 4, 6, 22, 100])
+def test_usb_camera_excludes_other_events(kind):
+  cm = SimpleNamespace(activeCarrot=3, xSpdType=kind, xSpdDist=250, xSpdLimit=55)
+  assert cluster_live.speed_camera_info(None, cm, None, True) is None
+
+
+def test_usb_camera_pairs_are_not_mixed_between_sources():
+  from cluster_models import NaviItemMeta, NaviLiveState, NaviSpeedInfo
+  from cluster_navi import fresh_carrot_navi
+  car = SimpleNamespace(speedLimit=30, speedLimitDistance=45, schoolZoneActive=True)
+  assert cluster_live.speed_camera_info(car, None, None, False) is None
+  car.schoolZoneActive, car.vehicleNaviSectionActive = False, True
+  assert cluster_live.speed_camera_info(car, None, None, False) is None
+  speed = NaviSpeedInfo(NaviItemMeta(1, 1, 10.), 105., 100, 1, 350, 90, 75, 240, 80)
+  nav = NaviLiveState(1, 'test', speed=speed)
+  assert cluster_live.speed_camera_info(car, None, nav, True) == (80, 240)
+  assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, secondary_sdi_type=22)), True) == (90, 350)
+  assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, section_active=True)), True) is None
+  expired, _ = fresh_carrot_navi(nav, 18.)
+  assert cluster_live.speed_camera_info(car, None, expired, True) is None

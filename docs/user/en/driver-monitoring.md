@@ -110,3 +110,9 @@ This sound policy applies to modes 0 and 1 with camera or interaction monitoring
 SoftHold pauses driver assessment. The same pause applies during a fresh, confirmed signal stop or stop behind a stationary lead with active longitudinal control, standstill, raw and filtered speed below 0.1 m/s, and no accelerator input. A lead stop additionally requires a valid stationary lead within 40 m.
 
 The camera continues running; accumulated warnings and lockout are not cleared. Departure, a green signal, lead movement, or stale/invalid inputs resumes assessment on the next update. Stopping alone does not qualify.
+
+## When a communication warning also appears
+
+Driver monitoring and communication warnings can have different causes. A delay in the driving state process (`selfdrived`) can trigger a communication warning even when the driver camera is working. The new timing diagnostics leave attention checks, warning timing and disengagement criteria unchanged.
+
+If the warning recurs, note the message and time once safely parked. When sharing a log, select the segments covering the time before and after the warning. The `selfdrived` timing records help distinguish delays while waiting for vehicle data, processing messages, evaluating events and alerts, or publishing the result.

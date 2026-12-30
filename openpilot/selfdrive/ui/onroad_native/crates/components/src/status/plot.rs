@@ -215,15 +215,18 @@ mod tests {
         let mut now = UiSnapshot::default();
         now.drive.started = true;
         now.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
-        now.road.lead = Some(Lead { distance: 32.0, ..Lead::default() });
-        let mut right = |plot| {
+        let mut right = |lateral, plot| {
+            now.road.lead = Some(Lead { distance: 32.0, lateral, ..Lead::default() });
             now.plot = plot;
             let layers = Layers::only([Layer::LeadBox]);
             let scene = drawn(&mut Screen::new(Device::C4, "ko"), &fonts, &now, 1.0, layers);
             scene.glyphs.iter().map(|glyph| glyph.x).fold(0.0, f32::max)
         };
-        let alone = right(None);
-        let beside = right(Some(PlotSample { mode: 1, ..PlotSample::default() }));
+        let graph = Some(PlotSample { mode: 1, ..PlotSample::default() });
+        // 짧은 "32m"는 중앙에 그대로 들어가고 오른쪽으로 치우친 앞차에서만 그래프를 피한다.
+        assert_eq!(right(0.0, None), right(0.0, graph));
+        let alone = right(-1.0, None);
+        let beside = right(-1.0, graph);
         assert!(alone > 0.0 && beside < alone, "{alone} {beside}");
     }
 

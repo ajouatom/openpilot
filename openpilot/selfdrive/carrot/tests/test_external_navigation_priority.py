@@ -241,3 +241,18 @@ def test_connected_external_camera_wins_over_closer_stock_bump(navigation_update
   assert (result.desiredSource, result.desiredSpeed) == ("cam", 60)
   assert result.xSpdCountDown == 2
   assert result.nRoadLimitSpeed == 30
+
+
+def test_camera_display_keeps_posted_speed_separate_from_adjusted_target(navigation_update):
+  serv, _, update = navigation_update
+  serv._refresh_params = lambda: None
+  serv.active_count = serv.active_sdi_count = 80
+  serv.autoNaviSpeedSafetyFactor = 1.07
+  serv.nSdiType, serv.nSdiSpeedLimit, serv.nSdiDist = 1, 90, 350
+  serv._update_sdi()
+  camera = update()
+  assert (camera.xSpdPostedKph, camera.xSpdLimit, camera.xSpdDist) == (90, 96, 350)
+  assert update(351).xSpdPostedKph == 0
+  serv.nSdiType, serv.nSdiDist = 22, 90
+  serv._update_sdi()
+  assert update().xSpdPostedKph == 0

@@ -12,7 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.impact_dashcam import ImpactDashcam
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper, DT_CTRL
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.runtime_diagnostics import communication_snapshot
+from openpilot.common.runtime_diagnostics import PhaseTiming, RuntimeDiagnostics, communication_snapshot
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_specific import CarSpecificEvents
@@ -78,6 +78,11 @@ class SelfdriveD:
     self.calibrated_pose: Pose | None = None
     self.excessive_actuation_check = ExcessiveActuationCheck()
     self.excessive_actuation = self.params.get("Offroad_ExcessiveActuation") is not None
+
+    # Import JetLink's model dependencies before the queued carState socket
+    # starts receiving. The fault flag itself is still checked every cycle.
+    from openpilot.selfdrive.modeld.jetlink.link import fault_active
+    self.jetlink_fault_active = fault_active
 
     # Setup sockets
     self.pm = messaging.PubMaster(['selfdriveState', 'onroadEvents'])
@@ -164,6 +169,7 @@ class SelfdriveD:
     self.model_startup_complete = False
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
+    self.timing = PhaseTiming()
 
     self.atc_type_last = ""
     self.atc_lane_change_state_last = None
@@ -210,8 +216,7 @@ class SelfdriveD:
     """Compute onroadEvents from carState"""
 
     self.events.clear()
-    from openpilot.selfdrive.modeld.jetlink.link import fault_active
-    if fault_active():
+    if self.jetlink_fault_active():
       self.events.add(EventName.commIssue)
 
     if self.sm['controlsState'].lateralControlState.which() == 'debugState':
@@ -602,7 +607,10 @@ class SelfdriveD:
       self.car_state_time_s = car_state.logMonoTime * 1e-9
       self.car_state_valid = car_state.valid
 
+    self.timing.mark("receive")
+    self.work_start_ns = self.timing.wall_ns
     self.sm.update(0)
+    self.timing.mark("sm_update")
 
     if not self.initialized:
       all_valid = CS.canValid and self.sm.all_checks()
@@ -813,9 +821,12 @@ class SelfdriveD:
     self.events_prev = self.events.names.copy()
 
   def step(self):
+    self.timing.reset()
     CS = self.data_sample()
     self.update_impact_dashcam(CS)
+    self.timing.mark("checks")
     self.update_events(CS)
+    self.timing.mark("events")
     if self.impact_dashcam.pending:
       self.events.add(EventName.impactDetected)
     if self.impact_dashcam.committed:
@@ -826,8 +837,10 @@ class SelfdriveD:
 
     self.update_system_ready_alert(CS)
     self.update_nnff_alert(CS)
+    self.timing.mark("alerts")
 
     self.publish_selfdriveState(CS)
+    self.timing.mark("publish")
     self.CS_prev = CS
 
   def read_personality_param(self):
@@ -847,11 +860,22 @@ class SelfdriveD:
     io = ControlIO()
     self.params = Tuning(io, self.params, live=('UsbGpuLoading', 'UsbGpuActive', 'DisengageOnAccelerator'))
     io.every(self._refresh_params, .1)
+    diagnostics = RuntimeDiagnostics('selfdrived', cloudlog.event, peak_metric='cycle_ms', peak_metrics=('work_ms',))
+    diagnostics.defer_reports(io)
     io.start()
     try:
+      previous_ns = time.monotonic_ns()
       while True:
         self.step()
         self.rk.monitor_time()
+        # Correlate the longest cycle with its own phases and the age of the
+        # consumed carState. The socket is queued, so a stall can span many inputs.
+        now_ns = self.timing.wall_ns
+        cycle_ms = (now_ns - previous_ns) / 1e6
+        previous_ns = now_ns
+        age_ms = (now_ns * 1e-9 - self.car_state_time_s) * 1000 if self.car_state_time_s else float('nan')
+        diagnostics.record(cycle_ms=cycle_ms, work_ms=(now_ns - self.work_start_ns) / 1e6,
+                           car_state_age_ms=age_ms, **self.timing.metrics)
     finally:
       io.close()
 

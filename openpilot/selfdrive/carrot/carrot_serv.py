@@ -2252,6 +2252,9 @@ class CarrotServ:
     msg.carrotMan.xSpdType = int(self.xSpdType)
     msg.carrotMan.xSpdLimit = int(self.xSpdLimit)
     msg.carrotMan.xSpdDist = int(self.xSpdDist)
+    # xSpdLimit includes the user's control margin. Never present it as the posted limit.
+    if self.xSpdType in (0, 1, 7, 8, 75, 76) and self.xSpdDist > 0 and 0 < self.nSdiSpeedLimit <= 300:
+      msg.carrotMan.xSpdPostedKph = int(self.nSdiSpeedLimit)
     msg.carrotMan.xSpdCountDown = int(left_spd_sec)
     msg.carrotMan.xTurnInfo = int(self.xTurnInfo)
     msg.carrotMan.xDistToTurn = int(self.xDistToTurn)
