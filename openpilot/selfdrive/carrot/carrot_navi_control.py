@@ -91,6 +91,7 @@ class CarrotNaviControl:
   off_route: bool = False
   guidance_active: bool = False
   road_category: int | None = None
+  route_advertised: bool = False
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
@@ -291,4 +292,5 @@ def parse_carrot_navi_control(data: Any) -> CarrotNaviControl | None:
     off_route=off_route,
     guidance_active=guidance_active,
     road_category=road_category,
+    route_advertised=status_present and bool(_get(status, "routePresent", False)),
   )

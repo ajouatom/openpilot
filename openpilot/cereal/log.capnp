@@ -1067,6 +1067,17 @@ struct ModelDataV2 {
   # Retain the V4.1.3 schema for recorded logs. V4.1.2 does not publish these predictions.
   modelRequests @29 :ModelRequests;
   nooReadout @30 :NooReadout;
+  readyForecast @31 :ReadyForecast;
+
+  struct ReadyForecast {
+    present @0 :Bool;
+    sourceFrame @1 :UInt32;
+    sourceEof @2 :UInt64;
+    accel @3 :Float32;
+    speed3 @4 :Float32;
+    speed5 @5 :Float32;
+    parkedTest @6 :Bool;
+  }
 
   # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
   # turn/curb merge has already run. These are not unmodified stock outputs.

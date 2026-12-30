@@ -8,9 +8,9 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-STANDARD_CAPABILITY = 'carrot_parallax_v444_bsd'
-NOO_CAPABILITY = 'carrot_springbock_noo_v8_px444_bsd'
-WEIGHTS_SHA = 'abd67d55d1fc6c13bcdf71e20ba3ebe463a65edcfcb9d232c4d21ff6d53753b1'
+STANDARD_CAPABILITY = 'carrot_parallax_v446_ready1'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px446_ready1'
+WEIGHTS_SHA = 'b339df9b9a148a5cd162af8d749e124679d18f6e7848a74629746888d76ce60a'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 
@@ -26,6 +26,7 @@ def _v8_selected():
 
 V8 = _v8_selected()
 CAPABILITY = NOO_CAPABILITY if V8 else STANDARD_CAPABILITY
+READY_OBSERVATION = 6
 HEADER = 10
 # Two uint8 luma pixels per finite float32 (every uint16 is exact).
 SIDE = slice(HEADER + 1, HEADER + 1 + 80 * 80)
@@ -133,7 +134,7 @@ class HostPolicy:
     from openpilot.selfdrive.modeld.parallax.rev425.context.v4 import V4Context
     from openpilot.selfdrive.modeld.parallax.rev425.heads.v4 import V4Head, WEIGHTS
     if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
-      raise ValueError('Parallax V4.4.4 weights do not match the USB policy')
+      raise ValueError('Parallax V4.4.6 weights do not match the USB policy')
     self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
@@ -156,7 +157,7 @@ class HostPolicy:
       if sample.shape != (MOTION,):
         raise ValueError('Invalid Parallax packet size')
       mode, speed, curvature, signals, hi, lo, a, b, c, d = sample[:HEADER].tolist()
-      if (mode not in (0, 1, 2) or signals not in range(16) or not np.isfinite(sample).all() or
+      if (mode not in (0, 1, 2, READY_OBSERVATION) or signals not in range(16) or not np.isfinite(sample).all() or
           any(not x.is_integer() or not 0 <= x <= 65535 for x in (hi, lo, a, b, c, d))):
         raise ValueError('Invalid Parallax motion sample')
       # The stock camera graph already receives driverMonitoringState.isRHD
@@ -170,7 +171,7 @@ class HostPolicy:
       strips, audio = sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
-      # V4.4.4 forecasts from the preceding real frame. Finish this frame only
+      # V4.4.6 forecasts from the preceding real frame. Finish this frame only
       # after Springbock has returned its validated, unmodified camera row.
       # NOO route data is not a Navigation Alpha feature. Use the official no-map path.
       self.runner.nav = None
@@ -194,6 +195,18 @@ class HostPolicy:
     try:
       mode, pred = prepared
       self.runner.finish(row)
+      if mode == READY_OBSERVATION:
+        # A tagged observation has no action or scene. Only a preceding, continuous
+        # frame is usable. Do not resend a forecast after a gap or an exception.
+        if pred is not None and pred.plan is not None:
+          t, v = pred.plan[:, 0], pred.plan[:, 3]
+          if (len(t) >= 2 and np.isfinite(t).all() and np.isfinite(v).all() and t[0] <= 3 and t[-1] >= 5 and
+              np.all(np.diff(t) > 0) and -3.5 <= pred.acceleration <= 2.):
+            result[PREFIX] = READY_OBSERVATION
+            fid, stamp = int(pred.source_frame), int(pred.source_timestamp_ns)
+            result[ACTION_END:ACTION_END+9] = (pred.acceleration, *np.interp((3., 5.), t, v),
+                                              fid >> 16, fid & 65535, *((stamp >> s) & 65535 for s in (48, 32, 16, 0)))
+        return result
       if mode in (1, 2) and pred is not None:
         result[PREFIX:ACTION_END] = mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
         if pred.scene is not None:

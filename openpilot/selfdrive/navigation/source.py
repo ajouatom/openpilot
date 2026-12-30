@@ -5,6 +5,7 @@ its instruction with a saved Mapbox route would give the model contradictory
 inputs. Mapbox geometry is retained separately for resumption after disconnect.
 """
 import math
+import time
 
 MAX_ROUTE_POINTS = 4096
 
@@ -28,10 +29,26 @@ class RouteSource:
     self.legacy = ()
     self.selected = None
     self.external_was_active = False
+    self._last_geometry = None
 
   def select(self, external_active, v2=None, vehicle_navi_active=False):
+    previous, self._last_geometry = self._last_geometry, None
     if v2 is not None:
       route = v2.route.polyline if v2.route.present and not v2.off_route else ()
+      # Bridge a missing payload only while the sender explicitly confirms the
+      # same active route and turn. Never extend an off-route or cleared route.
+      if (not v2.off_route and getattr(v2, 'route_advertised', False) and v2.guidance_active and
+          v2.session_id and v2.current.present and v2.current.turn_type in (12, 13) and
+          0 < v2.current.distance_m <= 50):
+        now = time.monotonic()
+        key = (v2.session_id, v2.current.turn_type)
+        if len(route) >= 2:
+          self._last_geometry = (key, now, v2.current.distance_m, tuple(route))
+        elif not v2.route.present and previous is not None:
+          prior, stamp, distance, points = previous
+          if prior == key and 0 <= now - stamp <= .35 and 0 <= distance - v2.current.distance_m <= 6:
+            route = points
+            self._last_geometry = previous
       choice = ('external', tuple(route))
     elif external_active:
       choice = ('external', self.legacy)
