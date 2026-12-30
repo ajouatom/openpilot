@@ -8,7 +8,7 @@ root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root" || exit 1
 # Avoid simultaneous staging from two launch attempts.
 exec 9<rust || exit 1
-flock -n 9 || exit 1
+flock -n 9 || { echo "Another install is still running or waiting on its failure screen" >&2; exit 1; }
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
 store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
@@ -20,14 +20,33 @@ if [[ -f /AGNOS && -f /VERSION && $(< /VERSION) == 20.8-carrot-bt1 &&
       -f $store/agnos19/.ready && $(<"$store/agnos19/.ready") == 19.8-carrot-bt1 ]]; then
   host=$store/agnos19
   zstd=$host/bin/zstd
+elif ! command -v zstd > /dev/null; then
+  # A comma first set up on 20.8 has neither zstd nor agnos19.
+  zstd=$root/device-inputs/arm64/zstd
 fi
-install_trial_codec() {
+can_compile() {
+  [[ -x $host/bin/gcc && -x $host/bin/g++ && -x $host/bin/aarch64-linux-gnu-gcc-13 && -d $host/lib/llvm-18/lib ]]
+}
+install_codec() {
   local library=rust/bin/lib/libx264.so.164
-  [[ $host != /usr && ! -L rust/bin && -d rust/bin/lib && ! -L rust/bin/lib &&
+  [[ -f /AGNOS && ! -L rust/bin && -d rust/bin/lib && ! -L rust/bin/lib &&
      ! -e $library && ! -e /usr/lib/aarch64-linux-gnu/libx264.so.164 ]] || return 0
-  install -m 644 "$host/runtime/libx264.so.164" "$library.tmp" && mv -f "$library.tmp" "$library"
+  install -m 644 device-inputs/arm64/libx264.so.164 "$library.tmp" && mv -f "$library.tmp" "$library"
+}
+# The launcher does the same, but only after a build. A comma whose first
+# install fails here must stay reachable.
+enable_ssh() {
+  [[ -f /AGNOS ]] || return 0
+  local params=/data/params/d
+  mkdir -p "$params" || return 0
+  if [[ ! -f $params/GithubSshKeys && -r /usr/comma/setup_keys ]]; then
+    printf openpilot > "$params/GithubUsername"
+    cat /usr/comma/setup_keys > "$params/GithubSshKeys"
+  fi
+  [[ $(cat "$params/SshEnabled" 2>/dev/null) == 1 ]] || printf 1 > "$params/SshEnabled"
 }
 ci=false
+broken=
 prebuilt=${OPENPILOT_PREBUILT:-1}
 if [[ ${1:-} == --ci-prebuilt ]]; then
   [[ ! -e /AGNOS && $(uname -m) == aarch64 && -n ${OPENPILOT_BUILD_STORE:-} ]] || exit 2
@@ -35,22 +54,31 @@ if [[ ${1:-} == --ci-prebuilt ]]; then
 elif [[ $# != 0 ]]; then
   exit 2
 else
+  enable_ssh
   # Carrot Web asks for this preparation and a reboot. It refuses another request
   # while this one is there.
   rm -f /data/rebuild_all.request || true
   # A trial that never reached manager initialization must not be retried.
   if [[ -e rust/.prebuilt-pending || -d rust/.prebuilt-previous || -d rust/.prebuilt-download ]]; then
-    [[ ! -e rust/.prebuilt-pending ]] || prebuilt=0
+    # Without a compiler there is nothing better to go back to: start the
+    # installed one again instead of deleting it (it may only have lost power).
+    again=
+    if [[ -e rust/.prebuilt-pending ]] && can_compile; then
+      prebuilt=0
+    elif [[ -e rust/.prebuilt-pending && -f $stamp && $(<"$stamp") == "$head" &&
+            $(stat -c %i rust/bin) == "$(<rust/.prebuilt-pending)" ]]; then
+      again=1
+    fi
     if [[ -f /AGNOS && -f rust/bin/.prebuilt-os && -f $stamp &&
           ! -e rust/.prebuilt-pending && -d rust/.prebuilt-previous ]]; then
       # The manager acknowledged startup. Retire only the confirmed overlay backup.
       bash rust/tools/device_cleanup.sh confirmed "$root" "${OPENPILOT_BUILD_STORE:-/data/openpilot-build}" ||
         echo 'Previous overlay cleanup skipped' >&2
     fi
-    python3 -I rust/tools/device_prebuilt.py recover || exit 1
+    [[ -n $again ]] || python3 -I rust/tools/device_prebuilt.py recover ||
+      broken='Could not go back to the previous executables'
   fi
-  install_trial_codec || exit 1
-  if [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
+  if [[ -z $broken ]] && install_codec && [[ -x rust/bin/openpilot-launch && -f $stamp && $(<"$stamp") == "$head" ]]; then
     if [[ ! -f rust/bin/.prebuilt-os && $prebuilt != local ]] ||
        [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /VERSION && -f rust/bin/.prebuilt-os &&
           $(<rust/bin/.prebuilt-os) == "$(< /VERSION)" ]]; then
@@ -95,7 +123,18 @@ stop_ui() {
   feeder=
   recovery=
 }
+start_recovery() {
+  [[ $ci == false && -z $recovery ]] || return 0
+  if [[ -x rust/bin/openpilot-carrot-recovery ]]; then
+    rust/bin/openpilot-carrot-recovery --port 6999 >> "$log" 2>&1 &
+  else
+    # Before the first unpack there is only carrot's standard-library server.
+    python3 openpilot/selfdrive/carrot/recovery/server.py --port 6999 >> "$log" 2>&1 &
+  fi
+  recovery=$!
+}
 start_ui() {
+  start_recovery
   [[ $ci == false && -z $ui && -x rust/bin/openpilot-spinner ]] || return 0
   local fifo=$store/spinner.fifo
   rm -f "$fifo" && mkfifo "$fifo" || return 0
@@ -104,10 +143,6 @@ start_ui() {
   ui=$!
   tail -n +1 -F "$status_file" 2>/dev/null > "$fifo" &
   feeder=$!
-  if [[ -x rust/bin/openpilot-carrot-recovery ]]; then
-    rust/bin/openpilot-carrot-recovery --port 6999 >> "$log" 2>&1 &
-    recovery=$!
-  fi
 }
 status() {
   echo "[$(($(uptime_s) - started))s] $1" >> "$log"
@@ -123,17 +158,23 @@ fail() {
   [[ -n $ui ]] && kill "$ui" 2>/dev/null
   ui=
   feeder=
-  if [[ -x rust/bin/openpilot-text-window ]]; then
-    rust/bin/openpilot-text-window --source-root "$root" \
-      --text "openpilot failed to build
+  local message="openpilot failed to install
 
 $1
 
 Log: $log
-Recovery: port 6999
+Recovery: port 6999 or SSH
 
 $(tail -n 40 "$log")"
+  { [[ -x rust/bin/openpilot-text-window ]] &&
+      rust/bin/openpilot-text-window --source-root "$root" --text "$message"; } ||
+    PYTHONPATH=$root python3 openpilot/system/ui/text.py "$message" >> "$log" 2>&1
+  # Whatever became of the window, recovery stays until the reboot.
+  if ! kill -0 "$recovery" 2>/dev/null; then
+    python3 openpilot/selfdrive/carrot/recovery/server.py --port 6999 >> "$log" 2>&1 &
+    recovery=$!
   fi
+  wait "$recovery"
   stop_ui
   exit 1
 }
@@ -161,6 +202,7 @@ install_update_helper() {
 }
 install_update_helper
 start_ui
+[[ -z $broken ]] || fail "$broken"
 for core in 4 5 6 7; do
   [[ -f /AGNOS ]] && echo 1 | sudo -n tee "/sys/devices/system/cpu/cpu$core/online" > /dev/null
 done
@@ -195,7 +237,7 @@ clock_floor
 unpack() {  # bundle destination
   local name=$1 destination=$2
   mkdir -p "$destination" || return 1
-  cat device-inputs/"$name".tar.zst.* | "$zstd" -dc -T0 | tar -x -C "$destination"
+  { cat device-inputs/"$name".tar.zst.* | "$zstd" -dc -T0 | tar -x -C "$destination"; } 2>> "$log"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 assets_id=$(bundle_id assets)
@@ -206,7 +248,6 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
     rm rust/bin || fail 'Could not replace the packaged runtime link'
   fi
   unpack assets . || fail 'Could not unpack runtime files'
-  install_trial_codec || fail 'Could not restore 20.8 video codec'
   # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
   # firmware and overwrites the newer one tracked in Git. The old firmware
   # blocks the blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
@@ -218,6 +259,7 @@ if [[ -L rust/bin || ! -f $assets_stamp || $(<"$assets_stamp") != "$assets_id" ]
   install_update_helper
   start_ui
 fi
+install_codec || fail 'Could not install the 20.8 video codec'
 # The runtime bundle (unchanged since 11-09) still carries the 10-22 panda
 # firmware (DEV-d48f6455ef1d-DEBUG) and overwrites the newer one tracked in Git,
 # which blocks blinker-Kick (0x7B1, 0x165, 0x16A) and BVM (0x400) frames.
@@ -274,18 +316,35 @@ if [[ -d rust/bin/radarcan-dbc ]]; then
   done
 fi
 
+why='Prebuilt downloads are switched off.'
 if ! $ci && [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /AGNOS ]]; then
-  status 'Checking for a matching prebuilt'
-  python3 -I rust/tools/device_prebuilt.py install "$head" >> "$log" 2>&1
-  case $? in
+  # A comma that can compile gives the download five minutes. Another has only
+  # this, and Wi-Fi often comes up late: it keeps asking.
+  limit=300 delay=5
+  can_compile || limit=7200
+  while :; do
+    status 'Downloading the prebuilt for this version'
+    python3 -I rust/tools/device_prebuilt.py install "$head" "$limit" >> "$log" 2>&1
+    result=$?
+    why=$(sed -n 's/^Prebuilt unavailable: //p' "$log" | tail -n 1)
+    [[ $result == 11 ]] && ! can_compile || break
+    status "Waiting for the internet (Wi-Fi): $why"
+    sleep "$delay"
+    delay=$((delay < 60 ? delay * 2 : 60))
+  done
+  case $result in
     0)
       status "Build complete in $(($(uptime_s) - started))s: prebuilt for ${head:0:9}"
       exit 0
       ;;
-    10) status 'Prebuilt unavailable, compiling locally' ;;
+    10 | 11) ;;
     *) fail 'Prebuilt activation interrupted. Restart to recover.' ;;
   esac
+  ! can_compile || status 'Prebuilt unavailable, compiling locally'
 fi
+$ci || can_compile || fail "No prebuilt for ${head:0:9}, and this AGNOS has no compiler to build it here.
+
+$why"
 
 # The path stays the same across SDK updates so cargo reuses what did not change.
 sdk=$store/sdk

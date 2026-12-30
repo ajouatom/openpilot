@@ -15,6 +15,9 @@ import device_prebuilt as device
 from test_prebuilt_bundle import BRIDGE, HELPER, NAMES, cdylib, elf
 
 
+REAL_FETCH = device.fetch
+
+
 class DevicePrebuiltTests(unittest.TestCase):
   def setUp(self):
     self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -217,6 +220,28 @@ class DevicePrebuiltTests(unittest.TestCase):
     self.assertTrue(self.pending.exists())
     device.recover(self.rust)
     self.assert_runtime(2)
+
+  def test_a_missing_release_and_no_answer_are_told_apart(self):
+    curl = self.root / 'curl'
+    self.fetch.side_effect = REAL_FETCH
+    for code, http, result in ((22, '404', device.LOCAL_BUILD), (63, '200', device.LOCAL_BUILD),
+                               (6, '000', device.OFFLINE), (28, '200', device.OFFLINE), (22, '403', device.OFFLINE)):
+      curl.write_text(f'#!/bin/sh\nprintf {http}\nexit {code}\n')
+      curl.chmod(0o755)
+      with self.subTest(code=code, http=http), mock.patch.dict(os.environ, {'PATH': f'{self.root}:{os.environ["PATH"]}'}):
+        self.assertEqual(self.install_on_fixture(), result)
+    self.assert_runtime(2)
+
+  def test_a_cut_download_goes_on_only_without_a_compiler(self):
+    curl, calls = self.root / 'curl', self.root / 'calls'
+    curl.write_text(f'#!/bin/sh\necho x >> {calls}\nprintf 200\n[ $(wc -l < {calls}) -ge 3 ] || exit 18\necho data > {self.root}/out\n')
+    curl.chmod(0o755)
+    with mock.patch.dict(os.environ, {'PATH': f'{self.root}:{os.environ["PATH"]}'}):
+      with self.assertRaises(device.Offline):
+        REAL_FETCH('https://example.invalid', self.root / 'out', 100, 300)
+      self.assertEqual(calls.read_text().count('x'), 1)
+      REAL_FETCH('https://example.invalid', self.root / 'out', 100, 7200)
+    self.assertEqual(calls.read_text().count('x'), 3)
 
   def test_legacy_install_or_modified_inputs_skips_download(self):
     legacy = self.rust / 'runtime-manifest.json'

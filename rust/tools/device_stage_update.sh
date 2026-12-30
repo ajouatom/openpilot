@@ -31,6 +31,17 @@ if [[ -n $branch && $target != HEAD ]] &&
   [[ $(git rev-parse "$target^{commit}") == $(git rev-parse -q --verify "refs/heads/$branch^{commit}") ]]; then
   target=$remote
 fi
+# Without a compiler a version of this branch runs only from its prebuilt release.
+# Moving to one that has none leaves the comma without openpilot.
+commit=$(git rev-parse "$target^{commit}")
+if [[ -f /AGNOS && ! -x /usr/bin/gcc && ! -x ${OPENPILOT_BUILD_STORE:-/data/openpilot-build}/agnos19/bin/gcc &&
+      $commit != $(git rev-parse HEAD) ]] &&
+  git show "$commit:rust/tools/device_prebuilt.py" 2>/dev/null | grep -q joongyu-bin- &&
+  ! curl -q -fsSL --proto =https --max-time 20 --output /dev/null \
+    "https://api.github.com/repos/ajouatom/openpilot/releases/tags/joongyu-bin-$commit"; then
+  echo "No prebuilt release found for ${commit:0:9}, and this comma cannot build it. Not updated; try again later." >&2
+  exit 1
+fi
 if [[ -n $branch ]]; then
   git switch -C "$branch" "$target"
 elif [[ $mode == detach ]]; then
