@@ -13,6 +13,8 @@ fn main() {
     let source = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
         .join("native/vendor");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("build output")).join("jpeg");
+    // With another compiler CMake drops its cache and with it the options below.
+    let _ = std::fs::remove_dir_all(&output);
     let compiler = cc::Build::new().get_compiler();
     let mut configure = Command::new("cmake");
     configure
