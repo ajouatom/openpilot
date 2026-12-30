@@ -81,7 +81,8 @@ impl PhaseLabel {
 fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mut Painter<'_>) {
     let (size, view) = (phase_label::C3.size, scene.view);
     let Some((lead, digits)) = scene.lead.zip(scene.lead_text) else {
-        let y = c3::REST_Y * (ui.height() / layout::c3::HEIGHT);
+        // 영상이 화면 가운데만 차지하면 그 안으로 들인다.
+        let y = (c3::REST_Y * (ui.height() / layout::c3::HEIGHT)).min(scene.picture().bottom() - size * 0.5);
         ui.text(p, text, view.center().x, y, Look::value(size, color).centered());
         return;
     };

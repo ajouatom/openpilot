@@ -79,14 +79,15 @@ fn visible(ui: &Ui<'_>, scene: &RoadScene<'_>, t: &Tokens) -> ArrayVec<Seen, 48>
     let lane = &scene.road.lanes[2];
     // 차선 점은 이미 도로 바닥 높이다.
     let (ground, lift) = if lane.len() > 1 { (lane, 0.0) } else { (&scene.road.path, 1.22) };
-    let view = scene.view;
+    let picture = scene.picture();
     let see = |target: &RadarTarget| {
         let mark = resolve(ui, target)?;
         let height = if is_still(target, t) { t.still_height } else { t.car_height };
         let z = point_at(ground, target.distance).z + lift - height;
         let (x, y) = (target.distance, -target.lateral);
         let at = scene.projection.visible(x, y, z)?;
-        let inside = at.x >= view.x && at.x <= view.right() && at.y >= view.y && at.y <= view.bottom();
+        let inside =
+            (picture.x..=picture.right()).contains(&at.x) && (picture.y..=picture.bottom()).contains(&at.y);
         inside.then_some(Seen { distance: target.distance, at, mark })
     };
     let mut out: ArrayVec<Seen, 48> = scene.road.radar.iter().filter_map(see).collect();

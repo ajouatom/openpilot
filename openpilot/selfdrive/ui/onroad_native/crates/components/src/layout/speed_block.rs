@@ -44,6 +44,7 @@ pub struct SpeedBlock {
     pub set_speed: Placed,
     /// 설정속도 값이 있는지. 없으면 `--`
     pub is_set: bool,
+    /// 이유가 없으면 [`speed_reason::EMPTY`](drive::speed_reason::EMPTY)
     pub reason: Option<Placed>,
     /// C4 에서 작은 알림 카드가 이유의 자리를 쓰는 중
     pub is_reason_covered: bool,
@@ -119,7 +120,7 @@ impl SpeedBlock {
 
         // C4 는 좁아서 작은 카드가 뜨는 동안 이유가 자리를 내준다.
         let is_reason_covered = has_card && !ui.is_c3();
-        let reason = if is_reason_covered { None } else { Self::reason(ui, &set_speed, column) };
+        let reason = (!is_reason_covered).then(|| Self::reason(ui, &set_speed, column));
         let mode_t = tokens::drive_mode::get(ui.device);
         let gear = match ui.now.car.gear.as_str() {
             "" => "D",
@@ -164,17 +165,18 @@ impl SpeedBlock {
         Self { speed, set_speed, is_set, reason, is_reason_covered, gear, mode, gap, monitor, slots }
     }
 
-    fn reason(ui: &Ui<'_>, set_speed: &Placed, column: f32) -> Option<Placed> {
+    fn reason(ui: &Ui<'_>, set_speed: &Placed, column: f32) -> Placed {
         let t = tokens::speed_reason::get(ui.device);
-        let (text, color) = drive::speed_reason::resolve(ui)?;
+        let (text, color) = drive::speed_reason::resolve(ui)
+            .unwrap_or_else(|| (row([drive::speed_reason::EMPTY]), tokens::set_speed::get(ui.device).off));
         let w = ui.text_width(&text, t.size, weight::TEXT);
         if !ui.is_c3() {
             let x = set_speed.x + column + speed_reason::c4::GAP;
-            return Some(Placed { x, y: set_speed.y, size: t.size, w, text, color });
+            return Placed { x, y: set_speed.y, size: t.size, w, text, color };
         }
         let size = fitted(t.size, w, column);
         let y = set_speed.y - set_speed.size * speed_block::C3.cap - speed_block::c3::STACK;
-        Some(Placed { x: set_speed.x, y, size, w: w * size / t.size, text, color })
+        Placed { x: set_speed.x, y, size, w: w * size / t.size, text, color }
     }
 
     /// C3 에서만 이 줄에 선다.
@@ -307,6 +309,24 @@ mod tests {
         assert!(three.mode.y > three.speed.y && three.mode.y == three.gear.y);
         let small = block(Device::C4, 80.0, None);
         assert!(small.set_speed.y < small.speed.y && small.set_speed.x == small.speed.x);
+    }
+
+    /// 이유가 없으면 흐린 줄표가 같은 자리에 남는다. 값이 오가도 자리가 비지 않는다.
+    #[test]
+    fn an_empty_reason_keeps_its_place() {
+        let fonts = fonts();
+        for device in [Device::C3, Device::C4] {
+            let reason = |kph, has_card| {
+                let mut now = UiSnapshot::default();
+                now.navigation.curve_speed_kph = kph;
+                SpeedBlock::new(&ui(&now, device, 0.0, &fonts), &mut SpeedMemory::default(), has_card).reason
+            };
+            let (empty, curve) = (reason(None, false).unwrap(), reason(Some(40.0), false).unwrap());
+            assert_eq!(empty.text.as_str(), "--- --");
+            assert_eq!(empty.color, tokens::set_speed::get(device).off);
+            assert_eq!((empty.x, empty.y), (curve.x, curve.y));
+            assert_eq!(reason(None, true).is_some(), device == Device::C3, "C4 는 카드에 자리를 내준다");
+        }
     }
 
     #[test]

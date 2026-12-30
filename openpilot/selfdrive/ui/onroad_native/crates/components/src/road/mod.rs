@@ -65,7 +65,7 @@ pub struct RoadScene<'a> {
 }
 
 impl RoadScene<'_> {
-    /// 카메라 영상이 보이는 자리. 길과 차선은 이 밖으로도 이어진다.
+    /// 카메라 영상이 보이는 자리. 도로 그림은 이 안에만 그린다.
     pub(crate) fn picture(&self) -> Rect {
         self.projection.content()
     }

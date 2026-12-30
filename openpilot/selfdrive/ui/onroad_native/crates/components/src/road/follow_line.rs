@@ -182,13 +182,15 @@ fn is_free(scene: &RoadScene<'_>, y: f32, margin: f32, is_tight: bool) -> bool {
     beside_lead && beside_cone && y < scene.view.bottom() - BOTTOM
 }
 
-/// 기기보다 좁은 화면에서 선이 화면의 글자를 지나거나 숫자가 화면을 벗어나는지.
+/// 기기보다 좁은 화면에서 선이 화면의 글자를 지나거나 숫자가 영상을 벗어나는지.
 fn crosses_words(ui: &Ui<'_>, scene: &RoadScene<'_>, [left, right]: [Point; 2], margin: f32) -> bool {
     let (top, bottom) = (left.y.min(right.y), left.y.max(right.y));
     let line = Rect::new(left.x, top, right.x - left.x, bottom - top).grown(T.text_max * 0.5 + margin);
     let words = spare::words(ui, scene.layout);
-    let middle = left.mix(right, 0.5).x;
-    let is_out = middle < LABEL_HALF + margin || middle > ui.width() - LABEL_HALF - margin;
+    let (middle, picture) = (left.mix(right, 0.5), scene.picture());
+    let is_out = middle.x < picture.x + LABEL_HALF + margin
+        || middle.x > picture.right() - LABEL_HALF - margin
+        || middle.y > picture.bottom() - T.text_max * 0.5 - margin;
     ui.is_tight() && (is_out || words.iter().any(|area| from_screen(ui, *area).overlaps(&line)))
 }
 

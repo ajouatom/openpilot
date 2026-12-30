@@ -9,6 +9,9 @@ use scene::{Painter, Rgba};
 use crate::layout::{Placed, Row, SpeedBlock, row};
 use crate::{Look, Stay, Ui, round, tokens};
 
+/// 이유가 없을 때 그 자리에 적는 글자.
+pub const EMPTY: &str = "--- --";
+
 pub fn resolve(ui: &Ui<'_>) -> Option<(Row, Rgba)> {
     let t = tokens::speed_reason::get(ui.device);
     let navigation = &ui.now.navigation;

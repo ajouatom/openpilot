@@ -176,7 +176,7 @@ impl Parts {
             );
         }
         let mut p = p.transformed(zoomed(ui));
-        p.clip(Some(road_scene.view));
+        p.clip(Some(road_scene.picture()));
         let hole = road_scene.lead.filter(|_| !areas.is_empty());
         if let Some(lead) = hole {
             p.set_hole(lead.rect(), crate::tokens::lead_box::get(ui.device).radius, thin.hole_strength);

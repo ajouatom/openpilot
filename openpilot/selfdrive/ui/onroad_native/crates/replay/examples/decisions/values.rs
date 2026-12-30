@@ -1,5 +1,6 @@
 //! 한 프레임에 보여준 값. 이름과 뜻은 기존 UI 쪽 도구의 `legacy_decisions.py`와 같다.
 
+use components::drive::speed_reason::EMPTY;
 use components::state::{self, DriveState, SpeedLimit, TrafficSignal};
 use components::status::{device_status, link_status};
 use components::{Layer, Screen, tokens};
@@ -174,7 +175,11 @@ impl Reader {
         let reason = self.word(now, Layer::SpeedReason);
         out.insert(
             "speed_reason".into(),
-            reason.rsplit_once(' ').map_or(Value::Null, |(label, kph)| json!([label, kph, kind])),
+            Some(reason)
+                .filter(|text| text != EMPTY)
+                .as_deref()
+                .and_then(|text| text.rsplit_once(' '))
+                .map_or(Value::Null, |(label, kph)| json!([label, kph, kind])),
         );
         out.insert("junction".into(), text_at(&self.sight.lines(now, Layer::JunctionBadge), 0));
 

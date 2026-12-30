@@ -61,13 +61,15 @@ impl DigitSpot {
         [size, width]: [f32; 2],
     ) -> Point {
         let words = spare::words(ui, scene.layout);
-        let screen = from_screen(ui, Rect::new(0.0, 0.0, ui.width(), ui.foot()));
+        let (screen, picture) =
+            (from_screen(ui, Rect::new(0.0, 0.0, ui.width(), ui.foot())), scene.picture());
+        let (top, bottom) = (screen.y.max(picture.y), screen.bottom().min(picture.bottom()));
         let is_free = |spot: &Spot| {
             let cap = size * metric::CAP_RATIO;
             let digits = Rect::new(place.x - width / 2.0, spot.baseline(place, size) - cap, width, cap);
             let digits = digits.grown(DIGITS_APART);
-            digits.y >= screen.y
-                && digits.bottom() <= screen.bottom()
+            digits.y >= top
+                && digits.bottom() <= bottom
                 && !words.iter().any(|area| from_screen(ui, *area).overlaps(&digits))
         };
         let spot = [Spot::Below, Spot::Above].into_iter().find(is_free).unwrap_or(Spot::Inside);

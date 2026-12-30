@@ -61,7 +61,8 @@ fn project(ui: &Ui<'_>, scene: &RoadScene<'_>, lead: &Lead, t: &Tokens) -> Optio
     let half = bound((right.x - left.x).abs() / 2.0, t.min_half, widest);
     // 바퀴 아래까지 조금 더 내린다.
     let drop = if ui.is_c3() { half * c3::DROP } else { 0.0 };
-    let y = bound(middle.y + drop, t.min_y, limit.y.min(scene.picture().bottom()));
+    // 도로 그림은 영상 안에만 보이므로 아랫변의 굵기만큼 띄운다.
+    let y = bound(middle.y + drop, t.min_y, limit.y.min(scene.picture().bottom() - t.stroke_danger));
     Some(LeadPlace {
         // 좁은 화면에서는 가운데를 옮기지 않고 넘친 쪽 변만 들인다.
         x: if ui.is_tight() { middle.x } else { bound(middle.x, ui.across(t.min_x), limit.x) },
@@ -104,7 +105,7 @@ fn fit(ui: &Ui<'_>, scene: &RoadScene<'_>, raw: LeadPlace, t: &Tokens) -> LeadPl
         let ceiling = (scene.layout.road_top - center) / super::zoom(ui.device) + center;
         let place = fit_between(raw, ceiling, floor(ui, t), t);
         // 좁은 화면에서도 글자를 피해 차에서 떨어지지 않는다.
-        return if ui.is_tight() { fit_edges(ui, place, t) } else { place };
+        return if ui.is_tight() { fit_edges(scene.picture(), place, t) } else { place };
     }
     let left = TextEnds::new(ui, &scene.layout.speed).upper;
     fit_beside(raw, left, scene.view.w - c4::RIGHT_INSET, t)
@@ -129,10 +130,9 @@ fn floor(ui: &Ui<'_>, t: &Tokens) -> f32 {
     }
 }
 
-/// 화면의 양 끝 사이.
-fn fit_edges(ui: &Ui<'_>, place: LeadPlace, t: &Tokens) -> LeadPlace {
-    let screen = from_screen(ui, Rect::new(0.0, 0.0, ui.width(), ui.height()));
-    let (low, high) = (screen.x + EDGE_GAP, screen.right() - EDGE_GAP);
+/// 영상의 양 끝 사이.
+fn fit_edges(picture: Rect, place: LeadPlace, t: &Tokens) -> LeadPlace {
+    let (low, high) = (picture.x + EDGE_GAP, picture.right() - EDGE_GAP);
     let left = bound(place.x - place.half, low, high - t.min_half * 2.0);
     let right = bound(place.x + place.half, left + t.min_half * 2.0, high);
     LeadPlace { x: (left + right) / 2.0, half: (right - left) / 2.0, ..place }

@@ -281,6 +281,46 @@ mod tests {
         }
     }
 
+    /// 길과 차선, 앞차 거리는 카메라 영상 밖의 검은 바탕으로 나가지 않는다.
+    #[test]
+    fn the_road_stays_inside_the_picture() {
+        let fonts = fonts();
+        let mut snapshot = UiSnapshot::default();
+        snapshot.drive.started = true;
+        snapshot.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 1.2 }).collect();
+        let shape = 1928.0 / 1208.0;
+        for (width, height) in [(1300.0_f32, 2333.0_f32), (2337.0, 1080.0)] {
+            for (framing, share) in
+                [(Framing::Whole(0.94), 0.94), (Framing::Whole(1.0), 1.0), (Framing::Fill, 0.0)]
+            {
+                let w = width.min(height * shape) * share;
+                let (w, h) = if share == 0.0 { (width, height) } else { (w, w / shape) };
+                let picture = Rect::new((width - w) / 2.0, (height - h) / 2.0, w, h).grown(0.5);
+                for distance in [2.0, 5.0, 12.0, 60.0] {
+                    snapshot.road.lead = Some(Lead { distance, ..Lead::default() });
+                    let (mut screen, mut scene) = (Screen::new(Device::C3, "ko"), Scene::default());
+                    screen.resize(Room { width, height });
+                    screen.frame(framing);
+                    let layers = Layers::only([Layer::Path, Layer::LeadBox]);
+                    let frame = Frame { snapshot: &snapshot, time: 1.0, video: Some(Eye::Road), layers };
+                    screen.compose(frame, &fonts, &mut scene);
+                    let clip = scene.items.iter().find_map(|item| match item {
+                        scene::Item::Clip(rect) => *rect,
+                        _ => None,
+                    });
+                    let clip = clip.unwrap();
+                    assert!((clip.w + 1.0 - picture.w).abs() < 0.5 && (clip.h + 1.0 - picture.h).abs() < 0.5);
+                    assert!(!scene.glyphs.is_empty());
+                    for glyph in &scene.glyphs {
+                        let is_in = (picture.x..picture.right()).contains(&glyph.x)
+                            && (picture.y..picture.bottom()).contains(&glyph.y);
+                        assert!(is_in, "{framing:?} {distance}m");
+                    }
+                }
+            }
+        }
+    }
+
     /// 아주 가까운 것은 바닥이 화면 아래로 나가도 사라지면 안 된다.
     #[test]
     fn things_right_in_front_stay_on_the_screen() {
