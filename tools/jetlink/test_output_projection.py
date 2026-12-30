@@ -383,8 +383,10 @@ def test_parallax_motion_and_compact_response(monkeypatch, compressed):
                                                  'carrot_parallax_v4214_bsd', 'carrot_springbock_noo_v8_px4214_bsd',
                                                  'carrot_parallax_v4225_bsd', 'carrot_springbock_noo_v8_px4225_bsd',
                                                  'carrot_parallax_v431_bsd', 'carrot_springbock_noo_v8_px431_bsd',
-                                                 'carrot_parallax_v443_bsd', 'carrot_springbock_noo_v8_px443_bsd'])
-def test_mismatched_parallax_peer_cannot_negotiate_v444(old_capability):
+                                                 'carrot_parallax_v443_bsd', 'carrot_springbock_noo_v8_px443_bsd',
+                                                 'carrot_parallax_v444_bsd', 'carrot_springbock_noo_v8_px444_bsd',
+                                                 'carrot_parallax_v445_bsd', 'carrot_springbock_noo_v8_px445_bsd'])
+def test_mismatched_parallax_peer_cannot_negotiate_v446(old_capability):
   from jetlink import parallax_wire as px
 
   _, session, _, _ = pair()

@@ -97,7 +97,7 @@ def validate_model_spec(spec):
 def model_name(spec):
   from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
   if spec.sha256 == PARALLAX_SHA:
-    return 'Springbock NOO v8 / Parallax V4.4.4' if px.V8 else 'Springbock + Parallax V4.4.4'
+    return 'Springbock NOO v8 / Parallax V4.4.6' if px.V8 else 'Springbock + Parallax V4.4.6'
   return _catalog_model_name(spec.sha256, getattr(spec, 'checkpoint', None) or '')
 
 
@@ -119,6 +119,9 @@ def parse_outputs(parser, spec, result):
       raise ValueError('Invalid Jetson Parallax reply size')
     parsed = parser.parse_outputs({name: result[None, at] for name, at in spec.output_slices.items()
                                    if name not in ('pad', 'hidden_state')})
+    if result[px.PREFIX] == px.READY_OBSERVATION:
+      parsed['_ready_forecast'] = result[px.ACTION_END:px.ACTION_END+9]
+      return parsed
     parsed['_parallax'] = result[px.PREFIX:px.ACTION_END]
     if result.size > px.ACTION_END:
       parsed['_parallax_scene'] = result[px.ACTION_END:]

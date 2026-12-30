@@ -9,7 +9,7 @@ import type { ModelSource } from './source';
 // Both run the same driving model, on eGPU and Jetson.
 const cautioned = ['springbock', 'springbock-noo-v8'];
 // The head that Jetson runs with either model, and the start of its weight hash.
-const parallax = 'Jetson Parallax V4.4.4 · abd67d55d1fc';
+const parallax = 'Jetson Parallax V4.4.6 · b339df9b9a14';
 
 type Props = { data: ModelSnapshot; t: Labels; source: ModelSource };
 
