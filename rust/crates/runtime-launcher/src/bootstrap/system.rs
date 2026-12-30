@@ -59,11 +59,8 @@ pub(super) fn enable_recovery_ssh(paths: &Paths) -> Result<(), Error> {
 
 // Keep this in sync with launch_env.sh, used by the background updater.
 fn installed_agnos_supported(version: &str, model: &str) -> bool {
-    match version.trim_end_matches('\n') {
-        "19.8-carrot-bt1" => true,
-        "20.8-carrot-bt1" => matches!(model, "mici" | "c4" | "tizi" | "c3x"),
-        _ => false,
-    }
+    version.trim_end_matches('\n') == "20.8-carrot-bt1"
+        && matches!(model, "mici" | "c4" | "tizi" | "c3x")
 }
 
 pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
@@ -168,14 +165,13 @@ mod tests {
     use super::installed_agnos_supported;
 
     #[test]
-    fn only_supported_models_keep_the_installed_20_8_test_image() {
+    fn only_20_8_on_c3x_and_c4_is_supported() {
         for model in ["mici", "c4", "tizi", "c3x", "tici", "c3", "", "c3x-lite"] {
-            assert!(installed_agnos_supported("19.8-carrot-bt1\n", model));
             assert_eq!(
                 installed_agnos_supported("20.8-carrot-bt1\n", model),
                 matches!(model, "mici" | "c4" | "tizi" | "c3x")
             );
-            for other in ["20.8", "20.8-carrot-bt10", "20.8-carrot-bt1-dev", ""] {
+            for other in ["19.8-carrot-bt1", "20.8", "20.8-carrot-bt10", "20.8-carrot-bt1-dev", ""] {
                 assert!(!installed_agnos_supported(other, model));
             }
         }

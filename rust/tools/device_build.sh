@@ -12,21 +12,9 @@ flock -n 9 || { echo "Another install is still running or waiting on its failure
 head=$(git rev-parse HEAD) || exit 1
 stamp=rust/.device-built
 store=${OPENPILOT_BUILD_STORE:-/data/openpilot-build}
-host=/usr
+# AGNOS 20.8 has no zstd.
 zstd=zstd
-# Only the C4 trial prepared on 19.8 needs these tools. Never expose old
-# compiler libraries to running services or modify the read-only OS.
-if [[ -f /AGNOS && -f /VERSION && $(< /VERSION) == 20.8-carrot-bt1 &&
-      -f $store/agnos19/.ready && $(<"$store/agnos19/.ready") == 19.8-carrot-bt1 ]]; then
-  host=$store/agnos19
-  zstd=$host/bin/zstd
-elif ! command -v zstd > /dev/null; then
-  # A comma first set up on 20.8 has neither zstd nor agnos19.
-  zstd=$root/device-inputs/arm64/zstd
-fi
-can_compile() {
-  [[ -x $host/bin/gcc && -x $host/bin/g++ && -x $host/bin/aarch64-linux-gnu-gcc-13 && -d $host/lib/llvm-18/lib ]]
-}
+command -v zstd > /dev/null || zstd=$root/device-inputs/arm64/zstd
 install_codec() {
   local library=rust/bin/lib/libx264.so.164
   [[ -f /AGNOS && ! -L rust/bin && -d rust/bin/lib && ! -L rust/bin/lib &&
@@ -51,8 +39,12 @@ os_version=20.8-carrot-bt1
 go_back() {
   local current from before
   current=$(git symbolic-ref -q --short HEAD)
-  before=$(git rev-parse -q --verify 'HEAD@{1}^{commit}') && [[ $before != "$head" ]] || return 1
-  from=$(git log -g -1 --format=%gs HEAD | sed -n 's/^checkout: moving from \(.*\) to .*/\1/p')
+  # One update can write several entries for HEAD (checkout -B, then reset --hard).
+  before=$(git log -g --format=%H HEAD | grep -vxm1 "$head")
+  # Not the status: grep ends first and git then dies of the closed pipe.
+  [[ -n $before ]] || return 1
+  from=$(git log -g --format='%H %gs' HEAD | sed "/^$head /!Q" |
+         sed -n 's/^[^ ]* checkout: moving from \(.*\) to .*/\1/p' | grep -vxm1 "$current")
   if [[ -n $from && $from != "$current" ]] && git show-ref -q --verify "refs/heads/$from"; then
     git -c core.hooksPath=/dev/null switch -q "$from" && echo "$from"
   elif [[ -n $current ]]; then
@@ -101,14 +93,18 @@ else
   rm -f /data/rebuild_all.request || true
   # A trial that never reached manager initialization must not be retried.
   if [[ -e rust/.prebuilt-pending || -d rust/.prebuilt-previous || -d rust/.prebuilt-download ]]; then
-    # Without a compiler there is nothing better to go back to: start the
-    # installed one again instead of deleting it (it may only have lost power).
+    # It may only have lost power, so the same one gets a second start before
+    # this deletes it and compiles.
     again=
-    if [[ -e rust/.prebuilt-pending ]] && can_compile; then
-      prebuilt=0
-    elif [[ -e rust/.prebuilt-pending && -f $stamp && $(<"$stamp") == "$head" &&
-            $(stat -c %i rust/bin) == "$(<rust/.prebuilt-pending)" ]]; then
+    if [[ -e rust/.prebuilt-pending && ! -e rust/.prebuilt-again && -f $stamp && $(<"$stamp") == "$head" &&
+          $(stat -c %i rust/bin) == "$(<rust/.prebuilt-pending)" ]]; then
       again=1
+      touch rust/.prebuilt-again
+    else
+      # By commit and on disk: a compile cut off by the ignition must not lead back
+      # to it, and an update must not be denied its own release.
+      [[ ! -e rust/.prebuilt-pending || ! -f $stamp ]] || cp "$stamp" rust/.prebuilt-rejected
+      rm -f rust/.prebuilt-again
     fi
     if [[ -f /AGNOS && -f rust/bin/.prebuilt-os && -f $stamp &&
           ! -e rust/.prebuilt-pending && -d rust/.prebuilt-previous ]]; then
@@ -278,7 +274,7 @@ clock_floor
 unpack() {  # bundle destination
   local name=$1 destination=$2
   mkdir -p "$destination" || return 1
-  { cat device-inputs/"$name".tar.zst.* | "$zstd" -dc -T0 | tar -x -C "$destination"; } 2>> "$log"
+  { cat device-inputs/"$name".tar.zst* | "$zstd" -dc -T0 | tar -x -C "$destination"; } 2>> "$log"
 }
 bundle_id() { grep " $1\.tar\.zst\." device-inputs/MANIFEST | sha256sum | cut -d' ' -f1; }
 assets_id=$(bundle_id assets)
@@ -357,35 +353,27 @@ if [[ -d rust/bin/radarcan-dbc ]]; then
   done
 fi
 
-why='Prebuilt downloads are switched off.'
-if ! $ci && [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /AGNOS ]]; then
-  # A comma that can compile gives the download five minutes. Another has only
-  # this, and Wi-Fi often comes up late: it keeps asking.
-  limit=300 delay=5
-  can_compile || limit=7200
-  while :; do
-    status 'Downloading the prebuilt for this version'
-    python3 -I rust/tools/device_prebuilt.py install "$head" "$limit" >> "$log" 2>&1
+if [[ $(cat rust/.prebuilt-rejected 2>/dev/null) == "$head" ]]; then
+  status 'The compiled files of this version did not start before, compiling on this comma instead'
+elif ! $ci && [[ ( $prebuilt == 1 || $prebuilt == local ) && -f /AGNOS ]]; then
+  # Wi-Fi often comes up after this starts, and compiling takes far longer than waiting.
+  for delay in 5 10 15 30 30 0; do
+    status 'Asking for the compiled files of this version'
+    python3 -I rust/tools/device_prebuilt.py install "$head" >> "$log" 2>&1
     result=$?
-    why=$(sed -n 's/^Prebuilt unavailable: //p' "$log" | tail -n 1)
-    [[ $result == 11 ]] && ! can_compile || break
-    status "Waiting for the internet (Wi-Fi): $why"
+    [[ $result == 11 && $delay != 0 ]] || break
+    status "Waiting for the internet (Wi-Fi): $(sed -n 's/^Prebuilt unavailable: //p' "$log" | tail -n 1)"
     sleep "$delay"
-    delay=$((delay < 60 ? delay * 2 : 60))
   done
   case $result in
     0)
       status "Build complete in $(($(uptime_s) - started))s: prebuilt for ${head:0:9}"
       exit 0
       ;;
-    10 | 11) ;;
+    10 | 11) status 'None available, compiling on this comma instead' ;;
     *) fail 'Prebuilt activation interrupted. Restart to recover.' ;;
   esac
-  ! can_compile || status 'Prebuilt unavailable, compiling locally'
 fi
-$ci || can_compile || fail "No prebuilt for ${head:0:9}, and this AGNOS has no compiler to build it here.
-
-$why"
 
 # The path stays the same across SDK updates so cargo reuses what did not change.
 sdk=$store/sdk
@@ -400,13 +388,21 @@ export PATH="$sdk/rust/bin:$sdk/capnp/usr/bin:$PATH"
 export CARGO_HOME=$store/cargo-home CARGO_TARGET_DIR=$store/target CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=0
 export OPENPILOT_BUILD_STORE=$store
-export CC=$host/bin/gcc CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
-export OPENPILOT_DEVICE_CXX=$host/bin/g++
-if [[ $host != /usr ]]; then
-  export PATH="$host/bin:$PATH"
-  export LD_LIBRARY_PATH="$host/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH"
-  export LIBRARY_PATH="$host/lib/aarch64-linux-gnu:$root/rust/bin/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export BINDGEN_EXTRA_CLANG_ARGS="-resource-dir=$host/lib/clang/18 -isystem $host/include/aarch64-linux-gnu -isystem $host/include"
+export CXX=$root/rust/tools/device_cxx.sh AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
+if $ci; then
+  export CC=/usr/bin/gcc LIBCLANG_PATH=/usr/lib/llvm-18/lib
+else
+  # AGNOS 20.8 has clang 20, a linker and the C and C++ headers. libclang and cmake come with this checkout.
+  tools=$store/tools
+  tools_id=$(sha256sum device-inputs/arm64/tools.tar.zst | cut -d' ' -f1)
+  if [[ ! -f $tools/.id || $(<"$tools/.id") != "$tools_id" ]]; then
+    rm -rf "$tools"
+    unpack arm64/tools "$tools" || fail 'Could not unpack the compiler helpers'
+    echo "$tools_id" > "$tools/.id"
+  fi
+  export CC=/usr/bin/clang-20 OPENPILOT_DEVICE_CXX=/usr/bin/clang++-20 LIBCLANG_PATH=$tools/lib/aarch64-linux-gnu
+  export BINDGEN_EXTRA_CLANG_ARGS='-resource-dir=/usr/lib/llvm-20/lib/clang/20'
+  export PATH="$tools/bin:$PATH" LD_LIBRARY_PATH="$tools/lib/aarch64-linux-gnu:$LD_LIBRARY_PATH"
 fi
 # Isolated CPUs (isolcpus) take no compile unless one is pinned there.
 pinned=
@@ -430,15 +426,14 @@ if [[ -n $pinned ]]; then
   status "Using isolated CPUs $pinned for compiles"
 fi
 # Collect more often; generated code does not change.
-export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'
+if $ci; then export CXXFLAGS='--param ggc-min-expand=20 --param ggc-min-heapsize=32768'; fi
 export HOST_CC=$CC HOST_CXX=$CXX HOST_AR=$AR HOST_RANLIB=$RANLIB
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$host/bin/aarch64-linux-gnu-gcc-13
-export LIBCLANG_PATH=$host/lib/llvm-18/lib OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$CC OPENPILOT_CAPNP=$sdk/capnp/usr/bin/capnp
 export FFMPEG_DIR=$sdk/ffmpeg STARTUP_UI_RAYLIB_ROOT=$sdk/raylib OPENPILOT_ORT_ROOT=$sdk/ort
 export ENCODER_LIBYUV_LIB=$sdk/libyuv/lib LOCATIOND_EIGEN_INCLUDE=$sdk/eigen PARAMSD_EIGEN_INCLUDE=$sdk/eigen
 export OPENPILOT_OPENCV_ROOT=$sdk/opencv OPENPILOT_WEBCAM_OPENCV_ROOT=$sdk/opencv
 link_dirs=("$sdk/capnp/usr/lib/aarch64-linux-gnu" "$sdk/ffmpeg/lib" "$sdk/opencv/install/lib")
-if [[ $host != /usr ]]; then link_dirs+=("$root/rust/bin/lib"); fi
+$ci || link_dirs+=("$root/rust/bin/lib")
 LD_LIBRARY_PATH="$(IFS=:; echo "${link_dirs[*]}"):$LD_LIBRARY_PATH"
 RUSTFLAGS=
 for directory in "${link_dirs[@]}"; do
@@ -451,17 +446,21 @@ export RUSTFLAGS
 # a non-zero length", libopenpilot_cluster, 2026-11-29); a zero-length binary
 # (journald-rs) was installed as is and the manager exited on it. Drop every
 # such library or binary with its fingerprint so only those units rebuild.
-deps=$store/target/aarch64-unknown-linux-gnu/release/deps
-if [[ -d $deps ]]; then
+# target/release holds the build scripts and proc macros, the first things a build makes.
+for release in "$store"/target/release "$store"/target/aarch64-unknown-linux-gnu/release; do
+  deps=$release/deps
+  [[ -d $deps && -d $release/build ]] || continue
   while IFS= read -r -d '' broken; do
-    unit=$(basename "$broken"); unit=${unit#lib}; unit=${unit%.*}
+    unit=$broken; [[ $unit != "$release"/build/* ]] || unit=$(dirname "$unit")
+    unit=$(basename "$unit"); unit=${unit#lib}; unit=${unit%.*}
     hash=${unit##*-}
     [[ -n $hash && $hash != "$unit" ]] || continue
-    rm -f "$deps"/*-"$hash".* "$deps"/*-"$hash"
-    rm -rf "$store"/target/aarch64-unknown-linux-gnu/release/.fingerprint/*-"$hash"
+    rm -f "$broken" "$deps"/*-"$hash".* "$deps"/*-"$hash"
+    rm -rf "$release"/.fingerprint/*-"$hash"
     status "Removed a broken build output: ${unit%-*}"
-  done < <(find "$deps" -maxdepth 1 -type f -size 0 ! -name '*.d' -print0)
-fi
+  done < <(find "$deps" "$release/build" -maxdepth 2 -type f -size 0 ! -name '*.d' \
+             \( -path "$deps/*" -o -name 'build[-_]script*' \) -print0)
+done
 
 mapfile -t arguments < <(python3 -I -c '
 import json

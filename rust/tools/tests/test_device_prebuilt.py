@@ -65,7 +65,7 @@ class DevicePrebuiltTests(unittest.TestCase):
     self.space.free = 8 << 30
     self.output = self.root / 'output'
     self.assertEqual(device.main(['pack', str(source), str(self.output)]), 0)
-    self.archive = self.output / device.filename(self.head, device.DEFAULT)
+    self.archive = self.output / device.filename(self.head, device.AGNOS)
     self.asset = {'name': self.archive.name, 'size': self.archive.stat().st_size, 'state': 'uploaded',
                   'digest': 'sha256:' + hashlib.sha256(self.archive.read_bytes()).hexdigest()}
     self.tag = f'joongyu-bin-{self.head}'
@@ -75,7 +75,7 @@ class DevicePrebuiltTests(unittest.TestCase):
     device.git(self.root, '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
                'commit', '--allow-empty', '-qm', 'fixture')
 
-  def fake_fetch(self, url, dest, maximum, timeout):
+  def fake_fetch(self, url, dest, maximum, timeout, waits=()):
     if dest.name == 'release.json':
       self.assertEqual(url, f'https://api.github.com/repos/{device.REPO}/releases/tags/{self.tag}')
       dest.write_text(json.dumps(self.release))
@@ -85,7 +85,7 @@ class DevicePrebuiltTests(unittest.TestCase):
       dest.write_bytes(self.archive.read_bytes())
 
   def activate(self):
-    device.activate(self.root, self.archive, self.head, device.DEFAULT)
+    device.activate(self.root, self.archive, self.head, device.AGNOS)
 
   def assert_runtime(self, kind):
     for name in NAMES:
@@ -100,12 +100,12 @@ class DevicePrebuiltTests(unittest.TestCase):
     self.assertFalse(self.pending.exists())
 
   def test_successful_boot_keeps_new_runtime_and_assets(self):
-    archive = device.download(self.root, self.head, device.DEFAULT)
-    device.activate(self.root, archive, self.head, device.DEFAULT)
+    archive = device.download(self.root, self.head, device.AGNOS)
+    device.activate(self.root, archive, self.head, device.AGNOS)
     self.smoke.assert_called_once_with(self.previous)
     self.assertEqual(self.previous.stat().st_ino, self.old_inode)
     self.assertEqual(int(self.pending.read_text()), self.live.stat().st_ino)
-    self.assertEqual((self.live / '.prebuilt-os').read_text().strip(), device.DEFAULT)
+    self.assertEqual((self.live / '.prebuilt-os').read_text().strip(), device.AGNOS)
     self.pending.unlink()  # Launch acknowledged before the next boot.
     device.recover(self.rust)
     self.assert_runtime(3)
@@ -153,9 +153,8 @@ class DevicePrebuiltTests(unittest.TestCase):
     self.assertEqual(self.built.read_text(), 'old\n')
 
   def test_wrong_os_fails_before_smoke(self):
-    trial = self.output / device.filename(self.head, device.TRIAL)
     with self.assertRaises(ValueError):
-      device.activate(self.root, trial, self.head, device.DEFAULT)
+      device.activate(self.root, self.archive, self.head, '19.8-carrot-bt1')
     self.smoke.assert_not_called()
     self.assert_runtime(2)
 
@@ -166,20 +165,20 @@ class DevicePrebuiltTests(unittest.TestCase):
         with self.subTest(key=key), mock.patch.dict(obj, {key: value}):
           self.fetch.reset_mock()
           with self.assertRaises(ValueError):
-            device.download(self.root, self.head, device.DEFAULT)
+            device.download(self.root, self.head, device.AGNOS)
           self.assertEqual(self.fetch.call_count, 1)
 
   def test_digest_mismatch(self):
     self.asset['digest'] = 'sha256:' + '0' * 64
     with self.assertRaisesRegex(ValueError, 'digest'):
-      device.download(self.root, self.head, device.DEFAULT)
+      device.download(self.root, self.head, device.AGNOS)
     self.assertEqual(self.fetch.call_count, 2)
     self.assert_runtime(2)
 
   def test_low_space_before_download_and_activation(self):
     self.space.free = device.RESERVE
     with self.assertRaisesRegex(ValueError, 'space'):
-      device.download(self.root, self.head, device.DEFAULT)
+      device.download(self.root, self.head, device.AGNOS)
     self.assertEqual(self.fetch.call_count, 1)
     with self.assertRaisesRegex(ValueError, 'space'):
       self.activate()
@@ -188,7 +187,7 @@ class DevicePrebuiltTests(unittest.TestCase):
 
   def install_on_fixture(self):
     (self.root / 'AGNOS').touch()
-    (self.root / 'VERSION').write_text(device.DEFAULT + '\n')
+    (self.root / 'VERSION').write_text(device.AGNOS + '\n')
 
     def device_path(name):
       return self.root / name[1:] if name in ('/AGNOS', '/VERSION') else Path(name)
@@ -232,16 +231,16 @@ class DevicePrebuiltTests(unittest.TestCase):
         self.assertEqual(self.install_on_fixture(), result)
     self.assert_runtime(2)
 
-  def test_a_cut_download_goes_on_only_without_a_compiler(self):
+  def test_a_cut_download_goes_on(self):
     curl, calls = self.root / 'curl', self.root / 'calls'
-    curl.write_text(f'#!/bin/sh\necho x >> {calls}\nprintf 200\n[ $(wc -l < {calls}) -ge 3 ] || exit 18\necho data > {self.root}/out\n')
+    curl.write_text(f'#!/bin/sh\necho x >> {calls}\ncase $(wc -l < {calls}) in 1) exit 28;; 2) printf 503; exit 22;; esac\necho data > {self.root}/out\n')
     curl.chmod(0o755)
     with mock.patch.dict(os.environ, {'PATH': f'{self.root}:{os.environ["PATH"]}'}):
-      with self.assertRaises(device.Offline):
-        REAL_FETCH('https://example.invalid', self.root / 'out', 100, 300)
-      self.assertEqual(calls.read_text().count('x'), 1)
-      REAL_FETCH('https://example.invalid', self.root / 'out', 100, 7200)
-    self.assertEqual(calls.read_text().count('x'), 3)
+      REAL_FETCH('https://example.invalid', self.root / 'out', 100, 600, (0, 0))
+      self.assertEqual(calls.read_text().count('x'), 3)
+      calls.unlink()
+      with self.assertRaises(ValueError):  # not Offline: the caller compiles
+        REAL_FETCH('https://example.invalid', self.root / 'out', 100, 600, (0,))
 
   def test_legacy_install_or_modified_inputs_skips_download(self):
     legacy = self.rust / 'runtime-manifest.json'

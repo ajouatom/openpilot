@@ -9,7 +9,6 @@ concurrency:
   cancel-in-progress: false
 env:
   GIT_LFS_SKIP_SMUDGE: '1'
-  ZIP_19: openpilot-bin-${{ github.sha }}-aarch64.zip
   ZIP_20: openpilot-bin-${{ github.sha }}-20.8-carrot-bt1-aarch64.zip
 
 jobs:
@@ -49,7 +48,7 @@ jobs:
           test -x /usr/bin/aarch64-linux-gnu-gcc-13
           test -e /usr/lib/llvm-18/lib/libclang.so
           test -e /usr/lib/aarch64-linux-gnu/libx264.so.164
-      - name: Build and package both AGNOS variants
+      - name: Build and package for AGNOS 20.8
         id: package
         shell: bash
         run: |
@@ -59,16 +58,14 @@ jobs:
           python3 -I rust/tools/device_prebuilt.py pack \
             "$OPENPILOT_BUILD_STORE/target/aarch64-unknown-linux-gnu/release" "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
-          test -s "$ZIP_19"
           test -s "$ZIP_20"
-          sha256sum "$ZIP_19" "$ZIP_20" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
-          checksum=$(sha256sum "$ZIP_19" "$ZIP_20" | sha256sum | cut -d' ' -f1)
+          sha256sum "$ZIP_20" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          checksum=$(sha256sum "$ZIP_20" | sha256sum | cut -d' ' -f1)
           echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: joongyu-bin-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/out/${{ env.ZIP_19 }}
             ${{ runner.temp }}/out/${{ env.ZIP_20 }}
           if-no-files-found: error
           compression-level: 0
@@ -93,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/out"
-          checksum=$(sha256sum "$ZIP_19" "$ZIP_20" | sha256sum | cut -d' ' -f1)
+          checksum=$(sha256sum "$ZIP_20" | sha256sum | cut -d' ' -f1)
           test "$checksum" = "$EXPECTED_CHECKSUM"
           tag="joongyu-bin-$GITHUB_SHA"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -105,6 +102,6 @@ jobs:
             echo "Refusing to reuse existing tag $tag" >&2
             exit 1
           fi
-          gh release create "$tag" "$ZIP_19" "$ZIP_20" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$tag" "$ZIP_20" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --latest=false --title "$tag" \
-            --notes "ARM64 binaries for $GITHUB_SHA (AGNOS 19.8 and 20.8-carrot-bt1)."
+            --notes "ARM64 binaries for $GITHUB_SHA (AGNOS 20.8-carrot-bt1)."

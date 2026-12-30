@@ -18,16 +18,17 @@ On `joongyu01/carrot-wip-optimized` the device looks for ARM64 executables match
 3. Look for `Build complete` and `prebuilt for` together in the log to confirm a prebuilt install. Local builds can take several minutes or longer on a first install.
 4. Do not cut power or update again before compilation finishes. Running `sync` right after an update is the safe habit.
 
-If the compiler is stopped for lack of memory, the build continues with fewer parallel jobs: 6, then 4, 3 and 2. `Compile stopped with 6 jobs` in the log is normal when `Build complete` follows. If every attempt fails, the screen shows the error with the end of the log and openpilot does not start. Read the same log; if a recovery service was built earlier it is reachable on port 6999.
+If the compiler is stopped for lack of memory, the build continues with fewer parallel jobs: 6, then 4, 3 and 2. `Compile stopped with 6 jobs` in the log is normal when `Build complete` follows. If every attempt fails, the screen shows the error with the end of the log and openpilot does not start. Read the same log; port 6999 and SSH stay reachable.
 
 The CPU sampling tool (`cpu-sample`) described in earlier guides has been removed.
 
+Only AGNOS `20.8-carrot-bt1` (C3X, C4) is supported. On another version nothing is installed and the device returns to the branch or version it ran before. Installing `carrot-wip` first updates it to 20.8.
+
 ### Private device trial
 
-- The `Joongyu ARM64 prebuilt` workflow builds once per commit and packs the same executables with separate 19.8 and 20.8 metadata. Only `JOONGYU_PREBUILT_PUBLISH=true` in repository variables enables prerelease publication.
+- The `Joongyu ARM64 prebuilt` workflow builds once per commit and packs the executables for 20.8. Only `JOONGYU_PREBUILT_PUBLISH=true` in repository variables enables prerelease publication.
 - For a private trial, copy the matching ZIP with its original name into `/data/openpilot-prebuilt/`. With the car parked and the previous instance stopped, set `OPENPILOT_PREBUILT=local` and `OPENPILOT_PREBUILT_SHA256=<digest from the build summary>` in the launch environment. This mode skips GitHub requests.
-- The OS target stays at `19.8-carrot-bt1`. C4 and C3X devices already on `20.8-carrot-bt1` keep it. A Git update does not install the trial image. Prepare the local files with `python3 -I rust/tools/prepare_agnos208.py <original-zip> --firmware-dir <five-firmware-files-dir> --output <new-dir>`.
-- Before switching a C4 to 20.8, run `bash rust/tools/preserve_agnos19.sh` once on 19.8. Keep `/data/openpilot-build/agnos19` for local builds. It holds the compiler, compression tools and video codec missing from 20.8.
+- 20.8 has no `gcc` or `zstd`. A build on the device uses its `clang` with `libclang` and `cmake` from `device-inputs/arm64`.
 - `rust/bin/openpilot-agnos --check-c4-kit <new-dir>` only reads the seven images and the manifest. The existing `--verify` option can switch boot slots on success. Installation and switching slots are separate operations.
 
 ## Phone and Jetson external model

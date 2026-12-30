@@ -49,6 +49,6 @@ def test_c3_and_clone_select_the_c3_manifest() -> None:
   assert "agnos-tici.json" in updater
 
 
-def test_launch_requires_carrot_agnos_19_8_bluetooth() -> None:
+def test_launch_requires_carrot_agnos_20_8() -> None:
   launch_env = (Path(BASEDIR) / "launch_env.sh").read_text(encoding="utf-8")
-  assert 'export AGNOS_VERSION="19.8-carrot-bt1"' in launch_env
+  assert 'export AGNOS_VERSION="20.8-carrot-bt1"' in launch_env

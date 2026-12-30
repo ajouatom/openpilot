@@ -1,0 +1,99 @@
+"""Parts of device_build.sh and its helpers that decide what a comma runs next, on scratch trees."""
+import os
+import re
+import subprocess
+import tempfile
+import unittest  # noqa: TID251 - stdlib-only device packaging tests
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+SCRIPT = (TOOLS / 'device_build.sh').read_text()
+
+
+def part(start, end):
+  return re.search(rf'^{start}.*?^{end}$', SCRIPT, re.M | re.S).group()
+
+
+class DeviceBuildTests(unittest.TestCase):
+  def setUp(self):
+    self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+  def bash(self, script, check=True):
+    env = {'PATH': os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+           'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
+           'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid'}
+    result = subprocess.run(['bash', '-c', 'set -uo pipefail\n' + script], cwd=self.root, env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if check:
+      self.assertEqual(result.returncode, 0, result.stdout)
+    return result
+
+  def test_go_back_skips_every_entry_of_the_refused_update(self):
+    go_back = part(r'go_back\(\) \{', r'\}')
+    self.bash('git init -q -b wip && git commit -q --allow-empty -m old && git tag old')
+    self.assertEqual(self.bash(f'head=$(git rev-parse HEAD)\n{go_back}\ngo_back', check=False).returncode, 1)
+    new = 'git commit-tree -p old -m new old^{tree}'
+    for name, move, branch in (
+      ('from another branch', 'git checkout -q -B ours $new && git reset -q --hard $new', 'wip'),
+      ('same branch', 'git checkout -q -B wip $new && git reset -q --hard && git reset -q --hard', 'wip'),
+      ('pull', 'git merge -q --ff-only $new', 'wip'),
+      ('detached', 'git switch -q --detach $new && git reset -q --hard', 'wip'),
+    ):
+      with self.subTest(name):
+        self.bash(f'git switch -q -C wip old && rm -rf .git/logs && git reset -q --hard && new=$({new})\n'
+                  # A comma in use has hundreds of entries: grep closes the pipe while git still writes.
+                  f'for _ in $(seq 9); do cat .git/logs/HEAD .git/logs/HEAD > log && cp log .git/logs/HEAD; done; {move}')
+        self.bash(f'head=$(git rev-parse HEAD)\n{go_back}\ngo_back')
+        self.assertEqual(self.bash('git branch --show-current; git describe --tags').stdout.split(), [branch, 'old'])
+
+  def test_a_release_that_did_not_start_is_rejected_by_commit(self):
+    marker = part('  if \\[\\[ -e rust/.prebuilt-pending', '    fi')
+    rust = self.root / 'rust'
+    (rust / 'bin').mkdir(parents=True)
+    rejected = rust / '.prebuilt-rejected'
+    run = f'stamp=rust/.device-built head=X\n{marker}\nfi'
+    (rust / '.prebuilt-pending').write_text(f"{(rust / 'bin').stat().st_ino}\n")
+    self.bash(run)  # no stamp: the power went before the trial could start
+    self.assertFalse(rejected.exists())
+    (rust / '.device-built').write_text('X\n')
+    self.bash(run)
+    self.assertFalse(rejected.exists())  # a second start
+    self.bash(run)
+    self.assertEqual(rejected.read_text(), 'X\n')
+
+  def test_zero_length_outputs_are_dropped_with_their_fingerprints(self):
+    scan = part('for release in "\\$store"/target/release', 'done')
+    base = self.root / 'target'
+    broken = ['release/deps/libserde_derive-11aa.so', 'release/build/serde-22bb/build-script-build',
+              'aarch64-unknown-linux-gnu/release/deps/openpilot_card-33cc']
+    kept = ['release/deps/libsyn-44dd.rlib', 'release/build/serde-55ee/stderr', 'aarch64-unknown-linux-gnu/release/build/x-66ff/output']
+    for name in broken + kept:
+      path = base / name
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_text('x' if name.endswith('.rlib') else '')
+      unit = path if path.parent.name == 'deps' else path.parent
+      (base / name.split('release/')[0] / 'release/.fingerprint' / ('unit-' + unit.name.split('.')[0].rsplit('-', 1)[1])).mkdir(parents=True)
+    self.bash(f'store=. ; status() {{ echo "$1"; }}\n{scan}')
+    self.assertEqual([n for n in broken + kept if (base / n).exists()], kept)
+    self.assertEqual(sorted(p.name for p in base.glob('**/.fingerprint/*')), ['unit-44dd', 'unit-55ee', 'unit-66ff'])
+
+  @unittest.skipIf(Path('/AGNOS').exists(), 'PC only')
+  def test_update_refuses_a_version_that_cannot_compile_here(self):
+    helper = (TOOLS / 'device_stage_update.sh').read_text()
+    self.assertEqual(helper.count('-f /AGNOS'), 1)
+    (self.root.parent / f'{self.root.name}.sh').write_text(helper.replace('-f /AGNOS', '-d .git'))
+    self.addCleanup((self.root.parent / f'{self.root.name}.sh').unlink)
+    self.bash('git init -q && git commit -q --allow-empty -m wip && git tag wip && mkdir -p rust/tools device-inputs/arm64'
+              ' && touch rust/tools/device_build.sh && git add . && git commit -qm old && git tag old'
+              ' && touch device-inputs/arm64/tools.tar.zst && git add . && git commit -qm new && git tag new'
+              ' && git commit -q --allow-empty -m newer')
+    run = f'bash ../{self.root.name}.sh --root . --detach --target '
+    self.assertEqual(self.bash(run + 'old', check=False).returncode, 1)
+    self.assertEqual(self.bash('git log -1 --format=%s').stdout, 'newer\n')
+    for target in ('new', 'wip'):  # carrot-wip has no device_build.sh and needs no compiler
+      self.bash(run + target)
+      self.assertEqual(self.bash('git log -1 --format=%s').stdout, f'{target}\n')
+
+
+if __name__ == '__main__':
+  unittest.main()

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +19,7 @@ import prebuilt_bundle as bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = 'ajouatom/openpilot'
-DEFAULT, TRIAL = '19.8-carrot-bt1', '20.8-carrot-bt1'
+AGNOS = '20.8-carrot-bt1'
 RESERVE = 2 << 30
 LOCAL_BUILD, OFFLINE = 10, 11
 LOCAL_BUNDLES = Path('/data/openpilot-prebuilt')
@@ -29,37 +30,39 @@ def git(root, *args):
 
 
 def filename(head, os_version):
-  if not re.fullmatch('[0-9a-f]{40}', head) or os_version not in (DEFAULT, TRIAL):
+  if not re.fullmatch('[0-9a-f]{40}', head) or os_version != AGNOS:
     raise ValueError(f'no prebuilt is made for AGNOS {os_version}')
-  suffix = '' if os_version == DEFAULT else '-' + os_version
-  return f'openpilot-bin-{head}{suffix}-aarch64.zip'
+  return f'openpilot-bin-{head}-{os_version}-aarch64.zip'
 
 
 class Offline(Exception):
   """GitHub did not answer; the same request may work later."""
 
 
-def fetch(url, dest, maximum, timeout):
-  for _ in range(5):
+def fetch(url, dest, maximum, timeout, waits=()):
+  # Each wait is one more try that goes on from the bytes already here.
+  for wait in (*waits, None):
     result = subprocess.run(['curl', '-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
                              '--connect-timeout', '5', '--max-time', str(timeout), '--max-filesize', str(maximum),
                              '--speed-limit', '10000', '--speed-time', '30', '--continue-at', '-',
                              '--write-out', '%{http_code}', '--output', dest, url],
                             timeout=timeout + 5, stdout=subprocess.PIPE, text=True)
-    # Cut off or stalled on the way: go on from there. With a short limit compiling is the better way out.
-    if result.returncode not in (18, 28, 56) or timeout <= 300:
+    # An HTTP error other than 404 is GitHub being busy.
+    if result.returncode in (0, 63) or (result.returncode, result.stdout) == (22, '404') or wait is None:
       break
+    time.sleep(wait)
   if result.returncode == 22 and result.stdout == '404':
     raise ValueError(f'GitHub has no release for this version ({url})')
   if result.returncode == 63:
     raise ValueError('unexpected download size')
   if result.returncode:
-    raise Offline(f'could not download from GitHub (curl {result.returncode}, HTTP {result.stdout})')
+    # After the waits a compile is the shorter way, so the caller must not start over.
+    raise (ValueError if waits else Offline)(f'could not download from GitHub (curl {result.returncode}, HTTP {result.stdout})')
   if not 0 < dest.stat().st_size <= maximum:
     raise ValueError('unexpected download size')
 
 
-def download(temp, head, os_version, seconds=300):
+def download(temp, head, os_version):
   # Only trust the release from the configured upstream. Never derive download
   # hosts from git config or reuse a moving "latest" tag.
   name = filename(head, os_version)
@@ -79,7 +82,7 @@ def download(temp, head, os_version, seconds=300):
   if shutil.disk_usage(temp).free < RESERVE + size:
     raise ValueError('insufficient space for download')
   archive = temp / name
-  fetch(f'https://github.com/{REPO}/releases/download/{tag}/{name}', archive, size, seconds)
+  fetch(f'https://github.com/{REPO}/releases/download/{tag}/{name}', archive, size, 600, (0, 5, 15, 30, 30))
   with archive.open('rb') as stream:
     if archive.stat().st_size != size or 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
       raise ValueError('release digest mismatch')
@@ -179,7 +182,7 @@ def activate(root, archive, head, os_version):
     raise
 
 
-def install(root, head, seconds=300):
+def install(root, head):
   if platform.machine() != 'aarch64' or not Path('/AGNOS').is_file():
     raise ValueError('not a comma device')
   os_version = Path('/VERSION').read_text().strip()
@@ -206,7 +209,7 @@ def install(root, head, seconds=300):
   cache = root / 'rust/.prebuilt-download'
   cache.mkdir(mode=0o700)
   try:
-    archive = download(cache, head, os_version, seconds)
+    archive = download(cache, head, os_version)
     activate(root, archive, head, os_version)
   finally:
     if cache.exists():
@@ -218,20 +221,19 @@ def main(args):
     source, output = map(Path, args[1:])
     head = git(ROOT, 'rev-parse', 'HEAD')
     output.mkdir(parents=True, exist_ok=True)
-    for os_version in (DEFAULT, TRIAL):
-      bundle.pack(ROOT, source, output / filename(head, os_version), head, os_version)
+    bundle.pack(ROOT, source, output / filename(head, AGNOS), head, AGNOS)
   elif args == ['recover']:
     recover(ROOT / 'rust')
-  elif len(args) in (2, 3) and args[0] == 'install':
+  elif len(args) == 2 and args[0] == 'install':
     try:
-      install(ROOT, args[1], *map(int, args[2:]))
+      install(ROOT, args[1])
     except Exception as e:
       print(f'Prebuilt unavailable: {e}', file=sys.stderr)
       if (ROOT / 'rust/.prebuilt-pending').exists():
         return 1
       return OFFLINE if isinstance(e, Offline) else LOCAL_BUILD
   else:
-    raise SystemExit('expected pack SOURCE OUTPUT, install SHA [SECONDS] or recover')
+    raise SystemExit('expected pack SOURCE OUTPUT, install SHA or recover')
   return 0
 
 
