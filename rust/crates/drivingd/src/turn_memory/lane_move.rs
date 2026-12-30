@@ -49,6 +49,12 @@ const HOLD_S: f64 = 4.;
 /// Once over the line, until the model is at home in the new lane: it went back from two of
 /// eleven when this was 0.
 const SETTLE_S: f64 = 1.5;
+/// The hand the other way for this long (time without it counts back), or this hard at once: the
+/// driver goes back. He also straightens the car like that. In 6 h on the car one frame of it
+/// ended 6 notices before the line; the command swung back to the old lane, and he finished all
+/// 6 changes.
+const AGAINST_S: f64 = 0.3;
+const PULL: f64 = 400.;
 const MAX_GAP: f64 = 0.15;
 
 /// Of the last published model. The left one first, distances from the car outward.
@@ -76,6 +82,7 @@ struct Hold {
     side: usize,
     since: f64,
     stopped: f64,
+    against: f64,
     nearest: f64,
     /// Since when the car is over the line.
     over: Option<f64>,
@@ -151,7 +158,7 @@ impl LaneMove {
             // The next attempt.
             self.ended[side] &= view.over[side] >= GONE;
             self.refused[side] &= view.over[side] >= GONE;
-            let free = push >= -PUSH && !car.beside[side] && !car.lamp[1 - side] && !out;
+            let free = !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 // In the next lane both lines move over at once, or this one is farther off and
                 // stays there: a line that jumps for one frame is taken back in the next.
@@ -170,15 +177,22 @@ impl LaneMove {
                 } else {
                     0.
                 };
+                hold.against = if push < -PUSH {
+                    hold.against + dt
+                } else {
+                    (hold.against - dt).max(0.)
+                };
+                let refused = push < -PULL || hold.against >= AGAINST_S - 1e-6;
                 let done = match hold.over {
                     Some(over) => now - over >= SETTLE_S - 1e-6,
                     None => hold.stopped >= STOPPED_S - 1e-6 || now - hold.since > HOLD_S,
                 };
-                if !free || done {
+                if !free || refused || done {
                     self.end();
                 }
             } else if self.hold.is_none()
                 && free
+                && push >= -PUSH
                 && view.over[side] > TOLD
                 && (!self.ended[side] || rate > AGAIN)
                 && !self.refused[side]
@@ -190,6 +204,7 @@ impl LaneMove {
                     side,
                     since: now,
                     stopped: 0.,
+                    against: 0.,
                     nearest: near,
                     over: None,
                 });
@@ -361,12 +376,12 @@ mod tests {
     #[test]
     fn a_car_that_no_longer_moves_over_is_told_of_once() {
         for mirror in [false, true] {
-            // It ends by itself, on a hand the other way or on inputs that go stale.
+            // It ends by itself, on a hard pull the other way or on inputs that go stale.
             for how in 0..3 {
                 let (mut drive, mut s) = started(mirror);
                 (s.car.torque, s.view.over[1], s.rate) = (-350., 0.99, 0.);
                 if how == 1 {
-                    s.car.torque = 200.;
+                    s.car.torque = 405.;
                     assert_eq!(drive.step(&mut s), None);
                     s.car.torque = -350.;
                 } else if how == 2 {
@@ -392,6 +407,45 @@ mod tests {
         }
     }
 
+    /// As on 2026-12-30 (82/22), astride the line: 0.15 s at up to 245 the other way.
+    #[test]
+    fn a_touch_the_other_way_does_not_end_it_but_a_push_does() {
+        for mirror in [false, true] {
+            let (mut drive, mut s) = started(mirror);
+            // Nor do touches with a gap as long, one hard frame, or a light hand.
+            for (torque, steps) in [
+                (245., 5),
+                (-100., 5),
+                (245., 5),
+                (-100., 5),
+                (395., 1),
+                (0., 1),
+                (145., 10),
+            ] {
+                s.car.torque = torque;
+                let out = drive.run(&mut s, steps);
+                assert!(out.iter().all(Option::is_some), "{torque}");
+            }
+            s.car.torque = 155.;
+            let out = drive.run(&mut s, 7);
+            assert!(out[4].is_some() && out[5..].iter().all(Option::is_none));
+            // A push that wavers, one frame in six off: two frames later.
+            let (mut drive, mut s) = started(mirror);
+            for (torque, steps) in [(200., 5), (0., 1), (200., 1)] {
+                s.car.torque = torque;
+                let out = drive.run(&mut s, steps);
+                assert!(out.iter().all(Option::is_some));
+            }
+            assert_eq!(drive.step(&mut s), None);
+            // Over the line a hard pull ends it at once too.
+            let (mut drive, mut s) = started(mirror);
+            (s.view.line, s.view.over, s.rate) = ([0.4, 2.6], [0.; 2], 0.);
+            assert!(drive.run(&mut s, 5).iter().all(Option::is_some));
+            s.car.torque = 405.;
+            assert_eq!(drive.step(&mut s), None);
+        }
+    }
+
     #[test]
     fn it_ends_when_the_move_ends() {
         // The driver holds it in the lane after all: the rate is of the last 0.5 s.
@@ -401,7 +455,7 @@ mod tests {
         assert!(out[8].is_some() && out[16..].iter().all(Option::is_none));
         let changes: [&dyn Fn(&mut Scene); 5] = [
             &|s| s.car.wheel = -50.,
-            &|s| s.car.torque = 200.,
+            &|s| s.car.torque = 405.,
             &|s| s.car.beside[1] = true,
             &|s| s.car.lamp[0] = true,
             &|s| s.car.speed = 4.,
