@@ -45,6 +45,46 @@ enable_ssh() {
   fi
   [[ $(cat "$params/SshEnabled" 2>/dev/null) == 1 ]] || printf 1 > "$params/SshEnabled"
 }
+# This branch runs on AGNOS 20.8 only. Anywhere else, go back to what the comma
+# ran before, ahead of unpacking anything. carrot-wip brings C3X and C4 to 20.8.
+os_version=20.8-carrot-bt1
+go_back() {
+  local current from before
+  current=$(git symbolic-ref -q --short HEAD)
+  before=$(git rev-parse -q --verify 'HEAD@{1}^{commit}') && [[ $before != "$head" ]] || return 1
+  from=$(git log -g -1 --format=%gs HEAD | sed -n 's/^checkout: moving from \(.*\) to .*/\1/p')
+  if [[ -n $from && $from != "$current" ]] && git show-ref -q --verify "refs/heads/$from"; then
+    git -c core.hooksPath=/dev/null switch -q "$from" && echo "$from"
+  elif [[ -n $current ]]; then
+    git -c core.hooksPath=/dev/null switch -q -C "$current" "$before" && echo "$current ${before:0:9}"
+  else
+    git -c core.hooksPath=/dev/null switch -q --detach "$before" && echo "${before:0:9}"
+  fi
+}
+refuse_os() {
+  local previous message="This version runs on AGNOS $os_version only. This comma has $(cat /VERSION)."
+  if previous=$(go_back); then
+    message+="
+
+It was not installed. The comma went back to $previous and restarts in a minute."
+  else
+    message+="
+
+There is no earlier version to go back to. Install carrot-wip first: it updates a C3X or C4 to that AGNOS. Then change to this branch.
+
+Recovery: port 6999 or SSH"
+  fi
+  echo "$message" | tee /data/openpilot-install-refused.log
+  python3 openpilot/selfdrive/carrot/recovery/server.py --port 6999 > /dev/null 2>&1 &
+  if [[ -n $previous ]]; then
+    PYTHONPATH=$root timeout 60 python3 openpilot/system/ui/text.py "$message" || sleep 20
+    sudo -n reboot
+  else
+    PYTHONPATH=$root python3 openpilot/system/ui/text.py "$message"
+  fi
+  wait
+  exit 1
+}
 ci=false
 broken=
 prebuilt=${OPENPILOT_PREBUILT:-1}
@@ -55,6 +95,7 @@ elif [[ $# != 0 ]]; then
   exit 2
 else
   enable_ssh
+  [[ ! -f /AGNOS || $(cat /VERSION 2>/dev/null) == "$os_version" ]] || refuse_os
   # Carrot Web asks for this preparation and a reboot. It refuses another request
   # while this one is there.
   rm -f /data/rebuild_all.request || true
