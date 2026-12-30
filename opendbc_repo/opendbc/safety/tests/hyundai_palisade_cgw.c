@@ -212,8 +212,8 @@ int main(void) {
   timer.CNT = 800000; CHECK(safety_rx_hook(&c)); CHECK(held(800000, stock | left));
   CANPacket_t door = msg(0x541, stock ^ (1ULL << 8)); timer.CNT = 820000; CHECK(safety_rx_hook(&door)); CHECK(!safety_rx_tx_hook(&door, &out));
   relay_malfunction = true; CHECK(held(550000, stock | left) == false); relay_malfunction = false;
-  // CANFD_SPAS_DIRECT (1024, CanfdBlinkerKickMode 2/3): queued directly even while driving
-  init(32768 | 1024); timer.CNT = 0; CHECK(safety_rx_hook(&c));
+  // CLASSIC_CGW_DIRECT (4096, CanfdBlinkerKickMode 2/3): queued directly even while driving
+  init(32768 | 4096); timer.CNT = 0; CHECK(safety_rx_hook(&c));
   timer.CNT = 30000; { CANPacket_t d = msg(0x541, stock | left); safety_tx_buffered_for_fwd = false;
     CHECK(safety_tx_hook(&d) && !safety_tx_buffered_for_fwd); }  // accepted, not held (was asserting held: NDEBUG hid it)
   CHECK(!safety_rx_tx_hook(&in, &out));

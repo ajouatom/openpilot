@@ -87,7 +87,7 @@ class HyundaiSafetyFlags(IntFlag):
   ALT_LIMITS_2 = 512
   CLU11_CRUISE_BUTTONS = 1024
   CANFD_CLUSTER_DIRECT_TX = 2048
-  CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
+  CANFD_SPAS_BLINKERS = 4096  # Retired on CAN-FD; reserved, never enable there
   CANFD_SPAS_DIRECT = 1024  # CanfdBlinkerKickMode 2/3: queue SPAS frames directly, no piggyback
   CLASSIC_CGW_DIRECT = 4096  # the same for classic CAN's CGW1, where 1024 is CLU11_CRUISE_BUTTONS
   PALISADE_CGW_TEST = 32768
