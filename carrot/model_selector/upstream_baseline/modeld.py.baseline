@@ -438,6 +438,7 @@ def main(demo=False):
                                    any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in CP.safetyConfigs))
   boundary_observer = BoundaryObserver(cloudlog.event) if DH.boundary_indicator_supported else None
   nav_input = MapInput()
+  from openpilot.selfdrive.modeld.parallax.ready import publish_forecast
 
 
   frame = 0
@@ -653,7 +654,11 @@ def main(demo=False):
       post.mark("action")
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
+        observation = model_output.pop('_ready_forecast', None)
         corrections = model_output.pop('_noo', None)
+        if observation is not None and corrections is not None:
+          publish_forecast(modelv2_send.modelV2, observation, sm, meta_main, meta_extra, px_calibrated,
+                           px_mode, inference_started)
         if corrections is not None:
           apply_readout(action, corrections, modelv2_send.modelV2.nooReadout)
         now = time.monotonic()
@@ -661,7 +666,7 @@ def main(demo=False):
                           DH.lane_change_state != log.LaneChangeState.off, now, enabled=lane_switch.update(now))
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.4.4'
+          modelv2_send.modelV2.parallaxHead = 'V4.4.6'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
@@ -694,10 +699,15 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      turn_navigation = None
+      if (modelv2_send.modelV2.nooReadout.present and sm.valid['navRoute'] and len(sm['navRoute'].coordinates) >= 2 and
+          0 <= indicator_now - sm.recv_time['navRoute'] < 3 and sm.valid['navInstructionCarrot'] and
+          0 <= indicator_now - sm.recv_time['navInstructionCarrot'] < .35):
+        turn_navigation = (sm['navRoute'].carrotRouteId, sm['navInstructionCarrot'].allManeuvers)
       post.mark("indicator_context")
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 carstate_updated=sm.updated['carState'], indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
-                indicator_yaw_rate=indicator_yaw_rate,
+                indicator_yaw_rate=indicator_yaw_rate, turn_navigation=turn_navigation, turn_map_valid='nav_map' in inputs,
                 assistant_valid=indicator_valid and sm.valid['radarState'] and sm.alive['radarState'] and
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
                 atc_valid=indicator_valid and all(sm.valid[k] and sm.alive[k] and
