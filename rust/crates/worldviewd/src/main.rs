@@ -292,6 +292,7 @@ impl Replay {
                     n_lanes: count(&obs.t.mask[..96]),
                     n_agents: count(&obs.t.mask[96..128]),
                     n_elements: count(&obs.t.mask[128..144]),
+                    channel: idx as u8,
                     map_hash: obs.hash,
                     link_row: obs.row.unwrap_or(-1),
                 };
@@ -333,10 +334,10 @@ impl Replay {
         state.set_negotiated(self.session != 0 || unified.is_some());
         state.set_map_hash(obs.hash);
         state.set_link_row(obs.row.unwrap_or(-1));
-        state.set_align_state(if self.align == 1 {
-            Alignment::Coarse
-        } else {
-            Alignment::Lost
+        state.set_align_state(match self.align {
+            0 => Alignment::Locked,
+            1 => Alignment::Coarse,
+            _ => Alignment::Lost,
         });
         state.set_lat_std_cm(200);
         state.set_lon_std_cm(1000);

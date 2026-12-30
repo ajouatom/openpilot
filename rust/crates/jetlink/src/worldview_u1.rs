@@ -150,7 +150,7 @@ pub fn validate_block(block: &[u8]) -> bool {
 /// - `16..24`: `obs_time_ns: u64` (observation capture time)
 /// - `24..28`: `frame_id: u32`
 /// - `28..32`: `[align, flash_phase, n_lanes, n_agents]`
-/// - `32..36`: `[n_elements, 0, 0, 0]`
+/// - `32..36`: `[n_elements, channel, 0, 0]`
 /// - `36..44`: `map_hash: u64`
 /// - `44..48`: `link_row: i32`
 /// - `48..15434`: `wvu1: [u8; 15386]`
@@ -171,6 +171,7 @@ pub struct TokenMeta {
     pub n_lanes: u8,
     pub n_agents: u8,
     pub n_elements: u8,
+    pub channel: u8,
     pub map_hash: u64,
     pub link_row: i32,
 }
@@ -195,7 +196,7 @@ pub fn write_token_snapshot(
     buf.extend_from_slice(&meta.obs_time_ns.to_le_bytes());
     buf.extend_from_slice(&meta.frame_id.to_le_bytes());
     buf.extend_from_slice(&[meta.align, meta.flash_phase, meta.n_lanes, meta.n_agents]);
-    buf.extend_from_slice(&[meta.n_elements, 0, 0, 0]);
+    buf.extend_from_slice(&[meta.n_elements, meta.channel, 0, 0]);
     buf.extend_from_slice(&meta.map_hash.to_le_bytes());
     buf.extend_from_slice(&meta.link_row.to_le_bytes());
     debug_assert_eq!(buf.len(), SNAP_HEAD);
@@ -240,6 +241,7 @@ pub fn read_token_snapshot(
         n_lanes: data[30],
         n_agents: data[31],
         n_elements: data[32],
+        channel: data[33] & 1,
         map_hash: u64::from_le_bytes(data[36..44].try_into().ok()?),
         link_row: i32::from_le_bytes(data[44..48].try_into().ok()?),
     };
@@ -439,6 +441,7 @@ mod tests {
             n_lanes: 4,
             n_agents: 2,
             n_elements: 1,
+            channel: 1,
             map_hash: 0x1234_5678,
             link_row: 99,
         };
@@ -446,6 +449,7 @@ mod tests {
         write_token_snapshot(&tok_path, &meta, &block, b"extra").unwrap();
         let (m, b, e) = read_token_snapshot(&tok_path, 1_100_000_000, SHM_TTL_NS).unwrap();
         assert_eq!(m.frame_id, 42);
+        assert_eq!(m.channel, 1);
         assert_eq!(m.link_row, 99);
         assert_eq!(b, block);
         assert_eq!(e, b"extra");

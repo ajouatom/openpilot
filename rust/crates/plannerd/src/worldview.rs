@@ -131,8 +131,21 @@ pub fn compute(sample: &Sample, v_ego: f64, stopping_speed: f64, cruise_mps: f64
         f64::INFINITY
     };
 
-    let v_half = sample_speed(v_ego, accel, sample, 0.5).min(cruise_cap);
-    let v_one = sample_speed(v_ego, accel, sample, 1.0).min(cruise_cap);
+    let filtered_speed = |t: f64| -> f64 {
+        let base = sample_speed(v_ego, accel, sample, t);
+        let linear = (v_ego + accel * t).max(0.0);
+        let shaped = if accel < 0.0 {
+            base.min(linear)
+        } else if accel > 0.15 {
+            base.max(linear)
+        } else {
+            base
+        };
+        shaped.min(cruise_cap)
+    };
+
+    let v_half = filtered_speed(0.5);
+    let v_one = filtered_speed(1.0);
 
     // Explicit positive departure command (e.g., flashing-red proceed +0.7 m/s^2)
     // clears `should_stop` so controlsd exits standstill hold and accelerates.
@@ -146,24 +159,20 @@ pub fn compute(sample: &Sample, v_ego: f64, stopping_speed: f64, cruise_mps: f64
     let mut accel_trajectory = [0.0; 17];
     let mut jerk_trajectory = [0.0; 17];
     for (i, &t) in TIMES[..17].iter().enumerate() {
-        speed_trajectory[i] = if should_stop {
-            0.0
-        } else {
-            sample_speed(v_ego, accel, sample, t).min(cruise_cap)
-        };
+        speed_trajectory[i] = if should_stop { 0.0 } else { filtered_speed(t) };
     }
     accel_trajectory[0] = accel;
     for i in 1..17 {
-        let dt = (TIMES[i] - TIMES[i - 1]).max(0.05);
+        let dt = (TIMES[i] - TIMES[i - 1]).max(1e-6);
         let a_i = (speed_trajectory[i] - speed_trajectory[i - 1]) / dt;
         accel_trajectory[i] = a_i.clamp(MIN_ACCEL, MAX_ACCEL);
     }
-    jerk_trajectory[0] = 0.0;
     for i in 1..17 {
-        let dt = (TIMES[i] - TIMES[i - 1]).max(0.05);
+        let dt = (TIMES[i] - TIMES[i - 1]).max(1e-6);
         let j_i = (accel_trajectory[i] - accel_trajectory[i - 1]) / dt;
         jerk_trajectory[i] = j_i.clamp(-10.0, 10.0);
     }
+    jerk_trajectory[0] = jerk_trajectory[1];
 
     Output {
         speed_trajectory,
@@ -254,16 +263,27 @@ mod tests {
 
     #[test]
     fn compute_handles_emergency_brake_cruise_cap_and_flashing_red_resume() {
-        // 1. Emergency braking while cruising.
+        // 1. Emergency braking while cruising: speed & accel trajectories must track brake accel
+        // even when unfiltered candidate traj_v stays near cruise speed!
         let brake = Sample {
             desired_accel: -3.8,
             stop_reason: 1,
-            traj_v: [13.0; 16],
+            traj_v: [15.0; 16],
             traj_v_valid: true,
         };
         let out = compute(&brake, 15.0, 0.5, 22.0);
         assert!((out.target_acceleration - (-3.8)).abs() < 1e-6);
         assert!((out.desired_acceleration - (-3.8)).abs() < 1e-6);
+        assert!(
+            out.accel_trajectory[1] < -3.5,
+            "a1={}",
+            out.accel_trajectory[1]
+        );
+        assert!(
+            out.speed_trajectory[4] < 15.0,
+            "v4={}",
+            out.speed_trajectory[4]
+        );
         assert!(!out.should_stop);
 
         // 2. Cruise ceiling prevents accelerating past set speed.
@@ -277,27 +297,38 @@ mod tests {
         assert!(out.target_acceleration <= 0.0);
         assert!(out.speed_trajectory.iter().all(|&v| v <= 22.0 + 1e-6));
 
-        // 3. Flashing-red stop holds standstill (`should_stop = true`).
+        // 3. Stop-line hold engages `should_stop` even if raw candidate traj_v > stopping_speed!
         let hold = Sample {
             desired_accel: -0.5,
             stop_reason: 2,
-            traj_v: [0.0; 16],
+            traj_v: [1.5; 16],
             traj_v_valid: true,
         };
-        let out = compute(&hold, 0.0, 0.5, 16.0);
+        let out = compute(&hold, 0.2, 0.5, 16.0);
         assert!(out.should_stop);
         assert!((out.target_acceleration - (-0.5)).abs() < 1e-6);
 
-        // 4. Flashing-red proceed (`+0.7 m/s^2`) clears `should_stop` to resume!
+        // 4. Flashing-red proceed (`+0.7 m/s^2`) clears `should_stop` and ramps speed up
+        // even if raw candidate traj_v is still 0.0!
         let proceed = Sample {
             desired_accel: 0.7,
             stop_reason: 0,
-            traj_v: [0.35; 16],
+            traj_v: [0.0; 16],
             traj_v_valid: true,
         };
         let out = compute(&proceed, 0.0, 0.5, 16.0);
         assert!(!out.should_stop);
         assert!((out.target_acceleration - 0.7).abs() < 1e-6);
         assert!((out.desired_acceleration - 0.7).abs() < 1e-6);
+        assert!(
+            out.speed_trajectory[4] > 0.1,
+            "v4={}",
+            out.speed_trajectory[4]
+        );
+        assert!(
+            out.accel_trajectory[1] > 0.5,
+            "a1={}",
+            out.accel_trajectory[1]
+        );
     }
 }

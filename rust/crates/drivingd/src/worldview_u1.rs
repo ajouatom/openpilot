@@ -253,15 +253,17 @@ fn argmax(values: &[f32]) -> usize {
 struct Channel {
     filter: Filter,
     last_time: u64,
+    last_obs_time: u64,
+    last_frame: Option<u32>,
+    last_plan: Option<openpilot_worldviewd::filter::Plan>,
 }
 
 #[derive(Default)]
 pub struct UnifiedProcessor {
     // Two alternating 10 Hz histories matching `worldviewd` and `planner_v2`.
     channels: [Channel; 2],
-    channel_idx: usize,
     last_k_openpilot: Option<f64>,
-    last_pick: Option<usize>,
+    filter_lat_active: bool,
     last_lc_intent: u8,
 }
 
@@ -282,6 +284,52 @@ impl UnifiedProcessor {
     #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
+        prediction: &mut DrivingPrediction,
+        row: &openpilot_jetlink::noo_v8::Row,
+        slices: WorldViewSlices,
+        policy: crate::worldview::Policy,
+        allow_coarse_turn: bool,
+        now_ns: u64,
+        infer_us: u32,
+        v_ego: f64,
+        lat_action_t: f64,
+        long_action_t: f64,
+        can_valid: bool,
+        lat_active: bool,
+        steering_pressed: bool,
+        steer_fault: bool,
+        left_blinker: bool,
+        right_blinker: bool,
+        lane_change_off: bool,
+    ) -> UnifiedDecision {
+        self.process_at(
+            Path::new(u1::SHM_TOKENS_PATH),
+            Path::new(u1::SHM_PLAN_PATH),
+            prediction,
+            row,
+            slices,
+            policy,
+            allow_coarse_turn,
+            now_ns,
+            infer_us,
+            v_ego,
+            lat_action_t,
+            long_action_t,
+            can_valid,
+            lat_active,
+            steering_pressed,
+            steer_fault,
+            left_blinker,
+            right_blinker,
+            lane_change_off,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_at(
+        &mut self,
+        tokens_path: &Path,
+        plan_path: &Path,
         prediction: &mut DrivingPrediction,
         row: &openpilot_jetlink::noo_v8::Row,
         slices: WorldViewSlices,
@@ -324,11 +372,11 @@ impl UnifiedProcessor {
         let stop_reason = argmax(wv_stop) as u8;
 
         // Read stabilized Tokens + Context written by `worldviewd` at 20 Hz.
-        let snap =
-            u1::read_token_snapshot(Path::new(u1::SHM_TOKENS_PATH), now_ns, u1::FILTER_TTL_NS)
-                .and_then(|(meta, _, extra)| {
-                    openpilot_worldviewd::decode_filter_state(&extra).map(|(t, c)| (meta, t, c))
-                });
+        let snap = u1::read_token_snapshot(tokens_path, now_ns, u1::FILTER_TTL_NS).and_then(
+            |(meta, _, extra)| {
+                openpilot_worldviewd::decode_filter_state(&extra).map(|(t, c)| (meta, t, c))
+            },
+        );
 
         let Some((meta, tokens, ctx)) = snap else {
             // Token snapshot missing/stale: keep WorldView-LS2's camera-only trajectory as-is.
@@ -336,16 +384,33 @@ impl UnifiedProcessor {
             return UnifiedDecision::default();
         };
 
-        let idx = self.channel_idx;
-        self.channel_idx ^= 1;
+        let idx = usize::from(meta.channel & 1);
         let ch = &mut self.channels[idx];
-        if now_ns.saturating_sub(ch.last_time) > u1::FILTER_TTL_NS {
+        if now_ns.saturating_sub(ch.last_time) > u1::FILTER_TTL_NS
+            || meta.obs_time_ns < ch.last_obs_time
+        {
             ch.filter = Filter::default();
+            ch.last_frame = None;
+            ch.last_plan = None;
         }
         ch.last_time = now_ns;
+        ch.last_obs_time = meta.obs_time_ns;
         ch.filter.allow_no_bsd = policy.allow_no_bsd;
 
-        let plan = ch.filter.step(&tokens, &ctx, wv_traj, wv_mode, wv_costs);
+        let plan = if ch.last_frame == Some(meta.frame_id) {
+            if let Some(prev) = &ch.last_plan {
+                prev.clone()
+            } else {
+                let p = ch.filter.step(&tokens, &ctx, wv_traj, wv_mode, wv_costs);
+                ch.last_plan = Some(p.clone());
+                p
+            }
+        } else {
+            let p = ch.filter.step(&tokens, &ctx, wv_traj, wv_mode, wv_costs);
+            ch.last_frame = Some(meta.frame_id);
+            ch.last_plan = Some(p.clone());
+            p
+        };
         if !plan.k.is_finite()
             || !plan.a.is_finite()
             || !plan.path.as_flattened().iter().all(|v| v.is_finite())
@@ -368,60 +433,111 @@ impl UnifiedProcessor {
             } else {
                 "lat_blocked"
             }
+        } else if plan.stay_fallback {
+            "stay_fallback"
         } else if plan.blocked {
             "filtered"
         } else {
             ""
         };
 
-        // Re-synthesize plan & action from `wv_ctrl[plan.pick]` whenever the safety filter
-        // switches away from argmax or clamps acceleration downward.
         let mut curvature_override: Option<f64> = None;
         let can_actuate_lat =
             active_lat && can_valid && lat_active && !steer_fault && !steering_pressed;
+        let can_sync_lon = active_lon && can_valid;
 
+        let v_eff = v_ego.max(f64::from(tokens.ego[0])).max(0.0);
+        let v_sq = v_ego.max(V_FLOOR).powi(2);
         let mut model_k_openpilot = prediction
             .direct_action
-            .map(|a| f64::from(a[0]) / v_ego.max(V_FLOOR).powi(2))
-            .unwrap_or(0.0);
+            .map(|a| f64::from(a[0]) / v_sq)
+            .unwrap_or(0.0)
+            .clamp(-MAX_CURVATURE, MAX_CURVATURE);
         let raw_accel = prediction.direct_action.map_or(plan.a, |a| a[1]);
         let candidate_switched = plan.pick != raw_pick;
+        let brake_clamped = plan.a < raw_accel - 0.15;
+        let accel_lifted = plan.a > raw_accel + 0.15;
         let emergency_brake = plan.a < raw_accel - 0.5 || plan.a <= -2.5;
+        let is_turn = matches!(intent, 3 | 4) || tokens.turn(5) || tokens.turn(6);
 
-        if can_actuate_lat && (candidate_switched || plan.a < raw_accel - 0.15) {
-            if let Some(ctrl_slice) = wv_ctrl.get(plan.pick * 17..(plan.pick + 1) * 17) {
+        // Decouple longitudinal `plan`/`direct_action[1]` sync from lateral gating so
+        // map LOST or driver steering override still keeps modelV2 consistent with plannerd.
+        if (can_actuate_lat && candidate_switched) || (can_sync_lon && brake_clamped) {
+            let synth_pick = if can_actuate_lat { plan.pick } else { raw_pick };
+            if let Some(ctrl_slice) = wv_ctrl.get(synth_pick * 17..(synth_pick + 1) * 17) {
                 if let Ok(ctrl) = <[f32; 17]>::try_from(ctrl_slice) {
-                    let a_cap = (plan.a < raw_accel - 0.15).then_some(f64::from(plan.a));
-                    let (mut new_act, mut k_op) = synthesize_from_ctrl_with_cap(
+                    let a_cap = (can_sync_lon && brake_clamped).then_some(f64::from(plan.a));
+                    let (mut new_act, k_ctrl) = synthesize_from_ctrl_with_cap(
                         &ctrl,
-                        v_ego.max(f64::from(tokens.ego[0])),
+                        v_eff,
                         lat_action_t,
                         long_action_t,
                         a_cap,
                         &mut prediction.plan,
                     );
-                    if plan.a < new_act[1] {
+                    if !can_actuate_lat {
+                        new_act[0] = prediction.direct_action.map_or(new_act[0], |orig| orig[0]);
+                    } else {
+                        model_k_openpilot = k_ctrl.clamp(-MAX_CURVATURE, MAX_CURVATURE);
+                    }
+                    if can_sync_lon && plan.a < new_act[1] {
                         new_act[1] = plan.a;
                     }
-                    // Jerk-limited curvature ramp on candidate switch: j_max = 3 m/s^3 (5 on emergency).
-                    if candidate_switched || self.last_pick.is_some_and(|p| p != plan.pick) {
-                        if let Some(prev_k) = self.last_k_openpilot {
-                            let j_max = if emergency_brake { 5.0 } else { 3.0 };
-                            let v_sq = v_ego.max(V_FLOOR).powi(2);
-                            let dk_max = (j_max * 0.05 / v_sq).max(0.002);
-                            k_op = prev_k + (k_op - prev_k).clamp(-dk_max, dk_max);
-                            new_act[0] = (-(-k_op) * v_sq) as f32;
-                        }
-                    }
-                    k_op = k_op.clamp(-MAX_CURVATURE, MAX_CURVATURE);
                     prediction.direct_action = Some(new_act);
-                    model_k_openpilot = k_op;
-                    curvature_override = Some(k_op);
                 }
             }
+        } else if can_sync_lon && accel_lifted {
+            // Reflect flashing-red proceed (+0.7 m/s^2) in modelV2.action as well.
+            if let Some(act) = prediction.direct_action.as_mut() {
+                act[1] = plan.a;
+            }
+        }
+
+        // Use `filter_compat` pure-pursuit curvature (`plan.k`, including `r.follow(v)` on
+        // `stay_fallback`) during turns, candidate switches, blocked plans, or emergency
+        // lane-center recovery; keep smooth B-spline `action[0]` on clean lane-keep and ramp
+        // smoothly back on exit.
+        let use_filter_k = plan.stay_fallback || is_turn || candidate_switched || plan.blocked;
+        if can_actuate_lat && use_filter_k {
+            let mut k_op = (-f64::from(plan.k)).clamp(-MAX_CURVATURE, MAX_CURVATURE);
+            if let Some(prev_k) = self.last_k_openpilot {
+                let j_max = if emergency_brake || plan.stay_fallback {
+                    5.0
+                } else {
+                    3.0
+                };
+                let dk_max = (j_max * 0.05 / v_sq).max(0.002);
+                k_op = (prev_k + (k_op - prev_k).clamp(-dk_max, dk_max))
+                    .clamp(-MAX_CURVATURE, MAX_CURVATURE);
+            }
+            if let Some(act) = prediction.direct_action.as_mut() {
+                act[0] = (k_op * v_sq) as f32;
+            }
+            model_k_openpilot = k_op;
+            curvature_override = Some(k_op);
+            self.filter_lat_active = true;
+        } else if can_actuate_lat && self.filter_lat_active {
+            if let Some(prev_k) = self.last_k_openpilot {
+                let dk_max = (3.0 * 0.05 / v_sq).max(0.002);
+                let diff = model_k_openpilot - prev_k;
+                if diff.abs() > dk_max {
+                    let k_op =
+                        (prev_k + diff.clamp(-dk_max, dk_max)).clamp(-MAX_CURVATURE, MAX_CURVATURE);
+                    if let Some(act) = prediction.direct_action.as_mut() {
+                        act[0] = (k_op * v_sq) as f32;
+                    }
+                    model_k_openpilot = k_op;
+                    curvature_override = Some(k_op);
+                } else {
+                    self.filter_lat_active = false;
+                }
+            } else {
+                self.filter_lat_active = false;
+            }
+        } else {
+            self.filter_lat_active = false;
         }
         self.last_k_openpilot = Some(model_k_openpilot);
-        self.last_pick = Some(plan.pick);
 
         // One-shot lane-change desire trigger (respects driver override and blinker state).
         let lc_intent = if can_actuate_lat && active_lc && matches!(intent, 1 | 2) {
@@ -469,7 +585,7 @@ impl UnifiedProcessor {
             traj: plan.path,
             reject_reason: reject_reason.to_owned(),
         };
-        let _ = u1::write_plan_report(Path::new(u1::SHM_PLAN_PATH), &report);
+        let _ = u1::write_plan_report(plan_path, &report);
 
         UnifiedDecision {
             curvature_override,
@@ -574,5 +690,352 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn empty_prediction(direct_action: [f32; 2]) -> DrivingPrediction {
+        use openpilot_modeld::parse::Normal;
+        DrivingPrediction {
+            plan: [[0.0; 15]; 33],
+            plan_std: [[0.0; 15]; 33],
+            pose: Normal {
+                mean: [0.0; 6],
+                std: [0.0; 6],
+            },
+            wide_euler: Normal {
+                mean: [0.0; 3],
+                std: [0.0; 3],
+            },
+            road_transform: Normal {
+                mean: [0.0; 6],
+                std: [0.0; 6],
+            },
+            lanes: Normal {
+                mean: [0.0; 264],
+                std: [0.0; 264],
+            },
+            edges: Normal {
+                mean: [0.0; 132],
+                std: [0.0; 132],
+            },
+            leads: Normal {
+                mean: [0.0; 72],
+                std: [0.0; 72],
+            },
+            lane_prob: [0.0; 8],
+            lead_prob: [0.0; 3],
+            meta: [0.0; 55],
+            desire_state: [0.0; 8],
+            desire_prediction: [0.0; 32],
+            direct_action: Some(direct_action),
+            direct_curvature: None,
+            noo_aux: None,
+            kr_lateral: None,
+        }
+    }
+
+    fn make_row(
+        frame: u32,
+        best_mode: usize,
+        intent: usize,
+        traj_y_at_1s: f32,
+        traj_v_delta: f32,
+    ) -> (openpilot_jetlink::noo_v8::Row, WorldViewSlices) {
+        let slices = WorldViewSlices {
+            traj: [0, 1152],
+            mode_logits: [1152, 1176],
+            costs: [1176, 1368],
+            intent: [1368, 1374],
+            stop_reason: [1374, 1380],
+            ctrl: [1380, 1788],
+        };
+        let mut values = vec![0.0f32; 1788];
+        values[1176..1368].fill(-10.0);
+        values[1152 + best_mode] = 5.0;
+        values[1368 + intent] = 5.0;
+        for m in 0..24 {
+            for j in 0..16 {
+                let t = (j + 1) as f32 * 0.5;
+                values[m * 48 + j * 3 + 1] = traj_y_at_1s * t * t;
+                values[m * 48 + j * 3 + 2] = traj_v_delta;
+            }
+        }
+        (
+            openpilot_jetlink::noo_v8::Row {
+                frame,
+                values,
+                stock_action: 0.0,
+                wide: 0.0,
+            },
+            slices,
+        )
+    }
+
+    fn write_test_snapshot(
+        path: &Path,
+        now_ns: u64,
+        frame_id: u32,
+        channel: u8,
+        align: u8,
+        tokens: &openpilot_worldviewd::Tokens,
+        ctx: &openpilot_worldviewd::stabilize::Context,
+    ) {
+        let meta = u1::TokenMeta {
+            stamp_ns: now_ns,
+            obs_time_ns: now_ns - 10_000_000,
+            frame_id,
+            align,
+            flash_phase: ctx.phase as u8,
+            n_lanes: 1,
+            n_agents: 0,
+            n_elements: 0,
+            channel,
+            map_hash: 0,
+            link_row: -1,
+        };
+        let extra = openpilot_worldviewd::encode_filter_state(tokens, ctx);
+        u1::write_token_snapshot(path, &meta, &u1::zero_block(), &extra).unwrap();
+    }
+
+    #[test]
+    fn turn_uses_filter_compat_curvature_and_smoothly_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let tok_path = dir.path().join("tokens.bin");
+        let plan_path = dir.path().join("plan.bin");
+
+        let mut tokens = openpilot_worldviewd::Tokens::default();
+        tokens.ego[0] = 10.0;
+        tokens.mask[160] = true;
+        for j in 0..10 {
+            tokens.lane[0][4 * j..4 * j + 4].copy_from_slice(&[j as f32 * 5.0, 0.0, 1.0, 0.0]);
+        }
+        tokens.lane[0][40] = 3.3;
+        tokens.mask[0] = true;
+        // Authorize left turn in route token so Filter::step treats it as a legal turn.
+        tokens.route[0][5] = 1.0;
+        tokens.route[0][8] = 20.0;
+        tokens.mask[144] = true;
+        let ctx = openpilot_worldviewd::stabilize::Stabilizer::default().step(&mut tokens);
+
+        let now = 1_000_000_000u64;
+        write_test_snapshot(&tok_path, now, 10, 0, 1, &tokens, &ctx);
+
+        // Left turn intent (3) with positive WorldView Y (+1.5m at 1s -> left curvature > 0).
+        let (row, slices) = make_row(10, 12, 3, 1.5, 0.0);
+        let mut pred = empty_prediction([0.0, 0.0]);
+        let mut proc = UnifiedProcessor::default();
+        let d = proc.process_at(
+            &tok_path,
+            &plan_path,
+            &mut pred,
+            &row,
+            slices,
+            crate::worldview::Policy::default(),
+            true,
+            now,
+            10_000,
+            10.0,
+            0.2,
+            0.3,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            true,
+        );
+        // WorldView left turn must emit a negative openpilot curvature_override!
+        let k_turn = d.curvature_override.expect("turn must use filter_compat k");
+        assert!(
+            k_turn < -0.01,
+            "expected negative left turn k, got {k_turn}"
+        );
+        assert!(pred.direct_action.unwrap()[0] < -1.0);
+
+        // Exiting turn cleanly ramps back toward raw action[0]=0.0 rather than snapping.
+        let now2 = now + 50_000_000;
+        tokens.mask[144] = false;
+        let ctx2 = openpilot_worldviewd::stabilize::Stabilizer::default().step(&mut tokens);
+        write_test_snapshot(&tok_path, now2, 11, 1, 1, &tokens, &ctx2);
+        let (row_keep, slices) = make_row(11, 0, 0, 0.0, 0.0);
+        let mut pred2 = empty_prediction([0.0, 0.0]);
+        let d2 = proc.process_at(
+            &tok_path,
+            &plan_path,
+            &mut pred2,
+            &row_keep,
+            slices,
+            crate::worldview::Policy::default(),
+            true,
+            now2,
+            10_000,
+            10.0,
+            0.2,
+            0.3,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            true,
+        );
+        if let Some(k_exit) = d2.curvature_override {
+            assert!(
+                k_exit > k_turn && k_exit <= 0.0,
+                "k_exit={k_exit} k_turn={k_turn}"
+            );
+        }
+    }
+
+    #[test]
+    fn longitudinal_sync_works_when_map_lost_without_overriding_lateral() {
+        let dir = tempfile::tempdir().unwrap();
+        let tok_path = dir.path().join("tokens.bin");
+        let plan_path = dir.path().join("plan.bin");
+
+        let mut tokens = openpilot_worldviewd::Tokens::default();
+        tokens.ego[0] = 15.0;
+        tokens.mask[160] = true;
+        // Red light 35m ahead at 15 m/s (required decel ~3.3 m/s^2 <= 3.9 -> stoppable!).
+        tokens.element[0][0] = 1.0;
+        tokens.element[0][6] = 35.0 + 3.845;
+        tokens.element[0][13] = 0.9;
+        tokens.mask[128] = true;
+        tokens.element[1][2] = 1.0;
+        tokens.element[1][6] = 35.0 + 3.845;
+        tokens.element[1][8] = 1.0;
+        tokens.element[1][13] = 0.9;
+        tokens.mask[129] = true;
+        let ctx = openpilot_worldviewd::stabilize::Stabilizer::default().step(&mut tokens);
+
+        let now = 2_000_000_000u64;
+        // align = 2 (LOST) -> can_actuate_lat is false, but active_lon is true!
+        write_test_snapshot(&tok_path, now, 20, 0, 2, &tokens, &ctx);
+
+        let (row, slices) = make_row(20, 0, 0, 0.0, 0.0);
+        let mut pred = empty_prediction([2.25, 0.2]);
+        let mut proc = UnifiedProcessor::default();
+        let d = proc.process_at(
+            &tok_path,
+            &plan_path,
+            &mut pred,
+            &row,
+            slices,
+            crate::worldview::Policy::default(),
+            true,
+            now,
+            10_000,
+            15.0,
+            0.2,
+            0.3,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            true,
+        );
+        // Lateral must NOT be overridden while align == LOST.
+        assert_eq!(d.curvature_override, None);
+        assert!((pred.direct_action.unwrap()[0] - 2.25).abs() < 1e-4);
+        // Longitudinal MUST reflect Filter::step braking in both direct_action[1] and SHM report!
+        assert!(
+            pred.direct_action.unwrap()[1] < -1.0,
+            "act={:?}",
+            pred.direct_action
+        );
+        let rep = u1::read_plan_report(&plan_path, now + 1_000_000, u1::SHM_TTL_NS).unwrap();
+        assert!(!rep.active_lat && rep.active_lon);
+        assert!(rep.desired_accel < -1.0);
+    }
+
+    #[test]
+    fn stay_fallback_and_duplicate_frame_dedup_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let tok_path = dir.path().join("tokens.bin");
+        let plan_path = dir.path().join("plan.bin");
+
+        // Ego shifted right of lane center (lane at y=+1.0m left) with both BSD alerts on,
+        // and every candidate tries to drift out of lane -> `stay_fallback = true`,
+        // forcing `plan.k = r.follow(v) > 0` (steer left back to lane center -> negative openpilot k!).
+        let mut tokens = openpilot_worldviewd::Tokens::default();
+        tokens.ego[0] = 15.0;
+        tokens.ego[60] = 1.0;
+        tokens.ego[61] = 1.0;
+        tokens.ego[62] = 1.0;
+        tokens.mask[160] = true;
+        for j in 0..10 {
+            tokens.lane[0][4 * j..4 * j + 4].copy_from_slice(&[j as f32 * 5.0, 1.0, 1.0, 0.0]);
+        }
+        tokens.lane[0][40] = 3.3;
+        tokens.mask[0] = true;
+        // Authorize left turn in route token so Filter::step treats it as a legal turn.
+        tokens.route[0][5] = 1.0;
+        tokens.route[0][8] = 20.0;
+        tokens.mask[144] = true;
+        let ctx = openpilot_worldviewd::stabilize::Stabilizer::default().step(&mut tokens);
+
+        let now = 3_000_000_000u64;
+        write_test_snapshot(&tok_path, now, 30, 0, 1, &tokens, &ctx);
+
+        // All 24 candidates veer sharply right (-2.5m*t^2) while BSD blocks right departure.
+        let (row, slices) = make_row(30, 0, 0, -2.5, 0.0);
+        let mut pred = empty_prediction([0.0, 0.0]);
+        let mut proc = UnifiedProcessor::default();
+        let d = proc.process_at(
+            &tok_path,
+            &plan_path,
+            &mut pred,
+            &row,
+            slices,
+            crate::worldview::Policy::default(),
+            true,
+            now,
+            10_000,
+            15.0,
+            0.2,
+            0.3,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            true,
+        );
+        let k_stay = d
+            .curvature_override
+            .expect("stay_fallback must override curvature");
+        // Lane center is to the left (+1.0m), so openpilot curvature must be negative (left)!
+        assert!(k_stay < 0.0, "expected left recovery k < 0, got {k_stay}");
+        let rep = u1::read_plan_report(&plan_path, now + 1_000_000, u1::SHM_TTL_NS).unwrap();
+        assert_eq!(rep.reject_reason, "stay_fallback");
+
+        // Re-processing the same snapshot frame_id (30) reuses cached Filter::Plan without double-stepping.
+        let mut pred_dup = empty_prediction([0.0, 0.0]);
+        let d_dup = proc.process_at(
+            &tok_path,
+            &plan_path,
+            &mut pred_dup,
+            &row,
+            slices,
+            crate::worldview::Policy::default(),
+            true,
+            now + 20_000_000,
+            10_000,
+            15.0,
+            0.2,
+            0.3,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            true,
+        );
+        assert!(d_dup.curvature_override.is_some());
     }
 }

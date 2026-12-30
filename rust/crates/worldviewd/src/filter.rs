@@ -21,6 +21,7 @@ pub struct Plan {
     pub path: Path,
     pub blocked: bool,
     pub lat_blocked: bool,
+    pub stay_fallback: bool,
 }
 fn sq(x: f32) -> f32 {
     x * x
@@ -255,6 +256,7 @@ fn candidate(
             path: tr,
             blocked: false,
             lat_blocked: false,
+            stay_fallback: false,
         },
         ..Default::default()
     };
@@ -592,7 +594,9 @@ impl Filter {
         plan.a = a.clamp(-4., 2.);
         self.last = Some(plan.a);
         if stay && r.ok && v > 3. {
-            plan.k = r.follow(v)
+            plan.k = r.follow(v);
+            plan.stay_fallback = true;
+            plan.lat_blocked = false;
         }
         plan
     }

@@ -669,6 +669,9 @@ pub fn run(
                 }
                 _ => None,
             };
+            if external.status.decision.reset_required {
+                wv_unified.reset();
+            }
             let (wv_curvature, wv_lc_cmd) = if let (Some(slices), Some(row)) = (
                 external.worldview_slices(),
                 (external.status.decision.source == openpilot_jetlink::transition::Source::Jetlink)
@@ -697,6 +700,7 @@ pub fn run(
                 );
                 (u.curvature_override, u.lane_change_cmd)
             } else {
+                wv_unified.reset();
                 let wv_sample = openpilot_driving_modeld::worldview::read(&subscribers.state, now);
                 let wv_decision = wv_controller.step(
                     wv_policy,
