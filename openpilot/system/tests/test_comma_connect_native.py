@@ -1,5 +1,6 @@
 """Actual module imports and native Params, using isolated storage and blocked HTTP."""
 import importlib
+import os
 
 import pytest
 import requests
@@ -75,3 +76,57 @@ def test_real_prime_and_map_boundaries():
   prime._session.close()
   with pytest.raises(OSError, match="comma Connect map tiles are disabled"):
     RemoteTiles()
+
+
+def test_local_stats_rotate_oldest_batch_only_at_limit(tmp_path, monkeypatch):
+  from openpilot.system import statsd
+  monkeypatch.setattr(statsd, "STATS_DIR_FILE_LIMIT", 200)
+  for i in range(199):
+    path = tmp_path / f"abcdef01_{198 - i}"
+    path.touch()
+    os.utime(path, (1000 + i, 1000 + i))
+  assert statsd._make_stats_space(str(tmp_path))
+  assert len(list(tmp_path.iterdir())) == 199
+
+  (tmp_path / "00000000_0").touch()
+  assert statsd._make_stats_space(str(tmp_path))
+  assert {p.name for p in tmp_path.iterdir()} == {"00000000_0"} | {f"abcdef01_{i}" for i in range(197)}
+
+
+def test_connect_preserves_pending_stats_at_limit(tmp_path, monkeypatch):
+  from openpilot.system import statsd
+  monkeypatch.setenv("COMMA_CONNECT_ENABLED", "1")
+  monkeypatch.setattr(statsd, "STATS_DIR_FILE_LIMIT", 1)
+  pending = tmp_path / "abcdef01_0"
+  pending.write_text("pending")
+  assert not statsd._make_stats_space(str(tmp_path))
+  assert pending.read_text() == "pending"
+
+
+def test_local_stats_protect_unrelated_entries(tmp_path, monkeypatch):
+  from openpilot.system import statsd
+  target = tmp_path / "unrelated"
+  target.write_text("keep")
+  (tmp_path / "tmpabcdef01_0").touch()
+  (tmp_path / "abcdef01_1.tmp").touch()
+  (tmp_path / "abcdef01_2").mkdir()
+  (tmp_path / "abcdef01_3").symlink_to(target)
+  (tmp_path / "abcdef01_4").hardlink_to(target)
+  protected = set(tmp_path.iterdir())
+  monkeypatch.setattr(statsd, "STATS_DIR_FILE_LIMIT", len(protected))
+  assert not statsd._make_stats_space(str(tmp_path))
+  assert set(tmp_path.iterdir()) == protected
+  assert target.read_text() == "keep"
+
+
+def test_local_stats_do_not_prune_through_directory_symlink(tmp_path, monkeypatch):
+  from openpilot.system import statsd
+  monkeypatch.setattr(statsd, "STATS_DIR_FILE_LIMIT", 1)
+  target = tmp_path / "other"
+  target.mkdir()
+  keep = target / "abcdef01_0"
+  keep.touch()
+  stats = tmp_path / "stats"
+  stats.symlink_to(target, target_is_directory=True)
+  assert not statsd._make_stats_space(f"{stats}/")
+  assert keep.is_file()
