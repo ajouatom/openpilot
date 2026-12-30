@@ -413,5 +413,9 @@ pub(super) fn hda_zone(inputs: &Inputs, data: &Values) -> Result<Option<&'static
         return Ok(None);
     }
     let country = get(data, "CountryCode")?.to_i32().ok_or(Error::Numeric)?;
+    // The head unit sends 1023 (not ready) for up to half a minute after a cold start.
+    if matches!(country, 0 | 1023) {
+        return Ok(None);
+    }
     Ok(Some(super::local_time::country_zone(country)))
 }
