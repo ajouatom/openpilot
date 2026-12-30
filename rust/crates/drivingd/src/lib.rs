@@ -1,6 +1,7 @@
 pub mod bus;
 pub mod camera;
 pub mod camera_gap;
+pub mod centre_line;
 pub mod clock;
 pub mod diagnostics;
 pub mod indicator;

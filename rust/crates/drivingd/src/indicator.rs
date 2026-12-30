@@ -163,7 +163,7 @@ fn pose_age_ns(now: f64, stamp: u64) -> Option<u64> {
 }
 
 /// rad/s, right positive; None unless locationd vouches for it.
-pub(crate) fn yaw_rate(state: &State, now: f64) -> Result<Option<f64>, Error> {
+pub fn yaw_rate(state: &State, now: f64) -> Result<Option<f64>, Error> {
     if !fresh(state, "livePose", now, 0.2)? {
         return Ok(None);
     }

@@ -1,4 +1,11 @@
-use crate::{state::State, wire, Error};
+use crate::{
+    bus::rotation,
+    camera::Image,
+    centre_line::{self, CentreLine, Step, View},
+    recovery_task::background_scheduling,
+    state::State,
+    wire, Error,
+};
 use openpilot_cereal::{
     car_capnp::car_state,
     custom_capnp::carrot_man,
@@ -11,14 +18,17 @@ use openpilot_desire::{
 use openpilot_modeld::{
     action::{self, ActionInputs, PlanActionInput},
     derived_wire::{self, PoseTiming},
+    geometry::DISTANCE,
     model_wire::{self, ModelFrame, ModelTiming},
     prediction::DrivingPrediction,
     publication::PublishState,
 };
+use std::time::Instant;
 
 #[derive(Default)]
 pub struct Publication {
     pub desire: DesireHelper,
+    pub centre_line: CentreLine,
     publish: PublishState,
 }
 
@@ -26,7 +36,7 @@ impl Publication {
     pub fn new(desire: DesireHelper) -> Self {
         Self {
             desire,
-            publish: PublishState::default(),
+            ..Default::default()
         }
     }
 }
@@ -38,6 +48,8 @@ pub struct Sources<'a> {
     /// NOO aux head: solid or yellow line on the left, right (NooLaneLineGuard).
     pub noo_line_block: [bool; 2],
     pub lateral_active: bool,
+    /// rad/s, right positive; None = no centre line limit.
+    pub yaw_rate: Option<f64>,
     pub live_lateral_delay: f64,
     /// Freshness-only observer inputs; `valid` is joined with modelV2 here.
     pub indicator: Indicator,
@@ -60,6 +72,29 @@ pub struct Messages {
 }
 
 impl Publication {
+    /// Search the picture of the frame just published for the centre line.
+    pub fn look(
+        &mut self,
+        image: &Image,
+        (camera, rpy): ([f64; 3], [f32; 3]),
+        height: Option<f32>,
+    ) {
+        let start = Instant::now();
+        let layout = &image.layout;
+        let view = View {
+            pixels: image.bytes_up_to(layout.len),
+            stride: layout.stride,
+            uv_offset: layout.uv_offset,
+            camera,
+            device: rotation(rpy.map(f64::from)),
+            height: height
+                .map(f64::from)
+                .filter(|h| (0.8..1.8).contains(h))
+                .unwrap_or(1.23),
+        };
+        self.centre_line.look(&view, start, background_scheduling);
+    }
+
     pub fn build(
         &mut self,
         state: &mut State,
@@ -92,6 +127,29 @@ impl Publication {
             action.desired_curvature = base;
         }
         let action_valid = state.complete_action(action, sources.live_lateral_delay);
+        // After the smoothing, which goes on with what the model asked for.
+        let hand_left =
+            sources.car.get_steering_pressed() && sources.car.get_steering_torque() > 0.;
+        let edges = &output.prediction.edges;
+        let cut = self.centre_line.step(&Step {
+            t: output.timing.timestamp_eof as f64 * 1e-9,
+            speed: velocity,
+            yaw_rate: -sources.yaw_rate.unwrap_or_default(),
+            curvature: -action.desired_curvature,
+            path: &output
+                .prediction
+                .plan
+                .map(|p| [f64::from(p[0]), -f64::from(p[1])]),
+            // The second edge is the right one, 33 points of y and z.
+            edge: &std::array::from_fn::<_, 33, _>(|i| {
+                [DISTANCE[i], -f64::from(edges.mean[66 + 2 * i])]
+            }),
+            spread: edges.std[66].into(),
+            hand_left,
+            active: sources.lateral_active && sources.yaw_rate.is_some(),
+        });
+        action.desired_curvature =
+            centre_line::steered(action.desired_curvature, cut, centre_line::STEER);
         let mut model = model_wire::build(
             ModelFrame {
                 prediction: output.prediction,

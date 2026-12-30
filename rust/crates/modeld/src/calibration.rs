@@ -25,6 +25,7 @@ pub struct DrivingCalibration {
     main: [f32; 9],
     extra: [f32; 9],
     seen: bool,
+    front: [f64; 3],
     wide: [f64; 3],
     rpy: [f32; 3],
     calibrated: bool,
@@ -43,6 +44,10 @@ impl DrivingCalibration {
     /// The wide camera's width, height and focal length, and the angles used.
     pub fn wide(&self) -> ([f64; 3], [f32; 3]) {
         (self.wide, self.rpy)
+    }
+    /// The same of the front camera.
+    pub fn front(&self) -> ([f64; 3], [f32; 3]) {
+        (self.front, self.rpy)
     }
     pub fn calibrated(&self) -> bool {
         self.calibrated
@@ -73,6 +78,7 @@ impl DrivingCalibration {
             true,
         );
         self.seen = true;
+        self.front = front;
         self.wide = wide;
         self.rpy = rpy;
         self.calibrated = input.calibrated;

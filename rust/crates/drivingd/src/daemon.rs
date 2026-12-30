@@ -575,6 +575,12 @@ pub fn run(
                     radar: sources.radar,
                     noo_line_block,
                     lateral_active: sources.control.get_lat_active(),
+                    // The centre line limit is measured on this car only.
+                    yaw_rate: if physical_turn_memory {
+                        indicator::yaw_rate(&subscribers.state, process::monotonic())?
+                    } else {
+                        None
+                    },
                     live_lateral_delay: sources.delay.get_lateral_delay().into(),
                     indicator: indicator::inputs(
                         &subscribers.state,
@@ -635,6 +641,16 @@ pub fn run(
                 "cameraOdometry",
                 &capnp::serialize::write_message_to_words(&messages.pose),
             )?;
+            if let Some(report) = publication.centre_line.report() {
+                logger.emit(log_site!(), Record::text(Level::Info, report))?;
+            }
+            if publication.centre_line.looking() && calibration.calibrated() && !main_wide {
+                publication.look(
+                    &frame.buffer,
+                    calibration.front(),
+                    sources.calibration.get_height()?.try_get(0),
+                );
+            }
             if physical_turn_memory && !runtime.uses_usb() && !external_frame {
                 let model = messages.model.get_root_as_reader::<event::Reader>();
                 runtime.observe_turn_memory(model.ok().filter(|_| model_valid), &sources);
