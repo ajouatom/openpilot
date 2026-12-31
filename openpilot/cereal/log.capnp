@@ -871,6 +871,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
+  parallaxSteeringActive @68 :Bool; # lateral selection only, independent of longitudinal trim
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -1058,6 +1059,68 @@ struct ModelDataV2 {
 
   # e2e lateral planner
   action @26: Action;
+  parallaxHead @27 :Text; # actual Jetlink prediction for this frame, empty for history-only or stock
+
+  # the Parallax head's lane lines, road edges and leads (trained on the driving model's), for the UI only: no other process reads them
+  parallaxScene @28 :ParallaxScene;
+
+  # Retain the V4.1.3 schema for recorded logs. V4.1.2 does not publish these predictions.
+  modelRequests @29 :ModelRequests;
+  nooReadout @30 :NooReadout;
+  readyForecast @31 :ReadyForecast;
+
+  struct ReadyForecast {
+    present @0 :Bool;
+    sourceFrame @1 :UInt32;
+    sourceEof @2 :UInt64;
+    accel @3 :Float32;
+    speed3 @4 :Float32;
+    speed5 @5 :Float32;
+    parkedTest @6 :Bool;
+  }
+
+  # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
+  # turn/curb merge has already run. These are not unmodified stock outputs.
+  struct NooReadout {
+    present @0 :Bool;
+    baseBefore @1 :Float32;
+    baseAfter @2 :Float32;
+    baseActive @3 :Bool;
+    parallaxBefore @4 :Float32;
+    parallaxAfter @5 :Float32; # before highway lane assist
+    parallaxActive @6 :Bool; # readout applied, not controls acceptance
+  }
+
+  struct ModelRequests {
+    t @0 :List(Float32);  # horizons, seconds from the frame
+    # probability that the driver has it on at each horizon in t
+    leftBlinkerProbs @1 :List(Float32);
+    rightBlinkerProbs @2 :List(Float32);
+    reverseProbs @3 :List(Float32);
+    # probability that the driver presses the horn between now and each horizon in t (0 = pressed now); for the UI only, no alert
+    hornProbs @4 :List(Float32);
+  }
+
+  struct ParallaxScene {
+    x @0 :List(Float32);  # metres ahead of each point
+    # 4 lines (far left, left, right, far right) x len(x) points, flattened by line: y right (m) and its std
+    laneLinesY @1 :List(Float32);
+    laneLineStds @2 :List(Float32);
+    laneLineProbs @3 :List(Float32);
+    # 2 road edges (left, right) x len(x) points, flattened by edge
+    roadEdgesY @4 :List(Float32);
+    roadEdgeStds @5 :List(Float32);
+    leads @6 :List(Lead);
+
+    struct Lead {
+      prob @0 :Float32;
+      t @1 :List(Float32);  # seconds from the frame
+      x @2 :List(Float32);  # m ahead
+      y @3 :List(Float32);  # m, right positive
+      v @4 :List(Float32);  # m/s
+      a @5 :List(Float32);  # m/s^2
+    }
+  }
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
@@ -1128,6 +1191,9 @@ struct ModelDataV2 {
     assistantLaneSignalRoute @36 :Text; # Empty outside voice maneuvers, otherwise ordinary, native or the selected adapter instance.
     laneChangeDouble @37 :Bool; # joongyu01: a double one-touch queued a second lane change (until it starts); cluster message
     atcLaneChange @38 :Bool; # Latched at maneuver start for ATC audio only; never steering/lamp admission.
+    # Display only. A corner track contributed to the current side-object veto.
+    cornerBlockedLeft @39 :Bool;
+    cornerBlockedRight @40 :Bool;
 
 
     deprecated :group {
@@ -1172,6 +1238,9 @@ struct ModelDataV2 {
     parallaxAcceleration @5 :Float32;
     parallaxCurvature @6 :Float32;
     parallaxShouldStop @7 :Bool;
+    parallaxSection @8 :UInt8; # echo the selected mode 3 section to reject late replies
+    headCurvature @9 :Float32; # Parallax steering candidate before highway lane centering
+    laneAssistOn @10 :Bool; # driver preference, independent of eligibility or fade
   }
 
   deprecated :group {
@@ -1290,6 +1359,7 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   signalDetectionSuspended @64 :Bool; # fresh vNavi motorway/urban expressway classification
   signalObservationColor @65 :UInt8; # helper current evidence: 0 unknown, 1 red, 2 green, 3 mixed
   signalAssistAction @66 :UInt8; # actual helper action: 0 none, 1 departure veto, 2 preparation, 3 confirmed green transition
+  signalFollowGreen @67 :Bool; # paired green evidence while following, never permission to depart
 
   solverExecutionTime @35 :Float32;
 
@@ -2641,6 +2711,109 @@ struct Touch {
   value @4 :Int32;
 }
 
+# Local control channels. Only the producer reads the originating files.
+struct CarrotButtons {
+  cruise @0 :List(Press);
+  lane @1 :List(Press);
+  attention @2 :List(Press);
+  struct Press {
+    id @0 :Text;
+    time @1 :Float64;
+    action @2 :Text;
+    repeat @3 :Bool;
+  }
+}
+
+struct CarrotTap {
+  id @0 :Text;
+  direction @1 :UInt8;
+  start @2 :Float64;
+  request @3 :Float64;
+  counts @4 :List(UInt8);
+}
+
+struct CarrotAssistant {
+  lane @0 :Request;
+  speed @1 :Request;
+  struct Request {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    action @3 :Text;
+    value @4 :Int32 = -1;
+    cancelled @5 :Text;
+  }
+}
+
+struct CarrotIndicator {
+  struct Device {
+    time @0 :Float64;
+    fingerprint @1 :Text;
+    route @2 :Text;
+  }
+  struct Signal {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    route @3 :Text;
+    confirmed @4 :Bool;
+    tap @5 :CarrotTap;
+  }
+  mask @0 :UInt8;
+  maskTime @1 :Float64;
+  mode @2 :UInt8;
+  fingerprint @3 :Text;
+  direction @4 :Text;
+  override @5 :Bool;
+  tap @6 :CarrotTap;
+  nativeStart @7 :Start;
+  device @8 :Device;
+  signal @9 :Signal;
+  struct Start {
+    direction @0 :Text;
+    time @1 :Float64;
+    request @2 :Float64;
+  }
+}
+
+struct CarrotKick {
+  ok @0 :Bool;
+  hold @1 :Intent;
+  events @2 :List(Intent);
+  devices @3 :List(Text);
+  tbtLaneRequest @4 :Text;
+  origin @5 :Text;
+  phase @6 :Text;
+  turnPhase @7 :Text;
+  struct Intent {
+    id @0 :Text;
+    time @1 :Float64;
+    direction @2 :Text;
+    device @3 :Text;
+    source @4 :Text;
+  }
+}
+
+struct CarrotKickFeedback {
+  state @0 :Text;
+  available @1 :Bool;
+  acceptedId @2 :Text;
+  firstSent @3 :Float64;
+}
+
+struct XiaogeVision {
+  leftLane @0 :Int8;
+  rightLane @1 :Int8;
+  laneValid @2 :Bool;
+  laneReceivedNanos @3 :UInt64;
+  leftBlindspot @4 :Bool;
+  rightBlindspot @5 :Bool;
+  blindspotValid @6 :Bool;
+  blindspotReceivedNanos @7 :UInt64;
+  leftBlindspotReceivedNanos @8 :UInt64;
+  rightBlindspotReceivedNanos @9 :UInt64;
+}
+
 struct Event {
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
@@ -2761,6 +2934,14 @@ struct Event {
     navRouteNavd @125 :NavRoute;
     navInstructionCarrot @126 :NavInstruction;
     customReservedRawData1 @154 :Data;
+    carrotButtons @155 :CarrotButtons;
+    carrotAssistant @156 :CarrotAssistant;
+    carrotIndicator @157 :CarrotIndicator;
+    carrotKickIndicator @158 :CarrotIndicator;
+    carrotKick @159 :CarrotKick;
+    carrotKickFeedback @160 :CarrotKickFeedback;
+    xiaogeVision @161 :XiaogeVision;
+    carrotNativeSignal @162 :CarrotIndicator.Signal;
 
     # DO change the name of the field and struct
     # DON'T change the ID (e.g. @107)
