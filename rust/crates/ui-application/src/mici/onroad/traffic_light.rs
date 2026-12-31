@@ -34,6 +34,28 @@ impl TrafficLight {
         self.alpha_filter.x
     }
 }
+/// Takes in one plan state (1 red, 2 green, else unknown) and says whether to light the mark.
+fn step(current: &mut i32, green_start: &mut Option<f64>, traffic: i32, now: f64) -> bool {
+    match traffic {
+        1 => {
+            *current = 1;
+            *green_start = None;
+            true
+        }
+        2 => {
+            *current = 2;
+            now - *green_start.get_or_insert(now) <= 2.0
+        }
+        _ => {
+            // The mark fades in the colour it had: unknown after red is not green.
+            if *current == 3 {
+                *current = 0;
+            }
+            *green_start = None;
+            false
+        }
+    }
+}
 impl Widget for TrafficLight {
     fn state(&self) -> &WidgetState {
         &self.state
@@ -56,26 +78,7 @@ impl Widget for TrafficLight {
         let traffic =
             messages::longitudinal_plan(&self.context.messages.borrow().state)?.get_traffic_state();
         let now = (self.context.now_monotonic)();
-        let visible = match traffic {
-            1 => {
-                self.current = 1;
-                self.green_start = None;
-                true
-            }
-            2 => {
-                if self.current != 2 {
-                    self.green_start = Some(now);
-                }
-                self.current = 2;
-                self.green_start
-                    .is_some_and(|start| start != 0.0 && now - start <= 2.0)
-            }
-            _ => {
-                self.current = 0;
-                self.green_start = None;
-                false
-            }
-        };
+        let visible = step(&mut self.current, &mut self.green_start, traffic, now);
         self.alpha_filter.update(f64::from(visible));
         Ok(())
     }
@@ -100,5 +103,31 @@ impl Widget for TrafficLight {
         circle_gradient(draw, x, y, top, bottom)?;
         self.signal.draw_assist(draw, x, y, RADIUS)?;
         Ok(RenderResult::None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_keeps_the_colour_and_only_a_seen_green_turns_it_green() {
+        let (mut current, mut start) = (0, None);
+        let mut at = |traffic, now| (step(&mut current, &mut start, traffic, now), current);
+        assert_eq!(at(0, 1.), (false, 0));
+        assert_eq!(at(1, 2.), (true, 1));
+        assert_eq!(at(0, 3.), (false, 1), "red fades in red");
+        assert_eq!(at(2, 4.), (true, 2));
+        assert_eq!(at(2, 6.5), (false, 2), "green lights for two seconds");
+        assert_eq!(at(0, 7.), (false, 2), "green fades in green");
+        assert_eq!(at(2, 8.), (true, 2), "a new green lights again");
+        assert_eq!(at(1, 9.), (true, 1));
+    }
+
+    #[test]
+    fn unknown_after_a_pause_drops_the_pause_mark() {
+        let (mut current, mut start) = (3, None);
+        assert!(!step(&mut current, &mut start, 0, 1.));
+        assert_eq!(current, 0);
     }
 }
