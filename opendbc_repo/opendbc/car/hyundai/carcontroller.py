@@ -361,6 +361,8 @@ class CarController(CarControllerBase):
     self.kick_output_ready = False
     self.remote_blinker = 0  # card: 3 left / 4 right from a Bluetooth remote blinker press, taken by kick_pulse
     self.remote_pulse = False  # the running pulse is a remote press: any gear, no CanfdBlinkerKick needed
+    self.nav_turn = 0  # card (nav_turn.NavTurn): 3 left / 4 right while a navigation turn is announced and driven, else 0
+    self.nav_side, self.nav_wait, self.nav_on = 0, False, False  # kick_pulse: the turn seen last, waiting to light, lit
     self.blinker_kick_model = False  # CanfdBlinkerKickModelMode != 1: also kick on a model lane change start (kick_pulse)
     self.model_flashes = 0  # CanfdBlinkerKickModelMode 2/3/4 -> 3/5/7 flashes; 0 = hold through the change
     self.blinker_test = 0  # CanfdBlinkerMenuTest: 1 left, 2 right (menu test, any speed/gear)
@@ -564,7 +566,12 @@ class CarController(CarControllerBase):
       one-touch; a cancelled change still cuts them.
     - Modes 2/3/4 also count the driver-crossing pulse on classic CAN (cgw_kick) only: there carState reads the stock CGW1,
       which never shows our forged lamp (Palisade, K5 P tests). CAN-FD reads the real lamp back as the driver's blinker, so a
-      longer unowned pulse there could start a second change: it stays BLINKER_PULSE_FRAMES."""
+      longer unowned pulse there could start a second change: it stays BLINKER_PULSE_FRAMES.
+    - nav_turn (card, same CanfdBlinkerKickModelMode != 1 switch): a navigation left/right turn, held from its announcement
+      until card says the turn is done, whatever the flash count. It lights only once that side's indicatorIsolationMask bit
+      is there (DesireHelper owns the lamp for the whole turn, so it never reads back as the driver's blinker). The lever,
+      leaving D, CANCEL or a kick to the other side ends it for this turn; it does not come back by itself.
+      shortcut: CAN-FD only, panda ends a classic CGW1 trial after 5 s (cgw_blinkers); add it when that limit is lifted."""
     # carrot-wip 00d9cae3 gates, kept without its KickOutput lease: no Kick during a cruise CANCEL latch, while the driver
     # works the lever, or with a trailer
     drive = (CS.out.gearShifter == structs.CarState.GearShifter.drive and
@@ -578,7 +585,7 @@ class CarController(CarControllerBase):
     state = str(meta.laneChangeState) if meta is not None else None  # None: no fresh modelV2, not a transition
     changing = state in ("laneChangeStarting", "laneChangeFinishing")
     side = self.lane_crossing.update(md, self.frame * DT_CTRL,
-                                     self.blinker_control and drive and not lamp and not tunnel and not changing,
+                                     self.blinker_control and drive and not lamp and not tunnel and not changing and not self.nav_on,
                                      CS.out.steeringTorque, torque_min=self.params.STEER_THRESHOLD)  # 250 CAN-FD, 150 classic
     for i, line in enumerate((CS.out.leftLaneLine, CS.out.rightLaneLine)):
       if line // 10 == 2:  # camera color: 0 none, 1 white, 2 yellow, 3 blue
@@ -609,6 +616,17 @@ class CarController(CarControllerBase):
     remote, self.remote_blinker = self.remote_blinker, 0
     if remote:
       side = remote
+    nav = self.nav_turn if self.blinker_control and self.blinker_kick_model and not self.cgw_kick else 0
+    if nav != self.nav_side:
+      self.nav_side, self.nav_wait, self.nav_on = nav, bool(nav), False
+    if not drive or (side and side != nav):
+      self.nav_wait = self.nav_on = False
+    elif self.nav_wait and not tunnel and meta is not None and meta.indicatorIsolationMask & (nav - 2):
+      self.nav_wait, self.nav_on = False, True
+      self.blinker_side, self.blinker_pulse_start = nav, self.frame
+    if self.nav_on:
+      side = 0  # a same-side lane change or remote press is part of this turn: it must not shorten the hold
+      self.blinker_pulse_end, self.model_pulse, self.remote_pulse = self.frame + MODEL_HOLD_GAP_FRAMES, False, False
     if side:
       length = self.model_flashes * MODEL_FLASH_FRAMES if self.model_flashes and (model or self.cgw_kick) else BLINKER_PULSE_FRAMES
       if remote:

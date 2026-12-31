@@ -162,6 +162,7 @@ class DesireHelper:
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
     self.kick_model = False  # CanfdBlinkerKick + CanfdBlinkerKickModelMode != 1: carcontroller kicks the lamp on a model start
+    self.kick_turn = BLINKER_NONE  # navigation turn side seen last frame (_own_kick_turn)
 
     # misc
     self.prev_desire_enabled = False
@@ -451,6 +452,16 @@ class DesireHelper:
 
     return atc_blinker_state, atc_desire_enabled
 
+  def _own_kick_turn(self, atc_type, driver_enabled, lamps):
+    """carcontroller.kick_pulse lights a navigation turn only when this mask bit is set: taken once as the turn is announced,
+    so the lamp never reads back as the driver's blinker (a lane change or a turn desire of its own). It stays until the lamp
+    has been dark for 1 s, also through a long red light. A lamp the driver already lit stays the driver's: not owned, no kick."""
+    side = {"turn left": BLINKER_LEFT, "turn right": BLINKER_RIGHT}.get(atc_type, BLINKER_NONE)
+    if (side != self.kick_turn and side != BLINKER_NONE and self.kick_model and not driver_enabled and
+        not lamps & ~self.boundary_indicator.blocked):
+      self.boundary_indicator.own(time.monotonic(), side)
+    self.kick_turn = side
+
   def _update_auto_app_request(self, carstate, lateral_active, carrot_man, remote, driver_st, stalk_press):
     new_command = carrot_man.carrotCmdIndex != self.carrot_cmd_index_last and carrot_man.carrotCmd == "LANECHANGE"
     if new_command:
@@ -727,6 +738,7 @@ class DesireHelper:
       assistant_direction = None
     if self.tesla_auto_signals:
       self._update_auto_app_request(carstate, lateral_active, carrotMan, remote, driver_st, stalk_press)
+    self._own_kick_turn(carrotMan.atcType, driver_enabled, int(carstate.leftBlinker) | (int(carstate.rightBlinker) << 1))
     earlier_exit = self._earlier_exit(carstate, carrotMan)
     atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.

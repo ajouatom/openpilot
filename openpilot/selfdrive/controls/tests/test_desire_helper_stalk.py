@@ -593,6 +593,36 @@ class TestKickModelOwnership:
       assert self.step(cmd) == LCS.preLaneChange and self.helper.boundary_indicator.blocked == 0
       assert self.step() == LCS.laneChangeStarting and self.helper.boundary_indicator.blocked == bit
 
+  def test_navigation_turn_owns_its_lamp_once_when_announced(self):
+    for atc, bit in (('turn left', 1), ('turn right', 2)):
+      self.setup_method()
+      self.helper.kick_model = True
+      bi = self.helper.boundary_indicator
+      for early in ('none', atc + ' prepare', atc.replace('turn', 'atc')):
+        self.carrot_man.atcType = early
+        self.step(lateral=False)
+        assert bi.blocked == 0, early
+      self.carrot_man.atcType = atc
+      self.step(lateral=False)
+      assert bi.blocked == bit
+      # our lamp for the whole turn, past the 12 s isolation: never the driver's blinker
+      bi.isolate_until = 0.
+      for _ in range(100):
+        self.step(left=bit == 1, right=bit == 2, lateral=False)
+        assert self.helper.driver_blinker_state == 0 and bi.blocked == bit
+
+  def test_navigation_turn_leaves_a_driver_lamp_alone(self):
+    self.helper.kick_model = True
+    self.step(left=True, lateral=False)
+    self.carrot_man.atcType = 'turn left'
+    for left in (True, False):  # nor is it taken later in the same turn
+      self.step(left=left, lateral=False)
+      assert self.helper.boundary_indicator.blocked == 0
+    self.setup_method()  # the key off: nothing changes
+    self.carrot_man.atcType = 'turn left'
+    self.step(lateral=False)
+    assert self.helper.boundary_indicator.blocked == 0
+
   def test_driver_lamp_start_does_not_own(self):
     self.helper.kick_model = True
     self.step()
@@ -632,7 +662,7 @@ class TestKickModelOwnership:
     from opendbc.car.hyundai.lane_crossing import LaneCrossing
     cc = self.cc = self.cc or SimpleNamespace(
       blinker_control=True, blinker_kick_model=True, lane_crossing=LaneCrossing(), blinker_side=0, blinker_pulse_end=0,
-      frame=0, yellow_until=[0, 0], lane_change_prev='off', model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, remote_blinker=0, remote_pulse=False, cgw_kick=False, params=SimpleNamespace(STEER_THRESHOLD=250))
+      frame=0, yellow_until=[0, 0], lane_change_prev='off', model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, remote_blinker=0, remote_pulse=False, nav_turn=0, nav_side=0, nav_wait=False, nav_on=False, cgw_kick=False, params=SimpleNamespace(STEER_THRESHOLD=250))
     md, kicks, start = self.md, [], cc.frame
     for j in range(start, start + frames):
       new = None

@@ -33,6 +33,7 @@ from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
 from openpilot.selfdrive.car.aprk_diag import AprkDiag, RESERVED as APRK_DIAG_RESERVED
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.car.hyundai_kick import KickOutput
+from openpilot.selfdrive.car.nav_turn import NavTurn
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
@@ -178,6 +179,8 @@ class Car:
     # Bluetooth remote blinkerLeft/Right: Hyundai blinks it natively (carcontroller Kick path, any gear). The Jetson
     # USB2CAN path (tools/jetlink/blink_source.py) reads the same journal on its own; readers do not consume events.
     self.remote_blinker = CommandReader('blinker') if hasattr(self.CI.CC, 'remote_blinker') else None
+    self.nav_turn = NavTurn() if hasattr(self.CI.CC, 'nav_turn') else None  # navigation turns for our Kick, 20 Hz
+    self.nav_turn_frame = 0
     self.aprk_diag = AprkDiag(self.CP, self.params, HARDWARE.get_device_type(), cloudlog.event)
 
     if self.CP.secOcRequired:
@@ -565,6 +568,11 @@ class Car:
         self.apply_timing.mark('apply_kick_request')
       if self.remote_blinker is not None:
         self.remote_blinker_update(time.monotonic())
+      if self.nav_turn is not None:
+        self.nav_turn_frame += 1
+        if self.nav_turn_frame % 5 == 0:
+          self.CI.CC.nav_turn = self.nav_turn.update(self.sm, CS, time.monotonic(), self.CI.CC.blinker_control,
+                                                     self.params.get_bool('AlwaysLateral'))
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos, model_v2, radar_state)
       if self.aprk_diag.busy:
         can_sends = [m for m in can_sends if m[0] not in APRK_DIAG_RESERVED]

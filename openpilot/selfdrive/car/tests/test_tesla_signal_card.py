@@ -128,7 +128,7 @@ def test_final_card_boundary_uses_gated_control_and_fresh_intent(gate, suspend_n
   controller = NS(CC=None, apply=apply)
   stages = ("apply", "sendcan", "total")
   card = NS(apply_timing=PhaseTiming(), apply_detail={}, kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
-            remote_blinker=None, spas_signals=NS(enabled=False), aprk_diag=NS(busy=False, supported=False), native_voice_indicator=None,
+            remote_blinker=None, nav_turn=None, spas_signals=NS(enabled=False), aprk_diag=NS(busy=False, supported=False), native_voice_indicator=None,
             initialized_prev=True, params=params, sm=sm, CI=controller,
             xiaoge_vision_result=None,
             pm=NS(send=lambda *args: sent.append(args)), tesla_signals=signals,
@@ -181,7 +181,7 @@ def test_production_card_loop_lamp_observations_preserve_controls(direction, gat
 
   stages = ("apply", "sendcan", "total")
   card = NS(apply_timing=PhaseTiming(), apply_detail={}, kick_output=NS(configured=False, isolate=lambda frames, model, now: frames),
-            remote_blinker=None, spas_signals=NS(enabled=False), aprk_diag=NS(busy=False, supported=False), native_voice_indicator=None,
+            remote_blinker=None, nav_turn=None, spas_signals=NS(enabled=False), aprk_diag=NS(busy=False, supported=False), native_voice_indicator=None,
             initialized_prev=True,
             params=NS(get_bool=lambda name: gate == "dashcam" and name == "ImpactDashcamReboot"),
             sm=sm, CI=NS(CC=None, apply=apply), pm=NS(send=lambda *args: sent.append(args)), tesla_signals=signals,

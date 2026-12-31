@@ -47,7 +47,7 @@ def make_cc(control=True, test=0, spas=0, ecu=None, mode=1, model=True, spas2_on
   cc = SimpleNamespace(blinker_control=control, blinker_test=test, blinker_kick_mode=mode, spas2_only=spas2_only, aprk_spas2_only=0, spas2_sent=-100, aprk_state=0, aprk_frame=0, aprk_nanos=0, aprk_acked=False,
                          lane_crossing=Crossing(), blinker_side=0, blinker_pulse_end=0, frame=0, yellow_until=[0, 0],
                          blinker_kick_model=model, lane_change_prev="off", model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, cgw_kick=False, cgw_trial=0, cgw_last_tx=-carcontroller.CGW_REARM_FRAMES,
-                         remote_blinker=0, remote_pulse=False, hazard_test=False, hazard_shot_sent=False, hazard_shot_frame=0,
+                         remote_blinker=0, remote_pulse=False, nav_turn=0, nav_side=0, nav_wait=False, nav_on=False, hazard_test=False, hazard_shot_sent=False, hazard_shot_frame=0,
                          CAN=SimpleNamespace(ECAN=0, ACAN=1), packer=CANPacker('hyundai_canfd_generated'), params=SimpleNamespace(STEER_THRESHOLD=250),
                          spas_steer_test=spas, spas_angle=0., aprk_buses=(), kick_output_ready=False, aprk_no_reply_at=0, aprk_refused=False,
                          ecu=ecu or Ecu())
@@ -134,6 +134,73 @@ def test_kick_mode_picks_the_send_pattern_without_an_ack():
   cc = make_cc(mode=2)
   step(cc, 30, D, 60, cross=3)
   assert len(spas2(cc, step(cc, 20, D, 60))) == 20
+
+
+def nav_step(cc, frames, turn, mask=0, gear=D, lever=0, right=False, state="off", cross=0, roundabout=False, paused=False):
+  """A navigation turn as card (nav_turn) and DesireHelper (mask) hand it over."""
+  cc.nav_turn = turn
+  cc.lane_crossing.side = cross
+  md = SimpleNamespace(meta=SimpleNamespace(laneChangeState=state, laneChangeDirection="right", indicatorIsolationMask=mask))
+  return run(cc, frames, lambda: SimpleNamespace(controls_ready_count=200, modelV2=md, out=SimpleNamespace(
+    gearShifter=gear, vEgo=5., leftBlinker=False, rightBlinker=right, steeringTorque=0, naviTunnel=False, blinkerLever=lever,
+    naviRoundabout=roundabout, leftLaneLine=10, rightLaneLine=10, autoBlinkerPaused=paused, cruiseCancelState=False, trailerConnected=False)))
+
+
+def test_navigation_turn_is_held_until_card_ends_it():
+  for turn, mask in ((3, 1), (4, 2)):
+    cc = make_cc(ecu=Ecu(answers=False))
+    assert nav_step(cc, 100, turn) == []  # DesireHelper does not own the lamp yet: it could read back as the driver's
+    nav_step(cc, 60, turn, mask)
+    # a 60 s red light, well past every pulse length; a lane line crossed inside the junction does not touch it
+    assert set(spas2(cc, nav_step(cc, 6000, turn, mask, cross=7 - turn))) == {turn} and cc.nav_on
+    tail = nav_step(cc, 100, 0, mask)
+    assert len(spas2(cc, tail)) <= carcontroller.MODEL_HOLD_GAP_FRAMES and cc.aprk_state == carcontroller.APRK_IDLE
+
+
+def test_navigation_turn_on_a_sorento_goes_out_in_bursts():
+  # MQ4: 0.51 s of uninterrupted SPAS2 trips its ESC (s70); 0.35 s on / 0.1 s off lit without a fault (s73, s77)
+  cc = make_cc(ecu=Ecu(answers=False), spas2_only=3)
+  got = []
+  for _ in range(1500):
+    got.append(bool(spas2(cc, nav_step(cc, 1, 4, 2))))
+  longest = max(len(r) for r in ''.join('x' if g else ' ' for g in got).split())
+  assert longest == carcontroller.SPAS2_BURST_ON[3] and sum(got) > 1100
+  assert uds(nav_step(cc, 50, 4, 2)) == []  # and its parking ECU is never silenced
+
+
+def test_navigation_turn_yields_to_the_driver_and_does_not_come_back():
+  for stop in ({"lever": 1}, {"gear": P}, {"paused": True}):
+    cc = make_cc(ecu=Ecu(answers=False))
+    nav_step(cc, 100, 4, 2)
+    assert spas2(cc, nav_step(cc, 5, 4, 2))
+    nav_step(cc, 2, 4, 2, **stop)
+    assert spas2(cc, nav_step(cc, 300, 4, 2)) == [], stop
+    nav_step(cc, 5, 0)  # that turn is over: the next one lights again
+    nav_step(cc, 60, 3, 1)
+    assert set(spas2(cc, nav_step(cc, 50, 3, 1))) == {3}
+
+
+def test_navigation_turn_and_lane_changes():
+  cc = make_cc(ecu=Ecu(answers=False))
+  nav_step(cc, 100, 4, 2)
+  # the route's own right lane change starts and ends during the approach: the turn keeps the lamp
+  nav_step(cc, 50, 4, 2, state="laneChangeStarting")
+  nav_step(cc, 50, 4, 2, state="laneChangeFinishing")
+  assert set(spas2(cc, nav_step(cc, 500, 4, 2))) == {4}
+  # a remote press to the other side is the driver's: it takes the lamp and the turn does not take it back
+  cc.remote_blinker = 3
+  assert set(spas2(cc, nav_step(cc, 100, 4, 2))) == {3}
+  nav_step(cc, 400, 4, 2)
+  assert spas2(cc, nav_step(cc, 100, 4, 2)) == []
+
+
+def test_navigation_turn_switches():
+  for kw, cgw in (({"control": False}, False), ({"model": False}, False), ({}, True)):  # Kick off, ModelMode 1, classic CAN
+    cc = make_cc(ecu=Ecu(answers=False), **kw)
+    cc.cgw_kick = cgw
+    assert spas2(cc, nav_step(cc, 200, 4, 2)) == [] and not cc.nav_on
+  cc = make_cc(ecu=Ecu(answers=False))
+  assert spas2(cc, nav_step(cc, 200, 4, 2, roundabout=True)) == []  # same ban as every other kick
 
 
 STOCK_CGW1 = bytes([0x01, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00])  # ignition on, nothing else
