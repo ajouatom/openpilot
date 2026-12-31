@@ -71,7 +71,10 @@ impl HoldDisplay {
 /// 0x1ea: the queued second change of a double one-touch, or a change that goes nowhere.
 pub fn adrv1ea(data: &mut Values, lane_change_double: bool, denied: bool) {
     if denied {
-        data.insert("AUTOLANECHANGE_MSG".into(), DENIED_TEXT);
+        // The car's own message in this field stays.
+        if data.get("AUTOLANECHANGE_MSG") == Some(&0.) {
+            data.insert("AUTOLANECHANGE_MSG".into(), DENIED_TEXT);
+        }
     } else if lane_change_double {
         data.insert("AUTOLANECHANGE_MSG".into(), DOUBLE_CHANGE_TEXT);
     }
@@ -181,5 +184,8 @@ mod tests {
             adrv1ea(&mut data, double, denied);
             assert_eq!(data["AUTOLANECHANGE_MSG"], expected);
         }
+        let mut data = values(&[("AUTOLANECHANGE_MSG", 1.)]);
+        adrv1ea(&mut data, false, true);
+        assert_eq!(data["AUTOLANECHANGE_MSG"], 1.);
     }
 }
