@@ -14,9 +14,13 @@ openpilot-messaging = { path = "../messaging" }
 openpilot-parallax = { path = "../parallax" }
 capnp = "=0.27.2"
 crc32fast = "1"
-rustix = { version = "1", features = ["time", "mm"] }
+rustix = { version = "1", features = ["time", "mm", "fs"] }
+sha2 = "0.10"
 signal-hook = "0.3"
 serde_json = "1"
+tar = { version = "0.4", default-features = false }
+ureq = { version = "=3.4.2", features = ["rustls"] }
+zstd = "0.13"
 
 [dev-dependencies]
 flate2 = "1"

@@ -1,6 +1,7 @@
 //! Physical units, rear axle ground origin. No actuator publisher.
 pub mod filter;
 pub mod map;
+pub mod map_sync;
 pub mod observe;
 pub mod stabilize;
 pub mod watchdog;

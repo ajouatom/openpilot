@@ -15,6 +15,7 @@ use openpilot_params::Params;
 use openpilot_worldviewd::{
     filter::{Filter, Plan},
     map::Index,
+    map_sync,
     observe::{Observation, INPUTS},
     stabilize::{Context, Stabilizer},
     watchdog::Watchdog,
@@ -449,10 +450,21 @@ fn monitor(stop: &AtomicBool) -> Result<()> {
     Ok(())
 }
 fn observer(stop: &AtomicBool) -> Result<()> {
-    let index = Index::open(
-        Path::new("/data/media/0/wv_map_kr"),
-        Path::new("/data/media/0/wv_map_kr_v2"),
-    );
+    let map_cfg = map_sync::Config::from_env();
+    let base_dir = map_cfg.base_dir();
+    let ext_dir = map_cfg.ext_dir();
+    let mut index = Index::open(&base_dir, &ext_dir);
+    let map_ready = Arc::new(AtomicBool::new(false));
+    let sync_stop = Arc::new(AtomicBool::new(false));
+    let sync_thread = if index.is_none() {
+        let stop_flag = sync_stop.clone();
+        let ready_flag = map_ready.clone();
+        Some(std::thread::spawn(move || {
+            map_sync::sync_loop(&stop_flag, Some(ready_flag));
+        }))
+    } else {
+        None
+    };
     let socket = wire::bind(wire::DAEMON)?;
     let mut sub = SubMaster::for_runtime(
         INPUTS,
@@ -469,23 +481,37 @@ fn observer(stop: &AtomicBool) -> Result<()> {
         replay.policy = Policy::read(p);
     }
     let mut ticks = 0u64;
-    while !stop.load(Ordering::Relaxed) {
-        sub.update(Duration::from_millis(55))?;
-        if ticks.is_multiple_of(20) {
-            if let Some(p) = &params {
-                replay.policy = Policy::read(p);
+    let result = (|| -> Result<()> {
+        while !stop.load(Ordering::Relaxed) {
+            sub.update(Duration::from_millis(55))?;
+            if ticks.is_multiple_of(20) {
+                if let Some(p) = &params {
+                    replay.policy = Policy::read(p);
+                }
+                if index.is_none() && map_ready.load(Ordering::Acquire) {
+                    index = Index::open(&base_dir, &ext_dir);
+                }
             }
+            ticks = ticks.wrapping_add(1);
+            let obs = Observation::read(&sub.state, now_ns(), index.as_ref()).unwrap_or_default();
+            replay.tick(obs, &socket, &mut pm)?;
         }
-        ticks = ticks.wrapping_add(1);
-        let obs = Observation::read(&sub.state, now_ns(), index.as_ref()).unwrap_or_default();
-        replay.tick(obs, &socket, &mut pm)?;
+        Ok(())
+    })();
+    sync_stop.store(true, Ordering::Relaxed);
+    if let Some(handle) = sync_thread {
+        let _ = handle.join();
     }
-    Ok(())
+    result
 }
 fn main() -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone())?;
+    }
+    if std::env::args().any(|a| a == "--sync-map") {
+        map_sync::sync_loop(&stop, None);
+        return Ok(());
     }
     let quit = stop.clone();
     let thread = std::thread::spawn(move || {
