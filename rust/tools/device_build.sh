@@ -91,6 +91,8 @@ else
   # Carrot Web asks for this preparation and a reboot. It refuses another request
   # while this one is there.
   rm -f /data/rebuild_all.request || true
+  # Git leaves one for each download that was cut off, and never reads or removes it.
+  pgrep -x git > /dev/null || rm -f .git/objects/pack/tmp_pack_*
   # A trial that never reached manager initialization must not be retried.
   if [[ -e rust/.prebuilt-pending || -d rust/.prebuilt-previous || -d rust/.prebuilt-download ]]; then
     # It may only have lost power, so the same one gets a second start before

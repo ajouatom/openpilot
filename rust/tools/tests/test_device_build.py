@@ -61,6 +61,21 @@ class DeviceBuildTests(unittest.TestCase):
     self.bash(run)
     self.assertEqual(rejected.read_text(), 'X\n')
 
+  def test_every_start_drops_cut_off_downloads_unless_git_runs(self):
+    # From the line to the exit of a version already built.
+    start = part('  # Git leaves one for each', '  fi\nfi').removesuffix('\nfi')
+    self.bash('git init -q && git commit -q --allow-empty -m a && git repack -adq && mkdir -p rust/bin'
+              ' && touch rust/bin/openpilot-launch && chmod +x rust/bin/openpilot-launch && git rev-parse HEAD > rust/.device-built')
+    packs = self.root / '.git/objects/pack'
+    kept = sorted(p.name for p in packs.iterdir())
+    self.assertTrue(any(name.endswith('.pack') for name in kept))
+    for running in (True, False):
+      (packs / 'tmp_pack_Ab12Cd').write_text('x')
+      self.bash(f'pgrep() {{ {"true" if running else "false"}; }}\ninstall_codec() {{ true; }}\n'
+                f'broken= prebuilt=1 stamp=rust/.device-built head=$(git rev-parse HEAD)\n{start}\necho "not reached"; exit 1')
+      self.assertEqual(sorted(p.name for p in packs.iterdir()), sorted(kept + ['tmp_pack_Ab12Cd'] * running))
+    self.bash('git fsck --strict')
+
   def test_zero_length_outputs_are_dropped_with_their_fingerprints(self):
     scan = part('for release in "\\$store"/target/release', 'done')
     base = self.root / 'target'
