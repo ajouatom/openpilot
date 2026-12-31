@@ -105,6 +105,7 @@ pub fn status(value: &Value, now: f64) -> Result<Status, Error> {
             accuracy: optional("accuracy").map(|v| v.unwrap_or(f64::NAN)),
             speed: value
                 .get("gps_speed")
+                .filter(|v| !v.is_null())
                 .map(float)
                 .unwrap_or(Some(0.))
                 .ok_or("invalid phone speed"),
@@ -126,6 +127,20 @@ pub fn status(value: &Value, now: f64) -> Result<Status, Error> {
         phone,
         epoch,
     })
+}
+
+#[test]
+fn null_phone_speed_matches_omitted_speed() {
+    use serde_json::json;
+    let mut packet = json!({"latitude": null});
+    let speed = |p: &serde_json::Value| status(p, 1.).unwrap().phone.unwrap().speed;
+    assert_eq!(speed(&packet), Ok(0.));
+    packet["gps_speed"] = json!(null);
+    assert_eq!(speed(&packet), Ok(0.));
+    packet["gps_speed"] = json!(36);
+    assert_eq!(speed(&packet), Ok(36.));
+    packet["gps_speed"] = json!("?");
+    assert!(speed(&packet).is_err());
 }
 
 pub fn frame(value: &Value, now: f64, wall: String, session: &str) -> Result<LegacyFrame, Error> {
