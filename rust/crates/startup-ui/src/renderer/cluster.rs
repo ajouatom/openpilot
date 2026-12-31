@@ -58,13 +58,13 @@ impl Renderer {
             None => ffi::create_inheriting_flags(dimensions.0, dimensions.1, title, 4)?,
         };
         let font = surface.pin_mut().default_font()?;
-        if settings.target_fps > 0 {
-            surface.pin_mut().target_fps(settings.target_fps);
-        }
+        let mut pace = super::pace::Pace::default();
+        pace.set_fps(settings.target_fps);
         Ok(Self {
             texture_releases: Rc::default(),
             resource_releases: Rc::default(),
             surface,
+            pace,
             config: Config {
                 big: false,
                 large_viewport: false,
@@ -209,6 +209,7 @@ impl Renderer {
     }
     pub fn raw_end(&mut self) {
         self.surface.pin_mut().frame_end();
+        self.pace.wait();
     }
     pub fn raw_image_text(
         &mut self,

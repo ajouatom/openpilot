@@ -105,6 +105,7 @@ impl Renderer {
     }
     pub fn end(&mut self) {
         self.surface.pin_mut().end(self.config.scale);
+        self.pace.wait();
     }
     pub fn screenshot(&self, path: &Path) -> Result<(), Error> {
         Ok(self.surface.screenshot(
@@ -116,7 +117,7 @@ impl Renderer {
         self.surface.should_close()
     }
     pub fn frame_time(&self) -> f32 {
-        self.surface.frame_time()
+        self.pace.frame_time()
     }
     pub fn time(&self) -> f64 {
         self.surface.time()

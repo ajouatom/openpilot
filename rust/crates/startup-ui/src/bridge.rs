@@ -432,10 +432,8 @@ pub mod ffi {
             color: u32,
         );
         fn should_close(self: &Surface) -> bool;
-        fn target_fps(self: Pin<&mut Surface>, fps: i32);
         fn exit_key(self: Pin<&mut Surface>, key: i32);
         fn mouse_pressed(self: &Surface, button: i32) -> bool;
-        fn frame_time(self: &Surface) -> f32;
         fn time(self: &Surface) -> f64;
         fn sample(self: &Surface, slot: i32) -> Sample;
         fn wheel(self: &Surface) -> f32;
