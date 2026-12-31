@@ -85,6 +85,7 @@ class HyundaiSafetyFlags(IntFlag):
   ALT_LIMITS_2 = 512
   CLASSIC_CGW_BLINKER = 1024  # ClassicCgwBlinker: our CGW1 behind the stock one, classic CAN (hyundai/hyundaiLegacy) only
   CANFD_CLUSTER_DIRECT_TX = 2048
+  CLU11_CRUISE_BUTTONS = 2048  # classic CAN only (carrot-wip: 1024): the cruise buttons are on CLU11, not 0x3EF
   CANFD_SPAS_BLINKERS = 4096
   PEDAL_INTERCEPTOR = 8192
   PEDAL_INTERCEPTOR_RAY = 16384

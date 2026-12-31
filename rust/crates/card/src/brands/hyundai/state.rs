@@ -146,7 +146,7 @@ impl State {
             .ok_or_else(|| Error::Signal(gear_signal.into()))?;
         let capabilities = Capabilities {
             lfa_button: contains(fingerprints, 0, 0x391),
-            alt_cruise_button: contains(fingerprints, 0, 0x3ef),
+            alt_cruise_button: !config.clu11_buttons && contains(fingerprints, 0, 0x3ef),
             alt_lfa_button: contains(fingerprints, 0, 0x416),
             gear: contains(fingerprints, config.bus.ecan, 69),
             alt_gear: contains(fingerprints, config.bus.ecan, 64),
