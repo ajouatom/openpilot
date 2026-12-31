@@ -42,10 +42,13 @@ const ko = {
   install: '업데이트 설치', restore: '되돌리기',
   installRecordFailed: '설치 시각을 저장하지 못했습니다.', jobReceiptFailed: '작업 결과를 저장하지 못했습니다.',
   keep: '이 기기에서 변경한 내용은 저장한 뒤 선택한 버전으로 교체합니다.', kept: '이 기기에서 변경했던 내용을 저장했습니다.',
+  filesMatch: '파일이 이미 현재 커밋과 일치합니다.',
   applying: {
+    repair: '현재 커밋의 파일 복구',
     install: '업데이트 설치 중', switch: '브랜치 변경 중', resume: '브랜치 변경 중', restore: '이전 커밋으로 이동 중',
   },
   confirm: {
+    repair: { title: '현재 커밋의 파일 복구', action: '현재 커밋의 파일 복구', prompt: '인터넷 연결 없이 현재 브랜치와 커밋을 유지하면서 추적 파일을 복구합니다.' },
     install: { title: '업데이트 설치', action: '업데이트 설치', prompt: '선택한 버전을 적용합니다.' },
     switch: { title: '브랜치 변경', action: '브랜치 변경', prompt: '선택한 브랜치로 전환합니다.' },
     local: { title: '브랜치 변경', action: '브랜치 변경', prompt: '선택한 기기 브랜치로 전환합니다.' },
@@ -111,10 +114,13 @@ const en: typeof ko = {
   install: 'Install update', restore: 'Restore',
   installRecordFailed: 'Could not save the installation time.', jobReceiptFailed: 'Could not save the job result.',
   keep: 'Changes made on this device are saved, then replaced.', kept: 'The changes made on this device were saved.',
+  filesMatch: 'The files already match this commit.',
   applying: {
+    repair: 'Restore tracked files offline',
     install: 'Installing update', switch: 'Switching branch', resume: 'Switching branch', restore: 'Moving to an earlier commit',
   },
   confirm: {
+    repair: { title: 'Restore tracked files offline', action: 'Restore tracked files offline', prompt: 'Restore tracked files without moving the current branch or commit.' },
     install: { title: 'Install update', action: 'Install update', prompt: 'Apply the selected version.' },
     switch: { title: 'Switch branch', action: 'Switch branch', prompt: 'Switch to the selected branch.' },
     local: { title: 'Switch branch', action: 'Switch branch', prompt: 'Switch to this device branch.' },
@@ -180,8 +186,11 @@ const zh: typeof ko = {
   install: '安装更新', restore: '还原',
   installRecordFailed: '无法保存安装时间。', jobReceiptFailed: '无法保存任务结果。',
   keep: '此设备上的更改会先保存，然后被替换。', kept: '此设备上原有的更改已保存。',
-  applying: { install: '正在安装更新', switch: '正在切换分支', resume: '正在切换分支', restore: '正在移至较早的提交' },
+  filesMatch: '文件已与当前提交一致。',
+  applying: {
+    repair: '离线恢复文件', install: '正在安装更新', switch: '正在切换分支', resume: '正在切换分支', restore: '正在移至较早的提交' },
   confirm: {
+    repair: { title: '离线恢复文件', action: '离线恢复文件', prompt: '保留当前分支和提交，恢复受跟踪的文件。' },
     install: { title: '安装更新', action: '安装更新', prompt: '应用所选版本。' },
     switch: { title: '切换分支', action: '切换分支', prompt: '切换到所选分支。' },
     local: { title: '切换分支', action: '切换分支', prompt: '切换到所选设备分支。' },

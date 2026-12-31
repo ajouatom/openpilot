@@ -164,7 +164,7 @@ fn attempt(
         checkout.run(&["update-ref", PREVIOUS, from])?;
     }
     checkout.advance(&plan.record)?;
-    Ok(if there {
+    Ok(if there && request.action != GitAction::Repair {
         GitOutcome::Unchanged
     } else {
         GitOutcome::Applied
@@ -247,6 +247,16 @@ impl Checkout<'_> {
         let name = request.name.as_deref();
         let mut upstream = None;
         let (branch, old) = match request.action {
+            // A repair can only use the checked-out tree. No upstream, fetch, or ref selection.
+            GitAction::Repair => {
+                if name.is_some() || target != now.head || (!now.attached && now.branch.is_some()) {
+                    return Err(GitOutcome::Conflict);
+                }
+                if self.unfinished() {
+                    return Err(GitOutcome::Dirty);
+                }
+                (now.branch.clone(), Some(now.head.clone()))
+            }
             GitAction::Install | GitAction::Switch => {
                 let name = name.ok_or(GitOutcome::Conflict)?;
                 let (remote, branch) = name.split_once('/').ok_or(GitOutcome::Conflict)?;

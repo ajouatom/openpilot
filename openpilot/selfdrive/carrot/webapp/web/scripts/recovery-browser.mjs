@@ -87,8 +87,18 @@ try {
 
   // Git: read, then install what the check found.
   await button('Git').click();
-  assert.equal(await page.locator('.cw-action-menu__item').count(), 7);
+  assert.equal(await page.locator('.cw-action-menu__item').count(), 8);
   await inspect('git');
+  await item('현재 커밋의 파일 복구').click();
+  const repair = dialog.locator('.device-confirm__submit');
+  await repair.waitFor();
+  assert.equal(await repair.innerText(), '현재 커밋의 파일 복구');
+  await dialog.locator('.device-confirm__cancel').click();
+  await button('Git').click();
+  await item('현재 커밋의 파일 복구').click();
+  await repair.click();
+  await toast('파일이 이미 현재 커밋과 일치합니다.');
+  await button('Git').click();
   await item('커밋 기록').click();
   await dialog.getByText('1.0').first().waitFor();
   await inspect('history');

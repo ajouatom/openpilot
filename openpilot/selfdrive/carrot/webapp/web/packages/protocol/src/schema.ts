@@ -2542,7 +2542,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        GitAction: "install" | "switch" | "restore" | "resume";
+        GitAction: "install" | "repair" | "switch" | "restore" | "resume";
         GitBranch: {
             hash: string;
             name: string;
