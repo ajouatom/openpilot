@@ -44,8 +44,16 @@ impl Parameters for RuntimeParameters {
     // A stored value that is not a number reads as 0, like a missing one:
     // a single corrupt setting must not fail every planning cycle.
     fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
+        // Without a stored strength card takes 5, a stored 0 is the driver's.
+        let missing = match key {
+            "StopGoStopStrength" | "StopGoStartStrength" => 5,
+            _ => 0,
+        };
         self.0
-            .get_scalar_or_default(key, |bytes| integer(bytes).unwrap_or(0))
+            .get_scalar_or_default(key, |bytes| {
+                (!bytes.is_empty()).then(|| integer(bytes).unwrap_or(0))
+            })
+            .map(|value| value.unwrap_or(missing))
             .map_err(Error::from)
     }
     fn float(&mut self, key: &'static str) -> Result<f64, Error> {
@@ -106,6 +114,19 @@ mod tests {
         assert_eq!(settings.integer(key).unwrap(), 0);
         assert_eq!(settings.float(key).unwrap(), 0.);
         assert!(settings.float("../LongActuatorDelay").is_err());
+    }
+
+    #[test]
+    fn a_missing_stop_go_strength_is_the_one_card_takes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = RuntimeParameters(Params::open(root.path(), "d").unwrap());
+        for key in ["StopGoStopStrength", "StopGoStartStrength"] {
+            assert_eq!(settings.integer(key).unwrap(), 5);
+            for (stored, read) in [("", 5), ("0", 0), ("8", 8), ("corrupt", 0)] {
+                settings.0.put(key, stored.as_bytes()).unwrap();
+                assert_eq!(settings.integer(key).unwrap(), read, "{key} {stored:?}");
+            }
+        }
     }
 
     #[test]
