@@ -26,9 +26,10 @@ signal.signal(signal.SIGTERM,lambda *_:(time.sleep(float(f('exit_s','0'))),os._e
 info=json.loads((d/'info.json').read_text())
 open(sys.argv[2],'r+b').truncate(info['size'])
 o=sys.stdout.buffer; o.write(json.dumps(info).encode()+b'\n'); o.flush()
+n=0
 while c:=sys.stdin.buffer.read(1):
   if c==b'z': o.write(b'Z\n')
-  elif c==b'r': time.sleep(float(f('frame_s','0'))); o.write(b'1\n')
+  elif c==b'r': n+=1; time.sleep(float(f('frame_s','0'))); o.write(b'0\n' if f('held','')==str(n) else b'1\n')
   else: break
   o.flush()
 "#;
@@ -52,6 +53,7 @@ impl Rig {
         fs::write(
             directory.join("installed.json"),
             r#"{"format":"comma-generic-onnx","runtime":{"sha256":"0123456789abcdef"},
+                "pickle":{"sha256":"52205044e136efb64a6a841c9b016cf35b1db81186dd0f941b62eee5ebdcde24"},
                 "runtime_directory":"runtime-0123456789abcdef"}"#,
         )
         .unwrap();
@@ -159,6 +161,28 @@ fn a_first_load_is_used_like_on_carrot_wip() {
     // Without --recovery the worker may use the C3X's own GPU for the images.
     let arguments = fs::read_to_string(rig.model.with_file_name("args")).unwrap();
     assert_eq!(arguments, "");
+}
+
+#[test]
+fn a_unit_slower_than_the_drive_allows_does_not_pass_its_test() {
+    let rig = Rig::new(&[("frame_s", "0.2")]);
+    let mut recovery = rig.recovery();
+    assert!(!drive(&mut recovery, 6., |_| GOOD));
+    let detail = "test calculation 2: precompiled eGPU worker timed out";
+    assert_eq!(recovery.detail, detail);
+    // Its next load may be faster: a delay, and no mark on the model file.
+    assert_eq!(recovery.policy.state, State::Waiting);
+    assert!(rig.model.with_file_name("last_failure.json").exists());
+    assert!(!rig.model.with_file_name("rejected").exists());
+}
+
+#[test]
+fn one_withheld_test_output_is_no_fault_of_the_model() {
+    let rig = Rig::new(&[("held", "3")]);
+    let mut recovery = rig.recovery();
+    let used = drive(&mut recovery, 20., |_| GOOD);
+    assert!(used, "stopped: {}", recovery.detail);
+    assert!(!rig.model.with_file_name("rejected").exists());
 }
 
 #[test]

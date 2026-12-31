@@ -184,13 +184,16 @@ impl Preparation {
                 longitudinal_time: 0.2,
                 speed: 0.0,
             });
-            if startup {
-                model.client.allow_slow_frame();
-            }
+            // The client's limits are those of the drive: 20 s for the first
+            // answer, 150 ms for every other. As there, the worker may hold
+            // back one invalid output; it ends itself on the next one.
             let started = Instant::now();
-            model.infer(&frames, &frames, [identity, identity])?;
+            let held = model
+                .infer_with_prepare([&frames, &frames], [identity, identity], false)?
+                .is_none();
             took.push(started.elapsed().as_millis());
-            if !startup && index >= 2 && started.elapsed() > Duration::from_millis(50) {
+            let late = index >= 2 && started.elapsed() > Duration::from_millis(50);
+            if !startup && (held || late) {
                 return Err(Error::Contract("eGPU recovery probe was missing or late"));
             }
             let delay = Instant::now();

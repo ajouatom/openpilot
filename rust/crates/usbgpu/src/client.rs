@@ -354,10 +354,6 @@ impl Client {
             }
         }
     }
-    /// The next frame is not a live one: give it the first frame's time.
-    pub fn allow_slow_frame(&mut self) {
-        self.first = true;
-    }
     pub fn alive(&mut self) -> bool {
         self.child
             .as_mut()
