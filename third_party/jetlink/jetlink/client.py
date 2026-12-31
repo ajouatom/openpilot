@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from jetlink import protocol as P
+from jetlink import protocol as P, protocol_v3 as V3
 from jetlink import parallax_wire as px
 from jetlink import output_projection as projection
 from jetlink.spec import CHUNK, DEFAULT_FRAME_SKIP, ModelSpec
@@ -105,6 +105,7 @@ class JetlinkClient:
     self._infer_flags = 0
     self._stateful_v2 = False
     self._nav_u8 = False
+    self._v3_map: bytes | None = None
     # Native comma measurements show LZ4 encoding costs more than USB savings.
     # Keep exact map packing; full-block compression requires an explicit trial.
     self._allow_block_compression = allow_block_compression
@@ -240,6 +241,7 @@ class JetlinkClient:
     never saw end; see Session._greet."""
     self._stateful_v2 = False
     self._nav_u8 = False
+    self._v3_map = None
     self._lz4 = False
     self._deferred_map = False
     self.map_sender = None
@@ -346,6 +348,7 @@ class JetlinkClient:
     self.progress_cb = progress
     self._should_stop = should_stop or (lambda: False)
     self.spec = None
+    self._v3_map = None
     self._engine_state = None
 
     seq = self._next_seq()
@@ -473,8 +476,11 @@ class JetlinkClient:
       raise LinkError('Jetson Parallax profile mismatch. Update and restart both devices while parked.')
     warped = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
     packed = _as_bytes(packed, self.spec.wire_packed_nbytes, 'packed')
+    nav_map = None
     if version == 3:
-      packed = _protocol3_packed(self.spec, packed)
+      packed, nav_map = _protocol3_packed(self.spec, packed, None if reset else self._v3_map)
+      if not np.isfinite(np.frombuffer(packed, dtype=np.float32)).all():
+        raise LinkError('non-finite v3 scalar input')
     seq = self._next_seq()
     flags = (P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0)
     if self.project_output:
@@ -504,7 +510,10 @@ class JetlinkClient:
         if compressed:
           flags |= FLAG
       parts = (warped, packed)
-      if px.V8 and self.spec.sha256 == px.MODEL_SHA:
+      if nav_map is not None:
+        flags |= V3.Flag.NAV_MAP
+        parts = (warped, packed, nav_map)
+      elif px.V8 and self.spec.sha256 == px.MODEL_SHA:
         parts = (warped, *px.compact_noo(packed, self.spec))
       elif version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
         from jetlink.block_codec import encode as encode_block, FLAG as LZ4_FLAG
@@ -516,6 +525,8 @@ class JetlinkClient:
       self.last_request_bytes = P.INFER_REQ_SIZE + sum(memoryview(p).nbytes for p in parts)
       self.t.send(P.Msg.INFER_REQ, seq, (P.pack_infer_req(frame_id, flags), *parts),
                   timeout=self.deadline if deadline is None else deadline)
+      if nav_map is not None:
+        self._v3_map = nav_map
     except LinkError:
       self.dead = True
       raise
@@ -634,19 +645,34 @@ def _as_bytes(buf, expect: int, name: str) -> memoryview:
   return mv
 
 
-def _protocol3_packed(spec: ModelSpec, packed: memoryview) -> memoryview:
-  """Drop the legacy caller-owned prev_feat tail; protocol 3 keeps it server-side."""
+def _protocol3_packed(spec: ModelSpec, packed: memoryview, previous_map: bytes | None) -> tuple[memoryview | bytes, bytes | None]:
+  """v3 keeps prev_feat and the last map on the host. A blank map clears the previous route."""
   fields = list(spec.packed_shapes.items())
   if spec.stateful:
     if any(name == 'prev_feat' for name, _ in fields):
       raise LinkError("stateful protocol 3 packed layout must not contain prev_feat")
     if packed.nbytes != spec.packed_nbytes:
       raise LinkError("protocol 3 stateful packed layout does not match its spec")
-    return packed
+    if 'nav_map' in spec.input_shapes or 'navigation' in spec.input_shapes:
+      if (spec.input_shapes.get('nav_map') != (1, 1, 256, 256) or spec.input_shapes.get('navigation') != (1, 47) or
+          spec.packed_sizes != [8, 2, 2, 65536, 47]):
+        raise LinkError("unsupported protocol 3 navigation layout")
+      # IPC stores the float32 map before navigation. v3 appends a byte map
+      # after all 59 scalars only when the host needs to refresh its copy.
+      prefix = (8 + 2 + 2) * 4
+      pixels = np.frombuffer(packed, np.float32, count=65536, offset=prefix)
+      with np.errstate(invalid='ignore', over='ignore'):
+        compact = pixels.astype(np.uint8)
+      if not np.array_equal(pixels, compact):
+        raise LinkError("protocol 3 map pixels must be integers in [0, 255]")
+      image = compact.tobytes()
+      scalars = bytes(packed[:prefix]) + bytes(packed[prefix + pixels.nbytes:])
+      return scalars, None if image == previous_map else image
+    return packed, None
   if not fields or fields[-1][0] != 'prev_feat':
     raise LinkError("protocol 3 requires prev_feat to be the last packed field")
   scalar_nelem = sum(math.prod(shape) for _, shape in fields[:-1])
   legacy_nelem = scalar_nelem + math.prod(fields[-1][1])
   if legacy_nelem * 4 != spec.packed_nbytes or packed.nbytes != legacy_nelem * 4:
     raise LinkError("protocol 3 packed layout does not match the legacy spec")
-  return packed[:scalar_nelem * 4]
+  return packed[:scalar_nelem * 4], None
