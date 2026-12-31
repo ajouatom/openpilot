@@ -2,11 +2,12 @@ import copy
 import math
 from typing import NamedTuple
 import numpy as np
+from opendbc.car.hyundai.radar_group3 import GROUP3_TRACK_ID_START
 from opendbc.car.hyundai.scalar import clip_float
 from opendbc.car import CanBusBase, DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.crc import CRC16_XMODEM
-from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.values import CAR, CORNER_OBJECT_STABLE_TRACK_ID_START, HyundaiFlags, HyundaiExtFlags
 from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
 from openpilot.common.params import Params
@@ -980,6 +981,17 @@ def _dashed_lane_line(color, lane_line, car=None):
   return color
 
 
+def _fresh_cluster_template(parser, addr, template, now_nanos, max_age):
+  state = parser.message_states.get(addr)
+  if (state is None or not state.timestamps or state.ignore_checksum or state.ignore_counter
+      or len(parser.dat.get(addr, b"")) != 32 or template is None or template is not parser.vl.get(addr)):
+    return False
+  # Reject reordered or ambiguous batches. CRC failures never refresh this timestamp.
+  stamp = state.timestamps[-1]
+  return (stamp > 0 and 0 <= now_nanos - stamp <= max_age and parser._last_update_nanos >= stamp
+          and stamp == max(state.timestamps) and state.timestamps.count(stamp) == 1)
+
+
 def _pv5_stock_lane_lines(CP, CS, camera_bus, now_nanos):
   """Display only: use the original, validated camera template for at most 250 ms."""
   if (getattr(CP, "carFingerprint", None) != CAR.KIA_PV5 or getattr(CP, "notCar", False)
@@ -988,15 +1000,7 @@ def _pv5_stock_lane_lines(CP, CS, camera_bus, now_nanos):
   parser = getattr(CS, "cp_cam", None)
   if parser is None or parser.bus != camera_bus:
     return None
-  state = parser.message_states.get(0x161)
-  if (state is None or not state.timestamps or state.ignore_checksum or state.ignore_counter
-      or len(parser.dat.get(0x161, b"")) != 32 or CS.adrv_0x161 is not parser.vl.get(0x161)):
-    return None
-  stamp = state.timestamps[-1]
-  # Do not use an older packet delivered after a newer one, or an ambiguous
-  # same-time batch. A rejected CRC never refreshes this last-good timestamp.
-  if (stamp <= 0 or not 0 <= now_nanos - stamp <= 250_000_000 or parser._last_update_nanos < stamp
-      or stamp != max(state.timestamps) or state.timestamps.count(stamp) != 1):
+  if not _fresh_cluster_template(parser, 0x161, CS.adrv_0x161, now_nanos, 250_000_000):
     return None
   # 0/1/2/4/6 are DBC display states; 8 is present in original PV5 captures.
   # Do not infer road paint color or feed these display codes to lane control.
@@ -1045,7 +1049,50 @@ def _apply_cluster_lane_lines(values, CS, lat_active, desire):
     _apply_lane_desire(values, desire)
 
 
-def _normalize_cluster_corner_objects(values, *, ccnc=False):
+# RadarState does not label the sensor on a lead. Only accept the verified
+# corner ID allocation when another provider cannot share it.
+_CLUSTER_RADAR_SOURCES = (HyundaiExtFlags.CORNER_RADAR_OBJECTS_235 | HyundaiExtFlags.CORNER_RADAR_OBJECTS_180 |
+                          HyundaiExtFlags.CORNER_RADAR_OBJECTS_430 | HyundaiExtFlags.BOSCH_RADAR |
+                          HyundaiExtFlags.RADAR_GROUP3 | HyundaiExtFlags.RADAR_GROUP4)
+
+
+def _cluster_corner_leads(CP, CS, camera_bus, now_nanos):
+  """Read-only, display-only. Never backfill CarState, a radar lead, or the camera templates."""
+  radar = getattr(CS, "radarState", None)
+  parser = getattr(CS, "cp_cam", None)
+  if (radar is None or parser is None or now_nanos is None or not CS.out.canValid or
+      not CP.openpilotLongitudinalControl or CP.notCar or CP.flags & HyundaiFlags.CANFD_CLUSTER_DIRECT_TX or
+      not CP.flags & HyundaiFlags.CANFD_HDA2 or (CP.extFlags & _CLUSTER_RADAR_SOURCES) != HyundaiExtFlags.CORNER_RADAR_OBJECTS_235 or
+      CS.out.gearShifter != "drive" or parser.bus != camera_bus or parser.bus_timeout):
+    return ()
+  errors = radar.radarErrors
+  if (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary or
+      radar.carStateMonoTime <= 0 or radar.mdMonoTime <= 0 or
+      not 0 <= now_nanos - radar.carStateMonoTime <= 150_000_000 or not 0 <= now_nanos - radar.mdMonoTime <= 150_000_000):
+    return ()
+
+  # A missing frame is not an empty slot. Both layouts must have fresh, validated input.
+  if not (_fresh_cluster_template(parser, 0x162, CS.ccnc_0x162, now_nanos, 120_000_000)
+          and _fresh_cluster_template(parser, 0x1EA, CS.adrv_0x1ea, now_nanos, 120_000_000)):
+    return ()
+
+  corners = []
+  for side, sign, lead in (("LF", 1, radar.leadLeft), ("RF", -1, radar.leadRight)):
+    if not (lead.status and lead.radar and CORNER_OBJECT_STABLE_TRACK_ID_START <= lead.radarTrackId < GROUP3_TRACK_ID_START and
+            5 < lead.dRel <= 60 and 2 <= sign * lead.yRel <= 5 and 1.8 <= sign * lead.dPath < 3.5 and
+            math.isfinite(lead.vLead) and lead.vLead > 2):
+      continue
+    if radar.leadOne.status and lead.radarTrackId == radar.leadOne.radarTrackId:
+      continue
+    key = side + "_DETECT"
+    if any(frame[key] or frame[key + "_DISTANCE"] or frame[key + "_LATERAL"]
+           for frame in (CS.ccnc_0x162, CS.adrv_0x1ea)):
+      continue
+    corners.append((key, lead.dRel, abs(lead.yRel)))
+  return corners
+
+
+def _normalize_cluster_corner_objects(values, *, ccnc=False, corners=()):
   # EV5 can report 0x162 corner geometry with DETECT=0 while 0x1ea marks it visible.
   # Use nonzero corner distance to show a gray car, including those hidden types.
   # 0x1ea uses different enums; retain its legacy hidden-to-visible normalization.
@@ -1056,6 +1103,11 @@ def _normalize_cluster_corner_objects(values, *, ccnc=False):
       values[key] = 3 if ccnc else 1
     elif ccnc and values[key] in (1, 2):  # 10-24 rlogs: stock flicks a box with distance 0 between car frames
       values[key] = 3
+
+  for key, distance, lateral in corners:
+    values[key] = 3 if ccnc else 1
+    values[key + "_DISTANCE"] = distance
+    values[key + "_LATERAL"] = lateral
 
 
 def _convert_ccnc_front_box_to_car(values):
@@ -1565,6 +1617,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         values["TauGapSet"] = hud_control.leadDistanceBars
         ret.append(packer.make_can_msg("ADRV_0x200", CAN.ECAN, values, rx_counter = rx_counter))
 
+      corners = _cluster_corner_leads(CP, CS, CAN.CAM, now_nanos) if enable_corner_radar > 0 else ()
       if CS.adrv_0x1ea is not None:
         values = copy.copy(CS.adrv_0x1ea)
         rx_counter = values.pop("COUNTER", None)
@@ -1578,7 +1631,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         values['RIGHT_BLINK_HOLD'] = 1 if hold == 4 else 0
 
         _apply_cluster_lane_lines(values, CS, lat_active, desire)
-        _normalize_cluster_corner_objects(values)
+        _normalize_cluster_corner_objects(values, corners=corners)
 
         ret.append(packer.make_can_msg("ADRV_0x1ea", CAN.ECAN, values, rx_counter = rx_counter))
 
@@ -1588,7 +1641,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         # RX-paced Panda forwarding replaces it with the original RX counter.
         rx_counter = values.pop("COUNTER", None)
 
-        _normalize_cluster_corner_objects(values, ccnc=True)
+        _normalize_cluster_corner_objects(values, ccnc=True, corners=corners)
         _convert_ccnc_front_box_to_car(values)
         _apply_ccnc_lead(values, hud_lead, CC.enabled)
 
