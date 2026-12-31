@@ -168,11 +168,6 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
         if contains(fp, 0, 1157) || contains(fp, 2, 1157) {
             ext_flags |= ext::HAS_LFAHDA;
         }
-        // CN7 also broadcasts 0x3EF, but its physical cruise switches are on CLU11. One source
-        // at startup for both carState and panda, even if 0x3EF arrives late.
-        if candidate == "HYUNDAI_ELANTRA_2021" && size(fp, 0, 0x4f1) == Some(4) {
-            safety_param |= safety::CLU11_CRUISE_BUTTONS;
-        }
         (
             contains(fp, 0, 0x58b),
             if flags & f::LEGACY != 0 {

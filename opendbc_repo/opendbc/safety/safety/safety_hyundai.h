@@ -56,7 +56,6 @@ static const CanMsg HYUNDAI_TX_MSGS[] = {
 
 static bool hyundai_legacy = false;
 static bool hyundai_cruise_buttons_alt = false;
-static bool hyundai_clu11_cruise_buttons = false;
 static bool hyundai_pedal_interceptor = false;
 static bool hyundai_pedal_interceptor_healthy = false;
 static uint32_t hyundai_pedal_interceptor_last_rx = 0U;
@@ -410,13 +409,13 @@ static void hyundai_rx_hook(const CANPacket_t *to_push) {
     }
 
     // ACC steering wheel buttons
-    // CN7 has an unrelated 0x3EF. Keep Casper EV's alternate source independent of CLU11.
-    if ((addr == 0x3EF) && (GET_LEN(to_push) == 8) && !hyundai_clu11_cruise_buttons) {
-      hyundai_cruise_buttons_alt = true;
+    if (addr == 1007) hyundai_cruise_buttons_alt = true; // CASPER_EV: 1007
+    if (addr == 1007) {      
       int cruise_button = (GET_BYTE(to_push, 7) >> 4) & 0x07U;
       bool main_button = GET_BIT(to_push, 58U);
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
-    } else if ((addr == 0x4F1) && (GET_LEN(to_push) == 4) && !hyundai_cruise_buttons_alt) {
+    }
+    else if (addr == 0x4F1 && !hyundai_cruise_buttons_alt) {
       int cruise_button = GET_BYTE(to_push, 0) & 0x7U;
       bool main_button = GET_BIT(to_push, 3U);
       hyundai_common_cruise_buttons_check(cruise_button, main_button);
@@ -663,14 +662,6 @@ static int hyundai_fwd_hook(CANPacket_t* to_send) {
   return bus_fwd;
 }
 
-// Bit 1024 of carrot-wip is ClassicCgwBlinker here; 2048 is free on classic CAN (CAN-FD: cluster direct TX).
-static void hyundai_init_cruise_buttons(uint16_t param) {
-  const int HYUNDAI_PARAM_CLU11_CRUISE_BUTTONS = 2048;
-  hyundai_clu11_cruise_buttons = GET_FLAG(param, HYUNDAI_PARAM_CLU11_CRUISE_BUTTONS);
-  hyundai_cruise_buttons_alt = false;
-  cruise_main_prev = 0;
-}
-
 /* case
   - legacy(on/off) + camera_scc(allways longitudinal on) + longitudinal(scc off)
 */
@@ -774,7 +765,6 @@ static safety_config hyundai_init(uint16_t param) {
 
   hyundai_common_init(param);
   hyundai_cgw_init(param);
-  hyundai_init_cruise_buttons(param);
   hyundai_legacy = false;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_healthy = false;
@@ -841,7 +831,6 @@ static safety_config hyundai_legacy_init(uint16_t param) {
 
   hyundai_common_init(param);
   hyundai_cgw_init(param);
-  hyundai_init_cruise_buttons(param);
   hyundai_legacy = true;
   hyundai_pedal_interceptor = false;
   hyundai_pedal_interceptor_rx = NULL;

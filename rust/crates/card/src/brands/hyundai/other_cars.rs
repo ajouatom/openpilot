@@ -387,59 +387,6 @@ fn a_casper_ev_reports_the_front_camera_and_the_cruise_fault_apart() {
     }
 }
 
-/// carrot interface.py: an Elantra CN7 also broadcasts an unrelated 0x3EF.
-#[test]
-fn an_elantra_cn7_reads_its_buttons_on_clu11_and_a_casper_on_0x3ef() {
-    use super::flags::safety;
-    let both = vec![(0, vec![(0x4f1, 4), (0x3ef, 8)])];
-    let settings = [("HyundaiCameraSCC", "2")];
-    for (candidate, fingerprints, clu11) in [
-        ("HYUNDAI_ELANTRA_2021", both.clone(), true),
-        (
-            "HYUNDAI_ELANTRA_2021",
-            vec![(0, vec![(0x4f1, 8), (0x3ef, 8)])],
-            false,
-        ),
-        ("HYUNDAI_CASPER_EV", both, false),
-    ] {
-        let mut car = Car::new(candidate, &fingerprints, &settings);
-        let param = car.params(|cp| cp.get_safety_configs().unwrap().get(0).get_safety_param());
-        assert_eq!(
-            param & safety::CLU11_CRUISE_BUTTONS != 0,
-            clu11,
-            "{candidate}"
-        );
-        assert_eq!(param & safety::CLASSIC_CGW_BLINKER, 0);
-        let pressed = |cs: car_state::Reader<'_>| {
-            cs.get_button_events()
-                .unwrap()
-                .iter()
-                .any(|event| event.get_pressed())
-        };
-        let mut press = |name: &str, signal: &str, value: f64, counter: f64| {
-            let mut frames = vec![
-                car.frame("CRUISE_BUTTON_ALT", 0, &[]),
-                car.frame("CLU11", 0, &[("CF_Clu_AliveCnt1", counter)]),
-            ];
-            frames.retain(|frame| frame.address != if name == "CLU11" { 0x4f1 } else { 0x3ef });
-            let signals = if name == "CLU11" {
-                vec![(signal, value), ("CF_Clu_AliveCnt1", counter)]
-            } else {
-                vec![(signal, value)]
-            };
-            frames.push(car.frame(name, 0, &signals));
-            car.step(20_000_000, frames, pressed)
-        };
-        // Cancel, first in one message and then in the other one.
-        for counter in 1..5 {
-            press("CLU11", "CF_Clu_CruiseSwState", 0., f64::from(counter));
-        }
-        assert_eq!(press("CLU11", "CF_Clu_CruiseSwState", 4., 5.), clu11);
-        press("CLU11", "CF_Clu_CruiseSwState", 0., 6.);
-        assert_eq!(press("CRUISE_BUTTON_ALT", "CruiseSwState", 4., 7.), !clu11);
-    }
-}
-
 /// carrot `CarInterface.update`: canValid covers every parser, the Comma Pedal's too.
 #[test]
 fn a_ray_ev_without_its_pedal_sensor_has_no_valid_can() {
