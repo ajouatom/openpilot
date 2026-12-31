@@ -116,6 +116,8 @@ pub const PROBE_BUDGET: Duration = Duration::from_millis(100);
 /// and the peer's history runs unevenly.
 pub const WARM_JOIN_FRAMES: u32 = 100;
 pub const WARM_FRAME: Duration = Duration::from_millis(50);
+/// In the error of a peer the speed gate keeps from driving (`status`).
+pub const TOO_SLOW: &str = "frames average";
 
 /// The peer's frame times over the last two seconds, judged against the
 /// comma's 20 Hz. A recurrent graph (N16, Cinque Terre V3) steps its own
@@ -152,6 +154,11 @@ impl SpeedGate {
     pub fn may_join(&self) -> bool {
         self.mean(Self::JOIN_FRAMES)
             .is_some_and(|mean| mean <= Self::JOIN_MEAN_MS)
+    }
+    /// The average that keeps a connected peer from ever joining.
+    pub fn kept_out(&self) -> Option<f64> {
+        self.mean(Self::LEAVE_FRAMES)
+            .filter(|mean| *mean > Self::JOIN_MEAN_MS)
     }
     /// The average that makes the driving peer leave, if it is that slow.
     pub fn too_slow(&self) -> Option<f64> {
@@ -343,11 +350,12 @@ impl Runtime {
                     } else {
                         0
                     };
+                    self.explain_speed();
                 } else if let Some(mean) = self.speed.too_slow() {
                     // Leaves at the next `begin`; the link stays up.
                     self.probe_passed = false;
                     self.detail = format!(
-                        "Jetlink frames average {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
+                        "Jetlink {TOO_SLOW} {mean:.0} ms, over the {} ms a 20 Hz frame allows; the internal model drives",
                         SpeedGate::LEAVE_MEAN_MS
                     );
                     eprintln!("{}", self.detail);
@@ -380,6 +388,20 @@ impl Runtime {
                 }
                 None
             }
+        }
+    }
+    /// Says why a connected peer does not take over, until it is fast enough.
+    fn explain_speed(&mut self) {
+        if self.speed.may_join() {
+            if self.detail.contains(TOO_SLOW) {
+                self.detail.clear();
+            }
+        } else if let (true, Some(mean)) = (self.detail.is_empty(), self.speed.kept_out()) {
+            self.detail = format!(
+                "Jetlink {TOO_SLOW} {mean:.0} ms, joining needs {} ms; the internal model drives",
+                SpeedGate::JOIN_MEAN_MS
+            );
+            eprintln!("{}", self.detail);
         }
     }
     /// Whether frames should carry N16 navigation inputs.
@@ -713,6 +735,22 @@ mod tests {
             .is_some_and(|mean| (mean - 70.).abs() < 1e-9));
         slow.clear();
         assert!(slow.too_slow().is_none());
+    }
+
+    #[test]
+    fn a_peer_too_slow_to_join_says_so_until_it_is_fast() {
+        let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+        for _ in 0..SpeedGate::LEAVE_FRAMES {
+            assert_eq!(runtime.detail, "");
+            runtime.speed.record(50.);
+            runtime.explain_speed();
+        }
+        assert!(runtime.detail.contains("frames average 50 ms"));
+        for _ in 0..SpeedGate::JOIN_FRAMES {
+            runtime.speed.record(40.);
+            runtime.explain_speed();
+        }
+        assert_eq!(runtime.detail, "");
     }
 
     #[test]

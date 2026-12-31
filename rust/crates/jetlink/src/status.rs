@@ -218,6 +218,40 @@ pub fn model_name(sha256: &str) -> String {
     }
 }
 
+/// Where a connection stopped, for the errors a user can act on. The peer's
+/// own text follows it in the web card.
+fn stopped_at(error: &str) -> Option<&'static str> {
+    [
+        (
+            crate::parallax::MISMATCH,
+            "버전 다름 · 콤마와 Jetson 재시작 필요",
+        ),
+        (
+            crate::client::NOT_INSTALLED,
+            "모델 없음 · 콤마와 Jetson 재시작 필요",
+        ),
+        (
+            "host lacks v2 stateful support",
+            "프로그램이 옛 버전 · 갱신 필요",
+        ),
+        ("unsupported USB speed", "USB3 케이블 필요"),
+        ("deadline exceeded", "응답 없음"),
+        ("gadget setup failed", "USB 준비 실패"),
+        ("preparation failed", "모델 준비 실패"),
+        ("engine failed", "모델 준비 실패"),
+        (crate::runtime::TOO_SLOW, "속도 부족 · 내장 모델 주행"),
+    ]
+    .into_iter()
+    .find_map(|(text, step)| error.contains(text).then_some(step))
+}
+/// The step in front of its error, or the error alone.
+fn explained(error: String) -> String {
+    match stopped_at(&error) {
+        Some(step) => format!("{step} ({error})"),
+        None => error,
+    }
+}
+
 /// carrot's `preparation_text`: what a host that is not driving yet is doing.
 pub fn preparation_text(link: &Value, model: &Value) -> &'static str {
     if truth(&model["active"]) {
@@ -369,7 +403,7 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
         return Some(result);
     }
     let error = if !truth(&model["active"]) && truth(&model["error"]) {
-        limited(&model["error"])
+        explained(limited(&model["error"]))
     } else {
         String::new()
     };
@@ -387,7 +421,7 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
     ) {
         result.severity = "error".into();
         result.reason = if truth(&link["error"]) {
-            limited(&link["error"])
+            explained(limited(&link["error"]))
         } else {
             "Host connection unavailable".into()
         };
@@ -457,7 +491,8 @@ pub fn badge(saved: &Value, link: &Value, model: &Value, now: f64) -> Option<Bad
             return None;
         }
         if health.severity == "error" {
-            return Some(Badge::new(format!("{label} ERROR"), "error"));
+            let step = stopped_at(&health.reason).unwrap_or("ERROR");
+            return Some(Badge::new(format!("{label} {step}"), "error"));
         }
         if health.severity == "warning" {
             return Some(Badge::new(format!("{label} HOT"), "loading"));
@@ -626,6 +661,38 @@ mod badge_tests {
             let model = json!({"updated": 20., "active": false, "error": model_error});
             assert_eq!(shown(&value, &model, 20.), pair("jetSON ERROR", "error"));
         }
+    }
+
+    #[test]
+    fn a_known_failure_names_the_step_it_stopped_at() {
+        let mut value = link("retrying", "x");
+        for (error, step) in [
+            (
+                crate::Error::Contract(crate::parallax::MISMATCH).to_string(),
+                "버전 다름 · 콤마와 Jetson 재시작 필요",
+            ),
+            (
+                crate::Error::Contract(crate::client::NOT_INSTALLED).to_string(),
+                "모델 없음 · 콤마와 Jetson 재시작 필요",
+            ),
+            (crate::Error::Deadline.to_string(), "응답 없음"),
+        ] {
+            value["error"] = json!(error);
+            assert_eq!(
+                shown(&value, &idle(), 20.),
+                pair(&format!("jetSON {step}"), "error")
+            );
+            let reason = diagnostics(&value, &value, &idle(), 20.).unwrap().reason;
+            assert_eq!(reason, format!("{step} ({error})"));
+        }
+        // A ready peer that is too slow to drive.
+        let ready = link("ready", "ready");
+        let model = json!({"updated": 20., "active": false,
+            "error": format!("Jetlink {} 55 ms", crate::runtime::TOO_SLOW)});
+        assert_eq!(
+            shown(&ready, &model, 20.),
+            pair("jetSON 속도 부족 · 내장 모델 주행", "error")
+        );
     }
 
     #[test]

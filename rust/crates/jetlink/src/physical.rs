@@ -127,6 +127,37 @@ pub fn host_needed(usb: &Path) -> bool {
     crate::gadget::egpu_present(usb).unwrap_or(true) || hub().unwrap_or(true)
 }
 
+/// What the log keeps of the Jetlink port: its roles and what enumerated on it.
+pub fn port(root: &Path) -> String {
+    let path = |absolute: &str| root.join(absolute.trim_start_matches('/'));
+    let word = |absolute: &str| role(&path(absolute)).unwrap_or_else(|| "?".into());
+    let mut devices: Vec<String> = fs::read_dir(path(USB_DEVICES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            fs::canonicalize(path).is_ok_and(|real| real.to_string_lossy().contains("a600000.dwc3"))
+        })
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            (name.contains('-') && !name.contains(':')).then_some(())?;
+            Some(format!(
+                "{}:{}",
+                role(&path.join("idVendor"))?,
+                role(&path.join("idProduct"))?
+            ))
+        })
+        .collect();
+    devices.sort();
+    format!(
+        "data={} power={} devices=[{}]",
+        word(DATA_ROLE),
+        word(POWER_ROLE),
+        devices.join(" ")
+    )
+}
+
 /// Wait for one stable target while a dock or eGPU enumerates. A swap can
 /// leave the port empty for 10-20 s, so a brief gap cannot clear the retry
 /// budget. A confirmed Jetlink session or a long unplug rearms it.
@@ -399,6 +430,7 @@ mod tests {
         let mut role = DeviceRole::default();
         let target = swap_target(root, Some("dfp"), Some("source")).unwrap();
         assert!(matches!(target, Host::Samsung { .. }));
+        assert_eq!(port(root), "data=dfp power=source devices=[04e8:6860]");
         let step = |role: &mut DeviceRole, now, host| {
             role.step(
                 now,

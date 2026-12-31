@@ -14,6 +14,7 @@ mod model_cache;
 mod upload;
 
 /// The boot gate handed its cable to the selected runtime (`RuntimeHandoff`).
+pub const NOT_INSTALLED: &str = "the Jetson has not installed the selected model from its release";
 pub const RUNTIME_HANDOFF: &str = "Jetson boot gate ended; reconnecting to runtime";
 pub struct Message {
     pub header: Header,
@@ -1006,9 +1007,7 @@ impl<T: Transport> Client<T> {
                 if orin.is_some() {
                     // carrot never uploads to a Jetson: it installs the model of
                     // the release the boot gate named.
-                    return Err(Error::Contract(
-                        "the Jetson has not installed the selected model from its release",
-                    ));
+                    return Err(Error::Contract(NOT_INSTALLED));
                 }
                 state = match self.upload_picked_model(pick) {
                     // A cable pulled mid-way is not the pick's fault.
