@@ -698,13 +698,19 @@ pub fn run(
                     f64::from(sources.car.get_v_ego()),
                     sources.car.get_steering_pressed(),
                 );
-                let join = join
-                    && !external_frame
-                    && !sources.control.get_lat_active()
-                    && !sources.control.get_long_active();
+                // carrot's handover rule (model_join.py), as for the Jetlink model.
+                let join = join && !external_frame;
+                let controlling =
+                    sources.control.get_lat_active() || sources.control.get_long_active();
                 let previous = active_recovery.policy.state;
                 let recovered = active_recovery
-                    .observe(now, healthy, now - camera_ready, dropped.dropped > 0)
+                    .observe(
+                        now,
+                        healthy,
+                        now - camera_ready,
+                        dropped.dropped > 0,
+                        controlling,
+                    )
                     .and_then(|()| {
                         active_recovery.tick(
                             now,
@@ -723,6 +729,16 @@ pub fn run(
                     }
                     Ok(None) if previous != active_recovery.policy.state => {
                         use openpilot_driving_modeld::recovery_policy::State;
+                        logger.emit(
+                            log_site!(),
+                            Record::text(
+                                Level::Info,
+                                format!(
+                                    "eGPU {:?} {}",
+                                    active_recovery.policy.state, active_recovery.detail
+                                ),
+                            ),
+                        )?;
                         match active_recovery.policy.state {
                             State::Recovering | State::Ready => {
                                 params.put_bool("UsbGpuLoading", true)?

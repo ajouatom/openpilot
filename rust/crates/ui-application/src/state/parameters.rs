@@ -64,6 +64,9 @@ pub struct ModelStatus {
     pub delivery_badge: Option<Badge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_badge: Option<Badge>,
+    /// Where and why the eGPU load, or its installation, last stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egpu_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jetlink_badge: Option<Badge>,
     /// The Jetson's USB CAN adapter is connected to this comma (can_badge.rs).
@@ -100,6 +103,8 @@ pub struct SlowParams {
     pub delivery_badge: Option<Badge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_badge: Option<Badge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egpu_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jetlink_badge: Option<Badge>,
     /// The Jetson's USB CAN adapter is connected to this comma (can_badge.rs).
@@ -163,6 +168,7 @@ impl SlowParams {
         self.usbgpu_compile_pending = models.compile_pending;
         self.delivery_badge = models.delivery_badge;
         self.recovery_badge = models.recovery_badge;
+        self.egpu_detail = models.egpu_detail;
         self.jetlink_badge = models.jetlink_badge;
         self.can_link = models.can_link;
         self.usbgpu_loading = params.boolean("UsbGpuLoading")?;

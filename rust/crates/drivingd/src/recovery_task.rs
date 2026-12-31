@@ -9,10 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The load was cancelled for the internal model, not for the eGPU.
+pub const LATE: &str = "internal model publication delayed";
+
 pub struct Health {
     origin: Instant,
     published: AtomicU64,
     good: AtomicBool,
+    /// A late internal frame does not matter now (`Policy::tolerant`).
+    tolerant: AtomicBool,
 }
 impl Default for Health {
     fn default() -> Self {
@@ -20,11 +25,13 @@ impl Default for Health {
             origin: Instant::now(),
             published: AtomicU64::new(0),
             good: AtomicBool::new(false),
+            tolerant: AtomicBool::new(false),
         }
     }
 }
 impl Health {
-    pub fn observe(&self, good: bool) {
+    pub fn observe(&self, good: bool, tolerant: bool) {
+        self.tolerant.store(tolerant, Ordering::Release);
         self.published.store(
             self.origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
             Ordering::Release,
@@ -121,8 +128,11 @@ impl<T: Candidate> Task<T> {
                                 // A held, loaded worker is idle: it no longer
                                 // competes with the internal model or times out.
                                 let held = hold && state.ready_at.is_some();
-                                let error = if !watch_health.healthy() && !held {
-                                    Some("internal model publication delayed")
+                                let error = if !watch_health.healthy()
+                                    && !held
+                                    && !watch_health.tolerant.load(Ordering::Acquire)
+                                {
+                                    Some(LATE)
                                 } else if started.elapsed().as_secs_f64() >= TASK_SECONDS
                                     && state.ready_at.is_none()
                                 {

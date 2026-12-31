@@ -245,6 +245,8 @@ function renderStatus(status) {
   detailEl.textContent = status.error_code
     ? t(Object.hasOwn(FALLBACK_STRINGS, failureKey) ? failureKey : "error_detail")
     : t(active ? "active_detail" : `${state}_detail`);
+  // Where an eGPU load stopped: the one line a tester can read out.
+  if (state.startsWith("recover") && status.detail) detailEl.textContent += ` · ${status.detail}`;
   recoveryEl.hidden = !runtimeFailure;
   recoveryEl.textContent = runtimeFailure ? t("recovery_restart") : "";
   if (blocked) {

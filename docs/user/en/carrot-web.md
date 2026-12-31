@@ -297,14 +297,14 @@ both comma and Jetson to download, verify, and apply the choice. A new Jetson mo
 needs engine preparation. The eGPU downloads the official precompiled PKL without
 recompiling the driving model itself. At ignition the drive starts at once on the internal model
 while the eGPU model loads in the background (yellow `eGPU` badge). Once it is ready, the eGPU
-takes over when the car is stopped or the driver steers, and openpilot is not in control (green badge).
+takes over when the car is stopped or the driver steers (green badge). If the load stops, the
+**Tools → eGPU status card** and the eGPU page of the comma's settings show in one line at which step and why.
 If an eGPU result takes longer than 0.15 seconds or the connection drops, the internal model drives right away.
 If a temporary problem ended the reloads for this drive, the eGPU model is loaded once more at the next ignition.
 After three loads that delayed the internal model, or when the model does not fit the connected GPU, it stays off until the comma reboots.
 
-Springbock and Springbock NOO v8 do not run on an eGPU yet (the list shows `no eGPU support`). With an eGPU
-and no Jetlink host they cannot be chosen; if one was already chosen, the comma drives on its internal model.
-A Jetlink App receives standard Springbock instead of NOO v8.
+On an eGPU, Springbock and Springbock NOO v8 are the same standard Springbock (navigation and Parallax need a Jetson).
+A Jetlink App also receives standard Springbock instead of NOO v8.
 
 When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
 cautions. Expand the version line to see what changed in V4.2.14. The model can drift on highways and may fail to stop

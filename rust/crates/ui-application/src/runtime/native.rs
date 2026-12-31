@@ -43,17 +43,20 @@ impl Runtime {
             let link = badges::read_fresh(Path::new(badges::LINK_STATUS), now);
             let model = badges::read_fresh(Path::new(badges::MODEL_STATUS), now);
             let saved = badges::read_json(Path::new(badges::LINK_STATUS));
+            let recovery = badges::read_recovery(Path::new(badges::RECOVERY_STATUS), now);
+            let delivery = badges::read_delivery(&models.cache);
+            let detail = |value: &serde_json::Value| {
+                let text = value["detail"].as_str().filter(|text| !text.is_empty());
+                text.map(str::to_owned)
+            };
             openpilot_usbgpu::model::status(&models)
                 .map(|status| ModelStatus {
                     compiled: status.compiled,
                     compile_pending: status.compile_pending,
-                    delivery_badge: badges::delivery_badge(&badges::read_delivery(&models.cache))
-                        .map(Into::into),
-                    recovery_badge: badges::recovery_badge(&badges::read_recovery(
-                        Path::new(badges::RECOVERY_STATUS),
-                        now,
-                    ))
-                    .map(Into::into),
+                    delivery_badge: badges::delivery_badge(&delivery).map(Into::into),
+                    recovery_badge: badges::recovery_badge(&recovery).map(Into::into),
+                    egpu_detail: detail(&recovery)
+                        .or_else(|| (delivery["state"] == "error").then(|| detail(&delivery))?),
                     jetlink_badge: badges::badge(&saved, &link, &model, now).map(Into::into),
                     can_link: can_badge::connected(
                         &badges::read_json(Path::new(can_badge::PATH)),

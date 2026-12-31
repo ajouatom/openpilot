@@ -45,7 +45,10 @@ pub struct Policy {
     pub reason: &'static str,
     pub budget: Budget,
     pub next_attempt: f64,
+    /// The drive has not used the eGPU yet: carrot's modeld start, not a recovery.
     first_start: bool,
+    /// The free first load was used; more loads count as attempts.
+    tried: bool,
     healthy_since: Option<f64>,
     last_publication: Option<f64>,
 }
@@ -57,6 +60,7 @@ impl Policy {
             budget,
             next_attempt: 0.,
             first_start: false,
+            tried: false,
             healthy_since: None,
             last_publication: None,
         }
@@ -72,9 +76,13 @@ impl Policy {
             self.state = State::Waiting;
         }
     }
-    /// The next attempt is the drive's first eGPU start, not a recovery retry.
+    /// No eGPU model was handed over in this drive yet.
     pub fn starting(&self) -> bool {
         self.first_start
+    }
+    pub fn handed_over(&mut self) {
+        self.first_start = false;
+        self.state = State::Idle;
     }
     pub fn stop(&mut self, reason: &'static str) {
         if self.state == State::Stopped {
@@ -105,6 +113,11 @@ impl Policy {
         self.last_publication
             .is_some_and(|last| (0. ..=MAX_PUBLICATION_GAP).contains(&(now - last)))
     }
+    /// carrot loads the first eGPU model with no internal model running, so a
+    /// late frame then matters only while openpilot is controlling the car.
+    pub fn tolerant(&self, controlling: bool) -> bool {
+        self.first_start && !controlling
+    }
     /// Caller cancels any in-flight preparation when this returns true.
     pub fn observe(
         &mut self,
@@ -113,13 +126,15 @@ impl Policy {
         work: f64,
         dropped: bool,
         task: bool,
+        controlling: bool,
     ) -> bool {
-        let good = published
-            && (0. ..=MAX_INTERNAL_WORK).contains(&work)
-            && !dropped
-            && self
-                .last_publication
-                .is_none_or(|last| (0. ..=MAX_PUBLICATION_GAP).contains(&(now - last)));
+        let good = self.tolerant(controlling)
+            || published
+                && (0. ..=MAX_INTERNAL_WORK).contains(&work)
+                && !dropped
+                && self
+                    .last_publication
+                    .is_none_or(|last| (0. ..=MAX_PUBLICATION_GAP).contains(&(now - last)));
         self.last_publication = published.then_some(now);
         if !good {
             self.healthy_since = None;
@@ -127,7 +142,10 @@ impl Policy {
                 if self.state != State::Stopped {
                     self.budget.bad_loads += 1;
                 }
-                self.stop("internal_delayed");
+                // The first load is tried again: `completed` sets the delay.
+                if !self.first_start || self.budget.bad_loads >= DELAYS.len() {
+                    self.stop("internal_delayed");
+                }
                 return true;
             }
         } else if self.healthy_since.is_none() {
@@ -154,7 +172,7 @@ impl Policy {
         {
             return false;
         }
-        if !std::mem::take(&mut self.first_start) {
+        if !self.first_start || std::mem::replace(&mut self.tried, true) {
             self.budget.attempts += 1;
         }
         self.state = State::Recovering;
@@ -167,7 +185,9 @@ impl Policy {
         if self.state == State::Stopped {
             return;
         }
-        let exhausted = self.budget.stopped || self.budget.attempts >= DELAYS.len();
+        // An earlier ignition's end does not take the retries of a first load.
+        let exhausted =
+            self.budget.stopped && !self.first_start || self.budget.attempts >= DELAYS.len();
         if exhausted || !retryable {
             self.stop(if exhausted {
                 "attempts_exhausted"
@@ -185,37 +205,76 @@ impl Policy {
 mod tests {
     use super::*;
 
-    /// Internal output on time for 3 s, then the start of a load.
+    /// Internal output on time for 3 s, then the start of a load. Openpilot is
+    /// controlling, so a late frame counts.
     fn begin(policy: &mut Policy, now: &mut f64) -> bool {
         for _ in 0..70 {
             *now += 0.05;
-            policy.observe(*now, true, 0.02, false, false);
+            policy.observe(*now, true, 0.02, false, false, true);
         }
         policy.begin(*now, true, false)
     }
 
     #[test]
-    fn a_late_frame_stops_the_egpu_until_the_next_ignition_not_the_next_boot() {
+    fn a_late_frame_ends_a_first_load_only_while_openpilot_controls() {
         let mut now = 100.;
         let mut policy = Policy::new(Budget::default());
         policy.startup();
         assert!(begin(&mut policy, &mut now));
-        assert!(policy.observe(now + 0.5, true, 0.02, false, true));
-        assert_eq!(policy.state, State::Stopped);
-        assert!(policy.budget.stopped);
-        assert!(!begin(&mut policy, &mut now), "not again in this drive");
+        // Parked or driven by hand: slow, dropped, missing, 0.5 s apart.
+        for (published, work, dropped) in
+            [(true, 0.2, false), (true, 0.02, true), (false, 0., false)]
+        {
+            now += 0.5;
+            assert!(!policy.observe(now, published, work, dropped, true, false));
+        }
+        assert_eq!(policy.state, State::Recovering);
+        // Controlling: cancelled, and loaded again after a pause.
+        now += 0.05;
+        assert!(policy.observe(now, true, 0.2, false, true, true));
+        policy.completed(now, true, false);
+        assert_eq!(policy.state, State::Waiting);
+        assert!(!begin(&mut policy, &mut now), "10 s pause");
+        now += 10.;
+        assert!(begin(&mut policy, &mut now));
 
+        // Once handed over, a retry is carrot's recovery: one late frame ends it.
+        policy.handed_over();
+        policy.failed(now, true, false, true);
+        now += 60.;
+        assert!(begin(&mut policy, &mut now));
+        assert!(policy.observe(now + 0.05, true, 0.2, false, true, false));
+        assert_eq!(policy.state, State::Stopped);
+        assert!(!begin(&mut policy, &mut now), "not again in this drive");
         // The next ignition starts modeld again with the saved budget.
         let mut policy = Policy::new(policy.budget);
         policy.startup();
         assert!(begin(&mut policy, &mut now));
-        // A failure then is final: the recoveries of this boot are spent.
-        let mut failed_load = Policy::new(policy.budget);
-        failed_load.startup();
-        assert!(begin(&mut failed_load, &mut now));
-        failed_load.completed(now, true, false);
-        assert_eq!(failed_load.state, State::Stopped);
+        policy.handed_over();
         policy.failed(now, true, false, true);
+        assert_eq!(policy.state, State::Stopped);
+    }
+
+    #[test]
+    fn a_first_load_that_fails_for_now_is_tried_again_in_the_same_drive() {
+        let mut now = 100.;
+        let mut policy = Policy::new(Budget::default());
+        policy.startup();
+        let mut loads = 0;
+        for _ in 0..10 {
+            now += 60.;
+            if begin(&mut policy, &mut now) {
+                assert!(policy.starting(), "still the first load, not a recovery");
+                loads += 1;
+                policy.completed(now, true, false);
+            }
+        }
+        assert_eq!((loads, policy.state), (4, State::Stopped));
+        // The next ignition gets one load; the retries of this boot are spent.
+        let mut policy = Policy::new(policy.budget);
+        policy.startup();
+        assert!(begin(&mut policy, &mut now));
+        policy.completed(now, true, false);
         assert_eq!(policy.state, State::Stopped);
     }
 
@@ -240,8 +299,7 @@ mod tests {
             let mut policy = ignition(budget);
             if begin(&mut policy, &mut now) {
                 loads += 1;
-                policy.observe(now + 0.5, true, 0.02, false, true);
-                policy.observe(now + 1., true, 0.02, false, true);
+                policy.observe(now + 0.5, true, 0.02, false, true, true);
             }
             budget = policy.budget;
         }
