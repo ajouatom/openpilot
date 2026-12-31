@@ -306,6 +306,9 @@ impl Runtime {
         self.cancel();
         self.model = None;
         self.parallax = None;
+        // The caller prepares a map, sound and side strips only for these.
+        self.navigation_model = false;
+        self.parallax_model = None;
         self.identity = None;
         self.abandoned = true;
         self.retry_at = Instant::now() + Duration::from_secs(5);
@@ -822,6 +825,15 @@ mod tests {
             runtime.explain_speed();
         }
         assert_eq!(runtime.detail, "");
+    }
+
+    #[test]
+    fn a_lost_peer_needs_no_inputs() {
+        let mut runtime = Runtime::new(Path::new("/nonexistent/carrot-jetlink.sock")).unwrap();
+        runtime.navigation_model = true;
+        runtime.parallax_model = Some(parallax::Profile::NooV8);
+        runtime.lost("unplugged");
+        assert!(!runtime.navigation_model() && runtime.parallax_model().is_none());
     }
 
     #[test]
