@@ -81,6 +81,8 @@ struct Rig {
     texts: Vec<f64>,
     /// STEERING_ANGLE and the unsigned STEERING_RATE of 0x125.
     wheel: [f64; 2],
+    /// Latitude and longitude of 0x206.
+    place: Option<[f64; 2]>,
 }
 
 /// The car's own speed limiter with panda in front of it.
@@ -201,6 +203,7 @@ impl Rig {
             desire_log: None,
             texts: Vec::new(),
             wheel: [0.; 2],
+            place: None,
         };
         rig.run(400);
         rig
@@ -297,6 +300,13 @@ impl Rig {
         }
         if self.desire_log.is_some() {
             frames.push(self.frame("ADRV_0x1ea", 2, &[]));
+        }
+        if let Some([north, east]) = self.place.filter(|_| self.cycle.is_multiple_of(10)) {
+            frames.push(self.frame(
+                "CANFD_VEHICLE_POSITION_206",
+                0,
+                &[("LATITUDE", north), ("LONGITUDE", east)],
+            ));
         }
         frames.push(self.speed_limiter());
         if (self.cycle + self.wheel_phase).is_multiple_of(2) {
@@ -1711,6 +1721,25 @@ fn the_rate_of_the_turning_wheel_has_the_direction_of_its_sensor() {
         assert_eq!(cs.get_steering_rate_deg(), rate);
         assert_eq!(cs.get_steering_angle_deg(), 0.);
     }
+}
+
+/// The filtered speed goes below zero there.
+#[test]
+fn the_cars_position_stays_valid_at_a_stop() {
+    let mut car = Rig::new("0");
+    car.place = Some([37.5, 127.]);
+    car.kph = 20.;
+    car.run(60);
+    let mut below = false;
+    for kph in (0..20).rev().chain([0; 100]) {
+        car.kph = f64::from(kph);
+        car.cycle();
+        let out = &car.hyundai.state.out;
+        let cs: car_state::Reader<'_> = out.get_root_as_reader().unwrap();
+        below |= cs.get_v_ego() < 0.;
+        assert!(cs.get_vehicle_gps().unwrap().get_valid(), "{kph} km/h");
+    }
+    assert!(below);
 }
 
 /// Our 0x400 and the car's at the same instant are bit errors for both.
