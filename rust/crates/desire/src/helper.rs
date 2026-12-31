@@ -191,6 +191,12 @@ pub struct DesireHelper {
     pub auto_turn_signal: u8,
     #[serde(skip)]
     pub auto_turn_signal_lane_change: bool,
+    /// The side of the turn under way, if the navigation asked for it itself.
+    #[serde(skip)]
+    route_turn: u8,
+    /// The navigation is no longer sent and has no such turn: `atc_type` counts for nothing.
+    #[serde(skip)]
+    pub atc_silent: bool,
     /// carrot 1aebc9dc4: latched at a maneuver start the ATC itself began;
     /// for its audio only, never steering or lamp admission.
     #[serde(skip)]
@@ -342,6 +348,8 @@ impl Default for DesireHelper {
             indicator_journal_time: 0.,
             auto_turn_signal: 0,
             auto_turn_signal_lane_change: false,
+            route_turn: 0,
+            atc_silent: false,
             atc_lane_change: false,
             tbt_lane_signal: false,
             bluetooth_lane_signal: 0,
@@ -802,9 +810,10 @@ impl DesireHelper {
         stale: bool,
     ) -> (u8, bool) {
         let kind = navigation.atc_type.as_str();
-        // What is no longer sent asks for nothing new. A turn under way goes on, as does
+        // What is no longer sent asks for nothing new. A turn of its own goes on, as does
         // a lane change, which needs no asking once it has begun.
-        let asks = !stale || matches!(self.desire, 1 | 2);
+        self.atc_silent = stale && self.route_turn == 0;
+        let asks = !self.atc_silent;
         let tesla = self.tesla.enabled;
         let app = self.tesla.app_direction;
         let mut blinker = 0;
@@ -1511,7 +1520,7 @@ impl DesireHelper {
                     input,
                     side,
                     self.turn_desire_state,
-                    &self.atc_type,
+                    if self.atc_silent { "" } else { &self.atc_type },
                     self.maneuver_type,
                 ),
                 None => Maneuver::None,
@@ -2023,6 +2032,12 @@ impl DesireHelper {
         } else if changing && !runs {
             self.lane_change_refused |= self.refusal.watch(self.lane_change_direction);
         }
+        // A new text drops the request for a frame, so this one is always to its side.
+        let route_asks = atc_enabled && !driver_enabled && !self.atc_silent;
+        self.route_turn = match self.desire {
+            side @ (1 | 2) if route_asks || side == self.route_turn => side,
+            _ => 0,
+        };
         // laneChangeFinishing only means the model's lane-change probability
         // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
         // without the lines ever moving over. Say in desireLog whether they
@@ -3938,33 +3953,114 @@ mod lane_tests {
     /// 12-22 08:12, 676 s: carrotMan stopped for the rest of the drive.
     #[test]
     fn a_navigation_that_is_no_longer_sent_starts_no_turn_and_ends_none() {
-        let mut far = input(20., "turn left", false);
-        for lever in [false, true] {
-            let mut helper = DesireHelper::new(false, None);
-            far.indicator.navigation_stale = false;
-            run(&mut helper, &far, 40);
-            let mut near = far.clone();
-            near.navigation.x_dist_to_turn = 15.;
-            near.indicator.navigation_stale = true;
-            run(&mut helper, &near, 40);
-            assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
-            if lever {
-                // The driver's asks as ever.
-                near.car.left_blinker = true;
-                near.car.blinker_lever = 2;
-                near.car.turn_signal_driver_direction = 1;
-                run(&mut helper, &near, 5);
-                assert_eq!(helper.desire, 1);
-                continue;
-            }
-            // Sent again: the turn comes at once, and stays when it stops now.
-            near.indicator.navigation_stale = false;
-            step(&mut helper, &near);
-            assert_eq!((helper.desire, helper.auto_turn_signal), (1, 1));
-            near.indicator.navigation_stale = true;
+        let mut helper = DesireHelper::new(false, None);
+        let far = input(20., "turn left", false);
+        run(&mut helper, &far, 40);
+        let mut near = far.clone();
+        near.navigation.x_dist_to_turn = 15.;
+        near.indicator.navigation_stale = true;
+        run(&mut helper, &near, 40);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
+        // Sent again: the turn comes at once, and stays when it stops now, whatever
+        // the lever adds.
+        near.indicator.navigation_stale = false;
+        step(&mut helper, &near);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (1, 1));
+        near.indicator.navigation_stale = true;
+        for lever in [false, true, false] {
+            latch(&mut near, lever);
             run(&mut helper, &near, 60);
             assert_eq!((helper.desire, helper.auto_turn_signal), (1, 1));
         }
+        // It ended: the old text does not bring it back.
+        near.lateral_active = false;
+        step(&mut helper, &near);
+        near.lateral_active = true;
+        run(&mut helper, &near, 60);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
+    }
+
+    /// The left lever latched, its lamp on.
+    fn latch(input: &mut Input, on: bool) {
+        input.car.left_blinker = on;
+        input.car.blinker_lever = if on { 2 } else { 0 };
+        input.car.turn_signal_driver_direction = u8::from(on);
+    }
+
+    #[test]
+    fn a_turn_of_the_levers_ends_with_it_once_the_navigation_is_silent() {
+        for kind in ["turn left", "turn right", "fork left", "atc left"] {
+            // A corner far from the car, or one the navigation alone takes for a turn.
+            for corner in [-6., -2.] {
+                let drive = |kind: &str| {
+                    let mut helper = DesireHelper::new(false, None);
+                    let mut near = input(20., kind, false);
+                    near.navigation.x_dist_to_turn = 15.;
+                    near.indicator.navigation_stale = true;
+                    near.model.road_edges[0] = vec![corner; N];
+                    let mut seen = Vec::new();
+                    for lever in [false, true, false] {
+                        latch(&mut near, lever);
+                        for _ in 0..40 {
+                            step(&mut helper, &near);
+                            seen.push((
+                                helper.desire,
+                                helper.auto_turn_signal,
+                                helper.lane_change_state,
+                            ));
+                        }
+                    }
+                    seen
+                };
+                let seen = drive(kind);
+                assert_eq!(seen, drive("none"), "{kind} {corner}");
+                assert_eq!(seen[60].0, u8::from(corner == -6.), "{kind}");
+                assert_eq!(seen[80], (0, 0, State::Off), "{kind}");
+            }
+        }
+        // It falls silent only while the lever's turn runs.
+        let mut helper = DesireHelper::new(false, None);
+        let mut near = input(20., "turn left", false);
+        run(&mut helper, &near, 40);
+        near.navigation.x_dist_to_turn = 15.;
+        latch(&mut near, true);
+        run(&mut helper, &near, 5);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (1, 0));
+        near.indicator.navigation_stale = true;
+        run(&mut helper, &near, 5);
+        latch(&mut near, false);
+        run(&mut helper, &near, 5);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
+    }
+
+    /// A fork that is a turn to the classifier has no turn lamp of its own.
+    #[test]
+    fn a_turn_at_a_fork_goes_on_when_the_navigation_falls_silent() {
+        let mut helper = DesireHelper::new(false, None);
+        let mut fork = input(20., "fork left", false);
+        fork.model.desire_state[1] = 0.5;
+        fork.model.road_edges[0] = (0..N).map(|i| if i < 12 { -2. } else { -8. }).collect();
+        run(&mut helper, &fork, 40);
+        assert_eq!((helper.desire, helper.auto_turn_signal), (1, 0));
+        fork.indicator.navigation_stale = true;
+        run(&mut helper, &fork, 40);
+        assert_eq!(helper.desire, 1);
+    }
+
+    /// An app's tap is not the navigation's turn.
+    #[test]
+    fn a_tap_does_not_wake_the_old_text() {
+        let mut helper = DesireHelper::new(false, None);
+        let mut near = input(20., "turn left", false);
+        near.navigation.x_dist_to_turn = 15.;
+        near.model.road_edges[0] = vec![-6.; N];
+        near.indicator.navigation_stale = true;
+        run(&mut helper, &near, 40);
+        let tap = |_| Some("laneLeft".to_owned());
+        helper.update(&near, Config::default, tap).unwrap();
+        assert_eq!(helper.desire, 1);
+        run(&mut helper, &near, 5);
+        assert_eq!(helper.desire, 0);
     }
 
     #[test]

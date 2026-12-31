@@ -172,6 +172,9 @@ pub(super) struct Frame {
     /// for the latched lever, the navigation's announcement and the rule. All of them
     /// when the car is not known.
     pub asks: u8,
+    /// The navigation's bit is only what it said last: a refusal outlives that, a turn of
+    /// the lever does not.
+    pub silent: bool,
     /// A lane change that is still in the queue.
     pub refused: bool,
     /// The lane change that has just left the queue goes in once more.
@@ -319,7 +322,8 @@ impl TurnMemory {
         // The lever is let go, and the navigation does not ask for it either. It stays
         // latched where the driver has only taken the wheel: none of the nine right
         // turns let go of in 100 h was made.
-        let same = self.direction | self.direction << NAVIGATION;
+        let announced = if f.silent { 0 } else { self.direction };
+        let same = self.direction | announced << NAVIGATION;
         if self.lever && f.asks & same == 0 {
             return self.cancel();
         }
@@ -523,6 +527,7 @@ pub(super) fn frame(
         edge,
         runs,
         asks,
+        silent: helper.atc_silent,
         intent: match (known, turn) {
             (false, _) => Intent::Unknown,
             (true, true) => Intent::Turn,
@@ -567,6 +572,7 @@ mod tests {
         intent: Intent::Turn,
         by_rule: false,
         asks: 0b10,
+        silent: false,
         refused: false,
         again: false,
         against: false,
@@ -1522,7 +1528,11 @@ mod tests {
                 helper.turn_by_rule = true;
                 for (cue, bit) in [("turn left", 4), ("turn right", 8), ("fork right", 0)] {
                     helper.atc_type = cue.into();
-                    assert_eq!(at(&helper, 10.02).asks, side | bit | RULE);
+                    for silent in [true, false] {
+                        helper.atc_silent = silent;
+                        let f = at(&helper, 10.02);
+                        assert_eq!((f.asks, f.silent), (side | bit | RULE, silent));
+                    }
                 }
                 helper.turn_by_rule = false;
                 assert!(!f.refused);
@@ -1578,6 +1588,68 @@ mod tests {
                 helper.lane_change_state = State::Starting;
                 assert_eq!(at(&helper, 10.02).car, None);
             }
+        }
+        Ok(())
+    }
+
+    /// The forced turn of the lever, with the navigation silent or its turn under way.
+    #[test]
+    fn the_levers_turn_leaves_with_it_whatever_a_silent_navigation_said() -> Result<(), Error> {
+        use openpilot_desire::types::{Config, Input};
+        for (kind, own) in [("none", false), ("turn left", false), ("turn left", true)] {
+            let config = || Config {
+                latched_turn: 50. / 3.6,
+                ..Config::default()
+            };
+            let mut helper = DesireHelper::new(false, None);
+            helper.config = config();
+            let mut memory = TurnMemory::default();
+            let mut input = Input::default();
+            input.car.v_ego = 2.;
+            input.car.turn_signal_driver_valid = true;
+            input.model.lane_line_probs = [0.; 4];
+            input.model.road_edges = [vec![-6.; 33], vec![6.; 33]];
+            input.navigation.atc_type = kind.into();
+            input.navigation.x_dist_to_turn = 15.;
+            // The lever's detent and its lamp; two flashes make the latch a turn.
+            let latched = [(1, true), (1, false), (1, true), (2, true), (2, true)];
+            let steps = std::iter::repeat_n((0, false), 5)
+                .chain(latched)
+                .chain([(0, false); 5]);
+            let mut held = Vec::new();
+            for (run, (lever, lamp)) in steps.enumerate() {
+                input.indicator.navigation_stale = !own || run >= 3;
+                input.car.blinker_lever = lever;
+                input.car.left_blinker = lamp;
+                input.car.blinker_lamp = u8::from(lamp);
+                input.car.turn_signal_driver_direction = u8::from(lever != 0);
+                let last = helper.desire;
+                helper.update(&input, config, |_| None).unwrap();
+                let car = message(|root| {
+                    let mut car = root.init_car_state();
+                    car.set_can_valid(true);
+                    car.set_gear_shifter(GearShifter::Drive);
+                    car.set_v_ego(2.);
+                    car.set_lat_enabled(true);
+                    car.set_blinker_lever(lever);
+                    car.set_turn_signal_driver_valid(true);
+                    car.set_turn_signal_driver_direction(u8::from(lever != 0));
+                });
+                let control = message(|root| root.init_car_control().set_lat_active(true));
+                let mut topics = Topics::new(crate::bus::TOPICS, Default::default())?;
+                topics.update(10.01, &[car, control])?;
+                let inputs = Inputs::read(&topics)?;
+                let edge = helper.desire != 0 && last != helper.desire;
+                let turn = (&helper, &memory);
+                let f = frame(&inputs, &topics, turn, 10.02, edge, true, true);
+                memory.before(&Frame {
+                    now: 10. + run as f64 * 0.05,
+                    ..f
+                });
+                held.push(memory.direction);
+            }
+            assert_eq!(held[9], 1, "{kind} {own}");
+            assert_eq!(held[10], u8::from(own), "{kind} {own}");
         }
         Ok(())
     }
