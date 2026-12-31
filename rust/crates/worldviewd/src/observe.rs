@@ -71,9 +71,10 @@ impl Observation {
             return None;
         };
         let v = cs.get_v_ego();
-        if !cs.get_can_valid() || !v.is_finite() || v < 0. {
+        if !cs.get_can_valid() || !v.is_finite() || v < -0.5 {
             return None;
         }
+        let v = v.max(0.);
         let mut obs = Self {
             frame: model.get_frame_id(),
             time: state.topic("modelV2").ok()?.log_mono_time,

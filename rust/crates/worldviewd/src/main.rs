@@ -426,21 +426,30 @@ impl Replay {
         Ok(())
     }
 }
+const MONITOR_INPUTS: &[&str] = &[
+    "sendcan",
+    "carControl",
+    "carState",
+    "longitudinalPlan",
+    "carParams",
+];
+
+fn monitor_options() -> Options {
+    Options {
+        poll: Poll::One("sendcan".into()),
+        ..Default::default()
+    }
+}
+
+fn observer_options() -> Options {
+    Options {
+        poll: Poll::One("modelV2".into()),
+        ..Default::default()
+    }
+}
+
 fn monitor(stop: &AtomicBool) -> Result<()> {
-    let mut sub = SubMaster::for_runtime(
-        &[
-            "sendcan",
-            "carControl",
-            "carState",
-            "longitudinalPlan",
-            "carParams",
-        ],
-        Options {
-            poll: Poll::One("sendcan".into()),
-            frequency: Some(100.),
-            ..Default::default()
-        },
-    )?;
+    let mut sub = SubMaster::for_runtime(MONITOR_INPUTS, monitor_options())?;
     let mut pm = PubMaster::for_runtime(&["worldViewCanWatchdog"])?;
     let mut w = Watchdog::default();
     while !stop.load(Ordering::Relaxed) {
@@ -466,14 +475,7 @@ fn observer(stop: &AtomicBool) -> Result<()> {
         None
     };
     let socket = wire::bind(wire::DAEMON)?;
-    let mut sub = SubMaster::for_runtime(
-        INPUTS,
-        Options {
-            poll: Poll::One("modelV2".into()),
-            frequency: Some(20.),
-            ..Default::default()
-        },
-    )?;
+    let mut sub = SubMaster::for_runtime(INPUTS, observer_options())?;
     let mut pm = PubMaster::for_runtime(&["worldViewState", "worldViewPlan"])?;
     let params = Params::for_runtime().ok();
     let mut replay = Replay::default();
@@ -622,5 +624,16 @@ mod tests {
             r.activation(),
             (false, false, false, true, "diagnostic_only")
         );
+    }
+
+    #[test]
+    fn submaster_configs_are_accepted() {
+        let monitor_state =
+            openpilot_messaging::state::State::new(MONITOR_INPUTS, monitor_options())
+                .expect("monitor SubMaster config must be valid");
+        assert!(monitor_state.update_frequency > 0.0);
+        let observer_state = openpilot_messaging::state::State::new(INPUTS, observer_options())
+            .expect("observer SubMaster config must be valid");
+        assert!(observer_state.update_frequency > 0.0);
     }
 }

@@ -189,7 +189,7 @@ pub fn fresh<'a>(
     ttl: u64,
 ) -> Option<openpilot_cereal::log_capnp::event::WhichReader<'a>> {
     let t = s.topic(name).ok()?;
-    if !t.valid || !t.seen || now.checked_sub(t.log_mono_time)? > ttl * 1_000_000 {
+    if !t.valid || !t.seen || now.saturating_sub(t.log_mono_time) > ttl * 1_000_000 {
         return None;
     }
     t.event().ok()?.which().ok()
