@@ -352,7 +352,8 @@ impl<'a> DrivingRuntime<'a> {
         }
         let side = helper.desire;
         let edge = (1..=2).contains(&side) && self.inputs.packed()[usize::from(side)] > 0.99;
-        let frame = crate::turn_memory::frame(inputs, topics, helper, now, edge, runs, fresh);
+        let turn = (helper, &self.turn);
+        let frame = crate::turn_memory::frame(inputs, topics, turn, now, edge, runs, fresh);
         let held = self.turn.holding();
         let ended = self.turn.fields(false);
         let change = self.turn.before(&frame);

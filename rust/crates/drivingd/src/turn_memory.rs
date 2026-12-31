@@ -453,10 +453,11 @@ fn view(
 }
 
 /// `fresh`: the camera frame is recent and calibrated.
+/// `memory` tells the side of a turn whose request has ended.
 pub(super) fn frame(
     inputs: &Inputs<'_>,
     topics: &Topics,
-    helper: &DesireHelper,
+    (helper, memory): (&DesireHelper, &TurnMemory),
     now: f64,
     edge: bool,
     runs: bool,
@@ -464,6 +465,7 @@ pub(super) fn frame(
 ) -> Frame {
     let car = inputs.car;
     let side = helper.desire;
+    let left = side == 1 || side == 0 && memory.direction == 1;
     let torque = car.get_steering_torque();
     let wheel = f64::from(car.get_steering_angle_deg());
     let speed = f64::from(car.get_v_ego());
@@ -529,9 +531,9 @@ pub(super) fn frame(
         by_rule: helper.turn_by_rule,
         refused: helper.lane_change_refused,
         again: helper.lane_change_again,
-        against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
+        against: car.get_steering_pressed() && if left { torque < 0. } else { torque > 0. },
         speed,
-        wheel: if side == 1 { wheel } else { -wheel },
+        wheel: if left { wheel } else { -wheel },
         yaw_rate: yaw_rate(topics, now).ok().flatten(),
         car: move_car.then(|| lane_move::Car {
             speed,
@@ -1508,7 +1510,8 @@ mod tests {
                 helper.gates.turn_allowed = true;
                 helper.right.side_object_detected = side == 2;
                 let at = |helper: &DesireHelper, now| {
-                    frame(&inputs, &topics, helper, now, false, true, true)
+                    let none = TurnMemory::default();
+                    frame(&inputs, &topics, (helper, &none), now, false, true, true)
                 };
                 let f = at(&helper, 10.02);
                 assert_eq!((f.intent, f.against, f.wheel), (Intent::Turn, against, 30.));
@@ -1546,6 +1549,28 @@ mod tests {
                     lamp: [false, side == 1],
                 };
                 assert_eq!(car, expected);
+                // The request has ended: the hand and the wheel are read for the turn in
+                // the memory, so the same push takes it back.
+                let mut memory = TurnMemory {
+                    direction: side,
+                    last_time: Some(9.97),
+                    ticks: 1,
+                    ..TurnMemory::default()
+                };
+                let ended = |m: &TurnMemory| {
+                    let f = frame(&inputs, &topics, (&helper, m), 10.02, false, true, true);
+                    assert_eq!((f.against, f.wheel), (against, 30.));
+                    f
+                };
+                for run in 0..AGAINST_RUNS {
+                    assert_eq!(memory.direction, side, "{run}");
+                    let f = Frame {
+                        now: 10.02 + f64::from(run) * 0.05,
+                        ..ended(&memory)
+                    };
+                    memory.before(&f);
+                }
+                assert_eq!(memory.direction, if against { 0 } else { side });
                 helper.right.side_object_detected = false;
                 (helper.left.bsd_hold_counter, helper.right.bsd_hold_counter) = (1, 1);
                 assert_eq!(at(&helper, 10.02).car.unwrap().beside, [true; 2]);
