@@ -1,7 +1,7 @@
 use crate::{
     curve::ModelPath,
     navigation::v2,
-    serv::{CarState, GpsInput, InstructionInput},
+    serv::{bump_shake::Pose, CarState, GpsInput, InstructionInput},
     speed_calib::{CarSample, GpsSample, Sample},
     Error,
 };
@@ -65,6 +65,7 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         speed_limit: f64::from(reader.get_speed_limit()),
         speed_limit_distance: f64::from(reader.get_speed_limit_distance()),
         speed_bump_distance: f64::from(reader.get_speed_bump_distance()),
+        pose: None, // another service: read() adds it
         school_zone_active: reader.get_school_zone_active(),
         vehicle_navi_active: reader.get_vehicle_navi_active(),
         vehicle_navi_temporary_target: f64::from(reader.get_vehicle_navi_temporary_target()),
@@ -124,11 +125,29 @@ pub fn fallback(state: &State) -> Result<Option<nav_instruction::Reader<'_>>, Er
     Ok(Some(topic!(state, "navInstruction", NavInstruction)))
 }
 
+/// The device's pitch and roll rate, while livePose is fresh and usable.
+fn pose(state: &State) -> Result<Option<Pose>, Error> {
+    let topic = state.topic("livePose")?;
+    if !topic.alive || !topic.valid {
+        return Ok(None);
+    }
+    let live = topic!(state, "livePose", LivePose);
+    let rate = live.get_angular_velocity_device()?;
+    Ok(
+        (live.get_inputs_o_k() && live.get_sensors_o_k() && rate.get_valid()).then(|| Pose {
+            time: topic.log_mono_time as f64 / 1e9,
+            pitch: f64::from(rate.get_y()),
+            roll: f64::from(rate.get_x()),
+        }),
+    )
+}
+
 pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
     let car_topic = state.topic("carState")?;
     let car = if car_topic.alive {
         let mut sample = car(topic!(state, "carState", CarState))?;
         sample.can_valid &= car_topic.valid;
+        sample.pose = pose(state)?;
         Some(sample)
     } else {
         None

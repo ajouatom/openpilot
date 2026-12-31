@@ -101,6 +101,7 @@ pub fn run(config: Config) -> Result<(), Error> {
         gps,
         "navInstruction",
         "carrotNavi",
+        "livePose",
     ];
     let mut sub = SubMaster::for_runtime(&topics, Options::default())?;
     let mut publisher = PubMaster::for_runtime(&["carrotMan", "navRoute", "navInstructionCarrot"])?;

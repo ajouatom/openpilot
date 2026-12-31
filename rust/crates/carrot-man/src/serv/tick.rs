@@ -238,13 +238,18 @@ impl CarrotServ {
             ramp_target,
             super::map_status::read_ramp_status,
         );
-        let bump_distance = self.speed.bump_hold.update(
+        self.update_bump_passed(car, delta);
+        let mut bump_distance = self.speed.bump_hold.update(
             car,
             self.vehicle_bump_enabled(),
             self.settings.bump_end_distance,
             delta,
             input.now,
         );
+        if self.speed.bump_passed {
+            self.speed.bump_hold.clear();
+            bump_distance = 0.;
+        }
         if let Some(car) = car {
             if self.vehicle_camera(car) {
                 vehicle_camera = current_speed(
@@ -1065,6 +1070,67 @@ mod camera_target_tests {
         assert_eq!(tick(&mut s, &car), (50., "hda".into()));
         car.speed_limit_distance = 0.;
         assert_eq!(tick(&mut s, &car).1, "gas");
+    }
+
+    /// carrot-wip-dev test_carrot_serv_stops_slowing_only_when_enabled_and_the_pose_is_alive:
+    /// the front wheels hit the bump 25 m before the navigation's point.
+    #[test]
+    fn a_bump_the_car_shook_over_stops_slowing_only_with_the_setting_and_a_pose() {
+        use crate::serv::bump_shake::Pose;
+        let rate = |x: f64| match x {
+            _ if x < 0. || x >= 8. => 0.,
+            _ if x < 1.6 => -0.17 * (1. - x / 1.6),
+            _ if x < 3.2 => 0.24 * (x - 1.6) / 1.6,
+            _ if x < 4.8 => 0.24 - 0.19 * (x - 3.2) / 1.6,
+            _ if x < 6.4 => 0.05 - 0.18 * (x - 4.8) / 1.6,
+            _ => -0.13 * (1. - (x - 6.4) / 1.6),
+        };
+        for (enabled, alive, early) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let mut s = serv(0., false);
+            s.settings.bump_shake_release = enabled;
+            s.settings.bump_end_distance = 2.;
+            let (mut x, mut released) = (0., None);
+            for step in 1..400 {
+                x += 0.35;
+                let car = CarState {
+                    speed_bump_distance: f64::max(0., 100. - x),
+                    v_ego: 7.,
+                    v_cruise: 60.,
+                    pose: alive.then(|| Pose {
+                        time: f64::from(step) * 0.05,
+                        pitch: rate(x - 75.),
+                        roll: 0.,
+                    }),
+                    ..CarState::default()
+                };
+                let decision = s.tick(TickInput {
+                    now: f64::from(step) * 0.05,
+                    car: Some(car),
+                    selfdrive_alive: true,
+                    distance_traveled: x,
+                    vision_speed: 250.,
+                    path_bend: None,
+                    route_speed: 250.,
+                    gps: GpsInput::default(),
+                    nav_instruction: None,
+                    lane_change_wait: 0,
+                });
+                let (speed, source) = (decision.desired_speed, decision.source);
+                if x > 60. && (source != "hda_bump" || speed > 60.) {
+                    released = Some(x);
+                    break;
+                }
+            }
+            let at = released.unwrap();
+            assert!(
+                if early { at < 86. } else { at >= 98. },
+                "{enabled} {alive}: {at}"
+            );
+        }
     }
 
     /// carrot_serv.update_navi: camera and section targets go through the
