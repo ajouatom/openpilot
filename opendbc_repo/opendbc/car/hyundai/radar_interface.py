@@ -15,7 +15,7 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.radar_lead_filter import RadarLeadFilter
-from opendbc.car.hyundai.values import DBC, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.values import CORNER_OBJECT_STABLE_TRACK_ID_START, DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
@@ -92,7 +92,6 @@ CORNER_OBJECT_430_INWARD_CENTER_ABS_YREL = 1.55
 CORNER_OBJECT_430_INWARD_KEEP_YVREL_ABS_YREL = 2.2
 CORNER_OBJECT_430_EARLY_INWARD_NONCENTER_FRAMES = 2
 CORNER_OBJECT_430_SIDE_KEEP_ABS_YREL = 2.0
-CORNER_OBJECT_STABLE_TRACK_ID_START = 1000
 CORNER_OBJECT_IDENTITY_STALE_CYCLES = 3
 CORNER_OBJECT_IDENTITY_MAX_DREL_DELTA = 7.0
 CORNER_OBJECT_IDENTITY_MAX_YREL_DELTA = 3.2
