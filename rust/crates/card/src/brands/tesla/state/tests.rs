@@ -437,3 +437,29 @@ fn a_gen2_frame_of_another_length_changes_nothing() {
     assert!(!unlatched(buckled));
     assert!(!unlatched(vec![0; 3]), "nor an open one");
 }
+
+/// test_gen2.py test_incomplete_vehicle_bus_never_assumes_buckled: the bus is
+/// watched, but a lone belt frame does not count.
+#[test]
+fn a_gen2_car_with_half_a_vehicle_bus_is_watched_and_reads_unbuckled() {
+    use crate::brands::tesla::HW4_GEN2;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../opendbc_repo/opendbc/dbc");
+    let mut state = State::new(&root, HW4_GEN2 | HAS_VEHICLE_BUS, 15., true, 0).unwrap();
+    let packet = Packet {
+        mono_time: N,
+        frames: vec![Frame {
+            address: 0x40a,
+            bus: 1,
+            data: vec![8; 8],
+        }],
+    };
+    let out = state.update(&[packet], N).unwrap();
+    let cs = out.get_root_as_reader::<car_state::Reader>().unwrap();
+    assert!(cs.get_seatbelt_unlatched());
+    let watched = state.vehicle.as_ref().unwrap().invalid_messages();
+    assert_eq!(watched, ["ID3F5VCFRONT_lighting 0x3F5"]);
+    assert!(State::new(&root, HW4_GEN2, 15., true, 0)
+        .unwrap()
+        .vehicle
+        .is_none());
+}

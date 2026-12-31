@@ -135,7 +135,7 @@ impl State {
         let (vehicle, body) = if gen2 {
             // carrot 9518ffdc: Gen2 reads lighting and seatbelt on the vehicle bus;
             // no infotainment gesture or TPMS telemetry.
-            if flags & super::HW4_GEN2_VEHICLE_BUS != 0 {
+            if flags & (HAS_VEHICLE_BUS | super::HW4_GEN2_VEHICLE_BUS) != 0 {
                 let mut p = Parser::new(
                     Arc::new(Dbc::load(&root.join("tesla_model3_vehicle.dbc"))?),
                     1,
@@ -633,7 +633,10 @@ impl State {
                     .signal_lazy("VehicleStatus", "allDoorsClosed", now)?
                     == 0.,
             );
-            if let Some(vehicle) = &mut self.vehicle {
+            // The bus is watched whenever it is wired; its body signals count only
+            // when the fingerprint had both messages.
+            let body = self.flags & super::HW4_GEN2_VEHICLE_BUS != 0;
+            if let Some(vehicle) = self.vehicle.as_mut().filter(|_| body) {
                 ret.set_left_blinker(
                     vehicle.signal_lazy(
                         "ID3F5VCFRONT_lighting",
