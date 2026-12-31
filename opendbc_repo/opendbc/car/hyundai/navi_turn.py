@@ -1,18 +1,6 @@
 import math
 
 
-def accepted_navigation_batch(cp, address, key):
-  """Keep accepted payloads paired with their own receipts, including CAN bursts."""
-  state = cp.message_states.get(address)
-  values = cp.vl_all.get(address, {})
-  count = len(values.get(key, ()))
-  if state is None or not count or count > len(state.timestamps) or any(len(v) != count for v in values.values()):
-    return
-  for i, timestamp in enumerate(list(state.timestamps)[-count:]):
-    if timestamp > 0 and 0 <= cp._last_update_nanos - timestamp <= 2_000_000_000:
-      yield timestamp, {k: samples[i] for k, samples in values.items()}
-
-
 class NaviTurn:
   """Selected-route ADASIS turns, never the unguided most-probable path (MPP).
 
@@ -62,20 +50,25 @@ class NaviTurn:
 
     packets = []
     for address, key in ((self.segment, 'BYTE_1'), (self.stub, 'STUB_OFFSET')):
-      state, values = cp.message_states.get(address), cp.vl_all.get(address, {})
+      values = cp.vl_all.get(address, {})
       count = len(values.get(key, ()))
-      if count and (state is None or count > len(state.timestamps) or any(len(v) != count for v in values.values())):
+      if not count:
+        continue
+      state = cp.message_states.get(address)
+      if state is None or count > len(state.timestamps) or any(len(v) != count for v in values.values()):
         # A lost reset in an unalignable burst must not leave old turns armed.
         self.path, self.points = None, []
         self.reset_time = now
         self.seen = {self.segment: now, self.stub: now}
         return None
-      for timestamp, values in accepted_navigation_batch(cp, address, key):
-        if timestamp > self.seen[address]:
-          packets.append((timestamp, address, values))
+      # Pair each accepted payload with its own receipt, even in a CAN burst.
+      for i, timestamp in enumerate(list(state.timestamps)[-count:]):
+        if timestamp > self.seen[address] and 0 <= now - timestamp <= 2_000_000_000:
+          packets.append((timestamp, address, {k: samples[i] for k, samples in values.items()}))
     # Recalculations cannot disappear behind a later SEGMENT in the same update.
     # Process SEGMENT first at equal receipts; discard stubs at the reset receipt.
-    packets.sort(key=lambda item: (item[0], item[1] != self.segment))
+    if len(packets) > 1:
+      packets.sort(key=lambda item: (item[0], item[1] != self.segment))
     for timestamp, address, values in packets:
       self.seen[address] = max(self.seen[address], timestamp)
       if address == self.segment:

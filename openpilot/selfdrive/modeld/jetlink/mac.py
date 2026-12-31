@@ -12,7 +12,7 @@ from openpilot.common.jetlink_peer import may_provision
 from openpilot.common.jetson_model import is_jetson
 from openpilot.selfdrive.modeld.jetlink.link import SPEC, validate_spec
 from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC, validate_model_spec
-from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, approved_spec, remember_spec
+from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, app_pick, approved_spec, check_app_pick, remember_spec
 from jetlink.client import EngineMissing
 from jetlink.transport.base import LinkError, LinkTimeout
 
@@ -182,7 +182,8 @@ def prepare(client, peer, offroad, connected, progress, cache=CACHE, mode='usb')
     raise ValueError(f'Unsupported {mode} Jetlink peer identity: {peer}')
 
   app_selection = app_capable
-  selected = peer.get('loaded') if app_selection else SPEC.sha256
+  picked = app_pick(peer) if app_selection else None
+  selected = (picked or peer.get('loaded')) if app_selection else SPEC.sha256
   if app_selection and selected is None:
     raise PreparationDeferred('Jetlink requires ignition off: select and prepare a driving model in the App')
   if app_selection:
@@ -227,8 +228,14 @@ def prepare(client, peer, offroad, connected, progress, cache=CACHE, mode='usb')
       current = client.state()
       if not isinstance(current, dict) or 'loaded' not in current:
         raise ValueError('Jetlink App did not report its loaded model')
+      check_app_pick(current, selected)
       if current['loaded'] != selected:
-        raise ModelChanged('Jetlink App engine changed before approval; reconnect to its current pick')
+        if picked is None:
+          raise ModelChanged('Jetlink App engine changed before approval; reconnect to its current pick')
+        # A previous preload is expected, but even an approved pick may
+        # have been unloaded since HELLO. Keep setup offroad throughout.
+        preloaded = False
+        require_setup(offroad, connected)
     args = {'frame_skip': SPEC.frame_skip, 'build_timeout': 900, 'should_stop': stopped, 'progress': report}
     try:
       result = client.ensure_engine(selected, SPEC.nbytes if selected == SPEC.sha256 else 0, **args)

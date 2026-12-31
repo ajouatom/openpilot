@@ -1,19 +1,32 @@
 """Voice requests through the full production cruise helper, with no vehicle IO."""
+import threading
 import time
 
 import pytest
 
-from openpilot.selfdrive.car.tests.test_toyota_pcm_mode0 import full_helper, make_cs, SubMaster, step  # noqa: F401
-from openpilot.selfdrive.carrot.assistant_speed import AssistantSpeed
+from openpilot.selfdrive.car.tests.test_toyota_pcm_mode0 import full_helper, make_cs, SubMaster, step as cruise_step  # noqa: F401
+from openpilot.selfdrive.car.tests.control_transport import SpeedHarness
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 
 
 @pytest.fixture
 def voice(full_helper, tmp_path):  # noqa: F811 - imported pytest fixture
-  full_helper.assistant_speed = AssistantSpeed(tmp_path)
+  tmp_path = tmp_path / 'speed'
+  full_helper.assistant_speed = SpeedHarness(tmp_path)
   full_helper._cruise_speed_min = 30
   full_helper._cruise_speed_max = 160
   return full_helper, tmp_path
+
+
+def step(helper, cs, sm):
+  speed = helper.assistant_speed
+  speed.service(helper.params)
+  result = cruise_step(helper, cs, sm)
+  speed.service(helper.params)
+  if speed.gap_watch is not None:
+    result = cruise_step(helper, cs, sm)
+    speed.service(helper.params)
+  return result
 
 
 def request(root, action, value=None):
@@ -122,3 +135,115 @@ def test_unsafe_or_unavailable_state_rejects_and_never_runs_later(voice, conditi
   step(helper, cs, state(cs))
   assert helper.v_cruise_kph != 100
   assert helper.params.get_int('LongitudinalPersonality') == gap_before
+
+
+@pytest.mark.parametrize('operation', ['request', 'cancel', 'gap', 'result'])
+def test_stalled_assistant_io_never_blocks_cruise_or_replays_late_command(voice, monkeypatch, operation):
+  helper, root = voice
+  now = [time.monotonic()]
+  speed = helper.assistant_speed = SpeedHarness(root, lambda: now[0])
+  cs = make_cs()
+  sm = state(cs)
+  helper.params.values.update(LongitudinalPersonality=1, LongitudinalPersonalityMax=3, CruiseGapLevels=0)
+  atomic_json(root / 'request.json', {'id': 'a' * 43, 'time': now[0],
+                                      'action': 'gap_min' if operation == 'gap' else 'speed_set', 'value': 100})
+  if operation == 'result':
+    speed.service(helper.params)
+    assert cruise_step(helper, cs, sm) == 100
+
+  entered, release = threading.Event(), threading.Event()
+  control = threading.get_ident()
+
+  def stall():
+    assert threading.get_ident() != control
+    entered.set()
+    assert release.wait(5)
+
+  from openpilot.selfdrive.carrot import assistant_publisher
+  original_read = assistant_publisher.read
+
+  def read(path):
+    if path.parent == root and path.stem == operation:
+      stall()
+    return original_read(path)
+
+  def write(path, result):
+    stall()
+    atomic_json(path, result)
+
+  class WorkerParams:
+    def get_int(self, key):
+      if key == 'LongitudinalPersonality' and operation == 'gap':
+        stall()
+      return helper.params.get_int(key)
+
+  monkeypatch.setattr(assistant_publisher, 'read', read)
+  if operation == 'result':
+    monkeypatch.setattr('openpilot.selfdrive.carrot.assistant_speed.atomic_json', write)
+  worker = threading.Thread(target=speed.service, args=(WorkerParams(),))
+  worker.start()
+  try:
+    assert entered.wait(5)
+    expected = 100 if operation == 'result' else 83
+    for _ in range(15):
+      now[0] += .01
+      assert cruise_step(helper, cs, sm) == expected
+    assert worker.is_alive()
+  finally:
+    release.set()
+    worker.join(5)
+  assert not worker.is_alive()
+  monkeypatch.setattr(assistant_publisher, 'read', original_read)
+  speed.service(helper.params)
+  assert cruise_step(helper, cs, sm) == expected
+  speed.service(helper.params)
+  assert read_json(root / 'result.json')['status'] == ('applied' if operation == 'result' else 'expired')
+  assert helper.params.get_int('LongitudinalPersonality') == 1
+  assert cruise_step(helper, cs, sm) == expected
+
+
+def test_revocation_while_waiting_for_cruise(voice):
+  helper, root = voice
+  request(root, 'speed_set', 100)
+  helper.assistant_speed.service(helper.params)
+  atomic_json(root / 'cancel.json', {'id': 'a' * 43})
+  cs = make_cs()
+  assert step(helper, cs, state(cs)) == 83
+  assert read_json(root / 'result.json')['status'] == 'cancelled'
+
+
+def test_gap_feedback_cannot_override_next_driver_input(voice, monkeypatch):
+  helper, root = voice
+  helper.params.values.update(LongitudinalPersonality=1, LongitudinalPersonalityMax=3, CruiseGapLevels=0)
+  cs = make_cs()
+  helper._lat_enabled = False
+  request(root, 'gap_min')
+  helper.assistant_speed.service(helper.params)
+  assert cruise_step(helper, cs, state(cs)) == 83
+  assert helper.assistant_speed.gap_watch is not None
+  original = helper._update_cruise_buttons
+
+  def driver_input(*args):
+    result = original(*args)
+    helper._lat_enabled = True
+    return result
+
+  monkeypatch.setattr(helper, '_update_cruise_buttons', driver_input)
+  cruise_step(helper, cs, state(cs))
+  assert helper._lat_enabled
+
+
+@pytest.mark.parametrize('stamp,read_at,delay', [(99.99, 100., 0.), (100., 101.01, 0.), (100., 100., .031)])
+def test_restart_expiry_and_stale_handoff_are_consumed_once(voice, stamp, read_at, delay):
+  helper, root = voice
+  now = [100.]
+  speed = helper.assistant_speed = SpeedHarness(root, lambda: now[0])
+  atomic_json(root / 'request.json', {'id': 'a' * 43, 'time': stamp, 'action': 'speed_set', 'value': 100})
+  now[0] = read_at
+  speed.service(helper.params)
+  now[0] += delay
+  cs = make_cs()
+  assert cruise_step(helper, cs, state(cs)) == 83
+  speed.service(helper.params)
+  assert read_json(root / 'result.json')['status'] == 'expired'
+  assert not speed.pending

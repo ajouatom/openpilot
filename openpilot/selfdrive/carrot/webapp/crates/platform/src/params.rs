@@ -24,7 +24,7 @@ mod stock;
 mod storage;
 mod vehicle;
 mod writer;
-pub use backup::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind, RESEARCH_MODE};
+pub use backup::{BACKUP_EXCLUDED, BACKUP_FIELDS, BackupField, BackupKind};
 pub use brightness::{BRIGHTNESS_KEY, Brightness};
 pub use destination::{Destination, DestinationSnapshot};
 pub use mapbox::{MapboxKey, MapboxStatus};

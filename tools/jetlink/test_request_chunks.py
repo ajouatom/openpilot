@@ -258,6 +258,33 @@ def test_native_packet_builder_is_byte_exact_with_actual_stream_serializer(size,
   parts = (memoryview(source)[:3], memoryview(source)[3:])
   wire = Wire(); C.send(wire.send, kind, 987654, parts)
   assert C.packets(kind, 987654, parts) == wire.packets
+  assert C.packet_batch(kind, 987654, parts) == b''.join(wire.packets)
+
+
+@pytest.mark.parametrize('quantum', [8192, 32768])
+@pytest.mark.parametrize('size', [1, 32720, 32721, 65440, 458996, 492920, 560801, 1048576])
+def test_batch_matches_original_aio_boundaries(quantum, size):
+  from jetlink.transport.request_writer import Writer
+
+  submissions = []
+  def record(context, data, size, lengths, count, timeout):
+    assert size == len(data) == sum(lengths) and count == len(lengths)
+    submissions.append((data, tuple(lengths), timeout))
+    return 0
+
+  writer = object.__new__(Writer)
+  writer.lib = NS(jetlink_writer_send=record)
+  writer.context, writer.quantum = 1, quantum
+  args = (P.Msg.INFER_REQ, 123, (bytes(size),))
+  writer.send(C.packets(*args), .1)
+  writer.send_batch(C.packet_batch(*args), .1)
+  assert submissions[0] == submissions[1]
+  for bad in (b'', bytes(34 * 32768 + 1), bytearray(10)):
+    with pytest.raises(ValueError):
+      writer.send_batch(bad, .1)
+  writer.context = None
+  with pytest.raises(RuntimeError):
+    writer.send_batch(b'closed', .1)
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='FunctionFS completion integration')

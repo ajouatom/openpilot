@@ -11,7 +11,9 @@ COMMIT = 1791158400
 
 
 @pytest.fixture
-def commands(monkeypatch):
+def commands(monkeypatch, tmp_path):
+  monkeypatch.setattr(build_time, 'LAST_SYNC', tmp_path / 'saved')
+  monkeypatch.setattr(build_time, 'NETWORK_SYNC', tmp_path / 'network')
   run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=f'{COMMIT}\n'))
   monkeypatch.setattr(build_time.subprocess, 'run', run)
   return run
@@ -69,3 +71,22 @@ def test_missing_git_metadata_never_sets_clock(commands):
   commands.side_effect = subprocess.CalledProcessError(128, ['git'], stderr='not a git repository')
   assert build_time.main() == 1
   assert commands.call_count == 1
+
+
+def test_offline_last_sync_is_a_floor_not_a_source(tmp_path, monkeypatch, commands):
+  build_time.remember_epoch(COMMIT + 100)
+  monkeypatch.setattr(build_time.time, 'time', Mock(side_effect=[COMMIT, COMMIT, COMMIT + 101]))
+  build_time.ensure_build_time(tmp_path)
+  assert commands.call_args.args[0][-1] == f'@{COMMIT + 101}'
+  commands.reset_mock()
+  build_time.NETWORK_SYNC.touch()
+  monkeypatch.setattr(build_time.time, 'time', lambda: COMMIT)
+  build_time.ensure_build_time(tmp_path)
+  assert commands.call_count == 1
+
+
+@pytest.mark.parametrize('value', [b'bad', b'0', b'9999999999', b'1791158400000'])
+def test_bad_saved_epoch_is_ignored(tmp_path, monkeypatch, value):
+  monkeypatch.setattr(build_time, 'LAST_SYNC', tmp_path / 'saved')
+  build_time.LAST_SYNC.write_bytes(value)
+  assert build_time.saved_epoch() == 0

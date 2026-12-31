@@ -13,7 +13,7 @@ from msgq.visionipc import VisionIpcClient, VisionStreamType, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.egpu_events import log_event
-from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
+from openpilot.common.runtime_diagnostics import PhaseTiming, RuntimeDiagnostics
 from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -27,7 +27,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_c
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
-from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
+from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState, prepare_model_layout
 from openpilot.common.file_chunker import open_file_chunked
 from openpilot.selfdrive.modeld.camera_sync import FrameMeta
 from openpilot.selfdrive.modeld.camera_gap import CameraGapTrace
@@ -438,6 +438,7 @@ def main(demo=False):
                                    any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_BLINKER_KICK for cfg in CP.safetyConfigs))
   boundary_observer = BoundaryObserver(cloudlog.event) if DH.boundary_indicator_supported else None
   nav_input = MapInput()
+  from openpilot.selfdrive.modeld.parallax.ready import publish_forecast
 
 
   frame = 0
@@ -446,25 +447,38 @@ def main(demo=False):
   vEgoStopping = get_stopping_speed(params)
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
   lat_delay_dynamic = lat_smooth_seconds
-  diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
+  diagnostics = RuntimeDiagnostics('modeld', cloudlog.event, peak_metric='postprocess_ms')
+  post = PhaseTiming()
+  from openpilot.common.control_io import ControlIO, Tuning
+  from openpilot.selfdrive.modeld.device_status import DeviceStatus
+
+  io = ControlIO()
+  DH.bind_cereal(io)
+  if hasattr(model, 'bind_io'):
+    model.bind_io(io)
+  DH.params = Tuning(io, DH.params, ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn'),
+                     floats=('LaneChangeDelay',), bools=('LaneChangeLeverWait',), interval=1.)
+  params = Tuning(io, params, live_ints=('CarrotCruiseMode',), live=('AlwaysLateral',),
+                  floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'VEgoStopping', 'CameraYawTrimDeg'),
+                  interval=1.)
+  io.start()
+  status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)
   camera_gap = CameraGapTrace(cloudlog.event)
   while True:
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     frame += 1
     if frame % 100 == 0:
+      params.begin_frame()
+      DH.params.begin_frame()
       custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
       lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
       long_delay = params.get_float("LongActuatorDelay")*0.01
       vEgoStopping = get_stopping_speed(params)
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
-      # eGPU power follows ignition on the vehicle. Keep UI state current when
-      # the shared USB hub is connected or removed after modeld starts.
-      usbgpu_present_now = usbgpu_present()
-      params.put_bool_nonblocking("UsbGpuPresent", usbgpu_present_now)
-      if usbgpu_present_now:
-        params.put_bool_nonblocking("UsbGpuHardwareSeen", True)
-      params.put_bool_nonblocking("UsbGpuCompiled", usbgpu_compiled_path() is not None)
+      status_poll.request()
 
+    receive_start = time.monotonic()
+    receive_cpu = time.thread_time()
     frames = camera_gap.receive(vipc_client_main, vipc_client_extra if use_extra_client else None)
     if frames is None:
       cloudlog.debug("camera pair unavailable or out of sync")
@@ -472,6 +486,11 @@ def main(demo=False):
     buf_main, meta_main, buf_extra, meta_extra = frames
 
     camera_ready = time.monotonic()
+    pre_receive_ms = (receive_start - loop_start) * 1000
+    camera_recv_ms = (camera_ready - receive_start) * 1000
+    pre_cpu_ms = (receive_cpu - cpu_start) * 1000
+    recv_cpu_ms = (time.thread_time() - receive_cpu) * 1000
+    polls, usb_ms, manifest_ms, poll_ms, poll_errors = status_poll.sample
     sm.update(0)
     if hasattr(model, 'update'):
       model.update(sm, meta_main)
@@ -543,6 +562,23 @@ def main(demo=False):
         model.parallax_input = None
         if sample is not None:
           model.parallax_input = partial(px_sensors.prepare, sample, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
+    prepared_messages = []
+    early_settings = []
+    settings_ms = 0.
+    setup_model = model if parallax_enabled and hasattr(model, 'frame_setup') else None
+    if setup_model is not None:
+      def setup_output():
+        model_event = messaging.new_message('modelV2')
+        prepare_model_layout(model_event.modelV2)
+        prepared_messages.extend((model_event, messaging.new_message('drivingModelData'), messaging.new_message('cameraOdometry')))
+        if DH.kick_supported:
+          # One sample for this in-flight frame only. Never let an optional read abort USB.
+          t0 = time.monotonic()
+          try:
+            early_settings.append((DH.read_indicator_settings(), (time.monotonic() - t0) * 1000))
+          except Exception:
+            pass  # Repeat the original read in DH.update.
+      model.frame_setup = setup_output
     mt1 = time.perf_counter()
     camera_age_at_run_ms = (inference_started - meta_main.timestamp_eof * 1e-9) * 1000
     inference_cpu_start = time.thread_time()
@@ -576,7 +612,11 @@ def main(demo=False):
       # the ordinary dropped-frame catch-up when required.
       last_vipc_frame_id = meta_main.frame_id
       continue
+    finally:
+      if setup_model is not None:
+        setup_model.frame_setup = None
     mt2 = time.perf_counter()
+    post.reset()
     inference_cpu_ms = (time.thread_time() - inference_cpu_start) * 1000
     model_execution_time = mt2 - mt1
     inference_backend, inference_usbgpu = type(model).__name__, model.usbgpu
@@ -586,10 +626,21 @@ def main(demo=False):
       if shadow_payload is not None:
         shadow_client, shadow_sample = shadow_payload
         shadow_client.submit(shadow_sample, meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof)
-      modelv2_send = messaging.new_message('modelV2')
-      drivingdata_send = messaging.new_message('drivingModelData')
-      posenet_send = messaging.new_message('cameraOdometry')
+      post.mark("shadow")
+      layout_ready = bool(prepared_messages) and getattr(model, 'active', False)
+      if layout_ready:
+        modelv2_send, drivingdata_send, posenet_send = prepared_messages
+        for event in prepared_messages:
+          event.logMonoTime = int(time.monotonic() * 1e9)
+      else:
+        modelv2_send = messaging.new_message('modelV2')
+        drivingdata_send = messaging.new_message('drivingModelData')
+        posenet_send = messaging.new_message('cameraOdometry')
 
+      indicator_settings = None
+      if layout_ready and early_settings:
+        indicator_settings, settings_ms = early_settings[-1]
+      post.mark("layout")
       lat_smooth_seconds_dynamic, y_std_1s, lat_smooth_extra = get_lat_smooth_seconds_dynamic(
           model_output,
           lat_smooth_seconds,
@@ -600,9 +651,14 @@ def main(demo=False):
         lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
       action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
+      post.mark("action")
       if parallax_enabled:
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
+        observation = model_output.pop('_ready_forecast', None)
         corrections = model_output.pop('_noo', None)
+        if observation is not None and corrections is not None:
+          publish_forecast(modelv2_send.modelV2, observation, sm, meta_main, meta_extra, px_calibrated,
+                           px_mode, inference_started)
         if corrections is not None:
           apply_readout(action, corrections, modelv2_send.modelV2.nooReadout)
         now = time.monotonic()
@@ -610,17 +666,19 @@ def main(demo=False):
                           DH.lane_change_state != log.LaneChangeState.off, now, enabled=lane_switch.update(now))
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.2.25'
+          modelv2_send.modelV2.parallaxHead = 'V4.4.6'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
         else:
           model_output.pop('_parallax_scene', None)
+      post.mark("parallax")
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
-                     frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, live_calib_seen)
+                     frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, live_calib_seen, layout_ready=layout_ready)
 
+      post.mark("model_fill")
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
@@ -641,14 +699,22 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      turn_navigation = None
+      if (modelv2_send.modelV2.nooReadout.present and sm.valid['navRoute'] and len(sm['navRoute'].coordinates) >= 2 and
+          0 <= indicator_now - sm.recv_time['navRoute'] < 3 and sm.valid['navInstructionCarrot'] and
+          0 <= indicator_now - sm.recv_time['navInstructionCarrot'] < .35):
+        turn_navigation = (sm['navRoute'].carrotRouteId, sm['navInstructionCarrot'].allManeuvers)
+      post.mark("indicator_context")
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
-                indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
-                indicator_yaw_rate=indicator_yaw_rate,
+                carstate_updated=sm.updated['carState'], indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
+                indicator_yaw_rate=indicator_yaw_rate, turn_navigation=turn_navigation, turn_map_valid='nav_map' in inputs,
                 assistant_valid=indicator_valid and sm.valid['radarState'] and sm.alive['radarState'] and
                 0 <= indicator_now-sm.recv_time['radarState'] < .35,
                 atc_valid=indicator_valid and all(sm.valid[k] and sm.alive[k] and
                   0 <= indicator_now-sm.recv_time[k] < .35 for k in ('carrotMan', 'radarState')),
-                turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose)
+                turn_hold_allowed=turn_hold_allowed, turn_pose=turn_pose,
+                indicator_settings=indicator_settings, post_timing=post)
+      post.mark("desire")
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       modelv2_send.modelV2.meta.atcLaneChange = DH.atc_lane_change
@@ -678,6 +744,7 @@ def main(demo=False):
         preparation = DH.model_indicator.manual_turn.candidate
       modelv2_send.modelV2.meta.indicatorPrepareDirection = preparation[0] if preparation and not observation else 0
       modelv2_send.modelV2.meta.indicatorPrepareSource = preparation[1] if preparation and not observation else ''
+      post.mark("indicator_output")
       if boundary_observer is not None:
         # Read-only experiment: independent of navigation freshness, no request/desire assignment.
         boundary_observer.observe(indicator_now, sm['carState'], modelv2_send.modelV2,
@@ -687,6 +754,7 @@ def main(demo=False):
           busy=DH.lane_change_state in (log.LaneChangeState.laneChangeStarting, log.LaneChangeState.laneChangeFinishing),
           legacy_direction=DH.boundary_indicator.request_direction)
 
+      post.mark("boundary")
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 
@@ -706,14 +774,21 @@ def main(demo=False):
       mt3 = time.perf_counter()
       drivingdata_send.drivingModelData.modelExecutionTime = mt3 - mt1
 
-      fill_driving_model_data(drivingdata_send, modelv2_send)
+      post.mark("meta")
+      fill_driving_model_data(drivingdata_send, modelv2_send,
+                              position=model_output['plan'][0, :, Plan.POSITION] if layout_ready else None)
       # Slow PC inference can exceed locationd's rewind window. The simulator
       # pose represents current simulated motion, so timestamp it at publish.
       pose_timestamp_eof = time.monotonic_ns() if SIMULATION else meta_main.timestamp_eof
+      post.mark("driving_fill")
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, pose_timestamp_eof, live_calib_seen)
+      post.mark("pose_fill")
       pm.send('modelV2', modelv2_send)
+      post.mark("model_send")
       pm.send('drivingModelData', drivingdata_send)
+      post.mark("driving_send")
       pm.send('cameraOdometry', posenet_send)
+      post.mark("pose_send")
       if usbgpu_startup_pending:
         # Clear only after all first-frame outputs are on the bus so selfdrived
         # cannot observe "ready" before modelV2 and its dependants can run.
@@ -745,18 +820,28 @@ def main(demo=False):
         if egpu_recovery.task is not None:
           egpu_recovery.task.cancel.set()
         egpu_recovery = None
+    post.mark("recovery")
+    post_ms = (time.perf_counter() - mt2) * 1000
+    # Keep all phases for the slowest single frame, not maxima taken from different frames.
+    slow = {k: round(v, 3) for k, v in post.metrics.items()} if post_ms >= 6 else {}
     camera_gap.record(meta_main.frame_id, vipc_dropped_frames, inference_backend,
                       camera_wait=(camera_ready - loop_start) * 1000,
+                      pre_receive=pre_receive_ms, camera_recv=camera_recv_ms, pre_cpu=pre_cpu_ms, recv_cpu=recv_cpu_ms,
+                      loop_count=frame, refresh=int(frame % 100 == 0), poll_id=polls, poll_errors=poll_errors,
+                      worker_usb=usb_ms, worker_manifest=manifest_ms, worker_total=poll_ms,
                       before_inference=(inference_started - camera_ready) * 1000,
                       inference=model_execution_time * 1000,
-                      postprocess=(time.perf_counter() - mt2) * 1000,
+                      postprocess=post_ms, settings_overlap=settings_ms, **slow,
                       loop=(time.monotonic() - loop_start) * 1000)
     diagnostics.record(
-      context={'backend': inference_backend, 'usbgpu': inference_usbgpu, 'frame_id': meta_main.frame_id},
+      context={'backend': inference_backend, 'usbgpu': inference_usbgpu, 'frame_id': meta_main.frame_id,
+               'post_phases_ms': slow},
       camera_wait_ms=(camera_ready - loop_start) * 1000,
+      pre_receive_ms=pre_receive_ms, camera_recv_ms=camera_recv_ms, pre_cpu_ms=pre_cpu_ms, recv_cpu_ms=recv_cpu_ms,
+      poll_count=polls, poll_cost_ms=poll_ms, poll_errors=poll_errors,
       camera_age_at_run_ms=camera_age_at_run_ms,
       inference_ms=model_execution_time * 1000, inference_thread_cpu_ms=inference_cpu_ms,
-      postprocess_ms=(time.perf_counter() - mt2) * 1000,
+      postprocess_ms=post_ms, settings_overlap_ms=settings_ms,
       loop_ms=(time.monotonic() - loop_start) * 1000, thread_cpu_ms=(time.thread_time() - cpu_start) * 1000,
       dropped_frames=vipc_dropped_frames, published=int(model_output is not None),
       **(getattr(getattr(model, 'warp', None), 'stage_timings', {}) if getattr(model, 'active', False) else {}),

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -172,15 +173,75 @@ def selected_commit(selection):
   return selection['source_commit']
 
 
+def _managed(path):
+  info = path.lstat()
+  return info.st_uid == os.geteuid() and not (info.st_mode & 0o022)
+
+
+def _release_id(releases, path):
+  # Only direct, unpacked updater releases. Never walk through an alias.
+  if (path.parent != releases or not re.fullmatch(r'[0-9a-f]{40}', path.name)
+      or path.is_symlink() or not path.is_dir() or not _managed(path)):
+    return None
+  source = path / 'SOURCE_COMMIT'
+  if source.is_symlink() or not source.is_file() or not _managed(source) or source.read_text().strip() != path.name:
+    return None
+  return path.name
+
+
+def prune_releases(incoming=None):
+  """Caller holds the update lock. Never turn a cleanup error into a rollback."""
+  releases, updates = ROOT / 'releases', ROOT / 'updates'
+  removed = 0
+  try:
+    if any(p.is_symlink() or not p.is_dir() or not _managed(p) for p in (ROOT, releases, updates)):
+      return
+    if any(os.path.lexists(updates / name) for name in ('pending.json', 'transaction.json')):
+      return
+    previous = updates / 'previous.json'
+    link = ROOT / 'current'
+    if not link.is_symlink() or link.lstat().st_uid != os.geteuid():
+      return
+    if previous.is_symlink() or not previous.is_file() or not _managed(previous):
+      return
+    current = _release_id(releases, ROOT / link.readlink())
+    rollback = _release_id(releases, Path(json.loads(previous.read_text())['release']))
+    if not current or not rollback or current == rollback:
+      return
+    keep = {current, rollback, incoming}
+    # A recursive removal must not descend into a mounted filesystem.
+    mounts = [line.split()[4] for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+    if not shutil.rmtree.avoids_symlink_attacks:
+      return
+    for path in releases.iterdir():
+      if path.name in keep or not _release_id(releases, path):
+        continue
+      marker = path / '.bundle-sha256'
+      if (marker.is_symlink() or not marker.is_file() or not _managed(marker)
+          or not re.fullmatch(r'[0-9a-f]{64}', marker.read_text().strip())
+          or any(m == str(path) or m.startswith(str(path) + '/') for m in mounts)):
+        continue
+      try:
+        archive = updates / (path.name + '.tar.gz')
+        if not archive.is_symlink() and archive.is_file() and _managed(archive) and archive.stat().st_nlink == 1:
+          archive.unlink()
+        shutil.rmtree(path)
+        removed += 1
+      except OSError as exc:
+        print('Jetson release cleanup skipped', path.name, exc, flush=True)
+  except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError) as exc:
+    print('Jetson release cleanup deferred:', exc, flush=True)
+  if removed:
+    print('Removed obsolete Jetson releases:', removed, flush=True)
+
+
 def stage_manifest(manifest, progress=None):
-  if manifest.get('delivery') == 'usb':
-    from usb_release import selection
-    selected_commit(manifest)
+  if manifest.get('delivery') in ('usb', 'local'):
     from local_release import stage as stage_local
-    stage_local(ROOT, selection(manifest), progress)
-    return
-  if manifest.get('delivery') == 'local':
-    from local_release import stage as stage_local
+    prune_releases(selected_commit(manifest))
+    if manifest['delivery'] == 'usb':
+      from usb_release import selection
+      manifest = selection(manifest)
     stage_local(ROOT, manifest, progress)
     return
   from finalize_sd_image import extract_bundle
@@ -194,6 +255,7 @@ def stage_manifest(manifest, progress=None):
   check_runtime(manifest)
   updates = ROOT / 'updates'
   updates.mkdir(exist_ok=True)
+  prune_releases(commit)
   bundle = updates / (commit + '.tar.gz')
   item = manifest['bundle']
   fetch(item['url'], bundle, item['sha256'], item['size'], progress=progress)
@@ -302,6 +364,9 @@ def activate():
     transaction.unlink(missing_ok=True)
     os.sync()
     print('Candidate rejected; retaining previous release:', error, flush=True)
+  else:
+    # The new current link and previous.json are durable; recovery is complete.
+    prune_releases()
 
 
 def automatic_stage():
@@ -335,7 +400,7 @@ def automatic_stage():
 def main():
   import fcntl
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument('action', choices=['stage', 'activate', 'automatic', 'boot'])
+  parser.add_argument('action', choices=['stage', 'activate', 'automatic', 'boot', 'cleanup'])
   parser.add_argument('--manifest', default=DEFAULT_MANIFEST)
   args = parser.parse_args()
   if os.geteuid() != 0:
@@ -356,12 +421,21 @@ def main():
     status = json.loads(Path('/run/carrot-storage.json').read_text())
     if status.get('state') != 'protected':
       print('DATA unavailable; keeping immutable recovery runtime', flush=True)
-      if not boot_gate:
+      if not boot_gate or args.action == 'cleanup':
         return
       # Leave the services blocked and expose the storage failure over USB.
   with Path('/run/carrot-jetlink-update.lock').open('w') as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if args.action == 'boot':
+    try:
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+      if args.action == 'cleanup':
+        return
+      raise
+    if args.action == 'cleanup':
+      from boot_update import runtime_ready
+      if not boot_gate or runtime_ready():
+        prune_releases()
+    elif args.action == 'boot':
       if not boot_gate:
         raise RuntimeError('Boot gate policy is not enabled for this boot')
       boot()

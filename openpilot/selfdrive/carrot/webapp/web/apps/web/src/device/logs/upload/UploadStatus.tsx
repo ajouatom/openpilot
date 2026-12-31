@@ -99,7 +99,7 @@ export function UploadStatus(props: {
         </Show>
       </>}</Show>
       <Show when={error() ? undefined : details()} fallback={
-        <Show when={!error()}><span role="status"><Spinner size="sm" /> {notices().loading}</span></Show>
+        <Show when={!error()}><span role="status"><Spinner size="sm" /> {t().phase.checking}</span></Show>
       }>
         {data => {
           const job = () => data().job;

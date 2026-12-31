@@ -197,7 +197,7 @@ def record_automatic_cancel_requests(sock, automatic_cancel, now, replay, filter
       automatic_cancel.record(event_time, packet.carControl.cruiseControl.cancel)
 
 
-def run_dm2(params, experimental, initial_car_params=None):
+def run_dm2(params, experimental, initial_car_params=None, *, bluetooth=None):
   # Read after process launch: process replay sets the environment before this
   # worker starts, while Python's module cache can predate that environment.
   replay = "REPLAY" in os.environ
@@ -215,7 +215,8 @@ def run_dm2(params, experimental, initial_car_params=None):
   cancel_sequence = CancelPressSequence()
   automatic_cancel = AutomaticCancelFilter()
   filter_automatic_cancel = cancel_echo_filter_required(initial_car_params)
-  bluetooth = CommandReader('attention')
+  if bluetooth is None:
+    bluetooth = CommandReader('attention')
   camera_health = CameraAvailability()
   touch_evidence = SteeringTouchEvidence()
   rk = Ratekeeper(int(1 / DT_DMON), print_delay_threshold=None) if replay else DmRatekeeper(DT_DMON)
@@ -403,7 +404,9 @@ def main():
   # race the 0.02 Hz carParams publication. Driver View remains nonblocking.
   cp_bytes = params.get("CarParams", block=params.get_bool("IsOnroad"))
   initial_car_params = messaging.log_from_bytes(cp_bytes, car.CarParams) if cp_bytes is not None else None
-  run_dm2(params, experimental_mode(params), initial_car_params)
+  bluetooth = CommandReader('attention')
+  bluetooth.bind_cereal()
+  run_dm2(params, experimental_mode(params), initial_car_params, bluetooth=bluetooth)
 
 
 if __name__ == '__main__':

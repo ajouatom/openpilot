@@ -3,10 +3,11 @@ import { historyLabels, sourceLabel } from '../apps/web/src/device/settings/hist
 import { popularCopy } from '../apps/web/src/device/settings/popularLabels.ts';
 
 const speed = 'AutoTurnControlSpeedTurn';
+const gap = 'TFollowGap1';
 
 export function settingsTrial(brightness) {
   const values = {
-    UseWideCamera: 0, CruiseGapLevels: 2, SpeedTFFactor: 10, SoundLanguageSetting: 'auto', DriverMonitoringMode: 0, [speed]: 80,
+    UseWideCamera: 0, CruiseGapLevels: 2, SpeedTFFactor: 10, SoundLanguageSetting: 'auto', DriverMonitoringMode: 0, [speed]: 80, [gap]: 110,
     AutoTurnControl: 1, AutoTurnControlRightLaneChange: 150, AutoTurnControlTurnEnd: 3, AutoTurnMapChange: 0,
   };
   const units = { [speed]: 0 };
@@ -46,9 +47,11 @@ export function settingsTrial(brightness) {
       assert.equal(request.method(), 'PATCH');
       const data = request.postDataJSON();
       if (path === '/api/v1/settings/unit') {
-        assert.deepEqual(data, { name: speed, index: 1, expected_index: units[speed] });
-        units[speed] = data.index;
-        return route.fulfill({ json: { name: speed, index: units[speed] } });
+        const { name, index } = data;
+        assert.ok(name === gap || (name === speed && index === 1));
+        assert.deepEqual(data, { name, index, expected_index: units[name] ?? 0 });
+        units[name] = index;
+        return route.fulfill({ json: { name, index } });
       }
       const { name, value, source } = data;
       assert.ok(Object.hasOwn(versions, name));
@@ -239,6 +242,21 @@ export async function checkSettingEditors(page, base, trial, labels, checkAccess
   assert.deepEqual(await stored(), { OtherCar: 3 });
   assert.equal(trial.writes.length, before);
   await change(speed, 83, '51.57 mph', () => row.locator('.cw-number-field__btn').last().click());
+
+  // The catalog moves this one in fives, but x1 is one and x100 a hundred, as printed on the button.
+  await open('DRIVING?group=CRUISE', gap);
+  const factor = row.locator('.cw-number-field__mult');
+  const value = 110;
+  for (const size of [1, 2, 5, 10, 50, 100]) {
+    if (size > 1) await Promise.all([page.waitForResponse(base + '/api/v1/settings/unit'), factor.click()]);
+    await factor.filter({ hasText: new RegExp('^x' + size + '$') }).waitFor();
+    for (const [button, next] of [['last', value + size], ['first', value]]) {
+      const count = trial.writes.length;
+      await Promise.all([page.waitForResponse(base + '/api/v1/settings/value'), row.locator('.cw-number-field__btn')[button]().click()]);
+      assert.deepEqual(trial.writes.slice(count), [[gap, next]]);
+      assert.equal(await row.locator('.cw-number-field__readout').innerText(), String(next));
+    }
+  }
 }
 
 export async function checkSettingsJson(page, base, labels, checkAccessibility) {
@@ -250,9 +268,7 @@ export async function checkSettingsJson(page, base, labels, checkAccessibility) 
   const path = base + '/api/v1/settings/snapshot';
   const [response] = await Promise.all([page.waitForResponse(path), summary.press('Enter')]);
   const snapshot = await response.json();
-  // Research consent belongs to one device and is not copied with the other values.
-  const names = snapshot.categories.flatMap(c => c.groups.flatMap(g => g.sections.flatMap(s => s.items)))
-    .filter(name => name !== 'CarrotResearchMode');
+  const names = snapshot.categories.flatMap(c => c.groups.flatMap(g => g.sections.flatMap(s => s.items)));
   const expected = () => JSON.stringify(Object.fromEntries(names.map(k => [k, snapshot.values[k] ?? ''])), null, 2);
   assert.equal(await field.inputValue(), expected());
   assert.equal(await field.isEditable(), false);

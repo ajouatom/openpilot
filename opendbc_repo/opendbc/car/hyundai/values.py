@@ -12,6 +12,9 @@ from opendbc.car.pedal_interceptor import PedalInterceptorParams
 
 Ecu = CarParams.Ecu
 
+# Shared with the display consumer. Fixed front/SCC and transient slot IDs are below this range.
+CORNER_OBJECT_STABLE_TRACK_ID_START = 1000
+
 
 class CarControllerParams:
   ACCEL_MIN = -4.0 # m/s
@@ -85,6 +88,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEERING_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  CLU11_CRUISE_BUTTONS = 1024
   CANFD_CLUSTER_DIRECT_TX = 2048
   CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
   PEDAL_INTERCEPTOR = 8192

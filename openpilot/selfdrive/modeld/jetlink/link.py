@@ -167,15 +167,15 @@ class Client:
   def image_buffer(self):
     return self.shared.begin() if self.shared is not None else None
 
-  def infer(self, image, packed, frame, reset=False, source_sof=0, nav_metadata=None):
+  def infer(self, image, packed, frame, reset=False, source_sof=0, nav_metadata=None, while_waiting=None):
     try:
-      return self._infer(image, packed, frame, reset, source_sof, nav_metadata)
+      return self._infer(image, packed, frame, reset, source_sof, nav_metadata, while_waiting)
     except Exception:
       # Neither late replies nor late USB readers may outlive a reused slot.
       self.close()
       raise
 
-  def _infer(self, image, packed, frame, reset=False, source_sof=0, nav_metadata=None):
+  def _infer(self, image, packed, frame, reset=False, source_sof=0, nav_metadata=None, while_waiting=None):
     if image.dtype != np.uint8 or image.shape != self.spec.warped_shape or not image.flags.c_contiguous:
       raise ValueError('invalid warped image')
     if packed.dtype != np.float32 or packed.size != self.spec.wire_packed_nelem or not packed.flags.c_contiguous or not np.all(np.isfinite(packed)):
@@ -193,6 +193,10 @@ class Client:
       send_parts(self.sock, token, *map_parts, deadline=deadline)
     else:
       send_parts(self.sock, REQUEST.pack(frame, request_flags, source_sof), image, packed, *map_parts, deadline=deadline)
+    # This request owns the shared slot until the matching reply. Build only
+    # empty output structures and sample read-only configuration during this wait.
+    if while_waiting is not None:
+      while_waiting()
     reply = self.reader.receive(self.sock, deadline)
     count = projection.COUNT if self.project_output else self.spec.wire_output_nelem
     if len(reply) != REPLY.size + count * 4:

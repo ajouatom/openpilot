@@ -1,7 +1,7 @@
 import { batchRequest, batchResult } from '../settings/batch';
 import {
   apiJson, HttpError, type BackupPreview, type BackupQr, type BackupRestore,
-  type PreviousBackup, type SteeringSummary, type paths,
+  type PreviousBackup, type paths,
 } from '@carrot/protocol';
 import { maxBackupSize, readQr, renderQrBlob } from '../../shared/lib/backup-image';
 
@@ -12,7 +12,6 @@ const qrPath = '/api/v1/system/backup/qr' satisfies keyof paths;
 const previewPath = '/api/v1/system/backup/preview' satisfies keyof paths;
 const previousPath = '/api/v1/system/backup/previous' satisfies keyof paths;
 const restorePath = '/api/v1/system/backup/restore' satisfies keyof paths;
-const steeringPath = '/api/v1/system/steering-summary' satisfies keyof paths;
 const maxQrCharacters = 4296; // Version 40-L, alphanumeric mode.
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const key = (value: unknown) => typeof value === 'string' && value.length > 0;
@@ -86,23 +85,6 @@ export async function previousPayload(signal: AbortSignal) {
 
 export function restore(body: BackupRestore) {
   return batchResult(apiJson('post', restorePath, { body, ...batchRequest }), body.keys);
-}
-
-/** The device pools its recent study files on request. Nothing leaves it on its own. */
-export async function steeringSummary(signal: AbortSignal) {
-  // Starting the exporter can take several seconds while the device is busy.
-  const data: SteeringSummary = await apiJson('post', steeringPath, { signal, timeoutMs: 30_000 });
-  if (typeof data?.schema !== 'string' || !Array.isArray(data.totals)) throw new Error('Invalid steering summary');
-  return JSON.stringify(data, null, 2);
-}
-
-export function steeringFailure(error: unknown): 'permission' | 'empty' | 'offroad' | 'failed' {
-  switch (error instanceof HttpError ? error.status : undefined) {
-    case 403: return 'permission';
-    case 404: return 'empty';
-    case 409: return 'offroad';
-    default: return 'failed';
-  }
 }
 
 export function restoreFailure(error: unknown): 'conflict' | 'unknown' {

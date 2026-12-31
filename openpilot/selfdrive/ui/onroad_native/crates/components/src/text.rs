@@ -28,6 +28,8 @@ pub struct Look {
     pub max_width: f32,
     /// 숫자 칸 사이. 음수면 좁힌다
     pub tracking: f32,
+    /// 세 자리의 첫 1 은 칸이 아니라 제 폭만 쓴다. 100 에서 1 이 떨어져 보이지 않는다
+    pub snug: bool,
     /// 외곽선과 그림자를 뺀다. 이미 어두운 판 위에 있는 글자다
     pub plain: bool,
 }
@@ -44,6 +46,7 @@ impl Look {
             alpha: 1.0,
             max_width: f32::INFINITY,
             tracking: 0.0,
+            snug: false,
             plain: false,
         }
     }
@@ -76,6 +79,10 @@ impl Look {
 
     pub fn tracking(self, tracking: f32) -> Self {
         Self { tracking, ..self }
+    }
+
+    pub fn snug(self) -> Self {
+        Self { snug: true, ..self }
     }
 
     pub fn plain(self) -> Self {
@@ -126,6 +133,15 @@ impl Ui<'_> {
     pub fn number_width(&self, text: &str, size: f32, weight: u16) -> f32 {
         let width = |letter| self.cell(letter, size, weight, || self.text_width(letter, size, weight));
         letters(text).map(width).sum()
+    }
+
+    /// [`Look::snug`]로 적은 숫자의 폭.
+    pub fn snug_width(&self, text: &str, size: f32, weight: u16) -> f32 {
+        let spare = match is_snug(text) {
+            true => self.digit_width(size, weight) - self.text_width("1", size, weight),
+            false => 0.0,
+        };
+        self.number_width(text, size, weight) - spare
     }
 
     /// 외곽선 한쪽 두께. 뒤가 하얄수록 조금 두껍다.
@@ -187,11 +203,14 @@ impl Ui<'_> {
     /// 자리가 고정된 숫자. 숫자마다 같은 폭의 칸을 쓴다.
     pub fn number(&self, p: &mut Painter<'_>, text: &str, x: f32, y: f32, look: Look) -> f32 {
         let Look { size, weight, tracking, .. } = look;
+        let snug = look.snug && is_snug(text);
         let cells: ArrayVec<_, MAX_CELLS> = letters(text)
             .take(MAX_CELLS)
-            .map(|letter| {
+            .enumerate()
+            .map(|(at, letter)| {
                 let run = self.fonts.shape(letter, weight);
-                let cell = self.cell(letter, size, weight, || run.width * size);
+                let own = run.width * size;
+                let cell = if snug && at == 0 { own } else { self.cell(letter, size, weight, || own) };
                 (run, cell)
             })
             .collect();
@@ -337,6 +356,11 @@ fn breaks(text: &str) -> impl Iterator<Item = usize> {
     })
 }
 
+/// 1 로 시작하는 세 자리 숫자인지.
+fn is_snug(text: &str) -> bool {
+    text.len() == 3 && text.starts_with('1')
+}
+
 fn letters(text: &str) -> impl Iterator<Item = &str> {
     text.char_indices().map(|(at, c)| &text[at..at + c.len_utf8()])
 }
@@ -363,6 +387,20 @@ mod tests {
             Look::value(100.0, color::text::PRIMARY),
         );
         assert_eq!(drawn, width("11"));
+    }
+
+    #[test]
+    fn only_the_leading_one_of_three_digits_is_snug() {
+        let (now, fonts) = (UiSnapshot::default(), fonts());
+        let ui = ui(&now, Device::C3, 0.0, &fonts);
+        let snug = |text| ui.snug_width(text, 100.0, weight::VALUE);
+        assert_eq!(snug("11"), snug("88"));
+        assert_eq!(snug("111"), snug("188"));
+        assert!(snug("188") < snug("288"));
+        let mut scene = Scene::default();
+        let look = Look::value(100.0, color::text::PRIMARY).snug();
+        let drawn = ui.number(&mut Painter::new(&mut scene), "108", 50.0, 0.0, look);
+        assert!((drawn - snug("108")).abs() < 0.01, "{drawn}");
     }
 
     #[test]

@@ -37,6 +37,11 @@ def test_recovery_pins_official_and_updates_after_checkout(tmp_path, monkeypatch
   marker.touch()
   (data / "params/d").mkdir(parents=True)
   (device / "untracked").write_text("keep")
+  models = data / "media/0/carrot/models"
+  models.mkdir(parents=True)
+  for name in ("selection", "internal-selection", "jetson-library", "boot-selection", "parallax-jetson"):
+    (models / f"{name}.json").write_text(name)
+  before = {p: p.read_bytes() for p in models.iterdir()}
   for invalid, revision in [("missing", old), (branch, old)]:
     with pytest.raises(tools.config.GitConfigError):
       tools.run(device, data, "recover", invalid, revision)
@@ -47,17 +52,13 @@ def test_recovery_pins_official_and_updates_after_checkout(tmp_path, monkeypatch
   assert git(device, "branch", "--show-current") == branch
   assert (data / "params/d/UpdaterTargetBranch").read_text() == branch and not marker.exists()
   assert (device / "untracked").read_text() == "keep"
+  assert before == {p: p.read_bytes() for p in models.iterdir()}
   assert server._git_action("git_reset_repo", {"branch": branch, "tip": tip})["ok"]
   assert not server._git_action("git_reset_repo", {"branch": "../topic", "tip": tip})["ok"]
   assert not server._git_action("git_reset_repo", {"branch": branch})["ok"]
 
 
-def test_model_choice_and_recovery_commands(tmp_path, monkeypatch):
-  monkeypatch.setenv("CARROT_BIG_MODEL_DIR", str(tmp_path))
-  assert tools.models("scarab")["selected"] == "scarab"
-  assert tools.models()["current"] == "cd210"
-  assert tools.models("cd210")["selected"] == "cd210"
-  assert not server._git_action("git_select_model", {"model": "bogus"})["ok"]
+def test_recovery_commands():
   assert "repo_update.py" in server._git_action("git_sync", {})["command"]
   assert "reset --hard HEAD" in server._git_action("git_reset", {})["command"]
 
@@ -117,14 +118,76 @@ def test_switch_updates_target_only_on_success(tmp_path):
   assert target.read_text() == "next"
 
 
-@pytest.mark.parametrize("requested", ["scarab", "cd210"])
-@pytest.mark.parametrize("contents", [None, "{", '{"selected":"k-model"}'])
-def test_model_requires_exact_readback(tmp_path, monkeypatch, requested, contents):
-  from openpilot.common import big_model_catalog as catalog
+@pytest.mark.parametrize("failure", ["other-remote", "changed", "cannot-save"])
+def test_sync_is_all_or_nothing(tmp_path, monkeypatch, failure):
+  git(tmp_path, "init", "-qb", "main")
+  git(tmp_path, "commit", "--allow-empty", "-qm", "base")
+  git(tmp_path, "branch", "local")
+  git(tmp_path, "branch", "second")
+  git(tmp_path, "commit", "--allow-empty", "-qm", "next")
+  git(tmp_path, "remote", "add", "origin", str(tmp_path))
+  if failure == "other-remote":
+    git(tmp_path, "remote", "add", "offline", "missing")
+  original = tools.config._git
 
-  monkeypatch.setenv("CARROT_BIG_MODEL_DIR", str(tmp_path))
-  monkeypatch.setattr(catalog, "select_internal", lambda key: None)
-  if contents is not None:
-    (tmp_path / "internal-selection.json").write_text(contents)
-  with pytest.raises(ValueError, match="saved model"):
-    tools.models(requested)
+  def intercept(repo, *args, **kwargs):
+    if args[0] == "update-ref":
+      if failure == "changed":
+        git(repo, "branch", "-f", "local", "HEAD")
+      if failure == "cannot-save":
+        raise tools.config.GitConfigError("cannot save")
+    return original(repo, *args, **kwargs)
+
+  monkeypatch.setattr(tools.config, "_git", intercept)
+  with pytest.raises((tools.config.GitConfigError, subprocess.CalledProcessError)):
+    tools.run(tmp_path, tmp_path, "sync")
+  assert git(tmp_path, "branch", "--format=%(refname:short)") == "local\nmain\nsecond"
+
+
+def test_switch_reports_partial_failure(tmp_path):
+  git(tmp_path, "init", "-qb", "main")
+  git(tmp_path, "commit", "--allow-empty", "-qm", "base")
+  git(tmp_path, "branch", "next")
+  with pytest.raises(tools.config.GitConfigError, match="Checkout completed"):
+    tools.run(tmp_path, tmp_path, "switch", "next")
+  assert git(tmp_path, "branch", "--show-current") == "next"
+
+
+def test_external_preference_warning_is_read_only(tmp_path, capsys):
+  selection = tmp_path / "media/0/carrot/models/selection.json"
+  selection.parent.mkdir(parents=True)
+  selection.write_text('{"selected":"springbock-noo-v8"}')
+  path = tmp_path / "openpilot/selfdrive/modeld/model_catalog/catalog.json"
+  path.parent.mkdir(parents=True)
+  for text in ("{", "{}", '{"springbock-noo-v8":{"retired":true}}'):
+    path.write_text(text)
+    tools.check_model(tmp_path, tmp_path)
+    assert "Selection unchanged" in capsys.readouterr().out
+  path.write_text('{"springbock-noo-v8":{}}')
+  tools.check_model(tmp_path, tmp_path)
+  assert capsys.readouterr().out == ""
+  assert selection.read_text() == '{"selected":"springbock-noo-v8"}'
+
+
+def test_partial_tracking_failure_reports_previous_config(tmp_path, monkeypatch):
+  remote = tmp_path / "source"
+  remote.mkdir()
+  git(remote, "init", "-qb", "main")
+  git(remote, "commit", "--allow-empty", "-qm", "base")
+  git(tmp_path, "clone", "-q", str(remote), "repo")
+  repo = tmp_path / "repo"
+  tip = git(repo, "rev-parse", "HEAD")
+  monkeypatch.setattr(tools, "OFFICIAL", remote.as_uri())
+  previous = (repo / ".git/config").read_bytes()
+  run = subprocess.run
+
+  def fail(command, *args, **kwargs):
+    if command[:3] == ["git", "config", "--local"]:
+      raise subprocess.CalledProcessError(1, command)
+    return run(command, *args, **kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fail)
+  with pytest.raises(tools.config.GitConfigError, match="Previous Git config"):
+    tools.run(repo, tmp_path, "recover", "main", tip)
+  backup, = (repo / ".git").glob("carrot-origin-*")
+  assert backup.read_bytes() == previous and not backup.stat().st_mode & 0o077

@@ -26,13 +26,8 @@ UPLOAD_SOURCE_GROUPS = (
 )
 _MODERN_ROUTE_PATTERN = re.compile(r"^([0-9a-fA-F]{8})--([0-9a-fA-F]{10})$")
 
-# A finished segment's recording end time never changes, so once we've stat'd a
-# segment's source file we can reuse the epoch on every later list view and
-# pagination step (0 disk touches on repeat). The cache is dropped whenever the
-# route set changes (a segment added/removed) via invalidate_segment_time_cache,
-# which the route cache calls on every rebuild — that also clears the entry for
-# the one segment that was still recording when first seen. Missing/empty sources
-# (epoch <= 0) are never cached so a just-created segment is re-checked cheaply.
+# Only cache immutable source timestamps, never the absence of a correction.
+# The route cache clears these when segment names change.
 _end_epoch_cache: dict[str, int] = {}
 _end_epoch_cache_lock = threading.Lock()
 
@@ -177,7 +172,26 @@ def build_routes() -> list[dict[str, Any]]:
   return routes
 
 
+def _recording_bounds(segment_name: str) -> tuple[int, int]:
+  # A clock sample can arrive after closing a segment. Do not cache a miss.
+  end = _source_epoch(segment_name)
+  if end:
+    try:
+      raw = os.getxattr(os.path.join(DASHCAM_ROOT, segment_name), "user.carrot.clock", follow_symlinks=False)
+      if re.fullmatch(rb"[0-9]{10} [0-9]{10}", raw):
+        start, corrected = map(int, raw.split())
+        if 1704067200 <= start < corrected < 2051222400 and corrected - start <= 86400:
+          return start, corrected
+    except (AttributeError, OSError):
+      pass
+  return 0, end
+
+
 def _segment_end_epoch_by_name(segment_name: str) -> int:
+  return _recording_bounds(segment_name)[1]
+
+
+def _source_epoch(segment_name: str) -> int:
   """Recording end epoch for a single segment. Memoized: a real recording time is
   cached and reused until the route set changes, so repeat list views/pagination
   cost no disk. Only positive epochs are cached (a still-recording or missing
@@ -217,7 +231,7 @@ def compute_segment_times(
 
   for name in segments_asc:
     index = segment_index(name)
-    end_epoch = _segment_end_epoch_by_name(name)
+    recorded_start, end_epoch = _recording_bounds(name)
     if end_epoch <= 0:
       previous_index = None
       previous_end = 0
@@ -230,7 +244,7 @@ def compute_segment_times(
     )
     # An adjacent index can still follow a recording gap. Equal timestamps
     # can occur in exports and do not give a usable duration by subtraction.
-    start_epoch = previous_end if contiguous else end_epoch - DASHCAM_SEGMENT_SECONDS
+    start_epoch = recorded_start or (previous_end if contiguous else end_epoch - DASHCAM_SEGMENT_SECONDS)
     start_epoch = max(0, min(start_epoch, end_epoch))
     times[name] = {"startEpoch": start_epoch, "endEpoch": end_epoch}
     previous_index = index
@@ -240,11 +254,12 @@ def compute_segment_times(
 
 def route_time_bounds(segments_asc: list[str]) -> tuple[int, int]:
   """Use the first and last timed sources for the route's displayed bounds."""
-  first_end = next((epoch for name in segments_asc if (epoch := _segment_end_epoch_by_name(name)) > 0), 0)
-  if not first_end:
-    return 0, 0
-  last_end = next((epoch for name in reversed(segments_asc) if (epoch := _segment_end_epoch_by_name(name)) > 0), first_end)
-  return max(0, first_end - DASHCAM_SEGMENT_SECONDS), last_end
+  for name in segments_asc:
+    start, first_end = _recording_bounds(name)
+    if first_end:
+      last_end = next((epoch for tail in reversed(segments_asc) if (epoch := _segment_end_epoch_by_name(tail)) > 0), first_end)
+      return start or max(0, first_end - DASHCAM_SEGMENT_SECONDS), last_end
+  return 0, 0
 
 
 def segment_file_summary(segment_dir_path: str, include_all_files: bool = False) -> list[dict[str, Any]]:

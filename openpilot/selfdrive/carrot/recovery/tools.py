@@ -42,13 +42,55 @@ def retarget(repo, data, branch):
     (data / "safe_staging/finalized/.overlay_consistent").unlink(missing_ok=True)
 
 
+def cleanup(repo):
+  """Pin each candidate and preserve its old tip in the same transaction as the deletion."""
+  current = config._git(repo, "symbolic-ref", "--quiet", "HEAD")
+  refs = config._git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", "refs/heads")
+  if not any(line.startswith(current + "\t") for line in refs.splitlines()):
+    raise config.GitConfigError("Missing current branch. Local branches kept.")
+  def active():
+    return {line[7:] for line in config._git(repo, "worktree", "list", "--porcelain").splitlines() if line.startswith("branch ")}
+
+  used = active()
+  changes = []
+  for line in refs.splitlines():
+    ref, tip, *sym = line.split("\t")
+    if ref == current or ref in used or any(sym):
+      continue
+    if not config._git(repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", tip, "refs/remotes"):
+      changes.append(f"update refs/carrot/sync/{tip}/{ref.removeprefix('refs/heads/')} {tip}")
+    changes.append(f"delete {ref} {tip}")
+  if changes:
+    if active() != used or config._git(repo, "symbolic-ref", "--quiet", "HEAD") != current:
+      raise config.GitConfigError("Checkout changed. Local branches kept.")
+    config._git(repo, "update-ref", "--no-deref", "--stdin", stdin="\n".join(changes) + "\n")
+
+
+def check_model(data, repo):
+  """The launcher decides model compatibility. Only warn about an unavailable preference."""
+  preference = data / "media/0/carrot/models/selection.json"
+  if not preference.is_file():
+    return
+  try:
+    key = json.loads(preference.read_text())["selected"]
+    models = json.loads((Path(repo) / "openpilot/selfdrive/modeld/model_catalog/catalog.json").read_text())
+    if isinstance(key, str) and isinstance(models, dict) and isinstance(models.get(key), dict) and not models[key].get("retired"):
+      return
+  except (KeyError, OSError, TypeError, ValueError):
+    pass
+  print("Check the external model before rebooting. Its availability could not be confirmed. Selection unchanged.", flush=True)
+
+
 def run(repo, data, action, branch="", tip=""):
   def steps(commands):
     for command in commands:
-      subprocess.run(command, cwd=repo, check=True, timeout=240)
+      subprocess.run(command, cwd=repo, check=True, timeout=240, **config.child_lock_kwargs())
 
   if action == "sync":
-    steps(config.sync_commands(repo))
+    if not config._git(repo, "remote"):
+      raise config.GitConfigError("No remote configured. Local branches kept.")
+    steps(config.fetch_all_commands(repo, ["git", "fetch", "--all", "--prune"]))
+    cleanup(repo)
     return
   if action == "recover":
     if not tip or not any(
@@ -64,16 +106,32 @@ def run(repo, data, action, branch="", tip=""):
       row == {"name": branch, "tip": tip} for row in preview(repo)["branches"]
     ):
       raise config.GitConfigError("Recovery target changed. Select again.")
-    operation = "set-url" if "origin" in config._git(repo, "remote").splitlines() else "add"
-    steps([["git", "remote", operation, "origin", OFFICIAL],
-           ["git", "remote", "set-branches", "origin", "*"],
-           ["git", "update-ref", tracking, tip],
-           ["git", "checkout", "-f", "-B", branch, tip],
-           ["git", "reset", "--hard", tip],
-           ["git", "branch", "--set-upstream-to=origin/" + branch, branch]])
-    for ref in ("HEAD", "@{upstream}"):
-      if config._git(repo, "rev-parse", "--verify", ref + "^{commit}") != tip:
-        raise config.GitConfigError("Recovery verification failed. Check before rebooting.")
+    # Keep the prior remote settings available if setup fails after checkout.
+    git_dir = Path(config._git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    with tempfile.NamedTemporaryFile(dir=git_dir, prefix="carrot-origin-", delete=False) as saved:
+      saved.write((git_dir / "config").read_bytes())
+      saved.flush()
+      os.fsync(saved.fileno())
+    backup = Path(saved.name)
+    # A checkout refusal (e.g. an active worktree) must not repoint origin.
+    try:
+      steps([["git", "checkout", "--no-track", "-f", "-B", branch, tip]])
+    except (OSError, subprocess.SubprocessError):
+      backup.unlink(missing_ok=True)
+      raise
+    try:
+      steps([["git", "config", "--local", "--replace-all", "remote.origin.url", OFFICIAL],
+             ["git", "config", "--local", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+             ["git", "update-ref", tracking, tip],
+             ["git", "branch", "--set-upstream-to=origin/" + branch, branch]])
+      for ref in ("HEAD", "@{upstream}"):
+        if config._git(repo, "rev-parse", "--verify", ref + "^{commit}") != tip:
+          raise config.GitConfigError("Recovery verification failed.")
+      if config._git(repo, "remote", "get-url", "--all", "origin") != OFFICIAL:
+        raise config.GitConfigError("Unexpected recovery remote.")
+    except (config.GitConfigError, OSError, subprocess.SubprocessError) as exc:
+      raise config.GitConfigError(f"Checkout completed but tracking failed. Previous Git config: {backup}. Check before rebooting.") from exc
+    backup.unlink(missing_ok=True)
   elif action == "switch":
     remote = branch.startswith("origin/")
     branch = branch.removeprefix("origin/")
@@ -90,34 +148,17 @@ def run(repo, data, action, branch="", tip=""):
       steps([["git", "switch", "--", branch]])
   else:
     raise ValueError("Unknown action")
-  retarget(repo, data, branch)
-
-
-def models(requested=None):
-  from openpilot.common import big_model_catalog as catalog
-  if requested is not None:
-    catalog.select_internal(requested)
-    # A missing or invalid preference falls back to the default on normal reads.
-    # It must never count as confirmation of an explicit save.
-    expected = {"selected": requested}
-    try:
-      saved = json.loads((catalog.storage() / "internal-selection.json").read_text())
-    except (OSError, ValueError) as exc:
-      raise ValueError("Could not read back the saved model. Check the next boot selection.") from exc
-    if saved != expected:
-      raise ValueError("Could not verify the saved model. Check the next boot selection.")
-  return {"ok": True, "options": catalog.INTERNAL,
-          "current": catalog.internal_id(), "selected": catalog.internal_id(pending=True)}
+  check_model(data, repo)
+  try:
+    retarget(repo, data, branch)
+  except (config.GitConfigError, OSError) as exc:
+    raise config.GitConfigError("Checkout completed. Verify updater target and staged copy before rebooting.") from exc
 
 
 def main(args):
   repo = os.getcwd()
   if args == ["preview"]:
     print(json.dumps(preview(repo)))
-  elif args == ["models"]:
-    print(json.dumps(models()))
-  elif len(args) == 2 and args[0] == "model":
-    print("Next boot:", models(args[1])["selected"])
   else:
     run(repo, Path(repo).parent, *args)
     print("Verified:", *args)

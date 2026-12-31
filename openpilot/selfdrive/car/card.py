@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-import json
 import os
 import time
-import threading
 
 import openpilot.cereal.messaging as messaging
 
@@ -22,7 +20,7 @@ from opendbc.car.car_helpers import get_car
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
-from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
+from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, report_card_stages, should_log_card_diagnostics
 from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
@@ -37,12 +35,11 @@ from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_c
 from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
   XiaogeVisionResult,
   apply_xiaoge_vision_result,
-  parse_xiaoge_vision_payload,
+  read_vision,
   xiaoge_blindspot_vision,
 )
 
 REPLAY = "REPLAY" in os.environ
-XIAOGE_LANE_ERROR_LOG_INTERVAL_NS = 5_000_000_000
 XIAOGE_SOURCE_HEARTBEAT_NS = 1_000_000_000
 
 EventName = log.OnroadEvent.EventName
@@ -81,18 +78,35 @@ def can_comm_callbacks(logcan: messaging.SubSocket, sendcan: messaging.PubSocket
   return can_recv, can_send
 
 
+def card_submaster() -> messaging.SubMaster:
+  # msgq checks for presence, even if the value is "0". Scope MAP_POPULATE to
+  # these subscriptions during single-threaded startup, before ControlIO starts.
+  inherited = "MSGQ_PREALLOC" in os.environ
+  os.environ.setdefault("MSGQ_PREALLOC", "1")
+  try:
+    return messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
+                                'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
+                                'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+  finally:
+    if not inherited:
+      os.environ.pop("MSGQ_PREALLOC", None)
+
+
 class Car:
   CI: CarInterfaceBase
   CP: car.CarParams
 
   def __init__(self, CI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
-                                   'radarState', 'modelV2', 'drivingModelData', 'customReservedRawData0',
-                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1'])
+    self.sm = card_submaster()
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1', 'carrotNativeSignal'])
 
     self.can_rcv_cum_timeout_counter = 0
+
+    # Touch pycapnp's reader type check and reader-to-builder copy before
+    # the first controller call. Only scratch messages are used here.
+    _ = isinstance(log.RadarState.new_message().as_reader(), log.RadarState.Reader)
+    car.CarControl.Actuators.new_message().as_reader().as_builder()
 
     self.CC_prev = car.CarControl.new_message()
     self.CS_prev = car.CarState.new_message()
@@ -137,6 +151,11 @@ class Car:
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
     self.CP.passive = not controller_available or self.CP.dashcamOnly
+    # Publish the final gap limit before entering the CAN loop. A synchronous
+    # Params write in CI.init would block the first control frame on fsync.
+    gap_limit = 4 if self.CP.brand == "hyundai" and not self.CP.passive else 3
+    if self.params.get_int("LongitudinalPersonalityMax") != gap_limit:
+      self.params.put_int("LongitudinalPersonalityMax", gap_limit)
     if self.CP.passive:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
@@ -149,7 +168,7 @@ class Car:
     self.tesla_signal_status = None if self.CP.brand == "tesla" else self.tesla_signals.status
     self.tesla_signal_log_ns = 0
     stock_signal = native_indicator(self.CP)
-    self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
+    self.native_voice_indicator = NativeVoiceIndicator(stock_signal, self.pm) if stock_signal else None
     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
 
     if self.CP.secOcRequired:
@@ -215,6 +234,7 @@ class Car:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     self.card_diag_recv_ns = 0
     self.card_diag_prev_recv_ns = 0
+    self.report_stages = report_card_stages
     self.card_diag_frames = 0
     self.card_diag_loop_max_us = 0
     self.card_diag_process_max_us = 0
@@ -226,7 +246,6 @@ class Car:
     self.xiaoge_blindspot_sources = (False, False, False, False)
     self.xiaoge_blindspot_sources_published = None
     self.xiaoge_blindspot_sources_published_ns = 0
-    self.xiaoge_vision_error_log_at_ns = 0
     self.card_diag_stage_names = ('decode', 'ci_update', 'sm_update', 'vision', 'state_tail',
                                   'state_total', 'publish', 'apply', 'sendcan', 'total')
     self.card_diag_stage_current = dict.fromkeys(self.card_diag_stage_names, 0)
@@ -312,14 +331,8 @@ class Car:
       CS.autoTurnSignalStatus = self.tesla_signals.status if self.CP.brand == "tesla" else ""
       self._log_tesla_signals(CS, signal_now)
       self._tesla_gesture(CS, can_list, signal_now)
-    if self.sm.updated['customReservedRawData0']:
-      try:
-        self.xiaoge_vision_result = parse_xiaoge_vision_payload(bytes(self.sm['customReservedRawData0']))
-      except (UnicodeDecodeError, ValueError, TypeError) as error:
-        self.xiaoge_vision_result = None
-        if sm_done_ns - self.xiaoge_vision_error_log_at_ns >= XIAOGE_LANE_ERROR_LOG_INTERVAL_NS:
-          cloudlog.warning(f"invalid Xiaoge vision payload: {error}")
-          self.xiaoge_vision_error_log_at_ns = sm_done_ns
+    if self.sm.updated['xiaogeVision']:
+      self.xiaoge_vision_result = read_vision(self.sm['xiaogeVision']) if self.sm.valid['xiaogeVision'] else None
     left_oem, right_oem = bool(CS.leftBlindspot), bool(CS.rightBlindspot)
     left_vision, right_vision = xiaoge_blindspot_vision(self.xiaoge_vision_result, sm_done_ns)
     self.xiaoge_blindspot_sources = (left_oem, right_oem, left_vision, right_vision)
@@ -356,6 +369,7 @@ class Car:
     # Restart hand-over: Hyundai CAN-FD camera-SCC carstate reports the stock SCC set speed while it waits to take a
     # cruising stock SCC over after a device restart (0 = nothing to adopt, and always 0 for other cars).
     self.v_cruise_helper.stock_adopt_kph = getattr(self.CI.CS, "stock_adopt_kph", 0.)
+    self.v_cruise_helper.assistant_speed.poll()
     self.v_cruise_helper.update_v_cruise(CS, self.sm, self.is_metric)
     #self.t3 = time.monotonic()
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
@@ -426,13 +440,11 @@ class Car:
     sources = self.xiaoge_blindspot_sources
     if sources != self.xiaoge_blindspot_sources_published or \
        now_ns - self.xiaoge_blindspot_sources_published_ns >= XIAOGE_SOURCE_HEARTBEAT_NS:
-      payload = json.dumps({
-        "type": "xiaogeBlindspotSources",
-        "version": 1,
-        "receivedMonoTimeNanos": now_ns,
-        "left": {"oem": sources[0], "vision": sources[2]},
-        "right": {"oem": sources[1], "vision": sources[3]},
-      }, separators=(",", ":")).encode()
+      # Legacy UI wire format. Only primitive booleans and the timestamp vary.
+      flag = (b'false', b'true')
+      payload = (b'{"type":"xiaogeBlindspotSources","version":1,"receivedMonoTimeNanos":%d,'
+                 b'"left":{"oem":%s,"vision":%s},"right":{"oem":%s,"vision":%s}}' %
+                 (now_ns, flag[sources[0]], flag[sources[2]], flag[sources[1]], flag[sources[3]]))
       source_msg = messaging.new_message("customReservedRawData1", size=len(payload), valid=True)
       source_msg.customReservedRawData1 = payload
       self.pm.send("customReservedRawData1", source_msg)
@@ -552,29 +564,9 @@ class Car:
       self.card_diag_frames += 1
       if self.card_diag_frames >= 100:
         if should_log_card_diagnostics(self.card_diag_loop_max_us, self.card_diag_process_max_us, self.card_diag_can_timeouts):
-          print(f"card_sendcan_diag: can_timeouts={self.card_diag_can_timeouts}, "
-                f"loop_max_us={self.card_diag_loop_max_us}, process_max_us={self.card_diag_process_max_us}, "
-                f"loop_over_12ms={self.card_diag_slow_loop}, process_over_5ms={self.card_diag_slow_process}")
-          print(f"card_stage_state_diag: decode_avg_us={self.card_diag_stage_sum_us['decode'] // self.card_diag_frames}, "
-                f"decode_max_us={self.card_diag_stage_max_us['decode']}, "
-                f"ci_avg_us={self.card_diag_stage_sum_us['ci_update'] // self.card_diag_frames}, "
-                f"ci_max_us={self.card_diag_stage_max_us['ci_update']}, "
-                f"sm_avg_us={self.card_diag_stage_sum_us['sm_update'] // self.card_diag_frames}, "
-                f"sm_max_us={self.card_diag_stage_max_us['sm_update']}, "
-                f"vision_avg_us={self.card_diag_stage_sum_us['vision'] // self.card_diag_frames}, "
-                f"vision_max_us={self.card_diag_stage_max_us['vision']}, "
-                f"tail_avg_us={self.card_diag_stage_sum_us['state_tail'] // self.card_diag_frames}, "
-                f"tail_max_us={self.card_diag_stage_max_us['state_tail']}, "
-                f"state_avg_us={self.card_diag_stage_sum_us['state_total'] // self.card_diag_frames}, "
-                f"state_max_us={self.card_diag_stage_max_us['state_total']}")
-          print(f"card_stage_send_diag: publish_avg_us={self.card_diag_stage_sum_us['publish'] // self.card_diag_frames}, "
-                f"publish_max_us={self.card_diag_stage_max_us['publish']}, "
-                f"apply_avg_us={self.card_diag_stage_sum_us['apply'] // self.card_diag_frames}, "
-                f"apply_max_us={self.card_diag_stage_max_us['apply']}, "
-                f"sendcan_avg_us={self.card_diag_stage_sum_us['sendcan'] // self.card_diag_frames}, "
-                f"sendcan_max_us={self.card_diag_stage_max_us['sendcan']}, "
-                f"total_avg_us={self.card_diag_stage_sum_us['total'] // self.card_diag_frames}, "
-                f"total_max_us={self.card_diag_stage_max_us['total']}")
+          self.report_stages((self.card_diag_can_timeouts, self.card_diag_loop_max_us, self.card_diag_process_max_us,
+                              self.card_diag_slow_loop, self.card_diag_slow_process, self.card_diag_frames,
+                              self.card_diag_stage_sum_us, self.card_diag_stage_max_us))
         self.card_diag_frames = 0
         self.card_diag_loop_max_us = 0
         self.card_diag_process_max_us = 0
@@ -622,27 +614,78 @@ class Car:
       **self.apply_detail,
     )
 
-  def params_thread(self, evt):
-    while not evt.is_set():
-      self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      time.sleep(0.1)
+  def _refresh_params(self):
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+
+  def _vehicle_tuning(self, io):
+    from openpilot.common.control_io import Tuning
+
+    brand = self.CP.brand
+    if brand not in ('gm', 'hyundai', 'toyota', 'honda', 'mazda'):
+      return None
+    ints = ('CustomSteerMax', 'CustomSteerDeltaUp', 'CustomSteerDeltaDown')
+    floats = bools = ()
+    if brand == 'hyundai':
+      ints += ('MaxAngleFrames', 'CustomSteerDeltaUpLC', 'CustomSteerDeltaDownLC', 'HDPuse', 'HapticFeedbackWhenSpeedCamera',
+               'CruiseButtonTest1', 'CruiseButtonTest2', 'CruiseButtonTest3', 'CanfdDebug', 'VehicleSpeedCameraDistanceTime',
+               'AutoNaviSpeedBumpSpeed', 'AutoNaviSpeedBumpTime', 'AutoNaviSpeedBumpEndDistance', 'AutoNaviSpeedDecelRate',
+               'AutoNaviSpeedSafetyFactor', 'CruiseButtonLongDelay')
+      floats = ('CarrotCruiseDecel', 'CarrotCruiseAtcDecel')
+      ints += ('VehicleNaviCanControl', 'VehicleNaviCurveSpeedFactor', 'AutoCurveSpeedLowerLimit', 'VehicleNaviCurveCtrlEnd',
+               'AutoNaviSpeedCtrlMode', 'EnableCornerRadar', 'CanfdBlinkerKickMode', 'HyundaiCameraSCC',
+               'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'LaneLineCheck', 'CcncClusterDisplay',
+               'CcncTrafficBackground')
+      bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
+               'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
+               'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl')
+    elif brand == 'gm':
+      bools = ('LongPitch', 'EVTable', 'IsMetric')
+    elif brand == 'mazda':
+      ints = ('SpeedFromPCM',)
+    vehicle = Tuning(io, self.params, ints=ints, floats=floats, bools=bools)
+    self.CI.CS.control_params = vehicle
+    if brand == 'hyundai':
+      self.CI.CS.op_params = vehicle
+      if self.CI.CC is not None:
+        self.CI.CC.hyundai_jerk.params = vehicle
+    return vehicle
 
   def card_thread(self):
-    e = threading.Event()
-    t = threading.Thread(target=self.params_thread, args=(e, ))
+    from openpilot.common.control_io import ControlIO, Tuning
+
+    io = ControlIO(split=self.kick_output.configured)
+    self.params = Tuning(io, self.params, live=('ImpactDashcamReboot', 'AlwaysLateral', 'IsOnroad', 'CanfdBlinkerKick'))
+    self.kick_output.params = self.params
+    if self.kick_output.configured:
+      self.kick_output.bind_io(io)
+    helper = self.v_cruise_helper
+    # Gap requests read and verify persisted settings, independent of CAN ownership.
+    helper.assistant_speed.bind_cereal(io.background, Params())
+    helper.bluetooth_commands.bind_cereal()
+    io.background.every(self._refresh_params, .1)
+    helper.params = Tuning(io, helper.params, live=('SoftHoldOnCancel', 'DisengageOnAccelerator', 'ActivateCruiseAfterBrake'),
+                           ints=('AutoGasTokSpeed', 'AutoGasCancelSpeed', 'AutoGasSyncSpeed', 'UseLaneLineSpeed',
+                                 'CruiseSpeedUnit', 'CruiseButtonLongDelay', 'CruiseSpeedUnitBasic', 'AutoRoadSpeedLimitOffset',
+                                 'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'CruiseButtonMode', 'CarrotCruiseMode',
+                                 'CarrotCruiseSteeringMode', 'CancelButtonMode', 'LfaButtonMode', 'TurnSpeedControlMode'),
+                           floats=('ApplyModelSpeed', 'AutoSpeedUptoRoadSpeedLimit', 'AutoRoadSpeedAdjust', 'AutoNaviSpeedSafetyFactor',
+                                   'CruiseOnDist', 'CruiseSpeed1', 'CruiseSpeed2', 'CruiseSpeed3', 'CruiseSpeed4', 'CruiseSpeed5'))
+    vehicle = self._vehicle_tuning(io)
+    self.report_stages = io.background.writer(report_card_stages)
+    self.runtime_diagnostics.defer_reports(io.background)
+    io.start()
     try:
-      t.start()
       while True:
-        #start = time.monotonic()
+        if vehicle is not None:
+          vehicle.begin_frame()
+        helper.params.begin_frame()
         self.step()
-        #if self.sm.frame % 100 == 0:
-        #  print(f"elapsed time = {(self.t1 - start)*1000.:.2f}, {(self.t2 - self.t1)*1000.:.2f}, {(self.t3 - self.t1)*1000.:.2f}, {(time.monotonic() - self.t1)*1000.:.2f}")
         self.rk.monitor_time()
     finally:
-      e.set()
-      t.join()
-    
+      io.close()
+
+
 def main():
   # Share core5 with lower-priority radard, leaving isolated core6 for camera work.
   config_realtime_process(5, Priority.CTRL_HIGH)

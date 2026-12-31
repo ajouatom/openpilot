@@ -9,8 +9,7 @@ import { catalogLinks } from './queries';
 
 function settingsJson(snapshot: SettingsSnapshot) {
   // Follow the vehicle menu, including children and search-only settings. Never export unrelated Params.
-  // Research consent belongs to this device, so it is not shared with the other values.
-  const names = [...catalogLinks(snapshot).keys()].filter(name => name !== 'CarrotResearchMode');
+  const names = [...catalogLinks(snapshot).keys()];
   if (!names.length) throw new Error('Empty settings catalog');
   const values = Object.fromEntries(names.map(name => [name, snapshot.values[name] ?? '']));
   return {

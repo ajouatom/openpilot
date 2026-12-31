@@ -277,7 +277,9 @@ def test_actual_source_loop_journals_then_taps_legacy_or_holds_observation(monke
     get=lambda _: b'cp', get_int=lambda k: 1 if k == 'AutoBlinkerControl' else 0, get_bool=lambda k: k == 'ManualLaneChangeIndicator'
   )
   fake_cereal = types.ModuleType('openpilot.cereal')
-  fake_cereal.messaging = N(SubMaster=lambda _: sm)
+  from tools.jetlink import indicator_test_io as wire
+  feedback = []
+  fake_cereal.messaging = N(SubMaster=lambda _: sm, PubMaster=wire.capture(feedback.append))
   fake_cereal.car = N(CarParams=N(from_bytes=lambda _: nullcontext(N(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19,
       safetyConfigs=[N(safetyParam=32768)]))))
@@ -292,10 +294,10 @@ def test_actual_source_loop_journals_then_taps_legacy_or_holds_observation(monke
     peer = {'stamp': 10.0 + len(sent) * 0.05, 'state': 'ready'}
     if acknowledged and sent and sent[-1]['hold']:
       peer.update(accepted_id=sent[-1]['hold']['id'], first_sent=10.1)
-    return json.dumps(peer).encode()
+    return wire.feedback(peer, transport == 'kick')
 
   def send(raw):
-    value = json.loads(raw)
+    value = wire.command(raw, transport == 'kick')
     if value['events'] or value['hold']:
       assert any(path.name == 'boundary-indicator.json' for path, _ in saved)
     sent.append(value)
@@ -309,8 +311,8 @@ def test_actual_source_loop_journals_then_taps_legacy_or_holds_observation(monke
   monkeypatch.setattr(model, 'config', dict)
   monkeypatch.setattr(model, 'atomic_json', lambda path, value: saved.append((path, value)))
   source.main(0, ble=transport == 'ble', kick=transport == 'kick')
-  assert any(path.name == 'physical-hold.json' for path, _ in saved)
-  starts = [value['native_start'] for path, value in saved if path.name == 'physical-hold.json' and 'native_start' in value]
+  assert feedback
+  starts = [value['native_start'] for value in feedback if 'native_start' in value]
   assert bool(starts) == (transport == 'kick' and observed and bool(lane_available) and acknowledged)
   assert all(value == {'request': 10.1, 'direction': 'left', 'time': 10.1} for value in starts)
   events = [e for v in sent for e in v['events']]
@@ -394,7 +396,7 @@ def test_desire_helper_observes_manual_motion_during_navigation_preparation(monk
   t.setup_method()
   t.helper.boundary_indicator_supported = True
   t.helper.boundary_indicator_enabled = True
-  t.helper._update_params_periodic = lambda: None
+  t.helper._update_params_periodic = lambda indicator_settings=None: None
   t.helper.bluetooth_commands = N(read=lambda **kw: None)
   cs, md = scene()
   # The real helper passes the navigation-independent admission to the detector.

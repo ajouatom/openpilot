@@ -14,7 +14,7 @@ def drive(monkeypatch):
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.CommandReader', lambda *a, **kw: NS(read=lambda **kw: None))
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.read_json', lambda *a: {})
   helper = DesireHelper()
-  helper._update_params_periodic = lambda: None
+  helper._update_params_periodic = lambda indicator_settings=None: None
   helper._check_desire_state = lambda *args: None
   cs = car.CarState.new_message(
     canValid=True, gearShifter='drive', vEgo=20.0, tbtRearInputsAvailable=True, tbtRightRearBlocked=False, leftLaneLine=11, rightLaneLine=21

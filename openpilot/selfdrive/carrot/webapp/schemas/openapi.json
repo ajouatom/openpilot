@@ -4417,75 +4417,6 @@
         }
       }
     },
-    "/api/v1/system/steering-summary": {
-      "post": {
-        "tags": [],
-        "summary": "Pool the recorded steering comparison for this browser. Nothing is uploaded.",
-        "operationId": "export_steering_summary",
-        "responses": {
-          "200": {
-            "description": "Pooled counts and error totals",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SteeringSummary"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Research is off or the request is not from the local network",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No comparison has been recorded",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The ignition is on",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The recorded files are not usable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Request failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/system/update": {
       "get": {
         "tags": [],
@@ -11713,61 +11644,6 @@
           "radarState",
           "accelerometer"
         ]
-      },
-      "SteeringSummary": {
-        "type": "object",
-        "description": "Pooled counts and error totals. Unknown fields are refused, so nothing else can leave the device.",
-        "required": [
-          "schema",
-          "scale",
-          "fields",
-          "horizons_ms",
-          "groups",
-          "totals"
-        ],
-        "properties": {
-          "fields": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "groups": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "horizons_ms": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          "scale": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "schema": {
-            "type": "string"
-          },
-          "totals": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              }
-            },
-            "description": "One row for each horizon and group, with a column for each field."
-          }
-        },
-        "additionalProperties": false
       },
       "StockControl": {
         "type": "object",

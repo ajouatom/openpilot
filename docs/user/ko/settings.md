@@ -62,7 +62,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 - **프로필**: 현재 설정 묶음을 이름을 붙여 저장하고 다시 적용합니다.
 - **설정 비교**: 프로필이나 백업의 값과 현재 값을 비교한 뒤 적용합니다.
 - **초기화**: 전체 설정을 카탈로그 기본값으로 되돌립니다.
-- **파일·QR 백업**: 도구 화면에서 설정을 보관하거나 복원합니다.
+- **파일·QR(빠른 응답) 코드 백업**은 도구 화면에서 만들고 복원합니다. 이전 백업을 적용해도 주행 번호는 이어집니다. [기기에 유지되는 다섯 값](carrot-web.md#settings-백업과-복원)은 복원 대상에서 제외됩니다.
 
 전체 초기화나 다른 차량의 백업 적용은 많은 값을 한꺼번에 바꿉니다. 먼저 현재 설정을 별도 프로필과 파일로 보관하세요.
 
@@ -107,7 +107,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | `title` | Carrot Web에 표시되는 한국어 제목 |
 | `descr` | 값의 방향, 모드 번호와 주의사항 |
 | `min` / `max` | 입력 가능한 범위 |
-| `unit` | `+`와 `-` 버튼으로 한 번에 움직이는 단위 |
+| `unit` | 한 번에 바꾸기를 권하는 크기. Carrot Web의 `+`와 `-`는 버튼에 표시된 `x1`~`x100`만큼 움직임 |
 | `default` | 설정 카탈로그가 사용하는 초기 기준값 |
 
 ### 현재 값이 가장 우선입니다
@@ -297,15 +297,11 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
 | [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
-| [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotResearchMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성. 모드 2·3의 차로 변경·조향 개입 시 기본 조향 복귀 |
+| [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성. 모드 2·3의 차로 변경·조향 개입 시 기본 조향 복귀 |
 
 [당근크루즈모드](cruise-gap.md#carrot-cruise) 0은 기존 방식입니다. 모드 3에서는 [LFA버튼작동모드](buttons-presets.md#button-modes)를 2로 설정한 뒤 LFA를 짧게 눌렀다 떼세요. 콤마4의 회색 **Carrot**은 대기 중이라는 뜻입니다. 일반 크루즈는 별도로 켜야 하며, 당근파일럿이 가감속을 제어하고 신호 정지나 회전 안내 등 조건이 맞아 Parallax가 작동하면 녹색으로 바뀝니다.
 
-V4.2.25의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작동합니다. 모드 1과 감속 전용 구간에서는 적용되지 않습니다. [모델 변경 창](carrot-web.md)에서 버전과 주의 사항을 확인하세요.
-
-**[조향 연구 참여 (Jetson)](../../../openpilot/selfdrive/modeld/STEERING_RESEARCH.md)** 는 기본 꺼짐입니다. 콤마4와 USB로 연결한 Jetson Springbock NOO v8을 사용하는 좌핸들 차량에서 당근크루즈모드 1~3, 로깅 허용 상태일 때 참여할 수 있습니다. 주차 후 같은 네트워크의 당근웹 **주행 제어 → 크루즈·차간 → 당근 크루즈**에서 직접 켜고, 인터넷에 연결한 상태로 두 기기를 재시작하세요.
-
-운전자가 직접 조향하는 저속 구간(3.6~36km/h)에서 모델 예측을 비교합니다. 결과를 차량 제어에 쓰거나 자동으로 전송하지 않습니다. 주차 후 시동을 끄고 콤마가 켜져 있을 때 **도구 → Settings → 조향 연구 요약 저장**을 누르면 최근 최대 8개 요약을 합친 `carrot-steering.json`을 받을 수 있습니다. 참여를 끄면 새 기록이 중단되고 기존 요약은 남습니다. 두 기기를 재시작하면 일반 패키지로 돌아갑니다.
+NOO v8의 모드 3에서는 회색 대기 표시 중에도 두 모델과 레이더의 감속 판단이 일치하면 선행차 감속을 보조할 수 있습니다. 별도 설정은 없습니다. V4.4.6의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작동합니다. 모드 1과 감속 전용 구간에서는 적용되지 않습니다. [모델 변경 창](carrot-web.md)에서 버전과 주의 사항을 확인하세요.
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 

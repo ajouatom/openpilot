@@ -2561,13 +2561,15 @@ class ClusterUiRenderer:
             self._draw_scene(scene, state)
             self._profile_add("render_world.draw_scene", profile_stage)
 
+    _usb_drive = False
+
     def _scene_for_state(
         self,
         state: ClusterUiState,
         highlight_lane_lit: bool,
         theme: ClusterTheme,
     ) -> ClusterScene:
-        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled())
+        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled(), self._usb_drive)
         if self._scene_cache is not None and cache_key == self._scene_cache_key:
             return self._scene_cache
         scene = build_cluster_scene(
@@ -2575,6 +2577,7 @@ class ClusterUiRenderer:
             self._profile_add_elapsed if self.profile_enabled else None,
             highlight_lane_lit=highlight_lane_lit,
             theme=theme,
+            usb_drive=self._usb_drive,
         )
         self._scene_cache_key = cache_key
         self._scene_cache = scene
@@ -2826,6 +2829,7 @@ class ClusterUiRenderer:
         point: Vec3,
         projection: CameraOverlayProjection,
         scene_shift_x_m: float = 0.0,
+        *, clip_margin: float = 60.0,
     ) -> tuple[float, float] | None:
         # Scene geometry is shifted forward for the synthetic 3D camera. Camera
         # projection uses the physical road coordinate whose origin is the ego.
@@ -2853,7 +2857,6 @@ class ClusterUiRenderer:
         camera_y = projection.focal_length * view_y / view_z + projection.camera_height * 0.5
         screen_x = projection.zoom * camera_x + projection.video_tx
         screen_y = projection.zoom * camera_y + projection.video_ty
-        clip_margin = 60.0
         if (
             screen_x < projection.dest.x - clip_margin
             or screen_x > projection.dest.x + projection.dest.width + clip_margin
@@ -2888,8 +2891,7 @@ class ClusterUiRenderer:
                 self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
             for strip in scene.lane_markings:
                 self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
-            for strip in scene.planned_path:
-                self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
+            self._draw_planned_path(scene, state, projection)
             self._profile_add("render_world.camera_projected_overlay.strips", profile_stage)
             profile_stage = self._profile_start()
             for point in scene.radar_points:
@@ -2906,6 +2908,20 @@ class ClusterUiRenderer:
             self._profile_add("render_world.camera_projected_overlay.vehicles", profile_stage)
         finally:
             rl.end_scissor_mode()
+
+    def _draw_planned_path(self, scene, state, projection=None):
+        if projection is not None:
+            for strip in scene.planned_path:
+                self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
+            return
+        path_grey = clean_ui_enabled() and state.lfa_active is False  # EV6 HUD patch v6
+        for strip in scene.planned_path:
+            if path_grey:
+                r, g, b = strip.color[:3]
+                lum = int(0.30 * r + 0.59 * g + 0.11 * b)
+                lum = int(lum * 0.55 + 70)
+                strip = replace(strip, color=(lum, lum, lum, strip.color[3] if len(strip.color) > 3 else 255))
+            self._draw_strip(strip)
 
     def _draw_camera_overlay_strip(
         self,
@@ -4189,14 +4205,7 @@ class ClusterUiRenderer:
                 self._draw_strip(strip)
             self._profile_add("draw_scene.lane_markings", profile_stage)
             profile_stage = self._profile_start()
-            path_grey = clean_ui_enabled() and state.lfa_active is False  # EV6 HUD patch v6
-            for strip in scene.planned_path:
-                if path_grey:
-                    r, g, b = strip.color[:3]
-                    lum = int(0.30 * r + 0.59 * g + 0.11 * b)
-                    lum = int(lum * 0.55 + 70)
-                    strip = replace(strip, color=(lum, lum, lum, strip.color[3] if len(strip.color) > 3 else 255))
-                self._draw_strip(strip)
+            self._draw_planned_path(scene, state)
             self._profile_add("draw_scene.planned_path", profile_stage)
             profile_stage = self._profile_start()
             if not clean_ui_enabled():  # EV6 HUD patch v6
@@ -5339,16 +5348,6 @@ class ClusterUiRenderer:
         *,
         include_core_usage: bool = True,
     ) -> None:
-        # Optional Jetson research package. Use the git footer, never the warning layer.
-        try:
-            from tools.jetlink.study.lab.turn_readout import label
-            turn = label()
-            if turn:
-                self._draw_text(turn, GIT_STATUS_MARGIN + 6, DESIGN_HEIGHT - GIT_STATUS_BOTTOM_MARGIN - 25,
-                                23, (150, 214, 235))
-                return
-        except Exception:
-            pass
         if clean_ui_enabled():
             return  # EV6 HUD patch v6
         profile_stage = self._profile_start()

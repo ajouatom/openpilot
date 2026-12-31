@@ -500,3 +500,34 @@ def test_traffic_background_needs_its_key(monkeypatch, traffic):
     SimpleNamespace(flags=HyundaiFlags.CAMERA_SCC), packer, SimpleNamespace(ECAN=0, CAM=2), 5, control, state,
     control.hudControl, 0, False, False, 0, False, 0, 0)[0]
   assert get_raw_value(msg[1], definition.sigs['BACKGROUND']) == (5 if traffic else 1)
+
+
+def test_cluster_settings_from_frame_snapshot_keep_refresh_cadence(monkeypatch):
+  from openpilot.cereal import log
+  monkeypatch.setattr(hyundaicanfd, 'Params', lambda: pytest.fail("synchronous Params access"))
+  reads = []
+
+  def read(key):
+    reads.append(key)
+    return int(frame > 0)
+
+  state = SimpleNamespace(out=structs.CarState(), modelV2=log.ModelDataV2.new_message(),
+                          control_params=SimpleNamespace(get_int=read))
+  fn = hyundaicanfd.create_ccnc_messages
+  for frame in (0, 1, 99, 100):
+    fn(SimpleNamespace(flags=0), None, None, frame, None, state, None, 0, False, False, 0, False, 0, 0)
+    expected = frame == 100
+    assert (fn._lane_line_check, fn._cluster_display, fn._traffic_background) == (int(expected), expected, expected)
+  assert reads == ['LaneLineCheck', 'CcncClusterDisplay', 'CcncTrafficBackground'] * 2
+
+
+def test_non_display_tick_does_not_read_model_or_radar(monkeypatch):
+  monkeypatch.setattr(hyundaicanfd, "_display_lead", lambda _: pytest.fail("unexpected lead selection"))
+  monkeypatch.setattr(hyundaicanfd, "Params", cluster_params())
+  state = SimpleNamespace(out=structs.CarState(), lfahda_cluster=None, cruise_buttons_msg=None)
+  control = structs.CarControl()
+  for frame in (1, 2, 3, 4):
+    # Missing modelV2 would raise on even a single display-only read.
+    assert hyundaicanfd.create_ccnc_messages(
+      SimpleNamespace(flags=HyundaiFlags.CAMERA_SCC), None, None, frame, control, state,
+      control.hudControl, 0, False, False, 0, False, 0, 0) == []

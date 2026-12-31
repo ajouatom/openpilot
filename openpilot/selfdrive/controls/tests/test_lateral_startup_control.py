@@ -18,6 +18,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
+from openpilot.selfdrive.controls.lib.ready_follow import ReadyFollow
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, laneless_curvature_smooth_tau
 from openpilot.selfdrive.controls.lib.latcontrol import MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
@@ -71,8 +72,9 @@ def control_fixture():
   params = NS(get_float=lambda k: float(settings.get(k, 0)), get_int=lambda k: int(settings.get(k, 0)),
               get_bool=lambda k: bool(settings.get(k, False)))
   control = NS(CP=cp, CI=ci, sm=sm, params=params, VM=VehicleModel(cp), LaC=LatControlTorque(cp, ci),
-               lead_entry=None,
-               LoC=NS(reset=lambda: None, update=lambda *args, entry_accel=None: (0.0, 0.0, 0.0), long_control_state='off'),
+               lead_entry=None, ready_follow=ReadyFollow(),
+               LoC=NS(reset=lambda: None, recent_gas_time=0., long_control_state='off',
+                      update=lambda *args, entry_accel, ready_accel: (0.0, 0.0, 0.0)),
                carrot_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False,
                desired_curvature=0.0, px_steering=ParallaxSteering(), lateral_startup=LateralStartupGate(), lateral_started=False,
                steer_limited_by_safety=False)

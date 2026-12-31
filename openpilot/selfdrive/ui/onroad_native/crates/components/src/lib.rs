@@ -32,7 +32,7 @@ pub use line::{
 };
 pub use motion::{Change, Hold, Latch, Linger, Phase, Settle, Settled, Shown, Stay, ease_in, ease_out};
 pub use number::{distance_text, lerp, round, share};
-pub use road::Eye;
+pub use road::{Eye, Framing};
 pub use screen::{Action, Frame, Press, Screen, size};
 pub use text::{Align, FittedLines, FittedNumber, Look};
 pub use ui::{Room, Ui};

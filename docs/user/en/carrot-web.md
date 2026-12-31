@@ -26,9 +26,13 @@ Carrot Web is a local device-management interface. Do not expose it directly to 
 
 Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches both Carrot Web and Onroad Graphics to Modern (`1`) once. Later updates preserve each selection. Reboot while parked after changing either setting. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
 
-Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
+Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** also has `Support` for an external helper.
 
-For AR overlays or external remote terminal support, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect. The existing recovery address on port 6999 remains available.
+For AR overlays, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect.
+
+- **Vision display mode:** the button on the Drive page selects `Fit`, `Default` or `Fill`. It resizes only the camera picture and the drawing on the road. Speed and other text stay the same.
+- **Remote support:** starting `Support` in Terminal sends the address and PIN to the Carrot support channel. The first start downloads the connection program (about 38 MB). Five wrong PINs block access until support is started again. Commands of the helper do not run while every Carrot Web page is closed.
+- **Recovery page:** port 6999 starts early in the boot, separately from 7000, and stays available when a build fails. With Modern selected it opens the new recovery page, or the existing one if that cannot start. It has a terminal, `Git`, tmux logs, rebuild, reboot, `CWP Push` and `Support`. Git actions that change files are refused during a build.
 
 The following sections describe the Legacy interface available for recovery.
 
@@ -38,10 +42,11 @@ This page opens when you select Legacy Web or the modern recovery server repeate
 
 Park, connect over a trusted private network and open **Git** on port 6999. Back up edits before proceeding.
 
-- **internal model** shows the running and pending choices. Check the next boot selection in the terminal. If verification fails, reopen the menu and check the selection before rebooting.
 - **git pull** stops before resetting files if histories diverge or the comparison fails. A successful pull can discard edits.
 - **git sync** removes unused local branches only after fetching successfully. Branches used by other worktrees stay in place. Unique tips remain under `refs/carrot/sync/`.
 - **git reset** restores tracked files offline at the current commit. **restore official** resets to the confirmed branch and commit on `ajouatom/openpilot`. Select again if the target changes. Check the automatic update target after switching or recovering.
+
+Official recovery replaces the remote and tracked files. Untracked files in the way may be lost. A tracking failure after checkout reports the previous configuration file. If the external model cannot be confirmed, check support in the new version before rebooting. Recovery leaves model preferences untouched.
 
 ## Pages at a glance
 
@@ -226,6 +231,8 @@ After deleting logs or videos, Carrot Web cannot replay or upload them for analy
 
 ### Settings backup and restore
 
+Both versions of Carrot Web omit the next route number, total onroad and offroad time, and the route count and onroad time recorded at the last update. Restoring an older file or QR code skips these five values. Existing route numbers and dates stay unchanged.
+
 The page provides file backup/restore, QR backup/restore, setting-value copy, and a full value view. Compare current and backup values before restoring. A backup from another vehicle or an older branch can have different meaning or recommended ranges even when parameter names match.
 
 ### System command field
@@ -254,9 +261,9 @@ The newest files appear first with name, saved time, and size. Select a row to p
 
 ## Terminal page
 
-Terminal connects to the device's `carrot-terminal` tmux session. It provides reconnect, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys.
+Terminal connects to the device's `carrot-terminal` tmux session. It provides copy, paste, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys. It connects again by itself after you visit another menu or app. After `Detach` or `End session`, it stays disconnected until you press `Reconnect`.
 
-Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. If disconnected, try `Reconnect` first. `Clear` only clears the visible terminal display; it does not delete device files.
+Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. `Clear` only clears the visible terminal display; it does not delete device files.
 
 ### Remote support
 
@@ -270,6 +277,29 @@ Terminal commands run immediately on the device and can have a much wider impact
 6. Select `Stop` as soon as support is complete.
 
 Use `Allow all` or an unlimited session only if you understand the risk and will monitor the entire session. Never post the link or PIN in a public channel.
+
+<a id="external-data"></a>
+
+## Reading car data from another program
+
+The new Carrot Web sends car data to other programs on the same network over WebSocket. It is read-only, and nothing is read while no program is connected. Programs written for the earlier Carrot Web keep their addresses and formats.
+
+| Address | Content |
+|---|---|
+| `ws://device-IP:7000/api/v1/data?services=carState,deviceState` | For new programs. Sends each whole message as JSON. |
+| `http://device-IP:7000/api/v1/data/services` | Available service names and their highest rate per second |
+| `ws://device-IP:7000/ws/compact_state?services=…` | The earlier compact format (`carrot-state-v1`) |
+| `ws://device-IP:7000/ws/raw/carState` | Original cereal messages of one service |
+| `ws://device-IP:7000/ws/raw_multiplex?services=…` | Original cereal messages of several services |
+| `ws://device-IP:7000/ws/camera/road` | H.264 video of the road camera while something already encodes it |
+
+- On the new address, add `&format=raw` for the original cereal messages, or `&hz=5` for at most five messages a second from each service.
+- In JSON, unknown numbers are `null` and 64-bit integers are strings. A slow program skips older values and gets the newest one.
+- Services in every format: `carState`, `controlsState`, `deviceState`, `peripheralState`, `carrotMan`, `selfdriveState`, `gpsLocationExternal`, `longitudinalPlan`, `modelV2`, `liveCalibration`, `roadCameraState`, `lateralPlan`, `radarState`, `carControl`, `liveDelay`, `liveTorqueParameters`, `liveParameters`, `liveTracks`, `cameraOdometry`, `livePose`, `carrotNavi`, `obdData`
+- Services in every format but the compact one: `navInstructionCarrot`, `wideRoadCameraState`, `accelerometer`, `gyroscope`, `gpsLocation`, `carOutput`, `onroadEvents`, `driverAssistance`, `driverMonitoringState`, `drivingModelData`, `navInstruction`, `navRoute`, `pandaStates`, `uiDebug`
+- Up to 16 connections at a time. Identifiers such as the VIN, the cabin camera and sound are never sent.
+- Web pages of other sites cannot connect. Only programs that send no `Origin`, `Cookie` or `Sec-Fetch-*` header can. The `WebSocket` built into Node.js sends one, so use the `ws` package there.
+- The data includes location and driving state. Use it only on a network you trust.
 
 ## Connection and display troubleshooting
 
@@ -300,7 +330,7 @@ The optional CD210 signal observer is unavailable on Scarab and K-model Nav.
 
 The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbock and Springbock NOO v8.
 
-When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.25 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.4.6 training changes and map use. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
 
 A USB connection alone does not guarantee a compatible Jetson runtime. The internal model stays in use if the profiles do not match. The new v8 runtime can serve standard Springbock + Parallax at the same version without running v8 route corrections. Switching from the standard runtime to v8 requires its dedicated files. Park, switch off the ignition, connect to the internet and update and restart both devices.
 

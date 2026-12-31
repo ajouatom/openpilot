@@ -168,7 +168,8 @@ class FrequencyTracker:
 class SubMaster:
   def __init__(self, services: List[str], poll: Optional[Union[str, List[str]]] = None,
                ignore_alive: Optional[List[str]] = None, ignore_avg_freq: Optional[List[str]] = None,
-               ignore_valid: Optional[List[str]] = None, addr: str = "127.0.0.1", frequency: Optional[float] = None):
+               ignore_valid: Optional[List[str]] = None, addr: str = "127.0.0.1", frequency: Optional[float] = None,
+               *, inline_recv: bool = False):
     self.frame = -1
     self.services = services
     self.seen = {s: False for s in services}
@@ -189,6 +190,7 @@ class SubMaster:
 
     self.freq_tracker: Dict[str, FrequencyTracker] = {}
     self.poller = Poller()
+    self.inline_recv = inline_recv and hasattr(self.poller, "recv_ready")
     if poll is None:
       polled_services = set(services)
     elif isinstance(poll, str):
@@ -244,8 +246,12 @@ class SubMaster:
 
   def update(self, timeout: int = 100) -> None:
     msgs = []
-    for sock in self.poller.poll(timeout):
-      msgs.append(recv_one_or_none(sock))
+    if self.inline_recv and timeout == 0:
+      for dat in self.poller.recv_ready():
+        msgs.append(log_from_bytes(dat) if dat is not None else None)
+    else:
+      for sock in self.poller.poll(timeout):
+        msgs.append(recv_one_or_none(sock))
 
     # non-blocking receive for non-polled sockets
     for s in self.non_polled_services:

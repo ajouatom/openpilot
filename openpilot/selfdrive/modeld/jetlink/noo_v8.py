@@ -11,7 +11,7 @@ from .noo_readout import Readout
 
 
 def warm_parallax(client):
-  """Exercise V4.2.25 before serving IPC. Discard every synthetic prediction."""
+  """Exercise V4.4.6 before serving IPC. Discard every synthetic prediction."""
   spec = client.spec
   px.validate(spec)
   packed = np.zeros(spec.wire_packed_nelem, np.float32)
@@ -47,23 +47,25 @@ class Navigation:
       if hashlib.sha256((path / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest() != digest:
         raise ValueError('NOO calibration mismatch')
     self.off, self.on = Readout(path), Readout(path)
-    self.views = {'nav_map': np.zeros((256, 256), np.float32), 'navigation': np.zeros(47, np.float32)}
+    self.views = {'nav_map': np.zeros((256, 256), np.uint8), 'navigation': np.zeros(47, np.float32)}
     self.motion = self.route = None
 
   def pack(self, wire, metadata, motion):
     self.motion = motion
     self.route = None
-    wire[px.SPEED:] = 0.
+    wire[px.SPEED:px.PIXELS.start] = 0.
     if motion is None:
+      wire[px.PIXELS] = 0.
       return
     wire[px.SPEED] = motion[2]
     image, command = self.views['nav_map'], self.views['navigation']
     wire[px.COMMAND] = command
     if not metadata or not 0 < metadata[0] < 2**64 or time.monotonic_ns() >= metadata[2]:
+      wire[px.PIXELS] = 0.
       return
     route = metadata[0]
     wire[px.ROUTE] = [(route >> shift) & 65535 for shift in (48, 32, 16, 0)]
-    wire[px.PIXELS] = image.astype(np.uint8).reshape(-1).view('<u2')
+    wire[px.PIXELS] = image.reshape(-1).view('<u2')
     if np.count_nonzero(command[:-1]) == 1 and max(command[10], command[15]) == 1 and 0 <= command[-1] <= 1 and image.any():
       self.route = route, int(np.argmax(command[:-1]))
 

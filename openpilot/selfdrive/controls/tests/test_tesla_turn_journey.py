@@ -161,6 +161,7 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
               isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "DH.update")
   sm = messages()
   sm['carState'] = car.CarState.new_message(latEnabled=True)
+  sm.updated = {'carState': True}
   sm['livePose'].angularVelocityDevice.valid = True
   sm['livePose'].angularVelocityDevice.z = -.2
   sm['carrotMan'], sm['radarState'] = None, None
@@ -168,13 +169,37 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
     sm.valid[service] = sm.alive[service] = True
     sm.recv_time[service] = 10.
   received = []
-  namespace = {"DH": NS(tesla_auto_signals=True, update=lambda *args, **kwargs: received.append(kwargs)), "sm": sm,
+  namespace = {"inputs": {}, "post": NS(mark=lambda stage: None), "indicator_settings": None,
+               "DH": NS(tesla_auto_signals=True, update=lambda *args, **kwargs: received.append(kwargs)), "sm": sm,
                "indicator_now": 10., "indicator_valid": True, "turn_signal_context": turn_signal_context,
                "params": NS(get_bool=lambda name: False), "time": NS(clock_gettime_ns=lambda clock: N, CLOCK_MONOTONIC=1),
                "modelv2_send": NS(modelV2=log.ModelDataV2.new_message()), "lane_change_prob": .5}
   block = next(node.body for node in ast.walk(tree) if isinstance(getattr(node, 'body', None), list) and init in node.body)
   code = compile(ast.Module(body=block[block.index(init):block.index(call) + 1], type_ignores=[]), str(path), "exec")
   exec(code, namespace)
+  assert received[-1]["post_timing"] is namespace["post"]
+  assert received[-1]["turn_navigation"] is None and not received[-1]["turn_map_valid"]
+  namespace["modelv2_send"].modelV2.nooReadout.present = True
+  sm["navRoute"] = NS(coordinates=[1, 2], carrotRouteId=12)
+  sm["navInstructionCarrot"] = NS(allManeuvers=("current", "next"))
+  for service in ("navRoute", "navInstructionCarrot"):
+    sm.valid[service] = True
+    sm.recv_time[service] = 9.9
+  namespace["inputs"]["nav_map"] = object()
+  exec(code, namespace)
+  assert received[-1]["turn_map_valid"]
+  assert received[-1]["turn_navigation"] == (12, ("current", "next"))
+  sm.recv_time["navInstructionCarrot"] = 9.5
+  exec(code, namespace)
+  assert received[-1]["turn_navigation"] is None
+  namespace["inputs"].clear()
+  namespace["modelv2_send"].modelV2.nooReadout.present = False
+  assert received[-1]["indicator_settings"] is None
+  assert received[-1]["carstate_updated"]
+  sm.updated["carState"] = False
+  exec(code, namespace)
+  assert not received[-1]["carstate_updated"]
+  sm.updated["carState"] = True
   assert received[-1]["turn_hold_allowed"]
   assert received[-1]["turn_pose"] == (N, .5)
   assert received[-1]["assistant_valid"]

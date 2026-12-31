@@ -618,7 +618,7 @@ class Session:
     self.frames = 0
     self._parallax_negotiated = False
     self._standard_on_noo = False
-    self._shadow_sink = None
+    self._noo_maps = None
     self._policy = None
     self._projection_negotiated = False
     self._projection_spec = None
@@ -742,12 +742,8 @@ class Session:
     self._reset(msg.seq)
     self._parallax_negotiated = self.t.protocol_version == 2 and offered_px is not None
     self._standard_on_noo = self._parallax_negotiated and px.V8 and offered_px == px.STANDARD_CAPABILITY
-    from jetlink import view_wire
-    self._shadow_sink = None
-    if self._parallax_negotiated and offered_px == px.NOO_CAPABILITY and d.get(view_wire.CAPABILITY) == 1:
-      self._shadow_sink = getattr(self.host, 'shadow_view_sink', None)
-      if self._shadow_sink is not None:
-        self._shadow_sink.new_session()
+    if self._parallax_negotiated and offered_px == px.NOO_CAPABILITY and d.get(px.MAP_CAPABILITY) is True:
+      self._noo_maps = px.NooMaps()
     self._projection_negotiated = (self.t.protocol_version == 2 and projection.matches(offered_projection))
     log.info("hello from %s (seq %d)", who or 'an unnamed client', msg.seq)
 
@@ -777,14 +773,15 @@ class Session:
       resp['trt_version'] = info['runtime_version']
     if self._parallax_negotiated:
       resp[px.STANDARD_CAPABILITY if self._standard_on_noo else px.CAPABILITY] = px.SPEC_SHA
+    if self._noo_maps is not None:
+      resp[px.MAP_CAPABILITY] = True
     if self._projection_negotiated:
       resp[projection.CAPABILITY] = projection.descriptor()
-    if self._shadow_sink is not None:
-      from jetlink import view_wire
-      resp[view_wire.CAPABILITY] = 1
     self._send_json(P.Msg.HELLO_RESP, msg.seq, resp)
 
   def on_engine_req(self, msg: Message) -> None:
+    if self._noo_maps is not None:
+      self._noo_maps.clear()
     d = json.loads(bytes(msg.payload))
     self.request = Request(str(d['sha256']), int(d['nbytes']),
                            int(d.get('frame_skip', DEFAULT_FRAME_SKIP)))
@@ -857,6 +854,9 @@ class Session:
       frame_id, flags = P.unpack_infer_req(msg.payload)
       if spec.sha256 == px.MODEL_SHA and (policy is None or not self._parallax_negotiated or self.t.protocol_version != 2):
         raise ValueError('Parallax motion/reply contract unavailable')
+      reference = bool(flags & px.MAP_REF_FLAG)
+      if reference and (self._noo_maps is None or policy is None or standard_on_noo or policy is not self._policy):
+        raise ValueError('Unnegotiated NOO map reference')
       projected = bool(flags & projection.FLAG)
       if projected:
         if spec is not self._projection_spec:
@@ -881,10 +881,10 @@ class Session:
         if flags & (FLAG | LZ4_FLAG):
           raise ValueError('Unexpected NOO codec')
         compact = frame[off:]
-        if getattr(self, '_shadow_sink', None) is not None:
-          from jetlink import view_wire
-          compact, camera_packet = view_wire.split(compact)
-        context = px.expand_noo(compact, spec)
+        if self._noo_maps is not None:
+          context = self._noo_maps.decode(compact, spec, frame_id, flags & P.Flag.RESET_QUEUES, reference)
+        else:
+          context = px.expand_noo(compact, spec)
       elif flags & FLAG:
         context = direct_map.validate_size(frame[off:]) if direct_map is not None else decode(frame[off:], spec)
       else:
@@ -892,6 +892,8 @@ class Session:
           raise ValueError('Invalid frame size')
         context = frame[off:]
     except ValueError:
+      if self._noo_maps is not None:
+        self._noo_maps.clear()
       self._send(P.Msg.INFER_RESP, msg.seq,
                  (P.pack_infer_resp(0, P.Status.BAD_SHAPE, 0, 0, 0),))
       return
@@ -942,7 +944,6 @@ class Session:
           # execute NOO turn/curb inference or consume its route state.
           out32 = policy.px.reply_prepared(out32, prepared)
         elif px.V8:
-          study_row = out32
           out32 = policy.reply(out32, sample, loaded.host_inputs, prepared=prepared)
         else:
           sample = np.frombuffer(context, np.float32, px.WIRE, spec.packed_nbytes)
@@ -971,39 +972,6 @@ class Session:
       log.warning("slow frame %d: gpu %.1f queue %.1f total %.1f send %.1f ms", frame_id,
                   loaded.engine.last_gpu_us / 1e3, queue_us / 1e3, total_us / 1e3, send_us / 1e3)
     self.host.frame_stats.record(total_us, loaded.engine.last_gpu_us)
-    # The study cannot change the inference output or wait for the observer.
-    if px.V8 and policy is not None and not standard_on_noo:
-      try:
-        tap = getattr(policy, 'study', None)
-        self.telemetry.study = None
-        if (tap is not None and status == P.Status.OK and prepared[0] is not None and
-            loaded.host_inputs['traffic_convention'].reshape(-1).tolist() == [1., 0.]):
-          self.telemetry.study = tap.submit(study_row, sample, total_us, send_us)
-      except Exception:
-        pass
-
-      # Optional observer receives independent copies only after sending the driving reply.
-      if getattr(self, '_shadow_sink', None) is not None:
-        try:
-          if flags & P.Flag.RESET_QUEUES or status != P.Status.OK:
-            self._shadow_sink.new_session()
-          if status == P.Status.OK and getattr(type(self._shadow_sink), 'offer_parked', None) is not None:
-            self._shadow_sink.offer_parked(spec, sample[:px.MOTION], loaded.host_inputs['traffic_convention'], study_row, camera_packet, frame_id,
-                                           prepared[0][1] if prepared[0] is not None else None,
-                                           (total_us, loaded.engine.last_gpu_us, queue_us))
-          elif status == P.Status.OK and prepared[0] is not None:
-            self._shadow_sink.offer(sample[:px.MOTION], loaded.host_inputs['traffic_convention'], study_row, camera_packet)
-        except Exception:
-          pass
-
-      # The borrowed USB view is valid only until this request returns.
-      try:
-        watcher = getattr(policy.study, 'idle', None)
-        if watcher is not None and watcher.tx.fileno() >= 0:
-          watcher.offer(t0, frame_id, warped, sample, prepared[0] is not None and time.monotonic() < policy.study.until,
-                        status == P.Status.OK and not (flags & P.Flag.RESET_QUEUES))
-      except Exception:
-        pass
 
   def on_shutdown(self, msg: Message) -> None:
     from jetlink.server.power import request_poweroff

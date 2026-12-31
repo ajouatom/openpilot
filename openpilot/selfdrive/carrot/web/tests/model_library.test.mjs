@@ -179,11 +179,11 @@ function assertModelCard(editor) {
   const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/rev425/heads/model_card.json', import.meta.url), 'utf8'));
   const card = editor.querySelector('details');
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
-  assert.deepEqual(metadata.sections.map(section => section.title), ['better', 'worse', 'watch for']);
-  assert.ok(metadata.sections[2].items.includes('Still does not stop for walkers'));
+  assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
+  assert.ok(metadata.sections[0].items.includes('Does not stop for walkers'));
   assert.match(card.querySelector('summary').textContent, /Training changes/);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /additional recent drives and driver takeovers/);
+  assert.match(card.children[1].textContent, /500 training steps/);
   assert.match(card.children[1].textContent, /Parallax without a map/);
   assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));

@@ -442,6 +442,8 @@ class ClusterUiState:
     disengage_risk: float = 0.0
     hard_brake_predicted: bool = False
     corner_blocked: tuple[bool, bool] = (False, False)
+    blindspot_confirmed: tuple[bool, bool] = (False, False)
+    driver_override: bool = False
     lane_change_available_left: bool | None = None
     lane_change_available_right: bool | None = None
     lane_change_prob: float = 0.0
@@ -497,6 +499,11 @@ class ClusterUiState:
     disk_used_percent: float | None = None
     network_address: str | None = None
     network_connected: bool = False
+    network_type: str = "?"
+    network_strength: int = 0
+    gps_fix: bool = False
+    external_route_active: bool = False
+    active_carrot: int = 0
     egpu_active: bool = False
     external_compute_label: str = ''
     external_nav_active: bool = False
@@ -518,6 +525,17 @@ class ClusterUiState:
     recorded_cutin_active: bool = False
     recorded_cutin_sound: bool = False
     alert: ClusterAlert | None = None
+    # Posted limit (None on older senders) and metres remaining, independent of cruise.
+    speed_camera: tuple[int | None, int] | None = None
+    pedal_override: bool = False
+    brake_lights: bool = False
+    path_engaged: bool | None = None
+    path_slowdown_kph: float | None = None
+
+    @property
+    def path_driving(self) -> bool:
+        # Older replay frames only carry lateral activation.
+        return bool(self.lfa_active if self.path_engaged is None else self.path_engaged)
 
 
 @dataclass(frozen=True, slots=True)

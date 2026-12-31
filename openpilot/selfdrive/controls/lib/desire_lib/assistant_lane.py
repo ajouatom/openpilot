@@ -29,6 +29,41 @@ class AssistantLane:
     self.result = None
     self.last_tick = None
     self.tap_echo = TapEcho()
+    self.inputs = self.preparation = None
+    self.write_result = lambda value: atomic_json(self.root / 'result.json', value)
+
+  def bind_cereal(self, io, indicator, *, sock=None):
+    from openpilot.selfdrive.carrot.control_messages import Latest
+
+    self.indicator = indicator
+
+    def receive(value, stamp):
+      lane = value.lane
+      if not lane.id:
+        return {}, {}, {}
+      device = indicator().get('device', {}) if self.active is None and lane.id not in self.seen else {}
+      return {'id': lane.id, 'time': lane.time, 'direction': lane.direction}, device, {'id': lane.cancelled}
+
+    self.inputs = Latest('carrotAssistant', receive, self.clock, changes=(self.root / 'cancel.json',), sock=sock)
+    self.write_result = io.background.writer(self.write_result)
+
+  def _read_inputs(self):
+    command = read_json(self.root / 'request.json', {})
+    active = self.active
+    valid = isinstance(command, dict) and isinstance(command.get('id'), str)
+    if active is None and (not valid or command['id'] in self.seen):
+      return {}, {}, {}
+    device = read_json(self.root / 'indicator-device.json', {}) if active is None and not self.native_signal else {}
+    cancel = read_json(self.root / 'cancel.json', {})
+    return command, device, cancel
+
+  def _signal(self):
+    if self.inputs is None:
+      return read_json(self.root / 'signal.json', {})
+    data = self.inputs.get(.1)
+    if not data or (isinstance(data[2], dict) and data[2].get('id') == self.signal_id):
+      return {}
+    return self.indicator().get('signal', {})
 
   def publish(self, status, reason=''):
     if self.active is None:
@@ -41,7 +76,7 @@ class AssistantLane:
     now = self.clock()
     if value != self.result or now - self.last_publish >= .25:
       try:
-        atomic_json(self.root / 'result.json', {**value, 'time': now})
+        self.write_result({**value, 'time': now})
         self.result, self.last_publish = value, now
       except OSError:
         pass  # Missing feedback cannot undo a rejection/cancellation.
@@ -66,13 +101,20 @@ class AssistantLane:
 
   def before(self, state):
     """Return (direction to request, cancel our not-yet-started preparation)."""
+    sample = self.inputs.snapshot(.1) if self.inputs else None
+    data = self._read_inputs() if self.inputs is None else (sample[1] if sample else None)
+    command, device, cancelled = data or ({}, {}, {})
     now = self.clock()
+    if data is None:
+      # A request made during an unobserved interval must not appear after recovery.
+      self.started = max(self.started, now)
     gap = self.last_tick is not None and now - self.last_tick > .35
     self.last_tick = now
-    command = read_json(self.root / 'request.json', {})
-    if isinstance(command, dict) and IDENTITY.fullmatch(str(command.get('id', ''))) and command['id'] not in self.seen:
+    if (isinstance(command, dict) and isinstance(command.get('id'), str) and
+        IDENTITY.fullmatch(command['id']) and command['id'] not in self.seen):
       self.seen.append(command['id'])
       if self.active is None:
+        self.preparation = sample
         self.active = {**command, 'began': False, 'finishing': False, 'crossed': False, 'accepted': now}
         stamp = command.get('time')
         if command.get('direction') not in ('left', 'right') or type(stamp) not in (float, int) or not self.started <= stamp <= now or now - stamp > 1:
@@ -80,14 +122,13 @@ class AssistantLane:
         elif state['phase'] != 'off':
           self.publish('rejected', 'maneuver_already_active')
         else:
-          self.active['signal_route'] = self.indicator_route(now)
+          self.active['signal_route'] = self.indicator_route(now, device)
           reason = self.blocked(state, command['direction'])
           if reason:
             self.publish('rejected', reason)
     if self.active is None:
       return None, False
     active = self.active
-    cancelled = read_json(self.root / 'cancel.json', {})
     if isinstance(cancelled, dict) and cancelled.get('id') == active['id']:
       self.publish('interrupted' if active['began'] else 'cancelled', 'permission_revoked')
       return None, not active['began']
@@ -99,17 +140,27 @@ class AssistantLane:
         self.publish('unverified', 'completion_not_observed')
       return None, False
     reason = self.blocked(state, active['direction'])
-    if reason or gap or now - active['accepted'] > 3:
+    if reason or gap or data is None or now - active['accepted'] > 3:
       timeout = 'indicator_not_confirmed' if self.signal_id else 'start_not_observed'
       self.publish('rejected' if reason else 'expired', reason or timeout)
       return None, True
     self.publish('waiting', 'existing_lane_change_conditions')
     return active['direction'], False
 
-  def indicator_route(self, now):
+  def start_allowed(self):
+    if self.inputs is None:
+      return True
+    # Require a new observation since PRE and recheck revocation at the transition.
+    sample = self.inputs.snapshot(.1)
+    if not self.active or sample is None or self.preparation is None or sample[0] <= self.preparation[0]:
+      return False
+    data = sample[1]
+    return (isinstance(data[0], dict) and data[0].get('id') == self.active['id'] and
+            not (isinstance(data[2], dict) and data[2].get('id') == self.active['id']))
+
+  def indicator_route(self, now, available):
     if self.native_signal:
       return 'native'
-    available = read_json(self.root / 'indicator-device.json', {})
     if isinstance(available, dict) and self.fingerprint and available.get('fingerprint') == self.fingerprint:
       stamp, route = available.get('time'), available.get('route')
       if type(stamp) in (int, float) and 0 <= now - stamp < .6 and isinstance(route, str) and IDENTITY.fullmatch(route):
@@ -127,7 +178,7 @@ class AssistantLane:
   def own_tap(self, cs):
     if not self.signal_id or not cs.blinkerLever:
       return False
-    value = read_json(self.root / 'signal.json', {})
+    value = self._signal()
     if (not isinstance(value, dict) or value.get('id') != self.signal_id or value.get('route') != self.signal_route or
         value.get('direction') != self.active['direction']):
       return False
@@ -144,7 +195,8 @@ class AssistantLane:
     # requires vehicle feedback before the transition to laneChangeStarting.
     if self.signal_route != 'native':
       return True
-    feedback = read_json(self.root / 'signal.json', {})
+    feedback = self._signal()
+    now = self.clock()
     if not isinstance(feedback, dict):
       return False
     stamp = feedback.get('time')

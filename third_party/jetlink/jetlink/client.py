@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from jetlink import protocol as P
+from jetlink import protocol as P, protocol_v3 as V3
 from jetlink import parallax_wire as px
 from jetlink import output_projection as projection
 from jetlink.spec import CHUNK, DEFAULT_FRAME_SKIP, ModelSpec
@@ -84,7 +84,7 @@ def _transport_layers(transport):
 class JetlinkClient:
   def __init__(self, transport: Transport, deadline: float = FRAME_TIMEOUT,
                name: str | None = None, *, allow_block_compression: bool = False,
-               allow_output_projection: bool = False, allow_request_chunks: bool = True, shadow_view_source=None):
+               allow_output_projection: bool = False, allow_request_chunks: bool = True):
     self.t = transport
     self.deadline = deadline
     # Who the server logs this connection as. The nonce is per client object,
@@ -105,16 +105,16 @@ class JetlinkClient:
     self._infer_flags = 0
     self._stateful_v2 = False
     self._nav_u8 = False
+    self._v3_map: bytes | None = None
     # Native comma measurements show LZ4 encoding costs more than USB savings.
     # Keep exact map packing; full-block compression requires an explicit trial.
     self._allow_block_compression = allow_block_compression
     self._lz4 = False
     self.last_request_bytes = 0
     self._allow_request_chunks = allow_request_chunks
-    self._view_source = shadow_view_source
-    self._views_negotiated = False
     self._allow_output_projection = allow_output_projection
     self._parallax_negotiated = False
+    self._noo_maps = None
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -242,6 +242,7 @@ class JetlinkClient:
     never saw end; see Session._greet."""
     self._stateful_v2 = False
     self._nav_u8 = False
+    self._v3_map = None
     self._lz4 = False
     self._deferred_map = False
     self.map_sender = None
@@ -249,6 +250,7 @@ class JetlinkClient:
       if hasattr(type(layer), '_send_bounded_request'):
         layer.request_chunks_enabled = False
     self._parallax_negotiated = False
+    self._noo_maps = None
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -256,13 +258,11 @@ class JetlinkClient:
     seq = self._next_seq()
     version = self._protocol_version()
     client = {'nonce': self.nonce, 'name': self.name}
-    from jetlink import view_wire
-    self._views_negotiated = False
-    if version == 2 and px.V8 and self._view_source is not None:
-      client[view_wire.CAPABILITY] = 1
     from jetlink import deferred_map
     if version == 2:
       client[px.CAPABILITY] = px.SPEC_SHA
+      if px.V8:
+        client[px.MAP_CAPABILITY] = True
       client[deferred_map.CAPABILITY] = deferred_map.descriptor()
     if version == 2 and self._allow_output_projection:
       client[projection.CAPABILITY] = projection.descriptor()
@@ -285,8 +285,8 @@ class JetlinkClient:
       raise LinkError(f"server selected protocol {selected!r}, transport speaks protocol {version}")
     self._stateful_v2 = selected == 2 and response.get('stateful_v2') is True
     self._parallax_negotiated = self._stateful_v2 and response.get(px.CAPABILITY) == px.SPEC_SHA
-    self._views_negotiated = (self._parallax_negotiated and client.get(view_wire.CAPABILITY) == 1 and
-                              response.get(view_wire.CAPABILITY) == 1)
+    if px.V8 and self._parallax_negotiated and response.get(px.MAP_CAPABILITY) is True:
+      self._noo_maps = px.NooMaps()
     self._projection_negotiated = (self._allow_output_projection and self._stateful_v2 and
                                   projection.matches(response.get(projection.CAPABILITY)))
     from jetlink.packed_codec import CAPABILITY
@@ -354,6 +354,9 @@ class JetlinkClient:
     self.progress_cb = progress
     self._should_stop = should_stop or (lambda: False)
     self.spec = None
+    if self._noo_maps is not None:
+      self._noo_maps.clear()
+    self._v3_map = None
     self._engine_state = None
 
     seq = self._next_seq()
@@ -481,8 +484,11 @@ class JetlinkClient:
       raise LinkError('Jetson Parallax profile mismatch. Update and restart both devices while parked.')
     warped = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
     packed = _as_bytes(packed, self.spec.wire_packed_nbytes, 'packed')
+    nav_map = None
     if version == 3:
-      packed = _protocol3_packed(self.spec, packed)
+      packed, nav_map = _protocol3_packed(self.spec, packed, None if reset else self._v3_map)
+      if not np.isfinite(np.frombuffer(packed, dtype=np.float32)).all():
+        raise LinkError('non-finite v3 scalar input')
     seq = self._next_seq()
     flags = (P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0)
     if self.project_output:
@@ -495,6 +501,7 @@ class JetlinkClient:
       self._infer_started = time.monotonic()
       self._infer_frame_id = frame_id
       self.last_map_used = False
+      self.last_noo_map_reused = False
       if nav_metadata is not None:
         from jetlink.deferred_map import Sender
         if not self.deferred_map_available or version != 2:
@@ -512,11 +519,16 @@ class JetlinkClient:
         if compressed:
           flags |= FLAG
       parts = (warped, packed)
-      if px.V8 and self.spec.sha256 == px.MODEL_SHA:
-        parts = (warped, *px.compact_noo(packed, self.spec))
-        if getattr(self, '_views_negotiated', False):
-          from jetlink import view_wire
-          parts += (view_wire.suffix(self._view_source, packed, self.spec),)
+      if nav_map is not None:
+        flags |= V3.Flag.NAV_MAP
+        parts = (warped, packed, nav_map)
+      elif px.V8 and self.spec.sha256 == px.MODEL_SHA:
+        context = px.compact_noo(packed, self.spec)
+        if self._noo_maps is not None:
+          context, map_flags = self._noo_maps.encode(context, self.spec, frame_id, reset)
+          self.last_noo_map_reused = bool(map_flags & px.MAP_REF_FLAG)
+          flags |= map_flags
+        parts = (warped, *context)
       elif version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
         from jetlink.block_codec import encode as encode_block, FLAG as LZ4_FLAG
         block = encode_block(parts)
@@ -527,6 +539,8 @@ class JetlinkClient:
       self.last_request_bytes = P.INFER_REQ_SIZE + sum(memoryview(p).nbytes for p in parts)
       self.t.send(P.Msg.INFER_REQ, seq, (P.pack_infer_req(frame_id, flags), *parts),
                   timeout=self.deadline if deadline is None else deadline)
+      if nav_map is not None:
+        self._v3_map = nav_map
     except LinkError:
       self.dead = True
       raise
@@ -645,19 +659,34 @@ def _as_bytes(buf, expect: int, name: str) -> memoryview:
   return mv
 
 
-def _protocol3_packed(spec: ModelSpec, packed: memoryview) -> memoryview:
-  """Drop the legacy caller-owned prev_feat tail; protocol 3 keeps it server-side."""
+def _protocol3_packed(spec: ModelSpec, packed: memoryview, previous_map: bytes | None) -> tuple[memoryview | bytes, bytes | None]:
+  """v3 keeps prev_feat and the last map on the host. A blank map clears the previous route."""
   fields = list(spec.packed_shapes.items())
   if spec.stateful:
     if any(name == 'prev_feat' for name, _ in fields):
       raise LinkError("stateful protocol 3 packed layout must not contain prev_feat")
     if packed.nbytes != spec.packed_nbytes:
       raise LinkError("protocol 3 stateful packed layout does not match its spec")
-    return packed
+    if 'nav_map' in spec.input_shapes or 'navigation' in spec.input_shapes:
+      if (spec.input_shapes.get('nav_map') != (1, 1, 256, 256) or spec.input_shapes.get('navigation') != (1, 47) or
+          spec.packed_sizes != [8, 2, 2, 65536, 47]):
+        raise LinkError("unsupported protocol 3 navigation layout")
+      # IPC stores the float32 map before navigation. v3 appends a byte map
+      # after all 59 scalars only when the host needs to refresh its copy.
+      prefix = (8 + 2 + 2) * 4
+      pixels = np.frombuffer(packed, np.float32, count=65536, offset=prefix)
+      with np.errstate(invalid='ignore', over='ignore'):
+        compact = pixels.astype(np.uint8)
+      if not np.array_equal(pixels, compact):
+        raise LinkError("protocol 3 map pixels must be integers in [0, 255]")
+      image = compact.tobytes()
+      scalars = bytes(packed[:prefix]) + bytes(packed[prefix + pixels.nbytes:])
+      return scalars, None if image == previous_map else image
+    return packed, None
   if not fields or fields[-1][0] != 'prev_feat':
     raise LinkError("protocol 3 requires prev_feat to be the last packed field")
   scalar_nelem = sum(math.prod(shape) for _, shape in fields[:-1])
   legacy_nelem = scalar_nelem + math.prod(fields[-1][1])
   if legacy_nelem * 4 != spec.packed_nbytes or packed.nbytes != legacy_nelem * 4:
     raise LinkError("protocol 3 packed layout does not match the legacy spec")
-  return packed[:scalar_nelem * 4]
+  return packed[:scalar_nelem * 4], None

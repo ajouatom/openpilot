@@ -50,7 +50,10 @@ def _received_nanos(value: object, field: str) -> int:
 
 
 def parse_xiaoge_vision_payload(payload: bytes) -> XiaogeVisionResult:
-  data = json.loads(payload)
+  return validate_vision(json.loads(payload))
+
+
+def validate_vision(data: dict) -> XiaogeVisionResult:
   if not isinstance(data, dict) or data.get("type") != "xiaogeVision" or data.get("version") != 1:
     raise ValueError("expected a version 1 xiaogeVision object")
   lane = data.get("lane")
@@ -73,6 +76,23 @@ def parse_xiaoge_vision_payload(payload: bytes) -> XiaogeVisionResult:
     _received_nanos(by_side.get("left", blindspot_received_nanos), "blindspot.receivedMonoTimeNanosBySide.left"),
     _received_nanos(by_side.get("right", blindspot_received_nanos), "blindspot.receivedMonoTimeNanosBySide.right"),
   )
+
+
+def write_vision(out, value: XiaogeVisionResult):
+  out.leftLane, out.rightLane = value.left_lane, value.right_lane
+  out.laneValid, out.laneReceivedNanos = value.lane_valid, value.lane_received_nanos
+  out.leftBlindspot, out.rightBlindspot = value.left_blindspot, value.right_blindspot
+  out.blindspotValid, out.blindspotReceivedNanos = value.blindspot_valid, value.blindspot_received_nanos
+  out.leftBlindspotReceivedNanos = value.left_blindspot_received_nanos
+  out.rightBlindspotReceivedNanos = value.right_blindspot_received_nanos
+
+
+def read_vision(value) -> XiaogeVisionResult | None:
+  if value.leftLane not in XIAOGE_LANE_TYPES or value.rightLane not in XIAOGE_LANE_TYPES:
+    return None
+  return XiaogeVisionResult(value.leftLane, value.rightLane, value.laneValid, value.laneReceivedNanos,
+                            value.leftBlindspot, value.rightBlindspot, value.blindspotValid, value.blindspotReceivedNanos,
+                            value.leftBlindspotReceivedNanos, value.rightBlindspotReceivedNanos)
 
 
 def merge_xiaoge_lane_type(current: int, detected: int) -> int:

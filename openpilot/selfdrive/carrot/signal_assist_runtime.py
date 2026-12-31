@@ -43,51 +43,56 @@ class SignalAssistRuntime:
     self.enable_path, self.observation_path = Path(enable_path), Path(observation_path)
     self.assist = SignalAssist(producer_red_history=requested(self.enable_path.parent / 'revalidated_enabled')) if requested(self.enable_path) else None
     self.last_mode_check = -1.
-    self.enabled = self.assist is not None
+    self.reader_enabled = self.enabled = self.assist is not None
     self.last_log = -1.
     self.last_decision = None
     self.read_ms = 0.
     self.enabled_since = -float('inf')
+    self.inputs = None
     self._observation_bytes = None
     self._observation = None
 
-  def read(self, sm, now=None):
+  def bind_io(self, io):
+    self.inputs = io.watch(self._receive, .02)
+
+  def _receive(self, now=None):
     now = time.monotonic() if now is None else now
-    start = time.monotonic()
     if now - self.last_mode_check >= .5:
       enabled = requested(self.enable_path)
-      if enabled and not self.enabled:
+      if enabled and not self.reader_enabled:
         self.enabled_since = now
-      self.enabled = enabled
+      self.reader_enabled = enabled
       self.last_mode_check = now
-    observation = None
-    if self.enabled:
+    if self.reader_enabled:
       try:
         with self.observation_path.open('rb') as f:
           raw = f.read(MAX_BYTES + 1)
         if len(raw) <= MAX_BYTES:
-          # Re-read the endpoint every cycle, but decode identical bytes once.
-          # Consumers treat this packet as read-only. Freshness, mode and vehicle
-          # context are still checked on every use, never cached with the JSON.
           if raw != self._observation_bytes:
             self._observation = json.loads(raw)
             self._observation_bytes = raw
           obj = self._observation
           if obj.get('version') == 1 and obj.get('stream') == 'road' and obj.get('size') == [1344, 760]:
             if obj.get('timestamp', -float('inf')) >= self.enabled_since:
-              observation = obj
-        else:
-          self._observation_bytes = self._observation = None
+              return True, obj
       except (OSError, ValueError, TypeError, AttributeError):
-        self._observation_bytes = self._observation = None
-    if not self.enabled:
-      self._observation_bytes = self._observation = None
+        pass
+    self._observation_bytes = self._observation = None
+    return self.reader_enabled, None
+
+  def read(self, sm, now=None):
+    start = time.monotonic()
+    # Loss of observations is not a mode switch. Preserve an existing red hold.
+    enabled, observation = self.inputs.get(.1, (self.enabled, None)) if self.inputs else self._receive(now)
+    now = time.monotonic() if now is None else now
+    self.enabled = enabled
+    if not enabled:
       self.read_ms = (time.monotonic() - start) * 1000
       return None, dict(now=now, enabled=False, valid=False, drive=False)
     services = ('carState', 'modelV2', 'radarState', 'selfdriveState', 'carControl')
     valid = all(sm.seen[s] and sm.valid[s] and sm.alive[s] and 0 <= now - sm.recv_time[s] <= .25 for s in services)
     cs, sd, cc = sm['carState'], sm['selfdriveState'], sm['carControl']
-    context = dict(now=now, enabled=self.enabled and sd.enabled and cc.longActive,
+    context = dict(now=now, enabled=enabled and sd.enabled and cc.longActive,
                    valid=valid and cs.canValid, drive=str(cs.gearShifter) == 'drive')
     self.read_ms = (time.monotonic() - start) * 1000
     return observation, context

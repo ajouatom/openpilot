@@ -52,6 +52,9 @@ public:
     return TSubSocket::connect(context, endpoint, address, conflate, check_endpoint, segment_size);
   }
 
+  // Replay synchronization can wait for another Python thread even in non-blocking mode.
+  bool supportsInlineReceive() const override { return false; }
+
   Message *receive(bool non_blocking=false) override {
     if (this->state->enabled) {
       ensure_fifos_open();

@@ -74,17 +74,22 @@ impl Parts {
         self.plot.follow(ui);
         let layout = Layout::new(ui, memory);
         let projection = on_road::projection(ui, frame.eye(ui.device));
-        self.lead = if ui.now.shell.hide_road {
-            None
-        } else {
-            let (with_video, with_road) = view_parts(ui.now.settings.show_model_view);
-            if with_video {
-                self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
-            }
+        let (video, road) = view_parts(ui.now.settings.show_model_view);
+        let visible = !ui.now.shell.hide_road;
+        if visible && video {
+            self.road.draw_camera(ui, frame, &projection, &mut Painter::new(scene));
+        }
+        // 속도 이유는 원래 크기로 두고 그 위에 앞차를 그린다.
+        let upper = 1.0 - layout.cards.above;
+        if has(Layer::SpeedReason) && upper > GONE {
+            self.speed_reason.draw(ui, &layout.speed, &mut Painter::new(scene).faded(upper));
+        }
+        self.lead = if visible && road {
             let areas =
                 if frame.layers.picked { Areas::new() } else { hud_areas(ui, &layout, self.lead.as_ref()) };
-            let road = with_road.then(|| self.road.draw(ui, frame, &layout, projection, &areas, scene));
-            road.flatten()
+            self.road.draw(ui, frame, &layout, projection, &areas, scene)
+        } else {
+            None
         };
         let p = &mut Painter::new(scene);
         let whole = 1.0 - layout.cards.full;
@@ -95,7 +100,6 @@ impl Parts {
             safety::alert::draw_under(ui, &layout.cards, p);
         }
         // 큰 카드가 뜨면 위쪽 절반이 비킨다. 속도, 주행 모드, 차간 단계, 회전 안내는 남는다.
-        let upper = 1.0 - layout.cards.above;
         if upper > GONE {
             self.draw_upper(ui, frame, &layout, &mut p.faded(upper));
         }
@@ -148,9 +152,6 @@ impl Parts {
         if has(Layer::SetSpeed) {
             self.set_speed.draw(ui, &layout.speed, p);
         }
-        if has(Layer::SpeedReason) {
-            self.speed_reason.draw(ui, &layout.speed, p);
-        }
         if has(Layer::PhaseLabel) {
             on_road::phase_label::draw_on_screen(ui, self.lead.as_ref(), p);
         }
@@ -168,6 +169,42 @@ mod tests {
     use crate::screen::Screen;
     use crate::ui::testing::fonts;
     use model::{Device, Line, Point3, UiSnapshot};
+
+    #[test]
+    fn section_keeps_its_size_and_the_lead_is_painted_over_it() {
+        use model::{Lead, SpeedOverride, SpeedOverrideKind};
+        use scene::Item;
+
+        let fonts = fonts();
+        let mut now = UiSnapshot::default();
+        (now.drive.started, now.drive.engaged) = (true, true);
+        now.car.speed_kph = 93.0;
+        now.car.set_speed_kph = Some(111.0);
+        now.navigation.speed_override = Some(SpeedOverride {
+            label: "section".into(),
+            speed_kph: Some(110.0),
+            kind: SpeedOverrideKind::Slowdown,
+        });
+        now.road.path = (0..33).map(|i| Point3 { x: i as f32 * 3.0, y: 0.0, z: 0.0 }).collect();
+        let layers = Layers::only([Layer::SpeedReason, Layer::LeadBox]);
+        for distance in [58.0, 9.5] {
+            now.road.lead = Some(Lead { distance, ..Lead::default() });
+            for mode in [0, 1, 2, 3] {
+                now.settings.show_model_view = mode;
+                let frame = Frame { snapshot: &now, time: 1.0, video: None, layers };
+                let mut scene = Scene::default();
+                Screen::new(Device::C4, "ko").compose(frame, &fonts, &mut scene);
+                let mut items = scene.items.iter();
+                let size = items.find_map(|item| match item {
+                    Item::Text(text) => Some(text.size),
+                    _ => None,
+                });
+                assert_eq!(size, Some(crate::tokens::speed_reason::C4.size));
+                let frame_after_text = items.any(|item| matches!(item, Item::Mesh(_) | Item::Shape(_)));
+                assert_eq!(frame_after_text, view_parts(mode).1);
+            }
+        }
+    }
 
     #[test]
     fn the_view_setting_drops_the_video_or_the_road() {

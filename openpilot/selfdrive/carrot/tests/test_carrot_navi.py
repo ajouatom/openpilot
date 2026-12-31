@@ -977,3 +977,85 @@ def test_payload_rejects_encoded_or_invalid_road_limit():
   speed = speed_payload(300)
   assert speed["roadLimitValid"] is False
   assert speed["roadLimitKph"] == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_navigation_session_releases_control_without_reviving_old_data(monkeypatch):
+  from openpilot.selfdrive.carrot import carrot_navi
+
+  monkeypatch.setattr(carrot_navi, "FIRST_ITEM_TIMEOUT_S", .2, raising=False)
+  receiver = CarrotNaviReceiver()
+  async with TestClient(TestServer(create_app(receiver))) as client:
+    path = "/api/navi/ws/v2/control/test"
+    first = await client.ws_connect(path)
+    await first.send_json(requirements_query())
+    previous = await first.receive_json()
+    await first.close()
+    idle = await client.ws_connect(path)
+    assert not receiver.cereal_snapshot()["connected"]
+    empty = await client.ws_connect(path)
+    await empty.send_json(requirements_query())
+    assert (await empty.receive_json())["session_id"] != previous["session_id"]
+    assert not receiver.cereal_snapshot()["connected"]
+    closed = await empty.receive(timeout=1)
+    assert closed.type == WSMsgType.CLOSE and closed.data == 1012
+    await empty.close()
+
+    live = await client.ws_connect(path)
+    await live.send_json(requirements_query())
+    manifest = await live.receive_json()
+    sid = manifest["session_id"]
+    stream = next(item for item in manifest["streams"] if item["name"] == "vehicle")
+    item = await client.ws_connect(f"/api/navi/ws/v2/json/{sid}/vehicle")
+    await item.send_json(dict(type="item_update", protocol_version=2, session_id=sid,
+                              manifest_revision=manifest["revision"], schema_version=1, kind="json", name="vehicle",
+                              stream_handle=stream["stream_handle"], sequence=1, source_timestamp_ms=1234, sent_at_ms=1235,
+                              present=True, value={"speed_kph": 42.}))
+    await asyncio.sleep(.3)
+    assert receiver.cereal_snapshot()["connected"]
+    assert receiver.health()["session_received_count"] == 1
+    await live.close()
+    for _ in range(50):
+      if not receiver.cereal_snapshot()["connected"]:
+        break
+      await asyncio.sleep(.01)
+    assert not receiver.cereal_snapshot()["connected"]
+    await item.close()
+    await idle.close()
+
+
+@pytest.mark.asyncio
+async def test_control_pong_does_not_wait_for_obsolete_item_close(monkeypatch):
+  from openpilot.selfdrive.carrot import carrot_navi as navi
+  entered, release = asyncio.Event(), asyncio.Event()
+  original = navi._safe_close_websocket
+
+  async def delayed_close(ws, code, message):
+    if message == b"session replaced":
+      entered.set()
+      await release.wait()
+    await original(ws, code, message)
+
+  monkeypatch.setattr(navi, '_safe_close_websocket', delayed_close)
+  async with TestClient(TestServer(create_app())) as client:
+    control = await client.ws_connect('/api/navi/ws/v2/control/test', autoping=False)
+    await control.send_json(requirements_query())
+    first = await control.receive_json()
+    old = await client.ws_connect(f"/api/navi/ws/v2/json/{first['session_id']}/vehicle")
+    await control.send_json(requirements_query())
+    current = await control.receive_json()
+    assert current['session_id'] != first['session_id']
+    await asyncio.wait_for(entered.wait(), 1)
+    try:
+      await control.ping(b"new-session")
+      pong = await control.receive(timeout=.3)
+      assert pong.type == WSMsgType.PONG and pong.data == b"new-session"
+      fresh = await client.ws_connect(f"/api/navi/ws/v2/json/{current['session_id']}/vehicle")
+      counters = await (await client.get('/health')).json()
+      assert counters['item_connections'] == 1
+      assert counters['stream_totals']['retired'] == 1
+      assert not fresh.closed
+    finally:
+      release.set()
+    assert (await old.receive(timeout=1)).type in (WSMsgType.CLOSE, WSMsgType.CLOSED)
+    assert not fresh.closed

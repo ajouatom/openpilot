@@ -1,10 +1,11 @@
 from pathlib import Path
+from unittest.mock import Mock
 import pytest
 
 from openpilot.selfdrive.carrot.bluetooth.model import atomic_json, read_json
 from openpilot.selfdrive.carrot.server.services.assistant_drive import AssistantDrive
 from openpilot.selfdrive.controls.lib.desire_lib.assistant_lane import AssistantLane
-from openpilot.selfdrive.carrot.assistant_speed import AssistantSpeed
+from openpilot.selfdrive.car.tests.control_transport import SpeedHarness as AssistantSpeed
 
 
 @pytest.fixture
@@ -20,8 +21,20 @@ def system(tmp_path):
   return now, service, lane, speed, token, state
 
 
+def poll(speed, current=1, levels=3):
+  params = Mock()
+  if current is None:
+    params.get_int.side_effect = OSError('Params unavailable')
+  else:
+    params.get_int.side_effect = {'LongitudinalPersonality': current - 1, 'CruiseGapLevels': levels,
+                                  'LongitudinalPersonalityMax': 4}.__getitem__
+  speed.service(params)
+
+
 def send(system, **fields):
-  _, service, _, _, token, _ = system
+  _, service, _, speed, token, _ = system
+  if speed.outbox:
+    poll(speed)
   return service.execute(token, 'http://carrot:7000', {'id': 'x' * 43, 'operation': 'execute', 'action': 'lane_left', **fields})
 
 
@@ -104,6 +117,7 @@ def test_model_stall_and_revocation_cancel_pending_only(system):
 def test_speed_value_readback_and_dedup(system, action, value, target):
   _, _, _, speed, _, _ = system
   send(system, action=action, value=value)
+  poll(speed)
   command = speed.read(allowed=True, current=80, minimum=5, maximum=145)
   assert command['action'] == action
   if action != 'speed_up':
@@ -117,6 +131,7 @@ def test_speed_value_readback_and_dedup(system, action, value, target):
 def test_speed_conditions_and_range_reject_without_changes(system, allowed, target):
   _, _, _, speed, _, _ = system
   send(system, action='speed_set', value=target)
+  poll(speed)
   assert speed.read(allowed=allowed, current=80, minimum=5, maximum=145) is None
   assert send(system)['status'] == 'rejected'
 
@@ -140,6 +155,7 @@ def test_separate_permissions_ownership_and_one_request(system):
 def test_completed_speed_allows_next_lane_request_without_bypassing_bsd(system, blindspot):
   _, _, lane, speed, _, state = system
   send(system, action='speed_set', value=60)
+  poll(speed)
   assert speed.read(allowed=True, current=80, minimum=5, maximum=145)['target'] == 60
   speed.finish(60)
   assert send(system)['status'] == 'applied'
@@ -175,7 +191,9 @@ def test_feedback_write_failure_cannot_restore_rejected_intent(system, monkeypat
   assert lane.before(state) == (None, False)
   atomic_json(speed.root / 'request.json', {'id': 'z' * 43, 'time': 100., 'action': 'speed_up'})
   monkeypatch.setattr('openpilot.selfdrive.carrot.assistant_speed.atomic_json', unavailable)
+  poll(speed)
   assert speed.read(allowed=False, current=80, minimum=30, maximum=160) is None
+  poll(speed)
   assert speed.active is None
   assert speed.read(allowed=True, current=80, minimum=30, maximum=160) is None
 
@@ -189,13 +207,17 @@ def test_gap_selection_uses_levels_and_observes_async_write_once(system, action,
   now, _, _, consumer, _, _ = system
   send(system, action=action, value=value)
   current = 2 if target == 1 else 1
-  command = consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (current, levels))
+  poll(consumer, current, levels)
+  command = consumer.read(allowed=True, current=80, minimum=5, maximum=145)
   assert command['gap_target'] == target
-  consumer.finish(80, gap_current=lambda: current)
+  consumer.finish(80)
+  poll(consumer, current, levels)
+  consumer.finish(80)
   assert consumer.active is not None
   assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
   now[0] += .1
-  consumer.finish(80, gap_current=lambda: target)
+  poll(consumer, target, levels)
+  consumer.finish(80)
   result = send(system)
   assert result['status'] == 'applied' and result['unit'] == 'gap_level'
   assert (result['previous'], result['current']) == (current, target)
@@ -214,29 +236,34 @@ def test_invalid_gap_request_is_not_published(system, action, value):
 def test_gap_range_guard_and_unconfirmed_write(system):
   now, _, _, consumer, _, _ = system
   send(system, action='gap_set', value=4)
-  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3)) is None
+  poll(consumer)
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
   assert send(system)['reason'] == 'gap_out_of_range'
   send(system, id='y' * 43, action='gap_set', value=2)
-  consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3))
+  poll(consumer)
+  consumer.read(allowed=True, current=80, minimum=5, maximum=145)
+  consumer.finish(80)
+  poll(consumer)
   now[0] += .51
-  consumer.finish(80, gap_current=lambda: 1)
+  consumer.finish(80)
   assert send(system, id='y' * 43)['status'] == 'unverified'
   assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
 
 
 def test_gap_params_failure_finishes_without_replay(system):
   now, _, _, consumer, _, _ = system
-  def unavailable():
-    raise OSError('Params unavailable')
   send(system, action='gap_min')
-  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=unavailable) is None
+  poll(consumer, None)
+  assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None
   assert send(system)['reason'] == 'gap_unavailable'
   send(system, id='y' * 43, action='gap_max')
-  consumer.read(allowed=True, current=80, minimum=5, maximum=145, gap_state=lambda: (1, 3))
-  consumer.finish(80, gap_current=unavailable)
+  poll(consumer)
+  consumer.read(allowed=True, current=80, minimum=5, maximum=145)
+  consumer.finish(80)
+  poll(consumer, None)
   assert consumer.active is not None
   now[0] += .51
-  consumer.finish(80, gap_current=unavailable)
+  consumer.finish(80)
   assert consumer.active is None
   assert send(system, id='y' * 43)['reason'] == 'gap_feedback_unavailable'
   assert consumer.read(allowed=True, current=80, minimum=5, maximum=145) is None

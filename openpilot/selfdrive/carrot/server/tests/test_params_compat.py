@@ -165,7 +165,13 @@ def test_restore_rejects_internal_driver_monitoring_session_state(monkeypatch):
   assert restored["result"] == {"ok_cnt": 0, "fail_cnt": 0, "fails": []}
 
 
-def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypatch):
+DEVICE_COUNTERS = {
+  "RouteCount": "12", "LastUpdateRouteCount": "12",
+  "UptimeOnroad": "125.25", "UptimeOffroad": "90.5", "LastUpdateUptimeOnroad": "125.25",
+}
+
+
+def test_device_counters_and_monitoring_are_excluded_from_file_and_qr_backups(monkeypatch):
   class FakeParamKeyType:
     BOOL = "bool"
     INT = "int"
@@ -177,9 +183,11 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
 
   class BackupParams:
     def all_keys(self):
-      return ["DriverMonitoringEnabled", "DriverMonitoringMode", "CarrotVisionEnabled"]
+      return ["DriverMonitoringEnabled", "DriverMonitoringMode", "CarrotVisionEnabled", *DEVICE_COUNTERS]
 
     def get_type(self, key):
+      if key in DEVICE_COUNTERS:
+        return FakeParamKeyType.INT if key.endswith("Count") else FakeParamKeyType.FLOAT
       return FakeParamKeyType.INT if key == "DriverMonitoringMode" else FakeParamKeyType.BOOL
 
     def get_default_value(self, key):
@@ -187,6 +195,7 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
 
     def get(self, key, **_kwargs):
       return {
+        **DEVICE_COUNTERS,
         "DriverMonitoringEnabled": "0",
         "DriverMonitoringMode": "1",
         "CarrotVisionEnabled": "1",
@@ -206,9 +215,11 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
     "DriverMonitoringEnabled",
     "DriverMonitoringMode",
     "CarrotVisionEnabled",
+    *DEVICE_COUNTERS,
   ]
 
   qr = params_service.build_params_qr_payload({
+    **DEVICE_COUNTERS,
     "DriverMonitoringEnabled": "0",
     "DriverMonitoringSessionDisabled": "1",
     "DriverMonitoringMode": "1",
@@ -223,11 +234,13 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
   # Simulate a QR made before the exclusion policy. The stable schema still
   # decodes the key, but restore refuses to apply it even when selected.
   old_qr = params_service._build_params_qr_payload_v4({
+    **DEVICE_COUNTERS,
     "DriverMonitoringEnabled": "0",
     "DriverMonitoringMode": "1",
   })
   old_values = params_service.parse_params_qr_payload(old_qr["payload"])
   assert old_values == {
+    **DEVICE_COUNTERS,
     "DriverMonitoringEnabled": "0",
     "DriverMonitoringMode": "1",
   }
@@ -237,29 +250,31 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
   })
   restored = params_service.restore_param_values_validated(
     old_values,
-    selected_keys=["DriverMonitoringEnabled"],
+    selected_keys=["DriverMonitoringEnabled", *DEVICE_COUNTERS],
   )
   entries = {entry["key"]: entry for entry in restored["preview"]["entries"]}
-  assert entries["DriverMonitoringEnabled"]["reason"] == "excluded from backup restore"
-  assert not entries["DriverMonitoringEnabled"]["apply"]
+  for key in ["DriverMonitoringEnabled", *DEVICE_COUNTERS]:
+    assert entries[key]["reason"] == "excluded from backup restore"
+    assert not entries[key]["apply"]
   assert restored["result"] == {"ok_cnt": 0, "fail_cnt": 0, "fails": []}
 
 
-def test_driver_monitoring_enabled_from_old_backup_is_not_restored(monkeypatch):
+@pytest.mark.parametrize("key", ["DriverMonitoringEnabled", *DEVICE_COUNTERS])
+def test_excluded_key_from_old_backup_is_not_restored(monkeypatch, key):
   monkeypatch.setattr(params_service, "HAS_PARAMS", True)
   monkeypatch.setattr(params_service, "ParamKeyType", object())
   monkeypatch.setattr(params_service, "Params", object)
   monkeypatch.setattr(params_service, "get_param_values", lambda names, defaults: {})
 
   preview = params_service.preview_param_restore_values(
-    {"DriverMonitoringEnabled": "0"},
-    selected_keys=["DriverMonitoringEnabled"],
+    {key: "0"},
+    selected_keys=[key],
   )
   assert preview["summary"] == {"changed": 0, "same": 0, "skipped": 1, "invalid": 0, "selected": 0}
   assert preview["entries"][0]["reason"] == "excluded from backup restore"
   assert not preview["entries"][0]["apply"]
 
-  restored = params_service.restore_param_values_from_backup({"DriverMonitoringEnabled": "0"})
+  restored = params_service.restore_param_values_from_backup({key: "0"})
   assert restored == {"ok_cnt": 0, "fail_cnt": 0, "fails": []}
 
 
@@ -310,6 +325,7 @@ def test_reset_defaults_restores_driver_monitoring_enabled_to_on(monkeypatch):
 def test_old_params_backup_file_is_filtered_before_download(tmp_path):
   backup_path = tmp_path / "params_backup.json"
   backup_path.write_text(json.dumps({
+    **DEVICE_COUNTERS,
     "DriverMonitoringEnabled": "0",
     "DriverMonitoringSessionDisabled": "1",
     "DriverMonitoringMode": "1",

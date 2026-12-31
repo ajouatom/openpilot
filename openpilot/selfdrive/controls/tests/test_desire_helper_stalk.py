@@ -56,7 +56,7 @@ class TestDesireHelperStalkRequest:
          patch('openpilot.selfdrive.controls.lib.desire_helper.CommandReader') as reader:
       reader.return_value.read.return_value = None
       self.helper = DesireHelper()
-    self.helper._update_params_periodic = lambda: None
+    self.helper._update_params_periodic = lambda indicator_settings=None: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
     self.helper.laneChangeNeedTorque = 0

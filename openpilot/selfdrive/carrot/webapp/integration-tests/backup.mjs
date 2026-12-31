@@ -28,6 +28,7 @@ export async function verifyBackup(api, url) {
   assert.equal(exported.CarSelected3, 'MOCK');
   assert.equal(exported.SoundVolumeAdjust, '100'); // No file, use the Params default.
   const excluded = ['DriverMonitoringSessionDisabled', 'JetsonLegacyUpdatePending',
+    'RouteCount', 'LastUpdateRouteCount', 'UptimeOnroad', 'UptimeOffroad', 'LastUpdateUptimeOnroad',
     'DriverMonitoringEnabled', 'ModelVSignalDecel', 'GitBranch', 'CarParams', 'LiveParameters'];
   for (const key of excluded) assert.ok(!Object.hasOwn(exported, key), key);
 

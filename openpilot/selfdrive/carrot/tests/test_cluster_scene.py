@@ -525,9 +525,9 @@ def test_large_metrics_preserve_visibility_and_missing_speed_rules(metric_render
   assert dict(labels) == expected
 
 
-@pytest.mark.parametrize("distance", [8.0, 80.0, 220.0])
+@pytest.mark.parametrize("distance,expected", [(8.0, "8.0 m"), (8.25, "8.3 m"), (80.0, "80 m"), (220.0, "220 m")])
 @pytest.mark.parametrize("label,primary,size", [("L1", True, 24), ("L2", True, 17), ("CUT-IN", True, 17), ("RF", False, 15)])
-def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance, label, primary, size):
+def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance, expected, label, primary, size):
   renderer, labels = metric_renderer
   vehicle = _metric_vehicle(label, distance=distance, primary=primary, cut_in=label == "CUT-IN")
   projection = SimpleNamespace(dest=cluster_renderer.rl.Rectangle(0.0, 0.0, 1124.0, 480.0))
@@ -535,7 +535,7 @@ def test_camera_overlay_enlarges_only_lead_one_metrics(metric_renderer, distance
   assert len(labels) == 1
   assert labels[0][1] == size
   assert labels[0][0].endswith("90 km/h")
-  assert f"{distance:.0f} m" in labels[0][0]
+  assert expected in labels[0][0]
 
 
 def test_large_lead_labels_stay_in_view_and_suppress_only_overlapping_vehicle_text(metric_renderer, monkeypatch):
@@ -1094,3 +1094,115 @@ def test_usb_drive_layout_needs_fonts_and_a_forward_gear():
   for gear in ("P", "R", "N", None):
     assert not renderer._modern(replace(drive, gear_text=gear))
   assert not renderer._modern(replace(drive, onroad=False))
+
+
+@pytest.mark.parametrize(("distance", "relative", "color"), [
+  (24, 0, (247, 245, 242)), (11, 0, (247, 245, 242)), (10, 0, (245, 200, 76)),
+  (6.5, 0, (245, 200, 76)), (6, 0, (242, 103, 119)), (30, -5, (247, 245, 242)),
+  (30, -10, (245, 200, 76)), (30, -11, (242, 103, 119)), (30, None, (245, 200, 76)),
+])
+def test_usb_lead_colors_follow_c4_distance_and_closing_time(distance, relative, color):
+  from modern_usb import lead_text_color
+
+  vehicle = SimpleNamespace(longitudinal_m=distance, relative_speed_mps=relative, absolute_speed_kph=72.)
+  assert lead_text_color(vehicle, 108.) == color
+
+
+def test_usb_drive_path_has_only_the_c4_band_and_two_edges():
+  state = _cluster_state(model_path=tuple(ModelPathPoint(i, 0.) for i in range(60)), lfa_active=True)
+  body, left, right = build_cluster_scene(state, usb_drive=True).planned_path
+  assert body.right[0].x - body.left[0].x == pytest.approx(2 * (.5 + 1.22 / 3.) * .98)
+  assert all(a.x < 0 and b.x > 0 for a, b in zip(left.right, right.left, strict=True))
+  assert cluster_scene_state_key(state) != cluster_scene_state_key(replace(state, lfa_active=False))
+
+
+def test_usb_signal_disc_and_ring_share_center(monkeypatch):
+  from modern_usb import renderer_for
+  from openpilot.selfdrive.carrot import signal_display
+
+  monkeypatch.setattr(signal_display, "display_requested", lambda: True)
+  monkeypatch.setattr(signal_display, "signal_display_status", lambda: (1, False, True))
+  centers = []
+  for name in ("draw_ring", "draw_circle_v"):
+    monkeypatch.setattr(cluster_renderer.rl, name, lambda c, *_: centers.append((c.x, c.y)))
+  renderer_for(ClusterUiRenderer)()._draw_signal_lamp(2)
+  assert len(centers) == 3 and len(set(centers)) == 1
+
+def test_usb_lane_fill_follows_both_real_lines_and_yields_to_lane_changes():
+  def line(x):
+    return tuple(ModelPathPoint(i, x + i * .01) for i in range(60))
+
+  left = LaneMarking(-.5, model_points=line(-1.8))
+  right = LaneMarking(.5, model_points=line(1.8))
+  state = _cluster_state(model_path=line(0.), lanes=(left, right), path_engaged=True, active_lane_line=True)
+  scene = build_cluster_scene(state, usb_drive=True)
+  band, = scene.planned_path
+  assert band.right[0].x - band.left[0].x == pytest.approx(3.28)
+  assert len(scene.highlight_lanes) == 2
+  assert all(strip.color[:3] == (245, 138, 69) for strip in scene.highlight_lanes)
+  stopped = build_cluster_scene(replace(state, brake_lights=True), usb_drive=True)
+  assert all(strip.color[:3] == (240, 56, 78) for strip in stopped.highlight_lanes)
+  assert stopped.lane_markings == scene.lane_markings
+  for change in (dict(lanes=(left,)), dict(lanes=(left, replace(right, visible=False))),
+                 dict(path_engaged=False), dict(active_lane_line=False), dict(left_signal=True),
+                 dict(right_signal=True), dict(lane_change_phase="changing")):
+    other = replace(state, **change)
+    assert cluster_scene_state_key(other) != cluster_scene_state_key(state)
+    plain = build_cluster_scene(other, usb_drive=True)
+    assert len(plain.planned_path) == 3
+    assert not plain.highlight_lanes
+  assert build_cluster_scene(state).planned_path == build_cluster_scene(replace(state, active_lane_line=False)).planned_path
+
+
+def test_usb_path_driving_override_and_slowdown_use_elapsed_time():
+  import usb_path as path
+
+  state = _cluster_state(path_engaged=True, path_slowdown_kph=0.)
+  tint = path.PathTint()
+  tint.update(state, 0.)
+  assert tint.paint(.55, True) == (path.ON, .18)
+  slower = replace(state, path_slowdown_kph=18.)
+  tint.update(slower, .10)
+  assert tint.red == 0.
+  tint.update(slower, .15)
+  assert tint.red > 0. and tint.paint(1., True)[0] != path.ON
+  assert tint.paint(0., True)[0] == path.ON
+  tint.update(state, .40)
+  assert tint.lit
+  tint.update(state, .46)
+  assert not tint.lit
+  held = replace(state, driver_override=True)
+  tint.update(held, .56)
+  assert tint.own == 1.
+  tint.update(held, .66)
+  assert tint.own < 1.
+  tint.update(held, .96)
+  assert tint.own == 0. and tint.paint(0., True)[0] == path.HELD
+  tint.update(state, 1.21)
+  assert tint.own == pytest.approx(1/3) and tint.sweep is not None
+  tint.update(replace(slower, path_engaged=False), 3.)
+  assert tint.own == 1. and tint.red == 0. and tint.paint(.55, False)[0] == path.OFF
+  assert tint.sweep is None
+  tint.update(replace(held, pedal_override=True), 3.05)
+  assert tint.own < 1.
+
+
+def test_usb_direction_uses_panel_edges_and_keeps_blindspot_priority(monkeypatch):
+  import modern_usb as usb
+  import usb_path
+
+  renderer = usb.renderer_for(ClusterUiRenderer)()
+  seen = []
+  monkeypatch.setattr(usb_path, "side_light", lambda x, h, color, phase=None: seen.append((x, color, phase)))
+  monkeypatch.setattr(usb, "time", SimpleNamespace(monotonic=lambda: 1.55))
+  hazards = _cluster_state(left_signal=True, right_signal=True)
+  renderer._draw_side_warnings(hazards)
+  assert [x for x, _, _ in seen] == [0, usb.cr.NAVI_LIVE_PANEL_X]
+  assert seen[0][1:] == seen[1][1:] == (usb_path.BLINK, pytest.approx(.5))
+  seen.clear()
+  renderer._draw_side_warnings(replace(hazards, right_blindspot=True, blindspot_confirmed=(False, True)))
+  assert [color for _, color, _ in seen] == [usb_path.BLINK, usb.DANGER]
+  seen.clear()
+  monkeypatch.setattr(usb, "time", SimpleNamespace(monotonic=lambda: 1.9))
+  renderer._draw_side_warnings(replace(hazards, left_blindspot=True))
+  assert seen == [(0, usb.GOLD, None)]

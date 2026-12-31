@@ -3,8 +3,8 @@
   "abi": 3,
   "arch": "aarch64",
   "rust": "1.94.1",
-  "inputs": "9d291a3340b7310b80137c66e368a3f68d2616b5b2dc221c6bf79de163ec6678",
-  "shared": "74ffa9789c8fbc6aef3f606f8e8fc2e21fe285d4982b5af8ddba3aa10cd4f603",
+  "inputs": "786fe38c0885b8c5f58fd109571120513aa8f7a5b1b400070881a5746528db2f",
+  "shared": "6f10c9a57730e82cc94546729b8d6c5a2672e2d0fabe394378b0e3096c126162",
   "host": "3feb8bcb7eb4f44237473e75c032f70702fa01087d3035f24d870ccce5e567ec",
   "assets": [
     "fonts/OFL.txt",
@@ -16,7 +16,7 @@
     "images/experimental.png"
   ],
   "files": {
-    "libcarrot_onroad.so": "d53dbdd77f5206320bcb3967c1dbf0d1199434ba68108427c7450517186bfb45"
+    "libcarrot_onroad.so": "c2a1937a38f4967629d68b7a2c7acff18ce1078af5e5c37e5d3def207fcccf2a"
   },
   "messages": {
     "Event": [
@@ -1152,7 +1152,8 @@
       "vehicleNaviJunctionSide @40:UInt8",
       "vehicleNaviJunctionDistance @41:Int32",
       "externalRouteActive @42:Bool",
-      "vehicleNaviAtcActive @43:Bool"
+      "vehicleNaviAtcActive @43:Bool",
+      "xSpdPostedKph @44:UInt16"
     ],
     "car.capnp/struct RadarData @0x888ad6581cf0aacb": [
       "errors @3:Error",
@@ -2404,6 +2405,10 @@
       "parallaxAutoState @149:UInt8",
       "parallaxCrossingTrackId @150:Int32=-1",
       "teslaWheelLaneEvent @151:Int64",
+      "kickLaneRequest @152:UInt8",
+      "kickLaneRequestMonoTime @153:UInt64",
+      "kickIndicatorMask @154:UInt8",
+      "kickIndicatorMaskMonoTime @155:UInt64",
       "errorsDEPRECATED @0:List(OnroadEventDEPRECATED.EventName)",
       "brakeLights @19:Bool",
       "steeringRateLimitedDEPRECATED @29:Bool",
@@ -2562,6 +2567,7 @@
       "parallaxScene @28:ParallaxScene",
       "modelRequests @29:ModelRequests",
       "nooReadout @30:NooReadout",
+      "readyForecast @31:ReadyForecast",
       "lateralPlannerSolutionDEPRECATED @25:Deprecated.LateralPlannerSolution",
       "deprecated:group"
     ],
@@ -2580,6 +2586,15 @@
       "yStd @5:List(Float32)",
       "yawStd @6:List(Float32)",
       "yawRateStd @7:List(Float32)"
+    ],
+    "log.capnp/struct ModelDataV2/struct ReadyForecast": [
+      "present @0:Bool",
+      "sourceFrame @1:UInt32",
+      "sourceEof @2:UInt64",
+      "accel @3:Float32",
+      "speed3 @4:Float32",
+      "speed5 @5:Float32",
+      "parkedTest @6:Bool"
     ],
     "log.capnp/struct ModelDataV2/struct NooReadout": [
       "present @0:Bool",

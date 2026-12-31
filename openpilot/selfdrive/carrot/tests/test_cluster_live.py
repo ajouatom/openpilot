@@ -261,10 +261,47 @@ def test_usb_carrot_status_uses_live_controls_even_without_plan():
   assert color() is None
 
 
-def test_live_cluster_avoids_unused_gps_subscriptions_after_trace_removal() -> None:
+def test_live_cluster_subscribes_only_to_the_c3_gps_fix_source() -> None:
   assert "livePose" in LIVE_SERVICES_BASE
-  assert "gpsLocationExternal" not in LIVE_SERVICES_BASE
+  assert "gpsLocationExternal" in LIVE_SERVICES_BASE
   assert "gpsLocation" not in LIVE_SERVICES_BASE
+
+
+@pytest.mark.parametrize(("network", "strength", "kind", "dots"), [
+  ("wifi", "great", "Wi-Fi", 5), ("wifi", "good", "Wi-Fi", 4), ("wifi", "moderate", "Wi-Fi", 3),
+  ("wifi", "poor", "Wi-Fi", 2), ("wifi", "unknown", "Wi-Fi", 0), ("none", "unknown", "OFF", 0),
+  ("cell4G", "good", "4G", 4), ("cell5G", "great", "5G", 5), ("ethernet", "unknown", "LAN", 0),
+  ("unexpected", "unknown", "?", 0),
+])
+def test_usb_link_status_is_independent_of_phone_position_and_ip(network, strength, kind, dots):
+  source = object.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  data = {
+    "deviceState": SimpleNamespace(networkType=network, networkStrength=strength),
+    "gpsLocationExternal": SimpleNamespace(hasFix=False),
+    "carrotMan": SimpleNamespace(activeCarrot=2, externalRouteActive=True, vehicleNaviAvailable=True),
+    "carrotNavi": SimpleNamespace(connected=True, vehicle=SimpleNamespace(virtualGps=False, latitude=37., longitude=127.)),
+  }
+  source._service_data = data.get
+  source.sm = SimpleNamespace(alive=dict.fromkeys(data, True), valid=dict.fromkeys(data, True))
+  state = replace(standby_state(), network_connected=True)
+  hud = source._with_live_hud_state(state)
+  assert (hud.network_type, hud.network_strength) == (kind, dots)
+  assert hud.external_nav_active and hud.vehicle_navi_available and not hud.gps_fix
+  assert hud.external_route_active and hud.active_carrot == 2
+  data["gpsLocationExternal"].hasFix = True
+  data["carrotMan"].activeCarrot = 1
+  data["carrotMan"].externalRouteActive = False
+  hud = source._with_live_hud_state(state)
+  assert hud.gps_fix and not hud.external_route_active and hud.active_carrot == 1
+  for flags in (source.sm.alive, source.sm.valid):
+    flags.update(dict.fromkeys(data, False))
+    hud = source._with_live_hud_state(state)
+    assert not hud.gps_fix and not hud.external_route_active and not hud.active_carrot
+    assert (hud.network_type, hud.network_strength) == ("?", 0)
+    flags.update(dict.fromkeys(data, True))
 
 
 def test_live_cluster_uses_authoritative_recorded_cutin_without_recomputation() -> None:
@@ -426,3 +463,76 @@ def test_corner_warning_requires_fresh_drive_inputs_and_supports_old_messages():
   for gear in ("park", "reverse", "neutral"):
     sm["carState"].gearShifter = gear
     assert source._corner_blocked(10.1) == (False, False)
+
+
+@pytest.mark.parametrize("kind", [0, 1, 7, 8, 75, 76])
+def test_usb_camera_uses_posted_limit_even_with_cruise_off(kind):
+  source = object.__new__(OpenpilotLiveSource)
+  source._max_lateral_accel, source._energy_gauge_label = 3., "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _: None
+  cm = SimpleNamespace(activeCarrot=3, xSpdType=kind, xSpdLimit=96, xSpdPostedKph=90, xSpdDist=350)
+  car = SimpleNamespace(speedLimit=80, speedLimitDistance=120.)
+  source._service_data = {"carState": car, "carrotMan": cm}.get
+  source._service_alive = source._service_valid = lambda key: key in ("carrotMan", "carState")
+  state = replace(standby_state(), speed_limit_kph=100, speed_limit_source="v")
+  hud = source._with_live_hud_state(state)
+  assert hud.speed_camera == (90, 350) and hud.cruise_override_kph is None
+  del cm.xSpdPostedKph
+  assert source._with_live_hud_state(state).speed_camera == (None, 350)
+  cm.xSpdDist = 0
+  hud = source._with_live_hud_state(state)
+  assert hud.speed_camera is None and hud.speed_limit_kph == 100
+  cm.activeCarrot = 0
+  assert source._with_live_hud_state(state).speed_camera == (80, 120)
+  source._service_valid = lambda _: False
+  assert source._with_live_hud_state(state).speed_camera is None
+
+
+@pytest.mark.parametrize("kind", [-1, 2, 3, 4, 6, 22, 100])
+def test_usb_camera_excludes_other_events(kind):
+  cm = SimpleNamespace(activeCarrot=3, xSpdType=kind, xSpdDist=250, xSpdLimit=55)
+  assert cluster_live.speed_camera_info(None, cm, None, True) is None
+
+
+def test_usb_camera_pairs_are_not_mixed_between_sources():
+  from cluster_models import NaviItemMeta, NaviLiveState, NaviSpeedInfo
+  from cluster_navi import fresh_carrot_navi
+  car = SimpleNamespace(speedLimit=30, speedLimitDistance=45, schoolZoneActive=True)
+  assert cluster_live.speed_camera_info(car, None, None, False) is None
+  car.schoolZoneActive, car.vehicleNaviSectionActive = False, True
+  assert cluster_live.speed_camera_info(car, None, None, False) is None
+  speed = NaviSpeedInfo(NaviItemMeta(1, 1, 10.), 105., 100, 1, 350, 90, 75, 240, 80)
+  nav = NaviLiveState(1, 'test', speed=speed)
+  assert cluster_live.speed_camera_info(car, None, nav, True) == (80, 240)
+  assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, secondary_sdi_type=22)), True) == (90, 350)
+  assert cluster_live.speed_camera_info(car, None, replace(nav, speed=replace(speed, section_active=True)), True) is None
+  expired, _ = fresh_carrot_navi(nav, 18.)
+  assert cluster_live.speed_camera_info(car, None, expired, True) is None
+
+def test_path_slowdown_needs_fresh_active_longitudinal_control_and_the_2_5_second_sample():
+  source = OpenpilotLiveSource.__new__(OpenpilotLiveSource)
+  class SM(dict):
+    pass
+
+  car = SimpleNamespace(vEgo=20.)
+  plan = SimpleNamespace(speeds=[20.] * 16 + [15., 1.])
+  source.sm = sm = SM(carControl=SimpleNamespace(longActive=True), carState=car, longitudinalPlan=plan)
+  sm.recv_time = dict.fromkeys(sm, 9.95)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = dict.fromkeys(sm, True)
+  assert source._path_slowdown(car, 10.) == 18.
+  for name in sm:
+    for values, bad in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.), (sm.recv_time, 11.)):
+      old, values[name] = values[name], bad
+      assert source._path_slowdown(car, 10.) is None
+      values[name] = old
+  sm["carControl"].longActive = False
+  assert source._path_slowdown(car, 10.) is None
+  sm["carControl"].longActive = True
+  car.vEgo = 2.5
+  assert source._path_slowdown(car, 10.) is None
+  car.vEgo = 20.
+  for speeds in ([], [1.] * 16, [float("nan")] * 17):
+    plan.speeds = speeds
+    assert source._path_slowdown(car, 10.) is None

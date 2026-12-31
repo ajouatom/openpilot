@@ -189,7 +189,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   if fault == 'steering': s['cs'].steeringPressed = True
   if fault == 'slow': s['cs'].vEgo = 20 / 3.6
   if fault == 'disabled': values['AutoBlinkerControl'] = 0
-  if fault == 'stale': journal['time'] = 9.
+  s['cs'].kickLaneRequest = 3 if native else 0
+  s['cs'].kickLaneRequestMonoTime = 9000000000 if fault == 'stale' else 10000000000
   h.update(s['cs'], s['model'], fault != 'inactive', .1, s['nav'], NS(), indicator_valid=True)
   assert h.lane_change_state == log.LaneChangeState.off
   s['cs'].rightBlinker = True  # actual lamp feedback, not a lane command
@@ -207,8 +208,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   if native:
     assert h.boundary_indicator.blocked == 2  # permission never deletes tail isolation
     # Revocation removes only automatic lamp intent, even while the lamp remains lit.
-    journal.pop('tbt_lane_request')
-    h._update_params_periodic()
+    s['cs'].kickLaneRequest = 0
+    h.update(s['cs'], s['model'], True, .1, s['nav'], NS(), indicator_valid=True)
     assert h._update_driver_blinker(s['cs'])[2] is False
 
 
@@ -272,7 +273,8 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
             'AutoTurnControlRightLaneChange': addon}
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS(
     get=lambda _: b'cp', get_int=lambda key: values.get(key, 0), get_bool=lambda key: bool(values.get(key, False)))))
-  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm),
+  from tools.jetlink import indicator_test_io as wire
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(SubMaster=lambda _: sm, PubMaster=wire.capture()),
     car=NS(CarParams=NS(from_bytes=lambda _: nullcontext(NS(carFingerprint='PROTOCOL_MATCHED_CAR',
       brand='hyundai', passive=False, openpilotLongitudinalControl=True, extFlags=1 << 19, radarUnavailable=front == 'unavailable'))))))
   # The native worker requires the existing configured safety capability.
@@ -280,7 +282,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
     sys.modules['openpilot.cereal'].car.CarParams.from_bytes = lambda _: nullcontext(NS(
       carFingerprint='PROTOCOL_MATCHED_CAR', brand='hyundai', passive=False, openpilotLongitudinalControl=True,
       extFlags=1 << 19, radarUnavailable=False, safetyConfigs=[NS(safetyParam=32768)]))
-  sock = NS(setblocking=lambda _: None, recv=lambda _: b'', send=lambda raw: sent.append(json.loads(raw)))
+  sock = NS(setblocking=lambda _: None, recv=lambda _: b'', send=lambda raw: sent.append(wire.command(raw, native)))
   monkeypatch.setattr(source.socket, 'socket', lambda **kw: sock)
   monkeypatch.setattr(source.select, 'select', lambda *args: ([sock] if len(sent) == 36 else [], [], []))
   monkeypatch.setattr(source.time, 'monotonic', lambda: clock[0])

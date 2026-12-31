@@ -1,11 +1,13 @@
 import copy
 import math
+from typing import NamedTuple
 import numpy as np
+from opendbc.car.hyundai.radar_group3 import GROUP3_TRACK_ID_START
 from opendbc.car.hyundai.scalar import clip_float
 from opendbc.car import CanBusBase, DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.crc import CRC16_XMODEM
-from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.values import CAR, CORNER_OBJECT_STABLE_TRACK_ID_START, HyundaiFlags, HyundaiExtFlags
 from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
 from openpilot.common.params import Params
@@ -445,12 +447,25 @@ def _display_lead_lateral(lead, model_v2):
   lateral = -lead.yRel
   position = getattr(model_v2, "position", None)
   if position is not None:
-    x, y = position.x, position.y
+    # Materialize each Cap'n Proto list once for validation and interpolation.
+    x, y = list(position.x), list(position.y)
     if (len(x) >= 2 and len(x) == len(y)
         and all(math.isfinite(v) for v in x) and all(math.isfinite(v) for v in y)
         and all(x[i] > x[i - 1] for i in range(1, len(x)))):
       lateral -= float(np.interp(lead.dRel, x, y))
   return lateral
+
+
+class DisplayLead(NamedTuple):
+  lead: object
+  raw_lateral: float
+  lateral: float
+
+
+def _display_snapshot(radar_state, model_v2):
+  lead = _display_lead(radar_state)
+  lateral = _display_lead_lateral(lead, model_v2) if lead is not None else 0.0
+  return DisplayLead(lead, lateral, lateral)
 
 
 class DisplayLeadLateralFilter:
@@ -459,13 +474,25 @@ class DisplayLeadLateralFilter:
     self.filter = FirstOrderFilter(0.0, 0.4, DT_CTRL, initialized=False)
     self.target = None
     self.distance = None
+    self._radar = self._model = self._snapshot = None
 
   def update(self, radar_state, model_v2=None):
-    lead = _display_lead(radar_state)
+    # SubMaster replaces readers on receipt. Reuse geometry only for the same
+    # two readers, never for mutable inputs. Keep filtering at the control rate.
+    if self._snapshot is not None and radar_state is self._radar and model_v2 is self._model:
+      display = self._snapshot
+    else:
+      display = _display_snapshot(radar_state, model_v2)
+      if isinstance(radar_state, log.RadarState.Reader) and isinstance(model_v2, log.ModelDataV2.Reader):
+        self._radar, self._model, self._snapshot = radar_state, model_v2, display
+      else:
+        self._radar = self._model = self._snapshot = None
+
+    lead = display.lead
     if lead is None:
       self.filter.initialized = False
       self.target = self.distance = None
-      return 0.0
+      return display
 
     # A leadOne/leadTwo role change must not reset the same radar target.
     target = (getattr(lead, "radar", False), getattr(lead, "radarTrackId", -1))
@@ -473,19 +500,18 @@ class DisplayLeadLateralFilter:
     if target != self.target or (self.distance is not None and abs(lead.dRel - self.distance) > 5.0):
       self.filter.initialized = False
     self.target, self.distance = target, lead.dRel
-    return self.filter.update(_display_lead_lateral(lead, model_v2))
+    return DisplayLead(lead, display.raw_lateral, self.filter.update(display.raw_lateral))
 
 
-def _apply_scc_lead(values, radar_state, model_v2=None, hud_lateral=None):
-  lead = _display_lead(radar_state)
+def _apply_scc_lead(values, display):
+  lead = display.lead
   # Match the stock no-object encoding; never retain an old camera target.
   values.update(ACC_ObjDist=204.6, ACC_ObjLatPos=0.0, ACC_ObjRelSpd=239.4, HUD_LEAD_INFO=0)
   if lead is not None:
     values["ACC_ObjDist"] = clip_float(lead.dRel, 0.1, 204.5)
     # Show the offset from the model path at the lead distance. Bound to
     # the signed 9-bit signal's representable range (0.1 scale, -20 offset).
-    lateral = _display_lead_lateral(lead, model_v2) if hud_lateral is None else hud_lateral
-    values["ACC_ObjLatPos"] = clip_float(lateral, -45.6, 5.5)
+    values["ACC_ObjLatPos"] = clip_float(display.lateral, -45.6, 5.5)
     values["ACC_ObjRelSpd"] = clip_float(lead.vRel, -170.0, 239.3)
     # Keep the OEM HUD/cluster lead white around standstill; relative-speed
     # noise near zero must not alternate white (2) and receding gray (1).
@@ -493,7 +519,7 @@ def _apply_scc_lead(values, radar_state, model_v2=None, hud_lateral=None):
 
 
 def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopping, gas_override, set_speed, hud_control, hyundai_jerk, CS,
-                            stop_controller=None, hud_lateral=None):
+                            stop_controller=None, hud_lead=None):
 
   if stop_controller is not None:
     stop_controller.stop_object_active = False
@@ -547,7 +573,9 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
   #values["SET_ME_3"] = 0x3  # objRelsped와 충돌
   values["DriveMode"] = 0 # 0: Default, 1: Comfort Mode, 2:Normal mode, 3:Dynamic mode, reserved
 
-  _apply_scc_lead(values, getattr(CS, "radarState", None), getattr(CS, "modelV2", None), hud_lateral)
+  if hud_lead is None:
+    hud_lead = _display_snapshot(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
+  _apply_scc_lead(values, hud_lead)
 
   values["DriverAlert"] = 0   # 1: SCC Disengaged, 2: No SCC Engage condition, 3: SCC Disenganed when the vehicle stops
 
@@ -772,19 +800,6 @@ def hkg_can_fd_checksum(address: int, sig, d: bytearray) -> int:
   return crc
 
 
-def _get_desire_and_lane_changing(md):
-  desire = 0
-  lane_changing = 0
-  if md is not None:
-    desire = md.meta.desire.raw
-    ds = md.meta.desireState
-    if len(ds) > 4:
-      if ds[1] > 0.9: lane_changing = 1
-      if ds[2] > 0.9: lane_changing = 2
-      if ds[3] > 0.9: lane_changing = 3
-      if ds[4] > 0.9: lane_changing = 4
-  return desire, lane_changing
-
 BLINK_HOLD_CROSS_NEAR_M = 1.0     # the target-side line came this close to the car centre ...
 BLINK_HOLD_CROSS_JUMP_M = 1.5     # ... then moved this far away again: the model relabelled it, the centre is across
 BLINK_HOLD_RELEASE_PROGRESS = 0.6  # release once the car centre has moved this fraction of a lane width into the new lane
@@ -966,6 +981,17 @@ def _dashed_lane_line(color, lane_line, car=None):
   return color
 
 
+def _fresh_cluster_template(parser, addr, template, now_nanos, max_age):
+  state = parser.message_states.get(addr)
+  if (state is None or not state.timestamps or state.ignore_checksum or state.ignore_counter
+      or len(parser.dat.get(addr, b"")) != 32 or template is None or template is not parser.vl.get(addr)):
+    return False
+  # Reject reordered or ambiguous batches. CRC failures never refresh this timestamp.
+  stamp = state.timestamps[-1]
+  return (stamp > 0 and 0 <= now_nanos - stamp <= max_age and parser._last_update_nanos >= stamp
+          and stamp == max(state.timestamps) and state.timestamps.count(stamp) == 1)
+
+
 def _pv5_stock_lane_lines(CP, CS, camera_bus, now_nanos):
   """Display only: use the original, validated camera template for at most 250 ms."""
   if (getattr(CP, "carFingerprint", None) != CAR.KIA_PV5 or getattr(CP, "notCar", False)
@@ -974,15 +1000,7 @@ def _pv5_stock_lane_lines(CP, CS, camera_bus, now_nanos):
   parser = getattr(CS, "cp_cam", None)
   if parser is None or parser.bus != camera_bus:
     return None
-  state = parser.message_states.get(0x161)
-  if (state is None or not state.timestamps or state.ignore_checksum or state.ignore_counter
-      or len(parser.dat.get(0x161, b"")) != 32 or CS.adrv_0x161 is not parser.vl.get(0x161)):
-    return None
-  stamp = state.timestamps[-1]
-  # Do not use an older packet delivered after a newer one, or an ambiguous
-  # same-time batch. A rejected CRC never refreshes this last-good timestamp.
-  if (stamp <= 0 or not 0 <= now_nanos - stamp <= 250_000_000 or parser._last_update_nanos < stamp
-      or stamp != max(state.timestamps) or state.timestamps.count(stamp) != 1):
+  if not _fresh_cluster_template(parser, 0x161, CS.adrv_0x161, now_nanos, 250_000_000):
     return None
   # 0/1/2/4/6 are DBC display states; 8 is present in original PV5 captures.
   # Do not infer road paint color or feed these display codes to lane control.
@@ -1031,7 +1049,50 @@ def _apply_cluster_lane_lines(values, CS, lat_active, desire):
     _apply_lane_desire(values, desire)
 
 
-def _normalize_cluster_corner_objects(values, *, ccnc=False):
+# RadarState does not label the sensor on a lead. Only accept the verified
+# corner ID allocation when another provider cannot share it.
+_CLUSTER_RADAR_SOURCES = (HyundaiExtFlags.CORNER_RADAR_OBJECTS_235 | HyundaiExtFlags.CORNER_RADAR_OBJECTS_180 |
+                          HyundaiExtFlags.CORNER_RADAR_OBJECTS_430 | HyundaiExtFlags.BOSCH_RADAR |
+                          HyundaiExtFlags.RADAR_GROUP3 | HyundaiExtFlags.RADAR_GROUP4)
+
+
+def _cluster_corner_leads(CP, CS, camera_bus, now_nanos):
+  """Read-only, display-only. Never backfill CarState, a radar lead, or the camera templates."""
+  radar = getattr(CS, "radarState", None)
+  parser = getattr(CS, "cp_cam", None)
+  if (radar is None or parser is None or now_nanos is None or not CS.out.canValid or
+      not CP.openpilotLongitudinalControl or CP.notCar or CP.flags & HyundaiFlags.CANFD_CLUSTER_DIRECT_TX or
+      not CP.flags & HyundaiFlags.CANFD_HDA2 or (CP.extFlags & _CLUSTER_RADAR_SOURCES) != HyundaiExtFlags.CORNER_RADAR_OBJECTS_235 or
+      CS.out.gearShifter != "drive" or parser.bus != camera_bus or parser.bus_timeout):
+    return ()
+  errors = radar.radarErrors
+  if (errors.canError or errors.radarFault or errors.wrongConfig or errors.radarUnavailableTemporary or
+      radar.carStateMonoTime <= 0 or radar.mdMonoTime <= 0 or
+      not 0 <= now_nanos - radar.carStateMonoTime <= 150_000_000 or not 0 <= now_nanos - radar.mdMonoTime <= 150_000_000):
+    return ()
+
+  # A missing frame is not an empty slot. Both layouts must have fresh, validated input.
+  if not (_fresh_cluster_template(parser, 0x162, CS.ccnc_0x162, now_nanos, 120_000_000)
+          and _fresh_cluster_template(parser, 0x1EA, CS.adrv_0x1ea, now_nanos, 120_000_000)):
+    return ()
+
+  corners = []
+  for side, sign, lead in (("LF", 1, radar.leadLeft), ("RF", -1, radar.leadRight)):
+    if not (lead.status and lead.radar and CORNER_OBJECT_STABLE_TRACK_ID_START <= lead.radarTrackId < GROUP3_TRACK_ID_START and
+            5 < lead.dRel <= 60 and 2 <= sign * lead.yRel <= 5 and 1.8 <= sign * lead.dPath < 3.5 and
+            math.isfinite(lead.vLead) and lead.vLead > 2):
+      continue
+    if radar.leadOne.status and lead.radarTrackId == radar.leadOne.radarTrackId:
+      continue
+    key = side + "_DETECT"
+    if any(frame[key] or frame[key + "_DISTANCE"] or frame[key + "_LATERAL"]
+           for frame in (CS.ccnc_0x162, CS.adrv_0x1ea)):
+      continue
+    corners.append((key, lead.dRel, abs(lead.yRel)))
+  return corners
+
+
+def _normalize_cluster_corner_objects(values, *, ccnc=False, corners=()):
   # EV5 can report 0x162 corner geometry with DETECT=0 while 0x1ea marks it visible.
   # Use nonzero corner distance to show a gray car, including those hidden types.
   # 0x1ea uses different enums; retain its legacy hidden-to-visible normalization.
@@ -1043,6 +1104,11 @@ def _normalize_cluster_corner_objects(values, *, ccnc=False):
     elif ccnc and values[key] in (1, 2):  # 10-24 rlogs: stock flicks a box with distance 0 between car frames
       values[key] = 3
 
+  for key, distance, lateral in corners:
+    values[key] = 3 if ccnc else 1
+    values[key + "_DISTANCE"] = distance
+    values[key + "_LATERAL"] = lateral
+
 
 def _convert_ccnc_front_box_to_car(values):
   # Preserve the current front-lead presentation independently of corner objects.
@@ -1050,8 +1116,8 @@ def _convert_ccnc_front_box_to_car(values):
     values["FF_DETECT"] += 2
 
 
-def _apply_ccnc_lead(values, radar_state, enabled, model_v2=None, hud_lateral=None):
-  lead = _display_lead(radar_state)
+def _apply_ccnc_lead(values, display, enabled):
+  lead = display.lead
   if lead is None:
     values.update(FF_DETECT=0, FF_DISTANCE=204.6, FF_LATERAL=0.0)
     return
@@ -1061,7 +1127,7 @@ def _apply_ccnc_lead(values, radar_state, enabled, model_v2=None, hud_lateral=No
   stock_lateral = values["FF_LATERAL"]
   if stock_lateral >= 6.4:
     stock_lateral -= 12.8
-  lateral = _display_lead_lateral(lead, model_v2)
+  lateral = display.raw_lateral
   same_object = (values["FF_DETECT"] != 0
                  and abs(values["FF_DISTANCE"] - lead.dRel) <= 3.0
                  and abs(stock_lateral - lateral) <= 1.0)
@@ -1071,7 +1137,7 @@ def _apply_ccnc_lead(values, radar_state, enabled, model_v2=None, hud_lateral=No
     values["FF_DETECT"] = 4 if enabled else 3
   values["FF_DISTANCE"] = clip_float(lead.dRel, 0.1, 204.5)
   # Match the OEM object using current geometry, independently of display lag.
-  values["FF_LATERAL"] = clip_float(lateral if hud_lateral is None else hud_lateral, -6.4, 6.3)
+  values["FF_LATERAL"] = clip_float(display.lateral, -6.4, 6.3)
 
 
 class CameraSetSpeedSync:
@@ -1260,28 +1326,23 @@ def create_alt2_adas_button_request(packer, CAN, frame, CC, CS, stopping, *, kee
 
 def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
                          disp_angle, left_lane_warning, right_lane_warning,
-                         enable_corner_radar, stopping, canfd_debug, paddle_mode, hud_lateral=None, now_nanos=None):
+                         enable_corner_radar, stopping, canfd_debug, paddle_mode, hud_lead=None, now_nanos=None):
   ret = []
-  interlock_active = longitudinal_interlock_active(CS)
-  display_lead = _display_lead(getattr(CS, "radarState", None))
-  lead_visible = display_lead is not None
-  lead_distance = clip_float(display_lead.dRel, 0.1, 204.5) if lead_visible else 0.0
-
-  md = CS.modelV2
   if not hasattr(create_ccnc_messages, '_lane_line_check') or frame % 100 == 0:
-    params = Params()
+    params = getattr(CS, 'control_params', None) or Params()
     create_ccnc_messages._lane_line_check = params.get_int("LaneLineCheck")
     # opt-in cluster display keys; 0 turns off only their own items (see the CcncClusterDisplay section above)
     create_ccnc_messages._cluster_display = params.get_int("CcncClusterDisplay") > 0
     create_ccnc_messages._traffic_background = params.get_int("CcncTrafficBackground") > 0
   if not hasattr(create_ccnc_messages, '_camera_sync'):
     create_ccnc_messages._camera_sync = CameraSync()
-  lane_line_check = create_ccnc_messages._lane_line_check
-  cluster_display = create_ccnc_messages._cluster_display
-  car = getattr(CP, "carFingerprint", None)
-  desire, _ = _get_desire_and_lane_changing(md)
 
   if CP.flags & HyundaiFlags.CAMERA_SCC.value:
+    # Button synchronization is 50 Hz. Display and corner-radar frames are
+    # on the 20 Hz grid. Never advance either state machine between sends.
+    if frame % 2 and frame % 5:
+      return ret
+    interlock_active = longitudinal_interlock_active(CS)
     # The camera's SCC output is replaced only with openpilot longitudinal control.
     # Keep its MAIN available for OEM display objects independently of engagement.
     keep_stock_scc_main = (
@@ -1342,8 +1403,19 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
     # --- 0x161/0x200/0x1ea/0x162 (frame%5) ---
     if frame % 5 == 0:
       lat_active = CC.latActive
+      md = CS.modelV2
+      desire = md.meta.desire.raw if md is not None else 0
+      car = getattr(CP, "carFingerprint", None)
+      cluster_display = create_ccnc_messages._cluster_display
+
+      if hud_lead is None:
+        hud_lead = _display_snapshot(getattr(CS, "radarState", None), md)
 
       if CS.adrv_0x161 is not None:
+        lane_line_check = create_ccnc_messages._lane_line_check
+        display_lead = hud_lead.lead
+        lead_visible = display_lead is not None
+        lead_distance = clip_float(display_lead.dRel, 0.1, 204.5) if lead_visible else 0.0
         main_enabled = CS.out.cruiseState.available
         cruise_enabled = CC.enabled
         lat_enabled = CS.out.latEnabled
@@ -1354,7 +1426,8 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         nav_icon_available = nav_active or vehicle_navi_available
 
         # hdpuse carrot
-        hdp_use = int(Params().get("HDPuse"))
+        params = getattr(CS, 'control_params', None)
+        hdp_use = params.get_int("HDPuse") if params is not None else int(Params().get("HDPuse"))
         hdp_active = False
         if hdp_use == 1:
           hdp_active = cruise_enabled and nav_active
@@ -1544,6 +1617,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         values["TauGapSet"] = hud_control.leadDistanceBars
         ret.append(packer.make_can_msg("ADRV_0x200", CAN.ECAN, values, rx_counter = rx_counter))
 
+      corners = _cluster_corner_leads(CP, CS, CAN.CAM, now_nanos) if enable_corner_radar > 0 else ()
       if CS.adrv_0x1ea is not None:
         values = copy.copy(CS.adrv_0x1ea)
         rx_counter = values.pop("COUNTER", None)
@@ -1557,7 +1631,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         values['RIGHT_BLINK_HOLD'] = 1 if hold == 4 else 0
 
         _apply_cluster_lane_lines(values, CS, lat_active, desire)
-        _normalize_cluster_corner_objects(values)
+        _normalize_cluster_corner_objects(values, corners=corners)
 
         ret.append(packer.make_can_msg("ADRV_0x1ea", CAN.ECAN, values, rx_counter = rx_counter))
 
@@ -1567,9 +1641,9 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
         # RX-paced Panda forwarding replaces it with the original RX counter.
         rx_counter = values.pop("COUNTER", None)
 
-        _normalize_cluster_corner_objects(values, ccnc=True)
+        _normalize_cluster_corner_objects(values, ccnc=True, corners=corners)
         _convert_ccnc_front_box_to_car(values)
-        _apply_ccnc_lead(values, getattr(CS, "radarState", None), CC.enabled, getattr(CS, "modelV2", None), hud_lateral)
+        _apply_ccnc_lead(values, hud_lead, CC.enabled)
 
         if (left_lane_warning and not CS.out.leftBlinker) or (right_lane_warning and not CS.out.rightBlinker):
           values["VIBRATE"] = 1

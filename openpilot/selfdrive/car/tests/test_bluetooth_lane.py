@@ -23,8 +23,9 @@ def test_validated_button_keeps_identity_through_common_policy(source_output, mo
   record.update(stamp=10., ok=True, events=taps, hold=hold, devices=['remote'])
   assert gate.request(cs, 10., True, True) == 3
   gate.isolate(submitted(3), NS(meta=NS(indicatorIsolationMask=0)), 10.01)
-  permission = kick.read_json(tmp_path/'boundary-indicator.json', {}).get('bluetooth_lane_request')
-  assert permission == ('press' if speed == 20. else None)
+  assert not gate.lane_permission(10.01)
+  gate.feedback(cs, 10.02, submitted(3))
+  assert gate.lane_permission(10.02) == (1 if speed == 20. else 0)
 
 
 @pytest.mark.parametrize('direction', [1, 2])
@@ -47,17 +48,20 @@ def test_explicit_tap_permission_is_bound_to_accepted_output(source_output, monk
   model = NS(meta=NS(indicatorIsolationMask=3))  # previous lamps must stay isolated
   gate.isolate(submitted(direction + 2), model, 10.01)
   journal = kick.read_json(tmp_path/'boundary-indicator.json', {})
-  assert journal.get('bluetooth_lane_request') == ('button-1' if fault is None else None)
+  assert 'bluetooth_lane_request' not in journal
+  gate.feedback(cs, 10.01, submitted(direction + 2))
+  assert gate.lane_permission(10.02) == (direction if fault is None else 0)
   if fault:
     return
   # The input event expires before the bounded one-touch transmission finishes.
   record.update(stamp=10.15, events=[])
   gate.request(cs, 10.15, True, True)
   gate.isolate(submitted(direction + 2), model, 10.15)
-  assert kick.read_json(tmp_path/'boundary-indicator.json', {})['bluetooth_lane_request'] == 'button-1'
+  assert gate.lane_permission(10.15) == direction
   record.update(stamp=10.2, devices=[])
   gate.request(cs, 10.2, True, True)
   journal = kick.read_json(tmp_path/'boundary-indicator.json', {})
+  assert not gate.lane_permission(10.2)
   assert 'bluetooth_lane_request' not in journal
   assert journal['mask'] & direction
 
@@ -98,32 +102,9 @@ def test_permission_cannot_resume_after_interruption(source_output, monkeypatch,
   assert not gate.bluetooth_lane_live(now+.05)
 
 
-@pytest.mark.parametrize('fault', ['stale', 'future', 'nan', 'wrong_mask', 'wrong_side', 'missing', 'empty', 'too_long'])
-def test_bluetooth_journal_permission_fails_closed(fault):
-  from openpilot.common.tbt_signal import bluetooth_lane_direction
-  journal = {'time': 10., 'direction': 1, 'mask': 3, 'bluetooth_lane_request': 'button-1'}
-  if fault == 'stale':
-    journal['time'] = 9.79
-  if fault == 'future':
-    journal['time'] = 10.1
-  if fault == 'nan':
-    journal['time'] = float('nan')
-  if fault == 'wrong_mask':
-    journal['mask'] = 2
-  if fault == 'wrong_side':
-    journal['direction'] = 3
-  if fault == 'missing':
-    journal.pop('bluetooth_lane_request')
-  if fault == 'empty':
-    journal['bluetooth_lane_request'] = ''
-  if fault == 'too_long':
-    journal['bluetooth_lane_request'] = 'x'*101
-  assert bluetooth_lane_direction(journal, 10.) == 0
-
-
 @pytest.mark.parametrize('direction', [1, 2])
 @pytest.mark.parametrize('fault', [None, 'bsd', 'geometry', 'torque_required', 'torque_confirmed', 'opposite_torque', 'inactive', 'slow', 'stale',
-                                  'no_permission', 'wrong_direction', 'driver_invalid', 'hazard', 'no_lamp'])
+                                  'no_permission', 'wrong_direction', 'driver_invalid', 'hazard', 'no_lamp', 'stalled_carstate'])
 def test_remote_lamp_uses_normal_lane_change_gates(monkeypatch, direction, fault):
   import sys
   monkeypatch.setitem(sys.modules, 'openpilot.system.hardware', NS(PC=True, TICI=False))
@@ -158,21 +139,21 @@ def test_remote_lamp_uses_normal_lane_change_gates(monkeypatch, direction, fault
     cs.steeringTorque = (1 if direction == 1 else -1) * (100 if fault == 'torque_confirmed' else -100)
   if fault == 'slow':
     cs.vEgo = 20 / 3.6
-  if fault == 'stale':
-    journal['time'] = 9.
-  if fault == 'no_permission':
-    journal.pop('bluetooth_lane_request')
-  if fault == 'wrong_direction':
-    journal['direction'] = 3 - direction
+  # A residual file permission from an older build has no authority.
+  cs.kickLaneRequest = 0 if fault == 'no_permission' else 3 - direction if fault == 'wrong_direction' else direction
+  cs.kickLaneRequestMonoTime = 9000000000 if fault == 'stale' else 10000000000
   if fault == 'driver_invalid':
     cs.turnSignalDriverValid = False
   for i in range(4):
     cs.leftBlinker = i > 0 and fault != 'no_lamp' and (direction == 1 or fault == 'hazard')
     cs.rightBlinker = i > 0 and fault != 'no_lamp' and (direction == 2 or fault == 'hazard')
-    h.update(cs, s['model'], fault != 'inactive', .1, s['nav'], NS(), indicator_valid=True)
+    h.update(cs, s['model'], fault != 'inactive', .1, s['nav'], NS(), indicator_valid=True,
+             carstate_updated=fault != 'stalled_carstate' or i <= 1)
+    if fault == 'stalled_carstate' and i == 1:
+      assert h.lane_change_state == log.LaneChangeState.preLaneChange
   expected = log.Desire.laneChangeLeft if direction == 1 else log.Desire.laneChangeRight
   assert (h.desire == expected) == (fault in (None, 'torque_confirmed'))
   assert h.boundary_indicator.blocked == 3
-  journal.pop('bluetooth_lane_request', None)
-  h._update_params_periodic()
+  cs.kickLaneRequest = 0
+  h.update(cs, s['model'], True, .1, s['nav'], NS(), indicator_valid=True)
   assert not h._update_driver_blinker(cs)[2]  # residual flashes cannot start another move

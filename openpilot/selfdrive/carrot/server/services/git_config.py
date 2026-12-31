@@ -216,13 +216,7 @@ def sync_commands(repo_dir: str) -> Iterator[list[str]]:
   if current not in refs:
     raise GitConfigError("Current branch not found. Local branches kept.")
   # Use exact ref names, not the decorated, potentially quoted output of git branch.
-  checked_out = {line.removeprefix("branch ") for line in _git(repo_dir, "worktree", "list", "--porcelain").splitlines() if line.startswith("branch ")}
-  others = [ref.removeprefix("refs/heads/") for ref in refs if ref != current and ref not in checked_out]
-  for name in others:
-    # Keep locally unique tips reachable even if the remote has been rewritten.
-    tip = _git(repo_dir, "rev-parse", "--verify", f"refs/heads/{name}")
-    if not _git(repo_dir, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", tip, "refs/remotes"):
-      yield ["git", "update-ref", f"refs/carrot/sync/{tip}/{name}", tip]
+  others = [ref.removeprefix("refs/heads/") for ref in refs if ref != current]
   if others:
     yield ["git", "branch", "-D", "--", *others]
 

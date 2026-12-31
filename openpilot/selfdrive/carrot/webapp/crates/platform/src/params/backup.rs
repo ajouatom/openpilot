@@ -2,17 +2,18 @@ use super::{Params, ReadError};
 
 const MAX_BACKUP_VALUE: u64 = 4096;
 
-/// Driving research is opt-in. Only the person using this web may turn it on, so
-/// no backup, profile, assistant or bulk action may carry it.
-pub const RESEARCH_MODE: &str = "CarrotResearchMode";
-
 /// Applies to old backup files as well, even for keys that have no current default.
 pub const BACKUP_EXCLUDED: &[&str] = &[
     "DriverMonitoringSessionDisabled",
     "JetsonLegacyUpdatePending",
     "DriverMonitoringEnabled",
     "ModelVSignalDecel",
-    RESEARCH_MODE,
+    // Keep the device's route sequence and updater progress across settings restores.
+    "RouteCount",
+    "LastUpdateRouteCount",
+    "UptimeOnroad",
+    "UptimeOffroad",
+    "LastUpdateUptimeOnroad",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,13 +110,16 @@ mod tests {
             (BackupKind::Text, "", None),
             (BackupKind::Text, "한글", Some("한글")),
         ] {
-            let field = BACKUP_FIELDS
-                .iter()
-                .find(|f| f.kind == kind && !f.excluded())
-                .unwrap();
+            // All registered float defaults are device counters. Exercise decoding
+            // without assuming the catalog exports a field of each kind.
+            let field = BackupField {
+                name: "TestSetting",
+                kind,
+                default: "0",
+            };
             fs::write(root.join(field.name), raw).unwrap();
             assert_eq!(
-                params.backup_value(field).unwrap(),
+                params.backup_value(&field).unwrap(),
                 expected.unwrap_or(field.default)
             );
         }

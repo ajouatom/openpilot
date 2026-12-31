@@ -2,7 +2,7 @@
 
 The [Tesla blind spot advisory](tesla.md#automatic-cruise-speed) does not replace driver monitoring. Muting that advisory at rest does not mute driver attention warnings.
 
-Selecting Parallax steering in [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect. Driver monitoring continues when driver steering or an active lane change returns steering to the normal path. The green Carrot label alone does not identify which steering path is active.
+Selecting Parallax steering in [Carrot Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect. Driver monitoring continues when driver steering or an active lane change returns steering to the normal path. The green Carrot label alone does not identify which steering path is active. In mode 3, NOO v8 can assist with slowing behind a moving lead even when the Carrot label is gray. Keep watching the road during standby.
 
 In mode 3, toggling Carrot standby with the LFA button, adding deceleration for a curve or stopped vehicle, and returning to regular cruise all preserve monitoring alerts. Selecting Springbock NOO v8 leaves the driver monitoring model and settings unchanged. Keep watching the road and be ready to take control throughout each transition.
 
@@ -110,3 +110,9 @@ This sound policy applies to modes 0 and 1 with camera or interaction monitoring
 SoftHold pauses driver assessment. The same pause applies during a fresh, confirmed signal stop or stop behind a stationary lead with active longitudinal control, standstill, raw and filtered speed below 0.1 m/s, and no accelerator input. A lead stop additionally requires a valid stationary lead within 40 m.
 
 The camera continues running; accumulated warnings and lockout are not cleared. Departure, a green signal, lead movement, or stale/invalid inputs resumes assessment on the next update. Stopping alone does not qualify.
+
+## When a communication warning also appears
+
+Driver monitoring and communication warnings can have different causes. A delay in the driving state process (`selfdrived`) can trigger a communication warning even when the driver camera is working. The new timing diagnostics leave attention checks, warning timing and disengagement criteria unchanged.
+
+If the warning recurs, note the message and time once safely parked. When sharing a log, select the segments covering the time before and after the warning. The `selfdrived` timing records help distinguish delays while waiting for vehicle data, processing messages, evaluating events and alerts, or publishing the result.

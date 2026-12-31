@@ -102,8 +102,6 @@ GIT_ACTIONS = {
   "git_checkout_commit",
   "git_reset_repo",
   "git_preview_official",
-  "git_models",
-  "git_select_model",
   "git_rebuild",
   "git_reboot",
 }
@@ -634,11 +632,6 @@ def _git_command(action: str, payload: dict) -> str | None:
   helper = "python3 -B -m openpilot.selfdrive.carrot.recovery.tools"
   if action == "git_sync":
     return helper + " sync"
-  if action == "git_select_model":
-    model = payload.get("model")
-    if model in ("cd210", "scarab", "k-model"):
-      return helper + " model " + model
-    return None
   if action == "git_reset":
     return "git reset --hard HEAD"
   if action == "git_log":
@@ -682,10 +675,10 @@ def _git_log_output() -> dict:
 def _git_action(action: str, payload: dict) -> dict:
   if action not in GIT_ACTIONS:
     return {"ok": False, "error": f"unknown action: {action}"}
-  if action in ("git_preview_official", "git_models"):
+  if action == "git_preview_official":
     try:
       proc = subprocess.run(["python3", "-B", "-m", "openpilot.selfdrive.carrot.recovery.tools",
-                             "preview" if action == "git_preview_official" else "models"],
+                             "preview"],
                             cwd=REPO_ROOT.parent, capture_output=True, check=True, timeout=45)
       return json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -2033,7 +2026,6 @@ HTML_PAGE = """<!doctype html>
                 <button data-act="git_log">git log</button>
                 <button data-act="git_branches">change branch</button>
                 <button data-act="git_reset_repo">restore official</button>
-                <button data-act="git_models">internal model</button>
               </div>
             </div>
             <div class="rc-menu-wrap">
@@ -2260,8 +2252,10 @@ RECOVERY_JS = """\"use strict\";
 
   var CONFIRMS = {
     git_pull:    { title: \"git pull\",  message: \"Pull latest commits from remote.\\nLocal changes will be reset first.\", confirmLabel: \"Pull\" },
-    git_sync:    { title: \"git sync\",  message: \"Fetch first, then remove unused local branches. Unique commits are kept under refs/carrot/sync.\", confirmLabel: \"Sync\" },
-    git_reset:   { title: \"git reset\", message: \"Restore tracked files offline at the current commit.\\nUncommitted changes can be lost.\", confirmLabel: \"Reset\" },
+    git_sync:    { title: \"git sync\",
+      message: \"Fetch first, then remove unused local branches. Unique commits are kept under refs/carrot/sync.\", confirmLabel: \"Sync\" },
+    git_reset:   { title: \"git reset\",
+      message: \"Restore tracked files offline at the current commit.\\nUncommitted changes can be lost.\", confirmLabel: \"Reset\" },
     git_rebuild: { title: \"rebuild\",   message: \"Clean all build cache. Will rebuild on next boot.\", confirmLabel: \"Clean\" },
   };
 
@@ -2303,18 +2297,6 @@ RECOVERY_JS = """\"use strict\";
       if (branch) await dispatchGit(\"git_checkout\", { branch: branch });
       return;
     }
-    if (action === \"git_models\") {
-      var models = await callAction(\"git_models\");
-      if (!models || !models.ok) { toast(\"Cannot read model choices\", \"error\"); return; }
-      var keys = Object.keys(models.options);
-      var chosen = await openAppDialog({ mode: \"choice\", title: \"Internal model\", confirmLabel: \"Next\",
-        message: \"Current: \" + models.options[models.current], choices: keys.map(function (key) {
-          return { value: key, current: key === models.selected, label: models.options[key] };
-        }) });
-      if (chosen && chosen !== models.selected && await appConfirm(\"Next boot: \" + chosen, { title: \"Internal model\", confirmLabel: \"Save\" }))
-        await dispatchGit(\"git_select_model\", { model: chosen });
-      return;
-    }
     if (action === \"git_reset_repo\") {
       var official = await callAction(\"git_preview_official\");
       if (!official || !official.ok || !official.branches.length) { toast(\"No verified recovery branches\", \"error\"); return; }
@@ -2323,7 +2305,8 @@ RECOVERY_JS = """\"use strict\";
           return { value: item.name, current: item.name === official.current, label: item.name + \" · \" + item.tip.slice(0, 12) };
         }) });
       var selected = official.branches.find(function (item) { return item.name === target; });
-      if (selected && await appConfirm(\"ajouatom/openpilot · \" + target + \" · \" + selected.tip + \"\\nReplace tracked files and reset the branch?\", { title: \"Restore official\", confirmLabel: \"Restore\" }))
+      if (selected && await appConfirm(\"ajouatom/openpilot · \" + target + \" · \" + selected.tip + \"\\nReplace tracked files and reset the branch?\",
+        { title: \"Restore official\", confirmLabel: \"Restore\" }))
         await dispatchGit(\"git_reset_repo\", { branch: target, tip: selected.tip });
       return;
     }

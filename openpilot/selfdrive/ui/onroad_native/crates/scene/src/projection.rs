@@ -40,13 +40,13 @@ pub struct View {
     /// 소실점을 더 내리는 양
     pub shift_y: f64,
     pub content: Rect,
+    /// 영상 가장자리가 `content` 안으로 들어오지 않게 남기는 폭
+    pub margin: f64,
     pub rpy: [f32; 3],
     /// 광각 카메라일 때만
     pub wide_from_device: Option<[f32; 3]>,
 }
 
-/// 영상 가장자리가 화면 안으로 들어오지 않게 남기는 폭
-const MARGIN: f64 = 5.0;
 /// 화면 밖으로 이만큼까지는 그릴 점으로 친다
 const OUTSIDE: f32 = 500.0;
 
@@ -76,9 +76,11 @@ impl RoadProjection {
         let vanish = transform.map(|row| row[0] * 1000.0);
         let (mut offset_x, mut offset_y) = (0.0, 0.0);
         if vanish[2].abs() > 1e-6 {
-            offset_x = clip_offset((vanish[0] / vanish[2] - cx) * zoom, cx * zoom - w / 2.0 - MARGIN);
-            offset_y =
-                clip_offset((vanish[1] / vanish[2] - cy) * zoom + view.shift_y, cy * zoom - h / 2.0 - MARGIN);
+            offset_x = clip_offset((vanish[0] / vanish[2] - cx) * zoom, cx * zoom - w / 2.0 - view.margin);
+            offset_y = clip_offset(
+                (vanish[1] / vanish[2] - cy) * zoom + view.shift_y,
+                cy * zoom - h / 2.0 - view.margin,
+            );
         }
         let left = w / 2.0 + x - offset_x - cx * zoom;
         let top = h / 2.0 + y - offset_y - cy * zoom;
@@ -91,18 +93,16 @@ impl RoadProjection {
         }
     }
 
-    /// 카메라 영상을 `area`에 채울 때 놓을 자리.
+    /// 도로 그림이 놓이는 자리.
+    pub fn content(&self) -> Rect {
+        self.content
+    }
+
+    /// 카메라 영상을 놓을 자리. 도로 그림과 배율이 같아서 선이 영상 속 길에 그대로 얹힌다.
     ///
-    /// openpilot 처럼 도로 그림의 자리(content)보다 넓은 `area`를 주면 영상만 그만큼 커진다.
-    pub fn video_rect(&self, area: Rect) -> Rect {
-        let (sx, sy) = (area.w / self.content.w, area.h / self.content.h);
-        let (from, to) = (self.content.center(), area.center());
-        Rect::new(
-            to.x + (self.video.x - from.x) * sx,
-            to.y + (self.video.y - from.y) * sy,
-            self.video.w * sx,
-            self.video.h * sy,
-        )
+    /// openpilot 의 C3 화면은 영상만 테두리 폭만큼 더 키워서 아래로 갈수록 선과 어긋난다. 그것은 따라 하지 않는다.
+    pub fn video_rect(&self) -> Rect {
+        self.video
     }
 
     /// 화면 밖이어도 그대로 돌려준다. 카메라 뒤쪽 점이면 `None`
@@ -144,6 +144,7 @@ mod tests {
             zoom: 1.1,
             shift_y: 0.0,
             content: Rect::new(30.0, 30.0, 2100.0, 1020.0),
+            margin: 5.0,
             rpy: [0.0; 3],
             wide_from_device: None,
         })
@@ -159,6 +160,18 @@ mod tests {
     fn right_is_right_and_ground_is_below() {
         let p = level().project(20.0, 2.0, 1.22).unwrap();
         assert!(p.x > 1080.0 && p.y > 540.0);
+    }
+
+    #[test]
+    fn the_road_lies_on_the_video() {
+        let projection = level();
+        let video = projection.video_rect();
+        for (x, y) in [(7.0, -1.8), (12.0, 1.8), (60.0, 0.0)] {
+            let p = projection.project(x, y, 1.22).unwrap();
+            let pixel = ((p.x - video.x) / video.w * 1928.0, (p.y - video.y) / video.h * 1208.0);
+            let seen = (964.0 + 2648.0 * y / x, 604.0 + 2648.0 * 1.22 / x);
+            assert!((pixel.0 - seen.0).abs() < 0.1 && (pixel.1 - seen.1).abs() < 0.1, "{pixel:?} {seen:?}");
+        }
     }
 
     #[test]

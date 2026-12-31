@@ -258,11 +258,13 @@ def test_vision_service_publishes_the_composite_payload(vision_service):
   service.publish_vision_result()
 
   sent = service.sent
-  assert len(sent) == 1
-  assert sent[0][0] == "customReservedRawData0"
-  event = messaging.log_from_bytes(sent[0][1])
+  from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import read_vision
+  assert [name for name, _ in sent] == ["xiaogeVision", "customReservedRawData0"]
+  control = messaging.log_from_bytes(sent[0][1])
+  event = messaging.log_from_bytes(sent[1][1])
   assert event.valid
   result = parse_xiaoge_vision_payload(event.customReservedRawData0)
+  assert control.valid and read_vision(control.xiaogeVision) == result
   assert (result.left_lane, result.right_lane, result.left_blindspot, result.right_blindspot) == (0, 1, True, False)
   payload = json.loads(bytes(event.customReservedRawData0))
   assert payload["blindspot"]["side"] == "left"
@@ -547,8 +549,8 @@ def test_camera_loop_infers_and_snapshots_padded_allocation(monkeypatch, vision_
     assert service.camera_error == ""
     jpeg = service.last_jpeg
   assert idle_waits == 2  # No frame yet, then the stream stops after the frame.
-  assert len(service.sent) == 1
-  event = messaging.log_from_bytes(service.sent[0][1])
+  assert [name for name, _ in service.sent] == ["xiaogeVision", "customReservedRawData0"]
+  event = messaging.log_from_bytes(service.sent[1][1])
   assert event.valid
   parse_xiaoge_vision_payload(event.customReservedRawData0)
   with Image.open(BytesIO(jpeg)) as image:

@@ -83,16 +83,20 @@ The vendored server still defaults to protocol 2, preserving existing Jetson
 host behavior. Protocol selection is per transport, not a process-global
 constant. Both versions retain strict header-version checking.
 
-For protocol 3 the adapter removes queued models' `prev_feat` from the request:
-Cinque v2 sends 12 scalar floats rather than 16,396. Stateful models already
-pack only those scalars and have no caller-owned recurrent features. The server owns its hidden
-state and resets it with `RESET_QUEUES`. The adapter requests `WANT_HIDDEN`,
-so its response contains the complete output specified by the selected graph
-for IPC, parsing and raw-prediction logging. Hidden state is
-never reconstructed as zero. This preserves the existing local contract,
-but does not claim the upstream compact-response bandwidth optimization.
-Protocol 2 keeps its original client-side recurrent inputs and refuses stateful
-graphs before sending inference.
+Protocol 3 keeps recurrent features on the server. Cinque v2 sends 12 scalar
+floats per frame and omits the local `prev_feat` tail. Stateful models have
+no caller-owned recurrent features. The adapter requests `WANT_HIDDEN` for
+the complete output used by IPC, parsing and raw-prediction logging.
+
+For a supported stateful graph with both `nav_map` and `navigation`, the
+warped images are followed by 12 control floats and 47 navigation floats
+on every frame. The first frame, a map change and every `RESET_QUEUES` set
+bit 3 (`NAV_MAP`) in the inference flags and append 65,536 uint8 pixels
+after those floats. The app must retain the last map between updates.
+When a route expires, a blank map replaces any previous nonblank map.
+
+Protocol 2 keeps its own negotiated capabilities. Its compact map, when
+enabled, precedes the navigation vector. Local IPC retains float32 inputs.
 
 Protocol 3 uses the upstream 512-byte short-packet padding rule; gadget
 transmissions retain 16 KiB alignment. Protocol 2 retains its own padding.

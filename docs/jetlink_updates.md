@@ -5,6 +5,12 @@
 > 아래 타이머·관리자 수동 명령은 초기 구현 기록이며 기본 사용자 절차가 아닙니다.
 > 새 저장장치 설치는 [초보자 설치 안내](INSTALL-WINDOWS-KO.md)를 보세요.
 
+### 배포본 보관 기준
+
+- 새 설치 이미지의 업데이트 프로그램은 검증된 배포본을 받기 전에 현재 버전, 직전 복구 버전, 설치 후보를 보호합니다. 활성화에 성공하면 현재 버전과 직전 버전을 남깁니다.
+- 기존 이미지에는 서명된 실행 패키지가 시작될 때 지연 정리를 예약합니다. 첫 설치에 필요한 여유 공간은 별도로 필요합니다. 기존 부팅 프로그램과 복구 이미지는 교체하지 않습니다.
+- 업데이트 잠금, 대기 중인 설치 또는 복구 작업, 불명확한 버전 기록이 있으면 정리를 미룹니다. 관리 대상은 식별 가능한 배포 디렉터리와 같은 이름의 다운로드 파일입니다. 별도 모델·엔진 캐시와 로컬 배포 원본은 보존합니다.
+
 Scope: `carrot-jetlink`, Jetson Orin Nano Super, L4T 36.4.7 / TensorRT
 10.3.0. Initial installation still uses the sanitized SD image. Routine source
 and model updates do not require reflashing. OS/ABI/QSPI changes remain separate.
