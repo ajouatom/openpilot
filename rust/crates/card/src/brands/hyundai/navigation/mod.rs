@@ -73,6 +73,8 @@ pub struct Input<'a> {
     pub v_ego: f64,
     pub yaw_rate: f64,
     pub profile_timestamp: u64,
+    /// Second slot of this same primary profile, never a separate receipt.
+    pub profile_slot1: Option<Profile>,
     pub profile_4b8_timestamp: u64,
     pub position_timestamp: u64,
     pub segment_timestamp: u64,
@@ -332,6 +334,7 @@ mod ev4_tests {
             segment,
             curve_segment: None,
             profile: None,
+            profile_slot1: None,
             profile_4b8: None,
             status: None,
             proshort: None,
@@ -372,6 +375,42 @@ mod ev4_tests {
         (1..=8)
             .map(|i| (format!("BYTE_{i}").into(), f64::from(bytes[i - 1])))
             .collect()
+    }
+
+    #[test]
+    fn slot1_uses_the_primary_timestamp_and_route_filter() {
+        assert!(Profile::slot1(&[0; 24]).is_none());
+        assert!(Profile::slot1(&[0xff; 24]).is_none());
+        assert!(Profile::slot1(&[7; 23]).is_none());
+        let padding = Values::default();
+        for (wrapped, ev4) in [(false, true), (true, false)] {
+            let mut nav = Navigation::with(wrapped, ev4, 3., 1, false);
+            nav.total_distance = 200.;
+            let mut frame = input(None, 0, 0);
+            frame.profile = Some(&padding);
+            let mut raw = [0xff; 24];
+            raw[16..].copy_from_slice(&[0x92, 0, 0, 0, 0x48, 0xe3, 9, 4]);
+            let branch = Profile::slot1(&raw).unwrap();
+            assert_eq!((branch.path, branch.counter, branch.update), (9, 3, 1));
+            frame.profile_slot1 = Some(branch);
+            frame.profile_timestamp = 100;
+            let mut output = Output::default();
+            nav.update_events(&frame, &mut output, false).unwrap();
+            assert!(nav.events.is_empty());
+
+            raw[22] = 8;
+            frame.profile_slot1 = Profile::slot1(&raw);
+            frame.profile_timestamp = 200;
+            nav.update_events(&frame, &mut output, false).unwrap();
+            assert_eq!(nav.events.len(), 1);
+            let event = &nav.events[0];
+            assert_eq!(event.kind, EventType::Camera);
+            assert_eq!((event.speed, event.subtype, event.target), (40., 2, 1040.));
+            nav.total_distance += 100.;
+            nav.update_events(&frame, &mut output, false).unwrap();
+            assert_eq!(nav.events.len(), 1);
+            assert_eq!(nav.events[0].target, 1040.);
+        }
     }
 
     #[test]

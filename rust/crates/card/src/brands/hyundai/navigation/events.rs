@@ -209,6 +209,9 @@ impl Navigation {
             if timestamp > self.profile_timestamp {
                 self.profile_timestamp = timestamp;
                 self.handle_profile(data, timestamp, output, camera, controlled_access)?;
+                if let Some(profile) = input.profile_slot1 {
+                    self.apply_profile(profile, timestamp, output, camera, controlled_access);
+                }
             }
         }
         if !alternate_first {
@@ -416,6 +419,18 @@ impl Navigation {
         controlled_access: bool,
     ) -> Result<(), Error> {
         let profile = Profile::decode(data)?;
+        self.apply_profile(profile, timestamp, output, camera, controlled_access);
+        Ok(())
+    }
+
+    fn apply_profile(
+        &mut self,
+        profile: Profile,
+        timestamp: u64,
+        output: &Output,
+        camera: bool,
+        controlled_access: bool,
+    ) {
         if profile.profile_type == 16
             && !self.wrapped
             && timestamp > self.route_reset_timestamp
@@ -463,6 +478,5 @@ impl Navigation {
                 }
             }
         }
-        Ok(())
     }
 }
