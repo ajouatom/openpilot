@@ -406,3 +406,34 @@ fn tpms_stale_or_invalid_data_is_not_displayed() {
         );
     }
 }
+
+/// test_gen2.py test_truncated_new_messages_cannot_clear_faults, both ways and too long.
+#[test]
+fn a_gen2_frame_of_another_length_changes_nothing() {
+    use crate::brands::tesla::{HW4_GEN2, HW4_GEN2_VEHICLE_BUS};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../opendbc_repo/opendbc/dbc");
+    let mut state = State::new(&root, HW4_GEN2 | HW4_GEN2_VEHICLE_BUS, 15., true, 0).unwrap();
+    let mut unlatched = |data: Vec<u8>| {
+        let packet = Packet {
+            mono_time: N,
+            frames: [(0x40a, 1), (0x3f5, 1), (0x1e5, 0), (0x399, 2)]
+                .map(|(address, bus)| Frame {
+                    address,
+                    bus,
+                    data: data.clone(),
+                })
+                .into(),
+        };
+        let out = state.update(&[packet], N).unwrap();
+        let cs = out.get_root_as_reader::<car_state::Reader>().unwrap();
+        assert!(!cs.get_vehicle_sensors_invalid());
+        cs.get_seatbelt_unlatched()
+    };
+    assert!(unlatched(vec![0; 8]));
+    assert!(unlatched(vec![0xff; 3]), "a short frame is no buckle");
+    assert!(unlatched(vec![0xff; 9]));
+    let mut buckled = vec![0; 8];
+    buckled[0] = 8;
+    assert!(!unlatched(buckled));
+    assert!(!unlatched(vec![0; 3]), "nor an open one");
+}

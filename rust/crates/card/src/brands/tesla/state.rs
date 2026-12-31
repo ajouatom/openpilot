@@ -143,6 +143,8 @@ impl State {
                 );
                 p.add("ID3F5VCFRONT_lighting", Some(10.), false, now)?;
                 p.add("SeatBeltStatus", Some(5.), false, now)?;
+                p.enforce_size(0x3f5)?;
+                p.enforce_size(0x40a)?;
                 (Some(p), None)
             } else {
                 (None, None)
@@ -181,6 +183,9 @@ impl State {
             autopilot.add("DAS_status_399", Some(2.), false, now)?;
             // Original status fields stay readable without a Gen2 receive watchdog.
             autopilot.add("DAS_status", Some(f64::NAN), false, now)?;
+            // Short frames sharing these IDs must not clear door or blind-spot faults.
+            party.enforce_size(0x1e5)?;
+            autopilot.enforce_size(0x399)?;
         }
         Ok(Self {
             party,
@@ -622,23 +627,13 @@ impl State {
         );
         let gen2 = self.flags & super::HW4_GEN2 != 0;
         if gen2 {
-            // carrot 9518ffdc: HW4 Gen2 body state lives in other messages. A frame
-            // of the wrong length on a shared ID must not clear a fault (carrot
-            // enforces the size); here it marks the measurements invalid.
-            let short =
-                |p: &Parser, address: u32| p.raw.get(&address).is_some_and(|d| d.len() != 8);
-            if short(&self.party, 0x1e5) || short(&self.autopilot, 0x399) {
-                invalid.push("Gen2 body frame length".to_owned());
-            }
+            // carrot 9518ffdc: HW4 Gen2 body state lives in other messages.
             ret.set_door_open(
                 self.party
                     .signal_lazy("VehicleStatus", "allDoorsClosed", now)?
                     == 0.,
             );
             if let Some(vehicle) = &mut self.vehicle {
-                if short(vehicle, 0x3f5) || short(vehicle, 0x40a) {
-                    invalid.push("Gen2 vehicle frame length".to_owned());
-                }
                 ret.set_left_blinker(
                     vehicle.signal_lazy(
                         "ID3F5VCFRONT_lighting",
