@@ -93,6 +93,8 @@ impl LongitudinalMpc {
             level: input.carrot.lead_response,
             enabled: mode == PlannerMode::Acc && input.response_enabled,
             track_frames: input.track_frames[lead_index],
+            // The stage 1.1 s ahead.
+            easing: self.acceleration[4] < acceleration,
             source: self.source,
             lead_status: response_lead.status
                 && response_lead.radar

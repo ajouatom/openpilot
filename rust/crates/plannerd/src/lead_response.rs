@@ -3,7 +3,8 @@ use openpilot_control_policy::math::minimum;
 use serde::{Deserialize, Serialize};
 
 /// `radarState` selections (20 Hz) as the lead before its pulling away hastens us. A car that has
-/// just passed us and moved in is soon gone: we keep our own way to the set speed.
+/// just passed us and moved in is soon gone: we keep our own way to the set speed. Only the rise
+/// waits: letting go of the gas behind it stays as quick as ever.
 const SETTLED_FRAMES: u64 = 160;
 /// While we brake harder than this (m/s2) three are enough: the brake is let go of at once when
 /// the slow lead has left and the next one is far.
@@ -47,6 +48,8 @@ pub struct ResponseInput {
     pub level: i32,
     pub enabled: bool,
     pub track_frames: u64,
+    /// The last plan lets our acceleration fall.
+    pub easing: bool,
     pub source: MpcSource,
     pub lead_status: bool,
     pub lead_acceleration: f64,
@@ -88,7 +91,9 @@ pub fn request(input: ResponseInput) -> LeadRequest {
     };
     if !input.enabled
         || input.track_frames < 3
-        || (input.track_frames < SETTLED_FRAMES && input.ego_acceleration >= BRAKING)
+        || (input.track_frames < SETTLED_FRAMES
+            && !input.easing
+            && input.ego_acceleration >= BRAKING)
         || !input.lead_status
         || !allowed
         || ![
@@ -202,11 +207,12 @@ mod tests {
     #[test]
     fn a_car_that_has_just_passed_us_does_not_hasten_us() {
         // Drive 6b segment 17: 21 km/h, the car that moved in is 19 m ahead and pulls away.
-        let active = |track_frames, ego_acceleration| {
+        let active = |track_frames, ego_acceleration, easing| {
             request(ResponseInput {
                 level: 3,
                 enabled: true,
                 track_frames,
+                easing,
                 source: MpcSource::Cruise,
                 lead_status: true,
                 lead_acceleration: 0.74,
@@ -217,9 +223,11 @@ mod tests {
             })
             .active
         };
-        assert!(!active(3, 0.6) && !active(159, 0.6) && !active(3, 0.));
-        assert!(active(160, 0.6));
+        assert!(!active(3, 0.6, false) && !active(159, 0.6, false) && !active(3, 0., false));
+        assert!(active(160, 0.6, false));
         // The slow lead has left while we brake.
-        assert!(active(3, -1.) && !active(2, -1.));
+        assert!(active(3, -1., false) && !active(2, -1., false));
+        // We were speeding up when it came in: our acceleration falls as fast as before.
+        assert!(active(3, 1.6, true) && !active(2, 1.6, true));
     }
 }
