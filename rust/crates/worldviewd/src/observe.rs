@@ -254,7 +254,12 @@ impl Observation {
                 t.mask[129] = true;
             }
             let x = aux.get_crosswalk_distance();
-            if x.is_finite() && x > 0. && aux.get_crosswalk_prob() > 0.5 {
+            if matches!(color, 1 | 3)
+                && t.mask[129]
+                && x.is_finite()
+                && x > 0.
+                && aux.get_crosswalk_prob() > 0.5
+            {
                 t.mask[130] = true;
                 t.element[2][1] = 1.;
                 t.element[2][6] = x + FRONT;
@@ -590,7 +595,13 @@ fn noo_aux_bare_or_low_prob_stop_line_is_ignored() {
         capnp::serialize::write_message_to_words(&m)
     }
 
-    let build_state = |stop_d: f32, stop_p: f32, light: u8, light_p: f32| -> State {
+    let build_state = |stop_d: f32,
+                       stop_p: f32,
+                       light: u8,
+                       light_p: f32,
+                       xwalk_d: f32,
+                       xwalk_p: f32|
+     -> State {
         let mut st = State::new(&["carState", "modelV2", "nooAux"], Default::default()).unwrap();
         let now = 1_000_000_000u64;
         let messages = [
@@ -608,6 +619,8 @@ fn noo_aux_bare_or_low_prob_stop_line_is_ignored() {
                 a.set_stop_line_prob(stop_p);
                 a.set_light(light);
                 a.set_light_prob(light_p);
+                a.set_crosswalk_distance(xwalk_d);
+                a.set_crosswalk_prob(xwalk_p);
             }),
         ];
         st.update(now as f64 / 1e9, &messages).unwrap();
@@ -615,22 +628,32 @@ fn noo_aux_bare_or_low_prob_stop_line_is_ignored() {
     };
 
     let now = 1_020_000_000u64;
-    // Case 1: High-prob bare stop_line with light == 0 (snowy road false positive) -> MUST NOT emit.
-    let st_bare = build_state(18.0, 0.98, 0, 0.0);
+    // Case 1: High-prob bare stop_line + crosswalk with light == 0 -> MUST NOT emit either.
+    let st_bare = build_state(18.0, 0.98, 0, 0.0, 25.0, 0.90);
     let obs_bare = Observation::read(&st_bare, now, None).unwrap();
     assert!(!obs_bare.t.mask[128], "bare stop_line without light must be suppressed");
     assert!(!obs_bare.t.mask[129]);
+    assert!(!obs_bare.t.mask[130], "bare crosswalk without red/yellow signal must be suppressed");
 
-    // Case 2: Low-prob stop_line even with red light -> MUST NOT emit.
-    let st_low = build_state(18.0, 0.30, 1, 0.90);
+    // Case 2: Low-prob stop_line even with red light -> neither stop_line, light, nor crosswalk.
+    let st_low = build_state(18.0, 0.30, 1, 0.90, 25.0, 0.90);
     let obs_low = Observation::read(&st_low, now, None).unwrap();
     assert!(!obs_low.t.mask[128], "low-prob stop_line must be suppressed");
     assert!(!obs_low.t.mask[129]);
+    assert!(!obs_low.t.mask[130], "crosswalk without valid mask[129] must be suppressed");
 
-    // Case 3: Confirmed stop_line (>= 0.5) WITH red light (color == 1) -> MUST emit both.
-    let st_red = build_state(18.0, 0.85, 1, 0.92);
+    // Case 3: Green light (color == 2) with crosswalk -> stop_line + light emit, crosswalk suppressed.
+    let st_green = build_state(18.0, 0.85, 2, 0.92, 25.0, 0.90);
+    let obs_green = Observation::read(&st_green, now, None).unwrap();
+    assert!(obs_green.t.mask[128]);
+    assert!(obs_green.t.mask[129]);
+    assert!(!obs_green.t.mask[130], "crosswalk on green light must be suppressed");
+
+    // Case 4: Confirmed stop_line (>= 0.5) WITH red light (color == 1) + crosswalk -> all three emit.
+    let st_red = build_state(18.0, 0.85, 1, 0.92, 25.0, 0.90);
     let obs_red = Observation::read(&st_red, now, None).unwrap();
     assert!(obs_red.t.mask[128], "confirmed red-light stop_line must emit");
     assert!(obs_red.t.mask[129], "confirmed red light must emit");
+    assert!(obs_red.t.mask[130], "crosswalk with confirmed red light must emit");
     assert_eq!(obs_red.t.element[1][8], 1.0);
 }
