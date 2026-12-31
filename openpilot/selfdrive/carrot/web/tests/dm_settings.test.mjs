@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const api = await readFile(new URL("../js/shared/api.js", import.meta.url), "utf8");
+const page = await readFile(new URL("../js/pages/setting.js", import.meta.url), "utf8");
 const runtime = await readFile(new URL("../js/realtime/app_realtime.js", import.meta.url), "utf8");
 
 test("experimental DM requires acknowledgement before a settings write", async () => {
@@ -28,6 +29,28 @@ test("experimental DM requires acknowledgement before a settings write", async (
   assert.equal(writes.length, 3);
   await context.setParam("DriverMonitoringMode", 3);  // work-PDA trial levels ask too
   assert.equal(prompts, 3);
+});
+
+test("the default button reports a refused or failed save once, not as restored", async () => {
+  const cut = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)) + to.length);
+  let fails = true;
+  const toasts = [];
+  const context = vm.createContext({
+    defaultBtn: {}, val: { dataset: { committedValue: "3" } }, p: { default: 5 }, name: "X", group: "g", originGroup: "g",
+    profile: null, el: {}, LANG: "en", UI_STRINGS: { en: { set_failed: "failed: " } },
+    normalizeSettingValue: Number, formatSettingDisplayValue: String, appConfirm: async () => true,
+    getUIText: (_key, fallback) => fallback, showAppToast: (text) => toasts.push(text),
+    setParam: async () => { if (fails) throw new Error("no space"); },
+    syncSettingControlState() {}, cacheSettingValue() {}, refreshSettingHistory() {},
+  });
+  vm.runInContext(cut("    async function commitSettingValue(", "\n    }\n") + cut("    defaultBtn.onclick = ", "\n    };\n"), context);
+  const press = () => context.defaultBtn.onclick({ stopPropagation() {} });
+  await press();
+  assert.deepEqual(toasts, ["failed: no space"]);
+  assert.equal(context.val.dataset.committedValue, "3");
+  fails = false;
+  await press();
+  assert.deepEqual(toasts.slice(1), ["Restored to default"]);
 });
 
 test("Carrot Vision accepts typed booleans from Params and raw legacy values", () => {
