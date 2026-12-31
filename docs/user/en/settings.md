@@ -61,7 +61,7 @@ Carrot Web provides:
 - **Favorites** by pressing and holding an item
 - **Profiles** to save and restore named groups of values
 - **Compare** to inspect a profile or backup before applying it
-- **Reset** to restore the catalog defaults
+- **Reset** to restore the defaults of a fresh installation
 - **File and QR backups** from the tools screen
 
 A full reset or a backup from another vehicle can change many values at once. Save the current settings as both a profile and a file first.
@@ -98,7 +98,7 @@ Each entry in `carrot_settings.json` contains:
 | `descr` | Direction of adjustment, mode numbers, and cautions |
 | `min` / `max` | Allowed range |
 | `unit` | Step used by the `+` and `-` controls |
-| `default` | Initial catalog value |
+| `default` | Value of a fresh installation, restored by `Default` and reset |
 
 ### The current value comes first
 
@@ -115,7 +115,7 @@ A catalog default is not a recommended tune for every vehicle. Vehicle tuning, e
 | `TFollowGap1 x0.01s` | `110` | 1.10 seconds |
 | `SteerActuatorDelay` | `30` | 0.30 seconds |
 | `LateralTorqueAccelFactor x0.001` | `2500` | 2.500 |
-| `StopDistanceCarrot` | `600` | 6.00 m (600 cm) base value |
+| `StopDistanceCarrot` | `550` | 5.50 m (550 cm) base value |
 | Percentage `%` | `105` | 105% |
 
 Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hundred or one thousand times larger than it really is.

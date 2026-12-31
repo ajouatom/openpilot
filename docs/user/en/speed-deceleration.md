@@ -66,17 +66,6 @@ If raising one value produces no change, another source may already be lower. Ch
 > [!NOTE]
 > CarrotMan and CarrotLink are not currently supported. Features requiring external route, turn-by-turn, or road input may be unavailable in a given setup; describing their internal calculations does not imply support for those former connection methods.
 
-### Catalog defaults and initial Params can differ
-
-| Parameter | Catalog default | Initial Params value |
-|---|---:|---:|
-| `AutoCurveSpeedFactor` | 100 | 120 |
-| `AutoNaviSpeedCtrlEnd` | 6 | 7 |
-| `MapTurnSpeedFactor` | 100 | 90 |
-| `AutoRoadSpeedAdjust` | 0 | 50 |
-
-Record the value currently shown on the device before changing anything.
-
 <a id="speed-camera"></a>
 ## 1. Speed cameras
 
@@ -199,7 +188,7 @@ This does not guarantee speedometer error or any legal tolerance. A wrong input 
 
 External camera alerts use `AutoNaviSpeedCtrlEnd`. Stock navigation (vNAVI) cameras use `VehicleNaviSpeedCtrlEnd`. Both allow 3–20 seconds in one-second steps. Speed bumps, curves and virtual camera distance have separate settings.
 
-At the first startup after updating, a missing stock setting inherits the previous valid completion time once. The two values then change independently. A fresh installation initializes both to 7 seconds. The external catalog default remains 6 seconds.
+At the first startup after updating, a missing stock setting inherits the previous valid completion time once. The two values then change independently. Both default to 7 seconds.
 
 The completion time sets a distance margin at the target speed.
 
@@ -211,7 +200,7 @@ At a 60 km/h target (about 16.7 m/s), 6 seconds is about 100 m and 10 seconds is
 
 Stock and external navigation cameras and bumps use the configured rate and completion margin directly. No fixed two-second lead or 80% rate scaling is added.
 
-The catalog default and initial Params value are both `120`, corresponding to `1.20 m/s²`. Updating the software does not change an existing saved setting.
+The default is `120`, corresponding to `1.20 m/s²`. Updating the software does not change an existing saved setting.
 
 The stored value is multiplied by `0.01 m/s²` to calculate the approach curve for cameras and speed bumps:
 
