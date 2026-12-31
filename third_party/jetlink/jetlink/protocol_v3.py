@@ -10,8 +10,8 @@ Every message is a 32-byte header and an opaque payload. 32 keeps float32
 payloads 8-byte aligned, so both ends can view the receive buffer without
 copying.
 
-INFER is a fixed struct plus two raw arrays sized at handshake, not json: one
-vectored write out, one read into a preallocated buffer back.
+INFER uses a fixed header and raw arrays. Navigation models can append
+a map to the scalar inputs when the route image changes.
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ class Msg(IntEnum):
   UPLOAD_CHUNK = 5     # u64 offset + bytes
   UPLOAD_DONE = 6      # json: {sha256}
   PROGRESS = 7         # json: {stage, frac, msg} - unsolicited, server -> client
-  INFER_REQ = 8        # InferHeader + warped(u8) + packed(f32)
+  INFER_REQ = 8        # InferHeader + warped(u8) + scalars(f32) + optional nav_map(u8)
   INFER_RESP = 9       # InferRespHeader + outputs(f32) but hidden_state, which stays on the server
   # 10, 11 were RESET_REQ/RESP; queues are cleared with Flag.RESET_QUEUES
   STATE_REQ = 12       # telemetry
@@ -100,6 +100,7 @@ class Flag(IntEnum):
   WANT_HIDDEN = 1 << 2    # on INFER_REQ: keep hidden_state in the response, for
                           # a caller logging the whole output vector. 64 KB more
                           # on the big models; nothing else needs it.
+  NAV_MAP = 1 << 3        # on INFER_REQ: 256x256 map follows all scalars, including navigation
   PADDED = 1 << 7         # one pad byte follows the payload; see PACKET_MULTIPLE
 
 

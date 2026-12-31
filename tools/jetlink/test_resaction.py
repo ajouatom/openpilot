@@ -145,15 +145,18 @@ def test_jetson_selects_exact_resaction_and_never_uses_mac_downloader(protocol, 
     mac.prepare(client, peer, lambda: True, lambda: True, lambda *a: None)
 
 
-def test_v3_adapter_sends_only_resaction_scalars_and_receives_full_driving_output():
+def test_v3_adapter_sends_n16_byte_map_and_receives_full_driving_output():
   expected = np.arange(SPEC.output_nelem, dtype=np.float32)
   reply = P.pack_infer_resp(17, P.Status.OK, 1, 2, 3) + expected.tobytes()
   stream = MemoryStream(3, incoming=packet(3, 9, 1, reply))
   client = compat.V3Client(stream, deadline=2)
   client.spec = SPEC
-  result = client.infer(np.zeros(SPEC.warped_shape, np.uint8), np.arange(SPEC.packed_nelem, dtype=np.float32), 17, reset=True)
+  packed = np.arange(SPEC.packed_nelem, dtype=np.float32)
+  packed[12:-47] %= 256
+  result = client.infer(np.zeros(SPEC.warped_shape, np.uint8), packed, 17, reset=True)
   np.testing.assert_array_equal(result, expected)
-  assert len(stream.out) == 32 + P.INFER_REQ_SIZE + SPEC.warped_nbytes + SPEC.packed_nbytes
+  assert len(stream.out) == 32 + P.INFER_REQ_SIZE + SPEC.warped_nbytes + 59 * 4 + 65536
+  assert stream.out[-65536:] == packed[12:-47].astype(np.uint8).tobytes()
 
 
 def test_old_release_is_not_sent_by_any_bootstrap_path(tmp_path, monkeypatch):

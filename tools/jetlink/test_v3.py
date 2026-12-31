@@ -15,6 +15,8 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.modeld.jetlink import compat, link, mac
+from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC
+from openpilot.selfdrive.modeld.jetlink.inputs import fill_inputs
 from jetlink import protocol as V2, protocol_v3 as V3
 from jetlink.client import JetlinkClient
 from jetlink.transport.base import LinkError, StreamTransport
@@ -277,3 +279,95 @@ def test_loaded_v3_phone_reconnects_onroad_without_upload():
   client = compat.V3Client(stream)
   mac.prepare(client, {'protocol': 3, 'loaded': link.SPEC.sha256}, lambda: False, lambda: True, lambda *a: None)
   assert client.spec.to_dict() == link.SPEC.to_dict()
+
+
+@pytest.mark.parametrize('client_type', [JetlinkClient, compat.V3Client])
+@pytest.mark.parametrize('gadget', [False, True])
+def test_v3_app_navigation_frames_and_map_lifetime(client_type, gadget, tmp_path):
+  # A valid App choice, distinct from both pinned models. Use real approval and
+  # engine selection, then compare the complete wire bytes with a separate encoder.
+  spec = replace(JETSON_SPEC, sha256='a' * 64)
+  peer = {'protocol': 3, 'backend': 'ort', 'device': 'coreml-Apple M2', 'loaded': spec.sha256}
+  incoming = packet(3, V3.Msg.STATE_RESP, 1, json.dumps(peer).encode())
+  incoming += packet(3, V3.Msg.ENGINE_RESP, 2, json.dumps({'state': 'ready', 'spec': spec.to_dict()}).encode())
+  stream = MemoryStream(3, incoming, gadget=gadget)
+  stream.protocol_version = 3
+  if client_type is JetlinkClient:
+    stream.wire_protocol = V2  # jetlinkd selects v3 on the multi-version transport
+  client = client_type(stream, deadline=2)
+  mac.prepare(client, peer, lambda: True, lambda: True, lambda *a: None, cache=tmp_path)
+  images = np.arange(spec.warped_nbytes, dtype=np.uint8)
+  packed = np.zeros(spec.packed_nelem, np.float32)
+  arrays = np.split(packed, np.cumsum(spec.packed_sizes[:-1]))
+  views = {key: a.reshape(shape) for (key, shape), a in zip(spec.packed_shapes.items(), arrays, strict=True)}
+  pixels = np.arange(65536, dtype=np.uint8).reshape(256, 256)
+  inputs = {'desire_pulse': np.eye(8, dtype=np.float32)[2], 'traffic_convention': np.array([1, 0], np.float32),
+            'action_t': np.array([.25, .5], np.float32), 'nav_map': pixels, 'navigation': np.arange(47, dtype=np.float32)}
+  last_desire = np.zeros(8, np.float32)
+  for frame, send_map in enumerate([True, False, True, True, True, False, True]):
+    stream.out.clear()
+    if frame == 1:
+      inputs['navigation'][0] = 123
+    if frame == 2:
+      pixels[0, 0] = 255
+    if frame == 4:
+      del inputs['nav_map'], inputs['navigation']
+    fill_inputs(views, inputs, last_desire)
+    original = packed.copy()
+    reset = frame in (3, 6)
+    seq = client.infer_begin(images, packed, frame, reset=reset, want_state=True)
+    flags = 6 | int(reset) | (8 if send_map else 0)
+    scalars = packed[:12].tobytes() + packed[-47:].tobytes()
+    assert len(scalars) == 236
+    payload = struct.pack('<II', frame, flags) + images.tobytes() + scalars
+    if send_map:
+      payload += pixels.tobytes() if frame < 4 else bytes(65536)
+    assert len(stream.out) == len(packet(3, 8, seq, payload, gadget))
+    assert stream.out == packet(3, 8, seq, payload, gadget)
+    np.testing.assert_array_equal(packed, original)
+    stream.incoming.extend(packet(3, 9, seq, struct.pack('<IIIII', frame, 0, 1, 2, 3) + bytes(spec.output_nbytes) + b'{}'))
+    assert client.infer_end(seq).shape == (spec.output_nelem,)
+
+
+@pytest.mark.parametrize('bad', [-1., 256., .5, np.inf, np.nan])
+def test_v3_map_rejects_invalid_pixels_before_send(bad):
+  stream = MemoryStream(3)
+  stream.protocol_version = 3
+  client = JetlinkClient(stream)
+  client.spec = JETSON_SPEC
+  packed = np.zeros(JETSON_SPEC.packed_nelem, np.float32)
+  packed[12] = bad
+  with pytest.raises(LinkError):
+    client.infer_begin(np.zeros(JETSON_SPEC.warped_shape, np.uint8), packed)
+  assert not stream.out
+
+
+def test_v3_warmup_and_engine_reload_send_blank_map_without_telemetry():
+  stream = MemoryStream(3)
+  stream.protocol_version = 3
+  client = JetlinkClient(stream)
+  spec = JETSON_SPEC
+  images = np.zeros(spec.warped_shape, np.uint8)
+  packed = np.zeros(spec.packed_nelem, np.float32)
+  for frame, reset in enumerate((True, False)):
+    seq = 1 + 2 * frame
+    ready = json.dumps({'state': 'ready', 'spec': spec.to_dict()}).encode()
+    stream.incoming.extend(packet(3, 4, seq, ready))
+    client.ensure_engine(spec.sha256, spec.nbytes, frame_skip=spec.frame_skip)
+    stream.out.clear()
+    stream.incoming.extend(packet(3, 9, seq + 1, struct.pack('<IIIII', frame, 0, 1, 2, 3) + bytes(spec.output_nbytes)))
+    client.infer(images, packed, frame, reset=reset)
+    assert struct.unpack_from('<II', stream.out, 32) == (frame, 12 | int(reset))
+    assert client.last_request_bytes == 8 + spec.warped_nbytes + 236 + 65536
+
+
+@pytest.mark.parametrize('change', [{'nav_map': (1, 1, 128, 512)}, {'navigation': (47, 1)}])
+def test_v3_map_rejects_wrong_shape_even_when_byte_count_matches(change):
+  stream = MemoryStream(3)
+  stream.protocol_version = 3
+  client = JetlinkClient(stream)
+  spec = replace(JETSON_SPEC, input_shapes={**JETSON_SPEC.input_shapes, **change})
+  client.spec = spec
+  with pytest.raises(LinkError, match='navigation layout'):
+    client.infer_begin(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32))
+  assert not stream.out

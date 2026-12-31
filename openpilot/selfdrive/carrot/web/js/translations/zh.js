@@ -1570,7 +1570,7 @@ window.CarrotTranslations.register("zh", {
     model_library_saved: "已保存 · 重启 comma 与 Jetson 后生效",
     model_library_shared: "N16 Nav、K-model Nav 和 Springbock NOO v8 支持导航路线输入。v8 仅支持 Jetson，eGPU 运行标准 Springbock。",
     model_library_px_changes: "训练方式变化",
-    model_library_px_summary: "在 V4.3.1 的基础上，使用 539 个地点的 3,391 次练习驾驶进行训练，增加了困难场景。Carrot 中的 Parallax 不读取地图，NOO v8 保留原有的独立路线输入。转向和加减速预测可能发生变化。",
+    model_library_px_summary: "使用与 V4.4.5 相同的数据继续训练了 500 步。Carrot 中的 Parallax 不读取地图，NOO v8 保留原有的独立路线输入。转向和加减速预测可能发生变化。",
     model_library_px_watch: "注意 · 可能突然变道或转弯，也可能从错误的车道驶向出口。可能在红灯时提前起步、掉头失败或不为行人停车。",
     model_library_v8_warning: "⚠ 注意", model_library_v8_confirm: "仅限 Jetson 的实验模型。转向和加减速可能发生变化，尚未验证道路表现。请仅在停车时切换。",
     model_library_unknown: "Jetson 存储空间：等待 offroad 检测",

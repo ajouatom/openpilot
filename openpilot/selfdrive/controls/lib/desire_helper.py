@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   DESIRES, TURN_DESIRES
 )
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
+from openpilot.selfdrive.controls.lib.desire_lib.turn_sequence import TurnSequence
 from openpilot.selfdrive.controls.lib.desire_lib.atc_gap import target_front_clear
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_LATCHED, LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
@@ -90,6 +91,7 @@ class DesireHelper:
     self.turn_desire_state = False
     self.desire_disable_count = 0
     self.turn_disable_count = 0
+    self.turn_sequence = TurnSequence()
 
     # per-side states
     self.left = SideState("left")
@@ -570,7 +572,7 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
              carstate_updated=True, indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
-             indicator_yaw_rate=None, atc_valid=False, indicator_settings=None, post_timing=None):
+             indicator_yaw_rate=None, atc_valid=False, turn_navigation=None, turn_map_valid=False, indicator_settings=None, post_timing=None):
     self.frame += 1
     self._update_params_periodic(indicator_settings)
     if self.kick_supported and carstate_updated:
@@ -640,6 +642,14 @@ class DesireHelper:
 
     # desire state from model
     self._check_desire_state(modeldata, carstate, self.maneuver_type)
+    track_turn = (turn_navigation is not None and lateral_active and atc_valid and carstate.canValid and
+                  carrotMan.externalRouteActive)
+    successor = None
+    if track_turn:
+      successor = self.turn_sequence.update(time.monotonic(), turn_navigation, carstate.vEgo, carstate.steeringAngleDeg,
+                                            indicator_yaw_rate, carstate.steeringPressed or carstate.brakePressed, turn_map_valid)
+    elif self.turn_sequence.route is not None:
+      self.turn_sequence.reset()
 
     # blinkers
     driver_input_valid = not self.kick_supported or indicator_valid and carstate.canValid
@@ -918,7 +928,10 @@ class DesireHelper:
       # ─ TURN mode ─
       if desire_enabled and self.maneuver_type == "turn" and self.enable_turn_desires:
         self.lane_change_state = LaneChangeState.off
-        if self.turn_disable_count > 0:
+        confirmed = (successor and atc_enabled and atc_st == blinker_state and
+                     blinker_state == (BLINKER_LEFT if successor == 'left' else BLINKER_RIGHT) and
+                     carrotMan.atcType == 'turn ' + successor)
+        if self.turn_disable_count > 0 and not confirmed:
           self.turn_direction = TurnDirection.none
           self.lane_change_direction = LaneChangeDirection.none
         else:

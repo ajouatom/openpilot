@@ -412,13 +412,14 @@ def test_selected_axes_and_late_replies(monkeypatch, section):
   monkeypatch.setattr(policy, 'time', NS(monotonic=lambda: sm.now))
   wire = policy.request(3, sm, meta, meta, True, sm.now)[0]
   steer = section in (SECTION, CROSSING)
-  assert wire == (2 if steer else 0 if section in (READY, OFF) else 1)
+  assert wire == (2 if steer else READY if section == READY else 0 if section == OFF else 1)
   policy.publish({'_parallax': (1 if wire == 2 else 2, -.6, 0., 0)}, model.action, 3, sm, meta, meta, True, sm.now)
   assert model.action.parallaxMode == 0
   policy.publish({'_parallax': (wire, -.6, .002 if steer else 0., 1)}, model.action, 3, sm, meta, meta, True, sm.now)
   params = NS(get_int=lambda _: 3)
   action = candidate(sm, cs, True, sm.now, params)
-  if not wire:
+  if wire in (0, READY):
+    assert not model.action.parallaxMode and not model.action.parallaxAcceleration
     assert action is None
     return
   assert action.parallaxSection == section

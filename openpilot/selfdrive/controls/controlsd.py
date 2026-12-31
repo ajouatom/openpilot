@@ -28,6 +28,7 @@ from openpilot.selfdrive.carrot.lead_entry import CRAWL_LIMIT, LeadEntryPreview,
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
+from openpilot.selfdrive.controls.lib.ready_follow import ReadyFollow
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 
@@ -101,6 +102,7 @@ class Controls:
     }
 
     self.LoC = LongControl(self.CP)
+    self.ready_follow = ReadyFollow()
     self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
@@ -195,6 +197,8 @@ class Controls:
     t_since_plan = (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL
     now = time.monotonic()
     parallax = carrot_cruise_candidate(self.sm, CS, long_active, now, self.params)
+    ready_accel = self.ready_follow.update(self.sm, CS, long_active and parallax is None and self.LoC.recent_gas_time == 0.,
+                                           now, self.params.get_int('CarrotCruiseMode') if CS.parallaxAutoState == 6 else 0)
     use_px_steering = self.px_steering.select(now, CS, model_v2.meta, parallax, CC.latActive)
     entry = None
     if self.lead_entry is not None:
@@ -209,7 +213,7 @@ class Controls:
       if long_active:
         entry = preview
     accel, aTarget, jerk = self.LoC.update(long_active, CS, long_plan, pid_accel_limits, t_since_plan,
-                                         self.sm['radarState'], parallax, entry_accel=entry)
+                                         self.sm['radarState'], parallax, entry_accel=entry, ready_accel=ready_accel)
     actuators.parallaxActive = self.LoC.parallax_trim > 0. if decel_only(parallax) else parallax is not None
     actuators.longControlState = self.LoC.long_control_state
     actuators.accel = float(accel)
