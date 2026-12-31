@@ -54,7 +54,7 @@ impl Runtime {
                     compiled: status.compiled,
                     compile_pending: status.compile_pending,
                     delivery_badge: badges::delivery_badge(&delivery).map(Into::into),
-                    recovery_badge: badges::recovery_badge(&recovery).map(Into::into),
+                    recovery_badge: badges::recovery_badge(&recovery, &model).map(Into::into),
                     egpu_detail: detail(&recovery)
                         .or_else(|| (delivery["state"] == "error").then(|| detail(&delivery))?),
                     jetlink_badge: badges::badge(&saved, &link, &model, now).map(Into::into),

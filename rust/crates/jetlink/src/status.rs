@@ -122,7 +122,11 @@ pub fn read_delivery(cache: &Path) -> Value {
         json!({})
     }
 }
-pub fn recovery_badge(value: &Value) -> Option<Badge> {
+/// Why the eGPU does not drive; nothing to say while the Jetlink model does.
+pub fn recovery_badge(value: &Value, model: &Value) -> Option<Badge> {
+    if truth(&model["active"]) {
+        return None;
+    }
     Some(match value["state"].as_str()? {
         "waiting" | "recovering" => Badge::new("eGPU RETRY", "loading"),
         "ready" => Badge::new("eGPU READY", "ready"),
@@ -528,6 +532,14 @@ pub fn write(path: &Path, value: &Value) -> std::io::Result<()> {
 mod freshness_tests {
     use super::fresh;
     use serde_json::json;
+
+    #[test]
+    fn an_egpu_that_gave_up_does_not_cover_the_jetson_that_drives() {
+        let stopped = json!({"state": "stopped"});
+        let badge = |active: bool| super::recovery_badge(&stopped, &json!({ "active": active }));
+        assert_eq!(badge(false).unwrap().text, "eGPU ERROR");
+        assert!(badge(true).is_none());
+    }
 
     #[test]
     fn a_report_written_after_the_reader_sampled_its_clock_is_fresh() {
