@@ -215,3 +215,23 @@ fn a_position_jump_at_a_red_light_still_keeps_the_turn() {
     assert_eq!(phone.owner.serv.nav.turn_info, 1);
     assert_eq!(phone.owner.serv.nav.x_turn_distance, 29.);
 }
+
+/// The speed item stops changing while the distance to a far turn goes on:
+/// the 30 zone is left after 50 m and must not come back at 16 s.
+#[test]
+fn a_limit_left_behind_does_not_come_back() {
+    let mut phone = Phone::new();
+    phone.v_ego = 10.;
+    let mut p = guiding(900);
+    p.speed.road_limit_kph = 30;
+    p.speed.meta.received_mono_time_nanos = 100_050_000_000;
+    let mut limits = Vec::new();
+    for _ in 0..50 {
+        p.guidance_current.distance_m -= 10;
+        phone.send(&p, 1.);
+        limits.push(phone.owner.serv.road_limit_valid);
+    }
+    let left = limits.iter().position(|valid| !valid).unwrap();
+    assert!((9..12).contains(&left), "{left}");
+    assert!(limits[left..].iter().all(|valid| !valid), "{limits:?}");
+}

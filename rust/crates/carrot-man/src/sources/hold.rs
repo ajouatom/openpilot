@@ -86,8 +86,13 @@ impl GuidanceHold {
             return false;
         };
         let key = receipt.to_bits();
-        let at = match self.seen.iter().find(|(k, _)| *k == key) {
-            Some(&(_, at)) => at,
+        let known = self.seen.iter().position(|(k, _)| *k == key);
+        let at = match known.and_then(|index| self.seen.remove(index)) {
+            Some(entry) => {
+                // Keep a receipt still in use, preserving its original odometer.
+                self.seen.push_back(entry);
+                entry.1
+            }
             None => {
                 if self.seen.len() == SEEN {
                     self.seen.pop_front();
@@ -407,6 +412,19 @@ mod tests {
         assert!(hold.holds(125., Some(0.)));
         hold.set_odometer(Some(1051.));
         assert!(!hold.holds(126., Some(0.)), "50 m on");
+    }
+
+    #[test]
+    fn other_updates_do_not_rearm_a_limit_that_was_passed() {
+        let mut hold = GuidanceHold::default();
+        for step in 0..50 {
+            hold.set_odometer(Some(f64::from(step) * 10.));
+            let now = 1. + f64::from(step);
+            // A moving guidance item, unchanged speed item, selection order.
+            assert!(hold.holds(now, Some(now)));
+            assert_eq!(hold.near(Some(1.)), step < 5, "step {step}");
+        }
+        assert!(hold.near(Some(51.)));
     }
 
     #[test]
