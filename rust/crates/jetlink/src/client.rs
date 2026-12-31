@@ -1480,11 +1480,16 @@ impl<T: Transport> Client<T> {
                 | if map.is_some() { NAV_MAP_FLAG } else { 0 };
             let map_sent = map.is_some();
             let image = map.as_deref().unwrap_or_default();
-            let wv_block = self
-                .session_contract()
-                .spec
-                .worldview()
-                .then(|| crate::worldview_u1::latest_wvu1_or_zero(crate::now_ns()));
+            let wv_block = if self.session_contract().spec.worldview() {
+                // Fail closed when worldviewd SHM is absent or stale: sending a
+                // zeroed WVU1 block feeds wv_ego=0 m/s and collapses model plans.
+                Some(
+                    crate::worldview_u1::latest_wvu1(crate::now_ns())
+                        .ok_or(Error::Contract("worldviewd tokens missing or stale"))?,
+                )
+            } else {
+                None
+            };
             let wv_bytes = wv_block.as_ref().map_or(&[][..], |b| b.as_slice());
             // The v2 codec expects compact map pixels before the navigation vector.
             let (controls, navigation) = if v2_map && map_sent {

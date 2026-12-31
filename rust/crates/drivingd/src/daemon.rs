@@ -236,6 +236,8 @@ pub fn run(
     let mut kr47: Option<openpilot_driving_modeld::kr47::Kr47> = None;
     // Set while frames are answered by the peer model only.
     let mut internal_stale = false;
+    // Consecutive Jetlink frames whose model velocity.x[0] contradicts carState.vEgo.
+    let mut jetlink_speed_mismatch_streak = 0u8;
     let mut camera_gap = openpilot_driving_modeld::camera_gap::CameraGapTrace::default();
     let mut diagnostics = RuntimeDiagnostics::new("modeld", 1.0);
     // Reuse an empty instruction after carrotMan stops publishing.
@@ -608,6 +610,29 @@ pub fn run(
             Err(error) => return Err(error),
         };
         let mut prediction = external.finish(prediction);
+        if external_frame {
+            if let Some(ref pred) = prediction {
+                let model_v0 = f64::from(pred.plan[0][3]);
+                if v_ego > 3.0 && (!model_v0.is_finite() || (model_v0 - v_ego).abs() > 2.0) {
+                    jetlink_speed_mismatch_streak = jetlink_speed_mismatch_streak.saturating_add(1);
+                    if jetlink_speed_mismatch_streak >= 3 {
+                        let reason = format!(
+                            "Jetlink velocity.x[0] ({model_v0:.2} m/s) disagrees with vEgo ({v_ego:.2} m/s) for {jetlink_speed_mismatch_streak} frames"
+                        );
+                        logger.emit(log_site!(), Record::text(Level::Error, reason.clone()))?;
+                        external.reject_output(reason);
+                        prediction = None;
+                        jetlink_speed_mismatch_streak = 0;
+                    }
+                } else {
+                    jetlink_speed_mismatch_streak = 0;
+                }
+            } else {
+                jetlink_speed_mismatch_streak = 0;
+            }
+        } else {
+            jetlink_speed_mismatch_streak = 0;
+        }
         if external_frame && prediction.is_none() {
             // "Jetlink failed; restoring local model": the peer's frame was
             // lost (the fault file already asks for disengagement), so this

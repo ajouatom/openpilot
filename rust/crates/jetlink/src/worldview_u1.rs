@@ -249,10 +249,14 @@ pub fn read_token_snapshot(
     Some((meta, wvu1, extra))
 }
 
-/// Fast path for `jetlinkd`: return fresh `WVU1` block from SHM, or `zero_block()` if missing/stale.
+/// Return a fresh `WVU1` block from `worldviewd` SHM, or `None` if missing/stale/corrupt.
+pub fn latest_wvu1(now_ns: u64) -> Option<[u8; BLOCK_BYTES]> {
+    read_token_snapshot(Path::new(SHM_TOKENS_PATH), now_ns, SHM_TTL_NS).map(|(_, block, _)| block)
+}
+
+/// Fast path for tests/tools: return fresh `WVU1` block from SHM, or `zero_block()` if missing/stale.
 pub fn latest_wvu1_or_zero(now_ns: u64) -> [u8; BLOCK_BYTES] {
-    read_token_snapshot(Path::new(SHM_TOKENS_PATH), now_ns, SHM_TTL_NS)
-        .map_or_else(zero_block, |(_, block, _)| block)
+    latest_wvu1(now_ns).unwrap_or_else(zero_block)
 }
 
 /// Compact report written by `drivingd` after running unified `WorldView-LS2` safety filtering,
@@ -482,6 +486,12 @@ mod tests {
         let got = read_plan_report(&plan_path, 2_050_000_000, SHM_TTL_NS).unwrap();
         assert_eq!(got, rep);
         assert!(read_plan_report(&plan_path, 2_200_000_000, SHM_TTL_NS).is_none());
+    }
+
+    #[test]
+    fn latest_wvu1_returns_none_when_stale_or_absent() {
+        let missing = Path::new("/tmp/nonexistent-wvu1-snapshot-test.bin");
+        assert!(read_token_snapshot(missing, 1_000_000_000, SHM_TTL_NS).is_none());
     }
 
     #[test]

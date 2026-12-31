@@ -225,14 +225,22 @@ impl Observation {
         let t = &mut obs.t;
         if let Some(NooAux(Ok(aux))) = fresh(state, "nooAux", now, 150) {
             let d = aux.get_stop_line_distance();
-            if d.is_finite() && d > 0. && d < 150. {
+            let color = aux.get_light();
+            // Bare or low-confidence stop-line detections without a traffic light
+            // trigger phantom braking on empty/snowy roads; only emit nooAux
+            // stop_line together with a confirmed light state (flashing-red dark
+            // frames are held downstream in stabilize.rs, and carrotNavi signals
+            // are populated separately below).
+            if d.is_finite()
+                && d > 0.
+                && d < 150.
+                && aux.get_stop_line_prob() >= 0.5
+                && (1..=3).contains(&color)
+            {
                 t.element[0][0] = 1.;
                 t.element[0][6] = d + FRONT;
                 t.element[0][13] = aux.get_stop_line_prob();
                 t.mask[128] = true;
-            }
-            let color = aux.get_light();
-            if (1..=3).contains(&color) && t.mask[128] {
                 let l = &mut t.element[1];
                 l[2] = 1.;
                 l[6] = d + FRONT;
@@ -566,4 +574,63 @@ fn packet() {
     assert!(!wire::valid(&p, 42, 150000001));
     x.t.ego[0] = f32::NAN;
     assert!(x.pack(42, 10).is_none());
+}
+
+#[test]
+fn noo_aux_bare_or_low_prob_stop_line_is_ignored() {
+    use openpilot_cereal::log_capnp::event;
+    use openpilot_messaging::state::State;
+
+    fn msg(ns: u64, f: impl FnOnce(event::Builder)) -> Vec<u8> {
+        let mut m = capnp::message::Builder::new_default();
+        let mut root = m.init_root::<event::Builder>();
+        root.set_valid(true);
+        root.set_log_mono_time(ns);
+        f(root);
+        capnp::serialize::write_message_to_words(&m)
+    }
+
+    let build_state = |stop_d: f32, stop_p: f32, light: u8, light_p: f32| -> State {
+        let mut st = State::new(&["carState", "modelV2", "nooAux"], Default::default()).unwrap();
+        let now = 1_000_000_000u64;
+        let messages = [
+            msg(now, |e| {
+                let mut cs = e.init_car_state();
+                cs.set_can_valid(true);
+                cs.set_v_ego(10.0);
+            }),
+            msg(now, |e| {
+                e.init_model_v2().set_frame_id(1);
+            }),
+            msg(now, |e| {
+                let mut a = e.init_noo_aux();
+                a.set_stop_line_distance(stop_d);
+                a.set_stop_line_prob(stop_p);
+                a.set_light(light);
+                a.set_light_prob(light_p);
+            }),
+        ];
+        st.update(now as f64 / 1e9, &messages).unwrap();
+        st
+    };
+
+    let now = 1_020_000_000u64;
+    // Case 1: High-prob bare stop_line with light == 0 (snowy road false positive) -> MUST NOT emit.
+    let st_bare = build_state(18.0, 0.98, 0, 0.0);
+    let obs_bare = Observation::read(&st_bare, now, None).unwrap();
+    assert!(!obs_bare.t.mask[128], "bare stop_line without light must be suppressed");
+    assert!(!obs_bare.t.mask[129]);
+
+    // Case 2: Low-prob stop_line even with red light -> MUST NOT emit.
+    let st_low = build_state(18.0, 0.30, 1, 0.90);
+    let obs_low = Observation::read(&st_low, now, None).unwrap();
+    assert!(!obs_low.t.mask[128], "low-prob stop_line must be suppressed");
+    assert!(!obs_low.t.mask[129]);
+
+    // Case 3: Confirmed stop_line (>= 0.5) WITH red light (color == 1) -> MUST emit both.
+    let st_red = build_state(18.0, 0.85, 1, 0.92);
+    let obs_red = Observation::read(&st_red, now, None).unwrap();
+    assert!(obs_red.t.mask[128], "confirmed red-light stop_line must emit");
+    assert!(obs_red.t.mask[129], "confirmed red light must emit");
+    assert_eq!(obs_red.t.element[1][8], 1.0);
 }

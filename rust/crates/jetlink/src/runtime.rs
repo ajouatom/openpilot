@@ -667,6 +667,11 @@ impl Runtime {
         }
         !(self.status.decision.loss_latched && crate::now_ns() > self.deadline.0)
     }
+    /// Reject a Jetlink output that violates physical sanity (e.g. `velocity.x[0]`
+    /// contradicts `carState.vEgo`), triggering immediate fallback to the native model.
+    pub fn reject_output(&mut self, reason: impl std::fmt::Display) {
+        self.lost(reason);
+    }
 }
 fn execute(work: Work) -> Result<Complete, Error> {
     match work {
