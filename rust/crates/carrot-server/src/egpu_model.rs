@@ -384,11 +384,11 @@ impl ModelFiles {
                 "recovering"
             });
             error_code = Value::Null;
-            detail = Value::Null;
+            detail = recovery.get("detail").clone();
         } else if recovery.get("state").text_eq("stopped") {
             state = Value::text("recovery_stopped");
             error_code = Value::Null;
-            detail = Value::Null;
+            detail = recovery.get("detail").clone();
         }
         let can_restart = !blocked
             && !error_code.text_eq("rejected")

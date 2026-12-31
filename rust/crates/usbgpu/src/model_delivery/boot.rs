@@ -136,10 +136,12 @@ pub fn prepare(config: &Config, cancelled: &AtomicBool) -> Result<bool, Error> {
             Ok(())
         },
     );
+    let mut reason = String::new();
     let installed = match installed {
         Ok(path) => path,
         Err(error) => {
             eprintln!("Precompiled eGPU model unavailable: {error}");
+            reason = format!(": {error}");
             None
         }
     };
@@ -183,12 +185,14 @@ pub fn prepare(config: &Config, cancelled: &AtomicBool) -> Result<bool, Error> {
             )?;
             return Ok(true);
         }
+        let last = failed.detail.trim_end().rsplit('\n').next();
+        reason = format!(": {}", last.unwrap_or(""));
     }
     let detail = if model.precompiled_only() {
         "precompiled model unavailable; using internal model"
     } else {
         "converted native local run_policy package unavailable; using internal model"
     };
-    write(config, &model, Phase::Error, detail)?;
+    write(config, &model, Phase::Error, &format!("{detail}{reason}"))?;
     Ok(false)
 }

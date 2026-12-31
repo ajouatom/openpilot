@@ -166,7 +166,7 @@ def main():
           return outs.numpy().reshape(-1), dispatched, {}
 
       diagnostics = WorkerDiagnostics('precompiled_worker', cloudlog.event)
-      serve(sys.stdin.buffer, control, progress, output, infer, recovery.reset if background_recovery else None,
+      serve(sys.stdin.buffer, control, progress, output, infer, recovery.reset if generic else None,
             diagnostics, context)
       if generic:
         del recovery, adapter

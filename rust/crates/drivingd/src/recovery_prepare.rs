@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, PoisonError,
     },
     thread,
     time::{Duration, Instant},
@@ -27,8 +27,19 @@ pub struct Preparation {
     pub identity_file: PathBuf,
     pub identity: serde_json::Value,
     pub asset_manifest_sha256: String,
+    /// Where the running load is, for the line a user can read when it stops.
+    step: Arc<Mutex<String>>,
 }
 impl Preparation {
+    pub fn step(&self) -> String {
+        self.step
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+    fn at(&self, step: impl Into<String>) {
+        *self.step.lock().unwrap_or_else(PoisonError::into_inner) = step.into();
+    }
     pub fn capture(
         model: &Path,
         worker: &Path,
@@ -65,12 +76,15 @@ impl Preparation {
             identity_file,
             identity,
             asset_manifest_sha256: binding.manifest_sha256().into(),
+            step: Arc::default(),
         })
     }
-    /// `startup`: the drive's first eGPU load. carrot loads it at modeld start
-    /// with no memory floor; the floor below is carrot's rule for background
-    /// recovery only (egpu_recovery.py). Applying it at startup refused Light
-    /// Speed 2 on the IONIQ 9 (comma four) on every drive.
+    /// `startup`: the drive has not used the eGPU yet. carrot loads it at modeld
+    /// start and uses whatever loads: the memory floor, the 50 ms limit and the
+    /// AMD-only camera warp are its rules for background recovery only
+    /// (egpu_recovery.py). The floor refused Light Speed 2 on the IONIQ 9 (comma
+    /// four) on every drive. The other two refuse every model on a comma 3X,
+    /// whose AMD warp takes 51 ms, and this load runs on the small cores.
     pub fn prepare(self, cancelled: Arc<AtomicBool>, startup: bool) -> Result<UsbModel, String> {
         let mut unusable = false;
         self.prepare_inner(cancelled, startup, &mut unusable)
@@ -94,6 +108,7 @@ impl Preparation {
         startup: bool,
         unusable: &mut bool,
     ) -> Result<UsbModel, Error> {
+        self.at("model files");
         let identity: serde_json::Value = serde_json::from_slice(&fs::read(&self.identity_file)?)
             .map_err(openpilot_usbgpu::Error::from)?;
         if identity != self.identity
@@ -119,23 +134,37 @@ impl Preparation {
         if binding.manifest_sha256() != self.asset_manifest_sha256 {
             return Err(Error::Contract("eGPU recovery asset manifest changed"));
         }
-        let mut model = UsbModel::launch_recovery_with_assets(
-            Launch {
-                worker: &self.worker,
-                model: &self.model,
-                camera: self.camera,
-                timeout: openpilot_usbgpu::client::LOAD_INACTIVITY,
-                cancelled: Arc::clone(&cancelled),
+        self.at("GPU load");
+        let launch = Launch {
+            worker: &self.worker,
+            model: &self.model,
+            camera: self.camera,
+            timeout: if startup {
+                openpilot_usbgpu::client::MAX_LOAD
+            } else {
+                openpilot_usbgpu::client::LOAD_INACTIVITY
             },
-            &binding,
-        )
+            cancelled: Arc::clone(&cancelled),
+        };
+        let mut model = if startup {
+            UsbModel::launch_with_assets(launch, &binding)
+        } else {
+            UsbModel::launch_recovery_with_assets(launch, &binding)
+        }
         .inspect_err(|error| {
+            if let Error::UsbGpu(error) = error {
+                if let Some(stage) = error.worker_snapshot().and_then(|v| v["stage"].as_str()) {
+                    self.at(format!("GPU load ({stage})"));
+                }
+            }
             *unusable = matches!(error, Error::UsbGpu(error)
                 if failure::load_rejects(error, self.runtime_sha256()));
         })?;
         let frames = vec![0; model.client.info.frame_size];
         let identity = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
+        let mut took = Vec::new();
         for index in 0..5 {
+            self.at(format!("test calculation {}", index + 1));
             if cancelled.load(Ordering::Acquire) {
                 return Err(openpilot_usbgpu::Error::Cancelled.into());
             }
@@ -146,9 +175,13 @@ impl Preparation {
                 longitudinal_time: 0.2,
                 speed: 0.0,
             });
+            if startup {
+                model.client.allow_slow_frame();
+            }
             let started = Instant::now();
             model.infer(&frames, &frames, [identity, identity])?;
-            if index >= 2 && started.elapsed() > Duration::from_millis(50) {
+            took.push(started.elapsed().as_millis());
+            if !startup && index >= 2 && started.elapsed() > Duration::from_millis(50) {
                 return Err(Error::Contract("eGPU recovery probe was missing or late"));
             }
             let delay = Instant::now();
@@ -159,7 +192,9 @@ impl Preparation {
                 thread::sleep(Duration::from_millis(5));
             }
         }
+        eprintln!("eGPU test calculations: {took:?} ms");
         model.reset_after_probe()?;
+        self.at("waiting to take over");
         Ok(model)
     }
 }

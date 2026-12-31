@@ -59,7 +59,7 @@ pub struct Client {
 /// while the same user's eGPU worked on carrot-wip), so the original path is
 /// used unless USBGPU_NATIVE_WORKER=1.
 pub(crate) fn python_worker(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
-    if std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1") {
+    if crate::model_delivery::precompiled::native_worker_forced() {
         return None;
     }
     let directory = model.parent()?;
@@ -353,6 +353,10 @@ impl Client {
                 Err(error)
             }
         }
+    }
+    /// The next frame is not a live one: give it the first frame's time.
+    pub fn allow_slow_frame(&mut self) {
+        self.first = true;
     }
     pub fn alive(&mut self) -> bool {
         self.child

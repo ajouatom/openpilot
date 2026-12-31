@@ -17,10 +17,11 @@ pub trait Backend: Send + Sync {
 }
 
 /// usbgpu.py `_status`: while the eGPU is not active, its recovery badge
-/// text replaces the status.
+/// text replaces the status; where the load last stopped is shown before both.
 pub fn status(backend: &dyn Backend, state: &SlowParams) -> Result<String, crate::Error> {
-    match &state.recovery_badge {
-        Some(badge) if !state.usbgpu_active => Ok(badge.text.clone()),
+    match (&state.egpu_detail, &state.recovery_badge) {
+        (Some(detail), _) if state.usbgpu_present && !state.usbgpu_active => Ok(detail.clone()),
+        (_, Some(badge)) if !state.usbgpu_active => Ok(badge.text.clone()),
         _ => backend.status(state),
     }
 }
@@ -116,6 +117,12 @@ mod tests {
             .into(),
         );
         assert_eq!(status(&Fixed, &state)?, "eGPU 복구 중");
+        state.usbgpu_present = true;
+        state.egpu_detail = Some("GPU load: PCIe link not up (LTSSM=0x00)".into());
+        assert_eq!(
+            status(&Fixed, &state)?,
+            "GPU load: PCIe link not up (LTSSM=0x00)"
+        );
         state.usbgpu_active = true;
         assert_eq!(status(&Fixed, &state)?, "ready");
         Ok(())

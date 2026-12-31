@@ -102,7 +102,9 @@ pub fn monitor(
                 Ok(())
             };
             if let Err(error) = run() {
+                // The badge must not stay at "ready" when nothing will load.
                 eprintln!("eGPU discovery failed: {error}");
+                let _ = fail(&params);
             }
         })?;
     Ok(receive)
