@@ -22,7 +22,7 @@ from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadg
 from openpilot.selfdrive.modeld.jetlink.power import UsbInputPower
 from openpilot.selfdrive.modeld.jetlink.scheduling import UsbCompletionPriority
 from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC, model_name
-from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
+from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, app_pick, check_app_pick, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, wait_for_boot_update,
                                                        RuntimeHandoff, ConnectionStartup, same_signed_release)
 from jetlink.client import JetlinkClient
@@ -286,6 +286,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
       # The App's Use Model must not compete with our old ENGINE_REQ.
       # HELLO clears that request without dropping the physical cable.
       fresh_peer = client.hello()
+      check_app_pick(fresh_peer, spec.sha256)
       check_loaded(client, fresh_peer)
       requested = False
     if time.monotonic() - last_status >= 1:
@@ -317,7 +318,9 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
       first_request = True
       try:
         if not requested:
-          check_loaded(client, client.state())
+          current = client.state()
+          check_app_pick(current, spec.sha256)
+          check_loaded(client, current)
           result = client.ensure_engine(spec.sha256, spec.nbytes, frame_skip=spec.frame_skip, build_timeout=30)
           if result.to_dict() != spec.to_dict():
             raise ModelChanged('Jetlink model contract changed before local inference')
@@ -814,6 +817,9 @@ def validate_speed(speed, mode, peer=None, selected=None):
 
 def wait_for_selection(client, peer, progress):
   if peer.get('protocol') != 3 or not may_provision(peer, session_mode()):
+    return peer
+  # Do not wait for a preload when HELLO already selected a model.
+  if app_pick(peer) is not None:
     return peer
   while peer.get('loaded') is None:
     if not host_attached():

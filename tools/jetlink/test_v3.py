@@ -274,6 +274,23 @@ def test_v3_prepared_model_must_match_entire_pinned_contract(mismatch):
     mac.prepare(client, {'protocol': 3, 'loaded': link.SPEC.sha256}, lambda: False, lambda: True, lambda *a: None)
 
 
+def test_v3_hello_pick_controls_actual_engine_request(tmp_path):
+  spec = replace(JETSON_SPEC, sha256='a' * 64)
+  peer = {'protocol': 3, 'backend': 'ort', 'device': 'coreml-Apple M2',
+          'loaded': link.SPEC.sha256, 'pick': {'sha256': spec.sha256}}
+  incoming = packet(3, V3.Msg.HELLO_RESP, 1, json.dumps(peer).encode())
+  incoming += packet(3, V3.Msg.STATE_RESP, 2, json.dumps({'loaded': peer['loaded']}).encode())
+  incoming += packet(3, V3.Msg.ENGINE_RESP, 3, json.dumps({'state': 'ready', 'spec': spec.to_dict()}).encode())
+  stream = MemoryStream(3, incoming)
+  client = compat.V3Client(stream)
+  hello = client.hello()
+  stream.out.clear()
+  mac.prepare(client, hello, lambda: True, lambda: True, lambda *a: None, cache=tmp_path)
+  request = {'sha256': spec.sha256, 'nbytes': 0, 'frame_skip': spec.frame_skip}
+  assert stream.out == packet(3, V3.Msg.STATE_REQ, 2, b'{}') + packet(3, V3.Msg.ENGINE_REQ, 3, json.dumps(request).encode())
+  assert client.spec.sha256 == spec.sha256
+
+
 def test_loaded_v3_phone_reconnects_onroad_without_upload():
   stream = MemoryStream(3, incoming=packet(3, 4, 1, json.dumps({'state': 'ready', 'spec': link.SPEC.to_dict()}).encode()))
   client = compat.V3Client(stream)
