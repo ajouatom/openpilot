@@ -463,6 +463,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
             phase_ms=(phase_done-sent)*1000,
             map_stage_ms=(map_done-phase_done)*1000,
             map_stage_bytes=map_bytes,
+            noo_map_reused=int(getattr(client, 'last_noo_map_reused', False)),
             map_deferred_used=int(nav_meta is not None and getattr(client, 'last_map_used', False)),
             hud_ms=(hud_done-phase_done)*1000,
             usb_response_ms=(completed-hud_done)*1000,

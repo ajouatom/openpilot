@@ -618,6 +618,7 @@ class Session:
     self.frames = 0
     self._parallax_negotiated = False
     self._standard_on_noo = False
+    self._noo_maps = None
     self._policy = None
     self._projection_negotiated = False
     self._projection_spec = None
@@ -741,6 +742,8 @@ class Session:
     self._reset(msg.seq)
     self._parallax_negotiated = self.t.protocol_version == 2 and offered_px is not None
     self._standard_on_noo = self._parallax_negotiated and px.V8 and offered_px == px.STANDARD_CAPABILITY
+    if self._parallax_negotiated and offered_px == px.NOO_CAPABILITY and d.get(px.MAP_CAPABILITY) is True:
+      self._noo_maps = px.NooMaps()
     self._projection_negotiated = (self.t.protocol_version == 2 and projection.matches(offered_projection))
     log.info("hello from %s (seq %d)", who or 'an unnamed client', msg.seq)
 
@@ -770,11 +773,15 @@ class Session:
       resp['trt_version'] = info['runtime_version']
     if self._parallax_negotiated:
       resp[px.STANDARD_CAPABILITY if self._standard_on_noo else px.CAPABILITY] = px.SPEC_SHA
+    if self._noo_maps is not None:
+      resp[px.MAP_CAPABILITY] = True
     if self._projection_negotiated:
       resp[projection.CAPABILITY] = projection.descriptor()
     self._send_json(P.Msg.HELLO_RESP, msg.seq, resp)
 
   def on_engine_req(self, msg: Message) -> None:
+    if self._noo_maps is not None:
+      self._noo_maps.clear()
     d = json.loads(bytes(msg.payload))
     self.request = Request(str(d['sha256']), int(d['nbytes']),
                            int(d.get('frame_skip', DEFAULT_FRAME_SKIP)))
@@ -847,6 +854,9 @@ class Session:
       frame_id, flags = P.unpack_infer_req(msg.payload)
       if spec.sha256 == px.MODEL_SHA and (policy is None or not self._parallax_negotiated or self.t.protocol_version != 2):
         raise ValueError('Parallax motion/reply contract unavailable')
+      reference = bool(flags & px.MAP_REF_FLAG)
+      if reference and (self._noo_maps is None or policy is None or standard_on_noo or policy is not self._policy):
+        raise ValueError('Unnegotiated NOO map reference')
       projected = bool(flags & projection.FLAG)
       if projected:
         if spec is not self._projection_spec:
@@ -871,7 +881,10 @@ class Session:
         if flags & (FLAG | LZ4_FLAG):
           raise ValueError('Unexpected NOO codec')
         compact = frame[off:]
-        context = px.expand_noo(compact, spec)
+        if self._noo_maps is not None:
+          context = self._noo_maps.decode(compact, spec, frame_id, flags & P.Flag.RESET_QUEUES, reference)
+        else:
+          context = px.expand_noo(compact, spec)
       elif flags & FLAG:
         context = direct_map.validate_size(frame[off:]) if direct_map is not None else decode(frame[off:], spec)
       else:
@@ -879,6 +892,8 @@ class Session:
           raise ValueError('Invalid frame size')
         context = frame[off:]
     except ValueError:
+      if self._noo_maps is not None:
+        self._noo_maps.clear()
       self._send(P.Msg.INFER_RESP, msg.seq,
                  (P.pack_infer_resp(0, P.Status.BAD_SHAPE, 0, 0, 0),))
       return
