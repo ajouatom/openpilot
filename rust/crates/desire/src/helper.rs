@@ -7,7 +7,7 @@ use crate::{
         observer::{ModelIndicator, ObserverInput},
     },
     lever::{
-        lever_maneuver, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait,
+        lever_maneuver, LaneCrossing, LeverChoice, LeverForcedTurn, LeverRequestWait, OnLine,
         LATCH_SPRING_FRAMES, LEVER_LATCHED, LEVER_REQUEST_WAIT_S, STALK_QUEUE_GUARD_S,
     },
     rear_release::rear_release_distance,
@@ -39,6 +39,8 @@ const PUSH_IN_A_ROW: u32 = (1 << PUSH_FRAMES) - 1;
 /// Up to here (55 km/h) a lit lamp may still mean a turn or be left from one:
 /// any touch ends a waiting lane change, and a push asks for none.
 const PUSH_SPEED: f64 = 55. / 3.6;
+/// The model answers a request within this many frames (0.3 s).
+const TOLD_FRAMES: u32 = 6;
 
 #[derive(Serialize)]
 pub struct DesireHelper {
@@ -126,6 +128,8 @@ pub struct DesireHelper {
     lever_forced_turn: LeverForcedTurn,
     #[serde(skip)]
     crossing: LaneCrossing,
+    #[serde(skip)]
+    on_line: OnLine,
     /// `crossing` for desireLog: it also watches laneChangeFinishing and never
     /// decides anything.
     #[serde(skip)]
@@ -146,6 +150,13 @@ pub struct DesireHelper {
     refusal: Refusal,
     #[serde(skip)]
     pub lane_change_refused: bool,
+    /// The model has forgotten the driver's change with the car still on the line, in this
+    /// frame: drivingd tells it once more.
+    #[serde(skip)]
+    pub lane_change_again: bool,
+    /// Frames since then, in the same change.
+    #[serde(skip)]
+    told_again: Option<u32>,
     /// modelV2.meta.laneChangeBlinkerHold
     #[serde(skip)]
     pub blinker_hold_direction: u8,
@@ -298,12 +309,15 @@ impl Default for DesireHelper {
             lever_wait: LeverRequestWait::default(),
             lever_forced_turn: LeverForcedTurn::default(),
             crossing: LaneCrossing::default(),
+            on_line: OnLine::default(),
             logged_crossing: LaneCrossing::default(),
             lever_spent: false,
             given_up: 0,
             last_latch: (0, u32::MAX),
             refusal: Refusal::default(),
             lane_change_refused: false,
+            lane_change_again: false,
+            told_again: None,
             blinker_hold_direction: 0,
             lever_turn: false,
             indicator_supported: false,
@@ -902,6 +916,7 @@ impl DesireHelper {
         // An update that fails validation leaves nothing of an older frame.
         self.gates = Gates::default();
         self.lane_change_refused = false;
+        self.lane_change_again = false;
         // A turn-intent candidate is taken by this update or never.
         let intent = self.turn_intent.take();
         let by_rule = std::mem::take(&mut self.rule_turn);
@@ -1792,11 +1807,39 @@ impl DesireHelper {
                         if stalk_press != 0 && since >= 0.0 {
                             self.queued_lane_change = stalk_press;
                         }
+                        if since >= 0.0 {
+                            self.refusal.crossed();
+                        }
                         self.lane_change_ll_prob =
                             maximum(self.lane_change_ll_prob - 2.0 * DT, 0.0);
+                        self.on_line
+                            .update(&input.model, car, self.lane_change_direction == 1);
+                        self.told_again = self.told_again.map(|frames| frames + 1);
                         if input.lane_change_prob < 0.02 && self.lane_change_ll_prob < 0.01 {
-                            self.lane_change_state = State::Finishing;
-                            self.finishing_timer = 0.0;
+                            // Between coloured guide lines the model takes the line itself
+                            // for the middle of a lane and stops there until its memory of
+                            // the request runs out (83/60). As if the lever were pressed
+                            // again, but once and only where it would start at once. At
+                            // less speed the lines tell too little of the way sideways.
+                            self.lane_change_again = self.told_again.is_none()
+                                && since < 0.0
+                                && self.on_line.stuck()
+                                && driver_enabled
+                                && blinker == self.lane_change_direction
+                                && vehicle_ready
+                                && car.v_ego > PUSH_SPEED
+                                && !car.lane_change_banned
+                                && side.is_some_and(|side| {
+                                    side.lane_available && side.lane_change_available
+                                });
+                            if self.lane_change_again {
+                                self.told_again = Some(0);
+                                // The model follows it anew, and so does the driver's no.
+                                self.refusal.watch(self.lane_change_direction);
+                            } else if self.told_again.is_none_or(|frames| frames > TOLD_FRAMES) {
+                                self.lane_change_state = State::Finishing;
+                                self.finishing_timer = 0.0;
+                            }
                         }
                     }
                     State::Finishing => {
@@ -1871,6 +1914,8 @@ impl DesireHelper {
         }
         if matches!(self.lane_change_state, State::Off | State::PreLaneChange) {
             self.crossing = LaneCrossing::default();
+            self.on_line = OnLine::default();
+            self.told_again = None;
         }
         if self.lane_change_state == State::PreLaneChange && self.queued_lane_change != 0 {
             self.queued_wait += DT;
@@ -4289,6 +4334,158 @@ mod push_tests {
                 self.road.model.lane_lines[line][0] = y;
                 self.push(0, 1);
             }
+        }
+    }
+
+    /// The car goes to the line and stops on it, half a lane from two guide lines (83/60),
+    /// until the model has forgotten the request.
+    fn on_the_line(side: u8) -> Drive {
+        let mut d = Drive::started(side);
+        to_the_line(&mut d);
+        d
+    }
+
+    fn to_the_line(d: &mut Drive) {
+        let side = d.side;
+        for frame in 0..97 {
+            let moving = frame < 50;
+            for (n, line) in d.road.model.lane_lines.iter_mut().enumerate() {
+                let (at, slope) = match (side, moving) {
+                    (1, false) => ([-4.7, -1.3, 2.1, 5.5][n], 0.),
+                    (_, false) => ([-5.5, -2.1, 1.3, 4.7][n], 0.),
+                    (1, _) => ([-5.4, -1.8, 1.8, 5.4][n] + 0.018 * f64::from(frame), 0.04),
+                    _ => ([-5.4, -1.8, 1.8, 5.4][n] - 0.018 * f64::from(frame), -0.04),
+                };
+                *line = (0..33).map(|i| at + slope * 3. * f64::from(i)).collect();
+            }
+            assert_eq!(d.push(0, 1), State::Starting);
+            assert!(!d.helper.lane_change_again);
+        }
+        d.road.lane_change_prob = 0.;
+    }
+
+    #[test]
+    fn a_change_that_stops_on_the_line_is_asked_of_the_model_once_more() {
+        for side in [1, 2] {
+            let mut d = on_the_line(side);
+            assert_eq!(d.push(0, 1), State::Starting);
+            assert!(d.helper.lane_change_again);
+            assert_eq!(d.helper.desire, side + 2);
+            // The model takes it up, the car goes over, and that is the end of it.
+            assert_eq!(d.push(0, 2), State::Starting);
+            assert!(!d.helper.lane_change_again, "a single frame");
+            d.road.lane_change_prob = 0.9;
+            assert_eq!(d.push(0, 40), State::Starting);
+            d.road.lane_change_prob = 0.;
+            assert_eq!(d.push(0, 1), State::Finishing);
+            assert!(!d.helper.lane_change_again, "never twice");
+            // A model that does not answer ends the change 0.35 s later.
+            let mut d = on_the_line(side);
+            assert_eq!(d.push(0, 7), State::Starting);
+            assert_eq!(d.push(0, 1), State::Finishing);
+            // The next change of the driver has the same chance.
+            d.lamp(0);
+            assert_eq!(d.push(0, 40), State::Off);
+            d.road.model.lane_lines = three_lanes().model.lane_lines;
+            d.road.lane_change_prob = 0.5;
+            d.push(0, 40);
+            d.ask();
+            assert_eq!(d.push(0, 2), State::Starting);
+            d.latch(false);
+            to_the_line(&mut d);
+            d.push(0, 1);
+            assert!(d.helper.lane_change_again);
+            // The steering goes off in the next frame.
+            d.road.lateral_active = false;
+            assert_eq!(d.push(0, 1), State::Off);
+            assert!(!d.helper.lane_change_again);
+        }
+    }
+
+    #[test]
+    fn a_change_that_stops_on_the_line_ends_where_the_lever_would_not_start_one() {
+        for side in [1, 2] {
+            let ends = |change: &dyn Fn(&mut Drive)| {
+                let mut d = on_the_line(side);
+                change(&mut d);
+                let state = d.push(0, 1);
+                assert_eq!(d.helper.lane_change_again, state == State::Starting);
+                state == State::Finishing
+            };
+            assert!(!ends(&|_| ()));
+            assert!(ends(&|d| {
+                d.road.car.left_blindspot = side == 1;
+                d.road.car.right_blindspot = side == 2;
+            }));
+            assert!(ends(&|d| {
+                // The car beside has only just gone.
+                (d.road.lane_change_prob, d.road.car.left_blindspot) = (0.5, side == 1);
+                d.road.car.right_blindspot = side == 2;
+                d.push(0, 5);
+                (d.road.car.left_blindspot, d.road.car.right_blindspot) = (false, false);
+                d.road.lane_change_prob = 0.;
+            }));
+            assert!(ends(&|d| {
+                // Room, but not between the lines there.
+                d.road.lane_change_prob = 0.5;
+                let outer = usize::from(side == 2) * 3;
+                d.road.model.lane_lines[outer] = vec![if side == 1 { -3.7 } else { 3.7 }; 33];
+                d.push(0, 30);
+                let to_side = [&d.helper.left, &d.helper.right][outer / 3];
+                assert!(!to_side.lane_available && to_side.lane_change_available);
+                d.road.lane_change_prob = 0.;
+            }));
+            assert!(ends(&|d| d.road.car.v_ego = 55. / 3.6));
+            assert!(ends(&|d| d.road.car.lane_change_banned = true));
+            assert!(ends(&|d| d.road.car.can_valid = false));
+            assert!(ends(&|d| d.lamp(0)), "nobody asks any more");
+            assert!(ends(&|d| {
+                // Only the route still asks for it.
+                d.lamp(0);
+                d.road.navigation.atc_type =
+                    ["fork left", "fork right"][usize::from(side) - 1].into();
+            }));
+            assert!(ends(&|d| d.helper.crossing.since = 0.), "it is over");
+            let mut d = on_the_line(side);
+            assert_eq!(d.push(-1, 1), State::Finishing, "the driver steers");
+        }
+    }
+
+    /// The driver refuses the second go as he does the first: also this near the line, also
+    /// when the change is over on the screen, and no longer once the car is past the line.
+    #[test]
+    fn the_second_go_is_refused_like_the_first() {
+        for (side, after) in [1, 2]
+            .into_iter()
+            .flat_map(|side| ["", "steering off", "no answer", "over"].map(|after| (side, after)))
+        {
+            let mut d = on_the_line(side);
+            d.push(0, 1);
+            assert!(d.helper.lane_change_again);
+            d.road.lane_change_prob = 0.9;
+            match after {
+                "steering off" => {
+                    d.road.lateral_active = false;
+                    assert_eq!(d.push(0, 5), State::Off);
+                    d.road.lateral_active = true;
+                }
+                "no answer" => {
+                    d.road.lane_change_prob = 0.;
+                    assert_eq!(d.push(0, 8), State::Finishing);
+                }
+                "over" => {
+                    let line = usize::from(side);
+                    d.road.model.lane_lines[line][0] = [-2.6, 2.6][line - 1];
+                    d.push(0, 1);
+                }
+                _ => (),
+            }
+            for frame in 1..=20 {
+                d.push(-1, 1);
+                let refused = frame == 6 && after != "over";
+                assert_eq!(d.helper.lane_change_refused, refused, "{after} {frame}");
+            }
+            assert_eq!(d.helper.lane_change_state, State::Off);
         }
     }
 

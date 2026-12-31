@@ -50,6 +50,12 @@ impl Refusal {
         self.side != 0 && self.crossing.since < 0.
     }
 
+    /// The change is over its line. A watch that began anew on the line cannot see that:
+    /// for it the car never came near.
+    pub fn crossed(&mut self) {
+        self.crossing.since = 0.;
+    }
+
     /// Once per model frame, first: the side of the change that the model still follows
     /// before its line, 0 for none. It counts for as long as it still `runs`.
     pub fn follow(&mut self, runs: bool, lane_lines: &[Vec<f64>; 4]) -> u8 {

@@ -1,5 +1,6 @@
 //! Turn-signal lever rules for DesireHelper (Hyundai CAN-FD lever and stalk counters).
-use crate::types::{State, DT};
+use crate::types::{Car, Model, State, DT};
+use std::collections::VecDeque;
 
 pub const LEVER_ONE_TOUCH: u8 = 1;
 pub const LEVER_LATCHED: u8 = 2;
@@ -197,6 +198,93 @@ impl LaneCrossing {
     }
 }
 
+/// Has the car stopped on the line of its lane change? Between coloured guide lines, half a
+/// lane beside the real ones, the model takes the line for the middle of a lane (83/60): the
+/// lines it shows then say that the car keeps a lane, as they do after a crossing. Two things
+/// tell the difference. In a crossing both lines beside the car change places within a second,
+/// and the car has moved to the middle of the next lane, not to the line.
+#[derive(Debug, Default)]
+pub struct OnLine {
+    /// The distance to the line when the change began.
+    first: Option<f64>,
+    /// Sideways way since then toward the line.
+    moved: f64,
+    /// Distances to the two lines beside the car, that of the change first.
+    pair: VecDeque<[f64; 2]>,
+    swap: f64,
+    frames: u32,
+    hand: bool,
+}
+
+impl OnLine {
+    const WINDOW: usize = 20;
+    /// 110 h of drives, hands off: the 784 changes that crossed moved the pair by 1.16 m or more
+    /// on the drives this was chosen on, 0.95 on the others, and the crossings `LaneCrossing`
+    /// missed by 0.89. At 83/60 it was 0.76.
+    const SWAP_M: f64 = 0.9;
+    /// Where the car is beside the line it is to cross: 0.6 m past it at 83/60, 1.0 or more
+    /// after the crossings missed with the smallest swap, 0.75 or more short of it where the
+    /// model kept its lane because a solid line or no lane was there.
+    const SHORT_M: f64 = 0.3;
+    const PAST_M: f64 = 0.9;
+    /// Until the request leaves the model's memory (100 frames) the model decides.
+    const REMEMBERED: u32 = 95;
+
+    pub fn update(&mut self, model: &Model, car: &Car, left: bool) {
+        let (near, far) = if left { (1, 2) } else { (2, 1) };
+        let distance = |line: usize| model.lane_lines[line].first().map(|y| y.abs());
+        let (Some(near), Some(far)) = (distance(near), distance(far)) else {
+            return;
+        };
+        self.first.get_or_insert(near);
+        self.frames += 1;
+        self.hand |= car.steering_pressed;
+        let slope = heading(model);
+        self.moved += if left { slope } else { -slope } * car.v_ego * DT;
+        self.pair.push_back([near, far]);
+        for was in &self.pair {
+            self.swap = self.swap.max((near - was[0] + was[1] - far) / 2.);
+        }
+        if self.pair.len() > Self::WINDOW {
+            self.pair.pop_front();
+        }
+    }
+
+    pub fn stuck(&self) -> bool {
+        let past = self.first.map_or(f64::NAN, |first| self.moved - first);
+        self.frames >= Self::REMEMBERED
+            && !self.hand
+            && self.swap < Self::SWAP_M
+            && (-Self::SHORT_M..Self::PAST_M).contains(&past)
+    }
+}
+
+/// How the lane lines run at the car, right positive: the slope at 0 of the parabola through
+/// their points at 0, 3 and 12 m, weighted by what the model gives for each line.
+fn heading(model: &Model) -> f64 {
+    let (mut sum, mut weights) = (0., 1e-3);
+    for ((y, x), p) in model
+        .lane_lines
+        .iter()
+        .zip(&model.lane_line_x)
+        .zip(model.lane_line_probs)
+    {
+        let (Some(y0), Some(y1), Some(y2)) = (y.first(), y.get(4), y.get(8)) else {
+            continue;
+        };
+        let (Some(x0), Some(x1), Some(x2)) = (x.first(), x.get(4), x.get(8)) else {
+            continue;
+        };
+        let (x1, x2) = (x1 - x0, x2 - x0);
+        let slope = ((y1 - y0) / x1 * x2 - (y2 - y0) / x2 * x1) / (x2 - x1);
+        if slope.is_finite() {
+            sum += slope * p;
+            weights += p;
+        }
+    }
+    sum / weights
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +325,66 @@ mod tests {
         }
         assert!(gave_up);
         assert!(!wait.update(true, 0, 0, 0, State::Off, 0.));
+    }
+
+    /// 61 km/h, the car heading 0.7 m/s to the side for `seconds`, then straight for the rest
+    /// of 5 s. The model shows the line no nearer than 0.7 m, and at 3 s the lines beside the
+    /// car jump by `swap`.
+    fn on_line(left: bool, seconds: f64, swap: f64, hand: bool) -> bool {
+        let car = Car {
+            v_ego: 17.,
+            steering_pressed: hand,
+            ..Car::default()
+        };
+        let mut model = Model {
+            lane_line_probs: [0., 1., 1., 0.],
+            ..Model::default()
+        };
+        let (side, mut near) = (if left { -1. } else { 1. }, 1.6);
+        let mut line = OnLine::default();
+        for frame in 0..100 {
+            assert!(!line.stuck() || frame >= 95);
+            let slope = if f64::from(frame) * DT < seconds {
+                near = (near - 0.7 * DT).max(0.7);
+                -side * 0.7 / car.v_ego
+            } else {
+                0.
+            };
+            if frame == 60 {
+                near += swap;
+            }
+            let (to, from) = (side * near, side * (near - 3.4));
+            let beside = if left { [to, from] } else { [from, to] };
+            for (y, at) in model.lane_lines[1..3].iter_mut().zip(beside) {
+                *y = (0..33).map(|i| at + slope * 3. * f64::from(i)).collect();
+            }
+            line.update(&model, &car, left);
+        }
+        line.stuck()
+    }
+
+    #[test]
+    fn the_car_is_on_the_line_when_it_went_there_and_the_lines_did_not_swap() {
+        for left in [true, false] {
+            assert!(on_line(left, 3., 0.7, false), "83/60: 0.5 m past it");
+            assert!(!on_line(left, 3., 0.7, true), "the driver steers");
+            assert!(!on_line(left, 3., 1., false), "both lines moved over");
+            assert!(!on_line(left, 1.5, 0.7, false), "0.5 m short of it");
+            assert!(!on_line(left, 4., 0.7, false), "1.2 m past it");
+        }
+    }
+
+    #[test]
+    fn lines_that_drift_apart_over_seconds_have_not_swapped() {
+        for (frames, swapped) in [(60, false), (15, true)] {
+            let (mut line, mut model) = (OnLine::default(), Model::default());
+            for frame in 0..=frames {
+                let drift = 1.2 * f64::from(frame) / f64::from(frames);
+                (model.lane_lines[1][0], model.lane_lines[2][0]) = (-0.7 - drift, 2.7 - drift);
+                line.update(&model, &Car::default(), true);
+            }
+            assert_eq!(line.swap >= OnLine::SWAP_M, swapped, "{}", line.swap);
+        }
     }
 
     #[test]
