@@ -1,3 +1,4 @@
+pub mod alt_head_unit;
 pub mod burst;
 pub mod curve;
 pub mod ev4_section;
@@ -24,6 +25,9 @@ pub struct Event {
     pub subtype: u8,
     pub target: f64,
     pub cancelled: bool,
+    /// Bumps: the nearest announcement, and whether one came again from nearer.
+    pub min_offset: f64,
+    pub reconfirmed: bool,
 }
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -60,6 +64,7 @@ pub struct Input<'a> {
     pub status: Option<&'a Values>,
     /// Limit and warning code of a 24-byte 0x380.
     pub status_codes: Option<ev4_section::Status>,
+    pub alt: alt_head_unit::AltInput,
     pub proshort: Option<&'a Values>,
     pub proshort_4b7: Option<&'a Values>,
     pub ramp: Option<&'a Values>,
@@ -130,6 +135,8 @@ pub struct Navigation {
     pub speed_zone_uses_status: bool,
     speed_zone_lost: Option<u64>,
     pub ev4_section: ev4_section::Sections,
+    pub alt: alt_head_unit::AltHeadUnit,
+    on_controlled_access: bool,
     /// EV4: a kind-7 profile of this limit is a section now.
     section_alert: Option<f64>,
     /// VehicleNaviSectionAvgControl: 0 holds the section cap through the zone.
@@ -201,6 +208,8 @@ impl Navigation {
             speed_zone_uses_status: false,
             speed_zone_lost: None,
             ev4_section: ev4_section::Sections::default(),
+            alt: alt_head_unit::AltHeadUnit::default(),
+            on_controlled_access: false,
             section_alert: None,
             section_avg_control: false,
             merge: merge_guard::MergeGuard::default(),
@@ -264,7 +273,7 @@ impl Navigation {
         self.events.retain(|event| match event.kind {
             EventType::Camera => self.mode == 2,
             EventType::Bump => false,
-            EventType::SpeedZone => true,
+            EventType::SpeedZone | EventType::School => true,
         });
         if self
             .camera_event
@@ -369,6 +378,7 @@ mod ev4_tests {
             profile_4b8: None,
             status: None,
             status_codes: None,
+            alt: Default::default(),
             proshort: None,
             proshort_4b7: None,
             ramp: None,
@@ -972,9 +982,19 @@ mod ev4_tests {
         ]);
         // Route state 1 on path 8: the ramp path 9 would match it.
         let route = segment([0, 0, 0x41, 0, 0, 0, 0, 0]);
-        for (segment_4b9, curves) in [(None, 1), (Some(&route), 0)] {
+        // A 0x4DE that waits for its first position names the head unit.
+        let waiting = Some((
+            100,
+            u64::from_le_bytes([0xff, 0x1f, 0xe0, 0xff, 0xff, 0xff, 0xff, 0xff]),
+        ));
+        for (segment_4b9, position_4de, curves) in [
+            (None, waiting, 1),
+            (None, None, 0),
+            (Some(&route), waiting, 0),
+        ] {
             let mut navigation = Navigation::with(false, false, 3., 1, false);
             let mut step = input(segment_4b9, 100, 0);
+            step.alt.position_4de = position_4de;
             step.proshort_4b7 = Some(&curve);
             step.proshort_4b7_timestamp = 100;
             step.proshort_4b7_size = 8;

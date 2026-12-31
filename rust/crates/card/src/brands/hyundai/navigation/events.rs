@@ -82,7 +82,14 @@ impl Navigation {
         };
         // 1..255 km/h: rejects 510 (EV4 0x363 boot invalid) and 511 (0x1FF).
         let mut section = range > 0. && range <= 255.;
+        let alt_section = self.update_alt_position(input);
         self.update_route(input)?;
+        let alt = self.alt.active();
+        // Their 0x4B4 has the road class at the place of the average.
+        if alt {
+            section = alt_section == Some(true);
+        }
+        let position_seen = position_seen || alt;
         let curve_reset = self
             .route_reset_timestamp
             .max(self.curve.route_reset_timestamp);
@@ -101,10 +108,7 @@ impl Navigation {
         }
         // joongyu01 `_is_alt_legacy_navi_arch`: the 8-byte 0x4B7/0x4B0 belong to head units that
         // never send a 0x4B9 segment (GV80 family); a 0x4B9 car never reads them.
-        // shortcut: 0x4DE/0x4B5 are not registered, so their sighting is not required yet; add it
-        // with the GV80 0x4B5/0x4DE port.
-        let alt_legacy = !self.wrapped && !self.ev4 && self.segment_timestamp == 0;
-        if alt_legacy && input.proshort_4b7_size == 8 {
+        if alt && input.proshort_4b7_size == 8 {
             if let Some(proshort) = input.proshort_4b7 {
                 self.curve.consume_proshort(
                     proshort,
@@ -124,7 +128,7 @@ impl Navigation {
                 false,
             );
         }
-        if alt_legacy && input.ramp_4b0_size == 8 {
+        if alt && input.ramp_4b0_size == 8 {
             if let Some(ramp) = input.ramp_4b0 {
                 self.curve.consume_ramp(
                     ramp,
@@ -181,6 +185,7 @@ impl Navigation {
                     && input.segment.is_some()
                     && matches!(self.road_class, 1 | 2)));
         let controlled_access = self.controlled_access(input);
+        self.on_controlled_access = controlled_access;
         if controlled_access {
             self.clear_school();
         }
@@ -216,7 +221,7 @@ impl Navigation {
         // already passed. Wait for a second distinct zero frame before
         // retiring that warning. A dropout can last several card ticks.
         let first_zero = self.section_exit_sample.take();
-        if self.wrapped || !self.section_avg_control || self.mode == 0 || section {
+        if self.wrapped || alt || !self.section_avg_control || self.mode == 0 || section {
             self.section_warning_tail = false;
         } else if recent
             && input.position.and_then(|p| p.get("POS_RANGE_AVG_SPEED")) == Some(&0.)
@@ -321,7 +326,10 @@ impl Navigation {
             self.camera_event = None;
         }
         let bump = self.events.iter().find(|event| {
-            event.target > self.total_distance && event.kind == EventType::Bump && !event.cancelled
+            event.target > self.total_distance
+                && event.kind == EventType::Bump
+                && !event.cancelled
+                && self.bump_allowed(event, input.v_ego, output.speed_limit)
         });
         if let Some(event) = bump {
             output.bump_distance = event.target - self.total_distance;
@@ -350,7 +358,10 @@ impl Navigation {
         {
             self.clear_school();
         }
-        if self.school_control && self.school_active && !controlled_access {
+        if self.school_control
+            && (self.school_active || self.alt_school_zone_ahead())
+            && !controlled_access
+        {
             output.school_zone = true;
             output.speed_limit = 30.;
             if self.mode != 0 {
@@ -391,7 +402,7 @@ impl Navigation {
                 })
                 .filter(|_| camera)
                 .cloned()
-        } else if self.wrapped {
+        } else if self.wrapped || alt {
             if camera {
                 self.camera_event.clone()
             } else {
@@ -441,12 +452,25 @@ impl Navigation {
                 self.total_distance,
             );
         }
+        if profile.school_zone()
+            && self.alt.active()
+            && self.school_control
+            && !controlled_access
+            && timestamp > self.route_reset_timestamp
+            && self.profile_allowed(EventType::School, profile)
+        {
+            self.add_event(EventType::School, 30., 9, profile.offset);
+        }
         if let Some((kind, speed, subtype)) = profile.classify() {
             if timestamp > self.route_reset_timestamp {
                 match kind {
                     EventType::SpeedZone => {
                         if !self.wrapped {
-                            if self.profile_allowed(EventType::Camera, profile) && speed > 30. {
+                            // From an `alt_head_unit` it is only a new speed limit.
+                            if !self.alt.active()
+                                && self.profile_allowed(EventType::Camera, profile)
+                                && speed > 30.
+                            {
                                 let confirmed = self.section_alert == Some(speed);
                                 // A repeat of the profile without the alert changes nothing.
                                 if confirmed
@@ -478,6 +502,7 @@ impl Navigation {
                             }
                         }
                     }
+                    EventType::School => {}
                     EventType::Camera | EventType::Bump => {
                         if self.profile_allowed(kind, profile)
                             && (!controlled_access

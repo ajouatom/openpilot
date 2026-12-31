@@ -7,6 +7,8 @@ pub enum EventType {
     Camera,
     Bump,
     SpeedZone,
+    /// Start of a school zone, only from the head units of `alt_head_unit`.
+    School,
 }
 
 #[derive(Clone, Copy)]
@@ -135,10 +137,14 @@ impl Navigation {
                 && (event.target - target).abs() < 20.
         }) {
             event.target = target;
+            event.reconfirmed |= f64::from(offset) < event.min_offset - 20.;
+            event.min_offset = event.min_offset.min(f64::from(offset));
             return;
         }
         self.events.push(Event {
             cancelled: false,
+            min_offset: f64::from(offset),
+            reconfirmed: false,
             id: self.next_event,
             kind,
             speed,
@@ -160,6 +166,7 @@ impl Navigation {
                     .unwrap_or(0.)
                     == 255.
             });
+            self.alt.standard_seen |= input.segment_timestamp > 0 && !padding;
             if input.segment_timestamp > self.segment_timestamp && !padding {
                 self.segment_timestamp = input.segment_timestamp;
                 let segment = Segment::decode(data)?;
@@ -206,8 +213,11 @@ impl Navigation {
                 }
             }
         }
+        self.update_alt_route(input);
         let age = i128::from(input.last_update) - i128::from(self.segment_timestamp);
-        if self.mode >= 2 && self.route_state == 1 && !(0..=2_000_000_000).contains(&age) {
+        let owned = self.alt.active() && self.alt.guidance;
+        if self.mode >= 2 && !owned && self.route_state == 1 && !(0..=2_000_000_000).contains(&age)
+        {
             self.route_state = 0;
             self.route_path = None;
             self.clear_route_filtered();

@@ -16,6 +16,7 @@ pub struct NavigationData {
     profile_4b8: Option<Values>,
     status: Option<Values>,
     status_codes: Option<super::navigation::ev4_section::Status>,
+    alt: super::navigation::alt_head_unit::AltInput,
     proshort: Option<Values>,
     proshort_4b7: Option<Values>,
     ramp: Option<Values>,
@@ -60,6 +61,7 @@ impl NavigationData {
             profile_4b8: self.profile_4b8.as_ref(),
             status: self.status.as_ref(),
             status_codes: self.status_codes,
+            alt: self.alt,
             proshort: self.proshort.as_ref(),
             proshort_4b7: self.proshort_4b7.as_ref(),
             ramp: self.ramp.as_ref(),
@@ -103,6 +105,11 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         ("NEW_MSG_4B9", "NEW_MSG_4BF")
     };
     let pt = &state.inputs.pt;
+    let eight = |address: u32| {
+        let raw = <[u8; 8]>::try_from(pt.raw.get(&address)?.as_slice()).ok()?;
+        let stamp = *pt.states.get(&address)?.timestamps.back()?;
+        Some((stamp, u64::from_le_bytes(raw)))
+    };
     Ok(NavigationData {
         position: state.inputs.captured("navi_position_4b4")?,
         segment: state.inputs.captured("navi_segment_4b9")?,
@@ -111,6 +118,12 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         profile: state.inputs.captured("navi_profile_4be")?,
         profile_4b8: state.inputs.captured("navi_profile_4b8")?,
         status: state.inputs.captured("navi_status_380")?,
+        alt: super::navigation::alt_head_unit::AltInput {
+            position_4de: eight(0x4DE),
+            segment_4b5: eight(0x4B5),
+            position_4b4: eight(0x4B4),
+            steering_angle: 0.,
+        },
         status_codes: state
             .inputs
             .alt
@@ -239,18 +252,20 @@ pub fn update(
     canfd: bool,
     accel_rising: bool,
 ) -> Result<(), Error> {
-    let (blinkers, v_ego, yaw_rate) = {
+    let (blinkers, v_ego, yaw_rate, steering_angle) = {
         let reader = ret.reborrow_as_reader();
         (
             [reader.get_left_blinker(), reader.get_right_blinker()],
             f64::from(reader.get_v_ego()),
             f64::from(reader.get_yaw_rate()),
+            f64::from(reader.get_steering_angle_deg()),
         )
     };
     let mut data = data(state)?;
     data.blinkers = blinkers;
     data.v_ego = v_ego;
     data.yaw_rate = yaw_rate;
+    data.alt.steering_angle = steering_angle;
     let input = data.input(hda);
     let changed = state.navigation.refresh(&state.settings)?;
     if canfd && state.navigation.params_counter == 0 {

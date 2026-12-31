@@ -812,3 +812,189 @@ mod ev4_navigation {
         assert!(car.step(10_000_000, vec![hda()], available));
     }
 }
+
+/// carrot test_speed_camera.py: 0x4DE, 0x4B5 and 0x4B8 instead of 0x4B4, 0x4B9 and 0x4BE, on a
+/// car of any name.
+mod alt_head_unit {
+    use super::*;
+
+    /// 0x4DE of a GV80: average 85 in a section of 110, none, and waiting for a position.
+    const IN_SECTION: &str = "0500b98a108ac895";
+    const NO_SECTION: &str = "0200014070730430";
+    const WAITING: &str = "ff1fe0ffffffffff";
+    /// 0x4B4 of the same drive: the road class reads as an average of 92.
+    const ROAD_CLASS: &str = "0d0085cbb18948a5";
+
+    fn frame(address: u32, bits: u64) -> Frame {
+        Frame {
+            address,
+            data: bits.to_le_bytes().to_vec(),
+            bus: 0,
+        }
+    }
+    /// 0x4B5: path 8, road class, and whether guidance runs.
+    fn segment(road: u64, guidance: bool) -> Frame {
+        frame(0x4b5, 8 << 13 | road << 32 | u64::from(guidance) << 35)
+    }
+    /// 0x4B4: the horizon at `offset` (path 8), or restarted (path 0).
+    fn horizon(path: u64, road: u64) -> Frame {
+        frame(0x4b4, path << 13 | road << 24)
+    }
+    fn bump(offset: u64) -> Frame {
+        frame(0x4b8, 6 | offset << 32 | 8 << 48 | 16 << 54)
+    }
+
+    struct Drive(Car);
+
+    impl Drive {
+        fn new() -> Self {
+            let settings = [
+                ("HyundaiCameraSCC", "1"),
+                ("VehicleNaviCanControl", "1"),
+                ("VehicleNaviSectionAvgControl", "1"),
+                ("VehicleNaviSchoolZoneControl", "1"),
+                ("VehicleSpeedCameraDistanceTime", "60"),
+            ];
+            let mut car = Car::new("HYUNDAI_IONIQ_5", &vec![(0, vec![(0x1cf, 8)])], &settings);
+            car.hyundai.state.monitor.count = 123;
+            let mut drive = Self(car);
+            drive.capture();
+            drive
+        }
+
+        /// As after cycle 123, with every optional message captured.
+        fn capture(&mut self) {
+            use super::super::parser_inputs::Channel;
+            let inputs = &mut self.0.hyundai.state.inputs;
+            for (name, key) in [
+                ("HDA_INFO_4A3", "hda_info_4a3"),
+                ("NEW_MSG_4B4", "navi_position_4b4"),
+                ("NEW_MSG_4B9", "navi_segment_4b9"),
+                ("NEW_MSG_4B8", "navi_profile_4b8"),
+            ] {
+                assert!(inputs.capture((Channel::Pt, name, key), false, 0).unwrap());
+            }
+        }
+
+        fn hda(&mut self, limit: f64, source: f64) -> Frame {
+            let signals = [("SPEED_LIMIT", limit), ("MapSource", source)];
+            self.0.frame("HDA_INFO_4A3", 0, &signals)
+        }
+
+        /// (section, its speed, bump distance, school zone) after 0.1 s.
+        fn at(&mut self, distance: f64, frames: Vec<Frame>) -> (bool, f32, f32, bool) {
+            self.0.hyundai.state.navigation.total_distance = distance;
+            self.0.step(100_000_000, frames, |cs| {
+                (
+                    cs.get_vehicle_navi_section_active(),
+                    cs.get_vehicle_navi_speed(),
+                    cs.get_speed_bump_distance(),
+                    cs.get_school_zone_active(),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn a_section_comes_from_0x4de_and_never_from_the_road_class() {
+        for (position, limit, expected) in [
+            (Some(WAITING), 100., false),
+            (Some(NO_SECTION), 100., false),
+            (Some(IN_SECTION), 110., true),
+            // Any other head unit: 0x4B4 has the average.
+            (None, 100., true),
+        ] {
+            let mut drive = Drive::new();
+            let mut frames = vec![drive.hda(limit, 2.), raw(0x4b4, 0, ROAD_CLASS)];
+            frames.extend(position.map(|position| raw(0x4de, 0, position)));
+            let (section, speed, ..) = drive.at(0., frames);
+            assert_eq!(section, expected, "{position:?}");
+            assert!(!section || f64::from(speed) == limit);
+        }
+        // It ends with 0x4DE although the warning stays, and with 0x4DE itself.
+        for (frames, cycles) in [(vec![raw(0x4de, 0, NO_SECTION)], 1), (vec![], 11)] {
+            let mut drive = Drive::new();
+            let start = vec![drive.hda(110., 2.), raw(0x4de, 0, IN_SECTION)];
+            assert!(drive.at(0., start).0);
+            let mut section = true;
+            for _ in 0..cycles {
+                section = drive.at(10., frames.clone()).0;
+            }
+            assert!(!section);
+        }
+        // A short 0x4DE says nothing.
+        let mut drive = Drive::new();
+        let mut short = raw(0x4de, 0, IN_SECTION);
+        short.data.truncate(4);
+        let frames = vec![drive.hda(100., 2.), raw(0x4b4, 0, ROAD_CLASS), short];
+        assert!(drive.at(0., frames).0);
+    }
+
+    #[test]
+    fn a_bump_needs_a_small_road_and_a_camera_its_warning() {
+        let mut drive = Drive::new();
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(3, true), bump(317)];
+        assert_eq!(drive.at(0., start).2, 0., "a main road");
+        drive.at(0., vec![raw(0x4b8, 0, "b10000002c010804")]);
+        let state = &drive.0.hyundai.state;
+        assert_eq!(state.navigation.camera_target, None, "50 km/h at 300 m");
+        assert_eq!(state.navigation.events.len(), 2);
+        assert_eq!(drive.at(0., vec![segment(6, true)]).2, 317.);
+        // Guidance ends: the old route goes.
+        assert_eq!(drive.at(0., vec![segment(6, false)]).2, 0.);
+        assert!(drive.0.hyundai.state.navigation.events.is_empty());
+        // With a 0x4B9 nothing of this holds.
+        let mut drive = Drive::new();
+        let standard = frame(0x4b9, 8 << 13 | 1 << 22 | 3 << 24);
+        let frames = vec![raw(0x4de, 0, NO_SECTION), standard, bump(317)];
+        assert_eq!(drive.at(0., frames).2, 317.);
+    }
+
+    #[test]
+    fn on_a_class_5_road_only_a_bump_announced_again_from_nearer_counts() {
+        let mut drive = Drive::new();
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(5, true), bump(450)];
+        assert_eq!(drive.at(0., start).2, 0.);
+        assert_eq!(drive.at(250., vec![bump(200)]).2, 200.);
+        let hda = drive.hda(60., 1.);
+        assert_eq!(drive.at(250., vec![hda]).2, 0., "60 km/h road");
+        let hda = drive.hda(50., 1.);
+        assert_eq!(drive.at(250., vec![hda]).2, 200.);
+        assert_eq!(drive.at(250., vec![segment(4, true)]).2, 0.);
+    }
+
+    #[test]
+    fn a_new_horizon_keeps_the_bumps_on_a_straight_road_and_the_near_ones_after_a_turn() {
+        for (road, angle, kept) in [
+            (6, 8., vec![97, 134, 195, 300]),
+            (4, 8., vec![97, 134]),
+            (6, 80., vec![97, 134]),
+        ] {
+            let mut drive = Drive::new();
+            let mut frames = vec![raw(0x4de, 0, NO_SECTION), segment(6, false)];
+            for name in ["STEERING_SENSORS", "MDPS"] {
+                frames.push(drive.0.frame(name, 0, &[("STEERING_ANGLE", angle)]));
+            }
+            drive.at(0., frames.clone());
+            drive.at(0., frames);
+            for offset in [97, 134, 195, 300] {
+                drive.at(0., vec![bump(offset)]);
+            }
+            drive.at(0., vec![horizon(0, road)]);
+            let events = &drive.0.hyundai.state.navigation.events;
+            let left: Vec<_> = events.iter().map(|event| event.target as i32).collect();
+            assert_eq!(left, kept, "{road} {angle}");
+        }
+    }
+
+    #[test]
+    fn a_school_zone_is_announced_before_its_start() {
+        let mut drive = Drive::new();
+        let school = frame(0x4b8, 9 | 400 << 32 | 8 << 48 | 16 << 54);
+        let start = vec![raw(0x4de, 0, NO_SECTION), segment(6, true), school];
+        assert!(!drive.at(0., start).3);
+        assert!(!drive.at(249., vec![]).3);
+        assert!(drive.at(250., vec![]).3);
+        assert!(!drive.at(401., vec![]).3);
+    }
+}

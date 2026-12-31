@@ -91,6 +91,8 @@ impl Inputs {
                     "NEW_MSG_4B7",
                     "NEW_MSG_4B0",
                     "NEW_MSG_4BF",
+                    "NEW_MSG_4B5",
+                    "NEW_MSG_4DE",
                 ][..]
             };
             // Stock-navigation inputs are optional: a DBC without one (an older

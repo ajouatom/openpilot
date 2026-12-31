@@ -138,7 +138,10 @@ impl Policy {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                e.kind == EventType::Bump && e.target > nav.total_distance && !e.cancelled
+                e.kind == EventType::Bump
+                    && e.target > nav.total_distance
+                    && !e.cancelled
+                    && nav.bump_allowed(e, c.v_ego, output.speed_limit)
             })
             .map(|(i, _)| i)
             .collect();
@@ -301,6 +304,8 @@ mod tests {
             speed: 80.,
             subtype: 0,
             target,
+            min_offset: 0.,
+            reconfirmed: false,
             cancelled: false,
         }
     }
