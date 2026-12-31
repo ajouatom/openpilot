@@ -372,6 +372,22 @@ class OpenpilotLiveSource:
         self.last_state = self._with_live_hud_state(self._with_debug_state(state))
         return self.last_state
 
+    def _path_slowdown(self, car_state, now: float) -> float | None:
+        # C4 ingest/derive/car.rs uses vEgo and the 2.5 s plan sample, not the set speed.
+        for service in ("carControl", "carState", "longitudinalPlan"):
+            received = self._service_receive_time(service)
+            if not (self._service_alive(service) and self._service_valid(service)
+                    and received is not None and 0 <= now - received < 0.5):
+                return None
+        if not safe_get(self._service_data("carControl"), "longActive", False):
+            return None
+        speed = safe_optional_float(car_state, "vEgo")
+        speeds = safe_get(self._service_data("longitudinalPlan"), "speeds", ())
+        if speed is None or speed <= 2.5 or len(speeds) <= 16:
+            return None
+        ahead = float(speeds[16])
+        return max(0.0, (speed - ahead) * 3.6) if math.isfinite(ahead) and ahead >= 0 else None
+
     def _with_live_hud_state(self, state: ClusterUiState) -> ClusterUiState:
         now = time.monotonic()
         if now >= getattr(self, "_next_egpu_param_read_t", 0.0):
@@ -533,6 +549,8 @@ class OpenpilotLiveSource:
                             vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
                         )
 
+        drive = self._service_data("selfdriveState") if self._service_alive("selfdriveState") else None
+        pedal_override = str(safe_get(drive, "state", "")) in ("preEnabled", "overriding")
         return replace(
             state,
             onroad=onroad,
@@ -542,8 +560,11 @@ class OpenpilotLiveSource:
                 bool(safe_get(car_state, "leftBlindspotOem", False) and safe_get(car_state, "leftBlindspotOnnx", False)),
                 bool(safe_get(car_state, "rightBlindspotOem", False) and safe_get(car_state, "rightBlindspotOnnx", False)),
             ) if safe_get(car_state, "blindspotSplitSourcesValid", False) else (False, False),
-            driver_override=bool(safe_get(car_state, "steeringPressed", False)
-                                 or str(safe_get(self._service_data("selfdriveState"), "state", "")) in ("preEnabled", "overriding")),
+            driver_override=bool(safe_get(car_state, "steeringPressed", False) or pedal_override),
+            pedal_override=pedal_override,
+            brake_lights=bool(safe_get(car_state, "brakeLights", False)),
+            path_engaged=bool(safe_get(drive, "enabled", False) or pedal_override),
+            path_slowdown_kph=self._path_slowdown(car_state, now) if onroad else None,
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
             network_type=NETWORK_TYPES.get(str(safe_get(network, "networkType", "")), "?"),
