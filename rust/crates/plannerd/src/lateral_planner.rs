@@ -73,6 +73,9 @@ fn columns(value: &Trajectory) -> Result<[[f64; 3]; 33], Error> {
     Ok(std::array::from_fn(|i| [x[i], y[i], z[i]]))
 }
 
+/// A plan that has only cost too much is still used once.
+const MAX_INVALID: u64 = 2;
+
 fn record_solution(
     invalid_count: &mut u64,
     status: i32,
@@ -84,7 +87,10 @@ fn record_solution(
         || !cost.is_finite()
         || states.iter().flatten().any(|x| !x.is_finite())
         || controls.iter().flatten().any(|u| !u.is_finite());
-    *invalid_count = if failed || cost > 1e6 {
+    *invalid_count = if failed {
+        // What reset() leaves is zeros, a straight road: never valid, not even once.
+        invalid_count.saturating_add(MAX_INVALID)
+    } else if cost > 1e6 {
         invalid_count.saturating_add(1)
     } else {
         0
@@ -289,22 +295,28 @@ impl LateralPlanner {
 
 #[cfg(test)]
 mod tests {
-    use super::record_solution;
+    use super::{record_solution, MAX_INVALID};
 
     #[test]
-    fn solver_failures_count_before_reset_and_a_healthy_solve_recovers() {
+    fn a_failed_solve_is_invalid_at_once_and_a_costly_one_on_the_second() {
         let mut count = 0;
         let states = [[0.; 4]];
         let controls = [[0.]];
-        assert!(record_solution(&mut count, 4, 0., &states, &controls));
-        assert_eq!(count, 1);
-        assert!(record_solution(&mut count, 3, 0., &states, &controls));
-        assert_eq!(count, 2);
-        assert!(!record_solution(&mut count, 0, 1e6, &states, &controls));
-        assert_eq!(count, 0);
         let costly = 1e6 + 1.;
-        assert!(!record_solution(&mut count, 0, costly, &states, &controls));
-        assert_eq!(count, 1);
+        for (status, cost, failed, valid) in [
+            (4, 0., true, false),
+            (0, 1e6, false, true),
+            (0, costly, false, true),
+            (0, costly, false, false),
+            (0, 0., false, true),
+            (3, 0., true, false),
+            (3, 0., true, false),
+            (0, costly, false, false),
+            (0, 0., false, true),
+        ] {
+            let result = record_solution(&mut count, status, cost, &states, &controls);
+            assert_eq!((result, count < MAX_INVALID), (failed, valid));
+        }
     }
 
     #[test]
@@ -319,6 +331,6 @@ mod tests {
         assert!(record_solution(&mut count, 0, 0., &states, &bad));
         let cost = f64::NAN;
         assert!(record_solution(&mut count, 0, cost, &states, &controls));
-        assert_eq!(count, 3);
+        assert_eq!(count, 3 * MAX_INVALID);
     }
 }
