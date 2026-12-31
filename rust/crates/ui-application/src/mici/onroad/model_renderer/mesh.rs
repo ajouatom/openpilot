@@ -379,20 +379,28 @@ impl Painter<'_> {
             return;
         }
         let (all, stride) = vertices(ribbon, &color);
+        // Up to six triangles share a corner: its colour is packed once, when first drawn.
+        let mut packed = vec![None; all.len()];
         renderer.begin_vertices(TRIANGLES);
         for row in 0..all.len() / stride - 1 {
             for a in row * stride..(row + 1) * stride - 1 {
                 let b = a + stride;
                 for corners in [[a, a + 1, b], [a + 1, b + 1, b]] {
-                    let [p, q, r] = corners.map(|i| all[i]);
-                    let area = (q.0 - p.0).turned().dot(r.0 - p.0);
-                    if area == 0. || !area.is_finite() || [p, q, r].iter().all(|v| v.1 .0[3] <= 0.)
-                    {
+                    if corners.iter().all(|&i| all[i].1 .0[3] <= 0.) {
+                        continue;
+                    }
+                    let [p, q, r] = corners.map(|i| all[i].0);
+                    let area = (q - p).turned().dot(r - p);
+                    if area == 0. || !area.is_finite() {
                         continue;
                     }
                     // raylib drops triangles that run clockwise on the screen.
-                    for (at, ink) in if area > 0. { [p, r, q] } else { [p, q, r] } {
-                        renderer.color4(ink.alpha(ink.0[3] * alpha).packed());
+                    let [i, j, k] = corners;
+                    for i in if area > 0. { [i, k, j] } else { [i, j, k] } {
+                        let (at, ink) = all[i];
+                        renderer.color4(
+                            *packed[i].get_or_insert_with(|| ink.alpha(ink.0[3] * alpha).packed()),
+                        );
                         renderer.vertex3(Vector3 {
                             x: self.origin.x + at.x,
                             y: self.origin.y + at.y,
