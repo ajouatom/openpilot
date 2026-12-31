@@ -60,6 +60,12 @@ impl AssistantSpeed {
         self.active.is_some()
     }
 
+    /// A gap stays active until it is stored, up to 0.5 s after its own cycle: the
+    /// driver's buttons count in between.
+    pub fn speed_action_active(&self) -> bool {
+        self.active.as_ref().is_some_and(|a| !gap_action(&a.action))
+    }
+
     fn publish(&mut self, now: f64, status: &str, reason: &str, current: Option<f64>) {
         let Some(active) = self.active.take() else {
             return;
@@ -304,6 +310,49 @@ mod tests {
         assert!(s.read(10.6, true, 80., 30., 160., None).is_none());
         assert_eq!(result(&s)["reason"], "gap_unavailable");
         let _ = std::fs::remove_dir_all(&s.root);
+    }
+
+    #[test]
+    fn the_lfa_button_counts_while_a_voice_gap_is_being_stored() {
+        use openpilot_cereal::{
+            car_capnp::car_state::{self, button_event::Type},
+            log_capnp::event,
+        };
+        let mut c = super::super::pedals::tests::cruise();
+        c.assistant_speed = speed("lfa");
+        request(&c.assistant_speed, 'a', "gap_set", Some(3));
+        c.s._lat_enabled = true;
+        c.s._cruise_speed_min = 30.;
+        c.s.v_cruise_kph = crate::cruise::number::Number::float(80.);
+        c.s.cruise_state_available_last = true;
+        let mut sm =
+            openpilot_messaging::state::State::new(&crate::core::SERVICES, Default::default())
+                .unwrap();
+        for (now, button) in [(10.1, None), (10.2, Some(true)), (10.3, Some(false))] {
+            let mut control = capnp::message::Builder::new_default();
+            let mut event = control.init_root::<event::Builder<'_>>();
+            event.set_valid(true);
+            let mut cc = event.init_car_control();
+            cc.set_enabled(true);
+            cc.set_long_active(true);
+            sm.update(now, &[capnp::serialize::write_message_to_words(&control)])
+                .unwrap();
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.set_can_valid(true);
+            cs.set_v_ego(22.);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.reborrow().init_cruise_state().set_available(true);
+            if let Some(pressed) = button {
+                let mut lfa = cs.reborrow().init_button_events(1).get(0);
+                lfa.set_type(Type::LfaButton);
+                lfa.set_pressed(pressed);
+            }
+            c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                .unwrap();
+            assert!(c.assistant_speed.active(), "{now}");
+        }
+        assert!(!c.s._lat_enabled);
     }
 
     fn speed_request(dir: &tempfile::TempDir) -> AssistantSpeed {
