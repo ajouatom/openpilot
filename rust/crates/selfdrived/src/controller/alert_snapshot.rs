@@ -6,6 +6,9 @@ use crate::{
 use openpilot_cereal::{car_capnp::car_state, log_capnp};
 use openpilot_messaging::state::State;
 
+/// Frames (1 s) without a modelV2. The longest pause in 110 h of drives was 0.56 s.
+const MODEL_SILENT: i64 = 100;
+
 impl Controller {
     fn alert_snapshot(
         &self,
@@ -143,10 +146,23 @@ impl Controller {
             clear.push(EventType::NoEntry);
         }
         let personality = self.personality.wire()?;
+        let mut types = self.state_machine.current_alert_types.clone();
+        // Steering without cruise: no soft disable speaks when the model stops, and
+        // controlsd lets the wheel go 3 s from now (`RELEASE_S`).
+        if !self.enabled
+            && (Views { state })
+                .control()
+                .is_ok_and(|c| c.get_lat_active())
+            && state
+                .topic("modelV2")
+                .is_ok_and(|t| state.frame() - t.receive_frame > MODEL_SILENT)
+        {
+            types.push(EventType::SoftDisable);
+        }
         let mut alerts = self
             .events
             .create_alerts(
-                &self.state_machine.current_alert_types,
+                &types,
                 |callback| {
                     let snapshot = self.alert_snapshot(callback, cs, state)?;
                     Ok::<_, Error>(

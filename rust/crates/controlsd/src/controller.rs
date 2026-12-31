@@ -24,6 +24,39 @@ use openpilot_control_policy::{
 /// as carrot does. Same value as `openpilot_torqued::CONTROLS_LATERAL_SMOOTH_S`.
 pub const LANELESS_SMOOTH_S: f64 = drive::LANELESS_CURVATURE_SMOOTH_TAU;
 
+/// AlwaysLateral lets the wheel go this long after the last modelV2. Without cruise no
+/// soft disable ends the steering, which kept the last curvature for good. selfdrived
+/// calls the driver from 1 s on (`MODEL_SILENT`), so 3 s are left, as in a soft disable.
+/// In 70 h of steering the longest pause was 0.56 s. Letting go sooner is worse: replayed
+/// in bends, the car is 1 m off its path after 3 s in 53 % at 1 s, in 28 % at 4 s.
+const RELEASE_S: f64 = 4.;
+/// Control cycles (1 s) with a sound model after which it steers again.
+const STEADY: u32 = 100;
+
+#[derive(Default)]
+pub struct AlwaysLateral {
+    lost: bool,
+    steady: u32,
+}
+impl AlwaysLateral {
+    /// Steering without cruise, where the setting asks for it.
+    fn update(&mut self, input: &Inputs, wanted: bool) -> bool {
+        self.steady = if input.model_checks {
+            self.steady.saturating_add(1)
+        } else {
+            0
+        };
+        if input.model_age > RELEASE_S {
+            self.lost = true;
+        } else if self.steady >= STEADY {
+            self.lost = false;
+        }
+        let jetlink_lost =
+            input.model.jetlink_latched || (input.model.jetlink && !input.model_checks);
+        input.car.driving_gear && wanted && !jetlink_lost && !self.lost
+    }
+}
+
 /// The model's left/right turn and lane change probabilities (desire indices 1..=4).
 fn keeping_lane(desire: &[f64]) -> bool {
     desire.get(1..5).is_some_and(|moves| {
@@ -156,6 +189,7 @@ pub struct Controls {
     pub lead_entry: Option<LeadEntry>,
     pub lateral: Lateral,
     pub suspend: Suspend,
+    pub always: AlwaysLateral,
     pub meb: Option<Pid>,
     pub curvature: f64,
     pub desired: f64,
@@ -231,6 +265,7 @@ impl Controls {
             lead_entry,
             lateral,
             suspend: Suspend::default(),
+            always: AlwaysLateral::default(),
             meb,
             curvature: 0.,
             desired: 0.,
@@ -291,9 +326,7 @@ impl Controls {
             ));
         }
         self.lateral.live(input);
-        let jetlink_lost =
-            input.model.jetlink_latched || (input.model.jetlink && !input.model_checks);
-        let always = cs.driving_gear && params.boolean("AlwaysLateral")? && !jetlink_lost;
+        let always = self.always.update(input, params.boolean("AlwaysLateral")?);
         let below = cs.speed.abs() <= maximum(self.config.min_steer_speed, 0.3);
         let standstill = self.config.brand == "tesla" && self.config.standstill_steering;
         let lateral = input.selfdrive.current
@@ -606,6 +639,45 @@ mod tests {
             assert_eq!(curvature_seed(next, actual, false), next);
             assert_eq!(curvature_seed(next, actual, true), actual);
         }
+    }
+
+    #[test]
+    fn steering_without_cruise_ends_with_the_model_and_returns_with_a_steady_one() {
+        use super::AlwaysLateral;
+
+        let mut always = AlwaysLateral::default();
+        let mut input = Inputs::default();
+        input.car.driving_gear = true;
+        // `cycles` with this age of the last modelV2: steering in every, in no one?
+        let mut run = |cycles: u32, age: f64, checks: bool| {
+            (input.model_age, input.model_checks) = (age, checks);
+            let on = (0..cycles).filter(|_| always.update(&input, true)).count();
+            (on as u32 == cycles, on == 0)
+        };
+        let (steers, off) = ((true, false), (false, true));
+        // Not a sound model yet: that is for the start-up gate to say.
+        assert_eq!(run(300, 0., false), steers);
+        assert_eq!(run(300, 0., true), steers);
+        // Pauses are bridged as ever, also a long one, while the driver is called.
+        assert_eq!(run(1, 0.6, false), steers);
+        assert_eq!(run(1, 4., false), steers);
+        assert_eq!(run(50, 4.01, false), off);
+        // A few frames do not bring it back.
+        assert_eq!(run(99, 0.05, true), off);
+        assert_eq!(run(1, 0.6, false), off);
+        assert_eq!(run(99, 0.05, true), off);
+        assert_eq!(run(100, 0.05, true), steers);
+        // As before: only where asked, in a driving gear, and with the external model.
+        input.model_age = 0.;
+        assert!(!always.update(&input, false));
+        input.model.jetlink = true;
+        assert!(always.update(&input, true));
+        input.model_checks = false;
+        assert!(!always.update(&input, true));
+        input.model.jetlink = false;
+        assert!(always.update(&input, true));
+        input.car.driving_gear = false;
+        assert!(!always.update(&input, true));
     }
 
     #[test]
