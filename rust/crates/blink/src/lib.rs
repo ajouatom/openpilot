@@ -10,7 +10,6 @@ pub mod snapshot;
 pub mod source;
 pub mod tbt;
 pub mod turn_journey;
-pub mod turn_location;
 pub mod voice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

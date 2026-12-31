@@ -3,12 +3,12 @@
 //! CAN path (`spas`) and inside the Bluetooth daemon for the B1 path (`ble`).
 //!
 //! Intents come from explicit Bluetooth remote taps, the navigation turn
-//! signal, the TBT right-indicator add-on, lamp-only observations, manual
-//! boundary edges and a confirmed voice lane change. TBT, boundary and
-//! observation intents are off in SPAS mode, as in carrot.
+//! signal, the TBT right-indicator add-on, lamp-only observations and a
+//! confirmed voice lane change. TBT and observation intents are off in SPAS
+//! mode, as in carrot.
 use super::{
     display::{DisplayInput, Publisher},
-    observed::{self, BoundaryEvents, LowSpeedOwnership, ObservationFeedback, ObservationSignals},
+    observed::{self, LowSpeedOwnership, ObservationFeedback, ObservationSignals},
     policy::{AutomaticInput, AutomaticSignals, Command, Hold, Policy, PolicyInput},
     remote::{Remote, RUNTIME},
     snapshot,
@@ -19,9 +19,9 @@ use super::{
 };
 use openpilot_cereal::{
     car_capnp::car_state,
-    log_capnp::{event, Desire, LaneChangeDirection},
+    log_capnp::{event, LaneChangeDirection},
 };
-use openpilot_desire::indicator::{echo::TapEcho, lane::adjacent_lane};
+use openpilot_desire::indicator::echo::TapEcho;
 use openpilot_messaging::state::{State as Subscribers, Topic};
 use openpilot_params::Params;
 use serde_json::{json, Value};
@@ -38,15 +38,8 @@ pub struct Record {
     pub hold: Option<Hold>,
     /// Short taps not held (`events`), most recent last.
     pub events: Vec<Command>,
-    pub turn_phase: &'static str,
     pub devices: Vec<String>,
-    pub activated: bool,
-    pub relights: u32,
     pub b1_hold: bool,
-    pub turn_position: bool,
-    pub tbt_phase: &'static str,
-    pub observation_phase: String,
-    pub indicator_origin: Option<String>,
     /// carrot bd6e53745: the id of an admitted high-speed TBT right lane
     /// request; only it may turn its native lamp into lane-change input.
     pub tbt_lane_request: Option<String>,
@@ -100,7 +93,6 @@ pub struct Worker {
     travel: Travel,
     remote: Remote,
     tbt: TbtBlinker,
-    boundary: BoundaryEvents,
     observation: ObservationSignals,
     low_speed: LowSpeedOwnership,
     display: Publisher,
@@ -143,14 +135,6 @@ fn side(direction: LaneChangeDirection) -> Option<Side> {
         LaneChangeDirection::Left => Some(Side::Left),
         LaneChangeDirection::Right => Some(Side::Right),
         _ => None,
-    }
-}
-
-fn desire_name(desire: Desire) -> &'static str {
-    match desire {
-        Desire::TurnLeft => "turnLeft",
-        Desire::TurnRight => "turnRight",
-        _ => "other",
     }
 }
 
@@ -238,7 +222,6 @@ impl Worker {
             travel: Travel::default(),
             remote: Remote::default(),
             tbt: TbtBlinker::default(),
-            boundary: BoundaryEvents::new(journal.clone()),
             observation: ObservationSignals::new(journal),
             low_speed: LowSpeedOwnership::default(),
             display: Publisher::default(),
@@ -387,16 +370,12 @@ impl Worker {
                 cue: ss.get_atc_turn_start_mono_time() as f64 / 1e9,
                 direction: side(ss.get_atc_turn_direction()?),
                 atc_type: &atc_type,
-                desire: desire_name(meta.get_desire()?),
                 lane,
                 speed: f64::from(cs.get_v_ego()),
                 angle: f64::from(cs.get_steering_angle_deg()),
                 heading,
                 distance: Some(f64::from(cm.get_x_dist_to_turn())),
-                position: None,
-                target: None,
                 travel: travelled,
-                use_travel: true,
                 pressed: cs.get_steering_pressed(),
                 torque: f64::from(cs.get_steering_torque()),
             });
@@ -408,16 +387,12 @@ impl Worker {
                 cue: 0.,
                 direction: None,
                 atc_type: "",
-                desire: "none",
                 lane: None,
                 speed: 0.,
                 angle: 0.,
                 heading: None,
                 distance: None,
-                position: None,
-                target: None,
                 travel: None,
-                use_travel: true,
                 pressed: false,
                 torque: 0.,
             });
@@ -725,7 +700,6 @@ impl Worker {
             self.release_until = 0.;
         }
         if !taps.is_empty() || ((spas || !native_hold) && feedback.state == "driver_override") {
-            self.automatic.pending = None;
             self.automatic.journey.pending = None;
             self.automatic.journey.active = None;
             self.automatic.journey.cancelled_until = now + 3.;
@@ -743,36 +717,6 @@ impl Worker {
             hold.clone_from(&self.policy.hold);
             self.activated_id = None;
         }
-        let model_fresh = topic("modelV2").is_some_and(|t| fresh_topic(t, now, 0.35));
-        let meta = snapshot.as_ref().filter(|_| model_fresh).map(|(_, m)| m);
-        let boundary_direction = meta.map_or(0, |m| m.manual_lane_indicator);
-        // carrot: `not hasattr(meta, 'observedIndicator')` is always false
-        // with the current schema, so the boundary path never emits.
-        let has_observed_field = meta.is_some();
-        let boundary_allowed = !auto_paused
-            && !has_observed_field
-            && !spas
-            && matches!(mode, 1 | 2)
-            && flag("ManualLaneChangeIndicator")
-            && ok
-            && model_fresh
-            && taps.is_empty()
-            && hold.is_none()
-            && observed::vehicle_allowed(&car, boundary_direction)
-            && snapshot
-                .as_ref()
-                .is_some_and(|(model, _)| adjacent_lane(&car, model, boundary_direction, now))
-            && meta.is_some_and(|m| matches!(m.lane_change_state, "off" | "preLaneChange"))
-            && peer_fresh
-            && feedback.state == "ready";
-        let boundary_commands = self.boundary.read(
-            now,
-            boundary_direction,
-            meta.map_or(0., |m| m.manual_lane_mono_time),
-            boundary_allowed,
-            &mut |v| record_ownership(now, v),
-        );
-        taps.extend(boundary_commands);
         let peer = if peer_fresh {
             feedback.state
         } else {
@@ -862,7 +806,6 @@ impl Worker {
             })
             .map(|h| h.id.clone());
         // wire_hold: observation and low-speed TBT holds travel as "lane".
-        let origin = hold.as_ref().map(|h| h.source.clone());
         let wire = hold.clone().map(|mut h| {
             if matches!(h.source.as_str(), "observation" | "tbt_display") {
                 h.source = "lane".into();
@@ -874,15 +817,8 @@ impl Worker {
             ok,
             hold: wire,
             events: taps,
-            turn_phase: self.automatic.reason,
             devices,
-            activated: self.activated_id.is_some(),
-            relights: self.policy.relights,
             b1_hold: ble && !native_hold,
-            turn_position: false,
-            tbt_phase: self.tbt.reason,
-            observation_phase: observed_source,
-            indicator_origin: origin,
             tbt_lane_request,
         });
         if let (Some(vh), Some(h)) = (&voice_hold, &hold) {
