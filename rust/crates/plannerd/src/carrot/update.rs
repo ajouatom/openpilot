@@ -22,6 +22,11 @@ pub(super) const RED_EVIDENCE_FRAMES: u64 = 60;
 /// A slow roll this close to the line keeps the stop without a fresh red:
 /// carrot 00d9cae3b, the model planned "go" 2 m before a red line.
 pub(super) const SLOW_ROLL_LINE: f64 = 5.;
+/// A stop planned this far, m, beyond the line that the driver passed is for another light.
+/// Before reds that the car then stood at (98 h), a line read within 90 m and moved along
+/// with the plan was too short by more than this in 1.5 % of the readings, from farther away
+/// in 7 %; one read only once in 37 %.
+const ANOTHER_LINE: f64 = 30.;
 
 impl CarrotPlanner {
     pub fn update(
@@ -226,6 +231,9 @@ impl CarrotPlanner {
         } else {
             std::mem::take(&mut self.traffic_starting_count)
         };
+        if count > 0 {
+            self.passed_line = Some(stop_raw);
+        }
         self.gas_by_hand =
             if !input.car.gas_pressed || (self.engaged && !input.car.engine_cruise_returns) {
                 0
@@ -253,6 +261,7 @@ impl CarrotPlanner {
         } else {
             0.
         };
+        self.pass_line(position, travel);
         self.actual_stop_distance = maximum(0., self.actual_stop_distance - travel);
         self.mode = if start_hold { PlannerMode::Acc } else { mode };
         if stop_model == 1000. {
@@ -304,6 +313,22 @@ impl CarrotPlanner {
             source.record_prepare(decision)?;
         }
         Ok(cruise_kph)
+    }
+
+    /// The pedal was for one line: once that is behind, a red farther on counts.
+    fn pass_line(&mut self, planned: f64, travel: f64) {
+        let line = self.passed_line.filter(|_| !self.stopping());
+        self.passed_line = line.map(|line| line - travel);
+        let Some(line) = &mut self.passed_line else {
+            return;
+        };
+        if self.traffic_state == TrafficState::Red {
+            if planned <= *line + ANOTHER_LINE {
+                *line = maximum(*line, planned);
+            } else if *line <= 0. {
+                self.traffic_starting_count = 0;
+            }
+        }
     }
 
     // Keep the same reference during a held red frame. A lead handover,

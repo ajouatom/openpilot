@@ -113,6 +113,8 @@ pub struct CarrotPlanner {
     /// The rest of the 10 s of a pedal that ended a stop with the cruise off, while it
     /// is down.
     gas_by_hand: u32,
+    /// Metres to the stop line that this pedal passes, below 0 once it is behind.
+    passed_line: Option<f64>,
     start_sign_count: u64,
     stop_sign_count: u64,
     /// Camera frames since the model last read a red stop (u64::MAX: none yet).
@@ -200,6 +202,7 @@ impl CarrotPlanner {
             red_after_gas: None,
             gas_pressed: false,
             gas_by_hand: 0,
+            passed_line: None,
             start_sign_count: 0,
             stop_sign_count: 0,
             frames_since_red: u64::MAX,
@@ -1159,6 +1162,95 @@ mod stop_release_tests {
         a.car.engine_cruise_returns = true;
         a.frame(true, true);
         assert!(a.stop_begins(20).is_some());
+    }
+
+    /// A road with stop lines, all of them red, on which the car keeps its speed.
+    struct Road {
+        a: Approach,
+        /// Metres driven.
+        place: f64,
+        lines: Vec<f64>,
+    }
+    impl Road {
+        /// The engine mode switches the cruise on under a pedal that is let go at `release` m.
+        fn passing(speed: f64, lines: &[f64], release: f64) -> Self {
+            let mut a = Approach::at(1, speed, [lines[0], 0.], true);
+            a.car.engine_cruise_returns = true;
+            let lines = lines.to_vec();
+            let mut road = Self {
+                a,
+                place: 0.,
+                lines,
+            };
+            for i in 0..10 {
+                road.frame(false, i >= 4);
+            }
+            while road.place < release {
+                road.frame(true, true);
+            }
+            road
+        }
+        fn frame(&mut self, engaged: bool, gas: bool) -> bool {
+            self.place += self.a.car.v_ego * 0.05;
+            let ahead = self.lines.iter().find(|line| **line > self.place + 0.5);
+            self.a.red = ahead.is_some();
+            self.a
+                .plan(ahead.map_or([140., 12.], |line| [line - self.place, 0.]));
+            self.a.frame(engaged, gas)
+        }
+        /// Where the stop begins with the foot off.
+        fn stops_at(&mut self) -> Option<f64> {
+            while self.place < 250. {
+                if self.frame(true, false) {
+                    return Some(self.place.round());
+                }
+            }
+            None
+        }
+    }
+
+    #[test]
+    fn the_pedal_that_passes_a_line_says_nothing_about_the_next_one() {
+        // The first red 50 m ahead at 43 km/h; the line is read 2 m too far.
+        for next in [90., 110., 150.] {
+            let mut road = Road::passing(12., &[50., next], 24.);
+            assert_eq!(road.stops_at(), Some(52.), "{next}");
+            // The pedal is let go only after the line.
+            let mut road = Road::passing(12., &[50., next], 60.);
+            assert_eq!(road.stops_at(), Some(61.), "{next}");
+            // Pressed once more before it.
+            let mut road = Road::passing(12., &[50., next], 24.);
+            road.frame(true, false);
+            road.frame(true, true);
+            assert_eq!(road.stops_at(), Some(52.), "{next}");
+        }
+        // The same line read again 20 m farther on, twice: the car does not stop beyond it.
+        let mut road = Road::passing(12., &[50.], 12.);
+        for line in [70., 90.] {
+            road.lines = vec![line];
+            road.frame(true, true);
+        }
+        assert_eq!(road.stops_at(), None);
+        // Also when no red is read in between.
+        let mut road = Road::passing(12., &[50.], 24.);
+        while road.place < 56. {
+            assert!(!road.frame(true, false));
+        }
+        road.lines = vec![75.];
+        assert_eq!(road.stops_at(), None);
+        // One that jumps on before the car is there may be the same.
+        let mut road = Road::passing(12., &[50.], 24.);
+        road.lines = vec![110.];
+        assert_eq!(road.stops_at(), Some(52.));
+        // A stop taken up again before the line, and passed with two presses: 10 s.
+        let mut road = Road::passing(6., &[80., 140.], 8.);
+        let place = road.stops_at().unwrap();
+        assert!(place < 40., "{place}");
+        for gas in [true, false, true] {
+            road.frame(true, gas);
+        }
+        let ten = 200. * 0.3;
+        assert!(road.stops_at().unwrap() > place + ten - 1.);
     }
 
     #[test]
