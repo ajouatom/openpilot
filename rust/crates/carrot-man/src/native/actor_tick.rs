@@ -77,55 +77,18 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         owner.route.source.mapbox =
             crate::route_source::coordinates(route.iter().map(|c| (c.latitude, c.longitude)));
     }
-    if let Some(payload) = inputs.v2.take() {
-        owner.navigation.accept_v2(payload, mono);
-    } else if !inputs.v2_alive {
-        owner.navigation.v2_transport_lost(mono);
-    }
     let odometer = inputs.selfdrive_alive.then_some(inputs.distance_traveled);
-    let projected = owner
-        .navigation
-        .select(mono, odometer)
-        .map_err(Error::Contract)?;
-    let guide = owner
-        .navigation
-        .lane_for(&projected, mono)
-        .and_then(|lane| {
-            crate::serv::types::LaneGuide::from_tmap(
-                lane.visible,
-                lane.count,
-                lane.current_lane,
-                lane.distance_m,
-                &lane.available,
-            )
-        });
-    let action = owner.serv.project(projected);
-    owner.serv.nav.lane_guide = guide;
+    let (action, route) = owner.navigate(
+        mono,
+        clock::timestamp()?,
+        inputs.v2.take(),
+        inputs.v2_alive,
+        odometer,
+    )?;
     if let Some(action) = action {
         writes.send(Write::Traffic(action))?;
     }
-    // carrot_man _select_navigation_route: a connected carrotNavi (or pin's
-    // Naver) sends its own route; legacy TMAP's comes from 7709 or 7706.
-    let v2 = owner
-        .serv
-        .projected
-        .as_ref()
-        .and_then(|p| p.selection.snapshot.as_ref())
-        .filter(|s| s.source != crate::sources::Source::TmapLegacy)
-        .map(|s| {
-            if s.control.route_present && !s.control.off_route {
-                s.control.route_points.as_slice()
-            } else {
-                &[]
-            }
-        });
-    let external = crate::wire::external_route_connected(&owner.serv);
-    let stock = owner.serv.vehicle_tbt.active || owner.serv.vehicle_tbt.guidance.is_some();
-    if let Some((coordinates, id)) =
-        owner
-            .route
-            .select(mono, clock::timestamp()?, external, v2, stock)?
-    {
+    if let Some((coordinates, id)) = route {
         publisher.send(
             "navRoute",
             &crate::wire::route(&coordinates, id, clock::timestamp()?)?,

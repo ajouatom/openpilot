@@ -1,0 +1,156 @@
+//! Navigation as the phone apps send it, driven through what `actor_tick`
+//! runs: the messages, the source store, the guidance and the 20 Hz tick.
+use super::Owner;
+use crate::{
+    navigation::v2::{Coordinate, Payload},
+    serv::{CarState, Decision, TickInput},
+};
+use serde_json::json;
+
+const LEFT: i64 = 12;
+
+/// A carrotNavi drive with a route and a left turn `distance` m ahead, in a
+/// 50 zone. The TMAP app resends its items about once a second.
+fn guiding(distance: i64) -> Payload {
+    let mut p = Payload {
+        schema_version: 1,
+        connected: true,
+        session_id: "phone".into(),
+        ..Payload::default()
+    };
+    for meta in [
+        &mut p.guidance_current.meta,
+        &mut p.vehicle.meta,
+        &mut p.speed.meta,
+        &mut p.route.meta,
+        &mut p.navigation_status.meta,
+    ] {
+        meta.present = true;
+    }
+    p.guidance_current.turn_type = LEFT;
+    p.guidance_current.distance_m = distance;
+    (p.vehicle.latitude, p.vehicle.longitude) = (37.5415, 126.9731);
+    p.vehicle.heading_deg = 90.;
+    (p.speed.road_limit_valid, p.speed.road_limit_kph) = (true, 50);
+    p.route.polyline = [126.9731, 126.9741, 126.9751]
+        .map(|longitude| Coordinate {
+            latitude: 37.5415,
+            longitude,
+        })
+        .to_vec();
+    p.navigation_status.guidance_active = true;
+    p.navigation_status.route_present = true;
+    p
+}
+
+fn drop_turn(p: &mut Payload) {
+    p.guidance_current = Default::default();
+}
+fn drop_route(p: &mut Payload) {
+    p.route = Default::default();
+}
+
+struct Phone {
+    owner: Owner,
+    now: f64,
+    odometer: f64,
+    sequence: u64,
+    v_ego: f64,
+    /// Lengths of the navRoute messages, in order.
+    routes: Vec<usize>,
+}
+
+impl Phone {
+    fn new() -> Self {
+        let settings = serde_json::from_value(json!({
+            "bump_speed":35.,"bump_time":1.,"bump_end_distance":2.,"control_end":3.,
+            "rear_hold_distance":0.,"control_mode":2,"vehicle_can_control":0,
+            "school_control":false,"camera_control_mode":0,"safety_factor":1.,
+            "deceleration":1.35,"countdown_mode":0,"turn_speed_mode":2,"map_turn_factor":1.,
+            "auto_turn_speed":20.,"auto_turn_map_change":0,"auto_turn_control":2,
+            "auto_turn_end":6.,"curve_lower_limit":30.,"is_metric":true,
+            "road_limit_offset":0.,"curve_factor":1.,"language":"en"
+        }))
+        .unwrap();
+        Self {
+            owner: Owner::new(settings),
+            now: 100.,
+            odometer: 0.,
+            sequence: 0,
+            v_ego: 0.,
+            routes: Vec::new(),
+        }
+    }
+
+    /// One 50 ms tick, with a message when there is one.
+    fn tick(&mut self, message: Option<Payload>) -> Decision {
+        self.now += 0.05;
+        self.odometer += self.v_ego * 0.05;
+        let id = self.routes.len() as u64 + 1;
+        let (_, route) = self
+            .owner
+            .navigate(self.now, id, message, true, Some(self.odometer))
+            .unwrap();
+        self.routes.extend(route.map(|(points, _)| points.len()));
+        self.owner.serv.tick(TickInput {
+            now: self.now,
+            car: Some(CarState {
+                v_ego: self.v_ego,
+                v_clu_ratio: 1.,
+                ..CarState::default()
+            }),
+            selfdrive_alive: true,
+            distance_traveled: self.odometer,
+            vision_speed: 250.,
+            path_bend: None,
+            route_speed: 250.,
+            gps: Default::default(),
+            nav_instruction: None,
+            lane_change_wait: 0,
+        })
+    }
+
+    /// `p` with every item sent anew, then the ticks to the next message.
+    fn send(&mut self, p: &Payload, seconds: f64) -> Decision {
+        self.sequence += 1;
+        let mut p = p.clone();
+        for meta in [
+            &mut p.guidance_current.meta,
+            &mut p.guidance_next.meta,
+            &mut p.vehicle.meta,
+            &mut p.speed.meta,
+            &mut p.route.meta,
+            &mut p.navigation_status.meta,
+        ] {
+            meta.sequence = self.sequence;
+        }
+        let mut decision = self.tick(Some(p));
+        let end = self.now + seconds - 0.05;
+        while self.now < end - 1e-6 {
+            decision = self.tick(None);
+        }
+        decision
+    }
+}
+
+/// 00000cff: the phone's position jumps at a red light and TMAP drops the
+/// turn, but the route goes on. One odd status in between changes nothing.
+#[test]
+fn a_position_jump_at_a_red_light_still_keeps_the_turn() {
+    let mut phone = Phone::new();
+    let mut p = guiding(29);
+    for _ in 0..20 {
+        phone.send(&p, 1.);
+    }
+    drop_turn(&mut p);
+    phone.send(&p, 1.);
+    let mut odd = p.clone();
+    drop_route(&mut odd);
+    odd.navigation_status.route_present = false;
+    phone.send(&odd, 0.5);
+    for _ in 0..60 {
+        phone.send(&p, 1.);
+    }
+    assert_eq!(phone.owner.serv.nav.turn_info, 1);
+    assert_eq!(phone.owner.serv.nav.x_turn_distance, 29.);
+}

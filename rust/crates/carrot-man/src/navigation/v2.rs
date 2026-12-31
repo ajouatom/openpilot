@@ -48,6 +48,7 @@ pub struct Status {
     pub meta: Meta,
     pub off_route: bool,
     pub guidance_active: bool,
+    pub route_present: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
