@@ -250,8 +250,10 @@ impl Longitudinal {
 /// override: longControlState off also resets the planner, so on release
 /// the plan restarts from the real speed instead of a stale target (IONIQ 9
 /// 11-16: vTarget 2 m/s above vEgo, a +1.53 m/s2 surge).
-pub fn active(long_active: bool, car: &crate::inputs::CarState) -> bool {
-    long_active && !car.paddle_pause
+/// Off also until the first plan: a controlsd that restarts while the cruise drives would
+/// read a target speed of 0 and brake with all it has.
+pub fn active(long_active: bool, input: &Inputs) -> bool {
+    long_active && !input.car.paddle_pause && input.long_time != 0
 }
 
 /// carrot-wip bb2e1232b. On re-entry the reset plan can still contain the
@@ -384,6 +386,15 @@ mod tests {
     }
 
     #[test]
+    fn a_restarted_controller_waits_for_the_first_plan() {
+        let mut input = Inputs::default();
+        input.car.speed = 30.;
+        assert!(!active(true, &input));
+        input.long_time = 1;
+        assert!(active(true, &input));
+    }
+
+    #[test]
     fn a_held_paddle_runs_the_controller_as_off_and_its_release_restarts_it() {
         let (config, mut params) = (hyundai(), NoParams);
         let mut loc = Longitudinal::new(&config, &mut params).unwrap();
@@ -391,9 +402,10 @@ mod tests {
         input.car.speed = 20.;
         input.longitudinal.speed = 22.;
         input.longitudinal.acceleration = 0.5;
+        input.long_time = 1;
         // One controlsd frame with CC.longActive set.
         let mut frame = |loc: &mut Longitudinal, input: &Inputs| {
-            let on = active(true, &input.car);
+            let on = active(true, input);
             if !on {
                 loc.reset();
             }
@@ -408,7 +420,7 @@ mod tests {
         input.car.paddle_pause = false;
         assert!(frame(&mut loc, &input) > 0.);
         assert_eq!(loc.state, State::Pid);
-        assert!(!active(false, &input.car), "never on without longActive");
+        assert!(!active(false, &input), "never on without longActive");
     }
 
     fn near_lead(speed: f64, target: f64, closing: f64) -> Inputs {
