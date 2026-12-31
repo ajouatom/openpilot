@@ -281,3 +281,27 @@ fn a_position_without_guidance_is_a_position() {
     phone.send(&p, 3.);
     assert_eq!(phone.owner.serv.gps.position_source, "none");
 }
+
+/// A legacy road packet without nPosAngle: the position stays where the app
+/// says, it is not driven north. 0 is north.
+#[test]
+fn a_position_without_a_heading_is_not_driven_north() {
+    for (heading, north) in [(None, false), (Some(0), true)] {
+        let mut phone = Phone::new();
+        phone.v_ego = 20.;
+        let mut packet = json!({"nRoadLimitSpeed":50,"vpPosPointLat":37.5,"vpPosPointLon":127.});
+        if let Some(heading) = heading {
+            packet["nPosAngle"] = heading.into();
+        }
+        let fields = crate::navigation::parse_legacy(&packet, phone.now).unwrap();
+        assert!(phone.owner.navigation.accept_legacy(fields, "s", phone.now));
+        for _ in 0..40 {
+            phone.tick(None);
+        }
+        let gps = &phone.owner.serv.gps;
+        assert_eq!(gps.position_source, "external_navi");
+        assert_eq!(gps.position_heading_valid, north);
+        assert_eq!(gps.latitude > 37.5003, north, "{}", gps.latitude);
+        assert_eq!(gps.longitude, 127.);
+    }
+}

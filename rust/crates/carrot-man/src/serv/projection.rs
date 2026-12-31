@@ -148,7 +148,10 @@ impl CarrotServ {
             } else {
                 self.gps.navi_latitude = control.position_latitude;
                 self.gps.navi_longitude = control.position_longitude;
-                self.gps.angle = control.position_heading_deg;
+                // Negative: the app sent none, and the last one stays.
+                if control.position_heading_deg >= 0. {
+                    self.gps.angle = control.position_heading_deg;
+                }
                 self.gps.speed = control.position_speed_kph;
                 self.nav.road_name = control.position_road_name.clone();
                 self.gps.last_navi = control
