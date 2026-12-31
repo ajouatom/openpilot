@@ -40,24 +40,22 @@ fn name(button: Button) -> &'static str {
     }
 }
 /// carrot 80844a266: the stored speed stays km/h; a long press snaps to tens
-/// in the driver's selected unit.
+/// in the driver's selected unit. A computed speed can be a hair off a ten
+/// (100 * 1.1): that is still the ten, or SET- would stay on it.
 fn long_speed(speed: Number, button: Button, is_metric: bool) -> Number {
-    if !is_metric {
-        const MPH: f64 = 1.609344;
-        let selected = (speed.value / MPH * 1e6).round() / 1e6;
-        let tens = if button == Button::AccelCruise {
-            (selected / 10.).floor() + 1.
-        } else {
-            (selected / 10.).ceil() - 1.
-        };
-        return Number::float(tens * 10. * MPH);
-    }
-    let remainder = speed.value.rem_euclid(10.);
-    speed.with_value(if button == Button::AccelCruise {
-        speed.value + 10. - remainder
+    let unit = if is_metric { 1. } else { 1.609344 };
+    let selected = (speed.value / unit * 1e6).round() / 1e6;
+    let tens = if button == Button::AccelCruise {
+        (selected / 10.).floor() + 1.
     } else {
-        speed.value - 10. + (-remainder).rem_euclid(10.)
-    })
+        (selected / 10.).ceil() - 1.
+    };
+    let snapped = tens * 10. * unit;
+    if is_metric {
+        speed.with_value(snapped)
+    } else {
+        Number::float(snapped)
+    }
 }
 /// joongyu01 bc8ab1bf6 `_road_limit_live`: the navigation app (1, 2 with
 /// SDI) or KISA (2) keeps carrot's limit fresh, and so does an external
@@ -733,6 +731,21 @@ impl CruiseCarrot {
 #[cfg(test)]
 mod tests {
     use super::{Button, Number};
+
+    #[test]
+    fn a_long_press_leaves_the_ten_it_is_on() {
+        for (speed, down, up) in [
+            (100. * 1.1, 100., 120.),
+            (110., 100., 120.),
+            (109.999_999_9, 100., 120.),
+            (109.9, 100., 110.),
+            (110.1, 110., 120.),
+        ] {
+            let press = |button| super::long_speed(Number::float(speed), button, true).value;
+            assert_eq!(press(Button::DecelCruise), down, "{speed}");
+            assert_eq!(press(Button::AccelCruise), up, "{speed}");
+        }
+    }
 
     #[test]
     fn a_malformed_speed_command_is_ignored_instead_of_failing_the_frame() {
