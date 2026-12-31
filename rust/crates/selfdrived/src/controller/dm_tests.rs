@@ -619,13 +619,13 @@ fn a_lane_change_that_goes_nowhere_says_why_and_asks_for_no_push() {
     assert_eq!(push, "preLaneChangeLeft/warning");
 }
 
-/// The selected alert `frames` after the last modelV2.
-fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts::Alert {
+/// The selected alert `frames` after the last message of `silent`.
+fn stopped(silent: &str, frames: u32, enabled: bool, lat_active: bool) -> crate::alerts::Alert {
     let mut names = super::super::BASE_TOPICS.to_vec();
     names.push("roadCameraState");
     let others: Vec<_> = names
         .iter()
-        .filter(|name| **name != "modelV2")
+        .filter(|name| **name != silent)
         .map(ToString::to_string)
         .collect();
     let options = Options {
@@ -648,7 +648,10 @@ fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts:
     let control = packet(&|event| event.init_car_control().set_lat_active(lat_active));
     let panda = packet(&|event| drop(event.init_panda_states(0)));
     let radar = packet(&|event| drop(event.init_radar_state()));
-    state.update(1., &[model, control, panda, radar]).unwrap();
+    let output = packet(&|event| drop(event.init_car_output()));
+    state
+        .update(1., &[model, control, panda, radar, output])
+        .unwrap();
     for i in 1..=frames {
         state.update(1. + 0.01 * f64::from(i), &[]).unwrap();
     }
@@ -663,7 +666,7 @@ fn model_stopped(frames: u32, enabled: bool, lat_active: bool) -> crate::alerts:
 #[test]
 fn steering_without_cruise_calls_the_driver_when_the_model_stops() {
     use openpilot_cereal::log_capnp::selfdrive_state::AlertStatus;
-    let alert = model_stopped(101, false, true);
+    let alert = stopped("modelV2", 101, false, true);
     assert_eq!(alert.alert_type, "commIssue/softDisable");
     assert_eq!(alert.alert_text_1, "TAKE CONTROL IMMEDIATELY");
     assert_eq!(alert.alert_status, AlertStatus::Critical);
@@ -671,6 +674,23 @@ fn steering_without_cruise_calls_the_driver_when_the_model_stops() {
     for (frames, enabled, lat_active) in
         [(100, false, true), (101, true, true), (101, false, false)]
     {
-        assert_eq!(model_stopped(frames, enabled, lat_active).alert_type, "");
+        assert_eq!(
+            stopped("modelV2", frames, enabled, lat_active).alert_type,
+            ""
+        );
+    }
+}
+
+#[test]
+fn steering_without_cruise_calls_the_driver_when_nothing_holds_the_wheel() {
+    for silent in ["carOutput", "carControl"] {
+        let alert = stopped(silent, 11, false, true);
+        assert_eq!(alert.alert_type, "commIssue/softDisable", "{silent}");
+        for (frames, enabled, lat_active) in
+            [(5, false, true), (11, true, true), (11, false, false)]
+        {
+            let alert = stopped(silent, frames, enabled, lat_active);
+            assert_eq!(alert.alert_type, "", "{silent}");
+        }
     }
 }

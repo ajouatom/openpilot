@@ -148,14 +148,18 @@ impl Controller {
         let personality = self.personality.wire()?;
         let mut types = self.state_machine.current_alert_types.clone();
         // Steering without cruise: no soft disable speaks when the model stops, and
-        // controlsd lets the wheel go 3 s from now (`RELEASE_S`).
+        // controlsd lets the wheel go 3 s from now (`RELEASE_S`). Without card or controlsd
+        // nothing holds the wheel already. On 12-14 at 83 km/h card was gone for 1.9 s.
         if !self.enabled
             && (Views { state })
                 .control()
                 .is_ok_and(|c| c.get_lat_active())
-            && state
+            && (state
                 .topic("modelV2")
                 .is_ok_and(|t| state.frame() - t.receive_frame > MODEL_SILENT)
+                || state
+                    .all_alive(&["carOutput", "carControl"])
+                    .is_ok_and(|alive| !alive))
         {
             types.push(EventType::SoftDisable);
         }
