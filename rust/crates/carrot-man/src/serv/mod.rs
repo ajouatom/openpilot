@@ -1,5 +1,6 @@
 mod atc;
 mod bump_hold;
+pub mod bump_shake;
 mod detection;
 pub mod fork_cancel;
 mod gap;

@@ -17,6 +17,8 @@ pub struct CarState {
     pub speed_limit: f64,
     pub speed_limit_distance: f64,
     pub speed_bump_distance: f64,
+    /// livePose at this tick, while it is usable (bump_shake.rs).
+    pub pose: Option<super::bump_shake::Pose>,
     pub school_zone_active: bool,
     pub vehicle_navi_active: bool,
     /// Provisional road or ramp target, independent of stored cruise speed.
@@ -268,6 +270,9 @@ pub struct SpeedState {
     pub atc_activate_count: i64,
     /// The stock speed bump held through a CAN gap (bump_hold.rs).
     pub bump_hold: super::bump_hold::BumpHold,
+    /// The car has shaken over the announced bump (bump_shake.rs).
+    pub bump_shake: super::bump_shake::BumpShake,
+    pub bump_passed: bool,
 }
 impl Default for SpeedState {
     fn default() -> Self {
@@ -296,6 +301,8 @@ impl Default for SpeedState {
             tick_now: 0.,
             atc_activate_count: 0,
             bump_hold: Default::default(),
+            bump_shake: Default::default(),
+            bump_passed: false,
         }
     }
 }

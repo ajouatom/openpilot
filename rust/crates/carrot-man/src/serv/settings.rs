@@ -18,6 +18,9 @@ pub struct Settings {
     pub bump_speed: f64,
     pub bump_time: f64,
     pub bump_end_distance: f64,
+    /// AutoNaviSpeedBumpShakeRelease (bump_shake.rs).
+    #[serde(default)]
+    pub bump_shake_release: bool,
     pub control_end: f64,
     #[serde(default = "default_camera_end")]
     pub vehicle_control_end: f64,
@@ -155,6 +158,7 @@ impl Settings {
             bump_speed: value("AutoNaviSpeedBumpSpeed")?,
             bump_time: value("AutoNaviSpeedBumpTime")?,
             bump_end_distance: value("AutoNaviSpeedBumpEndDistance")?.clamp(0., 5000.) * 0.01,
+            bump_shake_release: params.get_bool("AutoNaviSpeedBumpShakeRelease")?,
             control_end: camera_end("AutoNaviSpeedCtrlEnd")?,
             vehicle_control_end: camera_end("VehicleNaviSpeedCtrlEnd")?,
             rear_hold_distance: value("AutoNaviRearCameraHoldDistance")?.clamp(0., 300.),

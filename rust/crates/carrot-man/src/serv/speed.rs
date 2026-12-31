@@ -76,6 +76,20 @@ impl CarrotServ {
             && !(car.school_zone_active && self.speed.school_suppressed)
             && !(self.settings.camera_control_mode == 3 && car.gas_pressed)
     }
+    /// carrot_serv `_update_vehicle_bump_passed`: only with the setting on.
+    /// Called every tick, as the detector counts the driven metres.
+    pub fn update_bump_passed(&mut self, car: Option<&CarState>, delta: f64) {
+        self.speed.bump_passed = false;
+        let Some(car) = car.filter(|_| self.settings.bump_shake_release) else {
+            return;
+        };
+        let distance = if self.vehicle_bump_enabled() && self.bump_active(car.speed_bump_distance) {
+            car.speed_bump_distance
+        } else {
+            0.
+        };
+        self.speed.bump_passed = self.speed.bump_shake.update(delta, distance, car.pose);
+    }
     /// The stock speed bump may slow the car (its distance aside).
     pub fn vehicle_bump_enabled(&self) -> bool {
         !self.speed.external_active
@@ -264,7 +278,7 @@ impl CarrotServ {
             } else {
                 speed
             }
-        } else if self.bump_active(car.speed_bump_distance) {
+        } else if self.bump_active(car.speed_bump_distance) && !self.speed.bump_passed {
             self.settings.bump_speed
         } else {
             0.
