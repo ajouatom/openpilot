@@ -57,6 +57,17 @@ impl AlwaysLateral {
     }
 }
 
+/// Whether the last cycle steered. A pause of the model is bridged for steering under way;
+/// it must not begin on the curvature of a model that is silent.
+#[derive(Default)]
+pub struct Steering(bool);
+impl Steering {
+    fn update(&mut self, input: &Inputs, wanted: bool) -> bool {
+        self.0 = wanted && (self.0 || current_model(input));
+        self.0
+    }
+}
+
 /// The model's left/right turn and lane change probabilities (desire indices 1..=4).
 fn keeping_lane(desire: &[f64]) -> bool {
     desire.get(1..5).is_some_and(|moves| {
@@ -190,6 +201,7 @@ pub struct Controls {
     pub lateral: Lateral,
     pub suspend: Suspend,
     pub always: AlwaysLateral,
+    pub steering: Steering,
     pub meb: Option<Pid>,
     pub curvature: f64,
     pub desired: f64,
@@ -266,6 +278,7 @@ impl Controls {
             lateral,
             suspend: Suspend::default(),
             always: AlwaysLateral::default(),
+            steering: Steering::default(),
             meb,
             curvature: 0.,
             desired: 0.,
@@ -341,6 +354,7 @@ impl Controls {
             && lateral_ready
             && !input.vehicle_fault
             && !impact_reboot;
+        let lateral = self.steering.update(input, lateral);
         let longitudinal = input.selfdrive.enabled
             && !input.override_long
             && !input.vehicle_fault
@@ -678,6 +692,31 @@ mod tests {
         assert!(always.update(&input, true));
         input.car.driving_gear = false;
         assert!(!always.update(&input, true));
+    }
+
+    #[test]
+    fn steering_is_carried_over_a_pause_of_the_model_but_never_begins_in_one() {
+        use super::Steering;
+
+        let sound = Inputs {
+            model_checks: true,
+            ..Inputs::default()
+        };
+        let silent = Inputs::default();
+        let mut steering = Steering::default();
+        assert!(!steering.update(&silent, true));
+        // On from the first cycle with a sound model, and kept from there.
+        assert!(steering.update(&sound, true));
+        assert!((0..400).all(|_| steering.update(&silent, true)));
+        // A stop, P, a pause of the driver's or the switch: from then on it is a start again.
+        assert!(!steering.update(&silent, false));
+        assert!((0..400).all(|_| !steering.update(&silent, true)));
+        assert!(steering.update(&sound, true));
+        let mut unsound = sound;
+        unsound.model.desired_curvature = f64::NAN;
+        assert!(steering.update(&unsound, true));
+        assert!(!steering.update(&unsound, false));
+        assert!(!steering.update(&unsound, true));
     }
 
     #[test]
