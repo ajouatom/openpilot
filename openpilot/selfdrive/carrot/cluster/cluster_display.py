@@ -122,7 +122,9 @@ def speed_unit(is_metric: bool) -> str:
 def format_radar_distance(distance_m: int | float, is_metric: bool) -> str:
     distance = max(0.0, float(distance_m))
     if is_metric:
-        return f"{distance:.0f} m"
+        if distance < 10.0:
+            return f"{math.floor(distance * 10 + 0.5) / 10:.1f} m"
+        return f"{math.floor(distance + 0.5)} m" if math.isfinite(distance) else "--"
     return f"{distance * METERS_TO_FEET:.0f} ft"
 
 

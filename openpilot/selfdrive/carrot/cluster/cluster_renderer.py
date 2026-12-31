@@ -2561,13 +2561,15 @@ class ClusterUiRenderer:
             self._draw_scene(scene, state)
             self._profile_add("render_world.draw_scene", profile_stage)
 
+    _usb_drive = False
+
     def _scene_for_state(
         self,
         state: ClusterUiState,
         highlight_lane_lit: bool,
         theme: ClusterTheme,
     ) -> ClusterScene:
-        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled())
+        cache_key = (*cluster_scene_state_key(state), highlight_lane_lit, theme, clean_ui_enabled(), self._usb_drive)
         if self._scene_cache is not None and cache_key == self._scene_cache_key:
             return self._scene_cache
         scene = build_cluster_scene(
@@ -2575,6 +2577,7 @@ class ClusterUiRenderer:
             self._profile_add_elapsed if self.profile_enabled else None,
             highlight_lane_lit=highlight_lane_lit,
             theme=theme,
+            usb_drive=self._usb_drive,
         )
         self._scene_cache_key = cache_key
         self._scene_cache = scene
@@ -2640,7 +2643,8 @@ class ClusterUiRenderer:
                 self._draw_text_with_stroke(label, x, max(projection.dest.y+20, y-15),
                                             max(14., self.height / DESIGN_HEIGHT * 17.), color, (0, 0, 0), 2)
         reader = self._signal_display_reader
-        tracks = reader.read(live_camera.display_frame)
+        frame = live_camera.display_frame
+        tracks = reader.read(frame)
         if not reader.enabled:
             return
         dest = projection.dest
@@ -2650,7 +2654,7 @@ class ClusterUiRenderer:
         letters = {'red': 'R', 'green': 'G', 'unknown': '?'}
         visible = 0
         for track in tracks:
-            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height))
+            x, y, w, h = project_box(track['box'], (video.x, video.y, video.width, video.height), frame[2:4])
             if x+w < dest.x or y+h < dest.y or x > dest.x+dest.width or y > dest.y+dest.height:
                 continue
             visible += 1
@@ -2825,6 +2829,7 @@ class ClusterUiRenderer:
         point: Vec3,
         projection: CameraOverlayProjection,
         scene_shift_x_m: float = 0.0,
+        *, clip_margin: float = 60.0,
     ) -> tuple[float, float] | None:
         # Scene geometry is shifted forward for the synthetic 3D camera. Camera
         # projection uses the physical road coordinate whose origin is the ego.
@@ -2852,7 +2857,6 @@ class ClusterUiRenderer:
         camera_y = projection.focal_length * view_y / view_z + projection.camera_height * 0.5
         screen_x = projection.zoom * camera_x + projection.video_tx
         screen_y = projection.zoom * camera_y + projection.video_ty
-        clip_margin = 60.0
         if (
             screen_x < projection.dest.x - clip_margin
             or screen_x > projection.dest.x + projection.dest.width + clip_margin
@@ -2887,8 +2891,7 @@ class ClusterUiRenderer:
                 self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
             for strip in scene.lane_markings:
                 self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
-            for strip in scene.planned_path:
-                self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
+            self._draw_planned_path(scene, state, projection)
             self._profile_add("render_world.camera_projected_overlay.strips", profile_stage)
             profile_stage = self._profile_start()
             for point in scene.radar_points:
@@ -2905,6 +2908,20 @@ class ClusterUiRenderer:
             self._profile_add("render_world.camera_projected_overlay.vehicles", profile_stage)
         finally:
             rl.end_scissor_mode()
+
+    def _draw_planned_path(self, scene, state, projection=None):
+        if projection is not None:
+            for strip in scene.planned_path:
+                self._draw_camera_overlay_strip(strip, projection, scene.scene_shift_x_m)
+            return
+        path_grey = clean_ui_enabled() and state.lfa_active is False  # EV6 HUD patch v6
+        for strip in scene.planned_path:
+            if path_grey:
+                r, g, b = strip.color[:3]
+                lum = int(0.30 * r + 0.59 * g + 0.11 * b)
+                lum = int(lum * 0.55 + 70)
+                strip = replace(strip, color=(lum, lum, lum, strip.color[3] if len(strip.color) > 3 else 255))
+            self._draw_strip(strip)
 
     def _draw_camera_overlay_strip(
         self,
@@ -3128,6 +3145,18 @@ class ClusterUiRenderer:
             rl_color(ring_base, ring_alpha),
         )
 
+        metric = self._camera_vehicle_metric(vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two)
+        if metric is not None:
+            if metric_labels is None:
+                self._draw_vehicle_metric_labels([metric], (
+                    projection.dest.x, projection.dest.y,
+                    projection.dest.x + projection.dest.width, projection.dest.y + projection.dest.height,
+                ))
+            else:
+                metric_labels.append(metric)
+
+    def _camera_vehicle_metric(self, vehicle, radar_info_mode, marker, ring_base, lead_one, lead_two):
+        emphasized = vehicle.primary or vehicle.cut_in
         label = self._vehicle_overlay_label(vehicle, radar_info_mode)
         if label:
             label_size = LEAD_ONE_DISTANCE_FONT_SIZE if vehicle_has_lead_one_metrics(vehicle) else 17 if emphasized else 15
@@ -3137,18 +3166,12 @@ class ClusterUiRenderer:
                 label_y = marker.y - 18.0
             elif lead_two:
                 label_y = marker.y + marker.height + 16.0
-            metric = VehicleMetricLabel(
+            return VehicleMetricLabel(
                 vehicle,
                 (VehicleMetricLine(label, marker.x + marker.width * 0.5, max(14.0, label_y), label_size),),
                 label_color,
             )
-            if metric_labels is None:
-                self._draw_vehicle_metric_labels([metric], (
-                    projection.dest.x, projection.dest.y,
-                    projection.dest.x + projection.dest.width, projection.dest.y + projection.dest.height,
-                ))
-            else:
-                metric_labels.append(metric)
+        return None
 
     def _vehicle_overlay_label(self, vehicle: VehicleBox, radar_info_mode: int) -> str:
         parts: list[str] = []
@@ -4182,14 +4205,7 @@ class ClusterUiRenderer:
                 self._draw_strip(strip)
             self._profile_add("draw_scene.lane_markings", profile_stage)
             profile_stage = self._profile_start()
-            path_grey = clean_ui_enabled() and state.lfa_active is False  # EV6 HUD patch v6
-            for strip in scene.planned_path:
-                if path_grey:
-                    r, g, b = strip.color[:3]
-                    lum = int(0.30 * r + 0.59 * g + 0.11 * b)
-                    lum = int(lum * 0.55 + 70)
-                    strip = replace(strip, color=(lum, lum, lum, strip.color[3] if len(strip.color) > 3 else 255))
-                self._draw_strip(strip)
+            self._draw_planned_path(scene, state)
             self._profile_add("draw_scene.planned_path", profile_stage)
             profile_stage = self._profile_start()
             if not clean_ui_enabled():  # EV6 HUD patch v6
@@ -8652,12 +8668,15 @@ class ClusterUiRenderer:
             self._draw_text_with_stroke(value_text, cx + sx * 44.0, wheel_y, 19, value_color, stroke, 2, anchor="center")
 
     def _draw_driving_mode_indicator(self, state: ClusterUiState) -> None:
-        style = SPEED_DRIVING_MODE_STYLES.get(state.driving_mode)
-        if style is None:
-            return
-        text_key, color = style
-        text = self._text(text_key)
-        font_size = SPEED_DRIVING_MODE_FONT_SIZE if self.language == CLUSTER_LANGUAGE_KO else 22.0
+        if state.carrot_cruise_color is not None:
+            text, color, font_size = state.carrot_cruise_label, state.carrot_cruise_color, 22.0
+        else:
+            style = SPEED_DRIVING_MODE_STYLES.get(state.driving_mode)
+            if style is None:
+                return
+            text_key, color = style
+            text = self._text(text_key)
+            font_size = SPEED_DRIVING_MODE_FONT_SIZE if self.language == CLUSTER_LANGUAGE_KO else 22.0
         self._draw_text_with_stroke(
             text,
             SPEED_DRIVING_MODE_CENTER_X,
