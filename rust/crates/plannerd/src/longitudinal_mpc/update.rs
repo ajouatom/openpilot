@@ -91,9 +91,8 @@ impl LongitudinalMpc {
         let response_lead = [&input.radar.lead_one, &input.radar.lead_two][lead_index];
         let request = lead_response::request(ResponseInput {
             level: input.carrot.lead_response,
-            enabled: mode == PlannerMode::Acc
-                && input.response_enabled
-                && input.track_frames[lead_index] >= 3,
+            enabled: mode == PlannerMode::Acc && input.response_enabled,
+            track_frames: input.track_frames[lead_index],
             source: self.source,
             lead_status: response_lead.status
                 && response_lead.radar

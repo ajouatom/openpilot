@@ -42,18 +42,34 @@ pub fn extrapolate(distance: f64, speed: f64, acceleration: f64, tau: f64) -> [[
 /// least decay of that pull at the first one.
 const TRUST_FRAMES: f64 = 60.;
 const NEW_LEAD_TAU: f64 = 0.8;
+/// The same for the mild braking of a new lead that is faster than us, with the decay that
+/// radard gives a steady car.
+const PASSING_FRAMES: f64 = 160.;
+const PASSING_TAU: f64 = 1.5;
+/// In full up to this braking (m/s2), off 1 m/s2 above it.
+const PASSING_BRAKE: f64 = 0.8;
+/// Faster than us by more than this (m/s), in full 1 m/s above it.
+const PASSING_SPEED: f64 = 0.3;
 
-/// A car that cuts in was often tracked beside us while it sped up, so it becomes the lead with
-/// `a_lead_tau` near zero: its pull would count for all ten seconds and we would speed up while
-/// the gap still shrinks. Fades out with the closing speed (full at 1 m/s) and with the time as
-/// the lead. `frames` 0: no radar track.
+/// A car that cuts in was often tracked beside us while its speed changed, so it becomes the lead
+/// with `a_lead_tau` near zero: its acceleration would count for all ten seconds.
+/// Closing on it, we would speed up while the gap still shrinks: its pull fades out sooner, in
+/// full at 1 m/s. Behind a car that has just passed us and only settles into the lane, we would
+/// brake for a stop that is not coming: so does its mild braking, while it is still faster.
+/// Both end with the time as the lead. `frames` 0: no radar track.
 fn acceleration_tau(lead: &Lead, ego_speed: f64, frames: u64) -> f64 {
-    if frames == 0 || lead.a_lead_k <= 0. {
+    if frames == 0 {
         return lead.a_lead_tau;
     }
-    let new = clip(1. - frames as f64 / TRUST_FRAMES, 0., 1.);
-    let closing = clip(ego_speed - lead.v_lead, 0., 1.);
-    lead.a_lead_tau.max(NEW_LEAD_TAU * new * closing)
+    let new = |trust: f64| clip(1. - frames as f64 / trust, 0., 1.);
+    let faster = lead.v_lead - ego_speed;
+    let least = if lead.a_lead_k > 0. {
+        NEW_LEAD_TAU * new(TRUST_FRAMES) * clip(-faster, 0., 1.)
+    } else {
+        let mild = clip(PASSING_BRAKE + 1. + lead.a_lead_k, 0., 1.);
+        PASSING_TAU * new(PASSING_FRAMES) * clip(faster - PASSING_SPEED, 0., 1.) * mild
+    };
+    lead.a_lead_tau.max(least)
 }
 
 /// `frames`: how many selections in a row this radar track has been the lead.
@@ -172,6 +188,48 @@ mod tests {
         let held =
             |gap| speed_in_four_seconds(&slower(gap), 0) - speed_in_four_seconds(&slower(gap), 1);
         assert!(held(0.2) > 0. && held(0.2) < held(1.));
+    }
+
+    // Drive 7a segment 116: 118 km/h, a car that passed us moved in 18 m ahead, 1.8 s ago.
+    const FAST: f64 = 118. / 3.6;
+    fn passed() -> Lead {
+        Lead {
+            d_rel: 26.2,
+            v_lead: FAST + 3.67,
+            a_lead_k: -0.65,
+            a_lead_tau: 0.02,
+            ..cut_in()
+        }
+    }
+    fn speed_in_ten_seconds(lead: &Lead, frames: u64) -> f64 {
+        super::lead(lead, FAST, frames).0[12][1]
+    }
+
+    #[test]
+    fn the_mild_braking_of_a_car_that_passed_us_is_not_carried_to_a_stop() {
+        let car = passed();
+        assert!(speed_in_ten_seconds(&car, 36) > FAST + 2.);
+        assert!(speed_in_ten_seconds(&car, 0) < FAST);
+        let speeds = [1, 60, 120, 160].map(|frames| speed_in_ten_seconds(&car, frames));
+        assert!(speeds.is_sorted_by(|a, b| a > b));
+        assert_eq!(speeds[3], speed_in_ten_seconds(&car, 0));
+    }
+
+    #[test]
+    fn a_car_that_passed_us_and_brakes_in_earnest_counts_at_once() {
+        let held = |braking: f64, faster: f64| {
+            let car = Lead {
+                a_lead_k: -braking,
+                v_lead: FAST + faster,
+                ..passed()
+            };
+            speed_in_ten_seconds(&car, 1) - speed_in_ten_seconds(&car, 0)
+        };
+        assert_eq!(held(1.9, 3.67), 0.);
+        assert!(held(1.7, 3.67) > 0.);
+        // Its speed has come down to ours.
+        assert_eq!(held(0.65, 0.2), 0.);
+        assert!(held(0.65, 0.8) > 0. && held(0.65, 0.8) < held(0.65, 1.3));
     }
 
     #[test]

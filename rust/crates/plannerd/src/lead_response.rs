@@ -2,6 +2,13 @@ use crate::{preview::acceleration_signal, types::MpcSource, Error};
 use openpilot_control_policy::math::minimum;
 use serde::{Deserialize, Serialize};
 
+/// `radarState` selections (20 Hz) as the lead before its pulling away hastens us. A car that has
+/// just passed us and moved in is soon gone: we keep our own way to the set speed.
+const SETTLED_FRAMES: u64 = 160;
+/// While we brake harder than this (m/s2) three are enough: the brake is let go of at once when
+/// the slow lead has left and the next one is far.
+const BRAKING: f64 = -0.1;
+
 #[derive(Clone, Copy)]
 struct Tuning {
     horizon: f64,
@@ -39,6 +46,7 @@ fn tuning(level: i32) -> Option<Tuning> {
 pub struct ResponseInput {
     pub level: i32,
     pub enabled: bool,
+    pub track_frames: u64,
     pub source: MpcSource,
     pub lead_status: bool,
     pub lead_acceleration: f64,
@@ -79,6 +87,8 @@ pub fn request(input: ResponseInput) -> LeadRequest {
         MpcSource::E2e => (false, false),
     };
     if !input.enabled
+        || input.track_frames < 3
+        || (input.track_frames < SETTLED_FRAMES && input.ego_acceleration >= BRAKING)
         || !input.lead_status
         || !allowed
         || ![
@@ -182,5 +192,34 @@ impl LeadResponseState {
             jerk_cost_factor: 1. - self.strength * (1. - tuning.jerk_cost),
             ..request
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_car_that_has_just_passed_us_does_not_hasten_us() {
+        // Drive 6b segment 17: 21 km/h, the car that moved in is 19 m ahead and pulls away.
+        let active = |track_frames, ego_acceleration| {
+            request(ResponseInput {
+                level: 3,
+                enabled: true,
+                track_frames,
+                source: MpcSource::Cruise,
+                lead_status: true,
+                lead_acceleration: 0.74,
+                ego_acceleration,
+                relative_speed: 1.17,
+                gap_margin: 10.,
+                speed_error: 16.,
+            })
+            .active
+        };
+        assert!(!active(3, 0.6) && !active(159, 0.6) && !active(3, 0.));
+        assert!(active(160, 0.6));
+        // The slow lead has left while we brake.
+        assert!(active(3, -1.) && !active(2, -1.));
     }
 }
