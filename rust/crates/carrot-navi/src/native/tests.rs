@@ -128,3 +128,48 @@ fn state_wire_carries_a_stated_road_category() {
     assert_eq!(lane.get_road_category(), 1);
     assert!(lane.get_road_category_valid());
 }
+
+/// The app keeps its control socket alive by itself: that is no navigation yet.
+#[tokio::test]
+async fn a_phone_without_data_is_not_connected_and_has_to_start_again() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let shared =
+        super::shared::Shared::new(Receiver::new(Value::integer(7714), MapConfig::default()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let phone = async {
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let url = format!("ws://{address}/api/navi/ws/v2/control/1");
+        let (mut phone, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
+        let streams = crate::manifest::CATALOG
+            .iter()
+            .map(|(kind, name)| {
+                format!(r#"{{"kind":"{kind}","name":"{name}","schema_version":1}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let query = format!(
+            r#"{{"type":"requirements_query","protocol_version":2,"catalog_revision":1,"streams":[{streams}]}}"#
+        );
+        phone.send(Message::Text(query.into())).await.unwrap();
+        let manifest = phone.next().await.unwrap().unwrap();
+        assert!(manifest.to_text().unwrap().contains("session_id"));
+        let state = shared.with(|receiver| receiver.cereal_snapshot()).unwrap();
+        assert!(!state.get("connected").truth());
+        loop {
+            match phone.next().await {
+                Some(Ok(Message::Close(Some(frame)))) => break u16::from(frame.code),
+                Some(Ok(_)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            code = phone => code,
+            _ = super::server::connections(listener, &shared) => 0,
+        }
+    });
+    assert_eq!(ended.await.unwrap(), 1012);
+}

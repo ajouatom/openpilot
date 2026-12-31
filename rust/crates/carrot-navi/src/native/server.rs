@@ -16,7 +16,7 @@ use tokio::{
     time::{Duration, Instant},
 };
 
-async fn connections(listener: TcpListener, shared: &Shared) -> Result<(), Error> {
+pub(super) async fn connections(listener: TcpListener, shared: &Shared) -> Result<(), Error> {
     let mut signal_int = signal(SignalKind::interrupt()).map_err(super::io)?;
     let mut signal_term = signal(SignalKind::terminate()).map_err(super::io)?;
     loop {
