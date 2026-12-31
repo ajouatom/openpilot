@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+/// 5 s of model frames after the last blinker. ldw.py means 5 s too, but counts the 20 Hz
+/// frames as 100 Hz ones and waits 25 s.
+const BLINKER_FRAMES: u64 = 100;
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prediction {
@@ -39,7 +43,7 @@ impl LaneDeparture {
         if input.left_blinker || input.right_blinker {
             self.last_blinker_frame = input.frame;
         }
-        let recent_blinker = input.frame.saturating_sub(self.last_blinker_frame) < 500;
+        let recent_blinker = input.frame.saturating_sub(self.last_blinker_frame) < BLINKER_FRAMES;
         self.warning = match input.prediction {
             Some(prediction)
                 if input.speed > 31. * (1.609344 * (1. / 3.6))
@@ -73,7 +77,7 @@ impl LaneDeparture {
             self.last_blinker_frame = frame;
         }
         let allowed = car.v_ego > 31. * (1.609344 * (1. / 3.6))
-            && frame.saturating_sub(self.last_blinker_frame) >= 500
+            && frame.saturating_sub(self.last_blinker_frame) >= BLINKER_FRAMES
             && !lateral_active;
         let prediction = if !model.meta.desire_prediction.is_empty() && allowed {
             let value = |values: &[f64], index| {
@@ -112,5 +116,40 @@ impl LaneDeparture {
             lateral_active,
             prediction,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_seconds_without_a_blinker() -> Result<(), crate::Error> {
+        let mut detector = LaneDeparture::default();
+        let mut car = crate::car_state::CarState {
+            v_ego: 20.,
+            ..Default::default()
+        };
+        let mut model = crate::model::Model::default();
+        model.meta.desire_prediction = vec![0., 0., 0., 0.9, 0.9];
+        model.lane_line_probs = vec![0., 1., 1., 0.];
+        model.lane_lines.resize_with(3, Default::default);
+        model.lane_lines[1].y.push(-0.8);
+        model.lane_lines[2].y.push(0.8);
+        let mut warned = Vec::new();
+        for frame in 1..=400 {
+            car.left_blinker = frame == 150;
+            car.right_blinker = frame == 280;
+            let warning = detector.update_model(frame, &model, &car, frame > 390)?;
+            assert_eq!(warning.left, warning.right);
+            if warning.left {
+                warned.push(frame);
+            }
+        }
+        // From the start, after each side's blinker, and never while openpilot steers.
+        assert!(warned
+            .into_iter()
+            .eq((100..150).chain(250..280).chain(380..391)));
+        Ok(())
     }
 }
