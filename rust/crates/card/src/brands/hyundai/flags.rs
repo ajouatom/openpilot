@@ -86,6 +86,10 @@ pub mod safety {
     /// models only): panda admits our CGW1 (0x541) right behind the stock
     /// one. On a CAN-FD car the same bit is `CANFD_SPAS_DIRECT`.
     pub const CLASSIC_CGW_BLINKER: u16 = 1024;
+    /// carrot `CLU11_CRUISE_BUTTONS` (1024 there, taken here by `CLASSIC_CGW_BLINKER`) on a
+    /// classic-CAN car: the cruise buttons are on CLU11 although 0x3EF is on the bus. On a
+    /// CAN-FD car the same bit is `CLUSTER_DIRECT_TX`.
+    pub const CLU11_CRUISE_BUTTONS: u16 = 2048;
     /// joongyu01/carrot-wip-dev `CANFD_SPAS_DIRECT` on a CAN-FD Kick car
     /// (`CanfdBlinkerKickMode` 2/3): panda queues our SPAS frames as they
     /// come instead of holding each for the next stock frame. Only the

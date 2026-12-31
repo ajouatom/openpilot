@@ -403,6 +403,7 @@ mod tests {
             kick_alt_stalk: false,
             kick_no_stock: false,
             classic_cgw: false,
+            clu11_buttons: false,
         }
     }
 
