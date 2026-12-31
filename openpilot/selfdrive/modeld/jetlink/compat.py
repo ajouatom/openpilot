@@ -12,9 +12,9 @@ import time
 import numpy as np
 
 from openpilot.selfdrive.modeld.jetlink.link import SPEC, validate_spec
-from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC
+from openpilot.selfdrive.modeld.jetlink.contracts import JETSON_SPEC, validate_model_spec
 from jetlink import protocol as V2, protocol_v3 as V3
-from jetlink.client import JetlinkClient, _as_bytes, _protocol3_packed
+from jetlink.client import JetlinkClient
 from jetlink.transport.base import LinkError
 
 
@@ -50,31 +50,20 @@ class ProtocolAttempts:
 
 
 class V3Client(JetlinkClient):
+  def _protocol_version(self):
+    return V3.VERSION
+
   def infer_begin(self, warped, packed, frame_id=0, reset=False, want_state=False, deadline=None):
     if self.spec is None:
       raise LinkError('ensure_engine() first')
     if self.dead:
       raise LinkError('link previously failed')
-    validate_spec(self.spec, JETSON_SPEC if self.spec.sha256 == JETSON_SPEC.sha256 else SPEC)
-    images = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
-    context = _as_bytes(packed, self.spec.packed_nbytes, 'packed')
-    # Only legacy prev_feat is omitted. Stateful models also send their current
-    # map/instruction inputs; their temporal history already lives on the host.
-    scalars = _protocol3_packed(self.spec, context)
-    if not np.isfinite(np.frombuffer(scalars, dtype=np.float32)).all():
-      raise LinkError('non-finite v3 scalar input')
-    flags = V3.Flag.WANT_HIDDEN | (V3.Flag.RESET_QUEUES if reset else 0) | (V3.Flag.WANT_STATE if want_state else 0)
-    seq = self._next_seq()
+    if 'nav_map' in self.spec.input_shapes:
+      validate_model_spec(self.spec)
+    else:
+      validate_spec(self.spec, JETSON_SPEC if self.spec.sha256 == JETSON_SPEC.sha256 else SPEC)
     self._want_state = want_state
-    self._infer_frame_id = frame_id
-    self._infer_started = time.monotonic()
-    try:
-      self.t.send(V3.Msg.INFER_REQ, seq, (V3.pack_infer_req(frame_id, flags), images, scalars),
-                  timeout=self.deadline if deadline is None else deadline)
-    except LinkError:
-      self.dead = True
-      raise
-    return seq
+    return super().infer_begin(warped, packed, frame_id, reset, want_state, deadline)
 
   def infer_end(self, seq, deadline=None):
     try:

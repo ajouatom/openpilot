@@ -2,6 +2,11 @@
 
 공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
+## 2026년 12월 31일
+
+### Jetlink v3 내비 모델 연결 수정
+- [Jetlink v3 앱](docs/jetlink_protocol3_compatibility.md#wire-compatibility)에서 지도와 회전 안내를 함께 입력받는 내비·NOO 모델을 선택하면 첫 추론에서 연결이 끊길 수 있던 문제를 수정했습니다. 정차 후 콤마를 업데이트하고 재시작하세요. 기존 Jetson v2와 로컬 모델의 실행 방식은 그대로입니다.
+
 ## 2026년 12월 30일
 
 ### Jetson Parallax V4.4.6과 연속 회전 안내
