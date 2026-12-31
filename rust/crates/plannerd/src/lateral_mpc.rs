@@ -21,6 +21,8 @@ pub struct LateralMpc {
     pub status: i32,
     pub solve_time: f64,
     pub cost: f64,
+    /// Set every cycle: the car is parked, so the path is straight and needs no solver.
+    pub parked: bool,
 }
 
 impl LateralMpc {
@@ -34,6 +36,7 @@ impl LateralMpc {
             status: 0,
             solve_time: 0.,
             cost: 0.,
+            parked: false,
         };
         owner.reset([0.; 4])?;
         Ok(owner)
@@ -90,6 +93,14 @@ impl LateralMpc {
     }
 
     pub fn run(&mut self, input: LateralInput<'_>) -> Result<(), Error> {
+        if self.parked {
+            self.x = [[0.; 4]; 33];
+            self.u = [[0.; 1]; 32];
+            self.status = 0;
+            self.solve_time = 0.;
+            self.cost = 0.;
+            return Ok(());
+        }
         self.solver.set(0, Field::LowerBound, &input.initial)?;
         self.solver.set(0, Field::UpperBound, &input.initial)?;
         let speed_offset = input.parameters[0][0] + 10.;

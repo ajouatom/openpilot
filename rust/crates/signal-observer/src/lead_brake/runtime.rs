@@ -7,20 +7,21 @@ use crate::{
 use openpilot_calibrationd::orientation::rotation;
 use openpilot_cereal::car_capnp::car_state;
 use openpilot_cereal::log_capnp::{event, live_calibration_data};
-use openpilot_messaging::{runtime::SubMaster, state::Options};
+use openpilot_messaging::{parked, runtime::SubMaster, state::Options};
 use openpilot_params::Params;
 use openpilot_plannerd::signal::start::departed_signal_stop;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 pub const PATH: &str = "/dev/shm/carrot_lead_brake_lights.json";
 const TOPICS: [&str; 4] = ["radarState", "modelV2", "carState", "liveCalibration"];
-const ROAD: [&str; 4] = [
+const ROAD: [&str; 5] = [
     "carState",
     "longitudinalPlan",
     "liveCalibration",
     "radarState",
+    "selfdriveState",
 ];
-const SHARED: [&str; 5] = [TOPICS[0], TOPICS[1], TOPICS[2], TOPICS[3], ROAD[1]];
+const SHARED: [&str; 6] = [TOPICS[0], TOPICS[1], TOPICS[2], TOPICS[3], ROAD[1], ROAD[4]];
 /// A car this close is the first one's, not ours (`lead` of the start guard).
 const NEAR_LEAD: f32 = 15.;
 
@@ -83,6 +84,16 @@ fn on_mainline(state: &openpilot_messaging::state::State, current: f64) -> Resul
     ))
 }
 
+/// Why no signal is read now. In Park the foot on the brake ends the rest: the gear moves
+/// next (204 of 221 times it was down 0.3 s before), and a lamp needs three pictures.
+fn rest(parked: bool, brake: bool, mainline: bool) -> Option<&'static str> {
+    if parked && !brake {
+        Some("Park")
+    } else {
+        mainline.then_some("Mainline")
+    }
+}
+
 #[derive(Default)]
 pub struct Runtime {
     output: Option<std::path::PathBuf>,
@@ -128,7 +139,7 @@ impl Runtime {
     }
 
     // Classical C4 only. The road subscription survives LeadBrakeLights=0.
-    pub fn mainline(&mut self) -> bool {
+    pub fn rest(&mut self) -> Option<&'static str> {
         let before = self.enabled;
         self.refresh_enabled(true, now());
         if !self.road || before != self.enabled {
@@ -136,18 +147,23 @@ impl Runtime {
             self.road = true;
         }
         let topics: &[&str] = if self.enabled { &SHARED } else { &ROAD };
-        let result = (|| -> Result<bool, Error> {
+        let result = (|| -> Result<Option<&'static str>, Error> {
             if self.subscriber.is_none() {
                 self.subscriber = Some(SubMaster::for_runtime(topics, Options::default())?);
             }
             let sub = self.subscriber.as_mut().ok_or("road subscriber absent")?;
             sub.update(Duration::ZERO)?;
-            on_mainline(&sub.state, now())
+            let state = &sub.state;
+            let brake = match state.topic("carState")?.event()?.which()? {
+                event::CarState(car) => car?.get_brake_pressed(),
+                _ => false,
+            };
+            Ok(rest(parked(state), brake, on_mainline(state, now())?))
         })();
-        result.unwrap_or(false)
+        result.unwrap_or(None)
     }
 
-    /// The car has stood and not left yet, with no car close ahead. Read after mainline().
+    /// The car has stood and not left yet, with no car close ahead. Read after rest().
     pub fn first_in_line(&mut self) -> bool {
         let speed = (|| -> Result<Option<f32>, Error> {
             let state = &self
@@ -177,7 +193,7 @@ impl Runtime {
         self.stood
     }
 
-    /// The horizon to judge lamps by, read after mainline(), which refreshes
+    /// The horizon to judge lamps by, read after rest(), which refreshes
     /// the subscription every frame. None judges every lamp, as before:
     /// - while calibrating, or without a fresh valid liveCalibration/carState;
     /// - over 5 km/h, where the start guard no longer holds a stop. Down a
@@ -435,6 +451,21 @@ mod tests {
             }),
             Some(yes)
         ));
+    }
+
+    #[test]
+    fn park_rests_until_the_brake_or_the_gear() {
+        assert_eq!(rest(true, false, false), Some("Park"));
+        assert_eq!(rest(true, false, true), Some("Park"));
+        assert_eq!(rest(true, true, false), None, "the shift comes next");
+        assert_eq!(rest(false, false, false), None);
+        assert_eq!(rest(false, true, true), Some("Mainline"));
+        // parked() is never true without both.
+        for topics in [&ROAD[..], &SHARED[..]] {
+            assert!(["carState", "selfdriveState"]
+                .iter()
+                .all(|name| topics.contains(name)));
+        }
     }
 
     #[test]
