@@ -60,7 +60,7 @@ def test_controlsd_publishes_new_longitudinal_state_in_same_cycle():
   control.update = update
   actuators = SimpleNamespace(longControlState='pid')
   ns = {'self': SimpleNamespace(LoC=control, sm={'radarState': None}), 'parallax': None, 'decel_only': lambda _: False,
-        'CC': SimpleNamespace(longActive=True),
+        'CC': SimpleNamespace(longActive=True), 'long_active': True,
         'entry': None, 'ready_accel': None, 'CS': None, 'long_plan': None, 'pid_accel_limits': None, 't_since_plan': 0., 'actuators': actuators}
   exec(compile(ast.Module(body=method.body[start:end+1], type_ignores=[]), str(path), 'exec'), ns)
   assert actuators.longControlState == 'stopping'
