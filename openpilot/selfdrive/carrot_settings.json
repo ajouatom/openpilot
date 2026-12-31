@@ -508,7 +508,8 @@
               "params": [
                 "AutoNaviSpeedBumpTime",
                 "AutoNaviSpeedBumpSpeed",
-                "AutoNaviSpeedBumpEndDistance"
+                "AutoNaviSpeedBumpEndDistance",
+                "AutoNaviSpeedBumpShakeRelease"
               ]
             },
             {
@@ -5826,6 +5827,23 @@
       "unit": 10,
       "display_unit": "distanceCm",
       "risk": "high"
+    },
+    {
+      "group": "감속제어",
+      "name": "AutoNaviSpeedBumpShakeRelease",
+      "title": "방지턱 넘으면 바로 감속 해제",
+      "descr": "방지턱을 넘은 뒤에도 감속이 이어질 때 켬. 차가 흔들리면 넘은 것으로 봄.\n순정 내비 방지턱 전용. 연달아 있는 다음 턱은 조금 빠르게 넘을 수 있음.",
+      "egroup": "SPEED",
+      "etitle": "Release Speed Bump Slowing Once Over It",
+      "edescr": "Turn on if slowing continues after the bump. The car's shake marks it as passed.\nStock navigation bumps only. The next of two close bumps may be crossed slightly faster.",
+      "cgroup": "速度控制",
+      "ctitle": "越过减速带后立即解除减速",
+      "cdescr": "越过减速带后仍持续减速时开启。根据车身晃动判断已越过。\n仅限原车导航减速带。连续减速带的下一个可能会稍快通过。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "감속제어",

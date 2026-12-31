@@ -21,6 +21,7 @@ from openpilot.system.timezone_helper import apply_timezone
 from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
+from openpilot.selfdrive.carrot.bump_shake import BumpShake
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.signal_road_policy import ROAD_TIMEOUT, navi_motorway
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
@@ -254,6 +255,8 @@ class CarrotServ:
     self.vehicle_bump_hold_time = 0.0
     self.vehicle_bump_hold_last_mono = 0.0
     self.vehicle_bump_last_v_cruise = 0.0
+    self.bump_shake = BumpShake()
+    self.vehicle_bump_passed = False
 
     self.xTurnInfo = -1
     self.xDistToTurn = 0
@@ -362,6 +365,7 @@ class CarrotServ:
     self.autoNaviSpeedBumpSpeed = float(self.params.get_int("AutoNaviSpeedBumpSpeed"))
     self.autoNaviSpeedBumpTime = float(self.params.get_int("AutoNaviSpeedBumpTime"))
     self.autoNaviSpeedBumpEndDistance = float(min(5000, max(0, self.params.get_int("AutoNaviSpeedBumpEndDistance")))) * 0.01
+    self.speedBumpShakeRelease = self._get_bool_param("AutoNaviSpeedBumpShakeRelease", False)
     self.autoNaviSpeedCtrlEnd = self._camera_control_end("AutoNaviSpeedCtrlEnd")
     self.vehicleNaviSpeedCtrlEnd = self._camera_control_end("VehicleNaviSpeedCtrlEnd")
     self.autoNaviRearCameraHoldDistance = float(min(300, max(0, self.params.get_int("AutoNaviRearCameraHoldDistance"))))
@@ -632,6 +636,20 @@ class CarrotServ:
     self.vehicle_bump_hold_time = 0.0
     self.vehicle_bump_hold_last_mono = 0.0
 
+  def _update_vehicle_bump_passed(self, CS, sm, delta_dist):
+    # AutoNaviSpeedBumpShakeRelease: the car's own pitching says the announced stock navigation bump is behind it.
+    # Off, no pose, or anything unclear leaves the release to the navigation point (bump_shake.py).
+    self.vehicle_bump_passed = False
+    if not self.speedBumpShakeRelease or CS is None:
+      return
+    live = sm['livePose']
+    rate = live.angularVelocityDevice
+    fresh = sm.alive['livePose'] and sm.valid['livePose'] and live.inputsOK and live.sensorsOK and rate.valid
+    pose = (sm.logMonoTime['livePose'] * 1e-9, float(rate.y), float(rate.x)) if fresh else None
+    # 0 = no bump to slow for; still called, because the detector counts the driven metres
+    distance = float(CS.speedBumpDistance) if self._vehicle_speed_bump_enabled(CS) else 0.0
+    self.vehicle_bump_passed = self.bump_shake.update(delta_dist, distance, pose)
+
   def _effective_vehicle_bump_distance(self, CS, delta_dist, now):
     if CS is None or self.external_navigation_active or not self.vehicleNaviCanControl or self.autoNaviSpeedCtrlMode < 2:
       self._clear_vehicle_bump_hold()
@@ -646,6 +664,10 @@ class CarrotServ:
     last_v_cruise = float(getattr(self, "vehicle_bump_last_v_cruise", 0.0))
     cruise_increased = last_v_cruise > 0.0 and v_cruise > last_v_cruise + 0.5
     self.vehicle_bump_last_v_cruise = v_cruise
+
+    if getattr(self, "vehicle_bump_passed", False):
+      self._clear_vehicle_bump_hold()
+      return 0.0
 
     if self._speed_bump_control_active(raw_dist):
       if raw_dist <= VEHICLE_BUMP_DROPOUT_HOLD_MAX_DIST and not gas_pressed and not brake_pressed and v_ego > 2.0:
@@ -769,7 +791,7 @@ class CarrotServ:
       # an unlocked section overwrites vehicleNaviSpeed with its bank allowance (up to 250 km/h); 0 = paddle decel
       if v_cruise > 0 and CS.cruiseState.enabled:
         speed = min(speed, v_cruise)
-    elif self._speed_bump_control_active(CS.speedBumpDistance):
+    elif self._speed_bump_control_active(CS.speedBumpDistance) and not getattr(self, "vehicle_bump_passed", False):
       speed = int(self.autoNaviSpeedBumpSpeed)
     else:
       speed = 0
@@ -2084,6 +2106,7 @@ class CarrotServ:
     vehicle_camera_speed = 250
     now = time.monotonic()
     vehicle_speed_camera_active = CS is not None and self._vehicle_speed_camera_enabled(CS)
+    self._update_vehicle_bump_passed(CS, sm, delta_dist)
     vehicle_bump_dist = self._effective_vehicle_bump_distance(CS, delta_dist, now)
     vehicle_bump_active = self._speed_bump_control_active(vehicle_bump_dist)
     vehicle_bump_speed = 250

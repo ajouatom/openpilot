@@ -286,7 +286,16 @@ This does not move the bump or change its approach curve. Normal longitudinal co
 
 As with a camera event, a new accelerator press after a bump signal has begun actual deceleration is treated as a request to ignore that bump. The highest speed reached while accelerating becomes the floor for the rest of the event, and the floor is cleared when the bump event ends. An accelerator held from before deceleration began does not start the override.
 
-If there is no slowing, check mode 2+, event type 22, remaining distance, road category, and the stock-navigation route mode. For late slowing, lower `DecelRate` or raise `BumpTime`; for an incorrect crossing speed, adjust only `BumpSpeed`. If recovery starts late after passing the bump, raise `BumpEndDistance`; if it starts before the bump, lower it.
+### `AutoNaviSpeedBumpShakeRelease`
+
+Off by default. When on, a stock navigation bump is released as soon as the car's own pitching shows that it has driven over it. Use it when a mapped bump lies behind the physical one and the low speed continues after the bump.
+
+- It looks only within 32 m of the received point. It releases at least 3 m (the wheelbase) after the front wheels hit, once the shaking has settled for 1 m.
+- A weak shake, a hit on one side only, or a rough approach is not used; `AutoNaviSpeedBumpEndDistance` then applies as before. It never releases later than before.
+- On a long raised crosswalk it can release before the car has driven down. If two bumps follow each other and the navigation announces only the second, that one may be crossed slightly faster.
+- Bumps from an external navigation app are not affected.
+
+If there is no slowing, check mode 2+, event type 22, remaining distance, road category, and the stock-navigation route mode. For late slowing, lower `DecelRate` or raise `BumpTime`; for an incorrect crossing speed, adjust only `BumpSpeed`. If recovery starts late after passing the bump, turn on `BumpShakeRelease` or raise `BumpEndDistance`; if it starts before the bump, lower it.
 
 <a id="curve-turn"></a>
 ## 4. Curves and turns
