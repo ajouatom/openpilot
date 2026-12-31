@@ -85,7 +85,7 @@ window.CarrotTranslations.register("ko", {
     model_library_orin_default: "기존 연결 방식",
     model_library_orin_trial: "시험",
     model_library_orin_pending: "재연결 대기",
-    model_library_shared: "N16 Nav와 Springbock NOO v8은 내비 경로를 사용합니다. v8은 Jetson 전용이며 앱에서는 기본 Springbock이 실행됩니다. 두 Springbock 모델은 아직 eGPU를 지원하지 않습니다.",
+    model_library_shared: "N16 Nav와 Springbock NOO v8은 내비 경로를 사용합니다. v8은 Jetson 전용이며 앱과 eGPU에서는 내비 경로를 쓰지 않는 기본 Springbock이 실행됩니다.",
     model_library_no_egpu: "eGPU 미지원",
     model_library_px_changes: "학습 방식 변경",
     model_library_px_summary: "V4.4.5와 같은 자료로 500스텝 더 학습했습니다. 당근에서는 Parallax가 지도 없이 작동하며 NOO v8의 기존 경로 입력은 유지됩니다. 조향과 가감속 예측이 달라질 수 있습니다.",

@@ -296,6 +296,10 @@ test('an eGPU alone cannot choose a model it has no package for', t => {
   assert.deepEqual(disabled(), []);
   renderLibrary(library, true);
   assert.deepEqual(disabled(), []);
+  // Both Springbock choices have an eGPU package: standard Springbock.
+  const text = editor.children.map(e => e.textContent || '').join(' ');
+  assert.match(text, /an eGPU runs standard Springbock instead, without navigation/);
+  assert.doesNotMatch(text, /eGPU does not support/);
 });
 
 test('the shared Parallax graph is named after this boot, not always NOO v8', t => {

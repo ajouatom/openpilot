@@ -1566,7 +1566,7 @@ window.CarrotTranslations.register("zh", {
     model_library_pending: "等待 Jetson 清理 · 需要 offroad 连接",
     model_library_protected: "使用中 · 已选择",
     model_library_saved: "已保存 · 重启 comma 与 Jetson 后生效",
-    model_library_shared: "N16 Nav 和 Springbock NOO v8 支持导航路线输入。v8 仅支持 Jetson，App 运行标准 Springbock。两个 Springbock 模型暂不支持 eGPU。",
+    model_library_shared: "N16 Nav 和 Springbock NOO v8 支持导航路线输入。v8 仅支持 Jetson，App 和 eGPU 运行不使用导航路线的标准 Springbock。",
     model_library_no_egpu: "不支持 eGPU",
     model_library_px_changes: "训练方式变化",
     model_library_px_summary: "使用与 V4.4.5 相同的数据继续训练了 500 步。Carrot 中的 Parallax 不读取地图，NOO v8 保留原有的独立路线输入。转向和加减速预测可能发生变化。",

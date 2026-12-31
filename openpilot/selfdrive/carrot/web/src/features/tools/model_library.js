@@ -11,7 +11,7 @@ const EN = {
   current: "eGPU this boot", next: "Model", saved: "Saved. eGPU: reboot to apply. Jetlink host: switches while parked.",
   host_running: "Jetlink host running", host_preparing: "Jetlink host preparing", app_pick: "Sent to Jetlink host",
   app_pick_failed: "download or preparation failed; choose it again to retry",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App runs standard Springbock instead. eGPU does not support either Springbock model yet.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and Springbock NOO v8 support navigation inputs. The v8 model requires Jetson; an App or an eGPU runs standard Springbock instead, without navigation.",
   no_egpu: "no eGPU support",
   px_changes: "Training changes",
   px_summary: "V4.4.6 adds 500 training steps to V4.4.5 on the same data. Carrot runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
