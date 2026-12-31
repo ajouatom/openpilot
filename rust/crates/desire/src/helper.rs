@@ -1807,6 +1807,9 @@ impl DesireHelper {
                         if stalk_press != 0 && since >= 0.0 {
                             self.queued_lane_change = stalk_press;
                         }
+                        if since >= 0.0 {
+                            self.refusal.crossed();
+                        }
                         self.lane_change_ll_prob =
                             maximum(self.lane_change_ll_prob - 2.0 * DT, 0.0);
                         self.on_line
@@ -1831,6 +1834,8 @@ impl DesireHelper {
                                 });
                             if self.lane_change_again {
                                 self.told_again = Some(0);
+                                // The model follows it anew, and so does the driver's no.
+                                self.refusal.watch(self.lane_change_direction);
                             } else if self.told_again.is_none_or(|frames| frames > TOLD_FRAMES) {
                                 self.lane_change_state = State::Finishing;
                                 self.finishing_timer = 0.0;
@@ -4346,7 +4351,8 @@ mod push_tests {
             let moving = frame < 50;
             for (n, line) in d.road.model.lane_lines.iter_mut().enumerate() {
                 let (at, slope) = match (side, moving) {
-                    (_, false) => ([-5.1, -1.7, 1.7, 5.1][n], 0.),
+                    (1, false) => ([-4.7, -1.3, 2.1, 5.5][n], 0.),
+                    (_, false) => ([-5.5, -2.1, 1.3, 4.7][n], 0.),
                     (1, _) => ([-5.4, -1.8, 1.8, 5.4][n] + 0.018 * f64::from(frame), 0.04),
                     _ => ([-5.4, -1.8, 1.8, 5.4][n] - 0.018 * f64::from(frame), -0.04),
                 };
@@ -4442,12 +4448,44 @@ mod push_tests {
             assert!(ends(&|d| d.helper.crossing.since = 0.), "it is over");
             let mut d = on_the_line(side);
             assert_eq!(d.push(-1, 1), State::Finishing, "the driver steers");
-            // He refuses the second go as he does the first.
+        }
+    }
+
+    /// The driver refuses the second go as he does the first: also this near the line, also
+    /// when the change is over on the screen, and no longer once the car is past the line.
+    #[test]
+    fn the_second_go_is_refused_like_the_first() {
+        for (side, after) in [1, 2]
+            .into_iter()
+            .flat_map(|side| ["", "steering off", "no answer", "over"].map(|after| (side, after)))
+        {
             let mut d = on_the_line(side);
             d.push(0, 1);
+            assert!(d.helper.lane_change_again);
             d.road.lane_change_prob = 0.9;
-            assert_eq!(d.push(-1, 6), State::Off);
-            assert!(d.helper.lane_change_refused);
+            match after {
+                "steering off" => {
+                    d.road.lateral_active = false;
+                    assert_eq!(d.push(0, 5), State::Off);
+                    d.road.lateral_active = true;
+                }
+                "no answer" => {
+                    d.road.lane_change_prob = 0.;
+                    assert_eq!(d.push(0, 8), State::Finishing);
+                }
+                "over" => {
+                    let line = usize::from(side);
+                    d.road.model.lane_lines[line][0] = [-2.6, 2.6][line - 1];
+                    d.push(0, 1);
+                }
+                _ => (),
+            }
+            for frame in 1..=20 {
+                d.push(-1, 1);
+                let refused = frame == 6 && after != "over";
+                assert_eq!(d.helper.lane_change_refused, refused, "{after} {frame}");
+            }
+            assert_eq!(d.helper.lane_change_state, State::Off);
         }
     }
 
