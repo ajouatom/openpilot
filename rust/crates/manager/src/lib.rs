@@ -12,6 +12,7 @@ pub mod native_exit;
 pub mod output;
 pub mod parameters;
 pub mod processes;
+mod recording_locks;
 pub mod runtime;
 pub mod signals;
 pub mod startup;

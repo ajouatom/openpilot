@@ -126,6 +126,8 @@ fn string(value: &JsonValue) -> Result<String, Error> {
 pub struct InitPaths<'a> {
     pub shm: &'a Path,
     pub params: &'a Path,
+    /// Where loggerd records. None: no locks are cleared there.
+    pub recordings: Option<&'a Path>,
 }
 
 pub const SUPPORTED_CARS: &[(&str, &str)] = &[
@@ -167,6 +169,13 @@ pub fn initialize_main(
 ) -> Result<(), Error> {
     let result = initialize(params, startup, paths)
         .and_then(|_| write_supported_cars(startup, paths.params));
+    // Under the boot lock: loggerd and the deleter have not started.
+    if let (Ok(()), Some(recordings)) = (&result, paths.recordings) {
+        if let Err(error) = crate::recording_locks::clear(recordings, paths.shm) {
+            // Not `?`: the boot lock is still to be released.
+            let _ = startup.exception("Could not clear stale recording locks", &error.into());
+        }
+    }
     startup.release_boot_lock()?;
     result.map(|_| ())
 }

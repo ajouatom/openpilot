@@ -110,12 +110,17 @@ pub fn run(installation: &Installation) -> Result<(), Error> {
         boot,
         update_status: None,
     };
+    let recordings = (Path::new("/AGNOS").is_file() && !Environment::capture().prepare_only)
+        .then(|| paths.log_root())
+        .transpose()
+        .map_err(|error| Error::Io(std::io::Error::other(error)))?;
     let initialized = initialization::initialize_main(
         &params,
         &mut startup,
         &InitPaths {
             shm: Path::new(paths.shm_path()),
             params: params.directory(),
+            recordings: recordings.as_deref().map(Path::new),
         },
     );
     let update_status = startup.update_status.take();
