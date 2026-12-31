@@ -1,6 +1,6 @@
 //! TBT turn lifetime anchored to wheel-speed distance, with driver abort
 //! evidence. Port of carrot's `tools/jetlink/blink_turn_journey.py`.
-use super::{turn_location::Target, Side};
+use super::Side;
 
 #[derive(Debug, Default)]
 pub struct Travel {
@@ -56,7 +56,6 @@ pub struct Active {
     heading: f64,
     rotation: f64,
     pub entered: bool,
-    target: Option<Target>,
     centred: Option<f64>,
     peak_angle: f64,
 }
@@ -66,7 +65,7 @@ pub struct TurnJourney {
     cue: Option<f64>,
     mode: Option<i32>,
     pub active: Option<Active>,
-    pub pending: Option<(Side, f64, Option<Target>)>,
+    pub pending: Option<(Side, f64)>,
     pub reason: &'static str,
     pub cancelled_until: f64,
 }
@@ -85,8 +84,6 @@ pub struct JourneyInput<'a> {
     pub heading: Option<f64>,
     pub pressed: bool,
     pub torque: f64,
-    pub target: Option<Target>,
-    pub cancelled: bool,
 }
 
 impl TurnJourney {
@@ -104,7 +101,6 @@ impl TurnJourney {
         distance: f64,
         travel: (u64, f64),
         heading: f64,
-        target: Option<Target>,
     ) {
         self.active = Some(Active {
             direction,
@@ -115,7 +111,6 @@ impl TurnJourney {
             heading,
             rotation: 0.,
             entered: false,
-            target,
             centred: None,
             peak_angle: 0.,
         });
@@ -133,7 +128,6 @@ impl TurnJourney {
         if !i.valid
             || i.mode == 0
             || changed
-            || i.cancelled
             || ![i.now, i.cue, i.speed, i.angle, heading, i.torque, travel.1]
                 .iter()
                 .all(|v| v.is_finite())
@@ -152,31 +146,18 @@ impl TurnJourney {
             let distance = i.distance.expect("checked");
             if let Some(a) = &self.active {
                 let next_turn = travel.1 + distance;
-                let same_target = a.target.is_some() && i.target.is_some() && a.target == i.target;
                 // Repeated audio for the same approach must not push the end away.
-                if !same_target && next_turn > a.turn + 10. {
-                    self.pending = Some((direction, next_turn, i.target.clone()));
+                if next_turn > a.turn + 10. {
+                    self.pending = Some((direction, next_turn));
                 }
             } else {
-                self.start(
-                    i.now,
-                    direction,
-                    distance,
-                    travel,
-                    heading,
-                    i.target.clone(),
-                );
+                self.start(i.now, direction, distance, travel, heading);
             }
         }
         let Some(a) = &mut self.active else {
             return None;
         };
-        if a.epoch != travel.0
-            || i.now - a.start >= 300.
-            || (a.target.is_some()
-                && i.target.is_some()
-                && a.target.as_ref().map(|t| &t.2) != i.target.as_ref().map(|t| &t.2))
-        {
+        if a.epoch != travel.0 || i.now - a.start >= 300. {
             self.reset("route_or_distance");
             return None;
         }
@@ -215,16 +196,9 @@ impl TurnJourney {
         if returned || expired {
             self.active = None;
             self.reason = "completed";
-            if let Some((next_direction, next_turn, next_target)) = self.pending.take() {
+            if let Some((next_direction, next_turn)) = self.pending.take() {
                 if next_turn - travel.1 > -30. && next_turn - travel.1 <= 250. {
-                    self.start(
-                        i.now,
-                        next_direction,
-                        next_turn - travel.1,
-                        travel,
-                        heading,
-                        next_target,
-                    );
+                    self.start(i.now, next_direction, next_turn - travel.1, travel, heading);
                 }
             }
         }

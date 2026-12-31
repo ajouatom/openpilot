@@ -18,24 +18,16 @@ rust::Vec<std::uint8_t> rgb_hsv(rust::Slice<const std::uint8_t> data, Dimensions
   const auto input = borrowed_image(data, Layout{size, 3});
   cv::Mat result; cv::cvtColor(input, result, cv::COLOR_RGB2HSV); return owned_bytes(result);
 }
-static Components analyze_components(rust::Slice<const std::uint8_t> data, Dimensions size, bool copy_pixels) {
+Components components(rust::Slice<const std::uint8_t> data, Dimensions size) {
   const auto input = borrowed_image(data, Layout{size, 1});
   cv::Mat labels, stats, centers;
   const int count = cv::connectedComponentsWithStats(input, labels, stats, centers, 8, CV_32S);
   Components result;
   if (labels.type() != CV_32SC1) throw std::runtime_error("OpenCV returned non-integer labels");
-  if (copy_pixels) {
-    const cv::Mat contiguous = labels.isContinuous() ? labels : labels.clone();
-    result.labels = copy_labels(rust::Slice<const std::int32_t>(contiguous.ptr<std::int32_t>(), contiguous.total()));
-  }
+  const cv::Mat contiguous = labels.isContinuous() ? labels : labels.clone();
+  result.labels = copy_labels(rust::Slice<const std::int32_t>(contiguous.ptr<std::int32_t>(), contiguous.total()));
   for (int i=0; i<count; ++i) result.stats.push_back(Component{stats.at<int>(i,0),stats.at<int>(i,1),stats.at<int>(i,2),stats.at<int>(i,3),stats.at<int>(i,4),centers.at<double>(i,0),centers.at<double>(i,1)});
   return result;
-}
-Components components(rust::Slice<const std::uint8_t> data, Dimensions size) {
-  return analyze_components(data, size, true);
-}
-rust::Vec<Component> component_stats(rust::Slice<const std::uint8_t> data, Dimensions size) {
-  return analyze_components(data, size, false).stats;
 }
 rust::Vec<std::uint8_t> morphology_open(rust::Slice<const std::uint8_t> data, Dimensions size, Dimensions kernel) {
   const auto input = borrowed_image(data, Layout{size, 1});

@@ -42,6 +42,7 @@ pub struct Renderer {
     texture_releases: Rc<std::cell::RefCell<Vec<u32>>>,
     resource_releases: Rc<std::cell::RefCell<Vec<resources::Release>>>,
     pub(crate) surface: cxx::UniquePtr<ffi::Surface>,
+    pub(crate) pace: pace::Pace,
     pub config: Config,
     pub(crate) dimensions: (f32, f32),
     pub(crate) polygon_shader: Option<u32>,
@@ -109,13 +110,12 @@ impl Renderer {
                 0
             },
         )?;
-        surface
-            .pin_mut()
-            .target_fps(if std::env::var("OFFSCREEN").as_deref() == Ok("1") {
-                0
-            } else {
-                20
-            });
+        let mut pace = pace::Pace::default();
+        pace.set_fps(if std::env::var("OFFSCREEN").as_deref() == Ok("1") {
+            0
+        } else {
+            20
+        });
         if config.scale != 1.0 {
             surface
                 .pin_mut()
@@ -177,6 +177,7 @@ impl Renderer {
             resource_releases: Rc::default(),
             camera_shaders: [None; 6],
             surface,
+            pace,
             config,
             dimensions,
             polygon_shader: None,
@@ -206,6 +207,7 @@ impl Renderer {
 mod assets;
 mod fonts;
 mod frame;
+mod pace;
 mod paint;
 use fonts::{font_points, resolve_font};
 use paint::convert;

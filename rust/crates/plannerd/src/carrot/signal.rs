@@ -97,10 +97,9 @@ impl CarrotPlanner {
         self.signal_detection_suspended = suspended;
         if suspended
             && input.car.soft_hold_active == 0
-            && self.user_stop_distance < 0.
             && matches!(
                 self.x_state,
-                XState::E2eStop | XState::E2eStopped | XState::E2ePrepare | XState::E2eStopPrepare
+                XState::E2eStop | XState::E2eStopped | XState::E2eStopPrepare
             )
         {
             self.x_state = XState::E2eCruise;
@@ -147,7 +146,6 @@ impl CarrotPlanner {
                 && self.x_state == XState::E2eStopped
                 && self.soft_hold_active == 0
                 && !self.carrot_stay_stop
-                && self.user_stop_distance < 0.
                 && !self.paddle.stop
                 && !input.car.paddle_stop_active
                 && !input.car.brake_pressed
@@ -236,7 +234,6 @@ impl CarrotPlanner {
             )
             && self.soft_hold_active == 0
             && !self.carrot_stay_stop
-            && self.user_stop_distance < 0.
             && !(input.car.brake_pressed
                 || input.car.gas_pressed
                 || input.car.left_blinker
@@ -291,12 +288,8 @@ impl CarrotPlanner {
             brake: input.car.brake_pressed,
             lead: crate::signal::prepare_lead_blocked(input.radar),
             turning: s.turning || input.car.left_blinker || input.car.right_blinker,
-            model_stopping: matches!(
-                self.x_state,
-                XState::E2eStop | XState::E2eStopped | XState::E2ePrepare
-            ),
+            model_stopping: matches!(self.x_state, XState::E2eStop | XState::E2eStopped),
             entry_allowed: !self.red_ignored()
-                && self.user_stop_distance < 0.
                 && self.mode == crate::types::PlannerMode::Acc
                 && self.soft_hold_active == 0,
         };

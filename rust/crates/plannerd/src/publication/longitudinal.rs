@@ -92,7 +92,7 @@ pub fn longitudinal(
         XState::Cruise => 1,
         XState::E2eCruise => 2,
         XState::E2eStop => 3,
-        XState::E2ePrepare => 4,
+        // 4 was e2ePrepare, a state the planner never entered.
         XState::E2eStopped => 5,
         XState::E2eStopPrepare => 6,
     });

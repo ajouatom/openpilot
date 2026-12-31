@@ -324,9 +324,6 @@ impl CarrotPlanner {
         let car = input.car;
         let lead_present = input.traffic_lead();
         let follow = input.lead_in_stop_range(stop_raw);
-        if car.gas_pressed || car.brake_pressed {
-            self.user_stop_distance = -1.;
-        }
         let held = std::mem::replace(&mut self.gas_pressed, car.gas_pressed);
         let pressed = car.gas_pressed && !held;
         match self.red_after_gas {
@@ -438,23 +435,6 @@ impl CarrotPlanner {
                             self.stopping_count = 10;
                             self.x_state = XState::E2eStopped;
                         }
-                    }
-                }
-                XState::E2ePrepare => {
-                    if lead_present {
-                        self.x_state = XState::Lead;
-                    } else if self.atc_active {
-                        if car.gas_pressed {
-                            self.x_state = XState::E2eCruise;
-                        }
-                    } else if !self.signal_detection_suspended
-                        && car.v_ego * 3.6 < 5.
-                        && self.traffic_state != TrafficState::Green
-                    {
-                        self.x_state = XState::E2eStop;
-                        self.actual_stop_distance = 5.;
-                    } else if car.v_ego * 3.6 > 5. {
-                        self.x_state = XState::E2eCruise;
                     }
                 }
                 XState::Lead | XState::Cruise | XState::E2eCruise | XState::E2eStopPrepare => {

@@ -16,8 +16,6 @@ pub struct Meta {
     pub observed_source: String,
     pub isolation_mask: u8,
     pub journal_mono_time: f64,
-    pub manual_lane_indicator: u8,
-    pub manual_lane_mono_time: f64,
     pub prepare_direction: u8,
     pub prepare_source: String,
     /// `"off" | "preLaneChange" | "laneChangeStarting" | "laneChangeFinishing"`.
@@ -33,23 +31,6 @@ pub struct Meta {
 
 /// A journalled ownership record (`boundary-indicator.json`).
 pub type Record = Value;
-
-/// `blink_boundary.vehicle_allowed`.
-pub fn vehicle_allowed(car: &Car, direction: u8) -> bool {
-    matches!(direction, 1 | 2)
-        && car.can_valid
-        && car.drive
-        && car.v_ego.is_finite()
-        && car.v_ego >= MANUAL_INDICATOR_MIN_SPEED
-        // The fresh model-owned edge already proved recent driver intent.
-        && car.steering_torque.is_finite()
-        && !car.trailer_connected
-        && !car.steer_fault_temporary
-        && !car.steer_fault_permanent
-        && !car.left_blinker
-        && !car.right_blinker
-        && car.blinker_lever == 0
-}
 
 /// `blink_observation.allowed`.
 #[allow(clippy::too_many_arguments)]

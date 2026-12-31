@@ -45,7 +45,7 @@ impl Renderer {
         self.surface.pin_mut().set_title(title);
     }
     pub fn set_target_fps(&mut self, fps: i32) {
-        self.surface.pin_mut().target_fps(fps);
+        self.pace.set_fps(fps);
     }
     pub fn fps(&self) -> i32 {
         self.surface.fps()
@@ -79,6 +79,7 @@ impl Renderer {
     }
     pub fn present(&mut self) {
         self.surface.pin_mut().present();
+        self.pace.wait();
     }
     pub fn burn_in(&mut self) -> Result<(), Error> {
         let version = if cfg!(target_os = "macos") {

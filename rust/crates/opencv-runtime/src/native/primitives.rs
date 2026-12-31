@@ -56,25 +56,16 @@ pub fn connected_components(input: ImageView<'_>) -> Result<Components, Error> {
         .map_err(|e| native_error("connectedComponentsWithStats", e))?;
     Ok(Components {
         labels: out.labels,
-        stats: stats(out.stats),
+        stats: out
+            .stats
+            .into_iter()
+            .map(|s| Component {
+                bounds: [s.x, s.y, s.width, s.height],
+                area: s.area,
+                center: [s.center_x, s.center_y],
+            })
+            .collect(),
     })
-}
-fn stats(values: Vec<ffi::Component>) -> Vec<Component> {
-    values
-        .into_iter()
-        .map(|s| Component {
-            bounds: [s.x, s.y, s.width, s.height],
-            area: s.area,
-            center: [s.center_x, s.center_y],
-        })
-        .collect()
-}
-/// Identical component order and stats without exporting the per-pixel label image.
-pub fn component_stats(input: ImageView<'_>) -> Result<Vec<Component>, Error> {
-    format(input, Format::Gray)?;
-    ffi::component_stats(input.data(), size(input.layout().dimensions()))
-        .map(stats)
-        .map_err(|e| native_error("connectedComponentsWithStats", e))
 }
 pub fn morphology_open(input: ImageView<'_>, kernel: Dimensions) -> Result<Image, Error> {
     format(input, Format::Gray)?;
@@ -218,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn hsv_rows_and_stats_match_originals() {
+    fn hsv_rows_match_originals() {
         crate::initialize(2).unwrap();
         let size = cv_dims(739, 31);
         let layout = ImageLayout::new(size, Format::Rgb).unwrap();
@@ -235,24 +226,6 @@ mod tests {
             assert!(row == want);
             for (p, h) in src.chunks_exact(3).zip(row.chunks_exact(3)) {
                 assert_eq!(p[0].max(p[1]).max(p[2]), h[2]);
-            }
-        }
-        let gray = rgb_to_gray(full).unwrap();
-        let mask: Vec<_> = gray
-            .view()
-            .data()
-            .iter()
-            .map(|&v| u8::from(v > 180))
-            .collect();
-        let binary = ImageView::new(&mask, gray.view().layout()).unwrap();
-        for img in [gray.view(), binary] {
-            let full = connected_components(img).unwrap();
-            let stats = component_stats(img).unwrap();
-            assert_eq!(stats.len(), full.stats.len());
-            for (a, b) in stats.iter().zip(full.stats) {
-                assert_eq!((a.bounds, a.area), (b.bounds, b.area));
-                // Empty background has a NaN centroid. Compare every bit, including NaN.
-                assert_eq!(a.center.map(f64::to_bits), b.center.map(f64::to_bits));
             }
         }
     }

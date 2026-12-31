@@ -633,8 +633,6 @@ void Surface::screen_screenshot(rust::Str path) const {
 }
 void Surface::rectangle_lines(int32_t x,int32_t y,int32_t width,int32_t height,uint32_t tint){DrawRectangleLines(x,y,width,height,color(tint));}
 bool Surface::should_close() const { return WindowShouldClose(); }
-void Surface::target_fps(int32_t fps) { SetTargetFPS(fps); }
-float Surface::frame_time() const { return GetFrameTime(); }
 double Surface::time() const { return GetTime(); }
 Sample Surface::sample(int32_t slot) const {
   auto point = GetTouchPosition(slot);

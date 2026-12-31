@@ -158,8 +158,6 @@ pub fn model(md: model_data_v2::Reader<'_>) -> Result<(Model, Meta), Error> {
         observed_source: text(meta.get_observed_indicator_source()),
         isolation_mask: meta.get_indicator_isolation_mask(),
         journal_mono_time: meta.get_indicator_journal_mono_time() as f64 / 1e9,
-        manual_lane_indicator: direction(meta.get_manual_lane_indicator()),
-        manual_lane_mono_time: meta.get_manual_lane_indicator_mono_time() as f64 / 1e9,
         prepare_direction: direction(meta.get_indicator_prepare_direction()),
         prepare_source: text(meta.get_indicator_prepare_source()),
         lane_change_state: match meta.get_lane_change_state() {

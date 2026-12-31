@@ -89,10 +89,8 @@ void *library() {
                               "ImageFlipVertical",
                               "ExportImage",
                               "WindowShouldClose",
-                              "SetTargetFPS",
                               "SetExitKey",
                               "IsMouseButtonPressed",
-                              "GetFrameTime",
                               "GetTime",
                               "GetTouchPosition",
                               "IsMouseButtonDown",
@@ -257,10 +255,8 @@ FORWARD(void, ImageFlipVertical, (Image * image), (image))
 FORWARD(bool, ExportImage, (Image image, const char *path), (image, path))
 FORWARD(unsigned char *, ExportImageToMemory, (Image image,const char *extension,int *size), (image,extension,size))
 FORWARD(bool, WindowShouldClose, (), ())
-FORWARD(void, SetTargetFPS, (int fps), (fps))
 FORWARD(void, SetExitKey, (int key), (key))
 FORWARD(bool, IsMouseButtonPressed, (int button), (button))
-FORWARD(float, GetFrameTime, (), ())
 FORWARD(double, GetTime, (), ())
 FORWARD(Vector2, GetTouchPosition, (int slot), (slot))
 FORWARD(bool, IsMouseButtonDown, (int slot), (slot))
