@@ -256,7 +256,7 @@ All of these must be true: automatic increase is not paused; a lead is within ab
 ### `AutoRoadSpeedAdjust`
 
 > [!IMPORTANT]
-> The current code returns before this setting is evaluated when the ceiling calculated by `AutoSpeedUptoRoadSpeedLimit` is below 1 km/h. Therefore `AutoSpeedUptoRoadSpeedLimit=0` effectively disables `AutoRoadSpeedAdjust` too.
+> With `AutoSpeedUptoRoadSpeedLimit=0`, `-1` does nothing. `1–100` still lowers the set speed when the limit drops.
 
 | Value | Behavior when the road limit changes |
 |---:|---|

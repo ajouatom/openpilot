@@ -278,7 +278,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 ### `AutoRoadSpeedAdjust`
 
 > [!IMPORTANT]
-> 현재 코드에서 이 설정은 `AutoSpeedUptoRoadSpeedLimit`로 계산한 상한이 1km/h 미만이면 실행되기 전에 반환됩니다. 즉 `AutoSpeedUptoRoadSpeedLimit=0`이면 `AutoRoadSpeedAdjust`도 사실상 적용되지 않습니다.
+> `AutoSpeedUptoRoadSpeedLimit=0`이면 `-1`은 적용되지 않습니다. `1~100`은 `0`이어도 제한속도가 내려갈 때 적용됩니다.
 
 | 값 | 제한속도가 바뀔 때의 현재 코드 동작 |
 |---:|---|
