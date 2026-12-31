@@ -1,5 +1,8 @@
 use super::{CarrotServ, NavigationState};
-use crate::{navigation::Projected, sources::Source};
+use crate::{
+    navigation::Projected,
+    sources::{Control, Source},
+};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -15,6 +18,19 @@ pub enum TrafficAction {
 }
 
 impl CarrotServ {
+    pub fn put_navi_fix(&mut self, control: &Control, stamp: f64) {
+        self.gps.sources.put(
+            super::gps_sources::Source::ExternalNavi,
+            super::gps_sources::Fix {
+                latitude: control.position_latitude,
+                longitude: control.position_longitude,
+                heading: Some(control.position_heading_deg),
+                speed: control.position_speed_kph / 3.6,
+                stamp,
+            },
+        );
+    }
+
     pub fn project(&mut self, projected: Projected) -> Option<TrafficAction> {
         let was_active = self.navi_active;
         self.nav.next_road_width = projected
@@ -139,16 +155,7 @@ impl CarrotServ {
                     .position_received_mono_s
                     .unwrap_or(snapshot.received_mono_s);
                 self.gps.last_calculate = self.gps.last_navi;
-                self.gps.sources.put(
-                    super::gps_sources::Source::ExternalNavi,
-                    super::gps_sources::Fix {
-                        latitude: self.gps.navi_latitude,
-                        longitude: self.gps.navi_longitude,
-                        heading: Some(self.gps.angle),
-                        speed: self.gps.speed / 3.6,
-                        stamp: self.gps.last_navi,
-                    },
-                );
+                self.put_navi_fix(control, self.gps.last_navi);
             }
         }
         if new_session || projected.sequences[5] != self.sequences[5] {

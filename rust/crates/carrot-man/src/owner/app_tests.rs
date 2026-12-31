@@ -254,3 +254,30 @@ fn a_held_turn_does_not_renew_an_old_position() {
     assert_eq!(phone.owner.serv.nav.turn_info, 1);
     assert_eq!(phone.owner.serv.gps.position_source, "none");
 }
+
+/// An app that sends its position only (it opens, or its map stays on
+/// without guidance): the position counts, and nothing else is taken over.
+#[test]
+fn a_position_without_guidance_is_a_position() {
+    let mut phone = Phone::new();
+    phone.owner.route.source.mapbox = vec![(36., 126.), (36.1, 126.1)];
+    let mut p = guiding(0);
+    drop_turn(&mut p);
+    drop_route(&mut p);
+    p.speed = Default::default();
+    p.navigation_status = Default::default();
+    phone.send(&p, 1.);
+    let serv = &phone.owner.serv;
+    assert_eq!(serv.gps.position_source, "external_navi");
+    assert_eq!((serv.gps.latitude, serv.gps.longitude), (37.5415, 126.9731));
+    assert_eq!((serv.navi_active, serv.nav.active_carrot), (false, 0));
+    assert_eq!(
+        phone.owner.route.source.route().len(),
+        2,
+        "Mapbox's own route"
+    );
+    // The same item again is not a new position.
+    p.vehicle.meta.received_mono_time_nanos = 100_500_000_000;
+    phone.send(&p, 3.);
+    assert_eq!(phone.owner.serv.gps.position_source, "none");
+}

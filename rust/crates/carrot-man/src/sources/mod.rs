@@ -134,6 +134,16 @@ impl SourceStore {
         true
     }
 
+    /// The position of a carrotNavi app that sends no guidance yet, or none
+    /// any more. It owns no navigation: another source's guidance and the
+    /// saved route stay.
+    pub fn idle_position(&self) -> Option<&Control> {
+        self.snapshots
+            .get(&Source::CarrotNaviV2)
+            .filter(|s| s.lifecycle == Lifecycle::Idle && s.control.position_present)
+            .map(|s| &s.control)
+    }
+
     pub fn record_transport_loss(&mut self, source: Source, session: &str, now: f64) -> bool {
         if !now.is_finite()
             || self
