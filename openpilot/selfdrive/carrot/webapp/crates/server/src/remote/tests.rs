@@ -42,11 +42,6 @@ fn only_a_session_address_counts() {
 }
 
 #[test]
-fn the_previous_channel_is_still_a_usable_address() {
-    assert!(webhook::unmask(CHANNEL, MASK).is_some_and(|url| webhook::is_discord(&url)));
-}
-
-#[test]
 fn the_message_keeps_the_known_layout() {
     let device = json!({"carName": "TEST CAR", "serial": "TESTDEVICE01", "branch": "trial",
         "commit": "0123456789abcdef", "commitDate": "2026-01-01 09:00:00"});

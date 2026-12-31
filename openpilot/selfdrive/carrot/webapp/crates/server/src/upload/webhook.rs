@@ -4,14 +4,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::json;
 use std::time::Duration;
 
-/// The channel every device reports to, unless its host names another one.
-/// The mask only keeps the address out of plain-text scans. It is no secret.
-const CHANNEL: &str = concat!(
-    "CxUGAhxOAkMLDhACHQALWk4DAkgCERtdGBFPBAAICBJdQ1tNFV1aU1ZSS0JeRhVY",
-    "Vl9RVV0WHD8eGyw3CCkTJQoeGyVCJTosGiEfMhgPVwJbCwEQVxBqCQBXJQk4BB9Z",
-    "RUEoVxYELSNfWUgCOBUiF0s4HBpsIjcyLw",
-);
-const MASK: &[u8] = b"carrot-log";
 /// Discord refuses a message over 2000 characters.
 const LIMIT: usize = 1900;
 
@@ -23,29 +15,17 @@ pub(crate) fn unmask(channel: &str, mask: &[u8]) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The first address the owner set. Without one the built-in channel, unless `off` is on.
-pub(crate) fn address(names: &[&str], off: &str, channel: &str, mask: &[u8]) -> Option<String> {
-    let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
-    let off = env(off).is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    });
+/// The first address the owner set. There is no built-in channel: links to logs
+/// and terminals of this port must not land in the original project's Discord.
+pub(crate) fn address(names: &[&str]) -> Option<String> {
     names
         .iter()
-        .find_map(|name| env(name))
-        .or_else(|| if off { None } else { unmask(channel, mask) })
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
         .filter(|url| is_discord(url))
 }
 
 pub(super) fn device() -> Option<String> {
-    address(
-        &["CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"],
-        "CARROT_DISCORD_WEBHOOK_DISABLE",
-        CHANNEL,
-        MASK,
-    )
+    address(&["CARROT_DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL"])
 }
 
 /// A webhook of Discord itself and nothing else, however the owner wrote it.
@@ -106,8 +86,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_masked_channel_is_a_usable_address() {
-        assert!(unmask(CHANNEL, MASK).is_some_and(|url| is_discord(&url)));
+    fn only_a_discord_webhook_the_owner_set_is_used() {
+        assert_eq!(address(&["CARROT_TEST_UNSET_WEBHOOK"]), None);
+        assert!(is_discord("https://discord.com/api/webhooks/1/token"));
         for url in [
             "https://discord.com.example/api/webhooks/1/token",
             "http://discord.com/api/webhooks/1/token",

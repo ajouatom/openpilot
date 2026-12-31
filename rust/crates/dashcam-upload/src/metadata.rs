@@ -13,8 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-include!(concat!(env!("OUT_DIR"), "/source_defaults.rs"));
-
 pub(crate) fn strip(value: &str) -> &str {
     value.trim_matches(|character: char| {
         character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
@@ -208,15 +206,8 @@ pub fn webhook_url(
             return value;
         }
     }
-    if environment
-        .get("CARROT_DISCORD_WEBHOOK_DISABLE")
-        .is_some_and(|value| {
-            ["1", "true", "yes", "on"].contains(&strip(value).to_lowercase().as_str())
-        })
-    {
-        return String::new();
-    }
-    decode_obfuscated(DEFAULT_WEBHOOK, DEFAULT_KEY)
+    // No built-in channel: results go to Discord only when configured.
+    String::new()
 }
 pub fn fields(value: &Value) -> Result<Fields, Error> {
     serde_json::from_value::<WireValue>(value.clone())

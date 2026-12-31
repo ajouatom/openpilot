@@ -56,14 +56,6 @@ const ADDRESS: Duration = Duration::from_secs(30);
 /// The address answers only once the tunnel has a connection. Most need a second.
 const CONNECTED: Duration = Duration::from_secs(10);
 
-/// The channel of the previous web. The mask only keeps it out of plain-text scans.
-const CHANNEL: &str = concat!(
-    "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVF",
-    "FUYEUE4ZJA0lf0AmBhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYf",
-    "HCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ",
-);
-const MASK: &[u8] = b"carrot-support-v1";
-
 /// What the support channel is told.
 pub(crate) struct Share<'a> {
     pub id: &'a str,
@@ -101,16 +93,11 @@ impl Remote {
         Self(Arc::new(Host {
             stored: data.join("carrot/bin/cloudflared"),
             fixed: named.map(PathBuf::from).or_else(found),
-            webhook: webhook::address(
-                &[
-                    "CARROT_SUPPORT_DISCORD_WEBHOOK_URL",
-                    "CARROT_DISCORD_WEBHOOK_URL",
-                    "DISCORD_WEBHOOK_URL",
-                ],
-                "CARROT_SUPPORT_DISCORD_WEBHOOK_DISABLE",
-                CHANNEL,
-                MASK,
-            ),
+            webhook: webhook::address(&[
+                "CARROT_SUPPORT_DISCORD_WEBHOOK_URL",
+                "CARROT_DISCORD_WEBHOOK_URL",
+                "DISCORD_WEBHOOK_URL",
+            ]),
             params: data.join("params"),
             title: if recovery {
                 "Carrot Remote Terminal (recovery)"
