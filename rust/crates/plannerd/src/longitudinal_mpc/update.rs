@@ -263,6 +263,17 @@ impl LongitudinalMpc {
     }
 
     pub fn run(&mut self, clock: &mut impl FnMut() -> f64) -> Result<Option<i32>, Error> {
+        if self.parked {
+            self.solution_status = 0;
+            self.times = [0.; 4];
+            self.x = [[0.; 3]; 13];
+            self.u = [[0.; 1]; 12];
+            self.speed = [0.; 13];
+            self.acceleration = [0.; 13];
+            self.jerk = [0.; 12];
+            self.previous_acceleration = [0.; 13];
+            return Ok(None);
+        }
         for stage in 0..13 {
             self.solver
                 .set(stage, Field::Parameters, &self.parameters[stage])?;

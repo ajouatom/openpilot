@@ -78,6 +78,8 @@ pub struct LongitudinalMpc {
     pub solution_status: i32,
     pub times: [f64; 4],
     last_warning: f64,
+    /// Set every cycle: the car is parked, so the plan is to stand and needs no solver.
+    pub parked: bool,
     pub cruise_minimum_accel: f64,
     pub maximum_accel: f64,
 }
@@ -121,6 +123,7 @@ impl LongitudinalMpc {
             solution_status: 0,
             times: [0.; 4],
             last_warning: 0.,
+            parked: false,
             cruise_minimum_accel: 0.,
             maximum_accel: 0.,
         };

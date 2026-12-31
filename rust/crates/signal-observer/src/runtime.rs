@@ -110,7 +110,7 @@ fn run_classical_selected(
     let comparison_selection = flag(config, "daytime_comparison_enabled")?;
     let mut last_file = 0.;
     let mut tracker = Process::default();
-    let mut paused = false;
+    let mut paused = None;
     let mut camera_bytes = Vec::new();
     let mut road_pixels = None;
     let mut brake_observer = crate::lead_brake::runtime::Runtime::default();
@@ -148,7 +148,7 @@ fn run_classical_selected(
         let cpu_start = cpu();
         let input_now = monotonic_ns();
         // C4 only. A paused frame carries no signal work, so it may come sooner.
-        if !paused
+        if paused.is_none()
             && (meta.width, meta.height) == (1344, 760)
             && capture.early(meta.frame_id, meta.timestamp_eof)
         {
@@ -175,10 +175,12 @@ fn run_classical_selected(
             tracker = Process::default();
             identity = session();
         }
-        let mainline = (meta.width, meta.height) == (1344, 760) && brake_observer.mainline();
+        let rest = ((meta.width, meta.height) == (1344, 760))
+            .then(|| brake_observer.rest())
+            .flatten();
         if transition(
             &mut paused,
-            mainline,
+            rest,
             &mut tracker,
             &mut identity,
             config,
@@ -187,7 +189,7 @@ fn run_classical_selected(
         )? {
             last_file = 0.;
         }
-        if paused {
+        if paused.is_some() {
             brake_observer.update_crop(
                 crate::lead_brake::runtime::Frame {
                     mode_enabled: mode().enabled(),
@@ -297,37 +299,39 @@ fn run_classical_selected(
             cpu() - cpu_start,
         )));
     }
-    if paused {
-        event("signalMainlineResumed", json!({"reason":"worker_exit"}))?;
+    if let Some(why) = paused {
+        event(
+            &format!("signal{why}Resumed"),
+            json!({"reason":"worker_exit"}),
+        )?;
     }
     Ok(())
 }
 
 fn transition(
-    paused: &mut bool,
-    mainline: bool,
+    paused: &mut Option<&'static str>,
+    rest: Option<&'static str>,
     tracker: &mut Process,
     identity: &mut String,
     config: &Config,
     frame_id: u32,
     event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    if *paused == mainline {
+    if *paused == rest {
         return Ok(false);
     }
-    *paused = mainline;
+    let name = match rest {
+        Some(why) => format!("signal{why}Paused"),
+        None => format!("signal{}Resumed", paused.unwrap_or_default()),
+    };
+    *paused = rest;
     *tracker = Process::default();
     *identity = session();
-    if mainline {
+    if rest.is_some() {
         clear_signal_files(config, event)?;
     }
-    let name = if mainline {
-        "signalMainlinePaused"
-    } else {
-        "signalMainlineResumed"
-    };
     event(
-        name,
+        &name,
         json!({"frame_id":frame_id,"monotonic_ns":monotonic_ns()}),
     )?;
     Ok(true)
@@ -438,10 +442,10 @@ mod mainline_tests {
         };
         let mut process = Process::default();
         let mut id = String::from("old");
-        let mut paused = false;
+        let mut paused = None;
         assert!(transition(
             &mut paused,
-            true,
+            Some("Mainline"),
             &mut process,
             &mut id,
             &cfg,
@@ -449,11 +453,11 @@ mod mainline_tests {
             &mut notify
         )
         .unwrap());
-        assert!(paused && paths.iter().all(|p| !p.exists()));
+        assert!(paused.is_some() && paths.iter().all(|p| !p.exists()));
         let paused_id = id.clone();
         assert!(!transition(
             &mut paused,
-            true,
+            Some("Mainline"),
             &mut process,
             &mut id,
             &cfg,
@@ -464,7 +468,7 @@ mod mainline_tests {
         assert_eq!(id, paused_id);
         assert!(transition(
             &mut paused,
-            false,
+            None,
             &mut process,
             &mut id,
             &cfg,
@@ -473,8 +477,30 @@ mod mainline_tests {
         )
         .unwrap());
         assert_ne!(id, paused_id);
-        assert!(!paused);
+        assert!(paused.is_none());
         assert_eq!(process.snapshot(), Process::default().snapshot());
-        assert_eq!(log, ["signalMainlinePaused", "signalMainlineResumed"]);
+        for (id, rest) in [(4, Some("Park")), (5, None)] {
+            fs::write(&cfg.start, b"old").unwrap();
+            assert!(transition(
+                &mut paused,
+                rest,
+                &mut process,
+                &mut String::new(),
+                &cfg,
+                id,
+                &mut notify
+            )
+            .unwrap());
+            assert_eq!(cfg.start.exists(), rest.is_none());
+        }
+        assert_eq!(
+            log,
+            [
+                "signalMainlinePaused",
+                "signalMainlineResumed",
+                "signalParkPaused",
+                "signalParkResumed"
+            ]
+        );
     }
 }
