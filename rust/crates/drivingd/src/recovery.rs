@@ -2,7 +2,7 @@
 use crate::{
     recovery_policy::{Budget, Policy, State, MAX_INTERNAL_WORK, TASK_SECONDS},
     recovery_prepare::{Preparation, UNUSABLE},
-    recovery_task::{follow_frame_thread, Health, Task, LATE},
+    recovery_task::{follow_frame_thread, Health, Task, GONE, LATE},
     usb_model::UsbModel,
     Error,
 };
@@ -179,12 +179,14 @@ impl Recovery {
                 );
                 self.save()?;
             } else if task.cancelled.load(Ordering::Acquire) {
-                self.policy.state = if self.policy.budget.stopped {
-                    State::Stopped
-                } else {
-                    State::Recovering
-                };
+                // `budget.stopped` may be left from an earlier ignition.
+                if self.policy.state != State::Stopped {
+                    self.policy.state = State::Recovering;
+                }
             } else if task.ready() {
+                // It may wait here longer than TASK_SECONDS; only the cleanup
+                // that can follow is timed.
+                self.task_started = now;
                 if self.policy.state != State::Ready {
                     self.policy.state = State::Ready;
                     self.detail = String::new();
@@ -300,6 +302,7 @@ pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
         });
     retryable(detail, runtime)
         || detail == "eGPU ready wait expired"
+        || detail == GONE
         || failure::gpu_worker_busy(detail)
         || failure::gpu_bootloader_timeout(detail, "load")
         || failure::gpu_mapping_timeout(detail, "load")

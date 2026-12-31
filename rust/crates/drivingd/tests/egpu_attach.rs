@@ -14,7 +14,7 @@ use std::{
 const CAMERA: [u32; 2] = [1344, 760];
 const N16: &str = "52205044e136efb64a6a841c9b016cf35b1db81186dd0f941b62eee5ebdcde24";
 const WORKER: &str = r#"
-import json,os,sys,time,pathlib
+import json,os,signal,sys,time,pathlib
 d=pathlib.Path(sys.argv[1]).parent
 f=lambda n,v: (d/n).read_text() if (d/n).exists() else v
 if (d/'fail_once').exists():
@@ -22,6 +22,7 @@ if (d/'fail_once').exists():
   print('ERROR '+json.dumps(text),flush=True); sys.exit(1)
 (d/'args').write_text(' '.join(sys.argv[5:]))
 time.sleep(float(f('load_s','0')))
+signal.signal(signal.SIGTERM,lambda *_:(time.sleep(float(f('exit_s','0'))),os._exit(0)))
 info=json.loads((d/'info.json').read_text())
 open(sys.argv[2],'r+b').truncate(info['size'])
 o=sys.stdout.buffer; o.write(json.dumps(info).encode()+b'\n'); o.flush()
@@ -69,6 +70,16 @@ impl Rig {
             .unwrap(),
         )
         .unwrap();
+        let device = root.path().join("usb/2-1");
+        fs::create_dir_all(&device).unwrap();
+        for (name, value) in [
+            ("idVendor", "add1"),
+            ("idProduct", "0001"),
+            ("speed", "10000"),
+            ("devnum", "7\n"),
+        ] {
+            fs::write(device.join(name), value).unwrap();
+        }
         let info = Info::new(metadata, CAMERA).unwrap();
         fs::write(
             directory.join("info.json"),
@@ -86,6 +97,7 @@ impl Rig {
             &self.model,
             &bin.join("openpilot-usbgpu-worker"),
             &bin.join("usbgpu-assets"),
+            &self.root.path().join("usb"),
             CAMERA,
         )
         .unwrap();
@@ -203,4 +215,41 @@ fn a_late_frame_while_controlling_cancels_the_load_and_says_so() {
         "GPU load: internal model publication delayed"
     );
     assert_eq!(recovery.policy.budget.bad_loads, 1);
+}
+
+/// 20 Hz frames in accelerated time until handover (true) or this state.
+fn until(recovery: &mut Recovery, now: &mut f64, may_join: bool, state: State) -> bool {
+    for _ in 0..1000 {
+        *now += 0.05;
+        recovery.observe(*now, true, 0.02, false, false).unwrap();
+        if recovery.tick(*now, true, may_join).unwrap().is_some() {
+            return true;
+        }
+        if recovery.policy.state == state {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{:?}: {}", recovery.policy.state, recovery.detail);
+}
+
+#[test]
+fn a_worker_loaded_before_the_egpu_was_away_does_not_take_over() {
+    let rig = Rig::new(&[("exit_s", "0.3")]);
+    let mut recovery = rig.recovery();
+    // An earlier ignition of this boot ended its recoveries.
+    recovery.policy.budget.stopped = true;
+    let mut now = 1000.;
+    assert!(!until(&mut recovery, &mut now, false, State::Ready));
+    // Five minutes on the motorway: loaded, and no moment to hand over.
+    now += 300.;
+    assert!(!until(&mut recovery, &mut now, false, State::Ready));
+    // Out and in again between two looks at the USB list, once a second, so
+    // that `present` never changes.
+    fs::write(rig.root.path().join("usb/2-1/devnum"), "8\n").unwrap();
+    assert!(!until(&mut recovery, &mut now, false, State::Waiting));
+    assert!(recovery.detail.contains("unplugged"), "{}", recovery.detail);
+    // The eGPU that is there now is loaded and used, 10 s later.
+    now += 10.;
+    assert!(until(&mut recovery, &mut now, true, State::Stopped));
 }

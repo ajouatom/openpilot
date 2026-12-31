@@ -3,7 +3,11 @@ use crate::{
     usb_model::{Controls, UsbModel},
     Error,
 };
-use openpilot_usbgpu::{client::Launch, model_delivery::failure, worker_artifact};
+use openpilot_usbgpu::{
+    client::Launch,
+    model_delivery::{failure, presence},
+    worker_artifact,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,6 +27,7 @@ pub struct Preparation {
     pub model: PathBuf,
     pub worker: PathBuf,
     pub assets: PathBuf,
+    pub devices: PathBuf,
     pub camera: [u32; 2],
     pub identity_file: PathBuf,
     pub identity: serde_json::Value,
@@ -44,6 +49,7 @@ impl Preparation {
         model: &Path,
         worker: &Path,
         assets: &Path,
+        devices: &Path,
         camera: [u32; 2],
     ) -> Result<Self, Error> {
         let parent = model
@@ -72,6 +78,7 @@ impl Preparation {
             model: model.to_owned(),
             worker: worker.to_owned(),
             assets: assets.to_owned(),
+            devices: devices.to_owned(),
             camera,
             identity_file,
             identity,
@@ -160,6 +167,8 @@ impl Preparation {
             *unusable = matches!(error, Error::UsbGpu(error)
                 if failure::load_rejects(error, self.runtime_sha256()));
         })?;
+        // Not earlier: the load itself may reset the USB side.
+        model.usb = presence::enumeration(&self.devices);
         let frames = vec![0; model.client.info.frame_size];
         let identity = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
         let mut took = Vec::new();

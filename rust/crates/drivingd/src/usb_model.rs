@@ -30,6 +30,8 @@ impl Controls {
 pub struct UsbModel {
     pub client: Client,
     pub controls: Controls,
+    /// `presence::enumeration` of the eGPU this worker was tested on.
+    pub usb: Option<(PathBuf, String)>,
     last_map_render: Option<u64>,
     inputs: PolicyInputs,
     artifact: Option<PathBuf>,
@@ -93,6 +95,7 @@ impl UsbModel {
         Ok(Self {
             client,
             controls: Controls::default(),
+            usb: None,
             last_map_render: None,
             artifact: None,
             inputs: PolicyInputs::new(

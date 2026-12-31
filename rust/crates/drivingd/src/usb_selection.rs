@@ -87,6 +87,7 @@ pub fn monitor(
                                 &path,
                                 &config.worker,
                                 &config.paths.assets,
+                                &config.devices,
                                 camera,
                             )?;
                             let mut recovery = Recovery::new(preparation)?;

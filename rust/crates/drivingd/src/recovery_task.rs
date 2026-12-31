@@ -12,6 +12,9 @@ use std::{
 /// The load was cancelled for the internal model, not for the eGPU.
 pub const LATE: &str = "internal model publication delayed";
 
+/// The loaded worker is no longer good for a handover; another load may be.
+pub const GONE: &str = "eGPU was unplugged or its prepared worker exited";
+
 pub struct Health {
     origin: Instant,
     published: AtomicU64,
@@ -54,6 +57,9 @@ pub trait Candidate: Send + 'static {
 impl Candidate for crate::usb_model::UsbModel {
     fn alive(&mut self) -> bool {
         self.client.alive()
+            && self.usb.as_ref().is_some_and(|(path, number)| {
+                std::fs::read_to_string(path).is_ok_and(|now| now == *number)
+            })
     }
 }
 struct Shared<T> {
@@ -194,7 +200,7 @@ impl<T: Candidate> Task<T> {
                             .as_mut()
                             .is_some_and(|candidate| !candidate.alive())
                         {
-                            state.error = Some("eGPU prepared worker exited".into());
+                            state.error = Some(GONE.into());
                             worker_cancel.store(true, Ordering::Release);
                         }
                         if worker_cancel.load(Ordering::Acquire) {
