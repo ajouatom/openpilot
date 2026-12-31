@@ -190,22 +190,14 @@ impl Receiver {
                 "session_id",
                 Value::text(self.session_id.as_deref().unwrap_or("")),
             ),
-            (
-                "connected",
-                Value::Bool(self.control_connections > BigInt::zero() && self.session_id.is_some()),
-            ),
+            ("connected", Value::Bool(self.session_started())),
             ("items", Value::Object(items)),
         ])
     }
     pub fn dashboard_snapshot(&self) -> Dashboard {
         Dashboard {
             metadata: Value::object([
-                (
-                    "connected",
-                    Value::Bool(
-                        self.control_connections > BigInt::zero() && self.session_id.is_some(),
-                    ),
-                ),
+                ("connected", Value::Bool(self.session_started())),
                 (
                     "session_id",
                     Value::text(self.session_id.as_deref().unwrap_or("")),

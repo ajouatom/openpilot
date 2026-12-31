@@ -74,6 +74,7 @@ impl Inputs {
                     "CANFD_NAVI_SEGMENT_099",
                     "CANFD_NAVI_PROFILE_093",
                     "CANFD_NAVI_PROSHORT_094",
+                    "NEW_MSG_4B8",
                     "CANFD_NAVI_RAMP_098",
                     "CANFD_NAVI_STUB_09A",
                 ][..]
@@ -329,6 +330,15 @@ impl Inputs {
                 .is_some_and(|data| data.len() == size)
     }
 
+    /// Only an eight-byte 0x4B8 is the alternate PROLONG profile.
+    pub fn profile_4b8_timestamp(&self) -> u64 {
+        if self.pt.raw.get(&0x4b8).is_some_and(|raw| raw.len() == 8) {
+            self.stamp(Channel::Pt, "NEW_MSG_4B8")
+        } else {
+            0
+        }
+    }
+
     pub fn captured(&self, key: &str) -> Result<Option<Values>, Error> {
         self.captures
             .get(key)
@@ -458,6 +468,41 @@ mod tests {
         let inputs = Inputs::new(&current, &canfd("HYUNDAI_TUCSON_4TH_GEN"), 0).unwrap();
         assert!(inputs.pt.states.contains_key(&0x4BA));
         assert!(inputs.pt.states.contains_key(&0x4B7));
+    }
+
+    #[test]
+    fn alternate_profile_requires_eight_bytes_on_the_powertrain_bus() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.dbc");
+        let dbc = "BO_ 463 CRUISE_BUTTONS: 8 XXX\n\
+                   BO_ 896 CANFD_NAVI_STATUS_380: 24 XXX\n\
+                   BO_ 1208 NEW_MSG_4B8: 8 XXX";
+        std::fs::write(&path, dbc).unwrap();
+        for candidate in ["GENESIS_GV80", "KIA_EV4", "KIA_PV5"] {
+            let mut inputs = Inputs::new(&path, &canfd(candidate), 0).unwrap();
+            assert!(inputs.pt.states[&0x4b8].ignore_alive);
+            for (stamp, bus, size, expected) in [
+                (1, 1, 8, 0),
+                (2, 0, 7, 0),
+                (3, 0, 8, 3),
+                (4, 0, 12, 0),
+                (5, 0, 8, 5),
+            ] {
+                let frame = openpilot_can::Frame {
+                    address: 0x4b8,
+                    data: vec![0; size],
+                    bus,
+                };
+                inputs
+                    .pt
+                    .update(&[Packet {
+                        mono_time: stamp,
+                        frames: vec![frame],
+                    }])
+                    .unwrap();
+                assert_eq!(inputs.profile_4b8_timestamp(), expected);
+            }
+        }
     }
 
     #[test]

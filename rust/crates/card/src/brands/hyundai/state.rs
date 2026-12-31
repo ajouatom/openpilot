@@ -268,7 +268,8 @@ impl State {
                     .unwrap_or(0),
                 raw: pt.raw.get(&address).map_or(&[][..], Vec::as_slice),
             };
-            let speed = f64::from(ret.reborrow_as_reader().get_v_ego());
+            // Not v_ego: its filter goes below zero at a stop, and that is no speed.
+            let speed = f64::from(ret.reborrow_as_reader().get_v_ego_raw());
             let reverse = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Reverse;
             self.vehicle_gps
                 .update(

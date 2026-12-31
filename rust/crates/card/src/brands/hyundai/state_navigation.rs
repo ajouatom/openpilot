@@ -1,5 +1,5 @@
 use super::{
-    navigation::{Input, Output},
+    navigation::{Input, Output, Profile},
     parser_inputs::Channel,
     state::State,
     state_fields::{float32, timestamp},
@@ -13,6 +13,7 @@ pub struct NavigationData {
     segment: Option<Values>,
     curve_segment: Option<Values>,
     profile: Option<Values>,
+    profile_slot1: Option<Profile>,
     profile_4b8: Option<Values>,
     status: Option<Values>,
     status_codes: Option<super::navigation::ev4_section::Status>,
@@ -58,6 +59,7 @@ impl NavigationData {
             segment: self.segment.as_ref(),
             curve_segment: self.curve_segment.as_ref(),
             profile: self.profile.as_ref(),
+            profile_slot1: self.profile_slot1,
             profile_4b8: self.profile_4b8.as_ref(),
             status: self.status.as_ref(),
             status_codes: self.status_codes,
@@ -116,6 +118,11 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         // PV5 only: 0x099 feeds the curve route state, never the camera route filter (source does the same).
         curve_segment: state.inputs.captured("navi_curve_segment_099")?,
         profile: state.inputs.captured("navi_profile_4be")?,
+        profile_slot1: if wrapped_or_ev4 {
+            pt.raw.get(&0x093).and_then(|raw| Profile::slot1(raw))
+        } else {
+            None
+        },
         profile_4b8: state.inputs.captured("navi_profile_4b8")?,
         status: state.inputs.captured("navi_status_380")?,
         alt: super::navigation::alt_head_unit::AltInput {
@@ -166,12 +173,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             },
             None,
         ),
-        // Legacy head units only (carrot a76e989f): PV5/EV4 carry the profile on 0x093.
-        profile_4b8_timestamp: if wrapped_or_ev4 {
-            0
-        } else {
-            timestamp(state, Channel::Pt, "NEW_MSG_4B8", None)
-        },
+        profile_4b8_timestamp: state.inputs.profile_4b8_timestamp(),
         position_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B4", None),
         segment_timestamp: timestamp(
             state,

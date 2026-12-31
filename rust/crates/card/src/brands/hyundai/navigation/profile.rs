@@ -41,6 +41,22 @@ impl Profile {
         })
     }
 
+    /// The wrapped 0x093 can carry a second PROLONG in bytes 16..24.
+    pub fn slot1(raw: &[u8]) -> Option<Self> {
+        let bits = u64::from_le_bytes(raw.get(16..24)?.try_into().ok()?);
+        if bits == 0 || bits == u64::MAX {
+            return None;
+        }
+        Some(Self {
+            value: u32::try_from(bits & 0xffff_ffff).ok()?,
+            offset: u32::try_from((bits >> 32) & 0x1fff).ok()?,
+            counter: u32::try_from((bits >> 45) & 3).ok()?,
+            update: u32::try_from((bits >> 47) & 1).ok()?,
+            path: u8::try_from((bits >> 48) & 0x3f).ok()?,
+            profile_type: u8::try_from((bits >> 54) & 0x1f).ok()?,
+        })
+    }
+
     pub fn classify(self) -> Option<(EventType, f64, u8)> {
         if self.profile_type != 16 {
             return None;

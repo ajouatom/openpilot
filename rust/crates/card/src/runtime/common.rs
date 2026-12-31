@@ -21,7 +21,6 @@ impl Common {
         assets: &Path,
         numerics: &Path,
     ) -> Result<Self, Error> {
-        settings.put("LongitudinalPersonalityMax", b"3")?;
         let candidate = cp.get_car_fingerprint()?.to_str()?;
         let mut firmware = String::new();
         for fw in cp.get_car_fw()? {
