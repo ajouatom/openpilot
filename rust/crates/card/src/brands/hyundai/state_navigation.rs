@@ -140,12 +140,7 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
             },
             None,
         ),
-        // Legacy head units only (carrot a76e989f): PV5/EV4 carry the profile on 0x093.
-        profile_4b8_timestamp: if wrapped_or_ev4 {
-            0
-        } else {
-            timestamp(state, Channel::Pt, "NEW_MSG_4B8", None)
-        },
+        profile_4b8_timestamp: state.inputs.profile_4b8_timestamp(),
         position_timestamp: timestamp(state, Channel::Pt, "NEW_MSG_4B4", None),
         segment_timestamp: timestamp(
             state,

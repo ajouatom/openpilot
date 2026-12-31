@@ -54,7 +54,7 @@ pub struct Input<'a> {
     /// PV5 0x099, used only for the curve route state.
     pub curve_segment: Option<&'a Values>,
     pub profile: Option<&'a Values>,
-    /// GV80 legacy head unit PROLONG profile on 0x4B8 (carrot a76e989f).
+    /// Alternate eight-byte PROLONG profile on 0x4B8, selected by receipt.
     pub profile_4b8: Option<&'a Values>,
     pub status: Option<&'a Values>,
     pub proshort: Option<&'a Values>,
@@ -443,24 +443,53 @@ mod ev4_tests {
     }
 
     #[test]
-    fn legacy_4b8_profile_feeds_the_same_events_as_4be() {
-        // carrot a76e989f: GV80 sends PROLONG on 0x4B8; PV5/EV4 ignore it.
-        let profile = camera_profile(400.);
-        for (wrapped, ev4, expected) in [(false, false, 1), (false, true, 0), (true, false, 0)] {
-            let mut navigation = Navigation::with(wrapped, ev4, 3., 1, false);
-            let mut gv80 = input(None, 0, 0);
-            gv80.profile_4b8 = Some(&profile);
-            gv80.profile_4b8_timestamp = 500;
+    fn alternate_profile_is_received_on_all_variants() {
+        let bump = values(&[
+            ("PROLONG_VALUE", 6.),
+            ("PROLONG_OFFSET", 317.),
+            ("PROLONG_PATH_INDEX", 8.),
+            ("PROLONG_PROFILE_TYPE", 16.),
+        ]);
+        for (wrapped, ev4) in [(false, false), (false, true), (true, false)] {
+            let mut nav = Navigation::with(wrapped, ev4, 3., 1, false);
+            let mut frame = input(None, 0, 0);
+            frame.profile_4b8 = Some(&bump);
+            frame.profile_4b8_timestamp = 500;
             let mut output = Output::default();
-            navigation
-                .update_events(&gv80, &mut output, false)
-                .expect("update");
-            assert_eq!(
-                navigation.events.len(),
-                expected,
-                "wrapped {wrapped} ev4 {ev4}"
-            );
-            assert!(output.available || wrapped || ev4);
+            nav.update_events(&frame, &mut output, false).unwrap();
+            assert!(output.available && output.active);
+            assert_eq!(output.bump_distance, 317.);
+            nav.total_distance += 100.;
+            nav.update_events(&frame, &mut output, false).unwrap();
+            assert_eq!(output.bump_distance, 217.);
+            assert_eq!(nav.events.len(), 1);
+        }
+    }
+
+    #[test]
+    fn newest_profile_controls_the_zone_regardless_of_address() {
+        let zone = |value| {
+            values(&[
+                ("PROLONG_VALUE", value),
+                ("PROLONG_OFFSET", 0.),
+                ("PROLONG_PROFILE_TYPE", 16.),
+            ])
+        };
+        let primary = zone(215.); // 0xd7, 60 km/h
+        let alternate = zone(183.); // 0xb7, 50 km/h
+        for (ts, alt_ts, expected) in [(1, 2, 50.), (2, 1, 60.), (1, 1, 50.)] {
+            let mut nav = Navigation::with(false, false, 3., 1, false);
+            let mut frame = input(None, 0, 0);
+            frame.profile = Some(&primary);
+            frame.profile_timestamp = ts;
+            frame.profile_4b8 = Some(&alternate);
+            frame.profile_4b8_timestamp = alt_ts;
+            let mut output = Output {
+                speed_limit: 50.,
+                ..Output::default()
+            };
+            nav.update_events(&frame, &mut output, true).unwrap();
+            assert_eq!(nav.speed_zone_speed, expected);
         }
     }
 

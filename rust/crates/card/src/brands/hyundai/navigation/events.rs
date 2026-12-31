@@ -2,6 +2,23 @@ use super::{EventType, Input, Navigation, Output, Profile};
 use crate::brands::hyundai::Error;
 
 impl Navigation {
+    fn consume_alternate_profile(
+        &mut self,
+        input: &Input<'_>,
+        output: &Output,
+        camera: bool,
+        controlled_access: bool,
+    ) -> Result<(), Error> {
+        if let Some(data) = input.profile_4b8 {
+            let timestamp = input.profile_4b8_timestamp;
+            if timestamp > self.profile_4b8_timestamp {
+                self.profile_4b8_timestamp = timestamp;
+                self.handle_profile(data, timestamp, output, camera, controlled_access)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn update_events(
         &mut self,
         input: &Input<'_>,
@@ -182,6 +199,11 @@ impl Navigation {
         if self.mode == 0 && !self.school_control {
             return Ok(false);
         }
+        // The primary wins if newer. On a tie the alternate runs last.
+        let alternate_first = input.profile_4b8_timestamp < input.profile_timestamp;
+        if alternate_first {
+            self.consume_alternate_profile(input, output, camera, controlled_access)?;
+        }
         if let Some(data) = input.profile {
             let timestamp = input.profile_timestamp;
             if timestamp > self.profile_timestamp {
@@ -189,13 +211,8 @@ impl Navigation {
                 self.handle_profile(data, timestamp, output, camera, controlled_access)?;
             }
         }
-        // carrot a76e989f: GV80 head units send the same PROLONG profile on 0x4B8.
-        if let Some(data) = input.profile_4b8 {
-            let timestamp = input.profile_4b8_timestamp;
-            if !self.wrapped && !self.ev4 && timestamp > self.profile_4b8_timestamp {
-                self.profile_4b8_timestamp = timestamp;
-                self.handle_profile(data, timestamp, output, camera, controlled_access)?;
-            }
+        if !alternate_first {
+            self.consume_alternate_profile(input, output, camera, controlled_access)?;
         }
         let mut status_event = self.camera_event.clone().map(|cached| {
             self.events
