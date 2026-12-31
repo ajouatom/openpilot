@@ -114,6 +114,7 @@ class JetlinkClient:
     self._allow_request_chunks = allow_request_chunks
     self._allow_output_projection = allow_output_projection
     self._parallax_negotiated = False
+    self._noo_maps = None
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -249,6 +250,7 @@ class JetlinkClient:
       if hasattr(type(layer), '_send_bounded_request'):
         layer.request_chunks_enabled = False
     self._parallax_negotiated = False
+    self._noo_maps = None
     self._projection_negotiated = False
     self._projection_spec = None
     self._projection_spec_ok = False
@@ -259,6 +261,8 @@ class JetlinkClient:
     from jetlink import deferred_map
     if version == 2:
       client[px.CAPABILITY] = px.SPEC_SHA
+      if px.V8:
+        client[px.MAP_CAPABILITY] = True
       client[deferred_map.CAPABILITY] = deferred_map.descriptor()
     if version == 2 and self._allow_output_projection:
       client[projection.CAPABILITY] = projection.descriptor()
@@ -281,6 +285,8 @@ class JetlinkClient:
       raise LinkError(f"server selected protocol {selected!r}, transport speaks protocol {version}")
     self._stateful_v2 = selected == 2 and response.get('stateful_v2') is True
     self._parallax_negotiated = self._stateful_v2 and response.get(px.CAPABILITY) == px.SPEC_SHA
+    if px.V8 and self._parallax_negotiated and response.get(px.MAP_CAPABILITY) is True:
+      self._noo_maps = px.NooMaps()
     self._projection_negotiated = (self._allow_output_projection and self._stateful_v2 and
                                   projection.matches(response.get(projection.CAPABILITY)))
     from jetlink.packed_codec import CAPABILITY
@@ -348,6 +354,8 @@ class JetlinkClient:
     self.progress_cb = progress
     self._should_stop = should_stop or (lambda: False)
     self.spec = None
+    if self._noo_maps is not None:
+      self._noo_maps.clear()
     self._v3_map = None
     self._engine_state = None
 
@@ -493,6 +501,7 @@ class JetlinkClient:
       self._infer_started = time.monotonic()
       self._infer_frame_id = frame_id
       self.last_map_used = False
+      self.last_noo_map_reused = False
       if nav_metadata is not None:
         from jetlink.deferred_map import Sender
         if not self.deferred_map_available or version != 2:
@@ -514,7 +523,12 @@ class JetlinkClient:
         flags |= V3.Flag.NAV_MAP
         parts = (warped, packed, nav_map)
       elif px.V8 and self.spec.sha256 == px.MODEL_SHA:
-        parts = (warped, *px.compact_noo(packed, self.spec))
+        context = px.compact_noo(packed, self.spec)
+        if self._noo_maps is not None:
+          context, map_flags = self._noo_maps.encode(context, self.spec, frame_id, reset)
+          self.last_noo_map_reused = bool(map_flags & px.MAP_REF_FLAG)
+          flags |= map_flags
+        parts = (warped, *context)
       elif version == 2 and self.spec.stateful and self._lz4 and not flags & 64:
         from jetlink.block_codec import encode as encode_block, FLAG as LZ4_FLAG
         block = encode_block(parts)
