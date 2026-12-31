@@ -247,8 +247,32 @@ fn ensure_original(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// carrot's installed files for `model`, empty but of the right size.
+    pub fn install(cache: &Path, model: &Manifest) -> PathBuf {
+        let directory = cache.join("precompiled").join(&model.sha256);
+        fs::create_dir_all(directory.join("runtime-f0660608e381557a")).unwrap();
+        let artifact = |size| serde_json::json!({"url":"file","size":size,"sha256":model.sha256});
+        let mut value = serde_json::json!({
+            "protocol": 1, "format": "comma-generic-onnx", "gpu_arch": "gfx1200",
+            "serialization": "persistent-buffer-v1", "frame_skip": 4,
+            "camera_resolutions": [[1928, 1208], [1344, 760]],
+            "model_sha256": model.sha256, "pickle": artifact(model.size), "runtime": artifact(1),
+            "catalog_url": catalog_url(model).unwrap(),
+            "runtime_directory": "runtime-f0660608e381557a",
+        });
+        value["runtime"]["sha256"] =
+            "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf".into();
+        fs::write(directory.join("installed.json"), value.to_string()).unwrap();
+        let path = directory.join("model.pkl");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(model.size)
+            .unwrap();
+        path
+    }
 
     #[test]
     fn every_selectable_model_is_ready_from_carrots_own_files() {
@@ -257,26 +281,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (key, entry) in library.available().unwrap() {
             let model: Manifest = serde_json::from_value(entry["egpu"].clone()).unwrap();
-            let directory = root.path().join("precompiled").join(&model.sha256);
-            fs::create_dir_all(directory.join("runtime-f0660608e381557a")).unwrap();
-            let artifact =
-                |size| serde_json::json!({"url":"file","size":size,"sha256":model.sha256});
-            let mut value = serde_json::json!({
-                "protocol": 1, "format": "comma-generic-onnx", "gpu_arch": "gfx1200",
-                "serialization": "persistent-buffer-v1", "frame_skip": 4,
-                "camera_resolutions": [[1928, 1208], [1344, 760]],
-                "model_sha256": model.sha256, "pickle": artifact(model.size), "runtime": artifact(1),
-                "catalog_url": catalog_url(&model).unwrap(),
-                "runtime_directory": "runtime-f0660608e381557a",
-            });
-            value["runtime"]["sha256"] =
-                "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf".into();
-            fs::write(directory.join("installed.json"), value.to_string()).unwrap();
-            let path = directory.join("model.pkl");
-            fs::File::create(&path)
-                .unwrap()
-                .set_len(model.size)
-                .unwrap();
+            let path = install(root.path(), &model);
             // No native package in this tree's assets directory, as for Springbock.
             let assets = root.path().join("usbgpu-assets");
             let ready = installed(&model, root.path(), &assets).unwrap();

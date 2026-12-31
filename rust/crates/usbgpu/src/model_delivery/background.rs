@@ -275,7 +275,9 @@ pub fn run_retrying(
     if !(known || present || compiled) {
         return Ok(());
     }
-    if !known {
+    // A model left from another comma proves no eGPU: jetlink keeps the USB port
+    // of a comma that has one away from a Jetson.
+    if present && !known {
         remember(config.params)?;
     }
     deliver(
@@ -359,4 +361,52 @@ fn deliver(
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plugged_egpu_marks_the_comma_as_having_one() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            models: root.path().join("models"),
+            cache: root.path().join("cache"),
+            assets: root.path().join("assets"),
+        };
+        // The files alone, as after a restored backup.
+        let model = super::super::pinned_manifest();
+        super::super::precompiled::tests::install(&paths.cache, &model);
+        std::fs::File::create(paths.cache.join(model.cache_filename()))
+            .unwrap()
+            .set_len(model.size)
+            .unwrap();
+        let state = serde_json::json!({ "active": model }).to_string();
+        std::fs::write(paths.cache.join("state.json"), state).unwrap();
+        assert!(model::compiled_path(&paths).is_some());
+        let params = Params::open(&root.path().join("params"), "d").unwrap();
+        let usb = root.path().join("usb");
+        let update = || {
+            let config = Config {
+                paths: &paths,
+                params: &params,
+                devices: &usb,
+                manifest_url: "",
+                network_wait_seconds: 0.,
+            };
+            run_retrying(&config, true, &AtomicBool::new(true)).unwrap();
+            remembered(&params).unwrap()
+        };
+        assert!(!update());
+        std::fs::create_dir_all(usb.join("2-1")).unwrap();
+        for (name, value) in [
+            ("idVendor", "add1"),
+            ("idProduct", "0001"),
+            ("speed", "10000"),
+        ] {
+            std::fs::write(usb.join("2-1").join(name), value).unwrap();
+        }
+        assert!(update());
+    }
 }
