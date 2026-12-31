@@ -98,7 +98,6 @@ impl CarrotPlanner {
             && (self.signal_stop_owned || self.start_guard.holding())
             && self.x_state == XState::E2eStopped
             && self.soft_hold_active == 0
-            && self.user_stop_distance < 0.
             && !self.carrot_stay_stop
         {
             self.x_state = XState::E2eCruise;
@@ -202,9 +201,6 @@ impl CarrotPlanner {
         if let (Some(source), Some(decision)) = (signals.as_deref_mut(), &self.start_decision) {
             source.record_start(decision, input.car.v_ego, stop_rl)?;
         }
-        if input.car.gas_pressed || input.car.brake_pressed {
-            self.user_stop_distance = -1.;
-        }
         if start_hold {
             self.signal_stop_owned = true;
             self.x_state = XState::E2eStopped;
@@ -239,28 +235,8 @@ impl CarrotPlanner {
         } else {
             0.
         };
-        if self.user_stop_distance >= 0. && !start_hold {
-            self.signal_stop_owned = false;
-            if self.signal_detection_suspended {
-                stop_model = 0.;
-            }
-            self.user_stop_distance = maximum(0., self.user_stop_distance - travel);
-            self.actual_stop_distance = self.user_stop_distance;
-            self.x_state = if self.user_stop_distance > 0. {
-                XState::E2eStop
-            } else {
-                XState::E2eStopped
-            };
-        } else {
-            self.actual_stop_distance = maximum(0., self.actual_stop_distance - travel);
-        }
-        self.mode = if start_hold {
-            PlannerMode::Acc
-        } else if mode == PlannerMode::Acc && self.x_state == XState::E2ePrepare {
-            PlannerMode::Blended
-        } else {
-            mode
-        };
+        self.actual_stop_distance = maximum(0., self.actual_stop_distance - travel);
+        self.mode = if start_hold { PlannerMode::Acc } else { mode };
         if stop_model == 1000. {
             self.actual_stop_distance = 0.;
         } else if self.actual_stop_distance > 0. {
@@ -323,7 +299,6 @@ impl CarrotPlanner {
                 && !self.start_guard.holding()
                 && self.stop_distance > 0.
                 && self.stop_distance < 300.
-                && self.user_stop_distance < 0.
                 && !self.paddle.stop
                 && self.soft_hold_active == 0
                 && !self.carrot_stay_stop

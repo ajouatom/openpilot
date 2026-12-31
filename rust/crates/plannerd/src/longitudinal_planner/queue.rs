@@ -39,7 +39,6 @@ fn enabled(input: &Input<'_>, carrot: &CarrotPlanner, gate: &Gate) -> bool {
         && input.carrot.car.v_cruise > 0.
         && carrot.x_state == XState::Lead
         && !carrot.carrot_stay_stop
-        && carrot.user_stop_distance < 0.
         && !carrot.prepare_control_active
         && !carrot.start_decision.as_ref().is_some_and(|d| d.hold)
         && !matches!(carrot.signal_observation_color, 1 | 3)
@@ -177,7 +176,7 @@ mod tests {
             enabled(&input, &scene.carrot, &scene.gate)
         }
         assert!(check(None));
-        let blocks: [fn(&mut Scene<'_>); 27] = [
+        let blocks: [fn(&mut Scene<'_>); 26] = [
             |s| s.carrot.lead_response = 4,
             |s| s.input.carrot.personality = Personality::Standard,
             |s| s.gate.acc = false,
@@ -196,7 +195,6 @@ mod tests {
             |s| s.car.v_cruise = 0.,
             |s| s.carrot.x_state = XState::E2eStop,
             |s| s.carrot.carrot_stay_stop = true,
-            |s| s.carrot.user_stop_distance = 0.,
             |s| s.carrot.prepare_control_active = true,
             |s| {
                 s.carrot.start_decision = Some(crate::signal::start::Decision {

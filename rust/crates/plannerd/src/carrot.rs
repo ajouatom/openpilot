@@ -31,7 +31,6 @@ pub enum XState {
     Cruise,
     E2eCruise,
     E2eStop,
-    E2ePrepare,
     E2eStopped,
     E2eStopPrepare,
 }
@@ -110,7 +109,6 @@ pub struct CarrotPlanner {
     red_after_gas: Option<u32>,
     /// The pedal in the last cycle.
     gas_pressed: bool,
-    pub user_stop_distance: f64,
     start_sign_count: u64,
     stop_sign_count: u64,
     /// Camera frames since the model last read a red stop (u64::MAX: none yet).
@@ -197,7 +195,6 @@ impl CarrotPlanner {
             engaged: false,
             red_after_gas: None,
             gas_pressed: false,
-            user_stop_distance: -1.,
             start_sign_count: 0,
             stop_sign_count: 0,
             frames_since_red: u64::MAX,
@@ -1294,10 +1291,6 @@ mod stop_release_tests {
         step(&mut planner, &observation(&car, &red, &radar))?;
         assert_eq!(planner.signal_gap, None);
         radar.lead_one.status = false;
-        planner.user_stop_distance = 8.;
-        step(&mut planner, &observation(&car, &red, &radar))?;
-        assert_eq!(planner.signal_gap, None);
-        planner.user_stop_distance = -1.;
         car.gas_pressed = true;
         step(&mut planner, &observation(&car, &red, &radar))?;
         assert_eq!(planner.signal_gap, None);
@@ -1739,7 +1732,7 @@ mod stop_release_tests {
         let mut input = observation(&car, &model, &radar);
         input.mode_checks = true;
         planner.x_state = XState::E2eStop;
-        planner.user_stop_distance = 5.;
+        planner.actual_stop_distance = 5.;
         let mut remaining = 5.;
         for frame in 1..=6 {
             input.model_ns += 50_000_000;
@@ -1750,7 +1743,6 @@ mod stop_release_tests {
                 let safe = planner.detector.mode(1) == DrivingMode::Safe;
                 assert_eq!(safe, frame == 6);
                 assert_eq!(planner.stop_distance, remaining);
-                assert_eq!(planner.user_stop_distance, remaining);
             }
         }
         Ok(())
