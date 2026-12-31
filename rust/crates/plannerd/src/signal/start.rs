@@ -271,19 +271,27 @@ impl Guard {
             }
         }
     }
+    /// An observer that stopped leaves its last picture as it was.
+    fn fresh(&self, now: f64) -> bool {
+        (0. ..=OBSERVATION_MAX_AGE).contains(&(now - self.timestamp))
+    }
     /// The left arrow has been lit for 0.7 s, as long as a green needs, beside a lamp read
     /// as red meanwhile (letters running over an LED sign are not), and this car
     /// is there to turn left, which no turn signal has to say: it stood through a
     /// green of the same head, or the driving model, which sees the lane, expects a left
     /// turn or wants to go. In other lanes the model did neither while such arrows were
     /// lit (14 stops, 12-14..12-23).
-    fn left_arrow(&mut self, model_green: bool, left_lane: bool) -> bool {
+    fn left_arrow(&mut self, now: f64, model_green: bool, left_lane: bool) -> bool {
+        let fresh = self.fresh(now);
+        self.arrow = self
+            .arrow
+            .take()
+            .filter(|a| fresh && self.timestamp - a.last <= LAMP_GAP);
         self.arrow_wish = self.arrow.is_some() && (self.arrow_wish || model_green);
         self.arrow.as_ref().is_some_and(|a| {
             a.red
                 && a.count >= 4
                 && a.lit >= 0.7 - 1e-9
-                && self.timestamp - a.last <= LAMP_GAP
                 && (self.arrow_ours
                     || self.arrow_wish
                     || left_lane
@@ -398,7 +406,7 @@ impl Guard {
         self.wide.as_ref().is_some_and(|wide| {
             let ts = wide.timestamp;
             wide.green_evidence
-                && (0. ..=OBSERVATION_MAX_AGE).contains(&(now - ts))
+                && wide.fresh(now)
                 && wide.anchors.iter().any(|a| {
                     let lamp = in_road(a.bounds);
                     a.pending == "green"
@@ -454,6 +462,7 @@ impl Guard {
             self.pending.clear();
             self.count = 0;
             self.anchors.clear();
+            self.arrow = None;
         }
         if ts <= self.timestamp || frame <= self.frame {
             if ts == self.timestamp && frame == self.frame {
@@ -725,9 +734,9 @@ impl Guard {
         self.left_turn |= left_lane;
         self.look_wide(now, input.observation.as_ref().filter(|_| !input.lead));
         let model_green = input.model_green && settled;
-        let mut arrow = self.left_arrow(model_green, left_lane);
+        let mut arrow = self.left_arrow(now, model_green, left_lane);
         if let Some(wide) = &mut self.wide {
-            arrow |= wide.left_arrow(model_green, left_lane);
+            arrow |= wide.left_arrow(now, model_green, left_lane);
             wide.arrow_ours = arrow;
         }
         if arrow {
@@ -744,7 +753,9 @@ impl Guard {
                 ..Decision::default()
             };
         }
-        self.arrow_ours = false;
+        // Its pictures stopped: the red beside it counts again.
+        let lost = !self.fresh(now) || evidence == "malformed";
+        self.hold |= std::mem::take(&mut self.arrow_ours) && lost;
         let tap = input.standstill_tap_time;
         if self.hold
             && tap > 0.
@@ -797,7 +808,7 @@ impl Guard {
             green_confirmed: self.release_authorized
                 && self.green_evidence
                 && !self.hold
-                && (0. ..=OBSERVATION_MAX_AGE).contains(&(now - self.timestamp)),
+                && self.fresh(now),
             ..Decision::default()
         }
     }
@@ -1369,6 +1380,68 @@ mod wide_tests {
         assert!(all >= 25, "{all}");
         // It comes into the road picture as well: no new wait.
         assert_eq!(arrow(BEYOND, 30), all);
+    }
+
+    /// The observer stops with the arrow as its last picture, before or after the arrow let
+    /// this car go; then the model wants to go.
+    #[test]
+    fn an_arrow_does_not_outlive_the_road_pictures() {
+        // No picture, the last one again and again, one from the future, one without a time,
+        // pictures without their lamps.
+        for fault in 0..5 {
+            for (left, wish) in [(0., 60), (0., 34), (0.3, 60)] {
+                let mut guard = Guard::default();
+                for frame in 0..100 {
+                    let mut input = input(frame, OURS, &Value::Null);
+                    input.turn_left = left;
+                    input.model_green = frame == wish || frame > 75;
+                    input.departure = input.model_green;
+                    let o = input.observation.as_mut().unwrap();
+                    o["tracks"][0]["arrow"] = true.into();
+                    if (30..70).contains(&frame) {
+                        match fault {
+                            0 => input.observation = None,
+                            1 => {
+                                o["timestamp"] = 105.8.into();
+                                o["frame_id"] = 29.into();
+                            }
+                            2 => o["timestamp"] = 1000.into(),
+                            3 => o["timestamp"] = Value::Null,
+                            _ => o["tracks"] = Value::Null,
+                        }
+                    }
+                    let d = guard.update(&input);
+                    let name = format!("{fault} {left} {wish} {frame} {d:?}");
+                    if (33..70).contains(&frame) {
+                        // The red beside it holds, and the driver is told.
+                        assert!(d.hold && !d.left_arrow, "{name}");
+                        assert_eq!(d.warn, frame == wish, "{name}");
+                    } else if frame < 30 {
+                        assert_eq!(d.left_arrow, left > 0. && frame >= 10, "{name}");
+                    } else if frame >= 70 {
+                        // It needs 0.7 s and its own reason again: the model's wish of then is
+                        // forgotten.
+                        let open = if left > 0. { 74 } else { 76 };
+                        assert_eq!(d.left_arrow, frame >= open, "{name}");
+                        assert_eq!(d.arrow_began, frame == open, "{name}");
+                    }
+                }
+            }
+        }
+        // The camera helper started anew.
+        let mut guard = Guard::default();
+        for frame in 0..20 {
+            let mut input = input(frame, OURS, &Value::Null);
+            input.turn_left = 0.3;
+            let o = input.observation.as_mut().unwrap();
+            o["tracks"][0]["arrow"] = true.into();
+            o["session"] = if frame < 15 { "a" } else { "b" }.into();
+            assert_eq!(
+                guard.update(&input).left_arrow,
+                matches!(frame, 10..=14 | 19),
+                "{frame}"
+            );
+        }
     }
 
     #[test]
