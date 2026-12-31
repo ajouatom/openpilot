@@ -105,8 +105,9 @@ pub struct CarrotPlanner {
     /// The cruise is on (`selfdriveState.enabled`).
     pub engaged: bool,
     /// Set while the count above comes from a first pedal in a signal stop: the frames
-    /// for which the stop has gone on since its release.
-    red_after_gas: Option<u32>,
+    /// for which the stop has gone on since its release (below 0: not looked at yet), and
+    /// the braking, m/s2, up to which it is taken up again.
+    red_after_gas: Option<(i32, f64)>,
     /// The pedal in the last cycle.
     gas_pressed: bool,
     /// The rest of the 10 s of a pedal that ended a stop with the cruise off, while it
@@ -1055,13 +1056,14 @@ mod stop_release_tests {
         // car switch it on; frames until the stop is back.
         let cases = [
             (NO, [0, 0], true, 1),
-            // Down before it: the rest of the 10 s from the press, however long it is held.
-            // For 0.5 s or less it is a brush, and the red counts as if it had not been.
+            // Down before it: 5 s from the release, at most the rest of the 10 s from the
+            // press. For 0.5 s or less it is a brush, and the red counts as if it had not been.
             ([4, 1], [0, 1], true, 1),
             ([4, 6], [0, 4], true, 1),
-            ([4, 6], [0, 5], true, 190),
-            ([4, 10], [0, 1], true, 190),
-            ([4, 6], [0, 12], true, 183),
+            ([4, 6], [0, 5], true, 100),
+            ([4, 10], [0, 1], true, 100),
+            ([4, 6], [0, 12], true, 100),
+            ([4, 60], [0, 30], true, 100),
             ([4, 150], [0, 40], true, 11),
             ([4, 150], [0, 60], true, 1),
             // Let go before it, or down with it or after it: as with the cruise on.
@@ -1085,12 +1087,37 @@ mod stop_release_tests {
                 run(&mut a, held, true, true);
                 let name = format!("{steps} {wait} {by_hand} {pause} {held} {by_itself}");
                 assert_eq!(a.stop_begins(300), Some(back), "{name}");
-                // The next pedal is a first one, unless one came with the cruise on.
+                // The next pedal is a first one, unless the last one is less than 10 s old.
                 a.pedal(7);
-                let next = if back == 10 { 194 } else { 10 };
+                let next = if matches!(back, 10 | 100) { 194 } else { 10 };
                 assert_eq!(a.stop_begins(300), Some(next), "{name}");
             }
         }
+        // After the 5 s a red that needs more than 2 m/s2 is the one being passed. A second
+        // press means the rest of the 10 s whatever the red needs.
+        for (end, again, back) in [(37., 0, 100), (35., 0, 183), (37., 2, 180)] {
+            let mut a = Approach::at(1, 12., [90., 7.], true);
+            run(&mut a, 4, false, false);
+            run(&mut a, 6, false, true);
+            a.car.engine_cruise_returns = true;
+            run(&mut a, 12, true, true);
+            a.plan([end, 0.]);
+            run(&mut a, usize::from(again > 0), true, false);
+            run(&mut a, again, true, true);
+            assert_eq!(a.stop_begins(300), Some(back), "{end} {again}");
+        }
+        // Frames without the red do not shorten the 5 s.
+        let mut a = Approach::at(1, 12., [90., 7.], true);
+        run(&mut a, 4, false, false);
+        run(&mut a, 6, false, true);
+        a.car.engine_cruise_returns = true;
+        run(&mut a, 12, true, true);
+        a.plan([140., 12.]);
+        a.red = false;
+        assert_eq!(a.stop_begins(50), None);
+        a.plan([90., 7.]);
+        a.red = true;
+        assert_eq!(a.stop_begins(300), Some(50));
         // Only a pedal that ended a stop by hand: not one for a light that turns red under
         // it, however lately the driver passed another one with the cruise on.
         let mut a = Approach::fast();

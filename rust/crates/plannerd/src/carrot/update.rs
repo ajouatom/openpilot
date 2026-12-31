@@ -236,11 +236,11 @@ impl CarrotPlanner {
                     .saturating_sub(u32::from(self.model_updated))
             };
         // Under this pedal the engine mode, not the driver, switched the cruise on. Down
-        // for more than 0.5 s it is no brush: the driver goes on past the red, as with a
-        // second press.
+        // for more than 0.5 s it is no brush: the driver goes on past the red, for 5 s from
+        // the release and at most 10 s from the press.
         if self.engaged && (1..=190).contains(&self.gas_by_hand) {
             self.traffic_starting_count = self.gas_by_hand;
-            self.red_after_gas = None;
+            self.red_after_gas = Some(Self::RESTOP_BY_HAND);
         }
         // A lead handover or a driver override still ends the stop immediately.
         if (matches!(self.traffic_state, TrafficState::Off | TrafficState::Green) && !stop_hold)

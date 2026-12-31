@@ -281,22 +281,30 @@ impl CarrotPlanner {
                 || car.navi_without_limit && !self.lever_lamp.signals(car))
     }
 
-    /// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again, and
-    /// the braking, m/s2, up to which it is: beyond that the car would stop past the line.
-    const RESTOP_FRAMES: u32 = 10;
-    const RESTOP_DECEL: f64 = 3.;
+    /// Frames (20 Hz) for which a stop must go on after the pedal to be taken up again.
+    const RESTOP_FRAMES: i32 = 10;
+    /// The frames before that and the braking, m/s2, up to which it is: beyond that the car
+    /// would stop past the line.
+    const RESTOP: (i32, f64) = (0, 3.);
+    /// The same after a pedal under which the engine mode put the cruise back: 5 s from the
+    /// release at the soonest. A red that needs more than 2 m/s2 then is the one that the
+    /// driver is passing, a few metres before its line.
+    pub(super) const RESTOP_BY_HAND: (i32, f64) = (Self::RESTOP_FRAMES - 100, 2.);
 
     /// The driver's pedal or a green from the navigation still keeps a red from
     /// beginning a stop.
     pub(super) fn red_ignored(&self) -> bool {
-        self.traffic_starting_count > 0 && self.red_after_gas != Some(Self::RESTOP_FRAMES)
+        self.traffic_starting_count > 0
+            && self
+                .red_after_gas
+                .is_none_or(|(frames, _)| frames != Self::RESTOP_FRAMES)
     }
 
     /// After the pedal the car still has to stop, and can: the camera and the model see
     /// the red, or the model plans to stand with no car ahead. The latter is a left turn
     /// lane, where the camera names the green beside it. A turn signal says nothing: it may
     /// be on by itself. To pass, for a right turn as well, the driver presses twice.
-    fn stop_goes_on(&self, input: &Input<'_>) -> bool {
+    fn stop_goes_on(&self, input: &Input<'_>, decel: f64) -> bool {
         let end = &input.model.position;
         let (Some(x), Some(y)) = (end.x.last(), end.y.last()) else {
             return false;
@@ -308,7 +316,7 @@ impl CarrotPlanner {
             && self.velocity_filter.mean().is_ok_and(|v| v < 3.);
         !input.car.gas_pressed
             && (red || stands)
-            && input.car.v_ego.powi(2) <= 2. * Self::RESTOP_DECEL * maximum(*x, 1.)
+            && input.car.v_ego.powi(2) <= 2. * decel * maximum(*x, 1.)
     }
 
     pub(super) fn transition(
@@ -329,12 +337,14 @@ impl CarrotPlanner {
         match self.red_after_gas {
             // The second press means it, however soon it comes.
             Some(_) if pressed => self.red_after_gas = None,
-            Some(frames) if frames < Self::RESTOP_FRAMES => {
-                self.red_after_gas = Some(if self.stop_goes_on(input) {
-                    frames + u32::from(self.model_updated)
+            Some((frames, decel)) if frames < Self::RESTOP_FRAMES => {
+                let goes_on = frames < 0 || self.stop_goes_on(input, decel);
+                let frames = if goes_on {
+                    frames + i32::from(self.model_updated)
                 } else {
                     0
-                });
+                };
+                self.red_after_gas = Some((frames, decel));
             }
             _ => {}
         }
@@ -387,7 +397,8 @@ impl CarrotPlanner {
                         // A brush of the pedal does not pass a red (12-24, route 77
                         // segment 292: 40 to 55 km/h toward it). A second one before the
                         // count has run out does: the driver goes on, for 10 s.
-                        self.red_after_gas = (self.traffic_starting_count == 0).then_some(0);
+                        self.red_after_gas =
+                            (self.traffic_starting_count == 0).then_some(Self::RESTOP);
                         self.traffic_starting_count = 200;
                     } else if follow && !self.paddle.moving_lead {
                         self.x_state = XState::Lead;
