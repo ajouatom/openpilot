@@ -56,6 +56,20 @@ pub struct Input<'a> {
     pub boot_ns: u64,
 }
 
+/// Whether the plan starts over from the car's own speed.
+#[derive(Default)]
+struct Start {
+    planned: bool,
+}
+impl Start {
+    /// With the controls off, and in the first cycle of this process: one that restarts
+    /// while the cruise drives knows no speed yet and would plan from a standstill, which
+    /// the controls follow with their hardest braking.
+    fn over(&mut self, off: bool) -> bool {
+        !std::mem::replace(&mut self.planned, true) || off
+    }
+}
+
 // Camera and live radar wakeups may share one radarState selection.
 #[derive(Default)]
 struct TrackHistory {
@@ -117,6 +131,7 @@ pub struct LongitudinalPlanner {
     pub accel_trajectory: [f64; 17],
     pub jerk_trajectory: [f64; 17],
     pub cluster_ratio: f64,
+    start: Start,
     reset_decel_timer: u64,
     reset_decel_start: f64,
     pub cruise_kph: f64,
@@ -183,6 +198,7 @@ impl LongitudinalPlanner {
             accel_trajectory: [0.; 17],
             jerk_trajectory: [0.; 17],
             cluster_ratio: 1.,
+            start: Start::default(),
             reset_decel_timer: 0,
             reset_decel_start: 0.,
             cruise_kph: 0.,
@@ -282,6 +298,15 @@ mod tests {
             lead_two: lead(second),
             ..Radar::default()
         }
+    }
+
+    #[test]
+    fn the_first_plan_of_a_process_starts_from_the_car_also_with_the_controls_on() {
+        let mut start = Start::default();
+        assert_eq!(
+            [false, false, true, false].map(|off| start.over(off)),
+            [true, false, true, false]
+        );
     }
 
     #[test]

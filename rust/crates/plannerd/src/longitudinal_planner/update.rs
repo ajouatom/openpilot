@@ -61,12 +61,14 @@ impl LongitudinalPlanner {
             self.cluster_ratio = car.v_clu_ratio;
             cruise *= car.v_clu_ratio;
         }
-        let reset = (if self.vehicle.longitudinal_control {
+        let off = if self.vehicle.longitudinal_control {
             input.control_state == LongControlState::Off
         } else {
             !input.enabled
-        }) || car.v_cruise == 255.
-            || carrot.soft_hold_active != 0;
+        };
+        let reset = self
+            .start
+            .over(off || car.v_cruise == 255. || carrot.soft_hold_active != 0);
         if let Some(stop) = &mut self.tesla_stop {
             let decision = stop.update(
                 &input.tesla,
