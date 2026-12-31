@@ -42,3 +42,25 @@ pub fn driver_transform(camera: [u32; 2]) -> Result<[f32; 9], Error> {
         _ => Err(Error::Contract("unsupported driver camera dimensions")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The short path of the merged warp kernel is only for this matrix, and the daemon sends no other one.
+    #[test]
+    fn merged_warp_kernel_compares_with_the_matrix_of_this_camera() -> Result<(), Error> {
+        let source = include_str!("../../../tools/model_export/merged/dm_fixed_y.cl");
+        for (index, value) in driver_transform([1344, 760])?.into_iter().enumerate() {
+            let read = format!("as_uint(data1_9[{index}])");
+            let expected = match value.to_bits() {
+                0 => read.clone(),
+                bits => format!("{read}^{bits:#x}u"),
+            };
+            assert!(source.contains(&expected), "{expected}");
+            assert_eq!(source.matches(&read).count(), 1);
+        }
+        assert!(source.contains("if (other == 0u) {"));
+        Ok(())
+    }
+}
