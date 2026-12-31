@@ -174,6 +174,8 @@ pub(super) struct Frame {
     pub asks: u8,
     /// A lane change that is still in the queue.
     pub refused: bool,
+    /// The lane change that has just left the queue goes in once more.
+    pub again: bool,
     pub against: bool,
     pub speed: f64,
     /// Degrees toward the turn.
@@ -244,6 +246,7 @@ impl TurnMemory {
         // They exclude each other: a lane change is only told of without a request.
         match (turn, lane) {
             (Change::Unchanged, Change::Unchanged) if f.refused => Change::Release,
+            (Change::Unchanged, Change::Unchanged) if f.again => Change::Pulse(f.desire),
             (Change::Unchanged, lane) => lane,
             (Change::Skip, Change::Release) => Change::Replace,
             _ => turn,
@@ -520,6 +523,7 @@ pub(super) fn frame(
         },
         by_rule: helper.turn_by_rule,
         refused: helper.lane_change_refused,
+        again: helper.lane_change_again,
         against: car.get_steering_pressed() && if side == 1 { torque < 0. } else { torque > 0. },
         speed,
         wheel: if side == 1 { wheel } else { -wheel },
@@ -557,6 +561,7 @@ mod tests {
         by_rule: false,
         asks: 0b10,
         refused: false,
+        again: false,
         against: false,
         speed: 2.,
         wheel: 14.,
@@ -836,6 +841,26 @@ mod tests {
             ..RIGHT
         };
         assert_eq!(Drive::default().run(1, refused(edge)), Change::Enter(2));
+    }
+
+    #[test]
+    fn a_lane_change_asked_once_more_is_the_only_thing_in_the_queue() {
+        for desire in [3, 4] {
+            let changing = Frame { desire, ..RIGHT };
+            let again = Frame {
+                again: true,
+                ..changing
+            };
+            let mut m = Drive::default();
+            assert_eq!(m.run(100, changing), Change::Unchanged);
+            assert_eq!(m.run(1, again), Change::Pulse(desire));
+            assert_eq!(m.run(1, changing), Change::Unchanged);
+            let refused = Frame {
+                refused: true,
+                ..again
+            };
+            assert_eq!(m.run(1, refused), Change::Release);
+        }
     }
 
     /// 12-21 18:22: 7 km/h beside a bus, then under 5 km/h with the wheel at
@@ -1494,6 +1519,9 @@ mod tests {
                 assert!(!f.refused);
                 helper.lane_change_refused = true;
                 assert!(at(&helper, 10.02).refused);
+                assert!(!f.again);
+                helper.lane_change_again = true;
+                assert!(at(&helper, 10.02).again);
                 helper.lever_turn = false;
                 assert_eq!(at(&helper, 10.02).intent, Intent::Ended);
                 // The navigation's turn, not its lane change.
