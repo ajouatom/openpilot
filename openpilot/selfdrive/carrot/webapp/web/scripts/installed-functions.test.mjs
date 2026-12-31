@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { kstFields, kstToday, rangeQuery, spanLabel, spanOf } from '../apps/web/src/device/logs/download/by-time.ts';
 import { drivePercent, driveJobId, forgetDriveJob, startDrive } from '../apps/web/src/device/logs/upload/drive-job.ts';
-import { settingValue, valueGuide } from '../apps/web/src/device/settings/queries.ts';
+import { limitsMonitoring, settingValue, valueGuide } from '../apps/web/src/device/settings/queries.ts';
 import { describeGpsSpeed } from '../apps/web/src/device/stock/gps-speed.ts';
 import { storageParts, storageSize } from '../apps/web/src/device/system/storage-parts.ts';
 
@@ -67,6 +67,13 @@ test('every setting explains its values in the picker, in three languages', () =
   for (const item of pickers) for (const locale of ['en', 'zh-Hans']) assert.ok(valueGuide(item, locale), item.name + ' ' + locale);
   // A sentence that only mentions some numbers is not a list of choices.
   assert.equal(valueGuide(items.LanelessCentering, 'ko'), undefined);
+});
+
+test('every driver monitoring mode that limits it asks first', () => {
+  const { min, max } = items.DriverMonitoringMode;
+  const modes = Array.from({ length: max - min + 1 }, (_, i) => min + i);
+  assert.deepEqual(modes.filter(mode => limitsMonitoring('DriverMonitoringMode', mode)), [1, 2, 3]);
+  assert.ok(!limitsMonitoring('CruiseGapLevels', 3));
 });
 
 test('a transfer that runs already is followed instead of refused', async t => {
