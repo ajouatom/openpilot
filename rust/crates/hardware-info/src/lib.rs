@@ -1,6 +1,8 @@
 //! Read-only hardware information from system/hardware. Board control and the
 //! hardwared loop remain separate; no method here launches a Python runtime.
 mod error;
+#[allow(unsafe_code)]
+mod gpu;
 mod io;
 mod keyfile;
 mod networks;

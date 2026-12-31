@@ -252,10 +252,13 @@ fn hardware_loop(
         device_state["freeSpacePercent"] = json!(free as f32);
         device_state["deviceType"] = json!(device);
         device_state["memoryUsagePercent"] = json!(usage.memory()?.round_ties_even());
-        device_state["gpuUsagePercent"] = json!(hardware
-            .get_gpu_usage_percent()?
-            .to_f64()?
-            .round_ties_even());
+        // Reading the counter wakes the GPU and restarts its idle timer: let it sleep while parked.
+        let gpu = if policy.started_ts.is_some() {
+            hardware.get_gpu_usage_percent()?.to_f64()?
+        } else {
+            0.
+        };
+        device_state["gpuUsagePercent"] = json!(gpu.round_ties_even());
         let mut cpu = usage.cpu()?;
         let cpu_count = device_state["cpuTempC"].as_array().map_or(0, Vec::len);
         if cpu.len() < cpu_count {
