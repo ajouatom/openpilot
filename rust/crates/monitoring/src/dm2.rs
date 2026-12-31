@@ -133,6 +133,13 @@ impl DriverMonitoring2 {
             let previous = self.monitor.awareness;
             if !source_changed && previous > 0. {
                 self.monitor.awareness = 1. - (1. - previous) * old_budget / budget;
+                // A limit that got shorter still sounds level two first, within the earlier limit.
+                if budget < old_budget && self.monitor.alert_level != AlertLevel::Two {
+                    self.monitor.awareness = self
+                        .monitor
+                        .awareness
+                        .max((previous * old_budget).min(2.) / budget);
+                }
             }
             self.monitor.threshold_alert_1 = 1. - first / budget;
             self.monitor.threshold_alert_2 = 1. - second / budget;
@@ -358,6 +365,48 @@ mod tests {
             assert_eq!(dm.monitor.driver_interacting, base.driver_interacting);
             assert_eq!(dm.monitor.alert_level, base.alert_level);
             assert_eq!(dm.monitor.awareness, base.awareness);
+        }
+    }
+
+    #[test]
+    fn a_shorter_limit_sounds_level_two_before_level_three() {
+        // (empty road before, seconds used, level then, frames of level two after)
+        for (empty, used, before, two) in [
+            (false, 14.5, AlertLevel::One, 40), // 26 to 13 s, drive 7a segment 144
+            (true, 18., AlertLevel::None, 40),  // 52 to 13 s
+            (true, 30., AlertLevel::One, 40),
+            (false, 12., AlertLevel::One, 40), // 1 s left, 20 frames without the rule
+            (false, 9., AlertLevel::None, 80), // 4 s left: as before
+            (false, 17., AlertLevel::Two, 0),  // level two already sounds: as before
+            (false, 25., AlertLevel::Two, 0),
+        ] {
+            let mut dm = DriverMonitoring2::new(false, false, true);
+            let mut now = 1.;
+            let mut step = |dm: &mut DriverMonitoring2, strict| {
+                now += DT_DMON;
+                dm.configure_context(now, true, strict, empty && !strict);
+                dm.monitor.face_detected = true;
+                dm.monitor.driver_distracted = true;
+                dm.monitor.driver_distraction_filter = 1.;
+                dm.update_events(EventInput {
+                    enabled: true,
+                    wrong_gear: false,
+                    low_speed: false,
+                    interacting: false,
+                });
+                dm.monitor.alert_level
+            };
+            for _ in 0..(used / DT_DMON) as u32 {
+                step(&mut dm, false);
+            }
+            assert_eq!(dm.monitor.alert_level, before, "{used}");
+            let mut frames: i32 = 0;
+            while step(&mut dm, true) != AlertLevel::Three {
+                assert_eq!(dm.monitor.alert_level, AlertLevel::Two, "{used}");
+                frames += 1;
+            }
+            assert!(frames.abs_diff(two) <= 1, "{used}: {frames}");
+            assert_eq!(dm.monitor.alert_3_cnt, 1, "{used}");
         }
     }
 
