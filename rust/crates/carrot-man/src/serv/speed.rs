@@ -80,7 +80,12 @@ impl CarrotServ {
     /// Called every tick, as the detector counts the driven metres.
     pub fn update_bump_passed(&mut self, car: Option<&CarState>, delta: f64) {
         self.speed.bump_passed = false;
-        let Some(car) = car.filter(|_| self.settings.bump_shake_release) else {
+        if !self.settings.bump_shake_release {
+            // Off, nobody counts the metres: on again, no old bump may match the next one.
+            self.speed.bump_shake = Default::default();
+            return;
+        }
+        let Some(car) = car else {
             return;
         };
         let distance = if self.vehicle_bump_enabled() && self.bump_active(car.speed_bump_distance) {

@@ -39,6 +39,8 @@ pub const ONE_SIDED: f64 = 0.6;
 pub const ROUGH_RATE: f64 = 0.05;
 pub const ROUGH_SHARE: f64 = 0.25;
 pub const ROUGH_MIN_SAMPLES: usize = 15;
+/// livePose comes every 0.05 s; a longer silence (s) after the hit can hide a bump.
+pub const GAP_S: f64 = 0.2;
 /// 20 s of livePose.
 const MAX_SAMPLES: usize = 400;
 
@@ -57,6 +59,8 @@ pub struct BumpShake {
     start: f64,
     #[serde(skip)]
     samples: VecDeque<(Pose, f64)>,
+    /// `Pose::time` of the last one.
+    seen: f64,
     hit: Option<f64>,
     last_strong: f64,
     passed: bool,
@@ -79,6 +83,11 @@ impl BumpShake {
     /// Call it every tick: it counts the metres through a CAN dropout too.
     pub fn update(&mut self, delta: f64, distance: f64, pose: Option<Pose>) -> bool {
         self.odometer += delta.max(0.);
+        if let Some(pose) = pose {
+            // Metres nobody watched are not quiet ones.
+            self.ignored |= self.hit.is_some() && pose.time - self.seen > GAP_S;
+            self.seen = pose.time;
+        }
         if distance <= 0. {
             return false; // the state stays: the same bump can come back
         }
@@ -213,6 +222,35 @@ mod tests {
         assert_eq!(drive(Some(75.), 0.9, 0., true), None, "one wheel");
         assert_eq!(drive(Some(75.), 0., 0.08, true), None, "rough road");
         assert_eq!(drive(Some(55.), 0., 0., true), None, "another bump");
+    }
+
+    /// Bumps at 75 and 84 m, the pose lost from `from` to `to` m; the released metre.
+    fn blind(from: f64, to: f64) -> Option<f64> {
+        let (mut shake, mut x) = (BumpShake::default(), 0.);
+        for step in 1..283 {
+            x += V * DT;
+            let pose = Pose {
+                time: f64::from(step) * DT,
+                pitch: shape(x - 75.) + shape(x - 84.),
+                roll: 0.,
+            };
+            let seen = !(from..to).contains(&x);
+            if shake.update(V * DT, 100. - x, seen.then_some(pose)) {
+                return Some(x);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_pose_lost_after_the_hit_leaves_the_release_to_the_navigation_point() {
+        let seen = blind(0., 0.).unwrap();
+        assert!(seen < 84., "{seen}");
+        assert_eq!(blind(79., 91.), None, "over the second bump");
+        assert_eq!(blind(79., 81.), None, "just before it");
+        // A few lost ones, or a gap that was over before the hit, cost nothing.
+        assert_eq!(blind(79., 79.6), Some(seen));
+        assert_eq!(blind(40., 60.), Some(seen));
     }
 
     #[test]

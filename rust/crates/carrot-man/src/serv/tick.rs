@@ -1133,6 +1133,46 @@ mod camera_target_tests {
         }
     }
 
+    /// The next bump is announced as far ahead as the last one was when the setting went off.
+    #[test]
+    fn a_bump_after_the_setting_was_off_is_not_the_one_passed_before() {
+        use crate::serv::bump_shake::Pose;
+        let mut s = serv(0., false);
+        s.settings.bump_end_distance = 2.;
+        let mut x = 0.;
+        // Drive to `to` with the bump at `hit` and its point at `point`; where it is passed.
+        let mut drive = |on: bool, to: f64, hit: f64, point: f64| {
+            s.settings.bump_shake_release = on;
+            let mut passed = None;
+            while x < to {
+                x += 0.35;
+                let rate = match x - hit {
+                    d if (0. ..1.6).contains(&d) => -0.17,
+                    d if (2.4..4.).contains(&d) => 0.24,
+                    _ => 0.,
+                };
+                let car = CarState {
+                    speed_bump_distance: point - x,
+                    pose: Some(Pose {
+                        time: x / 7.,
+                        pitch: rate,
+                        roll: 0.,
+                    }),
+                    ..CarState::default()
+                };
+                s.update_bump_passed(Some(&car), 0.35);
+                if s.speed.bump_passed {
+                    passed = passed.or(Some(x));
+                }
+            }
+            passed
+        };
+        assert!(drive(true, 85., 75., 100.).is_some_and(|x| x < 85.));
+        assert_eq!(drive(false, 185., 75., 100.), None);
+        let at = drive(true, 203., 195., 203.).unwrap();
+        assert!(at > 198., "{at}");
+    }
+
     /// carrot_serv.update_navi: camera and section targets go through the
     /// true-speed conversion, a bump target does not.
     #[test]
