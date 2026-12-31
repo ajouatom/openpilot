@@ -140,7 +140,7 @@
   },
   "source_groups_sha256": {
     "openpilot/selfdrive/carrot/webapp/Cargo.*": "2f77146483ada4e35450808d62626b5f3d2781b54a8aeb7fefe7d4a192c8164c",
-    "openpilot/selfdrive/carrot/webapp/crates/**": "4bb190b7009a98e59cde328bb8a3b4225fc514dc4a30bb65d35dc34cc6a86a06",
+    "openpilot/selfdrive/carrot/webapp/crates/**": "7b0311c870d76aa0b70f14765db75d328ce95c55f55e20ee0deb07bd739cc004",
     "openpilot/selfdrive/carrot/webapp/deploy/**": "70a549e5678ab6032253429057a8c7f45636886da47e847693ae7f9f1e3a8ed9",
     "openpilot/selfdrive/carrot/webapp/schemas/**": "ece7c4be086f416f33470bee815aa0363d2c9e64c7efe63af65c372a6f3798d8",
     "openpilot/selfdrive/carrot/webapp/web/**": "725fc52a591201ace2b6a429d80fa8d7533d22401f507e34fd3eaffc056b7f37",
@@ -159,11 +159,11 @@
     "opendbc_repo/opendbc/car/**/*.capnp": "1a02e279cfba2948cf96426ac505b285f92ea108065e7f8c389e302a22bb0e2f",
     "uv.lock": "e7890237e2298525248ab49164088627b9707d7110aefe9c2c9a01f3e10a5d7b"
   },
-  "build_id": "754f021e2bf03e4f8c25f72d2558f26f80119283-aarch64-candidate",
-  "server_build_id": "754f021e2bf03e4f8c25f72d2558f26f80119283-aarch64-candidate",
+  "build_id": "ec73f082513fd1f15f13ff39a963c84c21d73a4b-aarch64-candidate",
+  "server_build_id": "ec73f082513fd1f15f13ff39a963c84c21d73a4b-aarch64-candidate",
   "protocol_version": 1,
   "api_version": "1.0.0",
-  "openpilot_commit": "754f021e2bf03e4f8c25f72d2558f26f80119283",
+  "openpilot_commit": "ec73f082513fd1f15f13ff39a963c84c21d73a4b",
   "arch": "aarch64",
   "token_rule": "0.2.0",
   "inputs_sha256": {
@@ -187,7 +187,7 @@
     "log.capnp": "0e1ba60e9ee1a0f10d347fbf0b8a500a692e4dbd1b9f3e5407053dde44c52578"
   },
   "files_sha256": {
-    "carrot-web": "02aabf9ce16d44ea3ebc87a59545b7c7ce5c756df08289d1cda042095494f713",
+    "carrot-web": "e02bff63a2cd4e6fe3021847d2f06d87a0016a8655b0fc32a87c07524ab5d7c2",
     "carrot-collector": "fec18de8088c2bc24617e8bcc29897820ed2eec7486a54bcc7d0d56bc05ca774",
     "carrot-vision": "f2565fd8bcf4d0cc0346c43872caedbf98fc8e7bad06ca0f5be235097cff692c",
     "handoff.html": "a114067e9e73216d12f8bf253a9373dd9f441fbc3c4cf1b04f34a8e028784810",
