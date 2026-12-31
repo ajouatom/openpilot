@@ -189,7 +189,7 @@ impl Reader {
                 .integer(config::CLUSTER_HUD_MIRROR_PARAM)
                 .unwrap_or(0)
                 .clamp(0, 3),
-            screen_mode: if (-1..=6).contains(&screen) {
+            screen_mode: if (-1..=config::CLUSTER_SCREEN_MODE_NAV_MODEL).contains(&screen) {
                 screen
             } else {
                 0
@@ -234,5 +234,33 @@ impl Reader {
             }
         }
         config::CLUSTER_ENCODER_PARAM
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::{ClusterUiRenderer, Options};
+
+    #[test]
+    fn every_screen_of_the_menu_reaches_the_renderer() {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        for (stored, shown) in (-1..=7).map(|mode| (mode, mode)).chain([(8, 0), (-2, 0)]) {
+            params
+                .put(
+                    config::CLUSTER_SCREEN_MODE_PARAM,
+                    stored.to_string().as_bytes(),
+                )
+                .unwrap();
+            let screen_mode = Reader::new(Some(params.clone())).snapshot().screen_mode;
+            assert_eq!(screen_mode, shown, "{stored}");
+            let options = Options {
+                screen_mode: stored,
+                ..Options::default()
+            };
+            let renderer = ClusterUiRenderer::new(root.path(), options);
+            assert_eq!(renderer.screen_mode, shown, "{stored}");
+        }
     }
 }
