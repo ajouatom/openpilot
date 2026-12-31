@@ -162,6 +162,13 @@ def prepare_jetson(client, peer, offroad, connected, progress):
       client._should_stop = lambda: False
 
 
+def hello_pick(peer):
+  # A resident engine may be a preload from the previous session.
+  pick = peer.get('pick')
+  sha = pick.get('sha256') if isinstance(pick, dict) else None
+  return sha if isinstance(sha, str) and re.fullmatch('[0-9a-f]{64}', sha) else None
+
+
 def prepare(client, peer, offroad, connected, progress, cache=CACHE, mode='usb'):
   """Prepare the selected engine while retaining each platform's setup gates."""
   if is_jetson(peer):
@@ -182,7 +189,8 @@ def prepare(client, peer, offroad, connected, progress, cache=CACHE, mode='usb')
     raise ValueError(f'Unsupported {mode} Jetlink peer identity: {peer}')
 
   app_selection = app_capable
-  selected = peer.get('loaded') if app_selection else SPEC.sha256
+  picked = hello_pick(peer) if app_selection else None
+  selected = (picked or peer.get('loaded')) if app_selection else SPEC.sha256
   if app_selection and selected is None:
     raise PreparationDeferred('Jetlink requires ignition off: select and prepare a driving model in the App')
   if app_selection:
@@ -227,8 +235,13 @@ def prepare(client, peer, offroad, connected, progress, cache=CACHE, mode='usb')
       current = client.state()
       if not isinstance(current, dict) or 'loaded' not in current:
         raise ValueError('Jetlink App did not report its loaded model')
-      if current['loaded'] != selected:
+      if picked is not None and hello_pick(current) not in (None, picked):
+        raise ModelChanged('Jetlink App selection changed before approval; reconnect to its current pick')
+      if current['loaded'] != selected and picked is None:
         raise ModelChanged('Jetlink App engine changed before approval; reconnect to its current pick')
+      # With a pick, a different resident engine is expected (preload or the
+      # previous model): ENGINE_REQ below asks for the pick, and the server
+      # serves it once any in-flight preload finishes.
     args = {'frame_skip': SPEC.frame_skip, 'build_timeout': 900, 'should_stop': stopped, 'progress': report}
     try:
       result = client.ensure_engine(selected, SPEC.nbytes if selected == SPEC.sha256 else 0, **args)

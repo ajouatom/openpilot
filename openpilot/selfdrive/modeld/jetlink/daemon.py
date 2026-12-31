@@ -16,7 +16,7 @@ from openpilot.common.jetson_model import is_jetson
 from openpilot.selfdrive.modeld.jetlink import VENDOR
 from openpilot.selfdrive.modeld.jetlink.link import (SOCKET, STATUS, REQUEST, REPLY, PacketReader, send, send_parts)
 from openpilot.selfdrive.modeld.jetlink.phase import Publisher as PhasePublisher
-from openpilot.selfdrive.modeld.jetlink.mac import prepare, PreparationDeferred
+from openpilot.selfdrive.modeld.jetlink.mac import hello_pick, prepare, PreparationDeferred
 from openpilot.selfdrive.modeld.jetlink.compat import ProtocolChoice
 from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadget, MobileCable, AutoTransport, MobileLinkError
 from openpilot.selfdrive.modeld.jetlink.power import UsbInputPower
@@ -814,6 +814,9 @@ def validate_speed(speed, mode, peer=None, selected=None):
 
 def wait_for_selection(client, peer, progress):
   if peer.get('protocol') != 3 or not may_provision(peer, session_mode()):
+    return peer
+  # Do not wait for a preload when HELLO already selected a model.
+  if hello_pick(peer) is not None:
     return peer
   while peer.get('loaded') is None:
     if not host_attached():

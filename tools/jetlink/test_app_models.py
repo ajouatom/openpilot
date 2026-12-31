@@ -190,6 +190,39 @@ def test_stale_hello_pick_is_not_requested_or_restored(tmp_path):
   assert not (tmp_path / 'selected.json').exists()
 
 
+@pytest.mark.parametrize('loaded', [None, link.SPEC.sha256])
+def test_hello_pick_wins_over_preloaded_resident_engine(tmp_path, monkeypatch, loaded):
+  monkeypatch.setattr(daemon, 'TRANSPORT_MODE', 'usb')
+  # HELLO `loaded` is the resident engine (often the server's preload of the
+  # last model); `pick` is the App's selection and must be requested instead.
+  spec = queued_spec()
+  calls = []
+  def ensure(sha, nbytes, **kwargs):
+    calls.append((sha, nbytes))
+    return spec
+  client = SimpleNamespace(t=object(), ensure_engine=ensure, state=lambda: {'loaded': loaded})
+  peer = dict(PEERS[0][1], loaded=loaded, pick={'sha256': spec.sha256, 'name': 'Springbock', 'by': 'here'})
+  assert daemon.wait_for_selection(SimpleNamespace(), peer, lambda *a: None) is peer
+  mac.prepare(client, peer, lambda: True, lambda: True, lambda *a: None, tmp_path)
+  assert calls == [(spec.sha256, 0)]
+  assert selection.approved_spec(tmp_path).sha256 == spec.sha256
+
+
+def test_hello_pick_never_approves_a_new_model_onroad(tmp_path):
+  peer = dict(PEERS[0][1], loaded=link.SPEC.sha256, pick={'sha256': queued_spec().sha256})
+  with pytest.raises(mac.PreparationDeferred, match='ignition off'):
+    mac.prepare(SimpleNamespace(), peer, lambda: False, lambda: True, lambda *a: None, tmp_path)
+  assert not (tmp_path / 'selected.json').exists()
+
+
+def test_changed_app_pick_requires_reconnect(tmp_path):
+  peer = dict(PEERS[0][1], loaded=None, pick={'sha256': queued_spec().sha256})
+  client = SimpleNamespace(t=object(), state=lambda: {'loaded': None, 'pick': {'sha256': stateful_spec().sha256}})
+  with pytest.raises(selection.ModelChanged, match='selection changed'):
+    mac.prepare(client, peer, lambda: True, lambda: True, lambda *a: None, tmp_path)
+  assert not (tmp_path / 'selected.json').exists()
+
+
 @pytest.mark.parametrize('factory', [queued_spec, stateful_spec, compact_spec, lambda: contracts.JETSON_SPEC])
 def test_dynamic_ipc_handshake_and_reply_sizes(tmp_path, factory):
   spec = factory()
@@ -233,7 +266,7 @@ def test_waiting_for_app_keeps_same_cable_and_sends_no_engine_request(monkeypatc
   answers = iter([{'loaded': None}, {'loaded': stateful_spec().sha256}])
   client = SimpleNamespace(state=lambda: next(answers))
   progress = []
-  peer = daemon.wait_for_selection(client, PEERS[2][1], lambda *a: progress.append(a))
+  peer = daemon.wait_for_selection(client, dict(PEERS[2][1], pick={'sha256': 'z' * 64}), lambda *a: progress.append(a))
   assert peer['loaded'] == stateful_spec().sha256 and len(progress) == 2
 
 
