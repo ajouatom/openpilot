@@ -192,15 +192,16 @@ pub fn frame(value: &Value, now: f64, wall: String, session: &str) -> Result<Leg
             }
         }
     }
-    for name in ["sinf", "ssinf"] {
-        if let Some(payload) = value.get(name) {
-            auxiliary.push(Auxiliary {
-                traffic: Some(
-                    traffic_payload::traffic(payload, name == "ssinf").unwrap_or_default(),
-                ),
-                ..Auxiliary::default()
-            });
-        }
+    if value.get("sinf").is_some() || value.get("ssinf").is_some() {
+        // carrot_man writes valid ssinf first, then valid sinf. Keep a clear
+        // when neither is usable so a previous light cannot outlive a clear.
+        let signal = ["sinf", "ssinf"]
+            .into_iter()
+            .find_map(|name| traffic_payload::traffic(value.get(name)?, name == "ssinf"));
+        auxiliary.push(Auxiliary {
+            traffic: Some(signal.unwrap_or_default()),
+            ..Auxiliary::default()
+        });
     }
     let image = value
         .get("complexCrossroad")
@@ -229,4 +230,33 @@ pub fn frame(value: &Value, now: f64, wall: String, session: &str) -> Result<Leg
         record,
         debug,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_light_priority_and_clear() {
+        let a = json!({"redLightOn":true,"redLightRemainTime":12});
+        let b = json!({"straight":"GREEN_LIGHT_ON","straight_remain_time":6});
+        for (input, expected) in [
+            (json!({"sinf":a,"ssinf":b}), ("red", 12)),
+            (json!({"sinf":a,"ssinf":{}}), ("red", 12)),
+            (json!({"sinf":{},"ssinf":b}), ("green", 6)),
+            (json!({"ssinf":b}), ("green", 6)),
+            (json!({"sinf":{}}), ("", 0)),
+            (json!({"ssinf":{}}), ("", 0)),
+            (json!({"ssinf":{},"sinf":{}}), ("", 0)),
+        ] {
+            let f = frame(&input, 1., String::new(), "s").unwrap();
+            assert_eq!(f.auxiliary.len(), 1);
+            let light = f.auxiliary[0].traffic.as_ref().unwrap();
+            assert_eq!((light.lamp.as_str(), light.remain), expected);
+            assert_eq!(light.present, expected.1 > 0);
+        }
+        let f = frame(&json!({}), 1., String::new(), "s").unwrap();
+        assert!(f.auxiliary.is_empty());
+    }
 }
