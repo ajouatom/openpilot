@@ -202,7 +202,7 @@ impl CarrotPlanner {
             None => None,
         };
         let lead_follow = input.lead_in_stop_range(stop_raw);
-        let start_hold = self.signal_start(input, start_read.as_ref(), lead_follow);
+        let start_hold = self.signal_start(input, start_read.as_ref(), lead_follow, clock);
         if let (Some(source), Some(decision)) = (signals.as_deref_mut(), &self.start_decision) {
             source.record_start(decision, input.car.v_ego, stop_rl)?;
         }
