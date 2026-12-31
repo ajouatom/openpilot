@@ -349,3 +349,40 @@ mod gv80_pe {
         }
     }
 }
+
+/// carrot casper_scc.py: the front-camera (FCA11) and the cruise (SCC12) diagnosis are two.
+#[test]
+fn a_casper_ev_reports_the_front_camera_and_the_cruise_fault_apart() {
+    let fingerprints = vec![(0, vec![(0x38d, 8)]), (2, vec![(0x38d, 8)])];
+    let settings = [("HyundaiCameraSCC", "1")];
+    let mut car = Car::new("HYUNDAI_CASPER_EV", &fingerprints, &settings);
+    let read = |cs: car_state::Reader<'_>| {
+        [
+            cs.get_stock_fca_fault(),
+            cs.get_stock_scc_fault(),
+            cs.get_stock_fcw(),
+        ]
+    };
+    for (cycle, (fca, scc, expected)) in [
+        (vec![], vec![], [false; 3]),
+        (vec![], vec![], [false; 3]),
+        (vec![("CF_VSM_Warn", 1.)], vec![], [false, false, true]),
+        (
+            vec![("FCA_Failinfo", 3.), ("CF_VSM_Warn", 1.)],
+            vec![],
+            [true, false, false],
+        ),
+        (vec![("FCA_Status", 3.)], vec![], [true, false, false]),
+        (vec![], vec![("ACCFailInfo", 1.)], [false, true, false]),
+        (vec![], vec![("ACCMode", 3.)], [false, true, false]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let counter = cycle as f64 + 1.;
+        let fca: Vec<_> = [("CR_FCA_Alive", counter)].into_iter().chain(fca).collect();
+        let scc: Vec<_> = [("CR_VSM_Alive", counter)].into_iter().chain(scc).collect();
+        let frames = vec![car.frame("FCA11", 2, &fca), car.frame("SCC12", 2, &scc)];
+        assert_eq!(car.step(20_000_000, frames, read), expected, "{cycle}");
+    }
+}

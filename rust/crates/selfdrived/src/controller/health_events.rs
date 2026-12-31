@@ -83,14 +83,8 @@ impl Controller {
         ) {
             self.events.add(E::PandaCanFault, false);
         }
-        let scc_time = cs.get_radar_input()?.get_receive_mono_time() as f64 * 1e-9;
-        if self.vehicle_faults.update_scc(
-            cs.get_stock_scc_fault(),
-            scc_time,
-            cs.get_can_valid() && !cs.get_can_timeout(),
-        ) {
-            self.events.add(E::StockSccFault, false);
-        }
+        // carrot: carState.stockSccFault and stockFcaFault are diagnoses. They are logged and
+        // end nothing; only an explicit event does.
         let count = self.events.names().len();
         let manager_frame = state.topic("managerState")?.receive_frame;
         if manager_frame != self.manager_frame {

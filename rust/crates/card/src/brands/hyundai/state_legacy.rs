@@ -193,7 +193,10 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                     .inputs
                     .signal(cruise_channel, "FCA11", "FCA_Status", now)?
                     == 3.;
-            ret.set_stock_scc_fault(fault);
+            let mut scc = |name: &str| state.inputs.signal(cruise_channel, "SCC12", name, now);
+            let scc_fault = scc("ACCFailInfo")? != 0. || scc("ACCMode")? == 3.;
+            ret.set_stock_fca_fault(fault);
+            ret.set_stock_scc_fault(scc_fault);
             if fault {
                 warning = false;
                 braking = false;

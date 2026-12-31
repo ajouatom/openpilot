@@ -1,13 +1,11 @@
 //! Port of selfdrived/vehicle_faults.py: escalate current controller errors.
 //! Historical counters alone are not faults.
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 const CAN_CONFIRM_S: f64 = 0.5;
 const CAN_ERROR_RATE: f64 = 100.0;
 const CAN_SAMPLE_GAP_S: f64 = 0.5;
 const RECOVERY_S: f64 = 2.0;
-const SCC_WINDOW_S: f64 = 1.0;
-const SCC_CONFIRM_S: f64 = 0.10;
 
 /// One CAN controller as reported by `pandaStates`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,10 +28,6 @@ pub struct VehicleFaultMonitor {
     can_since: BTreeMap<(usize, usize), f64>,
     can_good_since: Option<f64>,
     can_fault: bool,
-    scc_samples: VecDeque<(f64, f64)>,
-    scc_last_time: Option<f64>,
-    scc_good_since: Option<f64>,
-    scc_fault: bool,
 }
 
 impl VehicleFaultMonitor {
@@ -104,49 +98,6 @@ impl VehicleFaultMonitor {
             }
         }
         self.can_fault
-    }
-
-    pub fn update_scc(&mut self, fault: bool, time: f64, valid: bool) -> bool {
-        if !valid || !time.is_finite() {
-            self.scc_good_since = None;
-            self.scc_samples.clear();
-            return self.scc_fault;
-        }
-        let previous = self.scc_last_time;
-        if previous.is_some_and(|last| time <= last) {
-            return self.scc_fault;
-        }
-        self.scc_last_time = Some(time);
-        let mut dt = previous.map_or(0.0, |last| time - last);
-        if dt > CAN_SAMPLE_GAP_S {
-            self.scc_samples.clear();
-            self.scc_good_since = None;
-            dt = 0.0;
-        }
-        if fault {
-            self.scc_good_since = None;
-        } else if self.scc_good_since.is_none() {
-            self.scc_good_since = Some(time);
-        }
-        self.scc_samples
-            .push_back((time, if fault { dt.min(0.05) } else { 0.0 }));
-        while self
-            .scc_samples
-            .front()
-            .is_some_and(|sample| time - sample.0 > SCC_WINDOW_S)
-        {
-            self.scc_samples.pop_front();
-        }
-        if self.scc_samples.iter().map(|sample| sample.1).sum::<f64>() >= SCC_CONFIRM_S - 1e-9 {
-            self.scc_fault = true;
-        } else if self.scc_fault
-            && self
-                .scc_good_since
-                .is_some_and(|since| time - since >= RECOVERY_S)
-        {
-            self.scc_fault = false;
-        }
-        self.scc_fault
     }
 }
 
@@ -250,21 +201,5 @@ mod tests {
         for step in 0..30 {
             assert!(!monitor.update_pandas(&[panda(5000, true)], f64::from(step) * 0.1, true));
         }
-    }
-
-    #[test]
-    fn scc_fault_needs_confirmed_duration_and_clears_after_recovery() {
-        let mut monitor = VehicleFaultMonitor::default();
-        let mut time = 0.0;
-        assert!(!monitor.update_scc(true, time, true));
-        time += 0.05;
-        assert!(!monitor.update_scc(true, time, true));
-        time += 0.05;
-        assert!(monitor.update_scc(true, time, true));
-        for _ in 0..50 {
-            time += 0.05;
-            monitor.update_scc(false, time, true);
-        }
-        assert!(!monitor.update_scc(false, time + 0.05, true));
     }
 }
