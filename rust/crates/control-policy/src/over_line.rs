@@ -46,6 +46,7 @@ const WIDTH: std::ops::Range<f64> = 2. ..5.5;
 const FAR: f64 = 150.;
 /// Nearer than this the car's camera already gives the colour of the next line.
 const CLEAR: f64 = 1.05;
+const TINT_S: f64 = 3.;
 
 /// One published model with the car as it was then, at 20 Hz.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -151,6 +152,9 @@ pub struct OverLine {
     colours: [VecDeque<i32>; 2],
     /// Of the lines, as they were before the car came near them.
     pub colour: [i32; 2],
+    tint: [Option<f64>; 2],
+    /// A line was read yellow or blue in the last 3 s, whatever is kept.
+    pub tinted: [bool; 2],
 }
 
 impl OverLine {
@@ -197,7 +201,7 @@ impl OverLine {
             torque: f.torque,
             ahead,
         });
-        self.keep_colours(near, f.colour);
+        self.keep_colours(f.now, near, f.colour);
         let mean = |n: usize, value: fn(&Past) -> f64| {
             let n = n.min(self.past.len());
             self.past.iter().take(n).map(value).sum::<f64>() / n as f64
@@ -235,8 +239,12 @@ impl OverLine {
     }
 
     /// The colour seen most in the last ten frames clear of the line; of two the later.
-    fn keep_colours(&mut self, near: [f64; 2], colour: [i32; 2]) {
+    fn keep_colours(&mut self, now: f64, near: [f64; 2], colour: [i32; 2]) {
         for side in 0..2 {
+            if near[side] >= CLEAR && matches!(colour[side].div_euclid(10), 2 | 3) {
+                self.tint[side] = Some(now);
+            }
+            self.tinted[side] = self.tint[side].is_some_and(|seen| now - seen < TINT_S);
             if near[side] < CLEAR {
                 continue;
             }
@@ -359,13 +367,18 @@ mod tests {
                 speed: 20.,
                 ..Frame::default()
             });
-            observer.colour[0]
+            (observer.colour[0], observer.tinted[0])
         };
-        assert_eq!((0..6).map(|_| step(1.5, 10)).last(), Some(10));
-        assert_eq!(step(1.4, 0), 10, "one frame without");
+        assert_eq!((0..6).map(|_| step(1.5, 10)).last(), Some((10, false)));
+        assert_eq!(step(1.4, 0), (10, false), "one frame without");
         // The next line is yellow, and the camera says so before the car is over this one.
-        assert!((0..20).all(|_| step(0.7, 21) == 10));
-        assert_eq!((0..11).map(|_| step(1.6, 21)).last(), Some(21));
+        assert!((0..20).all(|_| step(0.7, 21) == (10, false)));
+        assert_eq!((0..11).map(|_| step(1.6, 21)).last(), Some((21, true)));
+        // White again, but one frame of blue among it counts for 3 s, also on the line.
+        assert_eq!((0..100).map(|_| step(1.6, 11)).last(), Some((11, false)));
+        assert_eq!(step(1.6, 34), (11, true));
+        assert!((0..59).all(|_| step(0.9, 11) == (11, true)));
+        assert_eq!((0..2).map(|_| step(0.9, 11)).last(), Some((11, false)));
     }
 
     #[test]
