@@ -184,7 +184,9 @@ pub fn run(
         // distinguish a driver press from its own lane-crossing lamp.
         .with_kick_stalk(support.kick)
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)
-        .with_assistant(&fingerprint, native_voice),
+        .with_assistant(&fingerprint, native_voice)
+        // An unreadable value must not stop the start. The loop still ends at frame 100 on it.
+        .with_config(parameters::desire_config(&params).unwrap_or_default()),
     );
     let mut commands = CommandReader::new(
         Path::new("/dev/shm/carrot-bluetooth"),

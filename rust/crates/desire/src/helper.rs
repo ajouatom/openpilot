@@ -398,6 +398,12 @@ impl DesireHelper {
         self
     }
 
+    /// The stored settings from the first frame on; `update` reads them again only at the 100th.
+    pub fn with_config(mut self, config: Config) -> Self {
+        self.config = config;
+        self
+    }
+
     pub fn with_tesla(mut self, enabled: bool, counter_ns: u64) -> Self {
         self.tesla.enabled = enabled;
         self.tesla.counter = counter_ns;
@@ -5051,6 +5057,20 @@ mod denied_tests {
         move |road, _| {
             let car = &mut road.car;
             *[&mut car.left_lane_line, &mut car.right_lane_line][side - 1] = kind;
+        }
+    }
+
+    /// 0 changes lanes on the lever alone, 1 waits for a push, -1 never does it.
+    #[test]
+    fn the_stored_settings_count_before_the_100th_frame_of_a_start() {
+        for (need_torque, state) in [(0, true), (1, false), (-1, false)] {
+            let mut drive = Drive::new(2, |_, config| config.need_torque = need_torque);
+            // drivingd has just started.
+            drive.helper = DesireHelper::new(true, None).with_config(drive.config.clone());
+            drive.run(41);
+            drive.ask(2);
+            let started = (0..50).any(|_| drive.run(1) == State::Starting);
+            assert_eq!(started, state, "{need_torque}");
         }
     }
 
