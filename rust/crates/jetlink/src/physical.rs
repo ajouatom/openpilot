@@ -78,7 +78,12 @@ fn direct_phone(usb: &Path) -> Option<Host> {
 
 pub fn swap_target(root: &Path, data: Option<&str>, power: Option<&str>) -> Option<Host> {
     match (data, power) {
-        (Some("dfp"), Some("sink")) => Some(Host::Powered),
+        // An eGPU box that powers the comma looks the same until it enumerates,
+        // and it needs the host role: never swap where one has been used.
+        (Some("dfp"), Some("sink")) => {
+            (role(&root.join("data/params/d/UsbGpuHardwareSeen")).as_deref() != Some("1"))
+                .then_some(Host::Powered)
+        }
         (Some("dfp"), Some("source")) => {
             let model = fs::read_to_string(root.join("sys/firmware/devicetree/base/model")).ok()?;
             let road = root.join("data/params/d");
@@ -288,6 +293,10 @@ mod tests {
         assert_eq!(target(Some("ufp"), Some("sink")), None);
         assert_eq!(target(Some("dfp"), Some("source")), None);
         assert_eq!(target(None, Some("sink")), None);
+        // An eGPU was used on this comma: a powering partner stays the device.
+        write(dir.path(), "data/params/d/UsbGpuHardwareSeen", "1");
+        assert_eq!(target(Some("dfp"), Some("sink")), None);
+        write(dir.path(), "data/params/d/UsbGpuHardwareSeen", "0");
         let mut role = DeviceRole::default();
         let mut step = |now: f64, data: &str, needed: bool| {
             role.step(
