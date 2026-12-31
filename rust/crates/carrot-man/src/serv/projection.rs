@@ -161,6 +161,13 @@ impl CarrotServ {
                 self.put_navi_fix(control, self.gps.last_navi);
             }
         }
+        // Legacy szPosRoadName belongs to the road packet, even without a GPS fix.
+        if snapshot.source == Source::TmapLegacy
+            && !control.position_present
+            && control.speed_present
+        {
+            self.nav.road_name.clone_from(&control.position_road_name);
+        }
         if new_session || projected.sequences[5] != self.sequences[5] {
             self.sequences[5] = projected.sequences[5];
             if !control.traffic_present
@@ -416,5 +423,42 @@ mod tests {
         assert_eq!((legacy.nav.speed_type, legacy.nav.road_category), (-1, 0));
         legacy.project(projected(Source::TmapLegacy, Some(5), 2));
         assert_eq!(legacy.nav.speed_type, 22);
+    }
+
+    #[test]
+    fn legacy_road_name_without_a_fix_tracks_each_fresh_road_packet() {
+        use crate::navigation::{parse_legacy, NavigationRuntime};
+        use serde_json::json;
+        let settings: Settings = serde_json::from_value(json!({
+            "bump_speed":35,"bump_time":1,"bump_end_distance":2,"control_end":0,
+            "rear_hold_distance":0,"control_mode":2,"vehicle_can_control":0,
+            "school_control":false,"camera_control_mode":0,"safety_factor":1,
+            "deceleration":1,"countdown_mode":0,"turn_speed_mode":0,"map_turn_factor":0,
+            "auto_turn_speed":0,"auto_turn_map_change":0,"auto_turn_control":0,
+            "auto_turn_end":0,"curve_lower_limit":0,"is_metric":true,
+            "road_limit_offset":0,"curve_factor":0,"language":"en"
+        }))
+        .unwrap();
+        let mut s = CarrotServ::new(settings);
+        let mut runtime = NavigationRuntime::default();
+        for (now, name, expected) in [(1., "A", "A"), (2., "B", "B"), (3., "null", "")] {
+            let packet = json!({"nRoadLimitSpeed": 50, "szPosRoadName": name});
+            assert!(runtime.accept_legacy(parse_legacy(&packet, now).unwrap(), "s", now));
+            s.project(runtime.select(now, None).unwrap());
+            assert_eq!(s.nav.road_name, expected);
+            assert_eq!(s.gps.last_navi, 0.);
+        }
+        for source in [Source::CarrotNaviV2, Source::NaverV1] {
+            let mut p = projected(source, None, 1);
+            p.selection
+                .snapshot
+                .as_mut()
+                .unwrap()
+                .control
+                .position_road_name = "C".into();
+            let mut other = CarrotServ::new(s.settings.clone());
+            other.project(p);
+            assert!(other.nav.road_name.is_empty());
+        }
     }
 }
