@@ -63,6 +63,12 @@ fn installed_agnos_supported(version: &str, model: &str) -> bool {
         && matches!(model, "mici" | "c4" | "tizi" | "c3x")
 }
 
+/// No image is chosen for a device that is not known: the one listed here is older.
+fn refuses_replacement(version: &str, model: &str) -> bool {
+    version.trim() == "20.8-carrot-bt1"
+        && !matches!(model, "mici" | "c4" | "tizi" | "c3x" | "tici" | "c3")
+}
+
 pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
     if !paths.system.join("AGNOS").is_file() {
         return Ok(());
@@ -104,10 +110,10 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
         let _ = fs::remove_file(confirmation);
         return Ok(());
     }
-    if version.trim() == "20.8-carrot-bt1" && model.is_empty() {
-        return Err(Error::Configuration(
-            "Device model unavailable on AGNOS 20.8; refusing automatic OS replacement".into(),
-        ));
+    if refuses_replacement(&version, model) {
+        return Err(Error::Configuration(format!(
+            "Unknown device model '{model}' on AGNOS 20.8; refusing automatic OS replacement"
+        )));
     }
     let filename = if matches!(model, "c3" | "tici") {
         "agnos-tici.json"
@@ -162,7 +168,16 @@ pub(super) fn agnos(paths: &Paths, stopped: &AtomicBool) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::installed_agnos_supported;
+    use super::{installed_agnos_supported, refuses_replacement};
+
+    #[test]
+    fn an_unknown_device_keeps_its_20_8() {
+        for model in ["", "c3x-lite", "tizi2"] {
+            assert!(refuses_replacement("20.8-carrot-bt1\n", model), "{model}");
+            assert!(!refuses_replacement("19.8-carrot-bt1\n", model), "{model}");
+        }
+        assert!(!refuses_replacement("20.8-carrot-bt1", "tici"));
+    }
 
     #[test]
     fn only_20_8_on_c3x_and_c4_is_supported() {
