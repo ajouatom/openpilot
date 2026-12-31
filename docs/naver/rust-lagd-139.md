@@ -61,8 +61,9 @@ velocity fields; no locationd/PoseKalman implementation is changed.
 - Source publication cadence (`frame % 5`) and persistence (`frame % 1200`),
   including frame 0. Poll timeout remains the source's 1000 ms.
 
-Two easily missed source rules remain unchanged. Candidate-run lookup uses its
-existing index without adding the minimum-lag sample offset. Estimation and
+One easily missed source rule was corrected on 2027-01-01: the candidate-run lookup
+now adds the minimum-lag sample offset, so the confidence is that of the peak taken
+(`run` and `width` can differ from `lagd.py`). Another remains unchanged. Estimation and
 publication still run on their cadence when subscription checks fail; only new
 point ingestion is suppressed, and the outer `liveDelay.valid` reflects those
 checks. Cached restoration checks the source fingerprint/count/status fields,
