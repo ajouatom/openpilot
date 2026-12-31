@@ -6,7 +6,6 @@ use crate::{
 };
 
 pub fn init(state: &mut State, io: &mut impl StartupIo) -> Result<(), Error> {
-    state.settings.put("LongitudinalPersonalityMax", b"4")?;
     let config = &state.config;
     let bosch_passive = config.ext_flags & f::ext::BOSCH_RADAR != 0
         && setting_int(&state.settings, "EnableRadarTracks")? > 0;

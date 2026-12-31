@@ -30,7 +30,6 @@ impl ControlInterface {
     ) -> Result<Self, Error> {
         let identity = Identity::lookup(&config.fingerprint)?;
         constructor_parameters(config, identity.interface, params)?;
-        params.put_integer("LongitudinalPersonalityMax", 3)?;
         let neural: BTreeMap<String, serde_json::Value> =
             serde_json::from_slice(&fs::read(assets.join("neural_ff_weights.json"))?)?;
         println!(
