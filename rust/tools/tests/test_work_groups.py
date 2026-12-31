@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tarfile
 
 import pytest
 
@@ -28,6 +29,13 @@ work_groups, proof = load("work_groups"), load("work_group_proof")
 SOURCE = "__kernel void run(__global float* out) { out[get_global_id(0)] = 1.0f; }"
 OTHER = SOURCE.replace("1.0f", "2.0f")
 BINARY = hashlib.sha256(b"machine code").hexdigest()
+
+
+def shipped_bundle(kind: str) -> tuple[bytes, list[str]]:
+    """graph.json and the kernel sources of a shipped 1344x760 bundle."""
+    with tarfile.open(FIXTURES / f"{kind}.tar.xz") as archive:
+        files = {name: archive.extractfile(name).read() for name in archive.getnames()}
+    return files["graph.json"], [files[f"kernel-{i}.cl"].decode() for i in range(len(files) - 1)]
 
 
 def digest(data: bytes | str) -> str:
@@ -92,6 +100,18 @@ def test_merged_kernel_needs_the_exact_graph_and_moves_the_entrypoints(monkeypat
     assert work_groups.tune(other, [SOURCE]) == (other, {})
 
 
+def test_shipped_bundles_become_the_graphs_measured_on_the_comma(monkeypatch):
+    driver, driving = shipped_bundle("driver"), shipped_bundle("driving")
+    tuned, files = work_groups.tune(*driver)
+    assert digest(tuned) == "aa5208a49d0df86218407e27b414e1705f248342585724d69747debaaba3d2ed"
+    kernels = json.loads(tuned)["kernels"]
+    assert all(kernels[i]["binary_sha256"] == digest(files[f"kernel-{i}.bin"]) for i in (1, 29, 31, 49, 50)) and len(files) == 10
+    # Taking the replaced kernels back gives the graph before them, and the driving model never had any.
+    monkeypatch.setattr(work_groups, "REPLACED", {})
+    assert digest(work_groups.tune(*driver)[0]) == "492f870ff0d5a8f9c0687aab86e3800c5a1f28fb67796d404dfb6489256b4473"
+    assert digest(work_groups.tune(*driving)[0]) == "0c2342adc1708a1da8e4b6a9219481888d07a0222966fe6988f30761c76fc780"
+
+
 def catalog(root: Path) -> str:
     stage, entries = root / "stage", []
     for camera in ([1928, 1208], [1344, 760]):
@@ -136,8 +156,39 @@ def test_install_publishes_a_new_bundle_hash_for_this_camera_only(tmp_path, tabl
 def test_a_later_table_starts_from_the_shipped_bundle(tmp_path, table):
     shipped = catalog(tmp_path)
     work_groups.install(tmp_path)
+    record = json.loads((tmp_path / "tuned.json").read_text())
+    (tmp_path / "tuned.json").write_text(json.dumps({"from": record["from"], "to": record["to"]}))  # as the first version wrote it
     table[digest(SOURCE)]["local"]["512x1x1"] = [32, 1, 1]
     assert work_groups.install(tmp_path) and installed(tmp_path)[1]["driving-1344x760"] == [32, 1, 1]
+    table.clear()
+    assert work_groups.install(tmp_path) and installed(tmp_path)[0] == shipped
+
+
+@pytest.mark.parametrize("step", range(3))  # the new generation, tuned.json and current.json move into place
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_power_cut_in_the_second_tuning_keeps_the_shipped_bundle(tmp_path, table, monkeypatch, step, when):
+    shipped = catalog(tmp_path)
+    work_groups.install(tmp_path)
+    first = installed(tmp_path)
+    sizes, moves = table[digest(SOURCE)]["local"], []
+
+    def cut(move):
+        def run(*args):
+            moves.append(args)
+            if when == "after" or len(moves) != step + 1:
+                move(*args)
+            if len(moves) == step + 1:
+                raise KeyboardInterrupt
+        return run
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(os, "replace", cut(os.replace))
+        patch.setattr(Path, "rename", cut(Path.rename))
+        sizes["512x1x1"] = [32, 1, 1]
+        work_groups.install(tmp_path)
+    assert (installed(tmp_path) == first) != ((step, when) == (2, "after"))  # a whole bundle either way
+    sizes["512x1x1"] = [16, 1, 1]
+    assert work_groups.install(tmp_path) and installed(tmp_path)[1]["driving-1344x760"] == [16, 1, 1]
+    assert json.loads((tmp_path / "tuned.json").read_text())["from"] == shipped
     table.clear()
     assert work_groups.install(tmp_path) and installed(tmp_path)[0] == shipped
 
@@ -154,9 +205,11 @@ def test_machine_code_check_flags_the_kernel_that_gave_other_bits():
     # Call 96 of driver monitoring: 79 items a group changed its answer on the comma, one item a group did not.
     code = proof.machine_code((FIXTURES / "driver-49.bin").read_bytes())
     assert code == {"foreign": [], "branch_stack_need": 6, "branch_stack": 4}
-    for name in ("cd210_shift_sample", "dm_fixed_y"):
-        code = proof.machine_code((MODEL_EXPORT / "merged" / f"{name}.bin").read_bytes())
-        assert not code["foreign"] and code["branch_stack_need"] <= code["branch_stack"]
+    for path in (MODEL_EXPORT / "merged").glob("*.bin"):
+        code, rows = proof.machine_code(path.read_bytes()), path.stem.startswith("gm_")
+        # The four-row kernels wait at a barrier (two instructions) and use local memory, as their originals do.
+        assert [x for x in code["foreign"] if not rows or not x.startswith(("memory 1 ", "memory 4 "))] == code["foreign"][1:3] * rows, path
+        assert code["branch_stack_need"] <= code["branch_stack"]
 
 
 @needs_clang
@@ -177,6 +230,7 @@ def test_running_the_source_finds_items_that_depend_on_each_other(body, reason):
 @pytest.mark.parametrize("name,kernels,wrong", [
     ("cd210_shift_sample", {4: "driving-4", 5: "driving-5", 9: "driving-9", 13: "driving-13"}, ("q[x+3u*size] = d", "q[x+3u*size] = c")),
     ("dm_fixed_y", {0: "driver-0"}, ("(n+1u+((n>>2)&1u))>>2", "(n+2u)>>2")),  # half up instead of half to even
+    ("warp16", {0: "driver-0"}, ("c.y,c.z,c.z,c.w", "c.y,c.y,c.z,c.w")),
 ])
 def test_merged_kernels_move_the_same_bytes_as_the_originals(name, kernels, wrong):
     sources = {k: (FIXTURES / f"{file}.cl").read_text() for k, file in kernels.items()}
@@ -184,3 +238,57 @@ def test_merged_kernels_move_the_same_bytes_as_the_originals(name, kernels, wron
     merged = (MODEL_EXPORT / "merged" / f"{name}.cl").read_text()
     assert proof.prove_merged(names, sources, name, merged) == []
     assert wrong[0] in merged and proof.prove_merged(names, sources, name, merged.replace(*wrong)) != []
+
+
+@needs_clang
+@pytest.mark.parametrize("index,right,wrong", [
+    (1, "block*96", "block*95"),
+    (2, "row*90+col", "row*90+col/2"),
+    (48, "(get_local_id(0)/16)*64+(Ridx107<<2)", "(Ridx107<<2)"),  # every row adds up the first one
+    (50, "(get_local_id(0)/16)*64+(Ridx105<<2)", "(Ridx105<<2)"),
+    (96, None, None),
+])
+def test_replaced_kernels_leave_the_same_bytes_as_the_originals(index, right, wrong):
+    manifest, sources = shipped_bundle("driver")
+    tuned, files = work_groups.tune(manifest, sources)
+    # The warp had another merged kernel in between. Both shipped graphs have the same calls in the same places.
+    old, new = json.loads(manifest), json.loads(tuned)
+    call, k = new["calls"][index], new["calls"][index]["kernel"]
+    source = files[f"kernel-{k}.cl"].decode()
+    original = old["calls"][index] | {"views": call["views"]}
+    assert old["calls"][index]["views"] == call["views"]
+    assert proof.same_answer(old, original, sources[original["kernel"]], new, call, source)
+    if index in (1, 2, 96):  # no barrier: also right for every group size
+        assert proof.prove(new, index, source, files[f"kernel-{k}.bin"]) == []
+    if right:
+        assert right in source and not proof.same_answer(old, original, sources[original["kernel"]], new, call, source.replace(right, wrong))
+
+
+@needs_clang
+@pytest.mark.parametrize("body,key,count", [
+    ("o[i] = s[i];", "written", 64),
+    ("o[0] = s[i];", "shared_writes", 32),
+    ("o[i] = o[1 - i];", "foreign_reads", 64),
+    ("o[i + 1] = s[i];", "outside_view", 2),
+])
+def test_accesses_of_32_bytes_are_seen(body, key, count):
+    value = graph((2, 1, 1), (1, 1, 1)) | {"views": [{"allocation": i, "offset": 0, "bytes": 64} for i in range(2)],
+                                           "allocations": [{"bytes": 64}] * 2}
+    value["kernels"][0]["arguments"] *= 2
+    call = value["calls"][0] | {"views": [0, 1]}
+    result = proof.run_call(value, call, f"__kernel void run(__global float8* o, __global float8* s) {{ int i = get_global_id(0); {body} }}")
+    assert result[key] == count
+    assert key != "written" or not any(result[k] for k in ("shared_writes", "foreign_reads", "outside_view", "order_changes_result"))
+
+
+@needs_clang
+@pytest.mark.parametrize("element", [2, 4])
+def test_the_four_components_of_an_image_are_read_apart(element):
+    value = graph((1, 1, 1), (1, 1, 1)) | {"views": [{"allocation": i, "offset": 0, "bytes": 16} for i in range(2)],
+                                           "allocations": [{"bytes": 16}] * 2}
+    value["kernels"][0]["arguments"] += [[{"kind": "image", "width": 1, "height": 1, "pitch": 16, "element_bytes": element}]]
+    result = proof.run_call(value, value["calls"][0] | {"views": [0, 1]}, """__kernel void run(__global int* o, read_only image2d_t image) {
+        const sampler_t s = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP | CLK_FILTER_NEAREST;
+        float4 t = read_imagef(image, s, (int2)(0, 0));
+        if (t.x != t.y && t.y != t.z && t.z != t.w) *o = 1; }""")
+    assert (result["written"], result["read"]) == (4, 8 * element)

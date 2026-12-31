@@ -1,20 +1,24 @@
 """Show that a QCOM kernel call gives the same bits for every work group size.
 
-Needs clang 18 on x86-64 Linux; never needed on the device. Two independent parts:
+Needs clang 18 on x86-64 Linux; never needed on the device. Three independent parts:
 
 1. machine_code(): the compiled A630 binary holds only per-item instructions and declares a branch stack
    deep enough for a wave whose items take different paths. Encodings and the branch stack definition are
    from Mesa (src/freedreno/isa/ir3-cat*.xml, src/freedreno/ir3/ir3_reconvergence.c).
-2. run_call(): the kernel's own OpenCL source runs on this PC for every work item. ThreadSanitizer's
-   instrumentation reports each memory access to the harness below instead of its runtime. No byte may be
+2. run_call(): the kernel's own OpenCL source runs on this PC for every work item. We instrument loads
+   and stores before optimization, including wide vectors ignored by ThreadSanitizer. No byte may be
    written by two items, no item may read a byte another item writes, and everything stays inside its view.
    A work group function does not link, so it cannot pass.
+3. same_answer(): a kernel that replaces another one leaves the same bytes in every buffer. Each work item is a
+   fibre, so a work group really waits at its barriers and shares its local memory.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -34,7 +38,7 @@ typedef struct { uint8_t *base; int64_t bytes; int width, height, pitch, element
 static uint8_t *arena; static uint32_t *owner; static uint32_t item; static int pass; static size_t gid[3];
 static uint64_t bad_race, bad_read, bad_range, writes, reads;
 static void access_(const uint8_t *p, int n, int write) {
-  if (p < arena || p >= arena + ARENA) return;  /* private memory of this item */
+  if ((uintptr_t)p - (uintptr_t)arena > ARENA - n) { bad_range++; return; }
   int inside = 0;
   for (int i = 0; i < VIEWS && !inside; i++) inside = p >= view[i].base && p + n <= view[i].base + view[i].bytes;
   if (!inside) { bad_range++; return; }
@@ -43,10 +47,8 @@ static void access_(const uint8_t *p, int n, int write) {
     else { if (pass && owner[a] && owner[a] != item) bad_read++; reads++; }
   }
 }
-#define HOOK(n) void __tsan_read##n(void *p) { access_(p, n, 0); } void __tsan_write##n(void *p) { access_(p, n, 1); } \
-  void __tsan_unaligned_read##n(void *p) { access_(p, n, 0); } void __tsan_unaligned_write##n(void *p) { access_(p, n, 1); }
-HOOK(1) HOOK(2) HOOK(4) HOOK(8) HOOK(16)
-void __tsan_func_entry(void *p) {} void __tsan_func_exit(void) {} void __tsan_init(void) {}
+void trace1(const uint8_t *p, int n, int write) { access_(p, n, write); }
+void trace2(const uint8_t *p, int n, int write) { access_(p, n, write); }
 size_t _Z13get_global_idj(unsigned d) { return d < 3 ? gid[d] : 0; }
 void *__translate_sampler_initializer(int v) { return (void *)(intptr_t)v; }
 static uint8_t *texel(View *v, int2 c) {
@@ -55,7 +57,7 @@ static uint8_t *texel(View *v, int2 c) {
 #define TYPED(f) if (v->element == 2) { _Float16 *t = (_Float16 *)p; f } else { float *t = (float *)p; f }
 float4 _Z11read_imagef14ocl_image2d_ro11ocl_samplerDv2_i(View *v, void *smp, int2 c) {
   uint8_t *p = texel(v, c); float4 r = 0; if (!p) return r;  /* CLK_ADDRESS_CLAMP: border colour */
-  access_(p, 4 * v->element, 0); TYPED(r = (float4)(t[0], t[1], t[2], t[3]);) return r;
+  access_(p, 4 * v->element, 0); TYPED(r = ((float4){t[0], t[1], t[2], t[3]});) return r;
 }
 void _Z12write_imagef14ocl_image2d_woDv2_iDv4_f(View *v, int2 c, float4 x) {
   uint8_t *p = texel(v, c); if (!p) { bad_range++; return; }
@@ -64,11 +66,37 @@ void _Z12write_imagef14ocl_image2d_woDv2_iDv4_f(View *v, int2 c, float4 x) {
 #define MATH(f) float _Z##f(float x)
 MATH(5truncf) { return truncf(x); } MATH(4sqrtf) { return sqrtf(x); } MATH(4exp2f) { return exp2f(x); }
 MATH(4log2f) { return log2f(x); } MATH(3sinf) { return sinf(x); } MATH(3expf) { return expf(x); }
-static void fill(void) {  /* finite floats and halves: the high byte of each half word stays below 0x40 */
+static void fill(void) {  /* finite floats and halves of both signs: the high byte of each half word leaves out 0x40 */
   uint64_t s = 88172645463325252ull; memset(arena, 0, ARENA);
   for (int i = 0; i < VIEWS; i++) for (int64_t a = view[i].base - arena, e = a + view[i].bytes; a < e; a++) {
-    s ^= s << 13; s ^= s >> 7; s ^= s << 17; arena[a] = a & 1 ? s & 0x3f : s; }
+    s ^= s << 13; s ^= s >> 7; s ^= s << 17; arena[a] = a & 1 ? s & 0xbf : s; }
 }
+#ifdef GROUPS
+#include <ucontext.h>
+static ucontext_t host, lane[1024]; static int now, group, left; static char stacks[1024][65536];
+size_t _Z12get_local_idj(unsigned d) { return d ? 0 : now; }
+size_t _Z12get_group_idj(unsigned d) { return d ? 0 : group; }
+void _Z7barrierj(unsigned flags) { swapcontext(&lane[now], &host); }
+static void enter(void) { call(); left--; }
+int main(int argc, char **argv) {  /* all items of a group run to the next barrier, then all go on: argv[2] = 1 backwards */
+  const int size = GROUPS, back = atoi(argv[2]);
+  arena = aligned_alloc(4096, (ARENA + 4095) / 4096 * 4096); owner = calloc(ARENA, 4); bind(arena); fill();
+  for (uint64_t n = (uint64_t)TOTAL[0] * TOTAL[1] * TOTAL[2] / size, k = 0; k < n; k++) {
+    group = back ? n - 1 - k : k; left = size;
+    for (int first = 1; left; first = 0) {
+      if (!first && left != size) return 3;  /* some items ended at a barrier of the others */
+      for (int j = 0; j < size; j++) {
+        now = back ? size - 1 - j : j; uint64_t i = (uint64_t)group * size + now; item = i + 1;
+        gid[0] = i % TOTAL[0]; gid[1] = i / TOTAL[0] % TOTAL[1]; gid[2] = i / TOTAL[0] / TOTAL[1];
+        if (first) { getcontext(&lane[now]); lane[now].uc_stack.ss_sp = stacks[now]; lane[now].uc_stack.ss_size = 65536;
+                     lane[now].uc_link = &host; makecontext(&lane[now], enter, 0); }
+        swapcontext(&host, &lane[now]);
+      }
+    }
+  }
+  FILE *f = fopen(argv[1], "wb"); return bad_race || bad_range || !f || fwrite(arena, 1, ARENA, f) != ARENA || fclose(f);
+}
+#else
 int main(void) {
   arena = aligned_alloc(4096, (ARENA + 4095) / 4096 * 4096); owner = calloc(ARENA, 4); bind(arena);
   uint8_t *first = malloc(ARENA);
@@ -85,6 +113,7 @@ int main(void) {
   printf("{\"items\":%lu,\"written\":%lu,\"read\":%lu,\"shared_writes\":%lu,\"foreign_reads\":%lu,\"outside_view\":%lu,\"order_changes_result\":%d}\n",
          n, writes, reads, bad_race, bad_read, bad_range, memcmp(first, arena, ARENA) != 0);
 }
+#endif
 """
 
 
@@ -160,8 +189,37 @@ def machine_code(binary: bytes) -> dict:
             "branch_stack": word(binary, word(binary, 0x110) + 0x108) // 2 * 2}  # the runtime sets it in pairs, rounded down
 
 
-def run_call(graph: dict, call: dict, source: str) -> dict:
-    """Run every work item of one call from its OpenCL source and report who touches which byte."""
+def trace_ir(ir: str) -> str:
+    """Instrument Clang 18 OpenCL IR. Preserve the access width, even for float8 and float16.
+
+    With -ffake-address-space-map, 1 is global, 2 constant and unqualified pointers are
+    private (including spills of global pointers). Images are traced in their C helpers.
+    Reject unfamiliar memory operations rather than silently dropping them.
+    """
+    out = []
+    sizes = {"i8": 1, "i16": 2, "half": 2, "i32": 4, "float": 4, "i64": 8, "double": 8}
+    if "ptr addrspace(" not in ir:
+        raise ValueError("no OpenCL address spaces")
+    for line in ir.splitlines():
+        if re.search(r"\b(?:atomicrmw|cmpxchg|atomic|addrspacecast)\b|addrspace\(3\)|@llvm\.(?:masked|vp\.)", line):
+            raise ValueError(line[:200])
+        if "@llvm.mem" in line and "ptr addrspace(" in line:
+            raise ValueError(line[:200])
+        op = re.match(r"\s*(?:%\d+ = )?(load|store) (?:volatile )?", line)
+        if op and ", ptr addrspace(" in line:
+            addr = re.search(r", ptr addrspace\(([12])\) (%\d+)(?:,|$)", line)
+            typ = re.match(r"(?:<(\d+) x (\w+)>|(\w+))(?=[, ])", line[op.end():])
+            if not addr or not typ or (typ[2] or typ[3]) not in sizes:
+                raise ValueError(line[:200])
+            width = int(typ[1] or 1) * sizes[typ[2] or typ[3]]
+            out.append(f"  call void @trace{addr[1]}(ptr addrspace({addr[1]}) {addr[2]}, i32 {width}, i32 {int(op[1] == 'store')})")
+        out.append(line)
+    out.extend(f"declare void @trace{i}(ptr addrspace({i}), i32, i32)" for i in (1, 2))
+    return "\n".join(out) + "\n"
+
+
+def layout(graph: dict, call: dict) -> str | None:
+    """views.h: the memory of one call, None for arguments the harness does not know."""
     kernel = graph["kernels"][call["kernel"]]
     views = [graph["views"][v] for v in call["views"]]
     base, size = {}, 4096
@@ -170,31 +228,69 @@ def run_call(graph: dict, call: dict, source: str) -> dict:
             base[v["allocation"]] = size
             size += (graph["allocations"][v["allocation"]]["bytes"] + 8191) // 4096 * 4096
     if any(len(a) != 1 for a in kernel["arguments"]) or call["scalars"]:
-        return {"unsupported": "argument layout"}
+        return None
     total = [int(g * n) for g, n in zip(call["global"], call["local"], strict=True)]
     names, rows = [], []
     for i, (v, (a,)) in enumerate(zip(views, kernel["arguments"], strict=True)):
         shape = [a[k] for k in ("width", "height", "pitch", "element_bytes")] if a["kind"] == "image" else [0] * 4
         rows.append(f"view[{i}]=(View){{a+{base[v['allocation']] + v['offset']}LL,{v['bytes']}LL,{','.join(map(str, shape))}}};")
         names.append(f"&view[{i}]" if a["kind"] == "image" else f"view[{i}].base")
-    header = (f"#define VIEWS {len(views)}\n#define ARENA {size}LL\nstatic View view[VIEWS];\n"
-              f"static const uint64_t TOTAL[3]={{{','.join(map(str, total))}}};\nstatic void bind(uint8_t*a){{{''.join(rows)}}}\n"
-              f"void {kernel['name']}({','.join(['void*'] * len(views))});\nstatic void call(void){{{kernel['name']}({','.join(names)});}}\n")
+    return (f"#define VIEWS {len(views)}\n#define ARENA {size}LL\nstatic View view[VIEWS];\n"
+            f"static const uint64_t TOTAL[3]={{{','.join(map(str, total))}}};\nstatic void bind(uint8_t*a){{{''.join(rows)}}}\n"
+            f"void {kernel['name']}({','.join(['void*'] * len(views))});\nstatic void call(void){{{kernel['name']}({','.join(names)});}}\n")
+
+
+def run_call(graph: dict, call: dict, source: str) -> dict:
+    """Run every work item of one call from its OpenCL source and report who touches which byte."""
+    header = layout(graph, call)
+    if header is None:
+        return {"unsupported": "argument layout"}
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "views.h").write_text(header)
         (root / "harness.c").write_text(HARNESS)
         (root / "kernel.cl").write_text(source)
-        build = [["clang", "-w", "-O1", "-mf16c", "-x", "cl", "-cl-std=CL1.2", "-Xclang", "-finclude-default-header", "-fsanitize=thread",
-                  "-target", "x86_64-linux-gnu", "-c", "kernel.cl", "-o", "kernel.o"],
-                 ["clang", "-w", "-O2", "-mf16c", "-c", "harness.c", "-o", "harness.o"],
+        build = [["clang", "-w", "-O0", "-mf16c", "-x", "cl", "-cl-std=CL1.2", "-Xclang", "-finclude-default-header",
+                  "-Xclang", "-ffake-address-space-map", "-Xclang", "-disable-O0-optnone", "-ffp-contract=off",
+                  "-target", "x86_64-linux-gnu", "-S", "-emit-llvm", "kernel.cl", "-o", "kernel.ll"],
+                 ["clang", "-w", "-O1", "-mf16c", "-c", "traced.ll", "-o", "kernel.o"],
+                 ["clang", "-Werror=unused-value", "-O2", "-mf16c", "-c", "harness.c", "-o", "harness.o"],
                  ["clang", "kernel.o", "harness.o", "-lm", "-o", "run"]]
         for command in build:
             result = subprocess.run(command, cwd=root, capture_output=True, text=True)
             if result.returncode:
                 return {"unsupported": result.stderr[-600:]}
+            if command[-1] == "kernel.ll":
+                try:
+                    (root / "traced.ll").write_text(trace_ir((root / "kernel.ll").read_text()))
+                except ValueError as e:
+                    return {"unsupported": str(e)}
         result = subprocess.run([str(root / "run")], capture_output=True, text=True)
         return json.loads(result.stdout) if result.returncode == 0 else {"unsupported": f"exit {result.returncode}"}
+
+
+def same_answer(graph: dict, call: dict, source: str, new_graph: dict, new_call: dict, new_source: str) -> bool:
+    """Whether two calls on the same views leave the same bytes everywhere, forwards and backwards."""
+    found = set()
+    for g, c, text in ((graph, call, source), (new_graph, new_call, new_source)):
+        if c["views"] != call["views"] or (header := layout(g, c)) is None:
+            return False
+        size = c["local"][0] * c["local"][1] * c["local"][2]
+        if not any(word in text for word in ("get_group_id", "get_local_id", "barrier(")):
+            size = 1  # its items do not see their group: run_call() tells whether they are independent
+        elif c["local"][1:] != [1, 1] or c["global"][1:] != [1, 1]:
+            return False
+        with tempfile.TemporaryDirectory() as temp:
+            for name, content in (("views.h", header), ("harness.c", HARNESS), ("kernel.cl", text)):
+                (Path(temp) / name).write_text(content)
+            # exact IEEE rounding on both sides: no contraction
+            for command in (["clang", "-w", "-O0", "-mf16c", "-ffp-contract=off", "-x", "cl", "-cl-std=CL1.2",
+                             "-Xclang", "-finclude-default-header", "-target", "x86_64-linux-gnu", "-c", "kernel.cl", "-o", "kernel.o"],
+                            ["clang", "-w", "-O2", "-mf16c", f"-DGROUPS={size}", "harness.c", "kernel.o", "-lm", "-o", "run"],
+                            ["./run", "0", "0"], ["./run", "1", "1"]):
+                subprocess.run(command, cwd=temp, check=True, capture_output=True)
+            found |= {hashlib.sha256((Path(temp) / name).read_bytes()).digest() for name in "01"}
+    return len(found) == 1
 
 
 def prove(graph: dict, index: int, source: str, binary: bytes) -> list[str]:
@@ -219,7 +315,8 @@ static size_t gid[3]; size_t _Z13get_global_idj(unsigned d) { return gid[d]; }
 float _Z5truncf(float x) { return __builtin_truncf(x); }
 #define EACH(x, y, call) for (gid[1] = 0; gid[1] < y; gid[1]++) for (gid[0] = 0; gid[0] < x; gid[0]++) call
 enum { F = 196608 };
-static uint32_t *tags(size_t n, uint32_t first) { uint32_t *p = malloc(n * 4); for (size_t i = 0; i < n; i++) p[i] = first + i; return p; }
+static uint32_t *tags(size_t n, uint32_t first) {
+  uint32_t *p = aligned_alloc(64, (n * 4 + 63) / 64 * 64); for (size_t i = 0; i < n; i++) p[i] = first + i; return p; }
 """
 SHIFT = r"""
 int main(void) {
@@ -239,12 +336,12 @@ int main(void) {
 """
 WARP = r"""
 int main(void) {
-  uint32_t *frame = tags(2428928, 1 << 24), *a = calloc(1382400, 4), *b = calloc(1382400, 4);
+  uint32_t *frame = tags(2428928, 1 << 24), *a = tags(1382400, 0), *b = tags(1382400, 0);
   float m[][9] = {{.75f, 0, 132, 0, .75f, 113, 0, 0, 1}, {.75f, 0, 132.25f, 0, .75f, 113, 0, 0, 1}, {1, 0, -44, 0, 1, -100, 0, 0, 1},
                   {.7f, .01f, 90, -.01f, .8f, 10, 1e-5f, 2e-5f, 1}, {.75f, -0.f, 132, 0, .75f, 113, 0, 0, 1}};
   for (int k = 0; k < 5; k++) {
     memset(a, 255, 1382400 * 4); memset(b, 254, 1382400 * 4);
-    EACH(480, 960, k0(a, m[k], frame)); EACH(1440, 960, merged(b, m[k], frame));
+    EACH(480, 960, k0(a, m[k], frame)); EACH(ITEMS, 960, merged(b, m[k], frame));
     if (memcmp(a, b, 1382400 * 4)) return printf("matrix %d differs\n", k), 1;
   }
   return 0;
@@ -257,12 +354,14 @@ def prove_merged(graph: dict, sources: list[str], name: str, source: str) -> lis
 
     These kernels only move bytes, so equal tags at every address mean equal bytes for every picture and history.
     """
-    kernels, program = {"cd210_shift_sample": ([4, 5, 9, 13], SHIFT), "dm_fixed_y": ([0], WARP)}[name]
+    kernels, program = {"cd210_shift_sample": ([4, 5, 9, 13], SHIFT), "dm_fixed_y": ([0], WARP.replace("ITEMS", "1440")),
+                        "warp16": ([0], WARP.replace("ITEMS", "96"))}[name]
     parts = [(f"k{k}", graph["kernels"][k]["name"], sources[k]) for k in kernels] + [("merged", name, source)]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for part, function, text in parts:
-            (root / f"{part}.cl").write_text(f"#define uchar uint\n#define {function} {part}\n#define quarter_to_even {part}_q\n{text}")
+            tagged = "".join(f"#define uchar{n} uint{n}\n" for n in ("", 4, 16))
+            (root / f"{part}.cl").write_text(f"{tagged}#define {function} {part}\n#define quarter_to_even {part}_q\n{text}")
         (root / "main.c").write_text(TAGS + "".join(f"void {part}();\n" for part, _, _ in parts) + program)
         # exact IEEE single precision: no contraction, one rounding per operation
         build = [["clang", "-w", "-O2", "-ffp-contract=off", "-x", "cl", "-cl-std=CL1.2", "-Xclang", "-finclude-default-header",

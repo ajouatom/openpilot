@@ -225,5 +225,12 @@ fn merged_kernels_accept_their_arguments_and_launch_sizes() -> Result<(), Error>
         [45.0, 480.0, 1.0],
         [32, 2, 1],
     )?;
+    check(
+        "warp16",
+        include_bytes!("../../../../../tools/model_export/merged/warp16.bin"),
+        3,
+        [3.0, 480.0, 1.0],
+        [32, 2, 1],
+    )?;
     Ok(())
 }
