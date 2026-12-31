@@ -439,3 +439,31 @@ fn an_elantra_cn7_reads_its_buttons_on_clu11_and_a_casper_on_0x3ef() {
         assert_eq!(press("CRUISE_BUTTON_ALT", "CruiseSwState", 4., 7.), !clu11);
     }
 }
+
+/// carrot `CarInterface.update`: canValid covers every parser, the Comma Pedal's too.
+#[test]
+fn a_ray_ev_without_its_pedal_sensor_has_no_valid_can() {
+    let fingerprints = vec![(0, vec![(0x201, 6)])];
+    let mut car = Car::new("KIA_RAY_EV", &fingerprints, &[("CommaPedalEnabled", "1")]);
+    assert_ne!(
+        car.hyundai.state.config.flags & super::flags::PEDAL_INTERCEPTOR,
+        0
+    );
+    let mut pedal = CanWriter::new(&dbc().join("pedal_interceptor.dbc")).unwrap();
+    let mut valid = Vec::new();
+    for cycle in 0..60 {
+        let counter = f64::from(cycle);
+        let mut frames = vec![car.frame("CLU11", 0, &[("CF_Clu_AliveCnt1", counter % 16.)])];
+        // The sensor stops after the first half second, the bus does not.
+        if cycle < 25 {
+            let signals = values(&[("COUNTER_PEDAL", counter % 16.)]);
+            frames.push(pedal.frame("GAS_SENSOR", 0, &signals, None).unwrap());
+        }
+        valid.push(car.step(20_000_000, frames, |cs| {
+            (cs.get_can_valid(), cs.get_can_timeout())
+        }));
+    }
+    assert_eq!(valid[24], (true, false));
+    assert_eq!(valid[30], (true, false), "within ten frames");
+    assert_eq!(valid[45], (false, false), "the bus itself is alive");
+}

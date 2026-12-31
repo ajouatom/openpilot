@@ -28,6 +28,9 @@ impl Vehicle for Interface {
             if let Some(alt) = &inputs.alt {
                 names.extend(alt.invalid_messages());
             }
+            if let Some(pedal) = &inputs.pedal {
+                names.extend(pedal.invalid_messages());
+            }
             names
         } else {
             Vec::new()

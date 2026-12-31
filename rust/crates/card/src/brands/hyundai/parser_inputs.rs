@@ -370,9 +370,17 @@ impl Inputs {
                 self.diagnostics.retain_warnings(alt);
             }
         }
+        // carrot `CarInterface.update`: the Comma Pedal parser counts like the others.
+        if let Some(pedal) = &mut self.pedal {
+            if valid {
+                valid = pedal.can_valid();
+            }
+            self.diagnostics.retain_warnings(pedal);
+        }
         let timeout = self.pt.bus_timeout()
             || self.cam.bus_timeout()
-            || self.alt.as_ref().is_some_and(Parser::bus_timeout);
+            || self.alt.as_ref().is_some_and(Parser::bus_timeout)
+            || self.pedal.as_ref().is_some_and(Parser::bus_timeout);
         [valid, timeout]
     }
 }
