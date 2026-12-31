@@ -76,10 +76,10 @@ fn leaving_relief(
     } else {
         &radar.lead_right
     };
-    let beside = beside.status.then(|| trajectory::lead(beside, speed).0);
+    let beside = beside.status.then(|| trajectory::lead(beside, speed, 0).0);
     carrot.leaving.relief(
         config.lane_change_ratio,
-        &trajectory::lead(&radar.lead_one, speed).0,
+        &trajectory::lead(&radar.lead_one, speed, 0).0,
         beside.as_ref(),
         planned,
         config.stop_distance,

@@ -36,8 +36,8 @@ impl LongitudinalMpc {
             self.close_extra = 0.;
         }
         following += self.close_extra;
-        let (lead0, speed0) = trajectory::lead(&input.radar.lead_one, speed);
-        let (lead1, speed1) = trajectory::lead(&input.radar.lead_two, speed);
+        let (lead0, speed0) = trajectory::lead(&input.radar.lead_one, speed, input.track_frames[0]);
+        let (lead1, speed1) = trajectory::lead(&input.radar.lead_two, speed, input.track_frames[1]);
         let brake = input.carrot.comfort_brake;
         let stop = input.carrot.config.stop_distance;
         self.base_desired_distances = [speed0, speed1].map(|lead_speed| {

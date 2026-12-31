@@ -38,9 +38,33 @@ pub fn extrapolate(distance: f64, speed: f64, acceleration: f64, tau: f64) -> [[
     })
 }
 
-pub fn lead(lead: &Lead, ego_speed: f64) -> ([[f64; 2]; 13], f64) {
+/// `radarState` selections (20 Hz) until the pull of a new lead is trusted in full, and the
+/// least decay of that pull at the first one.
+const TRUST_FRAMES: f64 = 60.;
+const NEW_LEAD_TAU: f64 = 0.8;
+
+/// A car that cuts in was often tracked beside us while it sped up, so it becomes the lead with
+/// `a_lead_tau` near zero: its pull would count for all ten seconds and we would speed up while
+/// the gap still shrinks. Fades out with the closing speed (full at 1 m/s) and with the time as
+/// the lead. `frames` 0: no radar track.
+fn acceleration_tau(lead: &Lead, ego_speed: f64, frames: u64) -> f64 {
+    if frames == 0 || lead.a_lead_k <= 0. {
+        return lead.a_lead_tau;
+    }
+    let new = clip(1. - frames as f64 / TRUST_FRAMES, 0., 1.);
+    let closing = clip(ego_speed - lead.v_lead, 0., 1.);
+    lead.a_lead_tau.max(NEW_LEAD_TAU * new * closing)
+}
+
+/// `frames`: how many selections in a row this radar track has been the lead.
+pub fn lead(lead: &Lead, ego_speed: f64, frames: u64) -> ([[f64; 2]; 13], f64) {
     let (distance, speed, acceleration, tau) = if lead.status {
-        (lead.d_rel, lead.v_lead, lead.a_lead_k, lead.a_lead_tau)
+        (
+            lead.d_rel,
+            lead.v_lead,
+            lead.a_lead_k,
+            acceleration_tau(lead, ego_speed, frames),
+        )
     } else {
         (50., ego_speed + 10., 0., 1.5)
     };
@@ -92,6 +116,64 @@ pub(super) fn argmin(values: &[f64]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::Lead;
+
+    // 12-08 08:13:23 (section 80): 62 km/h, a car cut in 12 m ahead, 3 m/s slower and speeding up.
+    const EGO: f64 = 62.4 / 3.6;
+    fn cut_in() -> Lead {
+        Lead {
+            status: true,
+            radar: true,
+            d_rel: 12.1,
+            v_lead: EGO - 3.,
+            a_lead_k: 1.61,
+            a_lead_tau: 0.09,
+            ..Lead::default()
+        }
+    }
+    fn speed_in_four_seconds(lead: &Lead, frames: u64) -> f64 {
+        super::lead(lead, EGO, frames).0[8][1]
+    }
+
+    #[test]
+    fn the_pull_of_a_car_that_just_cut_in_is_not_carried_far_ahead() {
+        let car = cut_in();
+        assert!(speed_in_four_seconds(&car, 1) < EGO);
+        assert!(speed_in_four_seconds(&car, 0) > EGO + 1.);
+        // The trust comes back step by step, in full after three seconds.
+        let speeds = [1, 20, 40, 60].map(|frames| speed_in_four_seconds(&car, frames));
+        assert!(speeds.is_sorted() && speeds[0] < speeds[1]);
+        assert_eq!(speeds[3], speed_in_four_seconds(&car, 0));
+    }
+
+    #[test]
+    fn other_new_leads_are_taken_as_before() {
+        let same = |car: Lead| assert_eq!(super::lead(&car, EGO, 1), super::lead(&car, EGO, 0));
+        // pulls away
+        same(Lead {
+            v_lead: EGO + 0.1,
+            ..cut_in()
+        });
+        // brakes
+        same(Lead {
+            a_lead_k: -1.61,
+            ..cut_in()
+        });
+        // steady: fades faster on its own
+        same(Lead {
+            a_lead_tau: 1.5,
+            ..cut_in()
+        });
+        // Closing by half as much holds back less.
+        let slower = |gap| Lead {
+            v_lead: EGO - gap,
+            ..cut_in()
+        };
+        let held =
+            |gap| speed_in_four_seconds(&slower(gap), 0) - speed_in_four_seconds(&slower(gap), 1);
+        assert!(held(0.2) > 0. && held(0.2) < held(1.));
+    }
+
     #[test]
     fn streamed_margins_keep_nan_and_signed_zero_semantics() {
         use super::numpy_min_iter;
