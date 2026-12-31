@@ -224,8 +224,8 @@ pub struct DesireHelper {
     pub rule_turn: bool,
     #[serde(skip)]
     pub turn_by_rule: bool,
-    /// Why the driver's request went nowhere, for how many frames more he is told, and for
-    /// how many it has waited like that.
+    /// Why a one-touch request went nowhere, for how many frames more the driver is told, and
+    /// for how many a latched lever has waited like that.
     #[serde(skip)]
     denied: (&'static str, u32, u32),
     /// What the last update did with it; None when there was none.
@@ -2029,12 +2029,19 @@ impl DesireHelper {
         // A one-touch request ran out where no lane change can go, or a latched lever has waited
         // as long there: 2 of 3 that look like that at first start after all (110 h). At less
         // speed a latched lever may mean a turn. The second lane of a double tap is not told of:
-        // the driver got the first, and one press can count as two.
+        // the driver got the first, and one press can count as two. Nor is a line that the hand
+        // can still start it over: with LaneLineCheck 2, or where the route asks for it too.
         let waits = self.lane_change_state == State::PreLaneChange && driver_enabled;
         let denied = match if waits { blinker } else { waited } {
             1 => self.left.denied(),
             2 => self.right.denied(),
             _ => "",
+        };
+        let hand_starts = self.config.line_check >= 2 || atc_requested && !car.lane_change_banned;
+        let denied = if denied == "line" && hand_starts {
+            ""
+        } else {
+            denied
         };
         let (why, told, waiting) = &mut self.denied;
         let latched = lever == LEVER_LATCHED && car.v_ego > PUSH_SPEED;
@@ -2043,19 +2050,28 @@ impl DesireHelper {
         } else {
             0
         };
-        if stalk_press != 0 || self.desire != 0 {
+        // What ran out is over with any new wait, change, turn or cancel.
+        if stalk_press != 0
+            || cancel
+            || blocked
+            || self.lane_change_state != State::Off
+            || self.desire != 0
+        {
             *told = 0;
-        } else if self.lever_wait.ran_out || f64::from(*waiting) * DT == LEVER_REQUEST_WAIT_S {
+        } else if self.lever_wait.ran_out {
             (*why, *told) = (denied, TOLD_FOR);
         } else {
             *told = told.saturating_sub(1);
         }
-        // Over a solid line the hand can start it with LaneLineCheck 2.
-        let by_hand = denied == "line" && self.config.line_check >= 2;
-        if *told > 0 && !why.is_empty() {
-            self.desire_log += &format!("{DENIED}{why}{TOLD}");
-        } else if waits && !by_hand && !denied.is_empty() {
-            self.desire_log += &format!("{DENIED}{denied}");
+        let held = f64::from(*waiting) * DT - LEVER_REQUEST_WAIT_S;
+        let (why, tells) = if waits {
+            (denied, (0. ..f64::from(TOLD_FOR) * DT).contains(&held))
+        } else {
+            (*why, true)
+        };
+        if !why.is_empty() && (waits || *told > 0) {
+            let told = if tells { TOLD } else { "" };
+            self.desire_log += &format!("{DENIED}{why}{told}");
         }
         // Record the initiator once: a matching route or releasing the driver's
         // lever during a manual change must not make it an ATC announcement
@@ -5110,16 +5126,183 @@ mod denied_tests {
 
     #[test]
     fn over_a_solid_line_the_hand_may_still_be_asked_for_with_line_check_two() {
-        for (check, waiting) in [(1, "line"), (2, "")] {
+        for (check, lever, waiting, told) in [
+            (1, 1, "line", "line,TOLD"),
+            (2, 1, "", ""),
+            (1, 2, "line", "line,TOLD"),
+            (2, 2, "", ""),
+        ] {
             let mut d = Drive::new(1, |road, config| {
                 road.car.left_lane_line = 11;
                 config.line_check = check;
             });
-            d.ask(1);
+            d.ask(lever);
             d.run(60);
             assert_eq!(d.says(), waiting);
             d.run(25);
-            assert_eq!(d.says(), "line,TOLD");
+            assert_eq!(d.says(), told, "check {check}, lever {lever}");
         }
+    }
+
+    #[test]
+    fn where_a_push_starts_it_no_reason_is_given() {
+        let mut started = 0;
+        for (kind, check, torque, banned, route) in (0..48).map(|n| {
+            let kind = [21, 11][n % 2];
+            (
+                kind,
+                n as i32 / 2 % 3,
+                n as i32 / 6 % 2,
+                n / 12 % 2 == 1,
+                n / 24 == 1,
+            )
+        }) {
+            for lane in [true, false] {
+                let mut d = Drive::new(1, |road, config| {
+                    if !lane {
+                        no_lane(1)(road, config);
+                    }
+                    line(1, kind)(road, config);
+                    config.line_check = check;
+                    config.need_torque = torque;
+                    road.car.lane_change_banned = banned;
+                    if route {
+                        road.navigation.atc_type = "fork left".into();
+                    }
+                });
+                d.ask(2);
+                if d.run(100) != State::PreLaneChange {
+                    continue;
+                }
+                let says = d.says().to_owned();
+                d.road.car.steering_pressed = true;
+                d.road.car.steering_torque = 300.;
+                let starts = d.run(1) == State::Starting;
+                started += usize::from(starts);
+                assert_eq!(
+                    starts,
+                    says.is_empty(),
+                    "line {kind}, check {check}, torque {torque}, banned {banned}, route {route}, lane {lane}: {says}"
+                );
+            }
+        }
+        assert!(started > 0);
+    }
+
+    #[test]
+    fn a_new_wait_of_the_route_ends_the_old_notice() {
+        let mut d = Drive::new(2, no_lane(2));
+        d.ask(1);
+        d.run(85);
+        assert_eq!(d.says(), "lane,TOLD");
+        d.lamp(false);
+        d.run(3);
+        assert_eq!(d.says(), "lane,TOLD");
+        d.road.navigation.atc_type = "fork left".into();
+        while d.run(1) == State::Off {}
+        assert_eq!(d.helper.lane_change_direction, 1);
+        for _ in 0..40 {
+            assert_eq!(d.says(), "", "the hand starts this one");
+            assert_eq!(d.run(1), State::PreLaneChange);
+        }
+        d.road.car.steering_pressed = true;
+        d.road.car.steering_torque = 300.;
+        assert_eq!(d.run(1), State::Starting);
+    }
+
+    #[test]
+    fn a_press_before_its_lamp_and_a_turn_of_the_route_end_the_old_notice() {
+        let ran_out = || {
+            let mut d = Drive::new(1, no_lane(1));
+            d.road.car.v_ego = 45. / 3.6;
+            d.ask(1);
+            d.run(85);
+            assert_eq!(d.says(), "lane,TOLD");
+            d.lamp(false);
+            d.run(1);
+            d
+        };
+        let mut d = ran_out();
+        d.road.car.stalk_counts[0] += 1;
+        assert_eq!(d.run(1), State::Off, "no lamp yet");
+        assert_eq!(d.says(), "");
+
+        let mut d = ran_out();
+        d.road.car.v_ego = 28. / 3.6;
+        d.road.model.road_edges[0].fill(-9.);
+        d.road.navigation.atc_type = "turn left".into();
+        d.road.navigation.x_dist_to_turn = 15.;
+        for _ in 0..10 {
+            d.run(1);
+            assert!(d.helper.desire == 0 || d.says().is_empty());
+        }
+        assert_eq!(
+            (d.helper.desire, d.helper.lane_change_state),
+            (1, State::Off)
+        );
+    }
+
+    #[test]
+    fn a_cancel_or_the_end_of_steering_ends_the_old_notice() {
+        for ends in [
+            |road: &mut Input| road.car.cancel_button_count += 1,
+            |road: &mut Input| road.lateral_active = false,
+        ] {
+            // Before, on and after the frame in which the request runs out.
+            for after in [0, 1, 10] {
+                let mut d = Drive::new(1, no_lane(1));
+                d.ask(1);
+                d.run(80);
+                assert_eq!(d.says(), "lane");
+                d.run(after);
+                assert_eq!(d.says().ends_with(super::TOLD), after > 0);
+                ends(&mut d.road);
+                for _ in 0..60 {
+                    d.run(1);
+                    assert_eq!(d.says(), "", "{after}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_latched_lever_tells_only_what_blocks_now() {
+        // The lane opens, but in a tunnel the change waits for the hand.
+        let mut d = Drive::new(1, |road, config| {
+            road.car.lane_change_banned = true;
+            line(1, 21)(road, config);
+        });
+        d.ask(2);
+        d.run(85);
+        assert_eq!(d.says(), "line,TOLD");
+        d.road.car.left_lane_line = 10;
+        for _ in 0..60 {
+            assert_eq!(d.run(1), State::PreLaneChange);
+            assert_eq!(d.says(), "");
+        }
+        // Another reason comes up while the notice is on.
+        let mut d = Drive::new(1, line(1, 21));
+        d.ask(2);
+        d.run(85);
+        assert_eq!(d.says(), "line,TOLD");
+        no_lane(1)(&mut d.road, &mut Config::default());
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            d.run(1);
+            if seen.last().is_none_or(|last| last != d.says()) {
+                seen.push(d.says().to_owned());
+            }
+        }
+        assert_eq!(seen, ["line,TOLD", "lane,TOLD", "lane"]);
+        // Let go, it asks for nothing more.
+        let mut d = Drive::new(1, no_lane(1));
+        d.ask(2);
+        d.run(85);
+        assert_eq!(d.says(), "lane,TOLD");
+        d.lamp(false);
+        d.road.car.blinker_lever = 0;
+        d.road.car.turn_signal_driver_direction = 0;
+        d.run(1);
+        assert_eq!(d.says(), "");
     }
 }
