@@ -133,10 +133,12 @@ fn update_motion(
             ret.set_yaw_rate(float32(yaw.to_radians())?);
         }
     }
+    // Read on every car: the first read registers 0x125 for the signed rate below.
+    let sensor = pt(state, ("STEERING_SENSORS", "STEERING_ANGLE"), now)?;
     let angle = if state.config.flags & f::ANGLE_CONTROL != 0 {
         pt(state, ("MDPS", "STEERING_ANGLE_2"), now)?
     } else {
-        pt(state, ("STEERING_SENSORS", "STEERING_ANGLE"), now)?
+        sensor
     };
     ret.set_steering_angle_deg(float32(-angle)?);
     // 0x125 carries an unsigned magnitude on this shared layout; its direction
