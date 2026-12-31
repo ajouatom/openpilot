@@ -309,6 +309,7 @@ USB로 연결한 Jetson Orin도 위의 외부 주행 모델 선택을 따릅니�
 내려받아 Jetson에 보내지는 않습니다. 주행 중에는 Jetson에 이미 올라 있는 엔진만 쓰고, 다른 모델은 시동을 끈 뒤
 준비합니다(주행 화면 `jetSON 시동 끄고 모델 준비 필요`). 주행 화면 배지는 C3·comma four 모두 Jetson이 운전 중이면
 `jetSON 사용 중`(초록), 준비가 끝나 넘겨받기를 기다리면 `jetSON 모델 전환 대기`입니다.
+아는 이유로 멈추면 배지에 멈춘 단계가 나옵니다(예: `jetSON 버전 다름 · 콤마와 Jetson 재시작 필요`, `jetSON 속도 부족 · 내장 모델 주행`).
 연결·준비 실패 사유는 진단 로그(`/data/jetlink/jetlink.log`·tmux 진단 로그 전송)에도 남습니다.
 
 Springbock과 Springbock NOO v8은 아직 eGPU에서 쓸 수 없습니다(목록에 `eGPU 미지원`으로 표시). Jetlink 없이 eGPU만
