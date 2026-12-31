@@ -91,7 +91,6 @@ pub(crate) mod ffi {
             kernel: Dimensions,
             levels: &[u8],
         ) -> Result<Vec<Contour>>;
-        fn component_stats(data: &[u8], size: Dimensions) -> Result<Vec<Component>>;
         fn rgb_gray(data: &[u8], size: Dimensions) -> Result<Vec<u8>>;
         fn rgb_hsv(data: &[u8], size: Dimensions) -> Result<Vec<u8>>;
         fn components(data: &[u8], size: Dimensions) -> Result<Components>;

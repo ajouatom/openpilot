@@ -1,5 +1,8 @@
 //! Current image proposals; a housing is never an ego-lane assignment.
-use crate::pixels::{lamp_evidence_with, Evidence, Rgb};
+use crate::{
+    components::{components, RED},
+    pixels::{lamp_evidence_with, Evidence, Rgb},
+};
 use openpilot_opencv_runtime as cv;
 use openpilot_plannerd::signal::{statistics::median, tracker::overlap};
 use serde::Serialize;
@@ -195,8 +198,7 @@ pub fn housing_proposals(
 #[derive(Debug, Default)]
 pub(crate) struct DayBuffers {
     value: Vec<u8>,
-    red: Vec<u8>,
-    both: Vec<u8>,
+    mask: Vec<u8>,
     hsv: Vec<u8>,
 }
 
@@ -241,8 +243,7 @@ fn day_with_buffers(
     let height = patch.height as usize;
     let DayBuffers {
         value: val,
-        red,
-        both,
+        mask,
         hsv,
     } = buffers;
     let count = width * height;
@@ -257,9 +258,8 @@ fn day_with_buffers(
         cv::Dimensions::new(15, 15)?,
     )?;
     let top = top.view().data();
-    red.resize(count, 0);
-    both.resize(count, 0);
-    both.fill(0);
+    mask.resize(count, 0);
+    mask.fill(0);
     hsv.resize(width * 3, 0);
     let layout = cv::ImageLayout::new(cv::Dimensions::new(patch.width, 1)?, cv::Format::Rgb)?;
     let mut any = false;
@@ -279,17 +279,15 @@ fn day_with_buffers(
             let p = &hsv[3 * (i - start)..];
             let r = (p[0] <= 12 || p[0] >= 170) && p[1] >= 90;
             let g = (38..=if conservative_green { 90 } else { 105 }).contains(&p[0]) && p[1] >= 65;
-            red[i] = u8::from(r) * 255;
-            both[i] = u8::from(r || g) * 255;
+            mask[i] = if r { RED } else { u8::from(g) };
             any |= r || g;
         }
     }
     if !any {
         return Ok(Vec::new());
     }
-    let components = cv::connected_components(gray_view(both, patch.width, patch.height)?)?;
     let mut out = Vec::new();
-    for (k, c) in components.stats.iter().enumerate().skip(1) {
+    for (c, red_count) in components(mask, width) {
         let [local_x, local_y, cw, ch] = c.bounds;
         let area = c.area;
         if !(3..=30).contains(&cw)
@@ -300,18 +298,9 @@ fn day_with_buffers(
         {
             continue;
         }
-        let mut red_count = 0;
-        for y in local_y..local_y + ch {
-            for x in local_x..local_x + cw {
-                let i = y as usize * width + x as usize;
-                if components.labels[i] == k as i32 && red[i] != 0 {
-                    red_count += 1;
-                }
-            }
-        }
-        let color = if f64::from(red_count) >= f64::from(area) * 0.9 {
+        let color = if red_count as f64 >= f64::from(area) * 0.9 {
             "red"
-        } else if f64::from(red_count) <= f64::from(area) * 0.1 {
+        } else if red_count as f64 <= f64::from(area) * 0.1 {
             "green"
         } else {
             continue;
@@ -449,13 +438,9 @@ pub fn night_proposals(
     );
     let pixels = roi(gray, w as usize, h as usize, [ox, oy, ex, ey])
         .ok_or(cv::Error::Contract("night proposal region is empty"))?;
-    let mask: Vec<_> = pixels
-        .iter()
-        .map(|v| if *v > 180 { 255 } else { 0 })
-        .collect();
-    let stats = cv::component_stats(gray_view(&mask, (ex - ox) as u32, (ey - oy) as u32)?)?;
+    let mask: Vec<_> = pixels.iter().map(|v| u8::from(*v > 180)).collect();
     let mut seeds = Vec::new();
-    for c in stats.iter().skip(1) {
+    for (c, _) in components(&mask, (ex - ox) as usize) {
         let [lx, ly, cw, ch] = c.bounds;
         let area = c.area;
         let (x, y) = (lx + ox, ly + oy);
