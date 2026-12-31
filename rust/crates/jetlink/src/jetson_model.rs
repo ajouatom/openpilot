@@ -85,6 +85,21 @@ pub fn required_release(library: &Library) -> Result<Value, Error> {
     ))
 }
 
+/// What the boot gate is told: the release above, or the one before it when the
+/// Jetson (`running`, its `usb_source_commit`) has that one for the same model.
+/// Both drive with this comma, and a Jetson without Internet could not change.
+pub fn boot_release(library: &Library, running: &Value) -> Result<Value, Error> {
+    let release = required_release(library)?;
+    let previous = std::fs::read(library.directory.join("previous-releases.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+        .unwrap_or_default();
+    Ok(previous
+        .into_iter()
+        .find(|old| old["source_commit"] == *running && old["model"] == release["model"])
+        .unwrap_or(release))
+}
+
 /// This repository's catalog with its own model storage (no boot selection).
 #[cfg(test)]
 pub(crate) fn repository_library(storage: &std::path::Path) -> Library {
@@ -112,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn the_jetson_runs_n16_with_its_0cb67d46c_release_by_default() {
+    fn the_jetson_runs_n16_with_its_9441f98c2_release_by_default() {
         let storage = tempfile::tempdir().unwrap();
         let library = repository_library(storage.path());
         let model = pick(&library).unwrap();
@@ -123,7 +138,7 @@ mod tests {
         let release = required_release(&library).unwrap();
         assert_eq!(
             release["source_commit"],
-            "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
+            "9441f98c25b93fae9dfda08e7fccebb236b1d0e6"
         );
         assert_eq!(release["model"]["size"], 814_591_107);
     }
@@ -137,7 +152,7 @@ mod tests {
         assert!(model.spec.stateful() && !model.spec.navigation());
         assert_eq!(
             selected_release(&library).unwrap()["source_commit"],
-            "cda6a9f2bbb352edd28241eb7891ccc11f2c8fda"
+            "8ef814c925b09f2e68714d8582e2df2c901cf4c6"
         );
         // Flip Flop runs MD v3's graph and release on a host.
         boot(&library, "flip-flop");
@@ -152,6 +167,40 @@ mod tests {
         // Another boot's selection is not this boot's.
         std::fs::write(&library.boot_id_path, "next-boot\n").unwrap();
         assert_eq!(pick(&library).unwrap().model, "n16");
+    }
+
+    #[test]
+    fn a_jetson_keeps_the_previous_release_of_the_same_model_only() {
+        let storage = tempfile::tempdir().unwrap();
+        let library = repository_library(storage.path());
+        let previous = json(&library, "previous-releases.json");
+        for key in [
+            "n16",
+            "flip-flop",
+            "light-speed",
+            "light-speed-2",
+            "springbock",
+        ] {
+            boot(&library, key);
+            let pin = required_release(&library).unwrap();
+            for old in previous.as_array().unwrap() {
+                let same = old["model"] == pin["model"];
+                assert_eq!(
+                    boot_release(&library, &old["source_commit"]).unwrap(),
+                    if same { old.clone() } else { pin.clone() },
+                    "{key}"
+                );
+            }
+            assert!(previous
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|old| old["model"] == pin["model"]
+                    && old["source_commit"] != pin["source_commit"]));
+            for other in [Value::Null, "0".repeat(40).into()] {
+                assert_eq!(boot_release(&library, &other).unwrap(), pin, "{key}");
+            }
+        }
     }
 
     fn json(library: &Library, name: &str) -> Value {

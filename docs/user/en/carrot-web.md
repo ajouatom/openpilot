@@ -338,7 +338,7 @@ model. Only the selected model is loaded into GPU memory.
 
 A USB-connected Jetson Orin follows the external model choice above too (applied after rebooting the
 comma); the **Jetson Orin USB · reconnect after parking** choice in the same window is not used on this
-branch. The comma tells the Jetson the signed Jetson runtime release of the chosen model (`0cb67d46c` for N16
+branch. The comma tells the Jetson the signed Jetson runtime release of the chosen model (`9441f98c2` for N16
 Nav) and the Jetson downloads and installs it itself; the comma never downloads a model to send it. While
 driving only the engine already loaded on the Jetson is used; another model is prepared with the ignition off
 (the driving screen shows `jetSON 시동 끄고 모델 준비 필요`). On the C3 and the comma four the driving screen badge

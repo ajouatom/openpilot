@@ -2035,13 +2035,24 @@ mod tests {
     #[test]
     fn jetson_boot_gate_gets_the_signed_release_of_the_catalog_model() {
         // The last two: the runtime already answers instead of the gate.
-        for state in [
-            json!({"carrot_update":{"state":"ready"}}),
-            json!({"engine_state":"none"}),
-            json!({"carrot_update":null}),
+        // A Jetson on the previous release keeps it; any other gets the pin.
+        let (pin, previous) = (
+            "9441f98c25b93fae9dfda08e7fccebb236b1d0e6",
+            "0cb67d46cc4ac448326cc9b272ebfebdc6fde797",
+        );
+        for (state, running, asked) in [
+            (json!({"carrot_update":{"state":"ready"}}), pin, pin),
+            (
+                json!({"carrot_update":{"state":"ready"}}),
+                previous,
+                previous,
+            ),
+            (json!({"engine_state":"none"}), "", pin),
+            (json!({"carrot_update":null}), "", pin),
         ] {
             let (cache, storage) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true});
+            let hello = json!({"protocol":2,"carrot_host":"jetson","carrot_boot_update_v1":true,
+                "usb_source_commit":running});
             let wire = AppWire {
                 version: wire::Version::V2,
                 replies: [json_reply(2, 1, hello), json_reply(13, 3, state)].into(),
@@ -2057,10 +2068,7 @@ mod tests {
             );
             let sent = sent_packets(&client, wire::Version::V2);
             assert_eq!(sent.iter().filter(|(kind, _)| *kind == 0x4003).count(), 1);
-            assert_eq!(
-                sent[1].1["source_commit"],
-                "0cb67d46cc4ac448326cc9b272ebfebdc6fde797"
-            );
+            assert_eq!(sent[1].1["source_commit"], asked);
             assert_eq!(sent[1].1["model"]["sha256"], crate::jetson_pick::N16_SHA);
         }
     }
