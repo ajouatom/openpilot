@@ -307,7 +307,7 @@ On an eGPU, Springbock and Springbock NOO v8 are the same standard Springbock (n
 A Jetlink App also receives standard Springbock instead of NOO v8.
 
 When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md#carrot-cruise)
-cautions. Expand the version line to see what changed in V4.2.14. The model can drift on highways and may fail to stop
+cautions. Expand the version line to see what changed in V4.4.6. The model can drift on highways and may fail to stop
 for pedestrians. The version shown comes from the software installed on comma. With standard Springbock, save Carrot
 Cruise Mode 1, 2 or 3 and reboot to prepare Parallax.
 
@@ -338,12 +338,14 @@ model. Only the selected model is loaded into GPU memory.
 
 A USB-connected Jetson Orin follows the external model choice above too (applied after rebooting the
 comma); the **Jetson Orin USB · reconnect after parking** choice in the same window is not used on this
-branch. The comma tells the Jetson the signed Jetson runtime release of the chosen model (`0cb67d46c` for N16
+branch. The comma tells the Jetson the signed Jetson runtime release of the chosen model (`9441f98c2` for N16
 Nav) and the Jetson downloads and installs it itself; the comma never downloads a model to send it. While
 driving only the engine already loaded on the Jetson is used; another model is prepared with the ignition off
 (the driving screen shows `jetSON 시동 끄고 모델 준비 필요`). On the C3 and the comma four the driving screen badge
 reads `jetSON 사용 중` (green) while the Jetson drives and `jetSON 모델 전환 대기` while it is ready and waits to
 take over.
+When a connection stops for a known reason the badge names the step (for example
+`jetSON 버전 다름 · 콤마와 Jetson 재시작 필요`: another version on the Jetson, restart both).
 Connection and preparation failures are also recorded in `/data/jetlink/jetlink.log` and tmux
 diagnostic uploads.
 

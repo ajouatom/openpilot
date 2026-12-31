@@ -306,17 +306,18 @@ eGPU 계산이 0.15초 안에 끝나지 않거나 연결이 끊기면 바로 내
 
 USB로 연결한 Jetson Orin도 위의 외부 주행 모델 선택을 따릅니다(콤마 재부팅 뒤 적용). 같은 창의
 **Jetson Orin USB · 주차 후 재연결** 콤보는 이 브랜치에서 쓰지 않습니다. 콤마는 고른 모델의 서명된 Jetson
-런타임 릴리스(N16 Nav는 `0cb67d46c`)를 Jetson에 알려 주고, Jetson이 직접 내려받아 설치합니다. 콤마가 모델을
+런타임 릴리스(N16 Nav는 `9441f98c2`)를 Jetson에 알려 주고, Jetson이 직접 내려받아 설치합니다. 콤마가 모델을
 내려받아 Jetson에 보내지는 않습니다. 주행 중에는 Jetson에 이미 올라 있는 엔진만 쓰고, 다른 모델은 시동을 끈 뒤
 준비합니다(주행 화면 `jetSON 시동 끄고 모델 준비 필요`). 주행 화면 배지는 C3·comma four 모두 Jetson이 운전 중이면
 `jetSON 사용 중`(초록), 준비가 끝나 넘겨받기를 기다리면 `jetSON 모델 전환 대기`입니다.
+아는 이유로 멈추면 배지에 멈춘 단계가 나옵니다(예: `jetSON 버전 다름 · 콤마와 Jetson 재시작 필요`, `jetSON 속도 부족 · 내장 모델 주행`).
 연결·준비 실패 사유는 진단 로그(`/data/jetlink/jetlink.log`·tmux 진단 로그 전송)에도 남습니다.
 
 Springbock과 Springbock NOO v8은 eGPU에서 같은 일반 Springbock으로 돌아갑니다(길 안내와 Parallax는 Jetson에서만).
 Jetlink 앱에도 NOO v8 대신 일반 Springbock을 보냅니다.
 
 Springbock 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md#carrot-cruise) 주의 사항이 표시됩니다.
-버전 줄을 누르면 V4.2.14에서 달라진 점이 열립니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다.
+버전 줄을 누르면 V4.4.6에서 달라진 점이 열립니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다.
 이 표시는 콤마에 설치된 버전 기준입니다. 일반 Springbock에서는 당근크루즈모드 1~3을 저장한 뒤 재부팅해야 Parallax가 준비됩니다.
 
 **⚠ 주의 · Springbock NOO v8**은 Jetson Orin Nano Super용 실험 모델입니다. L4T 36.4.7과 TensorRT 10.3.0을 사용하는

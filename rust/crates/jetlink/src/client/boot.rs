@@ -10,13 +10,20 @@ impl<T: Transport> Client<T> {
             return Ok(());
         }
         // carrot's wait_for_boot_update: the boot's catalog model's release.
-        let release = serde_json::to_vec(&crate::jetson_model::required_release(
-            &self
-                .app
-                .as_ref()
-                .ok_or(Error::Contract("App setup missing"))?
-                .catalog,
-        )?)?;
+        let app = self
+            .app
+            .as_ref()
+            .ok_or(Error::Contract("App setup missing"))?;
+        let release = crate::jetson_model::boot_release(&app.catalog, &hello["usb_source_commit"])?;
+        crate::diag::log(
+            Some(&app.cache),
+            format!(
+                "boot gate: Jetson runs {}, asking for {}",
+                hello["usb_source_commit"], release["source_commit"]
+            ),
+        );
+        let release = serde_json::to_vec(&release)?;
+        let mut shown = Value::Null;
         while self.app.as_ref().is_some_and(|app| (app.connected)()) {
             let deadline = Deadline::after(Duration::from_secs(2))?;
             self.send(0x4003, &release, deadline)?;
@@ -34,6 +41,13 @@ impl<T: Transport> Client<T> {
                 .filter(|value| serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= 16384))
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
+            if update["state"] != shown {
+                shown = update["state"].clone();
+                crate::diag::log(
+                    self.app.as_ref().map(|app| app.cache.as_path()),
+                    format!("boot gate: {shown} {}", update["error"]),
+                );
+            }
             self.report("updating", "boot-update", Some(hello), None);
             if let Ok(mut status) = self.status.lock() {
                 status["host_update"] = update.clone();
