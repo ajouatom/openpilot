@@ -130,7 +130,7 @@ impl Hyundai {
             && environment.settings.integer("EnableCornerRadar")? > 0;
         let corner180 = config.ext_flags & (1 << 13) != 0
             && environment.settings.integer("EnableCornerRadar")? > 0;
-        let rcp_tracks = if tracks && bosch.is_none() {
+        let mut rcp_tracks = if tracks && bosch.is_none() {
             (environment.emit)("RadarInterface: RadarTracks...\n");
             let (name, bus) = if canfd {
                 let (bus, _, _) = environment.buses(config)?;
@@ -144,6 +144,13 @@ impl Hyundai {
         } else {
             None
         };
+        let mut mando = None;
+        if let (Some(reader), false, false) = (rcp_tracks.as_mut(), canfd, group4) {
+            for state in reader.parser.states.values_mut() {
+                state.enforce_size = true;
+            }
+            mando = Some(super::mando::Scan::default());
+        }
         let rcp_corner_objects = environment.corner(
             config,
             corner235,
@@ -226,7 +233,6 @@ impl Hyundai {
             radar_group4: group4,
             radar_start_addr: first,
             radar_msg_count: count,
-            radar_required_msg_count: required,
             radar_tracks: tracks,
             radar_track_mode: track_mode,
             bosch,
@@ -234,6 +240,7 @@ impl Hyundai {
             corner_object_180_tracks: corner180,
             corner_object_430_tracks: false,
             rcp_tracks,
+            mando,
             rcp_scc,
             rcp_corner_objects,
             rcp_corner_objects_180,
