@@ -154,11 +154,7 @@
       renderCardContents(card);
     }
 
-    const mapboxStyleRow = settingsBody.querySelector('[data-setting-name="MapboxStyle"]');
-    const nextNode = mapboxStyleRow?.nextSibling || null;
-    if (card.parentElement !== settingsBody || card.previousSibling !== mapboxStyleRow) {
-      settingsBody.insertBefore(card, nextNode);
-    }
+    if (card.parentElement !== settingsBody) settingsBody.appendChild(card);
     return card;
   }
 

@@ -413,18 +413,12 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
   hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
-  screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
   assert basic["params"][:3] == [
     "ClusterHud",
     "ClusterHudBrightness",
     "ClusterHudOrientation",
   ]
-  assert screen["params"] == [
-    "ClusterHudEncoder",
-    "ClusterHudScreenMode",
-    "ClusterHudPanelLayout",
-    "ClusterHudCameraViewMode",
-  ]
+  assert all(by_name[name]["detail_parent"] == "ClusterHud" for name in basic["params"][1:])
   camera_view = by_name["ClusterHudCameraViewMode"]
   assert (camera_view["min"], camera_view["max"], camera_view["default"]) == (0, 4, 0)
   assert camera_view["control"] == "select"
@@ -437,7 +431,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert '{"ClusterHudPanelLayout", {PERSISTENT, INT, "0"}}' in params_keys
 
 
-def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
+def test_cluster_camera_preference_is_folded_under_the_hud(settings, params):
   by_name = {p["name"]: p for p in params}
   camera = by_name["ShowCameraWithCluster"]
   assert (camera["min"], camera["max"], camera["default"], camera["unit"]) == (0, 1, 0, 1)
@@ -446,13 +440,9 @@ def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
   assert camera["cdescr"] == "0: 不显示摄像头（默认）\n1: 显示摄像头画面"
 
   display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
-  brightness = next(group for group in display["groups"] if group["id"] == "DISP_BRIGHT")
-  assert brightness["params"] == [
-    "ShowCustomBrightness",
-    "CarrotWebMode",
-    "ShowModelView",
-    "ShowCameraWithCluster",
-  ]
+  hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
+  assert "ShowCameraWithCluster" in hud["groups"][0]["params"]
+  assert camera["detail_parent"] == "ClusterHud"
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"ShowCameraWithCluster", {PERSISTENT, INT, "0"}}' in params_keys

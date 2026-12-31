@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { historyLabels, sourceLabel } from '../apps/web/src/device/settings/historyLabels.ts';
 import { popularCopy } from '../apps/web/src/device/settings/popularLabels.ts';
 
-const speed = 'AutoTurnControlSpeedTurn';
+const speed = 'AutoNaviSpeedBumpSpeed';
 
 export function settingsTrial(brightness) {
   const values = {
-    UseWideCamera: 0, CruiseGapLevels: 2, SpeedTFFactor: 10, SoundLanguageSetting: 'auto', DriverMonitoringMode: 0, [speed]: 80,
-    AutoTurnControl: 1, AutoTurnControlRightLaneChange: 150, AutoTurnControlTurnEnd: 3, AutoTurnMapChange: 0,
+    UseWideCamera: 0, CruiseGapLevels: 2, LeadAccelResponse: 0, SoundLanguageSetting: 'auto', DriverMonitoringMode: 0, [speed]: 80,
+    AutoTurnControl: 1, AutoTurnControlRightLaneChange: 150, LatSmoothSec: 3, VehicleNaviRouteDrive: 0,
   };
   const units = { [speed]: 0 };
   let revision = 0;
@@ -184,9 +184,10 @@ export async function checkSettingEditors(page, base, trial, labels, checkAccess
   const level = await choice.innerText();
   await change('CruiseGapLevels', 3, level, () => choice.click());
 
-  await open('DRIVING?group=CRUISE', 'SpeedTFFactor');
+  await open('DRIVING?group=CRUISE', 'LeadAccelResponse');
   await row.getByRole('combobox').click();
-  await change('SpeedTFFactor', 12, '1.2×', () => page.getByRole('option', { name: '1.2×', exact: true }).click());
+  const response = page.getByRole('option').nth(2);
+  await change('LeadAccelResponse', 2, await response.innerText(), () => response.click());
 
   await open('SYSTEM?group=SYS_SOUND', 'SoundLanguageSetting');
   const chinese = '中文';
@@ -210,7 +211,7 @@ export async function checkSettingEditors(page, base, trial, labels, checkAccess
 
   // The step preference has its own receipt. It must survive a fresh snapshot
   // without writing the setting or changing the version used by Save.
-  await open('DRIVING?group=STEER', speed);
+  await open('DRIVING?group=SPEED', speed);
   const multiplier = row.locator('.cw-number-field__mult');
   const version = trial.versions[speed];
   assert.equal(await multiplier.innerText(), 'x1');

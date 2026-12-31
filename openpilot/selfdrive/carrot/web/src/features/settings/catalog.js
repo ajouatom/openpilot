@@ -1,3 +1,5 @@
+const HIDDEN_GROUP = "__setting_hidden__";
+
 export function normalizeSettingsCatalog(catalog) {
   if (!catalog || !Array.isArray(catalog.categories) || !catalog.categories.length) return catalog;
 
@@ -37,6 +39,14 @@ export function normalizeSettingsCatalog(catalog) {
       itemsByGroup[group.id] = items;
     });
   });
+
+  // What this car or device does not use has no menu row. Search, profiles,
+  // favorites and history still find it here, and the label says why.
+  if (catalog.hidden_items?.length) {
+    groups.push({ group: HIDDEN_GROUP, ko: "지금 차와 기기에서는 효과 없음", en: "No effect on this car or device", zh: "对当前车辆和设备无效", count: 0 });
+    itemsByGroup[HIDDEN_GROUP] = catalog.hidden_items
+      .map((item) => ({ ...item, detail_parent: undefined, search_only: true, no_effect: true }));
+  }
 
   catalog.groups = groups;
   catalog.items_by_group = itemsByGroup;

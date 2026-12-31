@@ -122,25 +122,30 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 전체 설정 지도
 
-현재 `carrot_settings.json`에는 **275개 파라미터**가 있습니다. 이 브랜치 전용 `Joongyu Lab` 메뉴의 27개를 뺀 248개 중 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다. 항목 수에는 이 2개와 상위 설정의 상세 화면에 있는 설정도 포함됩니다.
+현재 `carrot_settings.json`에는 **272개 파라미터**가 있습니다. 첫 화면에는 큰 설정만 나오고, 자주 바꾸지 않는 설정 156개는 관련된 설정 아래에 접혀 있습니다. 줄에 **세부 설정 (개수)**가 보이면 그 글자나 줄을 눌러 여세요. 새 당근웹은 접힌 설정을 줄 아래에 이름으로 보여 줍니다.
+
+지금 차와 기기에서 아무 일도 하지 않는 설정은 목록에 나오지 않습니다. 차는 마지막 주행에서 알아낸 정보(브랜드, CAN-FD 여부, 조향각·토크 조향, openpilot 가감속 여부 등)로, 기기는 C4·C3로 가립니다. 예를 들어 아이오닉 5 PE + C4에서는 약 90줄이 나오고 토크 조향·Tesla 설정은 나오지 않습니다. 아직 주행한 적이 없거나 대시캠으로만 쓰는 차에서는 차에 따라 숨기지 않습니다.
+
+숨은 설정도 **검색**하면 `지금 차와 기기에서는 효과 없음` 표시와 함께 나옵니다. 저장한 값, 백업·복원, 프로필, 즐겨찾기와 이력은 그대로입니다. 쓰지 않는 차에서도 다른 기능을 막는 값(예: `CanfdBlinkerKick`)이 기본값이 아니면 숨기지 않습니다. Jetson·B1처럼 나중에 꽂는 장치의 설정은 장치가 없어도 나옵니다.
+
+아래 개수는 접힌 것과 숨은 것을 모두 넣은 수입니다.
 
 | 대분류 | 항목 수 | 중분류 |
 |---|---:|---|
-| 주행 제어 | 177 | 시작·오토, Tesla, 버튼·프리셋, 차량 조향, 속도·감속, 크루즈·차간 |
-| 차량·하드웨어 | 27 | 현대·기아, 깜박이 제어, CANFD·HDA, 레이더, 운전자 모니터링, 차량 보조, 기기 하드웨어 |
-| 화면 표시 | 35 | 정보 표시, 경로 표시, 밝기·주행화면, 외부 HUD |
-| 시스템 | 9 | 녹화·전원, 카메라, 네트워크·지도, 사운드, 소프트웨어 |
+| 주행 제어 | 176 | 시작·오토, Tesla, 버튼·프리셋, 차량 조향, 속도·감속, 크루즈·차간 |
+| 차량·하드웨어 | 24 | 현대·기아, 깜박이 제어, CANFD·HDA, 레이더, 운전자 모니터링, 차량 보조, 기기 하드웨어 |
+| 화면 표시 | 33 | 정보 표시, 경로 표시, 밝기·주행화면, 외부 HUD |
+| 시스템 | 8 | 녹화·전원, 카메라, 네트워크·지도, 사운드, 소프트웨어 |
 
-이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴(27개)는 설정 대분류 맨 앞에 있으며 램프 테스트, 방향지시등 설정, 크루즈·속도, [CAN-FD] 사각지대 카메라, 기기로 나뉩니다.
+이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴(31개)는 설정 대분류 맨 앞에 있으며 방향지시등 설정, 크루즈·속도, [CAN-FD] 사각지대 카메라, 기기로 나뉩니다.
 
 ## Joongyu Lab
 
-`Joongyu Lab`은 이 브랜치 전용 메뉴로, 아래 설정 28개를 모았습니다. `VirtualShiftTest`와 `VirtualShiftFeel`만 새 설정이고 나머지는 기존 메뉴에서 옮겨 온 것이라 설명은 원래 자리에 있습니다. 램프 테스트·방향지시등 설정은 [깜박이 제어](#깜박이-제어)·[깜박이 자동제어](#깜박이-자동제어-시험-브랜치)·[차로 변경](lane-change.md), 정차·출발 보정 3개는 [정차·출발 보정](#stop-go-assist), 가상 변속은 [가상 변속](#virtual-shift), 사각지대 카메라는 [차량·하드웨어](#차량하드웨어)를 보고, [CCNC] 차선변경 보류, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib`과 기기 설정은 Carrot Web 설정 화면의 설명을 참고하세요.
+`Joongyu Lab`은 이 브랜치 전용 메뉴로, 아래 설정 31개를 모았습니다. `VirtualShiftTest`와 `VirtualShiftFeel`만 새 설정이고 나머지는 기존 메뉴에서 옮겨 온 것이라 설명은 원래 자리에 있습니다. 방향지시등 설정은 [깜박이 제어](#깜박이-제어)·[깜박이 자동제어](#깜박이-자동제어-시험-브랜치)·[차로 변경](lane-change.md), 정차·출발 보정 3개는 [정차·출발 보정](#stop-go-assist), 가상 변속은 [가상 변속](#virtual-shift), 사각지대 카메라는 [차량·하드웨어](#차량하드웨어)를 보고, [CCNC] 차선변경 보류, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib`과 기기 설정은 Carrot Web 설정 화면의 설명을 참고하세요.
 
 | 메뉴 | 설정 |
 |---|---|
-| 램프 테스트 > [CAN-FD] SPAS·주차ECU 경로 | `CanfdBlinkerSpas2Only` |
-| 방향지시등 설정 > [CAN-FD·CAN] Kick — 핸들로 차선을 넘으면 깜빡이 | `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode` |
+| 방향지시등 설정 > [CAN-FD·CAN] Kick — 핸들로 차선을 넘으면 깜빡이 | `CanfdBlinkerKick`과 세부 설정 `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode`, `CanfdBlinkerSpas2Only`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest` |
 | 방향지시등 설정 > [CAN-FD] 외부장치 Jetson·B1 | `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator` |
 | 방향지시등 설정 > [CAN-FD] 레버 판단 (0x3C1 읽기) | `BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait` |
 | 방향지시등 설정 > [CCNC] 차선변경 보류 | `TunnelLaneChangeHold`, `RoundaboutLaneChangeHold` |
@@ -152,7 +157,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 주행 제어
 
-주행 제어는 주행 동작에 영향을 줄 수 있는 상위 162개(상세·검색 전용 포함 177개) 항목입니다. 한 번에 여러 값을 변경하지 마세요.
+주행 제어는 주행 동작에 영향을 줄 수 있는 176개 항목입니다. 한 번에 여러 값을 변경하지 마세요.
 
 <a id="start-auto"></a>
 ### 시작·오토 — 9개; Tesla — 6개
@@ -190,7 +195,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 폭스바겐의 별도 `SET`은 현재 속도 설정, `RES`는 이전 설정속도 복원에 사용하고, `+`·`-`는 버튼 모드·속도 단위·길게 누르기 설정을 따릅니다. 오픈파일럿 종방향 제어의 수동 인게이지 버튼은 기존 물리 `SET`·`RES`로 유지됩니다.
 
 <a id="vehicle-steering"></a>
-### 차량 조향 — 상위 37개 + ONNX 상세 6개 + 검색 전용 1개
+### 차량 조향 — 67개
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
@@ -198,7 +203,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg` | 레인모드 경로의 좌우 위치와 카메라 YAW 미세 보정 |
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
 | [Jetlink 폰 모델](jetlink.md) | `JetlinkJoinDriving` | 준비된 폰 모델이 주행 중 직진에서도 넘어갈지 (기본 1) |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `UseHiPass`, `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준. 우측 ATC는 연속 변경 중 새로 열린 차로에도 `LaneLineCheck`를 적용하며 이전 차선 통과 확인이 필요함 |
+| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `UseHiPass`, `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcRightLaneChange`, `MapCarHeading`, `NavModelCommand` | 차로 변경 진입 조건, ATC 동작과 내비 모델 지도 기준. 우측 ATC는 연속 변경 중 새로 열린 차로에도 `LaneLineCheck`를 적용하며 이전 차선 통과 확인이 필요함 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | 레인모드 MPC 가중치와 차선 사용 조건, 레인리스 차선중앙 보정 |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
@@ -286,7 +291,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 <a id="vehicle-navi-curve"></a>
 `VehicleNaviCurveControl`(순정 내비 커브 감속)은 외부 내비가 연결되지 않았을 때 CAN-FD 순정 내비가 보내는 경로 곡률(0x094/0x4BA·0x4B7, 램프 0x098/0x4B0, 분기 0x09A/0x4BF)로 커브 앞에서 감속합니다. 기본값 `0`은 꺼짐입니다. 순정 링크 등급이 고속도로·IC·JC(1~3)일 때만 동작하고, 목표 속도는 외부 내비와 같은 커브 표에서 반경으로 찾은 속도 × `VehicleNaviCurveSpeedFactor`(기본 100%, 50~300%)이며 `AutoCurveSpeedLowerLimit`보다 낮추지 않고 커브 끝까지 유지합니다. `VehicleNaviCurveCtrlEnd`(기본 3초)는 커브 지점 몇 초 전까지 감속을 마칠지입니다. `VehicleNaviCurveMppControl`(기본 켜짐)은 경로 안내가 없을 때(가장 유력한 경로)에도 감속하고, `VehicleNaviRampCurveControl`(기본 켜짐)은 순정 TBT 안내가 그 출구를 가리키거나, 다른 안내가 없을 때 600m 이내 출구 방향 깜빡이 하나만 켰을 때 램프 커브도 감속 대상에 넣고, 6초 동안과 출구 진입 뒤 경로 리셋 때도 유지합니다. `VehicleNaviJunctionAssist`(기본 꺼짐)는 분기·합류 300m 이내, 36km/h 초과, 가속 페달을 밟지 않을 때 최대 가속을 0.8m/s²로 제한합니다. 외부 내비가 연결되어 있으면 둘 다 동작하지 않으며, 커브 경로 리셋은 과속카메라·방지턱 이벤트에 영향을 주지 않습니다. 실차 검증 전 시험 기능입니다.
 
-### 크루즈·차간 — 전체 36개, 현대·기아·제네시스 33개
+### 크루즈·차간 — 36개
 
 아래 표의 **세부 구역 제목을 누르면** 실제 코드 기준의 계산 방식, 값의 방향과 주의사항을 설명한 페이지로 이동합니다.
 
@@ -295,7 +300,7 @@ VW MEB(ID.4 포함)에도 수동 조향비와 학습 비율이 적용됩니다. 
 | [가속 성향·드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | 연비, 안전, 일반, 고속 모드와 자동 전환 |
 | [가속 성향·속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
 | [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | 정지 위치, 정지 진입과 재출발 특성 |
-| [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
+| [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100` 고정·숨김; 토요타·렉서스와 VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
 | [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
 | [당근 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 당근 크루즈 감속 특성. 모드 2·3의 차로 변경·조향 개입 시 기본 조향 복귀 |
@@ -330,7 +335,7 @@ V4.2.14의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 �
 
 감속 미리보기는 반응 단계와 별도로 동작합니다. 상대 가속도가 줄거나 앞차가 레이더·비전 사이에서 전환되거나 사라져도, 제어 중에는 남은 보정을 점진적으로 해제합니다. 가속·브레이크 페달 개입이나 종방향 제어 종료 시에는 초기화합니다.
 
-`LongTuning*`, `LongActuatorDelay`는 openpilot이 가감속을 제어하는 차량에서 직접적인 영향을 줄 수 있는 고급 항목입니다. 차량 식별로 확인된 레이 EV 콤마페달에서는 세 게인을 표시하고 저장값을 속도 PID에 적용합니다. 그 외 현대·기아·제네시스에서는 `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`가 안전값 `100/0/100`으로 고정되어 설정 화면에 나오지 않으며, 토요타·렉서스는 전용 보정기 앞의 중복 보정을 막기 위해 공통 게인을 `0/0/100`으로 고정·숨깁니다. 순정 ACC 차량에서는 관련 없는 항목도 있습니다.
+`LongTuning*`, `LongActuatorDelay`는 openpilot이 가감속을 제어하는 차량에서 직접적인 영향을 줄 수 있는 고급 항목입니다. 차량 식별로 확인된 레이 EV 콤마페달에서는 세 게인을 표시하고 저장값을 속도 PID에 적용합니다. 그 외 현대·기아·제네시스에서는 `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`가 안전값 `100/0/100`으로 고정되어 설정 화면에 나오지 않습니다. 이 브랜치의 Rust 제어기는 토요타·렉서스에서도 저장값을 적용하므로 설정이 보입니다. 순정 ACC 차량에서는 관련 없는 항목도 있습니다.
 
 `StoppingAccel`(정지시작가속도)은 기본 `-50`, 범위 `-100~-50`, 변경 단위 `10`으로 다시 조정할 수 있습니다. 저장값에 0.01을 곱한 가속도를 사용하며, 제어에서도 범위를 제한합니다. 기존 정지 진입·감속 방식과 차종별 소프트홀드를 사용하고 변경은 약 1초 안에 반영됩니다. [정차·재출발](cruise-gap.md#stop-resume)을 참고하세요.
 
@@ -340,7 +345,7 @@ V4.2.14의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 �
 
 ## 차량·하드웨어
 
-차량·하드웨어에는 일반 메뉴 26개와 검색 전용 운전자 감시 예외 설정 1개가 있습니다. 차종, 하네스와 기기 하드웨어 구성을 결정하므로 화면 표시 설정처럼 시험 삼아 켜면 안 됩니다.
+차량·하드웨어에는 24개 항목이 있고, 그중 운전자 감시 예외 설정은 검색으로만 나옵니다. 차종, 하네스와 기기 하드웨어 구성을 결정하므로 화면 표시 설정처럼 시험 삼아 켜면 안 됩니다.
 
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
@@ -365,7 +370,7 @@ V4.2.14의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 �
 
 수동 차선변경 감지에서 순간적인 차로 폭 오류는 마지막 유효 관측부터 0.15초 이내에 정상 관측이 돌아올 때 기존 추적을 이어갑니다. 송신 단계는 감지 단계가 확정한 차선 판단을 사용합니다. [자세한 동작](lane-change.md)
 
-설정 > 차량·하드웨어 > 깜박이 제어 > 출력 장치에는 `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있습니다. 자동 점등(`AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`), Kick(`CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode`), 레버 동작(`BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`), 차선변경 보류(`TunnelLaneChangeHold`, `RoundaboutLaneChangeHold`)와 `CanfdBlinkerSpas2Only`는 이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴의 방향지시등 설정과 램프 테스트에 있습니다.
+설정 > 차량·하드웨어 > 깜박이 제어 > 출력 장치에는 일반 CAN 현대·기아 차에서 쓰는 `ClassicCgwBlinker`, `ClassicCgwBlinkerTest`가 있습니다. 자동 점등(`AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`), Kick(`CanfdBlinkerKick`과 그 세부 설정), 레버 동작(`BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`), 차선변경 보류(`TunnelLaneChangeHold`, `RoundaboutLaneChangeHold`)는 이 브랜치 전용 [Joongyu Lab](#joongyu-lab) 메뉴의 방향지시등 설정에 있습니다.
 
 **Turnlight 자동** (`CanfdBlinkerKick`)은 깜빡이 없이 핸들로 차선(노란 차선 제외)을 넘기 시작하면 그쪽 깜빡이를 약 1초 켭니다(D단). `CanfdBlinkerKickModelMode`가 1이 아니면 리모컨·앱·음성·내비 차로변경이 시작될 때도 켭니다. 깜빡이가 이미 켜져 있을 때, 터널·회전교차로 차로변경 보류 중, 크루즈 취소 래치 중, 레버 조작 중, 트레일러 연결 중에는 켜지 않습니다. 이 램프는 운전자 깜빡이처럼 읽히므로(joongyu01/carrot-wip-dev와 같음) 짧게 켭니다. ECAN의 SPAS 0x165(24바이트)·0x16A(32바이트)와 레버 0x3C1 또는 0x417(각 8바이트)가 확인된 카메라 SCC CAN-FD 차량에서 동작합니다.
 
@@ -419,7 +424,7 @@ Bosch MRRevo14F 수신을 지원하는 버전에서 Bosch MRRevo14F 후보 차�
 <a id="display"></a>
 ## 화면 표시
 
-화면 표시에는 35개 항목이 있습니다. 외부 HUD 항목은 별도 하드웨어의 화면 구성과 출력 방식을 조정합니다.
+화면 표시에는 33개 항목이 있습니다. 외부 HUD 항목은 별도 하드웨어의 화면 구성과 출력 방식을 조정합니다.
 
 `ClusterHud`(외부 HUD 활성화)는 **본체 USB에 직접 연결한 HUD**를 켜고 끄는 설정입니다. Jetson에 연결한 HUD는 이 값이 `0`이어도 자동 실행되며, 기본적으로 시동 OFF 시 화면을 끕니다. 시동 OFF에도 표시하려면 기존 `ClusterHudDebug`의 항상 켜기를 사용합니다. 밝기·화면 구성 설정은 Jetson HUD에도 적용됩니다.
 
@@ -432,10 +437,10 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
-| 정보 표시 | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode`, `ShowNavMap` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보, 지도 |
+| 정보 표시 | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode`, `ShowNavMap` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보, 지도 |
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
-| 밝기·주행화면 | `ShowCustomBrightness`, `CarrotWebMode`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 당근웹 버전, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
-| 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
+| 밝기·주행화면 | `ShowCustomBrightness`, `ShowModelView` | 주행 중 밝기와 카메라·모델 표시 조합 |
+| 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `ShowCameraWithCluster` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
 | 외부 HUD·화면·카메라 | `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
 | 외부 HUD·디버그 | `ClusterHudDebug` | 진단 정보 |
@@ -460,13 +465,11 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 
 상대속도는 음수일 때 앞차와 가까워지고 양수일 때 멀어집니다. 앞차가 검출되지 않으면 앞차 값은 0으로 표시되며, 이 설정은 진단 표시만 바꾸고 차량 제어에는 영향을 주지 않습니다.
 
-`ShowRouteInfo` 설명에 남아 있는 APN 표기는 경로 정보 입력 상태를 뜻합니다. 이를 CarrotMan 또는 CarrotLink 지원 안내로 해석하면 안 됩니다.
-
 **당근웹 선택**(`CarrotWebMode`)의 기본값은 지금 당근웹(`0`)입니다. `1`을 고르고 재부팅하면 새 당근웹이 열립니다. [접속과 복구 방법](carrot-web.md#web-version)을 확인하세요.
 
 `ShowCustomBrightness=0`은 주변 밝기에 따른 자동 조절입니다. `ShowCameraWithCluster=0`은 외부 HUD 연결 중 본체 카메라를 숨기는 기존 기본 동작이고, `1`은 본체 카메라 영상을 표시합니다. `ClusterHud` 계열은 지원되는 외부 HUD를 연결한 경우에만 사용하세요.
 
-**C4 주행 화면은 모두에게 같습니다.** 주변 차의 레이더 속도, 운전자 눈 표시(크루즈를 켜지 않아도), 상단 정보(CPU·SR·Route)는 항상 나오고 시계는 나오지 않으며, 카메라와 차선·경로를 함께 그립니다. 그래서 `ShowRadarInfo`, `DmPreviewAlways`, `ShowDebugUI`, `ShowDateTime`, `ShowModelView`는 지금 당근웹의 C4 설정 메뉴에 없습니다. C4 화면과 지금 당근웹이 쓰지 않는 `ShowTpms`, `ShowDeviceState`, `CarrotTireTrajectory`, `ShowNavMap`, `ShowRouteInfo`도 없습니다. 전에 저장한 값은 지우지 않지만 C4 화면은 따르지 않습니다. C4의 지금 당근웹 주행 화면은 레이더 정보를 `3`으로 그리고, 외부 HUD의 시계는 기본값대로 항상 나옵니다. 새 당근웹(`CarrotWebMode=1`)은 자기 메뉴와 저장된 값을 자기 주행 화면에 그대로 씁니다. C3/C3X는 전과 같습니다. 외부 HUD 연결 중 `ShowCameraWithCluster=0`이면 본체의 카메라와 차선·경로를 모두 숨깁니다.
+**C4 주행 화면은 모두에게 같습니다.** 주변 차의 레이더 속도, 운전자 눈 표시(크루즈를 켜지 않아도), 상단 정보(CPU·SR·Route)는 항상 나오고 시계는 나오지 않으며, 카메라와 차선·경로를 함께 그립니다. 그래서 `ShowRadarInfo`, `DmPreviewAlways`, `ShowDebugUI`, `ShowDateTime`, `ShowModelView`는 지금 당근웹의 C4 설정 메뉴에 없습니다. C4 화면과 지금 당근웹이 쓰지 않는 `ShowTpms`, `ShowDeviceState`, `CarrotTireTrajectory`, `ShowNavMap`도 없습니다. 전에 저장한 값은 지우지 않지만 C4 화면은 따르지 않습니다. C4의 지금 당근웹 주행 화면은 레이더 정보를 `3`으로 그리고, 외부 HUD의 시계는 기본값대로 항상 나옵니다. 새 당근웹(`CarrotWebMode=1`)은 자기 메뉴와 저장된 값을 자기 주행 화면에 그대로 씁니다. C3/C3X는 전과 같습니다. 외부 HUD 연결 중 `ShowCameraWithCluster=0`이면 본체의 카메라와 차선·경로를 모두 숨깁니다.
 
 `ClusterHudBrightness=0`은 카메라 노출값을 따르는 자동 밝기이고, `1~100`은 고정 밝기입니다. `ClusterHudOrientation`은 `0`(0도)과 `2`(180도)만 지원하며 `1`, `3`은 무시합니다. 실행 중인 TURZX 프로세스는 두 저장값을 100ms마다 확인합니다. 밝기는 실행 중 적용되고, 관리형 H.264의 회전값이 바뀌면 HUD가 자동 재시작되어 캡처와 동일한 스트림 설정 절차로 적용됩니다.
 
@@ -511,18 +514,17 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 <a id="system"></a>
 ## 시스템
 
-시스템에는 녹화, 전원, 네트워크, 지도, 소리와 소프트웨어 메뉴를 다루는 12개 항목이 있습니다.
+시스템에는 녹화, 전원, 네트워크, 지도, 소리와 소프트웨어 메뉴를 다루는 8개 항목이 있습니다.
 
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
 | 녹화·전원 | `RecordRoadCam`, `MaxTimeOffroadMin` | 도로 카메라 저장과 시동 OFF 후 자동 전원 종료 시간 |
-| 네트워크·지도 | `HotspotOnBoot`, `MapboxStyle` | 부팅 시 핫스팟과 지도 배경 스타일 |
+| 네트워크·지도 | `CarrotWebMode` | 당근웹 버전. 지금 당근웹에서는 맵박스 키도 여기서 넣음 |
 | 사운드 | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | 안내음 언어와 일반·인게이지 볼륨 |
 | 소프트웨어 | `SoftwareMenu` | Carrot Web의 소프트웨어 메뉴 활성화 |
 
 - `RecordRoadCam`: `0` 녹화 안 함, `1` 일반 카메라, `2` 일반+광각 카메라입니다. 저장 공간 사용량을 확인하세요.
 - `MaxTimeOffroadMin`: 시동이 꺼진 뒤 장치가 자동으로 꺼질 때까지의 시간입니다.
-- `HotspotOnBoot`: USIM을 장착한 장치에서 자동 핫스팟을 사용할 때의 설정입니다.
 - `SoftwareMenu`: 메모리 문제가 있을 때 끌 수 있는 Carrot Web 메뉴 설정입니다.
 
 `SoundVolumeAdjust`는 일반 안내음의 음량을 조절합니다. DM 첫 경고음은 출력 음량 최소 70%, 마지막 경고음은 항상 100%이며 볼륨 설정이나 주변 소음에 의해 낮아지지 않습니다. 그보다 앞선 화면 예고는 무음입니다. 자세한 내용은 [운전자 모니터링](driver-monitoring.md)을 참고하세요.

@@ -209,12 +209,11 @@ async fn stock_reads_limit_params_and_serve_host_network_and_one_based_guide_pag
     assert_eq!(unknown["ipv4"], "192.0.2.12");
     assert_eq!(unknown["networks"][0]["ssid"], "Test WiFi");
     // A choice that was never saved is unknown, not off. Only the APN has a default.
-    for key in ["sim_state", "hotspot", "roaming", "metered"] {
+    for key in ["sim_state", "roaming", "metered"] {
         assert!(unknown[key].is_null(), "{key}");
     }
     assert_eq!(unknown["apn"], "");
     for (key, value) in [
-        ("HotspotOnBoot", "2"),
         ("GsmRoaming", "0"),
         ("GsmMetered", "1"),
         ("GsmApn", "carrier.example"),
@@ -224,7 +223,6 @@ async fn stock_reads_limit_params_and_serve_host_network_and_one_based_guide_pag
     let before: Vec<_> = fs::read_dir(f.0.join("d")).unwrap().collect();
     for method in [Method::GET, Method::POST] {
         let data = send(&app, request(method, NETWORK), StatusCode::OK).await;
-        assert_eq!(data["hotspot"], true);
         assert_eq!(data["roaming"], false);
         assert_eq!(data["metered"], true);
         assert_eq!(data["apn"], "carrier.example");

@@ -194,7 +194,7 @@ try {
           if (state !== 'imperial') return route.continue();
           const response = await route.fetch();
           const data = await response.json();
-          return route.fulfill({ json: { ...data, is_metric: false, values: { AutoTurnControlSpeedTurn: 80 } } });
+          return route.fulfill({ json: { ...data, is_metric: false, values: { AutoNaviSpeedBumpSpeed: 80 } } });
         }
         // Features of the installed server, which does not run here.
         if (/^\/api\/(?!v1\/)/.test(pathname)) return route.fulfill({ status: 503 });
@@ -298,7 +298,7 @@ try {
     assert.equal(snapshots, 0);
     await page.evaluate(() => {
       localStorage.setItem('cw-web-IsMetric', '1');
-      localStorage.setItem('cw-web-settings-v1', JSON.stringify({ AutoTurnControlSpeedTurn: 10 }));
+      localStorage.setItem('cw-web-settings-v1', JSON.stringify({ AutoNaviSpeedBumpSpeed: 10 }));
     });
     for (const path of ['drive', 'logs', 'terminal', 'settings', 'system']) {
       const link = page.locator('nav a[href="/' + path + '"]:visible');
@@ -317,7 +317,7 @@ try {
         await page.waitForURL(/item=AutoTurnControl.+$/);
         await page.goBack();
         await page.locator('dialog[open]').waitFor({ state: 'hidden' });
-        await page.locator('main [data-setting="AutoTurnControlSpeedTurn"] .setting-row__main').click();
+        await page.locator('main [data-setting="LatSmoothSec"] .setting-row__main').click();
         await checkPage('dialog[open] dd');
         assert.doesNotMatch(await page.locator('dialog[open] dd').first().innerText(), /\d/);
         const facts = page.locator('dialog[open] .setting-dialog__kv dd');

@@ -111,7 +111,6 @@ impl Network {
             return;
         };
         for (name, key, default) in [
-            ("tethering_enabled", "HotspotOnBoot", Value::Bool(false)),
             ("roaming_enabled", "GsmRoaming", Value::Bool(false)),
             ("gsm_metered", "GsmMetered", Value::Bool(false)),
             ("apn", "GsmApn", Value::text("")),

@@ -114,8 +114,6 @@ function wifiSignalLabel(signal) {
 function renderNetworkPanel(network) {
   let html = renderDeviceActionRow(getUIText("advanced", "Advanced"), "", getUIText("view_upper", "VIEW"), "btnDeviceNetworkAdvanced", "smallBtn", true);
   html += renderWifiList(network.wifi || []);
-  html += renderDeviceToggleViewRow(getUIText("enable_tethering", "Enable Tethering"), Boolean(network.tethering_enabled));
-  html += renderDeviceInfoRow(getUIText("tethering_password", "Tethering Password"), "********");
   html += renderDeviceInfoRow(getUIText("ip_address", "IP Address"), network.ip_address || "-");
   html += renderDeviceToggleViewRow(getUIText("enable_roaming", "Enable Roaming"), Boolean(network.roaming_enabled));
   html += renderDeviceActionRow(getUIText("apn_setting", "APN Setting"), network.apn || getUIText("automatic", "automatic"), getUIText("edit_upper", "EDIT"), "btnDeviceApn", "smallBtn", true);

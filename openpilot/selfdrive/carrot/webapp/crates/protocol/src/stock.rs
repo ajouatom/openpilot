@@ -47,7 +47,6 @@ pub struct StockNetwork {
     pub networks: Vec<WifiNetwork>,
     pub sim_state: Option<String>,
     /// Stored stock choices, shown but never changed here. Null means unreadable or never saved.
-    pub hotspot: Option<bool>,
     pub roaming: Option<bool>,
     pub metered: Option<bool>,
     /// Empty when the carrier's APN is chosen automatically.

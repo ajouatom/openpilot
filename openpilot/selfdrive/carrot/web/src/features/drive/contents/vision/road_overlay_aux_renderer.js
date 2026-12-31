@@ -13,23 +13,9 @@ function hasNearbyAssistLead(lead, speedMps) {
 }
 
 export function createRoadOverlayAuxRenderer(options = {}) {
-  const getParams = typeof options.getParams === "function" ? options.getParams : () => ({});
-  const pathZOffset = finiteNumber(options.pathZOffset, 1.22);
   const geometry = options.geometry || {};
-  const ui = options.ui || {};
 
-  if (
-    typeof geometry.buildVerticalRibbon !== "function"
-    || typeof geometry.drawPolygon !== "function"
-    || typeof geometry.samplePathY !== "function"
-    || typeof geometry.interpolate !== "function"
-    || typeof geometry.projectPoint !== "function"
-    || typeof geometry.drawPolyline !== "function"
-    || typeof ui.getScale !== "function"
-    || typeof ui.displayDistance !== "function"
-    || typeof ui.clampTextAnchor !== "function"
-    || typeof ui.drawText !== "function"
-  ) {
+  if (typeof geometry.buildVerticalRibbon !== "function" || typeof geometry.drawPolygon !== "function") {
     return null;
   }
 
@@ -71,45 +57,7 @@ export function createRoadOverlayAuxRenderer(options = {}) {
     else if (rightAssistWarn) drawRibbon(1.7, greenFill, greenStroke);
   }
 
-  function drawProjectedTfMarker(modelPath, longitudinalPlan, calibTransform, videoWidth, videoHeight) {
-    if (finiteNumber(getParams().ShowPathEnd, 0) <= 0) return;
-
-    const tfDistance = finiteNumber(longitudinalPlan?.desiredDistance, 0);
-    if (!Number.isFinite(tfDistance) || tfDistance <= 0) return;
-
-    const xs = Array.isArray(modelPath?.x) ? modelPath.x : [];
-    if (xs.length < 2) return;
-    const lastX = finiteNumber(xs[xs.length - 1], 0);
-    if (!lastX || tfDistance > lastX) return;
-
-    const lineY = geometry.samplePathY(modelPath, tfDistance);
-    const lineZ = geometry.interpolate(tfDistance, xs, Array.isArray(modelPath?.z) ? modelPath.z : []);
-    if (!Number.isFinite(lineY) || !Number.isFinite(lineZ)) return;
-
-    const left = geometry.projectPoint(calibTransform, tfDistance, lineY - 1.0, lineZ + pathZOffset);
-    const right = geometry.projectPoint(calibTransform, tfDistance, lineY + 1.0, lineZ + pathZOffset);
-    if (!left || !right) return;
-
-    const uiScale = ui.getScale(videoWidth, videoHeight);
-    geometry.drawPolyline([left, right], "rgba(255,255,255,0.92)", Math.max(3.0 * uiScale, 1.6));
-    const labelText = `${tfDistance.toFixed(0)} m`;
-    const labelFontSize = Math.max(20 * uiScale, 12);
-    const labelAnchor = ui.clampTextAnchor(
-      { x: right.x + 10, y: right.y - 4 },
-      labelText,
-      labelFontSize,
-      videoWidth,
-      videoHeight,
-    );
-    ui.drawText(labelText, labelAnchor.x, labelAnchor.y, {
-      fontSize: labelFontSize,
-      fontWeight: 800,
-      align: "left",
-      strokeWidth: Math.max(3.4 * uiScale, 1.8),
-    });
-  }
-
-  return Object.freeze({ drawBlindspotBarriers, drawProjectedTfMarker });
+  return Object.freeze({ drawBlindspotBarriers });
 }
 
 export const DriveVisionRoadOverlayAuxRenderer = Object.freeze({

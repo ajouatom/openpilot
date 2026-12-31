@@ -42,6 +42,7 @@ const LANGUAGE_KEY: &str = "SoundLanguageSetting";
 // HyundaiFlags in opendbc/car/hyundai/values.py (not HyundaiSafetyFlags).
 const CC_ONLY_CAR: u32 = 1 << 31;
 const PEDAL_INTERCEPTOR: u32 = 1 << 29;
+const CANFD: u32 = 1 << 13;
 
 fn valid_key(key: &str) -> bool {
     !key.is_empty()
@@ -90,6 +91,33 @@ fn vehicle_from_cp(bytes: &[u8]) -> Option<(String, bool, String)> {
             && model == "KIA_RAY_EV"
             && cp.get_flags() & required == required;
         Some((brand.trim().to_lowercase(), ray, model.trim().to_owned()))
+    })
+}
+
+/// What the catalog's `cars` conditions ask about, as carrot-server's `facts`:
+/// brand, model, `canfd` (Hyundai), `angle` steering, `long`, `pcm` and
+/// `min_steer`. None for a car that is not known or only watched.
+fn facts_from_cp(bytes: &[u8]) -> Option<Vec<String>> {
+    with_car_params(bytes, |cp| {
+        let brand = cp.get_brand().ok()?.to_str().ok()?.trim().to_lowercase();
+        if matches!(brand.as_str(), "" | "mock") || cp.get_dashcam_only() || cp.get_passive() {
+            return None;
+        }
+        let angle = cp.get_steer_control_type().ok()? == car_params::SteerControlType::Angle;
+        let mut facts: Vec<String> = [
+            ("canfd", brand == "hyundai" && cp.get_flags() & CANFD != 0),
+            ("angle", angle),
+            ("long", cp.get_openpilot_longitudinal_control()),
+            ("pcm", cp.get_pcm_cruise()),
+            ("min_steer", cp.get_min_steer_speed() > 0.),
+        ]
+        .into_iter()
+        .filter(|(_, holds)| *holds)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+        facts.push(cp.get_car_fingerprint().ok()?.to_string().ok()?);
+        facts.push(brand);
+        Some(facts)
     })
 }
 
@@ -195,6 +223,12 @@ impl Params {
         self.vehicle_profile().0
     }
 
+    /// None while the car is unknown: every setting for a car stays in the menu.
+    pub fn vehicle_facts(&self) -> Option<Vec<String>> {
+        let bytes = self.value("CarParamsPersistent", MAX_CAR_PARAMS as u64);
+        facts_from_cp(&bytes.ok()?)
+    }
+
     /// Keep the selected car and the detected model together, even within one brand.
     pub fn vehicle_profile(&self) -> (VehicleContext, Option<(String, String)>) {
         let name = self
@@ -280,6 +314,26 @@ mod tests {
         cp.set_openpilot_longitudinal_control(longitudinal);
         cp.set_flags(flags);
         write_message_to_words(&message)
+    }
+
+    #[test]
+    fn facts_name_the_known_car_only() {
+        let mut message = Builder::new_default();
+        let mut cp = message.init_root::<car_params::Builder>();
+        cp.set_brand("hyundai");
+        cp.set_car_fingerprint("HYUNDAI_IONIQ_5_PE");
+        cp.set_flags(CANFD);
+        cp.set_steer_control_type(car_params::SteerControlType::Angle);
+        cp.set_openpilot_longitudinal_control(true);
+        assert_eq!(
+            facts_from_cp(&write_message_to_words(&message)).unwrap(),
+            ["canfd", "angle", "long", "HYUNDAI_IONIQ_5_PE", "hyundai"]
+        );
+        let mut cp = message.get_root::<car_params::Builder>().unwrap();
+        cp.set_dashcam_only(true);
+        assert_eq!(facts_from_cp(&write_message_to_words(&message)), None);
+        assert_eq!(facts_from_cp(&car("mock", "MOCK", false, 0)), None);
+        assert_eq!(facts_from_cp(b"broken"), None);
     }
 
     #[test]

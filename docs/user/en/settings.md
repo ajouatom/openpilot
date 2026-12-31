@@ -122,25 +122,30 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **275 parameters**. Excluding the 27 entries in this branch's `Joongyu Lab` menu leaves 248. Of these, the driver-monitoring exception and `NNFF` are search only, and the remaining entries appear in these menus. The counts include those two and the settings shown in a parent setting's detail screen:
+The current `carrot_settings.json` contains **272 parameters**. The first screen lists only the main settings; 156 settings that are rarely changed are folded under a related one. Where a row shows **Details (count)**, tap it or the row to open them. The new Carrot Web lists the folded settings by name below the row.
+
+A setting that does nothing on the current car and device is not listed. The car is known from the last drive (brand, CAN-FD or not, angle or torque steering, openpilot longitudinal or not, and so on), the device as C4 or C3. An IONIQ 5 PE with a C4, for example, lists about 90 rows and no torque-steering or Tesla settings. A car that has not been driven yet, or is only recorded as a dashcam, hides nothing because of the car.
+
+**Search** still finds a hidden setting and marks it `No effect on this car or device`. Stored values, backup and restore, profiles, favorites and history are unchanged. A value that still blocks something on a car that does not use it (such as `CanfdBlinkerKick`) stays listed while it is not the default. Settings for devices plugged in later, such as a Jetson or a B1, stay listed without the device.
+
+The counts below include folded and hidden settings.
 
 | Category | Count | Groups |
 |---|---:|---|
-| Driving control | 177 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
-| Vehicle and hardware | 27 | Hyundai/Kia, indicator control, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
-| Display | 35 | Information, path, brightness/on-road view, external HUD |
-| System | 9 | Recording/power, camera, network/map, sound, software |
+| Driving control | 176 | Startup and auto, Tesla, buttons and presets, steering, speed and deceleration, cruise and following gap |
+| Vehicle and hardware | 24 | Hyundai/Kia, indicator control, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
+| Display | 33 | Information, path, brightness/on-road view, external HUD |
+| System | 8 | Recording/power, camera, network/map, sound, software |
 
-This branch's own [Joongyu Lab](#joongyu-lab) menu (27 settings) comes first among the settings categories and is split into Lamp Tests, Turnlight Settings, Cruise & Speed, [CAN-FD] Blind-Spot Camera and Device.
+This branch's own [Joongyu Lab](#joongyu-lab) menu (31 settings) comes first among the settings categories and is split into Turnlight Settings, Cruise & Speed, [CAN-FD] Blind-Spot Camera and Device.
 
 ## Joongyu Lab
 
-`Joongyu Lab` is this branch's own menu: it holds the 28 settings below. Only `VirtualShiftTest` and `VirtualShiftFeel` are new; the others were moved here from their former menus, and their explanations stay where they were. See [Indicator Control](#indicator-control), [Automatic turn signals](#automatic-turn-signals-supported-vehicles) and [lane changes](lane-change.md) for Lamp Tests and Turnlight Settings, [Stop & go assist](#stop-go-assist) for the three stop & go settings, [virtual gear shift](#virtual-shift) and [Vehicle and hardware](#vehicle-and-hardware) for the blind-spot camera; for [CCNC] Lane change hold, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib` and Device, see the descriptions in the Carrot Web settings screen.
+`Joongyu Lab` is this branch's own menu: it holds the 31 settings below. Only `VirtualShiftTest` and `VirtualShiftFeel` are new; the others were moved here from their former menus, and their explanations stay where they were. See [Indicator Control](#indicator-control), [Automatic turn signals](#automatic-turn-signals-supported-vehicles) and [lane changes](lane-change.md) for Turnlight Settings, [Stop & go assist](#stop-go-assist) for the three stop & go settings, [virtual gear shift](#virtual-shift) and [Vehicle and hardware](#vehicle-and-hardware) for the blind-spot camera; for [CCNC] Lane change hold, `AutoRoadSpeedOnEngage`, `PaddleSignalPriority`, `GpsSpeedCalib` and Device, see the descriptions in the Carrot Web settings screen.
 
 | Menu | Settings |
 |---|---|
-| Lamp Tests > [CAN-FD] SPAS · parking ECU path | `CanfdBlinkerSpas2Only` |
-| Turnlight Settings > [CAN-FD·CAN] Kick — blink when steering across a lane line | `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode` |
+| Turnlight Settings > [CAN-FD·CAN] Kick — blink when steering across a lane line | `CanfdBlinkerKick` with its details `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode`, `CanfdBlinkerSpas2Only`, `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest` |
 | Turnlight Settings > [CAN-FD] External device Jetson·B1 | `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator` |
 | Turnlight Settings > [CAN-FD] Lever reading (0x3C1) | `BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait` |
 | Turnlight Settings > [CCNC] Lane change hold | `TunnelLaneChangeHold`, `RoundaboutLaneChangeHold` |
@@ -152,7 +157,7 @@ With `AutoRoadSpeedOnEngage` on (off by default), `RES/+` engages at the road sp
 
 ## Driving control
 
-These 162 top-level settings (177 including detail and search-only entries) can affect driving behavior. Change one item at a time.
+These 176 settings can affect driving behavior. Change one item at a time.
 
 <a id="start-auto"></a>
 ### Startup and auto — 9 settings; Tesla — 6 settings
@@ -190,7 +195,7 @@ The result depends heavily on whether the car uses stock SCC and which button me
 Volkswagen's separate `SET` button sets current speed and `RES` restores the previous set speed, while `+`/`-` follow the button mode, speed units, and long-press setting. Manual engagement with openpilot longitudinal control remains tied to the physical `SET`/`RES` buttons.
 
 <a id="vehicle-steering"></a>
-### Vehicle steering — 37 top-level + 6 ONNX detail + 1 search-only setting
+### Vehicle steering — 67 settings
 
 | Section | Parameters | Purpose |
 |---|---|---|
@@ -198,7 +203,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 | Centering | `PathOffset`, `CameraYawTrimDeg` | Path position and camera-yaw trim |
 | Steering feel | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | Timing, smoothing, suspension angle, and steering ratio |
 | [Jetlink phone model](jetlink.md) | `JetlinkJoinDriving` | Whether a ready phone model also takes over while driving straight (default 1) |
-| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `UseHiPass`, `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcMapChange`, `VehicleNaviAtcRightLaneChange`, `MapCarHeading`, `NavModelCommand` | Lane-change entry conditions, ATC behavior, and the navigation-model map reference. Right ATC applies `LaneLineCheck` to newly opened lanes on repeat changes after confirming the previous crossing |
+| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `AtcLaneCount`, `AtcLaneChangeTime`, `AtcTurnPointShift`, `AtcGapSeek`, `LaneLineCheck`, `AutoTurnControl`, `AutoTurnControlRightLaneChange`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `UseHiPass`, `VehicleNaviRouteDrive`, `VehicleNaviAtcSeparateSettings`, `VehicleNaviAtcMode`, `VehicleNaviAtcTurnSpeed`, `VehicleNaviAtcHighwaySpeed`, `VehicleNaviAtcTurnEnd`, `VehicleNaviAtcRightLaneChange`, `MapCarHeading`, `NavModelCommand` | Lane-change entry conditions, ATC behavior, and the navigation-model map reference. Right ATC applies `LaneLineCheck` to newly opened lanes on repeat changes after confirming the previous crossing |
 | Lane mode | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset`, `LanelessCentering`, `JetlinkLaneChangeBoost`, `PocketLaneHold` | Lane-mode MPC weights and lane-line conditions, laneless lane centring |
 | Advanced torque | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | Custom torque-control gains |
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
@@ -284,14 +289,14 @@ In Speed cameras, set separate completion times of 3–20 seconds for external a
 <a id="vehicle-navi-curve"></a>
 `VehicleNaviCurveControl` (stock navigation curve slowing) slows before curves from the route curvature that the CAN FD stock navigation sends (0x094/0x4BA·0x4B7, ramps 0x098/0x4B0, forks 0x09A/0x4BF) when no external navigation is connected. The default `0` is off. It acts only on stock link classes motorway, IC or JC (1–3); the target speed is the external-navigation curve-table speed for the curve radius × `VehicleNaviCurveSpeedFactor` (default 100%, 50–300%), never below `AutoCurveSpeedLowerLimit`, and it holds until the end of the curve. `VehicleNaviCurveCtrlEnd` (default 3 s) is how many seconds before the curve point slowing must be done. `VehicleNaviCurveMppControl` (default on) also slows without route guidance (most probable path), and `VehicleNaviRampCurveControl` (default on) adds the exit-ramp curves when the stock turn-by-turn guidance points to that exit, or when only the blinker toward an exit within 600 m is on and the guidance points nowhere else; the ramp curves stay for 6 s and across the route reset after taking the exit. `VehicleNaviJunctionAssist` (default off) caps acceleration at 0.8 m/s² within 300 m of a fork or merge above 36 km/h while the accelerator is not pressed. Neither acts while external navigation is connected, and a curve route reset does not affect speed-camera or bump events. Trial feature, not yet verified on a car.
 
-### Cruise and following gap — 36 settings overall, 33 on Hyundai/Kia/Genesis
+### Cruise and following gap — 36 settings
 
 | Section | Parameters | Purpose |
 |---|---|---|
 | [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | Eco, safe, normal, high-speed modes and automatic selection |
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting` | Stop position, stop entry, and restart behavior |
-| [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
+| [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus and VW MEB, including ID.4, apply saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Gap times, lane-change relief using selected leads, and deceleration margin (default 0%) |
 | [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
 | [Carrot cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `ParallaxLaneAssist`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits. Standard steering during lane changes or driver input in modes 2 and 3 |
@@ -314,7 +319,7 @@ Eco caps lead response at 2. Safe, Normal and High retain the selected value. Ca
 
 Deceleration preview operates independently of the response level. During active control, remaining correction releases progressively when relative acceleration eases or the lead switches between radar and vision or disappears. Accelerator or brake intervention and longitudinal control exit clear it immediately.
 
-`LongTuning*` and `LongActuatorDelay` are advanced settings that directly affect vehicles using openpilot longitudinal control. Identified Ray EV Comma Pedal configurations expose these gains and apply saved values to speed PID. Other Hyundai, Kia, and Genesis configurations fix `LongTuningKpV`, `LongTuningKiV`, and `LongTuningKf` at the safe `100/0/100` values and hide them from settings. Toyota/Lexus fix and hide common gains at `0/0/100` to avoid duplicate correction before their dedicated controller. Some parameters have no effect when stock ACC remains responsible for acceleration and braking.
+`LongTuning*` and `LongActuatorDelay` are advanced settings that directly affect vehicles using openpilot longitudinal control. Identified Ray EV Comma Pedal configurations expose these gains and apply saved values to speed PID. Other Hyundai, Kia, and Genesis configurations fix `LongTuningKpV`, `LongTuningKiV`, and `LongTuningKf` at the safe `100/0/100` values and hide them from settings. This branch's Rust controller applies the saved values on Toyota/Lexus too, so the settings are listed there. Some parameters have no effect when stock ACC remains responsible for acceleration and braking.
 
 <a id="stop-go-assist"></a>
 `StopGoLongAssist` (stop & go longitudinal assist) defaults to `0` (off). `1` adds up to 0.3 s of following time when closing on a slower lead inside the gap (up to 45 km/h, fading out by 65 km/h), strengthens weak braking behind a stopped lead below 3 m/s to fit the stop distance (down to -1.5 m/s²), and on CAN FD cars requests -0.5 m/s² braking if the car moves again after a stop that SCC has not confirmed as held. `2` also starts at once, without waiting for the stop distance, when a radar lead pulls away within 3 s of standstill (more than 0.3 m/s faster, 0.1 m/s² accelerating and 2.5 m away), up to 1.2 m/s²; it never does so during a signal stop, red light or E2E stop. `3` also eases the deceleration below 2 m/s behind a stopped lead, so the car may stop a little closer (at least 2.5 m from the lead). `StopGoStopStrength` and `StopGoStartStrength` (0–10, default 5 = the values above) scale the stop assist (0.06–0.6 s extra gap, braking floor -0.7 to -2.5 m/s²) and the departure assist (0.4–2.2 m/s², within the planner acceleration cap); `0` turns that part off. It does not act with the accelerator or brake pressed, during soft hold or a lane change. Trial feature, not yet verified on a car. The three settings are under Cruise & Speed in this branch's own [Joongyu Lab](#joongyu-lab) menu.
@@ -366,7 +371,7 @@ See [Radar tracks and corner radar](radar.md) before changing radar modes.
 
 Manual lane-change detection retains an established approach when valid width returns within 0.15s of the last valid observation. The output stage uses the detector’s lane-admission decision. [Detailed behavior](lane-change.md)
 
-Settings > Vehicle & Hardware > Indicator Control > Output Device contains `CanfdBlinkerKickNoLever`, `CanfdBlinkerKickNoStock`, `CanfdBlinkerKickTest`, `ClassicCgwBlinker` and `ClassicCgwBlinkerTest`. Automatic indication (`AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`), the Kick (`CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode`), lever behavior (`BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`), the lane-change holds (`TunnelLaneChangeHold`, `RoundaboutLaneChangeHold`) and `CanfdBlinkerSpas2Only` are under Turnlight Settings and Lamp Tests in this branch's own [Joongyu Lab](#joongyu-lab) menu.
+Settings > Vehicle & Hardware > Indicator Control > Output Device contains `ClassicCgwBlinker` and `ClassicCgwBlinkerTest` for classic-CAN Hyundai/Kia cars. Automatic indication (`AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator`, `ModelPathIndicator`), the Kick (`CanfdBlinkerKick` and its details), lever behavior (`BlinkerLatchedTurn`, `LeverTurnIntent`, `LaneChangeLeverWait`) and the lane-change holds (`TunnelLaneChangeHold`, `RoundaboutLaneChangeHold`) are under Turnlight Settings in this branch's own [Joongyu Lab](#joongyu-lab) menu.
 
 **Turnlight auto** (`CanfdBlinkerKick`): when you steer across a lane line (not a yellow one) without the blinker, it flashes that side's blinker for about 1 s (in D). With `CanfdBlinkerKickModelMode` other than 1 it also flashes when a remote, app, voice or navigation lane change starts. It stays off while a blinker is already on, during a tunnel or roundabout lane-change hold, while the cruise CANCEL latch is set, while the lever is worked and with a trailer. The lamp reads back like the driver's own blinker (as on joongyu01/carrot-wip-dev), which is why it stays short. It runs on camera-SCC CAN-FD cars with ECAN SPAS 0x165 (24 bytes), 0x16A (32 bytes) and stalk 0x3C1 or 0x417 (8 bytes each).
 
@@ -425,7 +430,7 @@ A saved change takes effect at the **next vehicle-parameter initialization**; it
 <a id="display"></a>
 ## Display
 
-Display contains 35 settings. External-HUD settings control the layout and output of separate display hardware.
+Display contains 33 settings. External-HUD settings control the layout and output of separate display hardware.
 
 `ClusterHud` (External HUD Display) switches a **direct USB HUD** on or off. A HUD connected to Jetson starts automatically even when this value is `0`, and normally turns its display off with ignition. Use the existing always-on `ClusterHudDebug` modes to keep it visible offroad. Brightness and layout settings also apply to the Jetson HUD.
 
@@ -438,10 +443,10 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 | Group | Parameters | Purpose |
 |---|---|---|
-| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode`, `ShowNavMap` | Debug, tire, time, lane, radar, and route information, map |
+| Information | `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowPlotMode`, `ShowNavMap` | Debug, tire, time, lane, radar, and route information, map |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
-| Brightness/on-road view | `ShowCustomBrightness`, `CarrotWebMode`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, Carrot Web version, camera/model composition, and the on-device camera while the external HUD is connected |
-| External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
+| Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView` | Brightness and camera/model composition |
+| External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, related `ClusterHud*` settings and `ShowCameraWithCluster` | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2
@@ -464,13 +469,11 @@ Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority
 
 Negative relative speed means the gap is closing; positive relative speed means it is opening. Lead values display as zero when no lead is detected, and this setting changes only the diagnostic display, with no effect on vehicle control.
 
-An APN label remaining in the `ShowRouteInfo` description refers to route-input state. It is not an indication that CarrotMan or CarrotLink is supported.
-
 **Carrot Web Version** (`CarrotWebMode`) defaults to the current web (`0`). Select `1` and reboot for Modern. See [connection and recovery](carrot-web.md#web-version).
 
 `ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
 
-**The C4 driving screen is the same for everybody.** The radar speeds of the cars around, the driver's eyes (also without cruise) and the information at the top (CPU, SR, Route) always show, the clock does not, and the camera and the lanes/path are drawn together. So the C4 settings menu of the current Carrot Web has no `ShowRadarInfo`, `DmPreviewAlways`, `ShowDebugUI`, `ShowDateTime` and `ShowModelView`, nor `ShowTpms`, `ShowDeviceState`, `CarrotTireTrajectory`, `ShowNavMap` and `ShowRouteInfo`, which neither the C4 screen nor the current Carrot Web uses. Values stored earlier are kept, but the C4 screen does not follow them. On a C4 the driving view of the current Carrot Web draws the radar information as `3`, and the external HUD always shows its clock, as by default. The new Carrot Web (`CarrotWebMode=1`) keeps its own menu and uses the stored values in its own driving view. C3/C3X are unchanged. While the external HUD is connected, `ShowCameraWithCluster=0` hides both the camera and the lanes/path on the device.
+**The C4 driving screen is the same for everybody.** The radar speeds of the cars around, the driver's eyes (also without cruise) and the information at the top (CPU, SR, Route) always show, the clock does not, and the camera and the lanes/path are drawn together. So the C4 settings menu of the current Carrot Web has no `ShowRadarInfo`, `DmPreviewAlways`, `ShowDebugUI`, `ShowDateTime` and `ShowModelView`, nor `ShowTpms`, `ShowDeviceState`, `CarrotTireTrajectory` and `ShowNavMap`, which neither the C4 screen nor the current Carrot Web uses. Values stored earlier are kept, but the C4 screen does not follow them. On a C4 the driving view of the current Carrot Web draws the radar information as `3`, and the external HUD always shows its clock, as by default. The new Carrot Web (`CarrotWebMode=1`) keeps its own menu and uses the stored values in its own driving view. C3/C3X are unchanged. While the external HUD is connected, `ShowCameraWithCluster=0` hides both the camera and the lanes/path on the device.
 
 `ClusterHudBrightness=0` follows camera exposure automatically; values `1` through `100` select fixed brightness. `ClusterHudOrientation` supports only `0` (0 degrees) and `2` (180 degrees); values `1` and `3` are ignored. The running TURZX process checks both stored settings every 100 ms. Brightness applies live; a managed H.264 orientation change automatically restarts the HUD and applies it through the capture-compatible stream setup.
 
@@ -518,7 +521,7 @@ The 12 system settings cover recording, power, network, maps, sound, and softwar
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
-| Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style |
+| Network and map | `CarrotWebMode` | Carrot Web version. The current Carrot Web also takes the Mapbox keys here |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language and volume |
 | Software | `SoftwareMenu` | Carrot Web software-menu availability |
 

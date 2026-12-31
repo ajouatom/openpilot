@@ -486,8 +486,6 @@ window.CarrotTranslations.register("ko", {
     view_upper: "보기",
     show_upper: "보기",
     advanced: "고급",
-    enable_tethering: "테더링 활성화",
-    tethering_password: "테더링 비밀번호",
     ip_address: "IP 주소",
     enable_roaming: "로밍 활성화",
     apn_setting: "APN 설정",

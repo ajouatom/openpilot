@@ -74,6 +74,10 @@ test("favorites resolve to real items and silently drop unknown names", () => {
   assert.equal(model.getFavoriteEntries()[0].group, "SPEED");
 });
 
+test("a favorite stays when its setting is folded under another", () => {
+  assert.deepEqual(createModel({ favorites: ["OnnxLaneThreshold"] }).getValidFavoriteNames(), ["OnnxLaneThreshold"]);
+});
+
 test("findItemByName locates an item together with its owning group", () => {
   const model = createModel();
   assert.deepEqual(model.findItemByName("SteerActuatorDelay").group, "STEER");

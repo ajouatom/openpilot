@@ -42,11 +42,6 @@ impl Params {
         self.stock_fields(&["DeviceType", "DongleId", "HardwareSerial", "DevicePosition"])
     }
 
-    /// HotspotOnBoot holds a mode. Any value above zero starts the hotspot.
-    pub fn stock_hotspot(&self) -> Option<bool> {
-        self.setting_int("HotspotOnBoot").ok().map(|mode| mode > 0)
-    }
-
     pub fn stock_roaming(&self) -> Option<bool> {
         self.stock_flag("GsmRoaming").ok()
     }

@@ -556,6 +556,20 @@ impl SettingsSource {
             .is_none_or(|observer| observer.observe(files, scope, &data.values, source).is_ok())
     }
 
+    /// The device-tree model, when the host lets this server read it.
+    #[cfg(unix)]
+    pub(super) fn device_type(&self) -> Option<Result<String, carrot_platform::ReadError>> {
+        self.root
+            .as_ref()
+            .and_then(|root| root.device_identity_root.as_deref())
+            .map(carrot_platform::SystemFiles::device_type_at)
+            .or_else(|| {
+                self.system
+                    .as_ref()
+                    .map(crate::system::SystemSource::device_type)
+            })
+    }
+
     fn read(self) -> Option<SettingsSnapshot> {
         if self.root.is_none() {
             return settings::snapshot(String::new(), false, 4);
@@ -586,6 +600,9 @@ impl SettingsSource {
                     data.can_customize = self.observer.is_some();
                 }
             }
+            let facts = self.params().ok()?.vehicle_facts();
+            let device = self.device_type().and_then(Result::ok).unwrap_or_default();
+            settings::set_aside_unused(&mut data, facts.as_deref(), &device);
             Some(data)
         }
         #[cfg(not(unix))]

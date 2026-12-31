@@ -63,7 +63,7 @@ test('every setting explains its values in the picker, in three languages', () =
   assert.deepEqual([0, 1, 2].map(number => value('ShowNavMap', number)), ['끄기', '미니맵', '위성지도']);
   assert.equal(value('LanelessCentering', 100), '100%');
   const pickers = Object.values(items).filter(item => !item.options && item.max - item.min > 1 && valueGuide(item, 'ko'));
-  assert.equal(pickers.length, 37);
+  assert.equal(pickers.length, 36);
   for (const item of pickers) for (const locale of ['en', 'zh-Hans']) assert.ok(valueGuide(item, locale), item.name + ' ' + locale);
   // A sentence that only mentions some numbers is not a list of choices.
   assert.equal(valueGuide(items.LanelessCentering, 'ko'), undefined);

@@ -159,8 +159,16 @@ test("related settings open a same-group detail, focus visible controls and skip
   for (const name of ["appendRelatedSettings", "selectSettingSearchEntry"]) {
     vm.runInContext(functionSource(settings, name), context);
   }
+  // What this car does not use is only in the search; a folded setting is one step below its row.
+  entries.Hidden = { group: "None", item: { name: "Hidden", title: "숨김", no_effect: true } };
+  entries.ATC = { group: "Turns", item: { name: "ATC" } };
+  const folded = element();
+  context.appendRelatedSettings(folded, { name: "ATC", related: ["Distance", "Hidden", "Signal"] }, ["Distance", "Speed"]);
+  assert.deepEqual(folded.children[0].children.map(button => button.textContent), ["세부 설정 (2)", "깜박이"]);
+  folded.children[0].children[0].onclick();
+  assert.deepEqual(calls.splice(0), [["details", "Turns", "ATC"]]);
   const row = element();
-  context.appendRelatedSettings(row, { name: "ATC", related: ["Distance", "Unavailable", "Signal"] });
+  context.appendRelatedSettings(row, { name: "ATC", related: ["Distance", "Unavailable", "Hidden", "Signal"] });
   const links = row.children[0].children;
   assert.deepEqual(links.map(button => button.textContent), ["세부 설정 · 거리", "깜박이"]);
   await links[0].onclick();
@@ -177,14 +185,15 @@ test("live geometry is one directly adjustable setting with zero as vehicle defa
   const catalog = JSON.parse(readFileSync(new URL("../../carrot_settings.json", root), "utf8"));
   assert.equal(catalog.params.some((item) => item.name === "CenterToFrontRatioEnabled"), false);
   const ratio = catalog.params.find((item) => item.name === "CenterToFrontRatio");
+  const steer = catalog.params.find((item) => item.name === "CustomSR");
   const model = createSettingsDerivedModel({
-    catalog: { groups: [], categories: [], items_by_group: { STEER: [ratio] } },
+    catalog: { groups: [], categories: [], items_by_group: { STEER: [ratio, steer] } },
     language: "ko", favorites: [], profiles: [],
   });
   assert.equal(ratio.default, 0);
   assert.equal(ratio.display_unit, "percent");
-  assert.equal(ratio.detail_parent, undefined);
-  assert.deepEqual(model.getItemEntriesForGroup("STEER").map((e) => e.item.name), [ratio.name]);
+  assert.deepEqual(model.getItemEntriesForGroup("STEER").map((e) => e.item.name), [steer.name]);
+  assert.deepEqual(model.getDetailEntries("STEER", steer.name).map((e) => e.item.name), [steer.name, ratio.name]);
 });
 
 test("geometry numeric entry and step buttons skip the unsupported gap in both directions", () => {

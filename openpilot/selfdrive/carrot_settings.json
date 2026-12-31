@@ -8,23 +8,6 @@
       "zh": "Joongyu Lab",
       "groups": [
         {
-          "id": "LAB_BLINKER_TEST",
-          "ko": "램프 테스트",
-          "en": "Lamp Tests",
-          "zh": "灯光测试",
-          "groups": [
-            {
-              "id": "LAB_BLINKER_TEST_SPAS",
-              "ko": "[CAN-FD] SPAS·주차ECU 경로",
-              "en": "[CAN-FD] SPAS · parking ECU path",
-              "zh": "[CAN-FD] SPAS·泊车ECU路径",
-              "params": [
-                "CanfdBlinkerSpas2Only"
-              ]
-            }
-          ]
-        },
-        {
           "id": "LAB_BLINKER",
           "ko": "방향지시등 설정",
           "en": "Turnlight Settings",
@@ -38,7 +21,11 @@
               "params": [
                 "CanfdBlinkerKick",
                 "CanfdBlinkerKickMode",
-                "CanfdBlinkerKickModelMode"
+                "CanfdBlinkerKickModelMode",
+                "CanfdBlinkerSpas2Only",
+                "CanfdBlinkerKickNoLever",
+                "CanfdBlinkerKickNoStock",
+                "CanfdBlinkerKickTest"
               ]
             },
             {
@@ -191,6 +178,14 @@
               "zh": "按钮模式",
               "params": [
                 "CruiseButtonMode",
+                "CruiseSpeed1",
+                "CruiseSpeed2",
+                "CruiseSpeed3",
+                "CruiseSpeed4",
+                "CruiseSpeed5",
+                "CruiseButtonTest1",
+                "CruiseButtonTest2",
+                "CruiseButtonTest3",
                 "CancelButtonMode",
                 "LfaButtonMode",
                 "PaddleMode"
@@ -205,30 +200,6 @@
                 "CruiseSpeedUnit",
                 "CruiseSpeedUnitBasic",
                 "CruiseButtonLongDelay"
-              ]
-            },
-            {
-              "id": "BUTTON_TEST",
-              "ko": "버튼 테스트",
-              "en": "Button Test",
-              "zh": "按钮测试",
-              "params": [
-                "CruiseButtonTest1",
-                "CruiseButtonTest2",
-                "CruiseButtonTest3"
-              ]
-            },
-            {
-              "id": "BASIC_SPEEDTABLE",
-              "ko": "속도 프리셋",
-              "en": "Speed Presets",
-              "zh": "速度预设",
-              "params": [
-                "CruiseSpeed1",
-                "CruiseSpeed2",
-                "CruiseSpeed3",
-                "CruiseSpeed4",
-                "CruiseSpeed5"
               ]
             }
           ]
@@ -262,7 +233,6 @@
               "en": "Centering",
               "zh": "居中校正",
               "params": [
-                "PathOffset",
                 "CameraYawTrimDeg"
               ]
             },
@@ -277,8 +247,7 @@
                 "LatSmoothSec",
                 "LatSuspendAngleDeg",
                 "CustomSR",
-                "SteerRatioRate",
-                "TurnCurvGain"
+                "SteerRatioRate"
               ]
             },
             {
@@ -296,7 +265,6 @@
                 "AutoTurnControlRightLaneChange",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange",
                 "UseHiPass",
                 "VehicleNaviRouteDrive",
                 "VehicleNaviAtcSeparateSettings",
@@ -304,7 +272,6 @@
                 "VehicleNaviAtcTurnSpeed",
                 "VehicleNaviAtcHighwaySpeed",
                 "VehicleNaviAtcTurnEnd",
-                "VehicleNaviAtcMapChange",
                 "VehicleNaviAtcRightLaneChange",
                 "AtcLaneCount",
                 "AtcLaneChangeTime",
@@ -329,9 +296,11 @@
                 "UseLaneLineSpeed",
                 "UseLaneLineCurveSpeed",
                 "AdjustLaneOffset",
+                "PathOffset",
                 "LanelessCentering",
                 "JetlinkLaneChangeBoost",
                 "PocketLaneHold",
+                "TurnCurvGain",
                 "JetlinkJoinDriving"
               ]
             },
@@ -414,7 +383,8 @@
               "params": [
                 "AutoRoadSpeedLimitOffset",
                 "AutoRoadSpeedAdjust",
-                "AutoSpeedUptoRoadSpeedLimit"
+                "AutoSpeedUptoRoadSpeedLimit",
+                "ApplyModelSpeed"
               ]
             },
             {
@@ -440,7 +410,6 @@
                 "AutoCurveSpeedTurnLowerLimit",
                 "TurnSpeedControlMode",
                 "MapTurnSpeedFactor",
-                "ApplyModelSpeed",
                 "VehicleNaviCurveControl",
                 "VehicleNaviCurveMppControl",
                 "VehicleNaviRampCurveControl",
@@ -484,15 +453,7 @@
                   "zh": "驾驶模式",
                   "params": [
                     "MyDrivingMode",
-                    "MyDrivingModeAuto"
-                  ]
-                },
-                {
-                  "id": "CRUISE_ACCEL_TABLE",
-                  "ko": "속도별 가속값",
-                  "en": "Speed Accel Table",
-                  "zh": "速度加速表",
-                  "params": [
+                    "MyDrivingModeAuto",
                     "CruiseMaxVals0",
                     "CruiseMaxVals1",
                     "CruiseMaxVals2",
@@ -596,9 +557,6 @@
               "en": "Output Device",
               "zh": "输出设备",
               "params": [
-                "CanfdBlinkerKickNoLever",
-                "CanfdBlinkerKickNoStock",
-                "CanfdBlinkerKickTest",
                 "ClassicCgwBlinker",
                 "ClassicCgwBlinkerTest"
               ]
@@ -681,11 +639,9 @@
             "ShowDebugUI",
             "ShowTpms",
             "ShowDateTime",
-            "ShowPathEnd",
             "ShowDeviceState",
             "ShowLaneInfo",
             "ShowRadarInfo",
-            "ShowRouteInfo",
             "ShowPlotMode",
             "ShowNavMap"
           ]
@@ -711,9 +667,7 @@
           "zh": "亮度与视图",
           "params": [
             "ShowCustomBrightness",
-            "CarrotWebMode",
-            "ShowModelView",
-            "ShowCameraWithCluster"
+            "ShowModelView"
           ]
         },
         {
@@ -735,38 +689,15 @@
                 "ClusterHudTheme",
                 "ClusterNaviMapTheme",
                 "ClusterNaviMapType",
-                "ClusterNaviMapFps"
-              ]
-            },
-            {
-              "id": "HUD_SCREEN",
-              "ko": "화면·카메라",
-              "en": "Screen & Camera",
-              "zh": "画面·摄像头",
-              "params": [
+                "ClusterNaviMapFps",
                 "ClusterHudEncoder",
                 "ClusterHudScreenMode",
                 "ClusterHudPanelLayout",
-                "ClusterHudCameraViewMode"
-              ]
-            },
-            {
-              "id": "HUD_RADAR",
-              "ko": "레이더 표시",
-              "en": "Radar Display",
-              "zh": "雷达显示",
-              "params": [
+                "ClusterHudCameraViewMode",
+                "ShowCameraWithCluster",
                 "ClusterHudRadarInfo",
                 "ClusterHudRadarDisplay",
-                "ClusterHudRadarSourceColor"
-              ]
-            },
-            {
-              "id": "HUD_PERF",
-              "ko": "성능·디버그",
-              "en": "Performance & Debug",
-              "zh": "性能·调试",
-              "params": [
+                "ClusterHudRadarSourceColor",
                 "ClusterHudDebug"
               ]
             }
@@ -813,8 +744,7 @@
           "en": "Network & Map",
           "zh": "网络与地图",
           "params": [
-            "HotspotOnBoot",
-            "MapboxStyle"
+            "CarrotWebMode"
           ]
         },
         {
@@ -842,11 +772,11 @@
   ],
   "params": [
     {
-      "group": "조향일반",
+      "group": "레인리스/레인모드",
       "name": "PathOffset",
       "title": "차선치우침 좌우보정(0)",
       "descr": "레인 모드에서 주행 위치를 좌우로 보정함.\n−: 왼쪽 / +: 오른쪽",
-      "egroup": "LAT",
+      "egroup": "LANE",
       "etitle": "Lane Deviation Left/Right Correction(0)",
       "edescr": "Lane mode offset. Negative moves left, positive moves right.",
       "cgroup": "转向",
@@ -856,7 +786,8 @@
       "max": 150,
       "default": 0,
       "unit": 1,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "조향일반",
@@ -891,7 +822,8 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high",
-      "search_only": true
+      "search_only": true,
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -908,7 +840,8 @@
       "min": 0,
       "max": 1,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -924,7 +857,9 @@
       "min": 1000,
       "max": 6000,
       "default": 2500,
-      "unit": 100
+      "unit": 100,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -940,7 +875,9 @@
       "min": 0,
       "max": 1000,
       "default": 100,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -956,7 +893,9 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -972,7 +911,9 @@
       "min": 0,
       "max": 200,
       "default": 10,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -988,7 +929,9 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "조향토크",
@@ -1004,7 +947,9 @@
       "min": 0,
       "max": 10000,
       "default": 0,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "LateralTorqueCustom",
+      "cars": ["!angle"]
     },
     {
       "group": "레인리스/레인모드",
@@ -1020,7 +965,8 @@
       "min": 0,
       "max": 500,
       "default": 200,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -1036,7 +982,8 @@
       "min": 0,
       "max": 500,
       "default": 7,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -1052,7 +999,8 @@
       "min": 0,
       "max": 500,
       "default": 100,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -1068,7 +1016,8 @@
       "min": 0,
       "max": 200,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -1084,7 +1033,8 @@
       "min": 0,
       "max": 1000,
       "default": 7,
-      "unit": 100
+      "unit": 100,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -1100,7 +1050,8 @@
       "min": 0,
       "max": 20,
       "default": 4,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "조향토크",
@@ -1116,7 +1067,8 @@
       "min": 0,
       "max": 30000,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai !angle", "gm !angle", "honda !angle", "toyota !angle"]
     },
     {
       "group": "조향토크",
@@ -1132,7 +1084,9 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CustomSteerMax",
+      "cars": ["hyundai !angle", "gm !angle", "honda !angle", "toyota !angle"]
     },
     {
       "group": "조향토크",
@@ -1148,7 +1102,9 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CustomSteerMax",
+      "cars": ["hyundai !angle", "gm !angle", "honda !angle", "toyota !angle"]
     },
     {
       "group": "조향토크",
@@ -1165,7 +1121,9 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CustomSteerMax",
+      "cars": ["hyundai !angle"]
     },
     {
       "group": "조향토크",
@@ -1182,7 +1140,9 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CustomSteerMax",
+      "cars": ["hyundai !angle"]
     },
     {
       "group": "조향튜닝",
@@ -1224,7 +1184,8 @@
         "ko": "0 · 차량 기본",
         "en": "0 · Vehicle default",
         "zh": "0 · 车型默认"
-      }
+      },
+      "detail_parent": "CustomSR"
     },
     {
       "group": "조향튜닝",
@@ -1259,21 +1220,23 @@
       "unit": 10
     },
     {
-      "group": "크루즈",
+      "group": "오토크루즈",
       "name": "CruiseOnDist",
       "title": "크루즈ON거리(0cm)",
       "descr": "0보다 크면 페달을 놓고 앞차가 설정 거리 안에 들어올 때 크루즈를 켬. 오토크루즈 1에서는 서행 중 감속하는 앞차에 접근할 때 더 일찍 켜질 수 있음.",
-      "egroup": "CRUISE",
+      "egroup": "AUTOCRUISE",
       "etitle": "CruiseOnDist(0cm)",
       "edescr": "A positive distance enables cruise within that range after pedal release. With Auto Cruise 1, cruise may resume earlier when approaching a slowing lead at low speed.",
-      "cgroup": "巡航设置",
+      "cgroup": "自动巡航",
       "ctitle": "巡航开启距离(0cm)",
       "cdescr": "设为正值时，松开踏板且前车进入设定距离后可开启巡航。自动巡航为1时，低速接近减速的前车可提前恢复巡航。",
       "min": 0,
       "max": 2500,
       "default": 0,
       "unit": 50,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "detail_parent": "AutoCruiseControl",
+      "cars": ["hyundai", "gm", "honda", "volkswagen", "mazda"]
     },
     {
       "group": "크루즈",
@@ -1290,7 +1253,9 @@
       "max": 10,
       "default": 2,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "CruiseCoastingPercent",
+      "cars": ["long"]
     },
     {
       "group": "크루즈",
@@ -1307,7 +1272,8 @@
       "max": 10,
       "default": 0,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "cars": ["long"]
     },
     {
       "group": "크루즈",
@@ -1348,7 +1314,8 @@
       "default": 1,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CarrotCruiseMode"
     },
     {
       "group": "크루즈",
@@ -1364,7 +1331,8 @@
       "min": -1,
       "max": 200,
       "default": -1,
-      "unit": 10
+      "unit": 10,
+      "cars": ["hyundai"]
     },
     {
       "group": "크루즈",
@@ -1381,7 +1349,9 @@
       "min": -1,
       "max": 200,
       "default": -1,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "CarrotCruiseDecel",
+      "cars": ["hyundai"]
     },
     {
       "group": "조향튜닝",
@@ -1416,7 +1386,8 @@
       "max": 200,
       "default": 100,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "CustomSR"
     },
     {
       "group": "가속설정",
@@ -1432,7 +1403,9 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1448,7 +1421,9 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1464,7 +1439,9 @@
       "min": 1,
       "max": 250,
       "default": 120,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1480,7 +1457,9 @@
       "min": 1,
       "max": 250,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1496,7 +1475,9 @@
       "min": 1,
       "max": 250,
       "default": 80,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1512,7 +1493,9 @@
       "min": 1,
       "max": 250,
       "default": 70,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -1528,7 +1511,9 @@
       "min": 1,
       "max": 250,
       "default": 60,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
@@ -1545,7 +1530,8 @@
       "max": 1000,
       "default": 600,
       "unit": 10,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
@@ -1561,101 +1547,103 @@
       "min": 0,
       "max": 200,
       "default": 10,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "StopDistanceCarrot",
+      "cars": ["long"]
     },
     {
-      "group": "주행튜닝",
+      "group": "감속제어",
       "name": "TrafficStopDistanceAdjust",
       "title": "TrafficStopDistanceAdjust(-150)",
       "descr": "신호 정지 위치를 앞뒤로 보정함.\n정지점 바로 앞에 정차한 차량이 있으면 해당 차량을 기준으로 보정함.",
-      "egroup": "LONG",
+      "egroup": "SPEED",
       "etitle": "TrafficStopDistanceAdjust",
       "edescr": "Adjust the stop point at a light. Use the gap to a stopped vehicle directly ahead if present.",
-      "cgroup": "纵向控制",
+      "cgroup": "速度控制",
       "ctitle": "交通信号停止距离调整",
       "cdescr": "调整信号灯停车位置。停车点前有静止车辆时，按车距修正。",
       "min": -600,
       "max": 600,
       "default": -150,
       "unit": 100,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "detail_parent": "TrafficLightDetectMode",
+      "cars": ["long"]
     },
     {
-      "group": "주행튜닝",
+      "group": "감속제어",
       "name": "TrafficStopGap",
       "title": "신호 정차 여유 거리(0)",
       "descr": "앞차 없이 신호에 접근할 때 모델 정지점에서 남길 거리입니다. 0은 기존 차간 거리 연동입니다. 값이 작을수록 더 전진합니다. 실제 정지선까지의 거리는 다를 수 있습니다.",
-      "egroup": "LONG",
+      "egroup": "SPEED",
       "etitle": "Traffic stop gap",
       "edescr": "Gap to a predicted signal stop with no lead. 0 keeps the lead gap. Smaller positive values move the target forward. The actual line may differ.",
-      "cgroup": "纵向控制",
+      "cgroup": "速度控制",
       "ctitle": "信号停车预留距离",
       "cdescr": "无前车时与预测停车点的间距。0 沿用跟车间距。正值越小，目标越靠前。实际停止线可能不同。",
       "min": 0,
       "max": 1000,
       "default": 0,
       "unit": 100,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "detail_parent": "TrafficLightDetectMode",
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
       "name": "LongTuningKpV",
       "title": "Long KpV(100)x0.01",
-      "descr": "속도 오차에 비례해 즉시 보정함.\n현대·기아·제네시스는 1, 토요타·렉서스는 0으로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
+      "descr": "속도 오차에 비례해 즉시 보정함.\n현대·기아·제네시스는 1로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
       "egroup": "LONG",
       "etitle": "Long KpV(100)x0.01",
-      "edescr": "Correct current speed error.\nHidden and ignored on Hyundai/Kia/Genesis (1) and Toyota/Lexus (0).\nRay EV with Comma Pedal uses the saved value.",
+      "edescr": "Correct current speed error.\nHidden and ignored on Hyundai/Kia/Genesis (1).\nRay EV with Comma Pedal uses the saved value.",
       "cgroup": "纵向控制",
       "ctitle": "纵向 KpV(100)x0.01",
-      "cdescr": "按当前车速误差修正。\n现代、起亚、捷尼赛思固定为 1，丰田、雷克萨斯固定为 0。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
-      "hidden_brands": [
-        "hyundai",
-        "toyota"
-      ],
+      "cdescr": "按当前车速误差修正。\n现代、起亚、捷尼赛思固定为 1。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
+      "hidden_brands": ["hyundai"],
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
       "name": "LongTuningKf",
       "title": "Long Kf(100)x0.01",
-      "descr": "목표 가속도를 가감속에 미리 반영함.\n현대·기아·제네시스와 토요타·렉서스는 1로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
+      "descr": "목표 가속도를 가감속에 미리 반영함.\n현대·기아·제네시스는 1로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
       "egroup": "LONG",
       "etitle": "Long Kf(100)x0.01",
-      "edescr": "Apply target acceleration and braking in advance.\nHidden and ignored on Hyundai/Kia/Genesis and Toyota/Lexus (1).\nRay EV with Comma Pedal uses the saved value.",
+      "edescr": "Apply target acceleration and braking in advance.\nHidden and ignored on Hyundai/Kia/Genesis (1).\nRay EV with Comma Pedal uses the saved value.",
       "cgroup": "纵向控制",
       "ctitle": "纵向 Kf(100)x0.01",
-      "cdescr": "提前补偿加速和减速。\n现代、起亚、捷尼赛思及丰田、雷克萨斯固定为 1。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
-      "hidden_brands": [
-        "hyundai",
-        "toyota"
-      ],
+      "cdescr": "提前补偿加速和减速。\n现代、起亚、捷尼赛思固定为 1。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
+      "hidden_brands": ["hyundai"],
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "LongTuningKpV",
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
       "name": "LongTuningKiV",
       "title": "Long KiV(0)x0.001",
-      "descr": "누적된 속도 오차를 보정함.\n현대·기아·제네시스와 토요타·렉서스는 0으로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
+      "descr": "누적된 속도 오차를 보정함.\n현대·기아·제네시스는 0으로 고정함.\n레이 EV 콤마페달은 설정값 적용.",
       "egroup": "LONG",
       "etitle": "Long KiV(0)x0.001",
-      "edescr": "Correct accumulated speed error.\nHidden and ignored on Hyundai/Kia/Genesis and Toyota/Lexus (0).\nRay EV with Comma Pedal uses the saved value.",
+      "edescr": "Correct accumulated speed error.\nHidden and ignored on Hyundai/Kia/Genesis (0).\nRay EV with Comma Pedal uses the saved value.",
       "cgroup": "纵向控制",
       "ctitle": "纵向 KiV(0)x0.001",
-      "cdescr": "修正累积车速误差。\n现代、起亚、捷尼赛思及丰田、雷克萨斯固定为 0。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
-      "hidden_brands": [
-        "hyundai",
-        "toyota"
-      ],
+      "cdescr": "修正累积车速误差。\n现代、起亚、捷尼赛思固定为 0。\n配备 Comma Pedal 的 Ray EV 使用设定值。",
+      "hidden_brands": ["hyundai"],
       "min": 0,
       "max": 2000,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "LongTuningKpV",
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
@@ -1671,7 +1659,8 @@
       "min": 0,
       "max": 200,
       "default": 20,
-      "unit": 5
+      "unit": 5,
+      "cars": ["long"]
     },
     {
       "group": "주행튜닝",
@@ -1687,7 +1676,9 @@
       "min": 10,
       "max": 100,
       "default": 50,
-      "unit": 5
+      "unit": 5,
+      "detail_parent": "StopDistanceCarrot",
+      "cars": ["long"]
     },
     {
       "group": "감속제어",
@@ -1724,7 +1715,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -1742,7 +1734,9 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "detail_parent": "VehicleNaviCurveControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -1760,7 +1754,9 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "detail_parent": "VehicleNaviCurveControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -1778,7 +1774,9 @@
       "max": 300,
       "default": 100,
       "unit": 5,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "VehicleNaviCurveControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -1794,7 +1792,9 @@
       "min": 0,
       "max": 10,
       "default": 3,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "VehicleNaviCurveControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -1811,7 +1811,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "조향일반",
@@ -1847,7 +1848,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoBlinkerControl"
     },
     {
       "group": "조향일반",
@@ -1866,7 +1868,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoBlinkerControl"
     },
     {
       "group": "조향일반",
@@ -1885,7 +1888,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoBlinkerControl"
     },
     {
       "group": "조향일반",
@@ -1904,7 +1908,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoBlinkerControl"
     },
     {
       "group": "조향일반",
@@ -1942,7 +1947,8 @@
       "max": 100,
       "default": 20,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -1958,23 +1964,8 @@
       "min": 0,
       "max": 30,
       "default": 6,
-      "unit": 1
-    },
-    {
-      "group": "조향일반",
-      "name": "AutoTurnMapChange",
-      "title": "ATC Helper 맵전환(0)",
-      "descr": "ATC 작동 시 지도로 자동 전환함.",
-      "egroup": "LATSET",
-      "etitle": "ATC Helper Map display(0)",
-      "edescr": "Switch to the map automatically during ATC.",
-      "cgroup": "转向设置",
-      "ctitle": "ATC 辅助地图显示(0)",
-      "cdescr": "ATC 工作时自动切换到地图。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -1991,7 +1982,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -2009,7 +2001,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2027,7 +2020,9 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2044,7 +2039,9 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2061,7 +2058,9 @@
       "max": 100,
       "default": 20,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2079,7 +2078,9 @@
       "max": 120,
       "default": 0,
       "unit": 5,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2095,24 +2096,9 @@
       "min": 0,
       "max": 30,
       "default": 6,
-      "unit": 1
-    },
-    {
-      "group": "조향일반",
-      "name": "VehicleNaviAtcMapChange",
-      "title": "ATC 자동 지도 전환",
-      "descr": "ATC 작동 시 지도로 자동 전환함.",
-      "egroup": "LATSET",
-      "etitle": "ATC automatic map display",
-      "edescr": "Switch to the map automatically during ATC.",
-      "cgroup": "转向设置",
-      "ctitle": "ATC 自动切换地图",
-      "cdescr": "ATC 工作时自动切换到地图。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2132,7 +2118,9 @@
       "unit": 50,
       "control": "slider",
       "risk": "high",
-      "display_unit": "distanceM"
+      "display_unit": "distanceM",
+      "detail_parent": "VehicleNaviRouteDrive",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
@@ -2164,7 +2152,8 @@
       "min": 0,
       "max": 2,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "MapCarHeading"
     },
     {
       "group": "조향일반",
@@ -2246,7 +2235,9 @@
       "min": 1,
       "max": 20,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CruiseButtonMode",
+      "cars": ["hyundai !long"]
     },
     {
       "group": "버튼설정",
@@ -2262,7 +2253,9 @@
       "min": 1,
       "max": 200,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CruiseButtonMode",
+      "cars": ["hyundai !long"]
     },
     {
       "group": "버튼설정",
@@ -2278,7 +2271,9 @@
       "min": 1,
       "max": 20,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CruiseButtonMode",
+      "cars": ["hyundai !long"]
     },
     {
       "group": "버튼설정",
@@ -2296,7 +2291,8 @@
       "max": 100,
       "default": 10,
       "unit": 1,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseSpeedUnitBasic"
     },
     {
       "group": "버튼설정",
@@ -2312,7 +2308,8 @@
       "min": 30,
       "max": 100,
       "default": 40,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "CruiseSpeedUnitBasic"
     },
     {
       "group": "버튼설정",
@@ -2348,7 +2345,8 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseButtonMode"
     },
     {
       "group": "버튼설정",
@@ -2365,7 +2363,8 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseButtonMode"
     },
     {
       "group": "버튼설정",
@@ -2382,7 +2381,8 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseButtonMode"
     },
     {
       "group": "버튼설정",
@@ -2399,7 +2399,8 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseButtonMode"
     },
     {
       "group": "버튼설정",
@@ -2416,7 +2417,8 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "CruiseButtonMode"
     },
     {
       "group": "버튼설정",
@@ -2432,7 +2434,8 @@
       "min": 0,
       "max": 3,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "오토크루즈",
@@ -2449,7 +2452,9 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai", "gm", "honda", "volkswagen", "mazda"],
+      "keep_changed": true
     },
     {
       "group": "오토크루즈",
@@ -2465,7 +2470,9 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoCruiseControl",
+      "cars": ["hyundai", "gm", "honda", "volkswagen", "mazda"]
     },
     {
       "group": "오토크루즈",
@@ -2482,7 +2489,8 @@
       "max": 200,
       "default": 0,
       "unit": 5,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "AutoCruiseControl"
     },
     {
       "group": "오토크루즈",
@@ -2499,7 +2507,9 @@
       "max": 200,
       "default": 30,
       "unit": 5,
-      "display_unit": "speedSelected"
+      "display_unit": "speedSelected",
+      "detail_parent": "AutoCruiseControl",
+      "cars": ["hyundai", "gm", "honda", "volkswagen", "mazda"]
     },
     {
       "group": "오토크루즈",
@@ -2547,7 +2557,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2565,7 +2576,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2582,7 +2594,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2600,7 +2613,9 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "TeslaAutoTurnSignals",
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2618,7 +2633,9 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "TeslaAutoTurnSignals",
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2636,7 +2653,9 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "TeslaAutoTurnSignals",
+      "cars": ["tesla"]
     },
     {
       "group": "시작",
@@ -2654,7 +2673,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai !canfd"]
     },
     {
       "group": "시작",
@@ -2671,7 +2691,9 @@
       "max": 6,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "ClassicCgwBlinker",
+      "cars": ["hyundai !canfd"]
     },
     {
       "group": "시작",
@@ -2690,7 +2712,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai"],
+      "keep_changed": true
     },
     {
       "group": "시작",
@@ -2728,7 +2752,9 @@
           "直接 25 Hz",
           "直接 100 Hz"
         ]
-      }
+      },
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2769,7 +2795,9 @@
           "7次"
         ]
       },
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai"]
     },
     {
       "group": "시작",
@@ -2785,7 +2813,9 @@
       "min": 0,
       "max": 4,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2802,7 +2832,8 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2819,7 +2850,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2837,7 +2869,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2855,7 +2889,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2872,7 +2908,9 @@
       "max": 2,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CanfdBlinkerKick",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -2904,7 +2942,8 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -2921,7 +2960,8 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -2937,23 +2977,8 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
-      "name": "MapboxStyle",
-      "title": "맵박스 스타일",
-      "descr": "0: 기본 지도\n1: 어두운 지도\n2: 위성 지도",
-      "egroup": "START",
-      "etitle": "MapboxStyle",
-      "edescr": "0: Standard map\n1: Dark map\n2: Satellite map",
-      "cgroup": "启动设置",
-      "ctitle": "Mapbox 样式",
-      "cdescr": "0: 普通地图\n1: 深色地图\n2: 卫星地图",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -2969,7 +2994,9 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["min_steer"],
+      "keep_changed": true
     },
     {
       "group": "시작",
@@ -2985,7 +3012,8 @@
       "min": 0,
       "max": 3,
       "default": 2,
-      "unit": 1
+      "unit": 1,
+      "cars": ["pcm"]
     },
     {
       "group": "시작",
@@ -3092,14 +3120,12 @@
       "cgroup": "启动设置",
       "ctitle": "始终显示 DM 预览",
       "cdescr": "开启后，即使未启用巡航，C4 也会显示驾驶员眼睛预览。警告仍只在巡航时出现。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "hidden_devices": ["mici", "tici", "tizi"]
     },
     {
       "group": "시작",
@@ -3247,7 +3273,8 @@
       "default": 0,
       "unit": 1,
       "display_unit": "percent",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoSpeedUptoRoadSpeedLimit"
     },
     {
       "group": "화면",
@@ -3260,13 +3287,11 @@
       "cgroup": "显示设置",
       "ctitle": "显示调试信息",
       "cdescr": "0: 隐藏\n1–2: 显示调试信息",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 2,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "hidden_devices": ["mici", "tici", "tizi"]
     },
     {
       "group": "화면",
@@ -3279,13 +3304,12 @@
       "cgroup": "显示设置",
       "ctitle": "显示胎压 (TPMS) 信息",
       "cdescr": "0: 隐藏\n1: 上方\n2: 下方\n3: 上下均显示\n不适用于 C4（MICI）。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 3,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "hidden_devices": ["mici"],
+      "new_web": true
     },
     {
       "group": "화면",
@@ -3298,29 +3322,12 @@
       "cgroup": "显示设置",
       "ctitle": "显示时间信息",
       "cdescr": "0: 隐藏\n1: 时间和日期\n2: 仅时间\n3: 仅日期",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 3,
       "default": 1,
-      "unit": 1
-    },
-    {
-      "group": "화면",
-      "name": "ShowPathEnd",
-      "title": "패스끝표시",
-      "descr": "주행 경로의 끝 지점 표시 여부를 정함.",
-      "egroup": "DISP",
-      "etitle": "Show Path End",
-      "edescr": "Show the end of the driving path.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路径终点",
-      "cdescr": "显示行驶路径终点。",
-      "min": 0,
-      "max": 1,
-      "default": 1,
-      "unit": 1
+      "unit": 1,
+      "hidden_devices": ["mici"],
+      "new_web": true
     },
     {
       "group": "화면",
@@ -3333,13 +3340,12 @@
       "cgroup": "显示设置",
       "ctitle": "显示设备信息",
       "cdescr": "在行驶画面显示设备状态。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 1,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "hidden_devices": ["mici"],
+      "new_web": true
     },
     {
       "group": "화면",
@@ -3368,32 +3374,12 @@
       "cgroup": "显示设置",
       "ctitle": "显示雷达信息",
       "cdescr": "0: 隐藏\n1: 雷达信息\n2: 相对位置\n3: 静止车辆",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "화면",
-      "name": "ShowRouteInfo",
-      "title": "경로AR표시(0)",
-      "descr": "APN 연결 시 주행 경로를 AR로 표시함.",
-      "egroup": "DISP",
-      "etitle": "Show Route Info",
-      "edescr": "Show the AR route when connected to APN.",
-      "cgroup": "显示设置",
-      "ctitle": "显示路线信息",
-      "cdescr": "连接 APN 时显示 AR 路线。",
-      "hidden_devices": [
-        "mici"
-      ],
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
+      "unit": 1,
+      "hidden_devices": ["mici"],
+      "new_web": true
     },
     {
       "group": "화면패스",
@@ -3406,13 +3392,13 @@
       "cgroup": "显示设置",
       "ctitle": "轮胎轨迹",
       "cdescr": "轮胎轨迹由绿到红表示车道偏离程度。下方显示横向偏差（米）。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ShowPathMode",
+      "hidden_devices": ["mici"],
+      "new_web": true
     },
     {
       "group": "화면패스",
@@ -3446,7 +3432,8 @@
       "max": 20,
       "default": 12,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ShowPathMode"
     },
     {
       "group": "화면패스",
@@ -3463,7 +3450,8 @@
       "max": 19,
       "default": 1,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ShowPathMode"
     },
     {
       "group": "화면패스",
@@ -3480,7 +3468,8 @@
       "max": 15,
       "default": 11,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ShowPathMode"
     },
     {
       "group": "화면패스",
@@ -3497,7 +3486,8 @@
       "max": 20,
       "default": 3,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ShowPathMode"
     },
     {
       "group": "화면",
@@ -3527,9 +3517,6 @@
       "cgroup": "显示设置",
       "ctitle": "地图显示(0)",
       "cdescr": "在驾驶画面右侧显示 Mapbox 地图。0: 关闭, 1: 小地图(夜间导航地图), 2: 卫星地图。需要 Mapbox 令牌(Carrot Web)。图块在设备上保存30天(最多256MB)，同一路段不会重复下载。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 2,
       "default": 0,
@@ -3551,7 +3538,8 @@
           "小地图",
           "卫星地图"
         ]
-      }
+      },
+      "hidden_devices": ["mici"]
     },
     {
       "group": "레인리스/레인모드",
@@ -3587,7 +3575,8 @@
       "max": 200,
       "default": 0,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -3604,7 +3593,8 @@
       "max": 500,
       "default": 0,
       "unit": 10,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "detail_parent": "UseLaneLineSpeed"
     },
     {
       "group": "레인리스/레인모드",
@@ -3624,21 +3614,22 @@
       "display_unit": "percent"
     },
     {
-      "group": "레인리스/레인모드",
+      "group": "조향일반",
       "name": "JetlinkLaneChangeBoost",
       "title": "Jetlink 차선변경 보강 (100)%",
       "descr": "폰 모델(N16·LS2-nav)의 차선변경 조향(길 굽음을 뺀 부분)을 키웁니다. 100: 사용안함, 170: 1.7배(서울 주행 기록상 내부 모델 수준), 250: 최대. 차선변경 시작 단계에서만, 차선이 보이고 20km/h 이상이며 핸들 조작이 없을 때 동작합니다. 반경 150m보다 급한 커브에서는 끄고 추가 횡가속은 최대 0.6m/s²입니다.",
-      "egroup": "LANE",
+      "egroup": "LATSET",
       "etitle": "Jetlink lane-change boost (100)%",
       "edescr": "Strengthens a phone model's (N16, LS2-nav) lane-change steering (beyond the road's bend). 100: off, 170: 1.7 times (about the internal model on a Seoul drive log), 250: maximum. Only while the change is starting, with a lane line seen, above 20 km/h and no driver steering; off in curves tighter than a 150 m radius, at most 0.6 m/s² added lateral acceleration.",
-      "cgroup": "转向",
+      "cgroup": "转向设置",
       "ctitle": "Jetlink 变道增强 (100)%",
       "cdescr": "增强手机模型(N16·LS2-nav)的变道转向(去除道路弯曲部分)。100: 关闭, 170: 1.7倍(约等于内部模型), 250: 最大。仅在变道开始阶段、可见车道线、20km/h以上且无驾驶员转向时工作; 半径小于150m的弯道关闭, 额外横向加速度最大0.6m/s²。",
       "min": 100,
       "max": 250,
       "default": 100,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "JetlinkJoinDriving"
     },
     {
       "group": "레인리스/레인모드",
@@ -3655,14 +3646,15 @@
       "max": 100,
       "default": 0,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "LanelessCentering"
     },
     {
-      "group": "조향튜닝",
+      "group": "레인리스/레인모드",
       "name": "TurnCurvGain",
       "title": "저속 회전 조향 보강 (100)%",
       "descr": "교차로 좌우회전에서 모델이 요청하는 조향(곡률)을 키웁니다. 100: 사용안함, 120: 1.2배(실주행 기록상 운전자가 더해 준 양의 중앙값), 200: 최대. 22km/h 이하에서 전부, 32km/h 이상에서는 꺼지고, 반경 100m보다 급하게 돌 때만 동작합니다. 레인리스 주행에서만 동작하며(레인 모드로 바꾸지 않음) 차량 조향 한계는 그대로 지킵니다.",
-      "egroup": "LAT",
+      "egroup": "LANE",
       "etitle": "Slow turn steering boost (100)%",
       "edescr": "Scales the curvature the model asks for in intersection turns. 100: off, 120: 1.2x (median of what drivers added in recorded turns), 200: maximum. Full at or below 22 km/h, off from 32 km/h, and only when turning tighter than a 100 m radius. The car's steering limits still apply.",
       "cgroup": "转向",
@@ -3672,7 +3664,8 @@
       "max": 200,
       "default": 100,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "LanelessCentering"
     },
     {
       "group": "조향일반",
@@ -3724,7 +3717,9 @@
       "default": 0,
       "unit": 5,
       "display_unit": "speedKph",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai canfd"],
+      "keep_changed": true
     },
     {
       "group": "조향일반",
@@ -3743,24 +3738,27 @@
       "default": 1,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "BlinkerLatchedTurn",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "조향일반",
       "name": "LaneChangeLeverWait",
       "title": "원터치 차선변경 요청 5회 대기",
-      "descr": "원터치 후 깜박이 5회(약 4초) 동안 차선변경 조건을 기다림.\n조건을 충족하지 못하면 취소함. 현대 CAN-FD 지원 차량 전용.",
+      "descr": "원터치 후 깜박이 5회(약 4초) 동안 차선변경 조건을 기다림.\n조건을 충족하지 못하면 취소함. 레버 신호가 있는 현대 CAN-FD와 자동 방향지시등을 켠 테슬라에서 작동함.",
       "egroup": "LAT",
       "etitle": "One-touch lane change request waits 5 flashes",
-      "edescr": "After a tap, wait up to five flashes (about 4 s) for lane-change conditions, then cancel.\nSupported Hyundai CAN-FD only.",
+      "edescr": "After a tap, wait up to five flashes (about 4 s) for lane-change conditions, then cancel.\nWorks on Hyundai CAN-FD with a lever signal and on Tesla with automatic turn signals on.",
       "cgroup": "转向",
       "ctitle": "单触变道请求等待 5 次闪烁",
-      "cdescr": "轻拨后最多等待闪灯 5 次（约 4 秒）。变道条件仍不满足则取消。\n仅适用于支持的现代 CAN-FD 车辆。",
+      "cdescr": "轻拨后最多等待闪灯 5 次（约 4 秒）。变道条件仍不满足则取消。\n适用于有拨杆信号的现代 CAN-FD，以及已开启自动转向灯的特斯拉。",
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "cars": ["hyundai canfd", "tesla"]
     },
     {
       "group": "조향일반",
@@ -3808,7 +3806,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -3824,7 +3823,8 @@
       "min": 3,
       "max": 15,
       "default": 8,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -3840,7 +3840,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -3856,7 +3857,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "AutoTurnControl"
     },
     {
       "group": "조향일반",
@@ -4073,7 +4075,8 @@
       "max": 2,
       "default": 0,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "LaneLineCheck"
     },
     {
       "group": "시작",
@@ -4089,7 +4092,8 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai !canfd", "hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -4105,7 +4109,8 @@
       "min": 80,
       "max": 100,
       "default": 89,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai !angle"]
     },
     {
       "group": "시작",
@@ -4122,7 +4127,8 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai"]
     },
     {
       "group": "시작",
@@ -4138,7 +4144,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai !canfd"]
     },
     {
       "group": "시작",
@@ -4156,7 +4163,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["KIA_RAY_EV"]
     },
     {
       "group": "시작",
@@ -4174,7 +4182,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "hidden_devices": ["mici"],
+      "keep_changed": true
     },
     {
       "group": "시작",
@@ -4209,7 +4219,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -4245,7 +4256,9 @@
           "换挡模式 3 (方向盘振动)"
         ]
       },
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "VirtualShiftTest",
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -4262,7 +4275,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -4280,7 +4294,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "CanfdDebug",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -4296,7 +4312,8 @@
       "min": -1,
       "max": 1299,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd long"]
     },
     {
       "group": "시작",
@@ -4312,7 +4329,9 @@
       "min": 0,
       "max": 16,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CanfdBvmReverse",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -4328,7 +4347,9 @@
       "min": 2,
       "max": 100,
       "default": 10,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "CanfdBvmReverse",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -4361,7 +4382,8 @@
           "左",
           "右"
         ]
-      }
+      },
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "레이더설정",
@@ -4377,7 +4399,8 @@
       "min": -2,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai"]
     },
     {
       "group": "레이더설정",
@@ -4409,7 +4432,8 @@
           "左右反转"
         ]
       },
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "EnableRadarTracks"
     },
     {
       "group": "레이더설정",
@@ -4443,23 +4467,8 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
-    },
-    {
-      "group": "시작",
-      "name": "HotspotOnBoot",
-      "title": "부팅시 핫스팟켜기",
-      "descr": "USIM 장착 시 기기를 켜면 핫스팟을 자동으로 켬.",
-      "egroup": "START",
-      "etitle": "Enable HotSpot(0)",
-      "edescr": "Start the hotspot at boot when a SIM is installed.",
-      "cgroup": "启动设置",
-      "ctitle": "开启热点 (0)",
-      "cdescr": "插入 SIM 卡后，开机自动开启热点。",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "시작",
@@ -4523,7 +4532,8 @@
       "max": 200,
       "default": 0,
       "unit": 5,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "SoundVolumeAdjust"
     },
     {
       "group": "차량간격",
@@ -4557,7 +4567,8 @@
           "3级",
           "4级"
         ]
-      }
+      },
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4574,7 +4585,8 @@
       "min": 40,
       "max": 300,
       "default": 110,
-      "unit": 5
+      "unit": 5,
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4591,7 +4603,8 @@
       "min": 40,
       "max": 300,
       "default": 120,
-      "unit": 5
+      "unit": 5,
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4608,7 +4621,8 @@
       "min": 40,
       "max": 300,
       "default": 140,
-      "unit": 5
+      "unit": 5,
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4625,7 +4639,8 @@
       "min": 40,
       "max": 300,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "cars": ["hyundai long"]
     },
     {
       "group": "차량간격",
@@ -4669,7 +4684,8 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4716,7 +4732,9 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "detail_parent": "LeadAccelResponse",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4763,7 +4781,9 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "detail_parent": "LeadAccelResponse",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4810,7 +4830,9 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "detail_parent": "LeadAccelResponse",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4857,7 +4879,9 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "detail_parent": "LeadAccelResponse",
+      "cars": ["hyundai long"]
     },
     {
       "group": "차량간격",
@@ -4944,7 +4968,9 @@
           "2.9×",
           "3.0×"
         ]
-      }
+      },
+      "detail_parent": "CruiseGapLevels",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4961,7 +4987,9 @@
       "max": 100,
       "default": 100,
       "unit": 5,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "CruiseGapLevels",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4978,7 +5006,9 @@
       "max": 100,
       "default": 0,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "CruiseGapLevels",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -4994,7 +5024,8 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -5010,7 +5041,9 @@
       "min": 0,
       "max": 10,
       "default": 5,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "StopGoLongAssist",
+      "cars": ["long"]
     },
     {
       "group": "차량간격",
@@ -5026,7 +5059,9 @@
       "min": 0,
       "max": 10,
       "default": 5,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "StopGoLongAssist",
+      "cars": ["long"]
     },
     {
       "group": "감속제어",
@@ -5044,7 +5079,8 @@
       "max": 200,
       "default": 30,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "AutoCurveSpeedFactor"
     },
     {
       "group": "감속제어",
@@ -5061,7 +5097,8 @@
       "max": 200,
       "default": 0,
       "unit": 1,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "detail_parent": "AutoCurveSpeedFactor"
     },
     {
       "group": "주행튜닝",
@@ -5077,7 +5114,9 @@
       "min": -100,
       "max": -50,
       "default": -50,
-      "unit": 10
+      "unit": 10,
+      "detail_parent": "StopDistanceCarrot",
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -5094,7 +5133,8 @@
       "min": 1,
       "max": 4,
       "default": 3,
-      "unit": 1
+      "unit": 1,
+      "cars": ["long"]
     },
     {
       "group": "가속설정",
@@ -5111,7 +5151,9 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "MyDrivingMode",
+      "cars": ["long"]
     },
     {
       "group": "감속제어",
@@ -5128,7 +5170,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "SignalAssistMode"
     },
     {
       "group": "감속제어",
@@ -5162,7 +5205,8 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "TrafficLightDetectMode"
     },
     {
       "group": "감속제어",
@@ -5212,7 +5256,8 @@
       "default": 100,
       "unit": 10,
       "risk": "high",
-      "display_unit": "distanceM"
+      "display_unit": "distanceM",
+      "detail_parent": "AutoNaviSpeedCtrlMode"
     },
     {
       "group": "감속제어",
@@ -5230,7 +5275,8 @@
       "max": 20,
       "default": 6,
       "unit": 1,
-      "display_unit": "timeSec"
+      "display_unit": "timeSec",
+      "detail_parent": "AutoNaviSpeedCtrlMode"
     },
     {
       "group": "감속제어",
@@ -5248,7 +5294,9 @@
       "max": 20,
       "default": 7,
       "unit": 1,
-      "display_unit": "timeSec"
+      "display_unit": "timeSec",
+      "detail_parent": "VehicleSpeedCameraControlMode",
+      "cars": ["hyundai"]
     },
     {
       "group": "감속제어",
@@ -5304,7 +5352,8 @@
           "摄像头和减速带按路径"
         ]
       },
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5322,7 +5371,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "VehicleNaviCanControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5340,7 +5391,8 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5360,7 +5412,8 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5381,7 +5434,8 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5401,7 +5455,8 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "bump"
+      "detail_section": "bump",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5421,7 +5476,8 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5442,7 +5498,8 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5461,7 +5518,9 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "VehicleNaviCanControl",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5499,7 +5558,8 @@
           "加速踏板忽略减速",
           "加速时暂停"
         ]
-      }
+      },
+      "cars": ["hyundai"]
     },
     {
       "group": "감속제어",
@@ -5516,7 +5576,9 @@
       "min": 10,
       "max": 200,
       "default": 60,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "VehicleSpeedCameraControlMode",
+      "cars": ["hyundai"]
     },
     {
       "group": "감속제어",
@@ -5534,7 +5596,8 @@
       "default": -1,
       "unit": 1,
       "display_unit": "speedKph",
-      "unit_sentinels": [-1]
+      "unit_sentinels": [-1],
+      "detail_parent": "AutoRoadSpeedAdjust"
     },
     {
       "group": "감속제어",
@@ -5552,7 +5615,8 @@
       "max": 50,
       "default": 1,
       "unit": 1,
-      "display_unit": "timeSec"
+      "display_unit": "timeSec",
+      "detail_parent": "AutoNaviSpeedBumpSpeed"
     },
     {
       "group": "감속제어",
@@ -5588,7 +5652,8 @@
       "default": 200,
       "unit": 10,
       "display_unit": "distanceCm",
-      "risk": "high"
+      "risk": "high",
+      "detail_parent": "AutoNaviSpeedBumpSpeed"
     },
     {
       "group": "감속제어",
@@ -5605,7 +5670,9 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "detail_parent": "AutoNaviSpeedBumpSpeed",
+      "cars": ["hyundai canfd"]
     },
     {
       "group": "감속제어",
@@ -5672,7 +5739,8 @@
       "max": 300,
       "default": 100,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "TurnSpeedControlMode"
     },
     {
       "group": "감속제어",
@@ -5740,7 +5808,8 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "hidden_devices": ["tici", "tizi"]
     },
     {
       "group": "화면",
@@ -5785,9 +5854,6 @@
       "cgroup": "显示",
       "ctitle": "行车画面布局(C4)",
       "cdescr": "隐藏摄像头和路径后仍显示车速和警告。\n连接外接 HUD 时，优先使用对应的本机摄像头设置。",
-      "hidden_devices": [
-        "mici"
-      ],
       "min": 0,
       "max": 3,
       "default": 0,
@@ -5812,23 +5878,25 @@
           "2 仅车道线/路径",
           "3 隐藏两者"
         ]
-      }
+      },
+      "hidden_devices": ["mici", "tici", "tizi"]
     },
     {
-      "group": "화면",
+      "group": "외부 HUD",
       "name": "ShowCameraWithCluster",
       "title": "외부 HUD 연결 시 본체 카메라(0)",
       "descr": "0: 카메라 미표시(기본)\n1: 카메라 영상 표시",
-      "egroup": "DISPLAY",
+      "egroup": "CLUSTER HUD",
       "etitle": "On-device Camera with External HUD(0)",
       "edescr": "0: Hide camera (default)\n1: Show camera video",
-      "cgroup": "显示",
+      "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 连接时本机摄像头(0)",
       "cdescr": "0: 不显示摄像头（默认）\n1: 显示摄像头画面",
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5861,7 +5929,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5877,7 +5946,8 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5894,7 +5964,8 @@
       "max": 100,
       "default": 0,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5931,7 +6002,8 @@
           "180 度",
           "不支持"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5947,7 +6019,8 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5963,7 +6036,8 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -5997,7 +6071,8 @@
           "深色",
           "浅色"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6028,7 +6103,8 @@
           "普通地图",
           "卫星地图"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6064,7 +6140,8 @@
           "20 FPS",
           "30 FPS"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6081,7 +6158,8 @@
       "max": 7,
       "default": 0,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6112,7 +6190,8 @@
           "Driving left / info right",
           "Info left / driving right"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6129,7 +6208,8 @@
       "max": 4,
       "default": 4,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6145,7 +6225,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6161,7 +6242,8 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "detail_parent": "ClusterHud"
     },
     {
       "group": "외부 HUD",
@@ -6201,7 +6283,8 @@
           "Wide camera",
           "Speed automatic"
         ]
-      }
+      },
+      "detail_parent": "ClusterHud"
     }
   ]
 }

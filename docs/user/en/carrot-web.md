@@ -24,7 +24,7 @@ Carrot Web is a local device-management interface. Do not expose it directly to 
 <a id="web-version"></a>
 ## Choosing and recovering Carrot Web
 
-The current web is the default. For Modern, select `1` in Settings → Display → Brightness & View → Carrot Web Version, then reboot while parked. Both versions use port 7000 on the device IP. Modern prefers the Wi-Fi address and also supports wired connections.
+The current web is the default. For Modern, select `1` in Settings → System → Network & Map → Carrot Web Version, then reboot while parked. Both versions use port 7000 on the device IP. Modern prefers the Wi-Fi address and also supports wired connections.
 
 Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** is for local access.
 

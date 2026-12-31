@@ -1,6 +1,6 @@
 //! `visible_hda1` settings from joongyu01/carrot-wip-dev
 //! server/services/settings.py: an HDA1 CCNC-only setting is listed only on
-//! such a car (`Catalog::for_brand`), from CarParamsPersistent.
+//! such a car (`Catalog::for_vehicle`), from CarParamsPersistent.
 use crate::params::Backend;
 
 // opendbc HyundaiFlags.
@@ -46,6 +46,7 @@ mod tests {
     use crate::{
         json_fields::{array, fields},
         settings::Catalog,
+        settings_brand::{facts, Vehicle},
         Value,
     };
 
@@ -81,6 +82,16 @@ mod tests {
         Catalog::from_data(Value::parse(data).unwrap()).unwrap()
     }
 
+    fn on(catalog: &Catalog, brand: &str, hda1_ccnc: bool, device: &str) -> Catalog {
+        let vehicle = Vehicle {
+            brand: brand.into(),
+            hda1_ccnc,
+            device: device.into(),
+            ..Default::default()
+        };
+        catalog.for_vehicle(&vehicle).unwrap()
+    }
+
     /// (names in the group list, names in the menu, group count, menu count)
     fn listed(catalog: &Catalog) -> (Vec<String>, Vec<String>, Value, Value) {
         let names = |items: &Value, key: Option<&str>| -> Vec<String> {
@@ -104,8 +115,7 @@ mod tests {
     fn a_visible_hda1_setting_is_listed_only_on_an_hda1_ccnc_car() {
         let catalog = catalog();
         let all = ["Plain", "Hda1Only", "NotOnGm"];
-        let (group, menu, count, menu_count) =
-            listed(&catalog.for_brand("hyundai", false, true, "tici").unwrap());
+        let (group, menu, count, menu_count) = listed(&on(&catalog, "hyundai", true, "tici"));
         assert_eq!(
             (group, menu),
             (
@@ -117,18 +127,16 @@ mod tests {
 
         // Any other car, and a car not identified yet (no brand): hidden.
         for brand in ["hyundai", ""] {
-            let (group, menu, count, menu_count) =
-                listed(&catalog.for_brand(brand, false, false, "tici").unwrap());
+            let (group, menu, count, menu_count) = listed(&on(&catalog, brand, false, "tici"));
             assert_eq!(group, ["Plain", "NotOnGm"]);
             assert_eq!(menu, ["Plain", "NotOnGm"]);
             assert!(count.number_eq(2) && menu_count.number_eq(2));
         }
 
         // The brand rule still applies on its own and together with visible_hda1.
-        let (group, ..) = listed(&catalog.for_brand("gm", false, true, "tici").unwrap());
+        let (group, ..) = listed(&on(&catalog, "gm", true, "tici"));
         assert_eq!(group, ["Plain", "Hda1Only"]);
-        let (group, menu, count, menu_count) =
-            listed(&catalog.for_brand("gm", false, false, "tici").unwrap());
+        let (group, menu, count, menu_count) = listed(&on(&catalog, "gm", false, "tici"));
         assert_eq!(
             (group, menu),
             (vec!["Plain".to_string()], vec!["Plain".to_string()])
@@ -150,13 +158,226 @@ mod tests {
             ("tizi", vec!["Plain", "BigScreen"]),
             ("unknown", vec!["Plain", "BigScreen"]),
         ] {
-            let (group, menu, count, menu_count) =
-                listed(&catalog.for_brand("hyundai", false, false, device).unwrap());
+            let (group, menu, count, menu_count) = listed(&on(&catalog, "hyundai", false, device));
             assert_eq!(group, names, "{device}");
             assert_eq!(menu, names, "{device}");
             assert!(
                 count.number_eq(names.len() as i64) && menu_count.number_eq(names.len() as i64)
             );
         }
+    }
+
+    /// The menu as it ships, on one car: (first-level, folded, hidden) names.
+    fn shipped(vehicle: &Vehicle) -> [Vec<String>; 3] {
+        let data = include_str!("../../../../openpilot/selfdrive/carrot_settings.json");
+        let catalog = Catalog::from_data(Value::parse(data).unwrap()).unwrap();
+        let shown = catalog.for_vehicle(vehicle).unwrap();
+        let mut lists = [Vec::new(), Vec::new(), Vec::new()];
+        let mut names = Vec::new();
+        for (_, items) in fields(&shown.groups).unwrap() {
+            for item in array(items).unwrap() {
+                let parent = item.get("detail_parent");
+                // One level, inside the parent's group, below a shown parent.
+                assert!(
+                    !parent.truth()
+                        || array(items).unwrap().iter().any(|other| {
+                            other.get("name") == parent && !other.get("detail_parent").truth()
+                        }),
+                    "{item:?}"
+                );
+                lists[usize::from(parent.truth())].push(item.get("name").string().unwrap());
+                names.push(item.get("name").clone());
+            }
+        }
+        let hidden = array(&shown.hidden).unwrap();
+        lists[2] = hidden
+            .iter()
+            .map(|i| i.get("name").string().unwrap())
+            .collect();
+        assert_eq!(
+            names.len() + hidden.len(),
+            array(catalog.data.get("params")).unwrap().len()
+        );
+        // The menu lists the same names, and a child in the group of its parent.
+        let mut listed = 0;
+        for category in array(&shown.categories).unwrap() {
+            for group in array(category.get("groups")).unwrap() {
+                let items: Vec<_> = array(group.get("sections"))
+                    .unwrap()
+                    .iter()
+                    .flat_map(|section| array(section.get("items")).unwrap())
+                    .collect();
+                for name in &items {
+                    let parent = shown
+                        .by_name
+                        .get(&name.string().unwrap())
+                        .get("detail_parent");
+                    assert!(names.contains(name) && (!parent.truth() || items.contains(&parent)));
+                }
+                listed += items.len();
+            }
+        }
+        assert_eq!(listed, names.len());
+        lists
+    }
+
+    fn known(brand: &str, facts: &[&str]) -> Vehicle {
+        Vehicle {
+            brand: brand.into(),
+            device: "mici".into(),
+            facts: Some(facts.iter().chain([&brand]).map(|s| (*s).into()).collect()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_menu_shows_what_the_car_uses() {
+        let has = |list: &[String], names: &[&str]| {
+            names
+                .iter()
+                .all(|name| list.iter().any(|item| item == name))
+        };
+        // IONIQ 5 PE: CAN-FD, angle steering, openpilot longitudinal.
+        let [first, folded, hidden] = shipped(&known("hyundai", &["canfd", "angle", "long"]));
+        assert!(first.len() <= 95, "{} {first:?}", first.len());
+        assert!(has(
+            &first,
+            &[
+                "ClusterHud",
+                "ObdBleDongle",
+                "CarrotCruiseMode",
+                "PaddleMode"
+            ]
+        ));
+        assert!(has(&folded, &["RadarTrackFlip", "TFollowDecelBoost"]));
+        assert!(has(
+            &hidden,
+            &[
+                "CustomSteerMax",
+                "SpeedFromPCM",
+                "TeslaAutoSpeedLimit",
+                "ClassicCgwBlinker",
+                "LongTuningKpV",
+                "CruiseButtonTest1",
+                "ShowTpms",
+                "ShowDebugUI"
+            ]
+        ));
+
+        // A torque-steering Hyundai on classic CAN with its own ACC.
+        let [first, _, hidden] = shipped(&known("hyundai", &["pcm"]));
+        assert!(has(
+            &first,
+            &[
+                "CustomSteerMax",
+                "LateralTorqueCustom",
+                "SpeedFromPCM",
+                "ClassicCgwBlinker"
+            ]
+        ));
+        assert!(has(
+            &hidden,
+            &[
+                "CanfdHDA2",
+                "VehicleNaviCanControl",
+                "TFollowGap1",
+                "PaddleMode"
+            ]
+        ));
+
+        // Tesla: a parent that goes leaves the children this car uses.
+        let [first, _, hidden] = shipped(&known("tesla", &["angle", "long"]));
+        assert!(has(
+            &first,
+            &[
+                "TeslaAutoSpeedLimit",
+                "LaneChangeLeverWait",
+                "RadarTrackFlip",
+                "AutoGasTokSpeed",
+                "LongTuningKpV"
+            ]
+        ));
+        assert!(has(
+            &hidden,
+            &[
+                "EnableRadarTracks",
+                "AutoCruiseControl",
+                "CanfdBlinkerKick",
+                "HyundaiCameraSCC"
+            ]
+        ));
+
+        // A value left over from another car that still acts can be put back.
+        let mut toyota = known("toyota", &["long", "pcm"]);
+        assert!(has(
+            &shipped(&toyota)[2],
+            &["CanfdBlinkerKick", "HardwareC3xLite"]
+        ));
+        toyota.changed = vec!["CanfdBlinkerKick".into(), "HardwareC3xLite".into()];
+        let [first, ..] = shipped(&toyota);
+        assert!(has(
+            &first,
+            &["CanfdBlinkerKick", "HardwareC3xLite", "LongTuningKpV"]
+        ));
+
+        // Car not known yet, C3: everything for a car, and what this screen draws.
+        let c3 = Vehicle {
+            device: "tizi".into(),
+            ..Default::default()
+        };
+        let [_, _, hidden] = shipped(&c3);
+        assert_eq!(
+            hidden,
+            [
+                "DmPreviewAlways",
+                "ShowDebugUI",
+                "ScreenOn",
+                "ShowModelView"
+            ]
+        );
+
+        // The new web draws the C3 screen on a C4 too.
+        let mut c4 = known("hyundai", &["canfd", "angle", "long"]);
+        c4.new_web = true;
+        assert!(!shipped(&c4)[2]
+            .iter()
+            .any(|name| name == "ShowTpms" || name == "ShowRadarInfo"));
+    }
+
+    #[test]
+    fn car_facts_come_from_car_params() {
+        let car = |set: &dyn Fn(openpilot_cereal::car_capnp::car_params::Builder<'_>)| {
+            let mut message = capnp::message::Builder::new_default();
+            let mut cp =
+                message.init_root::<openpilot_cereal::car_capnp::car_params::Builder<'_>>();
+            cp.set_brand("hyundai");
+            cp.set_car_fingerprint("HYUNDAI_IONIQ_5_PE");
+            cp.set_flags(CANFD | CANFD_HDA2);
+            set(cp);
+            facts(&capnp::serialize::write_message_to_words(&message))
+        };
+        let angle = openpilot_cereal::car_capnp::car_params::SteerControlType::Angle;
+        assert_eq!(
+            car(&|mut cp| {
+                cp.set_steer_control_type(angle);
+                cp.set_openpilot_longitudinal_control(true);
+            })
+            .unwrap(),
+            ["canfd", "angle", "long", "HYUNDAI_IONIQ_5_PE", "hyundai"]
+        );
+        assert_eq!(
+            car(&|mut cp| {
+                cp.set_flags(0);
+                cp.set_pcm_cruise(true);
+                cp.set_min_steer_speed(8.);
+            })
+            .unwrap(),
+            ["pcm", "min_steer", "HYUNDAI_IONIQ_5_PE", "hyundai"]
+        );
+        // Not driving this car: the menu keeps everything.
+        assert_eq!(car(&|mut cp| cp.set_dashcam_only(true)), None);
+        assert_eq!(car(&|mut cp| cp.set_passive(true)), None);
+        assert_eq!(car(&|mut cp| cp.set_brand("mock")), None);
+        assert_eq!(facts(b"garbage"), None);
     }
 }

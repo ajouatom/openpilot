@@ -62,7 +62,7 @@ function Network(props: { data: StockNetwork; t: Labels }) {
       </For>
       <Row label={props.t.sim}><span class="system-row__side">{props.data.sim_state || props.t.unavailable}</span></Row>
       <Row label={props.t.ip}><span class="system-row__side">{props.data.ipv4 || props.t.unavailable}</span></Row>
-      <For each={['hotspot', 'roaming', 'metered'] as const}>{key =>
+      <For each={['roaming', 'metered'] as const}>{key =>
         <Row label={props.t[key]}>
           <Show when={props.data[key] != null} fallback={<span class="system-row__side">{props.t.unavailable}</span>}>
             <Switch label={props.t[key]} checked={props.data[key] === true} disabled onChange={() => {}} />

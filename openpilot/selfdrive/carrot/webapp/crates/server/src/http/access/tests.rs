@@ -71,7 +71,8 @@ async fn snapshot_only_returns_readable_values_for_the_current_vehicle() {
     let read = || request(Method::GET, SETTINGS);
     let data = send(&app, read(), StatusCode::OK).await;
     assert_eq!(data["vehicle_brand"], "hyundai");
-    assert!(data["items"].get("LongTuningKf").is_none());
+    // Not used on this car: only the search has it, without a value to change.
+    assert_eq!(data["items"]["LongTuningKf"]["search_only"], true);
     assert_eq!(data["is_metric"], false);
     assert_eq!(
         data["values"],

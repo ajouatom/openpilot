@@ -16,15 +16,12 @@ pub(crate) fn payload(app: &Application) -> Result<Value, Error> {
         .map_err(|_| Error::Source("Params lock poisoned".into()))?;
     let _fresh_params = crate::system::fresh::reopen(params.native_params())?;
     let original = app.catalog(&params)?;
-    let visible = original.for_brand(
-        &params.vehicle_brand(),
-        params.ray_pedal_control(),
-        params.hda1_ccnc(),
-        &crate::params_http::device_type(),
-    )?;
+    let vehicle = crate::settings_brand::Vehicle::current(&params, &original)?;
+    let visible = original.for_vehicle(&vehicle)?;
     let mut names = HashSet::new();
     let mut values = Vec::new();
-    for (_, items) in fields(&visible.groups)? {
+    let groups = fields(&visible.groups)?.iter().map(|(_, items)| items);
+    for items in groups.chain([&visible.hidden]) {
         for item in array(items)? {
             if !item.get("name").truth() {
                 continue;

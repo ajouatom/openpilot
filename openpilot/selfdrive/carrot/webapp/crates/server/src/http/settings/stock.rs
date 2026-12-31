@@ -35,18 +35,7 @@ pub(in crate::http) async fn get_stock_settings(
         let params = source.params()?;
         let editable = source.writer(Writer::Stock).is_some();
         let mut identity = params.stock_identity();
-        let hardware = source
-            .root
-            .as_ref()
-            .and_then(|root| root.device_identity_root.as_deref())
-            .map(carrot_platform::SystemFiles::device_type_at)
-            .or_else(|| {
-                source
-                    .system
-                    .as_ref()
-                    .map(crate::system::SystemSource::device_type)
-            });
-        if let Some(result) = hardware {
+        if let Some(result) = source.device_type() {
             // A stale Param must not select another product's regulatory document.
             identity.remove("DeviceType");
             if let Ok(model) = result {
@@ -149,7 +138,6 @@ async fn network(id: RequestId, source: SettingsSource, rescan: bool) -> Respons
         .ok_or(ErrorCode::Unavailable)?;
         data.sim_state = source.system.and_then(|system| system.sim_state());
         if let Some(params) = params {
-            data.hotspot = params.stock_hotspot();
             data.roaming = params.stock_roaming();
             data.metered = params.stock_metered();
             data.apn = params.stock_apn();

@@ -119,7 +119,7 @@ export async function verifySettings(root, api) {
   assert.equal((await patch('LongTuningKpV', 105, imperial.versions.LongTuningKpV, 400)).code, 'INVALID_REQUEST');
   const sonata = await snapshot();
   assert.equal(sonata.vehicle_brand, 'hyundai');
-  assert.ok(!Object.hasOwn(sonata.items, 'LongTuningKpV'));
+  assert.ok(sonata.items.LongTuningKpV.search_only);
   assert.ok(!Object.hasOwn(sonata.versions, 'LongTuningKpV'));
   writeFileSync(param('CarName'), 'KIA_EV6');
   assert.equal((await patch('PathOffset', 1, sonata.versions.PathOffset, 409)).code, 'CONFLICT');

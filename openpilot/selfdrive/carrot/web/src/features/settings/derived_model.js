@@ -84,15 +84,18 @@ export function createSettingsDerivedModel(options = {}) {
     return itemIndex.get(String(name || "").trim()) || null;
   }
 
+  // Favorites and profiles name settings, so folding or hiding one keeps it there.
+  const listed = (item) => !item?.search_only || item.no_effect;
+
   function getFavoriteEntries() {
     return favorites.map(findItemByName)
-      .filter((entry) => entry && !entry.item?.detail_parent && !entry.item?.search_only);
+      .filter((entry) => entry && listed(entry.item));
   }
 
   function getProfileEntries(profile) {
     return Object.keys(profile?.values || {})
       .map(findItemByName)
-      .filter((entry) => entry && !entry.item?.search_only)
+      .filter((entry) => entry && listed(entry.item))
       .sort((left, right) => {
         const leftGroup = groupIndex.get(left.group)?.index ?? 9999;
         const rightGroup = groupIndex.get(right.group)?.index ?? 9999;

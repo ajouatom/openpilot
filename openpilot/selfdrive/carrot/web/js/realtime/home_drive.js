@@ -217,7 +217,6 @@ window.HomeDrive = (() => {
   const ONROAD_ALERT_SCALE = 1.5;
   const defaultParams = {
     IsMetric: 1,
-    ShowPathEnd: 0,
     ShowLaneInfo: 2,
     ShowPathMode: 0,
     ShowPathColor: 13,
@@ -372,7 +371,6 @@ window.HomeDrive = (() => {
       paramsState.ShowPathColorLane,
       paramsState.ShowPathColorCruiseOff,
       paramsState.ShowPathWidth,
-      paramsState.ShowPathEnd,
       paramsState.ShowLaneInfo,
       paramsState.ShowRadarInfo,
       paramsState.IsMetric,
@@ -1043,7 +1041,6 @@ window.HomeDrive = (() => {
     const source = values && typeof values === "object" ? values : {};
     return {
       IsMetric: finiteParamNumber(source.IsMetric, fallback.IsMetric),
-      ShowPathEnd: finiteParamNumber(source.ShowPathEnd, fallback.ShowPathEnd),
       ShowLaneInfo: finiteParamNumber(source.ShowLaneInfo, fallback.ShowLaneInfo),
       ShowPathMode: finiteParamNumber(source.ShowPathMode, fallback.ShowPathMode),
       ShowPathColor: finiteParamNumber(source.ShowPathColor, fallback.ShowPathColor),
@@ -1064,7 +1061,6 @@ window.HomeDrive = (() => {
     const normalized = normalizeVisualParams(runtimeParams, paramsState);
     const hasPathKeys = (
       runtimeParams.IsMetric != null ||
-      runtimeParams.ShowPathEnd != null ||
       runtimeParams.ShowPathMode != null ||
       runtimeParams.ShowPathColor != null ||
       runtimeParams.ShowPathModeLane != null ||
@@ -2077,21 +2073,9 @@ window.HomeDrive = (() => {
   }
 
   const roadOverlayAuxRenderer = window.DriveVisionRoadOverlayAuxRenderer?.create?.({
-    getParams: () => paramsState,
-    pathZOffset: PATH_Z_OFFSET,
     geometry: {
       buildVerticalRibbon: roadOverlayProjection.buildVerticalRibbon,
       drawPolygon: drawGeometryPolygon,
-      samplePathY: roadOverlayProjection.samplePathY,
-      interpolate: roadOverlayProjection.interpolate,
-      projectPoint,
-      drawPolyline: drawGeometryPolyline,
-    },
-    ui: {
-      getScale: getLeadUiScale,
-      displayDistance: displayDistanceMeters,
-      clampTextAnchor,
-      drawText: drawCanvasOutlinedText,
     },
   }) || null;
   if (!roadOverlayAuxRenderer) return {};
@@ -2649,13 +2633,6 @@ window.HomeDrive = (() => {
           stageWidth,
           stageHeight,
           transform,
-        );
-        roadOverlayAuxRenderer.drawProjectedTfMarker(
-          model?.position,
-          hudState?.longitudinalPlan,
-          transform.calibTransform,
-          videoWidth,
-          videoHeight,
         );
       }
       endGeometryFrame();

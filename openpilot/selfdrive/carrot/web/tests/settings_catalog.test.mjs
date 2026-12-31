@@ -82,6 +82,25 @@ test("normalizing preserves search-only items referenced by the menu", () => {
   assert.equal(item.search_only, true);
 });
 
+test("what this car does not use has no menu row but is found, kept and labelled", async () => {
+  const { createSettingsDerivedModel } = await import("../src/features/settings/derived_model.js");
+  const raw = createCatalog();
+  raw.hidden_items = [{ name: "CustomSteerDeltaUp", title: "조향 증가", detail_parent: "CustomSteerMax", default: 0 }];
+  const model = createSettingsDerivedModel({
+    catalog: normalizeSettingsCatalog(raw), language: "ko", favorites: ["CustomSteerDeltaUp"],
+    profiles: [{ id: "p", name: "P", values: { CustomSteerDeltaUp: 1 } }],
+  });
+  assert.equal(model.getGroupsForDisplay().some((entry) => entry.group === "__setting_hidden__"), false);
+  const { entries, total } = model.searchItemEntries("조향 증가");
+  assert.equal(total, 1);
+  assert.equal(model.getItemContextLabel(entries[0].group, entries[0].item), "지금 차와 기기에서는 효과 없음");
+  const jump = model.buildSearchEntries().find((entry) => entry.source === "carrot" && entry.name === "CustomSteerDeltaUp");
+  assert.deepEqual([jump.searchOnly, jump.detailParent], [true, ""]);
+  assert.deepEqual(model.getDetailEntries(entries[0].group, "CustomSteerDeltaUp").length, 1);
+  assert.deepEqual(model.getValidFavoriteNames(), ["CustomSteerDeltaUp"]);
+  assert.equal(model.getProfileEntries({ values: { CustomSteerDeltaUp: 1 } }).length, 1);
+});
+
 test("commit normalizes once and reports whether anything changed", () => {
   const state = createSettingsCatalogState();
   const raw = createCatalog();

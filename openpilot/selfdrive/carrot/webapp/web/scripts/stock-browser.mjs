@@ -58,7 +58,7 @@ export function stockTrial() {
       if (path === device + 'settings') return route.fulfill({ json: snapshot });
       if (path === device + 'network') return route.fulfill({ json: {
         ipv4: '192.0.2.15', networks: [{ ssid: 'Test station', security: 'WPA2', signal: this.signal, connected: true }],
-        sim_state: 'READY', hotspot: false, roaming: true, metered: null, apn: '',
+        sim_state: 'READY', roaming: true, metered: null, apn: '',
       } });
       assert.match(path, /^\/api\/v1\/device\/guide\/[12]$/);
       assert.equal(request.resourceType(), 'fetch');
@@ -236,7 +236,7 @@ export async function checkStock(page, base, trial, checkAccessibility) {
   await panel.getByText('(75%)').waitFor();
   await panel.getByText('READY', { exact: true }).waitFor();
   await panel.getByText(t.apnAuto, { exact: true }).waitFor();
-  for (const [key, checked] of [['hotspot', 'false'], ['roaming', 'true']]) {
+  for (const [key, checked] of [['roaming', 'true']]) {
     const toggle = panel.getByRole('switch', { name: t[key], exact: true });
     assert.equal(await toggle.getAttribute('aria-checked'), checked);
     assert.ok(await toggle.isDisabled());

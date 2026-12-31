@@ -363,8 +363,6 @@ window.CarrotTranslations.register("zh", {
     view_upper: "VIEW",
     show_upper: "SHOW",
     advanced: "Advanced",
-    enable_tethering: "Enable Tethering",
-    tethering_password: "Tethering Password",
     ip_address: "IP Address",
     enable_roaming: "Enable Roaming",
     apn_setting: "APN Setting",

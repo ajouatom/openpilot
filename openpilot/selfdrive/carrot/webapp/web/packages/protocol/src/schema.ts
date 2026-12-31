@@ -3541,11 +3541,10 @@ export interface components {
         StockNetwork: {
             /** @description Empty when the carrier's APN is chosen automatically. */
             apn?: string | null;
-            /** @description Stored stock choices, shown but never changed here. Null means unreadable or never saved. */
-            hotspot?: boolean | null;
             ipv4?: string | null;
             metered?: boolean | null;
             networks: components["schemas"]["WifiNetwork"][];
+            /** @description Stored stock choices, shown but never changed here. Null means unreadable or never saved. */
             roaming?: boolean | null;
             sim_state?: string | null;
         };

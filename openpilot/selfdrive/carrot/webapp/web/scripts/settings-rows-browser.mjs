@@ -20,8 +20,8 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
 
   await page.goto(base + group);
   const start = trial.writes.length;
-  const number = row('AutoTurnControlTurnEnd');
-  const toggle = row('AutoTurnMapChange');
+  const number = row('LatSmoothSec');
+  const toggle = row('VehicleNaviRouteDrive');
   const plus = number.locator('.cw-number-field__btn').last();
   await plus.evaluate(async el => {
     await document.fonts.ready;
@@ -42,7 +42,7 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
   await toggle.getByRole('switch', { checked: true }).waitFor();
   assert.equal(await value.innerText(), '3');
   assert.equal(page.url(), base + group);
-  assert.deepEqual(trial.writes.slice(start), [['AutoTurnControlTurnEnd', 4], ['AutoTurnControlTurnEnd', 3], ['AutoTurnMapChange', 1]]);
+  assert.deepEqual(trial.writes.slice(start), [['LatSmoothSec', 4], ['LatSmoothSec', 3], ['VehicleNaviRouteDrive', 1]]);
 
   // Taps that arrive during a save are kept, and only the last value of a setting is sent after it.
   const slow = async route => {
@@ -56,7 +56,7 @@ export async function checkSettingRows(page, base, trial, labels, checkAccessibi
   await toggle.getByRole('switch').click();
   await toggle.getByRole('switch', { checked: false }).waitFor();
   while (trial.writes.length < sent + 3) await page.waitForResponse(base + '/api/v1/settings/value');
-  assert.deepEqual(trial.writes.slice(sent), [['AutoTurnControlTurnEnd', 4], ['AutoTurnControlTurnEnd', 7], ['AutoTurnMapChange', 0]]);
+  assert.deepEqual(trial.writes.slice(sent), [['LatSmoothSec', 4], ['LatSmoothSec', 7], ['VehicleNaviRouteDrive', 0]]);
   await page.unroute('**/api/v1/settings/value', slow);
   await page.reload();
   assert.equal(await value.innerText(), '7');

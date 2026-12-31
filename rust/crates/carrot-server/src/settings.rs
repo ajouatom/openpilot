@@ -12,6 +12,8 @@ pub struct Catalog {
     pub by_name: Value,
     pub groups_list: Value,
     pub categories: Value,
+    /// Settings without use on this car or device (`for_vehicle`).
+    pub hidden: Value,
 }
 
 impl Catalog {
@@ -89,6 +91,7 @@ impl Catalog {
             by_name,
             groups_list: Value::Array(groups_list),
             categories,
+            hidden: Value::Array(Vec::new()),
         })
     }
 
@@ -149,6 +152,7 @@ impl Catalog {
             ("apilot", self.data.get("apilot").clone()),
             ("groups", self.groups_list.clone()),
             ("items_by_group", self.groups.clone()),
+            ("hidden_items", self.hidden.clone()),
             ("categories", self.categories.clone()),
             (
                 "unit_cycle",

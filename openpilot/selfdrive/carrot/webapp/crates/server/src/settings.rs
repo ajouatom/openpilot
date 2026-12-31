@@ -50,6 +50,17 @@ struct Definition {
     name: String,
     #[serde(default)]
     hidden_brands: Vec<String>,
+    /// Cars that use it: any one line, and in a line every word (`!`: not).
+    #[serde(default)]
+    cars: Vec<String>,
+    #[serde(default)]
+    hidden_devices: Vec<String>,
+    /// This web draws the C3 screen on every device, with these settings.
+    #[serde(default)]
+    new_web: bool,
+    /// Still acts where it is not used, so another value than the default stays in the menu.
+    #[serde(default)]
+    keep_changed: bool,
     title: String,
     etitle: String,
     ctitle: String,
@@ -108,6 +119,18 @@ impl Definition {
                     self.name.as_str(),
                     "LongTuningKpV" | "LongTuningKiV" | "LongTuningKf"
                 ))
+    }
+
+    fn unused(&self, facts: Option<&[String]>, device: &str) -> bool {
+        let holds = |facts: &[String], line: &str| {
+            line.split_whitespace().all(|word| {
+                let (word, wanted) = word.strip_prefix('!').map_or((word, true), |w| (w, false));
+                facts.iter().any(|fact| fact == word) == wanted
+            })
+        };
+        facts.is_some_and(|facts| {
+            !self.cars.is_empty() && !self.cars.iter().any(|line| holds(facts, line))
+        }) || (!self.new_web && self.hidden_devices.iter().any(|name| name == device))
     }
 
     fn spec(&self, levels: u8) -> SettingSpec {
@@ -213,6 +236,58 @@ impl Node {
     }
 }
 
+fn categories(catalog: &Catalog, items: &Items) -> Vec<SettingCategory> {
+    let category = |cat: &Node| SettingCategory {
+        id: cat.id.clone(),
+        labels: cat.labels.clone(),
+        groups: cat.groups.iter().map(|g| g.group(items)).collect(),
+    };
+    catalog.menu.iter().map(category).collect()
+}
+
+/// A setting without use on this car or device leaves the menu. Only the search
+/// still finds it, and its title says so. Values, versions and history keep it.
+#[cfg(unix)]
+pub(crate) fn set_aside_unused(
+    data: &mut SettingsSnapshot,
+    facts: Option<&[String]>,
+    device: &str,
+) {
+    let Some(catalog) = catalog() else { return };
+    let brand = data.vehicle_brand.clone().unwrap_or_default();
+    let mut unused = Vec::new();
+    for def in &catalog.params {
+        let changed = def.keep_changed
+            && data
+                .values
+                .get(&def.name)
+                .is_some_and(|value| *value != def.spec.default);
+        if def.visible(&brand, data.ray_pedal_control) && (changed || !def.unused(facts, device)) {
+            continue;
+        }
+        let mut item = def.item(data.max_gap_levels);
+        item.spec.search_only = true;
+        item.spec.detail_parent = None;
+        item.title.ko += " · 지금 차와 기기에서는 효과 없음";
+        item.title.en += " · No effect on this car or device";
+        item.title.zh += " · 对当前车辆和设备无效";
+        data.items.insert(def.name.clone(), item);
+        unused.push(def.name.as_str());
+    }
+    // A setting this car uses does not go away with its parent.
+    for item in data.items.values_mut() {
+        if item
+            .spec
+            .detail_parent
+            .as_deref()
+            .is_some_and(|parent| unused.contains(&parent))
+        {
+            item.spec.detail_parent = None;
+        }
+    }
+    data.categories = categories(catalog, &data.items);
+}
+
 pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsSnapshot> {
     let catalog = catalog()?;
     let items: Items = catalog
@@ -221,15 +296,7 @@ pub(crate) fn snapshot(brand: String, ray: bool, levels: u8) -> Option<SettingsS
         .filter(|p| p.visible(&brand, ray))
         .map(|p| (p.name.clone(), p.item(levels)))
         .collect();
-    let categories = catalog
-        .menu
-        .iter()
-        .map(|cat| SettingCategory {
-            id: cat.id.clone(),
-            labels: cat.labels.clone(),
-            groups: cat.groups.iter().map(|g| g.group(&items)).collect(),
-        })
-        .collect();
+    let categories = categories(catalog, &items);
     Some(SettingsSnapshot {
         vehicle_brand: (!brand.is_empty()).then_some(brand),
         ray_pedal_control: ray,
@@ -396,11 +463,84 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_setting_without_use_is_only_found_by_the_search() {
+        let car = |brand: &str, facts: &[&str], device: &str, values: &[(&str, i64)]| {
+            let facts: Vec<String> = facts.iter().chain([&brand]).map(|f| (*f).into()).collect();
+            let mut data = snapshot(brand.into(), false, 4).unwrap();
+            let names = data.items.len();
+            for (name, value) in values {
+                data.values
+                    .insert((*name).into(), SettingValue::Number(*value));
+            }
+            set_aside_unused(&mut data, Some(&facts), device);
+            assert!(data.items.len() >= names);
+            let listed: Vec<_> = data
+                .categories
+                .iter()
+                .flat_map(|c| &c.groups)
+                .flat_map(|g| &g.sections)
+                .flat_map(|s| &s.items)
+                .collect();
+            assert_eq!(listed.len(), data.items.len());
+            let count: usize = data
+                .categories
+                .iter()
+                .flat_map(|c| &c.groups)
+                .map(|g| g.count)
+                .sum();
+            (data, count)
+        };
+        let (data, count) = car("hyundai", &["canfd", "angle", "long"], "mici", &[]);
+        assert!(count <= 95 + 5, "{count}");
+        for name in [
+            "CustomSteerMax",
+            "SpeedFromPCM",
+            "TeslaAutoSpeedLimit",
+            "LongTuningKpV",
+            "ShowDebugUI",
+        ] {
+            let item = &data.items[name];
+            assert!(
+                item.spec.search_only && item.title.ko.contains("효과 없음"),
+                "{name}"
+            );
+        }
+        // This web draws with them on a C4 as well.
+        assert!(!data.items["ShowTpms"].spec.search_only);
+        assert_eq!(
+            data.items["RadarTrackFlip"].spec.detail_parent.as_deref(),
+            Some("EnableRadarTracks")
+        );
+
+        let (data, _) = car(
+            "tesla",
+            &["angle", "long"],
+            "tizi",
+            &[("CanfdBlinkerKick", 1)],
+        );
+        assert!(data.items["RadarTrackFlip"].spec.detail_parent.is_none());
+        assert!(!data.items["RadarTrackFlip"].spec.search_only);
+        assert!(!data.items["TeslaAutoSpeedLimit"].spec.search_only);
+        assert!(!data.items["CanfdBlinkerKick"].spec.search_only);
+        assert!(data.items["HyundaiCameraSCC"].spec.search_only);
+
+        let mut unknown = snapshot(String::new(), false, 4).unwrap();
+        set_aside_unused(&mut unknown, None, "");
+        assert!(
+            unknown
+                .items
+                .values()
+                .all(|item| !item.title.ko.contains("효과 없음"))
+        );
+    }
+
     #[test]
     fn menu_and_search_share_one_vehicle_filtered_catalog() {
         for (brand, ray, hidden) in [
             ("hyundai", false, true),
-            ("toyota", false, true),
+            ("toyota", false, false),
             ("hyundai", true, false),
             ("", false, false),
         ] {

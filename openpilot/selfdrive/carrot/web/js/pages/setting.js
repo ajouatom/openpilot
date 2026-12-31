@@ -1689,14 +1689,21 @@ function highlightSettingSearchText(text, query) {
   return carrotSettingsRuntime.search.highlight(text, query, { escape: escapeHtml });
 }
 
-function appendRelatedSettings(row, item) {
-  if (!Array.isArray(item.related)) return;
+function appendRelatedSettings(row, item, folded = []) {
   const links = document.createElement("div");
   links.className = "setting-related";
-  for (const name of item.related) {
+  if (folded.length) {
+    const details = document.createElement("button");
+    details.type = "button";
+    details.textContent = `${getUIText("setting_detail_link", "Details")} (${folded.length})`;
+    details.onclick = () => selectSettingDetail(
+      CURRENT_GROUP === SETTING_INLINE_SEARCH_GROUP ? CURRENT_GROUP : findSettingItemByName(item.name).group, item.name);
+    links.appendChild(details);
+  }
+  for (const name of item.related || []) {
     // Look up the filtered catalog so unsupported controls never get a link.
     const target = findSettingItemByName(name);
-    if (!target || name === item.name) continue;
+    if (!target || target.item.no_effect || name === item.name || folded.includes(name)) continue;
     const button = document.createElement("button");
     button.type = "button";
     const title = getSettingDetailTitle(target.item);
@@ -2836,7 +2843,8 @@ async function renderItems(group, options = {}) {
 
     el.appendChild(top);
     if (!guide || riskBadge) el.appendChild(d);
-    appendRelatedSettings(el, p);
+    const folded = detailMode || p.detail_parent ? [] : getSettingDerivedModel().getDetailEntries(originGroup, name).slice(1);
+    appendRelatedSettings(el, p, folded.map((entry) => entry.item.name));
 
     const popularTopValues = Array.isArray(popularEntry?.top_values) ? popularEntry.top_values : [];
     let contextPanel = null;

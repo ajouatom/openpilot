@@ -42,7 +42,7 @@ async function readNetwork(signal: AbortSignal, rescan = false) {
     : await apiJson('get', station, { signal, timeoutMs: 6000 });
   if (!Array.isArray(data?.networks)
     || ![data.ipv4, data.sim_state, data.apn].every(value => value == null || typeof value === 'string')
-    || ![data.hotspot, data.roaming, data.metered].every(value => value == null || typeof value === 'boolean')
+    || ![data.roaming, data.metered].every(value => value == null || typeof value === 'boolean')
     || !data.networks.every(row => row && typeof row.ssid === 'string' && typeof row.security === 'string'
       && typeof row.connected === 'boolean' && (row.signal == null
         || (Number.isInteger(row.signal) && row.signal >= 0 && row.signal <= 100))))
