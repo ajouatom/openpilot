@@ -1085,9 +1085,12 @@ impl DesireHelper {
         }
         let runs = matches!(previous_state, State::Starting | State::Finishing);
         let followed = self.refusal.follow(runs, &input.model.lane_lines);
-        let waits =
-            previous_state == State::PreLaneChange && last_driver == self.lane_change_direction;
+        // So does the change asked for under `MIN_SPEED` that waits for that speed.
+        let slow = previous_state == State::Off && self.slow_ask != 0;
+        let waits = slow
+            || previous_state == State::PreLaneChange && last_driver == self.lane_change_direction;
         let side = match previous_state {
+            State::Off if slow => self.slow_ask,
             State::PreLaneChange if waits => self.lane_change_direction,
             State::PreLaneChange => 0,
             _ => followed,
@@ -1117,6 +1120,7 @@ impl DesireHelper {
             .is_some_and(|last| last != count);
         if cancel {
             self.queued_lane_change = 0;
+            self.slow_ask = 0;
             self.double_tap = DoubleTap::default();
         }
         let gave_up = refused || cancel && waits;
@@ -1298,12 +1302,13 @@ impl DesireHelper {
         }
         let torque = car.steering_pressed && car.steering_torque * sign > 0.;
         // The lane the driver asked for is still ahead, and the wheel is no turn's. A lamp
-        // without a lever that tells how it was moved is no lane change this slow.
+        // without a lever that tells how it was moved is no lane change this slow. Any touch
+        // against it takes the request back, as it does for a change that waits.
         let open = driver_enabled
             && car.turn_signal_driver_valid
             && self.asked.since < 0.
             && !self.turned
-            && (self.pushes(3 - blinker) & PUSH_WINDOW).count_ones() < PUSH_FRAMES;
+            && self.pushes(3 - blinker) & 1 == 0;
         if !open || asks || self.slow_ask != blinker {
             self.slow_ask = if open && asks && below_speed {
                 blinker
@@ -1324,7 +1329,7 @@ impl DesireHelper {
         // A lever latched this slow is a turn's more often than not. It is a lane change with
         // a lane seen there, and on the left, where drivers also turn from the second lane,
         // over a dashed line to a lane, both seen for a while, by a hand that means it and with
-        // no turn in the model's plan. In 109 h: 127 changes more, none of them a turn.
+        // no turn in the model's plan. In 109 h: 68 changes more, none of them a turn.
         let latched = self.last_latch.1 < LET_GO_FRAMES;
         let dashed = |side: &SideState| matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35);
         self.left_dashed.update(dashed(&self.left));
@@ -1338,8 +1343,9 @@ impl DesireHelper {
                     && !self.turn_desire_state
             }
         });
+        // Beside a car the hand starts none this slow: of 53 such changes 24 were pushed back.
         // Never a wait here: `turn_intent` asks for no turn while a lane change waits.
-        let free = side.is_some_and(|side| side.lane_change_available || side.bsd_hold_counter > 0);
+        let free = side.is_some_and(|side| side.lane_change_available);
         let asked = self.slow_ask == blinker || self.pushes(blinker) & PUSH_AGAIN == PUSH_AGAIN;
         let by_hand =
             below_speed && car.v_ego >= HAND_SPEED && open && torque && asked && lane_meant && free;
@@ -1773,7 +1779,8 @@ impl DesireHelper {
                                     && start
                                     && !lever_undecided
                                     && signal_ready
-                                    && self.pushes(3 - blinker) & 1 == 0;
+                                    && self.pushes(3 - blinker) & 1 == 0
+                                    && (self.slow_ask != blinker || clear);
                                 if pending_turn && !torque {
                                     can_start = false;
                                 }
@@ -4537,7 +4544,7 @@ mod push_tests {
         d.push(0, 2);
         assert_eq!(d.push(-1, 6), State::Off);
         d.road.car.right_blindspot = false;
-        assert_eq!(at(&mut d, 25., 0, 12), State::Off);
+        assert_eq!(at(&mut d, 25., 0, 40), State::Off);
         assert_eq!(d.push(1, 15), State::PreLaneChange);
         assert_eq!(d.push(0, 1), State::Off);
         assert_eq!(at(&mut d, 31., 0, 45), State::Off);
@@ -4583,6 +4590,120 @@ mod push_tests {
             }
             d.push(0, 1);
             assert_eq!(d.push(1, 16), State::Starting, "{side} {position}: a push");
+        }
+    }
+
+    /// A tap to the other side, CANCEL and a touch against it take the request back, while the
+    /// lever is remembered under 30 and while it waits beside a car above.
+    #[test]
+    fn a_lever_under_30_can_be_taken_back() {
+        for (side, position) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            let other = 3 - side;
+            for how in ["tap", "cancel", "touch"] {
+                for waits in [false, true] {
+                    let why = format!("{side} {position} {how} {waits}");
+                    let mut d = slow(side, position, 25.);
+                    d.push(0, 10);
+                    if waits {
+                        let car = &mut d.road.car;
+                        (car.left_blindspot, car.right_blindspot) = (side == 1, side == 2);
+                        d.push(0, 5);
+                        // Latched to the left it does not even wait without the hand.
+                        let state = at(&mut d, 33., 0, 8);
+                        assert_eq!(state == State::Off, (side, position) == (1, 2), "{why}");
+                    }
+                    match how {
+                        "tap" => {
+                            let car = &mut d.road.car;
+                            car.stalk_counts[usize::from(other) - 1] += 1;
+                            (car.blinker_lever, car.turn_signal_driver_direction) = (1, other);
+                            d.lamp(other);
+                            d.push(0, 2);
+                            d.latch(false);
+                        }
+                        "cancel" => d.road.car.cancel_button_count += 1,
+                        _ => {
+                            d.push(-1, 1);
+                        }
+                    }
+                    d.push(0, 3);
+                    (d.road.car.left_blindspot, d.road.car.right_blindspot) = (false, false);
+                    for _ in 0..60 {
+                        assert_eq!(d.push(0, 1), State::Off, "{why}");
+                    }
+                    assert_eq!(at(&mut d, 31., 0, 9), State::Off, "{why}");
+                    // After the lever or CANCEL only a new press asks, not a long push.
+                    let frames = if how == "touch" { 9 } else { 25 };
+                    for hand in [-1, 1] {
+                        assert_eq!(at(&mut d, 25., hand, frames), State::Off, "{why}");
+                    }
+                    assert_eq!(at(&mut d, 31., 0, 9), State::Off, "{why}");
+                }
+            }
+            // Pressed again while the change runs, for the next lane (81/7): so does CANCEL.
+            for cancel in [false, true] {
+                let mut d = slow(side, position, 25.);
+                assert_eq!(d.push(1, 7), State::Starting);
+                d.cross();
+                d.ask();
+                d.push(0, 1);
+                d.road.car.cancel_button_count += u8::from(cancel);
+                assert_eq!(d.push(0, 1), State::Starting, "the change itself goes on");
+                d.road.lane_change_prob = 0.;
+                assert_eq!(d.push(0, 50), State::Off);
+                let state = d.push(1, 9);
+                assert_eq!(state == State::Off, cancel, "{side} {position} {state:?}");
+            }
+            // Latched to the other side, or tapped there twice, the lever asks for that side.
+            for taps in [0, 2] {
+                let mut d = slow(side, position, 25.);
+                d.push(0, 40);
+                d.side = other;
+                if taps == 0 {
+                    d.ask();
+                    d.push(0, 5);
+                }
+                for _ in 0..taps {
+                    d.ask();
+                    d.road.car.blinker_lever = 1;
+                    d.push(0, 2);
+                    d.latch(false);
+                    d.push(0, 5);
+                }
+                assert_eq!(d.push(1, 10), State::Starting, "{side} {position} {taps}");
+                assert_eq!(d.helper.desire, other + 2);
+            }
+        }
+    }
+
+    /// Beside a car neither the hand nor 30 km/h starts it; once the sign is off both do.
+    /// A lever put on above 30 starts by the hand as always.
+    #[test]
+    fn a_lever_under_30_waits_for_the_car_beside() {
+        for (side, position) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            let sign = |d: &mut Drive, on: bool| {
+                let car = &mut d.road.car;
+                (car.left_blindspot, car.right_blindspot) = (on && side == 1, on && side == 2);
+            };
+            for kph in [25., 33.] {
+                let mut d = slow(side, position, 25.);
+                sign(&mut d, true);
+                d.push(0, 1);
+                for _ in 0..30 {
+                    // It waits on the screen above 30 only.
+                    let state = at(&mut d, kph, 1, 1);
+                    assert_ne!(state, State::Starting, "{side} {position}");
+                    assert!(kph > 30. || state == State::Off, "{side} {position}");
+                }
+                sign(&mut d, false);
+                // The sign is held for 2 s.
+                assert_ne!(d.push(1, 38), State::Starting, "{side} {position} {kph}");
+                assert_eq!(d.push(1, 5), State::Starting, "{side} {position} {kph}");
+            }
+            let mut d = slow(side, position, 33.);
+            sign(&mut d, true);
+            d.push(0, 5);
+            assert_eq!(d.push(1, 2), State::Starting, "{side} {position}: above 30");
         }
     }
 
