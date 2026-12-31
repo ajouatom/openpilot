@@ -1,6 +1,10 @@
 #include "system/loggerd/logger.h"
 
+#include <algorithm>
+#include <charconv>
+#include <filesystem>
 #include <fstream>
+#include <string_view>
 #include <map>
 #include <vector>
 #include <iostream>
@@ -93,18 +97,48 @@ kj::Array<capnp::word> logger_build_init_data() {
   return capnp::messageToFlatArray(msg);
 }
 
-std::string logger_get_identifier(std::string key) {
-  // a log identifier is a 32 bit counter, plus a 10 character unique ID.
-  // e.g. 000001a3--c20ba54385
-
-  Params params;
-  uint32_t cnt;
-  try {
-    cnt = std::stoul(params.get(key));
-  } catch (std::exception &e) {
-    cnt = 0;
+// A settings restore or missing Params store can put the next counter behind
+// realdata. Scan names once per route, including routes missing segment zero.
+uint32_t next_route_count(const std::string &root, uint32_t count) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto name = it->path().filename().string();
+    if (name.size() < 23 || name.compare(8, 2, "--") || name.compare(20, 2, "--")) continue;
+    const std::string_view suffix(name.data() + 10, 10);
+    if (suffix.find_first_not_of("0123456789abcdefABCDEF") != suffix.npos) continue;
+    uint32_t route, segment;
+    auto prefix = std::from_chars(name.data(), name.data() + 8, route, 16);
+    auto index = std::from_chars(name.data() + 22, name.data() + name.size(), segment);
+    if (prefix.ec != std::errc{} || prefix.ptr != name.data() + 8 ||
+        index.ec != std::errc{} || index.ptr != name.data() + name.size() || route < count) continue;
+    std::error_code status_error;
+    if (fs::is_directory(it->symlink_status(status_error))) {
+      count = route == UINT32_MAX ? route : route + 1;
+    }
   }
-  params.put(key, std::to_string(cnt + 1));
+  if (ec && ec != std::errc::no_such_file_or_directory) {
+    LOGW("Could not finish scanning route numbers: %s", ec.message().c_str());
+  }
+  return count;
+}
+
+std::string logger_get_identifier(std::string key, const std::string &log_root) {
+  // The eight hex digits are a sequence number. The random suffix keeps
+  // recordings distinct even at the representable limit.
+  Params params;
+  const auto value = params.get(key);
+  uint32_t cnt = 0;
+  const auto parsed = std::from_chars(value.data(), value.data() + value.size(), cnt);
+  if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) cnt = 0;
+  if (key == "RouteCount") {
+    const auto next = next_route_count(log_root, cnt);
+    if (next != cnt) LOGW("Recovering RouteCount from %u to %u", cnt, next);
+    cnt = next;
+  }
+  if (params.put(key, std::to_string(cnt == UINT32_MAX ? cnt : cnt + 1)) != 0) {
+    LOGE("Could not save %s", key.c_str());
+  }
 
   std::stringstream ss;
   std::random_device rd;
@@ -162,7 +196,7 @@ static void log_sentinel(LoggerState *log, SentinelType type, int exit_signal = 
 }
 
 LoggerState::LoggerState(const std::string &log_root) {
-  route_name = logger_get_identifier("RouteCount");
+  route_name = logger_get_identifier("RouteCount", log_root);
   route_path = log_root + "/" + route_name;
   init_data = logger_build_init_data();
 }
