@@ -5,18 +5,10 @@ use openpilot_jetlink::{
     transition::{Phase, Source},
 };
 use openpilot_params::Params;
-pub fn raw_predictions(
-    requested: bool,
-    source: Source,
-    native: &[u8],
-) -> Result<Option<&[u8]>, Error> {
-    if !requested {
-        return Ok(None);
-    }
-    match source {
-        Source::Native => Ok(Some(native)),
-        Source::Jetlink => Err(Error::JetlinkRawPredictionsUnavailable),
-    }
+/// SEND_RAW_PRED. The peer sends no raw output and the one kept here is of an
+/// older frame, so a frame it answered goes without.
+pub fn raw_predictions(requested: bool, source: Source, native: &[u8]) -> Option<&[u8]> {
+    (requested && source == Source::Native).then_some(native)
 }
 pub fn persist(
     params: &Params,
@@ -119,4 +111,11 @@ impl ModelStatusWriter {
         self.next = now + 1.0;
         Ok(())
     }
+}
+
+#[test]
+fn a_frame_of_the_peer_has_no_raw_predictions_and_is_no_error() {
+    assert_eq!(raw_predictions(true, Source::Native, &[1]), Some(&[1][..]));
+    assert_eq!(raw_predictions(true, Source::Jetlink, &[1]), None);
+    assert_eq!(raw_predictions(false, Source::Native, &[1]), None);
 }

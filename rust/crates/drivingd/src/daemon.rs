@@ -566,7 +566,7 @@ pub fn run(
                         raw,
                         external.status.decision.source,
                         runtime.raw_predictions(),
-                    )?,
+                    ),
                     parallax: overlay.as_ref(),
                 },
                 Sources {
