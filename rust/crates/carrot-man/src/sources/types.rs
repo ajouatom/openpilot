@@ -124,6 +124,11 @@ pub struct Control {
     pub off_route: bool,
     /// carrotNavi navigationStatus.guidanceActive (route guidance in progress).
     pub guidance_active: bool,
+    /// carrotNavi: a route is being guided (navigationStatus.routePresent with
+    /// guidanceActive). The TMAP app stays "guidance" without a destination,
+    /// so only this says that the route was ended. None: the source has no
+    /// such status.
+    pub route_advertised: Option<bool>,
     pub status_present: bool,
     pub status_received_mono_s: Option<f64>,
     pub destination: Option<(f64, f64)>,

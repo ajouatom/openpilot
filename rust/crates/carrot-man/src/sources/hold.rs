@@ -32,6 +32,10 @@ pub const HOLD_MAX_S: f64 = 300.;
 const SEEN: usize = 16;
 /// Only a turn this close is kept when the app drops it.
 pub const LATCH_M: f64 = 80.;
+/// How long the app must say that no route is guided before a turn is let go.
+/// It resends its items every second, one after the other, so a single odd
+/// message at a red light cannot cost the turn.
+const ROUTE_OVER_S: f64 = 1.;
 /// The app may move on this close to the turn (or once past it).
 pub const PASS_M: f64 = 10.;
 
@@ -43,6 +47,8 @@ pub struct GuidanceHold {
     /// The near turn being kept: the snapshot that last had it, the odometer
     /// when that turn was received, and its distance then.
     latch: Option<Latch>,
+    /// Since when the app says that no route is guided.
+    route_over: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -116,6 +122,16 @@ impl GuidanceHold {
         if candidate.control.off_route {
             self.latch = None;
             return;
+        }
+        // The driver ended the route, or arrived: the app goes on with limits
+        // and position only, and the turn is not one it lost by a phone jump.
+        if candidate.control.route_advertised == Some(false) && !candidate.control.route_present {
+            if now - *self.route_over.get_or_insert(now) >= ROUTE_OVER_S {
+                self.latch = None;
+                return;
+            }
+        } else {
+            self.route_over = None;
         }
         if self.latch.as_ref().is_some_and(|l| {
             l.kept.source != candidate.source

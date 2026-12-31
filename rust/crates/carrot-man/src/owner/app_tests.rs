@@ -133,6 +133,67 @@ impl Phone {
     }
 }
 
+/// The driver cancels the route 25 m before a left turn and the app goes on
+/// with the limit and the position (recorded on a Palisade: mode "guidance",
+/// guidanceActive true, routePresent false). The turn stayed for 80 m or
+/// 5 minutes and kept its speed target and its turn request.
+#[test]
+fn a_cancelled_route_takes_its_turn_with_it() {
+    // The items reach us one after the other, in any order.
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for idle in [false, true] {
+            let mut phone = Phone::new();
+            phone.v_ego = 3.;
+            let mut p = guiding(28);
+            let before = phone.send(&p, 1.);
+            assert_eq!(before.atc_type, "turn left");
+            assert!(before.desired_speed < 50.);
+            for item in order {
+                match item {
+                    0 => drop_turn(&mut p),
+                    1 => drop_route(&mut p),
+                    _ => {
+                        p.navigation_status.route_present = false;
+                        p.navigation_status.guidance_active = !idle;
+                    }
+                }
+                phone.send(&p, 0.25);
+            }
+            phone.send(&p, 1.);
+            let after = phone.send(&p, 0.25);
+            assert_eq!(phone.owner.serv.nav.turn_info, -1, "{order:?} {idle}");
+            assert_eq!(after.atc_type, "none", "{order:?} {idle}");
+            // The limit is the road's, not the route's.
+            assert_eq!((after.source.as_str(), after.desired_speed), ("road", 50.));
+        }
+    }
+}
+
+/// Arriving: TMAP ends the route some way before the point, and the target of
+/// 1 km/h must end with it.
+#[test]
+fn an_arrival_does_not_keep_the_car_crawling() {
+    let mut phone = Phone::new();
+    phone.v_ego = 5.;
+    let mut p = guiding(60);
+    p.guidance_current.turn_type = 201;
+    assert!(phone.send(&p, 1.).desired_speed < 50.);
+    drop_turn(&mut p);
+    drop_route(&mut p);
+    p.navigation_status.route_present = false;
+    for _ in 0..6 {
+        phone.send(&p, 0.25);
+    }
+    assert_eq!(phone.send(&p, 0.25).desired_speed, 50.);
+}
+
 /// 00000cff: the phone's position jumps at a red light and TMAP drops the
 /// turn, but the route goes on. One odd status in between changes nothing.
 #[test]

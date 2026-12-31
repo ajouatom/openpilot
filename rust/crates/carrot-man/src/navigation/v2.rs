@@ -367,6 +367,11 @@ impl NavigationRuntime {
             },
             off_route,
             guidance_active,
+            route_advertised: payload
+                .navigation_status
+                .meta
+                .present
+                .then_some(guidance_active && payload.navigation_status.route_present),
             status_present: payload.navigation_status.meta.present,
             status_received_mono_s: payload.navigation_status.meta.present.then_some(times[7]),
             position_present: position,
