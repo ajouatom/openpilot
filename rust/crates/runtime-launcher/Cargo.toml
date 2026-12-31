@@ -14,7 +14,6 @@ openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-startup-recovery = { path = "../startup-recovery" }
 openpilot-runtime-installer = { path = "../runtime-installer" }
 rustix = { version = "1", features = ["process", "fs", "pipe"] }
-home = "0.5"
 chrono = "0.4"
 signal-hook = "0.3"
 thiserror = "2"

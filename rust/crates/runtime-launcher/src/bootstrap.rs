@@ -93,26 +93,7 @@ fn ready(
             "carrot_server.log",
         )?;
     }
-    let startup_failed = model::prepare(paths, stopped)?;
-    if stopped.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    let mut model = Command::new(paths.binary("openpilot-usbgpu-model"));
-    model.env_remove("CARROT_BIG_MODEL_STARTUP_FAILED");
-    if startup_failed {
-        model.env("CARROT_BIG_MODEL_STARTUP_FAILED", "1");
-    }
-    model
-        .args(["--boot", "--root"])
-        .arg(&paths.repository)
-        .arg("--devices")
-        .arg(paths.system.join("sys/bus/usb/devices"))
-        .arg("--identity-root")
-        .arg(&paths.system)
-        .current_dir(&paths.repository);
-    if !Server(model.spawn()?).finish(stopped)?.success() && !stopped.load(Ordering::Relaxed) {
-        return Err(Error::Configuration("native model readiness failed".into()));
-    }
+    model::prepare(paths, stopped);
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -121,7 +102,9 @@ fn ready(
         .args(["capture-pane", "-pq", "-S-1500"])
         .stdout(Stdio::from(capture))
         .status();
-    model_update(paths)?;
+    if let Err(error) = model_update(paths) {
+        eprintln!("external model update: {error}");
+    }
     let mut manager = if paths.system.join("AGNOS").is_file() {
         let mut command = Command::new("taskset");
         command
@@ -135,14 +118,10 @@ fn ready(
     // launch_chffrplus.sh exports CARROT_STARTUP_RECOVERY=1: a failed manager
     // start skips its text window and returns here, to error_screen's recovery.
     manager
-        .env_remove("CARROT_BIG_MODEL_STARTUP_FAILED")
         .env("CARROT_STARTUP_RECOVERY", "1")
         .arg("--root")
         .arg(&paths.repository)
         .current_dir(&paths.repository);
-    if startup_failed {
-        manager.env("CARROT_BIG_MODEL_STARTUP_FAILED", "1");
-    }
     let capture = capture::Capture::start(
         &mut manager,
         &paths.temporary.join("carrot_startup_failure.log"),

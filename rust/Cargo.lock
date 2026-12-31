@@ -3733,7 +3733,6 @@ name = "openpilot-runtime-launcher"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "home",
  "openpilot-process-supervision",
  "openpilot-runtime-core",
  "openpilot-runtime-installer",

@@ -290,25 +290,6 @@ pub fn run_retrying(
     .map(|_| ())
 }
 
-/// Startup is explicitly requested by the launcher: no hardware-history gate and no GPU open.
-/// Unlike background delivery, terminal failure must return false to the launcher.
-pub fn prepare_for_startup(
-    paths: &Paths,
-    manifest_url: &str,
-    retry_network: bool,
-    cancelled: &AtomicBool,
-) -> Result<bool, Error> {
-    deliver(
-        &DeliveryConfig {
-            paths,
-            manifest_url,
-            network_wait_seconds: 0.0,
-        },
-        retry_network,
-        cancelled,
-    )
-}
-
 fn deliver(
     config: &DeliveryConfig<'_>,
     retry_network: bool,

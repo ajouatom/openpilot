@@ -5,23 +5,6 @@ use crate::{
 };
 use std::{fs, io::Write, path::Path};
 
-pub fn identity(model: &Path) -> Result<serde_json::Value, Error> {
-    let (bytes, digest) = fingerprint(model)?;
-    Ok(serde_json::json!({"kind":"run-policy","pickle_bytes":bytes,"pickle_sha256":digest}))
-}
-pub fn cached(model: &Path, key: &str) -> bool {
-    fs::read(suffix(model, ".native_boot_validation.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|value| value == serde_json::json!({"key":key}))
-}
-pub fn save(model: &Path, key: &str) -> Result<(), Error> {
-    write(
-        model,
-        ".native_boot_validation.json",
-        &serde_json::json!({"key":key}),
-    )
-}
 fn write(model: &Path, extension: &str, value: &serde_json::Value) -> Result<(), Error> {
     let root = model
         .parent()

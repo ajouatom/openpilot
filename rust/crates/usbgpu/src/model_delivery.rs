@@ -13,7 +13,6 @@ pub mod presence;
 pub mod smoke;
 mod state;
 pub mod status;
-pub mod validation;
 
 pub use download::{download, download_fallible, download_observed, sha256, DownloadKind, Event};
 pub use state::{

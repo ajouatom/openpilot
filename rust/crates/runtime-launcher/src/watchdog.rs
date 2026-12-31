@@ -67,7 +67,7 @@ impl Server {
         self.finish_when(|| stopped.load(Ordering::Relaxed))
     }
 
-    fn finish_when(&mut self, mut stop: impl FnMut() -> bool) -> Result<ExitStatus, Error> {
+    pub(crate) fn finish_when(&mut self, mut stop: impl FnMut() -> bool) -> Result<ExitStatus, Error> {
         while !stop() {
             if let Some(status) = self.0.try_wait()? {
                 return Ok(status);

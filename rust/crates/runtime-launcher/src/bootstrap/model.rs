@@ -1,254 +1,98 @@
-//! Serialize selected-model delivery before boot admission and manager startup.
-use super::{pause, Paths};
+//! What a boot does for the external model before the manager starts: this
+//! device's files only, and never longer than `LIMIT`. Whatever needs the
+//! network, a lock or the eGPU itself runs behind the driving services: the
+//! download in `services::model_update`, the load and its test frames in modeld.
+use super::Paths;
 use crate::{watchdog::Server, Error};
 use std::{
-    env,
-    fs::{File, OpenOptions, TryLockError},
-    io::{Read, Write},
-    path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-fn command(paths: &Paths, mode: &str) -> Command {
-    let mut command = Command::new(paths.binary("openpilot-usbgpu-model"));
-    command.arg(mode);
-    if mode != "--present" {
-        command.arg("--root").arg(&paths.repository);
-    }
-    command
-        .arg("--devices")
-        .arg(paths.system.join("sys/bus/usb/devices"))
-        .env_remove("CARROT_BIG_MODEL_STARTUP_FAILED")
-        .current_dir(&paths.repository);
-    command
+/// Hashing an installed 0.8 GB model takes a few seconds.
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// The internal model must be able to drive whatever happens here, so no
+/// failure or delay is an error of the boot.
+pub(super) fn prepare(paths: &Paths, stopped: &AtomicBool) {
+    prepare_within(paths, stopped, LIMIT);
 }
 
-/// Returns true only for a terminal delivery failure. Cancellation never starts manager.
-pub(super) fn prepare(paths: &Paths, stopped: &AtomicBool) -> Result<bool, Error> {
+fn prepare_within(paths: &Paths, stopped: &AtomicBool, limit: Duration) {
+    let started = Instant::now();
     // carrot launch: accept the pending external model once per real boot,
     // before delivery, modeld or jetlinkd read the selection.
-    if !Server(command(paths, "--freeze-boot").spawn()?)
-        .finish(stopped)?
-        .success()
-    {
-        eprintln!("Big model selection could not be frozen for this boot.");
-    }
-    if !Server(command(paths, "--present").spawn()?)
-        .finish(stopped)?
-        .success()
-        || stopped.load(Ordering::Relaxed)
-    {
-        return Ok(false);
-    }
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(paths.temporary.join("big_model_update.lock"))?;
-    loop {
-        if stopped.load(Ordering::Relaxed) {
-            return Ok(false);
-        }
-        match lock.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) => pause(Duration::from_millis(50), stopped),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
-    }
-    let mut spinner = Spinner::new(paths);
-    spinner.update("USB eGPU model\nchecking model catalog");
-    let mut child = Server(
-        command(paths, "--prepare-for-startup")
-            .arg("--retry-network")
-            .spawn()?,
-    );
-    let mut refreshed = Instant::now();
-    while !stopped.load(Ordering::Relaxed) {
-        if let Some(status) = child.0.try_wait()? {
-            if !status.success() {
-                eprintln!(
-                    "Selected eGPU model preparation failed; using the internal model this boot."
-                );
-            }
-            return Ok(!status.success());
-        }
-        if refreshed.elapsed() >= Duration::from_millis(250) {
-            if let Some(text) = progress(paths) {
-                spinner.update(&text);
-            }
-            refreshed = Instant::now();
-        }
-        pause(Duration::from_millis(25), stopped);
-    }
-    child.finish(stopped)?;
-    Ok(false)
-}
-
-fn progress(paths: &Paths) -> Option<String> {
-    let cache = env::var_os("CARROT_BIG_MODEL_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            paths
-                .system
-                .join("TICI")
-                .is_file()
-                .then(|| paths.data.join("media/0/carrot/models"))
-        })
-        .or_else(|| home::home_dir().map(|p| p.join(".comma/models")))?;
-    let mut bytes = Vec::new();
-    File::open(cache.join("status.json"))
-        .ok()?
-        .take(32769)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > 32768 {
-        return None;
-    }
-    status_text(&serde_json::from_slice(&bytes).ok()?)
-}
-
-fn status_text(value: &serde_json::Value) -> Option<String> {
-    if value.get("schema_version")?.as_u64()? != 1 {
-        return None;
-    }
-    let state = value.get("state")?.as_str()?;
-    let detail = if state == "waiting_for_network" {
-        format!(
-            "Waiting for network ({}); retrying in 30s",
-            value
-                .get("error_code")
-                .and_then(|v| v.as_str())
-                .unwrap_or("network")
-        )
-    } else if state == "downloading"
-        && value
-            .get("total_bytes")
-            .and_then(|v| v.as_u64())
-            .is_some_and(|v| v > 0)
-    {
-        let total = u128::from(value["total_bytes"].as_u64()?);
-        let done = u128::from(
-            value
-                .get("downloaded_bytes")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0),
-        );
-        format!("Downloading {}%", 100 * done / total)
-    } else {
-        value
-            .get("detail")
-            .and_then(|v| v.as_str())
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| state.replace('_', " "), str::to_owned)
-    };
-    Some(format!("USB eGPU model\n{detail}"))
-}
-
-// Best-effort UI is bounded independently of delivery. A stalled renderer cannot
-// fill a pipe and prevent retries/cancellation; restart at most once, like source.
-struct Spinner {
-    binary: PathBuf,
-    root: PathBuf,
-    child: Option<Server>,
-    attempts: u8,
-}
-impl Spinner {
-    fn new(paths: &Paths) -> Self {
-        Self {
-            binary: paths.binary("openpilot-spinner"),
-            root: paths.repository.clone(),
-            child: None,
-            attempts: 0,
-        }
-    }
-    fn start(&mut self) -> std::io::Result<()> {
-        if self.attempts >= 2 {
-            return Err(std::io::Error::other("spinner restart limit"));
-        }
-        self.attempts += 1;
-        let child = Command::new(&self.binary)
-            .arg("--source-root")
-            .arg(&self.root)
-            .stdin(Stdio::piped())
-            .spawn()?;
-        let child = Server(child);
-        let pipe = child
-            .0
-            .stdin
-            .as_ref()
-            .ok_or_else(|| std::io::Error::other("spinner stdin missing"))?;
-        let flags = rustix::fs::fcntl_getfl(pipe)?;
-        rustix::fs::fcntl_setfl(pipe, flags | rustix::fs::OFlags::NONBLOCK)?;
-        self.child = Some(child);
-        Ok(())
-    }
-    fn update(&mut self, text: &str) {
-        // Keep each write within Linux PIPE_BUF, including the delimiter.
-        let mut payload = text.chars().take(1000).collect::<String>();
-        payload.push('\n');
-        for _ in 0..2 {
-            let alive = self
-                .child
-                .as_mut()
-                .is_some_and(|child| matches!(child.0.try_wait(), Ok(None)));
-            if !alive {
-                self.child = None;
-                if self.start().is_err() {
-                    return;
-                }
-            }
-            let result = self
-                .child
-                .as_mut()
-                .and_then(|c| c.0.stdin.as_mut())
-                .map(|p| p.write_all(payload.as_bytes()));
-            match result {
-                Some(Ok(())) => return,
-                Some(Err(error)) if error.kind() == std::io::ErrorKind::WouldBlock => return,
-                _ => self.child = None,
-            }
-        }
+    for mode in ["--freeze-boot", "--boot"] {
+        let over = || started.elapsed() >= limit;
+        let run = || -> Result<bool, Error> {
+            let mut command = Command::new(paths.binary("openpilot-usbgpu-model"));
+            command
+                .args([mode, "--root"])
+                .arg(&paths.repository)
+                .current_dir(&paths.repository);
+            let status = Server(command.spawn()?)
+                .finish_when(|| stopped.load(Ordering::Relaxed) || over())?;
+            Ok(status.success())
+        };
+        let failure = match run() {
+            _ if stopped.load(Ordering::Relaxed) => return,
+            Ok(true) => continue,
+            Ok(false) if over() => format!("took over {} s", limit.as_secs_f64()),
+            Ok(false) => "failed".into(),
+            Err(error) => error.to_string(),
+        };
+        eprintln!("External model {mode}: {failure}. Starting on the internal model.");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn source_status_labels_preserve_network_and_integer_progress() {
-        use serde_json::json;
-        for (value, expected) in [
-            (json!({"state":"checking"}), "checking"),
-            (
-                json!({"state":"waiting_for_network","error_code":"dns"}),
-                "Waiting for network (dns); retrying in 30s",
-            ),
-            (
-                json!({"state":"downloading","downloaded_bytes":2,"total_bytes":3}),
-                "Downloading 66%",
-            ),
-            (
-                json!({"state":"installing","detail":"verified model"}),
-                "verified model",
-            ),
-            (
-                json!({"state":"waiting_for_ignition","detail":""}),
-                "waiting for ignition",
-            ),
-        ] {
-            let mut value = value;
-            value["schema_version"] = json!(1);
-            assert_eq!(
-                status_text(&value),
-                Some(format!("USB eGPU model\n{expected}"))
-            );
-        }
-        assert_eq!(
-            status_text(&json!({"schema_version":2,"state":"ready"})),
-            None
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    /// How long the manager waits for a model tool with this body.
+    fn boot(tool: &str, limit: f64) -> (f64, String) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            repository: root.path().into(),
+            data: root.path().into(),
+            temporary: root.path().into(),
+            system: root.path().into(),
+        };
+        let binary = paths.binary("openpilot-usbgpu-model");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(
+            &binary,
+            format!("#!/bin/sh\necho \"$1\" >> calls\n{tool}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        // Another updater may hold this for as long as its download takes.
+        let lock = fs::File::create(root.path().join("big_model_update.lock")).unwrap();
+        lock.lock().unwrap();
+        let started = Instant::now();
+        prepare_within(
+            &paths,
+            &AtomicBool::new(false),
+            Duration::from_secs_f64(limit),
         );
+        let took = started.elapsed().as_secs_f64();
+        (took, fs::read_to_string(root.path().join("calls")).unwrap())
+    }
+
+    #[test]
+    fn no_state_of_the_external_model_holds_the_manager_back() {
+        // Neither the network nor another updater's lock is waited for.
+        let (took, calls) = boot("exit 0", 20.);
+        assert_eq!(calls, "--freeze-boot\n--boot\n");
+        assert!(took < 5., "{took}");
+        // A tool that fails or hangs, on its lock or on the storage, costs the
+        // limit once, not once per step, and is not left behind.
+        assert!(boot("exit 1", 20.).0 < 5.);
+        let (took, _) = boot("exec sleep 60", 0.5);
+        assert!((0.5..3.).contains(&took), "{took}");
+        let (took, _) = boot("trap '' TERM; while :; do sleep 0.1; done", 0.5);
+        assert!((0.5..8.).contains(&took), "{took}");
     }
 }

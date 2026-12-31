@@ -80,6 +80,34 @@ pub fn installed(model: &Manifest, cache: &Path, assets: &Path) -> Result<Option
     Ok(Some(path))
 }
 
+/// `installed`, once its files still have the hashes they were downloaded with.
+/// A damaged install stops being one: `installed` compares sizes only, and
+/// modeld would load it before the next download replaces it.
+pub fn verified(model: &Manifest, cache: &Path, assets: &Path) -> Result<Option<PathBuf>, Error> {
+    let Some(existing) = installed(model, cache, assets)? else {
+        return Ok(None);
+    };
+    let root = existing
+        .parent()
+        .ok_or_else(|| Error::Invalid("installed model has no directory".into()))?;
+    match marker(root, model)? {
+        Some(catalog) => {
+            let intact = |path: &Path, digest: &str| sha256(path).is_ok_and(|sha| sha == digest);
+            if intact(&existing, &catalog.pickle.sha256)
+                && intact(&root.join("runtime.tar.gz"), &catalog.runtime.sha256)
+            {
+                return Ok(Some(existing));
+            }
+            fs::remove_file(root.join("installed.json"))?;
+            Ok(None)
+        }
+        None if native_worker_forced() => packaged::ensure(model, cache, assets),
+        // A native-package install has no carrot runtime: install carrot's
+        // artifacts so its own worker runs the model (client::python_worker).
+        None => Ok(None),
+    }
+}
+
 /// Install the original catalog's verified artifacts plus existing native companions.
 /// Missing native support retains downloaded data and leaves the internal model selected.
 pub fn ensure(
@@ -112,23 +140,8 @@ pub fn ensure_fallible(
     progress: &mut impl FnMut(u64, u64) -> Result<(), Error>,
 ) -> Result<Option<PathBuf>, Error> {
     let native = native_worker_forced();
-    if let Some(existing) = installed(model, cache, assets)? {
-        let root = existing
-            .parent()
-            .ok_or_else(|| Error::Invalid("installed model has no directory".into()))?;
-        match marker(root, model)? {
-            Some(catalog) => {
-                if sha256(&existing)? == catalog.pickle.sha256
-                    && sha256(&root.join("runtime.tar.gz"))? == catalog.runtime.sha256
-                {
-                    return Ok(Some(existing));
-                }
-            }
-            None if native => return packaged::ensure(model, cache, assets),
-            // A native-package install has no carrot runtime: install carrot's
-            // artifacts so its own worker runs the model (client::python_worker).
-            None => {}
-        }
+    if let Some(existing) = verified(model, cache, assets)? {
+        return Ok(Some(existing));
     }
     if native && packaged::present(assets, model)? {
         return packaged::ensure(model, cache, assets);
@@ -270,5 +283,46 @@ mod tests {
             assert_eq!(ready.as_ref(), Some(&path), "{key}");
             crate::worker_artifact::bind(&path, &assets).unwrap_or_else(|e| panic!("{key}: {e}"));
         }
+    }
+
+    #[test]
+    fn a_damaged_install_is_not_loaded_while_there_is_no_network() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        fs::create_dir(&cache).unwrap();
+        let digest = |bytes: &str| {
+            let path = root.path().join("bytes");
+            fs::write(&path, bytes).unwrap();
+            sha256(&path).unwrap()
+        };
+        let (pickle, runtime) = (digest("model"), digest("archive"));
+        let model: Manifest = serde_json::from_value(serde_json::json!({
+            "model_id": "test", "filename": "test.pkl", "size": 5, "sha256": pickle,
+            "url": "https://example.com/test/test.pkl",
+        }))
+        .unwrap();
+        let directory = cache.join("precompiled").join(&pickle);
+        let folder = format!("runtime-{}", &runtime[..16]);
+        fs::create_dir_all(directory.join(&folder)).unwrap();
+        fs::write(directory.join("model.pkl"), "model").unwrap();
+        fs::write(directory.join("runtime.tar.gz"), "archive").unwrap();
+        let value = serde_json::json!({
+            "protocol": 1, "format": "comma-generic-onnx", "gpu_arch": "gfx1200",
+            "serialization": "persistent-buffer-v1", "frame_skip": 4,
+            "camera_resolutions": [[1928, 1208], [1344, 760]], "model_sha256": pickle,
+            "pickle": {"url": "test.pkl", "size": 5, "sha256": pickle},
+            "runtime": {"url": "runtime.tar.gz", "size": 7, "sha256": runtime},
+            "catalog_url": catalog_url(&model).unwrap(), "runtime_directory": folder,
+        });
+        fs::write(directory.join("installed.json"), value.to_string()).unwrap();
+        let ready = |check: fn(&Manifest, &Path, &Path) -> Result<Option<PathBuf>, Error>| {
+            check(&model, &cache, root.path()).unwrap().is_some()
+        };
+        assert!(ready(verified) && ready(installed));
+        // The same size with other bytes, as after a power cut.
+        fs::write(directory.join("model.pkl"), "mXdel").unwrap();
+        assert!(ready(installed), "the size alone shows nothing");
+        assert!(!ready(verified));
+        assert!(!ready(installed), "modeld would load it");
     }
 }
