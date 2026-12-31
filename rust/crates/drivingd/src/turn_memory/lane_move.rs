@@ -17,10 +17,16 @@
 //! what the others taught, it knew 251 of 533 changes before the line and was wrong 3 or 4
 //! times; the rule before it, on push, distance and speed toward the line, 176 and 55 times.
 //!
-//! Only over a line that was dashed white before the car came near it: from a yellow centre
-//! line or a blue one the car must come back with the hands off. Not in a turn (45 degrees of
-//! wheel), not with a car beside, by the checks of a lane change with the lever, or the other
-//! turn signal, and nothing reaches `DesireHelper`, the lamps or remote models.
+//! Only over a line that was white before the car came near it: from a yellow centre line or a
+//! blue one the car must come back with the hands off. Over a dashed one at once, over a solid
+//! or double one when the score has stayed for 0.15 s and nothing yellow or blue was read in
+//! the last 3 s. With the dashed ones alone 90 of the 283 changes missed in those 100 h had the
+//! score in time; now 300 of 533 are known before the line, on 14 ways to split the drives, and
+//! the wrong ones are the same 3 to 5.
+//!
+//! Not in a turn (45 degrees of wheel), not with a car beside, by the checks of a lane change
+//! with the lever, or the other turn signal, and nothing reaches `DesireHelper`, the lamps or
+//! remote models.
 use openpilot_control_policy::over_line::{GONE, TOLD};
 use std::collections::VecDeque;
 
@@ -36,6 +42,9 @@ const RATE_WINDOW_S: f64 = 0.5;
 /// was told of a change again on the very next frame. The first notice does not wait: that
 /// would lose 7 of 243 in time.
 const AGAIN: f64 = 0.3;
+/// The score has to stay for this many frames (0.15 s) over a white line that is not dashed: a
+/// peak of one to three was wrong 3 times.
+const STAYS: u32 = 4;
 /// The model's lines move over by a lane when the car is on one, at once or in a few frames.
 const SWAP: f64 = 0.8;
 const OVER: f64 = 1.;
@@ -66,6 +75,8 @@ pub struct View {
     pub over: [f64; 2],
     /// The line was dashed white before the car came near it.
     pub dashed: [bool; 2],
+    /// It was another white one, for certain.
+    pub white: [bool; 2],
 }
 
 /// Angle and torque are left positive.
@@ -93,6 +104,8 @@ pub struct LaneMove {
     last: Option<f64>,
     track: VecDeque<(f64, [f64; 2])>,
     hold: Option<Hold>,
+    /// Frames in a row with the score over `TOLD`.
+    sure: [u32; 2],
     /// A notice has ended on that side and the score has not let go since.
     ended: [bool; 2],
     /// The driver refused a lane change he had asked for: nothing is told until the score,
@@ -158,6 +171,18 @@ impl LaneMove {
             // The next attempt.
             self.ended[side] &= view.over[side] >= GONE;
             self.refused[side] &= view.over[side] >= GONE;
+            self.sure[side] = if view.over[side] > TOLD {
+                self.sure[side].saturating_add(1)
+            } else {
+                0
+            };
+            let needed = if view.dashed[side] {
+                1
+            } else if view.white[side] {
+                STAYS
+            } else {
+                u32::MAX
+            };
             let free = !car.beside[side] && !car.lamp[1 - side] && !out;
             if let Some(hold) = self.hold.as_mut().filter(|hold| hold.side == side) {
                 // In the next lane both lines move over at once, or this one is farther off and
@@ -193,10 +218,9 @@ impl LaneMove {
             } else if self.hold.is_none()
                 && free
                 && push >= -PUSH
-                && view.over[side] > TOLD
+                && self.sure[side] >= needed
                 && (!self.ended[side] || rate > AGAIN)
                 && !self.refused[side]
-                && view.dashed[side]
                 && view.edge[side] - near > ROOM
             {
                 self.ended[side] = false;
@@ -240,6 +264,7 @@ mod tests {
                 edge: [9., 6.],
                 over: [0., 0.99],
                 dashed: [true; 2],
+                white: [false; 2],
             },
             rate: 0.5,
         }
@@ -266,6 +291,7 @@ mod tests {
                 view.edge.reverse();
                 view.over.reverse();
                 view.dashed.reverse();
+                view.white.reverse();
             }
             let side = self.m.update(self.now, Some(&car), Some(&view));
             side.map(|side| if self.mirror { 1 - side } else { side })
@@ -327,7 +353,7 @@ mod tests {
         type Case<'a> = (&'a str, &'a dyn Fn(&mut Scene));
         let cases: [Case<'_>; 7] = [
             ("in a turn", &|s| s.car.wheel = 50.),
-            ("yellow, solid or unknown", &|s| s.view.dashed[1] = false),
+            ("yellow, blue or unknown", &|s| s.view.dashed[1] = false),
             ("pushed back", &|s| s.car.torque = 200.),
             ("the edge of the road", &|s| s.view.edge[1] = 1.6),
             ("a car beside", &|s| s.car.beside[1] = true),
@@ -336,6 +362,32 @@ mod tests {
         ];
         for (why, change) in cases {
             assert!(none(change), "{why}");
+        }
+    }
+
+    /// As on 2026-12-30 (83/156): solid white, the score over the mark well before the line.
+    #[test]
+    fn over_another_white_line_the_score_has_to_stay() {
+        for mirror in [false, true] {
+            let (mut drive, mut s) = (drive(mirror), scene());
+            (s.view.dashed, s.view.white) = ([false; 2], [false, true]);
+            // The first one only starts it.
+            let out = drive.run(&mut s, 5);
+            assert_eq!(out, [None, None, None, None, Some(1)]);
+            // Peaks of three frames are not enough, nor is what was before a gap.
+            let (mut drive, mut s) = (self::drive(mirror), scene());
+            (s.view.dashed, s.view.white, s.rate) = ([false; 2], [false, true], 0.1);
+            for _ in 0..5 {
+                s.view.over[1] = 0.99;
+                assert!(drive.run(&mut s, 3).iter().all(Option::is_none));
+                s.view.over[1] = 0.97;
+                assert_eq!(drive.step(&mut s), None);
+            }
+            s.view.over[1] = 0.99;
+            drive.run(&mut s, 3);
+            drive.now += 0.2;
+            let out = drive.run(&mut s, 5);
+            assert_eq!(out, [None, None, None, None, Some(1)]);
         }
     }
 

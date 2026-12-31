@@ -441,6 +441,11 @@ fn view(
             edge,
             over,
             dashed: line.colour.map(|colour| colour == 10),
+            white: std::array::from_fn(|side| {
+                // 15, a double line that is dashed on one side: at night the camera also says it
+                // of the blue one of a bus lane, and one of 20 notices there was wrong.
+                matches!(line.colour[side], 11..=14 | 16..=19) && !line.tinted[side]
+            }),
         })
 }
 
@@ -1278,6 +1283,7 @@ mod tests {
             edge: [9., 6.],
             over: [0.; 2],
             dashed: [true; 2],
+            white: [false; 2],
         });
         (m, f)
     }
@@ -1569,10 +1575,38 @@ mod tests {
         let seen = observe(-1.8)?.unwrap();
         assert!(close(seen.line[0], 1.8) && close(seen.line[1], 1.6));
         assert_eq!((seen.edge, seen.over), ([6., 5.], [0.; 2]));
-        assert_eq!(seen.dashed, [true, false]);
+        assert_eq!((seen.dashed, seen.white), ([true, false], [false; 2]));
         assert!(observe(-0.7)?.unwrap().over[0] > 0.);
         m.observe(None, Some(&inputs));
         assert_eq!(m.view, None);
+        // Solid and double solid; dashed on one side; not known and dashed; yellow just before.
+        for (kinds, dashed, white) in [
+            (vec![[11, 14]], [false; 2], [true; 2]),
+            (vec![[12, 15]], [false; 2], [true, false]),
+            (vec![[0, 10]], [false, true], [false; 2]),
+            (
+                vec![[21, 11], [11, 11], [11, 11]],
+                [false; 2],
+                [false, true],
+            ),
+        ] {
+            let mut m = TurnMemory::default();
+            for kind in &kinds {
+                let car = message(|root| {
+                    let mut car = root.init_car_state();
+                    car.set_v_ego(20.);
+                    car.set_left_lane_line(kind[0]);
+                    car.set_right_lane_line(kind[1]);
+                });
+                let mut topics = Topics::new(crate::bus::TOPICS, Default::default())?;
+                topics.update(10.01, &[car])?;
+                let words = model(-1.8);
+                let reader = capnp::serialize::read_message(&words[..], Default::default())?;
+                m.observe(Some(reader.get_root()?), Some(&Inputs::read(&topics)?));
+            }
+            let seen = m.view.unwrap();
+            assert_eq!((seen.dashed, seen.white), (dashed, white), "{kinds:?}");
+        }
         Ok(())
     }
 
