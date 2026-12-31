@@ -284,6 +284,24 @@ mod tests {
                 "PaddleMode"
             ]
         ));
+        // Its auto-resume waits for the planner.
+        assert!(has(&first, &["StopDistanceCarrot", "MyDrivingMode"]));
+
+        // SpeedFromPCM 0 or 3: its cruise buttons follow the planner's speed.
+        let [first, folded, hidden] = shipped(&known("hyundai", &["pcm", "plan"]));
+        let used = [first, folded].concat();
+        assert!(has(
+            &used,
+            &[
+                "TFollowGap4",
+                "CruiseMaxVals0",
+                "LeadAccelResponseTF4",
+                "TrafficStopGap",
+                "StopGoLongAssist",
+                "CruiseButtonTest1"
+            ]
+        ));
+        assert!(has(&hidden, &["LongTuningKpV", "StoppingAccel"]));
 
         // Tesla: a parent that goes leaves the children this car uses.
         let [first, _, hidden] = shipped(&known("tesla", &["angle", "long"]));
@@ -346,7 +364,7 @@ mod tests {
 
     #[test]
     fn car_facts_come_from_car_params() {
-        let car = |set: &dyn Fn(openpilot_cereal::car_capnp::car_params::Builder<'_>)| {
+        let bytes = |set: &dyn Fn(openpilot_cereal::car_capnp::car_params::Builder<'_>)| {
             let mut message = capnp::message::Builder::new_default();
             let mut cp =
                 message.init_root::<openpilot_cereal::car_capnp::car_params::Builder<'_>>();
@@ -354,7 +372,10 @@ mod tests {
             cp.set_car_fingerprint("HYUNDAI_IONIQ_5_PE");
             cp.set_flags(CANFD | CANFD_HDA2);
             set(cp);
-            facts(&capnp::serialize::write_message_to_words(&message))
+            capnp::serialize::write_message_to_words(&message)
+        };
+        let car = |set: &dyn Fn(openpilot_cereal::car_capnp::car_params::Builder<'_>)| {
+            facts(&bytes(set), 2)
         };
         let angle = openpilot_cereal::car_capnp::car_params::SteerControlType::Angle;
         assert_eq!(
@@ -374,10 +395,26 @@ mod tests {
             .unwrap(),
             ["pcm", "min_steer", "HYUNDAI_IONIQ_5_PE", "hyundai"]
         );
+        // Which SpeedFromPCM lets the planner's speed reach which car's buttons.
+        for (brand, long, modes) in [
+            ("hyundai", false, vec![0, 3]),
+            ("mazda", false, vec![0, 3]),
+            ("hyundai", true, vec![]),
+            ("toyota", false, vec![]),
+        ] {
+            let bytes = bytes(&|mut cp| {
+                cp.set_brand(brand);
+                cp.set_pcm_cruise(true);
+                cp.set_openpilot_longitudinal_control(long);
+            });
+            let plan = |mode: &i64| facts(&bytes, *mode).unwrap().contains(&"plan".into());
+            let found: Vec<i64> = (0..4).filter(plan).collect();
+            assert_eq!(found, modes, "{brand} {long}");
+        }
         // Not driving this car: the menu keeps everything.
         assert_eq!(car(&|mut cp| cp.set_dashcam_only(true)), None);
         assert_eq!(car(&|mut cp| cp.set_passive(true)), None);
         assert_eq!(car(&|mut cp| cp.set_brand("mock")), None);
-        assert_eq!(facts(b"garbage"), None);
+        assert_eq!(facts(b"garbage", 0), None);
     }
 }

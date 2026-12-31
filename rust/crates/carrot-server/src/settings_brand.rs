@@ -6,6 +6,7 @@ use crate::{
     settings_menu::count_items,
     Error, Value,
 };
+use num_traits::ToPrimitive;
 
 // opendbc HyundaiFlags.
 const CANFD: u32 = 1 << 13;
@@ -25,9 +26,10 @@ pub struct Vehicle {
 }
 
 /// The car of the last drive: its brand and model, `canfd` (Hyundai), `angle`
-/// steering, `long` (openpilot longitudinal), `pcm` cruise and `min_steer`
-/// speed. None for a car that is not known or only watched.
-pub(crate) fn facts(car_params: &[u8]) -> Option<Vec<String>> {
+/// steering, `long` (openpilot longitudinal), `pcm` cruise, `min_steer` speed
+/// and `plan`: SpeedFromPCM (0 or 3) lets the planner's speed press the buttons
+/// of the car's own cruise. None for a car that is not known or only watched.
+pub(crate) fn facts(car_params: &[u8], speed_from_pcm: i64) -> Option<Vec<String>> {
     let reader =
         capnp::serialize::read_message(&mut std::io::Cursor::new(car_params), Default::default())
             .ok()?;
@@ -39,12 +41,19 @@ pub(crate) fn facts(car_params: &[u8]) -> Option<Vec<String>> {
         return None;
     }
     let angle = openpilot_cereal::car_capnp::car_params::SteerControlType::Angle;
+    let (long, pcm) = (cp.get_openpilot_longitudinal_control(), cp.get_pcm_cruise());
+    // controlsd hud.rs picks the speed, only these two brands press for it.
+    let plan = pcm
+        && !long
+        && matches!(brand.as_str(), "hyundai" | "mazda")
+        && !matches!(speed_from_pcm, 1 | 2);
     let mut facts: Vec<String> = [
         ("canfd", brand == "hyundai" && cp.get_flags() & CANFD != 0),
         ("angle", cp.get_steer_control_type().ok()? == angle),
-        ("long", cp.get_openpilot_longitudinal_control()),
-        ("pcm", cp.get_pcm_cruise()),
+        ("long", long),
+        ("pcm", pcm),
         ("min_steer", cp.get_min_steer_speed() > 0.),
+        ("plan", plan),
     ]
     .into_iter()
     .filter(|(_, holds)| *holds)
@@ -68,6 +77,12 @@ impl Vehicle {
                 }
             }
         }
+        let speed_from_pcm = params
+            .get("SpeedFromPCM", &Value::integer(2))
+            .int()
+            .ok()
+            .and_then(|value| value.to_i64())
+            .unwrap_or(2);
         Ok(Self {
             brand: params.vehicle_brand().trim().to_lowercase(),
             ray_pedal_control: params.ray_pedal_control(),
@@ -77,7 +92,7 @@ impl Vehicle {
             facts: params
                 .native_params()
                 .and_then(|params| params.get("CarParamsPersistent").ok().flatten())
-                .and_then(|bytes| facts(&bytes)),
+                .and_then(|bytes| facts(&bytes, speed_from_pcm)),
             changed,
         })
     }

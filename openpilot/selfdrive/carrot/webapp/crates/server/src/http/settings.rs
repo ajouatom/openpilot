@@ -600,9 +600,11 @@ impl SettingsSource {
                     data.can_customize = self.observer.is_some();
                 }
             }
-            let facts = self.params().ok()?.vehicle_facts();
+            let params = self.params().ok()?;
+            let facts = params.vehicle_facts();
             let device = self.device_type().and_then(Result::ok).unwrap_or_default();
             settings::set_aside_unused(&mut data, facts.as_deref(), &device);
+            settings::observe_found(&mut data, &params);
             Some(data)
         }
         #[cfg(not(unix))]

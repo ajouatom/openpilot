@@ -1255,7 +1255,7 @@
       "unit": 1,
       "display_unit": "speedKph",
       "detail_parent": "CruiseCoastingPercent",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "크루즈",
@@ -1273,7 +1273,7 @@
       "default": 0,
       "unit": 1,
       "display_unit": "percent",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "크루즈",
@@ -1405,7 +1405,7 @@
       "default": 160,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1423,7 +1423,7 @@
       "default": 160,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1441,7 +1441,7 @@
       "default": 120,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1459,7 +1459,7 @@
       "default": 100,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1477,7 +1477,7 @@
       "default": 80,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1495,7 +1495,7 @@
       "default": 70,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "가속설정",
@@ -1513,7 +1513,7 @@
       "default": 60,
       "unit": 5,
       "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "주행튜닝",
@@ -1530,8 +1530,7 @@
       "max": 1000,
       "default": 600,
       "unit": 10,
-      "display_unit": "distanceCm",
-      "cars": ["long"]
+      "display_unit": "distanceCm"
     },
     {
       "group": "주행튜닝",
@@ -1549,7 +1548,7 @@
       "default": 10,
       "unit": 10,
       "detail_parent": "StopDistanceCarrot",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "감속제어",
@@ -1568,7 +1567,7 @@
       "unit": 100,
       "display_unit": "distanceCm",
       "detail_parent": "TrafficLightDetectMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "감속제어",
@@ -1587,7 +1586,7 @@
       "unit": 100,
       "display_unit": "distanceCm",
       "detail_parent": "TrafficLightDetectMode",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "주행튜닝",
@@ -1660,7 +1659,7 @@
       "max": 200,
       "default": 20,
       "unit": 5,
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "주행튜닝",
@@ -1678,7 +1677,7 @@
       "default": 50,
       "unit": 5,
       "detail_parent": "StopDistanceCarrot",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "감속제어",
@@ -1812,7 +1811,7 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "cars": ["hyundai canfd long"]
+      "cars": ["hyundai canfd long", "hyundai canfd plan"]
     },
     {
       "group": "조향일반",
@@ -4586,7 +4585,7 @@
       "max": 300,
       "default": 110,
       "unit": 5,
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4604,7 +4603,7 @@
       "max": 300,
       "default": 120,
       "unit": 5,
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4622,7 +4621,7 @@
       "max": 300,
       "default": 140,
       "unit": 5,
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4640,7 +4639,7 @@
       "max": 300,
       "default": 160,
       "unit": 5,
-      "cars": ["hyundai long"]
+      "cars": ["hyundai long", "hyundai plan"]
     },
     {
       "group": "차량간격",
@@ -4685,7 +4684,7 @@
           "5 最大跟随（测试）"
         ]
       },
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4734,7 +4733,7 @@
         ]
       },
       "detail_parent": "LeadAccelResponse",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4783,7 +4782,7 @@
         ]
       },
       "detail_parent": "LeadAccelResponse",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4832,7 +4831,7 @@
         ]
       },
       "detail_parent": "LeadAccelResponse",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4881,7 +4880,7 @@
         ]
       },
       "detail_parent": "LeadAccelResponse",
-      "cars": ["hyundai long"]
+      "cars": ["hyundai long", "hyundai plan"]
     },
     {
       "group": "차량간격",
@@ -4970,7 +4969,7 @@
         ]
       },
       "detail_parent": "CruiseGapLevels",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -4989,7 +4988,7 @@
       "unit": 5,
       "display_unit": "percent",
       "detail_parent": "CruiseGapLevels",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -5008,7 +5007,7 @@
       "unit": 10,
       "display_unit": "percent",
       "detail_parent": "CruiseGapLevels",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -5025,7 +5024,7 @@
       "max": 3,
       "default": 0,
       "unit": 1,
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -5043,7 +5042,7 @@
       "default": 5,
       "unit": 1,
       "detail_parent": "StopGoLongAssist",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "차량간격",
@@ -5061,7 +5060,7 @@
       "default": 5,
       "unit": 1,
       "detail_parent": "StopGoLongAssist",
-      "cars": ["long"]
+      "cars": ["long", "plan"]
     },
     {
       "group": "감속제어",
@@ -5133,8 +5132,7 @@
       "min": 1,
       "max": 4,
       "default": 3,
-      "unit": 1,
-      "cars": ["long"]
+      "unit": 1
     },
     {
       "group": "가속설정",
@@ -5152,8 +5150,7 @@
       "max": 2,
       "default": 0,
       "unit": 1,
-      "detail_parent": "MyDrivingMode",
-      "cars": ["long"]
+      "detail_parent": "MyDrivingMode"
     },
     {
       "group": "감속제어",

@@ -95,21 +95,29 @@ fn vehicle_from_cp(bytes: &[u8]) -> Option<(String, bool, String)> {
 }
 
 /// What the catalog's `cars` conditions ask about, as carrot-server's `facts`:
-/// brand, model, `canfd` (Hyundai), `angle` steering, `long`, `pcm` and
-/// `min_steer`. None for a car that is not known or only watched.
-fn facts_from_cp(bytes: &[u8]) -> Option<Vec<String>> {
+/// brand, model, `canfd` (Hyundai), `angle` steering, `long`, `pcm`,
+/// `min_steer` and `plan`: SpeedFromPCM (0 or 3) lets the planner's speed press
+/// the buttons of the car's own cruise. None for a car that is not known or only watched.
+fn facts_from_cp(bytes: &[u8], speed_from_pcm: i64) -> Option<Vec<String>> {
     with_car_params(bytes, |cp| {
         let brand = cp.get_brand().ok()?.to_str().ok()?.trim().to_lowercase();
         if matches!(brand.as_str(), "" | "mock") || cp.get_dashcam_only() || cp.get_passive() {
             return None;
         }
         let angle = cp.get_steer_control_type().ok()? == car_params::SteerControlType::Angle;
+        let (long, pcm) = (cp.get_openpilot_longitudinal_control(), cp.get_pcm_cruise());
+        // controlsd hud.rs picks the speed, only these two brands press for it.
+        let plan = pcm
+            && !long
+            && matches!(brand.as_str(), "hyundai" | "mazda")
+            && !matches!(speed_from_pcm, 1 | 2);
         let mut facts: Vec<String> = [
             ("canfd", brand == "hyundai" && cp.get_flags() & CANFD != 0),
             ("angle", angle),
-            ("long", cp.get_openpilot_longitudinal_control()),
-            ("pcm", cp.get_pcm_cruise()),
+            ("long", long),
+            ("pcm", pcm),
             ("min_steer", cp.get_min_steer_speed() > 0.),
+            ("plan", plan),
         ]
         .into_iter()
         .filter(|(_, holds)| *holds)
@@ -226,7 +234,7 @@ impl Params {
     /// None while the car is unknown: every setting for a car stays in the menu.
     pub fn vehicle_facts(&self) -> Option<Vec<String>> {
         let bytes = self.value("CarParamsPersistent", MAX_CAR_PARAMS as u64);
-        facts_from_cp(&bytes.ok()?)
+        facts_from_cp(&bytes.ok()?, self.setting_int("SpeedFromPCM").unwrap_or(2))
     }
 
     /// Keep the selected car and the detected model together, even within one brand.
@@ -326,14 +334,22 @@ mod tests {
         cp.set_steer_control_type(car_params::SteerControlType::Angle);
         cp.set_openpilot_longitudinal_control(true);
         assert_eq!(
-            facts_from_cp(&write_message_to_words(&message)).unwrap(),
+            facts_from_cp(&write_message_to_words(&message), 0).unwrap(),
             ["canfd", "angle", "long", "HYUNDAI_IONIQ_5_PE", "hyundai"]
         );
+        // Its own cruise: the planner's speed counts with SpeedFromPCM 0 and 3.
+        let mut cp = message.get_root::<car_params::Builder>().unwrap();
+        cp.set_openpilot_longitudinal_control(false);
+        cp.set_pcm_cruise(true);
+        for (mode, plan) in [(0, true), (1, false), (2, false), (3, true)] {
+            let facts = facts_from_cp(&write_message_to_words(&message), mode).unwrap();
+            assert_eq!(facts.iter().any(|fact| fact == "plan"), plan, "{mode}");
+        }
         let mut cp = message.get_root::<car_params::Builder>().unwrap();
         cp.set_dashcam_only(true);
-        assert_eq!(facts_from_cp(&write_message_to_words(&message)), None);
-        assert_eq!(facts_from_cp(&car("mock", "MOCK", false, 0)), None);
-        assert_eq!(facts_from_cp(b"broken"), None);
+        assert_eq!(facts_from_cp(&write_message_to_words(&message), 0), None);
+        assert_eq!(facts_from_cp(&car("mock", "MOCK", false, 0), 0), None);
+        assert_eq!(facts_from_cp(b"broken", 0), None);
     }
 
     #[test]

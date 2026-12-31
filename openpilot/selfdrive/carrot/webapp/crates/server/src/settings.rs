@@ -347,6 +347,20 @@ pub(crate) fn read(
     Some((result, scope))
 }
 
+/// What only the search finds shows its value too. One that `hidden_brands`
+/// left out of `read` has none yet.
+#[cfg(unix)]
+pub(crate) fn observe_found(data: &mut SettingsSnapshot, params: &carrot_platform::Params) {
+    for (name, item) in &data.items {
+        if item.spec.search_only
+            && !data.values.contains_key(name)
+            && let Some(value) = observed_value(params, name, &item.spec, data.max_gap_levels)
+        {
+            data.values.insert(name.clone(), value);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn observed_value(
     params: &carrot_platform::Params,
