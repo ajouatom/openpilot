@@ -20,6 +20,7 @@ pub(crate) fn payload(app: &Application) -> Result<Value, Error> {
         &params.vehicle_brand(),
         params.ray_pedal_control(),
         params.hda1_ccnc(),
+        &crate::params_http::device_type(),
     )?;
     let mut names = HashSet::new();
     let mut values = Vec::new();

@@ -217,6 +217,7 @@ impl Application {
             &params.vehicle_brand(),
             params.ray_pedal_control(),
             params.hda1_ccnc(),
+            &crate::params_http::device_type(),
         )?;
         let payload = catalog.payload(&self.config.settings, params.has_params());
         let mut response = Value::object([("ok", Value::Bool(true))]);

@@ -155,6 +155,7 @@ struct Builder {
     names: Vec<&'static str>,
     cached: Map<String, Value>,
     params: Option<openpilot_params::Params>,
+    c4: bool,
     settings: Map<String, Value>,
     next_params: f64,
     release: Option<Value>,
@@ -191,6 +192,9 @@ impl Builder {
             names,
             cached: Map::new(),
             params: openpilot_params::Params::for_runtime().ok(),
+            c4: openpilot_hardware_info::for_runtime()
+                .get_device_type()
+                .is_ok_and(|name| name == "mici"),
             settings: Map::new(),
             next_params: 0.,
             release: crate::jetson_model::selected_release(&crate::jetson_model::library()),
@@ -247,7 +251,14 @@ impl Builder {
             self.settings = PARAMS
                 .iter()
                 .filter_map(|key| {
-                    Some(((*key).to_owned(), json!(STANDARD.encode(self.param(key)?))))
+                    // The C4 menu has no ShowDateTime (its own screen shows no
+                    // clock): the external HUD keeps its default clock.
+                    let value = if self.c4 && *key == "ShowDateTime" {
+                        b"1".to_vec()
+                    } else {
+                        self.param(key)?
+                    };
+                    Some(((*key).to_owned(), json!(STANDARD.encode(value))))
                 })
                 .collect();
             self.next_params = now + 1.;

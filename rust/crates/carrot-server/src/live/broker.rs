@@ -32,6 +32,7 @@ pub(super) struct Broker {
     snapshot: Value,
     last_poll: Option<Instant>,
     engaged: watch::Sender<bool>,
+    c4: bool,
 }
 pub(super) fn wall_ms() -> u128 {
     SystemTime::now()
@@ -62,6 +63,7 @@ impl Broker {
             ]),
             last_poll: None,
             engaged,
+            c4: crate::params_http::device_type() == "mici",
         })
     }
     fn age(&self) -> Value {
@@ -189,7 +191,16 @@ impl Broker {
             PARAMS
                 .into_iter()
                 .map(|name| {
-                    let value = if name == "IsMetric" {
+                    // The C4 screen is the same for everybody and its menu lost
+                    // these two: the web must not follow an old stored value.
+                    let fixed = match name {
+                        "ShowRadarInfo" => Some("3"),
+                        "ShowDateTime" => Some("0"),
+                        _ => None,
+                    };
+                    let value = if let Some(fixed) = fixed.filter(|_| self.c4) {
+                        Value::text(fixed)
+                    } else if name == "IsMetric" {
                         Value::text(if params.get(name, &Value::Null).truth() {
                             "1"
                         } else {

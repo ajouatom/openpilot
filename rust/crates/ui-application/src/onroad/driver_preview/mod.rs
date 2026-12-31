@@ -64,7 +64,6 @@ impl DriverPreview {
                     alert_visible,
                     compact: self.compact,
                     always_on_dm: realtime.always_on_dm,
-                    dm_preview_always: realtime.dm_preview_always,
                     dm_off: realtime.dm_off || engine_mode(&sm.state, ui.started_frame, now)?,
                 },
                 ui.started_frame,
@@ -232,7 +231,7 @@ mod tests {
         capnp::serialize::write_message_to_words(&message)
     }
 
-    /// Owner 12-23: no eyes in the engine mode, although DmPreviewAlways shows them
+    /// Owner 12-23: no eyes in the engine mode, although the C4 shows them
     /// everywhere else. They are back once it ends or the car is silent.
     #[test]
     fn no_eyes_while_the_engine_mode_runs() -> Result<(), crate::Error> {
@@ -241,7 +240,6 @@ mod tests {
             Ok(visibility::visible(visibility::Input {
                 started: true,
                 compact: true,
-                dm_preview_always: true,
                 dm_off: engine_mode(sm, -1, now)?,
                 ..Default::default()
             }))

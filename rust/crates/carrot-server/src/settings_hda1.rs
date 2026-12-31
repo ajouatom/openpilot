@@ -105,7 +105,7 @@ mod tests {
         let catalog = catalog();
         let all = ["Plain", "Hda1Only", "NotOnGm"];
         let (group, menu, count, menu_count) =
-            listed(&catalog.for_brand("hyundai", false, true).unwrap());
+            listed(&catalog.for_brand("hyundai", false, true, "tici").unwrap());
         assert_eq!(
             (group, menu),
             (
@@ -118,21 +118,45 @@ mod tests {
         // Any other car, and a car not identified yet (no brand): hidden.
         for brand in ["hyundai", ""] {
             let (group, menu, count, menu_count) =
-                listed(&catalog.for_brand(brand, false, false).unwrap());
+                listed(&catalog.for_brand(brand, false, false, "tici").unwrap());
             assert_eq!(group, ["Plain", "NotOnGm"]);
             assert_eq!(menu, ["Plain", "NotOnGm"]);
             assert!(count.number_eq(2) && menu_count.number_eq(2));
         }
 
         // The brand rule still applies on its own and together with visible_hda1.
-        let (group, ..) = listed(&catalog.for_brand("gm", false, true).unwrap());
+        let (group, ..) = listed(&catalog.for_brand("gm", false, true, "tici").unwrap());
         assert_eq!(group, ["Plain", "Hda1Only"]);
         let (group, menu, count, menu_count) =
-            listed(&catalog.for_brand("gm", false, false).unwrap());
+            listed(&catalog.for_brand("gm", false, false, "tici").unwrap());
         assert_eq!(
             (group, menu),
             (vec!["Plain".to_string()], vec!["Plain".to_string()])
         );
         assert!(count.number_eq(1) && menu_count.number_eq(1));
+    }
+
+    #[test]
+    fn a_setting_without_use_on_the_device_leaves_its_menu() {
+        let data = r#"{"params": [
+            {"group": "g", "name": "Plain"},
+            {"group": "g", "name": "BigScreen", "hidden_devices": ["mici"]}],
+          "menu": [{"id": "c", "ko": "c", "groups": [
+            {"id": "m", "ko": "m", "params": ["Plain", "BigScreen"]}]}]}"#;
+        let catalog = Catalog::from_data(Value::parse(data).unwrap()).unwrap();
+        for (device, names) in [
+            ("mici", vec!["Plain"]),
+            ("tici", vec!["Plain", "BigScreen"]),
+            ("tizi", vec!["Plain", "BigScreen"]),
+            ("unknown", vec!["Plain", "BigScreen"]),
+        ] {
+            let (group, menu, count, menu_count) =
+                listed(&catalog.for_brand("hyundai", false, false, device).unwrap());
+            assert_eq!(group, names, "{device}");
+            assert_eq!(menu, names, "{device}");
+            assert!(
+                count.number_eq(names.len() as i64) && menu_count.number_eq(names.len() as i64)
+            );
+        }
     }
 }

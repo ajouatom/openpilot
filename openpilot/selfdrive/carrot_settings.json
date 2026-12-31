@@ -3092,6 +3092,9 @@
       "cgroup": "启动设置",
       "ctitle": "始终显示 DM 预览",
       "cdescr": "开启后，即使未启用巡航，C4 也会显示驾驶员眼睛预览。警告仍只在巡航时出现。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 1,
       "default": 0,
@@ -3257,6 +3260,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示调试信息",
       "cdescr": "0: 隐藏\n1–2: 显示调试信息",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 2,
       "default": 1,
@@ -3273,6 +3279,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示胎压 (TPMS) 信息",
       "cdescr": "0: 隐藏\n1: 上方\n2: 下方\n3: 上下均显示\n不适用于 C4（MICI）。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 3,
       "default": 1,
@@ -3289,6 +3298,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示时间信息",
       "cdescr": "0: 隐藏\n1: 时间和日期\n2: 仅时间\n3: 仅日期",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 3,
       "default": 1,
@@ -3321,6 +3333,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示设备信息",
       "cdescr": "在行驶画面显示设备状态。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 1,
       "default": 1,
@@ -3353,6 +3368,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示雷达信息",
       "cdescr": "0: 隐藏\n1: 雷达信息\n2: 相对位置\n3: 静止车辆",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 3,
       "default": 0,
@@ -3369,6 +3387,9 @@
       "cgroup": "显示设置",
       "ctitle": "显示路线信息",
       "cdescr": "连接 APN 时显示 AR 路线。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 1,
       "default": 0,
@@ -3385,6 +3406,9 @@
       "cgroup": "显示设置",
       "ctitle": "轮胎轨迹",
       "cdescr": "轮胎轨迹由绿到红表示车道偏离程度。下方显示横向偏差（米）。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 1,
       "default": 0,
@@ -3503,6 +3527,9 @@
       "cgroup": "显示设置",
       "ctitle": "地图显示(0)",
       "cdescr": "在驾驶画面右侧显示 Mapbox 地图。0: 关闭, 1: 小地图(夜间导航地图), 2: 卫星地图。需要 Mapbox 令牌(Carrot Web)。图块在设备上保存30天(最多256MB)，同一路段不会重复下载。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 2,
       "default": 0,
@@ -5758,6 +5785,9 @@
       "cgroup": "显示",
       "ctitle": "行车画面布局(C4)",
       "cdescr": "隐藏摄像头和路径后仍显示车速和警告。\n连接外接 HUD 时，优先使用对应的本机摄像头设置。",
+      "hidden_devices": [
+        "mici"
+      ],
       "min": 0,
       "max": 3,
       "default": 0,

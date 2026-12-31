@@ -6,7 +6,6 @@ use crate::{
     params::Read,
     state::messages,
 };
-use chrono::Datelike;
 use openpilot_ui_framework::{
     draw::Draw,
     geometry::{Point, Rect},
@@ -35,51 +34,8 @@ impl Hud {
         let left = rect.x + layout::SPEED;
         let mid = rect.y + layout::HEADER / 2.;
         let right = math::float(self.badges_left).min(rect.x + rect.width - 6.);
-        let ui = self.context.ui.borrow();
-        let mode = ui.slow.show_date_time;
-        let debug = ui.slow.show_debug_ui;
-        drop(ui);
-        let clock = matches!(mode, 1..=3);
-        if clock {
-            let now = (self.context.now_wall)();
-            let stacked = mode == 1;
-            let width = side_fit::CLOCK_WIDTH - 6.;
-            if mode != 3 {
-                let time = now.format("%H:%M").to_string();
-                fit_text(
-                    draw,
-                    &time,
-                    [left + 3., if stacked { mid - 10. } else { mid }, width],
-                    if stacked { 20. } else { 23. },
-                    -0.5,
-                    WHITE,
-                    false,
-                )?;
-            }
-            if mode != 2 {
-                let weekdays = ["월", "화", "수", "목", "금", "토", "일"];
-                let day = now.weekday().num_days_from_monday() as usize;
-                let date = format!("{}({})", now.format("%m-%d"), weekdays[day]);
-                fit_text(
-                    draw,
-                    &date,
-                    [left + 3., if stacked { mid + 10. } else { mid }, width],
-                    if stacked { 13. } else { 16. },
-                    -0.4,
-                    SOFT,
-                    false,
-                )?;
-            }
-            if self.traffic.is_some() || debug != 0 {
-                divider(draw, left + side_fit::CLOCK_WIDTH - 0.5, rect.y)?;
-            }
-        }
         if let Some((lamp, remain, _)) = &self.traffic {
-            let x = left + if clock { side_fit::CLOCK_WIDTH } else { 0. };
-            return traffic(draw, [x + 5., mid, right], lamp, remain);
-        }
-        if debug == 0 {
-            return Ok(());
+            return traffic(draw, [left + 5., mid, right], lamp, remain);
         }
 
         let messages = self.context.messages.borrow();
@@ -94,7 +50,7 @@ impl Hud {
         if !road.is_empty() && self.top_icons {
             road_name(draw, road, [left + 5., rect.y + 97.])?;
         }
-        let Some(row) = side_fit::row(left, right, clock, route.is_some(), usage.len()) else {
+        let Some(row) = side_fit::row(left, right, route.is_some(), usage.len()) else {
             return Ok(());
         };
         let temps = device.get_cpu_temp_c().map_err(crate::Error::from)?;

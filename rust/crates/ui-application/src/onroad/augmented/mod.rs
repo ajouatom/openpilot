@@ -208,14 +208,6 @@ impl Road {
     pub fn is_swiping_left(&self) -> bool {
         false
     }
-    pub fn road_view_mode(&self) -> Result<i32, crate::Error> {
-        let ui = self.context.ui.borrow();
-        Ok(if ui.started {
-            ui.slow.show_model_view.clamp(0, 3)
-        } else {
-            0
-        })
-    }
     fn switch(&mut self) -> Result<(), Error> {
         let sm = self.context.messages.borrow();
         let wide = self
@@ -392,7 +384,6 @@ impl Widget for Road {
             height: r.height.trunc(),
         };
         draw.scissor(Some(clip(view)))?;
-        let mode = if big { 0 } else { self.road_view_mode()? };
         // C4: whether an alert shows, for the DM eyes drawn after the scissor.
         let mut compact_alert = None;
         let mut values = [0.0; 6];
@@ -412,15 +403,13 @@ impl Widget for Road {
                 result
             };
         measure(0, &mut || {
-            let video = !self.suppress_camera && !matches!(mode, 2 | 3);
+            let video = !self.suppress_camera;
             if video {
                 self.camera.prepare(frame, draw)?;
             } else {
                 draw.rounded(view, 0.0, color(0, 0, 0, 255))?;
             }
-            // In model-only mode there is no camera frame to upload. Projection
-            // still follows the live calibration, speed, and scroll position.
-            if (video && self.camera.frame().is_some()) || (!self.suppress_camera && mode == 2) {
+            if video && self.camera.frame().is_some() {
                 let speed = f64::from(
                     messages::car_state(&self.context.messages.borrow().state)?.get_v_ego(),
                 );
@@ -442,7 +431,8 @@ impl Widget for Road {
             if big {
                 crate::overlay_state::Mode::Large(self.suppress_camera)
             } else {
-                crate::overlay_state::Mode::Compact((self.suppress_camera, mode))
+                // 0: camera and road drawings, the only C4 view.
+                crate::overlay_state::Mode::Compact((self.suppress_camera, 0))
             },
             !frame.events.is_empty(),
         )?;
@@ -469,7 +459,7 @@ impl Widget for Road {
                 Ok(())
             })?;
         }
-        if !self.suppress_camera && (big || matches!(mode, 0 | 2)) {
+        if !self.suppress_camera {
             if let (Model::Compact(model), Alerts::Compact(alerts), Hud::Compact(hud)) =
                 (&mut self.model, &self.alerts, &self.hud)
             {
@@ -481,8 +471,7 @@ impl Widget for Road {
             })?;
         }
         if let (Model::Compact(model), Hud::Compact(hud)) = (&self.model, &mut self.hud) {
-            let drawn = !self.suppress_camera && matches!(mode, 0 | 2);
-            hud.set_turn(model.turn.filter(|_| drawn));
+            hud.set_turn(model.turn.filter(|_| !self.suppress_camera));
         }
         if big {
             // Under the HUD, so speeds, signs and alerts stay on top of it.

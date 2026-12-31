@@ -174,7 +174,7 @@ impl ModelRenderer {
             .chain(card)
             .chain(keep)
             .collect();
-        if ui.slow.show_radar_info > 0 && input.valid("radarState")? {
+        if input.valid("radarState")? {
             let scale = if metric { 3.6 } else { 2.2369363 };
             let mut around = targets(&input, lead)?;
             let speeds = [input.car.get_v_ego(), scale];

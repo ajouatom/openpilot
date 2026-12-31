@@ -16,32 +16,27 @@ pub(super) fn road_and_route(text: &str) -> (&str, Option<String>) {
     }
 }
 
-pub(super) const CLOCK_WIDTH: f32 = 60.;
-
 pub(super) struct Row {
     pub x: f32,
     pub scale: f32,
     pub bars_x: f32,
 }
 
-/// At x=114 the full grid ends at x=301. A clock shifts the grid right and
-/// narrows its cells horizontally while keeping both lines at full height.
-pub(super) fn row(left: f32, right: f32, clock: bool, route: bool, cpus: u32) -> Option<Row> {
-    let x = left + if clock { CLOCK_WIDTH } else { 0. };
+/// At x=114 the full grid ends at x=301.
+pub(super) fn row(left: f32, right: f32, route: bool, cpus: u32) -> Option<Row> {
     let width = if route { 187. } else { 124. };
-    let preferred = if clock && route { 155. } else { width };
-    let space = right - x;
+    let space = right - left;
     if space < width * 0.65 {
         return None;
     }
     // Preserve the readings before sacrificing a field to an undersized graph.
     let room = space - usage_bars::min_width(cpus);
     let available = if room >= width * 0.65 { room } else { space };
-    let used = available.min(preferred);
+    let used = available.min(width);
     Some(Row {
-        x,
+        x: left,
         scale: used / width,
-        bars_x: x + used,
+        bars_x: left + used,
     })
 }
 
@@ -79,18 +74,13 @@ mod tests {
     fn link_icons_only_change_the_bars() {
         for offset in [-536., 0., 73., 536.] {
             for right in [406., 410., 415., 419., 435., 439.] {
-                for (clock, route, start, bars) in [
-                    (false, true, 114., 301.),
-                    (true, true, 174., 329.),
-                    (false, false, 114., 238.),
-                    (true, false, 174., 298.),
-                ] {
-                    let r = row(offset + 114., offset + right, clock, route, 8).unwrap();
-                    assert_eq!((r.x, r.bars_x), (offset + start, offset + bars));
+                for (route, bars) in [(true, 301.), (false, 238.)] {
+                    let r = row(offset + 114., offset + right, route, 8).unwrap();
+                    assert_eq!((r.x, r.bars_x), (offset + 114., offset + bars));
                     assert!(r.bars_x + usage_bars::min_width(8) <= offset + right);
                 }
             }
         }
-        assert!(row(114., 200., true, true, 8).is_none());
+        assert!(row(114., 200., true, 8).is_none());
     }
 }

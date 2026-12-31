@@ -5,9 +5,6 @@ pub struct RealtimeParams {
     pub record_audio: bool,
     pub is_metric: bool,
     pub always_on_dm: bool,
-    /// DmPreviewAlways: the C4 driver preview shows without cruise too.
-    #[serde(default)]
-    pub dm_preview_always: bool,
     /// Driver monitoring is off: by the setting, or for this drive (3x
     /// CANCEL).
     #[serde(default)]
@@ -19,7 +16,6 @@ impl RealtimeParams {
             record_audio: params.boolean("RecordAudio")?,
             is_metric: params.boolean("IsMetric")?,
             always_on_dm: params.boolean("AlwaysOnDM")?,
-            dm_preview_always: params.boolean("DmPreviewAlways")?,
             dm_off: !params.boolean("DriverMonitoringEnabled")?
                 || params.boolean("DriverMonitoringSessionDisabled")?,
         })
@@ -70,17 +66,17 @@ pub struct ModelStatus {
     #[serde(default)]
     pub can_link: bool,
 }
+/// Owner 27-01-01: everybody sees the same C4 driving screen. The clock, the
+/// debug information, the radar information, the eyes and the camera with the
+/// road drawings do not follow ShowDateTime, ShowDebugUI, ShowRadarInfo,
+/// DmPreviewAlways and ShowModelView there; the C3 screen reads its own.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SlowParams {
     pub car: Option<CarConfig>,
     pub has_longitudinal_control: bool,
-    pub show_debug_ui: i32,
-    pub show_date_time: i32,
-    pub show_radar_info: i32,
     pub show_brightness_ratio: f64,
     /// ScreenOn = 0 (screen_on.rs; the C4 gate is in device.rs).
     pub screen_off: bool,
-    pub show_model_view: i32,
     pub share_data: bool,
     pub show_camera_with_cluster: bool,
     /// GpsSpeedCalib (carrot-man speed_calib.rs): the toggle, then the
@@ -140,12 +136,8 @@ impl SlowParams {
             };
             self.car = Some(car);
         }
-        self.show_debug_ui = params.integer("ShowDebugUI")?;
-        self.show_date_time = params.integer("ShowDateTime")?;
-        self.show_radar_info = params.integer("ShowRadarInfo")?;
         self.show_brightness_ratio = f64::from(params.integer("ShowCustomBrightness")?) / 100.0;
         self.screen_off = crate::screen_on::param_off(params.bytes("ScreenOn")?.as_deref());
-        self.show_model_view = params.integer("ShowModelView")?;
         self.share_data = params.boolean("ShareData")?;
         self.show_camera_with_cluster = params.integer("ShowCameraWithCluster")? == 1;
         self.gps_speed_calib = params.boolean("GpsSpeedCalib")?;

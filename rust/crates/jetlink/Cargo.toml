@@ -21,6 +21,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 libc = "0.2"
 openpilot-params = { path = "../params" }
+openpilot-hardware-info = { path = "../hardware-info" }
 openpilot-logging = { path = "../logging" }
 signal-hook = "0.3"
 rustix = { version = "1", features = ["time", "thread", "fs", "mm", "net", "process", "event"] }

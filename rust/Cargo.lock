@@ -2991,6 +2991,7 @@ dependencies = [
  "libc",
  "openpilot-blink",
  "openpilot-cereal",
+ "openpilot-hardware-info",
  "openpilot-http-transport",
  "openpilot-jpeg",
  "openpilot-logging",

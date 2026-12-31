@@ -41,11 +41,17 @@ pub struct Snapshot {
 }
 pub struct Reader {
     params: Option<Params>,
+    c4: bool,
 }
 impl Reader {
     #[must_use]
     pub fn new(params: Option<Params>) -> Self {
-        Self { params }
+        Self {
+            params,
+            c4: openpilot_hardware_info::for_runtime()
+                .get_device_type()
+                .is_ok_and(|name| name == "mici"),
+        }
     }
     #[must_use]
     pub fn for_runtime() -> Self {
@@ -164,7 +170,10 @@ impl Reader {
                 _ => "auto",
             },
             display: self.display(),
+            // The C4 menu has no ShowDateTime (its own screen shows no clock):
+            // the external HUD keeps its default clock.
             clock_visible: self.params.is_none()
+                || self.c4
                 || matches!(self.integer("ShowDateTime"), Some(1 | 2)),
             usb_fps: self.usb_fps(),
             brightness: self

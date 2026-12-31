@@ -11,6 +11,7 @@ impl Catalog {
         brand: &str,
         ray_pedal_control: bool,
         hda1_ccnc: bool,
+        device: &str,
     ) -> Result<Self, Error> {
         let brand = brand.trim().to_lowercase();
         let mut hidden = Vec::new();
@@ -45,6 +46,19 @@ impl Catalog {
                     if item.get("visible_hda1").truth() {
                         hidden.push(item.get("name").py_string()?);
                     }
+                }
+            }
+        }
+        // hidden_devices (joongyu01): neither this device's screen nor this web
+        // uses the setting. The new web has its own menu and does not read it.
+        for (_, items) in fields(&self.groups)? {
+            for item in array(items)? {
+                if item.has("hidden_devices")
+                    && array(item.get("hidden_devices"))?
+                        .iter()
+                        .any(|name| name.text_eq(device))
+                {
+                    hidden.push(item.get("name").py_string()?);
                 }
             }
         }
