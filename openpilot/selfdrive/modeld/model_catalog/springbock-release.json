@@ -1,15 +1,15 @@
 {
   "format": 1,
-  "source_commit": "9849696264bc874c86d59d2ab3c77746c352ac41",
+  "source_commit": "cd8bf545067f1b88dcd8194204b4c91e0b1153e2",
   "runtime": {
     "arch": "aarch64",
     "l4t": "36.4.7",
     "tensorrt": "10.3.0"
   },
   "bundle": {
-    "url": "https://upload.shind0.synology.me/models/jetlink-host-9849696264bc874c86d59d2ab3c77746c352ac41/precompiled-runtime.tar.gz",
-    "sha256": "01d2a8c8fb827ab07de9f78c04f5b28db767c6d706aef8395921d939c9753de6",
-    "size": 68758918
+    "url": "https://upload.shind0.synology.me/models/jetlink-host-cd8bf545067f1b88dcd8194204b4c91e0b1153e2/precompiled-runtime.tar.gz",
+    "sha256": "419f43430271e8fd25c27072b10610bbbd7d9a87a4113def4b9ccffff81e4346",
+    "size": 68834303
   },
   "model": {
     "url": "https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/big_driving_supercombo.onnx",
@@ -17,5 +17,5 @@
     "size": 766137036
   },
   "storage_format": 1,
-  "signature": "MsGRcCA2tTEZUNEkHBUz33HE0O9SvL8PVPpHeMEC8n9QD2UbthLBtpUVd/+XV0Ne3wZKRVca0B8/nmH+VZZOCw=="
+  "signature": "+J4KA/rKgkzVKJXOmzP7ElADI2rEGq+z8bPXi3XrodkyAL8HPs8bYHd+Q4JEwoxfec8ZY1iH27MZJHM0pyKHDQ=="
 }
