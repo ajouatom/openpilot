@@ -2045,9 +2045,7 @@ impl DesireHelper {
         };
         if stalk_press != 0 || self.desire != 0 {
             *told = 0;
-        } else if waited != 0
-            && (self.lever_wait.ran_out || f64::from(*waiting) * DT == LEVER_REQUEST_WAIT_S)
-        {
+        } else if self.lever_wait.ran_out || f64::from(*waiting) * DT == LEVER_REQUEST_WAIT_S {
             (*why, *told) = (denied, TOLD_FOR);
         } else {
             *told = told.saturating_sub(1);
@@ -4951,6 +4949,15 @@ mod denied_tests {
         }
     }
 
+    /// No outer line where a lane would end, but its room up to the edge, behind a yellow line.
+    fn room_without_a_line(side: usize) -> impl Fn(&mut Input, &mut Config) {
+        move |road, config| {
+            let sign = if side == 1 { -1. } else { 1. };
+            road.model.lane_lines[if side == 1 { 0 } else { 3 }].fill(sign * 2.6);
+            line(side, 21)(road, config);
+        }
+    }
+
     fn line(side: usize, kind: i32) -> impl Fn(&mut Input, &mut Config) {
         move |road, _| {
             let car = &mut road.car;
@@ -4964,6 +4971,11 @@ mod denied_tests {
             for (mut d, why, told) in [
                 (Drive::new(side, no_lane(side)), "lane", "lane,TOLD"),
                 (Drive::new(side, line(side, 21)), "line", "line,TOLD"),
+                (
+                    Drive::new(side, room_without_a_line(side)),
+                    "line",
+                    "line,TOLD",
+                ),
             ] {
                 assert_eq!(d.says(), "", "nothing asked");
                 d.road.car.v_ego = 45. / 3.6;
@@ -5005,6 +5017,26 @@ mod denied_tests {
             }
             assert_eq!(told, expected, "{kph} km/h");
         }
+    }
+
+    #[test]
+    fn a_latched_lever_that_waited_for_a_car_first_waits_four_seconds_for_the_line_too() {
+        let mut d = Drive::new(1, |road, config| {
+            road.car.left_blindspot = true;
+            line(1, 21)(road, config);
+        });
+        d.ask(2);
+        d.run(100);
+        assert_eq!(d.says(), "", "the car");
+        d.road.car.left_blindspot = false;
+        let says: Vec<_> = (0..200)
+            .map(|_| {
+                d.run(1);
+                d.says().to_owned()
+            })
+            .collect();
+        let first = |what: &str| says.iter().position(|said| said == what);
+        assert_eq!(first("line,TOLD").unwrap() - first("line").unwrap(), 79);
     }
 
     #[test]

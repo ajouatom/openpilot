@@ -11,7 +11,7 @@ use openpilot_cereal::{
         car_control::{self, actuators::LongControlState, h_u_d_control::VisualAlert},
         car_state::{self, button_event::Type},
     },
-    log_capnp::event,
+    log_capnp::{event, model_data_v2},
 };
 use openpilot_messaging::state::{Options, State as Subscriptions};
 use openpilot_params::Params;
@@ -75,6 +75,10 @@ struct Rig {
     stock_view: bool,
     /// Every 0x400 of ours: the cycle and byte 4.
     views: Vec<(u32, u8)>,
+    /// modelV2.meta.desireLog. None: neither modelV2 nor the camera's 0x1ea comes.
+    desire_log: Option<&'static str>,
+    /// AUTOLANECHANGE_MSG of every ADRV_0x1ea of ours.
+    texts: Vec<f64>,
 }
 
 /// The car's own speed limiter with panda in front of it.
@@ -192,6 +196,8 @@ impl Rig {
             stranger: false,
             stock_view: false,
             views: Vec::new(),
+            desire_log: None,
+            texts: Vec::new(),
         };
         rig.run(400);
         rig
@@ -277,6 +283,9 @@ impl Rig {
             ("CCNC_0x162", 2, vec![]),
         ] {
             frames.push(self.frame(name, bus, &signals));
+        }
+        if self.desire_log.is_some() {
+            frames.push(self.frame("ADRV_0x1ea", 2, &[]));
         }
         frames.push(self.speed_limiter());
         if (self.cycle + self.wheel_phase).is_multiple_of(2) {
@@ -366,6 +375,10 @@ impl Rig {
             event::Which::RadarState(leads) if radar.valid && radar.alive => Some(leads.unwrap()),
             _ => None,
         };
+        let mut model = capnp::message::Builder::new_default();
+        let mut meta = model.init_root::<model_data_v2::Builder<'_>>().init_meta();
+        meta.set_desire_log(self.desire_log.unwrap_or_default());
+        let model = self.desire_log.map(|_| model.get_root_as_reader().unwrap());
         let output = self
             .hyundai
             .apply(super::super::super::ApplyInput {
@@ -377,7 +390,7 @@ impl Rig {
                 impact_reboot: false,
                 vision: None,
                 monotonic_ns: self.now + 1_000_000,
-                model: None,
+                model,
                 radar: leads,
             })
             .unwrap();
@@ -407,6 +420,9 @@ impl Rig {
             };
             if (frame.address, frame.bus) == (0x400, 0) {
                 self.views.push((self.cycle, frame.data[4]));
+            }
+            if (frame.address, frame.bus) == (0x1ea, 0) {
+                self.texts.push(read("ADRV_0x1ea", "AUTOLANECHANGE_MSG"));
             }
             if (frame.address, frame.bus) == (0x162, 0) {
                 self.shakes.push(read("CCNC_0x162", "VIBRATE") == 1.);
@@ -1831,5 +1847,22 @@ impl Rig {
 
     fn put(&mut self, key: &str, value: &str) {
         self.settings.put(key, value.as_bytes()).unwrap();
+    }
+}
+
+/// 10 is the DBC's "Not an operable lane".
+#[test]
+fn the_cluster_is_sent_that_a_lane_change_goes_nowhere_while_the_driver_is_told() {
+    let mut car = Rig::new("0");
+    for (log, text) in [
+        ("left:ALC=False, DENIED=lane", 0.),
+        ("left:ALC=False, DENIED=lane,TOLD", 10.),
+        ("", 0.),
+    ] {
+        car.desire_log = Some(log);
+        car.run(10);
+        car.texts.clear();
+        car.run(10);
+        assert_eq!(car.texts, [text; 2], "{log}");
     }
 }
