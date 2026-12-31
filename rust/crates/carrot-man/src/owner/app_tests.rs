@@ -305,3 +305,33 @@ fn a_position_without_a_heading_is_not_driven_north() {
         assert_eq!(gps.longitude, 127.);
     }
 }
+
+/// carrot test_turn_sequence.py test_partial_route: a route line missing from
+/// one message in the last 50 m does not publish an empty route.
+#[test]
+fn a_route_line_missing_from_one_message_stays_before_a_turn() {
+    let run = |change: fn(&mut Payload), seconds: f64| {
+        let mut phone = Phone::new();
+        phone.v_ego = 4.;
+        let mut p = guiding(25);
+        phone.send(&p, 0.25);
+        p.guidance_current.distance_m = 24;
+        drop_route(&mut p);
+        change(&mut p);
+        phone.send(&p, seconds);
+        phone.routes
+    };
+    let kept: fn(&mut Payload) = |_| ();
+    assert_eq!(run(kept, 0.25), [3], "one message");
+    assert_eq!(run(kept, 0.5), [3, 0], "0.35 s at most");
+    for change in [
+        (|p| p.navigation_status.route_present = false) as fn(&mut Payload),
+        |p| p.navigation_status.guidance_active = false,
+        |p| p.navigation_status.off_route = true,
+        |p| p.guidance_current.distance_m = 15,
+        |p| p.session_id = "other".into(),
+        |p| p.route.meta.present = true,
+    ] {
+        assert_eq!(run(change, 0.25), [3, 0]);
+    }
+}

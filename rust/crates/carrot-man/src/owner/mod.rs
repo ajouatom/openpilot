@@ -84,19 +84,23 @@ impl Owner {
         self.serv.nav.lane_guide = guide;
         // carrot_man _select_navigation_route: a connected carrotNavi (or pin's
         // Naver) sends its own route; legacy TMAP's comes from 7709 or 7706.
-        let v2 = self
+        let external_navi = self
             .serv
             .projected
             .as_ref()
             .and_then(|p| p.selection.snapshot.as_ref())
-            .filter(|s| s.source != crate::sources::Source::TmapLegacy)
-            .map(|s| {
-                if s.control.route_present && !s.control.off_route {
-                    s.control.route_points.as_slice()
-                } else {
-                    &[]
-                }
-            });
+            .filter(|s| s.source != crate::sources::Source::TmapLegacy);
+        let missing_line = self.route.source.missing_line(
+            now,
+            external_navi.map(|s| (s.session_id.as_str(), &s.control)),
+        );
+        let v2 = missing_line.as_deref().or(external_navi.map(|s| {
+            if s.control.route_present && !s.control.off_route {
+                s.control.route_points.as_slice()
+            } else {
+                &[]
+            }
+        }));
         let external = crate::wire::external_route_connected(&self.serv);
         let stock = self.serv.vehicle_tbt.active || self.serv.vehicle_tbt.guidance.is_some();
         Ok((action, self.route.select(now, id, external, v2, stock)?))
