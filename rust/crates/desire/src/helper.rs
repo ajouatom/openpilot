@@ -1479,7 +1479,7 @@ impl DesireHelper {
                 && (0. ..=GAP_S).contains(&(now - t));
             let lever_turn = lever_maneuver(lever, car.v_ego, self.config.latched_turn, true).0
                 == Some(LeverChoice::Turn);
-            Take::decide(
+            let take = Take::decide(
                 self.config.lever_turn_intent,
                 latched,
                 // On the left the detector itself tells a turn from a lane change
@@ -1488,7 +1488,13 @@ impl DesireHelper {
                     || direction == 1 && self.lane_change_direction != 2,
                 self.gates,
                 lever_turn,
-            )
+            );
+            // The score saw the last frame; the warning may have come on in this one.
+            if take == Take::Applied && by_rule && self.left.bsd_hold_counter > 0 {
+                Take::CarBeside
+            } else {
+                take
+            }
         });
         let applied = self.turn_intent_take == Some(Take::Applied);
         if applied {
@@ -2377,6 +2383,34 @@ mod lever_turn_tests {
         drive.helper.turn_intent = Some((1, drive.now));
         drive.step(&left);
         assert_ne!(drive.helper.turn_intent_take, Some(Take::Applied));
+    }
+
+    #[test]
+    fn a_left_candidate_waits_for_a_car_that_came_up_after_its_score() {
+        let left = with_lever(road(), 1, 2);
+        let mut beside = left.clone();
+        beside.car.left_blindspot = true;
+        // The other cars' rules do not look beside the car; the gesture does not either.
+        for (scored, input, take, desire) in [
+            (true, &left, Take::Applied, 1),
+            (false, &beside, Take::Applied, 1),
+            (true, &beside, Take::CarBeside, 0),
+        ] {
+            let mut drive = Drive::new(true);
+            let ask = |drive: &mut Drive, input: &Input| {
+                drive.helper.turn_intent = Some((1, drive.now));
+                drive.helper.rule_turn = scored;
+                drive.step(input);
+                (drive.helper.turn_intent_take, drive.helper.desire)
+            };
+            drive.run(&left, 10);
+            assert_eq!(ask(&mut drive, input), (Some(take), desire));
+            if desire == 0 {
+                // Like the detector: 2 s after the warning, and then only when asked anew.
+                drive.run(&left, 39);
+                assert_eq!(ask(&mut drive, &left), (Some(Take::Applied), 1));
+            }
+        }
     }
 
     /// Steering assist drops out at a stop: the request comes back with it, but
