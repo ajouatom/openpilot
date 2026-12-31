@@ -1106,6 +1106,17 @@ mod stop_release_tests {
             run(&mut a, again, true, true);
             assert_eq!(a.stop_begins(300), Some(back), "{end} {again}");
         }
+        // The card tells for 3 s that the engine mode did it: a longer pedal counts the same.
+        for more in [0, 10, 20, 30] {
+            let mut a = Approach::at(1, 12., [90., 7.], true);
+            run(&mut a, 4, false, false);
+            run(&mut a, 6, false, true);
+            a.car.engine_cruise_returns = true;
+            run(&mut a, 60, true, true);
+            a.car.engine_cruise_returns = false;
+            run(&mut a, more, true, true);
+            assert_eq!(a.stop_begins(300), Some(100), "{more}");
+        }
         // Frames without the red do not shorten the 5 s.
         let mut a = Approach::at(1, 12., [90., 7.], true);
         run(&mut a, 4, false, false);

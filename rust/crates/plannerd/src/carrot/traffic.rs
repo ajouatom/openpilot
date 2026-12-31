@@ -340,7 +340,7 @@ impl CarrotPlanner {
             Some((frames, decel)) if frames < Self::RESTOP_FRAMES => {
                 let goes_on = frames < 0 || self.stop_goes_on(input, decel);
                 let frames = if goes_on {
-                    frames + i32::from(self.model_updated)
+                    frames + i32::from(self.model_updated && !car.gas_pressed)
                 } else {
                     0
                 };
