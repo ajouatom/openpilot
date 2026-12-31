@@ -41,6 +41,8 @@ impl State {
 
 /// carrot 3dd1b605: more than 1.5 sample periods means the provider skipped one 10 Hz scan.
 const INTERP_GAP_NS: i64 = 150_000_000;
+/// carrot BOSCH_STALE_NS: a longer gap is a loss, not a skipped scan.
+const STALE_NS: i64 = 300_000_000;
 #[derive(Serialize)]
 pub struct Estimator {
     #[serde(skip)]
@@ -120,7 +122,7 @@ impl Estimator {
                 self.clock_reset_count += 1;
                 self.reset("CLOCK_RESET");
                 previous_scan = None;
-            } else if scan_ns - last >= 300_000_000 {
+            } else if scan_ns - last >= STALE_NS {
                 self.gap_reset_count += 1;
                 self.reset("SCAN_GAP");
                 previous_scan = None;
@@ -147,7 +149,9 @@ impl Estimator {
                     continue;
                 }
                 if let Some(state) = self.states.get_mut(&pid) {
-                    if skipped_scan && scan_ns - state.last_scan_ns > INTERP_GAP_NS {
+                    // Bridge one provider skip, not an object that was already absent.
+                    let gap = scan_ns - state.last_scan_ns;
+                    if skipped_scan && gap > INTERP_GAP_NS && gap < STALE_NS {
                         let previous = if state.last_v_lead.is_finite() {
                             state.last_v_lead
                         } else {
@@ -248,6 +252,55 @@ impl Default for Estimator {
             corrupt_state_count: 0,
             clock_reset_count: 0,
             gap_reset_count: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(timestamp_ns: i64, v_rel: f64) -> Object {
+        Object {
+            physical_track_id: 1,
+            timestamp_ns,
+            members: Vec::new(),
+            representative_raw_track_id: 1,
+            d_rel: 20.,
+            y_rel: 0.,
+            v_rel,
+            oem_selected: false,
+            vision_supported: false,
+            age_scans: 6,
+            grouping_evidence: String::new(),
+            published_surface: None,
+        }
+    }
+
+    /// carrot test_radar.py: 20 m/s seen six times, then 18 m/s after `gap` ms, and the last
+    /// scan before it 200 ms ago.
+    #[test]
+    fn only_an_object_that_one_skipped_scan_hid_gets_a_middle_sample() {
+        let live = BTreeSet::from([1]);
+        for (gap, filtered) in [(200, 18.75), (300, 19.), (400, 19.)] {
+            let mut estimator = Estimator::new();
+            let ms = |ms: i64| 1_000_000_000 + ms * 1_000_000;
+            for scan in 0..6 {
+                let now = ms(scan * 100);
+                estimator
+                    .update(&[sample(now, 0.)], Some(now), 20., &live)
+                    .unwrap();
+            }
+            for absent in 1..gap / 100 - 1 {
+                let now = ms(500 + absent * 100);
+                estimator.update(&[], Some(now), 20., &live).unwrap();
+            }
+            let now = ms(500 + gap);
+            let a_lead = estimator
+                .update(&[sample(now, -2.)], Some(now), 20., &live)
+                .unwrap()[&1];
+            assert_eq!(estimator.states[&1].v_lead_filtered, filtered, "{gap} ms");
+            assert!(a_lead < 0.);
         }
     }
 }
