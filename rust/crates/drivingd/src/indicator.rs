@@ -301,6 +301,8 @@ pub fn inputs(
         atc_valid: valid
             && fresh(state, "carrotMan", now, 0.35)?
             && fresh(state, "radarState", now, 0.35)?,
+        // As in controlsd. In 110 h of drives it came within 0.36 s, or stopped.
+        navigation_stale: !fresh(state, "carrotMan", now, 1.)?,
         turn_hold_allowed,
         turn_pose,
         boot: boot as f64 / 1e9,
@@ -350,6 +352,31 @@ mod tests {
         assert_eq!(pose_age_ns(2., 2_000_000_001), None);
         assert_eq!(pose_age_ns(0.01, 0), None);
         assert_eq!(pose_age_ns(f64::NAN, 1), None);
+    }
+
+    #[test]
+    fn a_navigation_that_is_no_longer_sent_is_stale() {
+        let mut state = State::new(crate::bus::TOPICS, Default::default()).unwrap();
+        let params = Params::open(&std::env::temp_dir().join("no-such-params"), "d").unwrap();
+        let helper = DesireHelper::default();
+        let mut control = capnp::message::Builder::new_default();
+        control.init_root::<car_control::Builder>();
+        let stale = |state: &State, now| {
+            let control = control.get_root_as_reader().unwrap();
+            inputs(state, control, &params, &helper, false, now)
+                .unwrap()
+                .navigation_stale
+        };
+        assert!(stale(&state, 9.));
+        let mut message = capnp::message::Builder::new_default();
+        let mut root = message.init_root::<event::Builder>();
+        root.set_log_mono_time(10_000_000_000);
+        root.set_valid(true);
+        root.init_carrot_man().set_atc_type("turn left");
+        let bytes = capnp::serialize::write_message_to_words(&message);
+        state.update(10., &[bytes]).unwrap();
+        assert!(!stale(&state, 10.9));
+        assert!(stale(&state, 11.1));
     }
 
     #[test]

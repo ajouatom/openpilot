@@ -793,8 +793,12 @@ impl DesireHelper {
         navigation: &Navigation,
         driver: u8,
         remote: Option<&str>,
+        stale: bool,
     ) -> (u8, bool) {
         let kind = navigation.atc_type.as_str();
+        // What is no longer sent asks for nothing new. A turn under way goes on, as does
+        // a lane change, which needs no asking once it has begun.
+        let asks = !stale || matches!(self.desire, 1 | 2);
         let tesla = self.tesla.enabled;
         let app = self.tesla.app_direction;
         let mut blinker = 0;
@@ -817,13 +821,13 @@ impl DesireHelper {
             self.carrot_blinker_state = if navigation.argument == "LEFT" { 1 } else { 2 };
             blinker = self.carrot_blinker_state;
         } else if matches!(kind, "turn left" | "turn right") {
-            if self.atc_active != 2 {
+            if self.atc_active != 2 && asks {
                 blinker = if kind == "turn left" { 1 } else { 2 };
                 self.atc_active = 1;
                 self.blinker_ignore = false;
             }
         } else if matches!(kind, "fork left" | "fork right" | "atc left" | "atc right") {
-            if self.atc_active != 2 {
+            if self.atc_active != 2 && asks {
                 blinker = if matches!(kind, "fork left" | "atc left") {
                     1
                 } else {
@@ -1263,7 +1267,12 @@ impl DesireHelper {
             input.navigation.x_dist_to_turn,
             [car.left_lane_line, car.right_lane_line],
         );
-        let (atc, atc_enabled) = self.atc_blinker(&input.navigation, driver, remote.as_deref());
+        let (atc, atc_enabled) = self.atc_blinker(
+            &input.navigation,
+            driver,
+            remote.as_deref(),
+            input.indicator.navigation_stale,
+        );
         let confirmed_driver = lever != 0
             || physical_stalk_press != 0
             || (car.turn_signal_driver_valid && car.turn_signal_driver_direction == driver);
@@ -2502,7 +2511,7 @@ mod lane_command_tests {
                 argument: argument.into(),
                 ..Navigation::default()
             };
-            let (blinker, _) = helper.atc_blinker(&navigation, 0, None);
+            let (blinker, _) = helper.atc_blinker(&navigation, 0, None, false);
             assert_eq!(blinker, expected, "{argument:?}");
             assert_eq!(helper.carrot_cmd_index_last, 7, "{argument:?} is consumed");
         }
@@ -2530,7 +2539,7 @@ mod lane_command_tests {
                 ..Navigation::default()
             };
             assert_eq!(
-                helper.atc_blinker(&navigation, 0, None).0,
+                helper.atc_blinker(&navigation, 0, None, false).0,
                 expected,
                 "{kind}"
             );
@@ -3918,6 +3927,70 @@ mod lane_tests {
         step(&mut helper, &near);
         assert_eq!(helper.desire, 1);
         assert_eq!(helper.auto_turn_signal, 1);
+    }
+
+    /// 12-22 08:12, 676 s: carrotMan stopped for the rest of the drive.
+    #[test]
+    fn a_navigation_that_is_no_longer_sent_starts_no_turn_and_ends_none() {
+        let mut far = input(20., "turn left", false);
+        for lever in [false, true] {
+            let mut helper = DesireHelper::new(false, None);
+            far.indicator.navigation_stale = false;
+            run(&mut helper, &far, 40);
+            let mut near = far.clone();
+            near.navigation.x_dist_to_turn = 15.;
+            near.indicator.navigation_stale = true;
+            run(&mut helper, &near, 40);
+            assert_eq!((helper.desire, helper.auto_turn_signal), (0, 0));
+            if lever {
+                // The driver's asks as ever.
+                near.car.left_blinker = true;
+                near.car.blinker_lever = 2;
+                near.car.turn_signal_driver_direction = 1;
+                run(&mut helper, &near, 5);
+                assert_eq!(helper.desire, 1);
+                continue;
+            }
+            // Sent again: the turn comes at once, and stays when it stops now.
+            near.indicator.navigation_stale = false;
+            step(&mut helper, &near);
+            assert_eq!((helper.desire, helper.auto_turn_signal), (1, 1));
+            near.indicator.navigation_stale = true;
+            run(&mut helper, &near, 60);
+            assert_eq!((helper.desire, helper.auto_turn_signal), (1, 1));
+        }
+    }
+
+    #[test]
+    fn a_route_lane_change_ends_with_the_messages_only_while_it_waits() {
+        let mut fork = middle_lane(60., "fork left");
+        for under_way in [false, true] {
+            let mut helper = DesireHelper::new(false, None);
+            fork.indicator.navigation_stale = true;
+            run(&mut helper, &fork, 40);
+            assert_eq!(helper.lane_change_state, State::Off);
+            fork.indicator.navigation_stale = false;
+            step(&mut helper, &fork);
+            assert_eq!(helper.lane_change_state, State::PreLaneChange);
+            if under_way {
+                fork.car.steering_pressed = true;
+                fork.car.steering_torque = 1.;
+                run(&mut helper, &fork, 5);
+                assert_eq!(helper.lane_change_state, State::Starting);
+                fork.car.steering_pressed = false;
+            }
+            fork.indicator.navigation_stale = true;
+            run(&mut helper, &fork, 5);
+            let (state, side) = if under_way {
+                (State::Starting, 1)
+            } else {
+                (State::Off, 0)
+            };
+            assert_eq!(
+                (helper.lane_change_state, helper.auto_turn_signal),
+                (state, side)
+            );
+        }
     }
 
     fn turning_ahead(kph: f64, atc: &str, rate: f64, ahead: f64, wheel: f64) -> Input {

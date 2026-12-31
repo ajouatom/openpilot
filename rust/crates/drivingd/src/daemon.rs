@@ -569,8 +569,7 @@ pub fn run(
                 },
                 Sources {
                     car: sources.car,
-                    // modeld.py passes the last carrotMan however old;
-                    // atc_valid still asks for it within 0.35 s.
+                    // The last one however old: `Indicator::navigation_stale`.
                     navigation: sources.navigation,
                     radar: sources.radar,
                     noo_line_block,

@@ -279,6 +279,8 @@ pub struct Indicator {
     /// `valid` plus fresh carrotMan and radarState (modeld `atc_valid`): the
     /// right ATC dashed-line confirmation needs it.
     pub atc_valid: bool,
+    /// carrotMan is no longer sent: its last text asks for nothing new.
+    pub navigation_stale: bool,
     /// Tesla `turn_signal_context`: a stopped turn may keep its lamp.
     pub turn_hold_allowed: bool,
     /// Tesla `turn_signal_context` heading `(logMonoTime ns, NED z)`.
