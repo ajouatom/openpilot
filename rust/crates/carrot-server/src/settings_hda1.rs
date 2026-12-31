@@ -329,13 +329,13 @@ mod tests {
         let mut toyota = known("toyota", &["long", "pcm"]);
         assert!(has(
             &shipped(&toyota)[2],
-            &["CanfdBlinkerKick", "HardwareC3xLite"]
+            &["CanfdBlinkerKick", "HardwareC3xLite", "LongTuningKpV"]
         ));
         toyota.changed = vec!["CanfdBlinkerKick".into(), "HardwareC3xLite".into()];
         let [first, ..] = shipped(&toyota);
         assert!(has(
             &first,
-            &["CanfdBlinkerKick", "HardwareC3xLite", "LongTuningKpV"]
+            &["CanfdBlinkerKick", "HardwareC3xLite", "LongActuatorDelay"]
         ));
 
         // Car not known yet, C3: everything for a car, and what this screen draws.
