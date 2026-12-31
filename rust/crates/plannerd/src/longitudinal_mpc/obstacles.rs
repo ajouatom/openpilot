@@ -186,9 +186,8 @@ impl LongitudinalMpc {
                 input.reference.speed.fill(0.);
                 input.reference.acceleration.fill(0.);
                 input.reference.jerk.fill(0.);
-                self.danger_factor = 0.8;
                 for row in &mut self.parameters {
-                    row[5] = self.danger_factor;
+                    row[5] = super::gaps::LEAD_DANGER;
                 }
             }
             PlannerMode::Blended => {

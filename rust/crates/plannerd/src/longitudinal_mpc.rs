@@ -39,6 +39,8 @@ pub struct Input<'a> {
     pub track_frames: [u64; 2],
     pub measured_acceleration: f64,
     pub cutout_enabled: bool,
+    /// A closing lead may tighten the limit of the solver (`gaps::danger_factors`).
+    pub moving_lead_enabled: bool,
     /// carrot's Tesla stop-line endpoint (already less STOP_BUFFER).
     pub tesla_stop_distance: Option<f64>,
     /// `QueueFollow` comfort distance in metres, 0 when off.
@@ -66,7 +68,6 @@ pub struct LongitudinalMpc {
     pub following_time: f64,
     pub desired_distance: f64,
     pub base_desired_distances: [f64; 2],
-    pub danger_factor: f64,
     pub predicted_danger_margin: f64,
     pub change_cost: f64,
     pub jerk_cost_factor: f64,
@@ -113,7 +114,6 @@ impl LongitudinalMpc {
             following_time: 1.,
             desired_distance: 0.,
             base_desired_distances: [0.; 2],
-            danger_factor: 0.8,
             predicted_danger_margin: 1000.,
             change_cost: 200.,
             jerk_cost_factor: 1.,

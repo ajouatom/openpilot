@@ -81,6 +81,12 @@ impl Decoded {
         let car = views.car()?;
         let tesla = tesla_car(car)?;
         let orientation = views.control()?.get_orientation_n_e_d()?;
+        let radar_on_time = views
+            .0
+            .topic("radarState")?
+            .log_mono_time
+            .abs_diff(views.0.topic("carState")?.log_mono_time)
+            <= 150_000_000;
         Ok(longitudinal_planner::Input {
             carrot: carrot::Input {
                 car: &self.car,
@@ -134,13 +140,13 @@ impl Decoded {
                     "controlsState",
                     "modelV2",
                 ])?,
-            queue_radar_ok: views.radar()?.get_leads_cut_in()?.is_empty()
+            queue_radar_ok: views.radar()?.get_leads_cut_in()?.is_empty() && radar_on_time,
+            moving_lead_checks: views.control()?.get_long_active()
+                && radar_valid
                 && views
                     .0
-                    .topic("radarState")?
-                    .log_mono_time
-                    .abs_diff(views.0.topic("carState")?.log_mono_time)
-                    <= 150_000_000,
+                    .all_checks(&["carControl", "carState", "radarState"])?
+                && radar_on_time,
             boot_ns: boot_ns(),
         })
     }
@@ -323,6 +329,56 @@ mod tests {
                 (107., 100.)
             );
             assert_eq!(input.carrot.car.speed_limit, 80.);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_moving_lead_needs_an_active_car_and_fresh_valid_inputs() -> Result<(), Error> {
+        use openpilot_cereal::log_capnp::event;
+        use openpilot_messaging::state::{Options, State};
+
+        let check = |active: bool, valid: [bool; 3], radar_valid: bool, age: u64| {
+            let message = |valid: bool, stamp: u64, fill: &dyn Fn(event::Builder<'_>)| {
+                let mut message = capnp::message::Builder::new_default();
+                let mut root = message.init_root::<event::Builder>();
+                root.set_valid(valid);
+                root.set_log_mono_time(stamp);
+                fill(root);
+                capnp::serialize::write_message_to_words(&message)
+            };
+            let options = Options {
+                simulation: true,
+                ..Options::default()
+            };
+            let mut state = State::new(&crate::runtime::SERVICES, options)?;
+            let stamp = 10_000_000_000;
+            let messages = [
+                message(valid[0], stamp, &|root| {
+                    root.init_car_control().set_long_active(active);
+                }),
+                message(valid[1], stamp, &|root| {
+                    root.init_car_state();
+                }),
+                message(valid[2], stamp - age, &|root| {
+                    root.init_radar_state();
+                }),
+            ];
+            state.update(10., &messages)?;
+            let views = Views(&state);
+            let radar = Radar::default();
+            Decoded::read(&views)?
+                .longitudinal(&views, &radar, radar_valid)
+                .map(|input| input.moving_lead_checks)
+        };
+        assert!(check(true, [true; 3], true, 150_000_000)?);
+        assert!(!check(true, [true; 3], true, 150_000_001)?);
+        assert!(!check(true, [true; 3], false, 0)?);
+        assert!(!check(false, [true; 3], true, 0)?);
+        for i in 0..3 {
+            let mut valid = [true; 3];
+            valid[i] = false;
+            assert!(!check(true, valid, true, 0)?, "input {i}");
         }
         Ok(())
     }

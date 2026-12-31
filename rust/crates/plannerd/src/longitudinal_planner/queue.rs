@@ -147,6 +147,7 @@ mod tests {
                     noo: None,
                     long_active_checks: true,
                     queue_radar_ok: true,
+                    moving_lead_checks: true,
                     boot_ns: 1,
                 },
                 carrot,
