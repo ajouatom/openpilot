@@ -944,6 +944,7 @@ impl DesireHelper {
     ) -> Result<u8, InvalidModel> {
         // An update that fails validation leaves nothing of an older frame.
         self.gates = Gates::default();
+        self.desire_log.clear();
         self.lane_change_refused = false;
         self.lane_change_again = false;
         // A turn-intent candidate is taken by this update or never.
@@ -2048,11 +2049,6 @@ impl DesireHelper {
         // fell; 28 of 282 changes in the 12-16 to 12-22 logs ended like that
         // without the lines ever moving over. Say in desireLog whether they
         // did. The last laneChangeFinishing frame holds the verdict.
-        for told in [CROSSED, DENIED] {
-            if let Some(at) = self.desire_log.find(told) {
-                self.desire_log.truncate(at);
-            }
-        }
         if changing {
             let left = self.lane_change_direction == 1;
             let since = self.logged_crossing.update(&input.model.lane_lines, left);
@@ -3213,6 +3209,21 @@ mod atc_tests {
         d.open_right_lane(0, 11);
         assert_eq!(d.step(15), State::PreLaneChange);
         assert!(d.helper.right.lane_available_trigger);
+    }
+
+    #[test]
+    fn desire_log_says_only_what_holds_in_this_frame() {
+        let mut d = Drive::new();
+        assert!(d.helper.desire_log.starts_with("right:ALC="));
+        d.input.navigation.atc_type.clear();
+        assert_eq!(d.step(1), State::Off);
+        assert_eq!(d.helper.desire_log, "");
+        d.input.car.trailer_connected = true;
+        d.step(1);
+        assert_eq!(d.helper.desire_log, "TRAILER:MANEUVER_BLOCKED");
+        d.input.car.trailer_connected = false;
+        d.step(1);
+        assert_eq!(d.helper.desire_log, "");
     }
 
     #[test]
