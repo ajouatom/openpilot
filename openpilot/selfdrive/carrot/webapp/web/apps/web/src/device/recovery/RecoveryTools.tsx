@@ -7,9 +7,12 @@ import { labels as powerLabels } from '../power/labels';
 import { createPowerSource } from '../power/source';
 import { recoveryCopy as copy, type Question } from './copy';
 import { labels } from './labels';
+import { labels as models } from '../models/labels';
+import { RecoveryModels } from './RecoveryModels';
 
 export function RecoveryTools(props: { locale: Locale; features: Capabilities | undefined; notice: (message: string) => void }) {
   const [push, setPush] = createSignal<RecoveryPush>();
+  const [choosing, setChoosing] = createSignal(false);
   const [working, setWorking] = createSignal(false);
   const [question, setQuestion] = createSignal<Question>();
   const power = createPowerSource(() => props.features);
@@ -82,6 +85,11 @@ export function RecoveryTools(props: { locale: Locale; features: Capabilities | 
     },
     { label: copy.tool.download, get disabled() { return working() || !supports('capture_tmux'); }, onSelect: () => void download() },
     { label: copy.tool.send, get disabled() { return working() || !supports('send_tmux'); }, onSelect: () => void send() },
+    {
+      get label() { return models[props.locale].internal; },
+      get disabled() { return working() || !supports('get_models') || !supports('select_model'); },
+      onSelect: () => setChoosing(true),
+    },
     { label: copy.tool.rebuild, tone: 'danger', get disabled() { return !power.supported(); }, onSelect: () => ask('rebuild_all', copy.rebuild) },
     { label: copy.tool.reboot, tone: 'danger', get disabled() { return !power.supported(); }, onSelect: () => ask('reboot', copy.reboot) },
   ];
@@ -89,6 +97,9 @@ export function RecoveryTools(props: { locale: Locale; features: Capabilities | 
   return <>
     <ActionMenu triggerClass="system-terminal__reconnect" triggerText={copy.tools} label={copy.tools}
       menuLabel={copy.tools} items={items} />
+    <Show when={choosing()}>
+      <RecoveryModels locale={props.locale} features={props.features} close={() => setChoosing(false)} />
+    </Show>
     <Show keyed when={question()}>{([title, text, verb]) =>
       <Dialog open class="recovery-dialog" title={title} describedBy={message} closeLabel={labels[props.locale].close}
         onClose={cancel} footer={<>

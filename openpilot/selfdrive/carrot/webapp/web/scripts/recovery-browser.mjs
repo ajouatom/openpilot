@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { launch } from './engine.mjs';
+import { choose, launch } from './engine.mjs';
 import { checkAccessibility } from './accessibility.mjs';
 
 const base = process.argv[2];
@@ -105,6 +105,40 @@ try {
   await install.waitFor({ state: 'hidden' });
   await dialog.locator('.device-update__reboot').waitFor();
   await inspect('installed');
+  await close();
+
+  // Choose another model and restore the original choice without touching this boot.
+  await button('Tools').click();
+  await item('내장 모델').click();
+  const select = dialog.getByRole('combobox');
+  const save = dialog.getByRole('button', { name: '다음 부팅에 사용' });
+  await select.waitFor();
+  const models = async () => (await page.request.get(base + '/api/v1/system/models')).json();
+  const original = await models();
+  assert.equal(original.internal.pending, 'cd210');
+  assert.ok(await save.isDisabled());
+  await choose(select, 'K-model Nav', false);
+  assert.equal((await models()).internal.pending, original.internal.pending);
+  await inspect('model');
+  await save.click();
+  await dialog.getByText('저장됨', { exact: true }).waitFor();
+  // A failed refresh must not prompt another write after a verified save.
+  const endpoint = '**/api/v1/system/models';
+  const offline = route => route.fulfill({ status: 503 });
+  await page.route(endpoint, offline);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dialog.getByRole('alert').filter({ hasText: '모델 선택을 저장했지만' }).waitFor();
+  await page.unroute(endpoint, offline);
+  await dialog.getByRole('button', { name: '다시 시도', exact: true }).click();
+  await select.waitFor();
+  const pin = await models();
+  assert.equal(pin.internal.pending, 'k-model');
+  assert.equal(pin.internal.current, original.internal.current);
+  await choose(select, 'CD210', false);
+  await save.click();
+  await dialog.getByText('저장됨', { exact: true }).waitFor();
+  const restored = await models();
+  assert.equal(restored.internal.pending, original.internal.pending);
   await close();
 
   // Tools: the switch keeps the menu open, and a restart is asked for twice.

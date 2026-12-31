@@ -174,10 +174,7 @@ impl ModelFiles {
         let dir = Directory::open(&self.catalog)?;
         let entries = catalog::load(&dir)?;
         let boot_id = self.boot_id().ok();
-        let boot = storage
-            .and_then(|s| json::<Value>(s, "boot-selection.json", 64 * 1024).ok())
-            .filter(|b| boot_id.is_some() && b["boot"].as_str() == boot_id.as_deref())
-            .unwrap_or(Value::Null);
+        let boot = self.boot(storage, boot_id.as_deref());
         let inventory = storage
             .and_then(|s| json::<Inventory>(s, "jetson-library.json", 64 * 1024).ok())
             .filter(|host| {
@@ -204,6 +201,27 @@ impl ModelFiles {
             })?,
             options,
         };
+        let internal = self.internal_group(storage, &boot)?;
+        Ok(Library {
+            external,
+            internal,
+            jetson_fresh: inventory.is_some(),
+            internal_failed: boot["internal_failed"] == true,
+        })
+    }
+
+    fn boot(&self, storage: Option<&Directory>, boot_id: Option<&str>) -> Value {
+        storage
+            .and_then(|s| json::<Value>(s, "boot-selection.json", 64 * 1024).ok())
+            .filter(|b| boot_id.is_some() && b["boot"].as_str() == boot_id)
+            .unwrap_or(Value::Null)
+    }
+
+    fn internal_group(
+        &self,
+        storage: Option<&Directory>,
+        boot: &Value,
+    ) -> Result<Group, ReadError> {
         let options: Vec<_> = INTERNAL
             .iter()
             .map(|&(id, name)| Choice {
@@ -227,12 +245,52 @@ impl ModelFiles {
             })?,
             options,
         };
-        Ok(Library {
-            external,
-            internal,
-            jetson_fresh: inventory.is_some(),
-            internal_failed: boot["internal_failed"] == true,
-        })
+        Ok(internal)
+    }
+
+    /// Recovery must work even when the Jetson catalog or an external cache is unreadable.
+    pub fn recovery_internal(
+        &self,
+        change: Option<(&str, &str)>,
+    ) -> Result<(Group, bool), ModelError> {
+        let storage = match Directory::open(&self.models) {
+            Ok(dir) => Some(dir),
+            Err(ReadError::MissingFile) if change.is_none() => None,
+            Err(error) => return Err(error.into()),
+        };
+        let dir = storage.as_ref();
+        let _guard = match (dir, change) {
+            (Some(store), Some(_)) => Some(lock_at(store)?),
+            _ => None,
+        };
+        let boot = self.boot(dir, self.boot_id().as_deref().ok());
+        let mut group = self.internal_group(dir, &boot)?;
+        if let (Some(store), Some((id, expected))) = (dir, change) {
+            Self::save_choice(store, INTERNAL_FILE, &group, id, expected)?;
+            group.pending = id.to_owned();
+        }
+        Ok((group, boot["internal_failed"] == true))
+    }
+
+    fn save_choice(
+        storage: &Directory,
+        name: &str,
+        group: &Group,
+        id: &str,
+        expected: &str,
+    ) -> Result<(), ModelError> {
+        if !group.options.iter().any(|choice| choice.id == id) {
+            return Err(ModelError::Invalid);
+        }
+        if group.pending != expected {
+            return Err(ModelError::Conflict);
+        }
+        write_selection(storage, name, id)?;
+        // Don't let a missing or malformed readback count as a saved default.
+        if json::<Value>(storage, name, 64 * 1024)?["selected"] != id {
+            return Err(ModelError::Conflict);
+        }
+        Ok(())
     }
 
     pub fn select(&self, internal: bool, id: &str, expected: &str) -> Result<Library, ModelError> {
@@ -244,17 +302,7 @@ impl ModelFiles {
         } else {
             (EXTERNAL_FILE, before.external)
         };
-        if !group.options.iter().any(|choice| choice.id == id) {
-            return Err(ModelError::Invalid);
-        }
-        if group.pending != expected {
-            return Err(ModelError::Conflict);
-        }
-        write_selection(&storage, name, id)?;
-        // Don't let a missing or malformed readback count as a saved default.
-        if json::<Value>(&storage, name, 64 * 1024)?["selected"] != id {
-            return Err(ModelError::Conflict);
-        }
+        Self::save_choice(&storage, name, &group, id, expected)?;
         let after = self.snapshot(Some(&storage))?;
         let saved = if internal {
             &after.internal

@@ -34,6 +34,12 @@ For AR overlays, select `0` and reboot. If the new service fails to start, the d
 - **Remote support:** starting `Support` in Terminal sends the address and PIN to the Carrot support channel. The first start downloads the connection program (about 38 MB). Five wrong PINs block access until support is started again. Commands of the helper do not run while every Carrot Web page is closed.
 - **Recovery page:** port 6999 starts early in the boot, separately from 7000, and stays available when a build fails. With Modern selected it opens the new recovery page, or the existing one if that cannot start. It has a terminal, `Git`, tmux logs, rebuild, reboot, `CWP Push` and `Support`. Git actions that change files are refused during a build.
 
+### Choosing an internal model on port 6999
+
+While parked, open **Tools → Internal model** in modern recovery or **Git → internal model** in legacy recovery. Compare this boot with the next boot, save and restart the device. Reopen the menu if another client changed the selection.
+
+An unavailable Jetson or unreadable external catalog does not prevent this choice. This does not disable external inference, select an external model, change Jetlink settings or restart an engine. The boot choice alone does not establish which engine is running.
+
 The following sections describe the Legacy interface available for recovery.
 
 ## Pages at a glance

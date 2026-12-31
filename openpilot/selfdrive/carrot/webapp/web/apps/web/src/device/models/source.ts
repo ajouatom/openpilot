@@ -29,9 +29,11 @@ function validGroup(group: ModelGroup) {
   return true;
 }
 
-function validate(data: ModelSnapshot) {
+function validate(data: ModelSnapshot, internalOnly = false) {
   const gpu = data?.gpu;
-  if (!data || !validGroup(data.external) || !validGroup(data.internal)
+  const external = data?.external;
+  const omitted = internalOnly && external?.current === null && external.pending === '' && external.options?.length === 0;
+  if (!data || (!omitted && !validGroup(external)) || !validGroup(data.internal)
     || typeof data.internal_failed !== 'boolean' || typeof data.jetson_fresh !== 'boolean'
     || (gpu != null && (typeof gpu.blocked !== 'boolean' || typeof gpu.retry_pending !== 'boolean'
       || ![gpu.model, gpu.phase, gpu.failure_phase, gpu.retry_key].every(optionalText)
@@ -56,14 +58,14 @@ export function retryKey(gpu: GpuStatus | null | undefined) {
   return gpu?.blocked && !gpu.retry_pending && gpu.retry_key?.trim() ? gpu.retry_key : undefined;
 }
 
-async function submit(change: Change): Promise<ModelSnapshot | Failure> {
+async function submit(change: Change, internalOnly: boolean): Promise<ModelSnapshot | Failure> {
   try {
     if (change.kind === 'retry') {
       const data = validate(await apiJson('post', retry, { body: { key: change.key } }));
       return data.gpu?.retry_pending ? data : 'failed';
     }
     const { kind, expected, choice } = change;
-    const data = validate(await apiJson('patch', models, { body: { kind, expected, id: choice.id } }));
+    const data = validate(await apiJson('patch', models, { body: { kind, expected, id: choice.id } }), internalOnly);
     return data[kind].pending === choice.id ? data : 'conflict';
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) return 'conflict';
@@ -80,7 +82,7 @@ type Panel = keyof typeof delays;
 let pending: ReturnType<typeof submit> | undefined;
 const memory = createMemory<ModelSnapshot>();
 
-export function createModelSource(features: () => Capabilities | undefined, panel: () => Panel | undefined) {
+export function createModelSource(features: () => Capabilities | undefined, panel: () => Panel | undefined, internalOnly = false) {
   const [snapshot, setSnapshot] = createSignal<ModelSnapshot>();
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'error' | 'unsupported'>('loading');
   const [result, setResult] = createSignal<Outcome>();
@@ -126,7 +128,7 @@ export function createModelSource(features: () => Capabilities | undefined, pane
       if (pending) await pending;
       signal.throwIfAborted();
       const mark = memory.mark();
-      const data = validate(await apiJson('get', models, { signal, timeoutMs: 6000 }));
+      const data = validate(await apiJson('get', models, { signal, timeoutMs: 6000 }), internalOnly);
       signal.throwIfAborted();
       publish(memory.keep(data, mark));
     } catch {
@@ -186,7 +188,7 @@ export function createModelSource(features: () => Capabilities | undefined, pane
     setBusy(true);
     setTask(change);
     setResult(undefined);
-    pending = submit(change);
+    pending = submit(change, internalOnly);
     const receipt = await pending;
     pending = undefined;
     if (signal.aborted) return;

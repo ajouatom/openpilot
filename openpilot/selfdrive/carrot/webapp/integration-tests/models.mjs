@@ -15,6 +15,10 @@ const failure = JSON.stringify({
   worker: { stage: 'load_model', token: 'fixture-worker-value' },
 }) + '\n';
 
+export function readRecoveryFiles(models, names) {
+  return names.map(name => readFileSync(join(models, name)));
+}
+
 export function prepareModels(root) {
   const source = new URL('../../../modeld/model_catalog/', import.meta.url);
   const catalog = JSON.parse(readFileSync(new URL('catalog.json', source)));

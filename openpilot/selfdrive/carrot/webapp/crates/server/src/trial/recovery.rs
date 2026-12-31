@@ -31,6 +31,11 @@ fn host(place: &Place, ip: Ipv4Addr) -> io::Result<preview::Host> {
     let mut sources = HostSources {
         // Tells which version was started last.
         system: Some(SystemSource::new(paths.system, &models, &catalog)),
+        models: Some(carrot_platform::models::ModelFiles::new(
+            paths.system,
+            &models,
+            &catalog,
+        )),
         write_preferences: true,
         check_remote: true,
         repository: Some(paths.repository.clone()),

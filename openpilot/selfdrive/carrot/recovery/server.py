@@ -99,6 +99,8 @@ GIT_ACTIONS = {
   "git_log",
   "git_branches",
   "git_checkout",
+  "git_models",
+  "git_select_model",
   "git_checkout_commit",
   "git_reset_repo",
   "git_rebuild",
@@ -626,6 +628,11 @@ def _git_reboot() -> dict:
 
 def _git_command(action: str, payload: dict) -> str | None:
   """Returns a shell command string to inject into the terminal. None if invalid."""
+  if action == "git_select_model":
+    model, expected = payload.get("model"), payload.get("expected")
+    if not all(isinstance(key, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", key) for key in (model, expected)):
+      return None
+    return f"python3 -B -m openpilot.selfdrive.carrot.recovery.internal {model} {expected}"
   if action == "git_pull":
     return "python3 -m openpilot.selfdrive.carrot.server.services.git_config"
   if action == "git_sync":
@@ -711,6 +718,13 @@ def _git_action(action: str, payload: dict) -> dict:
     return _git_reboot()
   if action == "git_log":
     return _git_log_output()
+  if action == "git_models":
+    try:
+      proc = subprocess.run(["python3", "-B", "-m", "openpilot.selfdrive.carrot.recovery.internal"],
+                            cwd=REPO_ROOT.parent, capture_output=True, check=True, timeout=10)
+      return json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+      return {"ok": False, "error": "Cannot read internal model selection."}
   cmd = _git_command(action, payload)
   if cmd is None:
     return {"ok": False, "error": "invalid action or missing parameters"}
@@ -2044,6 +2058,7 @@ HTML_PAGE = """<!doctype html>
               <div id="rcGitMenu" class="rc-menu" hidden>
                 <button data-act="git_pull">git pull</button>
                 <button data-act="git_sync">git sync</button>
+                <button data-act="git_models">internal model</button>
                 <button data-act="git_reset">git reset</button>
                 <button data-act="git_log">git log</button>
                 <button data-act="git_branches">change branch</button>
@@ -2294,6 +2309,20 @@ RECOVERY_JS = """\"use strict\";
     if (CONFIRMS[action]) {
       var c = CONFIRMS[action];
       if (await appConfirm(c.message, { title: c.title, confirmLabel: c.confirmLabel })) await dispatchGit(action);
+      return;
+    }
+    if (action === \"git_models\") {
+      var models = await callAction(\"git_models\");
+      if (!models || !models.ok) { toast(\"Cannot read model choices\", \"error\"); return; }
+      var keys = Object.keys(models.options);
+      var chosen = await openAppDialog({ mode: \"choice\", title: \"Internal model\", confirmLabel: \"Next\",
+        message: \"Current: \" + (models.options[models.current] || \"Unknown\") + \" · Next boot: \" + models.options[models.selected],
+        choices: keys.map(function (key) {
+          return { value: key, current: key === models.selected, label: models.options[key] };
+        }) });
+      if (chosen && chosen !== models.selected &&
+          await appConfirm(\"Next boot: \" + models.options[chosen], { title: \"Internal model\", confirmLabel: \"Save\" }))
+        await dispatchGit(\"git_select_model\", { model: chosen, expected: models.selected });
       return;
     }
     if (action === \"git_log\") {
